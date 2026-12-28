@@ -13,13 +13,12 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 import msgspec
 
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.blocks import retained
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.operators import called
-from rasm.datablocks.rna.conditions import Condition, Setting
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.operators import call_operator
+from rasm.datablocks.rna.conditions import Condition, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import rna, RnaPath, Struct
+from rasm.datablocks.rna.paths import rna, RnaPath
+from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written
 from rasm.nodes.expressions.placement import group_input, place_group
@@ -32,7 +31,9 @@ from rasm.nodes.interfaces.sockets import socket_at
 from rasm.nodes.trees.links import links_of
 from rasm.nodes.trees.traversal import nested
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
 from rasm.records.names import label
+from rasm.records.transactions import commit
 from rasm.records.traversal import reachable
 from rasm.render_outputs.view_layers.selection import layer_of, used
 
@@ -129,7 +130,7 @@ class CryptomatteKind(PassFlag):
 class PassFlags(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Writable pass flags with their defining RNA classes."""
 
-    every: tuple[tuple[type[Struct], Descriptor], ...]
+    every: tuple[tuple[type[BpyStruct], Descriptor], ...]
 
     @classmethod
     def of(cls) -> Self:
@@ -199,12 +200,12 @@ class PassRequest(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def indexed(cls, layer: str, kinds: CryptomatteKind) -> Self:
         """Returns the request of the kinds' index passes under Cycles, the one engine writing them."""
-        return cls(layer=layer, flags=frozenset(flag for kind in kinds for flag, _ in kind.index.to_list()), condition=Some(Setting(descriptor=ENGINE, accepted=("CYCLES",))))
+        return cls(layer=layer, flags=frozenset(flag for kind in kinds for flag, _ in kind.index.to_list()), condition=Some(Equals(descriptor=ENGINE, accepted=("CYCLES",))))
 
     @classmethod
     def matted(cls, layer: str, kinds: CryptomatteKind) -> Self:
         """Returns the request of the kinds' Cryptomatte passes under Cycles or EEVEE, the engines writing them."""
-        return cls(layer=layer, flags=frozenset(kind.flag for kind in kinds), condition=Some(Setting(descriptor=ENGINE, accepted=("CYCLES", "BLENDER_EEVEE"))))
+        return cls(layer=layer, flags=frozenset(kind.flag for kind in kinds), condition=Some(Equals(descriptor=ENGINE, accepted=("CYCLES", "BLENDER_EEVEE"))))
 
     @classmethod
     def denoising(cls, layer: str, *, engine: str | None = None, motion: bool = False) -> Outcome[Self]:
@@ -224,7 +225,7 @@ class PassRequest(msgspec.Struct, frozen=True, kw_only=True):
             option
             .of_optional(available.get(engine))
             .to_result_with(lambda: Fault.of(Reason.OUTSIDE, "denoising render engine", engine, member=", ".join(available)))
-            .map(lambda found: cls(layer=layer, flags=found, condition=Some(Setting(descriptor=ENGINE, accepted=(engine,)))))
+            .map(lambda found: cls(layer=layer, flags=found, condition=Some(Equals(descriptor=ENGINE, accepted=(engine,)))))
         )
 
 
@@ -255,7 +256,7 @@ def lobe_group() -> Outcome[NodeGroup]:
 
 def lobed(slots: Mapping[LightSlot, frozenset[Descriptor]], offered: Mapping[str, Term], group: NodeGroup, *, lighting: frozenset[LightSlot] = frozenset(LightSlot)) -> Option[Expr]:
     """Places the lobe group over offered pass sockets, absent without a selected direct or indirect output."""
-    linked: dict[Key, Term] = {
+    linked: dict[Identifier, Term] = {
         slot: offered[name]
         for slot, flags in slots.items()
         if slot in lighting or slot is LightSlot.COLOR
@@ -265,7 +266,7 @@ def lobed(slots: Mapping[LightSlot, frozenset[Descriptor]], offered: Mapping[str
     return Some(place_group(group, linked, "total")) if linked.keys() & {LightSlot.DIRECT, LightSlot.INDIRECT} else NOTHING
 
 
-def _changed(scope: ExitStack, owner: Struct, path: RnaPath, value: Value) -> Outcome[None]:
+def _changed(scope: ExitStack, owner: BpyStruct, path: RnaPath, value: Value) -> Outcome[None]:
     return written(owner, path, value).map(lambda prior: prior.map(lambda held: scope.callback(written, owner, path, held))).map(lambda _: None)
 
 
@@ -277,10 +278,10 @@ def required(scene: bpy.types.Scene, context: bpy.types.Context, requests: tuple
         flags = dict.fromkeys((layer, flag.path, True) for layer, selected in rows for flag in sorted(selected, key=lambda member: member.path))
         precision = ((scene, ("render", "compositor_precision"), "FULL"),) if any(request.precise for request in requests) else ()
         with ExitStack() as rollback:
-            return retained(accumulated(_changed(rollback, owner, path, value) for owner, path, value in (*flags, *precision)).map(lambda _: None), rollback, scope)
+            return commit(accumulated(_changed(rollback, owner, path, value) for owner, path, value in (*flags, *precision)).map(lambda _: None), rollback, scope)
 
     def resolved(request: PassRequest) -> Outcome[tuple[bpy.types.ViewLayer, frozenset[Descriptor]]]:
-        engines = (Setting(descriptor=ENGINE, accepted=tuple(request.engine_flags)),) if request.engine_flags and engine not in request.engine_flags else ()
+        engines = (Equals(descriptor=ENGINE, accepted=tuple(request.engine_flags)),) if request.engine_flags and engine not in request.engine_flags else ()
         return (
             accumulated(held.check(context, Some(scene)) for held in (*request.condition.to_list(), *engines))
             .bind(lambda _: layer_of(scene, request.layer))
@@ -316,14 +317,14 @@ def synced(scene: bpy.types.Scene, *, layers: Iterable[bpy.types.ViewLayer] | No
             aov = option.of_optional(layer.aovs.get(name)).default_with(added)
             return (
                 combined(_changed(rollback, aov, ("name",), name), _changed(rollback, aov, ("type",), kind))
-                .outcome.filter_with(lambda _: aov.name == name and aov.is_valid, lambda _: Fault.of(HostReason.TAKEN, name, member=aov.name))
+                .outcome.filter_with(lambda _: aov.name == name and aov.is_valid, lambda _: Fault.of(BlenderReason.TAKEN, name, member=aov.name))
                 .map(lambda _: None)
             )
 
         def update(layer: bpy.types.ViewLayer) -> Outcome[None]:
             def lightgroups(_: object) -> Outcome[None]:
                 prior = frozenset(group.name for group in layer.lightgroups)
-                result = called(bpy.ops.scene.view_layer_add_used_lightgroups, {}, override=Some(bpy.context.temp_override(scene=scene, view_layer=layer)))
+                result = call_operator(bpy.ops.scene.view_layer_add_used_lightgroups, {}, override=Some(bpy.context.temp_override(scene=scene, view_layer=layer)))
                 for group in layer.lightgroups:
                     if group.name not in prior:
                         rollback.callback(layer.lightgroups.remove, group)
@@ -335,7 +336,7 @@ def synced(scene: bpy.types.Scene, *, layers: Iterable[bpy.types.ViewLayer] | No
                 .bind(lightgroups)
             )
 
-        return retained(accumulated(map(update, used(scene) if layers is None else dict.fromkeys(layers))).map(lambda _: None), rollback, scope)
+        return commit(accumulated(map(update, used(scene) if layers is None else dict.fromkeys(layers))).map(lambda _: None), rollback, scope)
 
 
 def _shader_trees(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Iterable[bpy.types.ShaderNodeTree]:

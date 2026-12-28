@@ -6,9 +6,9 @@ from operator import eq
 
 import bpy
 from rasm.editors.drawing.charts import Chart
-
-from rasm.datablocks.rna.paths import root_in
 from rasm.editors.drawing.handlers import Signal
+
+from rasm.datablocks.rna.structs import context_member
 from rasm.editors.screens.areas import AreaQuery, AreaRef, Located
 from rasm.records.faults import accumulated, Outcome
 from rasm.render_sessions.previews.cache import PreviewCache
@@ -19,7 +19,7 @@ from rasm.render_sessions.previews.pending import PreviewJob, PreviewPriority
 
 def visible_editors(context: bpy.types.Context, editors: AreaQuery, enabled: Callable[[bpy.types.Screen], Outcome[bool]], /) -> Outcome[tuple[Located, ...]]:
     """Locates matching editors on screens with the scope enabled."""
-    windows = (window for manager in root_in(bpy.types.WindowManager, context).to_list() for window in manager.windows)
+    windows = (window for manager in context_member(context, bpy.types.WindowManager).to_option().to_list() for window in manager.windows)
     located = editors.located(windows)
     screens = tuple(dict.fromkeys(at.window.screen for at in located))
 

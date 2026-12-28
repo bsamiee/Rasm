@@ -18,6 +18,7 @@ from rasm.records.traversal import grouped
 
 _ROOM: Final = 8.0
 _STEPS: Final = 2**20
+_STANDOFF: Final = 1.5
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -72,7 +73,7 @@ def planned(
         opposite: Frames of the other side, those left out that their view does not know in their light.
 
     Returns:
-        Windows of each view, without views the surface is too small for.
+        Windows of each view, without views the surface is too small for. Every frame states its lamps, and its camera distance where it looks along the plane.
     """
     chosen = frozenset(views)
     match tuple(opposite):
@@ -88,7 +89,7 @@ def planned(
             asked = (
                 msgspec.structs.replace(frame, side=side, source="", content="", specimen="", bounds=None)
                 for frame in facing
-                if frame.view is not None and frame.view in chosen and not frame.crop and frame.condition in frame.view.shot.conditions(frame.thickness)
+                if frame.view is not None and frame.view in chosen and not frame.crop and frame.condition in frame.view.shot.asked(frame.thickness)
             )
             pair = ()
     return (*pair, *placed((frame for frame in asked if frame.channel is not None or frame.light in lights), seed, bounds=bounds))
@@ -133,7 +134,12 @@ def placed(frames: Iterable[Frame], seed: int, /, *, bounds: tuple[float, float]
             first = group[0]
             upright = across == first.span
             yield Window(
-                across=across, texels=round(longer * across / (first.span or across)), origin=at, frames=tuple(msgspec.structs.replace(frame, origin=at if upright else None) for frame in group)
+                across=across,
+                texels=round(longer * across / (first.span or across)),
+                origin=at,
+                frames=tuple(
+                    msgspec.structs.replace(frame, origin=at if upright else None, rig=frame.lighting, distance=frame.distance or (None if upright else _STANDOFF * across)) for frame in group
+                ),
             )
 
     places = grouped(((frame.view, frame.place), sized) for frame in frames for sized in scaled(frame))
@@ -142,14 +148,14 @@ def placed(frames: Iterable[Frame], seed: int, /, *, bounds: tuple[float, float]
 
 def beside(side: Side, bounds: tuple[float, float], texel: float, seed: int, /, *, lights: frozenset[Light]) -> Iterator[Window]:
     """Yields the largest square two drawings share at the coarser texel of both, and separated crops of it in turning light."""
-    shades = tuple(light for light in View.ARM.shot.conditions(None) if isinstance(light, Light) and light in lights)
+    shades = tuple(light for light in Light if light in lights and light in View.ARM.shot.asked(None))
     pixels = max(1, round(min(bounds) / texel))
     step = min(bounds) / pixels
     left, top = ((length - min(bounds)) / 2.0 for length in bounds)
 
     def shown(crop: int, light: Light, x: int, y: int, size: int, /) -> Window:
         across, origin = size * step, (left + x * step, top + y * step)
-        frame = Frame(side=side, light=light, crop=crop, columns=size, rows=size, width=across, origin=origin, elevation=90.0, form=Form.PANEL, resolution=size)
+        frame = Frame(side=side, light=light, rig=light.rig, crop=crop, columns=size, rows=size, width=across, origin=origin, elevation=90.0, form=Form.PANEL, resolution=size)
         return Window(across=across, texels=size, origin=origin, frames=(frame,))
 
     if shades:
@@ -176,7 +182,7 @@ def shared(first: Frame, second: Frame, /) -> tuple[Frame, Frame] | None:
     """Cuts two pictures to the meters both hold, at the pixel pitch of the coarser.
 
     Returns:
-        Both pictures at one scale and size, those without a width as wholes of one shape. None where one alone states a width, or where a slanted camera or a body leaves nothing to crop.
+        Both pictures at one scale and size, those without a width as wholes of one shape. None where one alone states a width, or where a slanted camera or an object leaves nothing to crop.
     """
     pair = (first, second)
     match first.width, second.width:
@@ -190,7 +196,7 @@ def shared(first: Frame, second: Frame, /) -> tuple[Frame, Frame] | None:
     regions = tuple((frame.columns * wide / across, frame.rows * high / tall) for frame, (across, tall) in zip(pair, extents, strict=True))
     columns = max(1, math.floor(min(region[0] for region in regions) + 1e-6))
     rows = max(1, round(columns * high / wide))
-    fixed = any(frame.form is Form.BODY or (frame.elevation or 90.0) < 90.0 for frame in pair)
+    fixed = any(frame.form is Form.OBJECT or (frame.elevation or 90.0) < 90.0 for frame in pair)
 
     def cut(frame: Frame, region: tuple[float, float], /) -> Frame:
         exact = abs(region[0] / columns - 1.0) < 0.005 and frame.columns >= columns and frame.rows >= rows

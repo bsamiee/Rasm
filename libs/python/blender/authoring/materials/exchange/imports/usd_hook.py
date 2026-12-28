@@ -9,17 +9,17 @@ from typing import Final, override, Protocol
 import bpy
 from expression import Error, Ok, Option
 from expression.collections import seq
-from rasm.materials.exchange.bindings import ar, shade, usd
-from rasm.materials.exchange.imports.definitions import Definitions
-from rasm.textures.errors import MaterialXError
+from rasm.image_data.sources.tags import Tag
 
 from rasm.addons.lifecycle.identity import Identity
-from rasm.datablocks.errors import attempt
-from rasm.image_data.sources.tags import Tag
+from rasm.datablocks.errors import bpy_call
+from rasm.materials.exchange.bindings import ar, shade, usd
+from rasm.materials.exchange.imports.definitions import Definitions
 from rasm.materials.exchange.imports.materials import install_material, MaterialPlan
 from rasm.materials.exchange.imports.usd_graphs import material_plans
 from rasm.nodes.controls.images import Loaded
 from rasm.records.faults import Fault, Faults, Outcome, Reason
+from rasm.textures.errors import MaterialXError
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -51,7 +51,7 @@ class PackagedImage(Loaded, frozen=True, kw_only=True):
     @override
     def apply(self, live: bpy.types.Node, namespace: str, scope: Option[ExitStack], rollback: ExitStack, /) -> Outcome[None]:
         return (
-            attempt(self.path, TEXTURE_IMPORT.get(), str(self.path))
+            bpy_call(self.path, TEXTURE_IMPORT.get(), str(self.path))
             .bind(lambda file: Loaded(path=file[0], packed=file[1], tag=self.tag).reconcile(live, namespace, scope=scope, rollback=rollback))
             .map(lambda _: None)
         )

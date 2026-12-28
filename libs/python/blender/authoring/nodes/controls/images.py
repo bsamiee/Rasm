@@ -14,17 +14,17 @@ import msgspec.structs
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.marks import Mark
-from rasm.datablocks.ids.ownership import Ownership
-from rasm.datablocks.rna.availability import struct_in
-from rasm.datablocks.rna.paths import RnaPath, struct_at
-from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import differing
 from rasm.image_data.sources.files import acquired, loaded
 from rasm.image_data.sources.generated import acquire_generated, generated_identity
 from rasm.image_data.sources.tags import image_tag, Tag
+
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.ids.ownership import Ownership, OwnershipTag
+from rasm.datablocks.rna.availability import find_struct
+from rasm.datablocks.rna.paths import RnaPath
+from rasm.datablocks.rna.structs import struct_at
+from rasm.datablocks.rna.values import Value
+from rasm.datablocks.rna.writes import differing
 from rasm.nodes.graphs.content import NodeSettings, stamped_mark
 from rasm.nodes.trees.writes import applied_changes, written_member
 from rasm.records.faults import combined, Fault, Outcome
@@ -70,7 +70,7 @@ class Loaded(NodeSettings, frozen=True, kw_only=True):
             return applied_changes(chain((written_member(rollback, partial(Ok, live), ("image",), image),), frames)).map(lambda _: None)
 
         def packed(image: bpy.types.Image) -> Outcome[None]:
-            return catch(image.pack, exception=RuntimeError)().map_error(partial(Fault.of, HostReason.REFUSED, image)).bind(lambda _: shown(image))
+            return catch(image.pack, exception=RuntimeError)().map_error(partial(Fault.of, BlenderReason.REFUSED, image)).bind(lambda _: shown(image))
 
         path = str(self.path)
         return image_tag(self.tag).bind(lambda tag: acquired(path, tag, packed, scope=scope) if self.packed else loaded(path, tag, use=shown, scope=scope))
@@ -103,9 +103,11 @@ class Generated(NodeSettings, frozen=True, kw_only=True, eq=False):
     @override
     def holds(self, live: bpy.types.Node, namespace: str, /) -> Outcome[bool]:
         def held(resolved: tuple[PyOpenColorIO.Config, ContentHash]) -> bool:
-            wanted = Mark(key=self.ownership.key, content=Some(resolved[1]))
+            wanted = OwnershipTag(key=self.ownership.key, content=Some(resolved[1]))
             image = struct_at(live, ("image",), bpy.types.Image)
-            return image.map(lambda shown: Mark.read(namespace, shown) == Some(wanted)).default_with(lambda: Mark.read(namespace, live).bind(lambda mark: mark.content) == wanted.content)
+            return image.map(lambda shown: OwnershipTag.read(namespace, shown) == Some(wanted)).default_with(
+                lambda: OwnershipTag.read(namespace, live).bind(lambda mark: mark.content) == wanted.content
+            )
 
         return self.identity.map(held)
 
@@ -123,7 +125,7 @@ class Generated(NodeSettings, frozen=True, kw_only=True, eq=False):
 
 def framed_holder(live: bpy.types.Node) -> Outcome[bpy.types.ImageUser | bpy.types.CompositorNodeImage | bpy.types.CompositorNodeCryptomatteV2]:
     """Finds the frame controls of an image node, which compositor nodes hold themselves."""
-    return Ok(live) if isinstance(live, bpy.types.CompositorNodeImage | bpy.types.CompositorNodeCryptomatteV2) else struct_in(live, bpy.types.ImageUser)
+    return Ok(live) if isinstance(live, bpy.types.CompositorNodeImage | bpy.types.CompositorNodeCryptomatteV2) else find_struct(live, bpy.types.ImageUser)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

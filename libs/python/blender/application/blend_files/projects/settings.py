@@ -11,15 +11,15 @@ from uuid import UUID, uuid4
 import bpy
 from expression import Error, Ok, option
 import msgspec
-
 from rasm.blend_files.projects.variables import variable_placed, variable_value, VariableValue
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.blocks import retained
-from rasm.datablocks.operators import called, Setting
+
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.operators import call_operator, OperatorValue
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.edits import assigned, edited
 from rasm.datablocks.rna.values import Value
+from rasm.datablocks.rna.writes import assigned, edited
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.transactions import commit
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -72,13 +72,13 @@ class Project(msgspec.Struct, frozen=True, kw_only=True):
             color_config=current.ocio_config_path if current.ocio_config == "PATH" else current.ocio_config,
         )
 
-    def created(self, **options: Setting) -> Outcome[bpy.types.BlenderProject]:
+    def created(self, **options: OperatorValue) -> Outcome[bpy.types.BlenderProject]:
         """Creates the project and configures it in the current blend session."""
-        return called(bpy.ops.project.new, {**options, "name": self.name, "directory": str(self.root)}).bind(lambda _: self.configured())
+        return call_operator(bpy.ops.project.new, {**options, "name": self.name, "directory": str(self.root)}).bind(lambda _: self.configured())
 
-    def opened(self, **options: Setting) -> Outcome[bpy.types.BlenderProject]:
+    def opened(self, **options: OperatorValue) -> Outcome[bpy.types.BlenderProject]:
         """Replaces the blend session through project-open before applying configuration."""
-        return called(bpy.ops.project.open, {**options, "directory": str(self.root)}).bind(lambda _: self.configured())
+        return call_operator(bpy.ops.project.open, {**options, "directory": str(self.root)}).bind(lambda _: self.configured())
 
     def configured(self) -> Outcome[bpy.types.BlenderProject]:
         """Applies settings to the matching active project and saves its configuration."""
@@ -106,15 +106,15 @@ class Project(msgspec.Struct, frozen=True, kw_only=True):
                 rollback.callback(setattr, current, "is_dirty", current.is_dirty)
                 rollback.callback(setattr, current, "active_variable_index", current.active_variable_index)
                 rollback.callback(setattr, current, "active_asset_library", current.active_asset_library)
-                return retained(
+                return commit(
                     edited(rollback, current, fields, *(("ocio_config_path",) if color else ()))
                     .bind(lambda _: accumulated(variable_placed(current.variables, rollback, name, value) for name, value in self.variables.items()))
                     .bind(lambda _: accumulated(library_placed(library, current, rollback) for library in self.libraries))
-                    .bind(lambda _: called(bpy.ops.project.config_save, {}).map(lambda _: current) if current.is_dirty else Ok(current)),
+                    .bind(lambda _: call_operator(bpy.ops.project.config_save, {}).map(lambda _: current) if current.is_dirty else Ok(current)),
                     rollback,
                 )
         except (ReferenceError, RuntimeError, ValueError) as error:
-            return Error(Fault.of(HostReason.REFUSED, self.root, error))
+            return Error(Fault.of(BlenderReason.REFUSED, self.root, error))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

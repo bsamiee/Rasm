@@ -19,16 +19,16 @@ from rasm.addons.commands.results import Answer, Done, Unchanged
 from rasm.addons.commands.scopes import chosen, scope_choice, SCOPE_COLLECTION
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
-from rasm.datablocks.ids.blocks import released, retained
-from rasm.datablocks.ids.marks import Mark
-from rasm.datablocks.ids.ownership import Ownership, Saved
-from rasm.datablocks.ids.references import Handle
+from rasm.datablocks.ids.blocks import remove_ids
+from rasm.datablocks.ids.ownership import Ownership, OwnershipTag, Persistence
+from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.ids.scopes import Scenes
-from rasm.datablocks.rna.conditions import Setting
+from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.enums import choices
-from rasm.datablocks.rna.paths import RnaPath, root_in, rooted
-from rasm.datablocks.rna.values import converted_value, Value
+from rasm.datablocks.rna.enums import enum_items
+from rasm.datablocks.rna.paths import RnaPath
+from rasm.datablocks.rna.structs import context_member
+from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.recovery import Recovery
@@ -36,9 +36,10 @@ from rasm.editors.layout.buttons import OperatorButton
 from rasm.editors.layout.controls import Property
 from rasm.editors.layout.members import Member
 from rasm.editors.layout.sections import Section
-from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, completed, converted_value, Fault, Outcome, Reason
 from rasm.records.fields import Name
 from rasm.records.names import label
+from rasm.records.transactions import commit
 from rasm.scene_editing.lights.emitters import emitting, objects_in
 from rasm.scene_editing.lights.lists import picked
 from rasm.scene_editing.objects.collections import relinked
@@ -105,7 +106,7 @@ class Grouping(StrEnum):
                 return Some("")
 
 
-GROUPINGS: Final = choices((kind.value, label(kind.name.lower()), "") for kind in Grouping)
+GROUPINGS: Final = enum_items((kind.value, label(kind.name.lower()), "") for kind in Grouping)
 
 
 class Assignment(bpy.types.PropertyGroup):
@@ -122,9 +123,9 @@ class Assignment(bpy.types.PropertyGroup):
 class LightGroupEdits(msgspec.Struct, frozen=True, kw_only=True):
     """Light group operators and section."""
 
-    children: ClassVar[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, key="split_child", saved=Saved.USED)
-    cycles: ClassVar[Option[Setting]] = Some(
-        Setting(descriptor=Descriptor(root=bpy.types.Context, owner=("scene", "render"), prop=bpy.types.RenderSettings.bl_rna.properties["engine"]), accepted=("CYCLES",))
+    children: ClassVar[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, key="split_child", persistence=Persistence.USED)
+    cycles: ClassVar[Option[Equals]] = Some(
+        Equals(descriptor=Descriptor(root=bpy.types.Context, owner=("scene", "render"), prop=bpy.types.RenderSettings.bl_rna.properties["engine"]), accepted=("CYCLES",))
     )
 
     def acquisitions(self, _identity: Identity) -> Acquisitions:
@@ -134,7 +135,7 @@ class LightGroupEdits(msgspec.Struct, frozen=True, kw_only=True):
     @staticmethod
     def section() -> Section:
         """Returns active object light group field and operators."""
-        active = Some(lambda context: root_in(bpy.types.ViewLayer, context).bind(lambda layer: option.of_optional(layer.objects.active)))
+        active = Some(lambda context: context_member(context, bpy.types.ViewLayer).to_option().bind(lambda layer: option.of_optional(layer.objects.active)))
         return Section(
             key="light_groups",
             rows=(
@@ -166,11 +167,11 @@ def selected_splits(view_layer: bpy.types.ViewLayer, identity: Identity) -> dict
     return {master: tuple(item for item, _ in children[master]) for master in selected if master in children}
 
 
-def _split_children(selected: dict[bpy.types.Object, bpy.types.Light], identity: Identity, /) -> dict[bpy.types.Object, list[tuple[bpy.types.Object, Mark]]]:
+def _split_children(selected: dict[bpy.types.Object, bpy.types.Light], identity: Identity, /) -> dict[bpy.types.Object, list[tuple[bpy.types.Object, OwnershipTag]]]:
     """Indexes selected masters' marked children in data-block order."""
-    children: defaultdict[bpy.types.Object, list[tuple[bpy.types.Object, Mark]]] = defaultdict(list)
-    held = LightGroupEdits.children.held(identity.manifest.id) if selected else ()
-    seq.iter(lambda row: children[row[0]].append(row[1]))((master, (item, mark)) for item, mark in held if isinstance(master := mark.of.to_optional(), bpy.types.Object) and master in selected)
+    children: defaultdict[bpy.types.Object, list[tuple[bpy.types.Object, OwnershipTag]]] = defaultdict(list)
+    held = LightGroupEdits.children.blocks(identity.manifest.id) if selected else ()
+    seq.iter(lambda row: children[row[0]].append(row[1]))((master, (item, mark)) for item, mark in held if isinstance(master := mark.source.to_optional(), bpy.types.Object) and master in selected)
     return children
 
 
@@ -214,7 +215,7 @@ def light_group_select(call: Call[Empty]) -> Outcome[Answer]:
         groups = {item.lightgroup} - {""}
         return picked(frozenset(other for other in layer.objects if other.lightgroup in groups), layer)
 
-    return rooted(bpy.types.ViewLayer, call.context).bind(lambda layer: active_object(layer).bind(partial(selected, layer))).map(lambda _: Done())
+    return context_member(call.context, bpy.types.ViewLayer).bind(lambda layer: active_object(layer).bind(partial(selected, layer))).map(lambda _: Done())
 
 
 @Operator.of(Split, condition=LightGroupEdits.cycles)
@@ -240,20 +241,20 @@ def light_split(call: Call[Split]) -> Outcome[Answer]:
                 ("hide_render",): False,
                 ("lightgroup",): f"{group}_{lobe.label.lower()}",
             }
-            state = ObjectState(parent=Some(Handle.of(master)), values=Some(Snapshot.of(bpy.types.Object, values)), placement=Some(Matrix.Identity(4)), hidden=Some(True))
+            state = ObjectState(parent=Some(IdReference.of(master)), values=Some(Snapshot.of(bpy.types.Object, values)), placement=Some(Matrix.Identity(4)), hidden=Some(True))
             return (
                 owner
-                .made(identity.manifest.id, lambda: spawned(f"{master.name} {lobe.label}", light, home), of=Some(master), slot=Some(lobe.slot), scope=Some(rollback))
+                .acquire(identity.manifest.id, lambda: spawned(f"{master.name} {lobe.label}", light, home), source=Some(master), slot=Some(lobe.slot), scope=Some(rollback))
                 .bind(lambda item: accumulated(relinked(collection, (item,), linked=True, scope=Some(rollback)) for collection in holders).map(lambda _: item))
                 .bind(lambda item: accumulated((state.apply(item, (view_layer,)).map(lambda _: None), links.apply(item.light_linking).outcome)).map(lambda _: item))
             )
 
         with ExitStack() as rollback:
-            return retained(
+            return commit(
                 combined(option.of_optional(next(iter(holders), None)).to_result_with(lambda: Fault.of(Reason.ABSENT, master, member="users_collection")), Snapshot.capture(master.light_linking))
                 .bind(lambda home, links: accumulated(child(home, links, lobe) for lobe in chosen_lobes))
                 .bind(lambda _: visibility.recorded(master, ((master, hidden),), lambda ends: ends, scope=rollback, report=identity.telemetry.faulted))
-                .bind(lambda _: released(stale)),
+                .bind(lambda _: remove_ids(stale)),
                 rollback,
             )
 
@@ -266,13 +267,13 @@ def light_split(call: Call[Split]) -> Outcome[Answer]:
             lambda _: Done()
         )
 
-    return rooted(bpy.types.ViewLayer, call.context).bind(selected)
+    return context_member(call.context, bpy.types.ViewLayer).bind(selected)
 
 
 @Operator.of(Empty, condition=LightGroupEdits.cycles)
 def light_split_toggle(call: Call[Empty]) -> Outcome[Answer]:
     """Swaps visibility of selected split lights and their children."""
-    return rooted(bpy.types.ViewLayer, call.context).bind(
+    return context_member(call.context, bpy.types.ViewLayer).bind(
         lambda layer: (
             accumulated(ObjectState(hidden=Some(not item.hide_get(view_layer=layer))).apply(item, (layer,)) for master, children in held.items() for item in (master, *children)).map(lambda _: Done())
             if (held := selected_splits(layer, call.identity))
@@ -292,11 +293,11 @@ def light_unsplit(call: Call[Empty]) -> Outcome[Answer]:
                 recovery = Recovery.before_after(identity.manifest.id, LightGroupEdits.children.key)
                 with ExitStack() as rollback:
                     changes = completed(recovery.reverted(item, scope=rollback, report=identity.telemetry.faulted) for item in held)
-                    return retained(changes.bind(lambda _: released(tuple(chain.from_iterable(held.values())))), rollback).map(lambda count: Done(notes=(("INFO", f"Removed {count} children"),)))
+                    return commit(changes.bind(lambda _: remove_ids(tuple(chain.from_iterable(held.values())))), rollback).map(lambda count: Done(notes=(("INFO", f"Removed {count} children"),)))
             case _:
                 return Ok(Unchanged(reason="No split light selected"))
 
-    return rooted(bpy.types.ViewLayer, call.context).bind(removed)
+    return context_member(call.context, bpy.types.ViewLayer).bind(removed)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

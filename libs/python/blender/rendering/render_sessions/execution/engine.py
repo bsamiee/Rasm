@@ -19,12 +19,12 @@ from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.acquisitions import Tier
 from rasm.addons.registration.classes import entered
 from rasm.addons.registration.declarations import Acquisitions
-from rasm.datablocks.errors import rendered
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.rna.edits import assigned
+from rasm.datablocks import errors
+from rasm.datablocks.rna.writes import assigned
 from rasm.rasters.files.buffers import rgba
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
 from rasm.records.names import label
 from rasm.render_outputs.framing.regions import Framing, RenderRegion
 from rasm.render_sessions.capture.frames import COMBINED, combined_channels
@@ -107,7 +107,7 @@ class Engine(msgspec.Struct, frozen=True, kw_only=True):
     combined: ClassVar[EnginePass] = EnginePass(name=COMBINED, chanid="RGBA")
     vector: ClassVar[EnginePass] = EnginePass(name="Vector", chanid="XYZW")
     uv: ClassVar[EnginePass] = EnginePass(name="UV", chanid="UVA")
-    key: Key
+    key: Identifier
     render: Callable[[bpy.types.RenderEngine, bpy.types.Depsgraph], Iterable[Outcome[Tile]]]
     flags: Mapping[bpy.types.BoolProperty, bool] = MappingProxyType({})
     passes: tuple[EnginePass, ...] = ()
@@ -136,7 +136,7 @@ class Engine(msgspec.Struct, frozen=True, kw_only=True):
             report(engine, failed)
 
         def report(engine: bpy.types.RenderEngine, faults: tuple[Fault, ...]) -> None:
-            seq.iter(lambda item: engine.report({item[0]}, item[1]))(rendered(faults))
+            seq.iter(lambda item: engine.report({item[0]}, item[1]))(tuple(map(errors.report, faults)))
 
         def update(engine: bpy.types.RenderEngine, data: bpy.types.BlendData | None, depsgraph: bpy.types.Depsgraph | None) -> None:
             seq.iter(lambda body: report(engine, body(engine, data, depsgraph).swap().default_value(())))(self.update.to_list())
@@ -179,7 +179,7 @@ class Engine(msgspec.Struct, frozen=True, kw_only=True):
 
     @classmethod
     @contextmanager
-    def replayed(cls, identity: Identity, key: Key, tiles: Callable[[bpy.types.Scene, bpy.types.ViewLayer], Outcome[tuple[Tile, ...]]]) -> Generator[Outcome[str]]:
+    def replayed(cls, identity: Identity, key: Identifier, tiles: Callable[[bpy.types.Scene, bpy.types.ViewLayer], Outcome[tuple[Tile, ...]]]) -> Generator[Outcome[str]]:
         """Registers a postprocess engine writing the tiles the caller holds for each rendered scene and view layer until scope exit."""
 
         def passes(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> tuple[EnginePass, ...]:

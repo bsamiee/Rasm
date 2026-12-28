@@ -8,8 +8,8 @@ from typing import Annotated, Final
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
+from rasm.editors.drawing.handlers import Refresh
 from rasm.editors.resources.theme import Metrics
-from rasm.nodes.interfaces.ports import Socket
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Empty, Operator
@@ -19,11 +19,11 @@ from rasm.addons.settings.attachments import Attachment
 from rasm.compositing.effects.inputs import entered, entry_value, snapshot
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import EffectScale
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.rna.paths import rooted
-from rasm.editors.drawing.handlers import Refresh
+from rasm.datablocks.rna.structs import context_member
 from rasm.editors.screens.areas import AreaRef, Located
+from rasm.nodes.interfaces.ports import Socket
 from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.render_sessions.tiles.rendering import Tiled, TileEdit
 from rasm.scene_editing.viewport.comparison import SliceView
@@ -54,8 +54,8 @@ class Parameter(msgspec.Struct, frozen=True):
 
     pointer: int
     name: str
-    effect: Key
-    socket: Key
+    effect: Identifier
+    socket: Identifier
 
 
 class Stepped(msgspec.Struct, frozen=True, kw_only=True):
@@ -123,7 +123,7 @@ def proof_capture(identity: Identity, context: bpy.types.Context) -> Option[tupl
 
 
 def pictured[K: Hashable](
-    proof: Key, title: str, candidates: Callable[[Identity, bpy.types.Scene], Outcome[tuple[Candidate[K], ...]]], identity: Identity, context: bpy.types.Context
+    proof: Identifier, title: str, candidates: Callable[[Identity, bpy.types.Scene], Outcome[tuple[Candidate[K], ...]]], identity: Identity, context: bpy.types.Context
 ) -> Outcome[tuple[SlicePicture[tuple[K, ContentHash]], ...]]:
     """Samples every candidate over the captured render at the editor's slice size, returning empty until every candidate is ready."""
     match proof_capture(identity, context), Located.current(context).to_option().bind(lambda at: at.ref), context.region:
@@ -146,7 +146,7 @@ def pictured[K: Hashable](
             return Error(Fault.of(Reason.UNMET, title, member="latest captured Render Result in the Image Editor"))
 
 
-def stale_demand(group: tuple[AreaRef, Key], size: int, candidate: Hashable, /) -> bool:
+def stale_demand(group: tuple[AreaRef, Identifier], size: int, candidate: Hashable, /) -> bool:
     match candidate:
         case (AreaRef() as area, str(proof), int(index)):
             return (area, proof) == group and index >= size
@@ -154,7 +154,7 @@ def stale_demand(group: tuple[AreaRef, Key], size: int, candidate: Hashable, /) 
             return False
 
 
-def released(proof: Key, identity: Identity, scene: bpy.types.Scene, area: AreaRef) -> Outcome[None]:
+def released(proof: Identifier, identity: Identity, scene: bpy.types.Scene, area: AreaRef) -> Outcome[None]:
     """Releases every candidate tile of one editor area."""
     effect_chain.tiles.release_where(identity, scene, partial(stale_demand, (area, proof), 0))
     return Ok(None)
@@ -256,7 +256,7 @@ def respread(call: Call[Empty], factor: float, refusal: str) -> Outcome[Answer]:
         strip.spread = spread
         return Ok(Done(notes=(("INFO", f"{held.socket.title} strip spans {spread:.4g} of its usual range"),)))
 
-    return rooted(bpy.types.Scene, call.context).bind(lambda scene: combined(stepped(call.identity, scene), STRIP.read(call.identity, scene)).bind(scaled))
+    return context_member(call.context, bpy.types.Scene).bind(lambda scene: combined(stepped(call.identity, scene), STRIP.read(call.identity, scene)).bind(scaled))
 
 
 @Operator.of(Empty, icon=Some("ZOOM_IN"), options=frozenset())
@@ -277,7 +277,7 @@ STRIP: Final = Attachment(key="test_strip", form=TestStrip, owner=bpy.types.Scen
 
 
 def comparison[K: Hashable](
-    key: Key,
+    key: Identifier,
     title: str,
     candidates: Callable[[Identity, bpy.types.Scene], Outcome[tuple[Candidate[K], ...]]],
     choose: Callable[[Identity, bpy.types.Context, tuple[K, ContentHash]], Outcome[None]],

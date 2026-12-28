@@ -11,15 +11,17 @@ from typing import Final
 from expression.extra.result import catch
 import msgspec
 
-from rasm.mahak.evidence import Anchor, digest, Provenance
+from rasm.mahak.comparisons.comparison import Comparison, marked
+from rasm.mahak.comparisons.pairs import Role
 from rasm.mahak.judges import certain, Judge, Judged, named, Place, told, unreliable
-from rasm.mahak.kits import BLIND, Kit, marked, Role
-from rasm.mahak.rubric.attributes import Attribute, Discrimination, FLOOR, HALVES, overall, PASS, Severity, UNNAMED
+from rasm.mahak.rubric.attributes import Attribute, Discrimination, FLOOR, HALVES, overall, PASS, Severity, TRIALS, UNNAMED
 from rasm.mahak.rubric.media import Medium
+from rasm.mahak.subjects.captures import Anchor, Provenance, Scale
 from rasm.mahak.views.frames import Frame, Side
 from rasm.mahak.views.shots import CROP
 from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.records.files import RecordFile
+from rasm.records.hashes import content_hash
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -130,50 +132,7 @@ class Grade(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
 # --- [GRADES]
 
 
-def calibration(grades: Iterable[Grade], kit: Kit, judge: Judged, /) -> Calibration | None:
-    """Reads settled evidence from distinct, previously assessed specimens of this kind."""
-    current = {origin.specimen.strip().casefold() for origin in kit.origins.values()}
-    samples = {frame.source for frame in kit.frames}
-    specimens = {
-        key: (grade.samples, grade.anchor, heard)
-        for grade in grades
-        if grade.anchor
-        and grade.anchor.source.strip()
-        and grade.study
-        and grade.study != kit.study
-        and not grade.void
-        and grade.kind is kit.medium
-        and (origin := grade.origins.get(Side.CANDIDATE)) is not None
-        and origin.identified
-        and (key := origin.specimen.strip().casefold()) not in current
-        and grade.samples
-        and grade.samples.isdisjoint(samples)
-        and grade.sources.get(Side.CANDIDATE) not in kit.sources.values()
-        and (heard := grade.judges.get(judge.judge)) is not None
-        and heard.model == judge.model
-        and not heard.replaced
-        and grade.anchor.values
-        and grade.anchor.values.keys() <= heard.grades.keys()
-    }
-    owners = {sample: key for key, (images, _, _) in specimens.items() for sample in images}
-    examples = {key: (anchor, heard) for key, (images, anchor, heard) in specimens.items() if all(owners[image] == key for image in images)}
-    errors = {key: {value: heard.grades[value] - settled for value, settled in anchor.values.items()} for key, (anchor, heard) in examples.items()}
-    settled = {value for row in errors.values() for value in row}
-    return (
-        Calibration(
-            anchors=tuple(anchor.source for anchor, _ in examples.values()),
-            deviations=errors,
-            bias=statistics.fmean(statistics.fmean(row.values()) for row in errors.values()),
-            error=max(abs(value) for row in errors.values() for value in row.values()),
-        )
-        if len(errors) >= 3 and judge.grades.keys() <= settled
-        else None
-    )
-
-
-def grade(
-    kit: Kit, token: str, families: frozenset[str], judges: tuple[Judged, ...], measures: Mapping[str, float], held: Mapping[str, float], history: Iterable[Grade], /, *, at: datetime
-) -> Outcome[Grade]:
+def grade(kit: Comparison, token: str, families: frozenset[str], judges: tuple[Judged, ...], measures: Mapping[str, float], held: Mapping[str, float], /, *, at: datetime) -> Outcome[Grade]:
     """Assigns visual grades from blind ratings and reserves a pass for complete calibrated evidence."""
     voices = {judged.model.strip().casefold(): judged.judge for judged in reversed(judges) if judged.ratings and not judged.replaced}
     judges = tuple(
@@ -182,7 +141,7 @@ def grade(
     )
     answered = tuple(judged for judged in judges if not judged.replaced)
     doubted = frozenset.intersection(*(certain(kit, judged.blind) for judged in answered)) if len(answered) > 1 else frozenset[str]()
-    known = {judged.judge: reading for judged in answered if (reading := calibration(history, kit, judged)) is not None}
+    known: Mapping[Judge, Calibration] = {}
     strayed = {judge: f"largest error on settled evidence is {reading.error:.1f}" for judge, reading in known.items() if reading.error > STRAY}
     judges = tuple(msgspec.structs.replace(judged, replaced=judged.replaced or unreliable(kit, judged.blind, doubted) or strayed.get(judged.judge, "")) for judged in judges)
     counted = tuple(judged for judged in judges if judged.ratings and not judged.replaced)
@@ -215,7 +174,7 @@ def grade(
     score = min((overall(values.values()), *caps.values())) if values.keys() == set(Attribute) else None
     gaps = () if kit.anchor is not None else kit.coverage
     least = tuple(value for value, given in grades.items() if len(given) < kit.medium.judges)
-    expected = max(kit.medium.judges, len(counted)) * BLIND
+    expected = max(kit.medium.judges, len(counted)) * TRIALS
     controls = sum(pair.role is Role.REFERENCE for pair in kit.pairs)
     reference = tuple(value for value in Attribute if sum(value in judged.opponent for judged in counted) < kit.medium.judges)
     moving = (f"{name} {kit.motion[name] / limit:.1f} times its limit" for name, limit in MOVING.items() if kit.motion.get(name, 0.0) > limit)
@@ -241,7 +200,7 @@ def grade(
     provisional = (
         *(reason for applies, reason in requirements if applies),
         *kit.omitted,
-        *(f"{side} physical scale was assumed" for side, origin in kit.origins.items() if origin.settings.get("physical scale") == "assumed"),
+        *(f"{side} physical scale was {origin.scale}" for side, origin in kit.origins.items() if origin.scale is not Scale.STATED),
         *(f"{judged.judge} replaced: {judged.replaced}" for judged in judges if judged.replaced),
         *(f"{judged.judge} has no settled scale for {kit.medium}" for judged in counted if judged.judge not in known and comparison),
         *(f"{judged.judge} {issue}" for judged in judges for issue in judged.open),
@@ -257,7 +216,7 @@ def grade(
             digest=kit.digest,
             route=kit.route,
             study=kit.study,
-            evidence=str(kit.folder / "kit.json"),
+            evidence=str(kit.folder / "comparison.json"),
             sources=kit.sources,
             origins=kit.origins,
             anchor=kit.anchor,
@@ -286,7 +245,7 @@ def grade(
     )
 
 
-def places(kit: Kit, judges: Iterable[Judged], values: Mapping[Attribute, float], /) -> Iterator[Outcome[Finding]]:
+def places(kit: Comparison, judges: Iterable[Judged], values: Mapping[Attribute, float], /) -> Iterator[Outcome[Finding]]:
     """Locates the most consequential diagnostic observations in their actual source frame."""
     sizes = tuple(Severity)
     found = tuple(
@@ -298,7 +257,7 @@ def places(kit: Kit, judges: Iterable[Judged], values: Mapping[Attribute, float]
     )
 
     def locate(value: Attribute, judge: Judge, place: Place, frame: Frame, /) -> Outcome[Finding]:
-        target = kit.folder / "places" / f"{value}-{judge}-{digest(msgspec.json.encode(place))}.png"
+        target = kit.folder / "places" / f"{value}-{judge}-{content_hash(Place, place).hex()}.png"
         pitch = frame.pitch
         return marked(kit, frame, (place.x, place.y), place.across, target).map(
             lambda path: Finding(

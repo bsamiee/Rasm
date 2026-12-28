@@ -10,8 +10,6 @@ from expression import Ok, Option
 from expression.collections import Block, seq
 
 from rasm.addons.lifecycle.identity import Identity
-from rasm.datablocks.ids.blocks import tracked
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written
 from rasm.nodes.graphs.topology import NodeGroup
@@ -22,6 +20,8 @@ from rasm.nodes.trees.layout import LOCATION
 from rasm.nodes.trees.links import endpoints, links_of, preserve_links, reconcile_links, SocketAddress
 from rasm.nodes.trees.reconciliation import install_group, valued
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
+from rasm.records.transactions import remove_on_exit
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -34,7 +34,7 @@ def inserted(
     identity: Identity,
     *,
     gap: float = 80.0,
-    inputs: Mapping[Key, Value] = MappingProxyType({}),
+    inputs: Mapping[Identifier, Value] = MappingProxyType({}),
     source_output: str | int | None = None,
     group_input: str | int | None = None,
     group_output: str | int | None = None,
@@ -90,7 +90,7 @@ def inserted(
     def install(kind: type[bpy.types.Node]) -> Outcome[bpy.types.Node]:
         def attach(owned: bpy.types.NodeTree, rollback: ExitStack) -> Outcome[bpy.types.Node]:
             rollback.callback(reselected)
-            return tracked(rollback, tree.nodes.remove, created(tree, kind)).bind(partial(spliced, owned, rollback))
+            return remove_on_exit(rollback, tree.nodes.remove, created(tree, kind)).bind(partial(spliced, owned, rollback))
 
         return install_group(group, namespace, use=attach)
 

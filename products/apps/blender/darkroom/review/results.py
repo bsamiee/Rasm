@@ -14,13 +14,17 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.datablocks.rna.properties import annotated
 from rasm.editors.drawing.fonts import Align
+from rasm.editors.drawing.handlers import Overlay, Signal
 from rasm.editors.drawing.image_transfer import ColorTransfer, image_transfer
 from rasm.editors.drawing.programs import programs
+from rasm.editors.images.compare import Mode
 from rasm.editors.images.render_viewer import render_viewer_image
-from rasm.editors.layout.containers import even
+from rasm.editors.images.views import coverage, draw_masks, image_editor, overlaid, RenderView, RESULT
+from rasm.editors.resources.icons import Icon
+from rasm.editors.resources.textures import image_texture, Texture, uploaded
 from rasm.editors.resources.theme import Color, Metrics
+from rasm.image_data.color.views import working_space
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Empty, Operator
@@ -33,22 +37,18 @@ from rasm.addons.registration.declarations import Acquisitions, Declaration
 from rasm.addons.registration.resources import Resource
 from rasm.addons.settings.attachments import Attachment
 from rasm.compositing.color.displays import scene_view
-from rasm.datablocks.ids.references import Handle
-from rasm.datablocks.rna.edits import assigned
-from rasm.datablocks.rna.enums import enum_choices
-from rasm.datablocks.rna.paths import rooted
-from rasm.editors.drawing.handlers import Overlay, Signal
+from rasm.datablocks.ids.references import IdReference
+from rasm.datablocks.rna.definitions import annotated
+from rasm.datablocks.rna.enums import enum_items
+from rasm.datablocks.rna.structs import context_member
+from rasm.datablocks.rna.writes import assigned
 from rasm.editors.elements.menus import Append
 from rasm.editors.elements.panels import Beside, Panel
-from rasm.editors.images.compare import Mode
-from rasm.editors.images.views import coverage, draw_masks, image_editor, overlaid, RenderView, RESULT
+from rasm.editors.layout.containers import even
 from rasm.editors.layout.controls import Property
 from rasm.editors.layout.members import Member
 from rasm.editors.layout.rows import Layout, native_row
 from rasm.editors.layout.sections import Section
-from rasm.editors.resources.icons import Icon
-from rasm.editors.resources.textures import image_texture, Texture, uploaded
-from rasm.image_data.color.views import working_space
 from rasm.rasters.analysis.metering import ClippedCounts, Samples
 from rasm.rasters.analysis.scopes import Clipping, StopHistogram
 from rasm.rasters.color.viewing import converted_image, DisplayView
@@ -73,7 +73,7 @@ SIGNAL: Final = Resource[Signal](made=lambda _identity: nullcontext(Signal()))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type SlotKey = tuple[Handle[bpy.types.Scene], str]
+type SlotKey = tuple[IdReference[bpy.types.Scene], str]
 
 
 class Charted(bpy.types.PropertyGroup):
@@ -86,7 +86,7 @@ class Charted(bpy.types.PropertyGroup):
     low: Annotated[bool, bpy.props.BoolProperty(name="Low Clip", description="Tint pixels at the written file's lowest code")]
     high: Annotated[bool, bpy.props.BoolProperty(name="High Clip", description="Tint pixels at the written file's highest code")]
     loupe: Annotated[bool, bpy.props.BoolProperty(name="Loupe", description="Circular pixel loupe at the cursor in the Image Editor")]
-    loupe_zoom: Annotated[str, bpy.props.EnumProperty(name="Loupe Zoom", description="Pixel magnification inside the cursor loupe", items=enum_choices(LoupeZoom))]
+    loupe_zoom: Annotated[str, bpy.props.EnumProperty(name="Loupe Zoom", description="Pixel magnification inside the cursor loupe", items=enum_items(LoupeZoom))]
 
 
 class CapturedFrame(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
@@ -300,7 +300,7 @@ class FrameCharts(msgspec.Struct, frozen=True, kw_only=True):
 
 def shown_slot(scene: bpy.types.Scene, space: bpy.types.SpaceImageEditor) -> SlotKey | None:
     """The scene-owned Render Result and slot displayed by the editor."""
-    return displayed_slot(scene, space).map(lambda slot: (Handle.of(slot[0]), slot[2])).to_optional()
+    return displayed_slot(scene, space).map(lambda slot: (IdReference.of(slot[0]), slot[2])).to_optional()
 
 
 def stop_contour_mask(samples: Samples, covered: NDArray[numpy.bool], /) -> NDArray[numpy.float32]:
@@ -350,7 +350,7 @@ def cycle_loupe(call: Call[Empty]) -> Outcome[Answer]:
 
         return assigned(held, {("loupe",): bool(following), ("loupe_zoom",): zoom.name}).bind(lambda _: SIGNAL[call.identity].fired()).map(redrawn)
 
-    return rooted(bpy.types.Screen, call.context).bind(lambda screen: FrameCharts.switches.read(call.identity, screen).bind(partial(cycled, screen)))
+    return context_member(call.context, bpy.types.Screen).bind(lambda screen: FrameCharts.switches.read(call.identity, screen).bind(partial(cycled, screen)))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

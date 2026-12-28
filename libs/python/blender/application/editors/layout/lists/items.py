@@ -10,22 +10,22 @@ from bl_ui import UI_MT_list_item_context_menu
 import bpy
 from expression import Error, NOTHING, Nothing, Ok, Option, option, Some, try_downcast
 from expression.collections import seq
-from rasm.addons.input.gestures import Gesture
-from rasm.datablocks.rna.properties import annotated, replaced_keywords
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Empty, Operator
 from rasm.addons.commands.placements import Placement
 from rasm.addons.commands.results import Answer, Done
+from rasm.addons.input.gestures import Gesture
 from rasm.addons.input.modal import Modal
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.acquisitions import Classes, hook_draw, Tier
 from rasm.addons.registration.declarations import acquired_rows, Acquisitions, Declaration
 from rasm.addons.registration.forms import Callbacks, pointed
 from rasm.addons.settings.attachments import Attached, Attachment
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.operators import Operation
-from rasm.datablocks.rna.paths import context_path, Native, rna, Struct
+from rasm.datablocks.operators import OperatorFunction
+from rasm.datablocks.rna.definitions import annotated, replaced_keywords
+from rasm.datablocks.rna.paths import rna
+from rasm.datablocks.rna.structs import BpyStruct, path_from_context, RnaOwner
 from rasm.editors.layout.buttons import draw_button, operator_button
 from rasm.editors.layout.controls import Property
 from rasm.editors.layout.lists.drag import active_key, drag_began, Move, supports_dragging
@@ -34,16 +34,17 @@ from rasm.editors.layout.lists.selection import list_instance, picked_item, read
 from rasm.editors.layout.members import At, Member, ResolvedMember
 from rasm.editors.layout.rows import ConditionalRow, FUNCTIONS, joined_draws, Keywords, realized, RowContent, RowDraw
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Selection = tuple[Member[type[Struct]], Option[ResolvedMember]]
+type Selection = tuple[Member[type[BpyStruct]], Option[ResolvedMember]]
 
 
-class ItemList[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup, Item: Struct = Struct](ConditionalRow, frozen=True, kw_only=True):
+class ItemList[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup, Item: BpyStruct = BpyStruct](ConditionalRow, frozen=True, kw_only=True):
     """Draws a host collection with region-owned selection when `active` is omitted."""
 
-    key: Key
+    key: Identifier
     collection: Member
     active: Option[Member] = NOTHING
     attachment: Option[Attachment[G]] = NOTHING
@@ -66,13 +67,13 @@ class ItemList[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup, Item: Struc
         return (*self.cells, *self.side, *self.absent, *self.menu)
 
     @property
-    def _drag_key(self) -> Key:
+    def _drag_key(self) -> Identifier:
         """Key of the drag operator."""
         return f"{self.key}_drag"
 
     # --- [SELECTION]
 
-    def picked(self, identity: Identity) -> Outcome[Callable[[Struct, bpy.types.Context], tuple[Struct, ...]]]:
+    def picked(self, identity: Identity) -> Outcome[Callable[[BpyStruct, bpy.types.Context], tuple[BpyStruct, ...]]]:
         """Reads the selected item at the drawing holder."""
         name = identity.name(bpy.types.UIList, self.key)
 
@@ -93,14 +94,14 @@ class ItemList[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup, Item: Struc
     def _resolved(self, identity: Identity) -> Outcome[tuple[ResolvedMember[bpy.types.CollectionProperty], Option[Selection]]]:
         """Resolves the collection and any bound selection members."""
 
-        def resolved(listing: Member[type[Struct]], pointing: Option[Member[type[Struct]]]) -> Outcome[tuple[ResolvedMember[bpy.types.CollectionProperty], Option[Selection]]]:
+        def resolved(listing: Member[type[BpyStruct]], pointing: Option[Member[type[BpyStruct]]]) -> Outcome[tuple[ResolvedMember[bpy.types.CollectionProperty], Option[Selection]]]:
             selection = pointing.map(lambda member: member.resolved().map(lambda bound: Some(self._index(identity, listing, member, bound)))).default_value(Ok(NOTHING))
             return combined(listing.resolved(bpy.types.CollectionProperty), selection).outcome
 
-        pointing: Outcome[Option[Member[type[Struct]]]] = self.active.map(lambda member: member.located(identity).map(Some)).default_value(Ok(NOTHING))
+        pointing: Outcome[Option[Member[type[BpyStruct]]]] = self.active.map(lambda member: member.located(identity).map(Some)).default_value(Ok(NOTHING))
         return combined(self.collection.located(identity), pointing).bind(resolved)
 
-    def _index(self, identity: Identity, listing: Member[type[Struct]], pointing: Member[type[Struct]], bound: ResolvedMember) -> Selection:
+    def _index(self, identity: Identity, listing: Member[type[BpyStruct]], pointing: Member[type[BpyStruct]], bound: ResolvedMember) -> Selection:
         """Uses an integer member directly and gives pointer selection a native index property."""
         if isinstance(bound.descriptor.prop, bpy.types.IntProperty):
             return pointing, NOTHING
@@ -145,14 +146,14 @@ class ItemList[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup, Item: Struc
         side: RowDraw,
         absent: RowDraw,
         layout: bpy.types.UILayout,
-        holder: Struct,
+        holder: BpyStruct,
         context: bpy.types.Context,
     ) -> None:
         """Draws the list and its controls over the live collection."""
 
-        def shown(listing: At, active: tuple[Native | None, str]) -> None:
+        def shown(listing: At, active: tuple[RnaOwner | None, str]) -> None:
             paths = (
-                tuple(path for owner, member in (listing, active) if owner is not None for path in context_path(owner, member).to_list())
+                tuple(path for owner, member in (listing, active) if owner is not None for path in path_from_context(owner, member).to_list())
                 if collection.descriptor.prop.is_runtime and self.move.is_none()
                 else ()
             )
@@ -250,10 +251,10 @@ class ItemList[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup, Item: Struc
                 ui: bpy.types.UIList,
                 context: bpy.types.Context,
                 layout: bpy.types.UILayout,
-                data: Struct,
+                data: BpyStruct,
                 item: Item,
                 icon: int,
-                active_data: Struct | None,
+                active_data: BpyStruct | None,
                 active_property: str,
                 index: int = 0,
                 _flt_flag: int = 0,
@@ -275,7 +276,7 @@ class ItemList[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup, Item: Struc
                     case Nothing():
                         pass
 
-            def filter_items(ui: bpy.types.UIList, context: bpy.types.Context, data: Struct, propname: str) -> tuple[list[int], list[int]]:
+            def filter_items(ui: bpy.types.UIList, context: bpy.types.Context, data: BpyStruct, propname: str) -> tuple[list[int], list[int]]:
                 items: bpy.types.bpy_prop_collection[Item] = getattr(data, propname)
                 flags = [identity.telemetry.settled(held).default_value(ui.bitflag_item_never_show) for held in filter_flags(self.where, label, context, ui, items)]
                 match order, label:
@@ -331,7 +332,7 @@ def entry_buttons(identity: Identity, column: bpy.types.UILayout, items: str, in
     """Draws stock add, remove, menu, and move buttons beside a bound list."""
     values = {"list_path": items, "active_index_path": index}
 
-    def button(layout: bpy.types.UILayout, operation: Operation, icon: str, **properties: str) -> None:
+    def button(layout: bpy.types.UILayout, operation: OperatorFunction, icon: str, **properties: str) -> None:
         identity.telemetry.faulted(operator_button(layout, identity, Placement(operation, values | properties), {"text": "", "icon": icon}))
 
     def insertion() -> None:
@@ -376,7 +377,7 @@ def draw_list_menu(name: str, draw: RowDraw, menu: UI_MT_list_item_context_menu,
     )
 
 
-def draw_grouped[T: bpy.types.PropertyGroup](attached: Attached[T], draw: RowDraw, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
+def draw_grouped[T: bpy.types.PropertyGroup](attached: Attached[T], draw: RowDraw, layout: bpy.types.UILayout, holder: BpyStruct, context: bpy.types.Context) -> None:
     """Draws over the item's attached group."""
     draw(layout, getattr(holder, attached.name), context)
 

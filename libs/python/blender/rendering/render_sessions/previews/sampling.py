@@ -11,8 +11,8 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.addons.lifecycle.identity import Identity
-from rasm.datablocks.evaluation.depsgraph import SceneSample
-from rasm.datablocks.ids.references import Handle
+from rasm.datablocks.evaluation.depsgraph import SceneFrame
+from rasm.datablocks.ids.references import IdReference
 from rasm.rasters.color.viewing import DisplayView
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.hashes import ContentHash
@@ -26,10 +26,10 @@ from rasm.render_sessions.previews.runtime import PreviewScene
 class Sampling:
     """Ordered compositor inputs at a captured scene position and OCIO context."""
 
-    scene: Handle[bpy.types.Scene]
+    scene: IdReference[bpy.types.Scene]
     entries: tuple[tuple[str, Option[ContentHash]], ...]
     view: Option[DisplayView]
-    frame: SceneSample
+    frame: SceneFrame
     timing: tuple[int, float, int, int]
     config_key: str
     config: PyOpenColorIO.Config = field(compare=False, repr=False)
@@ -39,10 +39,10 @@ class Sampling:
         """Returns the sampling of the entries at the scene's current frame, faulting where an entry's content fails to capture."""
         return content_fingerprint(entries).map(
             lambda content: cls(
-                scene=Handle.of(scene),
+                scene=IdReference.of(scene),
                 entries=tuple(zip((entry.name for entry in entries), content, strict=True)),
                 view=view,
-                frame=SceneSample.of(scene),
+                frame=SceneFrame.of(scene),
                 timing=cls.clock(scene),
                 config_key=config.getCacheID(config.getCurrentContext()),
                 config=config,

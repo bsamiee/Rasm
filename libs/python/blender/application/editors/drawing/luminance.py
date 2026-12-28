@@ -11,13 +11,13 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 from rasm.editors.drawing.programs import programs, quad_batch
-from rasm.editors.drawing.state import blended, depth_tested
+from rasm.editors.resources.textures import ensure_gpu
 
 from rasm.addons.registration.resources import Resource
-from rasm.datablocks.errors import HostReason
+from rasm.datablocks.errors import BlenderReason
 from rasm.editors.drawing.framebuffer import captured, pixel_frame
 from rasm.editors.drawing.offscreen import Offscreen, OffscreenPool
-from rasm.editors.resources.textures import ensure_gpu
+from rasm.editors.drawing.state import blended, depth_tested
 from rasm.records.faults import Fault, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -113,7 +113,7 @@ class LuminanceReducer:
                 gpu.shader.unbind()
             counts = numpy.asarray(ssbo.read(), dtype=numpy.uint8).view(numpy.uint32)
         except (RuntimeError, ValueError, BufferError) as error:
-            return Error(Fault.of(HostReason.REFUSED, "gpu.compute.dispatch", error))
+            return Error(Fault.of(BlenderReason.REFUSED, "gpu.compute.dispatch", error))
         return Ok((counts[: self._bins], counts[self._bins : 2 * self._bins] if middle is not None else None))
 
     def _reduce_fallback(
@@ -145,7 +145,7 @@ class LuminanceReducer:
                     quad.draw(shader)
                     pixels = captured(surface.bounds, data=reusable)
             except (RuntimeError, ValueError, TypeError) as error:
-                return Error(Fault.of(HostReason.REFUSED, type(self), error))
+                return Error(Fault.of(BlenderReason.REFUSED, type(self), error))
             return pixels.map(reduced)
 
         return self._fallback.using(surface, sampled, readback=True)

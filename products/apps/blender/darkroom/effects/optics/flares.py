@@ -10,36 +10,36 @@ from typing import Annotated, Final, override
 import bpy
 from expression import Ok, Option, Some
 import msgspec
-from rasm.compositing.operations.coordinates import dimensions
-from rasm.compositing.operations.filters import glare, highlight, HIGHLIGHTS
-from rasm.compositing.operations.optics import Sighted
-from rasm.compositing.operations.shapes import coverage
-from rasm.nodes.expressions.array_api import EXPRESSIONS
-from rasm.nodes.expressions.choices import switched
-from rasm.nodes.expressions.regions import repeat_zone
-from rasm.nodes.expressions.terms import Expr, math, mixed, rotated, Scalar, vector, xyz
-from rasm.nodes.interfaces.ports import Socket
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import captured, chosen, entry_input, path_key, valued
 from rasm.compositing.effects.installation import CompositorEffect, depth_precise
 from rasm.compositing.effects.records import CompositorRecord
+from rasm.compositing.operations.coordinates import dimensions
 from rasm.compositing.operations.emission import Emission, emission, emitted, emitter, Gradient, Tint
+from rasm.compositing.operations.filters import glare, highlight, HIGHLIGHTS
 from rasm.compositing.operations.motion import CLOCK, Clock, clocked, hashed, SEED
+from rasm.compositing.operations.optics import Sighted
 from rasm.compositing.operations.procedural import bases, Basis, Perlin, textured
-from rasm.datablocks.ids.marks import Key
+from rasm.compositing.operations.shapes import coverage
 from rasm.datablocks.rna.conditions import Present
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.nodes.controls.ramps import Ramp, Stop
+from rasm.nodes.expressions.array_api import EXPRESSIONS
+from rasm.nodes.expressions.choices import switched
+from rasm.nodes.expressions.regions import repeat_zone
+from rasm.nodes.expressions.terms import Expr, math, mixed, rotated, Scalar, vector, xyz
 from rasm.nodes.expressions.textures import Noise
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
+from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.stock import StockInput
 from rasm.rasters.geometry.apertures import Aperture
 from rasm.rasters.geometry.lenses import fringed
 from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import accumulated, combined, Outcome
+from rasm.records.fields import Identifier
 from rasm.render_outputs.view_layers.passes import PassRequest
 from rasm.scene_editing.cameras.settings import camera_type
 
@@ -47,8 +47,8 @@ from rasm.scene_editing.cameras.settings import camera_type
 
 # --- [SOURCES]
 
-LIGHT: Final[Key] = "emission"
-STREAKS: Final[Key] = "basis"
+LIGHT: Final[Identifier] = "emission"
+STREAKS: Final[Identifier] = "basis"
 POSITION: Final = Socket(key="position", kind=bpy.types.NodeSocketVector2D, description="Source in frame fractions", default_value=(0.3, 0.6))
 BOUND: Final = Socket(key="object", kind=bpy.types.NodeSocketObject, description="Bound scene object")
 OCCLUSION: Final = Socket(key="occlusion", kind=bpy.types.NodeSocketBool, description="Nearer surfaces hide source", default_value=True)

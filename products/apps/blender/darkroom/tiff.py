@@ -7,15 +7,15 @@ from typing import Annotated, Final
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import seq
-from rasm.editors.layout.containers import aligned
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.file_browser import Open
 from rasm.addons.commands.operators import Empty, Operator
 from rasm.addons.commands.results import Answer, Done, Unchanged
 from rasm.addons.settings.attachments import Attachment
-from rasm.datablocks.rna.paths import PropertyRows, rooted, Struct
+from rasm.datablocks.rna.structs import BpyStruct, context_member, PropertyCollection
 from rasm.editors.layout.buttons import OperatorButton
+from rasm.editors.layout.containers import aligned
 from rasm.editors.layout.controls import Collapsible
 from rasm.editors.layout.lists.items import ItemList
 from rasm.editors.layout.members import Member
@@ -44,13 +44,13 @@ class TiffInspection(bpy.types.PropertyGroup):
     """Scene state holding the inspected layered TIFF path and its read layer names."""
 
     filepath: Annotated[str, bpy.props.StringProperty(name="Layered TIFF", description="Layered TIFF path to inspect for Photoshop layer names", subtype="FILE_PATH")]
-    layers: Annotated[PropertyRows[TiffLayerRow], bpy.props.CollectionProperty(type=TiffLayerRow, name="Layers", description="Layer names read from the inspected TIFF")]
+    layers: Annotated[PropertyCollection[TiffLayerRow], bpy.props.CollectionProperty(type=TiffLayerRow, name="Layers", description="Layer names read from the inspected TIFF")]
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def included(layout: bpy.types.UILayout, item: Struct, _context: bpy.types.Context) -> None:
+def included(layout: bpy.types.UILayout, item: BpyStruct, _context: bpy.types.Context) -> None:
     layout.prop(item, "included", text="")
 
 
@@ -76,7 +76,7 @@ def inspected(call: Call[Empty], selected: Option[Path] = NOTHING, /) -> Outcome
             .bind(lambda path: Document.layer_names(path).map(partial(replaced, path)))
         )
 
-    return rooted(bpy.types.Scene, call.context).bind(lambda scene: TIFF_INSPECTION.read(call.identity, scene).bind(partial(read, scene)))
+    return context_member(call.context, bpy.types.Scene).bind(lambda scene: TIFF_INSPECTION.read(call.identity, scene).bind(partial(read, scene)))
 
 
 @Operator.of(Empty, invoke=Some(Open[Empty](extensions=lambda _: TIFF_EXTENSIONS)), icon=Some("FILE_FOLDER"), options=frozenset())

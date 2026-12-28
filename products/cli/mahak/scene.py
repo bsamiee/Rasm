@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import ctypes
 from functools import lru_cache
+import hashlib
 from itertools import starmap
 import math
 from pathlib import Path
@@ -16,9 +17,8 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.datablocks.rna.edits import assigned
-from rasm.datablocks.rna.paths import resolve_path
-from rasm.mahak.evidence import digest
+from rasm.datablocks.rna.structs import resolve_path
+from rasm.datablocks.rna.writes import assigned
 from rasm.mahak.rendering.drawings import Job, Relief, Report
 from rasm.mahak.views.frames import Frame
 from rasm.mahak.views.lights import Lamp, Light, Rig
@@ -61,7 +61,7 @@ class Plate(msgspec.Struct, frozen=True):
         library.texels_formed.argtypes = (ctypes.c_void_p, ctypes.c_uint, ctypes.c_float, ctypes.c_void_p)
         library.texels_formed.restype = None
         listing = msgspec.json.decode((directory / "channels.json").read_bytes(), type=Listing)
-        return cls(library, listing, ctypes.c_uint.in_dll(library, "sample_lanes").value, digest(path))
+        return cls(library, listing, ctypes.c_uint.in_dll(library, "sample_lanes").value, hashlib.sha256(path.read_bytes()).hexdigest()[:24])
 
     def formed(self, points: NDArray[numpy.float32 | numpy.float64], width: float, /) -> Plane:
         """Evaluates the texel of `width` meters around each of `(count, 2)` points in meters, one row of lanes a point."""

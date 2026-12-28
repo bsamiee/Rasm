@@ -9,11 +9,12 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
-from scipy import ndimage
+from scipy import fft, ndimage
 from scipy.special import ndtri
 from scipy.stats import rankdata
 
-from rasm.rasters.files.buffers import Depth, native_blue_noise, pixels
+from rasm.rasters.files.buffers import by_rows, Depth, native_blue_noise, pixels
+from rasm.rasters.geometry.arithmetic import ARRAYS, gaussian
 from rasm.records.faults import Outcome
 from rasm.records.hashes import content_hash, ContentHash
 
@@ -31,7 +32,7 @@ type Seed = Annotated[int, msgspec.Meta(ge=0, le=SEED_BOUND)]
 
 
 class Specks(msgspec.Struct, frozen=True, kw_only=True):
-    """Seeded front-element dirt coverage with a 1/f spectrum."""
+    """Front-element dirt with a 1/f spectrum, one pattern in frame shares per seed. A larger picture adds only finer detail to it."""
 
     coverage: Annotated[float, msgspec.Meta(ge=0.01, le=1.0)] = 0.2
     scale: Annotated[float, msgspec.Meta(ge=0.001, le=0.5)] = 0.05
@@ -39,12 +40,25 @@ class Specks(msgspec.Struct, frozen=True, kw_only=True):
 
     def field(self, size: tuple[int, int]) -> NDArray[numpy.float32]:
         """Returns float32 dirt coverage, zero on clean lens, at positive frame extent (height, width)."""
-        height, width = (max(2, extent) for extent in size)
-        frequency = numpy.hypot(numpy.fft.fftfreq(height)[:, None], numpy.fft.rfftfreq(width)[None, :])
-        noise = rng(content_hash(Specks), self.seed).standard_normal((height, width), dtype=numpy.float32)
-        smudge = numpy.fft.irfft2(numpy.fft.rfft2(noise) / numpy.hypot(frequency, 1.0 / (self.scale * max(size))), s=(height, width), axes=(-2, -1))
-        floor = numpy.quantile(smudge, 1.0 - self.coverage)
-        return numpy.asarray(numpy.clip((smudge - floor) / (smudge.max() - floor), 0.0, 1.0)[: size[0], : size[1]], dtype=numpy.float32)
+        height, width = size
+        waves = numpy.arange((width - 1) // 2 + 1)
+        steepest = (height - 1) // 2
+        spectrum = numpy.zeros((height, width // 2 + 1), dtype=numpy.complex64)
+
+        def draw(rows: "slice[int, int, None]") -> None:
+            """Draws each wave by its count of cycles over the frame, its phase at the first pixel's center."""
+            down = numpy.arange(rows.start, rows.stop)[:, None] - steepest
+            keys = numpy.stack(numpy.broadcast_arrays(down, waves), axis=-1).reshape(-1, 2)
+            real, imaginary = gaussian(*uniforms(keys, stream(Specks), 2, seed=self.seed).T, ARRAYS)
+            fall, across = down / height, waves / width
+            gain = numpy.exp(1j * math.pi * (fall + across)) / numpy.hypot(numpy.hypot(fall, across) * max(size), 1.0 / self.scale)
+            spectrum[down[:, 0], : waves.size] = (real + 1j * imaginary).reshape(gain.shape) * gain
+
+        by_rows(draw, 2 * steepest + 1, 8 * waves.size)
+        spectrum[0, 0] = 0.0
+        smudge = fft.irfft2(spectrum, s=size, norm="forward", workers=-1)
+        floor, peak = numpy.quantile(smudge, (1.0 - self.coverage, 1.0 - self.coverage / 1000.0))
+        return numpy.asarray(numpy.clip((smudge - floor) / (peak - floor), 0.0, 1.0) if peak > floor else numpy.zeros(size), dtype=numpy.float32)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

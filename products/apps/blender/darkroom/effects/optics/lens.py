@@ -13,15 +13,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.compositing.operations.coordinates import Border, BORDERS, extended, shorter
-from rasm.compositing.operations.filters import convolve_psf
-from rasm.compositing.operations.optics import chief_ray, confusion, IRIS, iris, radial
-from rasm.compositing.operations.shapes import box, ellipse, turned
-from rasm.nodes.expressions.array_api import EXPRESSIONS
-from rasm.nodes.expressions.choices import switched, where
-from rasm.nodes.expressions.terms import Component, Expr, math, mixed, rgba, vector
-from rasm.nodes.interfaces.ports import Socket
-from rasm.rasters.geometry.arithmetic import ARRAYS
+from rasm.image_data.sources.tags import Tag
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.file_browser import Save
@@ -35,24 +27,31 @@ from rasm.compositing.effects.holds import Holds
 from rasm.compositing.effects.inputs import captured, chosen, entered, path_key, value, valued
 from rasm.compositing.effects.installation import CompositorEffect, depth_precise
 from rasm.compositing.effects.records import CompositorRecord, Mix
+from rasm.compositing.operations.coordinates import Border, BORDERS, extended, shorter
+from rasm.compositing.operations.filters import convolve_psf
 from rasm.compositing.operations.masks import BOX_ITEM, edge, ELLIPSE_ITEM, SHAPE
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.ids.ownership import Ownership, Saved
-from rasm.datablocks.rna.paths import rooted
+from rasm.compositing.operations.optics import chief_ray, confusion, IRIS, iris, radial
+from rasm.compositing.operations.shapes import box, ellipse, turned
+from rasm.datablocks.ids.ownership import Ownership, Persistence
+from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.image_data.sources.tags import Tag
 from rasm.nodes.controls.images import Generated
+from rasm.nodes.expressions.array_api import EXPRESSIONS
+from rasm.nodes.expressions.choices import switched, where
+from rasm.nodes.expressions.terms import Component, Expr, math, mixed, rgba, vector
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
+from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import item_key
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.geometry.apertures import Aperture
+from rasm.rasters.geometry.arithmetic import ARRAYS
 from rasm.rasters.geometry.frames import Raster, StMap
 from rasm.rasters.geometry.lenses import Radial
 from rasm.records.faults import combined, Fault, Outcome, Reason
-from rasm.records.fields import NonNegative
+from rasm.records.fields import Identifier, NonNegative
 from rasm.records.hashes import content_hash
 from rasm.render_outputs.framing.overscan import FrameSize
 from rasm.render_outputs.framing.regions import Whole
@@ -77,7 +76,7 @@ FOCI: Final = Interface(panels=(DEPTH_OF_FIELD, RADIAL, TILT_SHIFT))
 FOCUS: Final = Socket(key="focus", kind=bpy.types.NodeSocketMenu, description="Bokeh size source", default_value=DEPTH_OF_FIELD.title, items=FOCI.menu.items)
 MAX_BLUR: Final = Socket(key="max_blur", kind=bpy.types.NodeSocketFloat, description="Largest bokeh radius", min_value=0.0, default_value=0.02)
 FRINGE: Final = Socket(key="fringe", kind=bpy.types.NodeSocketFloat, description="Bokeh rim color shift, toward blue above 0", min_value=-1.0, max_value=1.0)
-PSF_KERNELS: Final = Ownership(kind=bpy.types.Image, key="aperture_psf_kernel", saved=Saved.USED)
+PSF_KERNELS: Final = Ownership(kind=bpy.types.Image, key="aperture_psf_kernel", persistence=Persistence.USED)
 PSF_MIX: Final = Socket(key="mix", kind=bpy.types.NodeSocketFloatFactor, description="Aperture PSF mix share", default_value=1.0)
 
 # --- [DISTORTION]
@@ -267,8 +266,8 @@ def match_camera_iris(call: Call[Named]) -> Outcome[Answer]:
     def copied(camera: tuple[str, bpy.types.CameraDOFSettings], entry: bpy.types.SceneCompositorEffect) -> Outcome[Answer]:
         name, dof = camera
         stop, blades = dof.aperture_fstop, dof.aperture_blades
-        common: dict[Key, Value] = {FOCUS.key: DEPTH_OF_FIELD.title, path_key(DEPTH_OF_FIELD, F_STOP): stop, iris_key(Aperture.rotation): dof.aperture_rotation}
-        outline: dict[Key, Value] = {iris_key(Aperture.roundness): 1.0} if blades == 0 else {iris_key(Aperture.blades): blades, iris_key(Aperture.roundness): 0.0}
+        common: dict[Identifier, Value] = {FOCUS.key: DEPTH_OF_FIELD.title, path_key(DEPTH_OF_FIELD, F_STOP): stop, iris_key(Aperture.rotation): dof.aperture_rotation}
+        outline: dict[Identifier, Value] = {iris_key(Aperture.roundness): 1.0} if blades == 0 else {iris_key(Aperture.blades): blades, iris_key(Aperture.roundness): 0.0}
         written = entered(call.identity, entry, common | outline) if stop > 0.0 else Error(Fault.of(Reason.OUTSIDE, F_STOP.key, stop, member="positive f-numbers"))
         return written.map(lambda changed: Done(notes=(("INFO", f"Copied f-stop and iris from {name}"),)) if changed else Unchanged(reason=f"{entry.name} matches {name} f-stop and iris"))
 
@@ -278,7 +277,7 @@ def match_camera_iris(call: Call[Named]) -> Outcome[Answer]:
         )
         return combined(camera.to_result_with(partial(Fault.of, Reason.ABSENT, scene, member="camera")), defocus.named(call.identity, scene, call.properties.name)).bind(copied)
 
-    return rooted(bpy.types.Scene, call.context).bind(matched)
+    return context_member(call.context, bpy.types.Scene).bind(matched)
 
 
 def export_st_map(call: Call[Named]) -> Outcome[Done]:
@@ -299,7 +298,7 @@ def export_st_map(call: Call[Named]) -> Outcome[Done]:
         plane = StMap.bake(*size, mapping, (border.wrap, border.wrap), source_size=size).plane
         return ImageFile(pixels=plane, colorspace=PyOpenColorIO.ROLE_DATA).written(call.paths[0], Storage(), {}, PyOpenColorIO.GetCurrentConfig()).map(lambda path: Done.wrote((path,)))
 
-    def read(values: Mapping[Key, Value]) -> Outcome[tuple[float, bool, Direction, Border]]:
+    def read(values: Mapping[Identifier, Value]) -> Outcome[tuple[float, bool, Direction, Border]]:
         return combined(value(values, Coefficient, DISTORTION), value(values, bool, FIT), chosen(values, Direction, DIRECTION), chosen(values, Border, EXTENSION)).outcome
 
     def ready(scene: bpy.types.Scene) -> Outcome[Done]:
@@ -307,7 +306,7 @@ def export_st_map(call: Call[Named]) -> Outcome[Done]:
         framing = FrameSize().bound(call.identity).map(lambda framed: framed.read(scene, Some(Whole()))).bind(lambda found: found.rendered()).map(lambda found: found[0].rasters(found[0])[1])
         return combined(held, framing).bind(baked)
 
-    return rooted(bpy.types.Scene, call.context).bind(ready)
+    return context_member(call.context, bpy.types.Scene).bind(ready)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

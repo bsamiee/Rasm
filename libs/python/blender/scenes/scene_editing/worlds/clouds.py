@@ -16,10 +16,9 @@ from rasm.addons.commands.dialogs import Popup
 from rasm.addons.commands.operators import Operator
 from rasm.addons.commands.results import Done
 from rasm.addons.lifecycle.identity import Identity
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.blocks import retained
-from rasm.datablocks.ids.ownership import Ownership, Saved
-from rasm.datablocks.rna.paths import rooted
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.ids.ownership import Ownership, Persistence
+from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.units import length_scale
 from rasm.datablocks.rna.writes import written
 from rasm.nodes.expressions.lowering import lower_expressions
@@ -30,13 +29,14 @@ from rasm.nodes.interfaces.records import item_key
 from rasm.nodes.trees.editing import tree_of
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.records.faults import Fault, Outcome
+from rasm.records.transactions import commit
 from rasm.scene_editing.objects.creation import owned_object
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-CLOUD_OBJECT: Final = Ownership(kind=bpy.types.Object, key="cloud_layer", saved=Saved.USED, single=False)
-CLOUD_MESH: Final = Ownership(kind=bpy.types.Mesh, key=CLOUD_OBJECT.key, saved=Saved.USED, single=False)
-CLOUD_MATERIAL: Final = Ownership(kind=bpy.types.Material, key=CLOUD_OBJECT.key, saved=Saved.USED, single=False)
+CLOUD_OBJECT: Final = Ownership(kind=bpy.types.Object, key="cloud_layer", persistence=Persistence.USED, single=False)
+CLOUD_MESH: Final = Ownership(kind=bpy.types.Mesh, key=CLOUD_OBJECT.key, persistence=Persistence.USED, single=False)
+CLOUD_MATERIAL: Final = Ownership(kind=bpy.types.Material, key=CLOUD_OBJECT.key, persistence=Persistence.USED, single=False)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -136,14 +136,14 @@ def placed_cloud(scene: bpy.types.Scene, cloud: CloudLayer, identity: Identity, 
             bounds.to_mesh(mesh)
         return (
             catch(bpy.data.materials.new, exception=RuntimeError)(name)
-            .map_error(partial(Fault.of, HostReason.REFUSED, name))
-            .bind(lambda material: CLOUD_MATERIAL.owned(identity.manifest.id, material, of=Some(scene), filled=prepared, scope=Some(rollback)))
+            .map_error(partial(Fault.of, BlenderReason.REFUSED, name))
+            .bind(lambda material: CLOUD_MATERIAL.adopt(identity.manifest.id, material, source=Some(scene), filled=prepared, scope=Some(rollback)))
             .map(mesh.materials.append)
             .map(lambda _: mesh)
         )
 
     with ExitStack() as rollback:
-        return retained(
+        return commit(
             owned_object((CLOUD_OBJECT, CLOUD_MESH), name, partial(bpy.data.meshes.new, name), scene.collection, identity.manifest.id, of=Some(scene), scope=Some(rollback), seeded=meshed).bind(
                 lambda pair: written(pair[0], ("location",), tuple(component / meters_per_unit for component in cloud.center)).map(lambda _: pair[0])
             ),
@@ -155,7 +155,7 @@ def placed_cloud(scene: bpy.types.Scene, cloud: CloudLayer, identity: Identity, 
 @Operator.of(CloudLayer, invoke=Some(Popup[CloudLayer].dialog()))
 def cloud_place(call: Call[CloudLayer]) -> Outcome[Done]:
     """Adds an editable atmospheric cloud volume to the scene."""
-    return rooted(bpy.types.Scene, call.context).bind(lambda scene: placed_cloud(scene, call.properties, call.identity)).map(lambda _: Done())
+    return context_member(call.context, bpy.types.Scene).bind(lambda scene: placed_cloud(scene, call.properties, call.identity)).map(lambda _: Done())
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

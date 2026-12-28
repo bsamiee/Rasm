@@ -1,12 +1,15 @@
 """Compare captured or formed visual work with a reference and keep each study."""
 
+from collections.abc import AsyncIterable
 from contextlib import nullcontext
 from importlib import metadata
+from itertools import chain
 from pathlib import Path
 import sys
 from typing import Annotated, Final
 from uuid import uuid4
 
+import anyio
 from anyio import CapacityLimiter, run_process
 from cyclopts import App, config, Parameter
 from cyclopts.types import NonNegativeInt, PositiveFloat, PositiveInt
@@ -19,17 +22,38 @@ from rasm.mahak.judges import Judge
 from rasm.mahak.record import appended, Grade, recorded, standing
 from rasm.mahak.rounds import compare, Study
 from rasm.mahak.rubric.media import Medium
-from rasm.mahak.subjects import Design, mapped, Subject, subjects
+from rasm.mahak.subjects.catalog import Catalog, Subject
+from rasm.mahak.subjects.designs import Design
 from rasm.mahak.tasks import gathered
 from rasm.mahak.views.lights import Light
 from rasm.mahak.views.shots import View
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Name
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
 RECORD: Final = Path("tests/libs/cpp/graphics/materials/grades.jsonl")
-LIBRARY: Final = min(Path.home().glob("Library/CloudStorage/GoogleDrive-*/My Drive/03.Digital Asset Database/03.Design Assets/02.Texture Assets/02.PBR Textures"), default=Path())
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def written(outcomes: AsyncIterable[Outcome[object]] | None, /) -> int:
+    """Writes each result as one JSON line and each fault as one line of its own as they arrive, and answers 1 after a fault."""
+
+    async def lines(outcomes: AsyncIterable[Outcome[object]], /) -> int:
+        status = 0
+        async for outcome in outcomes:
+            match outcome:
+                case Ok(value):
+                    sys.stdout.buffer.write(msgspec.json.encode(value, enc_hook=str) + b"\n")
+                    sys.stdout.flush()
+                case Error(faults):
+                    sys.stderr.writelines(f"{fault.message}\n" for fault in faults)
+                    status = 1
+        return status
+
+    return 0 if outcomes is None else anyio.run(lines, outcomes)
+
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
@@ -38,6 +62,7 @@ _DISTRIBUTION: Final = metadata.distribution(__name__.rpartition(".")[0])
 app = App(
     name=_CONSOLE.name, help=_DISTRIBUTION.metadata["Summary"], version=_DISTRIBUTION.version, default_parameter=Parameter(negative=()), config=config.Env(f"{_CONSOLE.name.upper()}_", command=False)
 )
+app.command(f"{__name__.rpartition('.')[0]}.rendering.pictures:draw", help="Draw subjects square on at any width and light.", result_action=(written, "sys_exit"))
 
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
@@ -46,7 +71,8 @@ app = App(
 async def graded(
     *words: str,
     reference: str | None = None,
-    kind: Medium | None = None,
+    medium: Medium | None = None,
+    width: PositiveFloat | None = None,
     judges: Annotated[tuple[Judge, ...] | None, Parameter(consume_multiple=True)] = tuple(Judge),
     models: dict[str, str] | None = None,
     views: Annotated[tuple[View, ...], Parameter(consume_multiple=True)] = tuple(View),
@@ -55,7 +81,7 @@ async def graded(
     rate: PositiveFloat | None = None,
     sandboxes: PositiveInt = 48,
     pins: Annotated[tuple[Path, ...], Parameter(consume_multiple=True)] = (),
-    library: Path = LIBRARY,
+    library: Annotated[tuple[Path, ...], Parameter(consume_multiple=True)] = (),
     commit: str = "",
     seed: NonNegativeInt = 0,
     study: str | None = None,
@@ -64,9 +90,10 @@ async def graded(
     """Grades each subject, or lists the latest study of each subject and route.
 
     Args:
-        words: Subjects, material families, preset chains, design JSON, stills, clips, frame folders or capture manifests.
-        reference: One reference subject, such as a design, material maps, a still, a clip or a capture manifest.
-        kind: The category of a loose picture, clip or frame folder.
+        words: Stills, clips, folders of frames or material maps, capture manifests, comparison lists, titles of the library, preset chains or design JSON.
+        reference: What every word stands beside, in place of what each names itself.
+        medium: What loose pictures are graded as.
+        width: Meters across that loose pictures and map sets span where nothing states it.
         judges: Model families to ask, or none to prepare anonymous review packets.
         models: Explicit model for a family, for example --models.codex MODEL.
         views: Physical views to draw for both planned surfaces.
@@ -75,7 +102,7 @@ async def graded(
         rate: Frames per second of loose numbered sequences. Omit to retain their order without assuming a cadence.
         sandboxes: Concurrent Cycles drawing workers.
         pins: Files stating the versions a drawing worker runs, such as lock files, so its views are drawn again once they change.
-        library: Folder holding the titled reference map sets.
+        library: Folders holding references by title, each a map set or a folder with a `captures.json`.
         commit: Revision supplying the CPU-lowered shader source, using the working tree when omitted.
         seed: Controls the deterministic sampling of physical or pixel positions.
         study: Study to resume, using a fresh identifier when omitted.
@@ -88,16 +115,10 @@ async def graded(
     root = Path(checkout.stdout.decode().strip())
     book = (record or root / RECORD).resolve()
 
-    def opponent(held: tuple[Subject, ...], /) -> Outcome[Subject]:
-        match held:
-            case (only,):
-                return Ok(only)
-            case _:
-                return Error(Fault.of(Reason.INVALID, reference or "", member="one reference subject"))
+    catalog = Catalog(library=tuple(path.expanduser() for path in library), presets=True, medium=medium, width=width, rate=rate)
 
     async def shown(plan: Study, subject: Subject, chosen: Subject | None, /) -> bool:
-        beside = mapped(library, subject.title, subject.width).map(lambda maps: Subject(name=subject.title, token=subject.title, source=maps)) if chosen is None and subject.title else Ok(chosen)
-        outcome = await beside.abind(lambda real: compare(plan, subject, real))
+        outcome = await (catalog.opposite(subject) if chosen is None else Ok(chosen)).abind(lambda real: compare(plan, subject, real))
 
         def logged(grade: Grade, /) -> Outcome[Grade]:
             prior = next((held for held in reversed(plan.history) if held.study == grade.study and held.digest == grade.digest), None)
@@ -116,13 +137,15 @@ async def graded(
         return msgspec.convert({key: model.strip() for key, model in (models or {}).items()}, dict[Judge, Name])
 
     panel = catch(selected, exception=msgspec.ValidationError)().map_error(lambda error: Fault.of(Reason.INVALID, "models", error))
-    comparison = subjects(reference, library, rate=rate).bind(opponent) if reference is not None and words else Ok(None)
-    match recorded(book), accumulated(subjects(word, library, rate=rate) for word in words), panel, comparison:
-        case Ok(history), Ok(()), Ok(), Ok():
+    comparison = catalog.subject(reference) if reference is not None and words else Ok(None)
+    found = tuple(chain.from_iterable(map(catalog.subjects, words)))
+    sys.stderr.writelines(f"{fault.message}\n" for outcome in found if isinstance(outcome, Error) for fault in outcome.error)
+    match recorded(book), panel, comparison:
+        case Ok(history), Ok(), Ok() if not words:
             sys.stdout.writelines(f"{grade.line}\n" for grade in standing(history))
             return 0
-        case Ok(history), Ok(groups), Ok(selected_models), Ok(real):
-            work = tuple({(subject.token, subject.name, subject.kind): subject for group in groups for subject in group}.values())
+        case Ok(history), Ok(selected_models), Ok(real):
+            work = tuple({outcome.ok.word: outcome.ok for outcome in found if isinstance(outcome, Ok)}.values())
             owns_design = any(isinstance(subject.source, Design) for subject in (*work, real) if subject is not None)
             with shaders(root, commit) if owns_design else nullcontext() as source:
                 plan = Study(
@@ -133,14 +156,13 @@ async def graded(
                     lights=frozenset(lights),
                     pixels=pixels,
                     seed=seed,
-                    kind=kind,
                     identifier=study or uuid4().hex,
                     judges={judge: (selected_models.get(judge, judge.model), CapacityLimiter(4)) for judge in judges or ()},
                     history=history,
                     drawing=CapacityLimiter(sandboxes),
                 )
                 done = await gathered(*(shown(plan, subject, real) for subject in work))
-            return int(not all(done))
+            return int(not all(done) or any(isinstance(outcome, Error) for outcome in found))
         case refused:
             sys.stderr.writelines(f"{fault.message}\n" for outcome in refused if isinstance(outcome, Error) for fault in outcome.error)
             return 1

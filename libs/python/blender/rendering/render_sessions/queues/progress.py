@@ -16,10 +16,9 @@ from rasm.addons.registration.resources import Resource
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.files import RecordFile
 from rasm.render_jobs.queues.files import QueueFiles, RunFile
-from rasm.render_jobs.queues.progress import Liveness, Progress
+from rasm.render_jobs.queues.progress import Progress
 from rasm.render_jobs.workers.commands import HostCommands, RunCommand
 from rasm.render_jobs.workers.processes import terminate_child
-from rasm.render_jobs.workers.supervision import LocalMachine
 from rasm.render_jobs.workers.targets import JobFile, Renderon
 from rasm.render_sessions.queues.records import PrepareArguments, Refused, REFUSED_DECODER, Sent, SENT_DECODER
 
@@ -35,17 +34,19 @@ class Observed(msgspec.Struct, frozen=True, kw_only=True):
     active: bool = False
     refused: tuple[str, ...] = ()
 
+    def alive(self, stale: datetime.timedelta, now: datetime.datetime, /) -> bool:
+        """Whether a supervisor runs the queue, known by its lease on this machine and by its last heartbeat while it starts or runs elsewhere."""
+        return self.active or self.progress.filter(lambda held: now - held[1] < stale).is_some()
+
     def next(self, stale: datetime.timedelta, now: datetime.datetime, /) -> bool:
         """Whether another observation can discover work or a final receipt."""
         match self.sent, self.progress:
             case _, _ if self.refused:
                 return False
-            case Some(Sent(target=LocalMachine())), Some((progress, beat)):
-                return self.active or progress.phase(beat, now, stale, owned=False) is Liveness.ACTIVE
             case Some(Sent(target=Renderon())), _:
                 return False
-            case Some(Sent(target=JobFile())), Some((progress, _)):
-                return progress.ending is None
+            case Some(Sent(target=target)), Some((progress, _)):
+                return progress.ending is None and (isinstance(target, JobFile) or self.alive(stale, now))
             case _:
                 return True
 

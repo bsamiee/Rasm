@@ -10,13 +10,13 @@ from typing import TypeIs
 import bpy
 from expression import Error, Ok
 from expression.extra.result import catch
-from rasm.datablocks.rna.properties import annotated, group_target, subclass
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.acquisitions import Acquisition, Classes, each
 from rasm.addons.registration.forms import hosted, scoped_group_name
-from rasm.datablocks.errors import HostReason
+from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.operators import operator_type
+from rasm.datablocks.rna.definitions import annotated, annotated_subclass, group_target
 from rasm.records.faults import Fault, Outcome
 from rasm.records.traversal import reachable
 
@@ -67,7 +67,7 @@ def entered(
         scoped = scoped_group_name(identity, cls) if issubclass(cls, bpy.types.PropertyGroup) and not name.startswith(prefix) else name
         fields = {key: hosted(prop, remap=groups) for key, prop in annotations(cls).items()}
         declared = vars(cls).get("__annotations__", {})
-        target = subclass(cls, scoped, fields) if scoped != name or any(declared.get(key) is not prop for key, prop in fields.items()) else cls
+        target = annotated_subclass(cls, scoped, fields) if scoped != name or any(declared.get(key) is not prop for key, prop in fields.items()) else cls
         outcome = registered_class(stack, target, declaration=cls)
         if outcome.is_ok() and issubclass(cls, bpy.types.PropertyGroup) and issubclass(target, bpy.types.PropertyGroup):
             groups.update({cls: target, target: target})
@@ -87,7 +87,7 @@ def entered(
     graph = graphlib.TopologicalSorter({cls: dependencies(cls) for cls in reachable(classes, dependencies)})
     return (
         catch(tuple, exception=graphlib.CycleError)(graph.static_order())
-        .map_error(lambda error: Fault.of(HostReason.UNREGISTERED, ", ".join(cls.__name__ for cls in classes), error))
+        .map_error(lambda error: Fault.of(BlenderReason.UNREGISTERED, ", ".join(cls.__name__ for cls in classes), error))
         .bind(lambda order: each(installed, chain(order, (item for item in acquisitions if not isinstance(item, type)))))
     )
 
@@ -96,7 +96,7 @@ def registered_class(stack: ExitStack, target: type, /, *, declaration: type | N
     """Registers a prepared Blender class and releases it with the owning scope."""
     name = (declaration or target).__name__
     if not _registrable(target):
-        return Error(Fault.of(HostReason.UNREGISTERED, name, member="registrable class"))
+        return Error(Fault.of(BlenderReason.UNREGISTERED, name, member="registrable class"))
 
     def release() -> None:
         if "bl_rna" in vars(target):
@@ -105,11 +105,11 @@ def registered_class(stack: ExitStack, target: type, /, *, declaration: type | N
     try:
         if "bl_rna" not in vars(target):
             if issubclass(target, bpy.types.Operator | bpy.types.Macro) and operator_type(target.bl_idname).is_ok():
-                return Error(Fault.of(HostReason.UNREGISTERED, name, member=target.bl_idname))
+                return Error(Fault.of(BlenderReason.UNREGISTERED, name, member=target.bl_idname))
             stack.callback(release)
         bpy.utils.register_class(target)
     except (ValueError, RuntimeError, AttributeError) as error:
-        return Error(Fault.of(HostReason.UNREGISTERED, name, error))
+        return Error(Fault.of(BlenderReason.UNREGISTERED, name, error))
     return Ok(None)
 
 

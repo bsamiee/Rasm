@@ -8,13 +8,12 @@ from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
 import msgspec.structs
 import PyOpenColorIO
-from rasm.rasters.color.identifiers import named_space
 
-from rasm.datablocks.errors import attempt
-from rasm.datablocks.rna.edits import assigned
+from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import differing
+from rasm.datablocks.rna.writes import assigned, differing
+from rasm.rasters.color.identifiers import named_space
 from rasm.rasters.color.processors import called, color_space, WorkingSpace
 from rasm.records.faults import Fault, Outcome, Reason
 
@@ -87,7 +86,7 @@ class Tag(msgspec.Struct, frozen=True, kw_only=True):
         if self.space.is_none() or has_colorspace(image):
             return assigned(image, members)
         name = members.pop(("colorspace_settings", "name"))
-        return assigned(image, members).bind(lambda _: attempt(settings, setattr, settings, "name", name))
+        return assigned(image, members).bind(lambda _: bpy_call(settings, setattr, settings, "name", name))
 
     def matches(self, image: bpy.types.Image, path: str, /) -> bool:
         """Compares the file source and its requested interpretation."""

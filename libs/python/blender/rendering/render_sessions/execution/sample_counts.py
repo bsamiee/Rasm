@@ -7,7 +7,7 @@ import bpy
 from expression import NOTHING, Option, option, Some
 
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import Native, struct_at
+from rasm.datablocks.rna.structs import RnaOwner, struct_at
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -23,7 +23,7 @@ ENGINE_SAMPLES: Final = MappingProxyType({
 def samples(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Option[int]:
     """Returns positive render samples, using a nonzero layer override before the engine setting."""
 
-    def counted(descriptor: Descriptor[bpy.types.Property], owner: Native) -> Option[int]:
+    def counted(descriptor: Descriptor[bpy.types.Property], owner: RnaOwner) -> Option[int]:
         match descriptor.prop, descriptor.read(owner):
             case bpy.types.EnumProperty(enum_items=items), str(identifier):
                 return Some(items[identifier].value)

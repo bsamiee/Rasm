@@ -10,11 +10,10 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import numpy
 import PyOpenColorIO
+from rasm.image_data.color.views import EmulationMode, view_members
 
 from rasm.compositing.effects.entries import COLOR_INPUT, COLOR_RESULT
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.values import Value
-from rasm.image_data.color.views import EmulationMode, view_members
 from rasm.nodes.expressions.choices import equal, where
 from rasm.nodes.expressions.placement import group_input, place_group
 from rasm.nodes.expressions.terms import Component, Expr, math, mixed, rgba, Scalar, Term, vector, xyz
@@ -27,6 +26,7 @@ from rasm.rasters.color.colorimetry import ST2084_CONSTANTS
 from rasm.rasters.color.processors import GRAY, lin_to_log, luma, processor
 from rasm.rasters.color.viewing import DisplayView
 from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -59,7 +59,7 @@ def space_endpoint(config: PyOpenColorIO.Config, name: str, /) -> Outcome[tuple[
     )
 
 
-def converted_color(key: Key, config: PyOpenColorIO.Config, source: str, target: str, entering: Term) -> Outcome[Expr]:
+def converted_color(key: Identifier, config: PyOpenColorIO.Config, source: str, target: str, entering: Term) -> Outcome[Expr]:
     """Converts straight RGB between OCIO spaces using their native names and available interop IDs."""
 
     def build(inbound: tuple[str, str], outbound: tuple[str, str]) -> Expr:
@@ -69,7 +69,7 @@ def converted_color(key: Key, config: PyOpenColorIO.Config, source: str, target:
     return combined(space_endpoint(config, source), space_endpoint(config, target)).map(build)
 
 
-def convert_to_display(image: Term, view: DisplayView, /, *, invert: Term = False, emulation: EmulationMode = "AUTO", key: Option[Key] = NOTHING) -> Expr:
+def convert_to_display(image: Term, view: DisplayView, /, *, invert: Term = False, emulation: EmulationMode = "AUTO", key: Option[Identifier] = NOTHING) -> Expr:
     """Applies the display transform, exposure in stops, and gamma or reverses those operations."""
     node_members = view_members(view, emulation=emulation, tone=False)
 
@@ -93,12 +93,12 @@ def convert_to_display(image: Term, view: DisplayView, /, *, invert: Term = Fals
 # --- [ALPHA]
 
 
-def pointwise_color(key: Key, entering: Expr, operation: Callable[[Expr], Outcome[Expr]]) -> Outcome[Expr]:
+def pointwise_color(key: Identifier, entering: Expr, operation: Callable[[Expr], Outcome[Expr]]) -> Outcome[Expr]:
     """Applies straight-color graph to associated RGB, zero alpha keeping transformed RGB."""
     return operation(straight(entering)).map(lambda adjusted: associated_color(key, adjusted, entering["Alpha"]))
 
 
-def associated_color(key: Key, adjusted: Expr, alpha: Expr, /) -> Expr:
+def associated_color(key: Identifier, adjusted: Expr, alpha: Expr, /) -> Expr:
     """Associates RGB with alpha while keeping transformed RGB at zero alpha."""
     restored = with_alpha(adjusted, alpha)
     associated = Expr(kind=bpy.types.CompositorNodePremulKey, inputs=(("Image", restored),), socket="Image", socket_type=bpy.types.NodeSocketColor)
@@ -211,7 +211,7 @@ def hsy_group(direction: PyOpenColorIO.TransformDirection, weights: tuple[float,
     return rgb_converter_group("rgb_to_hsy" if forward else "hsy_to_rgb", "RGB to HSY" if forward else "HSY to RGB", forward_hsy if forward else inverse_hsy)
 
 
-def rgb_converter_group(key: Key, name: str, body: Callable[[Expr, Expr, Expr], tuple[Expr, Expr, Expr]]) -> Outcome[NodeGroup]:
+def rgb_converter_group(key: Identifier, name: str, body: Callable[[Expr, Expr, Expr], tuple[Expr, Expr, Expr]]) -> Outcome[NodeGroup]:
     """Converts RGB channels and passes alpha unchanged."""
     image = group_input(COLOR_INPUT.key, bpy.types.NodeSocketColor)
     rgb = body(image["Red"], image["Green"], image["Blue"])
@@ -235,10 +235,10 @@ def from_ycc(level: Expr, blue_difference: Expr, red_difference: Expr, weights: 
 # --- [MATRICES]
 
 
-def matrix_values(config: PyOpenColorIO.Config, transform_op: PyOpenColorIO.Transform) -> Outcome[dict[Key, Value]]:
+def matrix_values(config: PyOpenColorIO.Config, transform_op: PyOpenColorIO.Transform) -> Outcome[dict[Identifier, Value]]:
     """Returns the `MATRIX` values of a transform its optimized processor reduces to one matrix, refusing any other operation."""
 
-    def reduced(processed: PyOpenColorIO.Processor) -> Outcome[dict[Key, Value]]:
+    def reduced(processed: PyOpenColorIO.Processor) -> Outcome[dict[Identifier, Value]]:
         match list(processed.getOptimizedProcessor(PyOpenColorIO.OPTIMIZATION_DEFAULT).createGroupTransform()) or [PyOpenColorIO.MatrixTransform()]:
             case [PyOpenColorIO.MatrixTransform() as held]:
                 rows = numpy.asarray(held.getMatrix(), dtype=numpy.float64).reshape(4, 4)[:3, :3].tolist()

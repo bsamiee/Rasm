@@ -1,7 +1,7 @@
-"""Sampled image planes retained under an extension registration's memory budget."""
+"""Computed image planes kept under a size limit while a file is open."""
 
 from collections.abc import Callable
-from contextlib import nullcontext
+from typing import Final
 
 from cachetools import LRUCache
 from expression import Ok, option
@@ -10,19 +10,19 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.resources import Resource
+from rasm.addons.registration.resources import bounded_cache, Resource
 from rasm.records.faults import Outcome
 from rasm.records.hashes import ContentHash
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-PLANES: Resource[LRUCache[ContentHash, NDArray[numpy.float64]]] = Resource(made=lambda _: nullcontext(LRUCache(256 * 1024**2, getsizeof=lambda plane: plane.nbytes)), file_scoped=True)
+PLANES: Final[Resource[LRUCache[ContentHash, NDArray[numpy.float64]]]] = bounded_cache(256 * 1024**2, lambda plane: plane.nbytes)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def sampled_plane(identity: Identity, address: Callable[[], ContentHash], build: Callable[[], Outcome[NDArray[numpy.float64]]], /) -> Outcome[NDArray[numpy.float64]]:
-    """Retains successful read-only CPU samples under the current file's byte budget."""
+    """Returns the read-only plane held at an address, building and keeping it on a miss. A plane larger than the whole limit is returned without being kept."""
 
     def cached(cache: LRUCache[ContentHash, NDArray[numpy.float64]]) -> Outcome[NDArray[numpy.float64]]:
         key = address()

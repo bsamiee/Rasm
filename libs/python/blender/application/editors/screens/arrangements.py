@@ -9,9 +9,10 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 from rasm.editors.resources.theme import Metrics
 
-from rasm.datablocks.operators import Operation, Setting
+from rasm.datablocks.operators import OperatorFunction, OperatorValue
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import Native, RnaPath, Struct, struct_at
+from rasm.datablocks.rna.paths import RnaPath
+from rasm.datablocks.rna.structs import BpyStruct, RnaOwner, struct_at
 from rasm.datablocks.rna.values import Value
 from rasm.editors.screens.areas import AreaRef, Edge, Located, reached, retyped, window_screen, windows
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
@@ -32,10 +33,10 @@ class EditorState(msgspec.Struct, frozen=True, kw_only=True):
     """RNA values in dependency order under the active space, or under a region of a type."""
 
     region: "Option[rna_enums.RegionTypeItems]" = NOTHING
-    values: tuple[tuple[Descriptor[bpy.types.Property], Value | bytes | Struct], ...] = ()
+    values: tuple[tuple[Descriptor[bpy.types.Property], Value | bytes | BpyStruct], ...] = ()
 
     @classmethod
-    def of(cls, root: type[Struct], values: Mapping[RnaPath, Value | bytes | Struct], region: "Option[rna_enums.RegionTypeItems]" = NOTHING) -> Outcome[Self]:
+    def of(cls, root: type[BpyStruct], values: Mapping[RnaPath, Value | bytes | BpyStruct], region: "Option[rna_enums.RegionTypeItems]" = NOTHING) -> Outcome[Self]:
         """Resolves values in declaration order."""
         return accumulated(Descriptor.resolve(root, path, bpy.types.Property).map(lambda setting: (setting, value)) for path, value in values.items()).map(
             lambda pairs: cls(region=region, values=pairs)
@@ -49,8 +50,8 @@ class EditorState(msgspec.Struct, frozen=True, kw_only=True):
             case _:
                 return self._write(at, option.of_optional(at.area.spaces.active))
 
-    def _write(self, at: Located, base: Option[Native]) -> Outcome[Option[Self]]:
-        changes = list[tuple[Native, Descriptor[bpy.types.Property], Value | Struct]]()
+    def _write(self, at: Located, base: Option[RnaOwner]) -> Outcome[Option[Self]]:
+        changes = list[tuple[RnaOwner, Descriptor[bpy.types.Property], Value | BpyStruct]]()
         with at.override:
             for setting, value in self.values:
                 owner = base.filter(lambda held: isinstance(held, setting.root)).bind(lambda held: struct_at(held, setting.owner))
@@ -158,7 +159,7 @@ class Arrangement(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _restore_window(owner: tuple[int, int], operator: Operation, properties: Mapping[str, Setting]) -> Outcome[None]:
+def _restore_window(owner: tuple[int, int], operator: OperatorFunction, properties: Mapping[str, OperatorValue]) -> Outcome[None]:
     return next((Located(window=window, area=area).run(operator, properties, accept=_FINISHED) for window in windows() if window_screen(window) == owner for area in window.screen.areas[:1]), Ok(None))
 
 

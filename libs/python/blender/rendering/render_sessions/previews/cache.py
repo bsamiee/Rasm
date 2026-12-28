@@ -2,7 +2,6 @@
 
 from collections.abc import Callable, Generator, Hashable
 from contextlib import contextmanager
-from functools import partial
 from operator import eq
 
 import bpy
@@ -13,7 +12,7 @@ from rasm.addons.lifecycle.callbacks import DepsgraphHandler, UnitHandler
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
 from rasm.addons.registration.resources import Resource
-from rasm.datablocks.evaluation.updates import updated
+from rasm.datablocks.evaluation.updates import when_updated
 from rasm.records.faults import Outcome
 from rasm.render_sessions.capture.results import INTERMEDIATES
 
@@ -93,7 +92,7 @@ class PreviewCache[K: Hashable, R, V]:
                 *(UnitHandler(handlers=handlers, body=lambda: cleared(lambda _request: True)) for handlers in (bpy.app.handlers.load_post, bpy.app.handlers.undo_post, bpy.app.handlers.redo_post)),
                 DepsgraphHandler(
                     handlers=bpy.app.handlers.depsgraph_update_post,
-                    body=partial(updated, ids, lambda scene, _updates: Ok(None) if INTERMEDIATES[identity] else cleared(lambda request: stale(request, scene))),
+                    body=when_updated(ids, lambda scene, _updates: Ok(None) if INTERMEDIATES[identity] else cleared(lambda request: stale(request, scene))),
                 ),
             )
 

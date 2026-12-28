@@ -12,11 +12,10 @@ from numpy.typing import NDArray
 
 from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph
 from rasm.datablocks.evaluation.transforms import frame_delta
-from rasm.datablocks.rna.enums import choices
-from rasm.datablocks.rna.paths import rooted
-from rasm.datablocks.rna.values import converted_value
+from rasm.datablocks.rna.enums import enum_items
+from rasm.datablocks.rna.structs import context_member
 from rasm.editors.screens.areas import AreaQuery, Located
-from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.faults import combined, converted_value, Fault, Outcome, Reason
 from rasm.records.fields import Positive
 from rasm.scene_editing.objects.geometry import bound_corners
 
@@ -44,9 +43,9 @@ class RigAxes(Enum):
 class RigSetup(bpy.types.PropertyGroup):
     """Focus, axes, linking, and reference of one rig empty."""
 
-    focus: Annotated[str, bpy.props.EnumProperty(name="Focus", description="Rig center", items=choices((focus.name, *focus.value) for focus in RigFocus), default=RigFocus.BOUNDS.name)]
+    focus: Annotated[str, bpy.props.EnumProperty(name="Focus", description="Rig center", items=enum_items((focus.name, *focus.value) for focus in RigFocus), default=RigFocus.BOUNDS.name)]
     bone: Annotated[str, bpy.props.StringProperty(name="Bone", description="Pose bone centering a bone focus")]
-    axes: Annotated[str, bpy.props.EnumProperty(name="Axes", description="Azimuth and elevation axes", items=choices((axes.name, *axes.value) for axes in RigAxes), default=RigAxes.CAMERA.name)]
+    axes: Annotated[str, bpy.props.EnumProperty(name="Axes", description="Azimuth and elevation axes", items=enum_items((axes.name, *axes.value) for axes in RigAxes), default=RigAxes.CAMERA.name)]
     linked: Annotated[bool, bpy.props.BoolProperty(name="Target Alone", description="Lights reach target and descendants alone")]
     reference: Annotated[bpy.types.Image | None, bpy.props.PointerProperty(type=bpy.types.Image, name="Reference", description="Image a matched rig reads")]
     size: Annotated[int, bpy.props.IntProperty(name="Reference Width", min=1, default=256)]
@@ -112,7 +111,7 @@ def rig_frame(
                     .map(lambda rotation: Ok(rotation.to_matrix()))
                     .default_with(
                         lambda: (
-                            rooted(bpy.types.WindowManager, context)
+                            context_member(context, bpy.types.WindowManager)
                             .bind(lambda manager: AreaQuery(space=bpy.types.SpaceView3D).first(window for window in manager.windows if window.view_layer == layer))
                             .bind(oriented)
                         )

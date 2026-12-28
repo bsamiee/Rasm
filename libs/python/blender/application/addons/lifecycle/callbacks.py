@@ -10,14 +10,14 @@ import bpy
 import expression
 from expression import NOTHING, Ok, Option, Some
 import msgspec
-from rasm.datablocks.rna.messages import subscribe_rna
-from rasm.datablocks.rna.properties import annotated, group_targets
 
 from rasm.addons.lifecycle.events import runtime
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.acquisitions import Handlers, scoped, Tier, timed
-from rasm.datablocks.errors import attempt
-from rasm.datablocks.rna.paths import Struct
+from rasm.datablocks.errors import bpy_call
+from rasm.datablocks.rna.definitions import annotated, group_targets
+from rasm.datablocks.rna.messages import subscribe_rna
+from rasm.datablocks.rna.structs import BpyStruct
 from rasm.records.faults import Outcome
 from rasm.records.traversal import reachable
 
@@ -125,13 +125,13 @@ class Subscription(msgspec.Struct, frozen=True, kw_only=True):
     """Msgbus callback on one owner type property, subscribed again after every file load clears the bus."""
 
     tier: ClassVar[Tier] = Tier.SUBSCRIPTIONS
-    owner: type[Struct]
+    owner: type[BpyStruct]
     setting: bpy.types.Property
     body: Callable[[], Outcome[None]]
     persistent: bool = False
 
     @classmethod
-    def on(cls, owner: type[Struct], *names: str, body: Callable[[], Outcome[None]], persistent: bool = False) -> tuple[Self, ...]:
+    def on(cls, owner: type[BpyStruct], *names: str, body: Callable[[], Outcome[None]], persistent: bool = False) -> tuple[Self, ...]:
         """Subscribe to each named RNA property on the owner."""
         properties = owner.bl_rna.properties
         return tuple(cls(owner=owner, setting=properties[name], body=body, persistent=persistent) for name in names)
@@ -173,7 +173,7 @@ class Timer(msgspec.Struct, frozen=True, kw_only=True):
         """Run the timer until completion or unregistration."""
 
         def tick() -> float | None:
-            answer = attempt(type(self).__name__, self.body).bind(expression.identity)
+            answer = bpy_call(type(self).__name__, self.body).bind(expression.identity)
             return identity.telemetry.settled(answer).bind(expression.identity).to_optional()
 
         with ExitStack() as stack:
@@ -204,7 +204,7 @@ def reported_listener[**P](identity: Identity, subject: object, body: Callable[P
     """Report callback failures through the active add-on's telemetry."""
 
     def called(*args: P.args, **kwargs: P.kwargs) -> None:
-        identity.telemetry.faulted(attempt(type(subject).__name__, body, *args, **kwargs).bind(lambda answer: Ok(None) if answer is None else answer))
+        identity.telemetry.faulted(bpy_call(type(subject).__name__, body, *args, **kwargs).bind(lambda answer: Ok(None) if answer is None else answer))
 
     return called
 

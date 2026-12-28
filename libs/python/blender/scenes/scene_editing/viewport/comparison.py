@@ -8,20 +8,20 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import gpu
 import msgspec
-from rasm.addons.input.gestures import Travel
+from rasm.editors.drawing.handlers import Overlay, Refresh, refreshing
 from rasm.editors.resources.theme import Metrics
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Body, Empty, Operator
 from rasm.addons.commands.results import Answer, Done, Unchanged
+from rasm.addons.input.gestures import Travel
 from rasm.addons.input.modal import Modal, Tick
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.marks import Key
-from rasm.editors.drawing.handlers import Overlay, Refresh, refreshing
+from rasm.datablocks.errors import BlenderReason
 from rasm.editors.screens.areas import AreaQuery, AreaRef, Located
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
 from rasm.scene_editing.viewport.slices import DIGIT_KEYS, SliceComparison, SliceLayout, SlicePicture
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -31,7 +31,7 @@ class SliceView[K: Hashable](SliceLayout, frozen=True, kw_only=True, dict=True):
     """Compare and select images in the Image Editor or 3D Viewport."""
 
     asks: ClassVar[bool] = True
-    key: Key
+    key: Identifier
     read: Callable[[Identity, bpy.types.Context], Outcome[tuple[SlicePicture[K], ...]]]
     choose: Callable[[Identity, bpy.types.Context, K], Outcome[None]]
     refreshes: tuple[Refresh, ...] = ()
@@ -86,7 +86,7 @@ class SliceView[K: Hashable](SliceLayout, frozen=True, kw_only=True, dict=True):
         def began(context: bpy.types.Context, _travel: Travel) -> Outcome[SliceComparison[K]]:
             def opened(at: Located, target: AreaRef) -> Outcome[SliceComparison[K]]:
                 if target.address in sessions:
-                    return Error(Fault.of(HostReason.TAKEN, "Comparison", member="editor region"))
+                    return Error(Fault.of(BlenderReason.TAKEN, "Comparison", member="editor region"))
                 with at.override:
                     session = SliceComparison[K](at, target, self)
                     loaded = self.read(identity, bpy.context).bind(session.loaded)

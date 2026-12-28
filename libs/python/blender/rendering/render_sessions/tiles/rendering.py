@@ -13,6 +13,9 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.editors.drawing.handlers import Signal
+from rasm.editors.resources.previews import PreviewKey
+from rasm.image_data.color.views import viewed
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.resources import Resource
@@ -25,14 +28,11 @@ from rasm.compositing.effects.records import EffectScale, Entry
 from rasm.compositing.stacks.layers import LayerStack
 from rasm.compositing.stacks.service import LayerStackService, stacked_by
 from rasm.compositing.stacks.staging import preview_stack
-from rasm.datablocks.ids.references import Handle
+from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.editors.drawing.handlers import Signal
-from rasm.editors.resources.previews import PreviewKey
-from rasm.image_data.color.views import viewed
 from rasm.nodes.graphs.topology import Graph
 from rasm.rasters.color.viewing import DisplayView
-from rasm.rasters.geometry.frames import Raster, Region
+from rasm.rasters.geometry.frames import Raster, Rectangle
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.hashes import ContentHash
 from rasm.render_sessions.previews.cache import PreviewCache
@@ -74,7 +74,7 @@ class TileState:
         self.proxy: Option[Proxy] = NOTHING
         capacity = bpy.app.render_preview_size**2 * 4 * numpy.dtype(numpy.float32).itemsize * 256
         self.cache: LRUCache[ContentHash, EffectPreview] = LRUCache(capacity, getsizeof=lambda preview: int(preview.pixels.nbytes))
-        self.requests: PreviewCache[tuple[PreviewPriority, Hashable], tuple[Tiled, int, EffectScale, Option[Region]], EffectPreview | PreviewKey] = PreviewCache()
+        self.requests: PreviewCache[tuple[PreviewPriority, Hashable], tuple[Tiled, int, EffectScale, Option[Rectangle]], EffectPreview | PreviewKey] = PreviewCache()
 
     def invalidated(self, *, source_changed: bool = False) -> None:
         """Retires stale completions, drops LRU cache on source change, and requeues active requests."""
@@ -98,9 +98,9 @@ class TileRenderer(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
         return Signal()
 
     @cached_property
-    def states(self) -> Resource[defaultdict[Handle[bpy.types.Scene], TileState]]:
+    def states(self) -> Resource[defaultdict[IdReference[bpy.types.Scene], TileState]]:
         """Scene requests, bounded LRU tile caches, and proxies for this effect collection."""
-        return Resource[defaultdict[Handle[bpy.types.Scene], TileState]](made=lambda _identity: nullcontext(defaultdict(TileState)), renewed=Some(lambda _held: defaultdict(TileState)))
+        return Resource[defaultdict[IdReference[bpy.types.Scene], TileState]](made=lambda _identity: nullcontext(defaultdict(TileState)), renewed=Some(lambda _held: defaultdict(TileState)))
 
     # --- [PLANNING]
 
@@ -165,7 +165,7 @@ class TileRenderer(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
     # --- [RENDERING]
 
     def rendered(
-        self, identity: Identity, record: Tiled, side: int, scene: bpy.types.Scene, *, scale: EffectScale = EffectScale.BROAD, crop: Option[Region] = NOTHING
+        self, identity: Identity, record: Tiled, side: int, scene: bpy.types.Scene, *, scale: EffectScale = EffectScale.BROAD, crop: Option[Rectangle] = NOTHING
     ) -> Outcome[NDArray[numpy.float32]]:
         """Renders a tiled record over the render proxy fitted (`BROAD`) or cropped 1:1 (`FINE`), or over the preview surface without a proxy."""
         lighting = PreviewLighting()
@@ -174,7 +174,7 @@ class TileRenderer(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
         return combined(
             self.planned_tile(identity, scene, record, self.routed(identity, scene)),
             lighting.prepared(),
-            prepare_proxy(config, self.states[identity][Handle.of(scene)].proxy, side, scale=scale, crop=crop),
+            prepare_proxy(config, self.states[identity][IdReference.of(scene)].proxy, side, scale=scale, crop=crop),
         ).bind(lambda plan, prepared, proxy: self.render_plan(identity, plan, side, scene, proxy, lighting, prepared[0]).bind(lambda read: self.displayed(config, view, read)))
 
     def render_plan(self, identity: Identity, plan: TilePlan, side: int, scene: bpy.types.Scene, plane: Option[Proxy], lighting: PreviewLighting, world: Graph) -> Outcome[Readback]:
@@ -203,7 +203,7 @@ class TileRenderer(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
 
         def placed(held: bpy.types.SceneCompositorEffect, entry: Valued[Entry]) -> Outcome[None]:
             scope.callback(lambda name: identity.telemetry.faulted(self.rows.removed(identity, target, name)), held.name)
-            return entry.rebased("").map(lambda values: restored(identity, held, values).map(lambda _: None)).default_value(Ok(None))
+            return Enabled.applied(held, frozenset(Enabled)).bind(lambda _: entry.rebased("").map(lambda values: restored(identity, held, values).map(lambda _: None)).default_value(Ok(None)))
 
         def stacked(stack: Valued[LayerStack]) -> Outcome[None]:
             return (

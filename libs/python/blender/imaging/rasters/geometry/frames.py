@@ -20,7 +20,7 @@ from rasm.records.structs import ArrayRecord
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Region(msgspec.Struct, frozen=True, kw_only=True):
+class Rectangle(msgspec.Struct, frozen=True, kw_only=True):
     """Rectangle sides from the bottom left, in frame shares or in a field's own coordinates, left at most right and bottom at most top, the unit frame by default."""
 
     left: Finite = 0.0
@@ -31,7 +31,7 @@ class Region(msgspec.Struct, frozen=True, kw_only=True):
     def __post_init__(self) -> None:
         """Refuses sides out of order."""
         match self:
-            case Region(left=left, right=right, bottom=bottom, top=top) if left > right or bottom > top:
+            case Rectangle(left=left, right=right, bottom=bottom, top=top) if left > right or bottom > top:
                 raise ValueError(self)
             case _:
                 return
@@ -63,13 +63,13 @@ class Region(msgspec.Struct, frozen=True, kw_only=True):
 class Raster(msgspec.Struct, frozen=True, kw_only=True):
     """Pixel rows and columns splitting a positive-area global rectangle, rows top first."""
 
-    bounds: Region
+    bounds: Rectangle
     shape: tuple[Count, Count]
 
     def __post_init__(self) -> None:
         """Refuses a rectangle with no width or height."""
         match self.bounds:
-            case Region(left=left, right=right, bottom=bottom, top=top) if left == right or bottom == top:
+            case Rectangle(left=left, right=right, bottom=bottom, top=top) if left == right or bottom == top:
                 raise ValueError(self.bounds)
             case _:
                 return
@@ -112,7 +112,7 @@ class Quad(msgspec.Struct, frozen=True, kw_only=True):
         return cls(corners=(first, second, third, fourth))
 
     @classmethod
-    def of_region(cls, region: Region) -> Self:
+    def of_rectangle(cls, region: Rectangle) -> Self:
         """Returns corners of an axis-aligned frame rectangle."""
         return cls(corners=((region.left, region.top), (region.right, region.top), (region.right, region.bottom), (region.left, region.bottom)))
 
@@ -186,7 +186,7 @@ class StMap(ArrayRecord, frozen=True, kw_only=True, eq=False):
         source_size: tuple[int, int],
     ) -> Self:
         """Evaluates `mapping` once over output texel centers with unit coverage."""
-        x, y = Raster(bounds=Region(), shape=(height, width)).axes(0.5, 0.5)
+        x, y = Raster(bounds=Rectangle(), shape=(height, width)).axes(0.5, 0.5)
         samples = numpy.stack(numpy.broadcast_arrays(x, y[:, None], 1.0), axis=-1)
         return cls.of(mapping(samples), extension, source_size=source_size)
 
@@ -213,7 +213,7 @@ class StMap(ArrayRecord, frozen=True, kw_only=True, eq=False):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _size(bounds: Region) -> tuple[float, float]:
+def _size(bounds: Rectangle) -> tuple[float, float]:
     return bounds.right - bounds.left, bounds.top - bounds.bottom
 
 
@@ -256,6 +256,16 @@ def tapped(plane: NDArray[numpy.float64], raster: Raster, points: NDArray[numpy.
     return map_coordinates(plane, centers.reshape(-1, 2).T[::-1], order=1, mode="nearest", prefilter=False).reshape(points.shape[:-1])
 
 
+def resampled(plane: NDArray[numpy.float32], source: Raster, target: Raster, /, *, filtername: str = "triangle", filterwidth: float = 2.0) -> Outcome[NDArray[numpy.float32]]:
+    """Reads a `plane` covering `source` on the pixels of `target`, edges extended and detail finer than a target pixel filtered out."""
+    height, width = target.shape
+    across, down = source.step / target.step
+    left, top = (source.bounds.left - target.bounds.left) / target.step[0], (target.bounds.top - source.bounds.top) / target.step[1]
+    transform = tuple(map(float, (across, 0.0, 0.0, 0.0, down, 0.0, left, top, 1.0)))
+    roi = OpenImageIO.ROI(0, width, 0, height, 0, 1, 0, plane.shape[2])
+    return checked(OpenImageIO.ImageBufAlgo.warp(OpenImageIO.ImageBuf(numpy.ascontiguousarray(plane)), transform, filtername, filterwidth, wrap="clamp", roi=roi)).bind(pixels)
+
+
 def displaced(
     plane: NDArray[numpy.float32],
     raster: Raster,
@@ -275,4 +285,4 @@ def displaced(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Homography", "Quad", "Raster", "Region", "StMap", "displaced", "slope", "softened", "tapped"]
+__all__ = ["Homography", "Quad", "Raster", "Rectangle", "StMap", "displaced", "resampled", "slope", "softened", "tapped"]

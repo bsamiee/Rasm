@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
-from datetime import datetime, timedelta, UTC
+from datetime import timedelta
 from functools import partial
 import os
 from pathlib import Path
@@ -15,20 +15,19 @@ from uuid import uuid4
 
 from anyio import to_thread
 from anyio.from_thread import start_blocking_portal
-from expression import Ok
+from expression import Ok, Option
 import msgspec
 import pytest
-from rasm.render_jobs.errors import JobReason
 
 from rasm.records.faults import Outcome, Reason
 from rasm.records.files import RecordFile
+from rasm.render_jobs.errors import JobReason
 from rasm.render_jobs.queues.control import Request
-from rasm.render_jobs.queues.files import RunFile
 from rasm.render_jobs.queues.inventory import Frames, Job, RenderQueue
-from rasm.render_jobs.queues.progress import Ending, Liveness, Progress
+from rasm.render_jobs.queues.progress import Ending, Progress
 from rasm.render_jobs.workers import supervision
 from rasm.render_jobs.workers.commands import HostCommands
-from rasm.render_jobs.workers.supervision import LocalMachine, Run
+from rasm.render_jobs.workers.supervision import Machine, Run
 from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -101,7 +100,7 @@ render()
 def test_stopping_live_worker_preserves_marks_and_resumes_unfinished_frames(
     local_queue: RenderQueue, local_run: Run, frame_worker: Callable[[str], HostCommands], worker_ready: Event, snapshot: Path
 ) -> None:
-    """Stop ends the live child via stdin EOF, preserves partial marks and receipts, and resume renders only the remaining frame."""
+    """Stop ends the live child, preserves partial marks and receipts, and resume renders only the remaining frame."""
     host = frame_worker('render(1)\nprint("ready")\nsys.stdin.buffer.read(1)\nraise SystemExit(1)\n')
     records = local_run.progress(local_queue, host)
     receipt = snapshot.with_suffix(".raw") / "7.exr"
@@ -124,7 +123,6 @@ def test_stopping_live_worker_preserves_marks_and_resumes_unfinished_frames(
         assert _exchange(port, msgspec.json.encode((uuid4(), "stop")) + b"\n") == b"0"
         assert _exchange(port, b"{not json\n") == b""
         assert _exchange(port, msgspec.json.encode((attempt, "cancel_shutdown")) + b"\n") == b"0"
-        assert _exchange(port, msgspec.json.encode((attempt, "probe")) + b"\n") == b"1"
         assert _exchange(port, msgspec.json.encode((attempt, "stop")) + b"\n") == b"1"
         cancelled = settled(completed(5))
 
@@ -149,32 +147,73 @@ def test_worker_returning_success_without_marks_fails_the_run(local_queue: Rende
     fault, *extra = refused(supervision.supervise(local_run, local_queue, host, timedelta(seconds=1), power_off=action), Reason.UNMET)
     assert not extra
     assert not calls
-    assert fault.cause == ((0, 7), (0, 9))
+    assert fault.cause == (7, 9)
     progress = settled(local_run.progress(local_queue, host).read())
     assert progress.ending is Ending.FAILED
     assert not progress.marks
 
 
 @pytest.mark.enable_socket
-def test_saved_pending_does_not_bypass_unfinished_prerequisite(local_queue: RenderQueue, local_run: Run, frame_worker: Callable[[str], HostCommands]) -> None:
-    """Resume schedules producer frames before a saved pending consumer batch."""
-    host = frame_worker("render()")
+def test_a_consumer_follows_its_producer_and_receives_its_job(local_queue: RenderQueue, local_run: Run, frame_worker: Callable[[str], HostCommands]) -> None:
+    """A worker reading another job's raw frames starts once they are delivered and learns where they are."""
+    host = frame_worker('batch = render()\nwith Path("producers").open("a") as seen:\n    print(batch.producer and batch.producer.raw_path, file=seen)\n')
     producer = local_queue.jobs[0]
-    consumer = msgspec.structs.replace(producer, prerequisites=(0,), raw_source=0, raw_frames=())
-    queue = msgspec.structs.replace(local_queue, jobs=(producer, consumer))
-    run = msgspec.structs.replace(local_run, queue=str(host.files.path(queue.stem, RunFile.QUEUE)))
-    settled(run.progress(queue, host).written(Progress(queue=queue.key, pending=((1, 7), (1, 9)))))
+    queue = msgspec.structs.replace(local_queue, jobs=(producer, msgspec.structs.replace(producer, prerequisites=(0,), raw_source=0, raw_frames=())))
+
+    complete = settled(supervision.supervise(local_run, queue, host, timedelta(seconds=1)))
+
+    assert tuple((mark.job, mark.frame) for mark in complete.marks) == ((0, 7), (0, 9), (1, 7), (1, 9))
+    assert (host.files.folder / "producers").read_text(encoding="utf-8").splitlines() == ["None", str(producer.raw_path)]
+
+
+@pytest.mark.enable_socket
+def test_a_crash_keeps_delivered_frames_and_restarts_an_undelivered_movie(local_run: Run, make_job: partial[Job], frame_worker: Callable[[str], HostCommands]) -> None:
+    """A worker lost after one frame is restarted for the rest, and one lost inside a movie for all of it."""
+    host = frame_worker("""
+batch = settled(receive_batch(Ok))
+seen = Path(f"attempts-{batch.job.scene}")
+first = not seen.exists()
+with seen.open("a") as attempts:
+    print(*batch.frames, file=attempts)
+def deliver(frames, seconds):
+    Delivery(frames=frames, elapsed=timedelta(seconds=seconds)).report()
+if batch.job.whole_output:
+    None if first else deliver(batch.job.frames, 6)
+else:
+    for frame in batch.frames[:1] if first else batch.frames:
+        deliver(Frames(start=frame, end=frame, step=1), 1)
+raise SystemExit(139 if first else 0)
+""")
+    queue = RenderQueue(jobs=(make_job(scene="Sequence"), make_job(scene="Movie", whole_output=True)), blender="test", extension="test")
+    run = msgspec.structs.replace(local_run, target=Machine(retries=1, sampled=False))
 
     complete = settled(supervision.supervise(run, queue, host, timedelta(seconds=1)))
 
-    assert tuple((mark.job, mark.frame) for mark in complete.marks) == ((0, 7), (0, 9), (1, 7), (1, 9))
+    assert (host.files.folder / "attempts-Sequence").read_text(encoding="utf-8").splitlines() == ["1 2 3", "2 3"]
+    assert (host.files.folder / "attempts-Movie").read_text(encoding="utf-8").splitlines() == ["1 2 3", "1 2 3"]
+    assert tuple((mark.job, mark.frame) for mark in complete.marks) == queue.steps
+    assert complete.elapsed == timedelta(seconds=9)
+
+
+@pytest.mark.enable_socket
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
+def test_a_queue_renders_through_a_command_that_takes_a_shell_line(local_queue: RenderQueue, local_run: Run, frame_worker: Callable[[str], HostCommands]) -> None:
+    """A worker reached by command gets its batch, its variables and arguments with spaces, and reports back over the same streams."""
+    host = msgspec.structs.replace(frame_worker('import os\nrender()\nprint(os.environ["OCIO"], file=Path("variables").open("w"))\n'), environment={"OCIO": "/show/color config.ocio"})
+    run = msgspec.structs.replace(local_run, target=Machine(command=("sh", "-c"), blender=sys.executable, retries=0))
+    absent = msgspec.structs.replace(host, binary="/no such blender")
+
+    complete = settled(supervision.supervise(run, local_queue, absent, timedelta(seconds=1)))
+
+    assert tuple(mark.frame for mark in complete.marks) == (7, 9)
+    assert (host.files.folder / "variables").read_text(encoding="utf-8") == "/show/color config.ocio\n"
 
 
 @pytest.mark.enable_socket
 def test_supervise_retries_nonzero_crash_codes_up_to_retry_limit(local_queue: RenderQueue, local_run: Run, retry_worker: Callable[[str], HostCommands]) -> None:
     """Exit codes other than 1 are retried up to target.retries times and succeed once the worker recovers."""
     host = retry_worker("139,2,0")
-    retrying = msgspec.structs.replace(local_run, target=LocalMachine(retries=2))
+    retrying = msgspec.structs.replace(local_run, target=Machine(retries=2))
 
     complete = settled(supervision.supervise(retrying, local_queue, host, timedelta(seconds=1)))
 
@@ -189,7 +228,7 @@ def test_supervise_refuses_exhausted_or_unrecoverable_worker_crashes(
 ) -> None:
     """A crash beyond the retry limit or exit one fails with the worker's captured output."""
     host = retry_worker(codes)
-    retrying = msgspec.structs.replace(local_run, target=LocalMachine(retries=retries))
+    retrying = msgspec.structs.replace(local_run, target=Machine(retries=retries))
     fault, *extra = refused(supervision.supervise(retrying, local_queue, host, timedelta(seconds=1)), Reason.FAILED, cause=subprocess.CalledProcessError)
     assert not extra
     assert isinstance(fault.cause, subprocess.CalledProcessError)
@@ -212,13 +251,14 @@ import sys
 
 descendant = subprocess.Popen((sys.executable, "-c", "import sys; sys.stdin.buffer.read(1)"), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 (Path.cwd() / "descendant.pid").write_text(str(descendant.pid), encoding="utf-8")
+sys.stdin.buffer.readline()
 print("ready", flush=True)
 sys.stdin.buffer.read(1)
 """
     host = render_worker(group_worker)
     job = make_job(file=str(tmp_path / "scene.blend"), frames=Frames(start=1, end=1, step=1), output_root=str(tmp_path))
     queue = RenderQueue(jobs=(job,), blender="test", extension="test")
-    run = Run(queue=str(host.files.path(queue.stem, RunFile.QUEUE)), target=LocalMachine(retries=0))
+    run = Run(queue=str(host.files.inventory(queue.stem).path), target=Machine(retries=0))
     records = run.progress(queue, host)
     with _supervising(records, partial(supervision.supervise, run, queue, host, timedelta(minutes=1)), Request.STOP) as completed:
         assert worker_ready.wait(5)
@@ -233,32 +273,33 @@ sys.stdin.buffer.read(1)
 
 
 @pytest.mark.enable_socket
-def test_stop_and_abort_during_started_marks_cancelled_without_power_off(local_queue: RenderQueue, local_run: Run, host: HostCommands) -> None:
-    """An exception raised after stop inside started writes Ending.CANCELLED and skips power_off."""
+def test_a_callback_that_stops_and_raises_as_the_run_starts_cancels_it(local_queue: RenderQueue, local_run: Run, host: HostCommands) -> None:
+    """The exception reaches the caller, the run reads as cancelled and the machine stays on."""
     calls: list[None] = []
     action = _power_off(calls)
 
-    def stop_and_raise(progress: Progress) -> None:
+    def stop_and_raise(_prior: Option[Progress], progress: Progress) -> None:
         assert progress.requested(Request.STOP) == Ok(None)
         raise InterruptedError
 
     with pytest.raises(InterruptedError):
-        supervision.supervise(local_run, local_queue, host, timedelta(seconds=1), started=stop_and_raise, power_off=action)
+        supervision.supervise(local_run, local_queue, host, timedelta(seconds=1), changed=stop_and_raise, power_off=action)
     assert settled(local_run.progress(local_queue, host).read()).ending is Ending.CANCELLED
     assert not calls
 
 
 @pytest.mark.enable_socket
-def test_exception_in_finished_releases_lease_without_power_off(local_queue: RenderQueue, completed_run: Run, host: HostCommands) -> None:
-    """An exception escaping the finished hook releases the queue lease and does not run power_off."""
+def test_a_callback_that_raises_at_the_end_releases_the_lease(local_queue: RenderQueue, completed_run: Run, host: HostCommands) -> None:
+    """The queue can be supervised again, and the machine stays on."""
     calls: list[None] = []
     action = _power_off(calls)
 
-    def abort(_progress: Progress) -> None:
-        raise RuntimeError("finished callback failed")
+    def abort(_prior: Option[Progress], progress: Progress) -> None:
+        if progress.ending is Ending.SUCCEEDED:
+            raise RuntimeError("callback failed")
 
-    with pytest.raises(RuntimeError, match="finished callback failed"):
-        supervision.supervise(completed_run, local_queue, host, timedelta(seconds=1), finished=abort, power_off=action)
+    with pytest.raises(RuntimeError, match="callback failed"):
+        supervision.supervise(completed_run, local_queue, host, timedelta(seconds=1), changed=abort, power_off=action)
     assert not host.files.active(local_queue.stem)
     assert not calls
 
@@ -274,14 +315,17 @@ def test_cancelling_during_power_delay_skips_power_off_and_rejects_stop(
     action = _power_off(calls, delay=timedelta(seconds=30))
     records = completed_run.progress(local_queue, host)
 
-    supervise = partial(supervision.supervise, completed_run, local_queue, host, timedelta(seconds=1), finished=entered.put, power_off=action)
+    def finished(_prior: Option[Progress], progress: Progress) -> None:
+        if progress.ending is not None:
+            entered.put(progress)
+
+    supervise = partial(supervision.supervise, completed_run, local_queue, host, timedelta(seconds=1), changed=finished, power_off=action)
     with _supervising(records, supervise, Request.CANCEL_SHUTDOWN) as completed:
         active = entered.get(timeout=5)
         assert active.ending is Ending.SUCCEEDED
         assert active.control is not None
         port, attempt = active.control.port, active.control.attempt
         refused(active.requested(Request.STOP), JobReason.UNREACHABLE)
-        assert _exchange(port, msgspec.json.encode((attempt, "probe")) + b"\n") == b"0"
         assert _exchange(port, msgspec.json.encode((attempt, "stop")) + b"\n") == b"0"
         assert _exchange(port, msgspec.json.encode((uuid4(), "cancel_shutdown")) + b"\n") == b"0"
         assert cancel(active) == accepted
@@ -301,5 +345,5 @@ def test_uncancelled_power_off_runs_once_after_success(local_queue: RenderQueue,
     progress = settled(supervision.supervise(completed_run, local_queue, host, timedelta(seconds=1), power_off=action))
 
     assert calls == [None]
-    now = datetime.now(UTC)
-    assert msgspec.structs.replace(progress, ending=None).phase(now, now, timedelta(seconds=30), owned=False) is Liveness.STOPPED
+    assert progress.ending is Ending.SUCCEEDED
+    refused(progress.requested(Request.STOP), JobReason.UNREACHABLE)

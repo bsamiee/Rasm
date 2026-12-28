@@ -12,7 +12,7 @@ import pytest
 
 from rasm.records.fields import Count, Name
 from rasm.records.hashes import content_hash, file_hash
-from rasm.testing.bench import BenchmarkFixture, counted, fixture_word, traced
+from rasm.testing.bench import BenchmarkFixture, counted, traced
 from rasm.testing.outcomes import settled
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -39,14 +39,14 @@ class Entry(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=Tru
 
 def _entries(records: int, /) -> tuple[Entry, ...]:
     """Returns seeded entries."""
-    seed = 42
+    source = numpy.random.default_rng(42)
     return tuple(
         Entry(
-            id=UUID(bytes=b"".join(fixture_word(seed, word).to_bytes(4) for word in range(index * 4, (index + 1) * 4))),
+            id=UUID(bytes=source.bytes(16)),
             name=f"entry-{index:05d}",
             submitted=_EPOCH + timedelta(seconds=index * 17),
             samples=index % 64 + 1,
-            weights=tuple(fixture_word(seed + slot, index) % 10_000 / 10_000.0 for slot in range(6)),
+            weights=tuple(source.random(6).tolist()),
             tags=frozendict((f"k{slot}", (index + slot) % 97) for slot in range(6)),
         )
         for index in range(records)

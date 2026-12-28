@@ -16,7 +16,7 @@ from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.editors.resources.textures import ensure_gpu
-from rasm.rasters.geometry.frames import Raster, Region
+from rasm.rasters.geometry.frames import Raster, Rectangle
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import NonNegative
 from rasm.records.structs import Case
@@ -39,7 +39,7 @@ class Whole(Case, frozen=True, kw_only=True):
 class RenderRegion(Case, frozen=True, kw_only=True, tag="Border"):
     """Render border rectangle, rendered alone."""
 
-    region: Region = Region()
+    region: Rectangle = Rectangle()
     crop: bool = False
 
 
@@ -61,7 +61,7 @@ class Framing(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def of(cls, render: bpy.types.RenderSettings, overscan: float = 0.0) -> Self:
         """Reads native framing, its render border when on, else the whole frame grown by `overscan`."""
-        extent = RenderRegion(region=Region(**{field: getattr(render, member) for field, member in EDGES}), crop=render.use_crop_to_border) if render.use_border else Whole(overscan=overscan)
+        extent = RenderRegion(region=Rectangle(**{field: getattr(render, member) for field, member in EDGES}), crop=render.use_crop_to_border) if render.use_border else Whole(overscan=overscan)
         return cls(**{member: getattr(render, member) for member in cls.native}, density=render.ppm_factor / render.ppm_base, extent=extent)
 
     @property
@@ -114,12 +114,13 @@ class Framing(msgspec.Struct, frozen=True, kw_only=True):
         aspect, camera_aspect, (canvas, window) = self.pixel_aspect, camera.pixel_aspect, self.bounds
         greater = max(camera_width * camera_aspect, camera_height)
         offset_x, offset_y = (camera_width * camera_aspect - width * aspect) / 2, (camera_height - height) / 2
-        original = Raster(bounds=Region(right=camera_width * camera_aspect / greater, top=camera_height / greater), shape=(camera_height, camera_width))
+        original = Raster(bounds=Rectangle(right=camera_width * camera_aspect / greater, top=camera_height / greater), shape=(camera_height, camera_width))
 
         def data(bounds: tuple[int, int, int, int], shape: tuple[int, int]) -> Raster:
             left, bottom, right, top = bounds
             return Raster(
-                bounds=Region(left=(left * aspect + offset_x) / greater, bottom=(bottom + offset_y) / greater, right=(right * aspect + offset_x) / greater, top=(top + offset_y) / greater), shape=shape
+                bounds=Rectangle(left=(left * aspect + offset_x) / greater, bottom=(bottom + offset_y) / greater, right=(right * aspect + offset_x) / greater, top=(top + offset_y) / greater),
+                shape=shape,
             )
 
         match self.extent:

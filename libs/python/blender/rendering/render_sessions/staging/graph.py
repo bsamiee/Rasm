@@ -19,11 +19,9 @@ from rasm.compositing.effects.entries import COLOR_INPUT, COLOR_RESULT, EXECUTIN
 from rasm.compositing.effects.inputs import captured, grouped, inputs_of, interface_input, value, valued
 from rasm.compositing.operations.coordinates import dimensions, FrameSpace
 from rasm.compositing.stacks.staging import StageTarget
-from rasm.datablocks.evaluation.depsgraph import SceneSample
-from rasm.datablocks.ids.blocks import tracked
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.ids.ownership import Saved
-from rasm.datablocks.operators import called
+from rasm.datablocks.evaluation.depsgraph import SceneFrame
+from rasm.datablocks.ids.ownership import Persistence
+from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written
@@ -42,6 +40,8 @@ from rasm.nodes.trees.ownership import OwnedNodes
 from rasm.nodes.trees.reconciliation import install_group
 from rasm.nodes.trees.traversal import nested
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
+from rasm.records.transactions import remove_on_exit
 from rasm.render_outputs.files.nodes import FileItem, FileItems
 from rasm.render_sessions.capture.files import exr_format, file_output
 from rasm.render_sessions.capture.results import added_slot, intermediate, listed
@@ -94,7 +94,7 @@ class StagedScene:
         def private(scene: bpy.types.Scene) -> None:
             scope.enter_context(listed(EXECUTING[self.identity], scene))
             scope.enter_context(intermediate(self.identity, scene))
-            SceneSample.preserve(scope, scene)
+            SceneFrame.preserve(scope, scene)
             temporary(scope, scene.render, use_render_cache=False, use_lock_interface=True)
 
         def applied(pairs: tuple[tuple[bpy.types.NodeTree, bpy.types.CompositorNodeTree], ...]) -> Outcome[None]:
@@ -129,7 +129,7 @@ class StagedScene:
         minimum, maximum = (
             tuple(Expr(kind=bpy.types.CompositorNodeLevels, inputs=(("Image", space.point), ("Channel", channel)), socket=socket) for channel in ("Red", "Green")) for socket in ("Minimum", "Maximum")
         )
-        terms: Mapping[Key, Expr] = {
+        terms: Mapping[Identifier, Expr] = {
             "carrier": Expr(kind=bpy.types.CompositorNodeBlankImage, inputs=(("Size", (2, 1)),), socket="Image", socket_type=bpy.types.NodeSocketColor),
             "bounds": rgba(
                 minimum[0] + (location["X"] - 0.5) * pitch["X"],
@@ -187,7 +187,7 @@ class StagedScene:
             entry, (path, _, record, gates) = target
             gate = record.record.prepared_when
 
-            def at(owner: tuple[bpy.types.CompositorNodeGroup, ...]) -> Outcome[Mapping[Key, Value]]:
+            def at(owner: tuple[bpy.types.CompositorNodeGroup, ...]) -> Outcome[Mapping[Identifier, Value]]:
                 return self.resolved(entry, owner).bind(lambda found: self.values(found[0], evaluated().compositor_effects[entry.name], found[1]))
 
             outcomes = (at(owner).bind(lambda values: accumulated(value(values, bool, key) for key in keys).map(all)) for owner, keys in gates.items())
@@ -197,7 +197,7 @@ class StagedScene:
 
         return accumulated(enabled(target) for target in staged).map(lambda enabled: tuple(target for target, held in zip(staged, enabled, strict=True) if held))
 
-    def values(self, owners: tuple[Owner, ...], reading: bpy.types.SceneCompositorEffect, tree: bpy.types.NodeTree) -> Outcome[Mapping[Key, Value]]:
+    def values(self, owners: tuple[Owner, ...], reading: bpy.types.SceneCompositorEffect, tree: bpy.types.NodeTree) -> Outcome[Mapping[Identifier, Value]]:
         """Reads target sockets through their native group-input ancestry to evaluated entry values."""
         target = owners[-1]
 
@@ -234,7 +234,7 @@ class StagedScene:
                     read(socket).map(lambda val: (key, val))
                     for key, identifier in InterfaceKeys.of(tree, self.identity.manifest.id).sockets.inputs.items()
                     if key != COLOR_INPUT.key and (socket := sockets.get(identifier)) is not None
-                ).map(dict[Key, Value])
+                ).map(dict[Identifier, Value])
 
     @contextmanager
     def held(self) -> Generator[ExitStack]:
@@ -255,7 +255,7 @@ class StagedScene:
                 .isolated(scope)
                 .bind(lambda _: self.resolved(entry, nodes, scope=scope))
                 .bind(lambda found: self.capture_link(scope, found[1], path, camera))
-                .bind(lambda _: called(bpy.ops.render.render, {}))
+                .bind(lambda _: call_operator(bpy.ops.render.render, {}))
             )
 
     def capture_link(self, scope: ExitStack, tree: bpy.types.NodeTree, path: Path, camera: CameraFrame, /) -> Outcome[None]:
@@ -278,10 +278,10 @@ class StagedScene:
 
         return combined(
             OwnedNodes.of(tree, self.identity.manifest.id).socket(INPUTS, COLOR_INPUT.key, output=True),
-            tracked(
+            remove_on_exit(
                 scope,
                 bpy.data.node_groups.remove,
-                group.map(lambda held: msgspec.structs.replace(held, single=False, saved=Saved.NEVER)).bind(lambda held: install_group(held, self.identity.manifest.id)),
+                group.map(lambda held: msgspec.structs.replace(held, single=False, saved=Persistence.RUNTIME)).bind(lambda held: install_group(held, self.identity.manifest.id)),
             ),
         ).bind(connect)
 
@@ -312,7 +312,7 @@ def copied_group[T: bpy.types.NodeTree](scope: ExitStack, tree: T) -> Outcome[T]
     """Keeps a native node tree copy alive through the caller's scope."""
     copy = tree.copy
     failed = partial(Fault.of, Reason.FAILED, copy)
-    return tracked(scope, bpy.data.node_groups.remove, catch(copy, exception=RuntimeError)().map_error(failed).bind(lambda clone: option.of_optional(clone).to_result_with(failed)))
+    return remove_on_exit(scope, bpy.data.node_groups.remove, catch(copy, exception=RuntimeError)().map_error(failed).bind(lambda clone: option.of_optional(clone).to_result_with(failed)))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

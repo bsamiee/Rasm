@@ -8,15 +8,15 @@ from typing import TYPE_CHECKING, TypeIs
 
 import bpy
 from expression import NOTHING, Option, Some
+from rasm.editors.resources.icons import Icon, Icons, IconValue, Widget
 
 from rasm.addons.commands.operators import Command, Operator
 from rasm.addons.commands.placements import filled, idname, Pairs, Placement, PopupTarget
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import acquired_rows, Acquisitions
-from rasm.datablocks.rna.paths import rna_definition, Struct
+from rasm.datablocks.rna.structs import BpyStruct, rna_definition
 from rasm.editors.layout.controls import icon_keywords, Iconed
 from rasm.editors.layout.rows import ContextMember, FUNCTIONS, Keywords, publish_context, RowDraw
-from rasm.editors.resources.icons import Icon, Icons, IconValue, Widget
 from rasm.records.faults import Fault, Outcome, Reason
 
 if TYPE_CHECKING:
@@ -57,7 +57,7 @@ class OperatorButton(Iconed, frozen=True, kw_only=True):
         operator: tuple[str, Pairs],
         appearance: tuple[Option[Icon], Option[IconValue], Widget],
         layout: bpy.types.UILayout,
-        holder: Struct,
+        holder: BpyStruct,
         context: bpy.types.Context,
         *,
         invoked: bool,
@@ -81,7 +81,7 @@ class Opens(Iconed, frozen=True, kw_only=True):
         button = kind.button.to_result_with(lambda: Fault.of(Reason.ABSENT, kind.name, member="layout button"))
         return button.bind(lambda function: Icons.value(identity, self.icon).map(lambda value: partial(self.shown, function, idname(identity, self.target), value)))
 
-    def shown(self, function: bpy.types.Function, name: str, icon: Option[IconValue], layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
+    def shown(self, function: bpy.types.Function, name: str, icon: Option[IconValue], layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
         """Draws the opener button, its icon tinted for the dropdown widget."""
         getattr(layout, function.identifier)(name, **{**self.keywords, **icon_keywords(function, self.icon, icon, layout, context, lambda: (Some(lambda ui: ui.wcol_menu), False))})
 

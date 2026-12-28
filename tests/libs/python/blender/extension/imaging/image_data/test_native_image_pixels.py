@@ -6,12 +6,12 @@ import bpy
 from expression import Some
 import numpy
 import pytest
-from rasm.blender_host.bench.devices import configure_cycles_cpu
-
-from rasm.datablocks.errors import HostReason
 from rasm.image_data.pixels.arrays import aspect, pixels, read_pixels_into
 from rasm.image_data.pixels.buffers import load_imbuf
 from rasm.image_data.sources.tags import ImageTag, Tag
+
+from rasm.blender_host.bench.devices import configure_cycles_cpu
+from rasm.datablocks.errors import BlenderReason
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
@@ -32,7 +32,7 @@ def test_native_non_color_read_preserves_rows_and_reuses_the_destination() -> No
     assert settled(read_pixels_into(image, destination)) is destination
     numpy.testing.assert_array_equal(destination, bottom_first)
 
-    refused(Tag(space=Some("NoSuchColorSpace")).applied(image), HostReason.REFUSED)
+    refused(Tag(space=Some("NoSuchColorSpace")).applied(image), BlenderReason.REFUSED)
     settled(Tag(alpha=Some("PREMUL"), view_as_render=Some(True)).applied(image))
     tag = settled(ImageTag.of(image))
     assert (tag.colorspace, tag.is_data, tag.alpha_mode, image.use_view_as_render) == ("Non-Color", True, "PREMUL", True)

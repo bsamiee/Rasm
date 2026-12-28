@@ -3,7 +3,7 @@
 [project]
 name              = "rasm-blender-blend-files"
 version           = "0.1.0"
-description       = "Blend files, linked libraries, assets, project paths and interchange"
+description       = "Open, save, link, override, pack, publish and exchange .blend files"
 classifiers       = ["Private :: Do Not Upload"]
 import-names      = ["rasm.blend_files"]
 import-namespaces = ["rasm"]
@@ -12,13 +12,13 @@ requires-python   = "==3.13.*"
 dependencies = [
     "expression>=7.0",
     "msgspec>=0.23.0",
-    "rasm-addons",
     "rasm-blender-datablocks",
     "rasm-records",
 ]
 
 [project.optional-dependencies]
-pack = ["blender-asset-tracer"]
+addon = ["rasm-addons"]
+pack  = ["blender-asset-tracer"]
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 

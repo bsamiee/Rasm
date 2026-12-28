@@ -28,7 +28,7 @@ import numpy
 import OpenImageIO
 import PyOpenColorIO
 from rasm.textures.errors import MaterialXError
-from rasm.textures.materialx.documents import materialx_library
+from rasm.textures.materialx.documents import data_library
 
 from rasm.rasters.color.processors import space_processor
 from rasm.rasters.files.buffers import Depth
@@ -165,7 +165,7 @@ class TextureProfile(msgspec.Struct, frozen=True, dict=True):
     def document(self, maps: MaterialMaps, stem: str, /, *, periodic: bool = True, uv_map: str = "") -> str:
         """Builds an OpenPBR document with uniform values, explicit coordinates and metric displacement."""
         graph = createDocument()
-        library = materialx_library()
+        library = data_library()
         graph.setDataLibrary(library)
         graph.setColorSpace("lin_rec709")
         definition = next(node for node in library.getMatchingNodeDefs("open_pbr_surface") if node.getDefaultVersion())

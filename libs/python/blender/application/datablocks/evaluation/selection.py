@@ -10,9 +10,9 @@ import bpy
 from expression import Error, Ok
 import msgspec
 
-from rasm.datablocks.errors import attempt
-from rasm.datablocks.ids.blocks import retained
+from rasm.datablocks.errors import bpy_call
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.transactions import commit
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -30,10 +30,10 @@ class MeshSelection(msgspec.Struct, frozen=True, kw_only=True):
         with ExitStack() as rollback:
 
             def captured(edit: _MeshEdit) -> Outcome[tuple[bpy.types.Mesh, int]]:
-                return self._stored(edit, rollback).bind(lambda layer: attempt(edit.mesh, edit.capture, layer, rollback))
+                return self._stored(edit, rollback).bind(lambda layer: bpy_call(edit.mesh, edit.capture, layer, rollback))
 
             result = self._edits(context).bind(lambda edits: accumulated(map(captured, edits))).map(dict[bpy.types.Mesh, int])
-            return retained(result, rollback)
+            return commit(result, rollback)
 
     def recall(self, context: bpy.types.Context, /, *, combine: Callable[[bool, bool], bool] | None = None) -> Outcome[dict[bpy.types.Mesh, int]]:
         """Combine saved and current selection flags, replacing by default and leaving absent attributes untouched."""
@@ -81,7 +81,7 @@ class MeshSelection(msgspec.Struct, frozen=True, kw_only=True):
             layer: BMLayerItem[bool] = edit.elements.layers.bool[item.name]
             return layer
 
-        return Ok(edit.layer) if edit.layer is not None else attempt(self.name, created)
+        return Ok(edit.layer) if edit.layer is not None else bpy_call(self.name, created)
 
 
 class _MeshEdit(msgspec.Struct, frozen=True):

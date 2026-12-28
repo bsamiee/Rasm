@@ -13,6 +13,7 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 import mathutils
 import msgspec
+from rasm.editors.resources.icons import Icon, Icons, IconValue
 from rasm.editors.resources.theme import display_color, Metrics, Shade, Theme
 
 from rasm.addons.commands.placements import filled, Pairs, Placement
@@ -20,17 +21,17 @@ from rasm.addons.input.keymaps import Location, nesting
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.acquisitions import Classes, Tier
 from rasm.addons.registration.declarations import acquired_rows, Acquisitions, Declaration
-from rasm.datablocks.errors import attempt, HostReason
-from rasm.datablocks.ids.marks import Key
+from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.datablocks.rna.conditions import Condition, satisfied
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import rna, Struct
+from rasm.datablocks.rna.paths import rna
+from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.values import assign
 from rasm.editors.elements.gizmos.shapes import Shape
 from rasm.editors.elements.gizmos.targets import computed, gizmo_call, Target, TargetHandler, TargetUpdate
 from rasm.editors.layout.members import At, Member, resolved_at, ResolvedMember
-from rasm.editors.resources.icons import Icon, Icons, IconValue
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
 from rasm.records.names import label
 
 if TYPE_CHECKING:
@@ -65,7 +66,7 @@ class Gizmo[S = bpy.types.Context](msgspec.Struct, frozen=True, kw_only=True):
 class GizmoGroup[S = bpy.types.Context](msgspec.Struct, frozen=True, kw_only=True):
     """Gizmo group of parts in one editor region, holding each active target through its gesture."""
 
-    key: Key
+    key: Identifier
     space: "rna_enums.SpaceTypeItems"
     gizmos: tuple[Gizmo[S], ...]
     read: Callable[[bpy.types.Context], Outcome[Option[S]]]
@@ -89,7 +90,7 @@ class GizmoGroup[S = bpy.types.Context](msgspec.Struct, frozen=True, kw_only=Tru
     def ensured(self, identity: Identity) -> Generator[Outcome[None]]:
         """Links a group without `PERSISTENT` into every region of its type for the scope."""
         name = identity.name(bpy.types.GizmoGroup, self.key)
-        added = attempt(name, bpy.types.WindowManager.gizmo_group_type_ensure, name)
+        added = bpy_call(name, bpy.types.WindowManager.gizmo_group_type_ensure, name)
         try:
             yield added
         finally:
@@ -103,7 +104,7 @@ class RnaTarget:
     """Bind a gizmo control to a native RNA member."""
 
     key: str
-    member: Member[type[Struct]] | ResolvedMember
+    member: Member[type[BpyStruct]] | ResolvedMember
 
 
 @dataclass(slots=True, kw_only=True)
@@ -279,7 +280,7 @@ def _declarations[S](binding: Target[S] | Mapping[str, Target[S]] | tuple[Placem
 
 
 def _property(gizmo: bpy.types.Gizmo, member: str, value: object) -> Outcome[None]:
-    return assign(gizmo, member, set(value) if isinstance(value, frozenset) else value).map_error(lambda error: Fault.of(HostReason.REFUSED, gizmo, error, member=member))
+    return assign(gizmo, member, set(value) if isinstance(value, frozenset) else value).map_error(lambda error: Fault.of(BlenderReason.REFUSED, gizmo, error, member=member))
 
 
 def _attach(gizmo: bpy.types.Gizmo, targets: tuple[RnaTarget, ...], context: bpy.types.Context) -> Outcome[bool]:

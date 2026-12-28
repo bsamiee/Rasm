@@ -1,16 +1,19 @@
-"""OpenImageIO buffers: stored channel depths, integer codings, read-only array records, checked reads, fits, window-keeping resizes, and alpha association.
+"""Pixels in memory: stored depths and their codes, OpenImageIO buffers, resampling, channel layouts, alpha association and color transforms.
 
 `unassociated` and `associated` round trip keeping color at zero alpha, and `premultiplied` associates straight color.
 """
 
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from enum import auto, Enum, IntEnum
 from fractions import Fraction
 import functools
 import math
+from types import EllipsisType
 from typing import Literal, overload
 
-from expression import Ok, option
+from expression import Error, Ok, option
 from expression.collections import seq
 import numpy
 from numpy.typing import NDArray
@@ -41,41 +44,42 @@ class Coding(Enum):
         """
         integer = numpy.uint8 if depth is Depth.UINT8 else numpy.uint16
         levels = float(numpy.iinfo(integer).max)
-        values = numpy.copy(plane, order="C") if straight else unassociated(plane, alpha_channel=alpha_channel)
-        numpy.copyto(values, 0.0, where=numpy.isnan(values))
+        channels, _ = channel_indices(plane.shape[-1], alpha_channel)
+        selection, others = channel_selection(channels), tuple(index for index in range(plane.shape[-1]) if index not in channels)
+        codes = numpy.empty(plane.shape, integer)
 
-        def rounded(samples: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
-            numpy.clip(samples, 0.0, 1.0, out=samples)
-            samples *= levels
-            return numpy.rint(samples, out=samples)
+        def scaled(rows: "slice[int, int, None]") -> NDArray[numpy.float32]:
+            values = numpy.array(plane[rows], dtype=numpy.float32, order="C") if straight else unassociated(plane[rows], alpha_channel=alpha_channel)
+            numpy.copyto(values, 0.0, where=numpy.isnan(values))
+            return values
+
+        def rounded(values: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
+            numpy.clip(values, 0.0, 1.0, out=values)
+            values *= levels
+            return numpy.rint(values, out=values)
+
+        def store_rounded(rows: "slice[int, int, None]") -> None:
+            codes[rows] = rounded(scaled(rows))
+
+        def store_dithered(rows: "slice[int, int, None]") -> None:
+            values, tile = scaled(rows), blue_noise_tpdf()
+            color = values[..., selection]
+            down, across = numpy.ogrid[rows, : color.shape[1]]
+            offsets = numpy.where((color > 0.0) & (color < 1.0), tile[down % tile.shape[0], across % tile.shape[1], : len(channels)], 0.0)
+            codes[rows][..., selection] = numpy.rint(numpy.clip(numpy.clip(color, 0.0, 1.0) * levels + offsets, 0.0, levels))
+            codes[rows][..., others] = rounded(values[..., others])
 
         match self:
             case Coding.ROUNDED:
-                return Ok(rounded(values).astype(integer))
-            case _:
-                channels, _ = channel_indices(values.shape[-1], alpha_channel)
-                selection = channel_selection(channels)
-                color = values[..., selection]
-                other = tuple(index for index in range(values.shape[-1]) if index not in channels)
-                values[..., other] = rounded(values[..., other])
-
-        match self:
+                by_rows(store_rounded, plane.shape[0], math.prod(plane.shape[1:]))
             case Coding.BLUE_NOISE:
-                tile = blue_noise_tpdf()
-                rows, columns = numpy.ogrid[: color.shape[0], : color.shape[1]]
-                dither = tile[rows % tile.shape[0], columns % tile.shape[1], : color.shape[-1]]
-                interior = (color > 0.0) & (color < 1.0)
-                numpy.clip(color, 0.0, 1.0, out=color)
-                color *= levels
-                numpy.add(color, dither, where=interior, out=color)
-                numpy.clip(color, 0.0, levels, out=color)
-                numpy.rint(color, out=color)
+                by_rows(store_dithered, plane.shape[0], math.prod(plane.shape[1:]))
             case Coding.DIFFUSED:
+                values = scaled(numpy.s_[0 : plane.shape[0]])
+                color = values[..., selection]
                 diffused(color, levels)
-
-        if isinstance(selection, tuple):
-            values[..., selection] = color
-        return Ok(values.astype(integer))
+                codes[..., selection], codes[..., others] = color, rounded(values[..., others])
+        return Ok(codes)
 
 
 class Depth(IntEnum):
@@ -106,6 +110,20 @@ class Depth(IntEnum):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [THREADS]
+
+
+def by_rows(work: Callable[["slice[int, int, None]"], object], rows: int, width: int, /) -> None:
+    """Runs `work` over bands of rows, `width` samples read for each row, on as many threads as OpenImageIO uses."""
+    held = max(1, 2**19 // max(width, 1))
+    match tuple(numpy.s_[start : min(start + held, rows)] for start in range(0, rows, held)):
+        case (whole,):
+            work(whole)
+        case bands:
+            with ThreadPoolExecutor(OpenImageIO.get_int_attribute("threads") or None) as pool:
+                seq.iter(lambda ran: ran.result())(tuple(pool.submit(copy_context().run, work, band) for band in bands))
+
 
 # --- [DITHER]
 
@@ -210,6 +228,61 @@ def resized(image: OpenImageIO.ImageBuf, spec: OpenImageIO.ImageSpec, /, *, filt
     return checked(target)
 
 
+def reduced[P: (numpy.uint8, numpy.uint16, numpy.float32)](plane: NDArray[P], region: tuple[float, float, float, float], size: tuple[int, int], /) -> Outcome[NDArray[P]]:
+    """Averages the part of `region` under each pixel of `size`, its columns and rows, with every source pixel weighted by the area it shares.
+
+    `region` is left, top, width and height in pixels from the top left. Integer codes are opaque
+    display colors, averaged as light under the sRGB curve. A float plane is averaged as it stands.
+
+    Returns:
+        Reduced plane, the same samples for whole pixels at their own size, or `OUTSIDE` fault for a region past the plane or a size above the region's.
+    """
+    (left, top, width, height), (columns, rows) = region, size
+    slack = 1e-6
+    if min(left, top) < 0.0 or left + width > plane.shape[1] + slack or top + height > plane.shape[0] + slack:
+        return Error(Fault.of(Reason.OUTSIDE, reduced, region, member=f"a region of the {plane.shape[1]} by {plane.shape[0]} plane"))
+    if not (1 <= columns <= math.ceil(width) and 1 <= rows <= math.ceil(height)):
+        return Error(Fault.of(Reason.OUTSIDE, reduced, size, member=f"at most the {width:g} by {height:g} pixels of its region"))
+    if (width, height) == size and float(left).is_integer() and float(top).is_integer():
+        return Ok(plane[int(top) : int(top) + rows, int(left) : int(left) + columns].copy())
+    out = numpy.empty((rows, columns, plane.shape[2]), plane.dtype)
+    across = numpy.minimum(left + width * numpy.arange(columns + 1) / columns, plane.shape[1])
+    down = numpy.minimum(top + height * numpy.arange(rows + 1) / rows, plane.shape[0])
+    first, last = math.floor(across[0]), math.ceil(across[-1])
+
+    def average(band: "slice[int, int, None]") -> None:
+        edges = down[band.start : band.stop + 1]
+        upper = math.floor(edges[0])
+        held = plane[upper : math.ceil(edges[-1]), first:last]
+        match held.dtype:
+            case numpy.dtype(type=numpy.float32):
+                out[band] = _area_means(_area_means(held, edges - upper, 0), across - first, 1)
+            case integer:
+                levels = numpy.iinfo(integer).max
+                light = applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_FORWARD), numpy.divide(held, levels, dtype=numpy.float32), alpha_channel=-1)
+                means = _area_means(_area_means(light, edges - upper, 0), across - first, 1).astype(numpy.float32)
+                out[band] = numpy.rint(applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_INVERSE), means, alpha_channel=-1).clip(0.0, 1.0) * levels)
+
+    by_rows(average, rows, math.ceil(width * height * plane.shape[2] / rows))
+    return Ok(out)
+
+
+def _area_means(plane: NDArray[numpy.float32 | numpy.float64], edges: NDArray[numpy.float64], axis: int, /) -> NDArray[numpy.float64]:
+    """Averages between consecutive fractional positions along an axis, each the difference of the running sum there."""
+    total = numpy.cumulative_sum(plane, axis=axis, dtype=numpy.float64, include_initial=True)
+    below = numpy.minimum(numpy.floor(edges).astype(numpy.intp), plane.shape[axis] - 1)
+    lower, upper = numpy.take(total, below, axis), numpy.take(total, below + 1, axis)
+    trailing = (1,) * (plane.ndim - 1 - axis)
+    return numpy.asarray(numpy.diff(lower + (upper - lower) * (edges - below).reshape(-1, *trailing), axis=axis) / numpy.diff(edges).reshape(-1, *trailing), dtype=numpy.float64)
+
+
+@functools.cache
+def srgb_curve(direction: PyOpenColorIO.TransformDirection, /) -> PyOpenColorIO.CPUProcessor:
+    """IEC 61966-2-1 transfer curve, forward from display values to light."""
+    curve = PyOpenColorIO.ExponentWithLinearTransform(gamma=[2.4, 2.4, 2.4, 1.0], offset=[0.055, 0.055, 0.055, 0.0], direction=direction)
+    return PyOpenColorIO.Config.CreateRaw().getProcessor(curve).getOptimizedCPUProcessor(PyOpenColorIO.OPTIMIZATION_LOSSLESS)
+
+
 # --- [CHANNELS]
 
 
@@ -249,33 +322,36 @@ def channel_selection(channels: tuple[int, ...]) -> "slice[None, int, None] | tu
     return slice(len(channels)) if channels == tuple(range(len(channels))) else channels
 
 
-def scaled_color(values: NDArray[numpy.float32], alpha_channel: int | None, *, divide: bool = False, positive: bool) -> NDArray[numpy.float32]:
-    out = numpy.array(values, dtype=numpy.float32, copy=True, order="C")
-    colors, alpha = channel_indices(out.shape[-1], alpha_channel)
-    if alpha >= 0:
-        scale = out[..., alpha : alpha + 1]
-        selection = channel_selection(colors)
-        color = out[..., selection]
-        operation = numpy.divide if divide else numpy.multiply
-        operation(color, scale, out=color, where=scale > 0.0 if positive else True)
-        if isinstance(selection, tuple):
-            out[..., selection] = color
+def _weighted(operation: numpy.ufunc, values: NDArray[numpy.float32], alpha_channel: int | None, *, hidden: bool) -> NDArray[numpy.float32]:
+    """Combines color with its alpha, `hidden` keeping the color stored where alpha is zero."""
+    colors, alpha = channel_indices(values.shape[-1], alpha_channel)
+    selection = channel_selection(colors)
+    out = numpy.empty(values.shape, dtype=numpy.float32)
+
+    def weigh(rows: "slice[int, int, None]") -> None:
+        held = out[rows]
+        held[...] = values[rows]
+        if alpha >= 0:
+            coverage, color = held[..., alpha : alpha + 1], held[..., selection]
+            held[..., selection] = operation(color, coverage, out=color, where=coverage > 0.0 if hidden else True)
+
+    by_rows(weigh, values.shape[0], math.prod(values.shape[1:]))
     return out
 
 
 def unassociated(values: NDArray[numpy.float32], *, alpha_channel: int | None = None) -> NDArray[numpy.float32]:
     """Divides color by positive alpha, preserving color at zero alpha."""
-    return scaled_color(values, alpha_channel, divide=True, positive=True)
+    return _weighted(numpy.divide, values, alpha_channel, hidden=True)
 
 
 def associated(values: NDArray[numpy.float32], *, alpha_channel: int | None = None) -> NDArray[numpy.float32]:
     """Multiplies color by positive alpha, preserving color at zero alpha."""
-    return scaled_color(values, alpha_channel, positive=True)
+    return _weighted(numpy.multiply, values, alpha_channel, hidden=True)
 
 
 def premultiplied(values: NDArray[numpy.float32], *, alpha_channel: int | None = None) -> NDArray[numpy.float32]:
     """Multiplies straight color by alpha, zeroing color at zero alpha."""
-    return scaled_color(values, alpha_channel, positive=False)
+    return _weighted(numpy.multiply, values, alpha_channel, hidden=False)
 
 
 def applied(
@@ -289,39 +365,46 @@ def applied(
     Returns:
         The transformed plane in the original channel layout.
     """
-    out = numpy.array(values, dtype=numpy.float32, copy=True, order="C")
-    colors, alpha = channel_indices(out.shape[-1], alpha_channel)
-    if not out.size or not colors or (isinstance(operation, PyOpenColorIO.CPUProcessor) and operation.isNoOp()):
-        return out
-    match operation:
-        case PyOpenColorIO.CPUProcessor() if alpha < 0:
-            packed = out if out.shape[-1] == 3 else numpy.empty((*out.shape[:-1], 3), numpy.float32)
-            if packed is not out:
-                fill_rgb(packed, out, colors)
-        case PyOpenColorIO.CPUProcessor():
-            packed = rgba(out, alpha_channel=alpha)
-        case transform if alpha < 0 and out.shape[-1] <= 3:
-            return numpy.ascontiguousarray(transform(out), dtype=numpy.float32)
-        case _:
-            packed = rgba(out, alpha_channel=alpha)
+    colors, alpha = channel_indices(values.shape[-1], alpha_channel)
+    native = isinstance(operation, PyOpenColorIO.CPUProcessor)
+    if not values.size or not colors or (native and operation.isNoOp()):
+        return numpy.array(values, dtype=numpy.float32, copy=True, order="C")
+    if not native and alpha < 0 and values.shape[-1] <= 3:
+        return numpy.ascontiguousarray(operation(numpy.array(values, dtype=numpy.float32, copy=True, order="C")), dtype=numpy.float32)
+    out = numpy.empty(values.shape, dtype=numpy.float32)
 
-    color = packed[..., :3] if packed.shape[-1] == 4 else packed
-    coverage = values[..., alpha : alpha + 1]
-    positive = coverage > 0.0 if alpha >= 0 and not straight else None
-    if positive is not None:
-        numpy.divide(color, coverage, out=color, where=positive)
-    match operation:
-        case PyOpenColorIO.CPUProcessor() if alpha < 0:
-            operation.applyRGB(packed)
-        case PyOpenColorIO.CPUProcessor():
-            operation.applyRGBA(packed)
-            packed[..., 3:4] = coverage
-        case transform:
-            color[...] = transform(color)
-    if positive is not None:
-        numpy.multiply(color, coverage, out=color, where=positive)
-    if packed is not out:
-        out[..., colors] = color[..., : len(colors)]
+    def transform(rows: "slice[int, int, None] | EllipsisType") -> None:
+        held = out[rows]
+        held[...] = values[rows]
+        match held.shape[-1]:
+            case 3 if native and alpha < 0:
+                packed = held
+            case _ if native and alpha < 0:
+                packed = rgba(held, alpha_channel=alpha)[..., :3].copy()
+            case _:
+                packed = rgba(held, alpha_channel=alpha)
+        color, coverage = packed[..., :3], held[..., alpha : alpha + 1].copy()
+        weighted = alpha >= 0 and not straight
+        if weighted:
+            numpy.divide(color, coverage, out=color, where=coverage > 0.0)
+        match operation:
+            case PyOpenColorIO.CPUProcessor() if alpha < 0:
+                operation.applyRGB(packed)
+            case PyOpenColorIO.CPUProcessor():
+                operation.applyRGBA(packed)
+            case _:
+                color[...] = operation(color)
+        if weighted:
+            numpy.multiply(color, coverage, out=color, where=coverage > 0.0)
+        if packed is not held:
+            held[..., colors] = color[..., : len(colors)]
+        elif alpha >= 0:
+            held[..., alpha : alpha + 1] = coverage
+
+    if native and values.ndim > 1:
+        by_rows(transform, values.shape[0], math.prod(values.shape[1:]))
+    else:
+        transform(...)
     return out
 
 
@@ -340,6 +423,7 @@ __all__ = [
     "located",
     "pixels",
     "premultiplied",
+    "reduced",
     "rescaled",
     "resized",
     "rgba",

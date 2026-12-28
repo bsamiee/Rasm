@@ -8,9 +8,6 @@ from expression import Error, NOTHING, Ok, Some
 import numpy
 import OpenImageIO
 import PyOpenColorIO
-from rasm.render_sessions.previews.revisions import SceneRevisions
-from rasm.testing.arrays import uniform_rgba
-
 from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.plugin import Registered
 from rasm.datablocks.snapshots.records import Snapshot
@@ -26,6 +23,7 @@ from rasm.render_sessions.calibration.patches import Charting, PlacedChart
 from rasm.render_sessions.capture.frames import CompletedRender
 from rasm.render_sessions.previews.fingerprints import content_fingerprint
 from rasm.render_sessions.previews.pending import PendingPreviews, PreviewJob, PreviewPriority
+from rasm.render_sessions.previews.revisions import SceneRevisions
 from rasm.render_sessions.review.history import RenderHistory
 from rasm.render_sessions.review.tone_response import compositing_log_window, DEFAULT_TONE_WINDOW
 from rasm.testing.outcomes import refused, settled
@@ -112,7 +110,7 @@ def test_render_history_deduplicates_identical_renders_and_isolates_selected(reg
 
     def record(seconds: int, shade: float, frame: str) -> None:
         time = t0 + datetime.timedelta(seconds=seconds)
-        rgba = uniform_rgba((shade, shade, shade))
+        rgba = numpy.full((4, 4, 4), (shade, shade, shade, 1.0), dtype=numpy.float32)
         height, width, channels = rgba.shape
         spec = OpenImageIO.ImageSpec(width, height, channels, OpenImageIO.FLOAT)
         spec.channelnames = tuple(f"ViewLayer.Combined.{channel}" for channel in "RGBA")
@@ -135,7 +133,7 @@ def test_render_history_deduplicates_identical_renders_and_isolates_selected(reg
     assert len({item.value for item in (newest, changed_pixels, earliest)}) == 3
     for entry, shade in ((newest, 0.8), (changed_pixels, 0.8), (earliest, 0.4)):
         image = settled(history.output(active, entry.value, ocio_config, Some("ViewLayer")))
-        numpy.testing.assert_allclose(image.pixels, uniform_rgba((shade, shade, shade)), atol=1e-6)
+        numpy.testing.assert_allclose(image.pixels, numpy.full((4, 4, 4), (shade, shade, shade, 1.0), dtype=numpy.float32), atol=1e-6)
 
     plain_img = bpy.data.images.new("PlainImage", width=2, height=2)
     assert settled(history.opened(active, plain_img, ocio_config)) == NOTHING

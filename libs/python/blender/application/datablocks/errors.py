@@ -1,6 +1,6 @@
 """Blender refusal reasons and native operator reports."""
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
@@ -16,8 +16,8 @@ if TYPE_CHECKING:
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class HostReason(StrEnum):
-    """Host refusals the extension reports, each value the report template of its fault."""
+class BlenderReason(StrEnum):
+    """Blender's refusals, each value the report template of its fault."""
 
     UNREGISTERED = "Registration of {subject} refused"
     REFUSED = "{subject} refused edit"
@@ -30,28 +30,24 @@ class HostReason(StrEnum):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def attempt[R, **P](subject: object, action: Callable[P, R], /, *args: P.args, **kwargs: P.kwargs) -> Outcome[R]:
-    """Calls a host action and preserves its return value separately from raised faults."""
-    returned = catch(lambda: Some(action(*args, **kwargs)), exception=Exception)()
-    return returned.map(lambda held: held.value).map_error(lambda error: Fault.of(HostReason.REFUSED, subject, error))
+def bpy_call[R, **P](subject: object, function: Callable[P, R], /, *args: P.args, **kwargs: P.kwargs) -> Outcome[R]:
+    """Calls a Blender function, a raised exception becoming a fault over the subject."""
+    returned = catch(lambda: Some(function(*args, **kwargs)), exception=Exception)()
+    return returned.map(lambda held: held.value).map_error(lambda error: Fault.of(BlenderReason.REFUSED, subject, error))
 
 
-def report_level(fault: Fault, /) -> "rna_enums.WmReportItems":
-    """Returns the report type a fault raises: invalid input, invalid context, or error."""
+def report(fault: Fault, /) -> tuple["rna_enums.WmReportItems", str]:
+    """Returns the report type and translated text of a fault, as `Operator.report` takes them."""
+    text = fault.filled(bpy.app.translations.pgettext_rpt(fault.reason))
     match fault.reason:
-        case Reason.OUTSIDE | Reason.INVALID | Reason.ABSENT | HostReason.TAKEN:
-            return "ERROR_INVALID_INPUT"
-        case Reason.UNMET | HostReason.LOCKED | HostReason.REQUIRED:
-            return "ERROR_INVALID_CONTEXT"
+        case Reason.OUTSIDE | Reason.INVALID | Reason.ABSENT | BlenderReason.TAKEN:
+            return "ERROR_INVALID_INPUT", text
+        case Reason.UNMET | BlenderReason.LOCKED | BlenderReason.REQUIRED:
+            return "ERROR_INVALID_CONTEXT", text
         case _:
-            return "ERROR"
-
-
-def rendered(faults: Iterable[Fault], /) -> tuple[tuple["rna_enums.WmReportItems", str], ...]:
-    """Returns Blender report levels and translated fault messages in input order."""
-    return tuple((report_level(fault), fault.filled(bpy.app.translations.pgettext_rpt(fault.reason))) for fault in faults)
+            return "ERROR", text
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["HostReason", "attempt", "rendered", "report_level"]
+__all__ = ["BlenderReason", "bpy_call", "report"]

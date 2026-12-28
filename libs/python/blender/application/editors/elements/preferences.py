@@ -7,6 +7,7 @@ from typing import Final
 import bpy
 from expression import NOTHING, Ok, Option, Some
 import msgspec
+from rasm.editors.drawing.handlers import Signal
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.dialogs import Popup, Suppressible
@@ -20,10 +21,8 @@ from rasm.addons.registration.declarations import Acquisitions, Declaration, Gat
 from rasm.addons.registration.forms import declaring
 from rasm.addons.settings.attachments import Attached, Attachment
 from rasm.addons.settings.preferences import LogPreferences
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import rna_definition, Struct
-from rasm.editors.drawing.handlers import Signal
+from rasm.datablocks.rna.structs import BpyStruct, rna_definition
 from rasm.editors.elements.panels import section_popovers
 from rasm.editors.layout.buttons import OperatorButton
 from rasm.editors.layout.controls import Property
@@ -32,6 +31,7 @@ from rasm.editors.layout.rows import realized, RowContent, RowDraw
 from rasm.editors.layout.sections import field_rows, Section
 from rasm.editors.screens.areas import Located
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
+from rasm.records.fields import Identifier
 from rasm.records.names import label
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -42,7 +42,7 @@ class Preference[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
 
     __slots__ = ("form", "key", "rows")
 
-    def __init__(self, *, key: Key, form: type[G], rows: tuple[RowContent, ...] = ()) -> None:
+    def __init__(self, *, key: Identifier, form: type[G], rows: tuple[RowContent, ...] = ()) -> None:
         """Declare a property group and its controls."""
         self.key: Final = key
         self.form: Final = form
@@ -97,7 +97,7 @@ class PreferencesPage(msgspec.Struct, frozen=True, kw_only=True):
             prior, logging = logging, current
             return current.bind(lambda held: identity.telemetry.configured(*held)) if current != prior else Ok(None)
 
-        def changed(_owner: Struct, _context: bpy.types.Context) -> None:
+        def changed(_owner: BpyStruct, _context: bpy.types.Context) -> None:
             nonlocal previous
             if (current := snapshot()) != previous:
                 previous = current
@@ -150,7 +150,7 @@ class PreferencesPage(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def preference_values(struct: Struct) -> tuple[tuple[str, object], ...]:
+def preference_values(struct: BpyStruct) -> tuple[tuple[str, object], ...]:
     def read(prop: bpy.types.Property) -> object:
         name = prop.identifier
         match prop:

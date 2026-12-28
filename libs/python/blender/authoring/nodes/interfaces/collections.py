@@ -10,14 +10,15 @@ from expression import Error
 from expression.collections import seq
 import msgspec
 
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.marks import identifier
-from rasm.datablocks.rna.edits import assigned, restored
-from rasm.datablocks.rna.paths import definition_at, rna_definition, RnaPath
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.ids.ownership import property_identifier
+from rasm.datablocks.rna.paths import RnaPath
+from rasm.datablocks.rna.structs import definition_at, rna_definition
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import differing
+from rasm.datablocks.rna.writes import assigned, differing
 from rasm.nodes.trees.writes import recalled, remembered, writable_members
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.transactions import unwrap
 from rasm.records.traversal import grouped
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -78,7 +79,7 @@ class NodeItems(msgspec.Struct, frozen=True, kw_only=True):
         """Finds a node's collection by member name, `identifiers` reading the socket of each item in order."""
         return (
             definition_at(rna_definition(node), (member, 0))
-            .map(lambda definition: cls(node=node, slot=identifier(namespace, f"bound_{member}"), items=getattr(node, member), definition=definition, identifiers=identifiers))
+            .map(lambda definition: cls(node=node, slot=property_identifier(namespace, f"bound_{member}"), items=getattr(node, member), definition=definition, identifiers=identifiers))
             .to_result_with(lambda: Fault.of(Reason.ABSENT, node, member=member))
         )
 
@@ -119,7 +120,7 @@ class NodeItems(msgspec.Struct, frozen=True, kw_only=True):
 
         try:
             prior = tuple((held, native.name, writable_members(native)) for held, native in self.live.items())
-            rollback.callback(lambda: restored(self._arrange(prior)))
+            rollback.callback(lambda: unwrap(self._arrange(prior)))
             names = {held: name for held, name, _ in prior}
             served = matched_items(((bindings[held].address, held) for held in names if held in bindings), (item.address for item in wanted))
             unserved = ((name, held) for held, name in names.items() if held not in served)
@@ -133,7 +134,7 @@ class NodeItems(msgspec.Struct, frozen=True, kw_only=True):
             )
             return self._arrange(rows).bind(lambda _: remembered(self.node, self.slot, (*self.bound(wanted), *map(Binding, obsolete)), rollback))
         except (LookupError, RuntimeError, TypeError, ValueError) as error:
-            return Error(Fault.of(HostReason.REFUSED, self.node, error, member=self.definition.identifier))
+            return Error(Fault.of(BlenderReason.REFUSED, self.node, error, member=self.definition.identifier))
 
     def prune(self) -> None:
         """Removes the items the last write found no declaration for, which a rollback could not bring back."""

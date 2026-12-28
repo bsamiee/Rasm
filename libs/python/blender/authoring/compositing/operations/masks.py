@@ -16,7 +16,6 @@ from rasm.compositing.effects.entries import COLOR_INPUT
 from rasm.compositing.effects.graph_inputs import declared_inputs
 from rasm.compositing.operations.coordinates import dimensions, FrameSpace, shorter, uv_mapped
 from rasm.compositing.operations.shapes import turned
-from rasm.datablocks.ids.marks import Key
 from rasm.nodes.expressions.choices import menu, switched
 from rasm.nodes.expressions.placement import group_input, place_group
 from rasm.nodes.expressions.terms import Expr, math, Scalar, Term, vector, xyz
@@ -27,6 +26,7 @@ from rasm.nodes.interfaces.menus import MenuItem, MenuItems
 from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import item_key
 from rasm.records.faults import accumulated, Outcome
+from rasm.records.fields import Identifier
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -129,7 +129,7 @@ def input_socket(socket: Socket) -> Expr:
     return group_input(socket.key, socket.refined)
 
 
-def relayed(outer: Callable[[Key], Term], interface: Interface) -> dict[Key, Term]:
+def relayed(outer: Callable[[Identifier], Term], interface: Interface) -> dict[Identifier, Term]:
     """Returns operands for a group's input sockets and panel toggles."""
     return {item.key: outer(item.key) for item in declared_inputs(interface)}
 
@@ -169,7 +169,7 @@ def centered_stroke(core: Expr, width: Scalar, /) -> Expr:
 
 
 @grouped(kind=bpy.types.CompositorNodeTree, key=Some("masks_edge"))
-def edge(distance: Expr, softness: Expr) -> Mapping[Key, Expr]:
+def edge(distance: Expr, softness: Expr) -> Mapping[Identifier, Expr]:
     """Smoothstep edge over a signed distance, an inclusive step at zero softness."""
     soft = Expr(
         kind=bpy.types.ShaderNodeMapRange,
@@ -181,7 +181,7 @@ def edge(distance: Expr, softness: Expr) -> Mapping[Key, Expr]:
 
 
 @grouped(kind=bpy.types.CompositorNodeTree, key=Some("masks_band"))
-def band(value: Expr, low: Expr, high: Expr, softness: Expr) -> Mapping[Key, Expr]:
+def band(value: Expr, low: Expr, high: Expr, softness: Expr) -> Mapping[Identifier, Expr]:
     """Feathered interval key, empty when high is below low."""
     return {KEY.key: edge(value - low, softness) * edge(high - value, softness) * (1.0 - (high < low))}
 
@@ -189,7 +189,7 @@ def band(value: Expr, low: Expr, high: Expr, softness: Expr) -> Mapping[Key, Exp
 # --- [KEYS]
 
 
-def framed_key_group(key: Key, interface: Interface, body: Callable[[FrameSpace], Expr]) -> Outcome[NodeGroup]:
+def framed_key_group(key: Identifier, interface: Interface, body: Callable[[FrameSpace], Expr]) -> Outcome[NodeGroup]:
     """Builds a key group over the displayed frame of its image, its inputs after the frame heads."""
     framed = msgspec.structs.replace(interface, inputs=(*FRAMED_SOCKETS, *interface.inputs), outputs=(KEY,))
     return build_group(key, framed, {KEY.key: body(FrameSpace.of(*(input_socket(socket) for socket in FRAMED_SOCKETS)))}, bpy.types.CompositorNodeTree)
@@ -211,7 +211,7 @@ def shape() -> Outcome[NodeGroup]:
 
 def outlined(image: Term, aspect: Term, scale: Term, outer: Callable[[Socket], Term]) -> Outcome[Expr]:
     """Places the shape key group over the displayed frame of an image."""
-    framed: dict[Key, Term] = {COLOR_INPUT.key: image, ASPECT_SOCKET.key: aspect, SCALE_SOCKET.key: scale}
+    framed: dict[Identifier, Term] = {COLOR_INPUT.key: image, ASPECT_SOCKET.key: aspect, SCALE_SOCKET.key: scale}
     return shape().map(lambda group: place_group(group, {**framed, **{socket.key: outer(socket) for socket in SHAPE.inputs}}, KEY.key))
 
 
@@ -285,7 +285,7 @@ def masked(count: int) -> tuple[InterfacePanel, ...]:
     return tuple(InterfacePanel.of(str(index), MASK, name=f"Mask {index}") for index in range(1, count + 1))
 
 
-def mask_coverage(count: int, image: Term, aspect: Term, scale: Term, outer: Callable[[Key], Expr], config: PyOpenColorIO.Config) -> Outcome[Option[Expr]]:
+def mask_coverage(count: int, image: Term, aspect: Term, scale: Term, outer: Callable[[Identifier], Expr], config: PyOpenColorIO.Config) -> Outcome[Option[Expr]]:
     """Returns chained coverage of `count` masks over the displayed frame, Nothing at zero count."""
 
     def chained(group: NodeGroup) -> Expr:

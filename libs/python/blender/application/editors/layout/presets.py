@@ -27,18 +27,19 @@ from rasm.addons.registration.declarations import Acquisitions
 from rasm.addons.registration.registries import PresetPath
 from rasm.addons.registration.resources import Resource
 from rasm.addons.settings.presets import Preset
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.marks import Key
+from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.scopes import Scoped
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import EnumItem
-from rasm.datablocks.rna.paths import is_collection, Native, rna, rna_definition, RnaPath, rooted, Struct, struct_at
+from rasm.datablocks.rna.paths import rna, RnaPath
+from rasm.datablocks.rna.structs import BpyStruct, context_member, is_collection, rna_definition, RnaOwner, struct_at
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.snapshots.assignments import Applied
+from rasm.datablocks.rna.writes import WriteReport
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.editors.layout.buttons import operator_button, OperatorButton
 from rasm.editors.layout.rows import ConditionalRow, Keywords, realized, RowDraw
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
 from rasm.records.files import remove_file
 from rasm.records.trees import Node
 
@@ -79,7 +80,7 @@ class StoreCommand(Enum):
 
     def command[T: bpy.types.PropertyGroup](
         self,
-        stem: Key,
+        stem: Identifier,
         form: type[T],
         run: Callable[[Call[T]], Outcome[Answer]],
         invoke: Option[Invoke[T]] = NOTHING,
@@ -122,14 +123,14 @@ class Listing[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True, dict
     applied: Callable[[bpy.types.Context, T], Outcome[Answer]]
 
     @property
-    def key(self) -> Key:
+    def key(self) -> Identifier:
         """Listing menu key an `Opens` row opens."""
         return menu_key(self.preset)
 
     # --- [CATALOG]
 
     @property
-    def _catalog_key(self) -> tuple[Key, object]:
+    def _catalog_key(self) -> tuple[Identifier, object]:
         return self.preset.key, self.preset.decoder.type
 
     def catalog(self, identity: Identity) -> Catalog[T]:
@@ -218,7 +219,7 @@ class Listing[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True, dict
                 written = self.current(call.context).bind(partial(self.preset.written, path))
                 return self.changed(identity, written.map(lambda _: Done(notes=(("INFO", reported("Replaced {}", path.stem)),))))
             case (_, _):
-                return Error(Fault.of(HostReason.TAKEN, name, member=self.preset.folder(identity)))
+                return Error(Fault.of(BlenderReason.TAKEN, name, member=self.preset.folder(identity)))
             case None:
                 saved = self.current(call.context).bind(partial(self.preset.saved, identity, name))
                 return self.changed(identity, saved.map(lambda path: Done(notes=(("INFO", reported("Added {}", path.stem)),))))
@@ -244,7 +245,7 @@ class Listing[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True, dict
         """Renames the saved preset file and invalidates the cached catalog."""
         identity, name, stem = call.identity, call.properties.name, call.properties.stem
         free = Ok(name).filter_with(
-            lambda held: claimed(self.preset, identity, held).filter(lambda pair: pair[0] != stem).is_none(), partial(Fault.of, HostReason.TAKEN, name, member=self.preset.folder(identity))
+            lambda held: claimed(self.preset, identity, held).filter(lambda pair: pair[0] != stem).is_none(), partial(Fault.of, BlenderReason.TAKEN, name, member=self.preset.folder(identity))
         )
 
         return self.changed(identity, combined(user_preset(self.preset, identity, stem), free).bind(self.preset.renamed).map(lambda _: Done()))
@@ -257,7 +258,7 @@ class Listing[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True, dict
         footer = (*steps(commands[StoreCommand.STEP], -1, {"text": ""}), *(OperatorButton(target=commands[command], keywords={"text": ""}) for command in (StoreCommand.SAVE, StoreCommand.IMPORT)))
         return realized(footer, identity).map(lambda buttons: partial(self.shown, identity, buttons))
 
-    def shown(self, identity: Identity, footer: RowDraw, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
+    def shown(self, identity: Identity, footer: RowDraw, layout: bpy.types.UILayout, holder: BpyStruct, context: bpy.types.Context) -> None:
         """Draws one apply button per cached preset without touching the filesystem during `draw()`."""
         commands = self.commands
         catalog = self.catalog(identity)
@@ -299,7 +300,7 @@ class Captured(msgspec.Struct, frozen=True, kw_only=True):
     selection: tuple[RnaPath, ...]
 
     @property
-    def key(self) -> Key:
+    def key(self) -> Identifier:
         """Menu key shared with the preset listing."""
         return menu_key(self.preset)
 
@@ -311,23 +312,23 @@ class Captured(msgspec.Struct, frozen=True, kw_only=True):
 
     def current(self, selected: tuple[Descriptor, ...], context: bpy.types.Context) -> Outcome[Snapshot]:
         """Selected settings of the context owner (called only on save/replace)."""
-        return rooted(self.scope.owner_type, context).bind(lambda owner: Snapshot.capture(owner, Some(selected)))
+        return context_member(context, self.scope.owner_type).bind(lambda owner: Snapshot.capture(owner, Some(selected)))
 
     def matching(self, context: bpy.types.Context, stored: tuple[Snapshot, ...]) -> Outcome[tuple[bool, ...]]:
         """Tests whether each stored preset matches the context owner using direct `Descriptor.read` + `Descriptor.equal` (zero `Snapshot.capture`)."""
-        return rooted(self.scope.owner_type, context).bind(lambda owner: accumulated(snapshot_matches(owner, value) for value in stored))
+        return context_member(context, self.scope.owner_type).bind(lambda owner: accumulated(snapshot_matches(owner, value) for value in stored))
 
     def spread(self, context: bpy.types.Context, stored: Snapshot) -> Outcome[Answer]:
         """Applies a preset over every owner of the scope, an absent fault per member a preset holds and no owner takes."""
         owner = self.scope.owner_type.__name__
 
-        def finished(outcomes: tuple[Applied, ...]) -> Outcome[Answer]:
+        def finished(outcomes: tuple[WriteReport, ...]) -> Outcome[Answer]:
             match outcomes:
                 case ():
                     return Ok(Unchanged(reason=bpy.app.translations.pgettext_rpt("No {} in scope").format(owner)))
                 case _:
-                    absent = (Applied(outcome=Error(Fault.of(Reason.ABSENT, owner, member=rna(path)))) for path in dict.fromkeys(path for outcome in outcomes for path in outcome.skipped))
-                    return answered(Applied.join((*outcomes, *absent)), "Settings hold preset")
+                    absent = (WriteReport(outcome=Error(Fault.of(Reason.ABSENT, owner, member=rna(path)))) for path in dict.fromkeys(path for outcome in outcomes for path in outcome.skipped))
+                    return answered(WriteReport.join((*outcomes, *absent)), "Settings hold preset")
 
         return self.scope.owners(context).map(lambda owners: tuple(map(stored.apply, owners))).bind(finished)
 
@@ -340,7 +341,7 @@ def catalog_for[T: msgspec.Struct](entry: CatalogState[msgspec.Struct], kind: Ty
     return entry[0] == kind
 
 
-def snapshot_matches(root: Native, snapshot: Snapshot, locked: frozenset[RnaPath] = frozenset()) -> Outcome[bool]:
+def snapshot_matches(root: RnaOwner, snapshot: Snapshot, locked: frozenset[RnaPath] = frozenset()) -> Outcome[bool]:
     """Tests whether every unlocked member and collection length in `snapshot` matches `root` via `Descriptor.read` + `Descriptor.equal`."""
     identifier = rna_definition(root).identifier
 
@@ -373,7 +374,7 @@ def snapshot_matches(root: Native, snapshot: Snapshot, locked: frozenset[RnaPath
     )
 
 
-def menu_key[T: msgspec.Struct](preset: Preset[T], /) -> Key:
+def menu_key[T: msgspec.Struct](preset: Preset[T], /) -> Identifier:
     """Key of the menu listing a preset's catalog."""
     return f"{preset.key}_presets"
 
@@ -413,7 +414,7 @@ def user_preset[T: msgspec.Struct](preset: Preset[T], identity: Identity, stem: 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-CATALOGS: Final = Resource[dict[tuple[Key, object], CatalogState[msgspec.Struct]]](
+CATALOGS: Final = Resource[dict[tuple[Identifier, object], CatalogState[msgspec.Struct]]](
     made=lambda _: nullcontext({}), renewed=Some(lambda held: {key: (kind, read, read()) for key, (kind, read, _) in held.items()})
 )
 

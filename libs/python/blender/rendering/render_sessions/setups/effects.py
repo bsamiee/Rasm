@@ -16,14 +16,13 @@ from rasm.compositing.effects.entries import Enabled
 from rasm.compositing.effects.recipes import applied, projected, recorded, Valued
 from rasm.compositing.effects.records import CompositorRecord, Entry
 from rasm.compositing.effects.registration import SceneEffects
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.rna.paths import rooted
+from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.editors.layout.galleries import PresetGallery
 from rasm.editors.layout.presets import Listing
 from rasm.editors.layout.rows import RowContent
 from rasm.records.faults import accumulated, combined, Outcome
-from rasm.records.fields import Name
+from rasm.records.fields import Identifier, Name
 from rasm.records.hashes import content_hash
 from rasm.render_outputs.view_layers.selection import layer_of
 from rasm.render_sessions.setups.locks import ENTRY_LOCKS, Locks, SETTING_LOCKS
@@ -75,7 +74,7 @@ class EffectSetups(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Capture of category settings on a scene and its view layers with owned compositor entries, keeping setting and entry locks."""
 
     effects: SceneEffects
-    tile: Option[Callable[[Identity, bpy.types.Scene, Key, tuple[Valued[Entry], ...]], Option[int]]] = NOTHING
+    tile: Option[Callable[[Identity, bpy.types.Scene, Identifier, tuple[Valued[Entry], ...]], Option[int]]] = NOTHING
 
     @cached_property
     def preset(self) -> Preset[EffectSetup]:
@@ -124,7 +123,9 @@ class EffectSetups(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Draws setup presets as tiles above the member lists while a tile source is given."""
         return tuple(PresetGallery(listing=scope.listing, tile=partial(self.tiled, tile)) for tile in self.tile.to_list())
 
-    def tiled(self, tile: Callable[[Identity, bpy.types.Scene, Key, tuple[Valued[Entry], ...]], Option[int]], identity: Identity, context: bpy.types.Context | None, setup: EffectSetup) -> Option[int]:
+    def tiled(
+        self, tile: Callable[[Identity, bpy.types.Scene, Identifier, tuple[Valued[Entry], ...]], Option[int]], identity: Identity, context: bpy.types.Context | None, setup: EffectSetup
+    ) -> Option[int]:
         """Returns the icon of the preview-enabled entries a setup projects over the context scene's entries, locks kept."""
 
         def shown_entries(scene: bpy.types.Scene, current: Mapping[Name, Valued[Entry]], locks: Locks) -> Option[int]:
@@ -134,7 +135,7 @@ class EffectSetups(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return (
             option
             .of_optional(context)
-            .bind(lambda held: rooted(bpy.types.Scene, held).to_option())
+            .bind(lambda held: context_member(held, bpy.types.Scene).to_option())
             .bind(lambda scene: combined(recorded(self.effects, identity, scene), ENTRY_LOCKS.read(identity, scene)).outcome.to_option().bind(lambda parts: shown_entries(scene, *parts)))
         )
 
@@ -152,11 +153,11 @@ class SetupScope[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True):
 
     def current(self, context: bpy.types.Context) -> Outcome[C]:
         """Captures active scene, substituting no source."""
-        return rooted(bpy.types.Scene, context).bind(lambda scene: self.capture.captured(self.members, scene))
+        return context_member(context, bpy.types.Scene).bind(lambda scene: self.capture.captured(self.members, scene))
 
     def matched(self, context: bpy.types.Context, recipes: tuple[C, ...]) -> Outcome[tuple[bool, ...]]:
         """Answers per recipe whether projecting it leaves the active scene unchanged."""
-        return rooted(bpy.types.Scene, context).bind(
+        return context_member(context, bpy.types.Scene).bind(
             lambda scene: self.capture.captured(self.members, scene).bind(
                 lambda held: accumulated(self.capture.projected(self.members, scene, recipe, held).map(lambda pair: pair[1] == held) for recipe in recipes)
             )

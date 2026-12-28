@@ -12,10 +12,11 @@ from expression import Error, Ok, option
 from expression.extra.result import catch
 import msgspec
 
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.rna.edits import assigned
-from rasm.datablocks.rna.paths import RnaPath, subclass
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.rna.paths import RnaPath
+from rasm.datablocks.rna.structs import bpy_type
 from rasm.datablocks.rna.values import Value
+from rasm.datablocks.rna.writes import assigned
 from rasm.nodes.interfaces.sockets import DATA_TYPES, interface_sockets, socket_at
 from rasm.nodes.trees.editing import created, new_group
 from rasm.nodes.trees.writes import writable_members
@@ -60,7 +61,7 @@ class StockSpec(msgspec.Struct, frozen=True, kw_only=True):
 def resolve_stocks(requests: Iterable[StockInput], /) -> Outcome[Mapping[StockInput, StockSpec]]:
     """Resolves every distinct declaration, each read from Blender once per process."""
     read = catch(stock_spec, exception=LookupError)
-    return accumulated(read(stock).map(lambda spec: (stock, spec)).map_error(partial(Fault.of, HostReason.REFUSED, stock.node, member=stock.input)) for stock in dict.fromkeys(requests)).map(
+    return accumulated(read(stock).map(lambda spec: (stock, spec)).map_error(partial(Fault.of, BlenderReason.REFUSED, stock.node, member=stock.input)) for stock in dict.fromkeys(requests)).map(
         dict[StockInput, StockSpec]
     )
 
@@ -73,14 +74,14 @@ def stock_spec(stock: StockInput, /) -> StockSpec:
     def linked(tree: bpy.types.NodeTree, inlet: bpy.types.NodeGroupInput, target: bpy.types.NodeSocket, /) -> Outcome[bpy.types.NodeTreeInterfaceSocket]:
         return (
             catch(tree.links.new, exception=RuntimeError)(inlet.outputs[-1], target, handle_dynamic_sockets=True)
-            .map_error(partial(Fault.of, HostReason.REFUSED, stock.node))
+            .map_error(partial(Fault.of, BlenderReason.REFUSED, stock.node))
             .bind(lambda _: option.of_optional(next(interface_sockets(tree), None)).to_result_with(partial(Fault.of, Reason.ABSENT, stock.node, member=stock.input)))
         )
 
     def described(socket: bpy.types.NodeTreeInterfaceSocket, /) -> Outcome[StockSpec]:
         held = writable_members(socket)
         low, high = (bound if isinstance(bound := held.get((name,)), int | float) else None for name in ("min_value", "max_value"))
-        return subclass(bpy.types.NodeSocket, socket.bl_socket_idname).map(
+        return bpy_type(bpy.types.NodeSocket, socket.bl_socket_idname).map(
             lambda kind: StockSpec(kind=kind, description=socket.description, min_value=low, max_value=high, default_value=held.get(("default_value",)))
         )
 

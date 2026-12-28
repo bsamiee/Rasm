@@ -18,7 +18,8 @@ type Bearing = Annotated[float, msgspec.Meta(ge=-math.pi, le=math.pi)]
 type Inclination = Annotated[float, msgspec.Meta(ge=-math.pi / 2.0, le=math.pi / 2.0)]
 type Count = Annotated[int, msgspec.Meta(ge=1)]
 type Name = Annotated[str, msgspec.Meta(min_length=1)]
+type Identifier = Annotated[str, msgspec.Meta(pattern=r"\A[a-z][a-z0-9]*(?:_[a-z0-9]+)*\Z")]
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["AtLeastOne", "Bearing", "Count", "Finite", "Inclination", "Name", "NonNegative", "Percent", "Positive", "Unit"]
+__all__ = ["AtLeastOne", "Bearing", "Count", "Finite", "Identifier", "Inclination", "Name", "NonNegative", "Percent", "Positive", "Unit"]

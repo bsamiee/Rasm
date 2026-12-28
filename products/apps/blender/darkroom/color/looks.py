@@ -11,7 +11,8 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 import PyOpenColorIO
-from rasm.editors.layout.containers import aligned
+from rasm.image_data.color.installation import ConfigInstall, ConfigView
+from rasm.image_data.color.views import NO_LOOK, viewed, working_space
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.dialogs import Popup
@@ -25,26 +26,25 @@ from rasm.addons.settings.attachments import Attachment
 from rasm.compositing.effects.inputs import entered
 from rasm.compositing.effects.recipes import Valued
 from rasm.compositing.effects.records import Entry
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.ids.references import Handle
-from rasm.datablocks.rna.conditions import Job
+from rasm.datablocks.ids.references import IdReference
+from rasm.datablocks.rna.conditions import JobRunning
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.enums import choices, EnumItem, IconedItem
-from rasm.datablocks.rna.paths import id_data, root_in, rooted, Struct
+from rasm.datablocks.rna.enums import enum_items, EnumItem, IconedItem
+from rasm.datablocks.rna.structs import BpyStruct, context_member, owning_id
 from rasm.editors.elements.menus import Append
 from rasm.editors.elements.panels import Child, Panel
 from rasm.editors.layout.buttons import OperatorButton
+from rasm.editors.layout.containers import aligned
 from rasm.editors.layout.controls import Collapsible
 from rasm.editors.layout.galleries import Gallery
 from rasm.editors.layout.members import Member
 from rasm.editors.layout.rows import Layout
 from rasm.editors.layout.sections import Section
-from rasm.image_data.color.installation import ConfigInstall, ConfigView
-from rasm.image_data.color.views import NO_LOOK, viewed, working_space
 from rasm.nodes.interfaces.records import item_key
 from rasm.rasters.color.film import Film
 from rasm.rasters.color.viewing import DisplayView
 from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.fields import Identifier
 from rasm.render_sessions.calibration.luts import bake_chain_lut, Baking, closing, extension, LutExport, selected, ToneView
 from rasm.render_sessions.review.tone_response import ToneResponse
 
@@ -54,8 +54,8 @@ from ..effects.formation.tone import film, FILM_STOCKS, STOCK
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-TONE_KINDS: Final[frozenset[Key]] = frozenset(row.kind for row in tones)
-RESPONSE_KINDS: Final[frozenset[Key]] = TONE_KINDS | {formation.kind}
+TONE_KINDS: Final[frozenset[Identifier]] = frozenset(row.kind for row in tones)
+RESPONSE_KINDS: Final[frozenset[Identifier]] = TONE_KINDS | {formation.kind}
 LOOK: Final = Descriptor(root=bpy.types.ColorManagedViewSettings, prop=bpy.types.ColorManagedViewSettings.bl_rna.properties["look"])
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -87,7 +87,7 @@ def _look_holder(identity: Identity, scene: bpy.types.Scene) -> bpy.types.Scene 
 def _look_choices(settings: bpy.types.ColorManagedViewSettings) -> tuple[EnumItem, ...]:
     names = dict.fromkeys((NO_LOOK, *PyOpenColorIO.GetCurrentConfig().getLookNames()))
     member = LOOK.prop.identifier
-    return choices((name, label, bpy.types.UILayout.enum_item_description(settings, member, name)) for name in names if (label := bpy.types.UILayout.enum_item_name(settings, member, name)))
+    return enum_items((name, label, bpy.types.UILayout.enum_item_description(settings, member, name)) for name in names if (label := bpy.types.UILayout.enum_item_name(settings, member, name)))
 
 
 def _with_look(name: str, view: DisplayView) -> DisplayView:
@@ -96,7 +96,7 @@ def _with_look(name: str, view: DisplayView) -> DisplayView:
 
 @contextmanager
 def _look_callbacks(identity: Identity) -> Generator[Mapping[str, Callbacks[FormationLook]]]:
-    def write(handle: Handle[bpy.types.Scene], look: str) -> Outcome[Option[str]]:
+    def write(handle: IdReference[bpy.types.Scene], look: str) -> Outcome[Option[str]]:
         def applied(scene: bpy.types.Scene) -> Outcome[bool]:
             return reformed(identity, scene, partial(_with_look, look), lambda: LOOK.write(scene.view_settings, look).map(lambda prior: prior.is_some()))
 
@@ -104,18 +104,20 @@ def _look_callbacks(identity: Identity) -> Generator[Mapping[str, Callbacks[Form
 
     with identity.scheduler.deferred(write) as defer:
 
-        def pick(owner: Struct, value: int) -> None:
-            selected = ((scene, name) for scene in id_data(bpy.types.Scene, owner).to_list() for name, _, _, _, number in _look_choices(_look_holder(identity, scene).view_settings) if value == number)
+        def pick(owner: BpyStruct, value: int) -> None:
+            selected = (
+                (scene, name) for scene in owning_id(owner, bpy.types.Scene).to_list() for name, _, _, _, number in _look_choices(_look_holder(identity, scene).view_settings) if value == number
+            )
             match next(selected, None):
                 case scene, look:
-                    defer(Handle.of(scene), look)
+                    defer(IdReference.of(scene), look)
                 case _:
                     pass
 
         yield {LOOK.prop.identifier: Callbacks[FormationLook](items=partial(_offered_looks, identity), get=partial(_current_look, identity), set=pick)}
 
 
-def _offered_looks(identity: Identity, owner: Struct, _context: bpy.types.Context | None) -> tuple[IconedItem, ...]:
+def _offered_looks(identity: Identity, owner: BpyStruct, _context: bpy.types.Context | None) -> tuple[IconedItem, ...]:
     def offered(scene: bpy.types.Scene) -> tuple[IconedItem, ...]:
         holder = _look_holder(identity, scene)
         view = current_view(identity, scene).default_with(lambda _: viewed(holder))
@@ -124,23 +126,23 @@ def _offered_looks(identity: Identity, owner: Struct, _context: bpy.types.Contex
             for name, label, description, _, number in _look_choices(holder.view_settings)
         )
 
-    return id_data(bpy.types.Scene, owner).map(offered).default_value(())
+    return owning_id(owner, bpy.types.Scene).map(offered).default_value(())
 
 
-def _current_look(identity: Identity, owner: Struct) -> int:
+def _current_look(identity: Identity, owner: BpyStruct) -> int:
     def number(settings: bpy.types.ColorManagedViewSettings) -> int:
         return next((value for name, _, _, _, value in _look_choices(settings) if name == settings.look), 0)
 
-    return id_data(bpy.types.Scene, owner).map(lambda scene: number(_look_holder(identity, scene).view_settings)).default_value(0)
+    return owning_id(owner, bpy.types.Scene).map(lambda scene: number(_look_holder(identity, scene).view_settings)).default_value(0)
 
 
 # --- [TONES]
 
 
-def _offered_tones(identity: Identity, _owner: Struct, context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
-    scenes = option.of_optional(context).bind(lambda held: root_in(bpy.types.Scene, held)).to_list()
+def _offered_tones(identity: Identity, _owner: BpyStruct, context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
+    scenes = option.of_optional(context).bind(lambda held: context_member(held, bpy.types.Scene).to_option()).to_list()
     entries = (held for scene in scenes for held in effect_chain.rows.owned(identity, scene) if held.row.kind in TONE_KINDS)
-    return choices((held.entry.name, held.entry.name, held.row.title) for held in entries)
+    return enum_items((held.entry.name, held.entry.name, held.row.title) for held in entries)
 
 
 def _selected_tone_entries(identity: Identity, scene: bpy.types.Scene) -> tuple[tuple[bpy.types.SceneCompositorEffect, ...], bool]:
@@ -173,10 +175,10 @@ def apply_film_stock(call: Call[FilmStockChoice]) -> Outcome[Answer]:
                     .map(lambda _: done)
                 )
 
-    return rooted(bpy.types.Scene, call.context).bind(applied)
+    return context_member(call.context, bpy.types.Scene).bind(applied)
 
 
-@Operator.of(Baking, condition=Some(Job(kind="RENDER")), invoke=Some(Save[Baking](extensions=extension)), options=frozenset())
+@Operator.of(Baking, condition=Some(~JobRunning(kind="RENDER")), invoke=Some(Save[Baking](extensions=extension)), options=frozenset())
 def bake_chain(call: Call[Baking]) -> Outcome[Answer]:
     """Bake the render-enabled pointwise chain entries into a LUT sampled through the compositor."""
     return bake_chain_lut(effect_chain.rows, call, formation_kind=formation.kind, preview=effect_chain.tiles.preview)
@@ -184,7 +186,7 @@ def bake_chain(call: Call[Baking]) -> Outcome[Answer]:
 
 @Operator.of(
     ToneView,
-    condition=Some(Job(kind="RENDER")),
+    condition=Some(~JobRunning(kind="RENDER")),
     callbacks=Some(lambda identity: {"entry": Callbacks[ToneView](items=partial(_offered_tones, identity))}),
     invoke=Some(Popup.dialog()),
     options=frozenset(),
@@ -206,7 +208,7 @@ def install_tone_view(call: Call[ToneView]) -> Outcome[Answer]:
             .map(lambda path: Done(notes=(("INFO", f"Exported OCIO view {settings.view} into {path}"),)))
         )
 
-    return rooted(bpy.types.Scene, call.context).bind(installed)
+    return context_member(call.context, bpy.types.Scene).bind(installed)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

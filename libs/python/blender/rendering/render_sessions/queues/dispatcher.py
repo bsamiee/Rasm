@@ -10,10 +10,10 @@ import msgspec
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.settings.attachments import Attached
 from rasm.compositing.render_layers.routing import PassRouting
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.rna.conditions import Setting
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import rooted
+from rasm.datablocks.rna.structs import context_member
 from rasm.editors.elements.preferences import Preference
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.files import RecordFile
@@ -21,7 +21,7 @@ from rasm.render_jobs.queues.files import RunFile
 from rasm.render_jobs.queues.inventory import RenderQueue
 from rasm.render_jobs.queues.notices import Listener, Notice, published
 from rasm.render_jobs.queues.progress import observed, Progress
-from rasm.render_jobs.workers.supervision import LocalMachine, Run
+from rasm.render_jobs.workers.supervision import Machine, Run
 from rasm.render_jobs.workers.targets import JobFile
 from rasm.render_outputs.framing.overscan import Framed
 from rasm.render_sessions.execution.render import Renderer
@@ -55,8 +55,8 @@ class Dispatcher(msgspec.Struct, frozen=True):
     @staticmethod
     def connected() -> Outcome[None]:
         """Requires `bpy.app.online_access`, set by preferences and `--offline-mode`."""
-        online = Setting(descriptor=Descriptor(root=bpy.types.Preferences, owner=("system",), prop=bpy.types.PreferencesSystem.bl_rna.properties["use_online_access"]))
-        return Ok(None) if bpy.app.online_access else Error(Fault.of(HostReason.REQUIRED, online.message))
+        online = Equals(descriptor=Descriptor(root=bpy.types.Preferences, owner=("system",), prop=bpy.types.PreferencesSystem.bl_rna.properties["use_online_access"]))
+        return Ok(None) if bpy.app.online_access else Error(Fault.of(BlenderReason.REQUIRED, online.message))
 
     @staticmethod
     def posted(listener: Outcome[Listener], notice: Notice) -> Outcome[None]:
@@ -75,7 +75,7 @@ class Dispatcher(msgspec.Struct, frozen=True):
 
         def progress(sent: Sent) -> Outcome[tuple[Option[tuple[Progress, datetime.datetime]], bool]]:
             match sent.target, sent.issued:
-                case LocalMachine(), _:
+                case Machine(), _:
                     target, owned = host, True
                 case JobFile(), (file,):
                     target, owned = host.beside(file), False
@@ -97,7 +97,7 @@ class Dispatcher(msgspec.Struct, frozen=True):
                 )
             )
 
-        return rooted(bpy.types.WindowManager, context).bind(lambda manager: self.queued.struct(manager).dispatched.map(lambda plan: read(plan).map(Some)).default_value(Ok(NOTHING)))
+        return context_member(context, bpy.types.WindowManager).bind(lambda manager: self.queued.struct(manager).dispatched.map(lambda plan: read(plan).map(Some)).default_value(Ok(NOTHING)))
 
     def local_run(self, context: bpy.types.Context) -> Outcome[tuple[Run, RenderQueue, Progress, datetime.datetime, bool]]:
         """Reads the current local supervisor and its latest receipt."""

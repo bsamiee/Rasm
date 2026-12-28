@@ -6,8 +6,8 @@ from expression import NOTHING, Ok, Option, Some
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Empty
 from rasm.addons.commands.results import Answer, answered, Done, Unchanged
-from rasm.datablocks.rna.edits import assigned
-from rasm.datablocks.rna.paths import rooted
+from rasm.datablocks.rna.structs import context_member
+from rasm.datablocks.rna.writes import assigned
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.restoration import BeforeAfter
 from rasm.records.faults import accumulated, combined, Outcome
@@ -88,9 +88,9 @@ def render_set_lock(members: Members, call: Call[Empty]) -> Outcome[Answer]:
     def selected(form: Form) -> Outcome[Answer]:
         match form:
             case Form.COPIES:
-                return rooted(bpy.types.Scene, context).bind(changed)
+                return context_member(context, bpy.types.Scene).bind(changed)
             case Form.LAYERS:
-                return rooted(bpy.types.ViewLayer, context).bind(changed)
+                return context_member(context, bpy.types.ViewLayer).bind(changed)
 
     return members.form(context).bind(selected)
 

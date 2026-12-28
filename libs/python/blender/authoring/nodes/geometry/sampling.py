@@ -14,20 +14,20 @@ from expression.extra.result import catch
 import msgspec.structs
 import numpy
 from numpy.typing import ArrayLike, NDArray
+
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph
+from rasm.datablocks.evaluation.geometry import attribute_values
+from rasm.datablocks.ids.ownership import Persistence
+from rasm.datablocks.rna.structs import struct_at
 from rasm.nodes.expressions.placement import group_input
 from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.geometry.fields import stored, STORED_ATTRIBUTES
-from rasm.nodes.interfaces.ports import Socket
-
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph
-from rasm.datablocks.evaluation.geometry import attribute_values
-from rasm.datablocks.ids.ownership import Saved
-from rasm.datablocks.rna.paths import struct_at
 from rasm.nodes.geometry.modifiers import attach_modifier
 from rasm.nodes.graphs.groups import build_group
 from rasm.nodes.graphs.topology import RESULT
 from rasm.nodes.interfaces.declarations import Interface
+from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.sockets import base_socket
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
@@ -95,21 +95,21 @@ def sampled(
             return (
                 struct_at(found, ("data",), bpy.types.bpy_prop_collection)
                 .to_result_with(partial(Fault.of, Reason.ABSENT, found, member="data"))
-                .bind(lambda data: catch(data.foreach_set, exception=TypeError)(member, buffer).map_error(partial(Fault.of, HostReason.REFUSED, found)))
+                .bind(lambda data: catch(data.foreach_set, exception=TypeError)(member, buffer).map_error(partial(Fault.of, BlenderReason.REFUSED, found)))
             )
 
         def column_read(points: bpy.types.PointCloud, name: str, /) -> Outcome[Samples]:
             return (
                 catch(lambda: points.attributes[name], exception=KeyError)()
                 .map_error(partial(Fault.of, Reason.ABSENT, points.attributes, member=name))
-                .bind(lambda attribute: catch(attribute_values, exception=TypeError)(attribute).map_error(partial(Fault.of, HostReason.REFUSED, points, member=name)))
+                .bind(lambda attribute: catch(attribute_values, exception=TypeError)(attribute).map_error(partial(Fault.of, BlenderReason.REFUSED, points, member=name)))
                 .map(lambda values: values if native else values.astype(numpy.float32, copy=False))
             )
 
         def geometry_read(_: bpy.types.NodesModifier, /) -> Outcome[tuple[Samples, ...]]:
             return (
                 evaluated_depsgraph(scene.view_layers[0])
-                .bind(lambda depsgraph: catch(holder.evaluated_get(depsgraph).evaluated_geometry, exception=TypeError)().map_error(partial(Fault.of, HostReason.REFUSED, holder)))
+                .bind(lambda depsgraph: catch(holder.evaluated_get(depsgraph).evaluated_geometry, exception=TypeError)().map_error(partial(Fault.of, BlenderReason.REFUSED, holder)))
                 .bind(
                     lambda geometry: (
                         option
@@ -124,7 +124,7 @@ def sampled(
         return (
             accumulated(starmap(attributed, buffers))
             .bind(lambda _: build_group(label, interface, {RESULT: geometry}, bpy.types.GeometryNodeTree, name=Some(label)))
-            .bind(lambda group: attach_modifier(msgspec.structs.replace(group, saved=Saved.NEVER, single=False), holder, namespace, scope=Some(scratch)))
+            .bind(lambda group: attach_modifier(msgspec.structs.replace(group, saved=Persistence.RUNTIME, single=False), holder, namespace, scope=Some(scratch)))
             .bind(geometry_read)
         )
 

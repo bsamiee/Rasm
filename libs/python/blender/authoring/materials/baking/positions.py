@@ -10,20 +10,20 @@ from expression import Error, identity
 import msgspec
 import numpy
 from numpy.typing import NDArray
-from rasm.materials.baking.passes import Bake, ShaderField
-from rasm.materials.weathering.attributes import geometry_attribute
-from rasm.nodes.expressions.terms import Expr, positive, rgba
-from rasm.textures.geometry import principal_curvatures
+from rasm.image_data.pixels.arrays import pixels
 from scipy.sparse import coo_array
 from scipy.sparse.csgraph import connected_components
 
-from rasm.datablocks.errors import attempt
+from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.units import length_scale
 from rasm.datablocks.snapshots.restoration import temporary
-from rasm.image_data.pixels.arrays import pixels
 from rasm.materials.baking.cycles import bake_maps
+from rasm.materials.baking.passes import Bake, ShaderField
+from rasm.materials.weathering.attributes import geometry_attribute
+from rasm.nodes.expressions.terms import Expr, positive, rgba
 from rasm.nodes.expressions.textures import AmbientOcclusion
 from rasm.records.faults import completed, Fault, Outcome, Reason
+from rasm.textures.geometry import principal_curvatures
 from rasm.textures.materials.library import texel_pitch
 from rasm.textures.materials.listing import Plane
 
@@ -147,7 +147,7 @@ def surface_domain(
 
             return bake_maps(context, surface, (msgspec.structs.replace(target, source="POSITION"), *measured()), uv_map=chart).bind(read)
 
-    return attempt(receiver, baked).bind(identity)
+    return bpy_call(receiver, baked).bind(identity)
 
 
 def _charts(mesh: bpy.types.Mesh, uv_map: bpy.types.MeshUVLoopLayer, material_index: int | None, /) -> NDArray[numpy.float32]:

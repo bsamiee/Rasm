@@ -15,10 +15,10 @@ from rasm.compositing.effects.entries import Pinned, StackEnd, Toward
 from rasm.compositing.effects.records import CompositorRecord, Entry
 from rasm.compositing.operations.blending import Blend
 from rasm.compositing.render_layers.recombination import Recombined
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.ids.ownership import Ownership, Saved
+from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.nodes.interfaces.records import item_key
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
 from rasm.records.lenses import Lens
 from rasm.records.structs import Case
 
@@ -26,7 +26,7 @@ from rasm.records.structs import Case
 
 IMAGE_OUTPUT: Final = "Image"
 COMPOSITE_PART: Final = "Composite"
-OWNERSHIP: Final = Ownership(kind=bpy.types.CompositorNodeTree, key="layer_stack", saved=Saved.ALWAYS, single=False)
+OWNERSHIP: Final = Ownership(kind=bpy.types.CompositorNodeTree, key="layer_stack", persistence=Persistence.FAKE_USER, single=False)
 TITLE: Final = bpy.path.display_name(OWNERSHIP.key)
 PINNED: Final = Pinned(ownership=OWNERSHIP, edge=StackEnd.HEAD)
 
@@ -90,7 +90,7 @@ class StackTarget(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True)
         """Lens reaching the blend addressed by this layer and optional effect."""
         return Lens((LAYERS, self.layer, StackLayer.blend) if self.entry is None else (*effects_lens(self.layer), self.entry, Entry.blend))
 
-    def prefix(self, layer: Key, /) -> Key:
+    def prefix(self, layer: Identifier, /) -> Identifier:
         """Input key prefix of the collection an edit reorders."""
         match self.entry, self.mask:
             case None, None:
@@ -122,12 +122,12 @@ class StackLayer[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
         return self._effects
 
     @property
-    def node(self) -> Key:
+    def node(self) -> Identifier:
         """Key of the layer's owned source node."""
         return item_key(self.key, StackLayer.source)
 
     @property
-    def places(self) -> tuple[Key, ...]:
+    def places(self) -> tuple[Identifier, ...]:
         """Item key prefix of each effect's inputs in order, effects counted from one."""
         return tuple(item_key(self.key, EFFECTS, index) for index in range(1, len(self.effects) + 1))
 
@@ -147,7 +147,7 @@ class StackLayer[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
         return not self.blend.masks and not self.matte and not self.effects
 
 
-EFFECTS: Final[Key] = StackLayer.effects.__name__
+EFFECTS: Final[Identifier] = StackLayer.effects.__name__
 
 
 @final
@@ -169,7 +169,7 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
         consumed = (*(visible and layer.matte for layer, visible in zip(self.layers[1:], shown[1:])), False)
         return tuple((layer, below) for layer, below, visible, is_matte in zip(self.layers, beneath, shown, consumed) if visible and not is_matte)
 
-    def fresh(self) -> Iterator[Key]:
+    def fresh(self) -> Iterator[Identifier]:
         """Layer keys the stack holds no layer under, in order."""
         taken = frozenset(layer.key for layer in self.layers)
         return (key for index in itertools.count(1) for key in (f"layer_{index}",) if key not in taken)

@@ -7,12 +7,13 @@ from typing import Annotated
 from uuid import UUID
 
 import msgspec
+import numpy
 import pytest
 
 from rasm.records.faults import Outcome
 from rasm.records.fields import Count, Name
 from rasm.records.files import RecordFile
-from rasm.testing.bench import allocated, BenchmarkFixture, counted, digest_bytes, fixture_word, traced, written
+from rasm.testing.bench import allocated, BenchmarkFixture, counted, digest_bytes, traced, written
 from rasm.testing.outcomes import settled
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -46,14 +47,14 @@ class Batch(msgspec.Struct, frozen=True, kw_only=True):
 
 def _batch(records: int, /) -> Batch:
     """Returns a batch of seeded entries at revision zero."""
-    seed = 42
+    source = numpy.random.default_rng(42)
     entries = tuple(
         Entry(
-            id=UUID(bytes=b"".join(fixture_word(seed, word).to_bytes(4) for word in range(index * 4, (index + 1) * 4))),
+            id=UUID(bytes=source.bytes(16)),
             name=f"entry-{index:05d}",
             submitted=_EPOCH + timedelta(seconds=index * 17),
             samples=index % 64 + 1,
-            weights=tuple(fixture_word(seed + slot, index) % 10_000 / 10_000.0 for slot in range(6)),
+            weights=tuple(source.random(6).tolist()),
             tags=frozendict((f"k{slot}", (index + slot) % 97) for slot in range(6)),
         )
         for index in range(records)

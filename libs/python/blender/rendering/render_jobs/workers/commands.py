@@ -1,20 +1,16 @@
-"""Background command construction and execution."""
+"""Background Blender commands of an extension, and programs run under a queue's log."""
 
 import base64
-from collections import deque
-from collections.abc import Callable, Mapping
-from contextlib import closing, ExitStack
-import contextvars
+from collections.abc import Callable, Iterable, Mapping
+from contextlib import closing
 from enum import auto, StrEnum
 from functools import partial
 import logging
 from pathlib import Path
-import shlex
 import subprocess
-import threading
 from typing import Final, Self
 
-from expression import Error, NOTHING, Ok, Option
+from expression import Error, Ok
 from expression.extra.result import catch
 import msgspec
 from opentelemetry import trace
@@ -23,9 +19,10 @@ from opentelemetry.trace import Status, StatusCode
 from rasm.telemetry.entries import relayed
 
 from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.files import make_folder
 from rasm.records.structs import Case
 from rasm.render_jobs.queues.files import QueueFiles, RunFile
-from rasm.render_jobs.workers.processes import output_lines, reaped, spawned, terminate_child
+from rasm.render_jobs.workers.processes import attended, reaped, spawned
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -39,6 +36,7 @@ class RunCommand(StrEnum):
 
     PREPARE = auto()
     SUPERVISE = auto()
+    WORK = auto()
     RENDER = auto()
 
 
@@ -60,14 +58,10 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
     environment: Mapping[str, str] | None = None
     arguments: tuple[str, ...] = ()
 
-    @staticmethod
-    def encoded(record: msgspec.Struct, /) -> str:
-        """Encodes a command argument as base64 JSON."""
-        return base64.b64encode(msgspec.json.encode(record)).decode("ascii")
-
-    def argv(self, command: RunCommand, record: msgspec.Struct, file: Option[str] = NOTHING, /) -> tuple[str, ...]:
-        """Returns background command line opening `file` and passing `record` as its command argument."""
-        return (self.binary, *self.arguments, *file.to_list(), "--command", self.commands[command], self.encoded(record))
+    def argv(self, command: RunCommand, /, *records: msgspec.Struct, file: str | None = None) -> tuple[str, ...]:
+        """Returns the command line opening `file` and passing each record to the command as base64 JSON."""
+        documents = (base64.b64encode(msgspec.json.encode(record)).decode("ascii") for record in records)
+        return (self.binary, *self.arguments, *(() if file is None else (file,)), "--command", self.commands[command], *documents)
 
     def launch(self, argv: tuple[str, ...], /, *, detached: bool = False, owned: bool = False) -> Outcome[subprocess.Popen[bytes]]:
         """Starts an invocation with this host's directory and environment overrides."""
@@ -81,39 +75,36 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
         """Binds run files to the directory holding a submitted inventory."""
         return msgspec.structs.replace(self, files=QueueFiles(folder=Path(file).absolute().parent))
 
-    def run(self, key: str, argv: tuple[str, ...], /, waited: Callable[[subprocess.Popen[bytes]], Outcome[int]] = lambda child: Ok(child.wait()), *, owned: bool = False) -> Outcome[None]:
-        """Runs a program under the queue trace and retains the last twenty log lines on failure."""
-        tail = deque[str](maxlen=20)
+    def run(
+        self,
+        key: str,
+        argv: tuple[str, ...],
+        /,
+        work: Callable[[subprocess.Popen[bytes]], Outcome[None]] = lambda _: Ok(None),
+        *,
+        owned: bool = False,
+        lines: Callable[[Iterable[bytes]], Iterable[bytes]] = lambda lines: lines,
+    ) -> Outcome[None]:
+        """Runs a program in the queue's trace and log, retaining its last twenty lines on failure.
 
-        def attended(log: logging.Handler, child: subprocess.Popen[bytes]) -> Outcome[None]:
-            finished = threading.Event()
-            lines = output_lines(child.stdout, finished) if child.stdout is not None else ()
-            relay = threading.Thread(target=contextvars.copy_context().run, args=(tail.extend, relayed(lines, log, Path(argv[0]).stem)), daemon=True)
+        Args:
+            key: Queue whose log takes the output.
+            argv: Command line.
+            work: Work done beside the running program.
+            owned: Whether the program ends with this process.
+            lines: Selects the output lines the log takes.
 
-            def released() -> None:
-                try:
-                    terminate_child(child, owned=owned)
-                finally:
-                    finished.set()
-                    if relay.ident is not None:
-                        relay.join()
-
-            with child, ExitStack() as scope:
-                scope.callback(released)
-                relay.start()
-                answer = waited(child)
-            return answer.bind(
-                lambda code: catch(subprocess.CompletedProcess(argv, code, "\n".join(tail)).check_returncode, exception=subprocess.CalledProcessError)().map_error(
-                    partial(Fault.of, Reason.FAILED, shlex.join(argv))
-                )
-            )
+        Returns:
+            What `work` answers, or the fault of a log, launch or exit status that failed.
+        """
+        path = self.files.path(key, RunFile.LOG)
 
         def logged(log: logging.Handler) -> Outcome[None]:
             with closing(log):
-                return self.launch(argv, owned=owned).bind(partial(attended, log))
+                return self.launch(argv, owned=owned).bind(lambda child: attended(argv, child, work, lambda output: relayed(lines(output), log, Path(argv[0]).stem), owned=owned))
 
         with TRACER.start_as_current_span(type(self).run.__qualname__) as span:
-            answer = catch(self.logs, exception=OSError)(self.files.path(key, RunFile.LOG)).map_error(partial(Fault.of, Reason.UNWRITABLE, key)).bind(logged)
+            answer = make_folder(path.parent).bind(lambda _: catch(self.logs, exception=OSError)(path).map_error(partial(Fault.of, Reason.UNWRITABLE, path))).bind(logged)
             match answer:
                 case Error(error=(fault, *_)):
                     span.set_status(Status(StatusCode.ERROR, fault.message))

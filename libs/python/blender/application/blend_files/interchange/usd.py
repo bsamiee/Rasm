@@ -11,12 +11,12 @@ from typing import Protocol
 import bpy
 from expression import Ok, option, Some
 import msgspec
+from rasm.blend_files.interchange.dependencies import publish_dependencies
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.classes import entered, registered_class
-from rasm.blend_files.interchange.dependencies import publish_dependencies
-from rasm.datablocks.errors import attempt, HostReason
-from rasm.datablocks.operators import called, Setting
+from rasm.datablocks.errors import BlenderReason, bpy_call
+from rasm.datablocks.operators import call_operator, OperatorValue
 from rasm.records.faults import accumulated, Fault, Faults, Outcome
 from rasm.records.files import atomic_write
 
@@ -75,14 +75,14 @@ def write_stage[T](path: Path, read: Callable[[str], object], run: Callable[[Pat
         return (
             option
             .of_optional(hook)
-            .to_result_with(lambda: Fault.of(HostReason.REQUIRED, "material hook for Preview Surface or MaterialX networks"))
-            .bind(lambda build: attempt(path, build, engine=engine, renamed_uv=bool(read("rename_uvmaps")), retain_materialx=retain, universal=preview, report=projections.append))
+            .to_result_with(lambda: Fault.of(BlenderReason.REQUIRED, "material hook for Preview Surface or MaterialX networks"))
+            .bind(lambda build: bpy_call(path, build, engine=engine, renamed_uv=bool(read("rename_uvmaps")), retain_materialx=retain, universal=preview, report=projections.append))
             .bind(partial(registered_class, scope))
         )
 
     def staged(layer: Path) -> Outcome[None]:
         def publish() -> Outcome[None]:
-            return Ok(None) if layer.suffix.casefold() == ".usdz" else attempt(destination, publish_dependencies, layer, destination, relative=relative).bind(lambda outcome: outcome)
+            return Ok(None) if layer.suffix.casefold() == ".usdz" else bpy_call(destination, publish_dependencies, layer, destination, relative=relative).bind(lambda outcome: outcome)
 
         with ExitStack() as scope:
             changes = hooked(scope).map(lambda _: {} if retain else {"generate_materialx_network": True}) if read("export_materials") and (preview or retain) else Ok({})
@@ -91,13 +91,13 @@ def write_stage[T](path: Path, read: Callable[[str], object], run: Callable[[Pat
     return atomic_write(destination, staged).map(lambda _: path)
 
 
-def usd_imported(path: Path, identity: Identity, /, *, scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer, hook: ImportHook | None, **params: Setting) -> Outcome[UsdImport]:
+def usd_imported(path: Path, identity: Identity, /, *, scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer, hook: ImportHook | None, **params: OperatorValue) -> Outcome[UsdImport]:
     """Import a stage and report which materials `hook` made editable or left to the native fallback. `None` keeps every native material."""
     operator = bpy.ops.wm.usd_import
     materials: dict[str, Faults | None] = {}
 
     def run() -> Outcome[UsdImport]:
-        return called(operator, {**params, "filepath": str(path)}, override=Some(bpy.context.temp_override(scene=scene, view_layer=view_layer))).map(
+        return call_operator(operator, {**params, "filepath": str(path)}, override=Some(bpy.context.temp_override(scene=scene, view_layer=view_layer))).map(
             lambda _: UsdImport(
                 path=path,
                 editable=tuple(sorted(prim for prim, fault in materials.items() if fault is None)),
@@ -109,7 +109,7 @@ def usd_imported(path: Path, identity: Identity, /, *, scene: bpy.types.Scene, v
         return run()
     with ExitStack() as scope:
         return (
-            attempt(path, hook, identity, scene=scene, copy_textures=params.get("import_textures_mode") != "IMPORT_NONE", report=materials.__setitem__)
+            bpy_call(path, hook, identity, scene=scene, copy_textures=params.get("import_textures_mode") != "IMPORT_NONE", report=materials.__setitem__)
             .bind(lambda kind: entered(identity, scope, (kind,)))
             .bind(lambda _: run())
         )

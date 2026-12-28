@@ -1,15 +1,12 @@
-"""Stages, controls and surface properties of a compiled material shader library, decoded from the listing beside it."""
+"""Stages, fields, controls and surface properties of a compiled material shader library, decoded from the listing beside it."""
 
-from collections.abc import Callable, Iterable, Mapping
-from enum import auto, IntEnum, StrEnum
-from functools import cache, cached_property, partial, reduce
-from itertools import chain, groupby
-from keyword import iskeyword
-from operator import getitem, or_
+from collections.abc import Iterable, Mapping
+from enum import auto, StrEnum
+from functools import cache, cached_property, partial
+from itertools import chain
 from pathlib import Path
-import re
-from types import GenericAlias, MappingProxyType
-from typing import Annotated, Final, Self
+from types import MappingProxyType
+from typing import Final, Self
 
 from expression import Error, Ok
 from expression.extra.result import catch
@@ -18,7 +15,7 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.structs import Case
+from rasm.textures.materials.interface import Interface
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -27,115 +24,9 @@ SHIPPED: Final = Path(__file__).parent / "shaders" / "materials.metallib"
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Plane = NDArray[numpy.float32]
+type Value = float | str | tuple[float, ...]
 
-# --- [FIELDS]
-
-
-class FieldSpace(StrEnum):
-    """Coordinate frame in which a material samples a variation field."""
-
-    AUTOMATIC = auto()
-    SITE = auto()
-    STOCK = auto()
-    RASTER = auto()
-
-
-class Image[Source: str | Plane = str | Plane](Case, frozen=True, eq=False, tag=str.lower):
-    """An image repeating every `scale` meters, or stretched once over the domain at 0.
-
-    `lane` 0 to 3 reads that channel, 4 gives each lane of the control a channel of its own and 5
-    reads the Rec.709 luminance. Supply a plane or the path to its file in a design.
-    """
-
-    image: Source
-    lane: int = 0
-    scale: float = 0.0
-    offset: tuple[float, float, float] = (0.0, 0.0, 0.0)
-    least: float = 0.0
-    most: float = 1.0
-    space: FieldSpace = FieldSpace.AUTOMATIC
-
-
-class Noise(Case, frozen=True, tag=str.lower):
-    """Fractal noise with features `scale` meters wide."""
-
-    scale: float
-    octaves: int = 4
-    seed: int = 0
-    offset: tuple[float, float, float] = (0.0, 0.0, 0.0)
-    least: float = -1.0
-    most: float = 1.0
-    space: FieldSpace = FieldSpace.AUTOMATIC
-
-
-class Property(Case, frozen=True, tag=str.lower):
-    """One lane of a surface property as the material below left it, `property` its name in files."""
-
-    property: str
-    lane: int = 0
-    least: float = 0.0
-    most: float = 1.0
-
-
-class IdentityField(Case, frozen=True, tag="identity"):
-    """One stable draw per element, part, constituent, or region of the underlying surface."""
-
-    property: str = "element"
-    seed: int = 0
-
-
-class Cavity(Case, frozen=True, tag=str.lower):
-    """Share of the sky the finished relief hides within `radius` meters."""
-
-    radius: float
-    least: float = 0.0
-    most: float = 1.0
-
-
-class Curvature(Case, frozen=True, tag=str.lower):
-    """Convexity in 1/m of the finished relief at the size of `radius` meters, the largest in lane 0 and the smallest in lane 1."""
-
-    radius: float
-    least: float
-    most: float
-    lane: int = 0
-
-
-type Variation[Source: str | Plane = str | Plane] = Noise | Cavity | Curvature | Property | IdentityField | Image[Source]
-
-
-class Varying[Source: str | Plane = str | Plane](msgspec.Struct, frozen=True):
-    """A control that runs from `least` to `most` with its field, held in place of the control's value.
-
-    `curve` bends the way between them by points of the field's share and the share the control takes
-    there, two at one share making a step.
-    """
-
-    least: float | tuple[float, ...]
-    most: float | tuple[float, ...]
-    field: Variation[Source]
-    curve: tuple[tuple[float, float], ...] = ()
-
-    @property
-    def kind(self) -> str:
-        """Field tag shared by design documents and the native graph."""
-        return str(self.field.__struct_config__.tag)
-
-    def document(self, listing: "Listing", /) -> Mapping[str, object]:
-        """States the control as a design does, an image by its path and a property by its own name."""
-        stated = msgspec.structs.asdict(self.field)
-        match self.field:
-            case Image(image=numpy.ndarray()):
-                raise ValueError("Use MaterialLibrary.design to save embedded image planes")
-            case Property(property=name) | IdentityField(property=name):
-                stated["property"] = found(listing.channels, name, "listing").name
-            case _:
-                pass
-        law = {"kind": self.kind, **stated, **({"curve": self.curve} if self.curve else {})}
-        return {"least": self.least, "most": self.most, "field": law}
-
-
-# --- [STAGES]
+# --- [CONTROLS]
 
 
 class Choice(msgspec.Struct, frozen=True):
@@ -145,7 +36,7 @@ class Choice(msgspec.Struct, frozen=True):
     value: int
 
 
-class Control(msgspec.Struct, frozen=True, kw_only=True, dict=True):
+class Control(msgspec.Struct, frozen=True, kw_only=True):
     """One value a stage reads, with its unit in the Unified Code for Units of Measure, a color in linear Rec.709."""
 
     path: str
@@ -155,6 +46,7 @@ class Control(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     code: str
     color: bool
     meaning: str = ""
+    subject: str = ""
     enumeration: str | None = None
     cases: tuple[Choice, ...] = ()
     least: float | None = None
@@ -162,45 +54,41 @@ class Control(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     usual_least: float | None = None
     usual_most: float | None = None
 
-    def overlaps(self, start: int, stop: int, /) -> bool:
-        """Whether the half-open byte range of a field intersects this control."""
-        return self.offset < stop and start < self.offset + numpy.dtype(self.scalar).itemsize * self.lanes
-
-    @cached_property
-    def steps(self) -> tuple[str | int, ...]:
-        """Field names and tuple indices leading to the control inside its record."""
-        return tuple(int(step) if step.isdigit() else f"{step}_" if iskeyword(step) else step for step in re.findall(r"\w+", self.path))
-
     @property
-    def annotation(self) -> object:
-        """Type of the control: a named choice, or a bounded value or tuple of them, either of which a field may replace."""
-        number = type(self.number(0))
-        least, most = (None if bound is None else reach(0, self.number(bound)) for reach, bound in ((min, self.least), (max, self.most)))
-        named = IntEnum(self.enumeration, [(case.name, case.value) for case in self.cases]) if self.enumeration is not None else getitem(Annotated, (number, msgspec.Meta(ge=least, le=most)))
-        described = msgspec.Meta(description=self.meaning, extra={"unit": self.code, "color": self.color, "usual": (self.usual_least, self.usual_most)})
-        return getitem(Annotated, (or_(named if self.lanes == 1 else GenericAlias(tuple, (named,) * self.lanes), Varying[str]), described))
+    def varies(self) -> bool:
+        """Whether the control can follow a field, which a named choice cannot."""
+        return not self.cases
 
     def number(self, value: float, /) -> int | float:
         """Returns the shortest number the shader's scalar type stores as it stores `value`, so 1.1 for the nearest single."""
         stored = numpy.dtype(self.scalar).type(value)
         return (float if stored.dtype.kind == "f" else int)(str(stored))
 
-    @cached_property
-    def initial(self) -> tuple[int, ...]:
-        """The zero-filled lanes, using the first listed choice when zero has no name."""
-        return (self.cases[0].value if self.cases and all(case.value for case in self.cases) else 0,) * self.lanes
+    def stated(self, lanes: Iterable[float], /) -> Value:
+        """Returns lanes as a design states them, a lone one as it is and a choice by its name."""
+        numbers = tuple(map(self.number, lanes))
+        names = {case.value: case.name for case in reversed(self.cases)}
+        return numbers if self.lanes > 1 else names.get(int(numbers[0]), numbers[0]) if names else numbers[0]
 
-    def stated(self, lanes: tuple[float, ...], /) -> object:
-        """Returns the control's value over its lanes, a lone one as it is."""
-        return tuple(map(self.number, lanes)) if self.lanes > 1 else self.number(lanes[0])
 
-    def held(self, record: msgspec.Struct, /) -> object:
-        """Returns the value or `Varying` a record of the stage holds for the control."""
+class SlotKind(StrEnum):
+    """What a slot holds in place of a number."""
 
-        def entered(within: object, step: str | int, /) -> object:
-            return within[step] if isinstance(within, tuple) and isinstance(step, int) else getattr(within, str(step))
+    PICTURE = auto()
+    GUIDE = auto()
+    ROWS = auto()
 
-        return reduce(entered, self.steps, record)
+
+class Slot(msgspec.Struct, frozen=True, kw_only=True):
+    """Place in a record for a picture, a prepared field or a list of any length, `part` naming the record of its entries."""
+
+    path: str
+    kind: SlotKind
+    part: str = ""
+    meaning: str = ""
+
+
+# --- [STAGES]
 
 
 class Preset(msgspec.Struct, frozen=True):
@@ -227,72 +115,42 @@ class Part(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     parts: tuple[Member, ...]
     controls: tuple[Control, ...] = msgspec.field(name="parameters")
     settings: tuple[Preset, ...] = msgspec.field(name="presets")
-
-    @cached_property
-    def layout(self) -> numpy.dtype[numpy.void]:
-        """Place of every control by path in the record compiled shaders read."""
-        return numpy.dtype({
-            "names": [control.path for control in self.controls],
-            "formats": [(control.scalar, (control.lanes,)) for control in self.controls],
-            "offsets": [control.offset for control in self.controls],
-            "itemsize": self.size,
-        })
+    slots: tuple[Slot, ...] = ()
 
     @cached_property
     def bases(self) -> Mapping[str, Preset]:
         """Settings by name."""
         return {preset.name: preset for preset in self.settings}
 
-    @cached_property
-    def record(self) -> type[msgspec.Struct]:
-        """Frozen record of the controls, nested as the shader nests them, each field typed with its limits, unit and meaning.
-
-        The library refuses a 0 below a control's lower limit, so records start from a preset where one exists.
-        """
-
-        def nested(name: str, fields: Mapping[str | int, tuple[object, object]], /) -> type[msgspec.Struct]:
-            return msgspec.defstruct(name, [(str(field), *held) for field, held in fields.items()], frozen=True, kw_only=True, forbid_unknown_fields=True, module=__name__)
-
-        def typed(name: str, fields: Mapping[str | int, tuple[object, object]], /) -> tuple[object, object]:
-            if 0 in fields:
-                kinds, zeros = zip(*fields.values(), strict=True)
-                return GenericAlias(tuple, kinds), zeros
-            made = nested(name, fields)
-            return made, made()
-
-        return nested(self.name, _folded(((control.steps, (control.annotation, control.stated(control.initial))) for control in self.controls), typed))
-
-    def preset(self, name: str | None = None, /, **changes: object) -> msgspec.Struct:
-        """Returns a record holding a listed setting, the first one unless named, with changes to its fields.
-
-        A mapping changes fields inside a nested record, and text names a choice. A name the part does
-        not hold raises `LookupError` with those it does.
-        """
-        base = next(iter(self.settings), None) if name is None else found(self.bases, name, self.name)
-        values = base.values if base is not None else {}
-
-        def joined(_: str, fields: Mapping[str | int, object], /) -> object:
-            return tuple(fields.values()) if 0 in fields else fields
-
-        stated = ((control.steps, control.stated(values.get(control.path, control.initial))) for control in self.controls)
-        return _changed(msgspec.convert(_folded(stated, joined), self.record), changes)
+    def standard(self, base: str | None = None, /) -> Mapping[str, Value]:
+        """Returns every control by path as the named preset gives it, or at 0 without one."""
+        values = found(self.bases, base, self.name).values if base is not None else {}
+        return {control.path: control.stated(values.get(control.path, (0,) * control.lanes)) for control in self.controls}
 
 
 class Role(StrEnum):
-    """What a stage does to a surface."""
+    """What a stage does to a surface, or that it is a field controls follow."""
 
     SUBSTANCE = auto()
     FINISH = auto()
     WEAR = auto()
     JOIN = auto()
+    FIELD = auto()
 
 
 class Stage(Part, frozen=True, kw_only=True, eq=False, dict=True):
-    """One process that forms or changes a surface, or joins two, and the meters across which a picture shows it."""
+    """One process that forms or changes a surface, joins two, or gives a field.
+
+    `surfaces` counts the surfaces it takes, or the earlier fields a field combines. `width` is the
+    meters across which a picture shows it, `lanes` the channels a field gives, and `neighbors`
+    whether it reads more than its own point.
+    """
 
     surfaces: int
     role: Role
     width: float
+    lanes: int = 1
+    neighbors: bool = False
 
 
 # --- [PROPERTIES]
@@ -313,60 +171,6 @@ class Channel(msgspec.Struct, frozen=True, kw_only=True):
     least: float | None = None
     most: float | None = None
     unformed: tuple[float, ...]
-
-
-# --- [INTERFACE]
-
-
-class NativeType(msgspec.Struct, frozen=True):
-    """C type and the number of pointer indirections over it."""
-
-    type: str
-    pointer: int
-
-
-class Parameter(NativeType, frozen=True):
-    """One named argument of a native operation."""
-
-    name: str
-
-
-class Field(Parameter, frozen=True, tag="field", tag_field="kind"):
-    """Storage of a single value or an array in a native record."""
-
-    offset: int
-    count: int
-
-
-class Function(msgspec.Struct, frozen=True, tag="function", tag_field="kind"):
-    """One function pointer in the native interface, with arguments in declaration order."""
-
-    name: str
-    offset: int
-    result: NativeType
-    parameters: tuple[Parameter, ...]
-
-
-class Record(msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """Native record layout, absent for an opaque type."""
-
-    size: int | None = None
-    alignment: int | None = None
-    fields: tuple[Field | Function, ...] = ()
-
-    @cached_property
-    def members(self) -> Mapping[str, Field]:
-        """Data fields by their names in the native declaration."""
-        return {field.name: field for field in self.fields if isinstance(field, Field)}
-
-
-class Interface(msgspec.Struct, frozen=True, kw_only=True):
-    """Declarations and measured representations of the native library the shaders were listed with."""
-
-    digest: str
-    records: Mapping[str, Record]
-    scalars: Mapping[str, str]
-    cases: Mapping[str, Mapping[str, int]]
 
 
 class Listing(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
@@ -457,55 +261,6 @@ def found[T](held: Mapping[str, T], name: str, subject: str, /) -> T:
     return held[name]
 
 
-def _changed(record: msgspec.Struct, changes: Mapping[str, object], /) -> msgspec.Struct:
-    held = msgspec.structs.asdict(record)
-
-    def changed(name: str, change: object, /) -> object:
-        match found(held, name, type(record).__name__), change:
-            case msgspec.Struct() as nested, Mapping():
-                return _changed(nested, {str(field): value for field, value in change.items()})
-            case IntEnum() as choice, str():
-                return found(type(choice).__members__, change, name)
-            case _:
-                return change
-
-    return msgspec.structs.replace(record, **{name: changed(name, change) for name, change in changes.items()})
-
-
-def _folded[T](rows: Iterable[tuple[tuple[str | int, ...], T]], join: Callable[[str, Mapping[str | int, T]], T], name: str = "", /) -> Mapping[str | int, T]:
-    """Groups rows by the first step of their paths, joining what lies deeper into one value, innermost first."""
-    groups = {step: tuple((steps[1:], leaf) for steps, leaf in held) for step, held in groupby(rows, key=lambda row: row[0][0])}
-    return {step: join(within, _folded(held, join, within)) if held[0][0] else held[0][1] for step, held in groups.items() for within in (step if isinstance(step, str) else name,)}
-
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = [
-    "SHIPPED",
-    "Cavity",
-    "Channel",
-    "Choice",
-    "Control",
-    "Curvature",
-    "Field",
-    "FieldSpace",
-    "Function",
-    "IdentityField",
-    "Image",
-    "Interface",
-    "Listing",
-    "Member",
-    "NativeType",
-    "Noise",
-    "Parameter",
-    "Part",
-    "Plane",
-    "Preset",
-    "Property",
-    "Record",
-    "Role",
-    "Stage",
-    "Variation",
-    "Varying",
-    "packaged_listing",
-]
+__all__ = ["Channel", "Choice", "Control", "Listing", "Member", "Part", "Plane", "Preset", "Role", "Slot", "SlotKind", "Stage", "Value", "packaged_listing"]

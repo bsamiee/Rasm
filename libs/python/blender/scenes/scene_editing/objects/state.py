@@ -12,13 +12,12 @@ from expression.extra.result import catch
 from mathutils import Matrix
 import msgspec
 
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.references import Handle
-from rasm.datablocks.operators import called
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.ids.references import IdReference
+from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import rna_definition
-from rasm.datablocks.rna.writes import written
-from rasm.datablocks.snapshots.assignments import Applied
+from rasm.datablocks.rna.structs import rna_definition
+from rasm.datablocks.rna.writes import WriteReport, written
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
 
@@ -40,8 +39,8 @@ class StackEntry[K: str | None](msgspec.Struct, frozen=True, kw_only=True):
 class ObjectState(msgspec.Struct, frozen=True, kw_only=True):
     """Desired object state, each field unchanged when `Nothing`."""
 
-    data: Option[Handle[bpy.types.ID] | None] = NOTHING
-    parent: Option[Handle[bpy.types.Object] | None] = NOTHING
+    data: Option[IdReference[bpy.types.ID] | None] = NOTHING
+    parent: Option[IdReference[bpy.types.Object] | None] = NOTHING
     material_slots: Option[tuple[Snapshot, ...]] = NOTHING
     values: Option[Snapshot] = NOTHING
     placement: Option[Matrix] = NOTHING
@@ -79,14 +78,14 @@ class ObjectState(msgspec.Struct, frozen=True, kw_only=True):
                     entries,
                     constraints.remove,
                     lambda name, kind: constraints.new(kind, name=name),
-                    Ok(lambda name, index: catch(constraints.move, exception=RuntimeError)(constraints.find(name), index).map_error(partial(Fault.of, HostReason.REFUSED, constraints))),
+                    Ok(lambda name, index: catch(constraints.move, exception=RuntimeError)(constraints.find(name), index).map_error(partial(Fault.of, BlenderReason.REFUSED, constraints))),
                 )
                 for entries in self.constraints.to_list()
             ),
             *(restacked(effects, entries, effects.remove, lambda name, kind: effects.new(name, type=kind), Ok(partial(shader_effect_moved, item))) for entries in self.shader_effects.to_list()),
         )
 
-    def prepared(self) -> Outcome[Callable[[bpy.types.Object, tuple[bpy.types.ViewLayer, ...]], Outcome[Applied]]]:
+    def prepared(self) -> Outcome[Callable[[bpy.types.Object, tuple[bpy.types.ViewLayer, ...]], Outcome[WriteReport]]]:
         """Resolves state handles once and reconciles the authored object in its parent frame."""
         framed = self.placement.map(
             lambda matrix: Snapshot.of(
@@ -98,13 +97,13 @@ class ObjectState(msgspec.Struct, frozen=True, kw_only=True):
             )
         )
 
-        def live[T: bpy.types.ID](handle: Option[Handle[T] | None]) -> Outcome[Option[T | None]]:
+        def live[T: bpy.types.ID](handle: Option[IdReference[T] | None]) -> Outcome[Option[T | None]]:
             return handle.map(lambda held: Ok(Some(None)) if held is None else held.resolve().map(Some)).default_value(Ok(NOTHING))
 
-        def each(found: tuple[Option[bpy.types.ID | None], Option[bpy.types.Object | None]], source: bpy.types.Object, layers: tuple[bpy.types.ViewLayer, ...]) -> Outcome[Applied]:
+        def each(found: tuple[Option[bpy.types.ID | None], Option[bpy.types.Object | None]], source: bpy.types.Object, layers: tuple[bpy.types.ViewLayer, ...]) -> Outcome[WriteReport]:
             item = original if isinstance(original := source.original, bpy.types.Object) else source
 
-            def applied() -> Outcome[Applied]:
+            def applied() -> Outcome[WriteReport]:
                 pairs = chain(
                     ((item, values) for values in (*self.values.to_list(), *framed.to_list())),
                     (pair for slots in self.material_slots.to_list() for pair in zip(item.material_slots, slots)),
@@ -121,12 +120,12 @@ class ObjectState(msgspec.Struct, frozen=True, kw_only=True):
                         for values in entry.values.to_list()
                     ),
                 )
-                return accumulated(report.outcome.map(lambda _: report) for owner, values in pairs for report in (values.apply(owner),)).map(Applied.join)
+                return accumulated(report.outcome.map(lambda _: report) for owner, values in pairs for report in (values.apply(owner),)).map(WriteReport.join)
 
             data, parent = found
             pointed = tuple((path, block) for path, held in ((("data",), data), (("parent",), parent)) for block in held.to_list())
 
-            refused = partial(Fault.of, HostReason.REFUSED, item)
+            refused = partial(Fault.of, BlenderReason.REFUSED, item)
             unchanged: Outcome[tuple[Step, ...]] = Ok(())
 
             def resized(slots: tuple[Snapshot, ...]) -> Outcome[tuple[Step, ...]]:
@@ -188,7 +187,7 @@ class ObjectState(msgspec.Struct, frozen=True, kw_only=True):
 
         return combined(live(self.data), live(self.parent)).map(lambda *found: partial(each, found))
 
-    def apply(self, item: bpy.types.Object, layers: tuple[bpy.types.ViewLayer, ...] = (), /) -> Outcome[Applied]:
+    def apply(self, item: bpy.types.Object, layers: tuple[bpy.types.ViewLayer, ...] = (), /) -> Outcome[WriteReport]:
         """Applies the object state and returns its native writes."""
         return self.prepared().bind(lambda write: write(item, layers))
 
@@ -210,14 +209,14 @@ def vertex_group_moved(item: bpy.types.Object, name: str, index: int) -> Outcome
             .of_optional(groups.active)
             .to_result_with(lambda: Fault.of(Reason.ABSENT, groups, member="active"))
             .bind(lambda active: written(groups, ("active_index",), before).map(lambda _: scope.callback(setattr, groups, "active", active)))
-            .bind(lambda _: completed(called(bpy.ops.object.vertex_group_move, {"direction": direction}) for _ in range(abs(index - before))))
+            .bind(lambda _: completed(call_operator(bpy.ops.object.vertex_group_move, {"direction": direction}) for _ in range(abs(index - before))))
             .map(lambda _: None)
         )
 
 
 def shader_effect_moved(item: bpy.types.Object, name: str, index: int) -> Outcome[None]:
     """Moves a shader effect through the stock operator, preserving effect data."""
-    return called(bpy.ops.object.shaderfx_move_to_index, {"shaderfx": name, "index": index}, override=Some(bpy.context.temp_override(object=item, active_object=item))).map(lambda _: None)
+    return call_operator(bpy.ops.object.shaderfx_move_to_index, {"shaderfx": name, "index": index}, override=Some(bpy.context.temp_override(object=item, active_object=item))).map(lambda _: None)
 
 
 def modifier_moved(stack: bpy.types.ObjectModifiers, name: str, index: int) -> Outcome[None]:
@@ -229,7 +228,7 @@ def modifier_moved(stack: bpy.types.ObjectModifiers, name: str, index: int) -> O
     return (
         Error(Fault.of(Reason.OUTSIDE, modifier, blocked, member="its pinned modifier segment"))
         if blocked
-        else catch(stack.move, exception=RuntimeError)(before, index).map_error(partial(Fault.of, HostReason.REFUSED, stack))
+        else catch(stack.move, exception=RuntimeError)(before, index).map_error(partial(Fault.of, BlenderReason.REFUSED, stack))
     )
 
 
@@ -244,7 +243,7 @@ def restacked[T: bpy.types.VertexGroup | bpy.types.Modifier | bpy.types.Constrai
     pinned: bool = False,
 ) -> Outcome[tuple[Step, ...]]:
     """Reuses matching entries, validates types and schedules changes in target order."""
-    rejected = partial(Fault.of, HostReason.REFUSED, stack)
+    rejected = partial(Fault.of, BlenderReason.REFUSED, stack)
     current = {row.name: row.type if isinstance(row, bpy.types.Modifier | bpy.types.Constraint | bpy.types.ShaderFx) else None for row in stack}
     kept = {name: None for name, kind in current.items() if (entry := entries.get(name)) is not None and entry.kind == kind}
     leaving = (name for name in current if name not in kept)

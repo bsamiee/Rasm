@@ -18,7 +18,6 @@ from rasm.compositing.operations.filters import denoised, filtered, ranked
 from rasm.compositing.operations.masks import LUMINANCE, luminance, luminance_group
 from rasm.compositing.render_layers.recombination import LightGroups, Lobes, Recombined, TermFilter, TERMS
 from rasm.compositing.stacks.graph import TermFiltering
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.nodes.expressions.choices import menu, switched, where
 from rasm.nodes.expressions.placement import group_input, place_group
@@ -31,6 +30,7 @@ from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import item_key
 from rasm.nodes.interfaces.stock import StockInput
 from rasm.records.faults import Outcome
+from rasm.records.fields import Identifier
 from rasm.render_outputs.view_layers.passes import denoising_guides, Family, PassRequest
 
 from ..grade.exposure import LATER, later
@@ -139,7 +139,7 @@ def guide_passes(render: Expr, outputs: Mapping[str, str], family: Option[Family
     return (render.at(albedo, bpy.types.NodeSocketColor) if albedo is not None else (0.8, 0.8, 0.8, 1.0), render.at(normal, bpy.types.NodeSocketVector) if normal is not None else (0.0, 0.0, 0.0))
 
 
-def placed_filter(group: NodeGroup, read: Callable[[Key], Scalar], filter_at: Key, source: Scalar, guides: tuple[Term, Term]) -> Expr:
+def placed_filter(group: NodeGroup, read: Callable[[Identifier], Scalar], filter_at: Identifier, source: Scalar, guides: tuple[Term, Term]) -> Expr:
     """Places the denoiser group over a source, its filter controls read under `filter_at` and the firefly controls at the record root."""
     albedo, normal = guides
     controls = {socket.key: read(item_key(filter_at, socket.key)) for socket in FILTER.inputs} | {key: read(key) for key, _, _, _ in Interface(panels=(FIREFLIES,)).walked()}
@@ -149,13 +149,15 @@ def placed_filter(group: NodeGroup, read: Callable[[Key], Scalar], filter_at: Ke
 # --- [LAYERS]
 
 
-def term_filter(source: Recombined, read: Callable[[Key], Expr], luminance: NodeGroup) -> Outcome[TermFilter]:
+def term_filter(source: Recombined, read: Callable[[Identifier], Expr], luminance: NodeGroup) -> Outcome[TermFilter]:
     """Filters a recombined layer's terms through its denoise effect while the effect targets light passes or light groups."""
     targets = menu(read(TARGET.key), dict.fromkeys(TARGETS.menu.items, 0.0))
     return denoiser(luminance).map(lambda group: functools.partial(filtered_term, source, read, targets, group))
 
 
-def filtered_term(source: Recombined, read: Callable[[Key], Expr], chosen: Expr, group: NodeGroup, key: Key, held: Expr, family: Option[Family], render: Expr, outputs: Mapping[str, str]) -> Expr:
+def filtered_term(
+    source: Recombined, read: Callable[[Identifier], Expr], chosen: Expr, group: NodeGroup, key: Identifier, held: Expr, family: Option[Family], render: Expr, outputs: Mapping[str, str]
+) -> Expr:
     """Filters one recombined term through the denoiser group while the effect's target selects its light passes or light groups."""
     match source.recombination:
         case Lobes():

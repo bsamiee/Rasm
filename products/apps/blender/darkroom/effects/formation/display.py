@@ -10,6 +10,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.image_data.color.views import viewed
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Operator
@@ -23,10 +24,9 @@ from rasm.compositing.effects.holds import Holds
 from rasm.compositing.effects.inputs import entered
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix
-from rasm.datablocks.rna.paths import rooted
+from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.color import views
-from rasm.image_data.color.views import viewed
 from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.interfaces.declarations import Interface
 from rasm.nodes.interfaces.ports import Fixed, Socket
@@ -161,7 +161,7 @@ def encode_formation(call: Call[Named]) -> Outcome[Answer]:
 
         return reformed(call.identity, scene, lambda _view: target, apply_scene).map(lambda changed: Done() if changed else Unchanged(reason=f"Formation encodes through {target.view}"))
 
-    return rooted(bpy.types.Scene, call.context).bind(lambda scene: encoding(call.identity, scene, PyOpenColorIO.GetCurrentConfig()).bind(partial(selected, scene)))
+    return context_member(call.context, bpy.types.Scene).bind(lambda scene: encoding(call.identity, scene, PyOpenColorIO.GetCurrentConfig()).bind(partial(selected, scene)))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

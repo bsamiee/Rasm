@@ -16,8 +16,7 @@ from rasm.compositing.effects.inputs import entry_value
 from rasm.compositing.operations.blending import MODE, OPACITY, photoshop
 from rasm.compositing.stacks.layers import Adjustment, COMPOSITE_PART, LayerStack, StackLayer
 from rasm.compositing.stacks.service import LayerStackService, nested_tree
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.marks import Key
+from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.interfaces.keys import grouped_value
 from rasm.nodes.interfaces.records import item_key
@@ -27,6 +26,7 @@ from rasm.rasters.files.buffers import Coded, Depth, unassociated
 from rasm.rasters.files.documents import Document, DocumentLayers, LayerGroup, PixelLayer
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
+from rasm.records.fields import Identifier
 from rasm.render_outputs.paths.images import file_output_path
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -40,10 +40,10 @@ def document(stacking: LayerStackService, config: PyOpenColorIO.Config, view: Di
         .of_optional(next(iter(frame.parts.values()), None))
         .bind(lambda part: option.of_optional(try_downcast(str, part.getattribute("Frame", OpenImageIO.TypeString))))
         .to_result_with(partial(Fault.of, Reason.ABSENT, frame.path, member="Frame"))
-        .bind(lambda text: catch(int, exception=ValueError)(text).map_error(partial(Fault.of, HostReason.REFUSED, frame.path)))
+        .bind(lambda text: catch(int, exception=ValueError)(text).map_error(partial(Fault.of, BlenderReason.REFUSED, frame.path)))
     )
 
-    def read_tree(tree: bpy.types.NodeTree, record: LayerStack, at: int, valued_reader: Callable[[Key], Outcome[Value]]) -> Outcome[tuple[DocumentLayers, NDArray[numpy.float32]]]:
+    def read_tree(tree: bpy.types.NodeTree, record: LayerStack, at: int, valued_reader: Callable[[Identifier], Outcome[Value]]) -> Outcome[tuple[DocumentLayers, NDArray[numpy.float32]]]:
         shown = frozenset(layer.key for layer, _ in record.composited())
         nodes = owned(tree, stack_identity.manifest.id)
         path = (

@@ -12,7 +12,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.datablocks.rna.paths import rna_definition
+from rasm.datablocks.rna.structs import rna_definition
 from rasm.datablocks.rna.writes import written
 from rasm.nodes.trees.editing import created, new_group, tree_of
 from rasm.nodes.trees.reconciliation import valued

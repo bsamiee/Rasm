@@ -8,7 +8,7 @@ import bpy
 from expression import Error, Ok
 import msgspec
 
-from rasm.datablocks.snapshots.assignments import Applied
+from rasm.datablocks.rna.writes import WriteReport
 from rasm.records.faults import accumulated, Fault, Outcome
 
 if TYPE_CHECKING:
@@ -41,7 +41,7 @@ class Unchanged(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def answered(applied: Applied, reason: str, notes: tuple[ReportEntry, ...] = (), /) -> Outcome[Answer]:
+def answered(applied: WriteReport, reason: str, notes: tuple[ReportEntry, ...] = (), /) -> Outcome[Answer]:
     """Returns Done skipping write faults when a path was written, else write faults, else Unchanged."""
     match applied.written, applied.outcome.swap().default_value(()):
         case (_, *_), skipped:

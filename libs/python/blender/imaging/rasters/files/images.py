@@ -16,11 +16,11 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
-from rasm.rasters.color.identifiers import interop_space, named_space
 
-from rasm.rasters.files.buffers import applied, checked, Depth, pixels, premultiplied, rgba
-from rasm.rasters.files.formats import Format, Storage
-from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.rasters.color.identifiers import interop_space, named_space
+from rasm.rasters.files.buffers import applied, channel_indices, checked, Depth, pixels, premultiplied, rgba, srgb_curve, unassociated
+from rasm.rasters.files.formats import Codec, Format, Plain, Storage
+from rasm.records.faults import combined, completed, Fault, Outcome, Reason
 from rasm.records.files import atomic_write
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -294,6 +294,80 @@ def read_codes(path: pathlib.Path) -> Outcome[Option[NDArray[numpy.uint8 | numpy
     return opened(path, decoded, options=Some(options))
 
 
+def read_display(path: pathlib.Path, /, *, window: tuple[int, int, int, int] | None = None, background: float = 0.5) -> Outcome[NDArray[numpy.uint8]]:
+    """Reads a picture as an upright viewer shows it, in eight-bit RGB display codes.
+
+    Gray fills all three channels, sixteen-bit codes round to eight, and transparent pixels blend as
+    light over a gray `background` display value. `window` is left, top, width and height in upright
+    pixels. Pixels decode in bands, so memory stays near the size of the codes returned.
+
+    Returns:
+        Contiguous `(height, width, 3)` codes, `ABSENT` fault without a color channel, `OUTSIDE` for floating-point storage or a window past the picture, or `UNREADABLE`.
+    """
+    options = OpenImageIO.ImageSpec()
+    options.attribute("oiio:UnassociatedAlpha", 1)
+
+    def decoded(image: OpenImageIO.ImageInput) -> Outcome[NDArray[numpy.uint8]]:
+        spec = image.spec()
+        orientation = spec.get_int_attribute("Orientation", 1)
+        turned, mirrored, flipped = orientation in {5, 6, 7, 8}, orientation in {2, 3, 6, 7}, orientation in {3, 4, 7, 8}
+        extent = (spec.height, spec.width) if turned else (spec.width, spec.height)
+        left, top, width, height = (0, 0, *extent) if window is None else window
+        colors, alpha = channel_indices(spec.nchannels, spec.alpha_channel)
+        if not colors:
+            return Error(Fault.of(Reason.ABSENT, path, member="color channel"))
+        if any(kind.basetype not in {OpenImageIO.UINT8, OpenImageIO.UINT16} for kind in spec.get_channelformats()):
+            return Error(Fault.of(Reason.OUTSIDE, path, spec.format, member="eight-bit or sixteen-bit integer channels"))
+        if min(left, top) < 0 or min(width, height) < 1 or left + width > extent[0] or top + height > extent[1]:
+            return Error(Fault.of(Reason.OUTSIDE, path, window, member=f"a window of its {extent[0]} by {extent[1]} upright pixels"))
+        across, down = extent[0] - left - width if mirrored else left, extent[1] - top - height if flipped else top
+        (x, columns), (y, rows) = ((down, height), (across, width)) if turned else ((across, width), (down, height))
+        codes = numpy.empty((rows, columns, 3), numpy.uint8)
+        sources = colors if len(colors) == 3 else colors[:1]
+
+        def shown(samples: NDArray[numpy.uint8 | numpy.float32]) -> NDArray[numpy.uint8 | numpy.float32]:
+            if alpha < 0:
+                return samples[..., sources]
+            straight = samples if spec.get_int_attribute("oiio:UnassociatedAlpha") else unassociated(samples, alpha_channel=alpha)
+            color, coverage = applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_FORWARD), straight[..., sources]), samples[..., alpha : alpha + 1]
+            ground = applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_FORWARD), numpy.full((1, 1, 1), background, numpy.float32))
+            blended = applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_INVERSE), color * coverage + ground * (1.0 - coverage))
+            return numpy.rint(blended.clip(0.0, 1.0) * numpy.iinfo(numpy.uint8).max)
+
+        def fill(band: range) -> Outcome[None]:
+            return _read_rows(path, image, spec, band, range(x, x + columns), OpenImageIO.UINT8 if alpha < 0 else OpenImageIO.FLOAT).map(
+                lambda samples: codes.__setitem__(numpy.s_[band.start - y : band.stop - y], shown(samples))
+            )
+
+        step = spec.tile_height or 256
+        upright = codes.transpose(1, 0, 2) if turned else codes
+        return completed(fill(range(start, min(start + step, y + rows))) for start in range(y, y + rows, step)).map(
+            lambda _: numpy.ascontiguousarray(upright[:: -1 if flipped else 1, :: -1 if mirrored else 1])
+        )
+
+    return opened(path, decoded, options=Some(options))
+
+
+def _read_rows(
+    path: pathlib.Path, image: OpenImageIO.ImageInput, spec: OpenImageIO.ImageSpec, rows: range, columns: range, kind: OpenImageIO.BASETYPE
+) -> Outcome[NDArray[numpy.uint8 | numpy.float32]]:
+    """Reads every channel of a rectangle of stored pixels, through whole tiles where the file has them."""
+    if spec.tile_width:
+        (left, right), (upper, lower) = (
+            (held.start // size * size, min(-(-held.stop // size) * size, limit)) for held, size, limit in ((columns, spec.tile_width, spec.width), (rows, spec.tile_height, spec.height))
+        )
+        samples = image.read_tiles(0, 0, spec.x + left, spec.x + right, spec.y + upper, spec.y + lower, spec.z, spec.z + 1, 0, spec.nchannels, kind)
+    else:
+        left, upper = 0, rows.start
+        samples = image.read_scanlines(0, 0, spec.y + rows.start, spec.y + rows.stop, spec.z, 0, spec.nchannels, kind)
+    return (
+        option
+        .of_optional(samples)
+        .map(lambda held: held[rows.start - upper : rows.stop - upper, columns.start - left : columns.stop - left])
+        .to_result_with(lambda: Fault.of(Reason.UNREADABLE, path, image.geterror()))
+    )
+
+
 def opened[T](path: pathlib.Path, use: Callable[[OpenImageIO.ImageInput], Outcome[T]], *, options: Option[OpenImageIO.ImageSpec] = NOTHING) -> Outcome[T]:
     """Uses and closes a native image reader, forwarding an unreadable-file fault."""
 
@@ -370,6 +444,26 @@ def emitted(path: pathlib.Path, subimages: Callable[[OpenImageIO.ImageOutput], t
     )
 
 
+def write_codes(path: pathlib.Path, codes: NDArray[numpy.uint8 | numpy.uint16], /) -> Outcome[pathlib.Path]:
+    """Writes integer codes as they stand, alpha straight, without loss or metadata.
+
+    WebP drops the color hidden under zero alpha, and every other format keeps it.
+
+    Returns:
+        Path, `OUTSIDE` fault for a format that stores no such depth or always loses data, or `UNWRITABLE`.
+    """
+    height, width, channels = codes.shape
+    kind, lossless = OpenImageIO.TypeDesc(codes.dtype.name), Plain(codec=Codec.LOSSLESS)
+
+    def encode(writer: Format) -> Outcome[pathlib.Path]:
+        if writer.compressions and all(form.lossy for form in writer.compressions):
+            return Error(Fault.of(Reason.OUTSIDE, write_codes, writer.name, member="a format that can store codes without loss"))
+        attributes = (("oiio:UnassociatedAlpha", OpenImageIO.TypeInt, 1), *(lossless.attributes if writer.name in lossless.writers else ()))
+        return emitted(path, lambda _: (Subimage(spec=OpenImageIO.ImageSpec(width, height, channels, kind), attributes=attributes, pixels=lambda: Ok(numpy.ascontiguousarray(codes))),))
+
+    return Format.of(path).bind(lambda writer: writer.stored(Depth(kind.basetype.value)).map(lambda _: writer)).bind(encode)
+
+
 # --- [COLOR_TAGS]
 
 
@@ -409,4 +503,20 @@ def profile(config: PyOpenColorIO.Config, colorspace: str) -> Outcome[Option[byt
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ImageFile", "Subimage", "aspect", "display_pixels", "emitted", "encode_subimages", "headers", "opened", "profile", "read_codes", "read_file", "read_pixels", "written"]
+__all__ = [
+    "ImageFile",
+    "Subimage",
+    "aspect",
+    "display_pixels",
+    "emitted",
+    "encode_subimages",
+    "headers",
+    "opened",
+    "profile",
+    "read_codes",
+    "read_display",
+    "read_file",
+    "read_pixels",
+    "write_codes",
+    "written",
+]

@@ -1,6 +1,9 @@
-"""Background process launch, cancellation, and trace propagation."""
+"""Worker processes: launch under the current trace, live output, and an end that reaches their children."""
 
-from collections.abc import Iterator, Mapping
+from collections import deque
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import ExitStack
+import contextvars
 from functools import partial
 from io import DEFAULT_BUFFER_SIZE
 import math
@@ -15,6 +18,7 @@ import threading
 from time import monotonic
 from typing import Final, IO
 
+from expression import Error
 from expression.extra.result import catch
 from opentelemetry import propagate
 
@@ -22,22 +26,119 @@ from rasm.records.faults import Fault, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-ENV_KEY: Final = re.compile(r"[^A-Za-z0-9_]")
+UNNAMED: Final = re.compile(r"[^A-Z0-9_]|^(?=[0-9]|$)")
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
+# --- [LAUNCH]
 
-def traced_environment(environment: Mapping[str, str] | None = None) -> dict[str, str]:
-    """Inherits the environment and propagates trace context to the worker."""
+
+def trace_variables() -> dict[str, str]:
+    """Returns the current trace context as the environment variables a child program reads it from."""
     carrier: dict[str, str] = {}
     propagate.inject(carrier)
-    return {**os.environ, **(environment or {}), **{env_key(key): value for key, value in carrier.items()}}
+    return {UNNAMED.sub("_", key.upper()): value for key, value in carrier.items()}
 
 
-def env_key(key: str) -> str:
-    """Normalizes a W3C propagation header name to an uppercase POSIX environment variable name."""
-    normalized = ENV_KEY.sub("_", key).upper()
-    return f"_{normalized}" if not normalized or normalized[0].isdigit() else normalized
+def shell_line(program: tuple[str, ...], environment: Mapping[str, str], /) -> str:
+    """Spells a program for a POSIX shell on another machine, which inherits none of this one's variables."""
+    return shlex.join(("env", *(f"{key}={value}" for key, value in {**environment, **trace_variables()}.items()), *program))
+
+
+def spawned(
+    argv: tuple[str, ...], *, detached: bool = False, owned: bool = False, directory: Path | None = None, environment: Mapping[str, str] | None = None, stderr: int = subprocess.STDOUT
+) -> Outcome[subprocess.Popen[bytes]]:
+    """Starts a program in the current trace.
+
+    Args:
+        argv: Command line.
+        detached: Outlives this process, with no standard streams.
+        owned: Leads a session of its own and reads standard input, which closes with this process.
+        directory: Folder it starts in, this process's own when absent.
+        environment: Variables laid over this process's own.
+        stderr: Stream of `subprocess` its errors go to, its output by default.
+
+    Returns:
+        The running child, or a `FAILED` fault for a program that cannot start.
+    """
+    flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS if detached and sys.platform == "win32" else 0
+    return catch(subprocess.Popen, exception=OSError)(
+        argv,
+        bufsize=0,
+        stdin=subprocess.PIPE if owned else subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL if detached else subprocess.PIPE,
+        stderr=stderr,
+        cwd=directory,
+        env={**os.environ, **(environment or {}), **trace_variables()},
+        start_new_session=detached or owned,
+        creationflags=flags,
+    ).map_error(partial(Fault.of, Reason.FAILED, shlex.join(argv)))
+
+
+def reaped[T](value: T, process: subprocess.Popen[bytes], /) -> T:
+    """Reaps a detached child on a daemon thread so dropping its handle leaks neither warning nor zombie, returning `value`."""
+    threading.Thread(target=process.wait, daemon=True).start()
+    return value
+
+
+# --- [OUTPUT]
+
+
+def output_lines(stream: IO[bytes], finished: threading.Event, /) -> Iterator[bytes]:
+    """Reads live lines and drains ready bytes after the owning child exits, even when another process inherits the pipe."""
+    descriptor = stream.fileno()
+    os.set_blocking(descriptor, False)
+    pending = bytearray()
+    deadline = math.inf
+    while monotonic() < deadline:
+        try:
+            chunk = os.read(descriptor, DEFAULT_BUFFER_SIZE)
+        except BlockingIOError:
+            if deadline < math.inf:
+                break
+            if finished.wait(0.05):
+                deadline = monotonic() + 0.25
+            continue
+        if not chunk:
+            break
+        *lines, rest = (bytes(pending) + chunk).split(b"\n")
+        yield from lines
+        pending = bytearray(rest)
+        if finished.is_set():
+            deadline = min(deadline, monotonic() + 0.25)
+    if pending:
+        yield bytes(pending)
+
+
+def attended[T](
+    argv: tuple[str, ...], child: subprocess.Popen[bytes], work: Callable[[subprocess.Popen[bytes]], Outcome[T]], relay: Callable[[Iterable[bytes]], Iterable[str]], *, owned: bool
+) -> Outcome[T]:
+    """Runs `work` beside a child while `relay` reads its output, then ends the child.
+
+    Returns:
+        What `work` answered, or a `FAILED` fault holding the exit status and last twenty lines of a child that ended by itself with a failure.
+    """
+    tail = deque[str](maxlen=20)
+    finished = threading.Event()
+    stream = child.stderr or child.stdout
+    relaying = threading.Thread(target=contextvars.copy_context().run, args=(tail.extend, relay(output_lines(stream, finished) if stream is not None else ())), daemon=True)
+
+    def released() -> None:
+        try:
+            terminate_child(child, owned=owned)
+        finally:
+            finished.set()
+            relaying.join()
+
+    with child, ExitStack() as scope:
+        relaying.start()
+        scope.callback(released)
+        answer = work(child)
+        code = child.poll() if answer.is_error() else child.wait()
+    return Error(Fault.of(Reason.FAILED, shlex.join(argv), subprocess.CalledProcessError(code, argv, "\n".join(tail)))) if code else answer
+
+
+# --- [ENDING]
 
 
 def signal_group(pid: int, /, *, force: bool = False) -> bool:
@@ -72,63 +173,6 @@ def terminate_child(child: subprocess.Popen[bytes], *, owned: bool, grace: float
     return True
 
 
-def output_lines(stream: IO[bytes], finished: threading.Event, /) -> Iterator[bytes]:
-    """Reads live lines and drains ready bytes after the owning child exits, even when another process inherits the pipe."""
-    descriptor = stream.fileno()
-    os.set_blocking(descriptor, False)
-    pending = bytearray()
-    deadline = math.inf
-    while monotonic() < deadline:
-        try:
-            chunk = os.read(descriptor, DEFAULT_BUFFER_SIZE)
-        except BlockingIOError:
-            if deadline < math.inf:
-                break
-            if finished.wait(0.05):
-                deadline = monotonic() + 0.25
-            continue
-        if not chunk:
-            break
-        first, delimiter, tail = chunk.partition(b"\n")
-        pending.extend(first)
-        if delimiter:
-            yield bytes(pending)
-            *lines, suffix = tail.split(b"\n")
-            yield from lines
-            pending = bytearray(suffix)
-        if finished.is_set():
-            deadline = min(deadline, monotonic() + 0.25)
-    if pending:
-        yield bytes(pending)
-
-
-def reaped[T](value: T, process: subprocess.Popen[bytes], /) -> T:
-    """Reaps a detached child on a daemon thread so dropping its handle leaks neither warning nor zombie, returning `value`."""
-    threading.Thread(target=process.wait, daemon=True).start()
-    return value
-
-
-def spawned(argv: tuple[str, ...], *, detached: bool = False, owned: bool = False, directory: Path | None = None, environment: Mapping[str, str] | None = None) -> Outcome[subprocess.Popen[bytes]]:
-    """Start a worker with the current trace context, streaming output to the parent or detaching the worker with no standard streams."""
-    flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS if detached and sys.platform == "win32" else 0
-    child_environment = traced_environment(environment)
-
-    @catch(exception=OSError)
-    def started() -> subprocess.Popen[bytes]:
-        return subprocess.Popen(
-            argv,
-            stdin=subprocess.PIPE if owned else subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL if detached else subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            cwd=directory,
-            env=child_environment,
-            start_new_session=detached or owned,
-            creationflags=flags,
-        )
-
-    return started().map_error(partial(Fault.of, Reason.FAILED, shlex.join(argv)))
-
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["reaped", "spawned", "terminate_child", "traced_environment"]
+__all__ = ["reaped", "spawned", "terminate_child"]

@@ -8,10 +8,11 @@ import bpy
 from expression import NOTHING, Ok, Option, Some
 from expression.extra.result import catch
 
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.blocks import kept_block, retained
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.ids.blocks import build_id
 from rasm.datablocks.ids.ownership import Ownership
 from rasm.records.faults import Fault, Outcome, typed
+from rasm.records.transactions import commit
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -20,9 +21,11 @@ def spawned(name: str, data: bpy.types.ID | None, collection: bpy.types.Collecti
     """Creates and configures an object before linking it into the collection."""
 
     def linked(item: bpy.types.Object) -> Outcome[bpy.types.Object]:
-        return catch(collection.objects.link, exception=RuntimeError)(item).map_error(partial(Fault.of, HostReason.REFUSED, collection)).map(lambda _: item)
+        return catch(collection.objects.link, exception=RuntimeError)(item).map_error(partial(Fault.of, BlenderReason.REFUSED, collection)).map(lambda _: item)
 
-    return kept_block(catch(bpy.data.objects.new, exception=RuntimeError)(name, data).map_error(partial(Fault.of, HostReason.REFUSED, name)), lambda item: configure(item).bind(lambda _: linked(item)))
+    return build_id(
+        catch(bpy.data.objects.new, exception=RuntimeError)(name, data).map_error(partial(Fault.of, BlenderReason.REFUSED, name)), lambda item: configure(item).bind(lambda _: linked(item))
+    )
 
 
 def owned_object[D: bpy.types.ID](
@@ -46,13 +49,15 @@ def owned_object[D: bpy.types.ID](
         def built() -> Outcome[bpy.types.Object]:
             return (
                 catch(created, exception=RuntimeError)()
-                .map_error(partial(Fault.of, HostReason.REFUSED, name))
-                .bind(lambda block: owner.owned(namespace, block, of=of, filled=seeded, scope=Some(rollback)))
+                .map_error(partial(Fault.of, BlenderReason.REFUSED, name))
+                .bind(lambda block: owner.adopt(namespace, block, source=of, filled=seeded, scope=Some(rollback)))
                 .bind(lambda block: spawned(name, block, collection))
             )
 
-        return retained(
-            held.made(namespace, built, of=of, slot=slot, scope=Some(rollback)).bind(lambda item: typed(owner.kind, f"{item!r}.data", item.data).map(lambda block: (item, block))), rollback, scope
+        return commit(
+            held.acquire(namespace, built, source=of, slot=slot, scope=Some(rollback)).bind(lambda item: typed(owner.kind, f"{item!r}.data", item.data).map(lambda block: (item, block))),
+            rollback,
+            scope,
         )
 
 

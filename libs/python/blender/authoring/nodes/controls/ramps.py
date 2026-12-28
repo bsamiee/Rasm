@@ -7,8 +7,9 @@ from typing import Literal, override
 import bpy
 import msgspec
 
-from rasm.datablocks.rna.availability import struct_in
-from rasm.datablocks.rna.paths import RnaPath, Struct
+from rasm.datablocks.rna.availability import find_struct
+from rasm.datablocks.rna.paths import RnaPath
+from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.graphs.content import Edited
 from rasm.records.faults import Outcome
@@ -36,7 +37,7 @@ class Ramp(Edited, frozen=True, kw_only=True):
     hue_interpolation: Literal["NEAR", "FAR", "CW", "CCW"] = "NEAR"
 
     @staticmethod
-    def read(holder: Struct, /) -> "Outcome[Ramp]":
+    def read(holder: BpyStruct, /) -> "Outcome[Ramp]":
         """Captures the stops and interpolation of a native ramp."""
 
         def captured(ramp: bpy.types.ColorRamp) -> Ramp:
@@ -47,7 +48,7 @@ class Ramp(Edited, frozen=True, kw_only=True):
                 hue_interpolation=ramp.hue_interpolation,
             )
 
-        return struct_in(holder, bpy.types.ColorRamp).map(captured)
+        return find_struct(holder, bpy.types.ColorRamp).map(captured)
 
     @property
     @override

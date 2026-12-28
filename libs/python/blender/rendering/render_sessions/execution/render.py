@@ -12,17 +12,17 @@ import msgspec
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Declaration
-from rasm.datablocks.evaluation.depsgraph import SceneSample
+from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.ids.references import IdName
-from rasm.datablocks.operators import called, Setting
+from rasm.datablocks.operators import call_operator, OperatorValue
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.edits import restored
-from rasm.datablocks.rna.paths import Native
+from rasm.datablocks.rna.structs import RnaOwner
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.restoration import temporary
 from rasm.nodes.trees.traversal import nested
 from rasm.rasters.geometry.frames import Raster
 from rasm.records.faults import combined, completed, Fault, Outcome, Reason
+from rasm.records.transactions import unwrap
 from rasm.records.traversal import reachable
 from rasm.render_jobs.queues.inventory import Frames
 from rasm.render_outputs.files.receipts import animation_files, still_files
@@ -46,14 +46,14 @@ class RenderCall(msgspec.Struct, frozen=True, kw_only=True):
     write_still: bool = False
     layer: Option[str] = NOTHING
     camera: Option[str] = NOTHING
-    values: tuple[tuple[Native, Snapshot], ...] = ()
+    values: tuple[tuple[RnaOwner, Snapshot], ...] = ()
     frame_start: Option[int] = NOTHING
     frame_end: Option[int] = NOTHING
     review: bool = True
     raw: Callable[[bpy.types.Scene, int], Outcome[Mapping[str, tuple[Tile, ...]]]] | None = None
     rasters: Option[tuple[Raster, Raster]] = NOTHING
 
-    def native_parameters(self) -> dict[str, Setting | Option[Setting]]:
+    def native_parameters(self) -> dict[str, OperatorValue | Option[OperatorValue]]:
         """Returns only settings accepted by the native render operators."""
         return {"animation": self.animation, "write_still": self.write_still, "layer": self.layer.filter(lambda _: not self.animation), "frame_start": self.frame_start, "frame_end": self.frame_end}
 
@@ -107,7 +107,7 @@ class NativeRenderer(msgspec.Struct, frozen=True):
         def answered(_: None) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
             receipts = (Some(animation_files) if scene.render.save_output else NOTHING) if call.animation else Some(still_files).filter(lambda _: call.write_still)
             with RENDER_ORIGINS[identity].requested(scene, call.layer, receipts, animation=call.animation, review=call.review, origin=origin) as request:
-                return combined(called(bpy.ops.render.render, call.native_parameters()), request.outcome).map(lambda answer, _: answer)
+                return combined(call_operator(bpy.ops.render.render, call.native_parameters()), request.outcome).map(lambda answer, _: answer)
 
         with render_scope(scene, call) as ready:
             return ready.bind(answered)
@@ -123,7 +123,7 @@ def render_scope(scene: bpy.types.Scene, call: RenderCall) -> Generator[Outcome[
     with ExitStack() as scope, bpy.context.temp_override(scene=scene):
 
         def entered(layer: Option[bpy.types.ViewLayer]) -> None:
-            seq.iter(partial(SceneSample.preserve, scope))(rendered_scenes(scene))
+            seq.iter(partial(SceneFrame.preserve, scope))(rendered_scenes(scene))
             temporary(scope, settings, use_lock_interface=True, use_single_layer=layer.is_some() or settings.use_single_layer)
             seq.iter(lambda entry: temporary(scope, entry[0], use=entry[1]))(entry for chosen in layer.to_list() for entry in solo_uses(chosen))
             active = bpy.context.view_layer
@@ -134,13 +134,13 @@ def render_scope(scene: bpy.types.Scene, call: RenderCall) -> Generator[Outcome[
         yield completed(held_values(scope, owner, values) for owner, values in (*camera, *call.values)).bind(lambda _: call.selected_layer(scene)).map(entered)
 
 
-def held_values(scope: ExitStack, owner: Native, values: Snapshot, /) -> Outcome[None]:
+def held_values(scope: ExitStack, owner: RnaOwner, values: Snapshot, /) -> Outcome[None]:
     """Writes values until the scope unwinds, then returns their structs whole, as one write can reset its neighbors."""
     roots = dict.fromkeys(descriptor.path[:1] for descriptor in values.selection(owner))
     formation = (("view_settings",),) if ("display_settings",) in roots else ()
 
     def write(prior: Snapshot) -> Outcome[None]:
-        scope.callback(lambda: restored(prior.apply(owner).outcome))
+        scope.callback(lambda: unwrap(prior.apply(owner).outcome))
         return values.apply(owner).required(owner)
 
     return (

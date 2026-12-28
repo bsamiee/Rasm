@@ -3,6 +3,7 @@
 from collections.abc import Generator, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from functools import cache, cached_property, partial
+import hashlib
 import io
 from itertools import batched, chain, groupby, starmap
 import os
@@ -22,21 +23,24 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
+import platformdirs
 
-from rasm.mahak.evidence import digest, Provenance, Route
-from rasm.mahak.kits import CACHE, read, written
 from rasm.mahak.rendering.drawings import Job, Relief
-from rasm.mahak.subjects import Design, Maps
+from rasm.mahak.subjects.captures import Provenance, Route
+from rasm.mahak.subjects.designs import Design
+from rasm.mahak.subjects.maps import Maps
 from rasm.mahak.tasks import gathered
 from rasm.mahak.views.frames import Frame
 from rasm.mahak.views.windows import Window
 from rasm.rasters.analysis.texture import relief
+from rasm.rasters.files.images import read_display, write_codes
 from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
 from rasm.records.files import make_folder, move
 from rasm.textures.materials.channels import MapKind
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
+CACHE: Final = platformdirs.user_cache_path("mahak", ensure_exists=True)
 HERE: Final = Path(__file__).parent
 SHADERS: Final = Path("libs/cpp")
 SNAPSHOT: Final = (SHADERS / "graphics", Path("tests/support/cpp/msl"))
@@ -105,6 +109,23 @@ class Drawing(msgspec.Struct, frozen=True, kw_only=True):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
+# --- [IDENTITY]
+
+
+def digest(*parts: bytes | str | Path) -> str:
+    """Identifies an ordered collection by the bytes of each part."""
+
+    def fingerprint(part: bytes | str | Path, /) -> bytes:
+        match part:
+            case Path():
+                with part.open("rb") as stream:
+                    return hashlib.file_digest(stream, "sha256").digest()
+            case _:
+                return hashlib.sha256(part.encode() if isinstance(part, str) else part).digest()
+
+    return hashlib.sha256(b"".join(map(fingerprint, parts))).hexdigest()[:24]
+
+
 # --- [SOURCES]
 
 
@@ -131,7 +152,7 @@ def designed(design: Design, source: Shaders, subject: str, /) -> Outcome[Drawin
     """Resolves a design by the grammar of the material library into the records and the chain a sandbox builds, named by the whole text its compiler reads."""
     listed = source.units
     try:
-        records, text = chained(design.stages)
+        records, text = chained(design.document.stages)
     except (KeyError, ValueError, msgspec.ValidationError) as error:
         return Error(Fault.of(Reason.INVALID, "pointwise material design", error))
     strangers = records.keys() - frozenset[str]().union(*listed.values())
@@ -165,7 +186,7 @@ def designed(design: Design, source: Shaders, subject: str, /) -> Outcome[Drawin
             name = digest(whole, channels, plate, lowered)
             return Drawing(
                 name=name,
-                provenance=Provenance(route=Route.CPU, producer="plate.cpp", revision=name, specimen=subject, input=msgspec.json.encode(design).decode()),
+                provenance=Provenance(route=Route.CPU, producer="plate.cpp", revision=name, specimen=subject, input=msgspec.json.encode(design.document).decode()),
                 shared={**headers, **files, "channels.json": channels, "plate.cpp": plate, lowering: lowered},
             )
 
@@ -271,7 +292,7 @@ def mapped(maps: Maps, /) -> Outcome[Drawing]:
                         meters, agreement = 0.0, 1.0
                 scale = maps.relief if maps.relief is not None else meters
                 depth = Relief(meters=scale if agreement > TRUSTED else 0.0, datum=float(numpy.percentile(level, 99.8)))
-        provenance = maps.provenance or Provenance(route=Route.MAPS, input=str(maps.folder))
+        provenance = maps.origin
         name = digest(msgspec.json.encode((bounds, depth)), *(part for file in files for part in (file.name, file)))
         return Ok(Drawing(name=name, maps=maps, bounds=bounds, native=native, relief=depth, provenance=provenance))
     except (OSError, IndexError, ValueError) as error:
@@ -335,7 +356,7 @@ async def sent(root: Path, jobs: tuple[tuple[Job, Mapping[str, Path], Path], ...
                     case outcome:
                         return outcome
 
-            written_all = completed(read(file).bind(partial(written, file)) for source, _ in folders for file in source.glob("*.png"))
+            written_all = completed(read_display(file).bind(partial(write_codes, file)) for source, _ in folders for file in source.glob("*.png"))
             return written_all.bind(lambda _: completed(starmap(placed, folders))).map(lambda _: None)
 
     line = """set -e; job=$(mktemp -d); trap 'rm -rf "$job"' EXIT; tar -xz -C "$job"; flakenv exec --dev-shell blender -- bash "$job/draw.sh" "$job" 1>&2; tar -c -C "$job/out" ."""
@@ -360,7 +381,7 @@ def renderer(pins: tuple[Path, ...], /) -> tuple[str, Mapping[str, bytes]]:
         "draw.sh": (HERE / "draw.sh").read_bytes(),
         **{
             f"python/{namespace}/{package}/{name}": (HERE / name).read_bytes()
-            for name in ("__init__.py", "scene.py", "evidence.py", *(str(file.relative_to(HERE)) for part in ("rubric", "views", "rendering") for file in sorted((HERE / part).glob("*.py"))))
+            for name in ("__init__.py", "scene.py", *(str(file.relative_to(HERE)) for part in ("rubric", "views", "rendering") for file in sorted((HERE / part).glob("*.py"))))
         },
         **{f"python/{namespace}/{module.name}/{file.relative_to(module)}": file.read_bytes() for module in sources for file in sorted(module.rglob("*.py"))},
     }

@@ -11,7 +11,7 @@ import bpy
 from bpy_extras.io_utils import path_reference
 import msgspec
 
-from rasm.datablocks.ids.references import Handle
+from rasm.datablocks.ids.references import IdReference
 from rasm.records.faults import Outcome
 from rasm.records.files import copy_files
 
@@ -59,23 +59,23 @@ def external_paths(*, subset: set[bpy.types.ID] | None = None, visit_types: set[
 
 
 def relinked(
-    relink: Rebased | Mapping[tuple[Handle[bpy.types.ID], str, int], str] | Callable[[bpy.types.ID, str, bpy.types.BlendDataPathMeta], str | None],
+    relink: Rebased | Mapping[tuple[IdReference[bpy.types.ID], str, int], str] | Callable[[bpy.types.ID, str, bpy.types.BlendDataPathMeta], str | None],
     /,
     *,
     subset: set[bpy.types.ID] | None = None,
     visit_types: set[str] | None = None,
     data: bpy.types.BlendData | None = None,
     reload: bool = False,
-) -> dict[tuple[Handle[bpy.types.ID], str, int], str]:
+) -> dict[tuple[IdReference[bpy.types.ID], str, int], str]:
     """Rewrites native path occurrences or restores an inverse in the same traversal scope."""
-    originals: dict[tuple[Handle[bpy.types.ID], str, int], str] = {}
+    originals: dict[tuple[IdReference[bpy.types.ID], str, int], str] = {}
     slots: Counter[bpy.types.ID] = Counter()
     database = bpy.data if data is None else data
     start = str(Path(database.filepath).parent)
 
     @cache
-    def identified(owner: bpy.types.ID, /) -> Handle[bpy.types.ID]:
-        return Handle.of(owner, data=database)
+    def identified(owner: bpy.types.ID, /) -> IdReference[bpy.types.ID]:
+        return IdReference.of(owner, data=database)
 
     def moved(source: Path, target: Path, owner: bpy.types.ID, path: str, _slot: int, _meta: bpy.types.BlendDataPathMeta) -> str | None:
         absolute = absolute_path(owner, path, data=database)

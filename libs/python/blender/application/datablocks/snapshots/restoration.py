@@ -11,19 +11,19 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
-from rasm.datablocks.errors import HostReason
+from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import Native, NativeOwner, referenced, rna, RnaPath, Struct, struct_at
-from rasm.datablocks.rna.values import converted_value, Value
-from rasm.datablocks.rna.writes import sequenced
-from rasm.datablocks.snapshots.assignments import Applied, applied_tree, is_compound, updated_curve
+from rasm.datablocks.rna.paths import rna, RnaPath
+from rasm.datablocks.rna.structs import BpyStruct, NativeOwner, referenced, RnaOwner, struct_at
+from rasm.datablocks.rna.values import Value
+from rasm.datablocks.rna.writes import applied_tree, is_compound, sequenced, updated_curve, WriteReport
 from rasm.datablocks.snapshots.capture import Capture
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, converted_value, Fault, Outcome, Reason
 from rasm.records.trees import Node, Tree
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type NativeValue = tuple[NativeOwner, Value | Struct | Tree[NativeValue, RnaPath, RnaPath]]
+type NativeValue = tuple[NativeOwner, Value | BpyStruct | Tree[NativeValue, RnaPath, RnaPath]]
 type NativeTree = Tree[NativeValue, RnaPath, RnaPath]
 type StoredTree = Tree[tuple[tuple[object, RnaPath], object], RnaPath, RnaPath]
 
@@ -49,14 +49,14 @@ class BeforeAfter(msgspec.Struct, frozen=True, kw_only=True, array_like=True):
 # --- [CAPTURE]
 
 
-def native(owner: Native, selection: Option[tuple[Descriptor, ...]] = NOTHING, prior: Option[NativeTree] = NOTHING) -> Outcome[NativeTree]:
+def native(owner: RnaOwner, selection: Option[tuple[Descriptor, ...]] = NOTHING, prior: Option[NativeTree] = NOTHING) -> Outcome[NativeTree]:
     """Captures live values for restoration, owners keyed by ID session and path, collections and curves held whole."""
     return catch(Capture[NativeValue](owner, partial(native_read, owner), selection, prior=prior, native=True, inactive=True).tree, exception=ReferenceError)().map_error(
-        partial(Fault.of, HostReason.REFUSED, owner)
+        partial(Fault.of, BlenderReason.REFUSED, owner)
     )
 
 
-def native_read(owner: Native, descriptor: Descriptor, struct: Native, compound: Option[NativeTree]) -> Option[NativeValue]:
+def native_read(owner: RnaOwner, descriptor: Descriptor, struct: RnaOwner, compound: Option[NativeTree]) -> Option[NativeValue]:
     """Reads one member for restoration under owner: compounds walked whole, pointers held, values as read."""
     match descriptor.prop, compound.default_with(lambda: descriptor.live(struct)):
         case bpy.types.EnumProperty(is_enum_flag=False), "":
@@ -109,7 +109,7 @@ def _reverted(before: NativeTree, after: NativeTree, current: NativeTree, /) -> 
         for struct, descriptor in Descriptor.located(root, (*path, *name)).to_option().to_list()
     )
     outcomes = tuple(
-        applied_tree(struct, value, snd).outcome if is_compound(value) else Applied.reported((*key, *name), descriptor.write(struct, value)).outcome
+        applied_tree(struct, value, snd).outcome if is_compound(value) else WriteReport.reported((*key, *name), descriptor.write(struct, value)).outcome
         for key, struct, descriptor, (name, value) in writes
     )
     seq.iter(updated_curve)(dict.fromkeys(struct for _, struct, _, _ in writes if isinstance(struct, bpy.types.CurveMapping | bpy.types.CurveProfile)))
@@ -154,7 +154,7 @@ def persisted(tree: NativeTree) -> Outcome[StoredTree]:
 def decoded_tree(tree: StoredTree) -> Outcome[NativeTree]:
     """Validates stored ID references and rebuilds keys from current IDs, members of removed IDs left out."""
 
-    def value_of(descriptor: Descriptor, value: object) -> Outcome[Value | Struct | NativeTree]:
+    def value_of(descriptor: Descriptor, value: object) -> Outcome[Value | BpyStruct | NativeTree]:
         subject = rna(descriptor.path)
         match descriptor.prop, value:
             case _ if descriptor.compound:
@@ -168,7 +168,7 @@ def decoded_tree(tree: StoredTree) -> Outcome[NativeTree]:
 
     def member(
         resolved: Callable[[bpy.types.ID, RnaPath, RnaPath], Option[Descriptor]], name: RnaPath, row: tuple[tuple[object, RnaPath], object]
-    ) -> Iterable[Outcome[tuple[RnaPath, tuple[tuple[bpy.types.ID, RnaPath], Value | Struct | NativeTree]]]]:
+    ) -> Iterable[Outcome[tuple[RnaPath, tuple[tuple[bpy.types.ID, RnaPath], Value | BpyStruct | NativeTree]]]]:
         (block, path), value = row
         match block:
             case None:
@@ -186,7 +186,7 @@ def decoded_tree(tree: StoredTree) -> Outcome[NativeTree]:
             for key, held in source.rows
         ).map(lambda rows: Tree(roots=source.roots, rows=rows))
 
-    def rekeyed(rows: tuple[tuple[RnaPath, tuple[tuple[bpy.types.ID, RnaPath], Value | Struct | NativeTree]], ...]) -> NativeTree:
+    def rekeyed(rows: tuple[tuple[RnaPath, tuple[tuple[bpy.types.ID, RnaPath], Value | BpyStruct | NativeTree]], ...]) -> NativeTree:
         owners: defaultdict[RnaPath, dict[RnaPath, NativeValue]] = defaultdict(dict)
         seq.iter(lambda row: owners[row[0]].__setitem__(row[1], row[2]))(((block.session_uid, *path), name, value) for name, value in rows for block, path in (value[0],))
         return Tree(roots=tuple(owners), rows=tuple((key, Node[NativeValue, RnaPath, RnaPath](rows=tuple(values.items()))) for key, values in owners.items()))

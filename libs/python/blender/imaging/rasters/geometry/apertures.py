@@ -10,7 +10,6 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 from rasm.rasters.geometry.arithmetic import ARRAYS, Elementwise, Namespace, smoothstep
-from rasm.rasters.geometry.units import Bearing
 from scipy.fft import next_fast_len
 from scipy.integrate import newton_cotes, quad_vec
 from scipy.linalg.blas import dger
@@ -22,7 +21,7 @@ from rasm.rasters.color.processors import matching, WorkingSpace
 from rasm.rasters.geometry.frames import Raster
 from rasm.rasters.geometry.lenses import fringed
 from rasm.records.faults import Outcome
-from rasm.records.fields import NonNegative, Unit
+from rasm.records.fields import Bearing, NonNegative, Unit
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

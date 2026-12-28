@@ -10,7 +10,6 @@ import numpy
 import OpenImageIO
 
 from rasm.compositing.color.transforms import AXES, with_alpha
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.choices import menu, switched, where
 from rasm.nodes.expressions.terms import Expr, math, Scalar, Term, vector, xyz
@@ -19,6 +18,7 @@ from rasm.nodes.graphs.topology import End
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
 from rasm.nodes.interfaces.ports import Socket
 from rasm.rasters.geometry.frames import Homography
+from rasm.records.fields import Identifier
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -183,7 +183,7 @@ def shorter(extent: Expr) -> Expr:
 # --- [PROJECTION]
 
 
-def pin_rows(homography: Option[Homography]) -> dict[Key, Value]:
+def pin_rows(homography: Option[Homography]) -> dict[Identifier, Value]:
     """Returns the `PIN_ROWS` values of the homography taking the unit plane onto an image quad, the identity rows without one."""
     rows = homography.map(lambda found: found.matrix).default_with(lambda: numpy.eye(3)).tolist()
     return {socket.key: tuple(row) for socket, row in zip(PIN_ROWS, rows, strict=True)}

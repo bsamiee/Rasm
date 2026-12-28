@@ -16,9 +16,10 @@ import msgspec
 from rasm.blend_files.storage.sessions import saved
 
 from rasm.datablocks.ids.references import IdName
-from rasm.datablocks.operators import called
-from rasm.datablocks.rna.edits import assigned
-from rasm.datablocks.rna.paths import rna, rooted, struct_at
+from rasm.datablocks.operators import call_operator
+from rasm.datablocks.rna.paths import rna
+from rasm.datablocks.rna.structs import context_member, struct_at
+from rasm.datablocks.rna.writes import assigned
 from rasm.nodes.trees.traversal import nested
 from rasm.records.faults import accumulated, combined, Fault, Faults, Outcome, Reason
 from rasm.records.files import RecordFile
@@ -52,13 +53,11 @@ def prepared(dispatcher: Dispatcher, arguments: PrepareArguments, trailing: tupl
         return (
             option
             .of_optional(arguments.output_directory)
-            .map(lambda directory: rooted(bpy.types.Preferences, bpy.context).bind(lambda preferences: assigned(preferences.filepaths, {("render_output_directory",): directory})))
+            .map(lambda directory: context_member(bpy.context, bpy.types.Preferences).bind(lambda preferences: assigned(preferences.filepaths, {("render_output_directory",): directory})))
             .default_value(Ok(None))
         )
 
     def planned(plan: Plan) -> Outcome[tuple[Job, ...]]:
-        if dispatcher.temporal.is_some() and any(scope.prerequisites and scope.raw_source is None for scope in plan.scopes):
-            return Error(Fault.of(Reason.OUTSIDE, capture, member="dispatch a new temporal queue from the source blend file"))
         return reserved(plan, dispatcher.routing.pathed, source=Some(source)).bind(
             lambda held: accumulated(snapshot_job(dispatcher, capture, source, staging, held.moment.astimezone().date(), part, scope) for part, scope in enumerate(held.scopes))
         )
@@ -99,7 +98,7 @@ def snapshot_job(dispatcher: Dispatcher, capture: Path, source: Path, staging: P
             seq.iter(assign_use)(solo_uses(active) if scope.layer is not None else ())
             with bpy.context.temp_override(view_layer=active):
                 return dispatcher.framed.grown(scene).bind(
-                    lambda framing: dispatcher.routing.pathed.path(scene, day, Some(source)).bind(lambda path: write_job(dispatcher, scene, active, source, staging, part, scope, path, framing[1]))
+                    lambda framing: dispatcher.routing.pathed.path(scene, day, Some(source)).bind(lambda path: write_job(dispatcher, scene, active, staging, part, scope, path, framing[1]))
                 )
 
         with bpy.context.temp_override(scene=scene):
@@ -116,16 +115,14 @@ def snapshot_job(dispatcher: Dispatcher, capture: Path, source: Path, staging: P
                         else Ok(None)
                     )
                 )
-                .bind(lambda _: layer_of(scene, scope.layer) if scope.layer is not None else rooted(bpy.types.ViewLayer, bpy.context))
+                .bind(lambda _: layer_of(scene, scope.layer) if scope.layer is not None else context_member(bpy.context, bpy.types.ViewLayer))
                 .bind(located)
             )
 
-    return called(bpy.ops.wm.open_mainfile, {"filepath": str(capture)}).bind(lambda _: scene_of(scope.scene)).bind(opened)
+    return call_operator(bpy.ops.wm.open_mainfile, {"filepath": str(capture)}).bind(lambda _: scene_of(scope.scene)).bind(opened)
 
 
-def write_job(
-    dispatcher: Dispatcher, scene: bpy.types.Scene, active: bpy.types.ViewLayer, source: Path, staging: Path, part: int, scope: JobScope, path: OutputPath, pixels: tuple[int, int], /
-) -> Outcome[Job]:
+def write_job(dispatcher: Dispatcher, scene: bpy.types.Scene, active: bpy.types.ViewLayer, staging: Path, part: int, scope: JobScope, path: OutputPath, pixels: tuple[int, int], /) -> Outcome[Job]:
     version = scope.version
     numbers = {**path.fields.numbers, NumberKey.VERSION: version} if version is not None else path.fields.numbers
     selected = msgspec.structs.replace(path, fields=msgspec.structs.replace(path.fields, numbers=numbers)).copied
@@ -160,7 +157,6 @@ def write_job(
                 prerequisites=scope.prerequisites,
                 raw_frames=scope.raw_frames,
                 raw_source=scope.raw_source,
-                snapshot_root=str(source.parent) if source.parent != placed.base else None,
                 extension_render=extension_render,
             )
 

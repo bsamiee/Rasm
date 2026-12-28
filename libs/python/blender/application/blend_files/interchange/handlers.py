@@ -11,7 +11,7 @@ import msgspec
 from rasm.addons.commands.operators import Operator
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
-from rasm.datablocks.ids.marks import Key
+from rasm.records.fields import Identifier
 from rasm.records.names import label
 
 if TYPE_CHECKING:
@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 class Interchange[I: bpy.types.PropertyGroup, E: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True):
     """Combined `FileHandler` registered with import and/or export operators."""
 
-    key: Key
+    key: Identifier
     extensions: tuple[str, ...]
     importing: Option[Operator[I]] = NOTHING
     exporting: Option[Operator[E]] = NOTHING

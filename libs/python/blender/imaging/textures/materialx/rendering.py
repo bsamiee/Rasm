@@ -20,14 +20,14 @@ from MaterialX.PyMaterialXRender import BaseType, Image, ImageHandler, ImageLoad
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.rasters.color.identifiers import named_space
-from rasm.textures.materialx.documents import materialx_document, materialx_library, materialx_search
 
+from rasm.rasters.color.identifiers import named_space
 from rasm.rasters.color.processors import REC709_SCENE, space_processor
 from rasm.rasters.files.buffers import applied
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.multilayer import Multilayer, Pass, PassRole
 from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
+from rasm.textures.materialx.documents import data_library, read_document, search_path
 from rasm.textures.materialx.preparation import bind_texture_node, expand_graph, limited_octaves, linearize_literals, reachable_nodes, read_texture
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -68,7 +68,7 @@ class _TextureSpace(Protocol):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def baked(
+def bake_outputs(
     document: Path | Document,
     destination: Path,
     outputs: Mapping[Pass, str],
@@ -109,11 +109,11 @@ def baked(
 
     try:
         with import_module("objc").autorelease_pool():
-            source = document.copy() if isinstance(document, Document) else materialx_document(document, search=search)
-            library = copied(source.getDataLibrary() or materialx_library())
+            source = document.copy() if isinstance(document, Document) else read_document(document, search=search)
+            library = copied(source.getDataLibrary() or data_library())
             source.setDataLibrary(library)
             folder = Path(source.getSourceUri()).parent
-            paths = materialx_search((folder, *search))
+            paths = search_path((folder, *search))
             color_config = config or PyOpenColorIO.Config.CreateFromBuiltinConfig("cg-config-latest")
             authored = source.getActiveColorSpace()
             working = (
@@ -247,4 +247,4 @@ def _pixels(image: Image, /) -> NDArray[numpy.float32]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["baked"]
+__all__ = ["bake_outputs"]

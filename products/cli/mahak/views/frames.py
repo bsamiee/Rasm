@@ -38,7 +38,7 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True):
     `index` the pictures of a clip and `time` its seconds.
 
     `width` is the meters its columns span, `distance` the meters from the camera to its middle and `thickness` those
-    light crosses in it. `rig` states lamps that stand apart from those of its `light`. `white` is the linear Rec.709
+    light crosses in it. `backdrop` is the meters behind it at which a ruled grid stands for light to bend. `rig` states lamps that stand apart from those of its `light`. `white` is the linear Rec.709
     a white surface square to the light reads, which holds both exposure and color balance. `bounds` is the part of
     the source it shows, and `resolution` the pixels of the source its shorter side holds.
     """
@@ -62,6 +62,7 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True):
     elevation: float | None = None
     distance: float | None = None
     thickness: float | None = None
+    backdrop: float | None = None
     white: tuple[float, float, float] | None = None
     origin: tuple[float, float] | None = None
     columns: int = 0
@@ -91,7 +92,16 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True):
         """What its view is shown in here, as the view counts it."""
         match self.view:
             case View(shot=shot):
-                return self.light if shot.lights else self.channel if shot.channels else (self.setting or None) if shot.settings else None
+                kind = next(iter(shot.conditions), None)
+            case None:
+                return None
+        match kind:
+            case Light():
+                return self.light
+            case Channel():
+                return self.channel
+            case str():
+                return self.setting or None
             case None:
                 return None
 
@@ -141,9 +151,9 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True):
 
     @property
     def footprint(self) -> float:
-        """Side in meters of the surface its camera takes in, up to twice what it spans as it looks along the plane, and twice around a body."""
+        """Side in meters of the surface its camera takes in, up to twice what it spans as it looks along the plane, and twice around an object."""
         match self.elevation:
-            case _ if self.form is Form.BODY:
+            case _ if self.form is Form.OBJECT:
                 share = 2.0
             case float(angle) if angle < 90.0:
                 share = min(2.0, 1.2 / max(math.sin(math.radians(angle)), 0.1))
@@ -195,6 +205,19 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True):
             width=self.width * wide / self.columns if self.width is not None else None,
         )
 
+    # --- [STATEMENTS]
+
+    @property
+    def unsettled(self) -> tuple[str, ...]:
+        """What decides its look and neither its producer states nor its pixels settle: exposure and lamps under a light, and the distance of a camera that looks along the plane."""
+        lit = self.light is not None
+        held = {
+            "exposure": lit and self.white is None,
+            "lamps": self.light in {Light.SUN, Light.STUDIO, Light.RAKING} and self.rig is None,
+            "camera distance": self.footprint > (self.span or 0.0) and self.distance is None,
+        }
+        return tuple(name for name, open_ in held.items() if open_)
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -205,13 +228,14 @@ def differences(first: Frame, second: Frame, /) -> tuple[str, ...]:
     def alike(left: float | None, right: float | None, /, *, share: float = 0.0, within: float = 0.0) -> bool:
         return left is right if left is None or right is None else math.isclose(left, right, rel_tol=share, abs_tol=within)
 
-    lights, whites, distances = (first.lighting, second.lighting), (first.white, second.white), (first.distance, second.distance)
+    rigs, whites, distances = (first.rig, second.rig), (first.white, second.white), (first.distance, second.distance)
     held = {
         "form": first.form is second.form,
         "elevation": alike(first.elevation, second.elevation, within=2.0),
         "distance": None in distances or alike(*distances, share=0.25),
         "thickness": alike(first.thickness, second.thickness, share=0.05),
-        "light": lights[0] is None or lights[1] is None or lights[0].alike(lights[1]),
+        "backdrop": alike(first.backdrop, second.backdrop, share=0.05),
+        "light": rigs[0] is None or rigs[1] is None or rigs[0].alike(rigs[1]),
         "exposure": whites[0] is None or whites[1] is None or all(alike(own, real, share=0.07) for own, real in zip(*whites, strict=True)),
         "cadence": alike(first.rate, second.rate, share=0.02),
     }
@@ -235,7 +259,7 @@ def requested(side: Side, views: Iterable[View], /, *, thickness: float | None =
             time=time,
             rate=shot.rate,
             form=shot.form,
-            width=None if shot.across is None else shot.across * shot.approach(time or 0.0),
+            width=None if shot.across is None else shot.across * shot.closing(time or 0.0),
             elevation=shot.elevation,
             thickness=thickness if condition is Light.TRANSMITTED else None,
             columns=shot.pixels[0],
@@ -246,7 +270,7 @@ def requested(side: Side, views: Iterable[View], /, *, thickness: float | None =
     return (
         shown(view, place, condition, index)
         for view in views
-        for place in range(int(view.shot.places > 1), view.shot.places + int(view.shot.places > 1))
-        for condition in view.shot.conditions(thickness)
+        for place in range(view.shot.places)
+        for condition in view.shot.asked(thickness)
         for index in range(max(1, round(view.shot.seconds * (view.shot.rate or 0.0))))
     )

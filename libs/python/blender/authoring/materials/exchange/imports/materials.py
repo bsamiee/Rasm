@@ -11,20 +11,20 @@ from expression import Error, Ok, Some
 from expression.collections import seq
 from MaterialX.PyMaterialXCore import Document, Node
 from msgspec import Struct
+
+from rasm.datablocks.errors import bpy_call
+from rasm.datablocks.ids.blocks import build_id
 from rasm.materials.exchange.imports.definitions import Definitions, Instance
 from rasm.materials.exchange.imports.operations import PortValue
-from rasm.nodes.expressions.terms import Expr
-from rasm.textures.errors import MaterialXError
-from rasm.textures.materialx.documents import materialx_document
-
-from rasm.datablocks.errors import attempt
-from rasm.datablocks.ids.blocks import kept_block, retained
-from rasm.datablocks.rna.values import converted_value
 from rasm.materials.surfaces.outputs import install_surface
 from rasm.nodes.controls.images import Loaded
+from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.trees.editing import emptied, tree_of
 from rasm.nodes.trees.layout import arrange_tree
-from rasm.records.faults import accumulated, Fault, Faults, Outcome, Reason
+from rasm.records.faults import accumulated, converted_value, Fault, Faults, Outcome, Reason
+from rasm.records.transactions import commit
+from rasm.textures.errors import MaterialXError
+from rasm.textures.materialx.documents import read_document
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -79,7 +79,7 @@ def install_material(material: bpy.types.Material, plan: MaterialPlan, namespace
         with ExitStack() as changes:
             changes.callback(lambda: seq.iter(tree.nodes.remove)(tuple(node for node in tree.nodes if node not in before)))
             result = install_surface(material, plan.surface, namespace, displacement=plan.displacement, volume=plan.volume, thickness=plan.thickness, method=plan.method, scope=Some(changes))
-            return retained(result.bind(lambda held: Ok(held) if before else arrange_tree(tree, namespace).map(lambda _: held)), changes)
+            return commit(result.bind(lambda held: Ok(held) if before else arrange_tree(tree, namespace).map(lambda _: held)), changes)
 
     return tree_of(material).bind(install)
 
@@ -102,7 +102,7 @@ def import_material(path: Path, namespace: str, /, *, material_path: str | None 
     def install(material: Node, plan: MaterialPlan, /) -> Outcome[bpy.types.Material]:
         if plan.faults:
             return Error(plan.faults)
-        return kept_block(attempt(path, bpy.data.materials.new, material.getName()), lambda held: emptied(held).bind(lambda _: install_material(held, plan, namespace)))
+        return build_id(bpy_call(path, bpy.data.materials.new, material.getName()), lambda held: emptied(held).bind(lambda _: install_material(held, plan, namespace)))
 
     def selected(document: Document, /) -> Outcome[bpy.types.Material]:
         materials = tuple(
@@ -114,7 +114,7 @@ def import_material(path: Path, namespace: str, /, *, material_path: str | None 
             case _:
                 return Error(Fault.of(Reason.OUTSIDE, path, tuple(material.getNamePath() for material in materials), member=material_path or "one MaterialX material"))
 
-    return attempt(path, materialx_document, path).bind(selected)
+    return bpy_call(path, read_document, path).bind(selected)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -10,27 +10,28 @@ import gpu
 import msgspec
 import numpy
 from numpy.typing import NDArray
+from rasm.editors.drawing.handlers import Overlay, Refresh
 from rasm.editors.drawing.rectangles import Rect
 from rasm.editors.images.render_viewer import editor_image
+from rasm.editors.resources.textures import Texture, uploaded
 from rasm.editors.resources.theme import Color, Metrics
+from rasm.editors.screens.regions import from_view
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Empty, Operator
 from rasm.addons.commands.results import Answer, Done
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
-from rasm.datablocks.operators import called
-from rasm.datablocks.rna.conditions import Condition, Setting
+from rasm.datablocks.operators import call_operator
+from rasm.datablocks.rna.conditions import Condition, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import rna_definition, RnaPath, rooted
+from rasm.datablocks.rna.paths import RnaPath
+from rasm.datablocks.rna.structs import context_member, rna_definition
 from rasm.datablocks.rna.values import Value
 from rasm.editors.drawing.canvas import Canvas, DrawType
-from rasm.editors.drawing.handlers import Overlay, Refresh
 from rasm.editors.elements.panels import Beside, Sidebar
-from rasm.editors.resources.textures import Texture, uploaded
 from rasm.editors.screens.areas import AreaQuery, Located, region_in
 from rasm.editors.screens.arrangements import Arrangement, EditorState
-from rasm.editors.screens.regions import from_view
 from rasm.records.faults import combined, Fault, Outcome, Reason
 
 if TYPE_CHECKING:
@@ -39,8 +40,8 @@ if TYPE_CHECKING:
 # --- [VALUES] ---------------------------------------------------------------------------
 
 HANDLE: Final = 0.2
-IMAGE_SURFACE: Final = Setting(descriptor=Descriptor.of(bpy.types.Area, ("ui_type",), bpy.types.EnumProperty), accepted=("IMAGE_EDITOR", "RENDER_VIEWER"))
-RENDER_VIEWER: Final[Setting] = Setting(descriptor=Descriptor(root=bpy.types.SpaceImageEditor, prop=rna_definition(bpy.types.SpaceImageEditor).properties["is_render_viewer"]), accepted=(True,))
+IMAGE_SURFACE: Final = Equals(descriptor=Descriptor.of(bpy.types.Area, ("ui_type",), bpy.types.EnumProperty), accepted=("IMAGE_EDITOR", "RENDER_VIEWER"))
+RENDER_VIEWER: Final[Equals] = Equals(descriptor=Descriptor(root=bpy.types.SpaceImageEditor, prop=rna_definition(bpy.types.SpaceImageEditor).properties["is_render_viewer"]), accepted=(True,))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -80,9 +81,9 @@ class RenderView(msgspec.Struct, frozen=True, kw_only=True):
 # --- [EDITORS]
 
 
-def image_type(kinds: tuple[str, ...]) -> Setting:
+def image_type(kinds: tuple[str, ...]) -> Equals:
     """Returns the condition that an image editor shows an image of one of `kinds`."""
-    return Setting(descriptor=Descriptor(root=bpy.types.SpaceImageEditor, owner=("image",), prop=rna_definition(bpy.types.Image).properties["type"]), accepted=kinds)
+    return Equals(descriptor=Descriptor(root=bpy.types.SpaceImageEditor, owner=("image",), prop=rna_definition(bpy.types.Image).properties["type"]), accepted=kinds)
 
 
 def image_editor(shown: Condition | None = None, /) -> AreaQuery:
@@ -101,16 +102,18 @@ def viewing(context: bpy.types.Context) -> Outcome[Located]:
             case _:
                 return at.window.scene == scene
 
-    return rooted(bpy.types.WindowManager, context).bind(lambda manager: RENDERED.first(manager.windows, where=matches).map_error(lambda _: Fault.of(Reason.ABSENT, scene, member="render viewer")))
+    return context_member(context, bpy.types.WindowManager).bind(
+        lambda manager: RENDERED.first(manager.windows, where=matches).map_error(lambda _: Fault.of(Reason.ABSENT, scene, member="render viewer"))
+    )
 
 
 def revealed(context: bpy.types.Context) -> Outcome[Located]:
     """Returns the editor `viewing` finds, first opening the render view where the render display preference places it."""
     return viewing(context).or_else_with(
         lambda missed: (
-            rooted(bpy.types.Window, context)
+            context_member(context, bpy.types.Window)
             .filter_with(lambda window: not window.screen.is_temporary, lambda _: missed)
-            .bind(lambda _: called(bpy.ops.render.view_show, {}, context="INVOKE_DEFAULT"))
+            .bind(lambda _: call_operator(bpy.ops.render.view_show, {}, context="INVOKE_DEFAULT"))
             .bind(lambda _: viewing(context))
         )
     )
@@ -129,7 +132,7 @@ def displayed_aspect(context: bpy.types.Context) -> Outcome[float]:
     return (
         editor_image(context)
         .to_result_with(partial(Fault.of, Reason.ABSENT, context.area, member="image"))
-        .bind(lambda _: rooted(bpy.types.Area, context).bind(region_in))
+        .bind(lambda _: context_member(context, bpy.types.Area).bind(region_in))
         .map(framed)
         .filter_with(lambda frame: frame.height > 0.0, lambda frame: Fault.of(Reason.ABSENT, frame, member="displayed image frame"))
         .map(lambda frame: frame.width / frame.height)

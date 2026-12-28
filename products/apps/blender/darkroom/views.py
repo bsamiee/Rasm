@@ -16,9 +16,10 @@ from rasm.addons.commands.operators import Empty, Operator
 from rasm.addons.commands.results import Answer, Done, Unchanged
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.resources import Resource
-from rasm.datablocks.operators import dotted
-from rasm.datablocks.rna.enums import enum_choices
-from rasm.datablocks.rna.paths import RnaPath, Struct
+from rasm.datablocks.operators import operator_idname
+from rasm.datablocks.rna.enums import enum_items
+from rasm.datablocks.rna.paths import RnaPath
+from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written
 from rasm.editors.layout.rows import Layout
@@ -76,7 +77,7 @@ class Style(Enum):
 class Styled(bpy.types.PropertyGroup):
     """A viewport style applied to the active 3D editor."""
 
-    style: Annotated[str, bpy.props.EnumProperty(name="Viewport Style", description="Change only the active viewport's display", items=enum_choices(Style))]
+    style: Annotated[str, bpy.props.EnumProperty(name="Viewport Style", description="Change only the active viewport's display", items=enum_items(Style))]
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -126,7 +127,7 @@ def render_from_viewport_camera(call: Call[Empty]) -> Outcome[Answer]:
             return Error(Fault.of(Reason.UNMET, "Render Camera", member="3D View and scene"))
 
 
-def _camera_controls(identity: Identity, layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
+def _camera_controls(identity: Identity, layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
     match context.scene, context.space_data:
         case bpy.types.Scene() as scene, bpy.types.SpaceView3D() as space:
             owner, title = (space, "Viewport Camera") if space.use_local_camera else (scene, "Scene Camera")
@@ -137,8 +138,8 @@ def _camera_controls(identity: Identity, layout: bpy.types.UILayout, _holder: St
     layout.prop(owner, "camera", text=title)
     layout.operator_context = "EXEC_REGION_WIN"
     actions = layout.row(align=True)
-    actions.operator(dotted(bpy.ops.view3d.view_camera), text="Camera View", icon="CAMERA_DATA")
-    actions.operator(dotted(bpy.ops.view3d.camera_to_view), text="", icon="CON_CAMERASOLVER")
+    actions.operator(operator_idname(bpy.ops.view3d.view_camera), text="Camera View", icon="CAMERA_DATA")
+    actions.operator(operator_idname(bpy.ops.view3d.camera_to_view), text="", icon="CON_CAMERASOLVER")
     camera_object = owner.camera
     if camera_object is None or not isinstance(camera := camera_object.data, bpy.types.Camera):
         return
@@ -151,7 +152,7 @@ def _camera_controls(identity: Identity, layout: bpy.types.UILayout, _holder: St
     lens.popover(panel=DATA_PT_lens.__name__, text="Lens")
 
 
-def _styles(identity: Identity, layout: bpy.types.UILayout, _holder: Struct, _context: bpy.types.Context) -> None:
+def _styles(identity: Identity, layout: bpy.types.UILayout, _holder: BpyStruct, _context: bpy.types.Context) -> None:
     grid = layout.grid_flow(row_major=True, columns=2, even_columns=True, align=True)
     grid.operator_enum(identity.name(bpy.types.Operator, set_view_style.key), "style")
 

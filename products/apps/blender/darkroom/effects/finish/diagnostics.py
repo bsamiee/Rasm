@@ -13,7 +13,7 @@ from scipy.ndimage import affine_transform
 
 from rasm.compositing.color.transforms import extreme, with_alpha
 from rasm.compositing.effects.camera_inputs import FRAME_ASPECT, FRAME_SCALE
-from rasm.compositing.effects.entries import COLOR_INPUT
+from rasm.compositing.effects.entries import COLOR_INPUT, Enabled
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import path_key, toggled, value
 from rasm.compositing.effects.installation import CompositorEffect, precise
@@ -215,6 +215,7 @@ contours: Final = CompositorEffect(
     Contours,
     interface=Interface(inputs=(STEP, CONTOUR_WIDTH, CONTOUR_COLOR), panels=(BURN,)),
     mix=Mix.INPUT,
+    enables=frozenset({Enabled.PREVIEW}),
     synonyms=("exposure", "stops", "false color", "zones", "iso", "luminance", "burn", "clipping", "diagnostic"),
     main=path_key(STEP),
     usual=(0.5, 2.0),
@@ -223,6 +224,7 @@ isolation: Final = CompositorEffect(
     Isolation,
     interface=Interface(inputs=(MASK_SOURCE, INVERT, THRESHOLD, OUTLINE_WIDTH, OUTLINE_COLOR, DIM), panels=(HATCH, *KEY_PANELS)),
     mix=Mix.RESULT,
+    enables=frozenset({Enabled.PREVIEW}),
     synonyms=("mask", "matte", "outline", "sdf", "selection", "solo", "isolate", "hatch", "diagnostic"),
     main=path_key(DIM),
     usual=(0.25, 0.85),
@@ -231,6 +233,7 @@ difference: Final = CompositorEffect(
     Difference,
     interface=Interface(inputs=(AUTO_GAIN, GAIN, QUANTILE, CEILING, MEASURED_GAIN)),
     mix=Mix.RESULT,
+    enables=frozenset({Enabled.PREVIEW}),
     synonyms=("diff", "compare", "delta", "before", "after", "ab", "proof", "reach", "diagnostic"),
     main=path_key(GAIN),
     usual=(1.0, 16.0),

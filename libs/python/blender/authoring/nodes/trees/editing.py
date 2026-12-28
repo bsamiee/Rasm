@@ -9,12 +9,11 @@ import bpy
 from expression import Error, Ok, Option, option, Some
 from expression.extra.result import catch
 
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.references import embedded_tree
-from rasm.datablocks.rna.paths import rna_definition, struct_at
-from rasm.datablocks.rna.values import converted_value
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.ids.references import embedded_ids
+from rasm.datablocks.rna.structs import rna_definition, struct_at
 from rasm.datablocks.rna.writes import written
-from rasm.records.faults import accumulated, Fault, Outcome, Reason, typed
+from rasm.records.faults import accumulated, converted_value, Fault, Outcome, Reason, typed
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -66,7 +65,7 @@ def created[N: bpy.types.Node](tree: bpy.types.NodeTree, kind: type[N]) -> Outco
                 tree.nodes.remove(built)
                 return Error(Fault.of(Reason.OUTSIDE, tree.nodes, replaced, member=identifier))
 
-    return catch(tree.nodes.new, exception=RuntimeError)(identifier).map_error(partial(Fault.of, HostReason.REFUSED, tree.nodes)).bind(narrowed)
+    return catch(tree.nodes.new, exception=RuntimeError)(identifier).map_error(partial(Fault.of, BlenderReason.REFUSED, tree.nodes)).bind(narrowed)
 
 
 def removed(tree: bpy.types.NodeTree, item: bpy.types.Node | bpy.types.NodeLink, /) -> Outcome[None]:
@@ -76,7 +75,7 @@ def removed(tree: bpy.types.NodeTree, item: bpy.types.Node | bpy.types.NodeLink,
             result = catch(tree.links.remove, exception=RuntimeError)(item)
         case _:
             result = catch(tree.nodes.remove, exception=RuntimeError)(item)
-    return result.map_error(partial(Fault.of, HostReason.REFUSED, tree))
+    return result.map_error(partial(Fault.of, BlenderReason.REFUSED, tree))
 
 
 def group_set(node: bpy.types.Node, group: bpy.types.NodeTree) -> Outcome[None]:
@@ -87,7 +86,7 @@ def group_set(node: bpy.types.Node, group: bpy.types.NodeTree) -> Outcome[None]:
         actual = group_tree(node)
         if actual == Some(group):
             return Ok(None)
-        refused = Error(Fault.of(HostReason.REFUSED, node, member=("node_tree", group.name)))
+        refused = Error(Fault.of(BlenderReason.REFUSED, node, member=("node_tree", group.name)))
         return refused if actual == previous else accumulated((refused, written(node, ("node_tree",), previous.to_optional()))).map(lambda _: None)
 
     return written(node, ("node_tree",), group).bind(attached)
@@ -118,7 +117,9 @@ def tree_of(holder: bpy.types.ID) -> Outcome[bpy.types.NodeTree]: ...
 
 def tree_of(holder: bpy.types.ID) -> Outcome[bpy.types.NodeTree]:
     """Returns group itself or embedded tree, `absent` fault for holder without one."""
-    return (Some(holder) if isinstance(holder, bpy.types.NodeTree) else embedded_tree(holder)).to_result_with(lambda: Fault.of(Reason.ABSENT, holder, member=bpy.types.NodeTree))
+    return option.of_optional(holder if isinstance(holder, bpy.types.NodeTree) else next(embedded_ids(holder, bpy.types.NodeTree), None)).to_result_with(
+        lambda: Fault.of(Reason.ABSENT, holder, member=bpy.types.NodeTree)
+    )
 
 
 def emptied[T: bpy.types.ID](holder: T) -> Outcome[T]:
@@ -128,7 +129,7 @@ def emptied[T: bpy.types.ID](holder: T) -> Outcome[T]:
 
 def new_group[T: bpy.types.NodeTree](kind: type[T], name: str, /) -> Outcome[T]:
     """Creates empty node group of a tree class, `refused` fault for a class the host refuses."""
-    refused = partial(Fault.of, HostReason.REFUSED, bpy.data.node_groups)
+    refused = partial(Fault.of, BlenderReason.REFUSED, bpy.data.node_groups)
     identifier = rna_definition(kind).identifier
     return (
         converted_value(identifier, Literal["GeometryNodeTree", "CompositorNodeTree", "ShaderNodeTree", "TextureNodeTree"], bpy.data.node_groups)

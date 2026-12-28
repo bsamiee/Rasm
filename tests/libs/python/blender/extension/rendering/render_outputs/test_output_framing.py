@@ -10,23 +10,23 @@ import bpy
 from expression import Error, NOTHING, Ok, Some
 import gpu
 import msgspec
+import numpy
 import PyOpenColorIO
 import pytest
-from rasm.blender_host.bench.scenes import attach_exr_compositor_sink
-from rasm.blender_host.pixels import read_exr
-from rasm.render_outputs.errors import OutputReason
-from rasm.testing.arrays import uniform_rgba
+from rasm.image_data.sources.proxies import LongestSide, proxied, restored, Scaled
 
 from rasm.addons.lifecycle.identity import Identity
+from rasm.blender_host.bench.scenes import attach_exr_compositor_sink
+from rasm.blender_host.pixels import read_exr
 from rasm.blender_host.plugin import BlendFile, Registered
-from rasm.datablocks.errors import HostReason
-from rasm.image_data.sources.proxies import LongestSide, proxied, restored, Scaled
+from rasm.datablocks.errors import BlenderReason
 from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile
-from rasm.rasters.geometry.frames import Region
+from rasm.rasters.geometry.frames import Rectangle
 from rasm.records.faults import Reason
 from rasm.render_jobs.outputs import Output
+from rasm.render_outputs.errors import OutputReason
 from rasm.render_outputs.formats.images import code_step, OutputFormat, rounds_straight
 from rasm.render_outputs.formats.video import validate_hdr_video, VideoFormat
 from rasm.render_outputs.framing.overscan import FrameSize
@@ -99,7 +99,7 @@ def test_framing_bounds_overscan_grown_and_recovery(registered: Registered, came
         pixel_aspect_x=1.0,
         pixel_aspect_y=1.0,
         density=1.0,
-        extent=RenderRegion(region=Region(left=0.25, bottom=0.1, right=0.75, top=0.9), crop=True),
+        extent=RenderRegion(region=Rectangle(left=0.25, bottom=0.1, right=0.75, top=0.9), crop=True),
     )
     canvas, roi = bordered.bounds
     assert canvas == (200, 100)
@@ -116,7 +116,7 @@ def test_framing_bounds_overscan_grown_and_recovery(registered: Registered, came
 def test_compositor_capacity_enforces_device_limit(camera_scene: bpy.types.Scene, device: Literal["GPU", "CPU"], tmp_path: Path) -> None:
     """Compare compositor limits with a native cropped GPU render."""
     camera_scene.render.compositor_device = device
-    region = Region(right=0.5)
+    region = Rectangle(right=0.5)
 
     def compare_limits(device_limit: int, final_limit: int) -> None:
         settled(capacity(camera_scene, (device_limit, 32)))
@@ -181,7 +181,7 @@ def test_output_path_composition_versioning_and_node_paths(registered: Registere
     assert not split.members[pathed.file_name]
     assert split.items == ("ACME/sh010/v002/ViewLayer/Depth/####", "ACME/sh010/v002/ViewLayer/Normal/####")
 
-    refused(OutputPath.of(outputs, scene, (render_output_dir.as_posix(), render_output_dir), NOTHING, day), HostReason.REQUIRED)
+    refused(OutputPath.of(outputs, scene, (render_output_dir.as_posix(), render_output_dir), NOTHING, day), BlenderReason.REQUIRED)
 
 
 @pytest.mark.parametrize(
@@ -230,7 +230,7 @@ def test_output_format_held_restoration_and_proxies(identity: Identity, scene: b
     assert LongestSide(pixels=16).fitted(8, 4) == NOTHING
 
     src = tmp_path / "plate.png"
-    pixels = uniform_rgba((0.5, 0.5, 0.5), shape=(8, 12))
+    pixels = numpy.full((8, 12, 4), (0.5, 0.5, 0.5, 1.0), dtype=numpy.float32)
     settled(ImageFile(pixels=pixels, colorspace="sRGB").written(src, Storage(depth=Depth.UINT8), {}, ocio_config))
 
     img = bpy.data.images.load(str(src))

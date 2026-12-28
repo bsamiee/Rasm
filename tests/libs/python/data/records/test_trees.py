@@ -1,6 +1,6 @@
 """Laws of tree edits, value updates and their reversals, and deep trees."""
 
-from collections.abc import Hashable
+from collections.abc import Callable, Hashable
 import sys
 
 from expression import NOTHING, Some
@@ -8,7 +8,6 @@ from hypothesis import given, strategies
 import pytest
 
 from rasm.records.trees import Changed, Deleted, Inserted, Moved, Node, Position, Tree
-from rasm.testing.bench import clear_type_lookup_cache
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -114,12 +113,15 @@ def test_tree_diff_and_patched_handle_chains_deeper_than_twice_recursion_limit()
 
 
 def test_tree_diff_and_patched_stay_bounded_and_keep_nothing(
-    edited_trees: tuple[Tree[int, str, str], Tree[int, str, str], tuple[tuple[str, ...], dict[str, tuple[dict[str, int], tuple[str, ...]]]]], repeats: int
+    edited_trees: tuple[Tree[int, str, str], Tree[int, str, str], tuple[tuple[str, ...], dict[str, tuple[dict[str, int], tuple[str, ...]]]]], repeated: Callable[[Callable[[], object]], None]
 ) -> None:
     """Repeated `diff` and `patched` of an edited tree peak under 12 MB and keep no native or Python allocation and no object past each rebuilt tree."""
     before, after, expected = edited_trees
-    assert all(_canonical(before.patched(before.diff(after))) == expected for _ in range(repeats))
-    clear_type_lookup_cache()
+
+    def rebuild() -> None:
+        assert _canonical(before.patched(before.diff(after))) == expected
+
+    repeated(rebuild)
 
 
 def test_tree_joined_and_merged_enforce_asymmetric_precedence() -> None:

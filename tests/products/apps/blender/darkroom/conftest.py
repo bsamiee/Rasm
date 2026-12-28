@@ -17,13 +17,13 @@ from rasm.blender_host.plugin import CallOp, Installed
 from rasm.blender_host.sampling import effect_placement, EffectPlacement
 from rasm.compositing.effects.records import Stage
 from rasm.compositing.effects.registration import SceneEffects
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.values import Value
 from rasm.rasters.geometry.frames import Raster
 from rasm.rasters.sampling.integration import Precision
+from rasm.records.fields import Identifier
 from rasm.render_jobs.queues.inventory import RenderQueue
 from rasm.render_jobs.workers.commands import HostCommands
-from rasm.render_jobs.workers.supervision import LocalMachine, Run
+from rasm.render_jobs.workers.supervision import Machine, Run
 from rasm.render_jobs.workers.targets import JobFile
 from rasm.render_sessions.queues.dispatch import QueueRun
 from rasm.render_sessions.queues.plans import RenderScope
@@ -48,13 +48,13 @@ def place_effect(installed: Installed, identity: Identity, offered: SceneEffects
 @pytest.fixture
 def build_stage(
     installed: Installed, identity: Identity, ocio_config: PyOpenColorIO.Config, camera_scene: bpy.types.Scene
-) -> Callable[[NDArray[numpy.float32], Mapping[Key, Value], Precision | None], Stage]:
+) -> Callable[[NDArray[numpy.float32], Mapping[Identifier, Value], Precision | None], Stage]:
     """Creates a CPU preparation stage for the test's scene and raster."""
     frames = installed(Raster.__module__)
     stage: type[Stage] = installed.symbol(Stage)
     default_precision = installed.symbol(Precision)()
 
-    def built(plane: NDArray[numpy.float32], values: Mapping[Key, Value], precision: Precision | None, /) -> Stage:
+    def built(plane: NDArray[numpy.float32], values: Mapping[Identifier, Value], precision: Precision | None, /) -> Stage:
         raster = frames.Raster(bounds=frames.Region(), shape=plane.shape[:2])
         return stage(identity=identity, values=values, config=ocio_config, image=OpenImageIO.ImageBuf(plane), rasters=(raster, raster), scene=camera_scene, precision=precision or default_precision)
 
@@ -62,7 +62,7 @@ def build_stage(
 
 
 @pytest.fixture
-def prepare_queue(installed: Installed, identity: Identity, blender_artifacts: Path, call_op: CallOp) -> Iterator[Callable[[Path, RenderScope, LocalMachine], tuple[RenderQueue, Run, HostCommands]]]:
+def prepare_queue(installed: Installed, identity: Identity, blender_artifacts: Path, call_op: CallOp) -> Iterator[Callable[[Path, RenderScope, Machine], tuple[RenderQueue, Run, HostCommands]]]:
     """Owns the preference mutations and preparation subprocess for one case."""
     queue_kind = installed.symbol(QueueRun)
     row = next(row for row in installed("render.workflow").rows if isinstance(row, queue_kind))
@@ -85,7 +85,7 @@ def prepare_queue(installed: Installed, identity: Identity, blender_artifacts: P
             setattr(options, key, value)
         cleanup.callback(state.close)
 
-        def prepared(source: Path, scope: RenderScope, machine: LocalMachine, /) -> tuple[RenderQueue, Run, HostCommands]:
+        def prepared(source: Path, scope: RenderScope, machine: Machine, /) -> tuple[RenderQueue, Run, HostCommands]:
             assert bpy.ops.wm.save_as_mainfile(filepath=str(source)) == {"FINISHED"}
             paths.render_output_directory = str(source.parent)
             assert bpy.ops.wm.save_userpref() == {"FINISHED"}
