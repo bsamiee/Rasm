@@ -4,7 +4,7 @@ use std::sync::mpsc::{self, Sender};
 
 use calamine::{Data, DataRef, Dimensions, Reader as _, Xlsx};
 use formualizer_common::LiteralValue;
-use rasm_workbooks::projection::{Cell, Columns, ProjectionError};
+use rasm_workbooks::projection::{Cell, Columns, ConversionError};
 use rasm_workbooks::xlsx::{rows, table};
 use rasm_workbooks::{Field, FieldId, FieldKind, ModelError, RecordId, RowError, Sheet, SheetId, WorkbookId, WorkbooksError, Workspace};
 use rstest::rstest;
@@ -18,7 +18,7 @@ use crate::errors::Failure;
 struct Output(Sender<Vec<u8>>);
 
 impl Write for Output {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> { self.0.send(bytes.to_vec()).map(|()| bytes.len()).map_err(io::Error::other) }
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> { self.0.send(buf.to_vec()).map(|()| buf.len()).map_err(io::Error::other) }
 
     fn flush(&mut self) -> io::Result<()> { Ok(()) }
 }
@@ -178,7 +178,7 @@ fn table_consumes_workspace_projection_and_preserves_missing_record_identity() -
     let definitions = columns.headers().map(|name| TableColumn::new().set_header(name)).collect::<Vec<_>>();
     let candidate = table(Worksheet::new(), (3, 2), (Table::new(), &definitions), columns.rows([known, missing], Cell::to_data)).map(|(_, placed)| placed);
     assert_matches!(candidate,
-        Err(RowError::Source { row: 5, source: ProjectionError::Model(ModelError::MissingRecord(record)) }) if record == missing
+        Err(RowError::Source { row: 5, source: ConversionError::Model(ModelError::MissingRecord(record)) }) if record == missing
     );
     Ok(())
 }

@@ -2,16 +2,19 @@ use core::future::ready;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use calculation::Schema;
 use formualizer_common::LiteralValue;
 use futures::TryStreamExt as _;
 use futures_core::TryStream;
 use imbl::{HashMap, OrdSet, Vector};
 use indexmap::{IndexMap, IndexSet};
+use itertools::Itertools as _;
+use relations::Traversal;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::formulas::{Compiled, Evaluation};
-use crate::{Field, FieldId, FieldKind, ModelError, RecordId, Relation, Sheet, SheetId, Workbook, WorkbookId};
+use crate::{Field, FieldId, ModelError, RecordId, Relation, Sheet, SheetId, Workbook, WorkbookId};
 
 // --- [MODULES] -------------------------------------------------------------------------
 
@@ -19,8 +22,6 @@ mod calculation;
 mod edits;
 mod outputs;
 mod relations;
-
-use calculation::Schema;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -62,13 +63,6 @@ pub struct Changes {
     pub members: IndexSet<RecordId>,
 }
 
-#[derive(Debug, Clone)]
-pub struct Workspace {
-    revision: Uuid,
-    schema: Arc<Schema>,
-    pub(super) state: State,
-}
-
 #[derive(Debug, Clone, Default)]
 pub(super) struct State {
     evaluation: Evaluation,
@@ -81,7 +75,12 @@ pub(super) struct State {
     keys: HashMap<FieldId, HashMap<LiteralValue, OrdSet<RecordId>>>,
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+#[derive(Debug, Clone)]
+pub struct Workspace {
+    revision: Uuid,
+    schema: Arc<Schema>,
+    pub(super) state: State,
+}
 
 impl Workspace {
     pub fn new(books: impl IntoIterator<Item = (WorkbookId, Workbook)>) -> Result<Self, ModelError> {
@@ -94,13 +93,15 @@ impl Workspace {
     }
 
     #[must_use]
-    pub fn books(&self) -> &IndexMap<WorkbookId, Workbook> { &self.schema.books }
-
-    #[must_use]
     pub const fn revision(&self) -> Uuid { self.revision }
 
     #[must_use]
     pub const fn evaluation(&self) -> Evaluation { self.state.evaluation }
+
+    // --- [SCHEMA]
+
+    #[must_use]
+    pub fn books(&self) -> &IndexMap<WorkbookId, Workbook> { &self.schema.books }
 
     pub fn sheet(&self, sheet: SheetId) -> Result<&Sheet, ModelError> { self.schema.sheet(sheet) }
 
@@ -110,13 +111,27 @@ impl Workspace {
 
     pub(super) fn scalar(&self, sheet: SheetId, field: FieldId) -> Result<&Field, ModelError> { self.schema.scalar(sheet, field) }
 
+    // --- [RECORDS]
+
     pub fn rows(&self, sheet: SheetId) -> Result<impl ExactSizeIterator<Item = RecordId> + '_, ModelError> {
         self.state.rows.get(&sheet).map(|rows| rows.iter().copied()).ok_or(ModelError::MissingSheet(sheet))
     }
 
     pub fn record(&self, id: RecordId) -> Result<&Record, ModelError> { self.state.record(id).ok_or(ModelError::MissingRecord(id)) }
 
+    pub fn find(&self, field: FieldId, value: LiteralValue) -> Result<Option<RecordId>, ModelError> {
+        let definition = self.schema.definition(field)?;
+        definition.unique.then_some(()).ok_or(ModelError::Field { field, reason: crate::FieldViolation::NotUnique })?;
+        let key = definition.kind.normalized(value).ok_or(ModelError::Field { field, reason: crate::FieldViolation::Definition })?;
+        Ok(self.state.keys.get(&field).and_then(|keys| keys.get(&key)).and_then(OrdSet::get_min).copied())
+    }
+
     pub fn value(&self, record: RecordId, field: FieldId) -> Result<&LiteralValue, ModelError> { Ok(self.value_if_present(record, field)?.unwrap_or(&LiteralValue::Empty)) }
+
+    pub fn value_if_present(&self, record: RecordId, field: FieldId) -> Result<Option<&LiteralValue>, ModelError> {
+        let row = self.record(record)?;
+        Ok(self.state.present_from((record, row), (field, self.scalar(row.sheet, field)?)))
+    }
 
     pub fn label(&self, id: RecordId) -> Result<Option<&LiteralValue>, ModelError> {
         let row = self.record(id)?;
@@ -130,6 +145,32 @@ impl Workspace {
         Ok(self.state.content_from((record, row), (field, definition)))
     }
 
+    // --- [DISPLAY]
+
+    pub fn output(&self, sheet: SheetId, field: FieldId) -> Result<Output<'_>, ModelError> { self.field(sheet, field).map(|definition| self.schema.output(definition)) }
+
+    pub(crate) fn sortable(&self, sheet: SheetId, field: FieldId) -> Result<Output<'_>, ModelError> { self.scalar(sheet, field).map(|definition| self.schema.output(definition)) }
+
+    pub fn display(&self, record: RecordId, field: FieldId, separator: &str) -> Result<String, ModelError> {
+        let row = self.record(record)?;
+        let output = self.output(row.sheet, field)?;
+        match self.state.content_from((record, row), (field, output.field)) {
+            Content::Value(value) => Ok(output.render(value, separator)),
+            Content::Links(ids) => {
+                let (sheet, _) = output.kind.link().ok_or(ModelError::Field { field, reason: crate::FieldViolation::ExpectedLink })?;
+                match self.sheet(sheet)?.primary {
+                    None => Ok(ids.iter().join(separator)),
+                    Some(primary) => {
+                        let label = self.output(sheet, primary)?;
+                        Ok(ids.iter().map(|&id| label.render(self.state.value(id, primary), separator)).join(separator))
+                    }
+                }
+            }
+        }
+    }
+
+    // --- [RELATIONS]
+
     pub fn target(&self, sheet: SheetId, relation: &Relation) -> Result<SheetId, ModelError> {
         self.sheet(sheet)?;
         self.schema.resolve(sheet, relation, |_, _| ())
@@ -139,15 +180,17 @@ impl Workspace {
 
     pub(super) fn related_records(&self, record: RecordId, relation: &Relation) -> Result<(SheetId, Vec<RecordId>), ModelError> {
         let sheet = self.target(self.record(record)?.sheet, relation)?;
-        Ok((sheet, self.state.related(record, relation, &self.schema)))
+        Ok((sheet, self.state.related_rows(record, relation, &mut Traversal::new(&self.schema)).collect()))
     }
+
+    // --- [CALCULATIONS]
 
     pub fn aggregate(&self, rows: impl IntoIterator<Item = RecordId>, formula: &Compiled) -> Result<LiteralValue, ModelError> {
         let owner = formula
             .dependencies()
             .next()
             .map(|first| {
-                let sheet = *self.schema.fields.get(&first).ok_or(ModelError::MissingField(first))?;
+                let sheet = *self.schema.fields.get(&first).ok_or(ModelError::Field { field: first, reason: crate::FieldViolation::Missing })?;
                 formula.dependencies().try_for_each(|field| self.scalar(sheet, field).map(drop))?;
                 Ok::<_, ModelError>(sheet)
             })
@@ -157,7 +200,7 @@ impl Workspace {
             .map(|record| {
                 let row = self.record(record)?;
                 match owner {
-                    Some(sheet) if sheet != row.sheet => Err(ModelError::WrongSheet { sheet, record }),
+                    Some(sheet) if sheet != row.sheet => Err(ModelError::WrongSheet { sheet, record, actual: row.sheet }),
                     _ => Ok(record),
                 }
             })
@@ -167,16 +210,20 @@ impl Workspace {
 
     pub(super) fn aggregate_bound(&self, rows: &[RecordId], formula: &Compiled) -> LiteralValue { formula.evaluate_with(&self.state.evaluation, |field| self.state.column(rows, field)) }
 
-    pub fn find(&self, field: FieldId, value: LiteralValue) -> Result<Option<RecordId>, ModelError> {
-        let definition = self.schema.definition(field)?;
-        definition.unique.then_some(()).ok_or(ModelError::NotUnique(field))?;
-        let key = definition.kind.normalized(value).ok_or(ModelError::Definition(field))?;
-        Ok(self.state.keys.get(&field).and_then(|keys| keys.get(&key)).and_then(OrdSet::get_min).copied())
+    pub fn recalculate(&mut self, evaluation: &Evaluation) -> Changes {
+        let mut changes = Changes::default();
+        let mut next = self.state.clone();
+        self.schema.calculate(&self.state, &mut next, &mut changes, evaluation, true);
+        next.evaluation = *evaluation;
+        self.commit((next, changes))
     }
+
+    // --- [EDITS]
 
     pub fn edit(&mut self, change: impl FnOnce(&mut Edit<'_>) -> Result<(), ModelError>) -> Result<Changes, ModelError> { self.try_edit(change) }
 
-    pub fn try_edit<E>(&mut self, change: impl FnOnce(&mut Edit<'_>) -> Result<(), E>) -> Result<Changes, E> where E: From<ModelError> {
+    pub fn try_edit<E>(&mut self, change: impl FnOnce(&mut Edit<'_>) -> Result<(), E>) -> Result<Changes, E>
+    where E: From<ModelError> {
         let mut draft = Edit::new(self);
         change(&mut draft)?;
         Ok(self.commit(draft.finish(&self.state.evaluation)?))
@@ -186,14 +233,6 @@ impl Workspace {
         let mut draft = Edit::new(self);
         change(&mut draft)?;
         Ok(self.commit(draft.finish(evaluation)?))
-    }
-
-    fn commit(&mut self, (state, mut changes): (State, Changes)) -> Changes {
-        changes.before = self.revision;
-        changes.after = Uuid::new_v4();
-        self.revision = changes.after;
-        self.state = state;
-        changes
     }
 
     pub async fn ingest<S, E>(&mut self, input: S, mut apply: impl FnMut(&mut Edit<'_>, S::Ok) -> Result<(), E>) -> Result<Changes, E>
@@ -206,13 +245,62 @@ impl Workspace {
         Ok(self.commit(draft.finish(&self.state.evaluation)?))
     }
 
-    pub fn recalculate(&mut self, evaluation: &Evaluation) -> Changes {
-        let mut changes = Changes::default();
-        let mut next = self.state.clone();
-        self.schema.calculate(&self.state, &mut next, &mut changes, evaluation, true);
-        next.evaluation = *evaluation;
-        self.commit((next, changes))
+    pub fn upsert(
+        &mut self,
+        field: FieldId,
+        rows: impl IntoIterator<Item = impl IntoIterator<Item = (FieldId, LiteralValue)>>,
+        allocate: impl FnMut() -> RecordId,
+    ) -> Result<(Vec<RecordId>, Changes), ModelError> {
+        self.try_upsert(field, rows.into_iter().map(Ok), allocate)
     }
+
+    pub fn try_upsert<R, E>(&mut self, field: FieldId, rows: impl IntoIterator<Item = Result<R, E>>, mut allocate: impl FnMut() -> RecordId) -> Result<(Vec<RecordId>, Changes), E>
+    where
+        R: IntoIterator<Item = (FieldId, LiteralValue)>,
+        E: From<ModelError>,
+    {
+        let mut matched = Vec::new();
+        let changes = self.try_edit(|draft| {
+            let definition = draft.before.schema.definition(field)?;
+            definition.unique.ok_or(ModelError::Field { field, reason: crate::FieldViolation::NotUnique })?;
+            let sheet = draft.before.schema.fields[&field];
+            let mut seen = IndexSet::new();
+            rows.into_iter().enumerate().try_for_each(|(row, values)| {
+                let mut values = edits::distinct(values?)?;
+                let input = values.get_mut(&field).ok_or(ModelError::Key { field, row })?;
+                let key = definition.kind.normalized(core::mem::replace(input, LiteralValue::Empty)).filter(|key| !matches!(key, LiteralValue::Empty)).ok_or(ModelError::Key { field, row })?;
+                let existing = draft.before.state.keys[&field].get(&key).and_then(OrdSet::get_min);
+                let (first, inserted) = seen.insert_full(key);
+                inserted.ok_or(ModelError::DuplicateKey { field, first, row })?;
+                let id = match existing {
+                    Some(&id) => {
+                        values.shift_remove(&field);
+                        draft.merge(id, Record { sheet, values, links: IndexMap::new() })?;
+                        id
+                    }
+                    None => {
+                        let id = allocate();
+                        *input = seen[first].clone();
+                        draft.create(id, Record { sheet, values, links: IndexMap::new() })?;
+                        id
+                    }
+                };
+                matched.push(id);
+                Ok::<(), E>(())
+            })
+        })?;
+        Ok((matched, changes))
+    }
+
+    fn commit(&mut self, (state, mut changes): (State, Changes)) -> Changes {
+        changes.before = self.revision;
+        changes.after = Uuid::new_v4();
+        self.revision = changes.after;
+        self.state = state;
+        changes
+    }
+
+    // --- [SNAPSHOTS]
 
     #[must_use]
     pub fn snapshot(&self) -> Snapshot {
@@ -247,29 +335,6 @@ impl TryFrom<Snapshot> for Workspace {
             .collect::<Result<_, _>>()?;
         Ok(workspace)
     }
-}
-
-impl State {
-    fn record(&self, id: RecordId) -> Option<&Record> { self.records.get(&id).map(AsRef::as_ref) }
-
-    pub(super) fn content_from<'state>(&'state self, row: (RecordId, &'state Record), field: (FieldId, &Field)) -> Content<'state> {
-        match field.1.kind {
-            FieldKind::Link { .. } => Content::Links(row.1.links.get(&field.0).map_or(&[], Vec::as_slice)),
-            _ => Content::Value(self.value_from(row, field)),
-        }
-    }
-
-    pub(super) fn value_from<'state>(&'state self, row: (RecordId, &'state Record), field: (FieldId, &Field)) -> &'state LiteralValue { self.present_from(row, field).unwrap_or(&LiteralValue::Empty) }
-
-    fn present_from<'state>(&'state self, (row, record): (RecordId, &'state Record), (id, field): (FieldId, &Field)) -> Option<&'state LiteralValue> {
-        if field.kind.computed() { self.computed.get(&(row, id)).map(AsRef::as_ref) } else { record.values.get(&id) }
-    }
-
-    fn value(&self, record: RecordId, field: FieldId) -> &LiteralValue {
-        self.computed.get(&(record, field)).map(AsRef::as_ref).or_else(|| self.records.get(&record)?.values.get(&field)).unwrap_or(&LiteralValue::Empty)
-    }
-
-    fn column(&self, rows: &[RecordId], field: FieldId) -> LiteralValue { LiteralValue::Array(rows.iter().map(|&row| vec![self.value(row, field).clone()]).collect()) }
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

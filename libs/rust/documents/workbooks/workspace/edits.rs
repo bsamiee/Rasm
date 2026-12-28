@@ -13,84 +13,68 @@ use crate::{FieldId, FieldKind, ModelError, RecordId, SheetId};
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug)]
-pub struct Edit<'workspace> {
-    before: &'workspace Workspace,
-    pending: IndexMap<RecordId, Option<Pending>>,
-    positions: Vec<(RecordId, usize)>,
-}
-
-#[derive(Debug)]
 struct Pending {
     record: Record,
     touched: Option<IndexSet<FieldId>>,
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-impl Workspace {
-    pub fn upsert(
-        &mut self,
-        field: FieldId,
-        rows: impl IntoIterator<Item = impl IntoIterator<Item = (FieldId, LiteralValue)>>,
-        allocate: impl FnMut() -> RecordId,
-    ) -> Result<(Vec<RecordId>, Changes), ModelError> {
-        self.try_upsert(field, rows.into_iter().map(Ok), allocate)
-    }
-
-    pub fn try_upsert<R, E>(&mut self, field: FieldId, rows: impl IntoIterator<Item = Result<R, E>>, mut allocate: impl FnMut() -> RecordId) -> Result<(Vec<RecordId>, Changes), E>
-    where
-        R: IntoIterator<Item = (FieldId, LiteralValue)>,
-        E: From<ModelError>,
-    {
-        let mut matched = Vec::new();
-        let changes = self.try_edit(|draft| {
-            let definition = draft.before.schema.definition(field)?;
-            definition.unique.ok_or(ModelError::NotUnique(field))?;
-            let sheet = draft.before.schema.fields[&field];
-            let mut seen = IndexSet::new();
-            rows.into_iter().enumerate().try_for_each(|(row, values)| {
-                let mut values = distinct(values?)?;
-                let input = values.get_mut(&field).ok_or(ModelError::Key { field, row })?;
-                let key = definition.kind.normalized(core::mem::replace(input, LiteralValue::Empty)).filter(|key| !matches!(key, LiteralValue::Empty)).ok_or(ModelError::Key { field, row })?;
-                let existing = draft.before.state.keys[&field].get(&key).and_then(imbl::OrdSet::get_min);
-                let (first, inserted) = seen.insert_full(key);
-                inserted.ok_or(ModelError::DuplicateKey { field, first, row })?;
-                let id = match existing {
-                    Some(&id) => {
-                        values.shift_remove(&field);
-                        draft.merge(id, Record { sheet, values, links: IndexMap::new() })?;
-                        id
-                    }
-                    None => {
-                        let id = allocate();
-                        *input = seen[first].clone();
-                        draft.create(id, Record { sheet, values, links: IndexMap::new() })?;
-                        id
-                    }
-                };
-                matched.push(id);
-                Ok::<(), E>(())
-            })
-        })?;
-        Ok((matched, changes))
+impl Pending {
+    fn normalize(&mut self, id: RecordId, schema: &Schema, deleted: &IndexSet<RecordId>) -> Result<(), ModelError> {
+        let Record { sheet, values, links } = &mut self.record;
+        let table = schema.sheet(*sheet)?;
+        let definition = |field| table.fields.get(&field).ok_or(ModelError::WrongField { sheet: *sheet, field });
+        let scalar = |field, value: &mut LiteralValue| {
+            let spec = definition(field)?;
+            (!matches!(spec.kind, FieldKind::Link { .. })).ok_or(ModelError::Field { field, reason: crate::FieldViolation::ExpectedScalar })?;
+            (!spec.kind.computed()).ok_or(ModelError::Field { field, reason: crate::FieldViolation::Computed })?;
+            let input = core::mem::replace(value, LiteralValue::Empty);
+            *value = spec.kind.normalized(input).ok_or(ModelError::Cell { record: id, field, reason: crate::CellViolation::Invalid })?;
+            (!spec.required || !matches!(value, LiteralValue::Empty)).ok_or(ModelError::Cell { record: id, field, reason: crate::CellViolation::Required })
+        };
+        let relation = |field, targets: &mut Vec<RecordId>| {
+            let spec = definition(field)?;
+            let (_, many) = spec.kind.link().ok_or(ModelError::Field { field, reason: crate::FieldViolation::ExpectedLink })?;
+            targets.retain(|target| !deleted.contains(target));
+            (many || targets.len() <= 1).ok_or(ModelError::Cell { record: id, field, reason: crate::CellViolation::Cardinality })?;
+            (targets.len() <= 1 || Itertools::all_unique(&mut targets.iter())).ok_or(ModelError::Cell { record: id, field, reason: crate::CellViolation::RepeatedLink })?;
+            (!spec.required || !targets.is_empty()).ok_or(ModelError::Cell { record: id, field, reason: crate::CellViolation::Required })
+        };
+        match &self.touched {
+            Some(fields) => fields.iter().try_for_each(|&field| {
+                values.get_mut(&field).map(|value| scalar(field, value)).transpose()?;
+                links.get_mut(&field).map(|targets| relation(field, targets)).transpose()?;
+                matches!(values.get(&field), Some(LiteralValue::Empty)).then(|| values.shift_remove(&field));
+                links.get(&field).is_some_and(Vec::is_empty).then(|| links.shift_remove(&field));
+                Ok(())
+            }),
+            None => {
+                values.iter_mut().try_for_each(|(&field, value)| scalar(field, value))?;
+                links.iter_mut().try_for_each(|(&field, targets)| relation(field, targets))?;
+                values.retain(|_, value| !matches!(value, LiteralValue::Empty));
+                links.retain(|_, targets| !targets.is_empty());
+                schema
+                    .required(*sheet)
+                    .try_for_each(|field| (values.contains_key(&field) || links.contains_key(&field)).ok_or(ModelError::Cell { record: id, field, reason: crate::CellViolation::Required }))
+            }
+        }
     }
 }
 
-fn distinct(values: impl IntoIterator<Item = (FieldId, LiteralValue)>) -> Result<IndexMap<FieldId, LiteralValue>, ModelError> {
-    let mut supplied = IndexMap::new();
-    values.into_iter().try_for_each(|(field, value)| supplied.insert(field, value).is_none().ok_or(ModelError::DuplicateField(field)))?;
-    Ok(supplied)
+#[derive(Debug)]
+pub struct Edit<'workspace> {
+    pub(super) before: &'workspace Workspace,
+    pending: IndexMap<RecordId, Option<Pending>>,
+    positions: Vec<(RecordId, usize)>,
 }
 
 impl<'workspace> Edit<'workspace> {
     pub(super) fn new(before: &'workspace Workspace) -> Self { Self { before, pending: IndexMap::new(), positions: Vec::new() } }
 
-    pub fn record(&self, id: RecordId) -> Result<&Record, ModelError> {
-        match self.pending.get(&id) {
-            Some(current) => current.as_ref().map(|pending| &pending.record).ok_or(ModelError::MissingRecord(id)),
-            None => self.before.record(id),
-        }
-    }
+    // --- [RECORDS]
+
+    pub fn record(&self, id: RecordId) -> Result<&Record, ModelError> { self.find(id).ok_or(ModelError::MissingRecord(id)) }
+
+    pub(crate) fn find(&self, id: RecordId) -> Option<&Record> { self.pending.get(&id).map_or_else(|| self.before.state.record(id), |current| current.as_ref().map(|pending| &pending.record)) }
 
     fn row(&mut self, id: RecordId, fields: impl IntoIterator<Item = FieldId>) -> Result<&mut Record, ModelError> {
         let pending = match self.pending.entry(id) {
@@ -110,7 +94,7 @@ impl<'workspace> Edit<'workspace> {
 
     pub fn merge(&mut self, id: RecordId, mut patch: Record) -> Result<(), ModelError> {
         match self.record(id) {
-            Ok(record) if record.sheet != patch.sheet => Err(ModelError::WrongSheet { record: id, sheet: patch.sheet }),
+            Ok(record) if record.sheet != patch.sheet => Err(ModelError::WrongSheet { record: id, sheet: patch.sheet, actual: record.sheet }),
             Ok(current) => {
                 patch.values.retain(|field, value| current.values.get(field) != Some(value));
                 patch.links.retain(|field, links| current.links.get(field) != Some(links));
@@ -128,7 +112,7 @@ impl<'workspace> Edit<'workspace> {
         }
     }
 
-    fn create(&mut self, id: RecordId, mut record: Record) -> Result<(), ModelError> {
+    pub(super) fn create(&mut self, id: RecordId, mut record: Record) -> Result<(), ModelError> {
         self.before.sheet(record.sheet)?;
         self.before.schema.defaults(record.sheet).for_each(|(field, value)| {
             record.values.entry(field).or_insert_with(|| value.clone());
@@ -142,9 +126,24 @@ impl<'workspace> Edit<'workspace> {
                 entry.insert(Some(Pending { record, touched: None }));
                 Ok(())
             }
-            _ => Err(ModelError::DuplicateRecord(id)),
+            _ => Err(ModelError::DuplicateRecord { record: id, sheet: record.sheet }),
         }
     }
+
+    pub fn move_to(&mut self, record: RecordId, index: usize) -> Result<(), ModelError> {
+        self.record(record)?;
+        self.positions.push((record, index));
+        Ok(())
+    }
+
+    pub fn remove(&mut self, record: RecordId) -> Result<(), ModelError> {
+        self.record(record)?;
+        self.pending.insert(record, None);
+        self.positions.retain(|&(id, _)| id != record);
+        Ok(())
+    }
+
+    // --- [CELLS]
 
     pub fn set(&mut self, record: RecordId, field: FieldId, value: LiteralValue) -> Result<(), ModelError> {
         match self.record(record)?.values.get(&field) {
@@ -175,22 +174,7 @@ impl<'workspace> Edit<'workspace> {
             _ => self.row(record, [field]).map(|row| row.links.entry(field).or_default().retain(|&id| id != target)),
         }
     }
-
-    pub fn move_to(&mut self, record: RecordId, index: usize) -> Result<(), ModelError> {
-        self.record(record)?;
-        self.positions.push((record, index));
-        Ok(())
-    }
-
-    pub fn remove(&mut self, record: RecordId) -> Result<(), ModelError> {
-        self.record(record)?;
-        self.pending.insert(record, None);
-        self.positions.retain(|&(id, _)| id != record);
-        Ok(())
-    }
 }
-
-// --- [COMMIT] --------------------------------------------------------------------------
 
 impl Edit<'_> {
     pub(super) fn finish(mut self, evaluation: &Evaluation) -> Result<(State, Changes), ModelError> {
@@ -208,9 +192,9 @@ impl Edit<'_> {
         let mut shortened = IndexSet::new();
         self.pending.into_iter().try_for_each(|(id, next)| {
             let previous = before.record(id);
-            let mut publish = |field, next: Option<&Record>| {
+            let mut publish = |field, replacement: Option<&Record>| {
                 changes.cells.entry(field).or_default().insert(id);
-                previous.filter(|old| schema.indexed.contains(&field) || old.links.contains_key(&field)).into_iter().for_each(|old| state.detach(id, field, old, next));
+                previous.filter(|old| schema.indexed.contains(&field) || old.links.contains_key(&field)).into_iter().for_each(|old| state.detach(id, field, old, replacement));
             };
             match (previous, next) {
                 (Some(record), None) => {
@@ -224,18 +208,11 @@ impl Edit<'_> {
                 (old, Some(mut pending)) => {
                     pending.normalize(id, schema, &deleted)?;
                     let Pending { record, touched } = pending;
-                    let modified = match old.zip(touched) {
-                        Some((old, mut fields)) => {
-                            fields.retain(|field| old.values.get(field) != record.values.get(field) || old.links.get(field) != record.links.get(field));
-                            fields.iter().for_each(|&field| publish(field, Some(&record)));
-                            !fields.is_empty()
-                        }
-                        None => {
-                            record.fields().for_each(|field| publish(field, Some(&record)));
-                            state.rows.entry(record.sheet).or_default().push_back(id);
-                            changes.inserted.insert(id)
-                        }
-                    };
+                    let modified = record.publish(old, touched, &mut publish);
+                    old.is_none().then(|| {
+                        state.rows.entry(record.sheet).or_default().push_back(id);
+                        changes.inserted.insert(id);
+                    });
                     modified.then(|| state.records.insert(id, Arc::new(record)));
                 }
                 (None, None) => (),
@@ -271,50 +248,28 @@ impl Edit<'_> {
     }
 }
 
-impl Record {
-    pub(crate) fn fields(&self) -> impl Iterator<Item = FieldId> + '_ { self.values.keys().chain(self.links.keys()).copied() }
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub(super) fn distinct(values: impl IntoIterator<Item = (FieldId, LiteralValue)>) -> Result<IndexMap<FieldId, LiteralValue>, ModelError> {
+    let mut supplied = IndexMap::new();
+    values.into_iter().try_for_each(|(field, value)| supplied.insert(field, value).is_none().ok_or(ModelError::Field { field, reason: crate::FieldViolation::Duplicate }))?;
+    Ok(supplied)
 }
 
-impl Pending {
-    fn normalize(&mut self, id: RecordId, schema: &Schema, deleted: &IndexSet<RecordId>) -> Result<(), ModelError> {
-        let Record { sheet, values, links } = &mut self.record;
-        let table = schema.sheet(*sheet)?;
-        let definition = |field| table.fields.get(&field).ok_or(ModelError::WrongField { sheet: *sheet, field });
-        let scalar = |field, value: &mut LiteralValue| {
-            let spec = definition(field)?;
-            (!matches!(spec.kind, FieldKind::Link { .. })).ok_or(ModelError::Link(field))?;
-            (!spec.kind.computed()).ok_or(ModelError::Computed(field))?;
-            let input = core::mem::replace(value, LiteralValue::Empty);
-            *value = spec.kind.normalized(input).ok_or(ModelError::Invalid { record: id, field })?;
-            (!spec.required || !matches!(value, LiteralValue::Empty)).ok_or(ModelError::Required { record: id, field })
-        };
-        let relation = |field, targets: &mut Vec<RecordId>| {
-            let spec = definition(field)?;
-            match spec.kind {
-                FieldKind::Link { many, .. } => {
-                    (!deleted.is_empty()).then(|| targets.retain(|target| !deleted.contains(target)));
-                    (many || targets.len() <= 1).ok_or(ModelError::Cardinality { record: id, field })?;
-                    (targets.len() <= 1 || Itertools::all_unique(&mut targets.iter())).ok_or(ModelError::RepeatedLink { record: id, field })?;
-                    (!spec.required || !targets.is_empty()).ok_or(ModelError::Required { record: id, field })
-                }
-                _ => Err(ModelError::ExpectedLink(field)),
+impl Record {
+    fn publish(&self, previous: Option<&Self>, touched: Option<IndexSet<FieldId>>, publish: &mut impl FnMut(FieldId, Option<&Self>)) -> bool {
+        match previous.zip(touched) {
+            Some((old, mut fields)) => {
+                fields.retain(|field| old.values.get(field) != self.values.get(field) || old.links.get(field) != self.links.get(field));
+                fields.iter().for_each(|&field| publish(field, Some(self)));
+                !fields.is_empty()
             }
-        };
-        match &self.touched {
-            Some(fields) => fields.iter().try_for_each(|&field| {
-                values.get_mut(&field).map(|value| scalar(field, value)).transpose()?;
-                links.get_mut(&field).map(|targets| relation(field, targets)).transpose()?;
-                matches!(values.get(&field), Some(LiteralValue::Empty)).then(|| values.shift_remove(&field));
-                links.get(&field).is_some_and(Vec::is_empty).then(|| links.shift_remove(&field));
-                Ok(())
-            }),
             None => {
-                values.iter_mut().try_for_each(|(&field, value)| scalar(field, value))?;
-                links.iter_mut().try_for_each(|(&field, targets)| relation(field, targets))?;
-                values.retain(|_, value| !matches!(value, LiteralValue::Empty));
-                links.retain(|_, targets| !targets.is_empty());
-                schema.required(*sheet).try_for_each(|field| (values.contains_key(&field) || links.contains_key(&field)).ok_or(ModelError::Required { record: id, field }))
+                self.fields().for_each(|field| publish(field, Some(self)));
+                true
             }
         }
     }
+
+    pub(crate) fn fields(&self) -> impl Iterator<Item = FieldId> + '_ { self.values.keys().chain(self.links.keys()).copied() }
 }

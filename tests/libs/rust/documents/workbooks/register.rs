@@ -4,8 +4,8 @@ use core::panic::Location;
 
 use arrow::ipc::reader::StreamReader;
 use arrow::ipc::writer::StreamWriter;
-use arrow_array::RecordBatchReader;
-use arrow_array::cast::AsArray;
+use arrow_array::RecordBatchReader as _;
+use arrow_array::cast::AsArray as _;
 use arrow_array::types::Float64Type;
 use calamine::{Data, Range};
 use formualizer_common::LiteralValue::{self, Boolean, Int, Number, Text};
@@ -13,9 +13,9 @@ use formualizer_eval::engine::EvalConfig;
 use formualizer_parse::parse;
 use rasm_workbooks::arrow::batches;
 use rasm_workbooks::formulas::Formula;
-use rasm_workbooks::grid::{Grid, GridError};
+use rasm_workbooks::grid::{BindingError, Grid};
 use rasm_workbooks::projection::{Cell, Columns};
-use rasm_workbooks::sync::{Change, Departure, Member, Refresh, Source, SyncError};
+use rasm_workbooks::sync::{Change, Departure, Member, Refresh, RefreshError, Source};
 use rasm_workbooks::views::{Comparison, Filter, GroupBy, Selection, Sort, View};
 use rasm_workbooks::{Field, FieldId, FieldKind, Link, Record, RecordId, Relation, Sheet, SheetId, Snapshot, Workbook, WorkbookId, Workspace, ods, reading, xlsx};
 use uuid::Uuid;
@@ -41,8 +41,6 @@ const CANAL: RecordId = RecordId(Uuid::from_u128(13));
 const YARD: RecordId = RecordId(Uuid::from_u128(14));
 const WORKSHOP: RecordId = RecordId(Uuid::from_u128(15));
 const RIVET: RecordId = RecordId(Uuid::from_u128(16));
-const DECLINED: RecordId = RecordId(Uuid::from_u128(17));
-const GLAZIER: RecordId = RecordId(Uuid::from_u128(18));
 const INSPECTOR_NOTE: &str = "Retain the original frame. Verify fixing depth before award";
 
 fn text(value: &str) -> LiteralValue { Text(value.to_owned()) }
@@ -80,7 +78,10 @@ fn register() -> Result<(Workspace, Relation), Failure> {
 }
 
 fn observed(mark: &str, elevation: &str, units: i64) -> Change<String> {
-    Change::Merge { key: mark.to_owned(), record: Record { sheet: OPENINGS, values: [(MARK, text(mark)), (ELEVATION, text(elevation)), (UNITS, Int(units))].into(), links: Default::default() } }
+    Change::Merge {
+        key: mark.to_owned(),
+        record: Record { sheet: OPENINGS, values: [(MARK, text(mark)), (ELEVATION, text(elevation)), (UNITS, Int(units))].into(), links: indexmap::IndexMap::default() },
+    }
 }
 
 fn publish(grid: &mut Grid, revision: u64, selection: &Selection<'_>) -> Result<Option<LiteralValue>, Failure> {
@@ -113,7 +114,7 @@ fn analytical_rows(selection: &Selection<'_>) -> Result<Vec<(RecordId, f64, f64)
         .map(|batch| {
             let batch = batch?;
             let key = batch.column(0).as_fixed_size_binary().value(0);
-            let id = Uuid::from_slice(key).map_err(|_| Location::caller())?;
+            let id = Uuid::from_bytes(*key.as_array().ok_or(Location::caller())?);
             let amount = |column| batch.column(column).as_primitive::<Float64Type>().value(0);
             Ok((RecordId(id), amount(rate), amount(allowance)))
         })
@@ -124,15 +125,17 @@ fn analytical_rows(selection: &Selection<'_>) -> Result<Vec<(RecordId, f64, f64)
 
 #[test]
 fn refreshed_survey_keeps_opening_identity_and_publishes_one_repriced_register() -> Result<(), Failure> {
+    const DECLINED: RecordId = RecordId(Uuid::from_u128(17));
+    const GLAZIER: RecordId = RecordId(Uuid::from_u128(18));
+
     let (mut workspace, ranked) = register()?;
     let mut survey = Source::<String, u64>::new(Uuid::from_u128(21), OPENINGS, [MARK, ELEVATION, UNITS]);
     let canal = "C-05".to_owned();
+    let identities = indexmap::IndexMap::from([(canal.as_str(), CANAL), ("Y-06", YARD)]);
     let from_canal = |units| observed(&canal, "Canal elevation", units);
     let from_yard = |units| observed("Y-06", "Yard elevation", units);
-    survey.refresh(&mut workspace, Refresh::Complete { previous: None, position: 1, absent: Departure::Leave }, [from_canal(1), from_yard(3)].map(Ok::<_, Failure>), |mark| match mark == &canal {
-        true => CANAL,
-        false => YARD,
-    })?;
+    survey
+        .refresh(&mut workspace, Refresh::Complete { previous: None, position: 1, absent: Departure::Leave }, [from_canal(1), from_yard(3)].map(Ok::<_, Failure>), |mark| identities[mark.as_str()])?;
     workspace.edit(|edit| {
         edit.set(CANAL, NOTE, text(INSPECTOR_NOTE))?;
         [(WORKSHOP, CANAL, 418, 10, true), (RIVET, CANAL, 460, 7, true), (DECLINED, CANAL, 210, 5, false), (GLAZIER, YARD, 680, 16, true)].into_iter().try_for_each(
@@ -167,23 +170,23 @@ fn refreshed_survey_keeps_opening_identity_and_publishes_one_repriced_register()
     assert_eq!(workspace.value(CANAL, ALLOWANCE)?.as_serial_number(), Some(405.0));
 
     let before = workspace.revision();
-    let override_note = Change::Merge { key: canal.clone(), record: Record { sheet: OPENINGS, values: [(NOTE, text("Imported note"))].into(), links: Default::default() } };
+    let override_note = Change::Merge { key: canal.clone(), record: Record { sheet: OPENINGS, values: [(NOTE, text("Imported note"))].into(), links: indexmap::IndexMap::default() } };
     let rejected = survey.refresh(&mut workspace, Refresh::Partial { previous: Some(2), position: 3 }, [from_yard(99), override_note].map(Ok::<_, Failure>), |_| RecordId(Uuid::nil()));
-    assert_matches!(rejected, Err(Failure::Sync(SyncError::Field(NOTE))));
+    assert_matches!(rejected, Err(Failure::Sync(RefreshError::Field(NOTE))));
     assert_eq!(workspace.revision(), before);
     assert_eq!(survey.position(), Some(&2));
     assert_eq!(workspace.value(YARD, UNITS)?, &Int(2));
 
     let saved = serde_json::to_vec(&(workspace.snapshot(), survey))?;
-    let (snapshot, mut survey): (Snapshot, Source<String, u64>) = serde_json::from_slice(&saved)?;
-    let mut workspace = Workspace::try_from(snapshot)?;
-    let returned = survey
-        .refresh(&mut workspace, Refresh::Complete { previous: Some(2), position: 3, absent: Departure::Leave }, [from_canal(4), from_yard(2)].map(Ok::<_, Failure>), |_| RecordId(Uuid::nil()))?;
+    let (snapshot, mut resumed): (Snapshot, Source<String, u64>) = crate::fixtures::decode(&saved)?;
+    let mut restored = Workspace::try_from(snapshot)?;
+    let returned = resumed
+        .refresh(&mut restored, Refresh::Complete { previous: Some(2), position: 3, absent: Departure::Leave }, [from_canal(4), from_yard(2)].map(Ok::<_, Failure>), |_| RecordId(Uuid::nil()))?;
     assert!(returned.inserted.is_empty());
-    assert_eq!(survey.member(&canal), Some(Member::Present(CANAL)));
-    assert_eq!(workspace.find(MARK, text(&canal))?, Some(CANAL));
-    assert_eq!(workspace.value(CANAL, NOTE)?, &text(INSPECTOR_NOTE));
-    assert!(!live.update(&workspace, &returned)?.placements.is_empty());
+    assert_eq!(resumed.member(&canal), Some(Member::Present(CANAL)));
+    assert_eq!(restored.find(MARK, text(&canal))?, Some(CANAL));
+    assert_eq!(restored.value(CANAL, NOTE)?, &text(INSPECTOR_NOTE));
+    assert_matches!(live.update(&restored, &returned)?.placements, deref!([_, ..]));
 
     let selection = live.selection()?;
     assert_eq!(selection.rows, [CANAL, YARD]);
@@ -193,17 +196,17 @@ fn refreshed_survey_keeps_opening_identity_and_publishes_one_repriced_register()
     assert_eq!(summary.cells[&(1, 0)].records, [CANAL]);
     assert_eq!(summary.cells[&(1, 0)].values[0].as_serial_number(), Some(1620.0));
 
-    let revision = survey.position().copied().ok_or(Location::caller())?;
+    let revision = resumed.position().copied().ok_or(Location::caller())?;
     assert_eq!(publish(&mut grid, revision, &selection)?, Some(Number(2980.0)));
-    assert_matches!(grid.publish_selection("Register", 2, &selection), Err(GridError::Revision { revision: 2, published: 3, .. }));
+    assert_matches!(grid.publish_selection("Register", 2, &selection), Err(BindingError::Revision { revision: 2, published: 3, .. }));
 
-    let data = Columns::new(&workspace, selection.sheet, selection.fields.iter().copied())?.range(selection.rows.iter().copied(), Cell::to_data)?;
-    for native in workbooks(&data)? {
+    let data = Columns::new(&restored, selection.sheet, selection.fields.iter().copied())?.range(selection.rows.iter().copied(), Cell::to_data)?;
+    workbooks(&data)?.into_iter().for_each(|native| {
         assert_eq!(native.get_value((3, 1)), Some(&Data::from("C-05")));
         assert_eq!(native.get_value((3, 4)), Some(&Data::from(INSPECTOR_NOTE)));
         assert_eq!(native.get_value((3, 5)).and_then(calamine::DataType::as_f64), Some(1620.0));
         assert_eq!(native.get_value((4, 5)).and_then(calamine::DataType::as_f64), Some(1360.0));
-    }
+    });
     assert_eq!(analytical_rows(&selection)?, [(CANAL, 405.0, 1620.0), (YARD, 680.0, 1360.0)]);
     Ok(())
 }

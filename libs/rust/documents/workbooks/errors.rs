@@ -56,8 +56,6 @@ pub enum WorkbooksError {
     Calculation { at: ironcalc_base::expressions::types::CellReferenceIndex, reason: String },
 }
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
 #[derive(Debug, thiserror::Error)]
 pub enum RowError<E> {
     #[error("cannot obtain source data for worksheet row {row}")]

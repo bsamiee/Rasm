@@ -33,13 +33,14 @@ fn text(value: &str) -> LiteralValue { LiteralValue::Text(value.to_owned()) }
 
 fn choices<const N: usize>(values: [&str; N]) -> LiteralValue { LiteralValue::Array(values.into_iter().map(|value| vec![text(value)]).collect()) }
 
+fn statuses(urgent: &str) -> FieldKind { FieldKind::Select([("Urgent".to_owned(), urgent.to_owned()), ("Backlog".to_owned(), "Backlog".to_owned())].into()) }
+
 fn jobs() -> Result<Workspace, Failure> {
-    let statuses = ["Urgent", "Backlog"].map(|key| (key.to_owned(), key.to_owned())).into();
     let labels = ["Inspection", "Supplies"].map(|key| (key.to_owned(), key.to_owned())).into();
     let teams = ["North", "South"].map(|key| (key.to_owned(), key.to_owned())).into();
     let jobs = Sheet::new("Jobs", [
         (SUMMARY, Field::new("Summary", FieldKind::Text)),
-        (STATUS, Field::new("Status", FieldKind::Select(statuses))),
+        (STATUS, Field::new("Status", statuses("Urgent"))),
         (EFFORT, Field::new("Hours", FieldKind::Integer)),
         (LABELS, Field::new("Labels", FieldKind::MultiSelect(labels))),
         (TEAMS, Field::new("Teams", FieldKind::MultiSelect(teams))),
@@ -76,8 +77,7 @@ fn relabeling_choices_preserves_ids_and_updates_linked_displays() -> Result<(), 
     workspace.revise(|snapshot| {
         let sheet = &mut snapshot.books[&WORKBOOK].sheets[&JOBS];
         sheet.primary = Some(SUMMARY);
-        let FieldKind::Select(choices) = &mut sheet.fields[&STATUS].kind else { return };
-        choices["Urgent"] = "Critical".to_owned();
+        sheet.fields[&STATUS].kind = statuses("Critical");
     })?;
     assert_eq!(workspace.value(FIRST, STATUS)?, &text("Urgent"));
     assert_eq!(workspace.display(EXTERNAL, JOB_STATUSES, " / ")?, "Critical / Critical");
@@ -93,7 +93,7 @@ fn filter_orders_mixed_numbers_without_converting_wide_integers_and_short_circui
         Filter::Not(Box::new(Filter::Compare { field: STATUS, comparison: Comparison::Equal, value: text("Backlog") })),
     ]);
     let saved = serde_json::to_vec(&filter)?;
-    let restored = serde_json::from_slice::<Filter>(&saved)?;
+    let restored = crate::fixtures::decode::<Filter>(&saved)?;
     assert_eq!(restored.fields().collect::<Vec<_>>(), [EFFORT, STATUS]);
     assert_eq!(restored.try_matches(|input| (input == Input::Candidate(EFFORT)).then_some(&number).ok_or(input)), Ok(true));
     assert_eq!(restored.try_matches(|input| (input == Input::Candidate(EFFORT)).then_some(&LiteralValue::Empty).ok_or(input)), Err(Input::Candidate(STATUS)));
@@ -123,7 +123,7 @@ fn persisted_view_sorts_by_option_order_then_effort_and_keeps_manual_ties() -> R
         fields: Some(vec![SUMMARY, STATUS]),
         ..View::default()
     };
-    let view = serde_json::from_slice::<View>(&serde_json::to_vec(&view)?)?;
+    let view = crate::fixtures::decode::<View>(&serde_json::to_vec(&view)?)?;
     workspace.revise(|snapshot| snapshot.books[&WORKBOOK].sheets[&JOBS].fields[&STATUS].name = "Queue".to_owned())?;
     let selection = view.select(&workspace, JOBS)?;
     assert_eq!(selection.fields, [SUMMARY, STATUS]);
@@ -167,7 +167,7 @@ fn selected_ids_use_candidate_order_and_enforce_sheet_ownership() -> Result<(), 
     let view = View::default();
     let selection = view.select_from(&workspace, JOBS, [FIRST, SECOND, FIRST, FOURTH])?;
     assert_eq!(selection.rows, [FIRST, SECOND, FOURTH]);
-    assert_matches!(view.select_from(&workspace, JOBS, [FIRST, EXTERNAL]), Err(ModelError::WrongSheet { record: EXTERNAL, sheet: JOBS }));
+    assert_matches!(view.select_from(&workspace, JOBS, [FIRST, EXTERNAL]), Err(ModelError::WrongSheet { record: EXTERNAL, sheet: JOBS, actual: REQUESTS }));
     Ok(())
 }
 
@@ -188,19 +188,19 @@ fn link_fields_can_be_projected_and_require_a_lookup_for_scalar_sorting() -> Res
     let view = View { fields: Some(vec![RELATED]), ..View::default() };
     assert_eq!(view.select(&workspace, REQUESTS)?.fields, [RELATED]);
     let sort = View { sort: vec![Sort { field: RELATED, descending: false, blanks_first: false }], ..view };
-    assert_matches!(sort.select_from(&workspace, REQUESTS, []), Err(ModelError::Link(RELATED)));
+    assert_matches!(sort.select_from(&workspace, REQUESTS, []), Err(ModelError::Field { field: RELATED, reason: rasm_workbooks::FieldViolation::ExpectedScalar }));
     let linked = Link::Forward(RELATED).into();
-    let view = View { sort: vec![Sort { field: EFFORT, descending: true, blanks_first: true }], ..View::default() };
-    let selection = view.select_related(&workspace, EXTERNAL, &linked)?;
+    let ranked = View { sort: vec![Sort { field: EFFORT, descending: true, blanks_first: true }], ..View::default() };
+    let selection = ranked.select_related(&workspace, EXTERNAL, &linked)?;
     assert_eq!(selection.sheet, JOBS);
     assert_eq!(selection.rows, [FOURTH, FIRST]);
 
-    let view = View { group: vec![GroupBy::Members(JOB_STATUSES)], ..View::default() };
-    let summary = view.select(&workspace, REQUESTS)?;
+    let grouped = View { group: vec![GroupBy::Members(JOB_STATUSES)], ..View::default() };
+    let summary = grouped.select(&workspace, REQUESTS)?;
     assert_eq!(workspace.value(EXTERNAL, JOB_STATUSES)?, &choices(["Urgent", "Urgent"]));
     assert_eq!(summary.groups.into_iter().collect::<Vec<_>>(), [(vec![Content::Value(&text("Urgent"))], vec![EXTERNAL])]);
     workspace.edit(|edit| edit.set(FIRST, STATUS, text("Backlog")))?;
-    assert_eq!(view.select(&workspace, REQUESTS)?.groups.into_iter().collect::<Vec<_>>(), [
+    assert_eq!(grouped.select(&workspace, REQUESTS)?.groups.into_iter().collect::<Vec<_>>(), [
         (vec![Content::Value(&text("Backlog"))], vec![EXTERNAL]),
         (vec![Content::Value(&text("Urgent"))], vec![EXTERNAL]),
     ]);
@@ -219,7 +219,7 @@ fn link_membership_filters_and_groups_follow_identity_through_label_and_link_edi
     })?;
     let linked = |record| Filter::Linked { field: RELATED, record };
     let view = View { filter: Filter::Any(vec![linked(Some(FIRST)), linked(None)]), group: vec![GroupBy::Members(RELATED)], ..View::default() };
-    let view: View = serde_json::from_slice(&serde_json::to_vec(&view)?)?;
+    let view: View = crate::fixtures::decode(&serde_json::to_vec(&view)?)?;
     assert_eq!(workspace.value(FIRST, SUMMARY)?, workspace.value(SECOND, SUMMARY)?);
     let selected = view.select(&workspace, REQUESTS)?;
     assert_eq!(selected.rows, [EXTERNAL, vacant]);
@@ -239,10 +239,10 @@ fn link_membership_filters_and_groups_follow_identity_through_label_and_link_edi
     let choose_first = View { filter: linked(Some(FIRST)), ..view };
     assert_eq!(choose_first.select(&workspace, REQUESTS)?.rows, [EXTERNAL]);
     workspace.edit(|edit| edit.remove(FIRST))?;
-    assert!(choose_first.select(&workspace, REQUESTS)?.rows.is_empty());
+    assert_eq!(choose_first.select(&workspace, REQUESTS)?.rows, []);
     let empty = View::default().select_related(&workspace, vacant, &Link::Forward(RELATED).into())?;
     assert_eq!(empty.sheet, JOBS);
-    assert!(empty.rows.is_empty());
+    assert_eq!(empty.rows, []);
     Ok(())
 }
 
@@ -264,7 +264,7 @@ fn a_related_count_reacts_to_link_membership_and_rejects_an_incompatible_filter_
     assert_eq!(workspace.value(FOURTH, joined)?, &LiteralValue::Int(1));
 
     let invalid = View { filter: Filter::Linked { field: STATUS, record: None }, ..View::default() };
-    assert_matches!(invalid.select_from(&workspace, JOBS, []), Err(ModelError::ExpectedLink(STATUS)));
+    assert_matches!(invalid.select_from(&workspace, JOBS, []), Err(ModelError::Field { field: STATUS, reason: rasm_workbooks::FieldViolation::ExpectedLink }));
     Ok(())
 }
 
@@ -305,11 +305,11 @@ fn origin_dependent_predicate_powers_link_picker_and_calculated_fields_across_wo
         Filter::Not(Box::new(Filter::Compare { field: EFFORT, comparison: Comparison::Equal, value: LiteralValue::Int(0) })),
     ]);
     let view = View { filter: filter.clone(), ..View::default() };
-    assert_matches!(view.select_from(&workspace, JOBS, []), Err(ModelError::Origin(CAPACITY)));
-    assert_matches!(view.candidates(&workspace, EXTERNAL, CAPACITY), Err(ModelError::ExpectedLink(CAPACITY)));
+    assert_matches!(view.select_from(&workspace, JOBS, []), Err(ModelError::Field { field: CAPACITY, reason: rasm_workbooks::FieldViolation::OriginRequired }));
+    assert_matches!(view.candidates(&workspace, EXTERNAL, CAPACITY), Err(ModelError::Field { field: CAPACITY, reason: rasm_workbooks::FieldViolation::ExpectedLink }));
     assert_eq!(filter.inputs().collect::<Vec<_>>(), [Input::Candidate(EFFORT), Input::Origin(CAPACITY)]);
 
-    let view: View = serde_json::from_slice(&serde_json::to_vec(&view)?)?;
+    let view: View = crate::fixtures::decode(&serde_json::to_vec(&view)?)?;
     let picker = view.candidates(&workspace, EXTERNAL, RELATED)?;
     assert_eq!(picker.rows, [SECOND]);
     assert_eq!(workspace.related(EXTERNAL, &Link::Forward(RELATED).into())?, [FIRST, FOURTH]);
@@ -330,10 +330,10 @@ fn origin_dependent_predicate_powers_link_picker_and_calculated_fields_across_wo
     assert_eq!(workspace.value(EXTERNAL, totals)?.as_serial_number(), Some(7.0));
     assert!(changes.cells[&count].contains(&EXTERNAL));
 
-    let changes = workspace.edit(|edit| edit.set(EXTERNAL, CAPACITY, LiteralValue::Int(3)))?;
+    let reduced = workspace.edit(|edit| edit.set(EXTERNAL, CAPACITY, LiteralValue::Int(3)))?;
     assert_eq!(workspace.value(EXTERNAL, count)?, &LiteralValue::Int(1));
     assert_eq!(workspace.value(EXTERNAL, totals)?.as_serial_number(), Some(3.0));
-    assert!(changes.cells[&totals].contains(&EXTERNAL));
+    assert!(reduced.cells[&totals].contains(&EXTERNAL));
     assert_eq!(workspace.related(EXTERNAL, &relation)?, [FOURTH]);
     Ok(())
 }

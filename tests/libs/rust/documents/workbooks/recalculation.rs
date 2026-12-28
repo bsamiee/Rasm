@@ -51,7 +51,7 @@ fn scrolling_prioritizes_the_new_view_without_restarting_the_schedule_on_each_ti
     assert_eq!(initial.1, [(18, 3, 18, 3)]);
     assert_eq!(initial.2, [first]);
     assert_eq!(scrolled.1, [(18, 6, 18, 6)]);
-    assert_eq!(scrolled.2, [second.clone()]);
+    assert_eq!(scrolled.2, core::slice::from_ref(&second));
     assert_eq!(value, &Some(LiteralValue::Number(36.0)));
     assert_eq!(pending.as_slice(), []);
     assert_eq!(paint.as_slice(), [second]);
@@ -89,8 +89,8 @@ fn dropping_a_suspended_consumer_keeps_installed_work_and_releases_the_grid_for_
         let requests = pin!(StreamExt::chain(StreamExt::then(ticks, async |()| (cell(7), EvaluationStop::after(Duration::ZERO))), stream::pending()));
         let mut frames = pin!(grid.recalculate(RecalcJobOptions::default(), requests, |frame| frame.report.phase)?);
         assert_eq!(collect(StreamExt::take(frames.as_mut(), 3))?, [StepPhase::Scheduling, StepPhase::Scheduling, StepPhase::Evaluating]);
-        assert_matches!(Stream::poll_next(frames.as_mut(), &mut Context::from_waker(Waker::noop())), Poll::Pending);
-    }
+        assert_matches!(Stream::poll_next(frames.as_mut(), &mut Context::from_waker(Waker::noop())), Poll::Pending)
+    };
     assert_eq!(grid.engine().get_cell_value("Dashboard", 19, 7), Some(LiteralValue::Number(36.0)));
     grid.engine_mut().set_cell_value("Dashboard", 1, 1, LiteralValue::Number(6.0))?;
     grid.engine_mut().evaluate_all()?;
@@ -118,7 +118,7 @@ fn invalid_viewport_ends_the_job_before_the_engine_converts_one_based_ranges() -
     let mut grid = dashboard()?;
     let requests = stream::iter([(RangeAddress { start_row: 0, ..cell(4) }, EvaluationStop::none()), (cell(7), EvaluationStop::none())]);
     let frames = grid.recalculate(RecalcJobOptions::default(), requests, |frame| frame.report.phase)?;
-    assert_matches!(&block_on(StreamExt::collect::<Vec<_>>(frames))[..], [Err(FrameError::Address(SheetAddressError::ZeroIndex))]);
+    assert_matches!(block_on(StreamExt::collect::<Vec<_>>(frames)), deref!([Err(FrameError::Address(SheetAddressError::ZeroIndex))]));
     assert_eq!(grid.engine_mut().evaluate_cell("Dashboard", 19, 7)?, Some(LiteralValue::Number(36.0)));
     Ok(())
 }

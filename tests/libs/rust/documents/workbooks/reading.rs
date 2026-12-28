@@ -221,9 +221,9 @@ fn numeric_text_integer_floats_and_wide_targets_are_exact() -> Result<(), Failur
     let decoded = records::<(u32, i128, u128)>(sheet, Headers::None)?.next().transpose()?;
     assert_eq!(decoded, Some((4, (u32::MAX, -9_223_372_036_854_775_809, 1_u128 << 127))));
 
-    let sheet = grid((4, 7), [[Data::Float(-0.0), Data::Float(19.0)]])?;
-    let decoded = records::<(f64, Data)>(sheet, Headers::None)?.next().transpose()?;
-    assert_matches!(decoded, Some((4, (zero, Data::Float(19.0)))) if zero.is_sign_negative());
+    let floats = grid((4, 7), [[Data::Float(-0.0), Data::Float(19.0)]])?;
+    let pair = records::<(f64, Data)>(floats, Headers::None)?.next().transpose()?;
+    assert_matches!(pair, Some((4, (zero, Data::Float(19.0)))) if zero.is_sign_negative());
     Ok(())
 }
 
@@ -234,11 +234,11 @@ fn float_record_fields_refuse_unrepresentable_integers_and_exponents() -> Result
     assert_matches!(values.next(), Some(Err(WorkbooksError::Record { row: 1, column: Some(2), .. })));
     assert_eq!(values.next().transpose()?, Some((2, (9_007_199_254_740_992.0,))));
 
-    let sheet = grid((3, 2), [[Data::Float(f64::MAX)], [Data::Float(f64::MIN_POSITIVE)], [Data::Float(0.1)]])?;
-    let mut values = records::<(f32,)>(sheet, Headers::None)?;
-    assert_matches!(values.next(), Some(Err(WorkbooksError::Record { row: 3, column: Some(2), .. })));
-    assert_matches!(values.next(), Some(Err(WorkbooksError::Record { row: 4, column: Some(2), .. })));
-    assert_eq!(values.next().transpose()?, Some((5, (0.1,))));
+    let numbers = grid((3, 2), [[Data::Float(f64::MAX)], [Data::Float(f64::MIN_POSITIVE)], [Data::Float(0.1)]])?;
+    let mut narrowed = records::<(f32,)>(numbers, Headers::None)?;
+    assert_matches!(narrowed.next(), Some(Err(WorkbooksError::Record { row: 3, column: Some(2), .. })));
+    assert_matches!(narrowed.next(), Some(Err(WorkbooksError::Record { row: 4, column: Some(2), .. })));
+    assert_eq!(narrowed.next().transpose()?, Some((5, (0.1,))));
     Ok(())
 }
 
@@ -268,26 +268,28 @@ fn excel_tables_decode_using_metadata_with_or_without_visible_headers(#[case] he
     let mut book = Workbook::new();
     let top = 8;
     let row = top + u32::from(header_row);
-    let sheet = book.add_worksheet();
-    sheet.set_name("Inventory")?.write(row, 5, "bracket")?.write(row, 6, 2)?;
-    sheet.add_table(top, 5, row + 1, 6, &Table::new().set_name("Stock").set_header_row(header_row).set_columns(&[TableColumn::new().set_header("Item"), TableColumn::new().set_header("Count")]))?;
-    let Sheets::Xlsx(mut book) = open(book.save_to_buffer()?, None)? else {
-        return Err(Location::caller().into());
-    };
+    let input = book.add_worksheet();
+    input.set_name("Inventory")?.write(row, 5, "bracket")?.write(row, 6, 2)?;
+    input.add_table(top, 5, row + 1, 6, &Table::new().set_name("Stock").set_header_row(header_row).set_columns(&[TableColumn::new().set_header("Item"), TableColumn::new().set_header("Count")]))?;
+    let mut book = match open(book.save_to_buffer()?, None)? {
+        Sheets::Xlsx(workbook) => Some(workbook),
+        _ => None,
+    }
+    .ok_or(Location::caller())?;
     book.load_tables().map_err(calamine::Error::from)?;
-    let table = book.table_by_name("Stock").map_err(calamine::Error::from)?;
-    let mut rows = table_records::<(Option<u16>, Option<String>)>(table, Some(&[" Count ", "Item"]))?;
+    let stock = book.table_by_name("Stock").map_err(calamine::Error::from)?;
+    let mut rows = table_records::<(Option<u16>, Option<String>)>(stock, Some(&[" Count ", "Item"]))?;
     assert_eq!(rows.next().transpose()?, Some((row, (Some(2), Some("bracket".to_owned())))));
     assert_eq!(rows.next().transpose()?, Some((row + 1, (None, None))));
     assert_matches!(rows.next(), None);
 
-    let table = book.table_by_name("Stock").map_err(calamine::Error::from)?;
-    assert_matches!(table_records::<Vec<Data>>(table, Some(&["Unavailable"])).err(),
+    let missing = book.table_by_name("Stock").map_err(calamine::Error::from)?;
+    assert_matches!(table_records::<Vec<Data>>(missing, Some(&["Unavailable"])).err(),
         Some(WorkbooksError::TableHeader { table, sheet, source: HeaderError::Missing(label) })
         if table == "Stock" && sheet == "Inventory" && label == "Unavailable");
 
-    let table = book.table_by_name("Stock").map_err(calamine::Error::from)?;
-    assert_matches!(table_records::<Vec<Data>>(table, Some(&["Count", " Count "])).err(),
+    let duplicate = book.table_by_name("Stock").map_err(calamine::Error::from)?;
+    assert_matches!(table_records::<Vec<Data>>(duplicate, Some(&["Count", " Count "])).err(),
         Some(WorkbooksError::TableHeader { table, sheet, source: HeaderError::Duplicate { name, column: 1 } })
         if table == "Stock" && sheet == "Inventory" && name == "Count");
     Ok(())

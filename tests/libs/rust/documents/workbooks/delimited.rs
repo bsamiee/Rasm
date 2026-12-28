@@ -118,8 +118,8 @@ fn rows_streams_a_sorted_workbook_view_with_distinct_date_and_clock_values() -> 
     let mut workspace = Workspace::new([(WorkbookId(Uuid::from_u128(6)), book)])?;
     let visit = |day, hour, minute| {
         let day = NaiveDate::from_ymd_opt(2026, 12, day).ok_or(Location::caller())?;
-        let time = NaiveTime::from_hms_opt(hour, minute, 0).ok_or(Location::caller())?;
-        Ok::<_, Failure>([LiteralValue::Date(day), LiteralValue::Time(time)])
+        let start = NaiveTime::from_hms_opt(hour, minute, 0).ok_or(Location::caller())?;
+        Ok::<_, Failure>([LiteralValue::Date(day), LiteralValue::Time(start)])
     };
     let [later, earlier] = [visit(16, 12, 0)?, visit(15, 8, 15)?];
     workspace.edit(|edit| {
@@ -145,10 +145,10 @@ fn rows_streams_a_sorted_workbook_view_with_distinct_date_and_clock_values() -> 
 fn rows_reports_a_source_failure_without_reading_ahead_and_can_resume_output() -> Result<(), Failure> {
     let initial = [DataRef::SharedString("record"), DataRef::Int(12)];
     let recovered = [DataRef::SharedString("recovered"), DataRef::Int(15)];
-    let mut source = [Ok(&initial), Err("source unavailable"), Ok(&recovered)].into_iter();
+    let mut source = [Ok(&initial), Err(std::io::ErrorKind::Interrupted), Ok(&recovered)].into_iter();
     let mut bytes = Vec::new();
     let mut writer = Writer::from_writer(&mut bytes);
-    assert_matches!(rows(&mut writer, (41, 3), source.by_ref()), Err(RowError::Source { row: 42, source: "source unavailable" }));
+    assert_matches!(rows(&mut writer, (41, 3), source.by_ref()), Err(RowError::Source { row: 42, source: std::io::ErrorKind::Interrupted }));
     assert_matches!(rows(&mut writer, (42, 3), source), Ok(Some(area)) if area == Dimensions::new((42, 3), (42, 4)));
     writer.flush()?;
     drop(writer);
@@ -177,6 +177,6 @@ fn empty_input_and_ranges_emit_no_records() -> Result<(), Failure> {
     let mut bytes = Vec::new();
     write(&mut Writer::from_writer(&mut bytes), &range)?;
     assert_eq!(range, Range::empty());
-    assert!(bytes.is_empty());
+    assert_eq!(bytes, b"");
     Ok(())
 }

@@ -1,8 +1,8 @@
 use core::assert_matches;
 use core::panic::Location;
-use std::io::{Cursor, Write};
+use std::io::{Cursor, Write as _};
 
-use calamine::{DataRef, Dimensions, ExcelDateTime, ExcelDateTimeType, Reader, XlsxError};
+use calamine::{DataRef, Dimensions, ExcelDateTime, ExcelDateTimeType, Reader as _, XlsxError};
 use rasm_workbooks::WorkbooksError;
 use rasm_workbooks::reading::{cells, open};
 use rstest::rstest;
