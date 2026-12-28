@@ -89,8 +89,10 @@ internal sealed record CellValue(Option<IComparable> Order, Option<string> Text)
     }
 }
 
-internal sealed record Table<T>(CollectionView<T> Collection, CollectionRows<T> Rows, Interaction.Choose Choice) : View.Component where T : notnull {
+internal sealed record Table<T>(CollectionView<T> Collection, CollectionRows<T> Rows,
+    Seq<Column<T>> Fields, Seq<(Column<T> Column, ColumnLayout Layout)> Shown) : View.Component where T : notnull {
     private static readonly Key s_sharedColumns = new Key.Named(nameof(Table<>) + nameof(CollectionView<>.Columns));
+    private readonly HashMap<Key, (int Index, ListSortDirection Direction)> _ranks = Keyed.Index(Collection.Sorts.Map(static (entry, index) => (entry.Column, (index, entry.Direction))));
 
     private Option<Bound<HashMap<Key, float>>> Sized
         => Collection.Sized || Collection.Layout.Map(layout => layout.Sized(Collection.Unfolding(new Key.Named(nameof(SessionLayout.Sized)))));
@@ -99,26 +101,26 @@ internal sealed record Table<T>(CollectionView<T> Collection, CollectionRows<T> 
 
     public override View Build(BuildContext context) {
         CultureInfo culture = context.Format.Culture;
-        Seq<(Column<T> Column, ColumnLayout Layout)> shown = Collection.Shown;
+        Interaction.Choose choice = Collection.Chooser(Rows) with { Highlighted = toHashSet(Collection.Hover.ToSeq()) };
         HashMap<Key, float> widths = Widths;
         Tracks tracks = new((Collection.Numbered ? Seq(Sizing.Content) : [])
-            + shown.Map(held => widths.Find(held.Column.Key).Bind(static width => StyleLength.Validated(width).ToOption())
+            + Shown.Map(held => widths.Find(held.Column.Key).Bind(static width => StyleLength.Validated(width).ToOption())
                 .Map<Sizing>(width => new Sizing.Fixed(width) { Min = held.Column.Width.Min, Max = held.Column.Width.Max }).IfNone(held.Column.Width))) {
             Shared = Collection.Key.Map(s_sharedColumns.Under).IfNone(s_sharedColumns),
         };
         int footer = Rows.Keys.Count + 1;
-        bool foots = shown.Exists(static held => held.Column.Footer.IsSome);
+        bool foots = Shown.Exists(static held => held.Column.Footer.IsSome);
         int offset = Collection.Numbered ? 1 : 0;
         Func<Option<int>, View> number = LineNumbers.Of(Collection.Numbered ? Rows.Keys.Count : 0, culture);
         return new Scroll(PhysicalAxis.Horizontal, new Flex(PhysicalAxis.Vertical, [
             Header(),
             Divider(PhysicalAxis.Vertical),
             Collection.Arriving(Rows, culture, Body),
-            .. foots ? Seq(Divider(PhysicalAxis.Vertical), Ruled(footer, shown.Map<View>((held, index) => Framed(held,
+            .. foots ? Seq(Divider(PhysicalAxis.Vertical), Ruled(footer, Shown.Map<View>((held, index) => Framed(held,
                 held.Column.Footer.Map(draw => draw(Rows.Found)).IfNone(Empty), AccessibilityRole.GridCell, footer, index + offset)))) : [],
         ]) {
-            Accessibility = Collection.CollectionSpeech(Choice, Collection.Hierarchical ? AccessibilityRole.Tree : AccessibilityRole.Grid, PhysicalAxis.Vertical) with {
-                Grid = new AccessibilityGrid { RowCount = foots ? footer + 1 : footer, ColumnCount = shown.Count + offset },
+            Accessibility = Collection.CollectionSpeech(choice, Collection.Hierarchical ? AccessibilityRole.Tree : AccessibilityRole.Grid, PhysicalAxis.Vertical) with {
+                Grid = new AccessibilityGrid { RowCount = foots ? footer + 1 : footer, ColumnCount = Shown.Count + offset },
             },
         }.Grown()) { Style = ElementStyle.None with { States = [StyleState.Borderless] } }.Grown();
 
@@ -134,19 +136,19 @@ internal sealed record Table<T>(CollectionView<T> Collection, CollectionRows<T> 
         };
 
         View Header() {
-            Seq<Key> visible = shown.Map(static held => held.Column.Key).Strict();
+            Seq<Key> visible = Shown.Map(static held => held.Column.Key).Strict();
             return Collection.Sort.IsNone && Collection.ColumnLayouts.IsNone ? Heads(static (cell, _) => cell)
-                : new Opening(new Interaction.Choose(visible, Sorting(context, shown)) {
+                : new Opening(new Interaction.Choose(visible, Sorting(context)) {
                     Order = Collection.ColumnLayouts.Map(layout => (layout with { Value = layout.Value.IfNone([]) }).Focused<Seq<Key>>(
                         _ => visible,
-                        (placed, order) => Keyed.Reordered(CollectionView<T>.Placed(placed, Collection.Fields), static held => held.Column, toHashSet(visible), order))),
-                    Pinned = toHashSet(shown.Filter(static held => held.Layout.Pinned).Map(static held => held.Column.Key)),
+                        (placed, order) => Keyed.Reordered(Placed(placed, Fields), static held => held.Column, toHashSet(visible), order))),
+                    Pinned = toHashSet(Shown.Filter(static held => held.Layout.Pinned).Map(static held => held.Column.Key)),
                 }.Drawn(Heads), () => Menu(culture)) { Trigger = new Trigger.Secondary(), Width = Sizing.Fill };
 
-            Grid Heads(Func<View, Key, View> member) => Ruled(0, shown.Map((held, index) => member(Head(context, held, index + offset), held.Column.Key)));
+            Grid Heads(Func<View, Key, View> member) => Ruled(0, Shown.Map((held, index) => member(Head(context, held, index + offset), held.Column.Key)));
         }
 
-        View Body() => new Scroll(PhysicalAxis.Vertical, Choice.Drawn(member => Collection.Windowed(Rows, culture,
+        View Body() => new Scroll(PhysicalAxis.Vertical, choice.Drawn(member => Collection.Windowed(Rows, culture,
             (row, _) => member(Line(row), row.Key), (_, _) => context.Theme.Control, context.Theme.Control) with {
             Anchor = Selection.Of(Collection.Chosen).Lead,
         }) with { Accessibility = AccessibilityProperties.Empty }) { KeepsEnd = Collection.Follows, Behavior = Collection.Transfers(Rows) }.Grown();
@@ -156,7 +158,7 @@ internal sealed record Table<T>(CollectionView<T> Collection, CollectionRows<T> 
             ItemViews<T> item = new(Collection, Rows, row, culture);
             Option<string> name = row.Item.Index.Texts.Head;
             Seq<View> lead = Collection.Hierarchical ? row.Indented(key => Collection.Toggling(key).Filter(_ => Collection.Asked.Terms.IsEmpty), name) : [];
-            Grid cells = new(tracks, [Gutter(index) + shown.Map<View>((held, column) => {
+            Grid cells = new(tracks, [Gutter(index) + Shown.Map<View>((held, column) => {
                 View cell = Cell(held.Column, item, culture);
                 return Framed(held, column is 0 && !lead.IsEmpty ? new Flex(PhysicalAxis.Horizontal, lead.Add(cell)) : cell,
                     Collection.Hierarchical ? None : Some(AccessibilityRole.GridCell), index, column + offset, row.Item.Match.Filter(_ => column is 0).Map(static match => match.Meter));
@@ -207,7 +209,7 @@ internal sealed record Table<T>(CollectionView<T> Collection, CollectionRows<T> 
     // --- [HEADER]
 
     private Layers Head(BuildContext context, (Column<T> Column, ColumnLayout Layout) held, int colIndex)
-        => Framed(held, Rank(held.Column.Key).Match(
+        => Framed(held, _ranks.Find(held.Column.Key).Match(
             Some: entry => new Flex(PhysicalAxis.Horizontal, Seq(held.Column.Header, new Layers { Style = new(StyleRole.Sorter) { States = Direction(entry.Direction) } })
                 + (Collection.Sorts.Count > 1 ? Seq(CommandAppearance.Badge(context.Format.Culture.Figure(entry.Index + 1))) : [])),
             None: () => held.Column.Header), AccessibilityRole.GridCell, rowIndex: 0, colIndex, Resizing(context, held.Column));
@@ -230,8 +232,8 @@ internal sealed record Table<T>(CollectionView<T> Collection, CollectionRows<T> 
            };
 
     private Flex Menu(CultureInfo culture)
-        => new(PhysicalAxis.Vertical, Collection.Fields.Map(View (column) => {
-            Option<ListSortDirection> sorted = Rank(column.Key).Map(static rank => rank.Direction);
+        => new(PhysicalAxis.Vertical, Fields.Map(View (column) => {
+            Option<ListSortDirection> sorted = _ranks.Find(column.Key).Map(static rank => rank.Direction);
             return new Flex(PhysicalAxis.Horizontal, [
                 .. Collection.Sort.Filter(_ => column.Sortable).Map<View>(sort => Buttons.Pressable([], sort.Settable
                     ? Some<Interaction>(new Interaction.Press(_ => sort.Edited(new Edit<Seq<(Key Column, ListSortDirection Direction)>>(
@@ -264,27 +266,28 @@ internal sealed record Table<T>(CollectionView<T> Collection, CollectionRows<T> 
 
     // --- [ARRANGEMENT]
 
-    private Bound<Selection> Sorting(BuildContext context, Seq<(Column<T> Column, ColumnLayout Layout)> shown) {
+    private Bound<Selection> Sorting(BuildContext context) {
         Seq<(Key Column, ListSortDirection Direction)> sorts = Collection.Sorts;
-        HashSet<Key> sortable = toHashSet(shown.Filter(static held => held.Column.Sortable).Map(static held => held.Column.Key));
+        HashSet<Key> sortable = toHashSet(Shown.Filter(static held => held.Column.Sortable).Map(static held => held.Column.Key));
         Selection selected = new Selection.Many(sorts.Map(static entry => entry.Column)) { Anchor = sorts.Head.Map(static entry => entry.Column) };
-        return new(new Key.Path(shown.Map(static held => held.Column.Key)), context.Format.Listed(shown.Map(static held => held.Column.Name)),
+        return new(new Key.Path(Shown.Map(static held => held.Column.Key)), context.Format.Listed(Shown.Map(static held => held.Column.Name)),
             Some(selected), edit => Collection.Sort.Filter(_ => edit.Phase == EditPhase.Commit).Map(sort => IO.lift(edit.Change(selected))
                 .Bind(next => next.Lead.ForAll(sortable.Contains) ? sort.Write(EditPhase.Commit, Ranked(sorts, next, sortable)) : unitIO)).IfNone(unitIO)) {
             Settable = Collection.Sort.Exists(static sort => sort.Settable),
         };
     }
 
+    internal static Seq<ColumnLayout> Placed(Seq<ColumnLayout> stated, Seq<Column<T>> fields)
+        => toSeq(stated.IntersectBy(fields.Map(static column => column.Key), static held => held.Column)
+            .UnionBy(fields.Map(static column => new ColumnLayout(column.Key)), static held => held.Column));
+
     private Bound<bool> Flag(Bound<Seq<ColumnLayout>> layout, Column<T> column, Func<ColumnLayout, bool> read, Func<ColumnLayout, bool, ColumnLayout> write)
         => (layout with { Value = layout.Value.IfNone([]) }).Focused<bool>(
             placed => read(placed.Find(held => held.Column == column.Key).IfNone(() => new ColumnLayout(column.Key))),
-            (placed, value) => CollectionView<T>.Placed(placed, Collection.Fields).Map(held => held.Column == column.Key ? write(held, value) : held)) with {
+            (placed, value) => Placed(placed, Fields).Map(held => held.Column == column.Key ? write(held, value) : held)) with {
             Key = column.Key,
             Name = column.Name,
         };
-
-    private Option<(int Index, ListSortDirection Direction)> Rank(Key key)
-        => Collection.Sorts.Map(static (entry, index) => (entry.Column, Index: index, entry.Direction)).Find(held => held.Column == key).Map(static held => (held.Index, held.Direction));
 
     private static HashSet<StyleState> Direction(ListSortDirection direction)
         => direction switch {
@@ -300,11 +303,9 @@ internal sealed record Table<T>(CollectionView<T> Collection, CollectionRows<T> 
             },
             None: () => sorts.Add((key, ListSortDirection.Ascending)));
 
-    private static Seq<(Key Column, ListSortDirection Direction)> Ranked(Seq<(Key Column, ListSortDirection Direction)> sorts, Selection next, HashSet<Key> visible) {
-        HashMap<Key, ListSortDirection> directions = Keyed.Index(sorts);
-        return next.Ordered.Filter(visible.Contains).Strict() switch {
+    private Seq<(Key Column, ListSortDirection Direction)> Ranked(Seq<(Key Column, ListSortDirection Direction)> sorts, Selection next, HashSet<Key> visible)
+        => next.Ordered.Filter(visible.Contains).Strict() switch {
             [var only] when next.Lead == Some(only) => sorts.ForAll(entry => entry.Column == only) ? Cycled(sorts, only) : [(only, ListSortDirection.Ascending)],
-            var held => held.Map(key => (key, directions.Find(key).IfNone(ListSortDirection.Ascending))),
+            var held => held.Map(key => (key, _ranks.Find(key).Map(static rank => rank.Direction).IfNone(ListSortDirection.Ascending))),
         };
-    }
 }

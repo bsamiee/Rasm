@@ -133,6 +133,12 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
     private (View Drawn, Option<IO<Unit>> First) Populated(BuildContext context) {
         CultureInfo culture = context.Format.Culture;
         bool tabled = Arrangement is Arrangement.Table;
+        Seq<Column<T>> fields = tabled ? Fields : [];
+        HashMap<Key, Column<T>> byKey = tabled ? Keyed.Index(fields.Map(static column => (column.Key, column))) : [];
+        Seq<(Column<T> Column, ColumnLayout Layout)> shown = tabled
+            ? toSeq(Table<T>.Placed(ColumnLayouts.Bind(static layout => layout.Value).IfNone([]), fields)
+                .Filter(static layout => !layout.Hidden).Map(layout => (Column: byKey[layout.Column], Layout: layout))
+                .OrderByDescending(static held => held.Layout.Pinned)).Strict() : [];
         CollectionRows<T> rows = context.Remembered(new CollectionContents<T>(Face, Identity, Holds, Arrangement is Arrangement.Tabs ? Search.Everything : Asked, context.Format) {
             Indexed = Indexed,
             Matched = Matched,
@@ -140,8 +146,8 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
             ScopeDescendants = ScopeDescendants,
             Grouped = tabled || Arrangement is Arrangement.List or Arrangement.Form or Arrangement.Gallery or Arrangement.Sheets ? Grouped : None,
             Unfolded = Unfolded,
-            Columns = tabled ? Shown.Map(static held => held.Column).Strict() : [],
-            Sorts = tabled ? Sorts.Choose(sort => Fields.Find(column => column.Key == sort.Column).Map(column => (Column: column, sort.Direction))).Strict() : [],
+            Columns = tabled ? shown.Map(static held => held.Column).Strict() : [],
+            Sorts = tabled ? Sorts.Choose(sort => byKey.Find(sort.Column).Map(column => (Column: column, sort.Direction))).Strict() : [],
             Items = Current,
         }, static contents => contents.Rowed());
         return (tabled ? Drawn() : Arriving(rows, culture, Drawn), Keyed.First(rows.Keys, Activating(rows.Find), Chosen));
@@ -175,7 +181,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
                     Activated = Activating(rows.Find),
                 },
                 None: () => Segmented(rows, culture, static item => item.Faced())),
-            Arrangement.Table => new Table<T>(this, rows, Chooser(rows) with { Highlighted = toHashSet(Hover.ToSeq()) }).Grown(),
+            Arrangement.Table => new Table<T>(this, rows, fields, shown).Grown(),
         };
     }
 
@@ -197,7 +203,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
 
     // --- [COLUMNS]
 
-    internal Seq<Column<T>> Fields
+    private Seq<Column<T>> Fields
         => Columns.IfNone(static () => {
             return Group.Derived<T>().Bind(static group => group.Rows).Bind(Leaves).Map(static leaf => new Column<T>(leaf)).Strict();
 
@@ -210,19 +216,6 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
         });
 
     internal Seq<(Key Column, ListSortDirection Direction)> Sorts => Sort.Bind(static sort => sort.Value).IfNone([]);
-
-    internal Seq<(Column<T> Column, ColumnLayout Layout)> Shown {
-        get {
-            Seq<Column<T>> fields = Fields;
-            return toSeq(Placed(ColumnLayouts.Bind(static layout => layout.Value).IfNone([]), fields).Filter(static layout => !layout.Hidden)
-                .Choose(layout => fields.Find(column => column.Key == layout.Column).Map(column => (Column: column, Layout: layout)))
-                .OrderByDescending(static held => held.Layout.Pinned)).Strict();
-        }
-    }
-
-    internal static Seq<ColumnLayout> Placed(Seq<ColumnLayout> stated, Seq<Column<T>> fields)
-        => toSeq(stated.Filter(held => fields.Exists(column => column.Key == held.Column))
-            .UnionBy(fields.Map(static column => new ColumnLayout(column.Key)), static held => held.Column));
 
     // --- [LINES]
 
