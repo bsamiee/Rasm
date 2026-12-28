@@ -28,8 +28,6 @@ constant imaging_relief_domain* constant domain [[buffer(1)]];
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-namespace {
-
 struct Member {
     float value;
     uint element;
@@ -109,6 +107,8 @@ template <uint Count>
 struct Moments {
     uint sums[Count][2];
 };
+
+namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
