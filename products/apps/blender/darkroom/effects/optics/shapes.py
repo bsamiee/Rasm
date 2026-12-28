@@ -45,7 +45,7 @@ from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, s
 from rasm.nodes.groups.functions import GroupFunction, node_group
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.sockets import Fixed, PanelToggle
-from rasm.nodes.settings.ramps import ColorRamp
+from rasm.nodes.settings.curves import ColorRamp
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit

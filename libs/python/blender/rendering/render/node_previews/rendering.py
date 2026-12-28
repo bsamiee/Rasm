@@ -22,9 +22,8 @@ from rasm.materials.overrides import Clay
 from rasm.nodes.expressions.values import Expr
 from rasm.nodes.groups.graphs import Graph
 from rasm.nodes.trees.editing import active_output, group_tree, new_node, set_group_tree, tree_of
-from rasm.nodes.trees.links import endpoints, new_link
+from rasm.nodes.trees.links import endpoints, new_link, socket_at
 from rasm.nodes.trees.reconciliation import reconcile_tree
-from rasm.nodes.trees.sockets import socket_at
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render.capture.results import intermediate
 from rasm.render.node_previews.targets import PreviewTarget, RenderKind

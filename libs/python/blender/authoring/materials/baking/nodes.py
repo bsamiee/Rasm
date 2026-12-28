@@ -29,7 +29,7 @@ from rasm.materials.surfaces.inputs import arithmetic, product
 from rasm.materials.surfaces.normals import tangent_normal
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, vector_math, vector_rotate
 from rasm.nodes.geometry.attributes import named_attribute
-from rasm.nodes.geometry.modifiers import attach_modifier
+from rasm.nodes.geometry.evaluation import attach_modifier
 from rasm.nodes.groups.definitions import group_input
 from rasm.nodes.groups.functions import node_group
 from rasm.nodes.interfaces.socket_types import base_socket

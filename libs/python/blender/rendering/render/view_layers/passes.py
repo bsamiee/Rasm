@@ -26,8 +26,7 @@ from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.groups.definitions import group_input, NodeGroup
 from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.interfaces.sockets import Socket
-from rasm.nodes.trees.links import links_of
-from rasm.nodes.trees.sockets import socket_at
+from rasm.nodes.trees.links import links_of, socket_at
 from rasm.nodes.trees.traversal import nested
 from rasm.rasters.files.cryptomatte import Matte
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason

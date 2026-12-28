@@ -17,7 +17,7 @@ from rasm.nodes.interfaces.panels import Interface, InterfacePanel
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.nodes.settings.contents import EditorSettings
 from rasm.nodes.trees.keys import Address, InterfaceItem, KeyedTree
-from rasm.nodes.trees.sockets import interface_of
+from rasm.nodes.trees.links import interface_of
 from rasm.nodes.trees.writes import applied_changes, remembered, writable_members
 from rasm.records.faults import accumulated, completed, Fault, Outcome, typed
 from rasm.records.fields import Identifier

@@ -39,8 +39,8 @@ from rasm.nodes.expressions.values import combine_xyz, Component, Expr, Input, m
 from rasm.nodes.expressions.zones import repeat_zone
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.sockets import Fixed, PanelToggle, Socket
+from rasm.nodes.settings.curves import ColorRamp, ColorStop
 from rasm.nodes.settings.images import image_texture
-from rasm.nodes.settings.ramps import ColorRamp, ColorStop
 from rasm.rasters.camera.lenses import Pupil
 from rasm.rasters.frames import Raster
 from rasm.rasters.sampling.noise import Specks

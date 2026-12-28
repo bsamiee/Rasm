@@ -41,7 +41,7 @@ from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.panels import InterfacePanel
 from rasm.nodes.trees.keys import KeyedTree
-from rasm.nodes.trees.sockets import interface_sockets
+from rasm.nodes.trees.links import interface_sockets
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.lenses import Lens

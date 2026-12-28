@@ -18,7 +18,7 @@ from rasm.nodes.expressions.conditions import menu_switch, switch
 from rasm.nodes.expressions.values import combine_color, Expr, Input, math, mix, vector_math
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.sockets import PanelToggle
-from rasm.nodes.settings.ramps import ColorRamp
+from rasm.nodes.settings.curves import ColorRamp
 from rasm.records.faults import combined, Outcome
 from rasm.records.fields import NonNegative, Unit
 

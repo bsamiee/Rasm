@@ -22,7 +22,7 @@ from rasm.materials.forming.processes import Layer, Length, Process, Stock, Surf
 from rasm.materials.forming.recipes import RECIPES
 from rasm.materials.forming.shading import surface_properties
 from rasm.nodes.expressions.values import Expr
-from rasm.nodes.trees.sockets import socket_at
+from rasm.nodes.trees.links import socket_at
 from rasm.testing.outcomes import settled
 
 # --- [FIXTURES] -------------------------------------------------------------------------

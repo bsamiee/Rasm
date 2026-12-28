@@ -37,9 +37,8 @@ from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.interfaces.sockets import value_types
 from rasm.nodes.settings.contents import EditorSettings, SocketMap
 from rasm.nodes.trees.keys import KeyedTree
-from rasm.nodes.trees.links import endpoints, links_of
+from rasm.nodes.trees.links import endpoints, links_of, socket_at
 from rasm.nodes.trees.reconciliation import reconcile_tree
-from rasm.nodes.trees.sockets import socket_at
 from rasm.rasters.color.processors import called
 from rasm.rasters.frames import Raster
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed

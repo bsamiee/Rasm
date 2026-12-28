@@ -28,7 +28,7 @@ from rasm.materials.surfaces.outputs import install_surface
 from rasm.materials.texture_maps.sets import Textured
 from rasm.materials.weathering.runoff import deposition, runoff
 from rasm.nodes.expressions.values import Input
-from rasm.nodes.geometry.modifiers import attach_modifier, run_node_tool
+from rasm.nodes.geometry.evaluation import attach_modifier, run_node_tool
 from rasm.nodes.groups.functions import node_group
 from rasm.nodes.trees.editing import tree_of
 from rasm.nodes.trees.keys import KeyedTree

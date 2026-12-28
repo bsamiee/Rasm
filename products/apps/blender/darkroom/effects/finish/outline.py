@@ -23,7 +23,7 @@ from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions.conditions import menu_switch, switch
 from rasm.nodes.expressions.values import clamp, combine_color, Expr, Input, math, mix
 from rasm.nodes.interfaces.sockets import Fixed, PanelToggle
-from rasm.nodes.settings.ramps import ColorRamp
+from rasm.nodes.settings.curves import ColorRamp
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative, Unit
 from rasm.render.view_layers.passes import CryptomatteKind, PassRequest

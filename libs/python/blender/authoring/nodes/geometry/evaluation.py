@@ -1,4 +1,4 @@
-"""Evaluate Geometry Nodes fields into detached point arrays."""
+"""Geometry Nodes run on an object, as a modifier or a tool, and fields evaluated into arrays of points."""
 
 from collections.abc import Mapping
 from contextlib import ExitStack
@@ -6,7 +6,7 @@ from functools import partial, reduce
 from itertools import count, islice, starmap
 from math import prod
 from types import MappingProxyType
-from typing import Final, Literal, overload
+from typing import Final, Literal, overload, TYPE_CHECKING
 
 import bpy
 from expression import Error, Ok, option
@@ -19,16 +19,26 @@ from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph
 from rasm.datablocks.evaluation.geometry import attribute_values
 from rasm.datablocks.ids.ownership import Persistence
+from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.structs import struct_at
+from rasm.datablocks.rna.values import Scalar, Value
+from rasm.datablocks.rna.writes import write
 from rasm.nodes.expressions.values import Expr
 from rasm.nodes.geometry.attributes import store_named_attribute, STORED_ATTRIBUTES
-from rasm.nodes.geometry.modifiers import attach_modifier
 from rasm.nodes.groups.definitions import group_input, NodeGroup
 from rasm.nodes.groups.graphs import RESULT
 from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.interfaces.socket_types import base_socket
 from rasm.nodes.interfaces.sockets import Socket
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.nodes.settings.contents import EditorSettings
+from rasm.nodes.trees.keys import KeyedTree
+from rasm.records.faults import accumulated, Fault, Outcome, Reason, typed
+from rasm.records.fields import Identifier
+from rasm.records.transactions import commit
+
+if TYPE_CHECKING:
+    from bpy.stub_internal import rna_enums
+
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -142,6 +152,57 @@ def _column(source: ArrayLike, declared: type[bpy.types.NodeSocket] | None, /) -
     return socket, plane.swapaxes(-1, -2) if len(dimensions) == 2 else plane
 
 
+def attach_modifier(
+    group: NodeGroup | bpy.types.GeometryNodeTree,
+    owner: bpy.types.Object,
+    namespace: str,
+    inputs: Mapping[Identifier, Value | bpy.types.ID | EditorSettings] = MappingProxyType({}),
+    /,
+    *,
+    name: str | None = None,
+    scope: ExitStack | None = None,
+) -> Outcome[bpy.types.NodesModifier]:
+    """Attach a Geometry Nodes modifier with values by group input key."""
+
+    def attached(resources: ExitStack, tree: bpy.types.GeometryNodeTree, /) -> Outcome[bpy.types.NodesModifier]:
+        def bound(modifier: bpy.types.NodesModifier, /) -> Outcome[bpy.types.NodesModifier]:
+            resources.callback(owner.modifiers.remove, modifier)
+            return write(modifier, {"node_group": tree}).bind(lambda _: KeyedTree.of(tree, namespace).write(modifier, inputs, scope=resources)).map(lambda _: modifier)
+
+        created = catch(owner.modifiers.new, exception=RuntimeError)(name or group.name, "NODES").map_error(partial(Fault.of, BlenderReason.REFUSED, owner))
+        return created.bind(partial(typed, bpy.types.NodesModifier, owner)).bind(bound)
+
+    def use(tree: bpy.types.NodeTree, resources: ExitStack, /) -> Outcome[bpy.types.NodesModifier]:
+        return typed(bpy.types.GeometryNodeTree, group.name, tree).bind(partial(attached, resources))
+
+    match group:
+        case bpy.types.GeometryNodeTree():
+            with ExitStack() as resources:
+                return commit(use(group, resources), resources, scope)
+        case _:
+            return group.install(namespace, use=use, scope=scope)
+
+
+def run_node_tool(
+    tree: bpy.types.GeometryNodeTree, namespace: str, inputs: Mapping[Identifier, Scalar | tuple[Scalar, ...] | bpy.types.ID], /, *, override: bpy.types.ContextTempOverride | None = None
+) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
+    """Executes a native Geometry Nodes tool using its declared or native input identifiers."""
+    identifier = tree.node_tool_idname
+    register = catch(bpy.types.WindowManager.register_node_group_operators, exception=RuntimeError)
+    return (
+        KeyedTree
+        .of(tree, namespace)
+        .inputs(inputs)
+        .bind(
+            lambda values: (
+                register()
+                .map_error(partial(Fault.of, BlenderReason.REFUSED, tree, member=identifier))
+                .bind(lambda _: call_operator(identifier, {"inputs": {key: {"value": value.name if isinstance(value, bpy.types.ID) else value} for key, value in values}}, override=override))
+            )
+        )
+    )
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["evaluate_fields"]
+__all__ = ["attach_modifier", "evaluate_fields", "run_node_tool"]

@@ -25,7 +25,7 @@ from rasm.materials.surfaces.inputs import Color
 from rasm.materials.surfaces.subdivision import subdivided
 from rasm.materials.weathering.storms import storm, Water
 from rasm.nodes.expressions.values import Expr, Input, mix
-from rasm.nodes.geometry.modifiers import attach_modifier
+from rasm.nodes.geometry.evaluation import attach_modifier
 from rasm.nodes.groups.definitions import NodeGroup
 from rasm.nodes.groups.functions import GroupFunction, node_group
 from rasm.nodes.groups.graphs import End
@@ -34,9 +34,8 @@ from rasm.nodes.interfaces.sockets import Fixed
 from rasm.nodes.trees.editing import emptied, group_tree, new_node, set_group_tree, tree_of
 from rasm.nodes.trees.insertion import insert_group
 from rasm.nodes.trees.keys import KeyedTree
-from rasm.nodes.trees.links import links_of, new_link
+from rasm.nodes.trees.links import interface_sockets, links_of, new_link, socket_at
 from rasm.nodes.trees.reconciliation import reconcile_tree
-from rasm.nodes.trees.sockets import interface_sockets, socket_at
 from rasm.nodes.trees.traversal import nested
 from rasm.records.faults import combined, completed, Fault, Outcome, Reason, typed
 from rasm.records.fields import Identifier

@@ -22,8 +22,8 @@ from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.nodes.interfaces.controls import Part, parts
-from rasm.nodes.settings.ramps import ColorRamp
-from rasm.nodes.trees.sockets import interface_sockets
+from rasm.nodes.settings.curves import ColorRamp
+from rasm.nodes.trees.links import interface_sockets
 from rasm.rasters.color.processors import called, space_processor
 from rasm.records.faults import accumulated, completed, converted_value, Outcome
 from rasm.records.transactions import commit

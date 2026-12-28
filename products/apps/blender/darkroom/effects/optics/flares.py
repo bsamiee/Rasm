@@ -31,7 +31,7 @@ from rasm.nodes.expressions.zones import repeat_zone
 from rasm.nodes.interfaces.controls import decode_controls
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.sockets import NodeInput, PanelToggle
-from rasm.nodes.settings.ramps import ColorRamp, ColorStop
+from rasm.nodes.settings.curves import ColorRamp, ColorStop
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative, Unit

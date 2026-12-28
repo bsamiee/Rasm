@@ -18,11 +18,9 @@ from rasm.datablocks.rna.writes import write
 from rasm.nodes.interfaces.items import is_zone, SocketItems
 from rasm.nodes.interfaces.panels import Side
 from rasm.nodes.settings.contents import EditorSettings, ItemSettings, NodeContent, SocketMap
-from rasm.nodes.settings.curves import CurvePoints
-from rasm.nodes.settings.ramps import ColorRamp
+from rasm.nodes.settings.curves import ColorRamp, CurvePoints
 from rasm.nodes.trees.editing import group_tree
-from rasm.nodes.trees.links import SocketAddress
-from rasm.nodes.trees.sockets import interface_of, interface_sockets, socket_index
+from rasm.nodes.trees.links import interface_of, interface_sockets, socket_index, SocketAddress
 from rasm.nodes.trees.writes import recalled
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier

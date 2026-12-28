@@ -18,8 +18,7 @@ from rasm.datablocks.rna.writes import write
 from rasm.nodes.groups.graphs import INPUTS
 from rasm.nodes.trees.editing import new_node
 from rasm.nodes.trees.keys import KeyedTree
-from rasm.nodes.trees.links import new_link
-from rasm.nodes.trees.sockets import socket_at
+from rasm.nodes.trees.links import new_link, socket_at
 from rasm.rasters.color.processors import color_space
 from rasm.rasters.files.buffers import pixels
 from rasm.rasters.files.images import ImageFile
