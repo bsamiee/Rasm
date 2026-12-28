@@ -533,7 +533,7 @@ private:
                             margins[argument.resource] = texels == 0U || decided == whole ? whole : std::max(margins[argument.resource], static_cast<std::uint32_t>(rounded));
                         });
                 });
-            const auto pictures = std::views::zip(resources_, margins | std::views::drop(1)) | std::views::filter([](const auto& row) static { return framed(std::get<0>(row)); });
+            auto pictures = std::views::zip(resources_, margins | std::views::drop(1)) | std::views::filter([](const auto& row) static { return framed(std::get<0>(row)); });
             const auto widest = std::ranges::fold_left(pictures | std::views::values, 0U, std::ranges::max);
             return widest == whole ? 0U : widest + 1U;
         };
@@ -740,8 +740,7 @@ constexpr auto whole_of(const auto& shown, const scheduling_request& request) ->
 
 auto inside_whole(const auto& shown, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     const auto whole = whole_of(shown, request);
-    return every(within("origin.x", shown.origin.x, 0.0, static_cast<double>(whole.x) - request.width),
-        within("origin.y", shown.origin.y, 0.0, static_cast<double>(whole.y) - request.height));
+    return every(within("origin.x", shown.origin.x, 0.0, static_cast<double>(whole.x) - request.width), within("origin.y", shown.origin.y, 0.0, static_cast<double>(whole.y) - request.height));
 }
 
 template <auto Planner>
