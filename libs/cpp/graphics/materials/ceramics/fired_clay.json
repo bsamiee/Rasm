@@ -462,9 +462,9 @@
                     "red": { "mixture": 0.12, "stray": 0.064 },
                     "salmon": { "mixture": 0.21, "stray": 0.09 },
                     "brown": { "mixture": 0.11 },
-                    "[4]": { "name": "buff", "clay": "limy", "second": "pipe", "mixture": 0.28, "stray": 0.12, "temperature": 54, "spread": 25, "bow": 0.21 },
-                    "[5]": { "name": "rose", "clay": "red", "second": "pipe", "mixture": 0.25, "stray": 0.1, "temperature": -36, "spread": 19, "bow": 0.17 },
-                    "[6]": { "name": "orange", "clay": "rubbing", "temperature": -61, "spread": 22, "stray": 0.12, "bow": 0.19, "second": "red", "mixture": 0.58 }
+                    "[4]": { "name": "buff", "clay": "limy", "second": "red", "mixture": 0.77, "stray": 0.062, "temperature": 54, "spread": 25, "bow": 0.21 },
+                    "[5]": { "name": "rose", "clay": "red", "second": "pipe", "mixture": 0.14, "stray": 0.064, "temperature": -36, "spread": 19, "bow": 0.17 },
+                    "[6]": { "name": "orange", "clay": "rubbing", "temperature": -61, "spread": 22, "stray": 0.08, "bow": 0.19, "second": "red", "mixture": 0.73 }
                 },
                 "drift": 21
             }

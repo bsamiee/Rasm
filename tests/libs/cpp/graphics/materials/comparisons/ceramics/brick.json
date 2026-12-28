@@ -59,7 +59,7 @@
                     "years": { "stage": "field_value", "value": 12, "unit": "year" }
                 }
             },
-            { "stage": "material_paint", "base": "thin_limewash" }
+            { "stage": "material_paint", "base": "thin_limewash", "coats": { "wash": { "film": { "thickness": 0.000043, "batch": 0.58, "gathering": 0.37 }, "strokes": { "load": 0.61 } } } }
         ]
     },
     {
@@ -197,8 +197,13 @@
         "reference": "Smooth Brick Wall, Red_10212_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_fired_clay", "base": "pressed", "units": { "size": [0.2005, 0.0607], "joint": [0.0075, 0.009] }, "clays": { "red": { "body": { "matrix": { "body": { "color": [0.252, 0.115, 0.078] } } } } } },
-            { "stage": "material_pointing", "base": "cement", "joint": { "recess": 0.0014, "splay": 0.0016, "feather": 1.8, "hollow": 0.0004 }, "tooling": 0.52 }
+            {
+                "stage": "material_fired_clay",
+                "base": "pressed",
+                "units": { "size": [0.2005, 0.0607], "joint": [0.0075, 0.009], "tolerance": { "lippage": [0.00022, 0.00022], "thickness": 0.00024 }, "edge": { "width": 0.001, "depth": 0.00058, "corner": 0.0009 } },
+                "clays": { "red": { "body": { "matrix": { "body": { "color": [0.252, 0.115, 0.078] } } } } }
+            },
+            { "stage": "material_pointing", "base": "cement", "joint": { "recess": 0.00063, "splay": 0.001, "feather": 1.8, "hollow": 0.0002 }, "tooling": 0.52 }
         ]
     },
     {
