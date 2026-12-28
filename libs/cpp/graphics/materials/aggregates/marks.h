@@ -362,7 +362,7 @@ template <typename Rich>
     });
 }
 
-[[gnu::always_inline]] static inline auto pierced(const Surface_state held, const Impression marks) -> Surface_state {
+[[gnu::always_inline]] static inline auto pierced(const Surface_state held, const Impression marks, const Shown_loss taken = {}) -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const float thickness = held.surface.thickness;
         const auto opened = [&]() __attribute__((always_inline)) {
@@ -371,7 +371,7 @@ template <typename Rich>
             const float scatter = (marks.rise.variance + marks.rise.value * marks.rise.value) * share - deep.value * deep.value + metal::length_squared(deep.slope) / 12.0F;
             const float gone = marks.pressed.value * normal_survival((thickness - deep.value) * metal::rsqrt(metal::max(scatter, FLT_MIN)));
             return held.with<&Surface_state::surface, &Surface_state::edge>(
-                with<&shading_surface_properties::opacity>(held.surface, held.surface.opacity * (1.0F - gone)), max(held.edge, -marks.wall));
+                with<&shading_surface_properties::opacity>(held.surface, held.surface.opacity * (1.0F - taken.over(gone))), max(held.edge, -marks.wall));
         };
         return thickness > 0.0F ? opened() : held;
     });

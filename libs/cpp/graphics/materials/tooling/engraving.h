@@ -132,22 +132,18 @@ inline auto material_engraving::running_out(const Drawn_stroke& way, const Surfa
 [[gnu::always_inline]] inline auto material_engraving::operator()(const Surface_state held, const Shown_loss taken) const -> Surface_state {
     const float thickness = held.surface.thickness;
     const Engraved own = cut(held);
-    const auto engraved = [&] {
+    const auto engraved = [&]() __attribute__((always_inline)) {
         const Dual<2> depth = thickness > 0.0F ? min(own.made.loss, thickness) : own.made.loss;
         return own.made.relief.left(held)
             .with<&Surface_state::surface, &Surface_state::edge>(own.made.seen(taken).finished(held.surface), max(held.edge, -abs(own.edge)))
             .raised(taken.depth.without_unresolved_variance() - (depth.value > 0.0F ? depth.without_unresolved_variance() : depth));
     };
     const Surface_state face = metal::isfinite(own.edge.value) ? engraved() : held;
-    const auto opened = [&](const Surface_state left, const Abraded made) __attribute__((always_inline)) { return pierced(left, Impression{.rise = -made.loss, .pressed = made.renewed}); };
-    const auto through = [&] {
+    const auto through = [&]() __attribute__((always_inline)) {
         const auto behind = [&](const Surface_location at) { return with<&Surface_location::outward>(at.moved(-at.normal(), thickness), -at.outward); };
-        const auto parted = [&](const Surface_state whole) __attribute__((always_inline)) {
-            const float gone = 1.0F - safe_div(whole.surface.opacity, face.surface.opacity, 1.0F);
-            return whole.with<&Surface_state::surface>(with<&shading_surface_properties::opacity>(whole.surface, face.surface.opacity * (1.0F - taken.over(gone))));
-        };
-        const Surface_state first = opened(face, own.made);
-        return opened(taken.struck < 1.0F ? parted(first) : first, cut(held.with<&Surface_state::site, &Surface_state::stock>(behind(held.site), behind(held.stock))).made);
+        const auto marks = [](const Abraded& made) __attribute__((always_inline)) { return Impression{.rise = -made.loss, .pressed = made.renewed}; };
+        const Surface_state first = pierced(face, marks(own.made), taken);
+        return pierced(first, marks(cut(held.with<&Surface_state::site, &Surface_state::stock>(behind(held.site), behind(held.stock))).made));
     };
     return thickness > 0.0F ? through() : face;
 }

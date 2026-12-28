@@ -61,7 +61,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_metal_finish {
     constexpr float finest = 1.0e-7F;
     constexpr float micrometer = 1.0e-6F;
     constexpr float patch_stretch = 3.0F;
-    const auto worked = [&] {
+    const auto worked = [&]() __attribute__((always_inline)) {
         const Surface_location at = held.stock;
         const shading_surface_properties surface = held.surface;
         const float metallic = surface.conductor.a;
@@ -119,7 +119,8 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_metal_finish {
             surface.film_weight * (1.0F - opened));
         const Dual<2> relief = contact.relief.height + struck.rise * landing;
         const auto finished = widened(hazed(tooled, haze, haze_spread), metric_relief(at, relief).slope_covariance * safe_div(1.0F, area) + metal::float2x2(0.5F * bared * bared));
-        const auto shown = phase_mixed(surface, finished, taken.over(area));
+        const float share = taken.over(area);
+        const auto shown = phase_mixed(surface, finished, share);
 
         const Dual<2> form =
             fold(Steps<field_rows_limit>(waves.count), Dual<2>(), [&](const uint index, const Dual<2> sum) { return sum + waves.first[index](at, tool.lay.direction, branch(seed, 32U + index)); });
@@ -133,7 +134,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_metal_finish {
                 held.oxide - removed,
                 held.taken.field() + min(met.height - contact.relief.height, 0.0F),
                 held.leveled.field() - contact.relief.crest,
-                held.flakes.mixed(shading::Flakes::of(safe_div(blows.light * blows.light, blows.flicker), smooth), taken.over(area)))
+                held.flakes.mixed(shading::Flakes::of(safe_div(blows.light * blows.light, blows.flicker), smooth), share))
             .raised(with<&Dual<2>::variance, &Dual<2>::slope_covariance>(moved, hidden, form.slope_covariance));
     };
     return tool.share > 0.0F ? worked() : held;
