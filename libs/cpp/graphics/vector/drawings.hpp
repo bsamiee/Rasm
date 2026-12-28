@@ -24,7 +24,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { vector_block_alignment = 16U, vector_item_limit = 1U << 24U, vector_nesting_limit = 1U << 8U };
+enum : uint32_t { vector_block_alignment = 16U, vector_item_limit = 1U << 24U, vector_nesting_limit = 1U << 8U, vector_ramp_window MEANING("Stops of a ramp one dispatch mixes") = 1U << 12U };
 
 PRESET uint32_t vector_tile_side = 1U << 4U;
 
@@ -34,11 +34,10 @@ enum : uint32_t {
     vector_window_strips = 1U << 2U,
     vector_window_tiles = vector_window_strips * vector_strip_tiles,
     vector_window_side = vector_window_tiles * vector_tile_side,
-    vector_tile_segments = 1U << 6U,
-    vector_dense_window = 1U << 8U,
+    vector_pixel_segments MEANING("Segments of a tile each pixel goes through itself. The coverage of a fuller tile is found once and kept") = 1U << 8U,
     vector_sample_rows = 1U << 4U,
     vector_sample_columns = 1U << 5U,
-    vector_dense_segments = vector_sample_columns * vector_tile_segments,
+    vector_dense_segments MEANING("Segments one dispatch goes through for a pixel of a fuller tile") = 1U << 11U,
     vector_area_words = 1U + vector_sample_rows,
     vector_held_levels = 1U << 2U,
     vector_held_bytes = 44U,
@@ -379,6 +378,10 @@ MEANING("Whether a mode gives a result linear in the color it paints with") stat
     return vector_mode_linear_below(mode) && mode != blending_mode_code_hard_light && mode != blending_mode_code_divide && mode != blending_mode_code_dissolve;
 }
 
+static inline bool vector_paint_has_ramp(const vector_paint_kind kind) { return kind == vector_paint_kind_linear || kind == vector_paint_kind_radial || kind == vector_paint_kind_conic; }
+
+static inline uint32_t vector_ramp_continuations(const vector_paint paint) { return vector_paint_has_ramp(paint.kind) && paint.count > 0U ? (paint.count - 1U) / vector_ramp_window : 0U; }
+
 static inline uint32_t vector_steps(const uint32_t count, const uint32_t step) { return count / step + (count % step != 0U ? 1U : 0U); }
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
@@ -419,7 +422,7 @@ static inline auto snap_to_subpixel_grid(const float2 at) -> float2 {
 
 static inline auto winding_filled(const int winding, const vector_fill_rule rule) -> bool { return rule == vector_fill_rule_even_odd ? (winding & 1) != 0 : winding != 0; }
 
-static inline auto area_words(const uint segments) -> uint { return uint(segments > vector_tile_segments) * (segments > vector_dense_window ? vector_area_words : 1U); }
+static inline auto area_words(const uint segments) -> uint { return segments > vector_pixel_segments ? vector_area_words : 0U; }
 
 static inline auto window_grid(constant vector_window& window) -> uint2 { return uint2(vector_steps(window.extent[0], vector_tile_side), vector_steps(window.extent[1], vector_tile_side)); }
 
