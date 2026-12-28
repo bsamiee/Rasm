@@ -132,7 +132,7 @@ public sealed unsafe class MaterialRaster : IDisposable {
     private const double MeasureShare = 0.5d;
 
     private readonly MaterialSession _session;
-    private readonly Atom<Option<Unfinished>> _unfinished;
+    private readonly Ref<Option<Unfinished>> _unfinished;
 
     public PixelExtent Extent { get; }
 
@@ -151,12 +151,12 @@ public sealed unsafe class MaterialRaster : IDisposable {
     [Description("The regular patterns of that design, and the tiles on which they close")]
     public IO<MaterialSpacings> Spacings => _session.InTurn(IO.lift(() => _session.Program).Bind(static shown => shown.Spacings));
 
-    private MaterialRaster(MaterialSession session, Atom<Option<Unfinished>> unfinished, PixelExtent extent, MapPlacement placement)
+    private MaterialRaster(MaterialSession session, Ref<Option<Unfinished>> unfinished, PixelExtent extent, MapPlacement placement)
         => (_session, _unfinished, Extent, Placement) = (session, unfinished, extent, placement);
 
     internal static IO<MaterialRaster> Of(MaterialProgram program, MaterialDomain domain, float memory, WorkPace pace)
         => IO.lift(() => {
-            Atom<Option<Unfinished>> unfinished = Atom(Option<Unfinished>.None);
+            Ref<Option<Unfinished>> unfinished = Ref(Option<Unfinished>.None);
             material_interface* table = program.Library.Table;
             return from planned in MaterialSession.Of(program, domain, (form, instance, over, around, error) => {
                 material_bake* made = null;
@@ -172,14 +172,8 @@ public sealed unsafe class MaterialRaster : IDisposable {
     [Description("Stops what is running and lets go of what the bake holds. Finished textures stay with whoever asked for them")]
     public void Dispose() => _session.Dispose();
 
-    private static Unit Abandoned(Atom<Option<Unfinished>> unfinished) {
-        Option<Unfinished> left = None;
-        ignore(unfinished.Swap(current => {
-            left = current;
-            return None;
-        }));
-        return left.Iter(static held => held.Planes.Dispose());
-    }
+    private static Unit Abandoned(Ref<Option<Unfinished>> unfinished)
+        => atomic(() => (Held: unfinished.Value, Next: unfinished.Swap(static _ => None)).Held).Iter(static held => held.Planes.Dispose());
 
     // --- [COST]
 
@@ -291,14 +285,14 @@ public sealed unsafe class MaterialRaster : IDisposable {
         => _session.InTurn(Pictured(Asked(properties), reduction, progress));
 
     private IO<MaterialPlanes> Pictured(Seq<MaterialProperty> asked, uint reduction, Option<IProgress<double>> progress)
-        => from planes in IO.lift(() => _unfinished.Value.Filter(held => held.Reduction == reduction && held.Asked == asked)).Bind(held => held.Match(
+        => from planes in atomicIO(() => _unfinished.Value.Filter(held => held.Reduction == reduction && held.Asked == asked)).Bind(held => held.Match(
                Some: static left => IO.pure(left.Planes),
                None: () => Begun(asked, reduction, Part(progress, 0d, MeasureShare))))
            from written in planes.Textures.IsEmpty ? unitIO : Written(new MaterialWindow {
                Planes = planes.Textures.Map(static row => new MaterialPlane(row.Texture, row.Property)).Strict(), Reduction = reduction,
            }, Part(progress, MeasureShare, 1d - MeasureShare)) | @catch(static error => !error.IsCancellation, error =>
                IO.lift(() => Abandoned(_unfinished)).Bind(_ => IO.fail<Unit>(error)))
-           from finished in IO.lift(() => _unfinished.Swap(static _ => None))
+           from finished in atomicIO(() => _unfinished.Swap(static _ => None))
            select planes;
 
     private IO<MaterialPlanes> Begun(Seq<MaterialProperty> asked, uint reduction, Option<IProgress<double>> progress)
@@ -308,7 +302,7 @@ public sealed unsafe class MaterialRaster : IDisposable {
             from textures in measure.Varying.MapM(property =>
                 use(IO.lift(() => Library.Allocated(extent, property.Channel.Lanes, TextureScalar.Float32, mapped: false))).Map(texture => (property, texture)))
             let planes = new MaterialPlanes(extent, Placement, measure, textures)
-            from begun in IO.lift(() => _unfinished.Swap(_ => Some(new Unfinished(asked, reduction, planes))))
+            from begun in atomicIO(() => _unfinished.Swap(_ => Some(new Unfinished(asked, reduction, planes))))
             select planes).BracketFail();
 
     [Description("""
