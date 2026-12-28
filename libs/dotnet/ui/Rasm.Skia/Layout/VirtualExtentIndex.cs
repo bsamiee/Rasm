@@ -62,7 +62,8 @@ internal sealed class VirtualExtentIndex {
 
         VirtualExtentIndex Updated() {
             float[] measured = [.. _measured];
-            changed.Iter(held => measured[held.At] = held.Extent);
+            foreach ((int at, float extent) in changed)
+                measured[at] = extent;
             return new(_list, PerLine, _cross, _fallback, _gap, _positions, _expected, measured);
         }
     }
