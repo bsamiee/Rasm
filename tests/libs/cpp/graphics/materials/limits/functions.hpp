@@ -61,4 +61,6 @@ auto tilted(const Plane& plane, std::array<float, 2> slope) -> std::array<float,
 
 auto damp_height(Wall wall, float years) -> float;
 
+auto fading_dose(float lightfastness, float filtered) -> float;
+
 }
