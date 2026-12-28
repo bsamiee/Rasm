@@ -25,7 +25,7 @@ public static class Manipulators {
     // --- [RANGES]
 
     public static Widget Range(Bound<double> low, Bound<double> high, Track track, Seq<Graduation> graduations = default)
-        => Windowed(track, low, high, s_span, bound => graduations.IsEmpty ? Ladder(bound) : graduations);
+        => Windowed(track, low, high, s_span, bound => graduations.IsEmpty ? Graduations(bound) : graduations);
 
     public static Widget Falloff(Bound<double> inner, Bound<double> outer, Plane plane) {
         (Bound<double> near, Bound<double> far) = (inner.Below(outer), outer.Above(inner));
@@ -102,8 +102,8 @@ public static class Manipulators {
         Seq<(Bound<double> X, Bound<double> Y)> corners = [(left, bottom), (right, bottom), (right, top), (left, top)];
         Seq<ScalarPoint> border = corners.Map(corner => ScalarPoint.On(plane, corner.X, corner.Y)).Strict();
         return new WidgetPart(new Primitive.Path(border) { Closed = true }) { Role = WidgetRole.Line }
-            + Ticks(new Primitive.Ruler(new Track(new Primitive.Path(border[0], border[1]), left, right), Ladder(left)))
-            + Ticks(new Primitive.Ruler(new Track(new Primitive.Path(border[0], border[^1]), bottom, top), Ladder(bottom)) { Side = RulerSide.Right })
+            + Ticks(new Primitive.Ruler(new Track(new Primitive.Path(border[0], border[1]), left, right), Graduations(left)))
+            + Ticks(new Primitive.Ruler(new Track(new Primitive.Path(border[0], border[^1]), bottom, top), Graduations(bottom)) { Side = RulerSide.Right })
             + Monoid.combine(corners.Map(corner => Cornered(corner.X, corner.Y, plane)));
     }
 
@@ -128,7 +128,7 @@ public static class Manipulators {
             Role = WidgetRole.Sweep, Motions = [push],
         }
             + new WidgetPart(new Primitive.Ruler(new Track(new Primitive.Path(plane.PointAt(half, half, extent.T0),
-                plane.PointAt(half, half, extent.T1)), extent.T0, extent.T1), Ladder(held)) {
+                plane.PointAt(half, half, extent.T1)), extent.T0, extent.T1), Graduations(held)) {
                 Drawn = Some<(Scalar, Scalar)>((extent.T0, held.Number())),
             }) { Role = WidgetRole.Tick }
             + Handles.Of(push).Arrowed(plane);
@@ -162,7 +162,7 @@ public static class Manipulators {
                 new Primitive.Path(At(0d), At(distance)) { Start = DimensionStyle.ArrowType.Tick, End = DimensionStyle.ArrowType.Tick }) {
                 Role = WidgetRole.Line, Group = grip, Style = new WidgetStyle { Extent = Some(tick / new Scalar.PointAt(grip)) },
             },
-            new WidgetPart(new Primitive.Ruler(track, Ladder(value)) { Ends = false, Labeled = false }) { Role = WidgetRole.Tick, Group = grip },
+            new WidgetPart(new Primitive.Ruler(track, Graduations(value)) { Ends = false, Labeled = false }) { Role = WidgetRole.Tick, Group = grip },
             new WidgetPart(new Primitive.Label(field, at) { Along = line.XAxis }) {
                 Role = WidgetRole.Label, Group = grip, Step = value, Style = new WidgetStyle { FontSize = height },
             },
@@ -316,7 +316,7 @@ public static class Manipulators {
     private static WidgetPart Span(Track track, Scalar from, Scalar to, WidgetStyle style)
         => new(new Primitive.Ruler(track, []) { Drawn = Some((From: from, To: to)), Labeled = false }) { Role = WidgetRole.Line, Style = style };
 
-    private static Seq<Graduation> Ladder(Bound value) => value.Rows.ToOption().Bind(static rows => rows.Head).Map(static row => GraduatedTrack.Graded(row, [])).IfNone(Seq<Graduation>());
+    private static Seq<Graduation> Graduations(Bound value) => value.Rows.ToOption().Bind(static rows => rows.Head).Map(static row => GraduatedTrack.Graded(row, [])).IfNone(Seq<Graduation>());
 
     private static Seq<string> Labels(Bound choice)
         => choice.Rows.ToOption().Bind(static rows => rows.Head)

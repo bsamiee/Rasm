@@ -36,7 +36,7 @@ public sealed record CalloutSiting {
                                       where length is > 0d and < double.PositiveInfinity
                                       select direction / length;
 
-    internal Seq<Vector2d> Seats => Sites.Filter(static site => site.IsValid).Strict();
+    internal Seq<Vector2d> ValidSites => Sites.Filter(static site => site.IsValid).Strict();
 
     public Fin<Option<CalloutPlacement>> Place<TState>(WidgetState<TState> widget, RhinoViewport viewport, CalloutViewport screen, Key slot, Point3d source,
         SKRect ink, Seq<SKRect> occupied = default) where TState : notnull
@@ -47,7 +47,7 @@ public sealed record CalloutSiting {
               let key = MotionKey(view.Id, slot)
               from placed in (from origin in view.ProjectVisible(source).Filter(_ => view.Id == viewport.Id)
                               let field = Field(view, theme, origin, new CalloutFootprint(0d, None, box), occupied, [])
-                              from target in field.Sited(Seats, widget.Destination<CalloutSite>(key).Map(static at => at.Offset), theme.Points(Hold))
+                              from target in field.Sited(ValidSites, widget.Destination<CalloutSite>(key).Map(static at => at.Offset), theme.Points(Hold))
                               let site = widget.Sample(key, new CalloutSite(target), Glide, accepts: at => field.Admits(at.Offset)).Value.Offset
                               select Placed(viewport, view, slot, source, origin, field, site, target, [])).Traverse(identity).As()
               select placed;

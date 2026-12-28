@@ -136,26 +136,26 @@ internal sealed class DisplayIdentity {
 }
 
 internal abstract class Pool(rhino_display_pool kind) {
-    public rhino_display_pool Kind { get; } = kind;
+    internal rhino_display_pool Kind { get; } = kind;
 
-    public abstract rhino_span Native { get; }
+    internal abstract rhino_span Native { get; }
 
-    public abstract void Clear();
+    internal abstract void Clear();
 
-    public abstract bool Same(Pool other);
+    internal abstract bool Same(Pool other);
 
-    public static bool Equal<T>(in T left, in T right) where T : unmanaged => MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in left)).SequenceEqual(MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in right)));
+    internal static bool Equal<T>(in T left, in T right) where T : unmanaged => MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in left)).SequenceEqual(MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in right)));
 }
 
 internal sealed class Pool<T>(rhino_display_pool kind) : Pool(kind) where T : unmanaged {
     private T[] _rows = [];
     private int _count;
 
-    public ReadOnlySpan<T> Rows => _rows.AsSpan(0, _count);
+    internal ReadOnlySpan<T> Rows => _rows.AsSpan(0, _count);
 
-    public ReadOnlyMemory<T> Held => _rows.AsMemory(0, _count);
+    internal ReadOnlyMemory<T> Held => _rows.AsMemory(0, _count);
 
-    public override unsafe rhino_span Native => new() { data = _count is 0 ? null : (void*)Marshal.UnsafeAddrOfPinnedArrayElement(_rows, 0), count = (nuint)_count };
+    internal override unsafe rhino_span Native => new() { data = _count is 0 ? null : (void*)Marshal.UnsafeAddrOfPinnedArrayElement(_rows, 0), count = (nuint)_count };
 
     private Span<T> Free(int count) {
         _rows = checked(_count + count) <= _rows.Length ? _rows : Grown(_count + count);
@@ -168,35 +168,35 @@ internal sealed class Pool<T>(rhino_display_pool kind) : Pool(kind) where T : un
         return grown;
     }
 
-    public override void Clear() => _count = 0;
+    internal override void Clear() => _count = 0;
 
-    public override bool Same(Pool other) => other is Pool<T> held && MemoryMarshal.AsBytes(Rows).SequenceEqual(MemoryMarshal.AsBytes(held.Rows));
+    internal override bool Same(Pool other) => other is Pool<T> held && MemoryMarshal.AsBytes(Rows).SequenceEqual(MemoryMarshal.AsBytes(held.Rows));
 
-    public uint Add(T row) {
+    internal uint Add(T row) {
         MemoryMarshal.GetReference(Free(1)) = row;
         return (uint)_count++;
     }
 
-    public rhino_range Add(ReadOnlySpan<T> added) {
+    internal rhino_range Add(ReadOnlySpan<T> added) {
         added.CopyTo(Free(added.Length));
         _count += added.Length;
         return new() { first = (uint)(_count - added.Length), count = (uint)added.Length };
     }
 
-    public rhino_range Rewritten(ReadOnlySpan<T> rows) {
+    internal rhino_range Rewritten(ReadOnlySpan<T> rows) {
         Clear();
         return Add(rows);
     }
 
-    public rhino_range Add<TSource>(Seq<TSource> sources, Func<TSource, T> row) => Each(sources, source => Add(row(source)));
+    internal rhino_range Add<TSource>(Seq<TSource> sources, Func<TSource, T> row) => Each(sources, source => Add(row(source)));
 
-    public rhino_range Each<TSource>(Seq<TSource> sources, Action<TSource> add) {
+    internal rhino_range Each<TSource>(Seq<TSource> sources, Action<TSource> add) {
         uint first = (uint)_count;
         sources.Iter(add);
         return new() { first = first, count = (uint)_count - first };
     }
 
-    public (rhino_range Shown, rhino_range Alternate) AddAlternates((T Shown, T Alternate)[] rows) {
+    internal (rhino_range Shown, rhino_range Alternate) AddAlternates((T Shown, T Alternate)[] rows) {
         rhino_range shown = Add(System.Array.ConvertAll(rows, static row => row.Shown));
         return (shown, System.Array.TrueForAll(rows, static row => Equal(in row.Shown, in row.Alternate))
             ? shown : Add(System.Array.ConvertAll(rows, static row => row.Alternate)));

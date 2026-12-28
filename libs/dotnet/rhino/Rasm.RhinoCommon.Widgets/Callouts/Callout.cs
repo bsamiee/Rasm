@@ -147,10 +147,10 @@ public sealed record Callout(Point3d Source, double Radius, Readout Title, param
                .Bind(choice => {
                    (Box2d box, Widget caption) = captioned(choice.Side);
                    CalloutField measured = field with { Footprint = field.Footprint with { Caption = box } };
-                   return measured.Fits(Siting.Seats, prior, Leader.IsSome, hold).Map(seat => (Field: measured, Seat: seat, Caption: caption, choice.Order));
+                   return measured.Fits(Siting.ValidSites, prior, Leader.IsSome, hold).Map(fit => (Field: measured, Fit: fit, Caption: caption, choice.Order));
                })
-           let site = CalloutField.Best(sites, static row => row.Seat, hold, static row => row.Order)
-           from placed in site.Traverse(row => Present(layout, recall, key, row.Field, origin, row.Seat, row.Caption, paint)).As()
+           let site = CalloutField.Best(sites, static row => row.Fit, hold, static row => row.Order)
+           from placed in site.Traverse(row => Present(layout, recall, key, row.Field, origin, row.Fit, row.Caption, paint)).As()
            select placed;
 
     private Fin<CalloutPlacement> Present(Arrangement layout, Recall recall, Key key, CalloutField field, Point2d origin, CalloutField.Fit target, Widget caption,
@@ -299,7 +299,7 @@ public sealed record Callout(Point3d Source, double Radius, Readout Title, param
     }
 }
 
-internal sealed record CalloutSheet(double Radius, Option<LensOutline> Outline, SolvedTheme Theme, TextStyle TextStyle, TextPaint TextPaint, Func<ColorBinding, Fin<Unicolour>> Color,
+file sealed record CalloutSheet(double Radius, Option<LensOutline> Outline, SolvedTheme Theme, TextStyle TextStyle, TextPaint TextPaint, Func<ColorBinding, Fin<Unicolour>> Color,
     QuantityFormat Format) {
     private readonly record struct OrientedBox(Point2d Center, Vector2d Along, Vector2d Normal, double HalfWidth, double HalfHeight) {
         internal double Overlap(OrientedBox other) {
@@ -320,7 +320,7 @@ internal sealed record CalloutSheet(double Radius, Option<LensOutline> Outline, 
     private static readonly StyleRole s_traced = new();
     private static readonly StyleRole s_lettered = new();
 
-    internal static SKSize LetterSize(TextLayout text) {
+    private static SKSize LetterSize(TextLayout text) {
         (SKSize advance, SKRect painted) = (text.Size, text.Bounds);
         return text.InkBounds.IsEmpty ? SKSize.Empty : new SKSize(advance.Width + 2f * float.Max(-painted.Left, painted.Right - advance.Width),
             advance.Height + 2f * float.Max(-painted.Top, painted.Bottom - advance.Height));

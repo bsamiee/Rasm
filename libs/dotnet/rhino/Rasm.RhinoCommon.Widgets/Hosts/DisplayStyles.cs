@@ -322,19 +322,19 @@ internal sealed class StyleEnvironment(
     private readonly FrameCache<(ColorBinding Binding, Unicolour On, double Floor, bool Opaque), Fin<rhino_color>> _colors = new();
     private readonly FrameCache<(BoxShadow Shadow, double Scale), DisplayImage.Pixels> _rasters = new();
 
-    public LanguageExt.HashSet<DisplayChoice> Choices { get; } = choices;
-    public double PickboxRadius { get; } = pickboxRadius;
-    public string Face { get; } = face;
-    public CultureInfo Culture { get; } = culture;
-    public bool Dark { get; } = ColorModifier.IsDark(view);
-    public bool Solid => Choices.Contains(DisplayChoice.LessTransparency) || Choices.Contains(DisplayChoice.MoreContrast);
-    public HashMap<BoxShadow, rhino_handle> Shadows { get; private set; }
+    internal LanguageExt.HashSet<DisplayChoice> Choices { get; } = choices;
+    internal double PickboxRadius { get; } = pickboxRadius;
+    internal string Face { get; } = face;
+    internal CultureInfo Culture { get; } = culture;
+    internal bool Dark { get; } = ColorModifier.IsDark(view);
+    internal bool Solid => Choices.Contains(DisplayChoice.LessTransparency) || Choices.Contains(DisplayChoice.MoreContrast);
+    internal HashMap<BoxShadow, rhino_handle> Shadows { get; private set; }
 
-    public double Floor(double raised) => Choices.Contains(DisplayChoice.MoreContrast) ? raised : 0d;
+    internal double Floor(double raised) => Choices.Contains(DisplayChoice.MoreContrast) ? raised : 0d;
 
-    public void Installed(HashMap<BoxShadow, rhino_handle> shadows) => Shadows = shadows;
+    internal void Installed(HashMap<BoxShadow, rhino_handle> shadows) => Shadows = shadows;
 
-    public (Fin<rhino_color> Shown, Fin<rhino_color> Alternate) Colors(ColorBinding binding, double floor, bool opaque)
+    internal (Fin<rhino_color> Shown, Fin<rhino_color> Alternate) Colors(ColorBinding binding, double floor, bool opaque)
         => (Color(binding, view, floor, opaque), Color(binding, alternate, floor, opaque));
 
     private Fin<rhino_color> Color(ColorBinding binding, Unicolour ground, double floor, bool opaque)

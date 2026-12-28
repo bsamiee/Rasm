@@ -12,24 +12,24 @@ internal sealed class GraduatedTrack(WidgetPart grip, PartMotion motion, Compone
     Func<Scalar, Scalar, Track> track, Seq<Graduation> divisions, Option<Func<Scalar, ScalarPoint>> place,
     Func<Scalar, Scalar, Primitive> span, Func<Scalar, double, Primitive> bar, Option<(Scalar From, Scalar To)> whole = default,
     bool snapToTrack = true) {
-    public WidgetPart Grip => grip;
-    public Seq<PartMotion> Outer => outer;
+    internal WidgetPart Grip => grip;
+    internal Seq<PartMotion> Outer => outer;
     internal Bound Binding => motion.By;
-    public Primitive Span(Scalar from, Scalar to) => span(from, to);
-    public Primitive Bar(Scalar at, double half) => bar(at, half);
-    public Primitive.Ruler Ticks => new(track(From, To), snapToTrack ? divisions : []) {
+    internal Primitive Span(Scalar from, Scalar to) => span(from, to);
+    internal Primitive Bar(Scalar at, double half) => bar(at, half);
+    internal Primitive.Ruler Ticks => new(track(From, To), snapToTrack ? divisions : []) {
         Ends = false, Drawn = snapToTrack ? Some((From, To)) : None, SnapTo = snapToTrack ? Some(motion.By) : None,
     };
 
     // --- [VALUES]
 
-    public Scalar Value { get; } = motion.By.Number();
+    internal Scalar Value { get; } = motion.By.Number();
 
-    public Scalar Initial { get; } = motion.By.Initial();
+    internal Scalar Initial { get; } = motion.By.Initial();
 
-    public Scalar Side => row.Scale.Signed ? (Value < 0d).Choose(-1d, 1d) : 1d;
+    internal Scalar Side => row.Scale.Signed ? (Value < 0d).Choose(-1d, 1d) : 1d;
 
-    public Seq<Detent> Detents { get; } = row.Scale.Detents.Strict();
+    internal Seq<Detent> Detents { get; } = row.Scale.Detents.Strict();
 
     private Seq<Detent> Labeled { get; } = toSeq(row.Scale.Detents.Filter(static mark => mark.Name.Length > 0).DistinctBy(static mark => mark.At)).Strict();
 
@@ -41,7 +41,7 @@ internal sealed class GraduatedTrack(WidgetPart grip, PartMotion motion, Compone
 
     // --- [REACH]
 
-    public Scalar From
+    internal Scalar From
         => whole.Map(static range => range.From).IfNone(() => Side * (row.Scale.Low.At, row.Scale.Signed) switch {
             ( > 0d and var low, _) => low,
             (_, true) => 0d,
@@ -49,11 +49,11 @@ internal sealed class GraduatedTrack(WidgetPart grip, PartMotion motion, Compone
             _ => Size - 84d * Point,
         });
 
-    public Scalar To => whole.Map(static range => range.To).IfNone(() => Side * (double.IsFinite(row.Scale.High) ? Reach.Min(row.Scale.High.At) : Reach));
+    internal Scalar To => whole.Map(static range => range.To).IfNone(() => Side * (double.IsFinite(row.Scale.High) ? Reach.Min(row.Scale.High.At) : Reach));
 
     private Scalar Reach => Detents.Fold(Size, (held, mark) => held.Max((mark.At < Size + 230d * Point).Choose(mark.At, Size))) + 84d * Point;
 
-    public Option<Primitive> Outside
+    internal Option<Primitive> Outside
         => whole.IsNone && row.Scale.Curve is not ScaleCurve.Periodic && row.Scale.Low is { At: > 0d and < double.PositiveInfinity and var low }
             ? Some(Span(0d, Side * low)) : None;
 
@@ -61,21 +61,21 @@ internal sealed class GraduatedTrack(WidgetPart grip, PartMotion motion, Compone
         => row.Scale.Curve is ScaleCurve.Periodic ? []
             : Seq((Limit: row.Scale.Low, Upper: false), (Limit: row.Scale.High, Upper: true)).Filter(static end => double.IsFinite(end.Limit.At));
 
-    public Seq<(Scalar At, Scalar Reached)> Stops
+    internal Seq<(Scalar At, Scalar Reached)> Stops
         => Ends.Filter(end => !(row.Scale.Signed && end.Limit.At <= 0d))
             .Map(end => (Side * end.Limit.At, Reached: whole.IsSome || !end.Upper ? 1d : Reach >= end.Limit.At));
 
-    public Primitive Start => place.Map(at => (Primitive)new Primitive.Path(at(Initial))).IfNone(() => Bar(Initial, 2.4d));
+    internal Primitive Start => place.Map(at => (Primitive)new Primitive.Path(at(Initial))).IfNone(() => Bar(Initial, 2.4d));
 
     // --- [STATES]
 
-    public Scalar Travelled => Magnitude(Delta(Value - Initial)) > 1.5d * Point;
+    internal Scalar Travelled => Magnitude(Delta(Value - Initial)) > 1.5d * Point;
 
-    public Scalar Caught => Detents.Fold((Scalar)0d, (held, mark) => held.Max(Stands(mark)));
+    internal Scalar Caught => Detents.Fold((Scalar)0d, (held, mark) => held.Max(Stands(mark)));
 
-    public Scalar Refused => Passed.Fold((Scalar)0d, static (held, end) => held.Max(end.When));
+    internal Scalar Refused => Passed.Fold((Scalar)0d, static (held, end) => held.Max(end.When));
 
-    public Readout Reading(Readout value, Readout follows) {
+    internal Readout Reading(Readout value, Readout follows) {
         Scalar refused = Refused;
         Scalar caughtValue = Caught * (1d - refused);
         Seq<(Detent Mark, Scalar When)> named = Labeled.Map(mark => (mark, Stands(mark))).Strict();
@@ -93,7 +93,7 @@ internal sealed class GraduatedTrack(WidgetPart grip, PartMotion motion, Compone
         return heading + limits + (caught + follows.Shown(1d - named.Fold((Scalar)0d, static (any, mark) => any.Max(mark.When)))).Shown(1d - refused);
     }
 
-    public Scalar Stands(Detent mark) => Delta(Size - mark.At).Is(0d);
+    internal Scalar Stands(Detent mark) => Delta(Size - mark.At).Is(0d);
 
     private Scalar Delta(Scalar change)
         => row.Scale.Curve is ScaleCurve.Periodic { Period: > 0d and < double.PositiveInfinity and var turn }
@@ -111,7 +111,7 @@ internal sealed class GraduatedTrack(WidgetPart grip, PartMotion motion, Compone
 
     // --- [NAMES]
 
-    public Seq<Detent> Nearest(int count) {
+    internal Seq<Detent> Nearest(int count) {
         Option<double> held = BoundComponents.For(motion.By).ToOption().Bind(static codec => codec.Values.Head);
         return toSeq(Labeled.OrderBy(mark => held.Map(value => Distance(value, mark.At)).IfNone(mark.At))
             .Take(count)).Strict();
@@ -123,7 +123,7 @@ internal sealed class GraduatedTrack(WidgetPart grip, PartMotion motion, Compone
         }
     }
 
-    public Option<Seq<Primitive>> Named(IEnumerable<Detent> marks, Func<Detent, Scalar> when, int priority, double most)
+    internal Option<Seq<Primitive>> Named(IEnumerable<Detent> marks, Func<Detent, Scalar> when, int priority, double most)
         => place.Map(at => toSeq(marks).Filter(static mark => mark.Name.Length > 0)
             .Map(mark => (Primitive)new Primitive.Label(((Readout)mark.Title).Shown(when(mark)), at(mark.At * Side)) {
                 Places = LabelPlace.Beside, Priority = priority, Most = most, Leads = true,
@@ -224,6 +224,6 @@ internal sealed class GraduatedTrack(WidgetPart grip, PartMotion motion, Compone
     internal static Seq<Graduation> Graded(ComponentRow row, Seq<Graduation> graduations)
         => graduations.IsEmpty ? (row.Scale.Step > 0d ? Graduation.AtLeast(row.Scale.Step, row.Format) : Graduation.Number(6, row.Format)) : graduations;
 
-    internal static Plane Across(Plane plane, Axes axes)
+    private static Plane Across(Plane plane, Axes axes)
         => axes == Axes.X ? new Plane(plane.Origin, plane.YAxis, plane.ZAxis) : axes == Axes.Y ? new Plane(plane.Origin, plane.ZAxis, plane.XAxis) : plane;
 }

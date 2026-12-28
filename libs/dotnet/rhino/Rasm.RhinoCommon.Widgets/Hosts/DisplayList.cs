@@ -32,7 +32,7 @@ internal sealed unsafe class DisplayList {
 
     private readonly DisplayIdentity _identity;
 
-    public DisplayList(DisplayIdentity identity) {
+    internal DisplayList(DisplayIdentity identity) {
         _identity = identity;
         _programs = new DisplayPrograms(_rows, identity);
         _styles = new DisplayStyles(_rows, _programs);
@@ -41,9 +41,9 @@ internal sealed unsafe class DisplayList {
         _edits = _rows.Ordered<StateEdit, uint>(ReferenceEqualityComparer.Instance);
     }
 
-    public Seq<(uint First, BoundComponents Codec)> Bounds => _programs.Bounds;
+    internal Seq<(uint First, BoundComponents Codec)> Bounds => _programs.Bounds;
 
-    public ReadOnlyMemory<double> Values => _programs.Values;
+    internal ReadOnlyMemory<double> Values => _programs.Values;
 
     internal HashMap<Key, Point3d> Targets { get; private set; }
 
@@ -74,11 +74,11 @@ internal sealed unsafe class DisplayList {
             ? hold.Drag.Scrubbed(motion, theme)
             : Fault.Of(RhinoReason.OutOfRange, index);
 
-    public Option<StateEdit> Edit(uint index) => index < _edits.Count ? Some(_edits.GetAt((int)index).Key) : None;
+    internal Option<StateEdit> Edit(uint index) => index < _edits.Count ? Some(_edits.GetAt((int)index).Key) : None;
 
     // --- [LOWERING]
 
-    public Fin<Unit> Lowered(Widget widget, Widget authored,
+    internal Fin<Unit> Lowered(Widget widget, Widget authored,
         WidgetPresence presence, WidgetHost host, rhino_presence_flags stated, StyleEnvironment environment, RhinoDoc doc,
         HashMap<(Key Pane, Key Control), SKRect> controls, Func<DisplayImage, rhino_handle> image) {
         using DimensionStyle dimension = doc.DimStyles.Current;
@@ -117,7 +117,7 @@ internal sealed unsafe class DisplayList {
         return _rows.Outcome;
     }
 
-    public DisplayList Cleared() {
+    internal DisplayList Cleared() {
         _rows.Clear();
         _programs.Controls(default);
         _laid.Clear();
@@ -218,14 +218,14 @@ internal sealed unsafe class DisplayList {
 
     // --- [TRANSFER]
 
-    public bool Shaped(DisplayList other)
+    internal bool Shaped(DisplayList other)
         => _laid.Count == other._laid.Count
         && _programs.SameBindings(other._programs)
         && Pool.Equal(in _header, in other._header)
         && _rows.Shaped(other._rows)
         && _laid.Zip(other._laid).All(static pair => DisplayIdentity.Same(pair.First.Part, pair.Second.Part));
 
-    public rhino_status Add(rhino_session* session, rhino_display_callbacks callbacks, rhino_handle* list) {
+    internal rhino_status Add(rhino_session* session, rhino_display_callbacks callbacks, rhino_handle* list) {
         rhino_display_list rows = _rows.Header(_header, None);
         rhino_refused_row refusal = default;
         rhino_status status = WidgetNative.rhino_display_list_add(session, &rows, callbacks, list, &refusal);
@@ -233,11 +233,11 @@ internal sealed unsafe class DisplayList {
         return Reported(status, refusal);
     }
 
-    public rhino_status Revalue(rhino_session* session, rhino_handle list, DisplayList prior, bool animate)
+    internal rhino_status Revalue(rhino_session* session, rhino_handle list, DisplayList prior, bool animate)
         => Values.Span.SequenceEqual(prior.Values.Span) ? rhino_status.done
             : SetValues(session, list, Values.Span, animate ? _transition : default);
 
-    public rhino_status Define(rhino_session* session, rhino_handle list, DisplayList prior) {
+    internal rhino_status Define(rhino_session* session, rhino_handle list, DisplayList prior) {
         rhino_display_list rows = _rows.Header(_header, Some(prior._rows));
         rhino_refused_row refusal = default;
         rhino_status status = WidgetNative.rhino_display_list_define(session, list, &rows, &refusal);
