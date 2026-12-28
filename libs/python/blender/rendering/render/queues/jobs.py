@@ -19,6 +19,7 @@ from rasm.addons.addon import Addon
 from rasm.blend_files.paths import rewrite_paths
 from rasm.blend_files.session import BlendFile, open_blend, save_blend
 from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.structs import context_member, struct_at
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.trees.links import nested
@@ -82,7 +83,8 @@ def render_queue(scopes: tuple[JobScope, ...], folder: Path, /, *, namespace: st
 
     with ExitStack() as rollback:
         rollback.callback(remove_folder, saved)
-        return commit(made_from(scopes).bind(lambda made: accumulated(starmap(job, enumerate(scopes))).bind(partial(queued, made, extension=""))), rollback)
+        ready = call_operator(bpy.ops.ed.flush_edits, {}).bind(lambda _: made_from(scopes))
+        return commit(ready.bind(lambda made: accumulated(starmap(job, enumerate(scopes))).bind(partial(queued, made, extension=""))), rollback)
 
 
 def captured_queue(addon: Addon, renderer: Renderer, plan: Plan, folder: Path, /) -> Outcome[RenderQueue]:

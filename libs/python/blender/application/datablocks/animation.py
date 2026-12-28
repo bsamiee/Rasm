@@ -412,12 +412,12 @@ def _staged(path: str, /) -> str:
 def animated_paths(owner: BpyStruct, /, *, muted: bool = True) -> Outcome[tuple[str, ...]]:
     """Returns the path of every member with an F-curve, in the action or in a strip, or with a driver, from a struct to it, on the struct and on what it holds.
 
-    Without `muted`, what Blender passes over is left out, as a member it alone would move keeps the value it holds: a muted curve, group, strip or track, a track beside a solo one, and a
-    driver that does not work.
+    Without `muted`, what Blender passes over is left out, as a member it alone would move keeps the value it holds: a muted curve, group, strip or track, a curve without keys, the action and
+    each track beside a solo one, and a driver that does not work.
     """
 
     def plays(curve: bpy.types.FCurve) -> bool:
-        return muted or not (curve.mute or (curve.group is not None and curve.group.mute) or (curve.driver is not None and not curve.driver.is_valid))
+        return muted or not (curve.mute or curve.is_empty or (curve.group is not None and curve.group.mute) or (curve.driver is not None and not curve.driver.is_valid))
 
     def played(strips: Iterable[bpy.types.NlaStrip]) -> Iterable[bpy.types.NlaStrip]:
         return (strip for strip in strips if muted or not strip.mute)
@@ -425,9 +425,10 @@ def animated_paths(owner: BpyStruct, /, *, muted: bool = True) -> Outcome[tuple[
     def paths(place: tuple[bpy.types.ID, str]) -> tuple[str, ...]:
         block, prefix = place
         tracks = () if (data := held_data(block)) is None or not (muted or data.use_nla) else tuple(data.nla_tracks)
-        heard = tracks if muted else tuple(track for track in tracks if track.is_solo) or tuple(track for track in tracks if not track.mute)
+        solo = () if muted else tuple(track for track in tracks if track.is_solo)
+        heard = solo or tuple(track for track in tracks if muted or not track.mute)
         strips = reachable(chain.from_iterable(played(track.strips) for track in heard), lambda strip: played(strip.strips))
-        slots = (None, *(slot for strip in strips if (slot := strip.action_slot) is not None))
+        slots = (*(() if solo else (None,)), *(slot for strip in strips if (slot := strip.action_slot) is not None))
         return tuple(dict.fromkeys(rest for curves in (*(held_curves(block, slot) for slot in slots), held_drivers(block)) for curve, rest in _beneath(curves, prefix) if plays(curve)))
 
     return _anchor(owner).bind(lambda place: bpy_call(owner, paths, place))

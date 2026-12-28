@@ -236,7 +236,7 @@ def made_from(scopes: tuple[JobScope, ...], /) -> Outcome[tuple[MadeFrom, ...]]:
 def changed_scopes(
     scopes: tuple[JobScope, ...], runs: tuple[Watched, ...], /, *, framing: Callable[[bpy.types.Scene], Outcome[Framing]] = lambda scene: Ok(Framing.of(scene.render))
 ) -> Outcome[tuple[JobScope, ...]]:
-    """Leaves out each scope whose pictures would come out as the queues that last wrote its frames rendered them.
+    """Leaves out each scope whose pictures would come out as the queues that last wrote its frames rendered them, by the data as it stands, `dependencies` says how.
 
     Args:
         scopes: What a queue would render.
