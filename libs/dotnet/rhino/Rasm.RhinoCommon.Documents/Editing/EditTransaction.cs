@@ -230,7 +230,7 @@ public sealed class EditTransaction {
         => IO.lift(() => Optional(doc.Objects.FindId(id))).Bind(found => found.Traverse(live =>
             IO.lift(() => Conversions.Present(prior.Selection.On && !ObjectSelection.Of(live).On, live).Iter(held => ignore(held.Select(
                 on: true, syncHighlight: true, prior.Selection.PersistentSelect, ignoreGripsState: true, ignoreLayerLocking: true, ignoreLayerVisibility: true))))
-            >> unless(live.GripsOn, Grips.Reshown(doc, id, prior.Grips)).As()).As()).Map(unit);
+            >> unless(live.GripsOn, ObjectGrips.Reshown(doc, id, prior.Grips)).As()).As()).Map(unit);
 
     private static Fin<Unit> Restored(RhinoDoc doc, Guid id, Option<Prior> prior, DocumentWrites writes) {
         Option<RhinoObject> live = Optional(doc.Objects.FindId(id));
@@ -252,15 +252,12 @@ public sealed class EditTransaction {
     private static bool Replaced(RhinoDoc doc, Guid id, Prior prior)
         => (Optional(RhinoObject.FromRuntimeSerialNumber(prior.Serial)).Bind(static held => Optional(held.Geometry)) || prior.Copy.Map(static copy => copy.Geometry))
             .Exists(geometry => prior.Replaceable.Exists(held => held switch {
-                IDefinedObject defined => defined.Renewed(geometry).Exists(renewed => Renewed(doc, id, renewed)),
+                IDefinedObject defined => defined.Renewed(geometry).Exists(renewed => {
+                    using (renewed) return ObjectEdits.Swapped(doc, id, renewed);
+                }),
                 CustomCurveObject or CustomBrepObject or CustomMeshObject or CustomPointObject => false,
                 _ => ObjectEdits.Swapped(doc, id, geometry, ignoreModes: true),
             }));
-
-    private static bool Renewed(RhinoDoc doc, Guid id, RhinoObject renewed) {
-        using ObjRef target = new(doc, id);
-        using (renewed) return doc.Objects.Replace(target, renewed);
-    }
 
     private static Fin<Unit> Deleted(RhinoDoc doc, Guid id)
         => Conversions.Required(doc.Objects.FindId(id), subject: id).Bind(live => Fault.Unless(doc.Objects.Delete(live, quiet: true, ignoreModes: true), RhinoReason.Declined, id));

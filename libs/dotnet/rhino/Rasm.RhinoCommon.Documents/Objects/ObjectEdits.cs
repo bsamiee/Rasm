@@ -177,6 +177,11 @@ public static unsafe class ObjectEdits {
         }
     }
 
+    internal static bool Swapped(RhinoDoc doc, Guid id, RhinoObject made) {
+        using ObjRef target = new(doc, id);
+        return doc.Objects.Replace(target, made);
+    }
+
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_edited_geometry")]
     private static extern ref GeometryBase? Edited(RhinoObject target);
 

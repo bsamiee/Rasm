@@ -424,16 +424,12 @@ public sealed class CustomObjectDefinition<T>(
            from grouped in Grouped(doc, owner.Id, rest.Filter(static row => row.Standing.IsNone).Map(static row => (row.Part, row.Made)).Strict(), assembly)
            select grouped;
 
-    private static IO<Unit> Renewed(RhinoDoc doc, RhinoObject standing, ObjectPart part, RhinoObject made)
-        => ReplaceWithGrips(doc, standing.Id, made, GripSet.Of(standing)) >> part.Dress.Map(dress =>
-            (from held in Scopes.Acquired(Calls.Of(() => doc.Objects.FindId(standing.Id)?.Attributes.Duplicate()))
-             from dressed in IO.lift(() => dress(held))
-             from written in Calls.Accepted(() => doc.Objects.ModifyAttributes(standing.Id, held, quiet: true))
-             select written).Bracket()).IfNone(unitIO);
-
-    private static IO<Unit> ReplaceWithGrips(RhinoDoc doc, Guid id, RhinoObject made, GripSet priorGrips)
-        => use(() => new ObjRef(doc, id)).Bind(target => Calls.Accepted(() => doc.Objects.Replace(target, made))).Bracket()
-            >> unless(doc.IsHeadless, Grips.Reshown(doc, id, priorGrips)).As();
+    private static IO<Unit> Renewed(RhinoDoc doc, RhinoObject standing, ObjectPart part, RhinoObject made) {
+        (Guid id, GripSet grips) = (standing.Id, GripSet.Of(standing));
+        return Calls.Accepted(() => ObjectEdits.Swapped(doc, id, made)) >> unless(doc.IsHeadless, ObjectGrips.Reshown(doc, id, grips)).As()
+            >> part.Dress.Map(dress => ObjectEdits.Attributes(doc, new ObjectTarget.Ids([id]),
+                _ => [Step.Write<ObjectAttributes>(row => IO.lift(() => dress(row)), nameof(ObjectPart.Dress))], Some(ObjectModes.Ignored)).Map(unit)).IfNone(unitIO);
+    }
 
     // --- [CONSTRUCTION]
 
