@@ -415,13 +415,16 @@ internal sealed unsafe class WidgetPeer<TState>(
         rhino_status AddHost(rhino_host host) {
             host.flags = source.Responses.GripsDeleted.IsSome && host.kind is rhino_host_kind.grips or rhino_host_kind.widget or rhino_host_kind.phantom
                 ? rhino_host_flags.grips_deletable : rhino_host_flags.none;
-            return HostNative.rhino_host_add(session, _mount.Value.Handle, &host, attached);
+            rhino_handle list = _mount.Value.Handle;
+            host.lists = &list;
+            host.list_count = 1;
+            return HostNative.rhino_host_add(session, &host, attached);
         }
 
         return source.Host switch {
             WidgetHost.Overlay overlay => AddHost(new() {
-                kind = rhino_host_kind.overlay, data = new() {
-                    overlay = new() { viewport = viewport, owner = overlay.Owner.IfNone(Guid.Empty), document = owner }
+                kind = rhino_host_kind.user_interface_object, data = new() {
+                    user_interface_object = new() { viewport = viewport, owner = overlay.Owner.IfNone(Guid.Empty), document = owner }
                 }
             }),
             WidgetHost.DocumentObject placed => Native.Archived(placed.Attributes, archived => {

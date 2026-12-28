@@ -12,7 +12,7 @@
 #include <utility>
 #include <vector>
 
-#include "attachments.h"
+#include "hosts.h"
 #include "rhino/arguments.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"
@@ -107,9 +107,9 @@ auto when_idle(const ON_UUID& product, Work work) -> void {
     when_idle(product, std::make_unique<Pending>(std::move(work)));
 }
 
-auto add(State& state, rhino_handle list, const rhino_host& host, Clock::time_point now) -> std::expected<rhino_handle, values::Rhino_error>;
+auto add(State& state, const rhino_host& host, Clock::time_point now) -> std::expected<rhino_handle, values::Rhino_error>;
 
-auto add_conduit(Scene& display, rhino_handle list, const rhino_conduit& spec) -> std::expected<rhino_handle, values::Rhino_error>;
+auto add_conduit(Scene& display, std::span<const rhino_handle> lists, const rhino_conduit& spec) -> std::expected<rhino_handle, values::Rhino_error>;
 
 auto enable_conduit(Scene& state) -> std::expected<void, values::Rhino_error>;
 

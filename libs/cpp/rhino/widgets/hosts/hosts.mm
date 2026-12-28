@@ -1,4 +1,4 @@
-#include "attachments.hpp"
+#include "hosts.hpp"
 
 #include <RhinoSdkUiDockbarTab.h>
 #include <magic_enum/magic_enum.hpp>
@@ -10,13 +10,15 @@
 #include <functional>
 #include <list>
 #include <memory>
+#include <span>
 #include <utility>
 
-#include "attachments.h"
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
 #include "grips.hpp"
+#include "hosts.h"
 #include "overlay.hpp"
+#include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/callbacks.hpp"
 #include "rhino/document/documents.hpp"
@@ -99,16 +101,27 @@ auto when_idle(const ON_UUID& product, std::unique_ptr<Idle_work> work) -> void 
     values::on_main_thread() ? enqueue(work) : values::post(std::bind_front(enqueue, std::move(work)));
 }
 
-auto add(State& state, rhino_handle list, const rhino_host& host, Clock::time_point now) -> std::expected<rhino_handle, values::Rhino_error> {
+auto add(State& state, const rhino_host& host, Clock::time_point now) -> std::expected<rhino_handle, values::Rhino_error> {
     const bool deletable = magic_enum::enum_flags_test(host.flags, rhino_host_flags_grips_deletable);
-    return values::visit_enumerator(host.kind,
-        Overloaded{
-            [&](magic_enum::enum_constant<rhino_host_kind_overlay>) { return add_ui_object(*state.scene, *state.overlays, list, host.data.overlay, now); },
-            [&](magic_enum::enum_constant<rhino_host_kind_widget>) { return add_object(*state.scene, *state.widgets, *state.grips, list, host.data.widget, deletable); },
-            [&](magic_enum::enum_constant<rhino_host_kind_phantom>) { return add_phantom(*state.scene, *state.widgets, *state.grips, list, host.data.phantom, deletable); },
-            [&](magic_enum::enum_constant<rhino_host_kind_grips>) { return attach_grips(*state.scene, *state.grips, list, host.data.grips, now, deletable); },
-            [&](magic_enum::enum_constant<rhino_host_kind_conduit>) { return add_conduit(*state.scene, list, host.data.conduit); }
-        });
+    return values::elements_of(host.lists, host.list_count).and_then([&](std::span<const rhino_handle> lists) {
+        const auto of_one = [lists](auto attach) { return values::require(lists.size() == 1U, values::Rhino_error::invalid).and_then([&] { return std::invoke(attach, lists.front()); }); };
+        return values::visit_enumerator(host.kind,
+            Overloaded{
+                [&](magic_enum::enum_constant<rhino_host_kind_user_interface_object>) {
+                    return of_one([&](rhino_handle list) { return add_ui_object(*state.scene, *state.overlays, list, host.data.user_interface_object, now); });
+                },
+                [&](magic_enum::enum_constant<rhino_host_kind_widget>) {
+                    return of_one([&](rhino_handle list) { return add_object(*state.scene, *state.widgets, *state.grips, list, host.data.widget, deletable); });
+                },
+                [&](magic_enum::enum_constant<rhino_host_kind_phantom>) {
+                    return of_one([&](rhino_handle list) { return add_phantom(*state.scene, *state.widgets, *state.grips, list, host.data.phantom, deletable); });
+                },
+                [&](magic_enum::enum_constant<rhino_host_kind_grips>) {
+                    return of_one([&](rhino_handle list) { return attach_grips(*state.scene, *state.grips, list, host.data.grips, now, deletable); });
+                },
+                [&](magic_enum::enum_constant<rhino_host_kind_conduit>) { return add_conduit(*state.scene, lists, host.data.conduit); }
+            });
+    });
 }
 
 // --- [PANELS]

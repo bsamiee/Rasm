@@ -8,7 +8,6 @@ using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
-using Rhino.Runtime.InteropWrappers;
 
 namespace Rasm.RhinoCommon.Display.Drawing;
 
@@ -116,36 +115,38 @@ public sealed record ViewConduit(RhinoDoc Document) {
     // --- [HOSTS]
 
     private IO<Seq<rhino_handle>> Hosts(Attachment next) {
-        bool states = !next.Looks.IsEmpty || Lighting.IsSome || !ClippingPlanes.IsEmpty || DepthRange.IsSome;
-        ViewConduit plain = this with { Lighting = None, ClippingPlanes = [], DepthRange = None };
+        bool acts = !next.Lists.IsEmpty || !next.Looks.IsEmpty || Lighting.IsSome || !ClippingPlanes.IsEmpty || DepthRange.IsSome;
         Seq<Guid> views = next.Views.Map(static held => toSeq(held.Keys)).IfNone([]).Strict();
-        return (next.Views.IsSome && views.IsEmpty) || (!states && next.Lists.IsEmpty) ? IO.pure(Seq<rhino_handle>())
-            : Native.Available ? ((states ? Seq(Attached(default, next.Looks, views)) : []) + next.Lists.Map(list => plain.Attached(list, [], views))).MapM(static host => host)
-            : IO.fail<Seq<rhino_handle>>(Native.Unavailable);
+        return !acts || (next.Views.IsSome && views.IsEmpty) ? IO.pure(Seq<rhino_handle>())
+            : Native.Available ? Attached(next, views).Map(static host => Seq(host)) : IO.fail<Seq<rhino_handle>>(Native.Unavailable);
     }
 
-    private unsafe IO<rhino_handle> Attached(rhino_handle list, Seq<ObjectLook> looks, Seq<Guid> views)
+    private unsafe IO<rhino_handle> Attached(Attachment next, Seq<Guid> views)
         => Native.Acquire(views, (session, attached) => {
-            using SimpleArrayGeometryPointer? lights = Lighting.Map(static held => new SimpleArrayGeometryPointer(held.Lights)).ValueUnsafe();
-            rhino_status status = ObjectLook.Rows(looks, rows => {
+            rhino_status status = ObjectLook.Rows(next.Looks, rows => {
+                fixed (rhino_handle* lists = next.Lists.AsSpan())
+                fixed (nint* lights = Lighting.Map(static held => DrawState.Pointers(held.Lights)).IfNone([]))
                 fixed (Guid* viewports = views.AsSpan())
                 fixed (Plane* cuts = ClippingPlanes.AsSpan())
                 fixed (Interval* depth = DepthRange.ToSeq().AsSpan())
                 fixed (rhino_view_side* side = Side.Map(static held => held.Line.Value.Beside(held.Opposite)).ToSeq().AsSpan())
-                fixed (rhino_object_look* entries = rows) {
+                fixed (rhino_object_display_attributes* entries = rows) {
                     rhino_host host = new() {
                         kind = rhino_host_kind.conduit,
+                        lists = lists,
+                        list_count = (nuint)next.Lists.Count,
                         data = new() {
                             conduit = new() {
                                 viewports = viewports,
                                 viewport_count = (nuint)views.Count,
-                                looks = entries,
-                                look_count = (nuint)rows.Length,
+                                objects = entries,
+                                object_count = (nuint)rows.Length,
                                 clipping = cuts,
                                 clipping_count = (nuint)ClippingPlanes.Count,
                                 depth = depth,
                                 side = side,
-                                lights = (void*)(lights?.ConstPointer() ?? nint.Zero),
+                                lights = (ON_Light**)lights,
+                                light_count = (nuint)Lighting.Map(static held => held.Lights.Count).IfNone(0),
                                 lighting = Lighting.Map(static held => held.Scheme).IfNone(default(DisplayPipelineAttributes.LightingSchema)),
                                 document = Document.RuntimeSerialNumber,
                                 space = Space,
@@ -157,7 +158,7 @@ public sealed record ViewConduit(RhinoDoc Document) {
                             },
                         },
                     };
-                    return HostNative.rhino_host_add(session, list, &host, attached);
+                    return HostNative.rhino_host_add(session, &host, attached);
                 }
             });
             GC.KeepAlive(this);

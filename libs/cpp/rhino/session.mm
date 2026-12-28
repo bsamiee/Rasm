@@ -49,8 +49,8 @@
 #include "rhino/viewport/pipelines.h"
 #include "rhino/viewport/settings.h"
 #include "rhino/views.h"
-#include "rhino/widgets/hosts/attachments.h"
-#include "rhino/widgets/hosts/attachments.hpp"
+#include "rhino/widgets/hosts/hosts.h"
+#include "rhino/widgets/hosts/hosts.hpp"
 #include "rhino/widgets/hosts/interactions.hpp"
 #include "rhino/widgets/interaction/holds.hpp"
 #include "rhino/widgets/lists.h"
@@ -363,14 +363,8 @@ extern "C" rhino_status rhino_pick_filter_register(rhino_session* session, const
 
 // --- [HOSTS]
 
-extern "C" rhino_status rhino_host_add(rhino_session* session, rhino_handle list, const rhino_host* host, rhino_handle* handle) noexcept {
-    return entry<&Session::widgets>(
-        session, borrowed(handle), [list](widgets::State& held, const rhino_host& described) { return widgets::add(held, list, described, widgets::Clock::now()); }, borrowed(host));
-}
-
-extern "C" rhino_status rhino_host_rebind(rhino_session* session, rhino_handle host, rhino_uuid from, rhino_uuid to) noexcept {
-    return entry<&Session::widgets, &widgets::State::scene>(
-        session, [=](widgets::Scene& scene) { return scene.hosts.copy(host).and_then([&](const std::shared_ptr<widgets::Host>& held) { return held->rebind(from, to); }); });
+extern "C" rhino_status rhino_host_add(rhino_session* session, const rhino_host* host, rhino_handle* handle) noexcept {
+    return entry<&Session::widgets>(session, borrowed(handle), std::bind_back(widgets::add, widgets::Clock::now()), borrowed(host));
 }
 
 extern "C" rhino_status rhino_host_split(rhino_session* session, rhino_handle host, const rhino_view_side* side) noexcept {
@@ -386,7 +380,7 @@ extern "C" rhino_status rhino_host_focus(rhino_session* session, uint32_t docume
     return entry<&Session::widgets>(session, std::bind_back(widgets::focus, document, widgets::Clock::now()));
 }
 
-extern "C" rhino_status rhino_host_widgets_read(rhino_session* session, rhino_object object, rhino_rows handles) noexcept {
+extern "C" rhino_status rhino_host_lists_read(rhino_session* session, rhino_object object, rhino_rows handles) noexcept {
     return entry<&Session::widgets>(
         session,
         [object](widgets::State& held, const rhino_rows& receiver) {

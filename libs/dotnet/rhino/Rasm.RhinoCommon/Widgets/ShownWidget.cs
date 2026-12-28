@@ -110,7 +110,7 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
 
     private static unsafe rhino_status Delivered(Atom<Fin<Seq<rhino_handle>>> read, rhino_session* session, rhino_object owner) {
         Fin<Seq<rhino_handle>> rows = Native.Rows<rhino_handle, rhino_handle>(owner.id, static handle => handle,
-            filled => HostNative.rhino_host_widgets_read(session, owner, *filled));
+            filled => HostNative.rhino_host_lists_read(session, owner, *filled));
         ignore(read.Swap(_ => rows));
         return rhino_status.done;
     }

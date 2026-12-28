@@ -519,7 +519,6 @@ auto apply_when(const std::optional<Value>& held, Action action) noexcept -> std
 
 auto push_frame(CRhinoDisplayPipeline& pipeline, const rhino_frame_projection& change) -> std::expected<std::unique_ptr<rhino_prior_frame>, values::Rhino_error> {
     const auto projection = borrowed(static_cast<const ON_Viewport*>(change.projection));
-    const auto lights = borrowed(static_cast<const ON_SimpleArray<ON_Geometry*>*>(change.lights));
     const auto set = [&change](rhino_frame_push_flags flag) { return magic_enum::enum_flags_test(change.flags, flag); };
     const bool saves_back = set(rhino_frame_push_flags_saves_back_buffer);
     const bool saves_depth = set(rhino_frame_push_flags_clears_depth);
@@ -600,7 +599,7 @@ auto push_frame(CRhinoDisplayPipeline& pipeline, const rhino_frame_projection& c
         values::all(values::flag_set_of(change.flags), values::require(!saves_depth || !clears_in_place, values::Rhino_error::invalid))
             .and_then([&] { return values::require(!saves_depth || pipeline.CanSaveDepthBuffer(), values::Rhino_error::unsupported); })
             .and_then([&] { return values::present(pipeline.Engine(), values::Rhino_error::declined); }),
-        values::decode_optional(lights, values::light_list_of),
+        values::decode_optional(borrowed(change.lights), [&change](const auto&) { return values::elements_of(change.lights, change.light_count).and_then(values::light_list_of); }),
         values::decode_optional(borrowed(change.side), &Side::of));
 }
 

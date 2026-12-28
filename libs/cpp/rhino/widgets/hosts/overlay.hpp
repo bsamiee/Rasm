@@ -12,7 +12,7 @@
 #include <utility>
 #include <vector>
 
-#include "attachments.h"
+#include "hosts.h"
 #include "interactions.hpp"
 #include "rhino/callbacks.hpp"
 #include "rhino/errors.hpp"
@@ -351,6 +351,6 @@ auto is_in_viewport(const CRhinoViewport& viewport, ON_2fPoint device) -> bool;
 auto enter_value(Overlay& overlay, const CRhinoDoc& document, Part part, std::optional<wchar_t> typed, Clock::time_point now, std::optional<Field> offered = std::nullopt, unsigned int viewport = 0U)
     -> std::expected<void, values::Rhino_error>;
 
-auto add_ui_object(Scene& display, Overlays& overlays, rhino_handle list, const rhino_overlay& overlay, Clock::time_point now) -> std::expected<rhino_handle, values::Rhino_error>;
+auto add_ui_object(Scene& display, Overlays& overlays, rhino_handle list, const rhino_user_interface_object& overlay, Clock::time_point now) -> std::expected<rhino_handle, values::Rhino_error>;
 
 }

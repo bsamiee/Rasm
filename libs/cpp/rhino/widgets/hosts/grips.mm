@@ -27,9 +27,9 @@
 #include <utility>
 #include <vector>
 
-#include "attachments.hpp"
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
+#include "hosts.hpp"
 #include "interactions.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
@@ -879,7 +879,7 @@ auto Defined_grip::Pick(const CRhinoPickContext& context, CRhinoObjRefArray& pic
 class Grips_host final : public Host {
 public:
     explicit Grips_host(Grip_owner owner) noexcept
-        : Host{owner.binding.list}, owner_{std::move(owner)} {}
+        : Host{std::vector{owner.binding.list}}, owner_{std::move(owner)} {}
 
     ~Grips_host() override {
         values::contain([this] {
