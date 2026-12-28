@@ -118,7 +118,7 @@
         "grit_blast": { "source": "ISO 8503-1:2012, grit comparator segment 2, Ry5 60 um. Simulated at 60", "base": "fresh_cut", "dents": [{ "name": "grit", "base": "grit_blasted" }], "roughness": 0.34, "haze": 0.2, "waves": ["sheet"], "seed": 240 },
         "shot_peen": { "source": "ASME B46.1, shot peening, Ra 1.6 to 6.3 um. Simulated at 3.8", "base": "fresh_cut", "dents": [{ "name": "shot", "base": "shot_peened" }], "waves": ["sheet"], "seed": 330 },
         "hammer": { "base": "fresh_cut", "dents": [{ "name": "blows", "base": "hammered" }], "roughness": 0.13, "waves": [{ "amplitude": 0.0008, "wavelength": 0.12, "stretch": 1.0 }], "seed": 200 },
-        "planish": { "source": "Assumed: flats of 2 to 3 mm that meet edge to edge, a light hammer over a stake", "base": "hammer", "waves": [{ "amplitude": 0.0002, "wavelength": 0.025, "stretch": 1.0 }], "dents": [{ "name": "blows", "size": 0.005, "depth": 0.004 }], "seed": 205 },
+        "planish": { "source": "Flats 2.9 mm apart on a silver pitcher of 1878, Art Institute of Chicago 102295, CC0. Depth estimated", "base": "hammer", "waves": [{ "amplitude": 0.0002, "wavelength": 0.025, "stretch": 1.0 }], "dents": [{ "name": "blows", "size": 0.006, "depth": 0.004 }], "seed": 205 },
         "mill": {
             "source": "ASME B46.1, face milling, Ra 0.8 to 3.2 um. Wiper inserts on 6 teeth at 0.8 mm a tooth, simulated at 1.3. Runout half that of one cutter, doi 10.1007/s00170-019-04687-x",
             "base": "fresh_cut",
