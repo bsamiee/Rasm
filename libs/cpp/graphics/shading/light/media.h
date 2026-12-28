@@ -369,13 +369,6 @@ static inline auto medium_of(const float3 color, const float3 transmitted, const
     return medium_of(Sheet{returned, transmitted}, thickness, asymmetry);
 }
 
-static inline auto extinction_efficiency(const float diameter, const float ior, const float3 wavelengths) -> float3 {
-    const float3 shift = (math_tau * diameter * (ior - 1.0F)) / wavelengths;
-    const float3 half_sine = metal::sin(0.5F * shift) / shift;
-    const float3 shallow = shift * shift * (0.5F - shift * shift / 36.0F);
-    return metal::select(2.0F - 4.0F * metal::sin(shift) / shift + 8.0F * half_sine * half_sine, shallow, shift < 0.1F);
-}
-
 static inline auto medium_of(const shading_medium_settings medium) -> Medium<> {
     const auto read = [&]() -> Medium<> {
         switch (medium.code) {
@@ -388,7 +381,11 @@ static inline auto medium_of(const shading_medium_settings medium) -> Medium<> {
         case shading_medium_form_droplets: {
             const shading_medium_droplets drops = medium.droplets;
             const float fraction = safe_div(drops.content, drops.liquid_density);
-            const float3 scattering = (1.5F * fraction / metal::max(drops.diameter, FLT_MIN)) * extinction_efficiency(drops.diameter, drops.liquid_ior, 1.0e-6F * rgb_wavelengths);
+            const float3 shift = (math_tau * drops.diameter * (drops.liquid_ior - 1.0F)) / (1.0e-6F * rgb_wavelengths);
+            const float3 half_sine = metal::sin(0.5F * shift) / shift;
+            const float3 shallow = shift * shift * (0.5F - shift * shift / 36.0F);
+            const float3 efficiency = metal::select(2.0F - 4.0F * metal::sin(shift) / shift + 8.0F * half_sine * half_sine, shallow, shift < 0.1F);
+            const float3 scattering = (1.5F * fraction / metal::max(drops.diameter, FLT_MIN)) * efficiency;
             return {fraction * float3(drops.liquid_absorption), scattering};
         }
         case shading_medium_form_smoke: {

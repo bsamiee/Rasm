@@ -32,119 +32,6 @@ PRESET(shading_surface_fiber, hair) = {.roughness = 0.3F, .spread = 0.3F, .ior =
 #ifdef __METAL_VERSION__
 namespace shading {
 
-struct Fiber_response {
-    metal::float3x3 frame;
-    metal::float4x3 shares;
-    float4 sines;
-    float4 cosines;
-    float4 variances;
-    float4 headings;
-    float turning MEANING("Variance light gains in its turn around the fiber");
-    Energy outgoing;
-    float4 metamerism;
-    shading_fluorescence glow;
-
-    auto normal() const -> float3 { return frame[2]; }
-
-    auto evaluate(const float3 toward, const float radius = 0.0F) const -> Scattered {
-        const float3 light = toward * frame;
-        const float side = metal::length_squared(light.yz);
-        const float4 turns = nearest_turn(metal::precise::atan2(light.y, light.z) - headings);
-        const auto received = [&](const float variance) {
-            const float width = logistic_width(variance / metal::max(side, FLT_EPSILON));
-            const float4 slopes = metal::cosh(turns / width);
-            const float4 around(1.0F / (width * metal::precise::tanh(M_PI_F / width) * (2.0F * slopes.xyz * slopes.xyz)), 1.0F / math_tau);
-            return shares * (along(light.x, variance * side) * around);
-        };
-        const float3 sharp = received(0.0F);
-        return {radius > 0.0F ? received(0.25F * radius * radius) : sharp, luminance(sharp)};
-    }
-
-    MEANING("Mean over a run of directions: by its spread along the fiber, and summed in closed form around it") auto evaluate(const Directions_run run) const -> float3 {
-        constexpr float evened = 0.35F;
-        constexpr float narrowest = 1.0e-3F;
-        const auto placed = [&](const float3 toward) {
-            const float3 light = toward * frame;
-            return float2(light.x, metal::precise::atan2(light.y, light.z));
-        };
-        const float2 middle = placed(run.middle);
-        const auto beside = [&](const float3 toward) {
-            const float2 place = placed(toward);
-            return float2(place.x, nearest_turn(place.y - middle.y));
-        };
-        const float2 from = beside(run.from);
-        const float2 to = beside(run.to);
-        const float sagging = middle.x - 0.5F * (from.x + to.x);
-        const float leaning = to.x - from.x;
-        const float spread = evened * evened * run.rise * run.rise + leaning * leaning / 12.0F + 4.0F / 45.0F * sagging * sagging;
-
-        const float width = logistic_width();
-        const float half_turn = metal::max(0.5F * metal::abs(to.y - from.y), narrowest);
-        const float4 turns = nearest_turn(middle.y + 0.5F * (from.y + to.y) - headings);
-        const float4 passed = metal::precise::tanh((turns + half_turn) / width) - metal::precise::tanh((turns - half_turn) / width);
-        const float4 around(passed.xyz / (4.0F * half_turn * metal::precise::tanh(M_PI_F / width)), 1.0F / math_tau);
-        return shares * (along(middle.x - sagging / 3.0F, spread) * around);
-    }
-
-    auto sample(const float3 random) const -> float3 {
-        const float4 weights(luminance(shares[0]), luminance(shares[1]), luminance(shares[2]), luminance(shares[3]));
-        const float3 cumulative_weights = weights.x + float3(0.0F, weights.y, weights.y + weights.z);
-        const float weighted_draw = random.x * (cumulative_weights.z + weights.w);
-        const uint lobe = uint(weighted_draw >= cumulative_weights.x) + uint(weighted_draw >= cumulative_weights.y) + uint(weighted_draw >= cumulative_weights.z);
-        const float fraction = safe_div(weighted_draw - float4(0.0F, cumulative_weights)[lobe], weights[lobe], 0.5F);
-
-        const float variance = variances[lobe];
-        const float lean = 1.0F + variance * metal::log(metal::max(random.y, FLT_EPSILON) + (1.0F - random.y) * metal::exp(-2.0F / variance));
-        const float sine = cosines[lobe] * metal::sqrt(metal::max(1.0F - lean * lean, 0.0F)) * metal::cospi(2.0F * random.z) - sines[lobe] * lean;
-        const float width = logistic_width();
-        const float logistic_draw = metal::clamp(2.0F * fraction - 1.0F, FLT_EPSILON - 1.0F, 1.0F - FLT_EPSILON);
-        const float turn = lobe < 3U ? width * metal::atanh(logistic_draw * metal::precise::tanh(M_PI_F / width)) : M_PI_F * logistic_draw;
-        const float2 heading = metal::sqrt(metal::max(1.0F - sine * sine, 0.0F)) * bearing(headings[lobe] + turn);
-        return frame * float3(sine, heading.y, heading.x);
-    }
-
-    template <typename Around>
-    auto lit(const Around& around) const -> Seen_light {
-        const float nearer = metal::precise::tanh(0.5F * M_PI_F / logistic_width());
-        const float front = 0.5F + 0.5F * nearer * nearer;
-        const auto sides = [&](const auto found) { return 0.5F * (found(Mirror_lobe::lambertian(normal())) + found(Mirror_lobe::lambertian(-normal()))); };
-        const auto ring = [&] { return sides([&](const Mirror_lobe side) { return around.arriving(side); }); };
-        const auto sent = [&](const uint order, const float3 sum) { return sum + contribution(front * shares[int(order)], [&] { return around.arriving(blob(order, nearer)); }); };
-        const float3 surrounded = fold(Steps<3U>(), contribution(shares * float4(float3(1.0F - front), 1.0F), ring), sent);
-        const float fineness = 1.0F / (3.0F * metal::min3(variances[1], turning, 1.0F / 24.0F));
-        const float3 shone = around.gathered(Axial_response{frame[0], metal::sqrt(variances[1]), fineness, [&](const Directions_run run) { return evaluate(run); }, metamerism});
-        const auto excited = [&](const Mirror_lobe side) { return around.received(side, cosine_response(float3(0.0F)), glow).glow; };
-        return {surrounded + shone + (glow.yield > 0.0F ? (1.0F - shares[0]) * sides(excited) : float3(0.0F)), float3(0.0F)};
-    }
-
-private:
-    auto logistic_width(const float variance = 0.0F) const -> float { return 2.0F * M_1_PI_F * metal::sqrt(3.0F * (turning + variance)); }
-
-    template <typename Angle>
-    static auto nearest_turn(const Angle angle) -> Angle {
-        return angle - math_tau * metal::rint(angle / math_tau);
-    }
-
-    MEANING("Share of each lobe by the sine along the fiber, over light whose sine has that variance") auto along(const float sine, const float spread = 0.0F) const -> float4 {
-        const float4 variance = variances + spread;
-        const float4 across = cosines * metal::sqrt((1.0F - sine) * (1.0F + sine)) / variance;
-        return metal::exp(across - (sines * sine + 1.0F) / variance) * scaled_bessel(across) / (variance * -expm1(-2.0F / variance));
-    }
-
-    MEANING("One of its three lobes as a room lights it, with half its light as near the middle") auto blob(const uint order, const float nearer) const -> Mirror_lobe {
-        constexpr float normal_quartile = 0.6744898F;
-        const float3 axis = frame * float3(-sines[order], cosines[order] * bearing(headings[order]).yx);
-        const float area = normal_quartile * metal::sqrt(variances[order]) * logistic_width() * metal::atanh(0.5F * nearer) * cosines[order];
-        const float width = metal::clamp(Mirror_lobe::width_over_quartile * metal::sqrt(area), Mirror_lobe::narrowest, 1.0F);
-        return {.axis = axis, .normal = axis, .along = width, .across = width};
-    }
-
-    static auto scaled_bessel(const float4 argument) -> float4 {
-        const float4 squared = argument * argument;
-        return 0.5F * (1.0F + metal::exp(-2.0F * argument)) * metal::rsqrt(metal::sqrt(1.0F + 0.25F * squared)) * (1.0F + 0.24273F * squared) / (1.0F + 0.43023F * squared);
-    }
-};
-
 struct Fiber {
     shading_surface_fiber optics;
     float3 absorption;
@@ -165,8 +52,8 @@ struct Fiber {
 
     static auto pigmented(const float eumelanin, const float pheomelanin) -> float3 { return melanin_absorption * float2(eumelanin, pheomelanin); }
 
-    [[gnu::always_inline]] auto operator()(const Passage& passage) const -> Fiber_response {
-        return by_reference([&]() __attribute__((always_inline)) -> Fiber_response {
+    [[gnu::always_inline]] auto operator()(const Passage& passage) const {
+        return by_reference([&]() __attribute__((always_inline)) -> Lobes {
             const float ior = optics.ior / passage.ior;
             const auto axes = basis(axis, passage.view);
             const float sine = metal::clamp(metal::dot(passage.view, axes[2]), -1.0F, 1.0F);
@@ -206,6 +93,119 @@ struct Fiber {
     }
 
 private:
+    struct Lobes {
+        metal::float3x3 frame;
+        metal::float4x3 shares;
+        float4 sines;
+        float4 cosines;
+        float4 variances;
+        float4 headings;
+        float turning MEANING("Variance light gains in its turn around the fiber");
+        Energy outgoing;
+        float4 metamerism;
+        shading_fluorescence glow;
+
+        auto normal() const -> float3 { return frame[2]; }
+
+        auto evaluate(const float3 toward, const float radius = 0.0F) const -> Scattered {
+            const float3 light = toward * frame;
+            const float side = metal::length_squared(light.yz);
+            const float4 turns = nearest_turn(metal::precise::atan2(light.y, light.z) - headings);
+            const auto received = [&](const float variance) {
+                const float width = logistic_width(variance / metal::max(side, FLT_EPSILON));
+                const float4 slopes = metal::cosh(turns / width);
+                const float4 around(1.0F / (width * metal::precise::tanh(M_PI_F / width) * (2.0F * slopes.xyz * slopes.xyz)), 1.0F / math_tau);
+                return shares * (along(light.x, variance * side) * around);
+            };
+            const float3 sharp = received(0.0F);
+            return {radius > 0.0F ? received(0.25F * radius * radius) : sharp, luminance(sharp)};
+        }
+
+        MEANING("Mean over a run of directions: by its spread along the fiber, and summed in closed form around it") auto evaluate(const Directions_run run) const -> float3 {
+            constexpr float evened = 0.35F;
+            constexpr float narrowest = 1.0e-3F;
+            const auto placed = [&](const float3 toward) {
+                const float3 light = toward * frame;
+                return float2(light.x, metal::precise::atan2(light.y, light.z));
+            };
+            const float2 middle = placed(run.middle);
+            const auto beside = [&](const float3 toward) {
+                const float2 place = placed(toward);
+                return float2(place.x, nearest_turn(place.y - middle.y));
+            };
+            const float2 from = beside(run.from);
+            const float2 to = beside(run.to);
+            const float sagging = middle.x - 0.5F * (from.x + to.x);
+            const float leaning = to.x - from.x;
+            const float spread = evened * evened * run.rise * run.rise + leaning * leaning / 12.0F + 4.0F / 45.0F * sagging * sagging;
+
+            const float width = logistic_width();
+            const float half_turn = metal::max(0.5F * metal::abs(to.y - from.y), narrowest);
+            const float4 turns = nearest_turn(middle.y + 0.5F * (from.y + to.y) - headings);
+            const float4 passed = metal::precise::tanh((turns + half_turn) / width) - metal::precise::tanh((turns - half_turn) / width);
+            const float4 around(passed.xyz / (4.0F * half_turn * metal::precise::tanh(M_PI_F / width)), 1.0F / math_tau);
+            return shares * (along(middle.x - sagging / 3.0F, spread) * around);
+        }
+
+        auto sample(const float3 random) const -> float3 {
+            const float4 weights(luminance(shares[0]), luminance(shares[1]), luminance(shares[2]), luminance(shares[3]));
+            const float3 cumulative_weights = weights.x + float3(0.0F, weights.y, weights.y + weights.z);
+            const float weighted_draw = random.x * (cumulative_weights.z + weights.w);
+            const uint lobe = uint(weighted_draw >= cumulative_weights.x) + uint(weighted_draw >= cumulative_weights.y) + uint(weighted_draw >= cumulative_weights.z);
+            const float fraction = safe_div(weighted_draw - float4(0.0F, cumulative_weights)[lobe], weights[lobe], 0.5F);
+
+            const float variance = variances[lobe];
+            const float lean = 1.0F + variance * metal::log(metal::max(random.y, FLT_EPSILON) + (1.0F - random.y) * metal::exp(-2.0F / variance));
+            const float sine = cosines[lobe] * metal::sqrt(metal::max(1.0F - lean * lean, 0.0F)) * metal::cospi(2.0F * random.z) - sines[lobe] * lean;
+            const float width = logistic_width();
+            const float logistic_draw = metal::clamp(2.0F * fraction - 1.0F, FLT_EPSILON - 1.0F, 1.0F - FLT_EPSILON);
+            const float turn = lobe < 3U ? width * metal::atanh(logistic_draw * metal::precise::tanh(M_PI_F / width)) : M_PI_F * logistic_draw;
+            const float2 heading = metal::sqrt(metal::max(1.0F - sine * sine, 0.0F)) * bearing(headings[lobe] + turn);
+            return frame * float3(sine, heading.y, heading.x);
+        }
+
+        template <typename Around>
+        auto lit(const Around& around) const -> Seen_light {
+            const float nearer = metal::precise::tanh(0.5F * M_PI_F / logistic_width());
+            const float front = 0.5F + 0.5F * nearer * nearer;
+            const auto sides = [&](const auto found) { return 0.5F * (found(Mirror_lobe::lambertian(normal())) + found(Mirror_lobe::lambertian(-normal()))); };
+            const auto ring = [&] { return sides([&](const Mirror_lobe side) { return around.arriving(side); }); };
+            const auto sent = [&](const uint order, const float3 sum) { return sum + contribution(front * shares[int(order)], [&] { return around.arriving(blob(order, nearer)); }); };
+            const float3 surrounded = fold(Steps<3U>(), contribution(shares * float4(float3(1.0F - front), 1.0F), ring), sent);
+            const float fineness = 1.0F / (3.0F * metal::min3(variances[1], turning, 1.0F / 24.0F));
+            const float3 shone = around.gathered(Axial_response{frame[0], metal::sqrt(variances[1]), fineness, [&](const Directions_run run) { return evaluate(run); }, metamerism});
+            const auto excited = [&](const Mirror_lobe side) { return around.received(side, cosine_response(float3(0.0F)), glow).glow; };
+            return {surrounded + shone + (glow.yield > 0.0F ? (1.0F - shares[0]) * sides(excited) : float3(0.0F)), float3(0.0F)};
+        }
+
+    private:
+        auto logistic_width(const float variance = 0.0F) const -> float { return 2.0F * M_1_PI_F * metal::sqrt(3.0F * (turning + variance)); }
+
+        template <typename Angle>
+        static auto nearest_turn(const Angle angle) -> Angle {
+            return angle - math_tau * metal::rint(angle / math_tau);
+        }
+
+        MEANING("Share of each lobe by the sine along the fiber, over light whose sine has that variance") auto along(const float sine, const float spread = 0.0F) const -> float4 {
+            const float4 variance = variances + spread;
+            const float4 across = cosines * metal::sqrt((1.0F - sine) * (1.0F + sine)) / variance;
+            return metal::exp(across - (sines * sine + 1.0F) / variance) * scaled_bessel(across) / (variance * -expm1(-2.0F / variance));
+        }
+
+        MEANING("One of its three lobes as a room lights it, with half its light as near the middle") auto blob(const uint order, const float nearer) const -> Mirror_lobe {
+            constexpr float normal_quartile = 0.6744898F;
+            const float3 axis = frame * float3(-sines[order], cosines[order] * bearing(headings[order]).yx);
+            const float area = normal_quartile * metal::sqrt(variances[order]) * logistic_width() * metal::atanh(0.5F * nearer) * cosines[order];
+            const float width = metal::clamp(Mirror_lobe::width_over_quartile * metal::sqrt(area), Mirror_lobe::narrowest, 1.0F);
+            return {.axis = axis, .normal = axis, .along = width, .across = width};
+        }
+
+        static auto scaled_bessel(const float4 argument) -> float4 {
+            const float4 squared = argument * argument;
+            return 0.5F * (1.0F + metal::exp(-2.0F * argument)) * metal::rsqrt(metal::sqrt(1.0F + 0.25F * squared)) * (1.0F + 0.24273F * squared) / (1.0F + 0.43023F * squared);
+        }
+    };
+
     static constexpr constant float3 longitudinal_roughness_fit = float3(0.726F, 0.812F, 3.7F);
     static constexpr constant float3 azimuthal_roughness_fit = float3(0.265F, 1.194F, 5.372F);
     static constexpr constant float absorption_fit[] = {0.245F, 5.574F, -10.73F, 2.532F, -0.215F, 5.969F};

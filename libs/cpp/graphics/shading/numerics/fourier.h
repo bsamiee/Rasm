@@ -5,23 +5,6 @@
 #include "iteration.h"
 #include "reduction.h"
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr constant float2 fourier_sixteenths[] = {
-    float2(1.0F, 0.0F),
-    float2(0.92387953F, 0.38268343F),
-    float2(M_SQRT1_2_F, M_SQRT1_2_F),
-    float2(0.38268343F, 0.92387953F),
-    float2(0.0F, 1.0F),
-    float2(-0.38268343F, 0.92387953F),
-    float2(-M_SQRT1_2_F, M_SQRT1_2_F),
-    float2(-0.92387953F, 0.38268343F)
-};
-constexpr constant float2 fourier_fifths[] = {
-    float2(1.0F, 0.0F), float2(0.30901699F, 0.95105652F), float2(-0.80901699F, 0.58778525F), float2(-0.80901699F, -0.58778525F), float2(0.30901699F, -0.95105652F)
-};
-constexpr constant float2 fourier_thirds[] = {float2(1.0F, 0.0F), float2(-0.5F, 0.8660254F), float2(-0.5F, -0.8660254F)};
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Fourier_waves {
@@ -42,6 +25,21 @@ struct Fourier_line {
     auto operator()(const Fourier_waves storage, const float sense, const Load load) const -> Fourier_waves;
 
 private:
+    static constexpr constant float2 sixteenths[] = {
+        float2(1.0F, 0.0F),
+        float2(0.92387953F, 0.38268343F),
+        float2(M_SQRT1_2_F, M_SQRT1_2_F),
+        float2(0.38268343F, 0.92387953F),
+        float2(0.0F, 1.0F),
+        float2(-0.38268343F, 0.92387953F),
+        float2(-M_SQRT1_2_F, M_SQRT1_2_F),
+        float2(-0.92387953F, 0.38268343F)
+    };
+    static constexpr constant float2 fifths[] = {
+        float2(1.0F, 0.0F), float2(0.30901699F, 0.95105652F), float2(-0.80901699F, 0.58778525F), float2(-0.80901699F, -0.58778525F), float2(0.30901699F, -0.95105652F)
+    };
+    static constexpr constant float2 thirds[] = {float2(1.0F, 0.0F), float2(-0.5F, 0.8660254F), float2(-0.5F, -0.8660254F)};
+
     static constexpr constant uint longest = 32768U / (2U * sizeof(float4));
     static constexpr constant uint most_stages = 6U;
     static_assert(3U * 3U * 3U * 3U * 3U * 3U < longest && longest < 3U * 3U * 3U * 3U * 3U * 3U * 2U);
@@ -96,11 +94,11 @@ inline auto Fourier_line::butterfly(const Wave wave) -> metal::array<float4, Rad
         const auto even = butterfly<middle>([&](const uint at) { return wave(2U * at); });
         const auto odd = butterfly<middle>([&](const uint at) { return wave(2U * at + 1U); });
         return collected<Radix>([&](const uint at) {
-            const float4 turned = complex_product(conjugate(fourier_sixteenths[at % middle * (16U / Radix)]), odd[at % middle]);
+            const float4 turned = complex_product(conjugate(sixteenths[at % middle * (16U / Radix)]), odd[at % middle]);
             return at < middle ? even[at % middle] + turned : even[at % middle] - turned;
         });
     } else {
-        const constant float2* const roots = Radix == 3U ? fourier_thirds : fourier_fifths;
+        const constant float2* const roots = Radix == 3U ? thirds : fifths;
         return collected<Radix>([&](const uint order) {
             const auto paired = [&](const uint at) {
                 const float2 root = roots[at * order % Radix];

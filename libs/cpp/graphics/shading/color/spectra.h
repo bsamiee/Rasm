@@ -307,6 +307,19 @@ typedef struct SUBJECT(light) shading_thin_film {
     float extinction PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Extinction coefficient, 0 for a clear film");
 #ifdef __METAL_VERSION__
     auto medium(const Wavelengths at) const -> Phasor;
+
+    template <typename Index, typename Extinction>
+    static auto measured(const float thickness, const Index& index, const Extinction& extinction) {
+        struct Layer {
+            float thickness;
+            Index index;
+            Extinction extinction;
+
+            auto medium(const Wavelengths at) const -> Phasor { return {index(at), extinction(at)}; }
+        };
+
+        return Layer{thickness, index, extinction};
+    }
 #endif
 } shading_thin_film;
 
@@ -931,25 +944,13 @@ static inline auto refracted(const float3 direction, const float3 normal, const 
 
 inline auto shading_thin_film::medium(const Wavelengths at) const -> Phasor { return {refractive_index(index, dispersion)(at), float4(extinction)}; }
 
-template <typename Index, typename Extinction>
-struct Measured_layer {
-    float thickness;
-    Index index;
-    Extinction extinction;
-
-    auto medium(const Wavelengths at) const -> Phasor { return {index(at), extinction(at)}; }
-};
-
-template <typename Index, typename Extinction>
-Measured_layer(float, Index, Extinction) -> Measured_layer<Index, Extinction>;
-
-struct Layered_light {
-    float4 reflected;
-    float4 transmitted;
-};
-
 template <uint Most = 64U, typename Layer>
-static inline auto film_light(const float cosine, const Wavelengths at, const Layer& layer, const uint count, const Phasor substrate, const float ambient = 1.0F) -> Layered_light {
+static inline auto film_light(const float cosine, const Wavelengths at, const Layer& layer, const uint count, const Phasor substrate, const float ambient = 1.0F) {
+    struct Layered_light {
+        float4 reflected;
+        float4 transmitted;
+    };
+
     struct Admittance {
         Phasor across;
         Phasor along;
@@ -1010,11 +1011,11 @@ static inline auto film_light(const float cosine, const Wavelengths at, const La
     };
     const metal::float2x4 light =
         0.5F * (averaged(air.across, stack.medium.across, stack.across, stack.across_passed, base.across) + averaged(air.along, stack.medium.along, stack.along, stack.along_passed, base.along));
-    return {metal::saturate(light[0]), metal::saturate(light[1])};
+    return Layered_light{metal::saturate(light[0]), metal::saturate(light[1])};
 }
 
 template <typename Layer>
-static inline auto film_light(const float cosine, const Wavelengths at, const Layer& film, const Phasor substrate, const float ambient = 1.0F) -> Layered_light {
+static inline auto film_light(const float cosine, const Wavelengths at, const Layer& film, const Phasor substrate, const float ambient = 1.0F) {
     return film_light(cosine, at, [&](const uint) -> const Layer& { return film; }, 1U, substrate, ambient);
 }
 

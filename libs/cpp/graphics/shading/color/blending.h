@@ -86,102 +86,6 @@ static inline auto crossfaded(const T from, const T to, const float share) -> T 
     return metal::select(attenuated(from, T(1.0F - share)) + attenuated(to, T(share)), from, from == to);
 }
 
-struct Signal_laws {
-    auto level(const float3 color) const -> float { return color.r + color.g + color.b; }
-
-    auto screen(const float3 backdrop, const float3 source) const -> float3 { return metal::fma(1.0F - backdrop, source, backdrop); }
-
-    auto hard_light(const float3 backdrop, const float3 source) const -> float3 { return metal::select(screen(backdrop, 2.0F * source - 1.0F), 2.0F * backdrop * source, source <= 0.5F); }
-
-    auto soft_light(const float3 backdrop, const float3 source) const -> float3 {
-        const float3 lifted = metal::select(metal::sqrt(metal::max(backdrop, 0.0F)), ((16.0F * backdrop - 12.0F) * backdrop + 4.0F) * backdrop, backdrop <= 0.25F);
-        const float3 slope = 2.0F * source - 1.0F;
-        return backdrop + metal::select(slope * (lifted - backdrop), slope * backdrop * (1.0F - backdrop), source <= 0.5F);
-    }
-
-    auto quotient(const float3 part, const float3 room) const -> float3 {
-        return metal::select(metal::max(part, metal::min(safe_div(part, metal::max(room, 0.0F), float3(1.0F)), 1.0F)), part, part <= 0.0F);
-    }
-
-    auto color_dodge(const float3 backdrop, const float3 source) const -> float3 { return quotient(backdrop, 1.0F - source); }
-
-    auto color_burn(const float3 backdrop, const float3 source) const -> float3 { return 1.0F - quotient(1.0F - backdrop, source); }
-
-    auto exclusion(const float3 backdrop, const float3 source) const -> float3 { return backdrop + source - 2.0F * backdrop * source; }
-
-    auto linear_light(const float3 backdrop, const float3 source) const -> float3 { return backdrop + 2.0F * source - 1.0F; }
-
-    auto vivid_light(const float3 backdrop, const float3 source) const -> float3 {
-        return metal::select(color_dodge(backdrop, 2.0F * source - 1.0F), color_burn(backdrop, 2.0F * source), source <= 0.5F);
-    }
-
-    auto pin_light(const float3 backdrop, const float3 source) const -> float3 {
-        return metal::select(metal::max(backdrop, 2.0F * source - 1.0F), metal::min(backdrop, 2.0F * source), source <= 0.5F);
-    }
-
-    auto toned(const float3 hue, const float3 purity, const float3 light) const -> float3 {
-        constexpr float3 weights(0.3F, 0.59F, 0.11F);
-        const float2 range = channel_range(hue);
-        const float3 saturated = chroma(purity) * linearstep(float3(range.x), float3(range.y), hue);
-        const float luminosity = metal::dot(light, weights);
-        const float3 shifted = saturated + (luminosity - metal::dot(saturated, weights));
-        const float2 reach = channel_range(shifted);
-        const float kept = metal::min3(1.0F, safe_div(luminosity, luminosity - reach.x, 1.0F), safe_div(1.0F - luminosity, reach.y - luminosity, 1.0F));
-        return luminosity == metal::saturate(luminosity) ? metal::mix(float3(luminosity), shifted, kept) : shifted;
-    }
-};
-
-struct Light_laws {
-    float grey;
-    float3 luminance;
-
-    auto level(const float3 light) const -> float { return metal::dot(light, luminance); }
-
-    auto squared(const float3 light) const -> float3 { return light * (2.0F + metal::abs(light)); }
-
-    auto rooted(const float3 square) const -> float3 {
-        const float3 finite = metal::clamp(square, -FLT_MAX, FLT_MAX);
-        return finite / (1.0F + metal::sqrt(1.0F + metal::abs(finite)));
-    }
-
-    auto screen(const float3 backdrop, const float3 source) const -> float3 { return rooted(squared(backdrop) + squared(source)); }
-
-    auto exposed(const float3 backdrop, const float3 gain) const -> float3 { return 0.5F * rooted(attenuated(gain * gain, squared(2.0F * backdrop))); }
-
-    auto hard_light(const float3 backdrop, const float3 source) const -> float3 {
-        const float3 dim = grey / metal::max(source, grey);
-        return metal::select(backdrop * (2.0F - dim) + (source - grey) * (1.0F - dim), backdrop * (source / grey), source <= grey);
-    }
-
-    auto soft_light(const float3 backdrop, const float3 source) const -> float3 { return exposed(backdrop, metal::exp2(1.0F - 2.0F * grey / (metal::max(source, 0.0F) + grey))); }
-
-    auto color_dodge(const float3 backdrop, const float3 source) const -> float3 { return exposed(backdrop, 1.0F + metal::max(source, 0.0F) / grey); }
-
-    auto color_burn(const float3 backdrop, const float3 source) const -> float3 { return exposed(backdrop, metal::max(source, 0.0F)); }
-
-    auto exclusion(const float3 backdrop, const float3 source) const -> float3 {
-        const float3 total = backdrop + source;
-        const float3 shared = metal::max(safe_div(2.0F * backdrop * source, total), 0.0F);
-        return total - 2.0F * shared * (shared / (shared + grey));
-    }
-
-    auto linear_light(const float3 backdrop, const float3 source) const -> float3 { return backdrop + source - grey; }
-
-    auto vivid_light(const float3 backdrop, const float3 source) const -> float3 { return exposed(backdrop, metal::max(source, 0.0F) / grey); }
-
-    auto pin_light(const float3 backdrop, const float3 source) const -> float3 {
-        const auto dark = source < grey;
-        return metal::select(metal::max(backdrop, source - grey), metal::min(backdrop, grey * source / metal::select(float3(1.0F), grey - source, dark)), dark);
-    }
-
-    auto toned(const float3 hue, const float3 purity, const float3 light) const -> float3 {
-        const auto share = [&](const float3 color) { return safe_div(color, float3(level(color)), float3(1.0F)); };
-        const float3 tint = share(hue);
-        const float limit = metal::max(safe_div(1.0F, 1.0F - channel_range(tint).x, 1.0F), 1.0F);
-        return level(light) * (1.0F + metal::min(safe_div(chroma(share(purity)), chroma(tint)), limit) * (tint - 1.0F));
-    }
-};
-
 struct Light_layer {
     float3 emission;
     float4 transmission;
@@ -275,6 +179,102 @@ static inline auto blend(const shading_blend_mode mode, const Laws& laws, const 
 static inline auto signal_blending(const shading_blend_mode mode, const float white = 1.0F) -> shading_blend_settings { return {.mode = mode, .space = shading_blend_space_signal, .white = white}; }
 
 static inline auto blend(const shading_blend_settings blending, const float3 backdrop, const float3 source) -> float3 {
+    struct Signal_laws {
+        auto level(const float3 color) const -> float { return color.r + color.g + color.b; }
+
+        auto screen(const float3 backdrop, const float3 source) const -> float3 { return metal::fma(1.0F - backdrop, source, backdrop); }
+
+        auto hard_light(const float3 backdrop, const float3 source) const -> float3 { return metal::select(screen(backdrop, 2.0F * source - 1.0F), 2.0F * backdrop * source, source <= 0.5F); }
+
+        auto soft_light(const float3 backdrop, const float3 source) const -> float3 {
+            const float3 lifted = metal::select(metal::sqrt(metal::max(backdrop, 0.0F)), ((16.0F * backdrop - 12.0F) * backdrop + 4.0F) * backdrop, backdrop <= 0.25F);
+            const float3 slope = 2.0F * source - 1.0F;
+            return backdrop + metal::select(slope * (lifted - backdrop), slope * backdrop * (1.0F - backdrop), source <= 0.5F);
+        }
+
+        auto quotient(const float3 part, const float3 room) const -> float3 {
+            return metal::select(metal::max(part, metal::min(safe_div(part, metal::max(room, 0.0F), float3(1.0F)), 1.0F)), part, part <= 0.0F);
+        }
+
+        auto color_dodge(const float3 backdrop, const float3 source) const -> float3 { return quotient(backdrop, 1.0F - source); }
+
+        auto color_burn(const float3 backdrop, const float3 source) const -> float3 { return 1.0F - quotient(1.0F - backdrop, source); }
+
+        auto exclusion(const float3 backdrop, const float3 source) const -> float3 { return backdrop + source - 2.0F * backdrop * source; }
+
+        auto linear_light(const float3 backdrop, const float3 source) const -> float3 { return backdrop + 2.0F * source - 1.0F; }
+
+        auto vivid_light(const float3 backdrop, const float3 source) const -> float3 {
+            return metal::select(color_dodge(backdrop, 2.0F * source - 1.0F), color_burn(backdrop, 2.0F * source), source <= 0.5F);
+        }
+
+        auto pin_light(const float3 backdrop, const float3 source) const -> float3 {
+            return metal::select(metal::max(backdrop, 2.0F * source - 1.0F), metal::min(backdrop, 2.0F * source), source <= 0.5F);
+        }
+
+        auto toned(const float3 hue, const float3 purity, const float3 light) const -> float3 {
+            constexpr float3 weights(0.3F, 0.59F, 0.11F);
+            const float2 range = channel_range(hue);
+            const float3 saturated = chroma(purity) * linearstep(float3(range.x), float3(range.y), hue);
+            const float luminosity = metal::dot(light, weights);
+            const float3 shifted = saturated + (luminosity - metal::dot(saturated, weights));
+            const float2 reach = channel_range(shifted);
+            const float kept = metal::min3(1.0F, safe_div(luminosity, luminosity - reach.x, 1.0F), safe_div(1.0F - luminosity, reach.y - luminosity, 1.0F));
+            return luminosity == metal::saturate(luminosity) ? metal::mix(float3(luminosity), shifted, kept) : shifted;
+        }
+    };
+
+    struct Light_laws {
+        float grey;
+        float3 luminance;
+
+        auto level(const float3 light) const -> float { return metal::dot(light, luminance); }
+
+        auto squared(const float3 light) const -> float3 { return light * (2.0F + metal::abs(light)); }
+
+        auto rooted(const float3 square) const -> float3 {
+            const float3 finite = metal::clamp(square, -FLT_MAX, FLT_MAX);
+            return finite / (1.0F + metal::sqrt(1.0F + metal::abs(finite)));
+        }
+
+        auto screen(const float3 backdrop, const float3 source) const -> float3 { return rooted(squared(backdrop) + squared(source)); }
+
+        auto exposed(const float3 backdrop, const float3 gain) const -> float3 { return 0.5F * rooted(attenuated(gain * gain, squared(2.0F * backdrop))); }
+
+        auto hard_light(const float3 backdrop, const float3 source) const -> float3 {
+            const float3 dim = grey / metal::max(source, grey);
+            return metal::select(backdrop * (2.0F - dim) + (source - grey) * (1.0F - dim), backdrop * (source / grey), source <= grey);
+        }
+
+        auto soft_light(const float3 backdrop, const float3 source) const -> float3 { return exposed(backdrop, metal::exp2(1.0F - 2.0F * grey / (metal::max(source, 0.0F) + grey))); }
+
+        auto color_dodge(const float3 backdrop, const float3 source) const -> float3 { return exposed(backdrop, 1.0F + metal::max(source, 0.0F) / grey); }
+
+        auto color_burn(const float3 backdrop, const float3 source) const -> float3 { return exposed(backdrop, metal::max(source, 0.0F)); }
+
+        auto exclusion(const float3 backdrop, const float3 source) const -> float3 {
+            const float3 total = backdrop + source;
+            const float3 shared = metal::max(safe_div(2.0F * backdrop * source, total), 0.0F);
+            return total - 2.0F * shared * (shared / (shared + grey));
+        }
+
+        auto linear_light(const float3 backdrop, const float3 source) const -> float3 { return backdrop + source - grey; }
+
+        auto vivid_light(const float3 backdrop, const float3 source) const -> float3 { return exposed(backdrop, metal::max(source, 0.0F) / grey); }
+
+        auto pin_light(const float3 backdrop, const float3 source) const -> float3 {
+            const auto dark = source < grey;
+            return metal::select(metal::max(backdrop, source - grey), metal::min(backdrop, grey * source / metal::select(float3(1.0F), grey - source, dark)), dark);
+        }
+
+        auto toned(const float3 hue, const float3 purity, const float3 light) const -> float3 {
+            const auto share = [&](const float3 color) { return safe_div(color, float3(level(color)), float3(1.0F)); };
+            const float3 tint = share(hue);
+            const float limit = metal::max(safe_div(1.0F, 1.0F - channel_range(tint).x, 1.0F), 1.0F);
+            return level(light) * (1.0F + metal::min(safe_div(chroma(share(purity)), chroma(tint)), limit) * (tint - 1.0F));
+        }
+    };
+
     constexpr float brightest = 0x1p48F;
     const auto curved = [&](const float3 level, const bool encodes) -> float3 {
         switch (blending.space) {
