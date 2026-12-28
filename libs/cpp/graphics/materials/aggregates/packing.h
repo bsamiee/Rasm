@@ -1015,7 +1015,7 @@ template <typename State, typename Rich, typename Sight, typename Step>
 template <bool Clear, typename Rich, typename... Around>
 [[gnu::always_inline]] inline auto material_packing::met(const Surface_location& at, const Particle_exposure& wash, const Rich rich, const float richest, const Around... around) const
     -> metal::conditional_t<Clear, Embedded_body, Packed> {
-    return by_reference([&]() __attribute__((always_inline)) -> metal::conditional_t<Clear, Embedded_body, Packed> {
+    return by_reference<!Clear>([&]() __attribute__((always_inline)) -> metal::conditional_t<Clear, Embedded_body, Packed> {
         struct Hit {
             Site site;
             float distance = INFINITY;
@@ -1257,6 +1257,7 @@ template <bool Clear, typename Rich, typename... Around>
             return Placement{plane, (offset - plane).mapped(above, 1.0F)};
         };
         const auto on_face = [&](const Dual<3>& field, const Dual<2>& elevation) { return along(field, location(elevation)); };
+        const auto edge_at = [&](const Particle& grain, const float below, const Dual<2>& elevation) __attribute__((noinline)) { return on_face(grain.gauge<true>(normal, below).edge, elevation); };
         const auto crossing = [&](const Dual<3>& skin, const Dual<2>& plane, const float below, const Dual<2> inset) {
             const float rate = safe_div(-1.0F, metal::dot(skin.slope, normal));
             const float2 rise = (location(plane - below).differential(skin.slope) - inset.slope) * rate;
@@ -1271,7 +1272,7 @@ template <bool Clear, typename Rich, typename... Around>
         const auto centroid_shift = [&](const Contact& section, const Dual<2>& rise, const Dual<2>& width) {
             return Cover<Dual<2>>::centroid(on_face(section.edge, rise), width) * on_face(section.magnitude, rise);
         };
-        const auto crest = [&](const Hit& hit, const Shape& form, const Particle& body) {
+        const auto crest = [&](const Hit& hit, const Shape& form, const Particle& body) __attribute__((noinline)) {
             const Placement place = placement(hit.site);
             const auto shift = [&] {
                 const Contact section = body.gauge<true>(normal, hit.seat);
@@ -1418,11 +1419,11 @@ template <bool Clear, typename Rich, typename... Around>
             const Dual<2> outline = on_face(nearest.edge, contact_level);
             const Dual<2> span_at_face = flat || lost ? Dual<2>() : projected(nearest, contact_level);
             const Dual<2> face = touch == seat ? rest : touch == 0.0F ? Dual<2>() : crest(seen.first, form, body);
-            const Dual<2> own = touch == seat ? outline : touch > 0.0F ? Dual<2>() : on_face(body.gauge<true>(normal, touch).edge, place.plane + face);
+            const Dual<2> own = touch == seat ? outline : touch > 0.0F ? Dual<2>() : edge_at(body, touch, place.plane + face);
             const auto parted = [&](const Hit& other, const float part) {
                 const auto adjacent = [&] {
                     const Particle grain = bed.shaped(other.site, normal).formed(other.site);
-                    return on_face(grain.gauge<true>(normal, touch).edge, placement(other.site).plane + face);
+                    return edge_at(grain, touch, placement(other.site).plane + face);
                 };
                 return other.distance < INFINITY ? own * (1.0F - part) - adjacent() * part + grains.film * part : Dual<2>(-FLT_MAX);
             };
@@ -1509,7 +1510,8 @@ template <bool Clear, typename Rich, typename... Around>
             return (..., around(seen, Dual<2>(), 0.0F, 0.5F * base, 0.0F, fines.value));
         } else {
             const auto answered = [&](const Seen& seen) __attribute__((always_inline)) {
-                return seen.first.distance < INFINITY ? sampled(seen) : Drawn{.body = {.edge = FLT_MAX, .relief = binder + stand, .stock = location(wash.level)}};
+                const auto drawn = [&]() __attribute__((always_inline)) { return sampled(seen); };
+                return seen.first.distance < INFINITY ? by_reference<true>(drawn) : Drawn{.body = {.edge = FLT_MAX, .relief = binder + stand, .stock = location(wash.level)}};
             };
             const Drawn front = answered(contacts.front);
             const Drawn behind = crossing_faces ? answered(contacts.back) : Drawn{};
@@ -1533,7 +1535,7 @@ template <bool Clear, typename Rich, typename... Around>
 // --- [MINERAL_COMPOSITION]
 
 [[gnu::always_inline]] inline auto material_aggregate::surface(const Aggregate_sample& found, const material_particle_kind& stone, const float3 host) const -> Particle_mineral {
-    return by_reference([&]() __attribute__((always_inline)) -> Particle_mineral {
+    return by_reference<true>([&]() __attribute__((always_inline)) -> Particle_mineral {
         const uint4 words = pcg(uint4(found.element, 5U, 6U, 7U));
         const float4 draw = unit_draws(words);
         const float4 own = unit_draws(pcg(words));
@@ -1559,7 +1561,7 @@ template <bool Clear, typename Rich, typename... Around>
 }
 
 [[gnu::always_inline]] inline auto material_aggregate::mean(const Packed::Fines& fines, const float3 host) const -> Particle_mineral {
-    return by_reference([&]() __attribute__((always_inline)) -> Particle_mineral {
+    return by_reference<true>([&]() __attribute__((always_inline)) -> Particle_mineral {
         struct Sum {
             Constituent_mixture body;
             Dual<2> rise;
