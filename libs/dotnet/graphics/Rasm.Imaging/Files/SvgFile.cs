@@ -221,7 +221,7 @@ public static partial class SvgFile {
     private static ColourSpace Stored(SKColorSpace space) => space is SKColorSpace.SrgbLinear ? ColourSpace.RgbLinear : ColourSpace.Rgb;
 
     private static WrapMode Wrapped(SKShaderTileMode mode)
-        => mode switch { SKShaderTileMode.Repeat => WrapMode.Periodic, SKShaderTileMode.Mirror => WrapMode.Mirror, SKShaderTileMode.Decal => WrapMode.Black, _ => WrapMode.Clamp };
+        => mode switch { SKShaderTileMode.Repeat => WrapMode.Periodic, SKShaderTileMode.Mirror => WrapMode.Mirror, SKShaderTileMode.Decal => WrapMode.TransparentBlack, _ => WrapMode.Clamp };
 
     // --- [OUTLINES]
 

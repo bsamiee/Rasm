@@ -206,7 +206,7 @@ public sealed record MaterialX : MaterialFormat {
                     ("file", location), ("uaddressmode", Wrapped(_maps.Placement.Edges.Across)), ("vaddressmode", Wrapped(_maps.Placement.Edges.Down)), .. Given("texcoord", chart),
                 ]));
 
-            static MaterialExpression Wrapped(WrapMode wrap) => Value(wrap is WrapMode.Black ? "constant" : MaterialExr.AddressMode(wrap));
+            static MaterialExpression Wrapped(WrapMode wrap) => Value(wrap is WrapMode.TransparentBlack ? "constant" : MaterialExr.AddressMode(wrap));
         }
 
         // --- [SIGNALS]

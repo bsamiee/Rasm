@@ -188,7 +188,7 @@ internal sealed class GltfAsset {
 
     private static TextureWrapMode Wrap(WrapMode mode)
         => mode switch {
-            WrapMode.Black or WrapMode.Clamp => TextureWrapMode.CLAMP_TO_EDGE,
+            WrapMode.TransparentBlack or WrapMode.Clamp => TextureWrapMode.CLAMP_TO_EDGE,
             WrapMode.Periodic => TextureWrapMode.REPEAT,
             WrapMode.Mirror => TextureWrapMode.MIRRORED_REPEAT,
         };

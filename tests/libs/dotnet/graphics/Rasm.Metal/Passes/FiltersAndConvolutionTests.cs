@@ -28,8 +28,8 @@ public sealed class FiltersAndConvolutionTests {
     }
 
     public static TheoryData<WrapMode, int, int, int> AsymmetricBorders { get; } = new() {
-        { WrapMode.Black, 7, 11, 156 },
-        { WrapMode.Black, 8, 11, 184 },
+        { WrapMode.TransparentBlack, 7, 11, 156 },
+        { WrapMode.TransparentBlack, 8, 11, 184 },
         { WrapMode.Clamp, 5, 35, 115 },
         { WrapMode.Clamp, 8, 35, 208 },
         { WrapMode.Periodic, 5, 115, 104 },

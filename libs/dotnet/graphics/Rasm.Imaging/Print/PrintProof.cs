@@ -142,8 +142,8 @@ public sealed partial record PrintProof {
         => this with {
             Plates = Plates.Map((plate, index) => colors.At(index).Map(color => plate with {
                 Ink = plate.Ink with {
-                    Printed = SampledSpectrum.ReflectanceWhiteBoard,
-                    Sheet = SampledSpectrum.ReflectanceWhiteBoard,
+                    Printed = SampledSpectrum.WhiteBoard,
+                    Sheet = SampledSpectrum.WhiteBoard,
                     Density = Dye(color),
                     Fluorescence = plate.Ink.Fluorescence with { Efficiency = 0f },
                     Metal = plate.Ink.Metal with { Cover = 0f },
@@ -155,7 +155,7 @@ public sealed partial record PrintProof {
     public PrintProof On(Unicolour paper) {
         Vector3 dye = Dye(paper);
         return this with {
-            Process = Process with { Stock = Process.Stock with { Reflectance = SampledSpectrum.ReflectanceWhiteBoard, DyeRed = dye.X, DyeGreen = dye.Y, DyeBlue = dye.Z } },
+            Process = Process with { Stock = Process.Stock with { Reflectance = SampledSpectrum.WhiteBoard, DyeRed = dye.X, DyeGreen = dye.Y, DyeBlue = dye.Z } },
         };
     }
 

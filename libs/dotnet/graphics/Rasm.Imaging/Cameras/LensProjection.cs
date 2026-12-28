@@ -83,7 +83,7 @@ public closed record LensProjection {
     private LensProjection(PixelExtent extent) => Extent = extent;
 
     public bool Upright => this is Equirectangular or Cylindrical or Panini;
-    public (WrapMode Across, WrapMode Down) Wrap => this is Equirectangular ? (WrapMode.Periodic, WrapMode.Clamp) : (WrapMode.Black, WrapMode.Black);
+    public (WrapMode Across, WrapMode Down) Wrap => this is Equirectangular ? (WrapMode.Periodic, WrapMode.Clamp) : (WrapMode.TransparentBlack, WrapMode.TransparentBlack);
 
     private static Fin<Angle> Opening(Angle angle, double limit) => (double)angle.Radians is > 0d and var radians && radians < limit ? angle : Fault.Of(ImagingReason.Range, angle);
 }

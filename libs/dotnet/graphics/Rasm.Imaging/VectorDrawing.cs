@@ -91,8 +91,8 @@ public closed record VectorPaint {
 
     [Description("Picture with one pixel to a unit")]
     public sealed record Image(Picture Picture) : VectorPaint {
-        public WrapMode Across { get; init; } = WrapMode.Black;
-        public WrapMode Down { get; init; } = WrapMode.Black;
+        public WrapMode Across { get; init; } = WrapMode.TransparentBlack;
+        public WrapMode Down { get; init; } = WrapMode.TransparentBlack;
     }
 
     public static implicit operator VectorPaint(Unicolour color) => new Solid(color);

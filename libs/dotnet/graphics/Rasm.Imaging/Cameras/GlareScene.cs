@@ -126,7 +126,7 @@ public sealed partial record GlareScene : IEffect<GlareScene>, IDomains<GlareSce
     private Fin<Picture> Starred(PointSpread.Diffraction star, Picture light, Option<Picture> coverage, EffectContext context) {
         ImageFilter.BrightPass bright = new(Glare.Threshold, Glare.Knee) { From = coverage };
         return star.Convolved(new Picture.Point(new Picture.Filtered(light, bright with { Highlights = Glare.Highlights }),
-                new ColorTransform.Affine(Matrix4x4.CreateScale(context.Working.Linear(Glare.Tint).AsVector3()))), context.Canvas, WrapMode.Black)
+                new ColorTransform.Affine(Matrix4x4.CreateScale(context.Working.Linear(Glare.Tint).AsVector3()))), context.Canvas, WrapMode.TransparentBlack)
             .Map(Picture (spread) => new Picture.Filtered(light, new ImageFilter.Residual(new Picture.Filtered(light, bright), spread)));
     }
 

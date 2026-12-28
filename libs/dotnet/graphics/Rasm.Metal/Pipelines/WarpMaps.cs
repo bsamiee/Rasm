@@ -173,7 +173,7 @@ internal static class WarpMaps {
             };
 
         static imaging_warp_edge Edge(WrapMode mode) => mode switch {
-            WrapMode.Black => imaging_warp_edge.black,
+            WrapMode.TransparentBlack => imaging_warp_edge.black,
             WrapMode.Clamp => imaging_warp_edge.clamp,
             WrapMode.Periodic => imaging_warp_edge.periodic,
             WrapMode.Mirror => imaging_warp_edge.mirror,

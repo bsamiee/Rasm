@@ -140,14 +140,14 @@ public sealed record MaterialExr : MaterialFormat {
     [Description("Word for what lies past an edge, as OpenEXR and MaterialX write it. MaterialX calls black constant")]
     internal static string AddressMode(WrapMode mode)
         => mode switch {
-            WrapMode.Black => "black",
+            WrapMode.TransparentBlack => "black",
             WrapMode.Clamp => "clamp",
             WrapMode.Periodic => "periodic",
             WrapMode.Mirror => "mirror",
         };
 
     internal static Fin<WrapMode> Address(string text)
-        => toSeq(Enum.GetValues<WrapMode>()).Find(mode => string.Equals(AddressMode(mode), text is "constant" ? AddressMode(WrapMode.Black) : text, StringComparison.OrdinalIgnoreCase))
+        => toSeq(Enum.GetValues<WrapMode>()).Find(mode => string.Equals(AddressMode(mode), text is "constant" ? AddressMode(WrapMode.TransparentBlack) : text, StringComparison.OrdinalIgnoreCase))
             .ToFin(Fault.Of(ImagingReason.Unsupported, text));
 
     private static Fin<MaterialValues> Uniform(string text)

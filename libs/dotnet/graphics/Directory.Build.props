@@ -51,6 +51,7 @@
         <RecordName Include="Rasm.Imaging.Analysis.LampShape" Declaration="shading_light_shape" />
         <RecordName Include="Rasm.Imaging.Analysis.LightingSetup" Declaration="shading_light_rig" />
         <RecordName Include="Rasm.Imaging.Analysis.FlowSettings" Declaration="imaging_flow" />
+        <RecordName Include="Rasm.Imaging.Analysis.Studio" Declaration="shading_light_studio" />
         <RecordName Include="Rasm.Imaging.Cameras.LampEmitter" Declaration="shading_lamp" />
         <RecordName Include="Rasm.Imaging.Cameras.SampledSpectrum" Declaration="shading_spectrum_table" />
         <RecordName Include="Rasm.Imaging.Color.Grading.GradingStyle" Declaration="imaging_grading_settings" />

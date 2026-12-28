@@ -162,7 +162,7 @@ public sealed record Stripes(
         Seq<Knot<Vector4>> knots = colors.Knots;
         return colors with {
             Knots = Profile switch {
-                WaveProfile.Saw => knots,
+                WaveProfile.Sawtooth => knots,
                 WaveProfile.Square => [knots[0] with { At = 0d }, knots[0] with { At = 1d - (float)Duty }, knots[^1] with { At = 1d - (float)Duty }, knots[^1] with { At = 1d }],
                 WaveProfile.Triangle => There(knots.Map(static knot => knot with { At = knot.At / 2d })),
                 WaveProfile.Sine => There(knots.Zip(knots.Tail).Bind(static span => Rising(span.First, span.Second)) + knots.Last.ToSeq().Map(static knot => knot with { At = Turn(knot.At) })),

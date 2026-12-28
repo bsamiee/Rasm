@@ -165,7 +165,7 @@ internal static class PictureOperations {
 
     private static imaging_blur_edge Edge(WrapMode border)
         => border switch {
-            WrapMode.Black => imaging_blur_edge.transparent,
+            WrapMode.TransparentBlack => imaging_blur_edge.transparent,
             WrapMode.Clamp => imaging_blur_edge.clamp,
             WrapMode.Periodic => imaging_blur_edge.periodic,
             WrapMode.Mirror => imaging_blur_edge.mirror,
