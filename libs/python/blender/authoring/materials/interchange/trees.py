@@ -14,10 +14,10 @@ import numpy
 
 from rasm.datablocks.rna.structs import rna_definition
 from rasm.datablocks.rna.values import Value
-from rasm.materials.interchange.nodes import CONTENTS
 from rasm.materials.surfaces.inputs import value_or
 from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.interfaces.socket_types import base_socket
+from rasm.nodes.settings.curves import ColorRamp, CurvePoints
 from rasm.nodes.trees.editing import group_tree
 from rasm.nodes.trees.links import feeds, nested, SocketOccurrence, upstream
 from rasm.records.hashes import content_hash
@@ -64,15 +64,11 @@ class Tap(Struct, frozen=True):
 
 
 class LiveNode(Struct, frozen=True):
-    """A node behind an expression, named with the groups around it."""
+    """A node behind an expression, named with the groups around it, and the type of each input, which converts what is linked to it."""
 
     name: str = ""
     node: bpy.types.Node | None = None
-
-    @property
-    def sockets(self) -> Mapping[str, type[bpy.types.NodeSocket]]:
-        """Type of each input, which converts what is linked to it."""
-        return {} if self.node is None else {socket.identifier: base_socket(type(socket)) for socket in self.node.inputs}
+    sockets: Mapping[str, type[bpy.types.NodeSocket]] = MappingProxyType({})
 
 
 class LiveTree(Struct, frozen=True):
@@ -168,13 +164,12 @@ def restored(record: Record, linked: Callable[[str], Input], inputs: Mapping[str
             case _:
                 return term
 
-    kind = getattr(bpy.types, record.node)
     given = {name: read(term) for name, term in record.inputs.items()} | dict(inputs)
     return Expr(
-        kind=kind,
+        kind=getattr(bpy.types, record.node),
         members=record.members,
         inputs=tuple((int(name) if name.isdigit() else name, term) for name, term in given.items() if term is not None),
-        content=None if record.content is None else msgspec.convert(record.content, CONTENTS[kind], strict=False),
+        content=None if record.content is None else msgspec.convert(record.content, ColorRamp if "stops" in record.content else CurvePoints, strict=False),
         socket=record.socket,
         socket_type=SOCKET_TYPES[record.shape],
     )
@@ -243,11 +238,11 @@ def live_tree(tree: bpy.types.ShaderNodeTree, target: Literal["ALL", "CYCLES", "
             kind=type(node),
             members=node_settings(node) | ({OUTPUT_VALUE: typed_value(outlet)} if type(node) in {bpy.types.ShaderNodeValue, bpy.types.ShaderNodeRGB} else {}),
             inputs=tuple((inlet.socket.identifier, term(inlet)) for inlet in SocketOccurrence(outlet, groups).inputs()),
-            content=CONTENTS[type(node)].read(node).to_optional() if type(node) in CONTENTS else None,
+            content=next((held for read in (ColorRamp.read, CurvePoints.read) for held in read(node).to_option().to_list()), None),
             socket=outlet.identifier,
             socket_type=base_socket(type(outlet)),
         )
-        nodes[made] = LiveNode(" > ".join(held.label or held.name for held in (*groups, node)), node)
+        nodes[made] = LiveNode(" > ".join(held.label or held.name for held in (*groups, node)), node, {socket.identifier: base_socket(type(socket)) for socket in node.inputs})
         return made
 
     @cache

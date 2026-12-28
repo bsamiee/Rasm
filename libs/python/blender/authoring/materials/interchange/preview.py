@@ -11,7 +11,7 @@ from typing import Final
 from expression import Ok
 from MaterialX.PyMaterialXCore import Document, Node
 from msgspec import Struct
-from msgspec.structs import replace
+from msgspec.structs import astuple, replace
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
@@ -27,6 +27,7 @@ from rasm.rasters.files.buffers import applied
 from rasm.rasters.files.formats import Deflate, Storage
 from rasm.rasters.files.images import ImageFile, opened, read_file
 from rasm.records.faults import Fault
+from rasm.records.iterables import grouped
 from rasm.textures.errors import MaterialXError, TextureReason
 from rasm.textures.materialx.documents import data_library
 from rasm.textures.materialx.evaluation import graph_samples, SampledImage, Samples
@@ -73,20 +74,14 @@ class Appearance(Struct, frozen=True, eq=False):
     approximated: tuple[str, ...] = ()
 
 
-class Texture(Struct, frozen=True):
-    """Image file placed over a UV chart, as `UsdUVTexture` reads it."""
+class Sample(Struct, frozen=True):
+    """Channels of an image file placed over a UV chart, as `UsdUVTexture` reads it, each scaled then shifted."""
 
     asset: str
     placement: Placement
     space: str
     wrap: tuple[str, str]
     border: tuple[float, ...]
-
-
-class Sample(Struct, frozen=True):
-    """Selected channels of one texture, each scaled then shifted."""
-
-    texture: Texture
     channels: tuple[int, ...]
     scale: tuple[float, ...]
     bias: tuple[float, ...]
@@ -250,7 +245,7 @@ def _native(sample: Sample, image: SampledImage, pictures: Pictures, /) -> Sampl
     """Selects the channels `UsdUVTexture` delivers for a sample, none where the file has to be rendered."""
     bordered = "constant" in image.wrap and any(image.border[channel] for channel in sample.channels)
     headers = {(spec.nchannels, spec.alpha_channel) for spec in map(pictures.header, pictures.tiles(image.file).values())}
-    if image.filter != "linear" or sample.texture.space not in _ENCODINGS or bordered or len(headers) != 1:
+    if image.filter != "linear" or sample.space not in _ENCODINGS or bordered or len(headers) != 1:
         return None
     ((size, alpha),) = headers
     held = _channels(size, alpha, color=image.space is not None)
@@ -261,7 +256,7 @@ def _native(sample: Sample, image: SampledImage, pictures: Pictures, /) -> Sampl
         return None
     borders = dict(zip(reversed(held), reversed(image.border), strict=True)) | {delivered[slot]: image.border[channel] for channel, slot in zip(sample.channels, slots, strict=True)}
     border = tuple(borders.get(source, float(slot == 3)) for slot, source in enumerate(delivered))
-    return replace(sample, texture=replace(sample.texture, border=border), channels=slots)
+    return replace(sample, border=border, channels=slots)
 
 
 def _resampled(values: NDArray[numpy.float32], uv: Samples, image: SampledImage, /) -> Samples:
@@ -350,8 +345,8 @@ class Reduction(Struct, frozen=True, eq=False):
                 case [index] if used[index].sum(axis=0).max() == 1 and (placement := slots[index][1]) is not None:
                     image, channels = slots[index][0], numpy.abs(slopes[index]).argmax(axis=0)
                     scale = slopes[index][channels, numpy.arange(channels.size)] / (most - low)[index][channels]
-                    texture = Texture(image.file, placement, _space(image), _wrapped(image.wrap), image.border)
-                    return _native(Sample(texture, tuple(channels.tolist()), tuple(scale.tolist()), tuple((base - scale * low[index][channels]).tolist())), image, self.pictures)
+                    read_as = tuple(channels.tolist()), tuple(scale.tolist()), tuple((base - scale * low[index][channels]).tolist())
+                    return _native(Sample(image.file, placement, _space(image), _wrapped(image.wrap), image.border, *read_as), image, self.pictures)
                 case _:
                     return None
 
@@ -404,7 +399,7 @@ class Reduction(Struct, frozen=True, eq=False):
                     path = folder / assets[name].replace("<UDIM>", tile)
                     unwrap(path, ImageFile(pixels=pixels, colorspace=_encoding(name)).written(path, Storage(compression=Deflate()), {}, config, straight=True))
         return {
-            name: Sample(Texture(f"./{assets[name]}", frame, _encoding(name), wrap, (0.0, 0.0, 0.0, 1.0)), tuple(range(width)), (1.0,) * width, tuple(bias[name].tolist()))
+            name: Sample(f"./{assets[name]}", frame, _encoding(name), wrap, (0.0, 0.0, 0.0, 1.0), tuple(range(width)), (1.0,) * width, tuple(bias[name].tolist()))
             for name, width in widths.items()
             if whole[name]
         }
@@ -486,7 +481,7 @@ def _connected(prim: object, values: Mapping[str, tuple[float, ...] | Sample], m
             case _:
                 return chart_reader(meshes.author_chart(placement))
 
-    def texture(image: Texture, adjustments: Mapping[int, tuple[float, float]], /) -> object:
+    def texture(image: Sample, adjustments: Mapping[int, tuple[float, float]], /) -> object:
         scale, bias = zip(*(adjustments.get(channel, (1.0, 0.0)) for channel in range(4)), strict=True)
         texel = {"fallback": image.border, "scale": scale, "bias": bias}
         modes = {"sourceColorSpace": _ENCODINGS[image.space], "wrapS": image.wrap[0], "wrapT": image.wrap[1]}
@@ -505,9 +500,9 @@ def _connected(prim: object, values: Mapping[str, tuple[float, ...] | Sample], m
     samples = {name: value for name, value in values.items() if isinstance(value, Sample)}
     linked = {
         name: (_slot(name)[0], read(held, output, types.Float3 if output == "rgb" else types.Float))
-        for image in dict.fromkeys(sample.texture for sample in samples.values())
-        for adjustments, links in _shared({name: sample for name, sample in samples.items() if sample.texture == image})
-        for held in (texture(image, adjustments),)
+        for alike in grouped((astuple(sample)[:5], (name, sample)) for name, sample in samples.items()).values()
+        for adjustments, links in _shared(dict(alike))
+        for held in (texture(alike[0][1], adjustments),)
         for name, output in links.items()
     }
 
