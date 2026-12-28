@@ -71,6 +71,7 @@ struct Packed {
     Dual<2> overlap MEANING("Share of the pixel that one takes past the rim");
     Dual<2> fines MEANING("Area of bodies too fine for the pixel, over what the front one leaves");
     Fines unresolved MEANING("The same area by size");
+    float shade MEANING("Share of the sky they hide from one another and from the host between them") = 0.0F;
 
     auto occupied_share() const -> Dual<2> { return mix(fines, 1.0F, front.share + front.vacancy); }
 };
@@ -792,6 +793,7 @@ inline auto material_packing::shaped(const Site site, const float3 normal) const
     const float3 least = form.proportions(0.0F);
     const float coated = coat();
     const float slenderness = usual.y / usual.x;
+    const float parted = 0.5F + 1.7F * metal::saturate(1.0F - slenderness);
     const float thinned = metal::log(1.0F + safe_div(1.0F, 2.0F * parting * coated, FLT_MAX));
     const float fullest = thinned * (1.0F - metal::log(1.0F + thinned) / (2.0F + thinned));
     const float whole = metal::min(safe_div(volume, form.solidity()), crowding);
@@ -808,7 +810,7 @@ inline auto material_packing::shaped(const Site site, const float3 normal) const
         const bool yields = wanted.x > 0.3F;
         const float2 loads = fold(Steps<3U>(), float2(0.0F), [&](const uint, const float2 load) {
             const float2 filled = metal::min(wanted + (yields ? 0.5F : 1.0F) * parting * coated * load * load, crowding);
-            return yields ? filled * (1.0F + 0.5F * filled * filled * filled) : metal::min(safe_div(-log1p(-filled * filled), filled), fullest);
+            return yields ? filled * (1.0F + parted * filled * filled * filled) : metal::min(safe_div(-log1p(-filled * filled), filled), fullest);
         });
         const float rise = safe_div(loads.y, loads.x, 1.0F);
         const float occupancy = 1.0F / metal::max(rise, 1.0F);
@@ -961,6 +963,8 @@ template <typename Rich, typename... Around>
     };
 
     constexpr float standing_height = 0.1875F;
+    constexpr float rounded_off = 0.3F;
+    constexpr float deepest_shade = 0.37F;
     const material_packing bed = laid();
     const material_exposure exposure = wash.settings;
     const float debonding = exposure.debonding;
@@ -1005,6 +1009,7 @@ template <typename Rich, typename... Around>
         float narrow = 0.0F;
         float section = 0.0F;
         float power = 0.0F;
+        float shade = 0.0F;
     };
 
     const Dual<2> content = min(clustering.crowd(cut, seed).enriched(rich(cut)).content, safe_div(crowding, bed.volume, 1.0F));
@@ -1027,8 +1032,8 @@ template <typename Rich, typename... Around>
         return Crossed{held.area + own, held.chords + own * (1.0F / grains.sizes.diameter())};
     });
     const Dual<2> path_length = opened * 1.5F;
-    const Dual<2> paths = whole.chords * path_length;
-    const Dual<2> remaining = saturate(1.0F - whole.area);
+    const Dual<2> remaining = max(1.0F - whole.area, 1.0F - crowding);
+    const Dual<2> paths = whole.chords * path_length / remaining;
     const float clear = metal::exp(-paths.value);
     const float mean = exprel(-paths.value, clear);
     const auto shallow = [&] {
@@ -1037,18 +1042,21 @@ template <typename Rich, typename... Around>
     };
     const float second_moment = paths.value < 0.5F ? shallow() : (2.0F * (mean - clear) / paths.value - clear) / paths.value;
     const Dual<2> visible_depth = path_length * paths.mapped(mean, -0.5F * metal::fma(paths.value, second_moment, clear), second_moment);
+    const Dual<2> descent = remaining * (visible_depth * (2.0F / 3.0F) - opened * clear) * safe_div(1.0F, 1.0F - remaining.value * clear);
     const auto domed = [](const float rise) {
         const float left = metal::max(1.0F - rise, 0.01F);
         return metal::max(-2.0F * metal::log(left) / (1.0F - metal::min(left * left, 1.0F - FLT_EPSILON)) - 1.0F, 0.0F);
     };
     const Revealed revealed = each_grade(Revealed{}, [&](const Grade& grains, const Revealed& held) __attribute__((always_inline)) {
         const float size = grains.sizes.diameter();
-        const Dual<2> shown = crossed(grains.sizes) * (1.0F + remaining * visible_depth * (1.0F / size));
+        const Dual<2> shown = crossed(grains.sizes) * (1.0F + visible_depth * (1.0F / size));
         const Dual<2> seen = resolved(grains);
-        const Dual<2> stands = min(max(wash.depth, 0.0F), 0.5F * size) * (1.0F - debonding) + size * standing_height * debonding;
+        const Dual<2> bare = max(wash.depth, 0.0F);
+        const float bared = metal::mix(bare.value / size, standing_height, debonding);
+        const Dual<2> stands = max(bare - min(bare, size) * rounded_off - max(sinking(grains.sizes) - removed, 0.0F) - descent, 0.0F) * (1.0F - debonding) + size * standing_height * debonding;
         const Dual<2> rise = mix(stands, -size * metal::mix(1.0F / 3.0F, standing_height, debonding), losing);
         const Dual<2> fine = shown * (1.0F - seen);
-        const float dome = domed(metal::mix(max(wash.depth, 0.0F).value / size, standing_height, debonding)) + losing.value * domed(losing.value);
+        const float dome = domed(bared) + losing.value * domed(losing.value);
         return Revealed{
             held.fines.holding(grains.index, fine),
             held.resolved + shown * seen,
@@ -1056,7 +1064,8 @@ template <typename Rich, typename... Around>
             held.relief + fine * rise,
             held.narrow + fine.value / size,
             held.section + grains.sizes.share * size * size,
-            held.power + shown.value * (1.0F - seen.value * seen.value) * dome
+            held.power + shown.value * (1.0F - seen.value * seen.value) * dome,
+            held.shade + fine.value * deepest_shade * -expm1(-4.0F * bared)
         };
     });
     const Dual<2> fine_area = revealed.area;
@@ -1322,7 +1331,8 @@ template <typename Rich, typename... Around>
         behind.body,
         crossing_faces ? overlapped() : Dual<2>(),
         veiled ? saturate(density * fine_area / available) : Dual<2>(),
-        with<&Packed::Fines::breadth>(revealed.fines, safe_div(fine_area.value, revealed.narrow, INFINITY))
+        with<&Packed::Fines::breadth>(revealed.fines, safe_div(fine_area.value, revealed.narrow, INFINITY)),
+        safe_div(revealed.shade, available.value)
     };
 }
 
@@ -1424,7 +1434,9 @@ template <typename Finish, typename... Around>
         };
         const Filled_face face = found.share.value > 0.0F ? stony() : Filled_face{.state = filled.state.with<&Surface_state::constituent_edge>(max(filled.state.constituent_edge, -found.edge))};
         const Dual<2> pores = mix(binder.pores, losing, packed.fines) * (1.0F - found.share);
-        const Surface_state open_between = face.state.with<&Surface_state::pores, &Surface_state::pore_depth, &Surface_state::body_hardness>(pores, binder.pore_depth, body_hardness);
+        const float lit = binder.local_visibility * (1.0F - packed.shade * metal::saturate(1.0F - (found.share + found.vacancy).value));
+        const Surface_state open_between = face.state.with<&Surface_state::pores, &Surface_state::pore_depth, &Surface_state::body_hardness, &Surface_state::local_visibility>(
+            pores, binder.pore_depth, body_hardness, lit);
         const Dual<2> paste = (bed.grains * (1.0F - packed.fines) + filled.grains) * (1.0F - (found.share + found.vacancy));
         return hollowed(open_between, found.vacancy, found.hollow * found.vacancy).raised(found.relief + paste + face.grains);
     };
