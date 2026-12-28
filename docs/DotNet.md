@@ -184,7 +184,7 @@ Contracts the shared MSBuild files and `MsbuildAnalyzer` read:
 |  [07]   | `NativeAsset`                                         | File to copy or pack for a runtime identifier                               |
 |  [08]   | `BindingHeader`, `Binding{Remap,Access,Export}`       | Binding sets by `MethodClassName`, names in them, and functions beside plans |
 |  [09]   | `FetchedResource` (`Sha256`)                          | URL a graphics library embeds, downloaded once and verified                 |
-|  [10]   | `NxImplicitDependency` (`Configuration`)              | Implicit edge to a project, built in the configuration it names             |
+|  [10]   | `NxImplicitDependency` (`Configuration`)              | Implicit edge to a project, on every system, in the configuration it names  |
 |  [11]   | `NxOutput`                                            | Generated file a build supplies to consumers from outside its output folder |
 |  [12]   | `NxRuntimeInput`                                      | Command with output joining task hashes (`clang++ -dumpversion`)            |
 |  [13]   | `NxEnvironmentInput`                                  | Environment variable joining task hashes                                    |
@@ -482,7 +482,7 @@ Release projects state `Version` in their project file and are packable or publi
 - `SupportedPlatforms` decides among `linux-arm64`, `linux-x64`, `osx-arm64`, `win-arm64` and `win-x64`. `NativeRuntimeIdentifiers` names fewer for every library of a package, and `RuntimeIdentifiers` for one row
 - Packages that bind C headers depend on the exact release of each other one they read, as nothing compares 2 layouts of a record at run time
 - The packing machine reads its own library from the preset’s folder, and the others from `.artifacts/cmake/<rid>/<C++ project>/`, where the release job puts them
-- Packages holding a macOS library pack on a Mac, as no release job hands that library over
+- Packages holding a macOS library pack on a Mac, and those with a Linux library and no macOS one on Linux, as no release job hands these over. Any system packs the others
 - `defaultPushSource` selects `nuget.org` in `NuGet.config`. NuGet reads `NUGET_API_KEY` from [Trusted Publishing](Workflows.md#021-publishers)
 - Restores outside this workspace need the Forge feed beside nuget.org, as every library depends on the patched `LanguageExt.Core` it holds
 - Rhino packages restore from nuget.org once McNeel publishes a build of the line `RhinoSdkLine` names, and from the Forge feed until then

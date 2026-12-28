@@ -150,7 +150,7 @@
         <_NativeFile Update="@(_NativeFile)" Shipped="$([System.String]::Copy('%(RuntimeIdentifiers)').Contains('%(RuntimeIdentifier)'))" Folder="$([System.String]::Copy('%(RuntimeIdentifier)').Replace('$(NETCoreSdkRuntimeIdentifier)', '$(NativePreset)'))" /> <!-- A library this machine builds lies under its preset, one built elsewhere under its runtime identifier -->
         <NativeAsset Include="@(_NativeFile->WithMetadataValue('Shipped', 'True')->'$(NativeOutputRoot)%(Folder)/%(Identity)')" />
 
-        <NxImplicitDependency Include="@(NativeAsset->WithMetadataValue('RuntimeIdentifier', '$(_NativeRuntimeIdentifier)')->'%(NxImplicitDependency)')" ReferenceOutputAssembly="false" Private="$([MSBuild]::ValueOrDefault('$(CopyLocalLockFileAssemblies)', 'false'))" Configuration="$([System.Text.RegularExpressions.Regex]::Replace('$(NativePreset)', '^xcode.*', ''))" /> <!-- Projects that run copy the library, and a compile reads its headers alone -->
+        <NxImplicitDependency Include="@(NativeAsset->'%(NxImplicitDependency)')" ReferenceOutputAssembly="false" Private="$([MSBuild]::ValueOrDefault('$(CopyLocalLockFileAssemblies)', 'false'))" Configuration="$([System.Text.RegularExpressions.Regex]::Replace('$(NativePreset)', '^xcode.*', ''))" /> <!-- Projects that run copy the library, and a compile reads its headers alone -->
         <ProjectReferenceTargets Include="Build;Publish;GetNativeAssets" Targets="GetNativeAssets" SkipNonexistentTargets="true" />
     </ItemGroup>
 

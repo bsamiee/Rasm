@@ -59,6 +59,10 @@ if(toolchain_system STREQUAL "Linux")
     endblock()
 endif()
 
+if(toolchain_system STREQUAL "Windows")
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
 # --- [STANDARD_LIBRARIES]
 
 if(NOT toolchain_system STREQUAL "Windows")

@@ -205,7 +205,7 @@ describe('test host, benchmark, and affected discovery', () => {
     });
 
     it('selects uncached foreign suites by source, reference and linked file, keeps test results cleanable and leaves foreign releases and benchmarks without inputs', async ({ workspace, report }) => {
-        const foreign = platform === 'darwin' ? { platform: 'Windows', runtime: 'win-x64' } : { platform: 'macOS', runtime: 'osx-arm64' };
+        const foreign = platform === 'darwin' ? { platform: 'Windows', runtime: 'linux-x64' } : { platform: 'macOS', runtime: 'osx-arm64' };
         const graph = await workspace
             .write({
                 ...report({

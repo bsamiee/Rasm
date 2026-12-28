@@ -30,7 +30,7 @@ Run `gh workflow run release.yml` to start [Release](../.github/workflows/releas
 1. On macOS, Nx reads the full project graph, including Apple apps, native libraries and Rhino plug-ins
 2. Conventional commits and dependent projects determine versions. A project that packs the output of another follows its version through `packs` of its version options, as Nx passes over the implicit edges between them. Nx pushes the commit and tags together and writes GitHub releases
 3. Tags on the new commit select delivery jobs. A run without a version commit publishes nothing, and a rerun of the version job delivers the tags at the tip of `main`
-4. Each job checks out that commit. Projects naming `systems` get a job on each, where they make its part. Wheels and Blender archives name the keys of `CI_RUNNERS`, processor included, and C++ packages the platforms of their presets, of which `win32` is left out, as every step of a delivery job runs through Nix. Other projects sharing a publisher run together on Linux, or on macOS when a member packs there alone
+4. Each job checks out that commit. Projects naming `systems` get a job on each, where they make its part. Wheels and Blender archives name the keys of `CI_RUNNERS`, processor included, and C++ packages the platforms of their presets. Windows has no Nix, so the jobs that build its native libraries pack the C++ archives too, and a job on Linux attaches them. Other projects sharing a publisher run together on Linux, or on macOS when a member packs there alone
 5. `attach` uploads archives to GitHub. Projects without archives keep their release notes
 6. `nx-release-publish` sends the selected packages to their registries and store listings. Each channel can finish independently
 

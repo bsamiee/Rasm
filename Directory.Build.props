@@ -26,7 +26,6 @@
         <AddressSanitizerPreset>xcode-asan</AddressSanitizerPreset>
         <NativeIncludeRoot>$(RepositoryRoot)libs/cpp/</NativeIncludeRoot>
         <NativeOutputRoot>$(RepositoryRoot).artifacts/cmake/</NativeOutputRoot>
-        <NativeTreeRoot>$(RepositoryRoot).cache/.build/cmake/</NativeTreeRoot>
         <NativePreset>release</NativePreset>
         <NativePreset Condition="$([MSBuild]::IsOSPlatform(`OSX`))">xcode</NativePreset>
     </PropertyGroup>
