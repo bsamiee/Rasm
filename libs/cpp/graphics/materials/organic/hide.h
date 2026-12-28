@@ -265,8 +265,6 @@ static inline auto sample_follicles(const material_follicles& set, const Skin_pl
     const float2 radii(set.radius, set.nodule);
     const float2 stretch = 1.0F + float2(set.slant, set.oval);
     const auto visibility = [&](const Dual<2> extent) { return extent.value > 0.5F * skin.pixel.value ? frequency_clamp(0.5F * skin.pixel / extent) : Dual<2>(); };
-    const Dual<2> pores = visibility(living * (radii.x * stretch.x));
-    const Dual<2> nodules = visibility(living * (radii.y * stretch.y));
     const float pitch = set.groups.pitch.x / set.groups.parts(skin.width.value);
     const Dual<2> width = set.groups.pitch.y * skin.width;
     const Dual<2> groups = visibility(0.5F * min(width, pitch));
@@ -315,12 +313,12 @@ static inline auto sample_follicles(const material_follicles& set, const Skin_pl
             return own.w >= set.closed && metal::max(radius.value, nodule.value) > 0.0F ? grown() : held;
         });
     };
-    const Follicle_relief found = living.value > 0.0F && metal::max3(groups.value, pores.value, nodules.value) > 0.0F ? stood() : before;
+    const Follicle_relief found = living.value * groups.value > 0.0F ? stood() : before;
+    const float2 seen(visibility(living * (radii.x * stretch.x)).value, visibility(living * (radii.y * stretch.y)).value);
     const float area = M_PI_F * metal::exp(set.radius_spread * set.radius_spread);
     const Dual<2> crowd = count * (1.0F - set.closed) * area * squared(living) / (pitch * width);
-    const float2 covered = metal::min(crowd.value * radii * radii * stretch, 1.0F);
-    const float2 unresolved = covered * (1.0F - float2(pores.value * pores.value, nodules.value * nodules.value));
-    const Dual<2> mouths = min(crowd * (radii.x * radii.x * stretch.x), 1.0F) * (1.0F - set.lid) * (1.0F - pores) * (1.0F - groups);
+    const float2 unresolved = metal::min(crowd.value * radii * radii * stretch, 1.0F) * (1.0F - seen * seen);
+    const Dual<2> mouths = min(crowd * (radii.x * radii.x * stretch.x), 1.0F) * ((1.0F - set.lid) * (1.0F - groups));
     return with<&Follicle_relief::height, &Follicle_relief::openness>(
         found, found.height + skin.at.hidden(metal::dot(unresolved, float2(set.depth * set.depth, set.rise * set.rise))), mix(found.openness, 1.0F, mouths));
 }
