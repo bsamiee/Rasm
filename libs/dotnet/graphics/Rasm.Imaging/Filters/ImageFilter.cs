@@ -213,13 +213,13 @@ public closed record ImageFilter {
         [Description("The picture this one is a part of: its size and the first pixel of the part in it, with a copy of it at any size, which tells how its tiles are equalized and what light its air has")]
         public Option<(PixelExtent Extent, Point Origin, Picture Overview, PixelExtent Size)> Whole { get; init; }
 
-        [Description("Reads all of the picture before it draws any of it")]
-        internal bool Surveys => Equalization.IsSome || Haze.Exists(static haze => haze.Air.IsNone);
+        [Description("Whether equalization or estimation of atmospheric light requires reading the whole picture before drawing a region")]
+        public bool SurveysWholePicture => Equalization.IsSome || Haze.Exists(static haze => haze.Air.IsNone);
 
         [Description("The same tone where an effect draws a part of a picture")]
         internal Fin<LocalTone> In(Picture input, EffectContext context)
             => context.Window.Match(
-                Some: held => Surveys ? context.Entire(input).Map(whole => this with { Whole = Some((held.Extent, held.Origin, whole.Input, whole.Context.Extent)) })
+                Some: held => SurveysWholePicture ? context.Entire(input).Map(whole => this with { Whole = Some((held.Extent, held.Origin, whole.Input, whole.Context.Extent)) })
                     : this with { Whole = Some((held.Extent, held.Origin, input, context.Extent)) },
                 None: () => Fin.Succ(this));
     }

@@ -37,7 +37,7 @@ internal static class PictureOperations {
                     .Bind(_ => PixelExtent.Validated(held.Region.Width, held.Region.Height))),
             ImageFilter.Worn worn => Films.Worn(pass.Input, worn),
             ImageFilter.Traced traced => WarpMaps.Traced(pass.Input, traced.Warp),
-            ImageFilter.LocalTone { Whole.IsSome: true, Surveys: true } tone => LocalContrast.Parted(pass.Input, tone),
+            ImageFilter.LocalTone { Whole.IsSome: true, SurveysWholePicture: true } tone => LocalContrast.Parted(pass.Input, tone),
             ImageFilter.ReliefMap { Measure.Halved: not 0 } relief => Reliefs.Leveled(pass.Input, relief),
             var filter => Work.Operation((Content: pass.Input.Content, Pass: pass), pass.Input, static (held, size, textures) => Stated(held.Pass.Filter, held.Pass.Input, size, textures),
                 stable: filter is not (ImageFilter.Hatched { Lead.Motion.IsSome: true } or ImageFilter.Stippled { Lead.Motion.IsSome: true } or ImageFilter.Painted { Lead.Motion.IsSome: true })),
@@ -317,7 +317,7 @@ internal static class LocalContrast {
     internal static PlannedOperation Stated(ImageFilter.LocalTone filter, Picture input, Seq<local_tone_role> written, Seq<(local_tone_role Role, Picture Table)> tables = default)
         => PlannedOperation.Of(nameof(Planners.imaging_local_tone_plan), pins => Settings(filter, pins), written, [
             (local_tone_role.scene, input), (local_tone_role.veil, filter.Haze.Bind(static removal => removal.Veil)), .. tables.Map(static row => (row.Role, new PlannedSource(row.Table))),
-        ]).Asking(prepared: filter.Surveys ? Seq(local_tone_role.curves, local_tone_role.air) : []);
+        ]).Asking(prepared: filter.SurveysWholePicture ? Seq(local_tone_role.curves, local_tone_role.air) : []);
 
     private static unsafe Tone_by_area Settings(ImageFilter.LocalTone filter, PinnedMemory pins)
         => new() {
