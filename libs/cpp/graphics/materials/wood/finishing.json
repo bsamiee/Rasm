@@ -14,14 +14,14 @@
         },
         "hand_planed": {
             "synonyms": ["torn out", "planed against the grain"],
-            "source": "Camber of a smoothing iron, 0.002 inch: Popular Woodworking, Coarse, Medium and Fine, over the 1.5 inches of it that cut. Depth of the splits under a cap iron set back is estimated",
+            "source": "Camber of a smoothing iron, 0.002 inch: Popular Woodworking, Coarse, Medium and Fine, over the 1.5 inches of it that cut. Splits under a cap iron set back, as shallow as the shaving and several fibers wide, are estimated",
             "base": "planed",
             "tools": [{ "cut": { "flank": 1.0, "feed": 0.038, "nose": 3.55, "stroke": 0.9, "lift": 3e-5, "stray": 0.4, "runout": 3e-5 }, "share": 1.0, "removal": 0.0002, "bridging": 0.2 }],
-            "tears": { "depth": -0.00008 },
+            "tears": { "length": 0.004, "width": 0.0014, "depth": -3e-5, "depth_spread": 0.8, "flat": 0.2 },
             "clean_angle": 0.12,
             "seed": 42
         },
-        "sanded": { "source": "Bare wood sanded to 180 to 320 shows 0.45 of the flash it has under a clear film, chatometry.com/supersurfacing, which is what this dust leaves of a cut fiber", "tools": ["sandpaper"], "dust": 0.015, "seed": 32 },
+        "sanded": { "source": "Bare wood sanded to 180 to 320 shows 0.45 of the flash it has under a clear film, chatometry.com/supersurfacing, which is what this dust leaves of a cut fiber", "tools": ["sandpaper"], "dust": 0.029, "seed": 32 },
         "orbital_sanded": { "base": "sanded", "tools": ["random_orbit"], "seed": 33 },
         "bandsawn": { "tools": [{ "cut": { "flank": 1.0, "feed": 0.0022, "nose": 0.0038, "runout": 8e-5, "proud": 0.0001, "interval": 14 }, "lay": { "direction": 1.53 }, "share": 1.0, "removal": 0.00034, "bridging": 0.2 }], "proud": 4e-5, "fuzz": 0.35, "seed": 34 },
         "circular_sawn": { "tools": [{ "cut": { "flank": 1.0, "feed": 0.0045, "nose": 0.0072, "runout": 0.0001, "proud": 0.00015, "interval": 9 }, "lay": { "sweep": 0.45 }, "share": 1.0, "removal": 0.0006, "bridging": 0.2 }], "proud": 5e-5, "fuzz": 0.35, "seed": 35 },

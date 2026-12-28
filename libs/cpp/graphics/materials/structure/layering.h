@@ -48,6 +48,7 @@ typedef struct SUBJECT(relief) material_fold {
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Amplitude each halving of the wavelength keeps") USUAL(0.0F, 0.6F);
     float calm PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the block the folds leave undisturbed");
     float shear PARAMETER(parameter_unit_one, -10.0F, 10.0F, "Even shear of the whole block after the fold, its sideways travel over distance through the layers") USUAL(-1.0F, 1.0F);
+    float evenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the waves that keep an even beat, as curl in wood does, 0 where their distances vary as freely as those of any noise");
     uint32_t octaves PARAMETER(parameter_unit_one, 0, material_fold_octaves, "Halvings of the wavelength, none leaving the layers flat");
 #ifdef __METAL_VERSION__
     auto restored(const struct Strata_point held, const uint field) const -> struct Strata_point;
@@ -464,13 +465,22 @@ inline auto material_attitude::operator()() const -> metal::float3x3 {
     const Strata_point flat = with<&Strata_point::along, &Strata_point::origin>(held, held.along - held.depth * shear, held.origin - float3(held.origin.y * shear, 0.0F, 0.0F));
     const auto unfolded = [&]() __attribute__((always_inline)) {
         const float2 heading = rotation(bearing)[0];
-        const auto place = flat.turned(heading).place().scaled(safe_div(float3(patch_distance), float3(wavelength, persistence, hinge)));
+        const auto block = flat.turned(heading).place();
+        const auto place = block.scaled(safe_div(float3(patch_distance), float3(wavelength, persistence, hinge)));
         const auto crests = perlin_noise(field).then([bent = cuspation](const auto level, const auto at) __attribute__((always_inline)) {
             const auto cusped = [&]() __attribute__((always_inline)) { return (metal::sqrt(M_2_PI_F) / noise_reach - at.magnitude(level)) * metal::copysign(metal::rsqrt(1.0F - M_2_PI_F), bent); };
             return bent != 0.0F ? mix(level, cusped(), metal::abs(bent)) : level;
         });
         const Octaves<> halved{.spectrum = {.detail = float(steps.count) - 1.0F, .roughness = roughness, .lacunarity = lacunarity, .turn = math_golden_angle}};
-        const Dual<3> swell = crests.octaves(halved)(place) * (amplitude * metal::sqrt(summed_octaves(roughness * roughness, float(steps.count))));
+        const Dual<3> strewn = crests.octaves(halved)(place) * (amplitude * metal::sqrt(summed_octaves(roughness * roughness, float(steps.count))));
+        const auto beating = [&] {
+            constexpr float apart = 3.0F;
+            constexpr float straying = 0.6F;
+            const Dual<3> drift = perlin_noise(branch(field, 16U))(block.scaled(safe_div(float3(1.0F), float3(apart * wavelength, persistence, hinge))));
+            const Dual<3> level = place.averaged(Wave_profile<shading_wave_profile_sine>{}, place.at[0] * (1.0F / patch_distance) + drift * straying);
+            return (level - 0.5F) * (2.0F * M_SQRT2_F / noise_reach * amplitude);
+        };
+        const Dual<3> swell = evenness > 0.0F ? strewn * metal::sqrt(1.0F - evenness) + beating() * metal::sqrt(evenness) : strewn;
         const auto zoned = [&] {
             const float still = normal_quantile(calm);
             return swell * gradient_noise(field).scaled(1.0F / lacunarity).shaped(smooth_step(still, still + 1.0F))(place);
