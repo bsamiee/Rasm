@@ -27,11 +27,6 @@ typedef struct effect_image {
     shading_color_encoding encoding MEANING("Form of the colors of the picture, premultiplied");
 } effect_image;
 
-typedef struct effect_fill {
-    packed_float4 color MEANING("Linear Rec.709 and opacity");
-    uint32_t numbers PARAMETER(parameter_unit_one, 0U, 1U, "1 to write the four numbers as they are, for a share, a radius or a height another pass reads");
-} effect_fill;
-
 typedef struct effect_grade {
     uint32_t count PARAMETER(parameter_unit_one, 0U, color_program_limit_steps, "Steps that follow the record, each an Imaging_color_step with its own record and tables");
 } effect_grade;
@@ -41,7 +36,6 @@ typedef struct effect_flat_panel {
 } effect_flat_panel;
 
 static_assert(sizeof(effect_image) == 4U && alignof(effect_image) == 2U);
-static_assert(sizeof(effect_fill) == 20U && alignof(effect_fill) == 4U);
 static_assert(sizeof(effect_grade) == 4U && alignof(effect_grade) == 4U);
 static_assert(sizeof(effect_flat_panel) == 88U && alignof(effect_flat_panel) == 4U);
 
@@ -71,11 +65,6 @@ static inline auto drawn(const effect_image record, const Site at) -> float4 {
     const bool matched = metal::all(at.image.size() == cells) && at.contains(at.position);
     const float4 color = matched ? at.image.read(uint2(at.texel())) : at.image.sample(at.uv());
     return at.image.held() ? convert_display_encoding(color, record.encoding, at.encoding) : at.color;
-}
-
-static inline auto drawn(const effect_fill record, const Site at) -> float4 {
-    const float4 color(record.color);
-    return record.numbers != 0U ? color : at.shown(premultiply(color));
 }
 
 // --- [COLOR]
