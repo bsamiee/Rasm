@@ -74,7 +74,7 @@ public import Rendering
     private let directories: [URL?]
 
     public init(of library: MaterialLibrary, beside entries: [Entry] = []) throws(RenderingError) {
-        let arena = Arena()
+        let arena = RecordArena()
         defer { withExtendedLifetime((library, arena)) {} }
         let records = unsafe entries.map { entry in
             unsafe material_search_entry(

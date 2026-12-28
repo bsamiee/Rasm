@@ -78,7 +78,7 @@ public import ShadingLayout
         @Init(label: "_") public var source: Source
         public var stock: Region_stock = Region_stock()
 
-        @unsafe fileprivate func record(in library: MaterialLibrary, arena: Arena) throws(RenderingError) -> material_outline {
+        @unsafe fileprivate func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> material_outline {
             var outline = unsafe material_outline()
             unsafe outline.stock = stock
             switch source {
@@ -103,7 +103,7 @@ public import ShadingLayout
         public var outline: Outline? = nil
         public var finest: Float = 0
 
-        @unsafe func record(in library: MaterialLibrary, arena: Arena) throws(RenderingError) -> material_environment {
+        @unsafe func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> material_environment {
             let passes = try unsafe material_passes(
                 relaxation: arena.stored(relaxation), exposure: arena.stored(exposure), weathering: arena.stored(weathering), wash: arena.stored(wash), grouping: arena.stored(grouping),
                 outline: arena.stored(outline.map { outline throws(RenderingError) in try unsafe outline.record(in: library, arena: arena) }), finest: finest, reserved: 0)

@@ -99,7 +99,7 @@ public import ShadingLayout
     public func applying(_ edits: Edit...) throws(RenderingError) -> MaterialDesign { try applying(edits) }
 
     public func applying(_ edits: [Edit]) throws(RenderingError) -> MaterialDesign {
-        let arena = Arena()
+        let arena = RecordArena()
         defer { withExtendedLifetime((self, arena, edits)) {} }
         let records = unsafe edits.map { edit in unsafe edit.record(in: arena) }
         let made = try unsafe library.runtime.made { design, error in unsafe library.runtime.design_edit(handle, arena.copy(records), records.count, design, error) }
@@ -369,7 +369,7 @@ extension MaterialDesign {
         public static func keep(_ place: String = "") -> Self { Self(place: place, kind: .keep, content: .nothing) }
         public static func restore(_ place: String) -> Self { Self(place: place, kind: .restore, content: .nothing) }
 
-        @unsafe fileprivate func record(in arena: Arena) -> material_edit {
+        @unsafe fileprivate func record(in arena: RecordArena) -> material_edit {
             let (value, count): (UnsafeRawPointer?, Int) =
                 switch content {
                 case .nothing: (nil, 0)
