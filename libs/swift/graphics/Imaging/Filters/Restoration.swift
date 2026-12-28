@@ -61,13 +61,19 @@ extension imaging_guided_filter {
     }
 }
 
-extension Fringe_removal: SingleImageKernel { public static let function = "imaging_fringes_removed" }
+extension Fringe_removal {
+    public func plan(of picture: any MTLTexture, into restored: any MTLTexture) -> Pass.Plan {
+        Pass.Plan(
+            unsafe imaging_fringe_removal_plan, self, reading: [imaging_restoration_role.picture: .texture(picture)], writing: [.restored: .texture(restored)], library: .imaging)
+    }
+}
 
-extension Flicker_removal: ImageKernel {
-    public static let function = "imaging_flicker_removed"
+extension Flicker_removal {
+    public init(amount: Float = 1, limit: Float = 1) { self.init(amount: amount, limit: limit, origin: .init(), whole: .init()) }
 
-    public func passes(from source: any MTLTexture, levels: any MTLTexture, steady: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        [try ImageGPU.pass(self, into: target, matching: [source], sampling: [levels, steady])]
+    public func plan(of picture: any MTLTexture, levels: any MTLTexture, steady: any MTLTexture, into restored: any MTLTexture) -> Pass.Plan {
+        let reading: [imaging_flicker_role: Pass.Plan.Resource?] = [.picture: .texture(picture), .levels: .texture(levels), .steady: .texture(steady)]
+        return Pass.Plan(unsafe imaging_flicker_plan, self, reading: reading, writing: [.restored: .texture(restored)], library: .imaging)
     }
 }
 
@@ -78,4 +84,8 @@ extension Antialias {
     }
 }
 
-extension imaging_debanding: SingleImageKernel { public static let function = "imaging_deband" }
+extension imaging_debanding {
+    public func plan(of picture: any MTLTexture, into restored: any MTLTexture) -> Pass.Plan {
+        Pass.Plan(unsafe imaging_debanding_plan, self, reading: [imaging_restoration_role.picture: .texture(picture)], writing: [.restored: .texture(restored)], library: .imaging)
+    }
+}

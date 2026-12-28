@@ -29,6 +29,8 @@ namespace graphics::imaging {
 namespace {
 
 using data::outcomes::borrowed;
+using scheduling::any_size;
+using scheduling::around;
 using scheduling::as_role;
 using scheduling::constant;
 using scheduling::each_row;
@@ -36,6 +38,7 @@ using scheduling::entry_within_limits;
 using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::includes;
+using scheduling::inside_whole;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Reach;
@@ -43,6 +46,7 @@ using scheduling::Record;
 using scheduling::Resource;
 using scheduling::sized;
 using scheduling::standing_whole;
+using scheduling::supplies;
 using scheduling::within;
 using scheduling::within_limits;
 
@@ -427,6 +431,28 @@ auto planned(const imaging_deconvolution& stated, const scheduling_request& requ
     });
 }
 
+// --- [DETAIL]
+
+auto planned(const imaging_detail& detail, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    return every(supplies(request, imaging_detail_role_picture, "picture"),
+        supplies(request, imaging_detail_role_reference, "reference"),
+        supplies(request, imaging_detail_role_estimate, "estimate"),
+        inside_whole(detail, request))
+        .transform([&] {
+            Plan plan{request, imaging_detail_role_restored};
+            const auto any = plan.picture(scheduling_format_any);
+            const auto all = standing_whole(any_size(any));
+            const bool denoised = detail.denoised != 0U;
+            plan.output({.function = "imaging_residual_restored"},
+                as_role(imaging_detail_role_restored, any),
+                {.resources = {plan.supplied(imaging_detail_role_picture), plan.supplied(imaging_detail_role_reference, all), plan.supplied(imaging_detail_role_estimate, all)},
+                    .records = {Record{detail}},
+                    .constants = {constant(residual_constant_denoised, denoised ? 1U : 0U)},
+                    .reach = {around(denoised ? 1U : 0U), Reach{}, Reach{}}});
+            return plan;
+        });
+}
+
 }
 
 // --- [INTERFACE]
@@ -444,6 +470,10 @@ extern "C" auto imaging_deconvolution_plan(const imaging_deconvolution* deconvol
 extern "C" auto imaging_correlation_plan(const imaging_correlation* correlation, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
     -> std::size_t {
     return scheduling::stated([&] { return planned(*correlation, *request); }, storage, size, refusal);
+}
+
+extern "C" auto imaging_detail_plan(const imaging_detail* detail, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+    return scheduling::stated([&] { return planned(*detail, *request); }, storage, size, refusal);
 }
 
 }

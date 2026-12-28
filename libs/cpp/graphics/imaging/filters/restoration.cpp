@@ -1,6 +1,7 @@
 #include "restoration.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -19,13 +20,18 @@ namespace graphics::imaging {
 
 namespace {
 
+using scheduling::any_size;
+using scheduling::around;
 using scheduling::as_role;
 using scheduling::every;
+using scheduling::inside_whole;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Reach;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::standing_whole;
+using scheduling::supplies;
 using scheduling::texels;
 using scheduling::within_limits;
 
@@ -141,6 +147,52 @@ auto planned(const Antialias& edges, const scheduling_request& request) -> std::
     });
 }
 
+// --- [NEIGHBORHOODS]
+
+auto restored(const scheduling_request& request, const scheduling_pass& pass, const auto& settings, float reach) -> Plan {
+    Plan plan{request, imaging_restoration_role_restored};
+    plan.output(pass,
+        as_role(imaging_restoration_role_restored, plan.picture(scheduling_format_any)),
+        {.resources = {plan.supplied(imaging_restoration_role_picture)}, .records = {Record{settings}}, .reach = {around(texels(reach))}});
+    return plan;
+}
+
+auto planned(const imaging_debanding& settings, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    const auto& deband = settings.deband;
+    const bool spreads = deband.radius > 0.0F && deband.threshold > 0.0F;
+    return every(supplies(request, imaging_restoration_role_picture, "picture"), within_limits(settings, deband)).transform([&] {
+        const auto rings = spreads ? std::max(std::ceil(std::log2(deband.radius)), 1.0F) : 0.0F;
+        return restored(request, {.function = "imaging_deband", .weight = 1.0F + 4.0F * rings}, settings, spreads ? deband.radius + 1.0F : 0.0F);
+    });
+}
+
+auto planned(const Fringe_removal& fringes, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    return every(supplies(request, imaging_restoration_role_picture, "picture"), within_limits(fringes)).transform([&] {
+        return restored(request, {.function = "imaging_fringes_removed"}, fringes, fringes.radius + 1.0F);
+    });
+}
+
+// --- [FLICKER]
+
+auto planned(const Flicker_removal& flicker, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    return every(supplies(request, imaging_flicker_role_picture, "picture"),
+        supplies(request, imaging_flicker_role_levels, "levels"),
+        supplies(request, imaging_flicker_role_steady, "steady"),
+        within_limits(flicker),
+        inside_whole(flicker, request))
+        .transform([&] {
+            Plan plan{request, imaging_flicker_role_restored};
+            const auto any = plan.picture(scheduling_format_any);
+            const auto areas = standing_whole(any_size(any));
+            plan.output({.function = "imaging_flicker_removed"},
+                as_role(imaging_flicker_role_restored, any),
+                {.resources = {plan.supplied(imaging_flicker_role_picture), plan.supplied(imaging_flicker_role_levels, areas), plan.supplied(imaging_flicker_role_steady, areas)},
+                    .records = {Record{flicker}},
+                    .reach = {Reach{}, Reach{}, Reach{}}});
+            return plan;
+        });
+}
+
 }
 
 // --- [INTERFACE]
@@ -155,6 +207,18 @@ extern "C" auto imaging_defects_plan(const imaging_defects* defects, const sched
 
 extern "C" auto imaging_antialiasing_plan(const Antialias* edges, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return scheduling::stated([&] { return planned(*edges, *request); }, storage, size, refusal);
+}
+
+extern "C" auto imaging_debanding_plan(const imaging_debanding* debanding, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+    return scheduling::stated([&] { return planned(*debanding, *request); }, storage, size, refusal);
+}
+
+extern "C" auto imaging_fringe_removal_plan(const Fringe_removal* fringes, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+    return scheduling::stated([&] { return planned(*fringes, *request); }, storage, size, refusal);
+}
+
+extern "C" auto imaging_flicker_plan(const Flicker_removal* flicker, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+    return scheduling::stated([&] { return planned(*flicker, *request); }, storage, size, refusal);
 }
 
 }

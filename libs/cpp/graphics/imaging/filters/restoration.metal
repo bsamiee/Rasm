@@ -299,7 +299,8 @@ auto curvature(const Light light) {
     metal::texture2d<float, metal::access::sample> steady [[texture(3)]],
     constant Flicker_removal& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const float2 uv = shading::sample_position(position) / float2(texture_extent(source));
+    const uint2 whole = metal::max(uint2(parameters.whole.x, parameters.whole.y), texture_extent(source));
+    const float2 uv = (float2(uint2(parameters.origin.x, parameters.origin.y)) + shading::sample_position(position)) / float2(whole);
     const auto stops = [&](const metal::texture2d<float, metal::access::sample> exposure) { return cubic_bspline(exposure, uv * float2(texture_extent(exposure))).r; };
     const float change = metal::clamp(stops(steady) - stops(levels), -parameters.limit, parameters.limit);
     const float4 color = source.read(position);

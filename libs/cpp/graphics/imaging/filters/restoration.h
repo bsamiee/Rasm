@@ -85,6 +85,11 @@ typedef struct SUBJECT(quality) imaging_defects {
     float growth PARAMETER(parameter_unit_pixel, 0.0F, 16384.0F, "Width by which each mark is widened") USUAL(1.0F, 3.0F);
 } imaging_defects;
 
+typedef enum __attribute__((enum_extensibility(closed))) imaging_restoration_role : uint32_t {
+    imaging_restoration_role_picture MEANING("Picture in linear light, premultiplied"),
+    imaging_restoration_role_restored
+} imaging_restoration_role;
+
 typedef struct Fringe_removal {
     Light_weights light;
     float radius PARAMETER(parameter_unit_pixel, 0x1p-126F, __FLT_MAX__, "Reach of the fringe in pixels") USUAL(1.0F, 8.0F);
@@ -94,9 +99,18 @@ typedef struct Fringe_removal {
     float width PARAMETER(parameter_unit_one, 0x1p-126F, 0.5F, "Hues removed on each side in turns. 0.5 takes every hue") USUAL(0.05F, 0.5F);
 } Fringe_removal;
 
+typedef enum __attribute__((enum_extensibility(closed))) imaging_flicker_role : uint32_t {
+    imaging_flicker_role_picture MEANING("Picture in linear light, premultiplied"),
+    imaging_flicker_role_levels MEANING("Exposure of each area of the whole picture in stops, in red, at any size"),
+    imaging_flicker_role_steady MEANING("The exposure those areas hold over time, the same way"),
+    imaging_flicker_role_restored
+} imaging_flicker_role;
+
 typedef struct Flicker_removal {
     float amount PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the difference to the steady level removed");
     float limit PARAMETER(parameter_unit_stop, 0.0F, __FLT_MAX__, "Greatest correction in stops") USUAL(0.0F, 2.0F);
+    metal_grid_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of this one");
+    metal_grid_origin whole SUPPLIED("Pixels of the whole picture where this one is a part of it, 0 where it is all of it");
 } Flicker_removal;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_antialiasing_role : uint32_t {
@@ -135,7 +149,7 @@ static_assert(sizeof(Defect_search) == 36U && alignof(Defect_search) == 4U);
 static_assert(sizeof(imaging_noise) == 32U && alignof(imaging_noise) == 4U);
 static_assert(sizeof(imaging_defects) == 44U && alignof(imaging_defects) == 4U);
 static_assert(sizeof(Fringe_removal) == 32U && alignof(Fringe_removal) == 4U);
-static_assert(sizeof(Flicker_removal) == 8U && alignof(Flicker_removal) == 4U);
+static_assert(sizeof(Flicker_removal) == 24U && alignof(Flicker_removal) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -148,6 +162,15 @@ static_assert(sizeof(Flicker_removal) == 8U && alignof(Flicker_removal) == 4U);
 
 [[gnu::nothrow]] MEANING("Passes that blend the stairs along edges by the length of each step") size_t imaging_antialiasing_plan(
     const Antialias* _Nonnull edges, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Pass that evens the steps a code leaves in smooth light") RECORD(imaging_restoration_role) size_t
+    imaging_debanding_plan(const imaging_debanding* _Nonnull debanding, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Pass that takes the colored fringe of a lens off the edges") RECORD(imaging_restoration_role) size_t
+    imaging_fringe_removal_plan(const Fringe_removal* _Nonnull fringes, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Pass that brings the areas of a picture to the exposure they hold over time") size_t imaging_flicker_plan(
+    const Flicker_removal* _Nonnull flicker, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }

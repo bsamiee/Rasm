@@ -122,6 +122,20 @@ typedef struct imaging_correlation_window {
     metal_wrap_mode_code down;
 } imaging_correlation_window;
 
+typedef enum __attribute__((enum_extensibility(closed))) imaging_detail_role : uint32_t {
+    imaging_detail_role_picture MEANING("Picture that holds the detail, in linear light, premultiplied"),
+    imaging_detail_role_reference MEANING("The whole picture without its detail, at any size"),
+    imaging_detail_role_estimate MEANING("What became of the reference and takes the detail back, the same way"),
+    imaging_detail_role_restored
+} imaging_detail_role;
+
+typedef struct SUBJECT(quality) imaging_detail {
+    uint32_t denoised MEANING("1 to weigh the detail against its neighbors before it is put back");
+    metal_grid_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of this one");
+    metal_grid_origin whole SUPPLIED("Pixels of the whole picture where this one is a part of it, 0 where it is all of it");
+} imaging_detail;
+
+static_assert(sizeof(imaging_detail) == 20U && alignof(imaging_detail) == 4U);
 static_assert(sizeof(imaging_correlation_filter) == 16U && sizeof(imaging_correlation_window) == 32U && alignof(imaging_correlation_window) == 4U);
 static_assert(sizeof(imaging_convolution) == 28U && alignof(imaging_convolution) == 4U);
 static_assert(sizeof(imaging_convolution_tiles) == 32U && alignof(imaging_convolution_tiles) == 4U);
@@ -153,6 +167,9 @@ typedef struct imaging_correlation {
 
 [[gnu::nothrow]] MEANING("Passes that weigh the neighbors of each pixel by the taps of filters. A lone filter whose rows are multiples of one row runs along rows, then along columns") size_t
 imaging_correlation_plan(const imaging_correlation* _Nonnull correlation, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Pass that lays what a picture holds beyond its reference over an estimate") size_t imaging_detail_plan(
+    const imaging_detail* _Nonnull detail, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }

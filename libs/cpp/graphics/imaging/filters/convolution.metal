@@ -151,13 +151,15 @@ inline auto tapered(const float2 offset, const float reach) -> float {
 [[kernel]] void imaging_residual_restored(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     metal::texture2d<float, metal::access::sample> reference [[texture(2)]],
-    metal::texture2d<float, metal::access::sample> estimate [[texture(3)]]) {
+    metal::texture2d<float, metal::access::sample> estimate [[texture(3)]],
+    constant imaging_detail& record [[buffer(0)]]) {
     constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const uint2 position = grid_position();
     const float4 pixel = source.read(position);
-    const float2 extent = float2(texture_extent(output));
+    const float2 first = float2(uint2(record.origin.x, record.origin.y)) + 0.5F;
+    const float2 whole = float2(metal::max(uint2(record.whole.x, record.whole.y), texture_extent(source)));
     const auto matched = [&](const metal::texture2d<float, metal::access::sample> image, const int2 at, const float coverage) {
-        const float4 coarse = image.sample(linear, (float2(at) + 0.5F) / extent);
+        const float4 coarse = image.sample(linear, (float2(at) + first) / whole);
         return residual_denoised != 0U && coarse.a > 0.0F ? coarse.rgb * (coverage / coarse.a) : coarse.rgb;
     };
     const float3 detail = pixel.rgb - matched(reference, int2(position), pixel.a);

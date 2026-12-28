@@ -8,8 +8,6 @@ internal import ShadingLayout
 
 public protocol ImageKernel: ShaderRecord {}
 
-public protocol SingleImageKernel: ImageKernel {}
-
 public struct ImageColorTable: Sendable {
     public let count: Int
     public let texture: any MTLTexture
@@ -38,10 +36,6 @@ extension RawRepresentable<UInt32> where Self: Hashable {
     package func resources(following pictures: [any MTLTexture], beside own: [Self: (any MTLTexture)?] = [:], limit: Int = .max) throws(RenderingError) -> [Self: Pass.Plan.Resource] {
         try own.compactMapValues(\.self).merging(numbering(pictures, limit: limit)) { own, _ in own }.mapValues { texture in .texture(texture) }
     }
-}
-
-extension SingleImageKernel where Self: BitwiseCopyable {
-    public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target, matching: [source])] }
 }
 
 package enum ImageGPU {
