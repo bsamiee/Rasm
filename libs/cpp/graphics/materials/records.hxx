@@ -9,6 +9,7 @@
 #include <expected>
 #include <format>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <optional>
@@ -361,8 +362,8 @@ auto sources_in(Held& step, const std::string& place) -> std::vector<Placed_sour
 }
 
 template <typename Held>
-auto append_steps(std::vector<Placed_step<Held>>& made, std::type_identity_t<Held>& step, const std::string& place) -> void {
-    made.push_back({.place = place, .step = step});
+auto append_steps(std::back_insert_iterator<std::vector<Placed_step<Held>>> made, std::type_identity_t<Held>& step, const std::string& place) -> void {
+    *made = Placed_step<Held>{.place = place, .step = step};
     const auto branch = [&](auto& input, std::string_view word) {
         std::ranges::for_each(input, [&](auto& held) {
             std::ranges::for_each(numbered(held.steps), [&](const auto& row) -> void {
