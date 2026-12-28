@@ -349,11 +349,11 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             && (_source.Host is not WidgetHost.Overlay { Restricted: true } || _ports.Value.Contains(site));
 
     private IO<Unit> Drawn(RhinoDoc doc) {
-        Figure Layer(FigureStage stage, DrawFrameStages layer)
-            => new Figure.Custom(static () => BoundingBox.Empty, pipeline => Shows(pipeline, doc) ? _current.Value.Paint(pipeline, Some(layer)) : unit) { Stage = stage };
+        Graphic Layer(GraphicStage stage, DrawFrameStages layer)
+            => new Graphic.Custom(static () => BoundingBox.Empty, pipeline => Shows(pipeline, doc) ? _current.Value.Paint(pipeline, Some(layer)) : unit) { Stage = stage };
 
         return new ViewConduit(doc) {
-            Figures = Atom(Seq(Layer(FigureStage.AfterObjects, DrawFrameStages.PostDrawObjects), Layer(FigureStage.Overlay, DrawFrameStages.DrawOverlay))),
+            Graphics = Atom(Seq(Layer(GraphicStage.AfterObjects, DrawFrameStages.PostDrawObjects), Layer(GraphicStage.Overlay, DrawFrameStages.DrawOverlay))),
         }.Enable();
     }
 

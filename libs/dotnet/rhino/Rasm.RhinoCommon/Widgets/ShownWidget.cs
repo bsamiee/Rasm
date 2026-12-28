@@ -33,8 +33,8 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
     public Ref<HashMap<uint, CameraSample>> Pictures { get; init; } = Ref(HashMap<uint, CameraSample>());
     private Func<rhino_handle> LiveHandle { get; init; } = static () => default;
     internal rhino_handle Handle => LiveHandle();
-    public Figure Content
-        => new Figure.Custom(() => Session.Run(Bounds).IfFail(BoundingBox.Empty), pipeline => ignore(Session.Run(Draw(pipeline)))) { List = LiveHandle };
+    public Graphic Content
+        => new Graphic.Custom(() => Session.Run(Bounds).IfFail(BoundingBox.Empty), pipeline => ignore(Session.Run(Draw(pipeline)))) { List = LiveHandle };
     public StateReading<Option<Key>> Pointed { get; init; } = new(IO.pure(Option<Key>.None), HostEvent.Empty<Unit>().Feed);
     public IO<HashMap<Key, Point3d>> Targets { get; init; } = IO.pure(HashMap<Key, Point3d>());
     internal Func<DisplayPipeline, IO<Unit>> Painted { get; init; } = static _ => unitIO;

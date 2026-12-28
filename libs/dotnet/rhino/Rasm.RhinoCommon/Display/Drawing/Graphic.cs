@@ -34,7 +34,7 @@ public sealed record ViewLine(Point2d Through, Angle Turn) {
     };
 }
 
-public enum FigureStage {
+public enum GraphicStage {
     BeforeObjects,
     BeforeTransparentObjects,
     AfterObjects,
@@ -53,8 +53,8 @@ public readonly union Finish(Color, DisplayPen, DisplayMaterial, GrasshopperDisp
     public sealed record Analysis(SurfaceAnalysis Value, Color Color);
 }
 
-public closed record Figure {
-    public sealed record Geometry(Finish Finish, params Seq<GeometryBase> Shapes) : Figure {
+public closed record Graphic {
+    public sealed record Geometry(Finish Finish, params Seq<GeometryBase> Shapes) : Graphic {
         public Seq<ComponentIndex> Faces { get; init; }
         public Option<MeshingParameters> Meshing { get; init; }
         public Option<RhinoObject> Parent { get; init; }
@@ -63,23 +63,23 @@ public closed record Figure {
         public Option<(DisplayPen Smooth, DisplayPen Crease, DisplayPen Nonmanifold)> Interior { get; init; }
         public int WireDensity { get; init; } = 1;
     }
-    public sealed record Points(Seq<Point3d> At, DisplayPointAttributes Mark) : Figure {
+    public sealed record Points(Seq<Point3d> At, DisplayPointAttributes Mark) : Graphic {
         public DisplayPointAttributes Overrides { get; init; } = new();
     }
-    public sealed record Arrows(Seq<Line> Along, DisplayPen Pen, Func<Line, DrawnLength> Head) : Figure {
+    public sealed record Arrows(Seq<Line> Along, DisplayPen Pen, Func<Line, DrawnLength> Head) : Graphic {
         public Option<DrawnLength> Width { get; init; }
     }
-    public sealed record Words(string Text, TextSpot At, DrawnLength Height, Color Color) : Figure {
+    public sealed record Words(string Text, TextSpot At, DrawnLength Height, Color Color) : Graphic {
         public bool Strikethrough { get; init; }
         public bool Kerning { get; init; } = true;
         public string Face { get; init; } = "";
         public (bool Bold, bool Italic, bool Underlined) Style { get; init; }
         public (TextHorizontalAlignment Across, TextVerticalAlignment Down) Align { get; init; }
     }
-    public sealed record Dot(TextDot Value, Color Fill, Color Text, Color Border) : Figure;
-    public sealed record Panel(Func<DisplayPipeline, RectangleF> Area, Corners Radius, Color Fill, DrawnLength Border, Color Edge) : Figure;
-    public sealed record Picture(DisplayImage Image, Func<DisplayPipeline, Rectangle> Destination) : Figure;
-    public sealed record Sprites(DisplayBitmap Image, Seq<(Point3d At, Color Tint)> Places, DrawnLength Size) : Figure {
+    public sealed record Dot(TextDot Value, Color Fill, Color Text, Color Border) : Graphic;
+    public sealed record Panel(Func<DisplayPipeline, RectangleF> Area, Corners Radius, Color Fill, DrawnLength Border, Color Edge) : Graphic;
+    public sealed record Picture(DisplayImage Image, Func<DisplayPipeline, Rectangle> Destination) : Graphic;
+    public sealed record Sprites(DisplayBitmap Image, Seq<(Point3d At, Color Tint)> Places, DrawnLength Size) : Graphic {
         public Vector3d Translation { get; init; }
 
         internal BoundingBox Extent {
@@ -90,29 +90,29 @@ public closed record Figure {
             }
         }
     }
-    public sealed record Object(RhinoObject Value) : Figure;
-    public sealed record Block(InstanceDefinition Value, Option<DisplayMaterial> Material = default) : Figure;
-    public sealed record Outlined(RhinoObject Subject, Color Color) : Figure {
+    public sealed record Object(RhinoObject Value) : Graphic;
+    public sealed record Block(InstanceDefinition Value, Option<DisplayMaterial> Material = default) : Graphic;
+    public sealed record Outlined(RhinoObject Subject, Color Color) : Graphic {
         public Option<DrawnLength> Width { get; init; }
         public uint Pattern { get; init; } = uint.MaxValue;
     }
-    public sealed record TechnicalWires(RhinoObject Subject, Color Color, DrawnLength Border, DrawnLength Contour, DrawnLength Crease) : Figure;
-    public sealed record Held(DrawState State, params Seq<Figure> Figures) : Figure;
-    public sealed record Custom(Func<BoundingBox> Area, Func<DisplayPipeline, Fin<Unit>> Draw) : Figure {
+    public sealed record TechnicalWires(RhinoObject Subject, Color Color, DrawnLength Border, DrawnLength Contour, DrawnLength Crease) : Graphic;
+    public sealed record Held(DrawState State, params Seq<Graphic> Graphics) : Graphic;
+    public sealed record Custom(Func<BoundingBox> Area, Func<DisplayPipeline, Fin<Unit>> Draw) : Graphic {
         internal Func<rhino_handle> List { get; init; } = static () => default;
     }
 
-    public Option<FigureStage> Stage { get; init; }
+    public Option<GraphicStage> Stage { get; init; }
 
     internal Option<rhino_handle> Hosted => this is Custom { Stage.IsNone: true, List: var list } ? Some(list()).Filter(static handle => handle.pool is not 0u) : None;
 
     // --- [STAGES]
 
-    internal Seq<(FigureStage Stage, Figure Figure)> Staged(FigureStage outer) {
-        FigureStage stage = Stage.IfNone(outer);
+    internal Seq<(GraphicStage Stage, Graphic Graphic)> Staged(GraphicStage outer) {
+        GraphicStage stage = Stage.IfNone(outer);
         return this is Held held
-            ? toSeq(held.Figures.Bind(figure => figure.Staged(stage)).GroupBy(static row => row.Stage))
-                .Map(group => (group.Key, (Figure)(held with { Figures = toSeq(group.Select(static row => row.Figure)).Strict() }))).Strict()
+            ? toSeq(held.Graphics.Bind(graphic => graphic.Staged(stage)).GroupBy(static row => row.Stage))
+                .Map(group => (group.Key, (Graphic)(held with { Graphics = toSeq(group.Select(static row => row.Graphic)).Strict() }))).Strict()
             : [(stage, this)];
     }
 
@@ -120,10 +120,10 @@ public closed record Figure {
 
     public BoundingBox Bounds => In(Transform.Identity);
 
-    internal bool ReadsBounds => this is Custom || (this is Held held && held.Figures.Exists(static figure => figure.ReadsBounds));
+    internal bool ReadsBounds => this is Custom || (this is Held held && held.Graphics.Exists(static graphic => graphic.ReadsBounds));
 
-    internal static BoundingBox Joined(Seq<Figure> figures, Transform pose)
-        => figures.Fold(BoundingBox.Empty, (box, figure) => BoundingBox.Union(box, figure.In(pose)));
+    internal static BoundingBox Joined(Seq<Graphic> graphics, Transform pose)
+        => graphics.Fold(BoundingBox.Empty, (box, graphic) => BoundingBox.Union(box, graphic.In(pose)));
 
     private BoundingBox In(Transform pose) {
         BoundingBox Moved(BoundingBox box) => box.IsValid && (pose.IsIdentity || box.Transform(pose)) ? box : BoundingBox.Empty;
@@ -154,16 +154,16 @@ public closed record Figure {
             TechnicalWires { Subject: var subject } => subject.Geometry.GetBoundingBox(pose),
             Block block => Spanned(toSeq(block.Value.GetObjects()).Map(static member => member.Geometry)),
             Held { State: { Projection2d: true } or { Projection.IsSome: true } } => BoundingBox.Empty,
-            Held held => Joined(held.Figures, held.State.ModelTransform.Map(motion => pose * motion).IfNone(pose)),
+            Held held => Joined(held.Graphics, held.State.ModelTransform.Map(motion => pose * motion).IfNone(pose)),
             Custom custom => Moved(custom.Area()),
         };
     }
 
     // --- [DRAWING]
 
-    public static IO<(Func<BoundingBox> Bounds, Action<DisplayPipeline> Draw)> Drawn(Atom<Seq<Figure>> shown, Option<IO<Unit>> redraw = default)
+    public static IO<(Func<BoundingBox> Bounds, Action<DisplayPipeline> Draw)> Drawn(Atom<Seq<Graphic>> shown, Option<IO<Unit>> redraw = default)
         => Scopes.Owned(
-            from scene in FigureScene.Open(shown.Value)
-            from subscribed in HostEvent.Of(shown).Within(figures => scene.Update(figures) >> redraw.IfNone(unitIO))
-            select (Bounds: fun(() => scene.Bounds), Draw: act((DisplayPipeline pipeline) => scene.Draw(pipeline, Enum.GetValues<FigureStage>())))).Map(static held => held.Value);
+            from scene in GraphicScene.Open(shown.Value)
+            from subscribed in HostEvent.Of(shown).Within(graphics => scene.Update(graphics) >> redraw.IfNone(unitIO))
+            select (Bounds: fun(() => scene.Bounds), Draw: act((DisplayPipeline pipeline) => scene.Draw(pipeline, Enum.GetValues<GraphicStage>())))).Map(static held => held.Value);
 }
