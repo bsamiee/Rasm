@@ -94,6 +94,7 @@ public import SimulationLayout
     public var cycles: Int = 2
     public var isEven: Bool = false
     public var scheme: simulation_scheme = .projection
+    public var sleep: Float = 0
     public var mixture: simulation_mixture = simulation_mixture()
     public var look: Look = .smoke
     public var lamps: [SceneLamp] = []
@@ -128,7 +129,7 @@ public import SimulationLayout
             && (left.space, left.refinement, left.steps, left.parts, left.cycles, left.isEven) == (right.space, right.refinement, right.steps, right.parts, right.cycles, right.isEven)
             && (left.clock, left.id, left.look, left.view) == (right.clock, right.id, right.look, right.view) && (left.levels, left.elevation) == (right.levels, right.elevation)
             && AuthoredRecord(left.mixture) == AuthoredRecord(right.mixture)
-            && (left.lamps, left.renewal, left.playback, left.scheme) == (right.lamps, right.renewal, right.playback, right.scheme)
+            && (left.lamps, left.renewal, left.playback, left.scheme, left.sleep) == (right.lamps, right.renewal, right.playback, right.scheme, right.sleep)
     }
 
     public func hash(into hasher: inout Hasher) {
@@ -283,7 +284,8 @@ public import SimulationLayout
             Self.self, for: space.sides, over: grid.extent, keeping: try steady.plan(on: Pass.Plan.Stream()).kept.map(Int.init(truncatingIfNeeded:)), clock: clock, to: played.time,
             into: &graph,
             make: { allocator throws(RenderingError) in
-                (stream: try allocator.stream { stream throws(RenderingError) in try steady.plan(on: stream) }, designs: [StepNote<FluidDesign>(), StepNote<FluidDesign>()])
+                let stream = try sleep > 0 ? Pass.Plan.Stream() : allocator.stream { stream throws(RenderingError) in try steady.plan(on: stream) }
+                return (stream: stream, designs: [StepNote<FluidDesign>(), StepNote<FluidDesign>()], activity: StepNote<[UInt32]>())
             },
             step: { state, step, graph throws(RenderingError) in
                 let shown = frame.context.looped(step)
@@ -292,7 +294,10 @@ public import SimulationLayout
                 let sides = (across &* max(1, refinement)).replacing(with: 1, where: across .== 1)
                 let laid = try graph.lay(framed, cells: sides, over: extent, at: step, showing: content, of: textures, in: frame)
                 let moving = try laid.isEmpty ? steady : design(laying: laid)
-                return [.plan(try moving.at(shown).plan(on: state.stream, showing: graph.commandQueue.device))]
+                var design = moving.at(shown)
+                design.awake = state.activity.value(at: step.index - 1) ?? []
+                let measures = try sleep > 0 && shown.seconds > 0 ? design.measure(into: &graph, keeping: state.activity) : nil
+                return [.plan(try design.plan(on: state.stream, showing: graph.commandQueue.device, measures: measures))]
             })
         let notes = run.last.states(in: run.state.designs)
         let kept = notes.after.value(at: run.last.index)
@@ -308,6 +313,7 @@ private struct FluidDesign: RecordOverRows {
     let domain: simulation_domain
     let cells: SIMD3<Int>
     var moment = SimulationStep.first
+    var awake: [UInt32] = []
 
     func at(_ step: SimulationStep) -> Self {
         var design = self
@@ -315,8 +321,22 @@ private struct FluidDesign: RecordOverRows {
         return design
     }
 
-    func plan(on stream: Pass.Plan.Stream, showing device: (any MTLDevice)? = nil) throws(RenderingError) -> Pass.Plan {
-        try plan(unsafe simulation_fluid_plan, showing: unsafe simulation_fluid_pictures_read, from: simulation_fluid_role.pictures, on: device, stream: stream, step: moment.index)
+    func measure(into graph: inout PassGraph, keeping activity: StepNote<[UInt32]>) throws(RenderingError) -> any MTLBuffer {
+        let side = Int(simulation_block_side)
+        let blocks = (cells &+ (side - 1)) / side
+        let readings = Int(simulation_measure_count)
+        let count = readings + blocks.x * blocks.y * blocks.z
+        let buffer = try graph.commandQueue.device.buffer(of: UInt32.self, count: count, options: .storageModeShared)
+        graph.onCompletion { [index = moment.index] in
+            let words = unsafe UnsafeBufferPointer(start: buffer.contents().assumingMemoryBound(to: UInt32.self), count: count)
+            activity.keep(unsafe Array(words.dropFirst(readings)), at: index)
+        }
+        return buffer
+    }
+
+    func plan(on stream: Pass.Plan.Stream, showing device: (any MTLDevice)? = nil, measures: (any MTLBuffer)? = nil) throws(RenderingError) -> Pass.Plan {
+        try plan(unsafe simulation_fluid_plan, showing: unsafe simulation_fluid_pictures_read, from: simulation_fluid_role.pictures, on: device,
+            writing: measures.map { [.measures: .buffer($0, accesses: [])] } ?? [:], stream: stream, step: moment.index)
     }
 
     @unsafe func volume(of quantity: simulation_quantity) -> (role: simulation_fluid_role, volume: field_picture) {
@@ -362,7 +382,7 @@ private struct FluidDesign: RecordOverRows {
                 withUnsafePointer(to: scene) { scene in
                     let step = unsafe simulation_fluid_step(
                         scene: scene, domain: domain, cells: (UInt32(cells.x), UInt32(cells.y), UInt32(cells.z)), refinement: UInt32(clamping: fluid.refinement), steps: UInt32(clamping: fluid.steps),
-                        parts: UInt32(clamping: fluid.parts), cycles: UInt32(clamping: fluid.cycles), even: fluid.isEven ? 1 : 0, scheme: fluid.scheme, time: moment.time - moment.seconds, interval: moment.seconds)
+                        parts: UInt32(clamping: fluid.parts), cycles: UInt32(clamping: fluid.cycles), even: fluid.isEven ? 1 : 0, scheme: fluid.scheme, time: moment.time - moment.seconds, interval: moment.seconds, sleep: fluid.sleep, awake: arena.list(awake).map { first in unsafe UnsafePointer(first) })
                     return withUnsafePointer(to: step) { step in unsafe read(step, nodes) }
                 }
             }

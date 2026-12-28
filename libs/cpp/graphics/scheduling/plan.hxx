@@ -12,6 +12,7 @@
 #include <functional>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <numeric>
 #include <optional>
 #include <ranges>
@@ -134,6 +135,8 @@ public:
     ~Plan() = default;
 
     // --- [RESOURCES]
+
+    auto confine(const std::array<std::uint32_t, 3>& extent, std::vector<scheduling_region> regions) -> void { regions_.insert_or_assign(extent, std::move(regions)); }
 
     auto holds(std::uint32_t role) const -> bool { return includes(request_.held, role); }
 
@@ -613,14 +616,33 @@ private:
         const auto selection = selected();
         const auto& places = selection.places;
         std::vector<scheduling_resource> resources{};
+        std::map<std::array<std::uint32_t, 3>, std::span<const scheduling_region>> storage{};
+        std::ranges::for_each(regions_, [&](const auto& row) { storage.emplace(row.first, kept_in(arena, row.second)); });
         std::ranges::for_each(std::views::indices(resources_.size()) | std::views::filter([&](std::size_t index) { return places[index + 1U] != 0U; }), [&](std::size_t index) {
             auto resource = resources_[index];
             resource.made = kept_in(arena, made_[index] | std::views::transform([&](const Plan& made) { return made.laid_out(arena); }) | std::ranges::to<std::vector>()).data();
+            const auto regions = storage.find(std::to_array(resource.extent));
+            const bool owned = resource.source == scheduling_source_next || resource.source == scheduling_source_scratch;
+            const auto sparse = owned && resource.kind == scheduling_resource_kind_volume && regions != storage.end() ? regions->second : std::span<const scheduling_region>{};
+            resource.regions = sparse.data();
+            resource.region_count = sparse.size();
             resources.push_back(resource);
         });
         std::vector<scheduling_pass> passes{};
-        std::ranges::for_each(std::views::indices(steps_.size()) | std::views::filter([&](std::size_t index) { return selection.steps[index] != 0U; }),
-            [&](std::size_t index) { passes.push_back(copied(arena, steps_[index], [&](std::uint32_t resource) { return places[resource]; })); });
+        std::ranges::for_each(std::views::indices(steps_.size()) | std::views::filter([&](std::size_t index) { return selection.steps[index] != 0U; }), [&](std::size_t index) {
+            const auto pass = copied(arena, steps_[index], [&](std::uint32_t resource) { return places[resource]; });
+            const auto found = regions_.find(std::to_array(pass.grid));
+            const bool split = found != regions_.end() && pass.cut == scheduling_axis_flags_all && pass.unit == scheduling_unit_threads && pass.counted == 0U && pass.draw == nullptr
+                               && std::ranges::all_of(pass.origin, [](std::uint32_t n) static { return n == 0U; }) && std::ranges::all_of(pass.group, [](std::uint32_t n) static { return n == 0U; });
+            const auto blocks = split ? std::span<const scheduling_region>{found->second} : std::span<const scheduling_region>{};
+            passes.append_range(std::views::repeat(pass, blocks.empty() ? 1 : 0));
+            std::ranges::transform(blocks, std::back_inserter(passes), [&](const scheduling_region& region) {
+                auto part = pass;
+                std::ranges::copy(region.origin, std::begin(part.origin));
+                std::ranges::copy(region.extent, std::begin(part.grid));
+                return part;
+            });
+        });
         const auto [reach, spacing] = window(selection);
         return {
             .resources = kept_in(arena, resources).data(),
@@ -645,6 +667,7 @@ private:
             resource.earlier = 0U;
             held.digest.add(std::as_bytes(std::span{&resource, 1UZ}));
         });
+        std::ranges::for_each(regions_, [&](const auto& row) { held.digest.add(std::as_bytes(std::span{row.first})).add(std::as_bytes(std::span{row.second})); });
         held.digest.add(std::as_bytes(std::span{selection.steps}));
         std::ranges::for_each(steps_, [&](scheduling_pass pass) {
             pass.weight = 0.0F;
@@ -656,6 +679,7 @@ private:
 
     scheduling_request request_;
     bool finishes_;
+    std::map<std::array<std::uint32_t, 3>, std::vector<scheduling_region>> regions_{};
     std::vector<scheduling_resource> resources_{};
     std::vector<std::vector<Plan>> made_{};
     std::vector<scheduling_pass> steps_{};

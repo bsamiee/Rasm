@@ -21,7 +21,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { simulation_most_sources = 1024, simulation_most_refinement = 8, simulation_most_steps = 256, simulation_most_parts = 255, simulation_air_steps = 32 };
+enum { simulation_most_sources = 1024, simulation_most_refinement = 8, simulation_most_steps = 256, simulation_most_parts = 255, simulation_air_steps = 32, simulation_block_side = 32 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -134,6 +134,7 @@ typedef struct SUBJECT(motion) simulation_resolution {
     simulation_solver solver MEANING("Automatic takes the transform while no wall stands in the flow and all of it is about as heavy. The transform refuses a scene with walls, and moves hot and cold "
                                      "matter alike");
     simulation_scheme scheme;
+    float sleep PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Relative heat, matter fraction or motion in cells per frame that keeps a block awake. Zero keeps the full box");
 } simulation_resolution;
 
 ROWS(shading_weather_level);
@@ -182,7 +183,7 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_fluid_role :
     simulation_fluid_role_mixture MEANING("Volume fraction of the second fluid and signed distance near the interface"),
     simulation_fluid_role_measures
     MEANING("A float for each simulation_measure, for a host that asks: most cells crossed in a second, infinite where the flow grew without bound, and how far from alike "
-            "the matter weighs"),
+            "the matter weighs. With sleeping enabled one uint32_t follows per block, x fastest, nonzero for a block to keep awake"),
     simulation_fluid_role_pictures MEANING("The first of the pictures and volumes that fields read, one role each")
 } simulation_fluid_role;
 
@@ -245,9 +246,11 @@ typedef struct simulation_fluid_step {
     simulation_scheme scheme;
     double time PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time at which the frame starts");
     double interval PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time it covers. 0 starts the flow, at rest and empty");
+    float sleep PARAMETER(parameter_unit_one, 0.0F, 1.0F, "As on the resolution. A transform always solves the whole box");
+    const uint32_t* _Nullable awake MEANING("One word per block from the measures of the frame before, x fastest. A missing reading after the first step wakes the whole box");
 } simulation_fluid_step;
 
-static_assert(sizeof(simulation_fluid_step) == 112U && __builtin_offsetof(simulation_fluid_step, cells) == 56U && __builtin_offsetof(simulation_fluid_step, time) == 96U);
+static_assert(sizeof(simulation_fluid_step) == 128U && __builtin_offsetof(simulation_fluid_step, cells) == 56U && __builtin_offsetof(simulation_fluid_step, time) == 96U);
 
 #pragma clang assume_nonnull end
 

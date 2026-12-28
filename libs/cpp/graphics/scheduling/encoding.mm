@@ -1,5 +1,7 @@
 #include "encoding.hxx"
 
+#include <objc/runtime.h>
+
 #include <algorithm>
 #include <cmath>
 #include <concepts>
@@ -932,6 +934,8 @@ auto Command_slot::order(std::span<const Storage> accesses) -> void {
     };
     std::ranges::for_each(needed, wait);
     std::ranges::for_each(accesses, [&](const Storage& storage) {
+        const auto heap = static_cast<id<MTLHeap>>(objc_getAssociatedObject(storage.allocation, @selector(placementSparsePageSize)));
+        std::ranges::for_each(filled(heap), [&](id<MTLHeap> pages) { retain(pages); });
         [resident addAllocation:storage.allocation];
         [resources addObject:storage.resource];
         own.add(storage);

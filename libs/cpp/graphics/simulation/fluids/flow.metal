@@ -380,6 +380,7 @@ static inline auto capillary(const Grid grid, const metal::texture3d<float, meta
     const metal::texture3d<float, metal::access::read> loads [[texture(2)]],
     const metal::texture3d<float, metal::access::read> matter [[texture(3)]],
     const metal::texture3d<float, metal::access::read> pressure [[texture(4)]],
+    const metal::texture3d<float, metal::access::read> mixture [[texture(5)]],
     device metal::atomic_uint* measures [[buffer(0)]],
     constant simulation_fluid_frame& step [[buffer(1)]]) {
     const uint3 index = grid_index();
@@ -389,8 +390,21 @@ static inline auto capillary(const Grid grid, const metal::texture3d<float, meta
     const float2 surplus = heaviness.surplus(int3(index));
     const float3 gained = metal::abs(acceleration.read(index).xyz) + metal::abs(heaviness.lift(step.numbers.fluid, surplus));
     const float3 crossed = metal::select(float3(0.0F), (metal::abs(velocity.read(index).xyz) + step.interval * gained) / grid.spacing, grid.cells > 1);
-    const float broken = block_mean<simulation_most_refinement>(Blocks::between(matter, velocity), index, [&](const uint3 at) { return float(!present(matter.read(at))); });
-    const bool bounded = present(crossed) && present(pressure.read(index).r) && broken == 0.0F;
+    const float2 observed = block_mean<simulation_most_refinement>(Blocks::between(matter, velocity), index, [&](const uint3 at) {
+        const float4 value = matter.read(at);
+        const float4 limits = step.sleep * float4(step.air.temperature, 1.0F, step.air.density, 1.0F);
+        const float share = metal::is_null_texture(mixture) ? 0.0F : mixture.read(at).r;
+        return float2(!present(value), metal::any(metal::abs(value) > limits) || share > step.sleep);
+    });
+    const bool bounded = present(crossed) && present(pressure.read(index).r) && observed.x == 0.0F;
+    const bool active = observed.y > 0.0F || metal::any(crossed * step.interval > step.sleep);
+    const auto wake = [&] {
+        const uint3 blocks = (uint3(grid.cells) + uint(simulation_block_side - 1)) / uint(simulation_block_side);
+        const uint3 at = index / uint(simulation_block_side);
+        const uint block = at.x + blocks.x * (at.y + blocks.y * at.z);
+        metal::atomic_store_explicit(measures + simulation_measure_count + block, 1U, metal::memory_order_relaxed);
+    };
+    step.sleep > 0.0F && active ? wake() : void();
     const auto raise = [&](const simulation_measure measure, const float value) {
         const uint most = metal::simd_max(as_type<uint>(value));
         metal::simd_is_first() ? void(metal::atomic_fetch_max_explicit(measures + measure, most, metal::memory_order_relaxed)) : void();

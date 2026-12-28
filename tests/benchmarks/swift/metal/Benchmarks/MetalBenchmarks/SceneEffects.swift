@@ -40,6 +40,18 @@ private func smoke(cells: Int, refinement: Int) -> Fluid {
     return Fluid(sources: [SimulationRow(in: CGRect(x: 0.4, y: 0.8, width: 0.2, height: 0.1), plume)], space: SimulationSpace(cells: cells, across: .open, down: .open), refinement: refinement)
 }
 
+private func smoke(awake: SIMD3<Int>) -> Fluid {
+    let cells = 4 * Int(simulation_block_side)
+    let edge = Float(simulation_block_side) / Float(cells)
+    let half = (SIMD3<Float>(awake) - 1.5) * (edge / 2)
+    var source = simulation_fluid_source.plain
+    source.shape.center = packed_float3(x: half.x, y: half.y, z: half.z)
+    source.shape.extent = source.shape.center
+    (source.matter.smoke, source.rates.smoke) = (0.1, 20)
+    let space = SimulationSpace(depth: 10 * edge, cells: cells, across: .open, down: .open, inward: .open)
+    return Fluid(sources: [SimulationRow(source)], gravity: .zero, space: space, refinement: 1, sleep: 1e-5)
+}
+
 private func ribbons(_ flow: Ribbons.Flow) -> Ribbons {
     Ribbons(along: flow, count: 2_048, width: .length(5), root: .stated(Color(red: 0.2, green: 0.7, blue: 1)), tip: .stated(Color(red: 1, green: 0.4, blue: 0.8, opacity: 0.1)), seed: 3)
 }
@@ -98,6 +110,13 @@ extension Workload {
         Self(Reaction(space: SimulationSpace(cells: 1_080)), "1080-cells").with { reaction in reaction.costs = [.timed, .counted] }.shows(light: 0.1...2, detail: 0.1...1.5, changed: 0.3...1)
         Self(smoke(cells: 128, refinement: 1), "smoke-128-cells").shows(light: 0.3...2, detail: 0.3...1.5, changed: 1e-3...0.9)
         Self(smoke(cells: 256, refinement: 2), "smoke-refined-twice").shows(light: 0.3...2, detail: 0.3...1.5, changed: 1e-3...0.9)
+        [SIMD3(2, 2, 2), SIMD3(2, 2, 10), SIMD3(4, 4, 10)].map { blocks in
+            let share = 100 * blocks.x * blocks.y * blocks.z / (4 * 4 * 10)
+            return Self(smoke(awake: blocks), "smoke-awake-\(share)-percent").with { run in
+                run.size = SIMD2(repeating: 1_024)
+                run.costs = [.timed, .counted]
+            }.shows(light: 0.3...2, detail: 0.3...1.5, changed: 1e-4...0.9)
+        }
         Self("Waves", "1-meter-a-second") { stage in
             let bump = try await stage.picture(.r32) { place in 0.1 * exp(-60 * simd_distance_squared(place, SIMD2(repeating: 0.5))) }
             let waves = Waves(damping: 0, raised: .picture(.texture(bump), extent: SIMD3(1, 1, 0), unit: parameter_unit_meter, lanes: 0..<1))

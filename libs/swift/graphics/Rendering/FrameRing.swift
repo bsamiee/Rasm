@@ -287,6 +287,7 @@ public final class FrameRing: Sendable {
             }, signal: { [signaling = request.signaling] in signaling.forEach { signal in signal.event.signaledValue = max(signal.event.signaledValue, signal.value) } },
             retire: { [self] in withExtendedLifetime((self, retentions, measurements)) { residency.release(resident) } })
         held.tracker = recordedTracker
+        plans.mappings.values.forEach { texture, pages in pages.map(texture, on: commandQueue) }
         plans.commit(in: history)
         commit(commands, as: ticket, in: turn, presenting: request.drawable, request.presentation)
         submitted.values.forEach { $0() }

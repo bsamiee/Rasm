@@ -146,7 +146,8 @@ auto Fluid::stated(const simulation_fluid_scene& scene, double time, double inte
         .cycles = resolution_.cycles,
         .scheme = resolution_.scheme,
         .time = time,
-        .interval = interval
+        .interval = interval,
+        .sleep = resolution_.sleep
     };
 }
 
@@ -164,7 +165,10 @@ auto Fluid::divided(const Scene& scene, const State& before, const Moment& momen
     auto frame = stated(scene.stated, moment.start(), moment.interval);
     frame.steps = counted(crossed / resolution_.courant, resolution_.steps);
     frame.parts = counted(crossed * static_cast<float>(resolution_.refinement) / static_cast<float>(frame.steps), simulation_most_parts);
-    frame.even = resolution_.solver == simulation_solver_transform || (resolution_.solver == simulation_solver_automatic && uneven <= even_share && scene.direct) ? 1U : 0U;
+    const auto measurements = before.made.at<id<MTLBuffer>>(simulation_fluid_role_measures);
+    const auto words = borrowed(static_cast<const std::uint32_t*>(measurements.contents), measurements.length / sizeof(std::uint32_t));
+    frame.awake = words.size() > simulation_measure_count ? words.subspan(simulation_measure_count).data() : nullptr;
+    frame.even = resolution_.solver == simulation_solver_transform || (resolution_.solver == simulation_solver_automatic && frame.sleep <= 0.0F && uneven <= even_share && scene.direct) ? 1U : 0U;
     return frame;
 }
 

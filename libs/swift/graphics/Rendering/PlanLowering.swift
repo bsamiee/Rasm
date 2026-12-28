@@ -5,6 +5,19 @@ internal import ShadingLayout
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct PlanContent: Equatable, Sendable {
+    struct Region: Equatable, Sendable {
+        let origin: SIMD3<UInt32>
+        let extent: SIMD3<UInt32>
+
+        init(_ region: scheduling_region) {
+            origin = SIMD3(region.origin.0, region.origin.1, region.origin.2)
+            extent = SIMD3(region.extent.0, region.extent.1, region.extent.2)
+        }
+
+        var record: scheduling_region { scheduling_region(origin: (origin.x,origin.y,origin.z), extent: (extent.x,extent.y,extent.z)) }
+    }
+
+    let regions: [Region]
     let kind: scheduling_resource_kind
     let format: MTLPixelFormat
     let extent: SIMD3<Int>
@@ -25,6 +38,7 @@ struct PlanContent: Equatable, Sendable {
         (descriptor.pixelFormat, descriptor.usage, descriptor.storageMode) = (format, usage, storage)
         (descriptor.width, descriptor.height, descriptor.mipmapLevelCount) = (extent.x, extent.y, levels)
         (descriptor.textureType, descriptor.depth, descriptor.arrayLength) = (type, kind == .volume ? extent.z : 1, kind == .planes ? extent.z : 1)
+        descriptor.placementSparsePageSize = regions.isEmpty ? descriptor.placementSparsePageSize : .size16
         return descriptor
     }
 
@@ -45,7 +59,7 @@ struct PlanContent: Equatable, Sendable {
     fileprivate init(_ stated: scheduling_resource) {
         unsafe (source, role, pair, identity, isZeroed) = (stated.source, stated.role, stated.pair, stated.identity, stated.zeroed != 0)
         content = unsafe PlanContent(
-            kind: stated.kind, format: MTLPixelFormat(rawValue: UInt(stated.format.rawValue)) ?? .invalid, extent: SIMD3(Int(stated.extent.0), Int(stated.extent.1), Int(stated.extent.2)),
+            regions: listed(stated.regions, stated.region_count).map(PlanContent.Region.init), kind: stated.kind, format: MTLPixelFormat(rawValue: UInt(stated.format.rawValue)) ?? .invalid, extent: SIMD3(Int(stated.extent.0), Int(stated.extent.1), Int(stated.extent.2)),
             levels: max(Int(stated.levels), 1), bytes: Int(clamping: stated.bytes))
         unsafe made = stated.made
     }
@@ -194,7 +208,8 @@ extension TransientPool {
         var preparing: [Pass] = []
         var places = try resources.enumerated().map { index, resource throws(RenderingError) -> Pass.Plan.Resource? in
             switch (uses[index], resource.source) {
-            case (nil, _), (_, .scratch): return nil
+            case (nil, _): return nil
+            case (_, .scratch): return resource.content.regions.isEmpty ? nil : try resource.content.made(on: device)
             case (_, .previous): return pairs[resource.pair]?.held?.resource
             case (_, .prepared):
                 let (prepared, passes) = try prepare(resource, of: plan, changing: &changes, history: history)
@@ -207,6 +222,9 @@ extension TransientPool {
                 return next.held?.resource
             case (let use?, .next), (let use?, .caller): return try bound(resource, as: use, of: plan, filling: filled)
             }
+        }
+        places.compactMap { $0?.texture }.forEach { texture in
+            VolumePages.of(texture).map { pages in changes.mappings[ObjectIdentifier(texture)] = (texture, pages) }
         }
         let isLent = zip(resources, places).map { resource, place in place == nil && resource.source != .previous }
         let passes = try groups.enumerated().map { number, group throws(RenderingError) -> [Pass] in

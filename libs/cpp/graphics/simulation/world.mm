@@ -7,6 +7,7 @@
 #include <limits>
 #include <new>
 #include <set>
+#include <variant>
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/traversal.hxx"
@@ -118,6 +119,11 @@ auto Step::run(scheduling::Operation operation, scheduling::Stream frames) -> st
     return queue.get()
         .steps(std::span{&operation, 1UZ})
         .and_then([&](const scheduling::Recording& recording) {
+            lease->bytes = std::ranges::fold_left(recording.steps, lease->bytes, [&](std::size_t total, const scheduling::Step& command) {
+                const auto mapping = std::get_if<scheduling::Mapping>(&command);
+                const bool kept = mapping != nullptr && std::ranges::contains(frames.pairs(), mapping->texture, &scheduling::Stream::Pair::held);
+                return kept ? total + mapping->heap.size : total;
+            });
             retained.get().push_back(recording.retained);
             return schedule.get().run(recording.steps);
         })

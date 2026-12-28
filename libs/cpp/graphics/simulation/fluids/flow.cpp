@@ -428,6 +428,95 @@ auto covered(const simulation_domain& domain, const std::array<std::uint32_t, 3>
     return region;
 }
 
+// --- [BLOCKS]
+
+constexpr std::uint32_t block_side = simulation_block_side;
+
+auto blocks_of(std::array<std::uint32_t, 3> cells) -> std::array<std::uint32_t, 3> {
+    std::ranges::transform(cells, cells.begin(), [](std::uint32_t side) static { return (side + block_side - 1U) / block_side; });
+    return cells;
+}
+
+auto joined(std::vector<Region> boxes, std::size_t axis) -> std::vector<Region> {
+    const auto key = [&](const Region& box) {
+        const auto a = (axis + 1U) % 3U;
+        const auto b = (axis + 2U) % 3U;
+        return std::array{box.first[a], box.first[b], box.cells[a], box.cells[b]};
+    };
+    std::ranges::sort(boxes, {}, [&](const Region& box) { return std::pair{key(box), box.first[axis]}; });
+    const auto beside = [&](const Region& a, const Region& b) { return key(a) == key(b) && a.first[axis] + a.cells[axis] == b.first[axis]; };
+    return boxes | std::views::chunk_by(beside) | std::views::transform([&](const auto& row) {
+        auto whole = row.front();
+        whole.cells[axis] = row.back().first[axis] + row.back().cells[axis] - whole.first[axis];
+        return whole;
+    }) | std::ranges::to<std::vector>();
+}
+
+auto awake(const simulation_fluid_step& step, const std::array<std::uint32_t, 3>& blocks, std::size_t count) -> std::vector<Region> {
+    const auto& scene = *step.scene;
+    const auto cells = std::to_array(step.cells);
+    const auto order = [&](const auto& at) { return at[0] + blocks[0] * (at[1] + blocks[1] * at[2]); };
+    const auto block = [&](std::uint32_t index) { return std::array{index % blocks[0], index / blocks[0] % blocks[1], index / blocks[0] / blocks[1]}; };
+    std::vector<std::uint8_t> active(count);
+    const auto earlier = borrowed(step.awake, count);
+    std::ranges::transform(earlier, active.begin(), [](std::uint32_t word) static { return std::uint8_t(word != 0U); });
+    const auto mark = [&](const auto& objects, std::size_t list) {
+        std::ranges::for_each(std::views::enumerate(objects), [&](const auto& entry) {
+            const auto& [index, object] = entry;
+            const auto shape = reached(object.shape, controls_of(scene.follows, list, static_cast<std::size_t>(index)));
+            const auto box = covered(step.domain, cells, std::span{&shape, 1UZ});
+            const auto span = [&](std::size_t axis) { return std::views::iota(box.first[axis] / block_side, (box.first[axis] + box.cells[axis] + block_side - 1U) / block_side); };
+            std::ranges::for_each(std::views::cartesian_product(span(0), span(1), span(2)), [&](const auto& at) {
+                const auto [x, y, z] = at;
+                active[order(std::array{x, y, z})] = 1U;
+            });
+        });
+    };
+    mark(sources_of(scene), sources_list);
+    mark(bodies_of(scene), bodies_list);
+    const auto offsets = std::views::iota(-1, 2);
+    const auto live = [&](std::uint32_t i) {
+        const auto at = block(i);
+        const auto near = [&](std::size_t axis, int delta) {
+            const auto side = blocks[axis];
+            const bool wraps = std::span{step.domain.lower}[axis] == simulation_side_periodic;
+            const auto shifted = at[axis] + static_cast<std::uint32_t>(delta + 1) + side - 1U;
+            return wraps ? shifted % side : std::clamp(shifted, side, 2U * side - 1U) - side;
+        };
+        return std::ranges::any_of(std::views::cartesian_product(offsets, offsets, offsets), [&](const auto& by) {
+            const auto [x, y, z] = by;
+            return active[order(std::array{near(0, x), near(1, y), near(2, z)})] != 0U;
+        });
+    };
+    const auto box = [&](std::uint32_t index) {
+        Region region{};
+        std::ranges::transform(block(index), region.first.begin(), [](auto at) static { return at * block_side; });
+        std::ranges::transform(cells, region.first, region.cells.begin(), [](auto size, auto start) static { return std::min(block_side, size - start); });
+        return region;
+    };
+    auto occupied = std::views::indices(static_cast<std::uint32_t>(count)) | std::views::filter(live) | std::views::transform(box) | std::ranges::to<std::vector>();
+    return occupied.size() == count ? std::vector<Region>{} : occupied.empty() ? std::vector{box(0U)} : std::ranges::fold_left(std::views::indices(3UZ), std::move(occupied), joined);
+}
+
+auto confined(Plan& plan, const std::array<std::uint32_t, 3>& cells, std::span<const Region> boxes, std::uint32_t scale) -> void {
+    const auto scaled = [&](std::array<std::uint32_t, 3> size) {
+        std::ranges::transform(size, cells, size.begin(), [&](auto side, auto count) { return count > 1U ? side * scale : side; });
+        return size;
+    };
+    const auto divided = [&](std::uint32_t stride) {
+        auto extent = scaled(cells);
+        extent[0] = (extent[0] + stride - 1U) / stride;
+        const auto mapped = [&](const Region& box) {
+            const auto start = scaled(box.first);
+            const auto size = scaled(box.cells);
+            return scheduling_region{.origin = {start[0] / stride, start[1], start[2]}, .extent = {(size[0] + stride - 1U) / stride, size[1], size[2]}};
+        };
+        plan.confine(extent, boxes | std::views::transform(mapped) | std::ranges::to<std::vector>());
+    };
+    divided(1U);
+    divided(2U);
+}
+
 // --- [PASSES]
 
 auto fed(const Stage& stage, simulation_fluid_frame frame, const Rows& rows, std::vector<Resource> resources) -> Reads {
@@ -601,6 +690,17 @@ auto planned(const simulation_fluid_step& step, scheduling_request request) -> s
         const auto fine = refined(coarse, step.refinement);
         request.wanted |= std::uint64_t{1} << static_cast<unsigned>(simulation_fluid_role_matter);
         Plan plan{request, simulation_fluid_role_matter};
+        const auto blocks = blocks_of(coarse);
+        const auto block_count = step.sleep > 0.0F ? std::ranges::fold_left(blocks, 1UZ, std::multiplies{}) : 0UZ;
+        const auto wind = scene.fluid.wind;
+        const bool global = scene.levels.count != 0U || std::hypot(wind.x, wind.y, wind.z) > 0.0F
+                            || drives(scene, 0U, {.first = offsetof(simulation_fluid_scene, fluid.wind), .last = offsetof(simulation_fluid_scene, fluid.drag)});
+        const bool sparse = block_count > 1U && coarse[2] > 1U && step.even == 0U && !global && (step.awake != nullptr || step.time <= 0.0 || step.interval <= 0.0);
+        const auto boxes = sparse ? awake(step, blocks, block_count) : std::vector<Region>{};
+        std::ranges::for_each(std::views::repeat(step.refinement, boxes.empty() ? 0 : 1), [&](std::uint32_t scale) {
+            confined(plan, coarse, boxes, 1U);
+            confined(plan, coarse, boxes, scale);
+        });
 
         // --- [STATE]
 
@@ -658,12 +758,13 @@ auto planned(const simulation_fluid_step& step, scheduling_request request) -> s
                 .time = static_cast<float>(time),
                 .interval = static_cast<float>(interval),
                 .even = step.even,
-                .sealed = seals(step) ? 1U : 0U,
+                .sealed = boxes.empty() && seals(step) ? 1U : 0U,
                 .parts = step.parts | 1U,
                 .turn = first_turn,
                 .elapsed = {static_cast<float>(std::fmod(time + interval, period)), static_cast<float>(std::fmod(time + interval + 0.5 * period, period))},
                 .vapor = scene.vapor,
-                .mixture = scene.mixture
+                .mixture = scene.mixture,
+                .sleep = step.sleep
             };
         };
 
@@ -725,8 +826,8 @@ auto planned(const simulation_fluid_step& step, scheduling_request request) -> s
             run(plan,
                 "simulation_measured",
                 coarse,
-                {plan.result(simulation_fluid_role_measures, buffer(simulation_measure_count * sizeof(float), true))},
-                {.resources = {next.velocity, driven.acceleration, driven.loads, next.matter, next.pressure}, .records = {reading}},
+                {plan.result(simulation_fluid_role_measures, buffer((simulation_measure_count + block_count) * sizeof(float), true))},
+                {.resources = {next.velocity, driven.acceleration, driven.loads, next.matter, next.pressure, next.mixture}, .records = {reading}},
                 finer);
         });
         return plan;

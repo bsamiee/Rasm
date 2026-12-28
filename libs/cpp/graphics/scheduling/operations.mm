@@ -1,5 +1,6 @@
 #include <Metal/Metal.h>
 #include <objc/objc.h>
+#include <objc/runtime.h>
 #include <simd/simd.h>
 
 #include <algorithm>
@@ -448,7 +449,7 @@ public:
     auto share() -> std::expected<void, Failure>;
 
     auto steps() const -> std::expected<std::vector<Step>, Failure> {
-        std::vector<Step> stated{};
+        std::vector<Step> stated = mappings_;
         Pass_targets open{};
         return each(sections_ | std::views::filter([this](const Section& section) { return !ahead_ || section.prepares; }), [&](const Section& section) {
             return entered(section, stated, open);
@@ -484,6 +485,35 @@ private:
     auto drawing_of(const Section& section, const scheduling_pass& stated, const scheduling_draw& drawn, Pass pass) const -> std::expected<Step, Failure>;
     auto timed(const Queue& queue, const Submission& trial, const Section& section, std::size_t index) const -> std::expected<double, Failure>;
 
+    auto sparse(const scheduling_resource& content, MTLTextureUsage usage) -> std::expected<id<MTLResource>, Failure> {
+        const auto device = memory_.device;
+        auto descriptor = describe(shape_of(content, usage | MTLTextureUsageShaderRead), MTLResourceStorageModePrivate);
+        constexpr auto page = MTLSparsePageSize16;
+        descriptor.placementSparsePageSize = page;
+        const auto tile = [device sparseTileSizeWithTextureType:descriptor.textureType pixelFormat:descriptor.pixelFormat sampleCount:1 sparsePageSize:page];
+        std::vector<MTL4UpdateSparseTextureMappingOperation> tiles{};
+        const auto append = [](void* context, std::size_t x, std::size_t y, std::size_t z, std::size_t width, std::size_t offset) {
+            auto& operation = static_cast<decltype(tiles)*>(context)->emplace_back();
+            operation.mode = MTLSparseTextureMappingModeMap;
+            operation.textureRegion = MTLRegionMake3D(x, y, z, width, 1U, 1U);
+            operation.heapOffset = offset;
+        };
+        const auto boxes = borrowed(content.regions, content.region_count);
+        const auto count = scheduling_tiles(&boxes.front(), boxes.size(), tile.width, tile.height, tile.depth, append, &tiles);
+        auto pages = [MTLHeapDescriptor new];
+        pages.type = MTLHeapTypePlacement;
+        pages.storageMode = MTLStorageModePrivate;
+        pages.maxCompatiblePlacementSparsePageSize = page;
+        pages.size = count * [device sparseTileSizeInBytesForSparsePageSize:page];
+        return required([device newTextureWithDescriptor:descriptor], "a placement sparse volume").and_then([&](id<MTLTexture> texture) {
+            return memory_.allocate<id<MTLHeap>>(pages.size, [&] { return [device newHeapWithDescriptor:pages]; }).transform([&](id<MTLHeap> heap) -> id<MTLResource> {
+                objc_setAssociatedObject(texture, @selector(placementSparsePageSize), heap, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                mappings_.emplace_back(Mapping{.texture = texture, .heap = heap, .tiles = std::move(tiles)});
+                return texture;
+            });
+        });
+    }
+
     auto lasting(const Operation& operation, const scheduling_resource& content, MTLTextureUsage usage) const -> std::expected<id<MTLResource>, Failure> {
         return operation.allocate ? operation.allocate(content, shape_of(content, usage | MTLTextureUsageShaderRead)) : allocated(memory_, content, usage);
     }
@@ -517,6 +547,7 @@ private:
     }
 
     Memory memory_;
+    std::vector<Step> mappings_{};
     std::shared_ptr<Cache> cache_;
     std::vector<std::vector<std::byte>> plans_{};
     std::vector<Section> sections_{};
@@ -573,7 +604,8 @@ auto Queue::Lowering::placed(const Operation& operation, std::size_t index, cons
         const bool blank = ahead_ && !made && content.source != scheduling_source_prepared;
         switch (blank ? scheduling_source_scratch : content.source) {
         case scheduling_source_scratch:
-            return Placed{};
+            return !blank && content.region_count != 0U && use.first ? sparse(content, use.usage).transform([](id<MTLResource> resource) static { return Placed{.resource = resource}; })
+                                                                     : std::expected<Placed, Failure>{Placed{}};
         case scheduling_source_caller:
             return made && made->role == content.role ? std::expected<Placed, Failure>{Placed{.resource = made->resource}} : supplied(operation, content, use);
         case scheduling_source_prepared:
@@ -654,10 +686,19 @@ auto Queue::Lowering::advanced(const Operation& operation, const scheduling_plan
     const auto keep = [&](id<MTLResource> next) {
         auto& working = streams_[operation.stream];
         std::erase_if(working, [&](const Stream::Pair& pair) { return pair.content.pair == content.pair; });
-        working.push_back({.content = content, .held = next, .spare = same && !operation.allocate ? before->held : nil});
+        auto kept = content;
+        kept.regions = nullptr;
+        kept.region_count = 0U;
+        const bool reusable = same && !operation.allocate && content.region_count == 0U && objc_getAssociatedObject(before->held, @selector(placementSparsePageSize)) == nil;
+        working.push_back({.content = kept, .held = next, .spare = reusable ? before->held : nil});
         return Placed{.resource = next};
     };
-    const auto write = [&] { return (same && before->spare != nil ? std::expected<id<MTLResource>, Failure>{before->spare} : lasting(operation, content, every_usage)).transform(keep); };
+    const auto write = [&] {
+        return (content.region_count != 0U     ? sparse(content, use.usage)
+                : same && before->spare != nil ? std::expected<id<MTLResource>, Failure>{before->spare}
+                                               : lasting(operation, content, every_usage))
+            .transform(keep);
+    };
     const auto alone = [&] {
         const bool wanted = includes(operation.request.wanted, content.role);
         const auto given = served(operation, plan, content).transform([&](const Bound& stated) { return stated.resource != nil || (wanted && stated.passed == 0U); }).value_or(false);

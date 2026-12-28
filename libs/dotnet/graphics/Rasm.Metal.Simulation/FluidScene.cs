@@ -284,5 +284,8 @@ public sealed record FluidResolution([property: Description("Side of a velocity 
 
     public FluidScheme Scheme { get; init; }
 
-    internal simulation_resolution Record => new() { cell = (float)Cell.Meters, refinement = Refinement, courant = Courant, steps = Steps, cycles = Cycles, solver = Solver, scheme = Scheme };
+    [Description("Relative heat, matter fraction or motion in cells per frame that keeps a block awake. Zero keeps the full box.")]
+    [Range(0d, 1d)] public float Sleep { get; init; }
+
+    internal simulation_resolution Record => new() { cell = (float)Cell.Meters, refinement = Refinement, courant = Courant, steps = Steps, cycles = Cycles, solver = Solver, scheme = Scheme, sleep = Sleep };
 }

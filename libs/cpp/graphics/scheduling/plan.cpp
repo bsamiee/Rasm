@@ -1,14 +1,41 @@
 #include "plan.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <optional>
+#include <ranges>
+#include <set>
+#include <span>
 
+#include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/traversal.hxx"
 
 namespace graphics::scheduling {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extern "C" auto scheduling_tiles(const scheduling_region* regions, std::size_t count, std::size_t width, std::size_t height, std::size_t depth, scheduling_tile_writer write, void* context) noexcept
+    -> std::size_t {
+    std::set<std::array<std::size_t, 3>> tiles{};
+    std::ranges::for_each(data::outcomes::borrowed(regions, count), [&](const scheduling_region& region) {
+        const auto along = [&](std::size_t axis, std::size_t side) {
+            const auto first = std::span{region.origin}[axis];
+            return std::views::iota(first / side, (first + std::span{region.extent}[axis] + side - 1U) / side);
+        };
+        std::ranges::for_each(std::views::cartesian_product(along(2U, depth), along(1U, height), along(0U, width)), [&](const auto& at) {
+            const auto& [z, y, x] = at;
+            tiles.insert({z, y, x});
+        });
+    });
+    const auto beside = [](const auto& a, const auto& b) static { return a[0] == b[0] && a[1] == b[1] && a[2] + 1U == b[2]; };
+    return std::ranges::fold_left(tiles | std::views::chunk_by(beside), 0UZ, [&](std::size_t offset, const auto& row) {
+        const auto& [z, y, x] = row.front();
+        const auto length = row.back()[2] - x + 1U;
+        write(context, x, y, z, length, offset);
+        return offset + length;
+    });
+}
 
 extern "C" auto scheduling_first_frame(std::uint64_t frame, std::uint64_t held, scheduling_frame_reader earlier, void* context) noexcept -> std::uint64_t {
     struct Walk {

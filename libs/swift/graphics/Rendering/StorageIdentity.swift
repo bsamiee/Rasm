@@ -122,6 +122,7 @@ extension MTLAllocation {
         case let texture as any MTLTexture where texture.storageMode == .memoryless: []
         case let pipeline as any MTLComputePipelineState where !pipeline.supportIndirectCommandBuffers: []
         case let pipeline as any MTLRenderPipelineState where !pipeline.supportIndirectCommandBuffers: []
+        case let texture as any MTLTexture where VolumePages.of(texture) != nil: [texture] + [VolumePages.of(texture)?.heap].compactMap { $0 }
         case let tensor as any MTLTensor: [tensor, tensor.storageRoot] + tensor.auxiliaryBuffers
         default: [(storageRoot as? any MTLResource)?.heap ?? storageRoot]
         }

@@ -86,6 +86,8 @@ public struct PassGraph: ~Copyable, ~Sendable {
     private(set) var measurements: PassMeasurements?
     var submittedHistory: [ObjectIdentifier: @Sendable () -> Void] = [:]
     var plans = PlanChanges()
+
+    package mutating func onCompletion(_ body: @escaping @Sendable () -> Void) { plans.finished.append(body) }
     public package(set) var residency = RecordingResidency()
     private let reservedAllocations = Mutex<[any MTLAllocation]>([])
     private var exchanges: [ObjectIdentifier: Int] = [:]
@@ -227,6 +229,10 @@ public struct PassGraph: ~Copyable, ~Sendable {
         case let encoder?:
             defer { encoder.endEncoding() }
             encoder.label = label
+            switch plans.mappings.isEmpty {
+            case true: ()
+            case false: encoder.barrier(afterQueueStages: .resourceState, beforeStages: Scope.bridge, visibilityOptions: .resourceAlias)
+            }
             tracker.barriers(for: accesses).encode(in: encoder, at: .queue, fence: fence, bridge: Scope.bridge)
             var scope = open(encoder, PassRecording(residency: Swift::exchange(&residency, with: RecordingResidency()), queue: tracker, fence: fence, accesses: accesses))
             defer {

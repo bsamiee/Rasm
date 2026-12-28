@@ -70,10 +70,11 @@ typedef struct simulation_fluid_frame {
     packed_float2 elapsed MEANING("Seconds since each parcel history began again, at the end of this step");
     effect_steam vapor;
     simulation_mixture mixture;
+    float sleep;
 } simulation_fluid_frame;
 
 static_assert(sizeof(simulation_fluid_feed) == 180U && sizeof(simulation_fluid_part) == 8U && sizeof(simulation_balance) == 16U && alignof(simulation_balance) == 4U);
-static_assert(sizeof(simulation_fluid_frame) == 820U && alignof(simulation_fluid_frame) == 4U && __builtin_offsetof(simulation_fluid_frame, time) == 724U);
+static_assert(sizeof(simulation_fluid_frame) == 824U && alignof(simulation_fluid_frame) == 4U && __builtin_offsetof(simulation_fluid_frame, time) == 724U);
 
 #ifndef __METAL_VERSION__
 }

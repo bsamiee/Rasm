@@ -57,6 +57,11 @@ typedef enum __attribute__((enum_extensibility(closed))) scheduling_source : uin
     scheduling_source_next MEANING("Kept after this frame as the previous resource of its pair")
 } scheduling_source;
 
+typedef struct scheduling_region {
+    uint32_t origin[3];
+    uint32_t extent[3];
+} scheduling_region;
+
 typedef struct scheduling_resource {
     scheduling_resource_kind kind;
     scheduling_source source;
@@ -75,6 +80,8 @@ typedef struct scheduling_resource {
                 "copy of the whole picture does, so that no read of it widens one");
     uint32_t earlier MEANING("For a kept pair that forgets: pictures that decide its state to a step of its format, counted back from the one that wrote it, which is 1. 0 where the passes tell, and "
                              "UINT32_MAX where this picture writes the state before it on unchanged");
+    const scheduling_region* _Nullable regions MEANING("Disjoint boxes of texels to back with tiles on a placement sparse volume. Null backs the whole volume");
+    size_t region_count;
 } scheduling_resource;
 
 // --- [PASSES]
@@ -271,11 +278,16 @@ typedef uint32_t (*scheduling_frame_reader MEANING("Answers earlier of the plan 
                                                    "frame while a pair is carried, so a caller keeps the answers of settings that stand still"))(
     void* _Nullable context, uint64_t frame, uint64_t* carried);
 
-static_assert(sizeof(scheduling_resource) == 72U && sizeof(scheduling_argument) == 56U && sizeof(scheduling_constant) == 12U && sizeof(scheduling_target) == 40U);
+static_assert(sizeof(scheduling_resource) == 88U && sizeof(scheduling_argument) == 56U && sizeof(scheduling_constant) == 12U && sizeof(scheduling_target) == 40U);
 static_assert(sizeof(scheduling_draw) == 48U && sizeof(scheduling_function) == 24U && sizeof(scheduling_chain) == 40U && sizeof(scheduling_pass) == 136U && sizeof(scheduling_plan) == 64U
               && sizeof(scheduling_request) == 32U && sizeof(scheduling_refusal) == 40U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+typedef void (*scheduling_tile_writer)(void* context, size_t x, size_t y, size_t z, size_t width, size_t offset);
+
+[[gnu::nothrow]] MEANING("Visit the disjoint rows of tiles covering texel boxes and return the total tile count. Offsets and coordinates are in tiles") size_t scheduling_tiles(
+    const scheduling_region* regions, size_t count, size_t width, size_t height, size_t depth, scheduling_tile_writer write, void* context);
 
 [[gnu::nothrow]]
 MEANING("Frame from which a stream runs, with no state before it, to show a frame as it looks after every one before it. held is the last frame whose state the caller has, 0 for none, and "
