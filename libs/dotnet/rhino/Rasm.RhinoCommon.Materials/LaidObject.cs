@@ -115,8 +115,10 @@ internal sealed record LaidObject {
 
     internal static Fin<PixelExtent> Sized(PixelExtent measured, UnitsNet.Length width, int side, Option<UnitsNet.Length> texel) {
         int finest = int.Max(1, int.Min(side, Largest) / int.Max(measured.Width, measured.Height));
-        int finer = texel.Map(asked => int.Clamp(int.CreateSaturating(double.Ceiling((width.Meters / asked.Meters).ToDouble() - 1e-6d)), 1, finest)).IfNone(finest);
-        return PixelExtent.Validated(finer * measured.Width, finer * measured.Height);
+        return Fault.Unless(side > 0 && texel.ForAll(static asked => asked > UnitsNet.Length.Zero), RhinoReason.OutOfRange, (side, texel)).Bind(_ => {
+            int finer = texel.Map(asked => int.Clamp(int.CreateSaturating(double.Ceiling((width.Meters / asked.Meters).ToDouble() - 1e-6d)), 1, finest)).IfNone(finest);
+            return PixelExtent.Validated(finer * measured.Width, finer * measured.Height);
+        });
     }
 
     private IO<(MaterialProgram Program, MeshShape Shape, MeshAtlas Atlas, Seq<MeasuredPlane> Known, UnitsNet.Length Pitch)> Prepared(PixelExtent extent, int finer)
@@ -205,7 +207,7 @@ internal sealed record LaidObject {
         UInt128 slot = ContentKeys.Of("Chart", hash => hash.Id(Measured.Identity).Integer(source).Integer(part.Window.X).Integer(part.Window.Y));
         MaterialOverrides stated = Overrides with { Strokes = part.Strokes.IsEmpty ? [] : Overrides.Strokes, Drawings = part.Pieces.IsEmpty ? [] : Overrides.Drawings };
         Chart next = new(ContentKeys.Of("LaidDomain", hash => hash.Integer(source).Integer(stated.Digest)), part, stated);
-        Rectangle window = new(finer * (part.Window.X - part.Area.X), finer * (part.Window.Y - part.Area.Y), finer * part.Window.Width, finer * part.Window.Height);
+        Rectangle window = Scaled(new Rectangle(part.Window.X - part.Area.X, part.Window.Y - part.Area.Y, part.Window.Width, part.Window.Height), finer);
         return from maps in files.Maps(next.File, stream => (
                    from raster in Raster(program, atlas, finer, part, known, pitch)
                    from prior in IO.lift(() => !Joins && s_charts.TryGet(slot, out Chart? earlier) && earlier.File != next.File ? Some(earlier) : None)
@@ -287,7 +289,7 @@ internal sealed record LaidObject {
            select (ContentKeys.Of("LaidDomain", hash => hash.Integer(_stated).Integer(Overrides.Seed.To()).Rows(part.Zones, static (rows, zone) => rows.Integer(zone.Digest))
                .Bytes(MemoryMarshal.AsBytes<int>([
                    finer, part.Area.Width, part.Area.Height, part.Window.X - part.Area.X, part.Window.Y - part.Area.Y, part.Window.Width, part.Window.Height,
-               ])).Bytes(MemoryMarshal.AsBytes(points.AsSpan())).Bytes(MemoryMarshal.AsBytes(onward.Span))
+               ])).Bytes(MemoryMarshal.AsBytes(points.AsSpan())).Bytes(MemoryMarshal.AsBytes(charts.AsSpan())).Bytes(MemoryMarshal.AsBytes(onward.Span))
                .Rows(known, static (rows, plane) => rows.Integer((int)plane.Property).Single(plane.Radius).Integer(plane.Values.Digest))), points);
 
     private static Seq<Rectangle> Windows(ReadOnlyMemory<uint> charts, PixelExtent extent)
@@ -337,29 +339,24 @@ internal sealed record LaidObject {
     [Description("Pieces each chart takes from the drawings. A drawing lies on the chart nearest to its plane, and on every other one flush with it")]
     private Seq<Seq<(VectorPath Outline, Seq<string> Words)>> Drawn(Seq<int[]> charts) {
         const double Flush = 1e-4;
-        Seq<Func<Point3d, Vector3>> places = charts.Map(Placing);
+        Seq<Func<Point3d, Vector3>> places = charts.Map(Placing).Strict();
         return Overrides.Drawings.Fold(charts.Map(static _ => Seq<(VectorPath Outline, Seq<string> Words)>()).Strict(), (held, drawing) => {
-            Seq<Complex> corners = new VectorPath(drawing.Value.Pieces.Bind(static piece => piece.Outline.Subpaths).Strict()).Bounds
-                .Map(static box => Seq(new Complex(box.Min.X, box.Min.Y), new Complex(box.Max.X, box.Max.Y))).IfNone([]);
-            Seq<(Complex X, Complex Y, Complex Origin, double Away)> laid = places.Map(place => Under(drawing, corners, place)).Strict();
+            Option<Bounds> bounds = new VectorPath(drawing.Value.Pieces.Bind(static piece => piece.Outline.Subpaths).Strict()).Bounds;
+            Seq<(Complex X, Complex Y, Complex Origin, double Away)> laid = bounds.ToSeq().Bind(box => places.Map(place => Under(drawing, box, place))).Strict();
+            if (laid.IsEmpty) return held;
             double nearest = laid.Map(static row => row.Away).Min(double.MaxValue);
-            return held.Zip(laid, (pieces, row) => row.Away > nearest + Flush ? pieces
+            return held.Zip(laid, (pieces, row) => !double.IsFinite(row.Away) || row.Away > nearest + Flush ? pieces
                 : pieces + drawing.Value.Pieces.Map(piece => (piece.Outline.Transformed(row.X, row.Y, row.Origin), piece.Words)).Strict()).Strict();
         });
     }
 
     [Description("Where the axes of a drawing lie in the material with y up, and how far it stands off the chart at most between its corners")]
-    private static (Complex X, Complex Y, Complex Origin, double Away) Under<T>(Placed<T> drawing, Seq<Complex> corners, Func<Point3d, Vector3> place) {
-        return corners.IsEmpty ? (Complex.One, Complex.ImaginaryOne, Complex.Zero, double.MaxValue) : Laid(
-            new Complex(corners.Map(static at => at.Real).Min(double.MaxValue), corners.Map(static at => at.Imaginary).Min(double.MaxValue)),
-            new Complex(corners.Map(static at => at.Real).Max(double.MinValue), corners.Map(static at => at.Imaginary).Max(double.MinValue)));
-
-        (Complex X, Complex Y, Complex Origin, double Away) Laid(Complex low, Complex high) {
-            (Complex middle, double reach) = ((low + high) / 2d, double.Max(high.Real - low.Real, high.Imaginary - low.Imaginary) / 2d);
-            (Vector3 center, Vector3 across, Vector3 up) = (At(middle), At(middle + reach), At(middle + (Complex.ImaginaryOne * reach)));
-            (Complex x, Complex y) = ((Upright(across) - Upright(center)) / reach, (Upright(up) - Upright(center)) / reach);
-            return (x, y, Upright(center) - (middle.Real * x) - (middle.Imaginary * y), (double)float.Max(float.Abs(center.Z), float.Max(float.Abs(across.Z), float.Abs(up.Z))));
-        }
+    private static (Complex X, Complex Y, Complex Origin, double Away) Under<T>(Placed<T> drawing, Bounds bounds, Func<Point3d, Vector3> place) {
+        (Complex middle, double reach) = (bounds.Center.Planar, double.Max(bounds.HalfSize.X, bounds.HalfSize.Y));
+        if (reach is not (> 0d and < double.PositiveInfinity)) return (Complex.One, Complex.ImaginaryOne, Complex.Zero, double.PositiveInfinity);
+        (Vector3 center, Vector3 across, Vector3 up) = (At(middle), At(middle + reach), At(middle + (Complex.ImaginaryOne * reach)));
+        (Complex x, Complex y) = ((Upright(across) - Upright(center)) / reach, (Upright(up) - Upright(center)) / reach);
+        return (x, y, Upright(center) - (middle.Real * x) - (middle.Imaginary * y), float.Max(float.Abs(center.Z), float.Max(float.Abs(across.Z), float.Abs(up.Z))));
 
         Vector3 At(Complex at) => place(drawing.Origin + (at.Real * drawing.X) + (at.Imaginary * drawing.Y));
 
@@ -381,8 +378,8 @@ internal sealed record LaidObject {
         Fin<Seq<LayoutZone>> Laid(Seq<Placed<LayoutZone>> zones, Transform round, double away) {
             Func<Point3d, Vector3> place = Placing(faces);
             return zones.Map(zone => zone with { Origin = round * zone.Origin, X = round * zone.X, Y = round * zone.Y, Z = round * zone.Z })
-                .Map(zone => (zone.Value, Under: Under(zone, zone.Value.Soffit.Vertices.Map(static corner => corner.Position).Strict(), place)))
-                .Filter(row => row.Under.Away <= away)
+                .Map(zone => (zone.Value, Under: Under(zone, zone.Value.Soffit.Arcs.Map(static arc => arc.Bounds).Reduce(static (box, next) => box.Union(next)), place)))
+                .Filter(row => double.IsFinite(row.Under.Away) && row.Under.Away <= away)
                 .Traverse(static row => row.Value.Placed(row.Under.Origin, row.Under.X, row.Under.Y)).As().Map(static laid => laid.Strict());
         }
     }
