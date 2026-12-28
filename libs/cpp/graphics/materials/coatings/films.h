@@ -191,7 +191,7 @@ struct Film_section {
 // --- [GROUND]
 
 static inline auto widened(const Surface_state held, const float scale) -> Surface_state {
-    const auto wider = [&](const Surface_location at) { return Surface_location{at.point, at.dx * scale, at.dy * scale}; };
+    const auto wider = [&](const Surface_location at) { return at.widened(scale); };
     const auto expanded = [scale](const Dual<2> field) { return field.pulled_back(metal::float2x2(scale)); };
     const auto around = with<&Surface_surroundings::loose, &Surface_surroundings::water, &Surface_surroundings::worn>(
         held.surroundings, expanded(held.surroundings.loose), expanded(held.surroundings.water), expanded(held.surroundings.worn));

@@ -225,7 +225,7 @@ template <typename Form>
         const Laid_ply ply = step > 0U ? laid(beside, stack) : own;
         const Surface_location seat = ply.seat(flat);
         const Ply_piece piece = ply.piece(seat, branch(pressed, 2U * ply.index));
-        const Surface_location within{seat.point - float3(piece.middle, 0.0F), seat.dx, seat.dy, seat.curvature};
+        const Surface_location within = seat.shifted(-float3(piece.middle, 0.0F));
         const auto unit = with<&Surface_unit::within>(held.unit, within * float3(1.0F, -1.0F, 1.0F));
         const Dual<2> open = shape_coverage(piece.inside) - shape_coverage(piece.inside + ply.ply.opening);
         const Surface_state solid = form(ply, held.with<&Surface_state::stock, &Surface_state::element, &Surface_state::unit>(seat, piece.key, unit));

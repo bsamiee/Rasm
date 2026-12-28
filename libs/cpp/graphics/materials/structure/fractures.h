@@ -488,7 +488,7 @@ static inline auto widest_margin(const material_fracture_filling& filling) -> fl
     const float pixel = stock.footprint();
     const float blur = metal::max(pixel, footprint);
     const float broad = safe_div(blur, pixel, 1.0F);
-    const Surface_location sample{stock.point, stock.dx * broad, stock.dy * broad, stock.curvature * (broad * broad)};
+    const Surface_location sample = stock.widened(broad);
     const metal::float2x2 step(1.0F / broad);
     const auto reciprocal = reciprocal_steps(stock);
     const float3 indoors = safe_normalize(reciprocal * -ground.edge.slope);
@@ -1241,7 +1241,8 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
         const float2 steps = step * reciprocal;
         return held.site.dx * steps.x + held.site.dy * steps.y;
     };
-    const Surface_location moved{held.site.point + followed(found.stock.point - held.stock.point), followed(found.stock.dx), followed(found.stock.dy), held.site.curvature};
+    const Surface_location moved = with<&Surface_location::point, &Surface_location::dx, &Surface_location::dy>(
+        held.site, held.site.point + followed(found.stock.point - held.stock.point), followed(found.stock.dx), followed(found.stock.dy));
     return held.with<&Surface_state::site, &Surface_state::stock, &Surface_state::pieces>(moved, found.stock, parted_by(*this, held.pieces, found));
 }
 

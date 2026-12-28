@@ -111,7 +111,7 @@ static inline auto arris_angle(const Surface_location at, const Dual<2> edge) ->
 
     const Surface_location frame = held.unit.own.element != 0U ? held.unit.within : held.site;
     const float3 start = apart * float3(unit_draws(int2(as_type<int>(held.element), 0), branch(seed, pieces)).xy, 0.0F);
-    const Surface_location at{frame.point + float(held.element != 0U) * start, frame.dx, frame.dy};
+    const Surface_location at = frame.shifted(float(held.element != 0U) * start);
 
     const Dual<2> area = place.share < 1.0F ? place(held.site) : Dual<2>(1.0F);
     const bool bordered = margin.width > 0.0F && held.edge.value > -FLT_MAX;

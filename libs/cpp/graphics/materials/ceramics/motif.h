@@ -85,8 +85,7 @@ static inline auto unfolded(const Surface_location at, const shading_symmetry sy
     const auto folded = [&] {
         const float sector = symmetry.mirrored != 0U ? 0.5F * M_PI_F / float(metal::max(symmetry.turns, 1U)) : 0.0F;
         const Pattern_copy own = repeating(symmetry, metal::float2x2(0.0F)).nearest(bearing(symmetry.axis - sector), at.point.xy);
-        const auto turned = [&](const float3 step) { return float3(own.inverse * step.xy, step.z); };
-        return Surface_location{turned(at.point), turned(at.dx), turned(at.dy)};
+        return metal::float3x3(float3(own.inverse[0], 0.0F), float3(own.inverse[1], 0.0F), float3(0.0F, 0.0F, 1.0F)) * at;
     };
     return symmetry.turns > 1U || symmetry.mirrored != 0U ? folded() : at;
 }
@@ -98,7 +97,7 @@ static inline auto unfolded(const Surface_location at, const shading_symmetry sy
     const float2 fit = single && metal::all(extent > 0.0F && metal::isfinite(tile.half_extent)) ? 0.5F * extent / tile.half_extent : float2(1.0F);
     const float2 placed = shift > 0.0F ? shift * normal_quantile(unit_draws(int2(as_type<int>(tile.own.element), 0), seed)).xy : float2(0.0F);
     const Surface_location at = single ? tile.on_tile(held) : tile.on_panel(held);
-    const Surface_location place = unfolded(Surface_location{at.point - float3(placed, 0.0F), at.dx, at.dy} * float3(fit, 1.0F), symmetry);
+    const Surface_location place = unfolded(at.shifted(-float3(placed, 0.0F)) * float3(fit, 1.0F), symmetry);
     const Dual<2> strayed = wander > 0.0F ? rough(held.stock, reach, hurst, branch(seed, tile.own.element)) * wander : Dual<2>();
     return {shape.field > 0U ? shape(place) * metal::rsqrt(fit.x * fit.y) + strayed : Dual<2>(inside), place};
 }

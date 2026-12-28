@@ -219,7 +219,7 @@ inline auto material_zoning::dispersed(const Surface_state held, const material_
     const float3 pole = -held.stock.normal();
     const float broad = metal::max(1.0F, safe_div(finest * metal::min(reach, content.clouds.size), held.stock.footprint()));
     const auto load = [&](const float depth) {
-        const Surface_location at{held.stock.point + depth * pole, held.stock.dx * broad, held.stock.dy * broad};
+        const Surface_location at = held.stock.widened(broad).shifted(depth * pole);
         const float near = metal::min(depth, side);
         const float front = closing > 0.0F && closing < 1.0F ? metal::min(near, (thickness - depth) * closing / (1.0F - closing)) : near;
         return smootherstep(skin, skin + onset, front) * content.content(layers, layers.restored(at), held.strain.field(), seed).value;

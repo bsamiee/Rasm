@@ -52,13 +52,14 @@ typedef struct material_slabs {
     const float depth = parted ? piece.depth(feed, kerf, side) : 0.0F;
 
     const metal::float3x3 block = turned(float3(0.0F, 0.0F, 1.0F), strike) * turned(float3(1.0F, 0.0F, 0.0F), dip) * turned(float3(0.0F, 0.0F, 1.0F), turn);
-    const auto carried = [&](const float3 step) { return block * float3(facing * step.xy, side * step.z); };
+    const Surface_location turned_block = block * (held.stock * float3(facing, side));
     const float2 border = lattice.pitch * (0.5F - metal::abs(inside));
     const bool across = !cut.y || (cut.x && border.x < border.y);
     const float2 way = float2(across, !across) * metal::sign(inside);
     const Dual<2> edge(-(across ? border.x : border.y), float2(metal::dot(way, held.stock.dx.xy), metal::dot(way, held.stock.dy.xy)));
     return held.with<&Surface_state::stock, &Surface_state::edge, &Surface_state::element>(
-        Surface_location{block * (float3(local, side * held.stock.point.z - depth) + start), carried(held.stock.dx), carried(held.stock.dy)},
+        with<&Surface_location::point, &Surface_location::sides>(
+            turned_block, block * (float3(local, side * held.stock.point.z - depth) + start), metal::any(cut) ? metal::float2x3(0.0F) : turned_block.sides),
         metal::any(cut) ? max(edge, held.edge) : held.edge,
         metal::any(cut) ? hashed(int4(int2(page), 0, 0), held.element).x : held.element);
 }

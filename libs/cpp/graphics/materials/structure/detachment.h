@@ -230,7 +230,8 @@ inline auto material_detachment::lost(const Surface_state ground, const material
             const float3 normal = set.attitude()[2];
             const auto shift = [&](const float3 offset) { return whole * (set.depth > 0.0F ? offset : offset - normal * metal::dot(normal, offset)); };
             const Surface_location site = ground.site;
-            return ground.with<&Surface_state::site>(Surface_location{site.point + shift(crack.center - site.point), site.dx - shift(site.dx), site.dy - shift(site.dy)});
+            return ground.with<&Surface_state::site>(
+                with<&Surface_location::point, &Surface_location::dx, &Surface_location::dy>(site, site.point + shift(crack.center - site.point), site.dx - shift(site.dx), site.dy - shift(site.dy)));
         };
         const float smooth = 1.0F - ground.surface.roughness * ground.surface.roughness;
         const float grip = 1.0F - metal::saturate(1.0F - ground.pores.value) * smooth;

@@ -31,7 +31,7 @@ struct Raster_place {
 
 static inline auto within(const Surface_location at, const constant Material_region& region) -> Surface_location {
     const float4 back = float4(region.turn) * float4(-1.0F, -1.0F, -1.0F, 1.0F);
-    return {rotated(back, at.point - float3(region.origin)), rotated(back, at.dx), rotated(back, at.dy)};
+    return {rotated(back, at.point - float3(region.origin)), rotated(back, at.dx), rotated(back, at.dy), metal::float3x3(0.0F), metal::float2x3(rotated(back, at.sides[0]), rotated(back, at.sides[1]))};
 }
 
 static inline auto raster_place(const uint2 pixel, const Surface_location site, const constant Material_region& region) -> Raster_place {
@@ -39,7 +39,8 @@ static inline auto raster_place(const uint2 pixel, const Surface_location site, 
 }
 
 static inline auto placed(const Surface_location at, const constant Material_region& region) -> Surface_location {
-    return {rotated(region.turn, at.point) + float3(region.origin), rotated(region.turn, at.dx), rotated(region.turn, at.dy)};
+    const auto turned = [&](const float3 step) { return rotated(region.turn, step); };
+    return {turned(at.point) + float3(region.origin), turned(at.dx), turned(at.dy), metal::float3x3(0.0F), metal::float2x3(turned(at.sides[0]), turned(at.sides[1]))};
 }
 
 static inline auto planar(const float3 point, const float width) -> Surface_location { return {point, float3(width, 0.0F, 0.0F), float3(0.0F, width, 0.0F)}; }
@@ -47,6 +48,12 @@ static inline auto planar(const float3 point, const float width) -> Surface_loca
 static inline auto period_of(const constant Material_region& region) -> Pattern_period {
     const float2 length = region.texel * metal::select(float2(0.0F), float2(extent_of(region)), wraps(region.domain, metal_wrap_mode_code_periodic));
     return {length, region.stretch};
+}
+
+static inline auto tiled(const Surface_location at, const constant Material_region& region) -> Surface_location {
+    const float2 length = period_of(region).length;
+    const auto side = [&](const float3 way) { return rotated(region.turn, way); };
+    return with<&Surface_location::sides>(at, metal::float2x3(side(float3(length.x, 0.0F, 0.0F)), side(float3(0.0F, length.y, 0.0F))));
 }
 
 #endif

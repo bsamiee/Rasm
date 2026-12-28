@@ -168,7 +168,7 @@ static inline auto shape_stipple(const Dual<2> standard, const float peaking) ->
         const float level = safe_div(leveling, run.footprint(), 1.0F);
         const float3 pitch(stipple[0], stipple[1], metal::min(stipple[0], stipple[1]));
         const auto lumps_over = [&](const float wide) {
-            return rough(Surface_location{run.point, run.dx * wide, run.dy * wide}, pitch, hurst, branch(seed, key)).pulled_back(metal::float2x2(1.0F / wide));
+            return rough(run.widened(wide), pitch, hurst, branch(seed, key)).pulled_back(metal::float2x2(1.0F / wide));
         };
         const auto flowed = [&]() -> Dual<2> {
             const Dual<2> laid_down = lumps_over(1.0F);

@@ -96,7 +96,7 @@ inline auto material_ground::under(const Rock_place& at, const Flecks flecks) co
     const auto translucent = [&] {
         const float3 inward = -clarity * at.stock.normal();
         const auto below = [&](const float depth) {
-            const Surface_location place{at.stock.point + depth * inward, at.stock.dx, at.stock.dy};
+            const Surface_location place = at.stock.shifted(depth * inward);
             return read(place, flecks(place)).constituent();
         };
         const material_constituent body = mixed(below(laguerre_nodes.x), below(laguerre_nodes.y), laguerre_weights.y);

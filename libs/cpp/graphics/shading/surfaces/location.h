@@ -14,8 +14,9 @@ struct Surface_location {
     float3 dx;
     float3 dy;
     metal::float3x3 curvature MEANING("Change of dx to the right, of dx down and of dy down, 0 where the place is flat") = metal::float3x3(0.0F);
+    metal::float2x3 sides MEANING("The two sides of the tile in the coordinates of the point, 0 for a side that does not repeat") = metal::float2x3(0.0F);
 
-    static auto of(const Dual_vector<3, 2> at) -> Surface_location {
+    static auto of(const Dual_vector<3, 2> at, const metal::float2x3 sides = metal::float2x3(0.0F)) -> Surface_location {
         const auto lanes = [&](const auto lane) { return float3(lane(at[0]), lane(at[1]), lane(at[2])); };
         return {
             at.value(),
@@ -23,11 +24,12 @@ struct Surface_location {
             lanes([](const Dual<2> axis) { return axis.slope.y; }),
             metal::float3x3(lanes([](const Dual<2> axis) { return axis.curvature[0].x; }), lanes([](const Dual<2> axis) { return axis.curvature[0].y; }), lanes([](const Dual<2> axis) {
                 return axis.curvature[1].y;
-            }))
+            })),
+            sides
         };
     }
 
-    auto operator*(const float3 scale) const -> Surface_location { return {point * scale, dx * scale, dy * scale, metal::float3x3(curvature[0] * scale, curvature[1] * scale, curvature[2] * scale)}; }
+    auto operator*(const float3 scale) const -> Surface_location { return {point * scale, dx * scale, dy * scale, metal::float3x3(curvature[0] * scale, curvature[1] * scale, curvature[2] * scale), metal::float2x3(sides[0] * scale, sides[1] * scale)}; }
 
     auto bent(const float3 direction) const -> metal::float2x2 {
         const float3 change = direction * curvature;
@@ -40,7 +42,13 @@ struct Surface_location {
 
     auto moved(const float3 direction, const Dual<2> distance) const -> Surface_location {
         const metal::float3x3 change(direction * distance.curvature[0].x, direction * distance.curvature[0].y, direction * distance.curvature[1].y);
-        return {point + direction * distance.value, dx + direction * distance.slope.x, dy + direction * distance.slope.y, curvature + change};
+        return {point + direction * distance.value, dx + direction * distance.slope.x, dy + direction * distance.slope.y, curvature + change, sides};
+    }
+
+    auto shifted(const float3 step) const -> Surface_location { return with<&Surface_location::point>(*this, point + step); }
+
+    auto widened(const float scale) const -> Surface_location {
+        return with<&Surface_location::dx, &Surface_location::dy, &Surface_location::curvature>(*this, dx * scale, dy * scale, curvature * (scale * scale));
     }
 
     auto differential(const float3 direction) const -> float2 { return float2(metal::dot(dx, direction), metal::dot(dy, direction)); }
@@ -92,7 +100,7 @@ static inline auto plane_axis(const Surface_location at, const float2 heading) -
 
 static inline auto in_plane(const Surface_location at) -> Dual_vector<2, 2> { return {{{plane_axis(at, float2(1.0F, 0.0F)), plane_axis(at, float2(0.0F, 1.0F))}}}; }
 
-static inline auto operator*(const metal::float3x3 frame, const Surface_location at) -> Surface_location { return {frame * at.point, frame * at.dx, frame * at.dy, frame * at.curvature}; }
+static inline auto operator*(const metal::float3x3 frame, const Surface_location at) -> Surface_location { return {frame * at.point, frame * at.dx, frame * at.dy, frame * at.curvature, frame * at.sides}; }
 
 static inline auto surface_axes(const Surface_location at) -> metal::float3x3 {
     const float3 along = safe_normalize(at.dx);

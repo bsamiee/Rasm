@@ -122,7 +122,7 @@ typedef struct ROLE(substance, 0.1F) material_matrix {
 
     const float2 down = bearing(fall);
     const auto run = [&](const float3 step) { return float3(metal::dot(step.xy, down) / (1.0F + running), wedge(down, step.xy), step.z); };
-    const Surface_location at{run(held.stock.point), run(held.stock.dx), run(held.stock.dy)};
+    const Surface_location at = metal::float3x3(run(float3(1.0F, 0.0F, 0.0F)), run(float3(0.0F, 1.0F, 0.0F)), run(float3(0.0F, 0.0F, 1.0F))) * held.stock;
     const auto formed = [&] {
         const Dual<2> reach = saturate((held.coat - held.height) * (2.0F / depth) - 1.0F);
         return reach * (reach * (3.0F - 2.0F * reach));

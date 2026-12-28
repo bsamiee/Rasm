@@ -65,7 +65,7 @@ inline auto material_perforations::bored(const Surface_state held) const -> Dual
         const float2 repeat = metal::max(float2(pitch), opening);
         const float2 limit = (float2(columns, rows) - 1.0F) * 0.5F;
         const float2 index = metal::clamp(metal::rint(frame.point.xy / repeat + limit) - limit, -limit, limit);
-        const Surface_location local{frame.point - float3(index * repeat, 0.0F), frame.dx, frame.dy};
+        const Surface_location local = frame.shifted(-float3(index * repeat, 0.0F));
         const float radius = metal::min(corner, 0.5F * metal::min(opening.x, opening.y));
         const auto side = [&](const float2 axis) { return abs(plane_axis(local, axis)) - (0.5F * metal::dot(opening, axis) - radius); };
         const Dual<2> cavity = shape_coverage(corner_distance(side(float2(1.0F, 0.0F)), side(float2(0.0F, 1.0F))) - radius, bevel);

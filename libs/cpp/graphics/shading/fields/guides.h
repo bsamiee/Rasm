@@ -45,7 +45,7 @@ struct Strand_guide {
         const Dual<2> x = closed ? across * cospi(along * 2.0F) : along;
         const Dual<2> y = closed ? across * cospi(along * 2.0F - 0.5F) : across;
         const auto bend = [&](const int right, const int down) { return float3(x.curvature[right][down], y.curvature[right][down], 0.0F); };
-        return {float3(x.value, y.value, 0.0F), float3(x.slope.x, y.slope.x, 0.0F), float3(x.slope.y, y.slope.y, 0.0F), metal::float3x3(bend(0, 0), bend(0, 1), bend(1, 1))};
+        return {float3(x.value, y.value, 0.0F), float3(x.slope.x, y.slope.x, 0.0F), float3(x.slope.y, y.slope.y, 0.0F), metal::float3x3(bend(0, 0), bend(0, 1), bend(1, 1)), closed ? metal::float2x3(0.0F) : metal::float2x3(float3(tile[0], 0.0F), float3(tile[1], 0.0F))};
     }
 
     auto footprint() const -> Dual_vector<2, 2> {
