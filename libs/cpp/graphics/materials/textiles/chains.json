@@ -1,5 +1,24 @@
 {
     "chains": {
+        "knee_worn_denim": {
+            "synonyms": ["worn jeans", "faded knee"],
+            "source": "Ring dye worn off the crests of the warp over a knee and creased where it bends. Extent and depth of the wear are authored",
+            "width": 0.4,
+            "fields": { "knee": { "stage": "field_shape", "figures": [{ "base": "oval", "shape": { "frame": { "rows": { "[2]": [-0.2, -0.2] } }, "first": [0.07, 0.11, 2.0, 0.0] } }] } },
+            "stages": [
+                {
+                    "stage": "material_weave",
+                    "base": "denim",
+                    "warp": {
+                        "yarn": {
+                            "abrasion": { "field": "knee", "knots": [[-0.07, 7e-5], [0.04, 5e-6]], "blend": "linear" },
+                            "core_share": { "field": "knee", "knots": [[-0.07, 0.2], [0.04, 0.03]], "blend": "linear" }
+                        }
+                    }
+                },
+                { "stage": "material_folding", "base": "crumpled", "crushing": { "size": 0.07, "wear": 0.1 } }
+            ]
+        },
         "eyelet_lace": {
             "synonyms": ["broderie anglaise"],
             "width": 0.05,

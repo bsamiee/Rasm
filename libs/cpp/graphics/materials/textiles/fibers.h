@@ -32,6 +32,8 @@ typedef struct SUBJECT(form) material_fiber {
     float tuft PARAMETER(parameter_unit_one, 1.0F, 100.0F, "Fibers side by side in a tuft that leaves the outline") USUAL(2.0F, 10.0F);
     float run PARAMETER(parameter_unit_one, 1.0F, 10000.0F, "Length a fiber or a tuft holds its course over, in its own widths") USUAL(20.0F, 200.0F);
     float roundness PARAMETER(parameter_unit_one, 0.05F, 1.0F, "How round a fiber shows between its neighbors, pressed filament low, a fiber alone 1") USUAL(0.3F, 0.8F);
+    float flash PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light in its body a clear fiber turns back as a highlight in the color of its dye, which moves as you walk past")
+        USUAL(0.0F, 0.4F);
 #ifdef __METAL_VERSION__
     auto operator()(const Dual<2> across, const Dual<2> along, const Dual<2> breadth, const uint element) const -> Strand_texture;
 #endif
@@ -96,6 +98,7 @@ struct Cloth_sample {
     float2 grade;
     float passing;
     float ior;
+    float flash;
     float open;
     float lead;
     float solid MEANING("Share of that cover made of the substance the thread is laid on, whose color, index and passing stay out of the ones above");
@@ -113,6 +116,7 @@ struct Cloth_sample {
             .grade = a.grade + b.grade,
             .passing = a.passing + b.passing,
             .ior = a.ior + b.ior,
+            .flash = a.flash + b.flash,
             .open = a.open + b.open,
             .lead = metal::max(a.lead, b.lead),
             .solid = a.solid + b.solid,
@@ -133,6 +137,7 @@ struct Cloth_sample {
             .grade = a.grade * weight + a.height * share.slope,
             .passing = a.passing * weight,
             .ior = a.ior * weight,
+            .flash = a.flash * weight,
             .open = a.open * weight,
             .lead = a.lead * weight,
             .solid = a.solid * weight,
@@ -163,6 +168,7 @@ struct Cloth_sample {
             .grade = height.slope,
             .passing = fiber.passing * spun,
             .ior = fiber.ior * spun,
+            .flash = fiber.flash * spun,
             .open = 1.0F,
             .lead = 1.0F,
             .solid = 1.0F - spun,
@@ -205,6 +211,8 @@ struct Cloth_sample {
         const auto fibered = [&] {
             const float share = safe_div(1.0F, 1.0F - mean.solid);
             const float2 spread = safe_div(float2(hidden.x - hidden.y, 2.0F * hidden.z), float2(total));
+            const float2 combed = total > rounding ? spread / metal::max(metal::length(spread), 1.0F) : float2(0.0F);
+            const float width = metal::sqrt(metal::sqrt(metal::saturate(total)));
             const float3 body = metal::saturate(mean.color * share);
             return with<&metal_surface_properties::base,
                 &metal_surface_properties::diffuse_roughness,
@@ -213,15 +221,23 @@ struct Cloth_sample {
                 &metal_surface_properties::ior,
                 &metal_surface_properties::opacity,
                 &metal_surface_properties::thin_wall,
-                &metal_surface_properties::subsurface>(dielectric_surface(),
+                &metal_surface_properties::subsurface,
+                &metal_surface_properties::haze,
+                &metal_surface_properties::haze_roughness,
+                &metal_surface_properties::haze_anisotropy,
+                &metal_surface_properties::haze_within>(dielectric_surface(),
                 float4(body, 1.0F),
                 1.0F,
-                metal::sqrt(metal::sqrt(metal::saturate(total))),
-                total > rounding ? spread / metal::max(metal::length(spread), 1.0F) : float2(0.0F),
+                width,
+                combed,
                 cover > 0.0F ? mean.ior * share : metal_surface_properties_dielectric.ior,
                 metal::saturate(cover),
                 float(mean.passing > 0.0F),
-                float4(body, mean.passing * share));
+                float4(body, mean.passing * share),
+                float4(float3(1.0F), mean.flash * share),
+                metal::min(M_SQRT2_F * width, 1.0F),
+                combed,
+                float(mean.flash > 0.0F));
         };
         const auto drawn = [&] {
             return with<&metal_surface_properties::opacity>(widened(beneath, metal::float2x2(hidden.x, hidden.z, hidden.z, hidden.y)), beneath.opacity * metal::saturate(cover));

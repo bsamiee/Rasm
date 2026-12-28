@@ -105,13 +105,10 @@ struct Tow_lay {
     float crown MEANING("Meters the highest tow stands over the middle of the cloth");
 
     static auto of(const material_weave& cloth) -> Tow_lay {
-        const System_mean warp = System_mean::of(cloth.warp);
-        const System_mean weft = System_mean::of(cloth.weft);
+        const Loom_means loom = Loom_means::of(cloth.warp.form(), cloth.weft.form());
         const float2 pitch(cloth.warp.pitch, cloth.weft.pitch);
-        const float2 pressed(warp.pressed, weft.pressed);
-        const float2 crimps = safe_div(float2(warp.crimp, weft.crimp), float2(warp.crimp + weft.crimp), float2(0.5F));
-        const float2 tops = 0.5F * (crimps * (pressed.x + pressed.y) + pressed);
-        return {pitch, pressed, metal::min(float2(warp.width, weft.width), pitch), metal::max(tops.x, tops.y)};
+        const float2 tops = 0.5F * (loom.bending() * (loom.pressed.x + loom.pressed.y) + loom.pressed);
+        return {pitch, loom.pressed, metal::min(loom.width, pitch), metal::max(tops.x, tops.y)};
     }
 
     auto weft_shows(const material_weave& cloth, const float2 at) const -> bool {
