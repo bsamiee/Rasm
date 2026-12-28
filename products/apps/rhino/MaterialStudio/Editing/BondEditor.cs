@@ -31,6 +31,7 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialControl<materia
     private const double Smallest = 0.004;
     private const float Lengths = 4f;
     private const float Weight = 1f / 96f;
+    private const double Quarter = 0.25;
 
     private static readonly SKColor s_ink = new(0x80, 0x80, 0x80);
 
@@ -55,6 +56,27 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialControl<materia
     internal Field<MaterialDesign, double> Beside => Jointed("Upright joint", Bed.Map(static _ => 0), static (ref material_units units) => ref units.joint.X);
 
     internal Field<MaterialDesign, double> Above => Jointed("Bed joint", Bed, static (ref material_units units) => ref units.joint.Y);
+
+    internal Field<MaterialDesign, double> Least {
+        get {
+            Seq<MaterialControl<float>> rows = _bond.Rows(static (ref material_bond bond) => ref bond.divisions).In<material_division>(Design).Map(static (entry, index) => (entry.Row.axis, index))
+                .Filter(static row => row.axis == material_axis.along)
+                .Map(row => _bond.Rows(static (ref material_bond bond) => ref bond.divisions).Row<material_division>($"[{row.index}]").Control(static (ref material_division division) => ref division.least.X)).Strict();
+            return Row.Of<MaterialDesign, double>("Least cut", design => rows.Head.Bind(row => row.Read(design)).Map(static share => share > 0f ? share : Quarter),
+                (design, share) => design.Edit(rows.Fold(MaterialEdit.Empty, (held, row) => held + row.Set((float)share))),
+                static _ => new Domain<double>.Measured(Scale.Percent.Above(double.Epsilon)));
+        }
+    }
+
+    internal (Option<(double Low, double High)> Beside, Option<(double Low, double High)> Above) Give {
+        get {
+            return (Taken(Bed.Map(static _ => 0), Numbers.Beside), Taken(Bed, Numbers.Above));
+
+            Option<(double Low, double High)> Taken(Option<int> row, double width)
+                => row.Bind(entry => _bond.Rows(static (ref material_bond bond) => ref bond.joints).In<material_joint_width>(Design).At(entry)).Map(static held => held.Row)
+                    .Filter(static held => held.most > held.least).Map(held => (width * held.least, width * held.most));
+        }
+    }
 
     internal (double Length, double Height, double Beside, double Above) Numbers {
         get {

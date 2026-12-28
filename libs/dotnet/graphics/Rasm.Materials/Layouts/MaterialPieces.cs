@@ -337,13 +337,20 @@ public sealed record MaterialPiece {
 
     public bool IsCut => Outline.Shell.Cons(Outline.Holes).Exists(static ring => ring.Exists(static side => side.IsCut));
 
+    [Description("Width and height the whole unit takes on its face, however it is turned")]
+    public Complex Extent {
+        get {
+            (double along, double up) = (double.Abs(Along.Real), double.Abs(Along.Imaginary));
+            return new(along * Size.Length + up * Size.Height, up * Size.Length + along * Size.Height);
+        }
+    }
+
     [Description("Distance of a box with these two corners from the unit, 0 where they touch")]
     internal double Apart(Complex first, Complex second) {
         (Complex between, Complex reach) = ((first + second) / 2d - Middle, (second - first) / 2d);
-        (double along, double up) = (double.Abs(Along.Real), double.Abs(Along.Imaginary));
         return double.Hypot(
-            double.Max(0d, double.Abs(between.Real) - double.Abs(reach.Real) - (along * Size.Length + up * Size.Height) / 2d),
-            double.Max(0d, double.Abs(between.Imaginary) - double.Abs(reach.Imaginary) - (up * Size.Length + along * Size.Height) / 2d));
+            double.Max(0d, double.Abs(between.Real) - double.Abs(reach.Real) - Extent.Real / 2d),
+            double.Max(0d, double.Abs(between.Imaginary) - double.Abs(reach.Imaginary) - Extent.Imaginary / 2d));
     }
 }
 
