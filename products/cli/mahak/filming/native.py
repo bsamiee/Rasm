@@ -142,6 +142,8 @@ def fuel(stated: Fuel, /) -> Mapping[str, object]:
     return {
         "heat": stated.heat,
         "heat_capacity": stated.capacity,
+        "weight": stated.weight,
+        "mixing": stated.mixing,
         "oxygen": stated.oxygen,
         "ignition": stated.ignition,
         "activation": stated.activation,

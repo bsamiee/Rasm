@@ -114,11 +114,16 @@ class Band(Stated, frozen=True, kw_only=True):
 
 
 class Fuel(Stated, frozen=True, kw_only=True):
-    """A gas that burns, by its heat, the mass of oxygen it takes, and how it lights, burns and turns to soot."""
+    """A gas that burns, by its heat, its weight over that of air, the mass of oxygen it takes, and how it lights, burns and turns to soot.
+
+    `mixing` is the time fuel and air take to mix before they burn, in turns of the smallest eddy the flow resolves.
+    """
 
     heat: Positive = msgspec.field(name="heat_J_kg")
     capacity: Positive = msgspec.field(name="heat_capacity_J_kg_K", default=1200.0)
+    weight: Positive = msgspec.field(name="weight_over_air", default=1.0)
     oxygen: Positive
+    mixing: NonNegative = msgspec.field(name="mixing_turns", default=1.0)
     ignition: Positive = msgspec.field(name="ignition_K")
     activation: Positive = msgspec.field(name="activation_K", default=9000.0)
     rate: Positive = msgspec.field(name="rate_per_s", default=200.0)
