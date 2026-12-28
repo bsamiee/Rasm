@@ -4,6 +4,7 @@
 #include <expected>
 #include <functional>
 
+#include "data/outcomes/borrowed.hpp"
 #include "documents.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
@@ -12,6 +13,8 @@
 #include "rhino/identities.h"
 #include "rhino/identities.hpp"
 #include "rhino/threads.hpp"
+
+using data::outcomes::borrowed;
 
 namespace rhino::document {
 
@@ -26,7 +29,7 @@ auto object_at(const rhino_object& object) -> std::expected<std::reference_wrapp
 }
 
 extern "C" rhino_status rhino_documents_read(rhino_documents* documents) noexcept {
-    return values::boundary(values::borrowed(documents), [] static {
+    return values::boundary(borrowed(documents), [] static {
         return values::require_main_thread().transform(
             [] static { return rhino_documents{.modeless = CRhinoDoc::ModelessUserInterfaceDocSerialNumber(), .target = CRhinoDoc::TargetDocSerialNumber()}; });
     });

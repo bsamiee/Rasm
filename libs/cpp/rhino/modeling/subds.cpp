@@ -22,6 +22,9 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "results.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
@@ -35,6 +38,11 @@
 #include "rhino/identities.hpp"
 #include "rhino/pixels.hpp"
 #include "rhino/threads.hpp"
+
+using data::outcomes::borrowed;
+using data::outcomes::each;
+using data::outcomes::Overloaded;
+using data::outcomes::traverse;
 
 namespace rhino::modeling {
 
@@ -119,11 +127,11 @@ auto additions(const ON_SubD& subd, const Component_set& before, bool symmetry) 
 }
 
 auto faces_of(const auto& component [[clang::lifetimebound]]) {
-    return std::views::indices(component.FaceCount()) | std::views::transform([&component](unsigned index) { return values::borrowed(component.Face(index)); }) | std::views::join;
+    return std::views::indices(component.FaceCount()) | std::views::transform([&component](unsigned index) { return borrowed(component.Face(index)); }) | std::views::join;
 }
 
 auto vertices_of(const ON_SubDEdge& edge [[clang::lifetimebound]]) {
-    return std::span{edge.m_vertex} | std::views::transform([](const ON_SubDVertex* vertex) static { return values::borrowed(vertex); }) | std::views::join;
+    return std::span{edge.m_vertex} | std::views::transform([](const ON_SubDVertex* vertex) static { return borrowed(vertex); }) | std::views::join;
 }
 
 auto boundary_of(const auto& edges) -> Component_set {
@@ -151,8 +159,8 @@ auto patch_report(const ON_SubD& subd, const auto& boundary) -> Edit_report {
         const auto& face = *patch.Face();
         add(face);
         std::ranges::for_each(std::views::indices(face.EdgeCount()), [&](unsigned index) {
-            std::ranges::for_each(values::borrowed(face.Edge(index)), add);
-            std::ranges::for_each(values::borrowed(face.Vertex(index)), add);
+            std::ranges::for_each(borrowed(face.Edge(index)), add);
+            std::ranges::for_each(borrowed(face.Vertex(index)), add);
         });
     });
     return report;
@@ -166,7 +174,7 @@ auto separate_report(const ON_SimpleArray<ON_SubDComponentPtrPair>& separated, c
             const auto point = vertex.ControlNetPoint();
             const bool start = peer.ControlNetPoint(0U) == point;
             const bool end = peer.ControlNetPoint(1U) == point;
-            const auto candidate = values::borrowed(peer.Vertex(start ? 0U : 1U));
+            const auto candidate = borrowed(peer.Vertex(start ? 0U : 1U));
             return start != end && candidate && original.contains(*candidate) ? std::optional{component_record(candidate->ComponentIndex())} : std::nullopt;
         };
         std::ranges::for_each(vertices_of(edge) | std::views::filter([&](const ON_SubDVertex& vertex) { return !original.contains(vertex); }), [&](const ON_SubDVertex& vertex) {
@@ -197,7 +205,7 @@ auto edges_of(std::span<const ON_SubDComponentPtr> components) -> std::expected<
 
 constexpr auto is_edge = [](ON_SubDComponentPtr component) static { return component.EdgePtr().IsNotNull(); };
 
-constexpr auto boundary_edge = [](ON_SubDComponentPtr component) static { return values::borrowed(component.Edge()).transform(&ON_SubDEdge::FaceCount).value_or(0U) == 1U; };
+constexpr auto boundary_edge = [](ON_SubDComponentPtr component) static { return borrowed(component.Edge()).transform(&ON_SubDEdge::FaceCount).value_or(0U) == 1U; };
 
 auto single_edge(std::span<const ON_SubDComponentPtr> rows) -> std::expected<ON_SubDEdgePtr, values::Rhino_error> {
     const auto edge = rows.size() == 1U ? rows.front().EdgePtr() : ON_SubDEdgePtr::Null;
@@ -238,7 +246,7 @@ auto expand_edges(ON_SubD& subd, const ON_SimpleArray<ON_SubDEdgePtr>& edges, co
 auto symmetry_of(const rhino_subd_symmetry& args) -> std::expected<ON_Symmetry, values::Rhino_error> {
     const auto coordinates = args.world ? ON_Symmetry::Coordinates::World : ON_Symmetry::Coordinates::Object;
     return values::visit_enumerator(args.kind,
-        values::Overloaded{
+        Overloaded{
             [&](magic_enum::enum_constant<rhino_subd_symmetry_kind_reflect>) -> std::expected<ON_Symmetry, values::Rhino_error> {
                 return values::plane_of(args.mirror).transform([&](const ON_Plane& plane) { return ON_Symmetry::CreateReflectSymmetry(plane.plane_equation, coordinates); });
             },
@@ -268,7 +276,7 @@ auto perform_edit(ON_SubD& subd, const rhino_subd_edit& edit, std::span<const ON
         return complete(change(), [&] { return additions(subd, before, symmetry); });
     };
     const auto each_row = [&](std::predicate<ON_SubDComponentPtr> auto holds, values::Rhino_error refusal) {
-        return values::each(rows, naming(refused, [&](ON_SubDComponentPtr row) { return values::require(std::invoke(holds, row), refusal); }));
+        return each(rows, naming(refused, [&](ON_SubDComponentPtr row) { return values::require(std::invoke(holds, row), refusal); }));
     };
     const auto split = [&](rhino_component_index source, auto outcome, auto targets) {
         return complete(outcome, [&] {
@@ -288,7 +296,7 @@ auto perform_edit(ON_SubD& subd, const rhino_subd_edit& edit, std::span<const ON
             .and_then([&] { return values::build_from(apply, edges_of(rows.first(count)), edges_of(rows.subspan(count)), values::enumerator_of(static_cast<ON_SubDEdgeTag>(tag))); });
     };
     return values::visit_enumerator(edit.kind,
-        values::Overloaded{
+        Overloaded{
             [&](magic_enum::enum_constant<rhino_subd_edit_kind_patch>) {
                 return each_row(boundary_edge, values::Rhino_error::invalid).and_then([&] {
                     return values::build_from(
@@ -345,7 +353,7 @@ auto perform_edit(ON_SubD& subd, const rhino_subd_edit& edit, std::span<const ON
                 });
             },
             [&](magic_enum::enum_constant<rhino_subd_edit_kind_separate>) {
-                const auto interior = [](ON_SubDComponentPtr row) static { return values::borrowed(row.Edge()).transform(&ON_SubDEdge::FaceCount).value_or(0U) == 2U; };
+                const auto interior = [](ON_SubDComponentPtr row) static { return borrowed(row.Edge()).transform(&ON_SubDEdge::FaceCount).value_or(0U) == 2U; };
                 return values::require(!rows.empty(), values::Rhino_error::invalid)
                     .and_then([&] { return each_row(interior, values::Rhino_error::invalid); })
                     .and_then([&] { return values::simple_array_of(rows); })
@@ -369,9 +377,8 @@ auto perform_edit(ON_SubD& subd, const rhino_subd_edit& edit, std::span<const ON
                         const auto source = component_record(edge.Edge()->ComponentIndex());
                         const auto inserted = subd.SplitEdge(edge, at, 1U);
                         const auto outcome = accepted(inserted.IsNotNull()).transform([&] { subd.UpdateEdgeSectorCoefficients(true); });
-                        return split(source, outcome, [&](auto added) {
-                            return std::views::concat(values::borrowed(inserted.RelativeVertex(0)).transform(added), values::borrowed(inserted.Edge()).transform(added));
-                        });
+                        return split(
+                            source, outcome, [&](auto added) { return std::views::concat(borrowed(inserted.RelativeVertex(0)).transform(added), borrowed(inserted.Edge()).transform(added)); });
                     },
                     placed(params.point),
                     single_edge(rows));
@@ -390,7 +397,7 @@ auto perform_edit(ON_SubD& subd, const rhino_subd_edit& edit, std::span<const ON
                         const auto source = component_record(face.ComponentIndex());
                         const auto inserted = subd.SplitFace(&face, from, to, 1U);
                         return split(source, accepted(inserted.IsNotNull()), [&](auto added) {
-                            return std::views::concat(values::borrowed(inserted.Edge()).transform(added), values::borrowed(inserted.NeighborFace(&face, false)).transform(added));
+                            return std::views::concat(borrowed(inserted.Edge()).transform(added), borrowed(inserted.NeighborFace(&face, false)).transform(added));
                         });
                     });
                 });
@@ -414,7 +421,7 @@ auto perform_edit(ON_SubD& subd, const rhino_subd_edit& edit, std::span<const ON
                             const auto added = [source](const auto& item) { return change_of(component_record(item.ComponentIndex()), source); };
                             const std::array head{change_of(source, source, false), added(*hub)};
                             auto spokes = std::views::indices(hub->EdgeCount())
-                                          | std::views::transform([hub](unsigned index) { return values::borrowed(hub->Edge(index)); })
+                                          | std::views::transform([hub](unsigned index) { return borrowed(hub->Edge(index)); })
                                           | std::views::join
                                           | std::views::transform(added);
                             auto triangles =
@@ -454,7 +461,7 @@ auto perform_edit(ON_SubD& subd, const rhino_subd_edit& edit, std::span<const ON
 }
 
 auto edit_topology(ON_SubD& subd, const rhino_subd_edit& request, std::span<const rhino_subd_component> rows, bool report, std::int32_t& refused) -> std::expected<Edit_report, values::Rhino_error> {
-    return values::traverse(rows, naming(refused, [&subd](rhino_subd_component row) { return component_of(subd, row); })).and_then([&](const std::vector<ON_SubDComponentPtr>& selected) {
+    return traverse(rows, naming(refused, [&subd](rhino_subd_component row) { return component_of(subd, row); })).and_then([&](const std::vector<ON_SubDComponentPtr>& selected) {
         ON_SimpleArray<ON_SubDComponentPtr> components;
         subd.GetMarkedComponents(true, ON__UINT8{0}, true, true, true, components);
         const auto marked = components | std::views::transform(&ON_SubDComponentPtr::ComponentIndex) | std::ranges::to<std::vector>();
@@ -480,8 +487,8 @@ auto copy_of(const ON_SubD& subd) -> std::unique_ptr<ON_SubD> {
 
 extern "C" rhino_status rhino_subd_edit_apply(
     void* subd, const rhino_subd_edit* edit, rhino_subd_edit_report* _Nullable report, rhino_rows changes, void* _Nullable* _Nullable result, int32_t* refused) noexcept {
-    const auto summary = values::borrowed(report);
-    const auto made = values::borrowed(result);
+    const auto summary = borrowed(report);
+    const auto made = borrowed(result);
     std::ranges::for_each(
         summary, [](rhino_subd_edit_report& out) static noexcept { out = {.correspondence = rhino_subd_correspondence_kind_unknown, .affected = 0U, .has_affected_count = false, .reserved = {}}; });
     std::ranges::for_each(made, [](void*& out) static noexcept { out = nullptr; });
@@ -506,8 +513,8 @@ extern "C" rhino_status rhino_subd_edit_apply(
                 values::present(ON_SubD::Cast(&lent), values::Rhino_error::mismatched),
                 values::elements_of(request.components, request.count));
         },
-        values::borrowed(static_cast<ON_Object*>(subd)),
-        values::borrowed(edit),
+        borrowed(static_cast<ON_Object*>(subd)),
+        borrowed(edit),
         refusal_slot(refused));
 }
 
@@ -551,7 +558,7 @@ auto symmetry_sets_of(const ON_SubD& subd, std::span<const rhino_component_index
 }
 
 extern "C" rhino_status rhino_subd_symmetry_read(const void* subd, rhino_subd_symmetry_state* state) noexcept {
-    return values::boundary(values::borrowed(state), [=] { return values::as<ON_SubD>(subd).and_then(symmetry_state_of); });
+    return values::boundary(borrowed(state), [=] { return values::as<ON_SubD>(subd).and_then(symmetry_state_of); });
 }
 
 extern "C" rhino_status rhino_subd_symmetry_sets_read(const void* subd, const rhino_component_index* _Nullable components, size_t count, rhino_rows sets) noexcept {
@@ -641,7 +648,7 @@ extern "C" rhino_status rhino_subd_dynamic_display_set(rhino_object object, cons
             return values::document_of(object.document).and_then([=](CRhinoDoc& doc) {
                 return values::build_from(show,
                     values::object_of(object).and_then([](const CRhinoObject& found) static { return values::as<CRhinoSubDObject>(found); }),
-                    values::decode_optional(values::borrowed(static_cast<const ON_Object*>(subd)), [](const ON_Object& lent) static { return values::as<ON_SubD>(lent); }))
+                    values::decode_optional(borrowed(static_cast<const ON_Object*>(subd)), [](const ON_Object& lent) static { return values::as<ON_SubD>(lent); }))
                     .transform([&doc] { doc.Regen(); });
             });
         });

@@ -22,6 +22,8 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/overloaded.hpp"
 #include "results.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
@@ -34,6 +36,9 @@
 #include "rhino/pixels.h"
 #include "rhino/pixels.hpp"
 #include "rhino/text.hpp"
+
+using data::outcomes::borrowed;
+using data::outcomes::Overloaded;
 
 namespace rhino::modeling {
 
@@ -62,7 +67,7 @@ auto perform_edit(const ON_Mesh& mesh, const rhino_mesh_edit& edit) -> std::expe
     const auto edited = [&mesh](std::predicate<ON_Mesh&> auto change) { return values::modify(std::make_unique<ON_Mesh>(mesh), change); };
     const auto reshaped = [&edited](std::predicate<ON_Mesh&> auto change) { return edited([&change](ON_Mesh& staged) { return std::invoke(change, staged) && staged.IsValid(); }); };
     return values::visit_enumerator(edit.kind,
-        values::Overloaded{
+        Overloaded{
             [&](magic_enum::enum_constant<rhino_mesh_edit_kind_collapse_vertex>) {
                 const auto [vertex, into] = data.vertex;
                 const auto count = mesh.Topology().TopVertexCount();
@@ -123,16 +128,16 @@ auto perform_edit(const ON_Mesh& mesh, const rhino_mesh_edit& edit) -> std::expe
 
 extern "C" rhino_status rhino_mesh_edit_apply(const void* mesh, const rhino_mesh_edit* edit, void* _Nullable* _Nonnull result) noexcept {
     return values::boundary(
-        values::borrowed(result),
+        borrowed(result),
         [mesh](const rhino_mesh_edit& request) { return values::as<ON_Mesh>(mesh).and_then([&request](const ON_Mesh& source) { return perform_edit(source, request); }); },
-        values::borrowed(edit));
+        borrowed(edit));
 }
 
 // --- [JOINS]
 
 extern "C" rhino_status rhino_meshes_join(
     const void* _Nonnull const* _Nullable meshes, size_t count, const rhino_color* _Nullable missing_colors, size_t color_count, void* _Nullable* _Nonnull result) noexcept {
-    return values::boundary(values::borrowed(result), [=] {
+    return values::boundary(borrowed(result), [=] {
         return values::build_from(
             [](const ON_SimpleArray<const ON_Mesh*>& sources, const ON_SimpleArray<ON_Color>& defaults) static {
                 return values::require(defaults.Count() <= sources.Count(), values::Rhino_error::mismatched).and_then([&] {
@@ -180,7 +185,7 @@ auto combine(const ON_SimpleArray<const ON_Mesh*>& first,
     };
     const auto pair = [&](auto operation) { return values::require(second.Count() > 0, values::Rhino_error::invalid).transform([&] { return run(operation); }); };
     return values::visit_enumerator(request.kind,
-        values::Overloaded{
+        Overloaded{
             [&](magic_enum::enum_constant<rhino_mesh_boolean_kind_union>) {
                 return values::simple_array_of(std::views::concat(first, second)).transform([&](const ON_SimpleArray<const ON_Mesh*>& all) {
                     return run([&all](auto... arguments) { return MX_MeshMeshBooleanUnion(all, arguments...); });
@@ -194,7 +199,7 @@ auto combine(const ON_SimpleArray<const ON_Mesh*>& first,
                     .and_then([&] { return values::require(first[0]->IsClosed() && first[0]->IsValid(), values::Rhino_error::invalid); })
                     .and_then([&] { return values::assign_range(output.sources.AppendNew(), std::array{0}); })
                     .transform([&] {
-                        const auto resolved = values::borrowed(MX_MeshBooleanSelfUnion(*first[0], request.tolerance, cancel, &output.changed));
+                        const auto resolved = borrowed(MX_MeshBooleanSelfUnion(*first[0], request.tolerance, cancel, &output.changed));
                         const bool accepted = resolved || !output.changed;
                         output.changed = output.changed || resolved;
                         std::ranges::for_each(resolved, [&output](ON_Mesh& mesh) { output.meshes.items.Append(&mesh); });
@@ -220,7 +225,7 @@ auto facts_of(const Boolean_output& output, bool accepted) -> std::vector<rhino_
 auto deliver_meshes(Boolean_output& output, bool accepted, const rhino_owned_rows& receiver) -> std::expected<void, values::Rhino_error> {
     auto meshes = accepted ? output.meshes.take() : std::vector<std::unique_ptr<ON_Mesh>>{};
     const auto rows = std::views::indices(static_cast<int>(meshes.size())) | std::views::transform([&output](int index) {
-        const auto sources = values::borrowed(output.sources.At(index));
+        const auto sources = borrowed(output.sources.At(index));
         return rhino_mesh_boolean_result{
             .sources = sources ? sources->Array() : nullptr, .source_count = sources ? sources->UnsignedCount() : 0U, .open = std::ranges::contains(output.open, index), .reserved = {}
         };
@@ -268,7 +273,7 @@ auto create_boolean(const ON_SimpleArray<const ON_Mesh*>& first,
 
 extern "C" rhino_status rhino_mesh_boolean_create(const rhino_mesh_boolean* boolean, rhino_mesh_boolean_outcome* outcome, rhino_owned_rows meshes, rhino_rows facts, rhino_rows log) noexcept {
     return values::boundary(
-        values::borrowed(outcome),
+        borrowed(outcome),
         [&](const rhino_mesh_boolean& request, const rhino_owned_rows& receiver) {
             return values::build_from(
                 [&](const ON_SimpleArray<const ON_Mesh*>& first, const ON_SimpleArray<const ON_Mesh*>& second) {
@@ -277,7 +282,7 @@ extern "C" rhino_status rhino_mesh_boolean_create(const rhino_mesh_boolean* bool
                 pieces_of<ON_Mesh>(request.first, request.first_count),
                 pieces_of<ON_Mesh>(request.second, request.second_count));
         },
-        values::borrowed(boolean),
+        borrowed(boolean),
         values::receiver_of(meshes));
 }
 
@@ -301,7 +306,7 @@ auto read_field(const ON_Mesh& mesh, rhino_mesh_field field, const rhino_rows& r
         });
     };
     return values::visit_enumerator(field,
-        values::Overloaded{
+        Overloaded{
             [&](magic_enum::enum_constant<rhino_mesh_field_voronoi>) { return voronoi(false); },
             [&](magic_enum::enum_constant<rhino_mesh_field_topology_voronoi>) { return voronoi(true); },
             [&](magic_enum::enum_constant<rhino_mesh_field_gaussian>) { return computed(RhinoDiscreteGaussianMeshCurvature); },
@@ -385,7 +390,7 @@ auto build_tree(const ON_Object& geometry, values::Cancellation& cancellation) -
 }
 
 extern "C" rhino_status rhino_meshes_closest_points_read(const void* first, const void* second, double limit, bool threaded, rhino_mesh_proximity* pair) noexcept {
-    return values::boundary(values::borrowed(pair), [=] {
+    return values::boundary(borrowed(pair), [=] {
         return values::build_from([&](const ON_Mesh& mesh_a, const ON_Mesh& mesh_b) { return closest(mesh_a, mesh_b, limit, threaded); }, values::as<ON_Mesh>(first), values::as<ON_Mesh>(second));
     });
 }
@@ -397,7 +402,7 @@ extern "C" rhino_status rhino_search_tree_build(const void* geometry, rhino_canc
             const auto active = [&asked](bool built) { return values::require(built && !asked.requested(), values::Rhino_error::declined); };
             return active(true).and_then([&] { return build_tree(lent, asked); }).and_then(active);
         },
-        values::borrowed(static_cast<const ON_Object*>(geometry)));
+        borrowed(static_cast<const ON_Object*>(geometry)));
 }
 
 }

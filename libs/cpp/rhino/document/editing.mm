@@ -18,6 +18,8 @@
 #include <utility>
 #include <variant>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/overloaded.hpp"
 #include "documents.hpp"
 #include "editing.hpp"
 #include "rhino/arguments.hpp"
@@ -26,6 +28,9 @@
 #include "rhino/errors.hpp"
 #include "rhino/geometry.hpp"
 #include "rhino/text.hpp"
+
+using data::outcomes::borrowed;
+using data::outcomes::Overloaded;
 
 namespace rhino::document {
 
@@ -62,9 +67,7 @@ struct Unordered_digest {
 };
 
 auto taper_of(const ON_Linetype& line [[clang::lifetimebound]]) -> std::span<const ON_2dPoint> {
-    return values::borrowed(line.TaperPoints())
-        .transform([](const ON_SimpleArray<ON_2dPoint>& points) static -> std::span<const ON_2dPoint> { return points; })
-        .value_or(std::span<const ON_2dPoint>{});
+    return borrowed(line.TaperPoints()).transform([](const ON_SimpleArray<ON_2dPoint>& points) static -> std::span<const ON_2dPoint> { return points; }).value_or(std::span<const ON_2dPoint>{});
 }
 
 auto line_shapes(const ON_Linetype& line) -> ON_SimpleArray<const ON_LinetypeShape*> {
@@ -148,7 +151,7 @@ struct Digest {
 
     auto operator<<(const ON_LinetypeShape& shape) const -> Digest {
         const Digest offset = *this << shape.LocalOffset();
-        return values::borrowed(shape.Geometry()).transform([offset](const ON_Geometry& geometry) { return Digest{geometry.DataCRC(offset.crc)}; }).value_or(offset);
+        return borrowed(shape.Geometry()).transform([offset](const ON_Geometry& geometry) { return Digest{geometry.DataCRC(offset.crc)}; }).value_or(offset);
     }
 
     auto operator<<(const ON_Linetype& linetype) const -> Digest {
@@ -157,7 +160,7 @@ struct Digest {
         const Digest counted = (segmented << static_cast<unsigned int>(taper.size())).rows(taper) << linetype.LinetypeShapeCount();
         const auto with_shapes = [&linetype, counted] {
             const Digest shaped = counted << linetype.ShapeSpacing() << linetype.ShapeGap() << linetype.ShapeLocalOffset();
-            return shaped.rows(line_shapes(linetype) | std::views::transform([](const ON_LinetypeShape* shape) static { return values::borrowed(shape); }) | std::views::join);
+            return shaped.rows(line_shapes(linetype) | std::views::transform([](const ON_LinetypeShape* shape) static { return borrowed(shape); }) | std::views::join);
         };
         return (linetype.LinetypeShapeCount() > 0 ? with_shapes() : counted).user_content(linetype);
     }
@@ -166,7 +169,7 @@ struct Digest {
         return user_content(style) << style.Name() << style.BackgroundFillMode() << style.BackgroundFillColor(false) << style.BackgroundFillColor(true) << style.BoundaryVisible()
                                    << style.BoundaryColor(false) << style.BoundaryColor(true) << style.BoundaryWidthScale() << style.BoundaryPlotWeightMillimeters() << style.SectionFillRule()
                                    << style.HatchIndex() << style.HatchScale() << style.HatchRotation() << style.HatchPatternPlotWeightMillimeters() << style.HatchColor(false)
-                                   << style.HatchColor(true) << style.BoundaryLinetypeIndex() << values::borrowed(style.BoundaryLinetype());
+                                   << style.HatchColor(true) << style.BoundaryLinetypeIndex() << borrowed(style.BoundaryLinetype());
     }
 
     auto operator<<(const ON_MeshParameters& parameters) const -> Digest { return {parameters.DataCRC(crc)}; }
@@ -195,7 +198,7 @@ struct Digest {
 // --- [UNDO]
 
 extern "C" rhino_status rhino_undo_cull(uint32_t document, uint32_t minimum, size_t budget, rhino_undo_result* result) noexcept {
-    return values::boundary(values::borrowed(result), [document, minimum, budget] {
+    return values::boundary(borrowed(result), [document, minimum, budget] {
         return values::build_from(
             [budget](int kept, CRhinoDoc& found) {
                 const int before = found.UndoRecordCount();
@@ -208,7 +211,7 @@ extern "C" rhino_status rhino_undo_cull(uint32_t document, uint32_t minimum, siz
 }
 
 extern "C" rhino_status rhino_undo_stats_read(uint32_t document, rhino_undo_stats* stats) noexcept {
-    return values::boundary(values::borrowed(stats), [document] {
+    return values::boundary(borrowed(stats), [document] {
         return document_at(document).transform([](const CRhinoDoc& found) static {
             return rhino_undo_stats{
                 .memory_bytes = static_cast<std::uint64_t>(found.UndoRecordMemorySize()), .record_count = static_cast<std::uint32_t>(std::max(0, found.UndoRecordCount())), .reserved = 0U
@@ -229,7 +232,7 @@ auto unordered(Rows&& rows, std::invocable<std::ranges::range_reference_t<Rows>>
 }
 
 auto user_strings_of(const ON_Object& object [[clang::lifetimebound]]) -> std::span<const ON_UserString> {
-    return values::borrowed(ON_UserStringList::FromObject(&object))
+    return borrowed(ON_UserStringList::FromObject(&object))
         .transform([](const ON_UserStringList& list) static -> std::span<const ON_UserString> { return list.m_e; })
         .value_or(std::span<const ON_UserString>{});
 }
@@ -252,7 +255,7 @@ auto unknown_bytes_of(const ON_UnknownUserData& unknown [[clang::lifetimebound]]
 }
 
 auto user_data_entry_same(const ON_UserData& lhs, const ON_UserData& rhs) -> bool {
-    const auto same_payload = values::Overloaded{
+    const auto same_payload = Overloaded{
         [](std::reference_wrapper<const ON_XMLUserData> left, std::reference_wrapper<const ON_XMLUserData> right) static {
             return left.get().XMLRootForRead().DataCRC(0U, true) == right.get().XMLRootForRead().DataCRC(0U, true);
         },
@@ -279,7 +282,7 @@ auto user_content_same(const ON_Object& lhs, const ON_Object& rhs) -> bool {
 
 auto user_data_digest(const ON_UserData& entry) -> Digest {
     const Digest head = Digest{} << entry;
-    return payload_of(entry).visit(values::Overloaded{
+    return payload_of(entry).visit(Overloaded{
         [head](std::reference_wrapper<const ON_XMLUserData> xml) { return Digest{xml.get().XMLRootForRead().DataCRC(head.crc, true)}; },
         [head](
             std::reference_wrapper<const ON_UnknownUserData> unknown) { return (head << unknown.get().m_unknownclass_uuid << unknown.get().m_sizeof_buffer).bytes(unknown_bytes_of(unknown.get())); },
@@ -348,14 +351,14 @@ auto attributes_crc(const ON_3dmObjectAttributes& attributes, std::uint32_t seed
                                      << attributes.HatchBackgroundFillColor(true) << attributes.HatchBoundaryVisible() << attributes.HatchBoundaryColor(false) << attributes.HatchBoundaryColor(true)
                                      << attributes.HatchBoundaryColorSource(false) << attributes.HatchBoundaryColorSource(true) << attributes.HatchBoundaryPlotWeightMillimeters()
                                      << attributes.DetailBackgroundVisible() << attributes.ClippingPlaneLabelStyle() << attributes.MarkupId();
-    const Digest customized = styled << values::borrowed(attributes.CustomSectionStyle()) << values::borrowed(attributes.CustomLinetype()) << active_overrides
+    const Digest customized = styled << borrowed(attributes.CustomSectionStyle()) << borrowed(attributes.CustomLinetype()) << active_overrides
                                      << std::views::counted(overrides.Array(), overrides.Count()) << attributes.GetEnableCustomRenderMeshParameters()
-                                     << values::borrowed(attributes.CustomRenderMeshParameters());
+                                     << borrowed(attributes.CustomRenderMeshParameters());
     return customized.user_content(attributes).crc;
 }
 
 extern "C" rhino_status rhino_attributes_same(const void* lhs, const void* rhs, bool* same) noexcept {
-    return values::boundary(values::borrowed(same), [lhs, rhs] {
+    return values::boundary(borrowed(same), [lhs, rhs] {
         return values::build_from([](const ON_3dmObjectAttributes& left, const ON_3dmObjectAttributes& right) static { return &left == &right || attributes_match(left, right); },
             values::as<ON_3dmObjectAttributes>(lhs),
             values::as<ON_3dmObjectAttributes>(rhs));
@@ -363,14 +366,14 @@ extern "C" rhino_status rhino_attributes_same(const void* lhs, const void* rhs, 
 }
 
 extern "C" rhino_status rhino_attributes_crc(const void* attributes, uint32_t seed, uint32_t* crc) noexcept {
-    return values::boundary(values::borrowed(crc),
-        [attributes, seed] { return values::as<ON_3dmObjectAttributes>(attributes).transform([seed](const ON_3dmObjectAttributes& found) { return attributes_crc(found, seed); }); });
+    return values::boundary(
+        borrowed(crc), [attributes, seed] { return values::as<ON_3dmObjectAttributes>(attributes).transform([seed](const ON_3dmObjectAttributes& found) { return attributes_crc(found, seed); }); });
 }
 
 // --- [STYLES]
 
 extern "C" rhino_status rhino_dimstyle_hash_read(const void* dimstyle, rhino_sha1* hash) noexcept {
-    return values::boundary(values::borrowed(hash), [dimstyle] {
+    return values::boundary(borrowed(hash), [dimstyle] {
         return values::as<ON_DimStyle>(dimstyle).transform([](const ON_DimStyle& found) static {
             static_assert(sizeof(rhino_sha1) == sizeof(ON_SHA1_Hash::m_digest));
             return std::bit_cast<rhino_sha1>(std::to_array(found.ContentHash().m_digest));
@@ -379,7 +382,7 @@ extern "C" rhino_status rhino_dimstyle_hash_read(const void* dimstyle, rhino_sha
 }
 
 extern "C" rhino_status rhino_hatchpattern_same(const void* lhs, const void* rhs, bool* same) noexcept {
-    return values::boundary(values::borrowed(same), [lhs, rhs] {
+    return values::boundary(borrowed(same), [lhs, rhs] {
         return values::build_from(
             [](const ON_HatchPattern& left, const ON_HatchPattern& right) static {
                 return &left == &right
@@ -392,8 +395,7 @@ extern "C" rhino_status rhino_hatchpattern_same(const void* lhs, const void* rhs
 }
 
 extern "C" rhino_status rhino_hatch_loop_count(const void* hatch, int32_t* count) noexcept {
-    return values::boundary(
-        values::borrowed(count), [hatch] { return values::as<ON_Hatch>(hatch).transform([](const ON_Hatch& found) static { return static_cast<std::int32_t>(found.LoopCount()); }); });
+    return values::boundary(borrowed(count), [hatch] { return values::as<ON_Hatch>(hatch).transform([](const ON_Hatch& found) static { return static_cast<std::int32_t>(found.LoopCount()); }); });
 }
 
 }

@@ -13,6 +13,8 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/geometry.hpp"
@@ -59,7 +61,7 @@ struct Geometry_output {
 // --- [REFUSALS]
 
 inline auto refusal_slot(std::int32_t* _Nullable slot [[clang::lifetimebound]]) noexcept -> std::optional<std::int32_t&> {
-    const auto held = values::borrowed(slot);
+    const auto held = data::outcomes::borrowed(slot);
     std::ranges::for_each(held, [](std::int32_t& refused) static noexcept { refused = -1; });
     return held;
 }
@@ -80,7 +82,7 @@ auto naming(std::int32_t& refused [[clang::lifetimebound]], Step step) {
 template <std::derived_from<ON_Geometry> Geometry>
 auto pieces_of(const void* _Nonnull const* _Nullable first [[clang::lifetimebound]], std::size_t count) -> std::expected<ON_SimpleArray<const Geometry*>, values::Rhino_error> {
     return values::elements_of(first, count)
-        .and_then([](std::span<const void* const> lent) static { return values::traverse(lent, [](const void* piece) static { return values::as<Geometry>(piece); }); })
+        .and_then([](std::span<const void* const> lent) static { return data::outcomes::traverse(lent, [](const void* piece) static { return values::as<Geometry>(piece); }); })
         .and_then([](const std::vector<std::reference_wrapper<const Geometry>>& held) static {
             return values::simple_array_of(held, [](std::reference_wrapper<const Geometry> piece) static { return &piece.get(); });
         });

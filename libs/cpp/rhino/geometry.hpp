@@ -18,6 +18,8 @@
 #include "arguments.hpp"
 #include "boundary.hpp"
 #include "buffers.h"
+#include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "enumerations.hpp"
 #include "errors.hpp"
 #include "geometry.h"
@@ -237,14 +239,14 @@ auto modify(std::unique_ptr<Geometry> geometry, Modify modification) -> std::exp
 }
 
 inline auto light_list_of(const ON_SimpleArray<ON_Geometry*>& geometry) -> std::expected<std::vector<std::reference_wrapper<const ON_Light>>, Rhino_error> {
-    return traverse(geometry, [](const ON_Geometry* element) static { return as<ON_Light>(element); });
+    return data::outcomes::traverse(geometry, [](const ON_Geometry* element) static { return as<ON_Light>(element); });
 }
 
 template <One_of<rhino_rows, rhino_owned_rows> Receiver, std::derived_from<ON_Geometry> Geometry, std::size_t Extent>
 auto deliver_owned(const Receiver& receiver, std::ranges::contiguous_range auto&& rows, std::span<std::unique_ptr<Geometry>, Extent> copies) -> std::expected<void, Rhino_error> {
     const std::span metadata{rows};
     return require(metadata.size() == copies.size(), Rhino_error::mismatched).and_then([&] {
-        return Overloaded{
+        return data::outcomes::Overloaded{
             [&](const rhino_rows& plain) {
                 deliver(plain, metadata);
                 std::ranges::for_each(copies, [](std::unique_ptr<Geometry>& copy) static { static_cast<void>(copy.release()); });

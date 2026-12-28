@@ -16,6 +16,9 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "morphs.h"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
@@ -24,6 +27,10 @@
 #include "rhino/errors.hpp"
 #include "rhino/geometry.h"
 #include "rhino/geometry.hpp"
+
+using data::outcomes::borrowed;
+using data::outcomes::Overloaded;
+using data::outcomes::traverse;
 
 namespace rhino::modeling {
 
@@ -56,7 +63,7 @@ auto configure(std::invocable<Native&> auto initialize) -> std::expected<std::sh
 }
 
 auto flow(const rhino_morph_flow& args) -> std::expected<std::shared_ptr<const ON_SpaceMorph>, values::Rhino_error> {
-    const auto surface = values::decode_optional(values::borrowed(static_cast<const ON_Object*>(args.surface)), [](const ON_Object& lent) static { return values::as<ON_Surface>(lent); });
+    const auto surface = values::decode_optional(borrowed(static_cast<const ON_Object*>(args.surface)), [](const ON_Object& lent) static { return values::as<ON_Surface>(lent); });
     const std::array directions{std::bit_cast<ON_3dVector>(args.origin_up), std::bit_cast<ON_3dVector>(args.target_up)};
     const auto ups = std::ranges::all_of(directions, &ON_3dVector::IsUnset) ? std::nullopt : std::optional{directions};
     return values::build_from(
@@ -85,7 +92,7 @@ auto flow(const rhino_morph_flow& args) -> std::expected<std::shared_ptr<const O
 auto step_of(const rhino_morph_definition& definition) -> std::expected<std::shared_ptr<const ON_SpaceMorph>, values::Rhino_error> {
     const auto& source = definition.source;
     return values::visit_enumerator(definition.kind,
-        values::Overloaded{
+        Overloaded{
             [&](magic_enum::enum_constant<rhino_morph_kind_host>) {
                 return values::present(static_cast<const ON_SpaceMorph*>(source.host), values::Rhino_error::invalid).transform([](const ON_SpaceMorph& lent) static {
                     return std::shared_ptr<const ON_SpaceMorph>{std::shared_ptr<void>{}, &lent};
@@ -127,9 +134,9 @@ auto step_of(const rhino_morph_definition& definition) -> std::expected<std::sha
 }
 
 extern "C" rhino_status rhino_morph_create(const rhino_morph_definition* _Nullable parts, size_t count, rhino_morph* _Nullable* _Nonnull morph) noexcept {
-    return values::boundary(values::borrowed(morph), [=] {
+    return values::boundary(borrowed(morph), [=] {
         return values::elements_of(parts, count)
-            .and_then([](std::span<const rhino_morph_definition> given) static { return values::traverse(given, step_of); })
+            .and_then([](std::span<const rhino_morph_definition> given) static { return traverse(given, step_of); })
             .transform([](std::vector<std::shared_ptr<const ON_SpaceMorph>> steps) static { return std::make_unique<rhino_morph>(std::move(steps)); });
     });
 }
@@ -146,7 +153,7 @@ extern "C" rhino_status rhino_morph_points_apply(const rhino_morph* morph, rhino
                 std::ranges::transform(rows, rows.begin(), [&chain](const rhino_point& point) { return std::bit_cast<rhino_point>(chain.MorphPoint(std::bit_cast<ON_3dPoint>(point))); });
             });
         },
-        values::borrowed(morph));
+        borrowed(morph));
 }
 
 extern "C" rhino_status rhino_morph_geometry_apply(const rhino_morph* morph, rhino_morph_settings settings, void* geometry) noexcept {
@@ -156,8 +163,8 @@ extern "C" rhino_status rhino_morph_geometry_apply(const rhino_morph* morph, rhi
                 values::valid(settings.tolerance),
                 values::present(ON_Geometry::Cast(&lent), values::Rhino_error::mismatched));
         },
-        values::borrowed(morph),
-        values::borrowed(static_cast<ON_Object*>(geometry)));
+        borrowed(morph),
+        borrowed(static_cast<ON_Object*>(geometry)));
 }
 
 }

@@ -17,6 +17,9 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "documents.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
@@ -28,6 +31,10 @@
 #include "rhino/pixels.h"
 #include "rhino/pixels.hpp"
 #include "rhino/text.hpp"
+
+using data::outcomes::borrowed;
+using data::outcomes::Overloaded;
+using data::outcomes::traverse;
 
 namespace rhino::document {
 
@@ -61,7 +68,7 @@ auto user_string(ON_wString key, ON_wString value) -> ON_UserString {
 
 auto texts_of(const rhino_snapshot_texts& edits) -> std::expected<std::vector<ON_UserString>, values::Rhino_error> {
     return values::elements_of(edits.pairs, edits.count).and_then([](std::span<const rhino_text_pair> pairs) static {
-        return values::traverse(pairs, [](const rhino_text_pair& pair) static {
+        return traverse(pairs, [](const rhino_text_pair& pair) static {
             return values::build_from([](ON_wString key, std::optional<ON_wString> value) static { return user_string(std::move(key), std::move(value).value_or(ON_wString{})); },
                 nonempty_text(pair.key),
                 values::decode_optional(pair.value.units == nullptr ? std::nullopt : std::optional<const rhino_text&>{pair.value}, nonempty_text));
@@ -91,7 +98,7 @@ auto write_texts(std::uint32_t document, CRhinoDocProperties& properties, const 
     const auto apply = [&](int count) {
         auto restore = boost::scope::make_scope_exit([&] noexcept {
             values::contain([&] {
-                auto open = values::borrowed(CRhinoDoc::FromRuntimeSerialNumber(document)) | std::views::filter([](const CRhinoDoc& doc) static { return !doc.IsClosing(); });
+                auto open = borrowed(CRhinoDoc::FromRuntimeSerialNumber(document)) | std::views::filter([](const CRhinoDoc& doc) static { return !doc.IsClosing(); });
                 std::ranges::for_each(open, [&](CRhinoDoc& doc) { doc.Properties().SnapshotsSetUserStrings(name, count, rollback.data(), true); });
             });
         });
@@ -104,7 +111,7 @@ auto change_snapshot(std::uint32_t document, const ON_wString& name, const rhino
     const auto accepted = [](bool changed) static { return values::require(changed, values::Rhino_error::declined); };
     const auto on_snapshot = [&](std::invocable<CRhinoDocProperties&> auto act) { return snapshot_at(document, name).and_then(act); };
     return values::visit_enumerator(change.kind,
-        values::Overloaded{
+        Overloaded{
             [&](magic_enum::enum_constant<rhino_snapshot_change_kind_texts>) {
                 const auto& stated = change.data.texts;
                 return texts_of(stated).and_then([&](const auto& edits) { return on_snapshot([&](CRhinoDocProperties& held) { return write_texts(document, held, name, edits, stated.replaces); }); });
@@ -130,7 +137,7 @@ auto change_snapshot(std::uint32_t document, const ON_wString& name, const rhino
 extern "C" rhino_status rhino_snapshot_change_apply(uint32_t document, const rhino_snapshot_change* change) noexcept {
     return values::boundary(
         [document](const rhino_snapshot_change& asked) { return nonempty_text(asked.name).and_then([&](const ON_wString& name) { return change_snapshot(document, name, asked); }); },
-        values::borrowed(change));
+        borrowed(change));
 }
 
 // --- [READS]
@@ -139,7 +146,7 @@ namespace {
 
 auto client_rows(const CRhinoDocProperties& properties, const ON_wString& name, values::Text_rows& texts) -> std::expected<std::vector<rhino_snapshot_client>, values::Rhino_error> {
     return clients_in(properties, name).and_then([&](const ON_SimpleArray<ON_UUID>& clients) {
-        return values::traverse(clients, [&](const ON_UUID& id) {
+        return traverse(clients, [&](const ON_UUID& id) {
             ON_wString title;
             ON_wString category;
             bool enabled = false;
@@ -189,7 +196,7 @@ extern "C" rhino_status rhino_snapshot_read(uint32_t document, const rhino_snaps
                 values::Text_rows texts;
                 const auto snapshot = snapshot_at(document, name);
                 return values::visit_enumerator(asked.kind,
-                    values::Overloaded{
+                    Overloaded{
                         [&](magic_enum::enum_constant<rhino_snapshot_read_kind_clients>) {
                             return snapshot.and_then([&](const CRhinoDocProperties& properties) { return client_rows(properties, name, texts); }).transform([&receiver](const auto& clients) {
                                 values::deliver(receiver, clients);
@@ -218,17 +225,17 @@ extern "C" rhino_status rhino_snapshot_read(uint32_t document, const rhino_snaps
             });
         },
         values::receiver_of(rows),
-        values::borrowed(request));
+        borrowed(request));
 }
 
 extern "C" rhino_status rhino_snapshot_camera_read(uint32_t document, rhino_text name, void* viewport) noexcept {
-    return values::boundary([document, name](ON_Viewport& camera) { return view_in(document, name).transform([&camera](const ON_3dmView& view) { camera = view.m_vp; }); },
-        values::borrowed(static_cast<ON_Viewport*>(viewport)));
+    return values::boundary(
+        [document, name](ON_Viewport& camera) { return view_in(document, name).transform([&camera](const ON_3dmView& view) { camera = view.m_vp; }); }, borrowed(static_cast<ON_Viewport*>(viewport)));
 }
 
 extern "C" rhino_status rhino_snapshot_view_read(uint32_t document, rhino_text name, void* view) noexcept {
     return values::boundary(
-        [document, name](ON_3dmView& target) { return view_in(document, name).transform([&target](const ON_3dmView& found) { target = found; }); }, values::borrowed(static_cast<ON_3dmView*>(view)));
+        [document, name](ON_3dmView& target) { return view_in(document, name).transform([&target](const ON_3dmView& found) { target = found; }); }, borrowed(static_cast<ON_3dmView*>(view)));
 }
 
 }

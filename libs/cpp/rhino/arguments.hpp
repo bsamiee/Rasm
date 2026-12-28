@@ -10,18 +10,24 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
-#include <iterator>
 #include <limits>
 #include <optional>
 #include <ranges>
 #include <span>
 #include <type_traits>
 #include <utility>
-#include <vector>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "errors.hpp"
 
 namespace rhino::values {
+
+using data::outcomes::borrowed;
+using data::outcomes::each;
+using data::outcomes::Overloaded;
+using data::outcomes::traverse;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -33,14 +39,6 @@ concept One_of = (std::same_as<std::remove_cvref_t<Value>, Cases> || ...);
 
 template <typename Interface, typename Sdk>
 concept Same_layout = sizeof(Interface) == sizeof(Sdk) && alignof(Interface) == alignof(Sdk) && std::is_trivially_copyable_v<Interface>;
-
-template <typename... Cases>
-struct Overloaded : Cases..., std::ranges::range_adaptor_closure<Overloaded<Cases...>> {
-    using Cases::operator()...;
-};
-
-template <typename... Cases>
-Overloaded(Cases...) -> Overloaded<Cases...>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -60,11 +58,6 @@ constexpr auto present(std::optional<Value> found, Rhino_error refusal) noexcept
 template <typename Value>
 constexpr auto present(std::optional<Value&> found, Rhino_error refusal) noexcept {
     return found ? std::expected<std::reference_wrapper<Value>, Rhino_error>{std::in_place, *found} : std::unexpected{refusal};
-}
-
-template <typename Value>
-constexpr auto borrowed(Value* _Nullable found [[clang::lifetimebound]]) noexcept -> std::optional<Value&> {
-    return found == nullptr ? std::nullopt : std::optional<Value&>{*found};
 }
 
 template <typename Given, typename Decode, typename Decoded = std::invoke_result_t<Decode&, decltype(*std::declval<const std::optional<Given>&>())>, typename Value = Decoded::value_type>
@@ -105,10 +98,9 @@ inline auto bytes_of(const void* _Nullable first [[clang::lifetimebound]], std::
 template <std::ranges::input_range Factors, std::integral Count = std::ranges::range_value_t<Factors>>
     requires std::integral<std::ranges::range_value_t<Factors>>
 constexpr auto product_of(Factors&& factors, Count seed = 1) -> std::expected<Count, Rhino_error> {
-    const auto multiply = [](std::expected<Count, Rhino_error> held, std::ranges::range_value_t<Factors> factor) static {
-        return held.and_then([factor](Count value) { return filled(Count{}, Rhino_error::out_of_range, [value, factor](Count& product) { return !ckd_mul(&product, value, factor); }); });
-    };
-    return std::ranges::fold_left(std::forward<Factors>(factors), std::expected<Count, Rhino_error>{seed}, multiply);
+    return data::outcomes::fold(std::forward<Factors>(factors), seed, [](Count held, std::ranges::range_value_t<Factors> factor) static {
+        return filled(Count{}, Rhino_error::out_of_range, [held, factor](Count& product) { return !ckd_mul(&product, held, factor); });
+    });
 }
 
 template <typename Left, std::size_t LeftSize, typename Right, std::size_t RightSize>
@@ -118,44 +110,11 @@ auto disjoint(std::span<Left, LeftSize> left, std::span<Right, RightSize> right)
     return left.empty() || right.empty() || (left_start < right_start ? right_start - left_start >= left.size_bytes() : left_start - right_start >= right.size_bytes());
 }
 
-// --- [ITERATION]
-
-template <std::ranges::input_range Rows, typename Step, typename Out = std::remove_cvref_t<std::invoke_result_t<Step&, std::ranges::range_reference_t<Rows>>>>
-constexpr auto each(Rows&& rows, Step step) -> Out {
-    auto&& source = std::forward<Rows>(rows);
-    auto row = std::ranges::begin(source);
-    const auto last = std::ranges::end(source);
-    Out outcome{};
-    while (outcome && row != last) {
-        outcome = std::invoke(step, *row).and_then([&row](auto&&...) {
-            std::ranges::advance(row, 1);
-            return Out{};
-        });
-    }
-    return outcome;
-}
-
-template <typename Held, std::invocable<Held&> Next>
-constexpr auto exhaust(std::optional<Held> pending, Next next) -> void {
-    while (pending) {
-        pending = std::invoke(next, *pending);
-    }
-}
-
-template <std::ranges::input_range Rows, typename Decode, typename Out = std::invoke_result_t<Decode&, std::ranges::range_reference_t<Rows>>>
-constexpr auto traverse(Rows&& rows, Decode decode) -> std::expected<std::vector<typename Out::value_type>, typename Out::error_type> {
-    std::vector<typename Out::value_type> values;
-    values.reserve(Overloaded{[](std::ranges::sized_range auto& sized) static { return static_cast<std::size_t>(std::ranges::size(sized)); }, [](auto&) static { return 0UZ; }}(rows));
-    return each(std::forward<Rows>(rows), [&](auto&& row) {
-        return std::invoke(decode, std::forward<decltype(row)>(row)).transform([&values](auto&& value) { values.emplace_back(std::forward<decltype(value)>(value)); });
-    }).transform([&values] { return std::move(values); });
-}
-
 // --- [AGGREGATES]
 
 template <typename... Values>
 constexpr auto all(const std::expected<Values, Rhino_error>&... parts) noexcept -> std::expected<void, Rhino_error> {
-    return each(std::array<std::expected<void, Rhino_error>, sizeof...(Values)>{parts.transform([](const auto&...) static noexcept {})...}, std::identity{});
+    return data::outcomes::each(std::array<std::expected<void, Rhino_error>, sizeof...(Values)>{parts.transform([](const auto&...) static noexcept {})...}, std::identity{});
 }
 
 template <typename Build, typename... Values>

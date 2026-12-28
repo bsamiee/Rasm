@@ -18,6 +18,8 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/buffers.h"
@@ -26,7 +28,11 @@
 #include "rhino/errors.hpp"
 #include "rhino/geometry.hpp"
 #include "rhino/identities.h"
-#include "traversals.hpp"
+
+using data::outcomes::borrowed;
+using data::outcomes::each;
+using data::outcomes::iterate;
+using data::outcomes::traverse;
 
 namespace rhino::modeling {
 
@@ -114,13 +120,13 @@ auto offset_pass(const ON_Surface& surface, const ON_NurbsCurve& path, const ON_
             const auto grid = std::views::indices(order + 1) | std::views::transform([&](int share) { return span.ParameterAt(static_cast<double>(share) / order); });
             double worst{};
             const auto probe = [&](double parameter) { return deviation_at(*pass.curve, parameter).transform([&worst](double deviation) { worst = std::max(worst, deviation); }); };
-            return values::each(std::views::concat(grid, std::ranges::subrange(first, last) | std::views::transform(&rhino_height::parameter)), probe).transform([&] {
+            return each(std::views::concat(grid, std::ranges::subrange(first, last) | std::views::transform(&rhino_height::parameter)), probe).transform([&] {
                 const auto middle = span.Mid();
                 pass.deviation = std::max(pass.deviation, worst);
                 pass.splits.append_range(worst > tolerance && span.Includes(middle, true) ? std::optional{middle} : std::nullopt);
             });
         };
-        return values::require(knots.Count() > 1, values::Rhino_error::failed).and_then([&] { return values::each(knots | std::views::pairwise, measure_span); }).transform([&pass] {
+        return values::require(knots.Count() > 1, values::Rhino_error::failed).and_then([&] { return each(knots | std::views::pairwise, measure_span); }).transform([&pass] {
             return std::move(pass);
         });
     };
@@ -145,7 +151,7 @@ auto offset_within(const ON_Surface& surface,
     std::unique_ptr<ON_NurbsCurve> nearest;
     const auto refine = [&](std::span<const double> splits, std::uint32_t refinements) {
         const auto count = path.CVCount();
-        return values::each(splits, [&](double middle) { return values::require(path.InsertKnot(middle, 1), values::Rhino_error::declined); }).transform([&] {
+        return each(splits, [&](double middle) { return values::require(path.InsertKnot(middle, 1), values::Rhino_error::declined); }).transform([&] {
             const bool grew = path.CVCount() > count;
             report.stop = grew ? report.stop : rhino_curve_offset_stop_stalled;
             return grew ? std::optional{refinements + 1U} : std::nullopt;
@@ -169,7 +175,7 @@ auto offset_within(const ON_Surface& surface,
     };
     const bool fits = std::cmp_less_equal(path.CVCount(), capacity);
     report.stop = fits ? report.stop : rhino_curve_offset_stop_control_point_limit;
-    return values::require(fits, values::Rhino_error::out_of_range).and_then([&] { return converge(step(0U), step); }).and_then([&] { return values::adopt(std::move(nearest)); });
+    return values::require(fits, values::Rhino_error::out_of_range).and_then([&] { return iterate(0U, step); }).and_then([&](std::uint32_t) { return values::adopt(std::move(nearest)); });
 }
 
 auto offset_normal(const ON_NurbsCurve& curve, const rhino_curve_offset& offset, rhino_curve_offset_report& report) -> std::expected<std::unique_ptr<ON_Geometry>, values::Rhino_error> {
@@ -194,16 +200,16 @@ auto offset_normal(const ON_NurbsCurve& curve, const rhino_curve_offset& offset,
 }
 
 extern "C" rhino_status rhino_curve_offset_normal(const void* curve, const rhino_curve_offset* offset, rhino_curve_offset_report* report, void* _Nullable* _Nonnull result) noexcept {
-    const auto measured = values::borrowed(report);
+    const auto measured = borrowed(report);
     std::ranges::for_each(measured, [](rhino_curve_offset_report& out) static noexcept {
         out = {.sampled_deviation = std::numeric_limits<double>::quiet_NaN(), .spine_control_points = 0, .refinements = 0U, .stop = rhino_curve_offset_stop_unavailable, .reserved = 0U};
     });
     return values::boundary(
-        values::borrowed(result),
+        borrowed(result),
         [curve](const rhino_curve_offset& stated, rhino_curve_offset_report& out) {
             return values::as<ON_NurbsCurve>(curve).and_then([&](const ON_NurbsCurve& source) { return offset_normal(source, stated, out); });
         },
-        values::borrowed(offset),
+        borrowed(offset),
         measured);
 }
 
@@ -234,9 +240,9 @@ auto reflection_planes(const ON_NurbsCurve& curve, double tolerance, double angl
 
 extern "C" rhino_status rhino_curve_symmetrize(const void* curve, const rhino_curve_symmetry* symmetry, void* _Nullable* _Nonnull result) noexcept {
     return values::boundary(
-        values::borrowed(result),
+        borrowed(result),
         [curve](const rhino_curve_symmetry& stated) { return values::as<ON_NurbsCurve>(curve).and_then([&stated](const ON_NurbsCurve& source) { return symmetrize(source, stated); }); },
-        values::borrowed(symmetry));
+        borrowed(symmetry));
 }
 
 extern "C" rhino_status rhino_curve_symmetries_read(const void* curve, double tolerance, double angle_tolerance, rhino_rows planes) noexcept {
@@ -254,11 +260,11 @@ namespace {
 
 auto deliver_fates(const ON_ClassArray<CRhinoOverlapFate>& fates, const rhino_owned_rows& receiver) -> std::expected<void, values::Rhino_error> {
     const auto replace = [](const CRhinoOverlapFate& fate) static {
-        const auto replacement = values::borrowed(fate.Replacement());
+        const auto replacement = borrowed(fate.Replacement());
         std::unique_ptr<ON_Geometry> owned{replacement ? replacement->DuplicateCurve() : nullptr};
         return values::require(!replacement || owned != nullptr, values::Rhino_error::out_of_memory).transform([&] { return std::move(owned); });
     };
-    return values::traverse(fates, replace).and_then([&](std::vector<std::unique_ptr<ON_Geometry>> replacements) {
+    return traverse(fates, replace).and_then([&](std::vector<std::unique_ptr<ON_Geometry>> replacements) {
         const auto segments = fates
                               | std::views::transform([](const CRhinoOverlapFate& fate) static -> const auto& { return fate.m_dead_segments; })
                               | std::views::join
@@ -278,7 +284,7 @@ auto deliver_fates(const ON_ClassArray<CRhinoOverlapFate>& fates, const rhino_ow
 
 auto overlaps(const ON_SimpleArray<const ON_Geometry*>& geometries, const rhino_overlap& options, const rhino_owned_rows& receiver) -> std::expected<void, values::Rhino_error> {
     const ON_SimpleArray<const ON_Geometry*> unlocked;
-    const auto locked = values::borrowed(static_cast<const ON_SimpleArray<const ON_Geometry*>*>(options.locked));
+    const auto locked = borrowed(static_cast<const ON_SimpleArray<const ON_Geometry*>*>(options.locked));
     values::Cancellation cancellation{options.cancellation};
     const auto active = [&cancellation] { return values::require(!cancellation.requested(), values::Rhino_error::declined); };
     return values::build_from(
@@ -300,7 +306,7 @@ auto overlaps(const ON_SimpleArray<const ON_Geometry*>& geometries, const rhino_
 }
 
 extern "C" rhino_status rhino_overlaps_read(const void* geometries, const rhino_overlap* options, rhino_owned_rows fates) noexcept {
-    return values::boundary(overlaps, values::borrowed(static_cast<const ON_SimpleArray<const ON_Geometry*>*>(geometries)), values::borrowed(options), values::receiver_of(fates));
+    return values::boundary(overlaps, borrowed(static_cast<const ON_SimpleArray<const ON_Geometry*>*>(geometries)), borrowed(options), values::receiver_of(fates));
 }
 
 // --- [SURFACE_CURVES]
@@ -383,7 +389,7 @@ auto solve_curve(
 
 extern "C" rhino_status rhino_surface_curve_solve(
     const void* surface, const rhino_surface_node* _Nullable nodes, size_t count, const rhino_surface_curve_options* options, rhino_rows samples, void* _Nullable* _Nullable curve) noexcept {
-    const auto fitted = values::borrowed(curve);
+    const auto fitted = borrowed(curve);
     std::ranges::for_each(fitted, [](void*& out) static noexcept { out = nullptr; });
     return values::boundary(
         [&, receiver = values::receiver_of(samples)](const rhino_surface_curve_options& request) {
@@ -391,7 +397,7 @@ extern "C" rhino_status rhino_surface_curve_solve(
                 values::as<ON_Surface>(surface),
                 values::elements_of(nodes, count));
         },
-        values::borrowed(options));
+        borrowed(options));
 }
 
 }

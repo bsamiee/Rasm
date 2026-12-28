@@ -19,6 +19,9 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "morphs.h"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
@@ -28,6 +31,11 @@
 #include "rhino/errors.hpp"
 #include "rhino/geometry.h"
 #include "rhino/geometry.hpp"
+
+using data::outcomes::borrowed;
+using data::outcomes::each;
+using data::outcomes::Overloaded;
+using data::outcomes::traverse;
 
 namespace rhino::modeling {
 
@@ -51,7 +59,7 @@ auto knot_offsets(const rhino_cage& cage) -> std::array<std::size_t, axes.size()
 
 auto each_control(const rhino_cage& cage, auto coordinates, auto visit) -> std::expected<void, values::Rhino_error> {
     const auto& [r, s, _] = cage.cv_count;
-    return values::each(std::views::indices(static_cast<int>(coordinates.size() / coordinates_per_point)), [&](int index) {
+    return each(std::views::indices(static_cast<int>(coordinates.size() / coordinates_per_point)), [&](int index) {
         const auto point = coordinates.subspan(static_cast<std::size_t>(index) * coordinates_per_point, coordinates_per_point);
         return values::require(visit(index % r, index / r % s, index / r / s, ON::homogeneous_rational, point.data()), values::Rhino_error::failed);
     });
@@ -128,7 +136,7 @@ auto archived_localizers(std::span<const std::reference_wrapper<const ON_Localiz
         ON_Write3dmBufferArchive archive{0U, 0U, ON_BinaryArchive::CurrentArchiveVersion(), ON::Version()};
         return values::bounded_count<int>(rows.size())
             .and_then([&](int count) { return values::require(archive.WriteInt(count), values::Rhino_error::failed); })
-            .and_then([&] { return values::each(rows, [&](const ON_Localizer& row) { return values::require(row.Write(archive), values::Rhino_error::failed); }); })
+            .and_then([&] { return each(rows, [&](const ON_Localizer& row) { return values::require(row.Write(archive), values::Rhino_error::failed); }); })
             .and_then([&] { return values::elements_of(static_cast<const std::uint8_t*>(archive.Buffer()), archive.SizeOfArchive()); })
             .and_then([](std::span<const std::uint8_t> bytes) static { return values::simple_array_of(bytes); });
     };
@@ -141,7 +149,7 @@ auto restore_localizers(ON_MorphControl& control, std::span<const std::uint8_t> 
         int count{};
         return values::require(archive.ReadInt(&count) && count >= 0 && std::cmp_less_equal(count, bytes.size()) && (count == 0 || control.m_localizers.Reserve(static_cast<std::size_t>(count))),
             values::Rhino_error::invalid)
-            .and_then([&] { return values::each(std::views::indices(count), [&](int) { return values::require(control.m_localizers.AppendNew().Read(archive), values::Rhino_error::invalid); }); });
+            .and_then([&] { return each(std::views::indices(count), [&](int) { return values::require(control.m_localizers.AppendNew().Read(archive), values::Rhino_error::invalid); }); });
     };
     return bytes.empty() ? std::expected<void, values::Rhino_error>{} : read();
 }
@@ -185,7 +193,7 @@ auto add_localizer(ON_MorphControl& control, const rhino_localizer& localizer) -
     const auto& [kind, _, support, falloff, shape] = localizer;
     const auto add = [&] {
         return values::visit_enumerator(kind,
-            values::Overloaded{
+            Overloaded{
                 [&](magic_enum::enum_constant<rhino_localizer_kind_control>) -> std::expected<bool, values::Rhino_error> { return control.AddControlLocalizer(support, falloff); },
                 [&](magic_enum::enum_constant<rhino_localizer_kind_sphere>) -> std::expected<bool, values::Rhino_error> {
                     return values::point_of(shape.center).transform([&](ON_3dPoint point) { return control.AddSphereLocalizer(point, support, falloff); });
@@ -201,7 +209,7 @@ auto add_localizer(ON_MorphControl& control, const rhino_localizer& localizer) -
                 },
                 [&](magic_enum::enum_constant<rhino_localizer_kind_convex>) -> std::expected<bool, values::Rhino_error> {
                     return values::elements_of(shape.convex.planes, shape.convex.count)
-                        .and_then([](std::span<const rhino_plane> planes) static { return values::traverse(planes, values::plane_of); })
+                        .and_then([](std::span<const rhino_plane> planes) static { return traverse(planes, values::plane_of); })
                         .and_then([](const std::vector<ON_Plane>& planes) static { return values::simple_array_of(planes); })
                         .transform([&](const ON_SimpleArray<ON_Plane>& planes) { return planes.Count() > 0 && control.AddConvexPolygonLocalizer(planes, support, falloff); });
                 }
@@ -240,7 +248,7 @@ auto shape_control(ON_MorphControl& control, const rhino_control_definition& def
     control.m_sporh_bQuickPreview = definition.settings.quick_preview;
     control.m_sporh_bPreserveStructure = definition.settings.preserve_structure;
     return values::visit_enumerator(definition.kind,
-        values::Overloaded{
+        Overloaded{
             [&](magic_enum::enum_constant<rhino_control_kind_curves>) {
                 return pair_guides<ON_Curve>(
                     definition.shape.pair, control.m_nurbs_curve0, control.m_nurbs_curve, std::views::counted(&control.m_nurbs_curve_domain, 1), [](const ON_NurbsCurve& origin) static {
@@ -270,7 +278,7 @@ auto create_control(const rhino_control_definition& definition) -> std::expected
             return shape_control(*made, definition)
                 .and_then([&] { return values::require(made->IsValid(), values::Rhino_error::invalid); })
                 .and_then([&] { return restore_localizers(*made, opaque); })
-                .and_then([&] { return values::each(localizers, [&](const rhino_localizer& row) { return add_localizer(*made, row); }); })
+                .and_then([&] { return each(localizers, [&](const rhino_localizer& row) { return add_localizer(*made, row); }); })
                 .transform([&] { return std::move(made); });
         },
         values::valid(definition.settings.tolerance),
@@ -298,7 +306,7 @@ auto read_shape(const ON_MorphControl& control, ON_SimpleArray<ON_Geometry*>& gu
         };
     };
     return values::visit_enumerator(kind,
-        values::Overloaded{
+        Overloaded{
             [&](magic_enum::enum_constant<rhino_control_kind_curves>) {
                 return hand_over(guides, std::make_unique<ON_NurbsCurve>(control.m_nurbs_curve0), std::make_unique<ON_NurbsCurve>(control.m_nurbs_curve)).transform([&] {
                     return stated({control.m_nurbs_curve_domain, ON_Interval::EmptyInterval}, {});
@@ -349,28 +357,28 @@ auto read_lattice(const ON_NurbsCage& cage, ON_SimpleArray<double>& points, ON_S
 }
 
 extern "C" rhino_status rhino_morph_control_create(const rhino_control_definition* definition, void* _Nullable* _Nonnull control) noexcept {
-    return values::boundary(values::borrowed(control), create_control, values::borrowed(definition));
+    return values::boundary(borrowed(control), create_control, borrowed(definition));
 }
 
 extern "C" rhino_status rhino_morph_control_read(const void* geometry, rhino_control_state* state, void* guides, void* homogeneous_points, void* knots, rhino_rows localizers, void* opaque) noexcept {
     return values::boundary(
-        values::borrowed(state),
+        borrowed(state),
         [](const ON_Object& lent,
             ON_SimpleArray<ON_Geometry*>& pair,
             ON_SimpleArray<double>& points,
             ON_SimpleArray<double>& parameters,
             const rhino_rows& rows,
             ON_SimpleArray<std::uint8_t>& bytes) static {
-            const auto control = values::borrowed(ON_MorphControl::Cast(&lent));
+            const auto control = borrowed(ON_MorphControl::Cast(&lent));
             return control ? read_control(*control, pair, points, parameters, rows, bytes)
                            : values::as<ON_NurbsCage>(lent).and_then([&](const ON_NurbsCage& cage) { return read_lattice(cage, points, parameters, rows); });
         },
-        values::borrowed(static_cast<const ON_Object*>(geometry)),
-        values::borrowed(static_cast<ON_SimpleArray<ON_Geometry*>*>(guides)),
-        values::borrowed(static_cast<ON_SimpleArray<double>*>(homogeneous_points)),
-        values::borrowed(static_cast<ON_SimpleArray<double>*>(knots)),
+        borrowed(static_cast<const ON_Object*>(geometry)),
+        borrowed(static_cast<ON_SimpleArray<ON_Geometry*>*>(guides)),
+        borrowed(static_cast<ON_SimpleArray<double>*>(homogeneous_points)),
+        borrowed(static_cast<ON_SimpleArray<double>*>(knots)),
         values::receiver_of(localizers),
-        values::borrowed(static_cast<ON_SimpleArray<std::uint8_t>*>(opaque)));
+        borrowed(static_cast<ON_SimpleArray<std::uint8_t>*>(opaque)));
 }
 
 }

@@ -13,6 +13,8 @@
 #include <string_view>
 #include <utility>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "documents.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
@@ -22,6 +24,9 @@
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"
 #include "rhino/text.hpp"
+
+using data::outcomes::borrowed;
+using data::outcomes::each;
 
 namespace rhino::document {
 
@@ -84,8 +89,8 @@ auto write_facts(const CRhinoFileWriteOptions& options, values::Text_rows& texts
                     .reserved = {}
                 };
             },
-            texts.try_view(values::borrowed(located ? &path : nullptr)),
-            texts.try_view(values::borrowed(description)));
+            texts.try_view(borrowed(located ? &path : nullptr)),
+            texts.try_view(borrowed(description)));
     });
 }
 
@@ -113,14 +118,14 @@ auto write_file(const CRhinoFileWriteOptions& options, const ON_wString& target,
         const bool enabled = magic_enum::enum_flags_test(stated, flag) ? magic_enum::enum_flags_test(chosen, flag) : flag == rhino_write_flags_textures ? current : std::invoke(read, options);
         return values::require(enabled == current || std::invoke(write, staged, enabled), values::Rhino_error::invalid);
     };
-    return set_destination(staged, target).and_then([&] { return values::each(write_settings, apply); }).and_then([&] {
+    return set_destination(staged, target).and_then([&] { return each(write_settings, apply); }).and_then([&] {
         const auto previous = properties.IOSettings();
         const bool textures_changed = previous.SaveTextures() != staged.IncludeTextures();
         const bool compression_changed = previous.UseCompression() != staged.UseCompression();
         CRhinoFileWriteOptions restored;
         const auto restore = boost::scope::make_scope_exit([&, serial = found.RuntimeSerialNumber()] noexcept {
             values::contain([&] {
-                auto open = values::borrowed(CRhinoDoc::FromRuntimeSerialNumber(serial)) | std::views::filter([](const CRhinoDoc& doc) static { return !doc.IsClosing(); });
+                auto open = borrowed(CRhinoDoc::FromRuntimeSerialNumber(serial)) | std::views::filter([](const CRhinoDoc& doc) static { return !doc.IsClosing(); });
                 std::ranges::for_each(open, [&](CRhinoDoc& doc) {
                     auto& live = doc.Properties();
                     const auto current = live.IOSettings();
@@ -164,7 +169,7 @@ extern "C" rhino_status rhino_document_file_write(const rhino_write_request* req
                 .transform([&receiver](const rhino_file_write& written) { values::deliver(receiver, std::views::single(written)); });
         },
         values::receiver_of(write),
-        values::borrowed(request));
+        borrowed(request));
 }
 
 }
