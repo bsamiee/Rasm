@@ -79,20 +79,10 @@ class Rating(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 
 # --- [ANSWERS]
 
-
-class Answer(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
-    """An answer to one question. Its kinds stand in the order a judge comes to them, and their fields have no defaults, as services ask for every one."""
-
-    def claims(self, _session: "Session", /) -> Iterable[tuple[str, bool]]:
-        """What it takes to answer its question, each named by its field with whether it holds."""
-        return ()
-
-    def placed(self, _session: "Session", _comparison: Comparison, /) -> Self:
-        """The same answer with all it points at in the pictures of the comparison, which those of its question were cut out of."""
-        return self
+type Answer = Recognition | Preference | Assessment | Diagnosis
 
 
-class Recognition(Answer, frozen=True):
+class Recognition(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     """The substance of one picture, named without knowing the subject, and the place to look at closer."""
 
     observation: str
@@ -100,19 +90,19 @@ class Recognition(Answer, frozen=True):
     x: int
     y: int
 
-    @override
     def claims(self, session: "Session", /) -> Iterable[tuple[str, bool]]:
+        """What it takes to answer its question, each named by its field with whether it holds."""
         (frame,) = session.pictures.values()
         return ("$.substance names nothing", bool(self.substance.strip())), ("$.x and $.y lie outside the picture", 0 <= self.x < frame.columns and 0 <= self.y < frame.rows)
 
-    @override
     def placed(self, session: "Session", comparison: Comparison, /) -> Self:
+        """Puts all it points at in the pictures of the comparison, which those of its question were cut out of."""
         (frame,) = session.pictures.values()
         x, y = spot(frame, comparison.pictures[frame.file], self.x, self.y)
         return msgspec.structs.replace(self, x=x, y=y)
 
 
-class Preference(Answer, frozen=True):
+class Preference(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     """What shows on each side of one pair, the side wanted and the side that shows a real thing, None where neither stands out."""
 
     left: str
@@ -121,18 +111,22 @@ class Preference(Answer, frozen=True):
     real: Position | None
     told: Discrimination
 
-    @override
     def claims(self, _session: "Session", /) -> Iterable[tuple[str, bool]]:
+        """What it takes to answer its question, each named by its field with whether it holds."""
         return (("$.told contradicts $.real", (self.real is None) == (self.told is Discrimination.NOT_AT_ALL)),)
 
+    def placed(self, _session: "Session", _comparison: Comparison, /) -> Self:
+        """Leaves it as it is, as it points at nothing."""
+        return self
 
-class Assessment(Answer, frozen=True):
+
+class Assessment(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     """The ratings of both sides in one condition."""
 
     ratings: tuple[Rating, ...]
 
-    @override
     def claims(self, session: "Session", /) -> Iterator[tuple[str, bool]]:
+        """What it takes to answer its question, each named by its field with whether it holds."""
         given = Counter((rating.position, rating.attribute) for rating in self.ratings)
         for key in dict.fromkeys((*session.asked, *given)):
             yield f"$.ratings holds {given[key]} ratings for {key[1].label} on the {key[0]}", given[key] == int(key in session.asked)
@@ -141,27 +135,25 @@ class Assessment(Answer, frozen=True):
             yield f"$.ratings[{at}].picture is no picture of the {rating.position}", rating.picture in own
             yield from ((f"$.ratings[{at}].defects[{nth}] names no loss inside a picture of the {rating.position}", defect.within(own)) for nth, defect in enumerate(rating.defects))
 
-    @override
     def placed(self, session: "Session", comparison: Comparison, /) -> Self:
-        ratings = (
-            copy.replace(rating, picture=session.pictures[rating.picture].file, defects=tuple(session.traced(defect, comparison) for defect in rating.defects)) for rating in self.ratings
-        )
+        """Puts all it points at in the pictures of the comparison, which those of its question were cut out of."""
+        ratings = (copy.replace(rating, picture=session.pictures[rating.picture].file, defects=tuple(session.traced(defect, comparison) for defect in rating.defects)) for rating in self.ratings)
         return msgspec.structs.replace(self, ratings=tuple(ratings))
 
 
-class Diagnosis(Answer, frozen=True):
+class Diagnosis(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     """The differences a judge confirms with the sides named, and the strengths to keep."""
 
     differences: tuple[Difference, ...]
     strengths: tuple[str, ...]
 
-    @override
     def claims(self, session: "Session", /) -> Iterator[tuple[str, bool]]:
+        """What it takes to answer its question, each named by its field with whether it holds."""
         own = session.shown(Side.CANDIDATE)
         return ((f"$.differences[{at}].defect names no loss inside a picture of the {Side.CANDIDATE}", held.defect.within(own)) for at, held in enumerate(self.differences))
 
-    @override
     def placed(self, session: "Session", comparison: Comparison, /) -> Self:
+        """Puts all it points at in the pictures of the comparison, which those of its question were cut out of."""
         return msgspec.structs.replace(self, differences=tuple(copy.replace(held, defect=session.traced(held.defect, comparison)) for held in self.differences))
 
 

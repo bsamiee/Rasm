@@ -84,13 +84,13 @@ class Judge(ABC):
     async def replied(self, session: Session, /) -> Outcome[Option[Reply]]:
         """Its reply to a question, or nothing while that waits."""
 
-    def closer(self, _comparison: Comparison, _seen: Mapping[str, Recognition], /) -> tuple[Session, ...]:
-        """The places it pointed at, shown at full size. Whoever answers by hand gets every blind question at once, so nobody waits for a second folder."""
-        return ()
+    @abstractmethod
+    def closer(self, comparison: Comparison, seen: Mapping[str, Recognition], /) -> tuple[Session, ...]:
+        """The places it pointed at, shown at full size."""
 
-    def left(self, _waiting: Iterable[tuple[Session, str]], /) -> Outcome[object]:
+    @abstractmethod
+    def left(self, waiting: Iterable[tuple[Session, str]], /) -> Outcome[object]:
         """Leaves the questions that still wait, with what was wrong with their last answers, for whoever looks for them."""
-        return Ok(None)
 
 
 # --- [SERVICES]
@@ -233,6 +233,10 @@ class Service(Judge):
     def closer(self, comparison: Comparison, seen: Mapping[str, Recognition], /) -> tuple[Session, ...]:
         return closer(comparison, seen)
 
+    @override
+    def left(self, _waiting: Iterable[tuple[Session, str]], /) -> Outcome[object]:
+        return Ok(None)
+
 
 # --- [FOLDERS]
 
@@ -254,9 +258,7 @@ class Reader(Judge):
     def saved(self) -> Outcome[Mapping[str, tuple[Path, msgspec.Raw]]]:
         """The latest answer to each question the page of this folder saved, with the file that holds it."""
         pages = completed(RecordFile(path=path, decoder=msgspec.json.Decoder(Saved)).read().map(lambda page: (page, path)) for path in sorted(Path(self.folder).glob("answers*.json")))
-        return pages.map(
-            lambda held: {room: (path.with_name(f"{path.name}#{room}"), answer) for page, path in sorted(held, key=lambda row: row[0].saved) for room, answer in page.answers.items()}
-        )
+        return pages.map(lambda held: {room: (path.with_name(f"{path.name}#{room}"), answer) for page, path in sorted(held, key=lambda row: row[0].saved) for room, answer in page.answers.items()})
 
     def room(self, session: Session, /) -> str:
         """Names the folder of a question by its matter and its record, so that names come in the order to answer and tell nothing else."""
@@ -272,6 +274,11 @@ class Reader(Judge):
             return combined(beside.found(), self.saved).map(lambda held, answers: held.map(lambda answer: (beside.path, answer)).or_else(option.of_optional(answers.get(room))))
 
         return (await to_thread.run_sync(found)).map(lambda held: held.map(lambda row: Reply.to(session, row[1], source=str(row[0]), model=self.model)))
+
+    @override
+    def closer(self, _comparison: Comparison, _seen: Mapping[str, Recognition], /) -> tuple[Session, ...]:
+        """Asks nothing more, as every blind question lies in the folder at once and nobody waits for a second one."""
+        return ()
 
     @override
     def left(self, waiting: Iterable[tuple[Session, str]], /) -> Outcome[object]:

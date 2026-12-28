@@ -5,7 +5,7 @@ import copy
 from functools import cache
 from itertools import batched, chain, product, starmap
 from pathlib import Path
-from typing import Final
+from typing import Final, get_args
 
 import msgspec
 import numpy
@@ -81,7 +81,7 @@ class Session(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def matter(self) -> int:
         """The place of its matter among all, in the order a judge answers them."""
-        return Answer.__subclasses__().index(self.form) + 1
+        return get_args(Answer.__value__).index(self.form) + 1
 
     # --- [PICTURES]
 
@@ -140,11 +140,10 @@ class Condition(msgspec.Struct, frozen=True):
 
 
 def questions(comparison: Comparison, /) -> tuple[Session, ...]:
-    """Lists every question a judge answers before the sides are named, one matter to each.
+    """Lists every question a judge answers before the sides are named, one matter to each, as a judge that sees a pair and its swap can answer the second from the first.
 
-    They ask for the substance of each side, which one of a pair is wanted and which real, a pair and its swap apart, as
-    a judge that sees both can answer the second from the first, and for the ratings of each condition. One of the last
-    comes again with its sides exchanged, which shows how far a judge moves on the same pictures.
+    Returns:
+        The substance of each side, each trial, the ratings of each condition and one of those again with its sides exchanged, which shows how far a judge moves on the same pictures.
     """
     conditions = tuple(_conditions(comparison))
     twice = sorted(conditions, key=lambda held: comparison.draw(f"again {held.name}").random())[:1]

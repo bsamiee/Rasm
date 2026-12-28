@@ -1,7 +1,7 @@
 """Defects a maker can open: each located in the source of its picture, marked beside the reference and with who saw it before the sides were named."""
 
 from collections.abc import Mapping
-from itertools import chain
+from itertools import chain, starmap
 import math
 from pathlib import Path
 from typing import Final, override
@@ -79,9 +79,7 @@ def findings(comparison: Comparison, judges: Mapping[str, Judgment], grades: Map
         return Finding(
             judge=judge,
             difference=held,
-            foreseen=tuple(
-                other for other, judgment in judges.items() if any(mark.attribute is held.attribute and mark.defect.touches(defect, comparison.pictures) for mark in judgment.marks)
-            ),
+            foreseen=tuple(other for other, judgment in judges.items() if any(mark.attribute is held.attribute and mark.defect.touches(defect, comparison.pictures) for mark in judgment.marks)),
             checked=judges[judge].looked,
             millimeters=None if frame.pitch is None else 1000.0 * frame.pitch * defect.across,
             source=str(comparison.source(frame)),
@@ -91,7 +89,7 @@ def findings(comparison: Comparison, judges: Mapping[str, Judgment], grades: Map
         )
 
     worst = grouped((held.attribute, (judge, held)) for judge, held in found).values()
-    return tuple(located(*row) for row in chain.from_iterable(rows[:RUN] for rows in worst))
+    return tuple(starmap(located, chain.from_iterable(rows[:RUN] for rows in worst)))
 
 
 def _marked(comparison: Comparison, views: tuple[Frame, ...], defect: Defect, target: Path, /) -> Outcome[Path]:
