@@ -14,7 +14,7 @@
 
 // --- [HANDLING]
 
-MATERIAL_WEAR(material_abrasion);
+MATERIAL_LOSS(material_abrasion);
 MATERIAL_STAGE(material_scratches);
 MATERIAL_JOIN(material_stripping);
 MATERIAL_STAGE(material_fingerprints);

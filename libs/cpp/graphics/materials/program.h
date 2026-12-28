@@ -144,7 +144,7 @@ struct Stage_parameters {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-template <typename Stage, uint Loss = material_loss_none>
+template <typename Stage, bool Loses = false>
 [[kernel]] void material_formed(const device Stage& record [[buffer(0)]],
     const device material_varying* controls [[buffer(1), function_constant(material_is_varied)]],
     constant Material_region& region [[buffer(2)]],
@@ -159,7 +159,7 @@ template <typename Stage, uint Loss = material_loss_none>
     const auto form = [&]() __attribute__((always_inline)) {
         const Surface_location stock = before[index].stock;
         const Surface_state held = material_has_losses ? past().given(before[index]) : before[index];
-        after[index] = formed_after<Loss>(*active, held, past);
+        after[index] = formed_after<Loses>(*active, held, past);
         material_has_losses ? past().settle(stock, held.stock, after[index]) : void();
     };
     const bool skips = material_has_losses ? past().skipped() : false;
@@ -212,13 +212,9 @@ template <typename Stage>
 
 #define MATERIAL_JOIN(stage) INSTANTIATE(#stage, kernel, material_led, stage, &stage::share, 0U)
 
-#define MATERIAL_WEAR(stage) \
-    INSTANTIATE(#stage, kernel, material_formed, stage, material_loss_worn); \
-    INSTANTIATE(#stage "_worn", kernel, material_lost, stage)
-
-#define MATERIAL_BREAK(stage) \
-    INSTANTIATE(#stage, kernel, material_formed, stage, material_loss_broken); \
-    INSTANTIATE(#stage "_broken", kernel, material_lost, stage)
+#define MATERIAL_LOSS(stage) \
+    INSTANTIATE(#stage, kernel, material_formed, stage, true); \
+    INSTANTIATE(#stage "_lost", kernel, material_lost, stage)
 
 #else
 
@@ -228,8 +224,6 @@ template <typename Stage>
 
 #define MATERIAL_JOIN(stage) typedef stage material_joined_##stage
 
-#define MATERIAL_WEAR(stage) typedef stage material_worn_##stage
-
-#define MATERIAL_BREAK(stage) typedef stage material_broken_##stage
+#define MATERIAL_LOSS(stage) typedef stage material_lost_##stage
 
 #endif
