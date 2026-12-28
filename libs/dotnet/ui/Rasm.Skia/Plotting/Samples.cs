@@ -5,8 +5,8 @@ using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance.Buffers;
 using CommunityToolkit.HighPerformance.Helpers;
 using MathNet.Numerics.Statistics;
+using Rasm.Editing.Values;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Mounting;
 using SuperLinq;
 
 namespace Rasm.Skia.Plotting;
