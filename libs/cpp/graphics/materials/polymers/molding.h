@@ -9,9 +9,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/ridges.h"
-#include "graphics/materials/weathering/fronts.h"
 #include "graphics/shading/fields/coverage.h"
-#include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
@@ -155,7 +153,7 @@ inline auto material_molding::reached(const Dual_vector<2, 2> place, const Patte
     const Melt_fronts melt = reached(place, held.period);
     const Melt_front filling = melt.first;
     const auto toward = filling.direction();
-    const auto wave = [&](const float size, const uint stream, const float octaves = 1.0F) { return ground_noise(at, held.period.length, float2(size), brownian, branch(seed, stream), octaves); };
+    const auto wave = [&](const float size, const uint stream) { return undulation(at, float3(size), branch(seed, stream)); };
 
     // --- [SHAPE]
 
@@ -173,7 +171,7 @@ inline auto material_molding::reached(const Dual_vector<2, 2> place, const Patte
         const float number = metal::rint(safe_div(lines.path.across.value, spacing));
         const float odd = float(int(number) & 1);
         const Dual<2> from = lines.path.across - number * spacing;
-        const Dual<2> squeezed = uneven(wave(straying * metal::max(split.gap, pixel), 3U, 12.0F), split.torn) * split.flash;
+        const Dual<2> squeezed = uneven(at, straying * metal::max(split.gap, pixel), split.torn, branch(seed, 3U)) * split.flash;
         const Dual<2> whole = split.length > 0.0F ? shape_coverage(abs(lines.path.along) - 0.5F * split.length, 2.0F * split.gap) : Dual<2>(1.0F);
         return (mound(from, split.gap, pixel) * squeezed + (shape_coverage(-from, split.gap) * (1.0F - 2.0F * odd) + odd) * split.mismatch) * whole;
     };

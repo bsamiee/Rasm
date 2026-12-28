@@ -60,14 +60,6 @@ typedef struct ROLE(substance, 0.1F) material_compound {
     return scattering > 0.0F || metal::any(absorption > 0.0F) ? clouded() : surface;
 }
 
-[[gnu::always_inline]] static inline auto refaced(const metal_surface_properties surface, const float roughness, const float share) -> metal_surface_properties {
-    const float bare = share * (1.0F - surface.coat.a);
-    return with<&metal_surface_properties::roughness, &metal_surface_properties::haze_roughness, &metal_surface_properties::coat_roughness>(surface,
-        mixed_roughness(surface.roughness, roughness, bare),
-        mixed_roughness(surface.haze_roughness, metal::max(surface.haze_roughness, roughness), bare),
-        mixed_roughness(surface.coat_roughness, roughness, share * surface.coat.a));
-}
-
 [[gnu::always_inline]] static inline auto dulled(const metal_surface_properties surface, const float added, const float share) -> metal_surface_properties {
     const float bare = share * (1.0F - surface.coat.a);
     const auto rougher = [&](const float own, const float part) { return mixed_roughness(own, metal::min(own + added, 1.0F), part); };
