@@ -11,10 +11,12 @@ import { Includes } from '#/includes';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const SEPARATE = new Set(['--config', '-mllvm']);
 const ENVIRONMENT = [...Includes.environment, 'DEVELOPER_DIR', 'TOOLCHAINS', 'SDKROOT', 'MACOSX_DEPLOYMENT_TARGET'] as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const stripEmpty = (args: readonly string[]) => Array.mapAccum(args, false, (operand, word) => [!operand && (SEPARATE.has(word) || Includes.prefix(word) === word), operand || word !== '' ? [word] : []] as const)[1].flat();
 const stripLlvm = (args: readonly string[]) =>
     Array.mapAccum(args, false, (skip, word) => {
         const flag = word === '-mllvm';
@@ -79,7 +81,7 @@ const MetalCompiler = Object.assign(
         });
         const compiling = (mode: readonly string[]) =>
             Effect.fnUntraced(function* (unit: string, words: readonly string[], folder?: string) {
-                const [, flags] = Array.mapAccum(words.filter(Boolean), false, (operand, word) => {
+                const [, flags] = Array.mapAccum(stripEmpty(words), false, (operand, word) => {
                     const prefix = operand ? undefined : Includes.prefix(word);
                     const path = word.slice(prefix?.length ?? 0);
                     const search = operand || prefix !== undefined;
@@ -96,7 +98,7 @@ const MetalCompiler = Object.assign(
             });
         const link = Effect.fnUntraced(function* (inputs: readonly string[], flags: readonly string[]) {
             const files = inputs.map(located);
-            const options = flags.filter(Boolean);
+            const options = stripEmpty(flags);
             return yield* getOrCompute(hashObject([identity, 'link', options, files]), (output) =>
                 Effect.map(xcrun(['metal', ...options, ...files, '-o', output]), (ended) => ({ text: ended.stderr, failed: !ended.hasExitCode(0), files: ended.hasExitCode(0) ? Option.some([...configured(options), ...files]) : Option.none() })),
             );
