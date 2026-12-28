@@ -1,6 +1,8 @@
 #include <metal_stdlib>
 
 #include "graphics/effects/volumes/froxels.h"
+#include "graphics/imaging/camera/aperture.h"
+#include "graphics/imaging/camera/lens.h"
 #include "graphics/scheduling/ordering.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/fields/shapes.h"
@@ -122,8 +124,15 @@ struct Placed_sprite {
 
     static auto rounded(const effect_sprite_shape shape) -> bool { return shape == effect_sprite_shape_disc || shape == effect_sprite_shape_sphere || shape == effect_sprite_shape_gaussian; }
 
-    [[gnu::always_inline]] static auto of(const effect_sprite sprite, constant effect_sprites& drawing) -> Placed_sprite {
+    [[gnu::always_inline]] static auto of(effect_sprite sprite, constant effect_sprites& drawing) -> Placed_sprite {
         const shading_camera_lens lens = drawing.view.camera.lens;
+        const imaging_lens_focus focus = drawing.focus;
+        const auto defocused = [&] {
+            const imaging_lens camera{.projection = lens, .focus = focus};
+            const float sharp = camera.sharp(float2(sprite.place) - float2(drawing.view.jitter));
+            return float(lens.height) * imaging_lens_spread(focus) * metal::abs(sharp - inverse_distance(sprite.depth));
+        };
+        sprite.blur = focus.f_number > 0.0F && focus.sensor_height > 0.0F && focus.distance > focus.focal_length && sprite.depth > 0.0F ? defocused() : sprite.blur;
         const bool bell = sprite.shape == effect_sprite_shape_gaussian;
         const float support = bell ? drawing.support : 0.0F;
         const float4 stated = (bell ? support / stated_deviations : 1.0F) * float4(sprite.axes);
@@ -393,7 +402,10 @@ struct Sprite_painter {
         const imaging_iris iris = bokeh.iris;
         const float4 sides(placed.sprite.axes);
         const float4 light = placed.shown() ? 4.0F * metal::abs(wedge(sides.xy, sides.zw)) * averaged(placed) : float4(effect_sprite_area(placed.sprite));
-        const float area = M_PI_F * placed.opened * placed.opened * (1.0F - iris.obstruction) * (1.0F + iris.obstruction) / iris.squeeze;
+        const float3 radii = iris_radii(placed.opened, bokeh.fringe);
+        const float inner = metal::max(1.0F - bokeh.rim_width, iris.obstruction);
+        const float ring = safe_div(1.0F - inner * inner, 1.0F - iris.obstruction * iris.obstruction);
+        const float4 area = iris_area(iris) * iris_channels(radii * radii) * float4(float3(1.0F + bokeh.rim * ring), 1.0F);
         const float2 place = 2.0F * float2(placed.sprite.place) / extent_of(drawing.view.camera.lens) - 1.0F;
         const Steps<lens_taps> taps(metal::ceil(2.0F * metal::length(travel) / placed.opened) + 1.0F);
         const float2 stride = travel / float(taps.count);
@@ -401,7 +413,7 @@ struct Sprite_painter {
             const float2 at = offset + (float(tap) + 0.5F) * stride;
             return held + bokeh(at, placed.opened, metal::max(metal::abs(metal::dot(safe_normalize(at), stride)), 1.0F), place);
         });
-        return light * sum * safe_div(1.0F, area * float(taps.count));
+        return safe_div(light * sum, area * float(taps.count));
     }
 
     auto painted(const effect_sprite& sprite, const Pixel_sight sight) const -> Layer {

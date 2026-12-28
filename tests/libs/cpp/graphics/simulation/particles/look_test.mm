@@ -7,6 +7,7 @@
 #include <limits>
 
 #include "graphics/effects/particles/sprites.h"
+#include "graphics/imaging/camera/lens.h"
 #include "graphics/shading/fields/lowering.h"
 #include "graphics/simulation/particles/look.h"
 #include "graphics/simulation/particles/state.h"
@@ -18,7 +19,7 @@ using Catch::Matchers::WithinRel;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-auto lit(float radius, float moved) -> double {
+auto lit(float radius, float moved, float distance = 0.0F) -> double {
     constexpr auto side = 64U;
     constexpr auto shutter = 0.1F;
     constexpr shading_camera_view view{
@@ -54,6 +55,8 @@ auto lit(float radius, float moved) -> double {
     auto painting = effect_sprites_standard;
     painting.capacity = 1U;
     painting.view = view;
+    painting.focus = distance > 0.0F ? imaging_lens_focus{.focal_length = 0.2F, .f_number = 2.0F, .sensor_height = 0.024F, .distance = distance} : imaging_lens_focus{};
+    painting.bokeh = {.iris = {.blades = 6, .squeeze = 1.0F}, .rim = 0.5F, .rim_width = 0.25F};
     const auto picture = stage.picture(effect_sprites_plan, painting, effect_sprites_role_picture, {{effect_sprites_role_sprites, stage.buffer(sprites)}, {effect_sprites_role_count, store}});
     return std::ranges::fold_left(picture, 0.0, [](double sum, const auto& pixel) static { return sum + double{pixel[0]}; }) / std::pow(double{radius}, 2.0);
 }
@@ -64,6 +67,8 @@ TEST_CASE("a grain sends as much light through a pixel, a disc or a streak as it
     @autoreleasepool {
         const auto small = lit(0.01F, 0.0F);
         REQUIRE(small > 0.0);
+        CHECK_THAT(lit(0.01F, 0.0F, 4.0F), WithinRel(small, 0.05));
+        CHECK_THAT(lit(0.01F, 0.0F, 1.0F), WithinRel(small, 0.05));
         CHECK_THAT(lit(0.25F, 0.0F), WithinRel(small, 0.05));
         CHECK_THAT(lit(0.01F, 1.0F), WithinRel(small, 0.05));
         CHECK_THAT(lit(0.1F, 1.0F), WithinRel(small, 0.05));

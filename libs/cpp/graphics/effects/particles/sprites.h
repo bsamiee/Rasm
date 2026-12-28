@@ -8,6 +8,7 @@
 #include "data/parameters/vectors.h"
 #include "graphics/effects/exposure.h"
 #include "graphics/effects/volumes/froxels.h"
+#include "graphics/imaging/camera/lens.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/camera.h"
 
@@ -38,7 +39,7 @@ typedef struct SUBJECT(form) effect_sprite {
     uint32_t number MEANING("Identity, which the picture of identities holds");
     packed_float4 axes MEANING("Two half axes in pixels to the right and down. A disc seen at a slant has a short one");
     packed_float2 slope MEANING("Meters the piece lies farther for each pixel to the right and down");
-    float blur PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "Radius of the disc a lens out of focus spreads each of its points over. The sprite grows by it and keeps its light");
+    float blur PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "Radius already measured in pixels, used without a focus setting");
     float softness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the way in from its rim over which it fades");
     packed_float3 travel MEANING("Way it went while the shutter was open, in pixels to the right and down and in meters away");
     effect_sprite_shape shape;
@@ -67,6 +68,7 @@ typedef struct SUBJECT(form) effect_sprites {
     effect_froxels froxels SUPPLIED("How the slices of the volumes the sprites stand in are cut");
     effect_bokeh bokeh MEANING("What the lens makes of a sprite its blur is wider than");
     effect_flash flash;
+    imaging_lens_focus focus SUPPLIED("Focus of the camera. At a positive f-number each sprite takes its blur from its depth and the lens instead of a supplied radius");
 } effect_sprites;
 
 typedef enum __attribute__((enum_extensibility(closed))) effect_sprites_role : uint32_t {
@@ -98,7 +100,7 @@ typedef struct effect_sprite_grid {
 } effect_sprite_grid;
 
 static_assert(sizeof(effect_sprite) == 80U && alignof(effect_sprite) == 4U && __builtin_offsetof(effect_sprite, light) == 64U);
-static_assert(sizeof(effect_sprites) == 280U && alignof(effect_sprites) == 4U && __builtin_offsetof(effect_sprites, view) == 48U);
+static_assert(sizeof(effect_sprites) == 280U + sizeof(imaging_lens_focus) && alignof(effect_sprites) == 4U && __builtin_offsetof(effect_sprites, view) == 48U);
 static_assert(sizeof(effect_sprite_grid) == 68U && alignof(effect_sprite_grid) == 4U);
 
 MEANING("Pixels a sprite covers in full where it is sharp") static inline float effect_sprite_area(const effect_sprite sprite) {

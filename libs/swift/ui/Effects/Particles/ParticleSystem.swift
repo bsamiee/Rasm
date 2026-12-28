@@ -1,8 +1,8 @@
 public import CoreGraphics
-internal import EffectsLayout
+public import EffectsLayout
 internal import Encoding
 internal import Imaging
-internal import ImagingLayout
+public import ImagingLayout
 internal import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
@@ -31,6 +31,8 @@ public import SwiftUI
     public var capacity: Int? = nil
     public var lead: Double? = nil
     public var shutter: Double = 0
+    public var focus: imaging_lens_focus? = nil
+    public var bokeh: effect_bokeh = .init()
     public var seed: UInt32 = 1
     public var clock: SimulationClock = .init(mostSteps: 8, mostLag: 0)
 }
@@ -214,6 +216,7 @@ extension ParticleSystem {
         let sprites = try graph.encode(drawing)[simulation_particle_sprites_role.sprites]
         var painting = effect_sprites.standard
         (painting.capacity, painting.view) = (UInt32(design.capacity), sight.view)
+        (painting.focus, painting.bokeh) = (focus ?? .init(), bokeh)
         painting.order = looks.contains(where: \.covers) ? .middle : .none
         let reading: [effect_sprites_role: Pass.Plan.Resource?] = [
             .count: .buffer(state.store), .sprites: sprites, .scene: light.map { light in .texture(light) }, .pictures: sheet.map { sheet in .texture(sheet) }

@@ -5,6 +5,7 @@ using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Skies;
+using Rasm.Imaging.Shading;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Passes;
 using Rasm.Metal.Pipelines;
@@ -72,7 +73,8 @@ public sealed record SpriteScene(Camera Camera, KernelRows Rows) {
     private effect_sprites Stated() {
         Matrix4x4 eye = Camera.ViewToWorld;
         return Drawing.Parameters(
-            capacity: (uint)Rows.Count, view: Camera.Metric(), froxels: Slices.Map(static slices => slices.Froxels).IfNone(default(effect_froxels)),
+            capacity: (uint)Rows.Count, view: Camera.Metric(), focus: Camera.Focus.Map(static focus => focus.Parameters()).IfNone(default(imaging_lens_focus)),
+            froxels: Slices.Map(static slices => slices.Froxels).IfNone(default(effect_froxels)),
             sun: Sun.Map(way => Vector3.Normalize(new Vector3(Vector3.Dot(way, eye.X.AsVector3()), Vector3.Dot(way, eye.Y.AsVector3()), Vector3.Dot(way, eye.Z.AsVector3())))).IfNone(Vector3.UnitZ));
     }
 }

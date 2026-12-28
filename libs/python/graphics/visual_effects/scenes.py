@@ -123,6 +123,8 @@ class SuppliedImage(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 class SolverSprites(msgspec.Struct, frozen=True, forbid_unknown_fields=True, eq=False):
     """Particles of a solver as the sprites a layer draws, seen by the `view` of its record. Each leaves a streak as long as its way while the shutter was open.
 
+    Set `focus` and `bokeh` on the drawing layer. The lens spreads the light of each sprite at its own distance before they cover each other.
+
     - `looks`: How those of each source look, the last for all sources that follow
     - `shutter`: Seconds the picture is exposed, up to its own time
     - `sight`: What lights them, by the members of the record their solver draws with, as `sun` and `dome`

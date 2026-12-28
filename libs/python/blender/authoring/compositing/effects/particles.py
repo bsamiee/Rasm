@@ -25,7 +25,7 @@ from rasm.nodes.geometry.fields import named_attribute, POSITION
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.sockets import PanelToggle
 from rasm.rasters.arithmetic import ARRAYS
-from rasm.rasters.camera.lenses import Aperture, fringed
+from rasm.rasters.camera.lenses import Aperture, fringed, ThinLens
 from rasm.rasters.color.processors import WorkingSpace
 from rasm.rasters.files.buffers import located, pixels
 from rasm.rasters.frames import Rectangle
@@ -44,6 +44,17 @@ class ParticleCover(Coloring, frozen=True, kw_only=True):
 
     use: PanelToggle = True
     kind: Annotated[Input[SpectrumKind], msgspec.Meta(description="What colors each particle, from the first of them to the last")] = SpectrumKind.TINT
+
+
+class ParticleLens(ThinLens, frozen=True, kw_only=True):
+    """Physical lens in meters. Sensor spans the greater frame side and the first layer begins at `nearest`."""
+
+    use: PanelToggle = False
+    nearest: Positive = 1.0
+    focal_length: Positive = 0.05
+    f_number: Positive = 2.8
+    focus: Positive = 3.0
+    sensor: Positive = 0.036
 
 
 class Moment(msgspec.Struct, frozen=True, kw_only=True):
@@ -82,6 +93,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
     turbulence: Annotated[NonNegative, msgspec.Meta(description="Sway of the nearest particles over greater frame side", extra={"usual": (0.0, 0.1)})] = 0.0
     focus: Annotated[Unit, msgspec.Meta(description="Depth in focus, the nearest layer at 0 and the farthest at 1")] = 1.0
     defocus: Annotated[NonNegative, msgspec.Meta(description="Blur away from that depth", extra={"usual": (0.0, 0.05)})] = 0.0
+    lens: Annotated[ParticleLens, msgspec.Meta(description="Use the lens and the distance of each layer for defocus")] = ParticleLens()
     motion_blur: Annotated[bool, msgspec.Meta(description="Streak each particle while the scene's shutter is open")] = True
     fade: Annotated[Unit, msgspec.Meta(description="How much a streak fades toward its tail")] = 0.0
     twinkle: Annotated[Unit, msgspec.Meta(description="Share of the light that flickers")] = 0.0
@@ -131,6 +143,9 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
         """Depth scale of the focused depth."""
         return float(self.depth ** (-self.focus))
 
+    def _blur(self, scales: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
+        return self.lens.confusion(self.lens.nearest / scales, ARRAYS) if self.lens.use is True else self.defocus * numpy.abs(scales - self.focal)
+
     def moment(self, scene: bpy.types.Scene, /) -> Moment:
         """The scene's current frame, under its frame rate and shutter."""
         frame, shutter = scene.frame_current_final, Shutter.of(scene)
@@ -146,7 +161,6 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
 
     def cells(self, bounds: Rectangle, moment: Moment, reach: float, /) -> Cells:
         """Draws the cells of every layer that hold a particle and can reach the frame, `reach` the farthest the wind takes one."""
-        focal = self.focal
         crop = numpy.array(((bounds.left, bounds.bottom), (bounds.right, bounds.top)))
         traveled = moment.traveled + self.clock.elapsed(1.0, moment.rate) * numpy.asarray(moment.shutter)
 
@@ -154,7 +168,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
             midpoint = (index + 0.5) / self.layers
             near, far = (self.depth ** (-(midpoint + side * self.depth_variation / (2.0 * self.layers))) for side in (-1.0, 1.0))
             spacing = self.population.spacing * self.depth ** (-midpoint)
-            extent = self.population.spacing * near * self.population.size / 2.0 + self.defocus * max(abs(near - focal), abs(far - focal))
+            extent = self.population.spacing * near * self.population.size / 2.0 + float(self._blur(numpy.array((near, far))).max())
             support, sway = numpy.array((extent / self.squeeze, extent)), self.turbulence * near * reach
             travel = numpy.outer((near, far), traveled).reshape(-1, 1) * self.heading
             limits = (crop - (travel.max(axis=0) + sway + support, travel.min(axis=0) - sway - support)) / spacing
@@ -205,7 +219,8 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
         keys, scales, rest, radii, gains = cells.keys, cells.scales, cells.centers, cells.radii, cells.gains
         held, rate, (opening, closing) = moment.held, moment.rate, moment.shutter
         speed, heading = self.clock.elapsed(1.0, rate), self.heading
-        aperture = radii + self.defocus * numpy.abs(scales - self.focal)
+        aperture = radii + self._blur(scales)
+        coverage = gains * numpy.square(radii / aperture)
         channels = numpy.array(fringed(numpy.asarray(self.fringe), ARRAYS))
         emitted, emission = numpy.zeros_like(light), self.light
         if emission is not None and len(keys):
@@ -217,8 +232,8 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
             centers=rest + moment.traveled * heading * scales[:, None],
             extents=aperture * max(1.0, 1.0 / self.squeeze) + scales * (speed * max(abs(opening), abs(closing))) + sqrt(2.0) * self.turbulence * reach * scales,
             radii=aperture,
-            gains=gains,
-            cover=gains[:, None] * numpy.column_stack((coating, numpy.full(len(coating), float(self.coating is not None)))),
+            gains=coverage,
+            cover=coverage[:, None] * numpy.column_stack((coating, numpy.full(len(coating), float(self.coating is not None)))),
             light=emitted,
         )
         wind = tuple(drawn(self.wind.texture, POSITION, named_attribute("w"), random_offset(self.wind.seed, float(stream(Particles.wind, axis))))[0] for axis in range(2)) if self.turbulence else ()
@@ -302,4 +317,4 @@ particles: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Particles", "particles"]
+__all__ = ["ParticleLens", "Particles", "particles"]
