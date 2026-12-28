@@ -1,5 +1,5 @@
 {
-    "material_fracture_walls": { "grain": { "amplitude": 0.0005, "reach": 0.006, "hurst": 0.7, "ductility": 1.0 }, "fold": { "amplitude": 0.004, "reach": 0.03, "hurst": 0.8, "ductility": 1.0 } },
+    "material_roughness": { "grain": { "amplitude": 0.000254, "wavelength": 0.006, "hurst": 0.7, "ductility": 1.0 }, "fold": { "amplitude": 0.00196, "wavelength": 0.03, "hurst": 0.8, "ductility": 1.0 } },
     "material_grain_pattern": {
         "calf": {
             "pitch": [0.0009, 0.0008],

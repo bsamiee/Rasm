@@ -49,7 +49,7 @@
         "alligator": {
             "source": "Charcoal 2.3 mm deep after 30 minutes of contact with a hot plate: PMC9182028",
             "cracks": {
-                "walls": { "amplitude": 0.0012, "reach": 0.012, "hurst": 0.8 },
+                "walls": { "amplitude": 0.000461, "wavelength": 0.012, "hurst": 0.8 },
                 "across": 0.075,
                 "along": 0.09,
                 "turn": 0.12,

@@ -2,7 +2,7 @@
     "material_fracture_network": {
         "ridged": {
             "source": "Furrows 25 to 40 mm apart, 3 to 7 mm wide and 40 to 120 mm long, joining in V shapes: measured on Poly Haven bark_brown_02",
-            "walls": { "amplitude": 0.007, "reach": 0.06, "hurst": 0.8 },
+            "walls": { "amplitude": 0.00269, "wavelength": 0.06, "hurst": 0.8 },
             "across": 0.045,
             "along": 0.2,
             "turn": 0.12,
@@ -25,7 +25,7 @@
         },
         "plated": {
             "source": "Plates 75 to 100 by 150 to 290 mm between fissures 25 to 60 mm wide: measured on Poly Haven pine_bark",
-            "walls": { "amplitude": 0.016, "reach": 0.11, "hurst": 0.8 },
+            "walls": { "amplitude": 0.00614, "wavelength": 0.11, "hurst": 0.8 },
             "across": 0.16,
             "along": 0.36,
             "turn": 0.2,
@@ -42,7 +42,7 @@
             "seed": 52
         },
         "corky": {
-            "walls": { "amplitude": 0.01, "reach": 0.08, "hurst": 0.8 },
+            "walls": { "amplitude": 0.00384, "wavelength": 0.08, "hurst": 0.8 },
             "across": 0.09,
             "along": 0.4,
             "turn": 0.2,
@@ -65,7 +65,7 @@
         },
         "stringy": {
             "source": "Ridges 60 to 110 mm apart that braid over 0.5 to 1 m: read off Poly Haven metasequoia_bark",
-            "walls": { "amplitude": 0.012, "reach": 0.25, "hurst": 0.8, "ductility": 0.6 },
+            "walls": { "amplitude": 0.0053, "wavelength": 0.25, "hurst": 0.8, "ductility": 0.6 },
             "across": 0.09,
             "along": 0.9,
             "turn": 0.05,
@@ -84,7 +84,7 @@
         },
         "corky_splits": {
             "source": "Splits 100 to 300 mm long, 200 to 300 mm apart: read off Poly Haven sakura_bark",
-            "walls": { "amplitude": 0.006, "reach": 0.09, "hurst": 0.7 },
+            "walls": { "amplitude": 0.00239, "wavelength": 0.09, "hurst": 0.7 },
             "across": 0.2,
             "along": 0.3,
             "turn": 0.08,
@@ -103,7 +103,7 @@
         },
         "flakes": {
             "source": "Flakes 30 to 65 mm wide: read off Poly Haven bark_platanus",
-            "walls": { "amplitude": 0.007, "reach": 0.05, "hurst": 0.6, "ductility": 0.7 },
+            "walls": { "amplitude": 0.00345, "wavelength": 0.05, "hurst": 0.6, "ductility": 0.7 },
             "across": 0.075,
             "along": 0.1,
             "turn": 0.5,
@@ -120,7 +120,7 @@
             "seed": 57
         },
         "shields": {
-            "walls": { "amplitude": 0.003, "reach": 0.02, "hurst": 0.6, "ductility": 0.5 },
+            "walls": { "amplitude": 0.00141, "wavelength": 0.02, "hurst": 0.6, "ductility": 0.5 },
             "across": 0.022,
             "along": 0.028,
             "turn": 0.4,
@@ -139,7 +139,7 @@
         },
         "diamond": {
             "source": "Authored: slits that open into diamonds under white paper and meet as plates at the foot",
-            "walls": { "amplitude": 0.008, "reach": 0.07, "hurst": 0.8 },
+            "walls": { "amplitude": 0.00307, "wavelength": 0.07, "hurst": 0.8 },
             "across": 0.065,
             "along": 0.2,
             "turn": 0.16,

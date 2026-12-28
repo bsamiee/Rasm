@@ -708,7 +708,7 @@
             "terrain": { "swell": { "amplitude": 0.003, "wavelength": 0.5, "hurst": 0.7, "ductility": 1.0 }, "strength": "dry_clay" },
             "cracks": {
                 "network": {
-                    "walls": { "amplitude": 0.02, "reach": 0.3, "hurst": 0.7, "ductility": 0.6 },
+                    "walls": { "amplitude": 0.00917, "wavelength": 0.3, "hurst": 0.7, "ductility": 0.6 },
                     "across": 1.04,
                     "along": 1.04,
                     "down": 0.16,
@@ -815,7 +815,7 @@
             "terrain": { "swell": { "amplitude": 0.0011, "wavelength": 0.8, "hurst": 0.6, "ductility": 1.0 }, "strength": "asphalt" },
             "cracks": {
                 "network": {
-                    "walls": { "amplitude": 0.022, "reach": 0.3, "hurst": 0.62, "ductility": 0.1 },
+                    "walls": { "amplitude": 0.00931, "wavelength": 0.3, "hurst": 0.62, "ductility": 0.1 },
                     "attitude": { "strike": 1.5708 },
                     "across": 0.26,
                     "along": 1.6,
@@ -932,7 +932,7 @@
             "base": "worn_asphalt",
             "cracks": {
                 "network": {
-                    "walls": { "amplitude": 0.012, "reach": 0.12, "hurst": 0.65, "ductility": 0.1 },
+                    "walls": { "amplitude": 0.005, "wavelength": 0.12, "hurst": 0.65, "ductility": 0.1 },
                     "across": 0.32,
                     "along": 0.32,
                     "turn": 0.9,
@@ -962,7 +962,7 @@
             "fines": { "seed": 106 },
             "cracks": {
                 "network": {
-                    "walls": { "amplitude": 0.02, "reach": 0.4, "hurst": 0.65, "ductility": 0.15 },
+                    "walls": { "amplitude": 0.00843, "wavelength": 0.4, "hurst": 0.65, "ductility": 0.15 },
                     "across": 1.8,
                     "along": 1.8,
                     "down": 0.04,
@@ -987,7 +987,7 @@
             "base": "worn_asphalt",
             "cracks": {
                 "network": {
-                    "walls": { "amplitude": 0.022, "reach": 0.3, "hurst": 0.62, "ductility": 0.1 },
+                    "walls": { "amplitude": 0.00931, "wavelength": 0.3, "hurst": 0.62, "ductility": 0.1 },
                     "attitude": { "strike": 1.5708 },
                     "across": 2.6,
                     "along": 6.0,
