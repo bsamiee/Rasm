@@ -86,14 +86,14 @@ public sealed record CodeView(string Source) : View.Component {
             .Where(static fold => fold.End.Value - fold.Start.Value > 1)
             .GroupBy(static fold => fold.Start.Value).Select(static group => (group.Key, group.Max(static fold => fold.End.Value)))));
         Option<int> seen = lines.Anchor || lines.Caret;
-        Folding folding = reader.Folded(folds, LineKey, Closed, seen, row => lines.Source.Reached(lines.Selection, row));
+        Folding folding = reader.Folded(folds, LineKey, Closed, seen, row => lines.Source.Reached(lines.TextSelection, row));
         Interaction.Choose rows = context.Remembered((lines.Source, folding.Closed),
             static given => new Interaction.Choose(Folding.Shown(given.Source.Count, given.Closed).Map(LineKey).Strict()));
         List list = lines.Choosing(rows, seen.Map(LineKey)).Listed(PhysicalAxis.Vertical, key => lines.LineOf(key).Map(at =>
             lines.Drawn(at, Numbered ? [Some(at)] : [], chevron: lines.Chevron(folding, at, at), after: reader.Hidden(folding, at))).IfNone(Empty));
         Func<Key, float> estimate = context.Remembered((lines.Source, Heights: lines.Heights(Numbered ? 1 : 0, 0f)),
             static given => new Func<Key, float>(key => key is Key.Ordinal { Index: var at } ? given.Heights(given.Source[(int)at]) : 0f));
-        return reader.Searched(lines.Scrolled(list with { Behavior = list.Behavior with { Lift = lines.Lift } }, estimate), reader.Found(lines.Source, lines.Selection));
+        return reader.Searched(lines.Scrolled(list with { Behavior = list.Behavior with { Lift = lines.Lift } }, estimate), reader.Found(lines.Source, lines.TextSelection));
     }
 }
 
@@ -109,7 +109,7 @@ internal sealed class CodeLines(CodeView view, BuildContext context, Reader read
     private readonly bool _glyphs = view.Marks.Exists(static mark => mark.Glyph.IsSome);
 
     internal SourceText Source { get; } = context.Remembered(view.Source, SourceText.Of);
-    internal Option<Bound<TextSelection>> Selection => selection;
+    internal Option<Bound<TextSelection>> TextSelection => selection;
     internal Option<int> Anchor => view.Anchor.Bind(LineOf);
     internal Option<int> Caret => selection.Bind(static bound => bound.Value).Filter(static held => held.Range.End > 0).Map(held => Source.PartAt(held.Focus));
     internal Lift Lift => Lift.Text(key => LineOf(key).Map(at => Source[at]));
@@ -137,7 +137,7 @@ internal sealed class CodeLines(CodeView view, BuildContext context, Reader read
         }) : []) + chevron;
         return new View.Flex(PhysicalAxis.Horizontal, [
             .. gutter.IsEmpty ? Seq<View>() : [new View.Flex(PhysicalAxis.Horizontal, gutter) {
-                Style = new(StyleRole.Gutter) { States = Interactions.Selection.Of(view.Chosen).Holds(CodeView.LineKey(at)) ? [StyleState.Chosen] : [] },
+                Style = new(StyleRole.Gutter) { States = Selection.Of(view.Chosen).Holds(CodeView.LineKey(at)) ? [StyleState.Chosen] : [] },
                 BoxSizing = new(Sizing.Content, Sizing.Fill) { Sticks = view.Wrap ? None : Some(PhysicalAxis.Horizontal) },
             }],
             Source.Selectable(new View.Text(reader.Written(source, Isolated(view.Tokens(at, source)), marks)) { Role = TypeRole.Code, MaxLines = view.Wrap ? None : Some(1) }, at, selection)
