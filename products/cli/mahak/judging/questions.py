@@ -14,13 +14,13 @@ import msgspec
 import numpy
 
 from rasm.mahak.comparisons.comparison import Comparison, mixed, Pair, Position, Role
-from rasm.mahak.rubric.attributes import Attribute, Discrimination, Severity, STEPS, tables
+from rasm.mahak.rubric.attributes import Attribute, Discrimination, Severity, GRADE_STEPS, rubric_tables
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import Codes, visited
 from rasm.mahak.views.frames import Frame, Side
 from rasm.mahak.views.lights import Light
-from rasm.mahak.views.matching import RUN, RUNS
-from rasm.mahak.views.shots import CROP, View, WHOLE
+from rasm.mahak.views.matching import CLIP_RUN, CLIP_RUNS
+from rasm.mahak.views.shots import CROP_SIZE, View, WHOLE_SIZE
 from rasm.rasters.files.images import write_codes
 from rasm.records.faults import Outcome
 from rasm.records.hashes import content_hash
@@ -56,7 +56,7 @@ class Defect(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 
     def moved(self, own: Frame, other: Frame, name: str, /) -> "Defect":
         """The same loss in another cut of its source, under the name of that picture."""
-        x, y = own.seen_in(other, self.x, self.y)
+        x, y = own.map_pixel_to(other, self.x, self.y)
         across = round(self.across * own.reduction / other.reduction)
         return copy.replace(self, picture=name, x=x, y=y, across=min(max(1, across), max(other.size)))
 
@@ -102,7 +102,7 @@ class Rating(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
         """The step of the scale at or below its grade and what its defects leave of it."""
         found = Counter(defect.severity for defect in self.defects)
         leaves = (severity.leaves[min(count, len(severity.leaves)) - 1] for severity, count in found.items())
-        return None if self.grade is None else STEPS[max(bisect(STEPS, min((self.grade, *leaves)) + 1e-9) - 1, 0)]
+        return None if self.grade is None else GRADE_STEPS[max(bisect(GRADE_STEPS, min((self.grade, *leaves)) + 1e-9) - 1, 0)]
 
 
 class Assessment(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -226,25 +226,25 @@ def questions(comparison: Comparison, /) -> tuple[Session, ...]:
     def conditions() -> Iterator[tuple[tuple[tuple[Frame, ...], ...], frozenset[Attribute]]]:
         """Gathers a whole with its crops, several places or maps of one view, or moments of one clip, adjacent ones for what changes from one to the next."""
         every = frozenset(Attribute)
-        for pairs in grouped(((pair[0].view, pair[0].view and pair[0].light, pair[0].setting), pair) for pair in comparison.views if not pair[0].moving).values():
-            held = grouped((pair[0].uncut, pair) for pair in pairs).values()
-            yield from ((tuple(sorted(group, key=lambda pair: pair[0].crop))[:RUN], every) for group in held if len(group) > 1)
-            yield from ((group, every) for group in batched((pair for pair, *others in held if not others), RUN))
-        for pairs in grouped((pair[0].track, pair) for pair in comparison.views if pair[0].moving).values():
+        for pairs in grouped(((pair[0].view, pair[0].view and pair[0].light, pair[0].setting), pair) for pair in comparison.views if not pair[0].is_clip).values():
+            held = grouped((pair[0].source_key, pair) for pair in pairs).values()
+            yield from ((tuple(sorted(group, key=lambda pair: pair[0].crop))[:CLIP_RUN], every) for group in held if len(group) > 1)
+            yield from ((group, every) for group in batched((pair for pair, *others in held if not others), CLIP_RUN))
+        for pairs in grouped((pair[0].track_key, pair) for pair in comparison.views if pair[0].is_clip).values():
             ordered = sorted(pairs, key=lambda pair: pair[-1].time)
-            first, moments = ordered[0][0], numpy.linspace(ordered[0][-1].time, ordered[-1][-1].time, RUN)
+            first, moments = ordered[0][0], numpy.linspace(ordered[0][-1].time, ordered[-1][-1].time, CLIP_RUN)
             yield tuple(dict.fromkeys(min(ordered, key=lambda pair: abs(pair[-1].time - at)) for at in moments)), every
-            starts = dict.fromkeys(round(float(at)) for at in numpy.linspace(0, len(ordered) - RUN, RUNS) if len(ordered) > RUN)
-            spots = comparison.draw(f"crops of {first.match}").integers(first.size, size=(RUNS, 2)).tolist()
+            starts = dict.fromkeys(round(float(at)) for at in numpy.linspace(0, len(ordered) - CLIP_RUN, CLIP_RUNS) if len(ordered) > CLIP_RUN)
+            spots = comparison.draw(f"crops of {first.match_label}").integers(first.size, size=(CLIP_RUNS, 2)).tolist()
             for start, (x, y) in zip(starts, spots, strict=False):
-                adjacent = tuple(tuple(frame.around(x, y) for frame in pair) for pair in ordered[start : start + RUN])
+                adjacent = tuple(tuple(frame.crop_around(x, y) for frame in pair) for pair in ordered[start : start + CLIP_RUN])
                 yield adjacent, frozenset((Attribute.VARIETY, Attribute.DETAIL, Attribute.MOTION))
 
     named = (
         "Say in one or two sentences what you see in this picture. Then name the physical substance with the most specific ordinary noun you can support, or write 'uncertain'. "
         "Last, give the center of the one place you would look at closer, in pixels from the top left."
     )
-    stills = (pair for pair in comparison.views if comparison.medium is Medium.MATERIAL and pair[0].plain)
+    stills = (pair for pair in comparison.views if comparison.medium is Medium.MATERIAL and pair[0].is_whole_still)
     neutral = min(stills, key=lambda pair: pair[0].view not in {None, View.ARM} or pair[0].light not in {"", Light.OVERCAST}, default=())
     held = tuple(conditions())
     shown = tuple(_rated(comparison, *condition) for condition in held)
@@ -260,19 +260,19 @@ def questions(comparison: Comparison, /) -> tuple[Session, ...]:
 def closer(comparison: Comparison, seen: Iterable[tuple[Session, Recognition]], /) -> tuple[Session, ...]:
     """Shows at full size, on both sides, the places a judge picked in wholes it saw reduced."""
     chosen = (
-        (pair, *own.seen_in(comparison.pictures[own.file], held.x, held.y))
+        (pair, *own.map_pixel_to(comparison.pictures[own.file], held.x, held.y))
         for session, held in seen
         for own in session.pictures.values()
         for pair in comparison.views
-        if max(pair[0].size) > WHOLE and any(own.file == frame.file for frame in pair)
+        if max(pair[0].size) > WHOLE_SIZE and any(own.file == frame.file for frame in pair)
     )
-    places = tuple(tuple(frame.around(x, y) for frame in pair) for pair, x, y in chosen)
+    places = tuple(tuple(frame.crop_around(x, y) for frame in pair) for pair, x, y in chosen)
     return (_rated(comparison, places, lead="closer "),) if places else ()
 
 
 def _rated(comparison: Comparison, pairs: tuple[tuple[Frame, ...], ...], among: frozenset[Attribute] = frozenset(Attribute), /, *, lead: str = "", again: bool = False) -> Session:
     """Asks for ratings of both sides of matched pictures, or of the only one, in what they show `among` some attributes, and in what the loss of a calibration takes from them. The candidate stands on a side drawn by what the question is about, and on the other where it comes `again`."""
-    about, positions = f"{lead}{' '.join(pair[0].match for pair in pairs)}", tuple(Position)[: len(pairs[0])]
+    about, positions = f"{lead}{' '.join(pair[0].match_label for pair in pairs)}", tuple(Position)[: len(pairs[0])]
     lost = frozenset[Attribute]() if comparison.anchor is None else comparison.anchor.attributes
     shown = among & lost.union(*(pair[0].attributes for pair in pairs))
     attributes = tuple(item for item in Attribute if item in shown)
@@ -281,7 +281,7 @@ def _rated(comparison: Comparison, pairs: tuple[tuple[Frame, ...], ...], among: 
     sides = "Left and right are two sources of one subject." if len(positions) > 1 else f"There is one source. Use {candidate} for every rating."
     return Session(
         form=Assessment,
-        question="\n\n".join((f"{sides} {_ASSESS}", "\n".join(("The numbers show:", *captions)), comparison.medium.context(attributes), tables(attributes))),
+        question="\n\n".join((f"{sides} {_ASSESS}", "\n".join(("The numbers show:", *captions)), comparison.medium.context(attributes), rubric_tables(attributes))),
         pictures={f"{position}-{nth}.webp": pair[position is not candidate].fitted for nth, pair in enumerate(pairs, 1) for position in positions},
         about=about,
         candidate=candidate,
@@ -294,7 +294,7 @@ def _rated(comparison: Comparison, pairs: tuple[tuple[Frame, ...], ...], among: 
 @cache
 def rubric(medium: Medium, /) -> str:
     """Identifies every word all assessments of a medium share, so that a judge's scale settled on other words stops counting."""
-    return content_hash(Session, _ASSESS, medium.context(), tables()).hex()
+    return content_hash(Session, _ASSESS, medium.context(), rubric_tables()).hex()
 
 
 # --- [REVEALED]
@@ -303,8 +303,8 @@ def rubric(medium: Medium, /) -> str:
 def diagnosis(comparison: Comparison, marked: tuple[Difference, ...], /) -> tuple[Session, ...]:
     """Shows a judge the most severe of its own marks at full size beside the reference, and nothing to one that marked nothing."""
     opposite = grouped((own.file, other) for own, other in comparison.matching.pairs)
-    shown = tuple((nth, held, comparison.pictures[held.defect.picture], max(CROP, round(1.5 * held.defect.across))) for nth, held in enumerate(marked[:RUN], 1))
-    pictures = {f"{side}-{nth}.webp": frame.around(held.defect.x, held.defect.y, size) for nth, held, own, size in shown for side, frame in zip(Side, (own, *opposite.get(own.file, ())), strict=False)}
+    shown = tuple((nth, held, comparison.pictures[held.defect.picture], max(CROP_SIZE, round(1.5 * held.defect.across))) for nth, held in enumerate(marked[:CLIP_RUN], 1))
+    pictures = {f"{side}-{nth}.webp": frame.crop_around(held.defect.x, held.defect.y, size) for nth, held, own, size in shown for side, frame in zip(Side, (own, *opposite.get(own.file, ())), strict=False)}
     names = tuple(f"{Side.CANDIDATE}-{nth}.webp" for nth, *_ in shown)
     marks = tuple(copy.replace(held, defect=held.defect.moved(own, pictures[name], name)) for name, (_, held, own, _) in zip(names, shown, strict=True))
     lines = (
@@ -330,7 +330,7 @@ def diagnosis(comparison: Comparison, marked: tuple[Difference, ...], /) -> tupl
         "\n".join(("The marks:", *lines)),
         "\n".join(("The numbers show:", *captions)),
         comparison.medium.context(attributes),
-        tables(attributes),
+        rubric_tables(attributes),
     )
     return (Session(form=Diagnosis, question="\n\n".join(question), pictures=pictures, marks=marks, captions=captions),) if marks else ()
 

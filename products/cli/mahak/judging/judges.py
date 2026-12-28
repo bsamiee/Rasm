@@ -26,9 +26,9 @@ from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait
 from rasm.cli.tasks import gathered
 from rasm.mahak.comparisons.comparison import Comparison, Role
 from rasm.mahak.judging.questions import Answer, Assessment, closer, Diagnosis, diagnosis, Difference, drawn, Preference, questions, Recognition, schema, Session, stated
-from rasm.mahak.rubric.attributes import Attribute, Discrimination, SCALE, Severity, STEPS
+from rasm.mahak.rubric.attributes import Attribute, Discrimination, GRADE_STEPS, SCALE, Severity
 from rasm.mahak.views.frames import Side
-from rasm.mahak.views.matching import RUN
+from rasm.mahak.views.matching import CLIP_RUN
 from rasm.records.faults import accumulated, completed, Fault, Faults, Outcome, Reason
 from rasm.records.files import atomic_write, read_bytes, RecordFile, remove_folder
 from rasm.records.hashes import content_hash
@@ -297,7 +297,7 @@ class Reader(Judge):
             },
             "attributes": {attribute.value: (attribute.label, attribute.question) for attribute in Attribute},
             "severities": {severity.value: severity.found for severity in Severity},
-            "grades": tuple((step, SCALE.get(step, "")) for step in reversed(STEPS)),
+            "grades": tuple((step, SCALE.get(step, "")) for step in reversed(GRADE_STEPS)),
         }).replace(b"<", b"\\u003c")
         rooms = completed(atomic_write(folder / room, partial(placed, session)) for room, session in self.shown.items() if not (folder / room).is_dir())
         return rooms.bind(lambda _: read_bytes(page)).bind(lambda html: atomic_write(folder / page.name, html.replace(b"{{study}}", data)))
@@ -392,7 +392,7 @@ class Judgment(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
             looked=bool(looked),
             fallen=tuple(
                 f"{mark.attribute.label} at {mark.defect.picture} x {mark.defect.x} y {mark.defect.y}: {mark.defect.loss}"
-                for mark in apart[:RUN]
+                for mark in apart[:CLIP_RUN]
                 if not any(mark.defect.touches(held.defect, comparison.pictures) for held in borne)
             ),
             usage=Usage(*map(sum, zip(*(msgspec.structs.astuple(held.usage) for held in heard), strict=True))),
@@ -459,7 +459,7 @@ async def _heard(comparison: Comparison, judge: Judge, session: Session, /) -> H
         return fitting.map(lambda answer: Heard(session=session, answer=answer, model=reply.model, usage=reply.usage)).map_error(partial(Fault.of, Reason.INVALID, reply.source))
 
     def kept(reply: Reply, /) -> Outcome[Heard]:
-        pictures = {name: (frame.file, frame.native) for name, frame in session.pictures.items()}
+        pictures = {name: (frame.file, frame.source_bounds) for name, frame in session.pictures.items()}
         return read(reply).bind(lambda held: record.write(copy.replace(reply, question=session.question, pictures=pictures)).map(lambda _: held))
 
     async with judge.turns[record.path.name]:

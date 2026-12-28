@@ -14,7 +14,7 @@ import msgspec
 
 from rasm.mahak.rubric.attributes import Attribute
 from rasm.mahak.rubric.media import Medium
-from rasm.mahak.views.frames import Factor, Frame, spanned
+from rasm.mahak.views.frames import Factor, Frame, width_range_text
 from rasm.rasters.files.clips import Clip
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Name, NonNegative, Positive
@@ -117,12 +117,12 @@ class Evidence(msgspec.Struct, frozen=True, kw_only=True):
         scanned = f" ({settings['resolution']} if a scanner wrote it)" if "resolution" in settings else ""
         views = ", ".join(dict.fromkeys("/".join(frame.names) for frame in held if frame.names))
         grounds = (
-            (sum(Factor.WIDTH in frame.unknown for frame in held if medium.scaled), f"of unknown width{scanned}"),
+            (sum(Factor.WIDTH in frame.unknown for frame in held if medium.uses_physical_scale), f"of unknown width{scanned}"),
             (sum(Factor.WIDTH in frame.estimated for frame in held), "with estimated width"),
         )
         parts = (
-            f"clip of {len(files)} pictures from {first.name}" if held[0].moving and not filmed else f"{kind} {first.name}{f' and {len(rest)} more' if rest else ''}",
-            spanned(held),
+            f"clip of {len(files)} pictures from {first.name}" if held[0].is_clip and not filmed else f"{kind} {first.name}{f' and {len(rest)} more' if rest else ''}",
+            width_range_text(held),
             *(ground if count == len(held) else f"{count} {ground}" for count, ground in grounds if count),
             views and f"showing {views}",
             settings.get("exposures"),

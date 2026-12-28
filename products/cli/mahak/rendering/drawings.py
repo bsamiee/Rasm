@@ -15,7 +15,7 @@ from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.sources import Provenance
 from rasm.mahak.views.frames import Factor, Frame
 from rasm.mahak.views.shots import Channel
-from rasm.mahak.views.windows import Window
+from rasm.mahak.views.regions import SurfaceRegion
 from rasm.records.faults import completed, keyed, Outcome
 from rasm.records.hashes import content_hash, file_hash
 from rasm.records.iterables import grouped
@@ -42,7 +42,7 @@ type Files = Mapping[str, bytes | Path]
 class Job(msgspec.Struct, frozen=True, kw_only=True):
     """One window a worker draws, each picture into the file its frame names as its `source`, of the surface its request forms, or of `maps` by the meters they span across, down and from their lowest height to their highest."""
 
-    window: Window
+    window: SurfaceRegion
     maps: tuple[float, float, float] | None = None
 
     def files(self, maps: Iterable[Path] = (), /) -> Files:
@@ -96,7 +96,7 @@ class Drawing(msgspec.Struct, frozen=True, kw_only=True):
     texel: float = 0.0
     estimated: frozenset[Factor] = frozenset()
 
-    def framed(self, _window: Window, frame: Frame, size: tuple[int, int], /) -> Frame:
+    def framed(self, _window: SurfaceRegion, frame: Frame, size: tuple[int, int], /) -> Frame:
         """States a drawn picture by the columns and rows it has."""
         return copy.replace(frame, columns=size[0], rows=size[1], estimated=self.estimated)
 
@@ -123,18 +123,18 @@ class Mapped(Drawing, frozen=True, kw_only=True):
         """Maps the set cannot show on their own, including heights without a scale."""
         return frozenset(channel for channel, name in self.plots if (channel is Channel.HEIGHT and self.relief == 0.0) or not any(file.holds(name) for file in self.textures.files.values()))
 
-    def cut(self, windows: Mapping[Path, Window], scratch: Path, /) -> Outcome[Mapping[Path, Files]]:
+    def cut(self, windows: Mapping[Path, SurfaceRegion], scratch: Path, /) -> Outcome[Mapping[Path, Files]]:
         """Cuts the area of each window out of every map, as fine as the window shows them and none enlarged."""
 
-        def texels(window: Window, /) -> int:
+        def texels(window: SurfaceRegion, /) -> int:
             """Counts those of the window along the longer side of the maps, which a repeating set covers a part of."""
-            return max(1, round(max(self.textures.covered(_area(window)) or window.across) / window.pitch))
+            return max(1, round(max(self.textures.covered(_area(window)) or window.size) / window.pitch))
 
         def parted(count: int, held: tuple[Path, ...], /) -> Outcome[tuple[tuple[Path, Files], ...]]:
             sets = self.textures.cut({scratch / folder.name: _area(windows[folder]) for folder in held}, texels=count)
 
             def beside(folder: Path, part: TextureSet, /) -> tuple[Path, Files]:
-                return folder, Job(window=windows[folder], maps=(*(part.size or windows[folder].across), self.relief)).files(part.files)
+                return folder, Job(window=windows[folder], maps=(*(part.size or windows[folder].size), self.relief)).files(part.files)
 
             return sets.map(lambda parts: tuple(map(beside, held, parts)))
 
@@ -142,12 +142,12 @@ class Mapped(Drawing, frozen=True, kw_only=True):
         return completed(starmap(parted, sized.items())).map(lambda groups: dict(chain.from_iterable(groups)))
 
     @override
-    def framed(self, window: Window, frame: Frame, size: tuple[int, int], /) -> Frame:
+    def framed(self, window: SurfaceRegion, frame: Frame, size: tuple[int, int], /) -> Frame:
         """States too where on the maps the picture lies and how many of their texels it holds."""
         drawn, held, (wide, high) = super().framed(window, frame, size), self.textures.window(_area(window)), self.textures.native
-        across, down = self.textures.size or window.across
+        across, down = self.textures.size or window.size
         sampled = round(min(size) * min(1.0, window.pitch / (self.texel or window.pitch)))
-        width = frame.width * held.width * across / wide / min(window.across[0], across)
+        width = frame.width * held.width * across / wide / min(window.size[0], across)
         placed = {} if frame.origin is None else {"origin": (held.left * across / wide, held.top * down / high), "width": width}
         return msgspec.structs.replace(drawn, sampled=sampled, **placed)
 
@@ -189,7 +189,7 @@ def opened(folder: Path, /) -> Outcome[Program | SurfaceLibrary]:
     return MaterialLibrary.open(path=folder / LIBRARY).bind(lambda library: Design.read(library, folder / "design.json")).bind(Design.program)
 
 
-def jobs(drawing: Drawing, windows: Mapping[Path, Window], scratch: Path, /) -> Outcome[Mapping[Path, Files]]:
+def jobs(drawing: Drawing, windows: Mapping[Path, SurfaceRegion], scratch: Path, /) -> Outcome[Mapping[Path, Files]]:
     """States the files a worker draws each window from, by the folder the window is for."""
     match drawing:
         case Mapped():
@@ -198,5 +198,5 @@ def jobs(drawing: Drawing, windows: Mapping[Path, Window], scratch: Path, /) -> 
             return Ok({folder: Job(window=window).files() for folder, window in windows.items()})
 
 
-def _area(window: Window, /) -> Area:
-    return Area(*window.origin, *window.across)
+def _area(window: SurfaceRegion, /) -> Area:
+    return Area(*window.origin, *window.size)

@@ -1,15 +1,15 @@
-"""The media a grade is given in, each with its judges, its views and what the ten attributes ask of it."""
+"""Graded media, their panel sizes, standard views, and attribute definitions."""
 
 from collections.abc import Iterable, Mapping
 from typing import Final
 
-from rasm.mahak.rubric.attributes import Attribute, table
+from rasm.mahak.rubric.attributes import Attribute, markdown_table
 from rasm.mahak.views.shots import View
 from rasm.records.structs import FieldEnum
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_INK: Final[Mapping[Attribute, str]] = {
+_PRINT_MEANINGS: Final[Mapping[Attribute, str]] = {
     Attribute.COLOR: "Inks, overprint and paper white",
     Attribute.RELIEF: "Ink film, bite, emboss, paper tooth",
     Attribute.SHINE: "Wet, matte and metal ink on paper",
@@ -21,13 +21,13 @@ _INK: Final[Mapping[Attribute, str]] = {
     Attribute.HISTORY: "Wear of plate, set-off, fade and fold",
     Attribute.BEAUTY: "Sheet one would frame",
 }
-_SHEETS: Final = (View.SHEET, View.HAND, View.LOUPE, View.MICROSCOPE, View.TILTED)
+_PRINT_VIEWS: Final = (View.SHEET, View.HAND, View.LOUPE, View.MICROSCOPE, View.TILTED)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Medium(FieldEnum):
-    """What a thing is graded as, with the judges a study of it takes, more where people agree less, and the views that make it complete."""
+    """Graded medium with its minimum panel size, standard views, and judge guidance."""
 
     MATERIAL = (
         "material",
@@ -90,8 +90,8 @@ class Medium(FieldEnum):
             Attribute.BEAUTY: "Timing and shape one wants to see again",
         },
     )
-    PRINT = "print", 3, _SHEETS, "Judge the ink, the stock and the press that joined them.", _INK
-    PATTERN = "pattern", 3, (View.REPEAT, *_SHEETS), "Judge the motif over its repeats, then as a print.", _INK
+    PRINT = "print", 3, _PRINT_VIEWS, "Judge the ink, the stock and the press that joined them.", _PRINT_MEANINGS
+    PATTERN = "pattern", 3, (View.REPEAT, *_PRINT_VIEWS), "Judge the motif over its repeats, then as a print.", _PRINT_MEANINGS
     INTERFACE = (
         "interface",
         3,
@@ -117,21 +117,21 @@ class Medium(FieldEnum):
     meanings: Mapping[Attribute, str]
 
     @property
-    def lit(self) -> bool:
-        """Whether a lamp and a camera of somebody's choice light and expose the thing, as a surface or a sheet. Films, screens, flames and scenes bring a light of their own, which is graded with them."""
+    def uses_controlled_lighting(self) -> bool:
+        """Whether lighting and exposure are controlled externally rather than part of the subject."""
         return self in {Medium.MATERIAL, Medium.PRINT, Medium.PATTERN}
 
     @property
-    def scaled(self) -> bool:
-        """Whether a thing has a size in meters by which its relief, variety and detail are judged, which the frame of a film, a scene or a screen leaves to whoever sees it."""
+    def uses_physical_scale(self) -> bool:
+        """Whether physical width in meters governs relief, variety, and detail coverage."""
         return self in {Medium.MATERIAL, Medium.EFFECT, Medium.PRINT, Medium.PATTERN}
 
     def context(self, attributes: Iterable[Attribute] = tuple(Attribute), /) -> str:
-        """Tells a judge what to look at in this medium, what some attributes mean in it and, on a surface, what the steps of each look like."""
+        """Judge prompt text describing this medium, its attribute meanings, and surface grade anchors."""
         asked = tuple(attributes)
         meant = (f"- {attribute.label}: {self.meanings[attribute]}" for attribute in asked if attribute in self.meanings)
         looks = (
-            f"{attribute.label}\n\n{table(('Grade', 'Picture'), ((f'{grade:g}', look) for grade, look in zip((5.0, 8.0, 9.0, 9.3, 9.5, 10.0), attribute.looks, strict=True)))}"
+            f"{attribute.label}\n\n{markdown_table(('Grade', 'Picture'), ((f'{grade:g}', look) for grade, look in zip((5.0, 8.0, 9.0, 9.3, 9.5, 10.0), attribute.looks, strict=True)))}"
             for attribute in asked
             if self in {Medium.MATERIAL, Medium.SCENE}
         )

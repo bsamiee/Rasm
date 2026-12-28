@@ -18,8 +18,8 @@ from rasm.lights.placement import place_rig, remove_rig
 from rasm.mahak.rendering.cameras import Camera
 from rasm.mahak.rendering.stages import NAMESPACE, square, staged, traced
 from rasm.mahak.views.frames import Frame
-from rasm.mahak.views.lights import housed
-from rasm.mahak.views.windows import Window
+from rasm.mahak.views.lights import locate_sky
+from rasm.mahak.views.regions import SurfaceRegion
 from rasm.nodes.expressions.values import Expr
 from rasm.rasters.color.colorimetry import Rgb
 from rasm.rasters.color.processors import GRAY
@@ -29,9 +29,9 @@ from rasm.textures.materials.illumination import Lamp
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def located(window: Window, folder: Path, /) -> Window:
+def located(window: SurfaceRegion, folder: Path, /) -> SurfaceRegion:
     """Finds the photographed skies of a window's pictures in a folder of this machine."""
-    return msgspec.structs.replace(window, frames=tuple(msgspec.structs.replace(frame, rig=housed(folder, frame.rig)) for frame in window.frames))
+    return msgspec.structs.replace(window, frames=tuple(msgspec.structs.replace(frame, rig=locate_sky(folder, frame.rig)) for frame in window.frames))
 
 
 def lit(scene: bpy.types.Scene, frame: Frame, /) -> tuple[Lamp, ...]:

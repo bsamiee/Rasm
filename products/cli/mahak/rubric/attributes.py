@@ -1,4 +1,4 @@
-"""The ten attributes a thing is graded for, the scale of a grade with what a defect or a told pair leaves of it, and the pairs a claim takes at least and at most beside the real thing, and in a contest with a made one."""
+"""The ten graded attributes, defect severities, discrimination levels, and scoring scale."""
 
 from collections.abc import Iterable, Mapping
 from typing import Final
@@ -7,9 +7,9 @@ from rasm.records.structs import FieldEnum
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-HALVES: Final = 9.0
-TRIALS: Final = 8
-CONTESTS: Final = 16
+HALF_STEP_LIMIT: Final = 9.0
+MAX_TRIALS: Final = 8
+CONTEST_PAIRS: Final = 16
 
 SCALE: Final[Mapping[float, str]] = {
     10.0: "Best photograph, or better",
@@ -25,13 +25,13 @@ SCALE: Final[Mapping[float, str]] = {
     2.0: "Placeholder with one trace of the attribute",
     1.0: "Attribute is absent, or its map is constant where the real one varies",
 }
-STEPS: Final = tuple(sorted(SCALE.keys() | {half / 2.0 for half in range(2, int(2.0 * HALVES))}))
+GRADE_STEPS: Final = tuple(sorted(SCALE.keys() | {half / 2.0 for half in range(2, int(2.0 * HALF_STEP_LIMIT))}))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Attribute(FieldEnum):
-    """One of the ten things a grade is given for, by its key, with the question it answers and what a surface looks like at 5, 8, 9, 9.3, 9.5 and 10."""
+    """One of the ten graded attributes, with its rubric question and anchors at 5, 8, 9, 9.3, 9.5, and 10."""
 
     COLOR = (
         "C",
@@ -159,15 +159,12 @@ class Attribute(FieldEnum):
 
     @property
     def label(self) -> str:
-        """Name of the attribute in words."""
+        """Display name of the attribute."""
         return self.name.replace("_", " ").capitalize()
 
 
 class Severity(FieldEnum):
-    """Size of a defect from the moment a judge finds it, with the highest grade one, two or three of them leave an attribute.
-
-    A defect counts once in each view it shows in.
-    """
+    """Defect severity from how soon a judge spots it, with score ceilings for 1, 2, or 3+ defects per view."""
 
     LARGE = "large", "From the whole picture, before any crop is open", (7.0, 6.0, 5.0)
     MEDIUM = "medium", "In a crop at 1:1, without enlarging", (9.0, 8.0)
@@ -178,7 +175,7 @@ class Severity(FieldEnum):
 
 
 class Discrimination(FieldEnum):
-    """When a judge told which side of a pair is real, with the highest grade of a thing told that way in most pairs."""
+    """How soon a judge identifies the real side of a pair, with the score ceiling when most pairs are told."""
 
     AT_ONCE = "at once", 6.0
     AFTER_A_LOOK = "after a look", 8.0
@@ -190,16 +187,16 @@ class Discrimination(FieldEnum):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def tables(attributes: Iterable[Attribute] = tuple(Attribute), /) -> str:
-    """Describes the questions of some attributes and the scoring scale without disclosing a target grade or assuming camera conditions."""
+def rubric_tables(attributes: Iterable[Attribute] = tuple(Attribute), /) -> str:
+    """Markdown tables for the requested attributes, defect severities, and scoring scale."""
     return "\n\n".join((
-        table(("Key", "Attribute", "Question it answers"), ((attribute.value, attribute.label, attribute.question) for attribute in attributes)),
-        table(("Defect", "Found", "Highest grade with one, two, three or more"), ((severity.value, severity.found, ", ".join(f"{grade:g}" for grade in severity.leaves)) for severity in Severity)),
-        table(("Grade", "Reads as"), ((f"{grade:g}", reading) for grade, reading in SCALE.items())),
-        f"Half steps are allowed below {HALVES:g}.",
+        markdown_table(("Key", "Attribute", "Question it answers"), ((attribute.value, attribute.label, attribute.question) for attribute in attributes)),
+        markdown_table(("Defect", "Found", "Highest grade with one, two, three or more"), ((severity.value, severity.found, ", ".join(f"{grade:g}" for grade in severity.leaves)) for severity in Severity)),
+        markdown_table(("Grade", "Reads as"), ((f"{grade:g}", reading) for grade, reading in SCALE.items())),
+        f"Half steps are allowed below {HALF_STEP_LIMIT:g}.",
     ))
 
 
-def table(head: tuple[str, ...], rows: Iterable[tuple[object, ...]], /) -> str:
-    """Writes rows under their heads for a reader of plain text."""
+def markdown_table(head: tuple[str, ...], rows: Iterable[tuple[object, ...]], /) -> str:
+    """Pipe-delimited Markdown table from column headings and rows."""
     return "\n".join(f"| {' | '.join(map(str, row))} |" for row in (head, (":-",) * len(head), *rows))

@@ -20,8 +20,8 @@ from rasm.mahak.rendering.drawings import Job, most_held, opened, Report
 from rasm.mahak.rendering.lighting import lit, located
 from rasm.mahak.rendering.stages import NAMESPACE, square, staged, traced
 from rasm.mahak.rendering.surfaces import coded, formed, plotted, scanned, Surface, TEXELS
+from rasm.mahak.views.regions import SurfaceRegion
 from rasm.mahak.views.shots import Form
-from rasm.mahak.views.windows import Window
 from rasm.materials.surfaces.fields import Medium, SurfaceFields
 from rasm.materials.surfaces.inputs import value_or
 from rasm.materials.surfaces.normals import uv_frame
@@ -46,13 +46,13 @@ RULING: Final = 0.01
 # --- [BODIES]
 
 
-def laid(surface: Surface, window: Window, maps: MaterialMaps, /) -> tuple[Body, Medium]:
+def laid(surface: Surface, window: SurfaceRegion, maps: MaterialMaps, /) -> tuple[Body, Medium]:
     """Lays a window on the object its pictures show, or on a panel that goes on past them unless they show the whole of it, and finds what light crosses inside."""
-    first, across = window.frames[0], window.across
+    first, across = window.frames[0], window.size
     whole = surface.body or (solid(across[0], first.thickness) if first.form is Form.OBJECT else None)
     crossed = Medium.of(maps, first.thickness if whole is None else whole.depth)
     medium = crossed if not crossed.dispersion or fringed(window, maps, crossed, whole) else msgspec.structs.replace(crossed, dispersion=0.0)
-    around = 0.0 if first.shot.whole else max(0.25 * max(across), 4.0 * medium.depth)
+    around = 0.0 if first.shot.sheet_repeats else max(0.25 * max(across), 4.0 * medium.depth)
     samples = (min(window.texels[0], 2 * CELLS), min(window.texels[1], 2 * CELLS)) if surface.tiled else surface.samples
     return whole or sheet(across, across if surface.tiled else surface.covered, samples, around, medium.depth), medium
 
@@ -65,7 +65,7 @@ def ruled(scene: bpy.types.Scene, span: float, depth: float, /) -> None:
     square(scene, "backdrop", 4.0 * span, Expr.of(bpy.types.ShaderNodeBsdfTranslucent, paper)).location = (0.0, 0.0, -depth)
 
 
-def fringed(window: Window, maps: MaterialMaps, medium: Medium, body: Body | None, /) -> bool:
+def fringed(window: SurfaceRegion, maps: MaterialMaps, medium: Medium, body: Body | None, /) -> bool:
     """Estimates whether red and blue part by a pixel across a pane and beyond a tilted face.
 
     The shift through the pane follows Snell's law. Beyond it, a wedge turns the ray by about the change of
@@ -122,7 +122,7 @@ def divided(surface: Surface, body: Body, maps: MaterialMaps, heights: Plane, ca
     return camera.parts(faced, points, most, (across, down))
 
 
-def pictured(surface: Surface, window: Window, out: Path, /) -> Report:
+def pictured(surface: Surface, window: SurfaceRegion, out: Path, /) -> Report:
     """Draws every lit picture of a window. Its parts share the whole relief, each shading at full resolution the area it sees."""
     first, scene = window.frames[0], staged(NAMESPACE)
     spent, memory, marks = defaultdict[str, float](float), dict[str, float](), [perf_counter()]
@@ -144,7 +144,7 @@ def pictured(surface: Surface, window: Window, out: Path, /) -> Report:
         if lifted is not None:
             unwrap(create_object(NAMESPACE, lifted, scene.collection))
     if first.backdrop is not None:
-        ruled(scene, max(window.across), first.backdrop + body.depth)
+        ruled(scene, max(window.size), first.backdrop + body.depth)
     ground, limits = medium.face(maps), [maps.surveyed.limits]
     behind = None if surface.back is None else medium.face(surface.back())
     if behind is not None:
@@ -177,7 +177,7 @@ def pictured(surface: Surface, window: Window, out: Path, /) -> Report:
             detail = layer(body, "near", *near(cells), illumination)
             layers["near"] = msgspec.structs.replace(detail, mesh_height=value_or(base.mesh_height, base.outermost))
         if behind is not None:
-            layers["back"] = layer(body, "back", behind, ((0.0, window.across[0]), (0.0, window.across[1])), illumination)
+            layers["back"] = layer(body, "back", behind, ((0.0, window.size[0]), (0.0, window.size[1])), illumination)
         dressed(body, medium, layers)
         passed("building")
 
@@ -211,7 +211,7 @@ def pictured(surface: Surface, window: Window, out: Path, /) -> Report:
     )
 
 
-def mapped(surface: Surface, window: Window, out: Path, /) -> Report:
+def mapped(surface: Surface, window: SurfaceRegion, out: Path, /) -> Report:
     """Shows the maps a window asks for as pictures, the plane behind each beside them."""
     planes = surface.planes()
     for channel, plane in planes.items():
@@ -231,7 +231,7 @@ def drawn(folder: Path, out: Path, /) -> Report:
         case None:
             surface = formed(unwrap(opened(built)), window)
         case spans:
-            surface = scanned(maps, spans, tiled=window.frames[0].shot.whole > 1)
+            surface = scanned(maps, spans, tiled=window.frames[0].shot.sheet_repeats > 1)
     channels = {frame.channel for frame in window.frames}
     plain = mapped(surface, window, out) if window.frames[0].crop or channels != {None} else Report()
     report = pictured(surface, window, out) if None in channels else Report()

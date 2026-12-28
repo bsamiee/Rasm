@@ -26,7 +26,7 @@ from rasm.mahak.subjects.sources import Evidence, Subject
 from rasm.mahak.views.frames import Conditions, Factor, Frame, Side
 from rasm.mahak.views.lights import Light
 from rasm.mahak.views.shots import View
-from rasm.mahak.views.windows import planned, Window
+from rasm.mahak.views.regions import plan_regions, SurfaceRegion
 from rasm.rasters.analysis.registration import Registration
 from rasm.records.faults import combined, completed, Fault, Outcome, Reason
 from rasm.records.iterables import grouped
@@ -39,13 +39,13 @@ class Prepared(msgspec.Struct, frozen=True, kw_only=True):
 
     comparison: Comparison
     captured: Mapping[Side, Evidence]
-    drawings: Mapping[tuple[Side, str], tuple[Drawing, tuple[Window, ...]]]
+    drawings: Mapping[tuple[Side, str], tuple[Drawing, tuple[SurfaceRegion, ...]]]
     described: Mapping[Side, str]
 
     async def drawn(self, machine: Callable[[], Awaitable[Outcome[Renderer]]], /) -> Outcome[Comparison]:
         """Has the windows left drawn by a machine opened for the first one, puts them in the place of planned pictures, exposes and measures both sides, and keeps the account."""
 
-        async def shown(drawing: Drawing, windows: tuple[Window, ...], /) -> Outcome[Evidence]:
+        async def shown(drawing: Drawing, windows: tuple[SurfaceRegion, ...], /) -> Outcome[Evidence]:
             return await (await machine()).abind(lambda renderer: renderer.drawn(drawing, windows))
 
         def kept(drawn: tuple[Evidence, ...], /) -> Outcome[Comparison]:
@@ -79,30 +79,30 @@ def framed_alike(comparison: Comparison, recorded: Mapping[Side, Evidence], /) -
     Returns:
         Both sides, recordings of other pictures and those that lie over each other already as they were, or the fault of a picture nothing reads.
     """
-    tracks = grouped(((own.uncut, other.uncut), (own, other)) for own, other in comparison.matching.pairs if not own.crop)
+    tracks = grouped(((own.source_key, other.source_key), (own, other)) for own, other in comparison.matching.pairs if not own.crop)
     chosen = tuple(pair for held in tracks.values() for pair in held[:: len(held) // 5 + 1])
-    whole = {(side, frame.uncut): frame.size for side, evidence in recorded.items() for frame, _ in evidence.frames}
+    whole = {(side, frame.source_key): frame.size for side, evidence in recorded.items() for frame, _ in evidence.frames}
 
     def parts(pairs: tuple[tuple[Frame, Frame], ...], found: Registration, /) -> Iterator[tuple[tuple[Side, tuple[object, ...]], tuple[int, int, int, int]]]:
         """Names what each side of a track keeps of all its pictures, by its left, top, width and height in pixels."""
-        left, top, width, height = numpy.array([frame.native for frame in pairs[0]]).T
+        left, top, width, height = numpy.array([frame.source_bounds for frame in pairs[0]]).T
         middles = numpy.stack((left + width / 2.0, top + height / 2.0), 1)
-        ends = (numpy.array(((0.0, 0.0), whole[frame.side, frame.uncut])) for frame in pairs[0])
+        ends = (numpy.array(((0.0, 0.0), whole[frame.side, frame.source_key])) for frame in pairs[0])
         spans = found.overlap(*((corners - middle) / across for corners, middle, across in zip(ends, middles, width, strict=True)))
         for frame, span, middle, across in zip(pairs[0], spans, middles, width, strict=True):
             x, y, right, down = map(int, numpy.rint(span * across + middle).flat)
-            yield (frame.side, frame.uncut), (x, y, right - x, down - y)
+            yield (frame.side, frame.source_key), (x, y, right - x, down - y)
 
     def cut(planes: tuple[NDArray[numpy.float64], ...], /) -> Mapping[Side, Evidence]:
-        laid = grouped(((own.uncut, other.uncut), Registration.of(*pair)) for (own, other), pair in zip(chosen, batched(planes, 2, strict=True), strict=True))
+        laid = grouped(((own.source_key, other.source_key), Registration.of(*pair)) for (own, other), pair in zip(chosen, batched(planes, 2, strict=True), strict=True))
         middle = {track: numpy.median([(held.scale, *held.shift, held.agreement) for held in found], 0).tolist() for track, found in laid.items()}
         found = {track: Registration(scale=scale, shift=(right, down), agreement=agreement) for track, (scale, right, down, agreement) in middle.items()}
         framed = {track: held for track, held in found.items() if held.agreement >= 0.6 and max(abs(held.scale - 1.0), *map(abs, held.shift)) > 0.005}
         kept = dict(chain.from_iterable(parts(tracks[track], held) for track, held in framed.items()))
 
         def shown(side: Side, frame: Frame, /) -> Frame:
-            x, y, across, down = kept.get((side, frame.uncut), (0, 0, *frame.size))
-            return frame if (across, down) == frame.size else frame.cut((x, y, across, down), (across, down))
+            x, y, across, down = kept.get((side, frame.source_key), (0, 0, *frame.size))
+            return frame if (across, down) == frame.size else frame.cropped((x, y, across, down), (across, down))
 
         return {side: copy.replace(own, frames=tuple((shown(side, frame), path) for frame, path in own.frames)) for side, own in recorded.items()}
 
@@ -129,15 +129,15 @@ def prepared(catalog: Catalog, subject: Subject, selection: Selection, /, *, stu
         absent = frozenset(channel for held in surfaces.values() for drawing in held.values() if isinstance(drawing, Mapped) for channel in drawing.absent)
         views, opposite = tuple(view for view in medium.views if view in (selection.view or View)), tuple(frame for evidence in captured.values() for frame, _ in evidence.frames)
 
-        def windows(side: Side, name: str, drawing: Drawing, piece: tuple[int, int], /) -> Iterator[Window]:
+        def windows(side: Side, name: str, drawing: Drawing, piece: tuple[int, int], /) -> Iterator[SurfaceRegion]:
             shown = (drawing, *(other for own, held in surfaces.items() if own is not side for other in held.values()))
             spans = tuple(zip(*(own.bounds for own in shown if own.bounds is not None), strict=True))
             bounds, texel = (min(spans[0]), min(spans[1])) if spans else None, max(own.texel for own in shown) if len(shown) > 1 else 0.0
-            asked = planned(side, views, selection.seed, lights=lights, bounds=bounds, texel=texel, thickness=crossed, pixels=selection.pixels, opposite=opposite, piece=piece)
+            asked = plan_regions(side, views, selection.seed, lights=lights, bounds=bounds, texel=texel, thickness=crossed, pixels=selection.pixels, opposite=opposite, piece=piece)
             for window in asked:
                 follows = named(drawing.name, drawing_code(), window)
                 frames = tuple(
-                    copy.replace(frame, source=f"{follows}-{frame.match}", specimen=frame.specimen if frame.crop else name or frame.specimen, estimated=drawing.estimated)
+                    copy.replace(frame, source=f"{follows}-{frame.match_label}", specimen=frame.specimen if frame.crop else name or frame.specimen, estimated=drawing.estimated)
                     for frame in window.frames
                     if frame.channel not in absent
                 )

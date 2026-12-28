@@ -15,7 +15,7 @@ from numpy.typing import NDArray
 from rasm.datablocks.objects import create_object
 from rasm.mahak.rendering.bodies import Box
 from rasm.mahak.views.frames import Frame
-from rasm.mahak.views.windows import Window
+from rasm.mahak.views.regions import SurfaceRegion
 from rasm.records.transactions import unwrap
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -35,9 +35,9 @@ class Camera(msgspec.Struct, frozen=True, kw_only=True):
     nearness: float
 
     @classmethod
-    def of(cls, frame: Frame, window: Window, /) -> Self:
+    def of(cls, frame: Frame, window: SurfaceRegion, /) -> Self:
         """Takes the camera of a picture, one without perspective where it states no distance."""
-        (wide, high), (right, down) = window.across, window.target
+        (wide, high), (right, down) = window.size, window.target
         return cls(
             size=(frame.columns, frame.rows),
             width=frame.width,

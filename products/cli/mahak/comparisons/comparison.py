@@ -13,14 +13,14 @@ from expression import Error, Ok
 import msgspec
 import numpy
 
-from rasm.mahak.rubric.attributes import CONTESTS, TRIALS
+from rasm.mahak.rubric.attributes import CONTEST_PAIRS, MAX_TRIALS
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import displayed, visited
 from rasm.mahak.subjects.sources import Anchor, Evidence, Provenance
 from rasm.mahak.views.frames import Factor, Frame, Side
 from rasm.mahak.views.lights import Light
-from rasm.mahak.views.matching import Coverage, cut_alike, Matching, shared, tracks, watched
-from rasm.mahak.views.shots import Channel, CROP, WHOLE
+from rasm.mahak.views.matching import align_frame_pair, Coverage, crop_view_alike, group_tracks, Matching, sample_clip_frames
+from rasm.mahak.views.shots import Channel, CROP_SIZE, WHOLE_SIZE
 from rasm.rasters.analysis.texture import Measure, relative_differences, Texture
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_eotf
 from rasm.records.faults import completed, Fault, keyed, Outcome, Reason
@@ -136,7 +136,7 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
     @cached_property
     def beside(self) -> tuple[str, ...]:
         """File pairs in the plan, omitting pairs of drawings."""
-        whole = {own.uncut: (own, other) for own, other in reversed(self.matching.pairs) if not own.crop}
+        whole = {own.source_key: (own, other) for own, other in reversed(self.matching.pairs) if not own.crop}
         return tuple(" beside ".join(self.called.get(frame.source, "a drawing") for frame in pair) for pair in reversed(whole.values()) if any(frame.source in self.called for frame in pair))
 
     @property
@@ -157,12 +157,12 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
     @property
     def claim(self) -> tuple[int, int]:
         """The fewest independent samples a claim takes, and the most test pairs that are shown for it."""
-        return (5, TRIALS) if self.opposite.route.recorded else (CONTESTS, CONTESTS)
+        return (5, MAX_TRIALS) if self.opposite.route.recorded else (CONTEST_PAIRS, CONTEST_PAIRS)
 
     @cached_property
     def views(self) -> tuple[tuple[Frame, ...], ...]:
         """Both sides of each view, each saying no more than is known of both, or one without a reference."""
-        return tuple((own.beside(other), other.beside(own)) for own, other in self.matching.pairs) or tuple((frame,) for frame in self.singles)
+        return tuple((own.masked_by(other), other.masked_by(own)) for own, other in self.matching.pairs) or tuple((frame,) for frame in self.singles)
 
     @cached_property
     def frames(self) -> tuple[Frame, ...]:
@@ -201,7 +201,7 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
         if doubled:
             return Error(Fault.of(Reason.INVALID, self.subject, f"{doubled} pictures share the view, light, place, setting and moment of another"))
         beside = Matching.of(frames, copy.replace(self, rasters=whole.rasters).called)
-        singles = () if Side.REFERENCE in sides else tuple((frame,) for track in tracks(frames) for frame in watched(track))
+        singles = () if Side.REFERENCE in sides else tuple((frame,) for track in group_tracks(frames) for frame in sample_clip_frames(track))
         held = copy.replace(
             self,
             matching=copy.replace(beside, pairs=_detailed(beside.pairs, self.seed)),
@@ -220,17 +220,17 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
         draw, real, alone = self.draw("trials"), self.opposite.route.recorded, self.anchor is None
         visible = tuple(pair for pair in squares or self.matching.pairs if pair[0].channel is None and pair[0].content != pair[1].content)
         distinct = tuple({pair[0].identity: pair for pair in {pair[1].identity: pair for pair in visible}.values()}.values())
-        shuffled = sorted(mixed(draw, distinct), key=lambda pair: not pair[0].crop or min(frame.resolution for frame in pair) < CROP)
+        shuffled = sorted(mixed(draw, distinct), key=lambda pair: not pair[0].crop or min(frame.resolution for frame in pair) < CROP_SIZE)
         samples = tuple(tuple(frame.specimen for frame in side) for side in zip(*shuffled, strict=True))
         ranked = sorted((max(side[:at].count(side[at]) for side in samples), at) for at in range(len(shuffled)))
         chosen = tuple(shuffled[at] for rank, at in ranked if alone or not rank)[: self.claim[1]]
         tests = tuple(both if draw.integers(2) else both[::-1] for both in starmap(partial(Pair.both, Role.TEST), chosen))
 
         photographs = tuple((view[-1],) for view in self.views if real and alone and view[-1].channel is None)
-        small = islice((view for view in uncropped(photographs) if view[0].plain), 2)
-        halves = tuple(part for view in small for part in cut_alike(view, self.seed, (3, CROP)))
+        small = islice((view for view in uncropped(photographs) if view[0].is_whole_still), 2)
+        halves = tuple(part for view in small for part in crop_view_alike(view, self.seed, (3, CROP_SIZE)))
         real_ones = combinations((frame for (frame,) in mixed(draw, (*photographs, *halves))), 2)
-        alike = (pair for pair in real_ones if (pair[0].names, bool(pair[0].gray)) == (pair[1].names, bool(pair[1].gray)) and not pair[0].differences(pair[1]) and shared(*pair) == pair)
+        alike = (pair for pair in real_ones if (pair[0].names, bool(pair[0].gray)) == (pair[1].names, bool(pair[1].gray)) and not pair[0].differences(pair[1]) and align_frame_pair(*pair) == pair)
         controls = (Pair(role=Role.REFERENCE, left=left.file, right=right.file) for left, right in islice(alike, 2))
         spoiled = chain.from_iterable(Pair.both(Role.DEGRADED, other, other) for _, other in chosen[:1] if alone)
 
@@ -241,13 +241,13 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
 
     def exposed(self) -> "Outcome[Comparison]":
         """Shows each made picture as bright as the reference beside it where a side leaves its exposure open, as a camera would have, and a clip as bright as all of its pictures together."""
-        unlit = tuple(pair for pair in self.matching.pairs if self.medium.lit and not pair[0].crop and pair[0].channel is None and Factor.EXPOSURE in pair[0].unknown | pair[1].unknown)
+        unlit = tuple(pair for pair in self.matching.pairs if self.medium.uses_controlled_lighting and not pair[0].crop and pair[0].channel is None and Factor.EXPOSURE in pair[0].unknown | pair[1].unknown)
         linear = srgb_eotf(numpy.arange(256) / 255.0)
 
         def shown(levels: tuple[float, ...], /) -> "Comparison":
-            tracks = grouped((own.uncut, light) for (own, _), light in zip(unlit, batched(levels, 2, strict=True), strict=True))
+            tracks = grouped((own.source_key, light) for (own, _), light in zip(unlit, batched(levels, 2, strict=True), strict=True))
             gains = {track: sum(real for _, real in held) / max(sum(made for made, _ in held), 1e-6) for track, held in tracks.items()}
-            pairs = tuple((copy.replace(own, gain=gains.get(own.uncut, 1.0)), other) for own, other in self.matching.pairs)
+            pairs = tuple((copy.replace(own, gain=gains.get(own.source_key, 1.0)), other) for own, other in self.matching.pairs)
             return copy.replace(self, matching=copy.replace(self.matching, pairs=pairs))
 
         frames = ((frame, self.source(frame)) for pair in unlit for frame in pair)
@@ -256,7 +256,7 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
     def measured(self) -> "Comparison":
         """Measures the textures of both sides over the flat crops they share, and over squares of pictures too small for crops. Black and white says nothing of a palette. What cannot be measured keeps nobody from judging, and is named among what is left out."""
         flat = tuple(pair for pair in self.matching.pairs if pair[0].channel is None and pair[0].pitch is not None and pair[0].light in {"", Light.OVERCAST, Light.SUN})
-        squares = (cut_alike(pair, self.seed, (4, CROP)) for pair in uncropped(flat))
+        squares = (crop_view_alike(pair, self.seed, (4, CROP_SIZE)) for pair in uncropped(flat))
         pairs = tuple(cut for cut in chain((pair for pair in flat if pair[0].crop), *squares) if min(frame.resolution for frame in cut) >= 64)
 
         def held(frame: Frame, /) -> Outcome[Texture]:
@@ -310,8 +310,8 @@ def mixed[T](draw: numpy.random.Generator, rows: tuple[T, ...], /) -> tuple[T, .
 def uncropped[P: tuple[Frame, ...]](views: Iterable[P], /) -> Iterator[P]:
     """Keeps the views no crop among them was cut from."""
     held = tuple(views)
-    cropped = {view[0].uncut for view in held if view[0].crop}
-    return (view for view in held if not view[0].crop and view[0].uncut not in cropped)
+    cropped = {view[0].source_key for view in held if view[0].crop}
+    return (view for view in held if not view[0].crop and view[0].source_key not in cropped)
 
 
 def _detailed[P: tuple[Frame, ...]](views: tuple[P, ...], seed: int, /) -> tuple[P, ...]:
@@ -319,8 +319,8 @@ def _detailed[P: tuple[Frame, ...]](views: tuple[P, ...], seed: int, /) -> tuple
 
     def cuts(view: P, /) -> Iterator[P]:
         columns, rows = view[0].size
-        halfway = ((2, math.isqrt(min(columns, rows) * CROP)),) if min(columns, rows) > 10 * CROP else ()
-        return cut_alike(view, seed, *halfway, (min(TRIALS, columns // CROP * (rows // CROP)), CROP))
+        halfway = ((2, math.isqrt(min(columns, rows) * CROP_SIZE)),) if min(columns, rows) > 10 * CROP_SIZE else ()
+        return crop_view_alike(view, seed, *halfway, (min(MAX_TRIALS, columns // CROP_SIZE * (rows // CROP_SIZE)), CROP_SIZE))
 
-    reduced = (view for view in uncropped(views) if view[0].plain and max(view[0].size) > WHOLE and min(view[0].size) >= CROP)
+    reduced = (view for view in uncropped(views) if view[0].is_whole_still and max(view[0].size) > WHOLE_SIZE and min(view[0].size) >= CROP_SIZE)
     return (*views, *chain.from_iterable(map(cuts, reduced)))

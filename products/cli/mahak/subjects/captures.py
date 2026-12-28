@@ -20,8 +20,8 @@ from numpy.typing import NDArray
 from rasm.lighting_design.rigs.skies import PhotographedSky
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.sources import Evidence, Lookup, Place, Provenance, Route, Subject
-from rasm.mahak.views.frames import Conditions, Factor, Frame, requested, Ruler, Side, STANDARD, taken_in
-from rasm.mahak.views.lights import Light, SKY, Standpoint, SunAngles
+from rasm.mahak.views.frames import Conditions, Factor, Frame, Ruler, Side, STANDARD_LIGHTS, standard_frames, view_conditions
+from rasm.mahak.views.lights import Light, SKY_PATTERN, Standpoint, SunAngles
 from rasm.mahak.views.shots import Channel, View
 from rasm.rasters.analysis.metering import gray_tint
 from rasm.rasters.files.clips import Clip, Crop, read_crops
@@ -65,7 +65,7 @@ class ListedShot(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     @override
     def __str__(self) -> str:
         lasts = f"{self.seconds:g} s long" if self.seconds is not None else ""
-        return f"{self.capture.file}: {', '.join(filter(None, (Frame.of(Side.CANDIDATE, self.capture, self.pixels).description, lasts)))}"
+        return f"{self.capture.file}: {', '.join(filter(None, (Frame.from_conditions(Side.CANDIDATE, self.capture, self.pixels).description, lasts)))}"
 
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -102,10 +102,10 @@ def shots(medium: Medium, /, *, thickness: PositiveFloat | None = None) -> tuple
     def listed(frame: Frame, /) -> ListedShot:
         silent = {*frame.unknown, "index", "time", "slope", "slowdown"}
         held = {name: value for name in Capture.__struct_fields__ if name not in silent and (value := getattr(frame, name, None)) is not None}
-        file = f"{copy.replace(frame, rate=0.0).match}.{'mov' if frame.moving else 'png'}"
+        file = f"{copy.replace(frame, rate=0.0).match_label}.{'mov' if frame.is_clip else 'png'}"
         return ListedShot(capture=msgspec.convert({**held, "file": file, "rig": frame.rig if frame.light else None}, Capture), pixels=(frame.columns, frame.rows), seconds=frame.shot.seconds or None)
 
-    return tuple(listed(frame) for frame in requested(Side.CANDIDATE, medium.views, thickness=thickness) if frame.index == 0)
+    return tuple(listed(frame) for frame in standard_frames(Side.CANDIDATE, medium.views, thickness=thickness) if frame.index == 0)
 
 
 def told(text: str, /) -> Outcome[Capture]:
@@ -128,7 +128,7 @@ def told(text: str, /) -> Outcome[Capture]:
                 return converted_value(SunAngles, said, dict(angles)).map(lambda sun: Capture(light=Light.SUN, sun=sun))
             case str() if word in WORDS:
                 return Ok(WORDS[word])
-            case str() if SKY.fullmatch(part.strip()) and not get_close_matches(word, WORDS, cutoff=0.8):
+            case str() if SKY_PATTERN.fullmatch(part.strip()) and not get_close_matches(word, WORDS, cutoff=0.8):
                 return Ok(Capture(light=part.strip()))
             case _:
                 return Error(
@@ -203,7 +203,7 @@ def spread(lookup: Lookup, folder: Path, row: Capture, apart: frozenset[Path], /
             whole = copy.replace(row, rate=rate, specimen=row.specimen.replace("*", found[0].stem))
             return tuple(copy.replace(whole, file=str(file), index=number - first) for file, number in zip(found, numbers, strict=True))
         case _:
-            names = {"-".join(condition.names): condition for condition in (*STANDARD, *(condition for view in views for condition in taken_in(view)))}
+            names = {"-".join(condition.names): condition for condition in (*STANDARD_LIGHTS, *(condition for view in views for condition in view_conditions(view)))}
             called = (names.get(re.sub(r"-(place)?\d+$", "", re.sub(r"[\s_]+", "-", file.stem.casefold())), Conditions()) for file in found)
             return tuple(copy.replace(layered(row, condition), file=str(file)) for file, condition in zip(found, called, strict=True))
 
@@ -222,13 +222,13 @@ def read(capture: Capture, folder: Path, cache: Path, /) -> Outcome[tuple[Captur
     def framed(header: Photograph | Clip, known: Capture, /) -> Outcome[tuple[Capture, tuple[Frame, ...], object]]:
         def begun(lit: Capture, digest: bytes, /) -> Outcome[tuple[Capture, tuple[Frame, ...], object]]:
             """White identifies exposure by value. An explicit unit white also distinguishes fixed exposure from automatic matching."""
-            frame = copy.replace(Frame.of(Side.REFERENCE, lit, header.size), source=digest.hex(), content=digest.hex())
+            frame = copy.replace(Frame.from_conditions(Side.REFERENCE, lit, header.size), source=digest.hex(), content=digest.hex())
             unit = capture.white if capture.white == (1.0, 1.0, 1.0) else None
             plain = msgspec.to_builtins(copy.replace(capture, file="*", light=frame.light, white=unit, specimen="", provenance=Provenance()), order="deterministic")
             said = plain, frame.white, tuple(sky.file for sky in (frame.rig.sky,) if isinstance(sky, PhotographedSky))
             return played(header, lit, frame).bind(partial(toned, lit)).map(lambda frames: (lit, frames, said))
 
-        return combined(known.lit(folder, cache), file_hash(Path(capture.file))).bind(begun)
+        return combined(known.resolve_lighting(folder, cache), file_hash(Path(capture.file))).bind(begun)
 
     def played(header: Photograph | Clip, held: Capture, frame: Frame, /) -> Outcome[tuple[Frame, ...]]:
         """Parts a clip into its pictures by the times the file has, a lone one staying the still it is."""
@@ -248,7 +248,7 @@ def read(capture: Capture, folder: Path, cache: Path, /) -> Outcome[tuple[Captur
         if not held.provenance.route.recorded:
             return Ok(frames)
         few = frames[:: len(frames) // 5 + 1]
-        parts = (Crop(path=Path(held.file), picture=frame.index, region=frame.native, size=(min(frame.columns, 512), min(frame.rows, 512))) for frame in few)
+        parts = (Crop(path=Path(held.file), picture=frame.index, region=frame.source_bounds, size=(min(frame.columns, 512), min(frame.rows, 512))) for frame in few)
         seen = read_crops(parts, lambda _, codes: Ok(codes.reshape(-1, 3)), clip=clip_of).map(lambda codes: gray_tint(numpy.concatenate(codes)))
         return seen.map(lambda gray: tuple(copy.replace(frame, gray=gray) for frame in frames))
 
@@ -272,13 +272,13 @@ def headed(held: Capture, file: Photograph | Clip, /) -> Capture:
         settings={**file.settings, **{name: text for holds, name, text in notes if holds}},
     )
     scanned = file.scanned if layered(held.provenance, origin).route is Route.SCAN else None
-    header = Capture(width=scanned, distance=file.focus, bias=file.bias if file.bracketed else None, standpoint=Standpoint.of(file), provenance=origin)
-    return layered(held, header).over(Conditions(width=file.width, estimated=frozenset({Factor.WIDTH})))
+    header = Capture(width=scanned, distance=file.focus, bias=file.bias if file.bracketed else None, standpoint=Standpoint.from_photograph(file), provenance=origin)
+    return layered(held, header).with_defaults(Conditions(width=file.width, estimated=frozenset({Factor.WIDTH})))
 
 
 def visited[T](frames: Iterable[tuple[Frame, Path]], use: Callable[[int, Codes], Outcome[T]], /) -> Outcome[tuple[T, ...]]:
     """Hands over what each frame shows of its source, at its size, in its light and without color where it is shown so, with its number, holding one picture at a time."""
-    parts = (Crop(path=source, picture=frame.index, region=frame.native, size=(frame.columns, frame.rows), gain=frame.gain, gray=frame.gray) for frame, source in frames)
+    parts = (Crop(path=source, picture=frame.index, region=frame.source_bounds, size=(frame.columns, frame.rows), gain=frame.gain, gray=frame.gray) for frame, source in frames)
     return read_crops(parts, use, clip=clip_of)
 
 

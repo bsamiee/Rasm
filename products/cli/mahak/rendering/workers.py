@@ -27,8 +27,8 @@ from rasm.cli.tasks import gathered
 from rasm.mahak.rendering.drawings import Drawing, Files, Job, jobs, most_held, Report
 from rasm.mahak.subjects.sources import Evidence
 from rasm.mahak.views.frames import Factor, Frame
-from rasm.mahak.views.lights import skies
-from rasm.mahak.views.windows import Window
+from rasm.mahak.views.lights import sky_files
+from rasm.mahak.views.regions import SurfaceRegion
 from rasm.records.faults import accumulated, combined, completed, Fault, Faults, Outcome, present, Reason
 from rasm.records.files import make_folder, move, RecordFile
 from rasm.records.hashes import content_hash
@@ -66,7 +66,7 @@ class Renderer(msgspec.Struct, frozen=True, kw_only=True):
         asked = cls(program=program, words=words, most=most, limiter=CapacityLimiter(side), folder=folder)
         return (await make_folder(folder).abind(lambda _: asked.sent({}, {}, {}))).map(lambda build: msgspec.structs.replace(asked, blender=build))
 
-    async def drawn(self, drawing: Drawing, windows: tuple[Window, ...], /) -> Outcome[Evidence]:
+    async def drawn(self, drawing: Drawing, windows: tuple[SurfaceRegion, ...], /) -> Outcome[Evidence]:
         """Draws the pictures no earlier run drew, asking again for the windows that are left while each try brings one and once more after one that brings none.
 
         Returns:
@@ -74,9 +74,9 @@ class Renderer(msgspec.Struct, frozen=True, kw_only=True):
         """
         arrived = dict[Path, Report]()
 
-        def named(window: Window, /) -> Iterator[tuple[Path, Window, Frame]]:
+        def named(window: SurfaceRegion, /) -> Iterator[tuple[Path, SurfaceRegion, Frame]]:
             """Names each picture by the ground it lies on and by all else its pixels follow from, whatever is drawn or said with it."""
-            ground = self.folder / "views" / content_hash(Window, drawing.name, copy.replace(window, frames=()), drawing_code(), self.blender).hex()
+            ground = self.folder / "views" / content_hash(SurfaceRegion, drawing.name, copy.replace(window, frames=()), drawing_code(), self.blender).hex()
             for frame in window.frames:
                 yield ground / content_hash(Frame, shown(frame)).hex(), window, frame
 
@@ -90,13 +90,13 @@ class Renderer(msgspec.Struct, frozen=True, kw_only=True):
             """States the files of the surface, and those of each window with the pictures it lacks, by the folder they go to."""
 
             def stated(held: Mapping[Path, tuple[Path, Report]], /) -> Outcome[tuple[Files, Mapping[Path, Files]]]:
-                work = dict[Path, Window]()
+                work = dict[Path, SurfaceRegion]()
                 for (ground, window), rows in grouped(((place.parent, window), (place.name, frame)) for place, window, frame in pictures if place not in held).items():
                     frames = {name: copy.replace(shown(frame), source=name) for name, frame in rows}
                     folder = ground / content_hash(Job, ground.name, tuple(frames)).hex()
                     if not (folder / REPORT).is_file():
                         work[folder] = copy.replace(window, frames=tuple(frames.values()))
-                seen = skies((frame.rig for window in work.values() for frame in window.frames), self.folder)
+                seen = sky_files((frame.rig for window in work.values() for frame in window.frames), self.folder)
                 return combined(seen, jobs(drawing, work, scratch)).map(lambda skies, work: ({**drawing.files, **skies}, work))
 
             return kept(place.parent for place, _, _ in pictures).bind(stated)
@@ -288,7 +288,7 @@ def kept(grounds: Iterable[Path], /) -> Outcome[Mapping[Path, tuple[Path, Report
     return completed(read(path.parent) for ground in dict.fromkeys(grounds) for path in ground.glob(f"*/{REPORT}")).map(lambda rows: dict(chain.from_iterable(rows)))
 
 
-def evidence(drawing: Drawing, pictures: Iterable[tuple[Path, Window, Frame]], held: Mapping[Path, tuple[Path, Report]], refused: Mapping[Path, str], /) -> Evidence:
+def evidence(drawing: Drawing, pictures: Iterable[tuple[Path, SurfaceRegion, Frame]], held: Mapping[Path, tuple[Path, Report]], refused: Mapping[Path, str], /) -> Evidence:
     """States the pictures of drawn windows with what drawing each found, and names those that are missing once for each reason."""
 
     def listed(values: Iterable[str], /) -> str:
@@ -297,7 +297,7 @@ def evidence(drawing: Drawing, pictures: Iterable[tuple[Path, Window, Frame]], h
     rows = tuple((place, window, frame, held.get(place)) for place, window, frame in pictures)
     drawn = tuple((window, frame, place.name, *found) for place, window, frame, found in rows if found is not None)
     reports = tuple(report for *_, report in drawn)
-    missing = grouped((refused.get(place.parent, ""), frame.match) for place, _, frame, found in rows if found is None)
+    missing = grouped((refused.get(place.parent, ""), frame.match_label) for place, _, frame, found in rows if found is None)
     origin, settings = drawing.provenance, grouped(chain.from_iterable(report.settings.items() for report in reports))
     earlier = {"source renderer": origin.renderer, "source transform": origin.output_transform}
     return Evidence(

@@ -20,13 +20,13 @@ from scipy import stats
 from rasm.mahak.comparisons.comparison import Compared, Comparison, Role
 from rasm.mahak.judging.judges import Judgment
 from rasm.mahak.judging.questions import Defect, Difference, rubric, stated
-from rasm.mahak.rubric.attributes import Attribute, Discrimination, HALVES
+from rasm.mahak.rubric.attributes import Attribute, Discrimination, HALF_STEP_LIMIT
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import Codes, displayed
 from rasm.mahak.subjects.sources import Anchor, Provenance
 from rasm.mahak.views.frames import Factor, Frame, Side
-from rasm.mahak.views.matching import RUN, worded
-from rasm.mahak.views.shots import CROP
+from rasm.mahak.views.matching import CLIP_RUN, format_attributes
+from rasm.mahak.views.shots import CROP_SIZE
 from rasm.rasters.files.images import write_codes
 from rasm.records.faults import accumulated, completed, Outcome
 from rasm.records.files import RecordFile
@@ -119,7 +119,7 @@ class Calibration(msgspec.Struct, frozen=True, kw_only=True):
         """Says why the scale does not yet cover what its judge gave in a study."""
         untested, original = judgment.candidate.keys() - self.attributes, self.center if judgment.original is None else judgment.original
         gaps = (
-            (untested, f"was never shown a known loss of {worded(untested)}"),
+            (untested, f"was never shown a known loss of {format_attributes(untested)}"),
             (abs(original - self.center) > self.reach, f"gives this recording {original:.1f} and the originals {self.center:.1f} ± {self.reach:.1f}"),
         )
         return (*self.doubts, *stated(gaps))
@@ -128,7 +128,7 @@ class Calibration(msgspec.Struct, frozen=True, kw_only=True):
     def __str__(self) -> str:
         return (
             f"{self.medium}  {' on '.join(dict.fromkeys((self.judge, self.model)))}  {'open' if self.doubts else 'settled'}  originals kept {self.kept}  plain losses withheld {self.withheld}  "
-            f"order {self.ordered}  originals {self.center:.2f} ± {self.reach:.2f}  tested on {worded(self.attributes)}"
+            f"order {self.ordered}  originals {self.center:.2f} ± {self.reach:.2f}  tested on {format_attributes(self.attributes)}"
         )
 
 
@@ -199,7 +199,7 @@ class Grade(Compared, frozen=True, kw_only=True, omit_defaults=True):
     @property
     def headline(self) -> str:
         """The number with what it covers and how sure it is."""
-        absent = worded(frozenset(Attribute) - self.attributes.keys())
+        absent = format_attributes(frozenset(Attribute) - self.attributes.keys())
         match self:
             case Grade(reasons={State.UNUSABLE: (_, *_)}):
                 return f"{self.subject}: unusable"
@@ -376,7 +376,7 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         moved = ((name, comparison.motion.get(name, 0.0) / limit) for name, limit in (("drift", 0.03), ("flicker", 0.01)))
         yield from (f"{name} {times:.1f} times its limit" for name, times in moved if times > 1.0)
         yield from chain(self.claims(), self.memory()) if comparison.anchor is None else ()
-        yield from stated(((score >= _PASS and surest <= HALVES, f"spread of the judges reaches {surest:.1f}"),))
+        yield from stated(((score >= _PASS and surest <= HALF_STEP_LIMIT, f"spread of the judges reaches {surest:.1f}"),))
 
     def claims(self) -> Iterator[str]:
         """States what a claim about a thing under study takes beside them."""
@@ -384,14 +384,14 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         real, settled, (untold, wanted) = comparison.opposite.route.recorded, comparison.coverage.settled, self.shares
         few = tuple(item for item in settled if judges >= least > len(self.given.get(item, ())))
         unopposed = tuple(item for item in settled if judges >= least > sum(item in judgment.reference for judgment in self.counted.values()))
-        apart = tuple(item for item, scores in self.given.items() if len(scores) == 2 and scores[1] - scores[0] > (0.5 if scores[1] < HALVES else 0.0))
+        apart = tuple(item for item, scores in self.given.items() if len(scores) == 2 and scores[1] - scores[0] > (0.5 if scores[1] < HALF_STEP_LIMIT else 0.0))
         yield from stated((
             (len(comparison.sources) > len(set(comparison.sources.values())), "two different things, as both sides hold the same pictures"),
             (judges < least, f"{least} independent judges, each a person or another model, and {judges} of them so far"),
-            (few, f"{least} grades for {worded(few)}, which the pictures show"),
-            (unopposed, f"{least} grades of the reference for {worded(unopposed)}"),
+            (few, f"{least} grades for {format_attributes(few)}, which the pictures show"),
+            (unopposed, f"{least} grades of the reference for {format_attributes(unopposed)}"),
             (real and controls < 2, f"two pairs of real pictures at one scale, and it has {controls}"),
-            (apart, f"judges who agree on {worded(apart)}"),
+            (apart, f"judges who agree on {format_attributes(apart)}"),
             (self.doubted, f"a reference no judge takes for made, as all do in {len(self.doubted)} of {controls} pairs of it"),
         ))
         yield from (f"{judge} {cause}" for judge in self.counted for cause in self.uncovered[judge])
@@ -438,7 +438,7 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def marked(views: tuple[Frame, ...], defect: Defect, target: Path, /) -> Outcome[Path]:
             """Writes the neighborhood of a defect with a ring around it, and the same place of the reference to its right."""
-            parts = tuple(frame.around(defect.x, defect.y, max(CROP // 2, 2 * defect.across + 32)) for frame in views)
+            parts = tuple(frame.crop_around(defect.x, defect.y, max(CROP_SIZE // 2, 2 * defect.across + 32)) for frame in views)
             place = defect.moved(views[0], parts[0], target.name)
 
             def beside(shown: tuple[Codes, ...], /) -> Codes:
@@ -467,7 +467,7 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             )
 
         worst = grouped((held.attribute, (judge, held)) for judge, held in found).values()
-        return tuple(starmap(located, chain.from_iterable(rows[:RUN] for rows in worst)))
+        return tuple(starmap(located, chain.from_iterable(rows[:CLIP_RUN] for rows in worst)))
 
     def grade(self, at: datetime, /) -> Grade:
         """Grades the comparison from blind ratings of all ten attributes and the verdict on likeness or preference."""

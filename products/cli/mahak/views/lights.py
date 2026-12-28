@@ -1,4 +1,4 @@
-"""The lights a thing is seen in: standard ones, suns and photographed skies."""
+"""Standard lighting presets, solar positions, and photographed skies."""
 
 from collections.abc import Iterable, Mapping
 from datetime import datetime
@@ -27,26 +27,26 @@ from rasm.records.structs import FieldEnum
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-SKY: Final = re.compile(r"([a-z]\w*|.+\.(?i:hdr|exr))(?::(-?\d{1,3}))?")
-"""A photographed sky by its name at Poly Haven or its file, and the degrees from the camera's side toward its right at which its brightest light stands."""
+SKY_PATTERN: Final = re.compile(r"([a-z]\w*|.+\.(?i:hdr|exr))(?::(-?\d{1,3}))?")
+"""Matches a Poly Haven sky name or HDR/EXR file with an optional azimuth angle in degrees."""
+
+_FAR_RIG: Final = functools.partial(Rig, distance=1000.0, meter=emitters.Angle(elevation=math.pi / 2.0), color_strength=1.0)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-_rig = functools.partial(Rig, distance=1000.0, meter=emitters.Angle(elevation=math.pi / 2.0), color_strength=1.0)
-
 
 class Light(FieldEnum):
-    """The lights a view is drawn in, their lamps so far off that they light all of a picture alike."""
+    """Standard lighting presets with distant emitters illuminating the field uniformly."""
 
-    OVERCAST = "overcast", _rig(illuminance=10_000.0, lights=(), sky=OvercastSky())
+    OVERCAST = "overcast", _FAR_RIG(illuminance=10_000.0, lights=(), sky=OvercastSky())
     SUN = "sun", Rig.daylight(math.pi / 4.0, azimuth=math.radians(150.0))
     DUSK = (
         "dusk",
-        _rig(illuminance=6.0, lights=(), sky=PhotographedSky(file="rosendal_park_sunset.hdr", sun=emitters.Angle(azimuth=math.radians(150.0)), bearing=math.radians(35.3), white_balance=5539.0)),
+        _FAR_RIG(illuminance=6.0, lights=(), sky=PhotographedSky(file="rosendal_park_sunset.hdr", sun=emitters.Angle(azimuth=math.radians(150.0)), bearing=math.radians(35.3), white_balance=5539.0)),
     )
     STUDIO = (
         "studio",
-        _rig(
+        _FAR_RIG(
             illuminance=2_000.0,
             lights=tuple(
                 emitters.Light(emitter=emitters.Area(edge=0.5), elevation=math.radians(height), azimuth=math.radians(side), size=math.radians(40.0), stops=math.log2(share), temperature=5000.0)
@@ -57,15 +57,15 @@ class Light(FieldEnum):
     )
     RAKING = (
         "raking",
-        _rig(illuminance=2_000.0, lights=(emitters.Light(emitter=emitters.Sun(), elevation=math.radians(10.0), azimuth=math.radians(-115.0), size=math.radians(2.0), temperature=5000.0),)),
+        _FAR_RIG(illuminance=2_000.0, lights=(emitters.Light(emitter=emitters.Sun(), elevation=math.radians(10.0), azimuth=math.radians(-115.0), size=math.radians(2.0), temperature=5000.0),)),
     )
-    TRANSMITTED = "transmitted", _rig(illuminance=2_000.0, lights=(emitters.Light(emitter=emitters.Sun(), elevation=-math.pi / 2.0, size=math.radians(120.0), temperature=5000.0),))
+    TRANSMITTED = "transmitted", _FAR_RIG(illuminance=2_000.0, lights=(emitters.Light(emitter=emitters.Sun(), elevation=-math.pi / 2.0, size=math.radians(120.0), temperature=5000.0),))
 
     rig: Rig
 
 
 class SunAngles(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid_unknown_fields=True):
-    """The sun in degrees, over the horizon and from the camera's side toward its right."""
+    """Solar elevation above the horizon and azimuth clockwise from behind the camera, in degrees."""
 
     elevation: Annotated[float, msgspec.Meta(ge=0.0, le=90.0)]
     azimuth: Finite
@@ -73,12 +73,12 @@ class SunAngles(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, f
 
     @property
     def rig(self) -> Rig:
-        """The day of that sun."""
+        """Daylight rig for these solar angles and haze."""
         return Rig.daylight(math.radians(self.elevation), azimuth=math.remainder(math.radians(self.azimuth), math.tau), haze=self.haze)
 
 
 class Standpoint(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid_unknown_fields=True):
-    """Where and when a photograph was taken, in degrees north and east, and the degrees its camera looked from true north toward east, `estimated` by a compass."""
+    """Camera geographic coordinates (degrees north/east), altitude (m), timestamp, and heading from true north."""
 
     latitude: Annotated[float, msgspec.Meta(ge=-90.0, le=90.0)]
     longitude: Annotated[float, msgspec.Meta(ge=-180.0, le=180.0)]
@@ -89,8 +89,8 @@ class Standpoint(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, 
     haze: Haze = CLEAR_HAZE
 
     @classmethod
-    def of(cls, photo: Photograph, /) -> "Standpoint | None":
-        """Reads a header that holds all of it."""
+    def from_photograph(cls, photo: Photograph, /) -> "Standpoint | None":
+        """Extracts geographic standpoint from EXIF when coordinates, timestamp, and heading are present."""
         match photo.place, photo.moment, photo.heading:
             case (latitude, longitude, altitude), datetime() as moment, float(heading):
                 return cls(latitude=math.degrees(latitude), longitude=math.degrees(longitude), altitude=altitude, moment=moment, heading=math.degrees(heading), estimated=True)
@@ -99,14 +99,12 @@ class Standpoint(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, 
 
     @property
     def rig(self) -> Outcome[Rig]:
-        """The day there and then, or the fault of a sun below the horizon."""
+        """Daylight rig at this location and time, failing if the sun lies below the horizon."""
         site = Site(latitude=math.radians(self.latitude), longitude=math.radians(self.longitude), altitude=self.altitude)
         return site.daylight(self.moment, heading=math.radians(self.heading), haze=self.haze)
 
 
-class Panorama(msgspec.Struct, frozen=True, omit_defaults=True):
-    """What Poly Haven states of a sky: the kelvin of its white, and the stops it holds, 12 where its sun is clipped."""
-
+class _Panorama(msgspec.Struct, frozen=True, omit_defaults=True):
     whitebalance: float | None = None
     evs_cap: float = math.inf
 
@@ -115,43 +113,43 @@ class Panorama(msgspec.Struct, frozen=True, omit_defaults=True):
 
 
 @functools.cache
-def sky(word: str, folder: Path, cache: Path, /) -> Outcome[tuple[str, Rig, bool]]:
-    """Reads the name a picture carries for a photographed sky, its rig, and whether nobody said where its brightest light stood, which then stands as that of `sun`."""
-    match SKY.fullmatch(word):
+def resolve_sky(spec: str, folder: Path, cache: Path, /) -> Outcome[tuple[str, Rig, bool]]:
+    """Resolves a sky name or HDR/EXR file into `(label, rig, azimuth_estimated)`."""
+    match SKY_PATTERN.fullmatch(spec):
         case None:
-            return Error(Fault.of(Reason.OUTSIDE, "light", word, member=f"{', '.join(Light)}, a name at Poly Haven or a file in HDR or EXR"))
+            return Error(Fault.of(Reason.OUTSIDE, "light", spec, member=f"{', '.join(Light)}, a name at Poly Haven or a file in HDR or EXR"))
         case found:
             name, side = found.groups()
     place, sun = folder / Path(name).expanduser(), emitters.Angle(azimuth=math.remainder(math.radians(float(side or 150.0)), math.tau))
 
-    def read(file: str, record: Panorama, /) -> Outcome[Rig]:
+    def read(file: str, record: _Panorama, /) -> Outcome[Rig]:
         config = PyOpenColorIO.Config.CreateFromBuiltinConfig("cg-config-latest")
         shown = PhotographedSky(file=str(cache / "skies" / file), sun=sun, white_balance=record.whitebalance)
         return Rig.photographed(shown, config, clipped=record.evs_cap <= 12.0)
 
-    kept = copied(place, cache) if place.suffix else Ok(f"{name}.hdr")
-    rig = kept.bind(lambda file: _fetched(Path(file).stem, cache).bind(functools.partial(read, file)))
-    return rig.map(lambda held: ("-".join(filter(None, (place.stem, side))), housed(Path(), held), side is None))
+    kept = cache_sky(place, cache) if place.suffix else Ok(f"{name}.hdr")
+    rig = kept.bind(lambda file: _fetch_panorama(Path(file).stem, cache).bind(functools.partial(read, file)))
+    return rig.map(lambda held: ("-".join(filter(None, (place.stem, side))), locate_sky(Path(), held), side is None))
 
 
-def copied(place: Path, cache: Path, /) -> Outcome[str]:
-    """Keeps a person's sky beside those of Poly Haven, named by its content."""
+def cache_sky(path: Path, cache: Path, /) -> Outcome[str]:
+    """Copies a local HDR/EXR sky into the cache by content hash and returns its cached filename."""
 
     def written(raw: bytes, /) -> Outcome[str]:
-        picture = cache / "skies" / f"{content_hash(PhotographedSky, raw).hex()}{place.suffix}"
+        picture = cache / "skies" / f"{content_hash(PhotographedSky, raw).hex()}{path.suffix}"
         return atomic_write(picture, raw).bind(lambda _: atomic_write(picture.with_suffix(".json"), b"{}")).map(lambda _: picture.name)
 
-    return read_bytes(place).bind(written)
+    return read_bytes(path).bind(written)
 
 
-def skies(rigs: Iterable[Rig], cache: Path, /) -> Outcome[Mapping[str, Path]]:
-    """Finds the pictures some rigs show, by the names a drawing machine reads them under."""
+def sky_files(rigs: Iterable[Rig], cache: Path, /) -> Outcome[Mapping[str, Path]]:
+    """Maps worker sky paths (`skies/<file>`) to cached local files for every photographed sky in `rigs`."""
     files = {rig.sky.file for rig in rigs if isinstance(rig.sky, PhotographedSky)}
-    return keyed((f"skies/{file}", _fetched(Path(file).stem, cache).map(lambda _, file=file: cache / "skies" / file)) for file in sorted(files))
+    return keyed((f"skies/{file}", _fetch_panorama(Path(file).stem, cache).map(lambda _, file=file: cache / "skies" / file)) for file in sorted(files))
 
 
-def housed(folder: Path, rig: Rig, /) -> Rig:
-    """Looks for the picture of a photographed sky in a folder."""
+def locate_sky(folder: Path, rig: Rig, /) -> Rig:
+    """Rewrites a photographed sky path on `rig` to live under `folder`."""
     match rig.sky:
         case PhotographedSky(file=file) as shown:
             return msgspec.structs.replace(rig, sky=msgspec.structs.replace(shown, file=str(folder / Path(file).name)))
@@ -159,24 +157,23 @@ def housed(folder: Path, rig: Rig, /) -> Rig:
             return rig
 
 
-def _fetched(name: str, cache: Path, /) -> Outcome[Panorama]:
-    """Reads what is stated of a kept sky, else fetches it. Its name is looked up here, in the list of all skies, so no word a person types leaves the machine."""
-    kept = RecordFile(path=cache / "skies" / f"{name}.json", decoder=msgspec.json.Decoder(Panorama))
-    listed = catch(msgspec.json.Decoder(dict[str, Panorama]).decode, exception=msgspec.DecodeError)
+def _fetch_panorama(name: str, cache: Path, /) -> Outcome[_Panorama]:
+    kept = RecordFile(path=cache / "skies" / f"{name}.json", decoder=msgspec.json.Decoder(_Panorama))
+    listed = catch(msgspec.json.Decoder(dict[str, _Panorama]).decode, exception=msgspec.DecodeError)
 
-    def asked(address: str, /) -> Outcome[bytes]:
+    def fetch(url: str, /) -> Outcome[bytes]:
         try:
-            with httpx2.Client(transport=httpx2.HTTPTransport(retries=3), timeout=60.0) as service:
-                return Ok(service.get(address).raise_for_status().content)
+            with httpx2.Client(transport=httpx2.HTTPTransport(retries=3), timeout=60.0) as client:
+                return Ok(client.get(url).raise_for_status().content)
         except httpx2.HTTPError as error:
-            return Error(Fault.of(Reason.UNREADABLE, address, error))
+            return Error(Fault.of(Reason.UNREADABLE, url, error))
 
-    def written(record: Panorama, /) -> Outcome[Panorama]:
-        picture = asked(f"https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/4k/{name}_4k.hdr").bind(functools.partial(atomic_write, kept.path.with_suffix(".hdr")))
+    def save(record: _Panorama, /) -> Outcome[_Panorama]:
+        picture = fetch(f"https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/4k/{name}_4k.hdr").bind(functools.partial(atomic_write, kept.path.with_suffix(".hdr")))
         return picture.bind(lambda _: kept.write(record)).map(lambda _: record)
 
-    def found(_missing: Faults, /) -> Outcome[Panorama]:
-        rows = asked("https://api.polyhaven.com/assets?t=hdris").bind(lambda raw: listed(raw).map_error(functools.partial(Fault.of, Reason.INVALID, "the list of Poly Haven")))
-        return rows.bind(lambda held: named(f"Poly Haven, beside the lights {', '.join(Light)},", name, held)).bind(written)
+    def lookup(_missing: Faults, /) -> Outcome[_Panorama]:
+        rows = fetch("https://api.polyhaven.com/assets?t=hdris").bind(lambda raw: listed(raw).map_error(functools.partial(Fault.of, Reason.INVALID, "the list of Poly Haven")))
+        return rows.bind(lambda held: named(f"Poly Haven, beside the lights {', '.join(Light)},", name, held)).bind(save)
 
-    return kept.read().or_else_with(found)
+    return kept.read().or_else_with(lookup)

@@ -63,7 +63,7 @@ class Selection:
 
     def lights(self, cache: Path, /) -> Outcome[tuple[Conditions, ...]]:
         """The lights to draw in, the standard ones where none is named, with each photographed sky fetched once into a cache."""
-        return completed(Conditions(light=word).lit(Path(), cache) for word in self.light or Light)
+        return completed(Conditions(light=word).resolve_lighting(Path(), cache) for word in self.light or Light)
 
 
 class Configured(Path):

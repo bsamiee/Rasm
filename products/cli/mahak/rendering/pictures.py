@@ -20,10 +20,10 @@ from rasm.mahak.rendering import workers
 from rasm.mahak.rendering.drawings import Drawing
 from rasm.mahak.rendering.settings import Machines, Selection, Sources
 from rasm.mahak.subjects.sources import Evidence, Subject
-from rasm.mahak.views.frames import Conditions, Frame, requested, Side, STANDARD
+from rasm.mahak.views.frames import Conditions, Frame, Side, STANDARD_LIGHTS, standard_frames
 from rasm.mahak.views.lights import Light
-from rasm.mahak.views.shots import STILL, View
-from rasm.mahak.views.windows import placed
+from rasm.mahak.views.regions import place_regions
+from rasm.mahak.views.shots import STILL_SIZE, View
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.files import copy_files
 from rasm.records.hashes import content_hash
@@ -71,15 +71,15 @@ class Piece(msgspec.Struct, frozen=True, kw_only=True):
         """Draws frames into a folder, windows of each view and width, and answers for all of them. A view too wide for the surface is drawn narrower, and a stated width is refused."""
         asked = tuple(map(self._fitting, frames))
         alike = grouped(((frame.view, frame.width), frame) for fitting in asked for frame in fitting.map(lambda frame: (frame,)).default_value(()))
-        windows = tuple(window for group in alike.values() for window in placed(group, seed, bounds=self.drawing.bounds))
+        windows = tuple(window for group in alike.values() for window in place_regions(group, seed, bounds=self.drawing.bounds))
 
         def kept(held: Evidence, /) -> Outcome[tuple[Outcome[Picture], ...]]:
-            files = {frame.match: (frame, path, folder / self.file(frame, path)) for frame, path in held.frames}
+            files = {frame.match_label: (frame, path, folder / self.file(frame, path)) for frame, path in held.frames}
 
             def picture(sought: Frame, /) -> Outcome[Picture]:
-                if sought.match not in files:
-                    return Error(Fault.of(Reason.ABSENT, self.subject, "; ".join(held.omitted) or None, member=f"picture {sought.match}"))
-                frame, _, file = files[sought.match]
+                if sought.match_label not in files:
+                    return Error(Fault.of(Reason.ABSENT, self.subject, "; ".join(held.omitted) or None, member=f"picture {sought.match_label}"))
+                frame, _, file = files[sought.match_label]
                 stated = partial(Picture, subject=self.subject, revision=self.drawing.provenance.revision, file=file, faults=held.faults)
                 return Ok(stated(view=frame.view, width=frame.width, light=frame.light, thickness=frame.thickness, backdrop=frame.backdrop))
 
@@ -90,7 +90,7 @@ class Piece(msgspec.Struct, frozen=True, kw_only=True):
 
     def _fitting(self, frame: Frame, /) -> Outcome[Frame]:
         match self.drawing.bounds:
-            case None if frame.shot.whole:
+            case None if frame.shot.sheet_repeats:
                 return Error(Fault.of(Reason.OUTSIDE, self.subject, frame.view, member="views of a stated width, as it has no end"))
             case (across, down) if frame.view is None and frame.width > min(across, down):
                 return Error(Fault.of(Reason.OUTSIDE, self.subject, f"{frame.width:g}", member=f"a width up to {min(across, down):g} m"))
@@ -139,10 +139,10 @@ async def draw(
         return
 
     def asked(lights: tuple[Conditions, ...], /) -> tuple[Frame, ...]:
-        above = lights if chosen.light else STANDARD[:1]
-        stills = (frame for frame in requested(Side.CANDIDATE, dict.fromkeys(chosen.view), lights, thickness=chosen.thickness) if frame.light and not frame.moving)
+        above = lights if chosen.light else STANDARD_LIGHTS[:1]
+        stills = (frame for frame in standard_frames(Side.CANDIDATE, dict.fromkeys(chosen.view), lights, thickness=chosen.thickness) if frame.light and not frame.is_clip)
         return (
-            *(framed(across, stated, pixels=chosen.pixels or STILL, thickness=chosen.thickness, backdrop=backdrop) for across, stated in product(dict.fromkeys(width), above)),
+            *(framed(across, stated, pixels=chosen.pixels or STILL_SIZE, thickness=chosen.thickness, backdrop=backdrop) for across, stated in product(dict.fromkeys(width), above)),
             *(copy.replace(frame, columns=chosen.pixels or frame.columns, rows=chosen.pixels or frame.rows) for frame in stills),
         )
 
@@ -170,7 +170,7 @@ def framed(across: float, stated: Conditions, /, *, pixels: int, thickness: floa
     slab, grid = (thickness, backdrop) if stated.light == Light.TRANSMITTED else (None, None)
     lengths = ((across, ""), (slab, "-thick"), (grid, "-to-grid"))
     setting = "-".join(f"{f'{meters:g}m' if meters >= 1.0 else f'{1000.0 * meters:g}mm'}{use}" for meters, use in lengths if meters is not None)
-    return Frame.of(Side.CANDIDATE, copy.replace(stated, setting=setting, width=across, thickness=slab, backdrop=grid), (pixels, pixels))
+    return Frame.from_conditions(Side.CANDIDATE, copy.replace(stated, setting=setting, width=across, thickness=slab, backdrop=grid), (pixels, pixels))
 
 
 def prepared(subject: Subject, /) -> Outcome[tuple[Piece, ...]]:

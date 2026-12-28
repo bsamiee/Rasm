@@ -12,7 +12,7 @@ from numpy.typing import NDArray
 
 from rasm.mahak.rendering.bodies import Body, Box, CELLS, Extent, solid
 from rasm.mahak.rendering.drawings import Mapped, Report
-from rasm.mahak.views import windows
+from rasm.mahak.views.regions import SurfaceRegion
 from rasm.mahak.views.shots import Channel, Form
 from rasm.materials.baking.positions import UnwrappedMesh
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_oetf, xyz_to_oklab
@@ -104,13 +104,13 @@ class Surface(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 # --- [SURFACES]
 
 
-def wrapped(former: Program, window: windows.Window, up: tuple[float, float, float], /) -> tuple[Body, Callable[[int, int], Raster]]:
+def wrapped(former: Program, window: SurfaceRegion, up: tuple[float, float, float], /) -> tuple[Body, Callable[[int, int], Raster]]:
     """Measures both faces of the mesh a window is laid on. A single drainage crosses its charts and every part of the picture.
 
     Returns:
         The body, and the surface over its front, 0, or its back, 1, by the texels of a side. Each reads what is known of the object at the spacing of its mesh.
     """
-    across = window.across[0]
+    across = window.size[0]
     body = solid(across, window.frames[0].thickness)
     chart = body.charted("object", ((0.0, across), (0.0, across)), separate=True)
     library = former.library.native.files[0].with_name("rasm-meshes")
@@ -143,7 +143,7 @@ def wrapped(former: Program, window: windows.Window, up: tuple[float, float, flo
     return body, raster
 
 
-def formed(former: SurfaceLibrary | Program, window: windows.Window, /) -> Surface:
+def formed(former: SurfaceLibrary | Program, window: SurfaceRegion, /) -> Surface:
     """Forms a surface at any place and pitch, so an area of it holds the texels the whole would."""
     (x, y), (columns, rows), first = window.origin, window.texels, window.frames[0]
     angle = math.radians(first.slope or 0.0)
@@ -158,8 +158,8 @@ def formed(former: SurfaceLibrary | Program, window: windows.Window, /) -> Surfa
         step = columns // size[0]
         if isinstance(former, Program) and (step * size[0], step * size[1]) == window.texels:
             return faced(unwrap(whole.maps(shading, reduction=step)))
-        pitch = max(window.across) / CELLS
-        wide, high = (max(1, round(span / pitch)) for span in window.across)
+        pitch = max(window.size) / CELLS
+        wide, high = (max(1, round(span / pitch)) for span in window.size)
         return faced(unwrap(raster(pitch, (high, wide)).maps(shading)))
 
     def moved() -> dict[str, float]:
@@ -185,11 +185,11 @@ def formed(former: SurfaceLibrary | Program, window: windows.Window, /) -> Surfa
         response=former.library.native.functions["material_lamp_response"] if isinstance(former, Program) else former.image.shading_lamp_response,
         back=back,
         shape=window.texels,
-        covered=window.across,
+        covered=window.size,
         plots={Channel.COLOR: "color", Channel.ROUGHNESS: "joined_roughness", Channel.HEIGHT: "coat_height"},
         baked=lambda area, names: unwrap(whole.maps(names, window=windowed(area))) if names else faced(unwrap(whole.maps(shading, window=windowed(area)))),
         coarse=rough,
-        found=lambda maps, limits: Report(faults=tuple(voids(maps, tuple(limits))), motion=moved() if first.moving and first.index in {None, 0} else {}),
+        found=lambda maps, limits: Report(faults=tuple(voids(maps, tuple(limits))), motion=moved() if first.is_clip and first.index in {None, 0} else {}),
     )
 
 
