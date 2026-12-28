@@ -57,12 +57,18 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
     constexpr float oxide = 1.6F;
     const Surface_location at = substrate.stock;
     const Heap_reach reach = toe.reach(0.0F);
-    const Heap heap = toes.laid(Heap{}, at, reach, 0U, [&](const Heaped& piece, const Dual<2> along, const Dual<2> across) { return toe.section(piece, along, across); });
+    const float2 heading = bearing(folds.direction);
+    const Surface_location sheet_flow = at.mapped([&](const float3 step) { return float3(step.xy * rotation(heading), 0.0F); }, 1.0F);
+    const auto carried = [&] { return rough<6U>(sheet_flow, float3(4.0F * lobe, lobe, lobe), swell.hurst, branch(seed, 1U), folds.wavelength); };
+    const Dual<2> stream = lobe * drag > 0.0F ? carried() : Dual<2>();
+    const Surface_location bed = at.moved(float3(-drag * heading, 0.0F), stream);
+    const Heap heap = toes.laid(Heap{}, bed, reach, 0U, [&](const Heaped& piece, const Dual<2> along, const Dual<2> across) {
+        return with<&Heaped_section::whole>(toe.section(piece, along, across), toes.draping == 0.0F);
+    });
     const uint count = heap.shown();
     const uint sheets = heap.sealed(count) ? 0U : 1U;
-    const float2 heading = bearing(folds.direction);
-    const Heaped sheet{.point = at.point.xy * rotation(heading), .heading = heading, .size = 1.0F};
-    const float hidden_toes = -expm1(-toes.unseen(at, reach));
+    const Heaped sheet{.point = sheet_flow.point.xy, .heading = heading, .size = 1.0F};
+    const float hidden_toes = -expm1(-toes.unseen(bed, reach));
     const auto skin_temperature = [&](const float hours) {
         constexpr float hourly = 515.0F;
         constexpr float decade = 268.0F;
@@ -76,14 +82,12 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
         constexpr float setting = 0.0779F;
         const bool spread = index < sheets;
         const Heaped piece = spread ? sheet : heap.pieces[count + sheets - 1U - index];
-        const Dual<2> along = piece.along(at);
-        const Dual<2> across = piece.across(at);
+        const Dual<2> along = piece.along(bed);
+        const Dual<2> across = piece.across(bed);
         const float renewed = metal::exp(-renewal * safe_div(piece.foot, toes.depth));
         const float hours = cooling * renewed / hour;
-        const auto sheet_flow = [&] { return at.mapped([&](const float3 step) { return float3(step.xy * rotation(heading), 0.0F); }, 1.0F); };
-        const Surface_location local = spread ? sheet_flow() : Surface_location::of({{{along, across, Dual<2>()}}}).shifted(apart * piece.drawn(4U).xyz);
-        const auto carried = [&] { return rough<6U>(local, float3(4.0F * lobe, lobe, lobe), swell.hurst, branch(seed, 1U), folds.wavelength); };
-        const Dual<2> streamed = spread ? (lobe * drag > 0.0F ? carried() : Dual<2>()) : max(1.0F - squared(across * (2.0F / (reach.width * piece.size))), 0.0F);
+        const Surface_location local = spread ? sheet_flow : Surface_location::of({{{along, across, Dual<2>()}}}).shifted(apart * piece.drawn(4U).xyz);
+        const Dual<2> streamed = spread ? stream : max(1.0F - squared(across * (2.0F / (reach.width * piece.size))), 0.0F);
         const Surface_location flow = local.moved(float3(-drag, 0.0F, 0.0F), streamed);
         const auto ropes =
             with<&material_crests::wavelength, &material_crests::direction, &material_crests::seed>(folds, folds.wavelength * metal::sqrt(renewed), 0.0F, branch(folds.seed, piece.name));
@@ -99,7 +103,8 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
         const Dual<2> gathered = buckle * safe_div(1.0F, ropes.height() * refolding);
         const Dual<2> roped = crest * ropes.height() * (1.0F + gathered) + buckle;
 
-        const auto chilled = with<&material_matrix::seed>(color.knots.count > 0U ? crust.colored(color(age * (1.0F + crest.value)).rgb) : crust, branch(crust.seed, piece.name));
+        const float exposed_age = age * metal::max(1.0F + gathered.value, 0.0F) * metal::max(1.0F + crest.value, 0.0F);
+        const auto chilled = with<&material_matrix::seed>(color.knots.count > 0U ? crust.colored(color(exposed_age).rgb) : crust, branch(crust.seed, piece.name));
         const auto skinned = [&](const Surface_state& plate) __attribute__((always_inline)) {
             const Surface_state skin = chilled(plate);
             return skin.with<&Surface_state::surface>(
@@ -138,7 +143,7 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
         const auto rested = [&]() __attribute__((always_inline)) {
             const Heaped_section shape = toe.section(piece, along, across);
             const Heaped_section lying = with<&Heaped_section::edge>(shape, shape.edge + toe.broken(piece, flow));
-            return piece.over(beneath, top, toes, lying, shape_coverage(lying.edge) * reach.seen(at));
+            return piece.over(beneath, top, toes, lying, shape_coverage(lying.edge) * reach.seen(bed));
         };
         return spread ? swelled() : rested();
     };
