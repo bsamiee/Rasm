@@ -197,9 +197,9 @@ struct Marking_shares {
     float within = 0.0F;
 
     friend auto operator+(const Marking_shares a, const Marking_shares b) -> Marking_shares {
-        const float marked = metal::max(a.marked, b.marked);
-        const float within = metal::max(a.within, b.within) * (1.0F - marked);
-        return {marked, metal::max(a.beside, b.beside) * (1.0F - marked - within), within};
+        const float covered = metal::max(a.marked, b.marked);
+        const float inside = metal::max(a.within, b.within) * (1.0F - covered);
+        return {covered, metal::max(a.beside, b.beside) * (1.0F - covered - inside), inside};
     }
 };
 
