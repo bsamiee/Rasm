@@ -8,7 +8,6 @@
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <span>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -255,8 +254,6 @@ public:
     auto memory() const -> const shading_texture_memory& { return memory_; }
 
     auto image() const -> const graphics::emulation::Image& { return image_; }
-
-    auto levels() const -> std::span<const graphics::emulation::Image_level> { return levels_; }
 
     auto view(std::size_t first, std::size_t count, std::optional<std::size_t> plane, const MTLTextureSwizzleChannels& channels) const -> std::shared_ptr<MTLTexture>;
 

@@ -9,6 +9,7 @@
 #include <functional>
 #include <memory>
 #include <numeric>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <type_traits>
@@ -97,6 +98,22 @@ Raster::Raster(const Raster_shape& shape)
         size.first = pixels_.view().subspan(offset, size.slice * size.depth).data();
         return size;
     });
+}
+
+auto selected_levels(const Image& image, std::size_t first, std::size_t count, std::optional<std::size_t> plane) -> std::vector<Image_level> {
+    const auto levels = data::outcomes::borrowed(image.level, image.levels);
+    const auto chosen = first < levels.size() && count <= levels.size() - first ? levels.subspan(first, count) : std::span<const Image_level>{};
+    const auto sliced = [&](std::size_t at) {
+        const auto slice = [at](Image_level level) {
+#pragma clang unsafe_buffer_usage begin
+            level.first = static_cast<std::byte*>(level.first) + at * level.slice;
+#pragma clang unsafe_buffer_usage end
+            level.depth = 1U;
+            return level;
+        };
+        return !chosen.empty() && at < chosen.back().depth ? chosen | std::views::transform(slice) | std::ranges::to<std::vector>() : std::vector<Image_level>{};
+    };
+    return plane ? sliced(*plane) : std::vector<Image_level>{std::from_range, chosen};
 }
 
 auto smaller_levels(const Image& picture, bool volume) -> std::unique_ptr<const Raster> {

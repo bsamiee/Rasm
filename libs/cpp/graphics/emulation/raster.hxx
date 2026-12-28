@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -43,6 +44,8 @@ private:
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto selected_levels(const Image& image, std::size_t first, std::size_t count, std::optional<std::size_t> plane) -> std::vector<Image_level>;
 
 auto smaller_levels(const Image& picture, bool volume) -> std::unique_ptr<const Raster>;
 

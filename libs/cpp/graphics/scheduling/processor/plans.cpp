@@ -35,7 +35,7 @@ struct Held {
 };
 
 struct View {
-    emulation::Image_level level;
+    std::vector<emulation::Image_level> levels;
     emulation::Image image;
 };
 
@@ -55,16 +55,6 @@ auto stored(Storage& storage, const scheduling_resource& resource) -> Held {
     return resource.kind == scheduling_resource_kind_buffer ? buffer() : image();
 }
 
-auto view_of(const emulation::Image& whole, const scheduling_argument& argument) -> View {
-    const auto at = argument.level > 0U ? argument.level - 1U : 0U;
-    auto level = borrowed(whole.level, whole.levels)[at];
-#pragma clang unsafe_buffer_usage begin
-    level.first = static_cast<std::byte*>(level.first) + (argument.plane > 0U ? argument.plane - 1U : 0U) * level.slice;
-#pragma clang unsafe_buffer_usage end
-    level.depth = argument.plane > 0U ? 1U : level.depth;
-    return {.level = level, .image = {.levels = 1U, .lanes = whole.lanes, .scalar = whole.scalar}};
-}
-
 // --- [PASSES]
 
 struct Pass_storage {
@@ -72,41 +62,41 @@ struct Pass_storage {
     std::deque<View> views{};
     std::deque<std::vector<std::byte>> records{};
 
-    auto bind(const scheduling_argument& argument, std::span<const Held> held) -> void {
+    auto bind(const scheduling_argument& argument, std::span<const Held> held) -> bool {
         const auto resource = argument.resource > 0U ? held[argument.resource - 1U] : Held{};
-        const auto viewed = [&](const emulation::Image& whole) -> const emulation::Image& {
-            auto& view = views.emplace_back(view_of(whole, argument));
-            view.image.level = &view.level;
-            return view.image;
+        const auto viewed = [&](const emulation::Image& whole)->const emulation::Image* _Nullable {
+            const auto plane = argument.plane > 0U ? std::optional<std::size_t>{argument.plane - 1U} : std::nullopt;
+            auto& view = views.emplace_back(emulation::selected_levels(whole, argument.level > 0U ? argument.level - 1U : 0U, argument.level > 0U ? 1U : whole.levels, plane), whole);
+            view.image.level = view.levels.data();
+            view.image.levels = static_cast<std::uint32_t>(view.levels.size());
+            return view.levels.empty() ? nullptr : &view.image;
         };
         const bool whole = resource.image == nullptr || (argument.level == 0U && argument.plane == 0U);
-        const auto* image = whole ? resource.image : &viewed(*resource.image);
-        const auto record = [&] {
+        const auto* image = whole ? resource.image : viewed(*resource.image);
+        switch (argument.kind) {
+        case scheduling_argument_kind_texture:
+            bindings.textures[argument.slot] = image;
+            return whole || image != nullptr;
+        case scheduling_argument_kind_buffer:
+            bindings.buffers[argument.slot] = resource.buffer.empty() ? resource.buffer.data() : resource.buffer.subspan(argument.offset).data();
+            return true;
+        case scheduling_argument_kind_record: {
             auto& held_record = records.emplace_back(argument.size);
             std::ranges::copy(borrowed(static_cast<const std::byte*>(argument.bytes), argument.size), held_record.begin());
             bindings.buffers[argument.slot] = held_record.data();
-        };
-        const auto name = [&] {
+            return true;
+        }
+        case scheduling_argument_kind_handle: {
             const std::array handle{image};
             const auto target = borrowed(static_cast<std::byte*>(bindings.buffers[argument.slot]), argument.offset + sizeof(handle));
             std::ranges::copy(std::as_bytes(std::span{handle}), target.subspan(argument.offset).begin());
-        };
-        const auto act = [&]() -> std::function<void()> {
-            switch (argument.kind) {
-            case scheduling_argument_kind_texture:
-                return [&] { bindings.textures[argument.slot] = image; };
-            case scheduling_argument_kind_buffer:
-                return [&] { bindings.buffers[argument.slot] = resource.buffer.empty() ? resource.buffer.data() : resource.buffer.subspan(argument.offset).data(); };
-            case scheduling_argument_kind_record:
-                return record;
-            case scheduling_argument_kind_handle:
-                return name;
-            case scheduling_argument_kind_memory:
-                return [&] { bindings.memory[argument.slot] = argument.size; };
-            }
-            __builtin_verbose_trap("scheduling_argument_kind", "an argument is of no kind a case names");
-        };
-        act()();
+            return whole || image != nullptr;
+        }
+        case scheduling_argument_kind_memory:
+            bindings.memory[argument.slot] = argument.size;
+            return true;
+        }
+        __builtin_verbose_trap("scheduling_argument_kind", "an argument is of no kind a case names");
     }
 };
 
@@ -125,8 +115,8 @@ auto formed(const scheduling_pass& pass, std::span<const Held> held, std::uint32
         auto& bindings = storage.bindings;
         const auto arguments = borrowed(pass.arguments, pass.argument_count);
         const auto named = [](const scheduling_argument& argument) static { return argument.kind == scheduling_argument_kind_handle; };
-        std::ranges::for_each(arguments | std::views::filter(std::not_fn(named)), [&](const scheduling_argument& argument) { storage.bind(argument, held); });
-        std::ranges::for_each(arguments | std::views::filter(named), [&](const scheduling_argument& argument) { storage.bind(argument, held); });
+        const auto bind = [&](const scheduling_argument& argument) { return storage.bind(argument, held); };
+        const bool bound = std::ranges::all_of(arguments | std::views::filter(std::not_fn(named)), bind) && std::ranges::all_of(arguments | std::views::filter(named), bind);
         std::ranges::for_each(borrowed(pass.constants, pass.constant_count), [&](const scheduling_constant& constant) { bindings.state(constant.index, constant.value); });
         const bool decided = pass.group[0] == 0U;
         const std::array<std::uint32_t, 3U> lanes{pass.unit == scheduling_unit_simdgroups ? bindings.lanes : 1U, 1U, 1U};
@@ -142,8 +132,9 @@ auto formed(const scheduling_pass& pass, std::span<const Held> held, std::uint32
         const auto grid = pass.counted > 0U ? counted() : std::to_array(pass.grid);
         const bool groups = pass.unit != scheduling_unit_threads;
         std::ranges::transform(grid, bindings.group, bindings.grid.begin(), [groups](std::uint32_t count, std::uint32_t threads) { return groups ? count * threads : count; });
-        return emulation::dispatch(executable, bindings, workers) ? std::expected<void, std::string>{}
-                                                                  : std::unexpected{std::format("{} ends some threads of a group while the others wait at its threadgroup_barrier", pass.function)};
+        return !bound                                               ? std::unexpected{std::format("{} names a mip level or plane outside its texture", pass.function)}
+               : emulation::dispatch(executable, bindings, workers) ? std::expected<void, std::string>{}
+                                                                    : std::unexpected{std::format("{} ends some threads of a group while the others wait at its threadgroup_barrier", pass.function)};
     };
     return kernel && refusal.empty() ? run_pass(*kernel) : std::unexpected{std::move(refusal)};
 }

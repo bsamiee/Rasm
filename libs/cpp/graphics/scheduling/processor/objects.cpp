@@ -146,16 +146,8 @@ auto MTLTexture::gpuResourceID() -> MTLResourceID {
 }
 
 auto MTLTexture::view(std::size_t first, std::size_t count, std::optional<std::size_t> plane, const MTLTextureSwizzleChannels& channels) const -> std::shared_ptr<MTLTexture> {
+    auto chosen = graphics::emulation::selected_levels(image_, first, count, plane);
     const auto make = [&] {
-        std::vector<Image_level> chosen{std::from_range, levels().subspan(first, count)};
-        std::ranges::for_each(plane, [&](std::size_t at) {
-            std::ranges::for_each(chosen, [at](Image_level& held) {
-#pragma clang unsafe_buffer_usage begin
-                held.first = static_cast<std::byte*>(held.first) + at * held.slice;
-#pragma clang unsafe_buffer_usage end
-                held.depth = 1U;
-            });
-        });
         const auto& [red, green, blue, alpha] = channels;
         auto memory = memory_;
         const auto& level = chosen.front();
@@ -169,8 +161,7 @@ auto MTLTexture::view(std::size_t first, std::size_t count, std::optional<std::s
         const auto lane = [&](MTLTextureSwizzle stated) { return lane_of(stated, image_.swizzle); };
         return std::make_shared<MTLTexture>(memory, std::move(chosen), kept_, std::array{lane(red), lane(green), lane(blue), lane(alpha)});
     };
-    const bool valid = first < levels_.size() && count > 0U && count <= levels_.size() - first && (!plane || *plane < levels_[first + count - 1U].depth);
-    return valid ? make() : nullptr;
+    return chosen.empty() ? nullptr : make();
 }
 
 auto registered(std::shared_ptr<MTLTexture> made) -> std::shared_ptr<MTLTexture> {
