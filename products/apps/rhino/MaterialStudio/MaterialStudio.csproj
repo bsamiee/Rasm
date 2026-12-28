@@ -19,6 +19,7 @@
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
         <PackageReference Include="NetTopologySuite" />
+        <PackageReference Include="NodaTime" />
         <PackageReference Include="SkiaSharp" />
         <PackageReference Include="UnitsNet" />
         <PackageReference Include="Wacton.Unicolour" />

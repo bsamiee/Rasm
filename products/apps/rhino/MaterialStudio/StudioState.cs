@@ -1,3 +1,4 @@
+using MaterialStudio.Library;
 using MaterialStudio.Surfaces;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -59,12 +60,12 @@ internal sealed record Workbench {
     public Option<Subject> Rival { get; init; }
     public bool ShowsRival { get; init; }
     public Option<Subject> Tried { get; init; }
+    public Option<Subject> Hovered { get; init; }
     public Option<MaterialTarget> Beside { get; init; }
     public bool Original { get; init; }
     public Option<Reach> Reach { get; init; }
     public bool ReplacesFaces { get; init; }
-    public bool SelectionOnly { get; init; }
-    public UnitsNet.Length TileWidth { get; init; } = UnitsNet.Length.FromMeters(1d);
+    public GalleryPosition Gallery { get; init; } = new();
     public TextureMappingType Shape { get; init; }
     public bool SizesAtPick { get; init; } = true;
     public Option<(MaterialTarget Target, MaterialPlacement Placement)> Pointed { get; init; }
@@ -74,7 +75,7 @@ internal sealed record Workbench {
     public BakeSide Side { get; init; } = BakeSide.Front;
     internal int Revision { get; init; }
 
-    internal Workbench With(Subject subject) => this with { Subject = subject, Rival = None, ShowsRival = false, Beside = None, Tried = None, Original = false, Pointed = None };
+    internal Workbench With(Subject subject) => this with { Subject = subject, Rival = None, ShowsRival = false, Beside = None, Tried = None, Hovered = None, Original = false, Pointed = None };
 }
 
 internal sealed record Candidate(Option<MaterialEntry> Entry, Option<MaterialAppearance> Appearance, Option<string> Name) {
@@ -98,7 +99,7 @@ internal sealed record StudioState {
         internal Atom<Option<StudioState>> Drafting { get; } = Atom(Option<StudioState>.None);
         internal Atom<bool> Visible { get; } = Atom(value: false);
 
-        internal HostEvent<Unit> Changes => HostEvent.Of(Bench).Signal() + Edited
+        internal HostEvent<Unit> Changes => HostEvent.Of(Bench).Signal() + Edited + MaterialGallery.Changed(doc)
             + Viewports.ModeSwitched.In(doc).Signal()
             + HostEvent.Of<ViewEventArgs>(static handler => RhinoView.SetActive += handler, static handler => RhinoView.SetActive -= handler).Signal();
 
@@ -123,10 +124,11 @@ internal sealed record StudioState {
                 from bench in Bench.ValueIO
                 from held in Resolved(bench.Subject, model)
                 from rival in bench.Rival.Traverse(subject => Resolved(subject, model)).As()
-                from tried in bench.Tried.Traverse(subject => Resolved(subject, model)).As()
+                from tried in (bench.Hovered || bench.Tried).Traverse(subject => Resolved(subject, model)).As()
+                from gallery in MaterialGallery.Read(doc)
                 from realtime in IO.lift(() => doc.Views.ActiveView?.RealtimeDisplayMode is not null)
                 let state = new StudioState(doc, this, model, held) {
-                    Bench = bench, Rival = rival, Tried = tried, Realtime = realtime, Appearance = held.Appearance, Name = held.Name,
+                    Bench = bench, Rival = rival, Tried = tried, Gallery = gallery, Realtime = realtime, Appearance = held.Appearance, Name = held.Name,
                 }
                 from reached in Conversions.Present(state.Differs, state).Bind(static shown => shown.Bench.SettingOut.Bind(static held => held.Walls()) || shown.Reach.Target(shown)).Match(
                     Some: Reached, None: static () => IO.pure(Seq<ReachedSurface>()))
@@ -174,6 +176,7 @@ internal sealed record StudioState {
     internal Candidate Held { get; }
     internal Option<Candidate> Rival { get; private init; }
     internal Option<Candidate> Tried { get; private init; }
+    internal GalleryContents Gallery { get; private init; } = GalleryContents.Empty;
     internal Seq<ReachedSurface> Reached { get; private init; }
     internal bool Realtime { get; private init; }
     public Workbench Bench { get; init; } = new();
@@ -226,6 +229,8 @@ internal sealed record StudioState {
         return from watched in session.Watched
                from shownFirst in MaterialPreview.Open(doc)
                from shownBeside in MaterialPreview.Open(doc)
+               from gallery in MaterialGallery.Follow(doc,
+                   HostEvent.Of(session.Bench).Choose(static bench => Some(bench.Gallery)).Distinct(static _ => unit, static place => place))
                let shown = from visible in view.Read.Bind(held => session.Visible.SwapIO(_ => held.Exists(static panel => !panel.Hidden)))
                            from held in session.Drafting.ValueIO
                            from state in held.Match(Some: IO.pure, None: () => session.Read)

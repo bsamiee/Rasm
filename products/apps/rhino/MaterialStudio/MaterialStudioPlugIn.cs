@@ -1,3 +1,4 @@
+using MaterialStudio.Library;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Render.Materials;
@@ -13,6 +14,7 @@ internal abstract class MaterialStudioPlugIn : IDefined<PlugInDefinition> {
         Views = [StudioPanel.Definition],
         Registered = [DesignMaterial.Registered(TimeProvider.System, Some<Func<MaterialFinish, IO<FinishMaps>>>(MaterialForming.Read))],
         Commands = [StudioPanel.Command],
+        Load = [MaterialGallery.Load],
         Toolbars = new RuiFile { Toolbars = [new ToolbarDefinition(StudioPanel.Command.Presentation, [[StudioPanel.Command.Item]])] },
     };
 }
