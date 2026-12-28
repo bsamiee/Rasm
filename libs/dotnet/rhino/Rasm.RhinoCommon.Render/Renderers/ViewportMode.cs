@@ -41,6 +41,7 @@ public enum HudParts {
     All = Shown | Controls | Passes | MaximumPasses | MaximumPassesEdit | StatusText | PostEffects,
 }
 
+[Flags]
 public enum HudControl {
     Play = (int)rhino_realtime_status_bar_component.play,
     Pause = (int)rhino_realtime_status_bar_component.pause,

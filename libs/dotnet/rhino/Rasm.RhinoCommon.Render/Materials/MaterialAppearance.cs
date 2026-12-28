@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Units;
 using Rhino;
@@ -186,7 +185,7 @@ public sealed record PhysicalMaterial : MaterialAppearance {
             Color4f => level,
             UnitsNet.Length => UnitsNet.Length.FromMeters(Quantities.Exact(level.R)),
             UnitsNet.Angle => UnitsNet.Angle.FromRevolutions(Quantities.Exact(level.R)),
-            _ => (object)(double)level.R,
+            _ => (double)level.R,
         })).IfNone(this);
 
     private static Color4f Even(double value) => new((float)value, (float)value, (float)value, 1f);

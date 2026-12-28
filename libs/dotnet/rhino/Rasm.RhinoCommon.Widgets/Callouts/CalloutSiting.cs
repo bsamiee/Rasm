@@ -472,6 +472,7 @@ internal sealed record CalloutField(CalloutFootprint Footprint, Box2d Room, doub
             double edge = enter <= exit && (along.X is not 0d || band.IncludesParameter(from.X)) ? from.Y + along.Y * (along.Y > 0d ? exit : enter) : double.NegativeInfinity;
             (within, farthest) = (edge <= limit ? double.Max(within, edge) : within, double.Max(farthest, edge));
         }
+
         return (within, farthest);
     }
 

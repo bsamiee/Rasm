@@ -2,7 +2,6 @@ using System.Drawing;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using Rasm.Editing;
-using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;

@@ -306,7 +306,7 @@ public static class Handles {
     extension<TState, T>(Property<TState, T> setting) where TState : notnull where T : notnull {
         [Description("Lets a setting be dragged along a line of its object, or along a curve of it from the lowest value to the highest")]
         public PropertyHandle<TState, T> Along(Func<TState, Either<Ray3d, Curve>> line, double share = 1d)
-            => new(setting, (value, state) => [Handles.Along(value, line(state.Value), share)]);
+            => new(setting, (value, state) => [Along(value, line(state.Value), share)]);
     }
 
     public static Handle Of(Drag drag)

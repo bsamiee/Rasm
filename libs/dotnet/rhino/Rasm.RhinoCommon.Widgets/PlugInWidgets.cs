@@ -19,7 +19,7 @@ public static class PlugInWidgets {
                 from pointed in atomIO(Option<PointPick>.None)
                 from shown in new WidgetDefinition<Atom<Option<PointPick>>>(state => state.Value.Value.Filter(static pick => pick.Point.IsValid).Map(preview).IfNone(Widget.Empty))
                     .Show(new WidgetSource<Atom<Option<PointPick>>>.State(StateSource.Held(pointed), new WidgetHost.Drawn(doc)))
-                let followed = held.OnMouseMove((PointPick pick) => pointed.ValueIO.Bind(previous => when(previous != Some(pick),
+                let followed = held.OnMouseMove(pick => pointed.ValueIO.Bind(previous => when(previous != Some(pick),
                     pointed.SwapIO(_ => Some(pick)).Bind(_ => shown.Refreshed).Map(static _ => unit)).As()))
                 select inModelPass
                     ? followed.OnPostDrawObjects((args, _) => shown.Draw(args.Display))

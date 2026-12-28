@@ -6,7 +6,6 @@ using Rasm.RhinoCommon.Documents.Settings;
 using Rasm.RhinoCommon.Widgets.Interactions;
 using Rasm.Skia.Media;
 using Rasm.Skia.Motion;
-using Rasm.Skia.Styling;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
 using Rhino.DocObjects;

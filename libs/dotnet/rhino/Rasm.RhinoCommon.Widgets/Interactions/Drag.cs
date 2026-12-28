@@ -7,7 +7,6 @@ using Rasm.RhinoCommon.Documents.Views;
 using Rasm.RhinoCommon.PlugIns.Input;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Hosts;
-using Rasm.RhinoCommon.Widgets.Styling;
 using Rasm.Skia.Input;
 using Rasm.Skia.Styling;
 using Rasm.Traversals;
@@ -331,7 +330,7 @@ public sealed record Drag(params Seq<PartMotion> Motions) {
         public Fin<double> Read<T>() where T : notnull
             => Value is Bound<T> typed && typed.InBaseCoordinates() is { Domain: Domain<T>.Measured { Scale.Notation: var notation } } basis
                 ? Domain.Numbered(basis.Value, notation.Based(Number, Unit)).IfNone(() => Fault.Of(RhinoReason.Unsupported, Value.Key))
-                    .Bind(value => typed.FromBaseCoordinates(value)).Bind(value => Domain.Number(value).ToFin(Fault.Of(RhinoReason.Unsupported, Value.Key)))
+                    .Bind(typed.FromBaseCoordinates).Bind(value => Domain.Number(value).ToFin(Fault.Of(RhinoReason.Unsupported, Value.Key)))
                 : Fault.Of(RhinoReason.Unsupported, Value.Key);
     }
 

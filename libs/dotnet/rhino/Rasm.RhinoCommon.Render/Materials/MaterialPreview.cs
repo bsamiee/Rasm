@@ -19,9 +19,9 @@ namespace Rasm.RhinoCommon.Render.Materials;
 [Description("Draws an appearance on surfaces of a model without an edit, as a graphics processor can")]
 public interface ISurfacePainter {
     [Description("Answers the surfaces it can't draw. A mapping lays the appearance on every surface of the object it is listed under")]
-    IO<Seq<ReachedSurface>> Paint(MaterialAppearance appearance, Seq<ReachedSurface> surfaces, HashMap<Guid, TexturePlacement> mappings);
+    public IO<Seq<ReachedSurface>> Paint(MaterialAppearance appearance, Seq<ReachedSurface> surfaces, HashMap<Guid, TexturePlacement> mappings);
 
-    IO<Unit> Clear { get; }
+    public IO<Unit> Clear { get; }
 }
 
 public sealed class MaterialPreview {
@@ -155,7 +155,7 @@ public sealed class MaterialPreview {
                 from display in IO.env
                 from dressing in dressed.Scoped(display.Resources).Scoped(Some(worker))
                 from current in IO.lift(() => !worker.Token.IsCancellationRequested && _requested.Value == Some(request)
-                    ? Fin.Succ(dressing) : Fin.Fail<Dressing>(Errors.Cancelled)).Bind(active => Drawn(active).Map(_ => active)).OnMainThread
+                    ? Fin.Succ(dressing) : Errors.Cancelled).Bind(active => Drawn(active).Map(_ => active)).OnMainThread
                 select current)
                 .Map(unit).Scoped(Some(_scope))).As().OnMainThread);
 
@@ -202,7 +202,7 @@ public sealed class MaterialPreview {
         HashMap<Seq<Guid>, ReachedSurface> reached = toHashMap(shown.Map(static row => (row.Placed.Path, row)));
         return Instances.Placed(hidden).Bind(pieces => pieces.Filter(static piece => piece.Shows()).Strict().MapM(piece => reached.Find(piece.Path).Match(
             Some: row => row.Faces.IsEmpty ? IO.pure(Seq<Graphic>()) : Kept(row),
-            None: () => IO.pure(Seq<Graphic>(Placed(piece.Placement, piece.Path, new Graphic.Object(piece.Object))))))).Map(static rows => rows.Flatten().Strict());
+            None: () => IO.pure(Seq(Placed(piece.Placement, piece.Path, new Graphic.Object(piece.Object))))))).Map(static rows => rows.Flatten().Strict());
 
         static IO<Seq<Graphic>> Kept(ReachedSurface row) {
             RhinoObject owner = row.Placed.Object;

@@ -80,7 +80,7 @@ public abstract record MaterialPlacement(TextureMappingType Shape) {
     public abstract IO<Seq<TexturePlacement>> Laid(RhinoDoc doc, Option<UnitsNet.Length> repeat, int channel, Seq<(GeometryBase Shape, Transform Motion)> shapes);
 
     protected static Fin<Seq<Option<Transform>>> Locals(Seq<(GeometryBase Shape, Transform Motion)> shapes)
-        => Calls.Each(shapes, Fin<Option<Transform>> (row, index) => (row.Motion.IsIdentity, row.Motion.TryGetInverse(out Transform inverse)) switch {
+        => Calls.Each(shapes, static Fin<Option<Transform>> (row, index) => (row.Motion.IsIdentity, row.Motion.TryGetInverse(out Transform inverse)) switch {
             (true, _) => Option<Transform>.None,
             (false, true) => Some(inverse),
             (false, false) => Fault.Of(RhinoReason.Invalid, row.Motion, index),

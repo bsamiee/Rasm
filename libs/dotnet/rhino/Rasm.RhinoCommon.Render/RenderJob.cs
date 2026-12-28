@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Drawing;
+using System.Globalization;
 using Microsoft.VisualStudio.Threading;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Display.Cameras;
@@ -408,7 +409,7 @@ public sealed unsafe record RenderJob {
     // --- [TILES]
 
     private static Fin<FilePath> TileFile(FolderPath folder, PictureTile tile, Size picture)
-        => NamePart.From($"{picture.Width}x{picture.Height} {tile.Drawn.Width}x{tile.Drawn.Height}+{tile.Drawn.X}+{tile.Drawn.Y}").Map(name => folder[name, FrameFile.Extension]);
+        => NamePart.From(string.Create(CultureInfo.InvariantCulture, $"{picture.Width}x{picture.Height} {tile.Drawn.Width}x{tile.Drawn.Height}+{tile.Drawn.X}+{tile.Drawn.Y}")).Map(name => folder[name, FrameFile.Extension]);
 
     internal static Step<RenderSettings> Backdrop(PictureTile tile, Size picture, float gamma)
         => Step.Write<RenderSettings>(settings => IO.lift(() => Backed(settings, tile.Drawn, picture, gamma)));

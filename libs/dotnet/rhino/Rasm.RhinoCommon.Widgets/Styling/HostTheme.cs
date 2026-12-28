@@ -48,15 +48,15 @@ public static class HostTheme {
 
     // --- [READS]
 
-    public static IO<(TextStyle Style, float Size)> Font(Rhino.UI.Fonts.Style style = Rhino.UI.Fonts.Style.Regular, Rhino.UI.Fonts.Size size = Rhino.UI.Fonts.Size.Normal)
-        => IO.lift(() => Rhino.UI.Fonts.GetUiFont(style, size)).OnMainThread.Map(static font => (new TextStyle {
+    public static IO<(TextStyle Style, float Size)> Font(Fonts.Style style = Fonts.Style.Regular, Fonts.Size size = Fonts.Size.Normal)
+        => IO.lift(() => Fonts.GetUiFont(style, size)).OnMainThread.Map(static font => (new TextStyle {
             Family = font.Name,
             Weight = (int)(font.Bold ? SKFontStyleWeight.Bold : SKFontStyleWeight.Normal),
             Italic = font.Italic,
         }, font.SizeInPoints));
 
     public static IO<HostAppearance> Read(FontCatalog fonts, Option<RhinoDoc> doc = default)
-        => (Font()
+        => Font()
             .Map(font => new HostAppearance(
                 new(RhinoTheme.ToUnicolour(AppearanceSettings.GetPaintColor(PaintColor.PanelBackground)),
                     RhinoTheme.ToUnicolour(AppearanceSettings.GetPaintColor(PaintColor.TextEnabled)),
@@ -66,7 +66,7 @@ public static class HostTheme {
                 ControlHeight = float.Max(20f, MathF.Ceiling(font.Size * 1.9f)),
                 Format = doc.Map(static held => RhinoQuantities.Of(held)).IfNone(static () => new QuantityFormat(LocalText.Culture)),
                 Choices = DisplayChoice.Current,
-            })).OnMainThread;
+            }).OnMainThread;
 
     public static IO<HostAppearance> Over(HostAppearance platform, Option<RhinoDoc> doc = default)
         => Read(platform.Fonts, doc).Map(rhino => platform with {

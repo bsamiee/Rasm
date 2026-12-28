@@ -110,10 +110,10 @@ public sealed unsafe record RenderSession {
     public static IO<Option<RenderSession>> Find(Guid session) => Rows(new() { id = session }).Map(static rows => rows.Head.Bind(Opened)).OnMainThread;
 
     public static IO<Option<RenderSession>> Latest(Renderer renderer = default, Option<RhinoDoc> document = default, bool includeQuiescent = true, bool includeInitializing = true)
-        => Listed(renderer, document, includeQuiescent, includeInitializing).Bind(rows => End(rows, static row => row.newest, static row => row.oldest)).OnMainThread;
+        => Listed(renderer, document, includeQuiescent, includeInitializing).Bind(static rows => End(rows, static row => row.newest, static row => row.oldest)).OnMainThread;
 
     public static IO<Option<RenderSession>> Oldest(Renderer renderer = default, Option<RhinoDoc> document = default, bool includeQuiescent = true, bool includeInitializing = true)
-        => Listed(renderer, document, includeQuiescent, includeInitializing).Bind(rows => End(rows, static row => row.oldest, static row => row.newest)).OnMainThread;
+        => Listed(renderer, document, includeQuiescent, includeInitializing).Bind(static rows => End(rows, static row => row.oldest, static row => row.newest)).OnMainThread;
 
     private static IO<Option<RenderSession>> End(Seq<rhino_render_session> rows, Func<rhino_render_session, bool> wanted, Func<rhino_render_session, bool> opposite)
         => IO.lift((rows.Find(wanted), rows.Count is 1 ? rows : rows.Filter(row => !opposite(row)).Strict()) switch {

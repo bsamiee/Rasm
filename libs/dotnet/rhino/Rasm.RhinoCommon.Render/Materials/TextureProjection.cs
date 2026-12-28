@@ -1,9 +1,7 @@
 using System.ComponentModel;
-using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Units;
 using Rhino;
-using Rhino.DocObjects;
 using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Render.Materials;
