@@ -192,7 +192,10 @@ struct Fracture_ground {
     Fracture_ground(const Surface_state& held, const Surface_location at, const Surface_unit laid = {})
         : stock(at), pieces(held.pieces), worn(held.surroundings.worn.value), edge(held.edge), gap(held.gap), unit(laid) {}
 
-    static auto on(const Surface_state& held) -> Fracture_ground { return {held, held.site, held.unit}; }
+    static auto on(const Surface_state& held, const Surface_unit laid, const float worn) -> Fracture_ground {
+        const bool apart = held.unit.own.element != 0U && held.gap_depth != 0.0F;
+        return with<&Fracture_ground::pieces, &Fracture_ground::worn>(Fracture_ground{held, held.site, laid}, apart ? held.pieces.parted(held.unit.piece(held.edge)) : held.pieces, worn);
+    }
 };
 
 struct Fracture_level {
@@ -1277,7 +1280,7 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
 }
 
 [[gnu::always_inline]] inline auto material_fractures::lost(const Surface_state held) const -> Surface_loss {
-    const Fractured crack = fractures<true>(*this, Fracture_ground::on(held));
+    const Fractured crack = fractures<true>(*this, Fracture_ground::on(held, held.unit, held.surroundings.worn.value));
     return {filled(*this, crack).taken, crack.stock};
 }
 
@@ -1286,7 +1289,7 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
 }
 
 [[gnu::always_inline]] inline auto material_fractures::operator()(const Surface_state held, const Surface_state found) const -> Surface_state {
-    return finished(held, found, fractures<true>(*this, with<&Fracture_ground::worn>(Fracture_ground::on(found), held.surroundings.worn.value)), 1.0F);
+    return finished(held, found, fractures<true>(*this, Fracture_ground::on(found, found.unit, held.surroundings.worn.value)), 1.0F);
 }
 
 #endif
