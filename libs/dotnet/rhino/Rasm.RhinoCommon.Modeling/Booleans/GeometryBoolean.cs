@@ -156,9 +156,9 @@ public sealed record GeometryBoolean(SetOperation Operation) : IOperation<Operan
             let ordered = groups.Zip(standing).Map(row => row.Second.Match(
                 Some: at => held[at] with { Inputs = row.First.Inputs, Cutters = row.First.Cutters },
                 None: () => made[row.First.Inputs[0]])).Strict()
-            from values in IO.lift(Shapes<T>.Typed([.. ordered.Bind(static group => group.Pieces.Map(static piece => piece.Brep))]))
+            from values in IO.lift(Shapes<T>.Typed([.. ordered.Bind(static solid => solid.Pieces.Map(static piece => piece.Brep))]))
             let whole = new BooleanShapes<T>(this, ordered, values)
-            from complete in IO.lift(attempt? Fin.Succ(unit) : whole.Complete)
+            from complete in IO.lift(attempt ? Fin.Succ(unit) : whole.Complete)
             from replaced in IO.lift(() => prior.Match(Some: old => old.Released(values.AsEnumerable()), None: static () => Fin.Succ(unit))
                 .Bind(_ => fresh.Released(values.AsEnumerable())))
             select whole).BracketFail();
