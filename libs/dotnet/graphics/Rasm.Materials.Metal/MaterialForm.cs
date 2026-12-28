@@ -32,7 +32,7 @@ public static class MaterialForm {
         string place = step.Place;
         return new([
             Edited($"{place}.name", "Name", state => state.Step(place).Bind(static current => current.Name),
-                (state, name) => state.Named(place, name), new Domain<string>.Any()),
+                (state, name) => state.Edit($"{place}.name", JsonValue.Create(name)), new Domain<string>.Any()),
             .. Input(second: false),
             .. Input(second: true),
             .. Presets(place, $"{place}.base", step.Stage, "Preset").ToSeq(),

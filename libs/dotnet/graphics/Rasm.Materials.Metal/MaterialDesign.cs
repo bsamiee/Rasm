@@ -167,17 +167,6 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
             return held.Retained(() => Made(held.Library, (_, made, error) => MaterialLibrary.Table->design_edit(held.Native, (sbyte*)at, (sbyte*)next, made, error), place, Origin));
         });
 
-    internal Fin<MaterialDesign> Named(string place, string name)
-        => Step(place).Bind(static step => step.Name).Match(
-            Some: before => Rewrite(Origin, root => {
-                _ = Found(root, place).Iter(node => node["name"] = name);
-                _ = Steps.Iter(step => Found(root, step.Place).Iter(node => {
-                    _ = step.Before.Bind(static source => source.Name).Filter(previous => string.Equals(previous, before, StringComparison.Ordinal) && node["on"] is JsonValue).Iter(_ => node["on"] = name);
-                    _ = step.Second.Bind(static source => source.Name).Filter(previous => string.Equals(previous, before, StringComparison.Ordinal) && node["with"] is JsonValue).Iter(_ => node["with"] = name);
-                }));
-            }),
-            None: () => Edit($"{place}.name", JsonValue.Create(name)));
-
     public Fin<MaterialDesign> Relocated(string directory, Func<string, string>? resolve = null)
         => Rewrite(Some(Path.GetFullPath(directory)), root => Pictures(root).Iter(node =>
             node["image"] = Path.GetRelativePath(directory, (resolve ?? identity)(ResolvedPath(node["image"]!.GetValue<string>())))));
