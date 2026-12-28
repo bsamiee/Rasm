@@ -11,6 +11,13 @@ public struct FieldRefusal: Error, Equatable {
     public let reason: UInt32
     public let entry: UInt32
     public let part: UInt32
+
+    package var overflowing: Field? {
+        switch cause {
+        case .steps, .places: field
+        case .none, .type, .order, .record, .list, .distribution, .capacity, .memory: nil
+        }
+    }
 }
 
 @safe package struct FieldTypes: @unchecked Sendable {
