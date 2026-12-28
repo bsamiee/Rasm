@@ -7,7 +7,7 @@
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/distortion.h"
-#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/light/transport.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -102,7 +102,7 @@ static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) ==
     const device metal_field_instruction_parameters* instructions [[buffer(1)]],
     const device packed_float2* points [[buffer(2)]],
     uint index [[thread_position_in_grid]]) {
-    output[index] = shape_composed(instructions[index], points[index].x, points[index].y, shape_empty(), shape_empty());
+    output[index] = shape_composed(instructions[index], float2(points[index]), shape_empty(), shape_empty());
 }
 
 [[kernel]] void csg_probe(
@@ -131,28 +131,7 @@ static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) ==
     constant metal_field_program_parameters& program [[buffer(2)]],
     const device packed_float2* points [[buffer(3)]],
     uint index [[thread_position_in_grid]]) {
-    output[index] = shape_sample(Shape_program{records, program}, float2(points[index]));
-}
-
-[[kernel]] void outline_probe(
-    device packed_float4* output [[buffer(0)]], constant packed_float4& rectangle [[buffer(1)]], const device packed_float2* points [[buffer(2)]], uint index [[thread_position_in_grid]]) {
-    const float4 held(rectangle);
-    const float2 point(points[index]);
-    const Rounded_rectangle shape{held.xy, float4(held.z), held.w};
-    const Outline_place place = shape.place(point, Shape_contour::of(shape, point));
-    output[index] = packed_float4(float4(place.along, place.slope, place.length));
-}
-
-[[kernel]] void join_probe(device packed_float2* output [[buffer(0)]], const device packed_float4* discs [[buffer(1)]], constant float& reach [[buffer(2)]], uint index [[thread_position_in_grid]]) {
-    const Shape_join<float> joined = fold(Steps<3U>(), Shape_join<float>{reach, 0.0F}, [&](const uint step, const Shape_join<float> held) {
-        const float4 disc(discs[3U * index + step]);
-        return held.joined(Shape_contour::around(disc.xy, disc.z), disc.w);
-    });
-    output[index] = packed_float2(joined.contour().distance, joined.mixed());
-}
-
-[[kernel]] void pulse_probe(device float* output [[buffer(0)]], constant periodic_pulse& pulse [[buffer(1)]], const device packed_float2* rows [[buffer(2)]], uint index [[thread_position_in_grid]]) {
-    output[index] = pulse_mean(pulse, rows[index].x, rows[index].y);
+    output[index] = shape_sample(records, program, float2(points[index]));
 }
 
 [[kernel]] void spot_probe(device packed_float2* output [[buffer(0)]], constant uint& side [[buffer(1)]], uint index [[thread_position_in_grid]]) {
@@ -391,7 +370,7 @@ static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) ==
     const float2 point(item.point);
     const Rounded_lens lens{float2(60.0F, 40.0F), item.corner_radius, 20.0F, item.continuous != 0U};
     const auto height = [&](const float2 at) {
-        const float distance = Rounded_rectangle{lens.half_size, float4(item.corner_radius), float(lens.continuous)}(at.x, at.y).distance;
+        const float distance = rounded_rectangle(at.x, at.y, lens.half_size, item.corner_radius, lens.continuous);
         const float radial = metal::smoothstep(-item.corner_radius, 0.0F, distance);
         return lens.thickness * metal::sqrt(1.0F - radial * radial);
     };
