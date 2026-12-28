@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "graphics/denoising/denoising.h"
+#include "graphics/scheduling/outcome.hpp"
 #include "metal/compute_harness.hpp"
 #include "testing/string_makers.hpp"
 #include "testing/tolerance.hpp"
@@ -51,17 +52,17 @@ struct Cleaning {
     denoising_quality quality{denoising_quality_fast};
     denoising_encoding encoding{denoising_encoding_hdr};
     denoising_guides guides{denoising_guides_noisy};
+    float input_scale{};
     bool albedo{};
     bool normal{};
     bool followed{};
-    float input_scale{};
-    std::uint64_t memory{};
     Storage storage{Storage::buffer};
+    std::uint64_t memory{};
     Target target{Target::image};
+    oidn::Quality stock{oidn::Quality::Fast};
     double tolerance{1.0e-5};
     std::string family{"RT"};
     std::string input{"color"};
-    oidn::Quality stock{oidn::Quality::Fast};
     std::vector<std::string> flags{"hdr"};
 
     auto request(id<MTLTexture> image, id<MTLTexture> output = nil) const -> denoising_request {
@@ -103,17 +104,15 @@ constexpr auto facing = [](std::size_t at) static -> std::array<float, 4> {
     return {tilt, 0.0F, std::sqrt(1.0F - tilt * tilt), 1.0F};
 };
 
-auto outcome_of(scheduling_status status, const void* error) -> Outcome {
-    const NSError* const held = (__bridge_transfer NSError*)error;
-    const auto words = [](NSString* text) static { return text != nil ? std::string{text.UTF8String} : std::string{}; };
-    return {
-        .status = status, .message = words(held.localizedDescription), .control = words(held.userInfo[@SCHEDULING_ERROR_CONTROL_KEY]), .least = [held.userInfo[@SCHEDULING_ERROR_LEAST_KEY] doubleValue]
-    };
+auto outcome_of(scheduling_status status, NSError* _Nullable held) -> Outcome {
+    NSString* const control = held.userInfo[@SCHEDULING_ERROR_CONTROL_KEY];
+    NSNumber* const least = held.userInfo[@SCHEDULING_ERROR_LEAST_KEY];
+    return {.status = status, .message = std::string{graphics::scheduling::text(held.localizedDescription)}, .control = std::string{graphics::scheduling::text(control)}, .least = least.doubleValue};
 }
 
 constexpr auto reported = [](void* context, scheduling_status status, void* error) static {
     auto& report = *static_cast<Report*>(context);
-    report.outcomes[report.calls.fetch_add(1U, std::memory_order_relaxed)] = outcome_of(status, error);
+    report.outcomes[report.calls.fetch_add(1U, std::memory_order_relaxed)] = outcome_of(status, (__bridge_transfer NSError*)error);
     report.ended.count_down();
 };
 
@@ -137,7 +136,8 @@ struct Fixture {
     Fixture() {
         checked(supporting(device, "OpenImageDenoise Metal devices", oidn::isMetalDeviceSupported(device)));
         void* error = nullptr;
-        const auto made = outcome_of(denoising_filter_create(queue, std::out_ptr(filter), &error), error);
+        const auto status = denoising_filter_create(queue, std::out_ptr(filter), &error);
+        const auto made = outcome_of(status, (__bridge_transfer NSError*)error);
         INFO(made.message);
         REQUIRE(made.status == scheduling_status_done);
     }
@@ -145,33 +145,39 @@ struct Fixture {
     auto texture(auto sample, Storage storage = Storage::buffer, NSUInteger width = columns, NSUInteger height = rows, MTLResourceOptions options = MTLResourceStorageModeShared) const
         -> id<MTLTexture> {
         const auto content = std::views::indices(width * height) | std::views::transform(sample) | std::ranges::to<std::vector>();
-        const auto format = storage == Storage::display ? MTLPixelFormatRGBA8Unorm : storage == Storage::half ? MTLPixelFormatRGBA16Float : MTLPixelFormatRGBA32Float;
-        MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:width height:height mipmapped:NO];
-        descriptor.resourceOptions = options;
-        descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
-        const auto over = [&] {
-            const auto alignment = [device minimumLinearTextureAlignmentForPixelFormat:format];
-            const auto row = (width * sizeof(content.front()) / alignment + 2U) * alignment;
-            return [[device newBufferWithLength:alignment + row * height options:options] newTextureWithDescriptor:descriptor offset:alignment bytesPerRow:row];
-        };
-        const id<MTLTexture> made = storage == Storage::buffer || storage == Storage::half ? over() : [device newTextureWithDescriptor:descriptor];
-        REQUIRE(made != nil);
-        const auto upload = [&](auto level) {
+        const auto placed = [&](MTLPixelFormat format, bool linear, auto level) {
+            MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:width height:height mipmapped:NO];
+            descriptor.resourceOptions = options;
+            descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+            const auto over = [&] {
+                const auto alignment = [device minimumLinearTextureAlignmentForPixelFormat:format];
+                const auto row = (width * sizeof(content.front()) / alignment + 2U) * alignment;
+                return [[device newBufferWithLength:alignment + row * height options:options] newTextureWithDescriptor:descriptor offset:alignment bytesPerRow:row];
+            };
+            const id<MTLTexture> made = linear ? over() : [device newTextureWithDescriptor:descriptor];
+            REQUIRE(made != nil);
             const auto texels = content
                                 | std::views::transform([&](const std::array<float, 4>& texel) { return std::apply([&](auto... lane) { return std::array{level(lane)...}; }, texel); })
                                 | std::ranges::to<std::vector>();
             [made replaceRegion:MTLRegionMake2D(0U, 0U, width, height) mipmapLevel:0U withBytes:texels.data() bytesPerRow:width * sizeof(texels.front())];
+            return made;
         };
-        storage == Storage::display ? upload([](float lane) static { return static_cast<std::uint8_t>(std::lround(255.0F * lane)); })
-        : storage == Storage::half  ? upload([](float lane) static { return static_cast<_Float16>(lane); })
-                                    : upload(std::identity{});
-        return made;
+        switch (storage) {
+        case Storage::buffer:
+            return placed(MTLPixelFormatRGBA32Float, true, std::identity{});
+        case Storage::half:
+            return placed(MTLPixelFormatRGBA16Float, true, [](float lane) static { return static_cast<_Float16>(lane); });
+        case Storage::texture:
+            return placed(MTLPixelFormatRGBA32Float, false, std::identity{});
+        case Storage::display:
+            return placed(MTLPixelFormatRGBA8Unorm, false, [](float lane) static { return static_cast<std::uint8_t>(std::lround(255.0F * lane)); });
+        }
     }
 
     auto execute(const denoising_request& request) const -> Outcome {
         void* error = nullptr;
         const auto status = denoising_filter_execute(filter.get(), &request, &error);
-        return outcome_of(status, error);
+        return outcome_of(status, (__bridge_transfer NSError*)error);
     }
 
     auto done(const denoising_request& request) const -> void {
@@ -243,7 +249,7 @@ TEST_CASE("A picture is cleaned as Open Image Denoise cleans it, in place, apart
                 {.quality = denoising_quality_high, .encoding = denoising_encoding_srgb, .storage = Storage::texture, .target = Target::apart, .stock = oidn::Quality::High, .flags = {"srgb"}},
                 {.encoding = denoising_encoding_linear, .input_scale = 0.35F, .storage = Storage::half, .target = Target::apart, .tolerance = 1.0e-3, .flags = {}},
                 {.encoding = denoising_encoding_srgb, .albedo = true, .storage = Storage::display, .tolerance = 1.0 / 255.0, .flags = {"srgb"}},
-                {.albedo = true, .normal = true, .memory = 1U, .storage = Storage::texture},
+                {.albedo = true, .normal = true, .storage = Storage::texture, .memory = 1U},
                 {.guides = denoising_guides_clean, .albedo = true, .normal = true, .target = Target::apart, .flags = {"hdr", "cleanAux"}},
                 {.guides = denoising_guides_clean, .albedo = true, .target = Target::albedo, .flags = {"hdr", "cleanAux"}},
                 {.guides = denoising_guides_filtered, .albedo = true, .normal = true, .followed = true, .flags = {"hdr", "cleanAux"}},
@@ -251,7 +257,7 @@ TEST_CASE("A picture is cleaned as Open Image Denoise cleans it, in place, apart
                 {.kind = denoising_kind_lightmap, .family = "RTLightmap", .flags = {}},
                 {.kind = denoising_kind_directional_lightmap, .family = "RTLightmap", .flags = {"directional"}},
                 {.kind = denoising_kind_albedo, .input = "albedo", .flags = {}},
-                {.kind = denoising_kind_normal, .quality = denoising_quality_balanced, .input = "normal", .stock = oidn::Quality::Balanced, .flags = {}}}));
+                {.kind = denoising_kind_normal, .quality = denoising_quality_balanced, .stock = oidn::Quality::Balanced, .input = "normal", .flags = {}}}));
         CAPTURE(cleaning.kind, cleaning.quality, cleaning.encoding, cleaning.guides, cleaning.albedo, cleaning.normal, cleaning.storage, cleaning.target);
         const Fixture fixture;
         const auto image = fixture.texture(noisy, cleaning.storage);
@@ -336,9 +342,9 @@ TEST_CASE("A window that starts on the grid and goes on for the reach cleans the
         REQUIRE(denoising_filter_reach_read(fixture.filter.get(), guides, &reach, nullptr) == scheduling_status_done);
         REQUIRE(reach.grid > 0U);
         REQUIRE(reach.pixels > 0U);
-        const NSUInteger kept = 2U * reach.grid;
-        const NSUInteger window = 2U * reach.pixels + kept;
-        const NSUInteger whole = window + 2U * reach.grid;
+        const NSUInteger kept = NSUInteger{2} * reach.grid;
+        const NSUInteger window = NSUInteger{2} * reach.pixels + kept;
+        const NSUInteger whole = window + kept;
         const auto cleaned = [&](NSUInteger start, NSUInteger width) {
             const auto cut = [&](auto sample) { return fixture.texture([=](std::size_t at) { return sample(at / width * whole + start + at % width); }, Storage::buffer, width, 48U); };
             const auto image = cut(noisy);
@@ -365,61 +371,78 @@ TEST_CASE("A window that starts on the grid and goes on for the reach cleans the
 
 TEST_CASE("A request the filter cannot take, or one already stopped, is refused by its field, without a report or a changed picture", "[abi][denoising]") {
     @autoreleasepool {
-        const auto [change, control, status] = GENERATE(table<void (*)(const Fixture&, denoising_request&), std::string, scheduling_status>(
-            {{[](const Fixture&, denoising_request& request) static { request.cancelled = &stop; }, "", scheduling_status_cancelled},
-                {[](const Fixture&, denoising_request& request) static { request.image = nil; }, "image", scheduling_status_missing},
-                {[](const Fixture&, denoising_request& request) static { request.normal = request.image; }, "albedo", scheduling_status_missing},
-                {[](const Fixture&, denoising_request& request) static {
+        struct Refusal : Fixture {
+            id<MTLTexture> alternative{};
+
+            auto keep(id<MTLTexture> _Nullable supplied) -> id<MTLTexture> _Nonnull {
+                REQUIRE(supplied != nil);
+                alternative = supplied;
+                return supplied;
+            }
+        };
+
+        const auto [change, control, status] = GENERATE(table<void (*)(Refusal&, denoising_request&), std::string, scheduling_status>(
+            {{[](Refusal&, denoising_request& request) static { request.cancelled = &stop; }, "", scheduling_status_cancelled},
+                {[](Refusal&, denoising_request& request) static { request = {}; }, "image", scheduling_status_missing},
+                {[](Refusal&, denoising_request& request) static { request.normal = request.image; }, "albedo", scheduling_status_missing},
+                {[](Refusal&, denoising_request& request) static {
                      request.kind = denoising_kind_lightmap;
                      request.albedo = request.image;
                  },
                     "albedo",
                     scheduling_status_invalid},
-                {[](const Fixture&, denoising_request& request) static {
+                {[](Refusal&, denoising_request& request) static {
                      request.kind = denoising_kind_normal;
                      request.encoding = denoising_encoding_srgb;
                  },
                     "encoding",
                     scheduling_status_invalid},
-                {[](const Fixture&, denoising_request& request) static { request.kind = std::bit_cast<denoising_kind>(5U); }, "kind", scheduling_status_invalid},
-                {[](const Fixture&, denoising_request& request) static { request.quality = std::bit_cast<denoising_quality>(3U); }, "quality", scheduling_status_invalid},
-                {[](const Fixture&, denoising_request& request) static { request.encoding = std::bit_cast<denoising_encoding>(3U); }, "encoding", scheduling_status_invalid},
-                {[](const Fixture&, denoising_request& request) static { request.guides = std::bit_cast<denoising_guides>(3U); }, "guides", scheduling_status_invalid},
-                {[](const Fixture&, denoising_request& request) static { request.input_scale = std::numeric_limits<float>::quiet_NaN(); }, "input_scale", scheduling_status_invalid},
-                {[](const Fixture&, denoising_request& request) static { request.input_scale = std::numeric_limits<float>::infinity(); }, "input_scale", scheduling_status_invalid},
-                {[](const Fixture&, denoising_request& request) static { request.input_scale = -0.01F; }, "input_scale", scheduling_status_invalid},
-                {[](const Fixture&, denoising_request& request) static {
+                {[](Refusal&, denoising_request& request) static { request.kind = std::bit_cast<denoising_kind>(5U); }, "kind", scheduling_status_invalid},
+                {[](Refusal&, denoising_request& request) static { request.quality = std::bit_cast<denoising_quality>(3U); }, "quality", scheduling_status_invalid},
+                {[](Refusal&, denoising_request& request) static { request.encoding = std::bit_cast<denoising_encoding>(3U); }, "encoding", scheduling_status_invalid},
+                {[](Refusal&, denoising_request& request) static { request.guides = std::bit_cast<denoising_guides>(3U); }, "guides", scheduling_status_invalid},
+                {[](Refusal&, denoising_request& request) static { request.input_scale = std::numeric_limits<float>::quiet_NaN(); }, "input_scale", scheduling_status_invalid},
+                {[](Refusal&, denoising_request& request) static { request.input_scale = std::numeric_limits<float>::infinity(); }, "input_scale", scheduling_status_invalid},
+                {[](Refusal&, denoising_request& request) static { request.input_scale = -0.01F; }, "input_scale", scheduling_status_invalid},
+                {[](Refusal&, denoising_request& request) static {
                      request.kind = denoising_kind_albedo;
                      request.input_scale = 0.5F;
                  },
                     "input_scale",
                     scheduling_status_invalid},
-                {[](const Fixture& fixture, denoising_request& request) static {
-                     request.image = [fixture.device newTextureWithDescriptor:[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR32Float width:columns height:rows mipmapped:NO]];
+                {[](Refusal& fixture, denoising_request& request) static {
+                     request.image = fixture.keep([fixture.device newTextureWithDescriptor:[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR32Float
+                                                                                                                                              width:columns
+                                                                                                                                             height:rows
+                                                                                                                                          mipmapped:NO]]);
                  },
                     "image",
                     scheduling_status_invalid},
-                {[](const Fixture& fixture, denoising_request& request) static { request.albedo = fixture.texture(painted, Storage::buffer, rows, columns); }, "albedo", scheduling_status_invalid},
-                {[](const Fixture& fixture, denoising_request& request) static {
+                {[](Refusal& fixture, denoising_request& request) static { request.albedo = fixture.keep(fixture.texture(painted, Storage::buffer, rows, columns)); },
+                    "albedo",
+                    scheduling_status_invalid},
+                {[](Refusal& fixture, denoising_request& request) static {
                      request.albedo = request.image;
-                     request.normal = fixture.texture(facing, Storage::buffer, rows, columns);
+                     request.normal = fixture.keep(fixture.texture(facing, Storage::buffer, rows, columns));
                  },
                     "normal",
                     scheduling_status_invalid},
-                {[](const Fixture& fixture, denoising_request& request) static { request.output = fixture.texture(noisy, Storage::buffer, rows, columns); }, "output", scheduling_status_invalid},
-                {[](const Fixture& fixture, denoising_request& request) static {
-                     request.output = fixture.texture(noisy, Storage::texture, columns, rows, MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked);
+                {[](Refusal& fixture, denoising_request& request) static { request.output = fixture.keep(fixture.texture(noisy, Storage::buffer, rows, columns)); },
+                    "output",
+                    scheduling_status_invalid},
+                {[](Refusal& fixture, denoising_request& request) static {
+                     request.output = fixture.keep(fixture.texture(noisy, Storage::texture, columns, rows, MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked));
                  },
                     "output",
                     scheduling_status_invalid}}));
-        const Fixture fixture;
+        Refusal fixture;
         const auto image = fixture.texture(noisy);
         const auto drawn = pixels_of(image);
         Report report{.ended = std::latch{0}};
         auto request = Cleaning{}.request(image);
+        change(fixture, request);
         request.finished = reported;
         request.context = &report;
-        change(fixture, request);
         const auto outcome = fixture.execute(request);
         CHECK(outcome.status == status);
         CHECK(outcome.control == control);
