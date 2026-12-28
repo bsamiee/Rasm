@@ -78,7 +78,7 @@ inline auto material_strand_board::operator()(const Surface_state held) const ->
             const Wood_cut cut{{{{along + span * draw.y, section[0], section[1]}}}, flake.element, distance * (0.5F + draw.z)};
             const Surface_state sliced = wood.grown(held, cut).state;
             const float3 toned = reflectance_scaled(sliced.surface.base.rgb, float3(lognormal(shade, normal_quantile(draw.w))));
-            const auto surface = roughened(with<&metal_surface_properties::base>(sliced.surface, float4(toned, 1.0F)), flake.spread, at);
+            const auto surface = with<&metal_surface_properties::base>(sliced.surface, float4(toned, 1.0F));
             const Dual<2> share = saturate(flake.area());
             const Surface_state top = sliced.raised(flake.height - (layer - mat) * ply);
             return below.replaced(surface, share, sliced.constituent)

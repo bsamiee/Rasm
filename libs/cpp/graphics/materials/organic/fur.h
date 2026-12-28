@@ -336,8 +336,9 @@ inline auto material_fur::operator()(const Surface_state held) const -> Surface_
         };
         const Boolean_model law{.share = share * standing, .size = extent, .least = least, .ratio = 1.0F, .levels = levels, .stray = reach - 1.0F};
         const Lock_pile pile =
-            resolution > 0.0F ? boolean_fold<2>(law, at, branch(seed, 3U), Lock_pile{}, rooted, [](const Lock_pile held_pile, const Lock_pile level, const Boolean_level) { return held_pile.joined(level); })
-                              : Lock_pile{};
+            resolution > 0.0F
+                ? boolean_fold<2>(law, at, branch(seed, 3U), Lock_pile{}, rooted, [](const Lock_pile held_pile, const Lock_pile level, const Boolean_level) { return held_pile.joined(level); })
+                : Lock_pile{};
 
         const auto topped = [&](const uint index, const Coat_sample over) {
             const Fur_lock lock = pile.tops[index];
@@ -390,7 +391,7 @@ inline auto material_fur::operator()(const Surface_state held) const -> Surface_
         const Dual<2> heaped = pile.height * resolution + mounded * (1.0F - resolution * standing) + hidden(aside, steepness, resolution);
         const float stand = 0.5F * (1.0F - hidden_share) * coat.length * metal::cos(coat.lean);
 
-        const Strand_sample sample{.height = heaped + near.rise * resolution + stand, .spread = seen(&Coat_sample::spread), .clear = clear.value, .element = near.element, .edge = -clear.slope};
+        const Strand_sample sample{.height = heaped + near.rise * resolution + stand + hidden(seen(&Coat_sample::spread)), .clear = clear.value, .element = near.element, .edge = -clear.slope};
         const float3 shown = safe_div(seen(&Coat_sample::color), float3(cover));
         const float shaded = beneath.local_visibility * (1.0F - guard.hollow * cover) * (1.0F - cover);
         return laid_fibers(beneath, sample, guard.fiber, shown, safe_normalize(seen(&Coat_sample::tangent)), 1.0F)

@@ -47,7 +47,7 @@ inline auto material_embedded_fibers::bared(const Surface_state held, const Stra
             const Dual<2> share = saturate(fiber.area()) * open;
             const float turned = metal::saturate(2.0F * aging * (resolved ? draw.z : 0.5F));
             const float tone = resolved ? lognormal(variety, normal_quantile(draw.w)) : 1.0F;
-            const auto surface = roughened(dielectric_surface(metal::saturate(metal::mix(float3(color), float3(aged), turned) * tone), roughness), fiber.spread, held.site);
+            const auto surface = dielectric_surface(metal::saturate(metal::mix(float3(color), float3(aged), turned) * tone), roughness);
             const Dual<2> rise = fiber.height * (open * (1.0F - 2.0F * lost));
             return held.replaced(surface, share * (1.0F - lost), held.constituent + 1U).raised(rise);
         };

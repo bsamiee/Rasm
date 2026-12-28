@@ -72,11 +72,10 @@ inline auto material_metal_leaf::operator()(const Surface_state held) const -> S
         const auto worn = [&] { return losses(stretched, dose).covered; };
         const Dual<2> kept = coverage(-leaf.opening) * (1.0F - (tears.active() ? cracked() : Dual<2>())) * (1.0F - (dose > 0.0F ? worn() : Dual<2>())) * (1.0F - leaf.state.wear);
 
-        const Tooled_relief creases = wrinkles.drawn<material_strand_candidates, Tooled_relief>(straight_guide(stock, 0.0F));
         const Application_sample hand = burnishing.laid(held.site, 0.0F, 0.0F, held.period);
         const float pressed = metal::saturate(burnished * hand.load.value) * hand.cover.value;
         const float ground = metal::mix(held.surface.roughness, held.surface.coat_roughness, held.surface.coat.a);
-        const auto smooth = roughened(dielectric_surface(float3(1.0F), metal::mix(ground, roughness, pressed)), creases.spread + hand.spread, held.site);
+        const auto smooth = dielectric_surface(float3(1.0F), metal::mix(ground, roughness, pressed));
         const Surface_state bright = held.with<&Surface_state::surface, &Surface_state::stock>(smooth, stock) >> material_alloy{.metal = metal, .tarnish = tarnish};
 
         const auto absorbed = [&](const Wavelengths at) { return metal::exp(-round_trip * thickness * layers.value * metal.extinction(at) / at.length); };
@@ -86,7 +85,7 @@ inline auto material_metal_leaf::operator()(const Surface_state held) const -> S
         const auto shown = with<&metal_surface_properties::base, &metal_surface_properties::conductor, &metal_surface_properties::specular>(
             held.surface, held.surface.base * tint, held.surface.conductor * tint, held.surface.specular * tint);
 
-        const Dual<2> rise = (leaf.state.height + creases.height + hand.rise + layers * (micrometer * thickness)) * kept;
+        const Dual<2> rise = (leaf.state.height + wrinkles.relief(straight_guide(stock, 0.0F)) + hand.rise + layers * (micrometer * thickness)) * kept;
         const Dual<2> bed = mix(held.height, held.coat, kept);
         const auto surface = phase_mixed(shown, bright.surface, 1.0F - clear);
         const bool covered = held.dominated_by(surface, kept.value);

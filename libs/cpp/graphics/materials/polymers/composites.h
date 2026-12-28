@@ -179,9 +179,10 @@ inline auto material_chips::pressed(const Surface_state held) const -> Cloth_lay
     const float3 axis = safe_normalize(float3(way, metal::dot(way, lean) + standing));
     const float3 dyed = float3(color) * lognormal(shade * resolved, draw.y) * metal::exp(safe_div(sample.texture.tone, cover));
     const Cloth_sample laid = Cloth_sample::lying(fiber, dyed, axis, metal::normalize(float3(-lean, 1.0F)), 0.0F, 0.5F * fiber.roundness * fiber.roundness, sample.element);
-    const auto surface = roughened(with<&metal_surface_properties::opacity>(laid.lit(held.surface), 1.0F), sample.spread + sample.texture.spread, held.stock);
+    const auto surface = with<&metal_surface_properties::opacity>(laid.lit(held.surface), 1.0F);
     return {
-        held.raised(rise + held.stock.hidden(tilt * tilt * cover, resolved)).with<&Surface_state::surface, &Surface_state::element>(surface, cover > 0.5F ? sample.element : held.element),
+        held.raised(rise + hidden(sample.texture.spread) + held.stock.hidden(tilt * tilt * cover, resolved))
+            .with<&Surface_state::surface, &Surface_state::element>(surface, cover > 0.5F ? sample.element : held.element),
         sample.area()
     };
 }

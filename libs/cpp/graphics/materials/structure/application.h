@@ -67,7 +67,7 @@ struct Application_sample {
     Dual<2> rise MEANING("Meters the tool raised or cut, over the mean of the layer") = 0.0F;
     Dual<2> load MEANING("Matter laid over the mean") = 1.0F;
     Dual<2> cover MEANING("Share of the face the passes touched") = 1.0F;
-    float3 spread MEANING("Slopes a pixel hides inside the marks") = 0.0F;
+    float3 spread = 0.0F;
     Strand_guide path MEANING("Way along and across the pass on top, from the middle of its patch") = {};
     uint key MEANING("Draw of that patch") = 0U;
     uint day MEANING("Draw of the day it was laid on, 0 for a face worked without a stop") = 0U;
@@ -121,11 +121,11 @@ static inline auto shape_stipple(const Dual<2> standard, const float peaking) ->
         const Dual<2> lumps = ruggedness(Surface_location{run.point, run.dx * scale, run.dy * scale}, pitch, persistence, branch(seed, key));
         return shape_stipple((scale > 1.0F ? lumps.without_unresolved_variance() : lumps).pulled_back(metal::float2x2(1.0F / scale)), peaking) * relief;
     };
-    const auto drawn = [&] { return with<&material_strands::seed>(marks, branch(marks.seed, key)).drawn<material_strand_tooled / 2U, Tooled_relief>(along); };
-    const Tooled_relief grooves = marks.active() ? drawn() : Tooled_relief{};
+    const auto drawn = [&] { return with<&material_strands::seed>(marks, branch(marks.seed, key)).relief<material_strand_tooled / 2U>(along); };
+    const Dual<2> grooves = marks.active() ? drawn() : Dual<2>();
     const float kept = leveling_response(leveling, 2.0F * marks.width);
     const bool lumpy = relief > 0.0F && metal::all(float2(stipple) > 0.0F);
-    return {.rise = grooves.height * kept + (lumpy ? dabbed() : Dual<2>()), .spread = grooves.spread * (kept * kept), .path = along, .key = key};
+    return {.rise = grooves * kept + (lumpy ? dabbed() : Dual<2>()), .path = along, .key = key};
 }
 
 // --- [PASSES]
@@ -269,16 +269,15 @@ static inline auto shape_stipple(const Dual<2> standard, const float peaking) ->
         const float3 variance(slopes[0].x, slopes[1].y, slopes[0].y);
         const auto frame = passes.dominant.path.metric();
         const auto inverse = metal::float2x2(frame[1].y, -frame[0].y, -frame[1].x, frame[0].x) * safe_div(1.0F, metal::determinant(frame));
-        const float3 crossed = passes.crossing * (projection(inverse) * (imprint.spread + variance));
+        const float3 crossed = passes.crossing * (projection(inverse) * variance);
         const float unseen = (load * load / 3.0F + spending * spending / 12.0F) * (1.0F - seen * seen);
         return Application_sample{
-            (passes.ridge + imprint.rise * resolved) / area,
-            (passes.load + filled) / area + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), unseen),
-            covered,
-            imprint.spread * passes.power + variance * unresolved + crossed,
-            passes.dominant.path,
-            passes.dominant.key,
-            passes.dominant.day
+            .rise = (passes.ridge + imprint.rise * resolved) / area + hidden((variance * unresolved + crossed) / area.value),
+            .load = (passes.load + filled) / area + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), unseen),
+            .cover = covered,
+            .path = passes.dominant.path,
+            .key = passes.dominant.key,
+            .day = passes.dominant.day
         };
     };
     const Application_sample hand = pass[0] > 0.0F ? worked() : marked(straight_guide(at, direction).steered(stray), leveling, 0U);
@@ -288,7 +287,7 @@ static inline auto shape_stipple(const Dual<2> standard, const float peaking) ->
 
 [[gnu::always_inline]] inline auto material_application::operator()(const Surface_state held) const -> Surface_state {
     const Application_sample hand = laid(held.site, 0.0F, 0.0F, held.period);
-    const auto worked = retoned(roughened(held.surface, hand.spread, held.site), hand.tone, hand.closed.value);
+    const auto worked = recolored(held.surface, held.surface.base.rgb * hand.tone, hand.closed.value);
     return held.with<&Surface_state::surface, &Surface_state::pores>(worked, held.pores * (1.0F - hand.closed)).raised(hand.rise * hand.cover);
 }
 

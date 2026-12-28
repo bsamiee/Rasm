@@ -240,8 +240,7 @@ static inline auto laid_fibers(
     const float tone = safe_div(detail.tone, cover);
     const Cloth_sample laid = Cloth_sample::lying(fiber, color * metal::exp(tone), heading, facing, 0.0F, 0.5F * fiber.roundness * fiber.roundness, sample.element);
     const auto surface = phase_mixed(held.surface, laid.lit(held.surface), cover);
-    return held.raised(rise).with<&Surface_state::surface, &Surface_state::local_visibility>(
-        roughened(surface, sample.spread + detail.spread, held.stock), held.local_visibility * metal::mix(1.0F, open, cover));
+    return held.raised(rise + hidden(detail.spread)).with<&Surface_state::surface, &Surface_state::local_visibility>(surface, held.local_visibility * metal::mix(1.0F, open, cover));
 }
 
 #endif
