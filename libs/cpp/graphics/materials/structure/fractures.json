@@ -197,7 +197,7 @@
             "spacing": 0.135,
             "growth": 0.667,
             "closest": 3.5,
-            "loss": 0.08,
+            "loss": 0.1,
             "shrunk": 1.0,
             "drying": 1.0,
             "curl": 0.35,
@@ -205,7 +205,7 @@
             "cycles": 3.0,
             "ripening": 4.0,
             "seams": 0.45,
-            "source": "studies/evidence/masonry/ground.md [02]: the first cracks lie 2.9 h^(2/3) apart, 135 mm at 10 mm and 215 mm at 20 mm. Plates that cracked many times close to 3 to 4 depths. The share of walls it parts along is a choice"
+            "source": "studies/evidence/masonry/ground.md [02]: the first cracks lie 2.9 h^(2/3) apart, 135 mm at 10 mm and 215 mm at 20 mm. Plates that cracked many times close to 3 to 4 depths. Cracks open a tenth of a plate, 0.085 to 0.114 in clay layers of 5 to 11 mm and 0.10 on two scanned beds (Poly Haven mud_cracked_dry_riverbed_002 and mud_cracked_dry_03, CC0). The share of walls it parts along is a choice"
         },
         "lake_bed": { "base": "mud", "pattern": { "network": { "walls": { "amplitude": 0.0175 }, "spread": 0.45, "seed": 7 }, "motion": { "rise": 0.00112, "tilt": 0.00284 }, "filling": { "open": 0.4 } }, "depth": 0.05, "loss": 0.045, "curl": 0.05, "cycles": 30.0 },
         "skin": { "base": "mud", "pattern": { "network": { "walls": { "amplitude": 0.0306 }, "spread": 0.8, "seed": 3 }, "motion": { "rise": 0.00015, "tilt": 0.00247 }, "filling": { "base": "dry_check", "open": 1.0 }, "chips": { "share": 0.0 } }, "depth": 0.003, "loss": 0.02, "curl": 0.3, "cycles": 0.0, "seams": 0.0 },
