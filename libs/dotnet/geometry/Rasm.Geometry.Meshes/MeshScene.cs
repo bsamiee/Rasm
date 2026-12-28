@@ -22,8 +22,10 @@ public sealed unsafe class MeshScene : IDisposable {
 
     public (double X, double Y, double Z) Origin { get; }
 
-    private MeshScene(nint scene, (double X, double Y, double Z) origin)
-        => (Native, Origin) = (new NativeResource(scene, static address => NativeMethods.mesh_scene_destroy((mesh_scene*)address)), origin);
+    private MeshScene(nint scene, (double X, double Y, double Z) origin) {
+        Native = new(scene, static address => NativeMethods.mesh_scene_destroy((mesh_scene*)address));
+        Origin = origin;
+    }
 
     public void Dispose() => Native.Dispose();
 

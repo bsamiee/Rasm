@@ -14,8 +14,11 @@ public sealed unsafe class MeshAtlas : IDisposable {
 
     public float Pitch { get; }
 
-    internal MeshAtlas(nint atlas, mesh_raster raster, float pitch) => (Native, Raster, Pitch) = (
-        new NativeResource(atlas, static address => NativeMethods.mesh_atlas_destroy((mesh_atlas*)address)), raster, pitch);
+    internal MeshAtlas(nint atlas, mesh_raster raster, float pitch) {
+        Native = new(atlas, static address => NativeMethods.mesh_atlas_destroy((mesh_atlas*)address));
+        Raster = raster;
+        Pitch = pitch;
+    }
 
     public void Dispose() => Native.Dispose();
 

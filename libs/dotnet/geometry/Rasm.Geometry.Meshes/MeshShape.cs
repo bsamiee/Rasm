@@ -14,8 +14,11 @@ public sealed unsafe class MeshShape : IDisposable {
 
     public (double X, double Y, double Z) Origin { get; }
 
-    private MeshShape(nint shape, MeshBody body) => (_shape, _corners, Origin) = (
-        new NativeResource(shape, static address => NativeMethods.mesh_shape_destroy((mesh_shape*)address)), body.Triangles.Length, body.Origin);
+    private MeshShape(nint shape, MeshBody body) {
+        _shape = new(shape, static address => NativeMethods.mesh_shape_destroy((mesh_shape*)address));
+        _corners = body.Triangles.Length;
+        Origin = body.Origin;
+    }
 
     public void Dispose() => _shape.Dispose();
 
