@@ -146,7 +146,8 @@ internal import simd
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let colors = colors(in: frame.context)
         let field = record(in: frame, colors: colors.count)
-        return EffectDraw(field, members: members(of: field, in: frame), colors: colors, reach: .zero, dithers: true)
+        return EffectDraw(
+            field, members: members(of: field, in: frame), colors: colors, reach: .zero, dithers: true, refusal: frame.refusal(of: field, by: effect_star_field_fits))
     }
 
     private func placement(in size: CGSize) -> Scatter {
