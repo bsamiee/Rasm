@@ -117,20 +117,15 @@ PRESET effect_water_look effect_water_look_sea = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wold-style-cast"
-
 MEANING("Share of the water that foam of an age covers, from 0 to 1. An age counts half lives since foam there was whole, in steps of effect_water_foam_half_life") static inline float
 effect_water_foam_share(const uint32_t age) {
-    return age < effect_water_foam_gone ? __builtin_expf((float)age * (-0.6931472F / (float)effect_water_foam_half_life)) : 0.0F;
+    return age < effect_water_foam_gone ? __builtin_expf(STATIC_CAST(float, age) * (-0.6931472F / STATIC_CAST(float, effect_water_foam_half_life))) : 0.0F;
 }
 
 MEANING("Age of foam that covers a share of the water") static inline uint32_t effect_water_foam_age(const float share) {
-    const float age = share > 0.0F ? 0.5F - 1.442695F * (float)effect_water_foam_half_life * __builtin_logf(share) : (float)effect_water_foam_gone;
-    return age < (float)effect_water_foam_gone ? (uint32_t)age : effect_water_foam_gone;
+    const float age = share > 0.0F ? 0.5F - 1.442695F * STATIC_CAST(float, effect_water_foam_half_life) * __builtin_logf(share) : STATIC_CAST(float, effect_water_foam_gone);
+    return age < STATIC_CAST(float, effect_water_foam_gone) ? STATIC_CAST(uint32_t, age) : effect_water_foam_gone;
 }
-
-#pragma clang diagnostic pop
 
 #ifndef __METAL_VERSION__
 
