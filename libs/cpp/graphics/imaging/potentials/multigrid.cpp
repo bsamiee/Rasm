@@ -11,9 +11,11 @@
 #include <numbers>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <vector>
 
 #include "data/outcomes/traversal.hxx"
+#include "data/parameters/vectors.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 
@@ -138,25 +140,41 @@ auto Multigrid::steer(Plan& plan, const Equation& equation, std::uint32_t cycles
     const auto run = [&](scheduling_pass pass, const std::vector<Resource>& targets, const Reads& reads, scheduling_access access = scheduling_access_updated) {
         plan.update(over(pass, finest.cells), targets, reads, access);
     };
+    const auto tiles = [](std::uint32_t width) static { return (width + multigrid_tile - 1U) / multigrid_tile; };
+    const auto count = tiles(finest.cells[0]) * tiles(finest.cells[1]) * finest.cells[2];
+    const auto pieces = plan.scratch(buffer(count * sizeof(packed_float2)));
+    const auto summed = [&](const char* function, Resource output, const Reads& reads) {
+        const auto total = plan.scratch(buffer(sizeof(packed_float2)));
+        const std::array targets{pieces, output};
+        plan.update(over({.function = function, .group = {multigrid_tile, multigrid_tile, 1U}}, finest.cells),
+            std::span{targets}.first(output != Resource::none ? 2UZ : 1UZ),
+            reads,
+            scheduling_access_written);
+        plan.update({.function = "imaging_multigrid_sum", .grid = {multigrid_bottom_lanes, 1U, 1U}, .group = {multigrid_bottom_lanes, 1U, 1U}},
+            total,
+            {.resources = {pieces}, .records = {Record{count}}},
+            scheduling_access_written);
+        return total;
+    };
     const auto way = made();
     const auto curved = made();
-    std::vector<Resource> sums(cycles);
-    std::ranges::generate(sums, [&] { return plan.scratch(buffer(multigrid_sums * sizeof(float), true)); });
-    const auto advance = [&](std::uint32_t turn) {
-        run({.function = "imaging_multigrid_measure"}, {curved, sums[turn]}, {.resources = {way, equation.source, finest.faces, finest.drains}, .records = {Record{box_}}}, scheduling_access_written);
-        run({.function = "imaging_multigrid_advance"}, {equation.solution, equation.source}, {.resources = {way, curved, sums[turn]}});
+    const auto advance = [&] {
+        const auto sums =
+            summed(named(finest, "imaging_multigrid_measure_deep", "imaging_multigrid_measure"), curved, {.resources = {way, equation.source, finest.faces, finest.drains}, .records = {Record{box_}}});
+        run({.function = named(finest, "imaging_multigrid_advance_deep", "imaging_multigrid_advance")}, {equation.solution, equation.source}, {.resources = {way, curved, sums}});
+        return sums;
     };
-    const auto turned = [&](std::uint32_t turn) {
+    const auto turned = [&](Resource previous, std::uint32_t) {
         const auto change = made();
-        const auto aligned = plan.scratch(buffer(sizeof(float), true));
         cycle(plan, {.solution = change, .source = equation.source}, false);
-        run({.function = "imaging_multigrid_align"}, {aligned}, {.resources = {change, curved}});
-        run({.function = "imaging_multigrid_search"}, {way}, {.resources = {change, aligned, sums[turn - 1U]}});
-        advance(turn);
+        const auto aligned = summed(named(finest, "imaging_multigrid_align_deep", "imaging_multigrid_align"), Resource::none, {.resources = {change, curved}});
+        run({.function = named(finest, "imaging_multigrid_search_deep", "imaging_multigrid_search")}, {way}, {.resources = {change, aligned, previous}});
+        return advance();
     };
+    std::ranges::for_each(std::views::repeat(equation, finest.kind == scheduling_resource_kind_volume ? 1 : 0),
+        [&](const Equation& guess) { run({.function = "imaging_multigrid_residual"}, {guess.source}, {.resources = {guess.solution, finest.faces, finest.drains}, .records = {Record{box_}}}); });
     cycle(plan, {.solution = way, .source = equation.source}, false);
-    advance(0U);
-    std::ranges::for_each(std::views::iota(1U, cycles), turned);
+    std::ranges::fold_left(std::views::iota(1U, cycles), advance(), turned);
 }
 
 auto Multigrid::cycle(Plan& plan, const Equation& equation, bool guessed, std::size_t level) const -> void {

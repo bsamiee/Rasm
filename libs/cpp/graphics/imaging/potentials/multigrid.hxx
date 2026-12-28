@@ -19,11 +19,9 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { multigrid_bottom_cells = 1024, multigrid_bottom_lanes = 512, multigrid_most_sweeps = 64 };
+enum { multigrid_bottom_cells = 1024, multigrid_bottom_lanes = 512, multigrid_most_sweeps = 64, multigrid_tile = 16 };
 
 typedef enum multigrid_constant : uint32_t { multigrid_constant_blank, multigrid_constant_corrected } multigrid_constant;
-
-typedef enum multigrid_sum : uint32_t { multigrid_sum_curved, multigrid_sum_gained, multigrid_sums } multigrid_sum;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

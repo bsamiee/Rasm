@@ -426,7 +426,7 @@ auto box_of(const simulation_domain& domain, simulation_side edge = simulation_s
 auto pressed(Plan& plan, const Stage& stage, const simulation_fluid_frame& frame, Resource loads, const Multigrid::Equation& equation, Resource guess) -> void {
     const auto weights = plan.scratch(grid_of(scheduling_format_rgba16_float, stage.coarse));
     run(plan, "simulation_weights", stage.coarse, {weights, guess != Resource::none ? equation.solution : Resource::none}, {.resources = {loads, stage.faces, guess}, .records = {Record{frame}}});
-    Multigrid{plan, box_of(stage.domain), {.cells = stage.coarse, .kind = scheduling_resource_kind_volume, .faces = weights}}.solve(plan, equation, stage.cycles);
+    Multigrid{plan, box_of(stage.domain), {.cells = stage.coarse, .kind = scheduling_resource_kind_volume, .faces = weights}}.steer(plan, equation, stage.cycles);
 }
 
 auto spread(Plan& plan, const Stage& stage, const simulation_fluid_frame& frame, const State& into) -> void {
