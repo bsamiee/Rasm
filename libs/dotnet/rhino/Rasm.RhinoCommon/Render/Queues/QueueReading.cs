@@ -31,7 +31,11 @@ public sealed record QueueReading(Seq<QueuedJob> Jobs) {
         Seq<Row> rows = read.Choose(static held => held.Read.ToOption().Map(found => new Row(held.Item,
             QueuedJob.Of(held.Item.Id, found.Record, found.Checkpoint, Ending(held.Item)) with { Priority = held.Item.Priority },
             found.Checkpoint.Exists(static checkpoint => checkpoint.Paused)))).Strict();
-        Seq<(Row Row, Option<NodaTime.Duration> Left)> timed = rows.Map(row => (row, Left: Remaining(row.Job, rows, now))).Strict();
+        HashMap<string, double> rates = toHashMap(toSeq(rows.GroupBy(static row => row.Job.Program, StringComparer.Ordinal))
+            .Choose(static program => Rate(toSeq(program).Map(static row => row.Job)).Map(rate => (program.Key, rate))));
+        Option<double> usual = Rate(rows.Map(static row => row.Job));
+        Seq<(Row Row, Option<NodaTime.Duration> Left)> timed = rows.Map(row =>
+            (row, Left: (Rate([row.Job]) || rates.Find(row.Job.Program) || usual).Map(rate => Remaining(row.Job, rate, now)))).Strict();
         HashMap<WorkId, NodaTime.Duration> left = toHashMap(timed.Choose(static row => row.Left.Map(span => (row.Row.Item.Id, span))));
         Seq<Row> leased = rows.Filter(row => row.Held(now)).Strict();
         HashSet<string> known = served.AddOrUpdateRange(leased.Map(static row => row.Item.Partition));
@@ -79,14 +83,12 @@ public sealed record QueueReading(Seq<QueuedJob> Jobs) {
 
     // --- [FORECAST]
 
-    private static Option<NodaTime.Duration> Remaining(QueuedJob job, Seq<Row> rows, Instant now)
-        => (Rate([job]) || Rate(rows.Map(static row => row.Job).Filter(other => string.Equals(other.Program, job.Program, StringComparison.Ordinal))) || Rate(rows.Map(static row => row.Job)))
-            .Map(rate => NodaTime.Duration.FromSeconds(rate * job.Weight))
-            .Map(each => {
-                int frames = int.Max(0, job.Frames - job.Saved);
-                NodaTime.Duration elapsed = job.Frame.Map(frame => now - frame.Since).IfNone(NodaTime.Duration.Zero);
-                return each * frames - (frames > 0 ? NodaTime.Duration.Max(NodaTime.Duration.Zero, NodaTime.Duration.Min(each, elapsed)) : NodaTime.Duration.Zero);
-            });
+    private static NodaTime.Duration Remaining(QueuedJob job, double rate, Instant now) {
+        NodaTime.Duration each = NodaTime.Duration.FromSeconds(rate * job.Weight);
+        NodaTime.Duration elapsed = job.Frame.Map(frame => now - frame.Since).IfNone(NodaTime.Duration.Zero);
+        return job.Saved < job.Frames
+            ? each * (job.Frames - job.Saved) - NodaTime.Duration.Max(NodaTime.Duration.Zero, NodaTime.Duration.Min(each, elapsed)) : NodaTime.Duration.Zero;
+    }
 
     private static Option<double> Rate(Seq<QueuedJob> jobs) {
         (double Seconds, double Weight) measured = jobs.Fold((Seconds: 0d, Weight: 0d), static (sum, job) => job.Times.Fold(sum, (held, time) => (held.Seconds + time.TotalSeconds, held.Weight + job.Weight)));
