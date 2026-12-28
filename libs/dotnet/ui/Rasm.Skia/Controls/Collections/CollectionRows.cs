@@ -20,7 +20,7 @@ internal sealed class CollectionItem<T> where T : notnull {
     internal Option<SearchMatch> Match { get; }
     internal Item<T> Face => field ??= _contents.Face(Item).In(_contents.Format.Culture);
     internal IndexEntry Index => field ??= (_contents.Indexed.Map(read => read(Item)), _cells.Choose(read => read(Item).Text).Strict()) switch {
-        (var stated, { IsEmpty: true }) => stated.IfNone(() => Face.Index),
+        (var stated, _) when _cells.IsEmpty => stated.IfNone(() => Face.Index),
         (var stated, var written) => new IndexEntry(written + stated.Map(static entry => entry.Texts).IfNone([])) {
             Section = stated.Bind(static entry => entry.Section),
             Pinned = stated.Exists(static entry => entry.Pinned),
