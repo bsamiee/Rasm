@@ -240,8 +240,8 @@ public static class UserText {
 
     public static IO<Seq<KeyName>> Sections(TextOwner owner)
         => Hosted(owner, IO.lift(() => owner switch {
-            RhinoDoc doc => Conversions.Rows(doc.Strings.GetKeyNames()).Traverse(KeyName.Validated).As(),
-            File3dm file => Conversions.Rows(file.Strings.GetKeyNames()).Traverse(KeyName.Validated).As(),
+            RhinoDoc doc => Conversions.Rows(doc.Strings.GetSectionNames()).Traverse(KeyName.Validated).As(),
+            File3dm file => Conversions.Rows(file.Strings.GetSectionNames()).Traverse(KeyName.Validated).As(),
             RhinoObject or ObjectAttributes or GeometryBase or RhinoViewport or Layer or Group or PageViewGroup or DimensionStyle or HatchPattern or Linetype or Material
                 or InstanceDefinitionGeometry or File3dmNamedSnapshot or ValueTuple<SnapshotTable, string>
                 => Fault.Of(RhinoReason.Unsupported, (Owner: owner, Sections: true)),
