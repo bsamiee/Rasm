@@ -83,12 +83,13 @@ typedef struct Material_pages {
     uint32_t columns MEANING("Slots side by side in a prepared map");
     uint32_t count MEANING("Pages of one object at every level together");
     float bias MEANING("Levels the relief is read coarser than the points it is seen at");
+    packed_float2 closing MEANING("Meters past the left and the top edge over which a repeating tile may be cut, 0 for none");
     Material_level level[material_page_levels];
 } Material_pages;
 
 static_assert(sizeof(Material_point) == 48U && sizeof(Material_object) == 16U && sizeof(Material_batch) == 16U);
 static_assert(sizeof(Material_page) == 32U && sizeof(Material_listed) == 24U && sizeof(Material_level) == 24U);
-static_assert(sizeof(Material_pages) == 544U && __builtin_offsetof(Material_pages, level) == 64U);
+static_assert(sizeof(Material_pages) == 552U && __builtin_offsetof(Material_pages, level) == 72U);
 
 #ifdef __METAL_VERSION__
 
@@ -106,6 +107,11 @@ struct Page_place {
     bool held;
 };
 
+static inline auto repeated(constant Material_pages& table, const float2 at) -> float2 {
+    const float2 size(table.size);
+    return metal::select(at, at - size * metal::floor(at / size), bool2(table.across == metal_wrap_mode_code_periodic, table.down == metal_wrap_mode_code_periodic));
+}
+
 struct Prepared_pages {
     constant Material_pages& table;
     const device Material_listed* listed;
@@ -114,11 +120,7 @@ struct Prepared_pages {
 
     // --- [PLACES]
 
-    auto wrapped(const float2 at) const -> float2 {
-        const float2 size(table.size);
-        const bool2 repeats(table.across == metal_wrap_mode_code_periodic, table.down == metal_wrap_mode_code_periodic);
-        return metal::select(metal::clamp(at, 0.0F, size), at - size * metal::floor(at / size), repeats);
-    }
+    auto wrapped(const float2 at) const -> float2 { return metal::clamp(repeated(table, at), 0.0F, float2(table.size)); }
 
     auto place(const uint level, const float2 at) const -> Page_place {
         const Material_listed held = listed[object * table.levels + level];

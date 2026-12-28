@@ -7,7 +7,6 @@
 
 #include "graphics/imaging/relief/padding.h"
 
-using graphics::scheduling::Argument;
 using graphics::scheduling::bytes;
 using graphics::scheduling::filled;
 

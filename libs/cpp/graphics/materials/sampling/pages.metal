@@ -43,8 +43,7 @@ struct Page_texel {
     const uint entry = batch.first + index;
     const Page_texel own = Page_texel::under(pages, uint2(entry % material_page_slot, entry / material_page_slot));
     const float2 texel(own.page.texel);
-    const bool2 repeats(table.across == metal_wrap_mode_code_periodic, table.down == metal_wrap_mode_code_periodic);
-    const float2 inside = metal::select(metal::clamp(own.at, 0.5F * texel, float2(table.size) - 0.5F * texel), own.at, repeats);
+    const float2 inside = metal::clamp(repeated(table, own.at), 0.5F * texel, float2(table.size) - 0.5F * texel);
     points[index] = listed_point(planar(float3(inside, 0.0F), texel), packed_texel(own.stored), own.page.object, objects[own.page.object], 1.0F);
 }
 

@@ -149,7 +149,7 @@ auto Evaluations::plane_over(packed_float2 extent, bool reduced) -> std::expecte
     constexpr auto longest = 2048.0F;
     const auto& bounds = recorder.domain.bounds;
     const auto& [origin, texel, turn] = bounds.placement;
-    const simd_float2 whole = texel * simd_float2{static_cast<float>(bounds.width), static_cast<float>(bounds.height)};
+    const simd_float2 whole = recorder.domain.size();
     const simd_float4 stated{turn.x, turn.y, turn.z, turn.w};
     const bool turned = stated.w * stated.w < simd_length_squared(stated);
     const auto corner = [&](float across, float down) {

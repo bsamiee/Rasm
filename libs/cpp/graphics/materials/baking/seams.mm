@@ -1,39 +1,75 @@
 #include "seams.hpp"
 
-#include <optional>
+#include <algorithm>
+#include <cmath>
+#include <limits>
 #include <ranges>
-
-#include "graphics/shading/kernel.h"
 
 namespace graphics::materials {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [STRIPS]
+
+auto Seams::strip(std::uint32_t axis) const -> float {
+    const auto& bounds = recorder.domain.bounds;
+    const bool repeats = (axis == 0U ? bounds.across : bounds.down) == metal_wrap_mode_code_periodic && bounds.positions == nullptr;
+    return repeats ? std::min(bounds.overlap, 0.5F * recorder.domain.size()[axis]) : 0.0F;
+}
+
+auto Seams::pitch() const -> float {
+    constexpr auto columns = 128.0F;
+    constexpr auto narrower = [](float held, float width) static { return width > 0.0F ? std::min(held, width) : held; };
+    return std::ranges::fold_left(std::array{strip(0U), strip(1U)}, std::numeric_limits<float>::infinity(), narrower) / columns;
+}
+
+auto Seams::feather(std::uint32_t axis) const -> float {
+    const auto& bounds = recorder.domain.bounds;
+    const auto texel = recorder.domain.relief.texel_size[axis];
+    const auto widest = static_cast<float>(std::min({std::uint32_t{material_cut_columns}, bounds.width / 2U, bounds.height / 2U}));
+    return std::max(texel, std::min(bounds.feather, texel * std::floor(0.5F * (widest - float{clearance}))));
+}
+
 auto Seams::extents() const -> std::array<metal_grid_origin, 2U> {
     const auto& bounds = recorder.domain.bounds;
-    const auto narrowest = 2U * static_cast<std::uint32_t>(std::ceil(feather_)) + clearance;
-    const auto columns = [&](metal_wrap_mode_code wrap, std::uint32_t length) {
+    const auto columns = [&](std::uint32_t axis, std::uint32_t length) {
+        const auto texel = recorder.domain.relief.texel_size[axis];
+        const auto narrowest = 2U * static_cast<std::uint32_t>(std::ceil(feather(axis) / texel)) + clearance;
         const auto most = std::min<std::uint32_t>(material_cut_columns, length / 2U);
-        const auto stated = bounds.overlap / bounds.placement.texel;
-        const bool closes = wrap == metal_wrap_mode_code_periodic && stated > 0.0F && bounds.positions == nullptr && most >= narrowest;
-        return closes ? std::max(narrowest, static_cast<std::uint32_t>(std::min(stated, static_cast<float>(most)))) : 0U;
+        const auto stated = strip(axis) / texel;
+        return stated > 0.0F && most >= narrowest ? std::clamp(static_cast<std::uint32_t>(stated), narrowest, most) : 0U;
     };
-    const auto height = columns(bounds.down, bounds.height);
-    return {metal_grid_origin{.x = columns(bounds.across, bounds.width), .y = bounds.height + height}, metal_grid_origin{.x = height, .y = bounds.width}};
+    const auto height = columns(1U, bounds.height);
+    return {metal_grid_origin{.x = columns(0U, bounds.width), .y = bounds.height + height}, metal_grid_origin{.x = height, .y = bounds.width}};
+}
+
+auto Seams::stays(const Program& earlier, std::size_t unchanged) const -> bool {
+    const auto formed = stages.program->surfaces.formed;
+    return pitch() == std::numeric_limits<float>::infinity() || (earlier.surfaces.formed == formed && unchanged >= formed);
+}
+
+// --- [CLOSING]
+
+auto Seams::closed(const Tile& tile, std::uint32_t axis) const -> std::optional<Tile> {
+    const auto& seam = cuts[axis];
+    const auto first = axis == 0U ? tile.first.x : tile.first.y;
+    const auto columns = static_cast<std::uint32_t>(std::ceil(seam.width / recorder.domain.relief.texel_size[axis]));
+    const auto end = std::min(first + (axis == 0U ? tile.width : tile.height), columns);
+    const auto part = [&] { return Tile{.first = tile.first, .width = axis == 0U ? end - first : tile.width, .height = axis == 0U ? tile.height : end - first, .lattice = tile.lattice}; };
+    const bool listed = stages.points && (stages.points->closing >> axis & 1U) != 0U;
+    return seam.path == nil ? std::nullopt : listed ? std::optional{tile} : !stages.points && first < end ? std::optional{part()} : std::nullopt;
 }
 
 auto Seams::blended(const Tile& tile, std::uint32_t axis, std::uint32_t row, const std::function<id<MTLBuffer>(const Tile&, std::uint32_t)>& make) -> id<MTLBuffer> {
     const id<MTLBuffer> own = make(tile, 0U);
-    const auto& seam = cuts_[axis];
-    const auto first = axis == 0U ? tile.first.x : tile.first.y;
-    const auto end = std::min(first + (axis == 0U ? tile.width : tile.height), seam.extent.x);
-    const auto strip = [&] { return Tile{.first = tile.first, .width = axis == 0U ? end - first : tile.width, .height = axis == 0U ? tile.height : end - first, .lattice = tile.lattice}; };
-    std::ranges::for_each(seam.path != nil && first < end ? std::optional{strip()} : std::nullopt, [&](const Tile& closed) {
-        auto settings = recorder.domain.region(closed, stages.side, {.x = 0U, .y = row});
+    const auto& seam = cuts[axis];
+    std::ranges::for_each(closed(tile, axis), [&](const Tile& strip) {
+        auto settings = recorder.domain.region(strip, stages.side, {.x = 0U, .y = row});
         settings.axis = axis;
-        settings.cut = seam.extent;
-        settings.feather = feather_;
-        recorder.enqueue(Recorder::pass({.name = "material_closed"}, closed, {}, {{0U, seam.path}, {4U, own}, {5U, make(closed, 1U)}}, settings));
+        settings.cut = {.x = 0U, .y = seam.places};
+        settings.spacing = seam.spacing;
+        settings.feather = seam.feather;
+        recorder.enqueue(stages.at_points(Recorder::pass({.name = "material_closed"}, strip, {}, {{0U, seam.path}, {4U, own}, {5U, make(strip, 1U)}}, settings)));
     });
     return own;
 }
@@ -46,34 +82,25 @@ auto Seams::form(const Tile& tile, std::size_t count) -> id<MTLBuffer> {
     return blended(tile, 1U, 0U, [&](const Tile& strip, std::uint32_t row) { return across(strip, row, count); });
 }
 
-auto Seams::find(std::uint32_t axis, metal_grid_origin cut) -> void { cuts_[axis] = finer != nullptr ? coarsened(*finer, axis, cut) : searched(axis, cut); }
+// --- [SEARCHING]
 
-auto Seams::coarsened(const Seams& first, std::uint32_t axis, metal_grid_origin cut) -> Tile_seam {
-    const auto& [path, extent] = first.cuts_[axis];
-    const id<MTLBuffer> made = recorder.storing.room<float>(cut.y);
-    auto settings = recorder.domain.region({}, stages.side);
-    settings.extent.y = extent.y;
-    settings.words = static_cast<std::uint32_t>(first.recorder.domain.extent.x / recorder.domain.extent.x);
-    recorder.enqueue(Recorder::pass({.name = "material_cut_coarsened"}, {.width = cut.y, .height = 1U}, {}, {{0U, made}, {3U, path}}, settings));
-    return {.path = made, .extent = cut};
-}
-
-auto Seams::searched(std::uint32_t axis, metal_grid_origin cut) -> Tile_seam {
+auto Seams::find(std::uint32_t axis, metal_grid_origin cut) -> void {
     auto& storing = recorder.storing;
     const auto count = std::size_t{cut.x} * cut.y;
     const Texels strip{.x = axis == 0U ? cut.x : cut.y, .y = axis == 0U ? cut.y : cut.x};
     const id<MTLBuffer> costs = storing.room<float>(count);
     const id<MTLBuffer> moves = storing.room<std::byte>(count);
     const id<MTLBuffer> path = storing.room<float>(cut.y);
+    const auto& texel = recorder.domain.relief.texel_size;
     auto settings = recorder.domain.region({}, stages.side);
     settings.axis = axis;
     settings.cut = cut;
-    settings.margin = static_cast<std::uint32_t>(std::ceil(feather_));
-    settings.feather = feather_;
+    settings.feather = feather(axis);
+    settings.margin = static_cast<std::uint32_t>(std::ceil(settings.feather / texel[axis]));
     std::ranges::for_each(tiles_in(Window{.size = strip}, strip, stages.side), [&](const Tile& tile) {
-        const auto every = stages.program->surfaces.nodes.size();
-        const id<MTLBuffer> own = across(tile, 0U, every);
-        const id<MTLBuffer> continuation = axis == 0U ? stages.form(tile, {.x = 1U}, every) : across(tile, 1U, every);
+        const auto formed = stages.program->surfaces.formed;
+        const id<MTLBuffer> own = across(tile, 0U, formed);
+        const id<MTLBuffer> continuation = axis == 0U ? stages.form(tile, {.x = 1U}, formed) : across(tile, 1U, formed);
         auto placed = settings;
         placed.first = tile.first;
         recorder.enqueue(Recorder::pass({.name = "material_difference"}, tile, {}, {{3U, own}, {4U, continuation}, {5U, costs}}, placed));
@@ -91,7 +118,7 @@ auto Seams::searched(std::uint32_t axis, metal_grid_origin cut) -> Tile_seam {
     };
     stepped("material_cut", cut.x, storing.room<float>(2UZ * cut.x));
     stepped("material_cut_traced", 1U, storing.room<std::uint32_t>(1U));
-    return {.path = path, .extent = cut};
+    cuts[axis] = {.path = path, .places = cut.y, .spacing = texel[1U - axis], .width = static_cast<float>(cut.x) * texel[axis], .feather = settings.feather};
 }
 
 }

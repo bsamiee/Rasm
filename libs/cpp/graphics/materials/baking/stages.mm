@@ -20,7 +20,6 @@
 #include "graphics/materials/sampling/pages.h"
 #include "graphics/scheduling/plan.hpp"
 
-using graphics::scheduling::Argument;
 using graphics::scheduling::bytes;
 using graphics::scheduling::Digest;
 using graphics::scheduling::filled;
@@ -149,7 +148,8 @@ struct Stages::Tile_run {
     auto state(std::size_t value) const -> id<MTLBuffer> {
         const auto kept = held.states.find(value);
         const auto shared = [&] {
-            return stages.scratch_buffer("state " + std::to_string(continued.x + 2U * continued.y) + ' ' + std::to_string(plan.slots[value]), library.state_size * stages.tile_texels());
+            const auto copy = continued.x + 2U * continued.y;
+            return stages.scratch_buffer("state " + std::to_string(copy) + ' ' + std::to_string(plan.slots[value]), library.state_size * stages.tile_texels() / (copy != 0U ? stages.parts : 1U));
         };
         return kept != held.states.end() ? kept->second : shared();
     }
@@ -423,9 +423,9 @@ auto Stages::open(std::shared_ptr<const Program> stated) -> void {
 }
 
 auto Stages::at_points(Pass pass) const -> Pass {
-    std::ranges::for_each(points, [&](const std::vector<Argument>& listed) {
+    std::ranges::for_each(points, [&](const Stage_points& listed) {
         pass.kernel.constants.push_back({.index = material_points_constant, .value = 1U, .type = scheduling_constant_type_bool});
-        pass.arguments.append_range(listed);
+        pass.arguments.append_range(listed.arguments);
     });
     return pass;
 }
@@ -444,13 +444,14 @@ auto Stages::most(std::size_t Forming_plan::* part) const -> std::size_t {
 
 auto Stages::tile_bytes() const -> std::size_t {
     const auto& library = *program->library;
-    const auto copies = recorder.domain.bounds.overlap > 0.0F ? 4U : 1U;
+    const auto states = most(&Forming_plan::states) * library.state_size;
+    const auto copies = recorder.domain.bounds.overlap > 0.0F ? 3U * states / parts : 0U;
     const auto exposure = std::ranges::contains(program->surfaces.nodes, weathering_stage, &Node::stage) ? library.state_size : 0U;
     const auto history = most(&Forming_plan::rows) * depth_size + most(&Forming_plan::depths) * depth_size + most(&Forming_plan::losses) * sizeof(Stored_loss)
                          + most(&Forming_plan::places) * place_size_ + (losing_ ? 1U : 0U);
     const auto samples =
         std::ranges::fold_left(std::views::indices(evaluations.plan.evaluations.size()) | std::views::transform([this](std::size_t each) { return evaluations.texel_bytes(each); }), 0UZ, std::plus{});
-    return std::max(copies * most(&Forming_plan::states) * library.state_size + exposure + history + samples, 1UZ);
+    return std::max(states + copies + exposure + history + samples, 1UZ);
 }
 
 auto Stages::scratch_buffer(const std::string& name, std::size_t size) -> id<MTLBuffer> {

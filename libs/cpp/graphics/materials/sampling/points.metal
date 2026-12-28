@@ -15,36 +15,50 @@
 
 namespace {
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Seen_point {
+    float3 at;
+    uint entry;
+    uint run;
+
+    auto seen() const -> bool { return entry != material_object_absent; }
+
+    static auto of(const metal::texture2d<float, metal::access::read> places,
+        const metal::texture2d<uint, metal::access::read> slots,
+        const constant Material_batch& batch,
+        const device Material_object* const objects,
+        constant Material_pages& table,
+        const uint2 pixel) -> Seen_point {
+        const float4 place = places.read(pixel);
+        const auto named = [&] {
+            const uint slot = slots.read(pixel).x;
+            const uint found = partition_point(0U, batch.objects, [&](const uint entry) { return objects[entry].slot < slot; });
+            return found < batch.objects && objects[found].slot == slot ? found : uint(material_object_absent);
+        };
+        const auto shown = [&]() -> Seen_point {
+            const float3 at = rotated(back_of(table), place.xyz - float3(table.origin));
+            const float2 within = repeated(table, at.xy);
+            const uint entry = metal::is_null_texture(slots) ? 0U : named();
+            const uint2 closes(within < float2(table.closing));
+            return {float3(within, at.z), entry, entry != material_object_absent ? entry + (closes.x | (closes.y << 1U)) * batch.objects : 0U};
+        };
+        return present(place) && place.w > 0.0F ? shown() : Seen_point{float3(0.0F), uint(material_object_absent), 0U};
+    }
+
+    auto spread(const metal::texture2d<float, metal::access::read> steps, constant Material_pages& table, const uint2 pixel, const float spacing) const -> Surface_location {
+        const float4 step = steps.read(pixel);
+        const float4 moved = present(step) ? spacing * step : float4(0.0F);
+        const metal::float2x2 sides(rotated(back_of(table), float3(moved.xy, 0.0F)).xy, rotated(back_of(table), float3(moved.zw, 0.0F)).xy);
+        const metal::float2x2 footprint = footprint_along(sides, table.texel);
+        return {at, float3(footprint[0], 0.0F), float3(footprint[1], 0.0F)};
+    }
+
+private:
+    static auto back_of(constant Material_pages& table) -> float4 { return float4(table.turn) * float4(-1.0F, -1.0F, -1.0F, 1.0F); }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [POINTS]
-
-auto seen_object(const metal::texture2d<float, metal::access::read> places,
-    const metal::texture2d<uint, metal::access::read> slots,
-    const device Material_object* const objects,
-    const uint count,
-    const uint2 pixel) -> uint {
-    const float4 place = places.read(pixel);
-    const auto named = [&] {
-        const uint slot = slots.read(pixel).x;
-        const uint found = partition_point(0U, count, [&](const uint entry) { return objects[entry].slot < slot; });
-        return found < count && objects[found].slot == slot ? found : uint(material_object_absent);
-    };
-    return !present(place) || place.w <= 0.0F ? uint(material_object_absent) : metal::is_null_texture(slots) ? 0U : named();
-}
-
-auto seen_point(
-    const metal::texture2d<float, metal::access::read> places, const metal::texture2d<float, metal::access::read> steps, constant Material_pages& table, const uint2 pixel, const float spacing)
-    -> Surface_location {
-    const float4 back = float4(table.turn) * float4(-1.0F, -1.0F, -1.0F, 1.0F);
-    const float4 step = steps.read(pixel);
-    const float4 moved = present(step) ? spacing * step : float4(0.0F);
-    const metal::float2x2 sides(rotated(back, float3(moved.xy, 0.0F)).xy, rotated(back, float3(moved.zw, 0.0F)).xy);
-    const metal::float2x2 footprint = footprint_along(sides, table.texel);
-    return {rotated(back, places.read(pixel).xyz - float3(table.origin)), float3(footprint[0], 0.0F), float3(footprint[1], 0.0F)};
-}
-
-// --- [PAGES]
 
 auto page_key(constant Material_pages& table, const uint object, const Surface_location over) -> uint {
     const Prepared_pages pages{table, nullptr, nullptr, object};
@@ -83,11 +97,10 @@ auto note_key(device metal::atomic_uint* const keys, const uint key) -> void {
     device metal::atomic_uint* keys [[buffer(3)]],
     constant Material_pages& table [[buffer(material_pages_buffer)]]) {
     const uint2 pixel = grid_position();
-    const uint object = seen_object(places, slots, objects, batch.objects, pixel);
-    const bool seen = object != material_object_absent;
-    const uint key = seen ? page_key(table, object, seen_point(places, steps, table, pixel, batch.spacing)) : 0U;
+    const Seen_point point = Seen_point::of(places, slots, batch, objects, table, pixel);
+    const uint key = point.seen() ? page_key(table, point.entry, point.spread(steps, table, pixel, batch.spacing)) : 0U;
     const bool shared = metal::simd_min(key) == metal::simd_max(key);
-    histogram_vote(counts, seen ? object : 0U, uint(seen));
+    histogram_vote(counts, point.run, uint(point.seen()));
     key != 0U && (!shared || metal::simd_is_first()) ? note_key(keys, key) : void();
 }
 
@@ -96,13 +109,14 @@ auto note_key(device metal::atomic_uint* const keys, const uint key) -> void {
     constant Material_batch& batch [[buffer(0)]],
     const device Material_object* objects [[buffer(1)]],
     device metal::atomic_uint* starts [[buffer(2)]],
-    device uint* targets [[buffer(3)]]) {
+    device uint* targets [[buffer(3)]],
+    constant Material_pages& table [[buffer(material_pages_buffer)]]) {
     const uint2 pixel = grid_position();
-    const uint object = seen_object(places, slots, objects, batch.objects, pixel);
-    const bool seen = object != material_object_absent;
-    const uint common = metal::simd_max(seen ? object : 0U);
-    const bool uniform = metal::simd_all(!seen || object == common);
-    const uint entry = uniform ? reserved(starts[common], uint(seen)) : seen ? metal::atomic_fetch_add_explicit(&starts[object], 1U, metal::memory_order_relaxed) : 0U;
+    const Seen_point point = Seen_point::of(places, slots, batch, objects, table, pixel);
+    const bool seen = point.seen();
+    const uint common = metal::simd_max(point.run);
+    const bool uniform = metal::simd_all(!seen || point.run == common);
+    const uint entry = uniform ? reserved(starts[common], uint(seen)) : seen ? metal::atomic_fetch_add_explicit(&starts[point.run], 1U, metal::memory_order_relaxed) : 0U;
     seen ? void(targets[entry] = packed_texel(pixel)) : void();
 }
 
@@ -118,8 +132,8 @@ auto note_key(device metal::atomic_uint* const keys, const uint key) -> void {
     const uint index = Bake_pixel{region}.index;
     const uint target = targets[batch.first + index];
     const uint2 pixel = unpacked_texel(target);
-    const uint entry = seen_object(places, slots, objects, batch.objects, pixel);
-    points[index] = listed_point(seen_point(places, steps, table, pixel, batch.spacing), target, entry, objects[entry], metal::saturate(places.read(pixel).w));
+    const Seen_point point = Seen_point::of(places, slots, batch, objects, table, pixel);
+    points[index] = listed_point(point.spread(steps, table, pixel, batch.spacing), target, point.entry, objects[point.entry], metal::saturate(places.read(pixel).w));
 }
 
 // --- [MEASURES]

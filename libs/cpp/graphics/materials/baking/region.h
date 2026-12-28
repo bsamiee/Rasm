@@ -24,12 +24,12 @@ enum { material_surrounding_sky = 0, material_surrounding_heights = 5, material_
 typedef struct Material_region {
     metal_packed_quaternion turn MEANING("Rotation from the domain into the material");
     packed_float3 origin MEANING("Point of the material in meters under the first corner of the domain");
-    float feather;
+    float feather MEANING("Meters the two ends of a tile blend over along its cut");
     Relief_domain domain;
     metal_grid_origin extent;
     metal_grid_origin first;
     metal_grid_origin continued;
-    metal_grid_origin cut MEANING("Texels across the overlap a cut runs through and along it");
+    metal_grid_origin cut MEANING("Texels across the overlap a cut is searched in, and its places along the tile");
     uint32_t stride;
     uint32_t moved MEANING("1 where a break moved the matter in view, whose place on the domain each surface states");
     uint32_t words MEANING("Texels along each side of the block a coarser texel covers");
@@ -37,6 +37,7 @@ typedef struct Material_region {
     uint64_t rows;
     uint32_t axis;
     uint32_t margin;
+    float spacing MEANING("Meters from one place of the cut to the next");
     float stretch MEANING("Most a regular spacing may change by to close the tile");
     float footprint;
     float finest MEANING("Smallest radius the shape of the relief is measured at, 0 for a flat surface");
@@ -73,10 +74,14 @@ struct Raster_place {
     float2 at;
     metal::float2x2 steps = metal::float2x2(1.0F);
 
-    static auto of(const Surface_location within, const constant Material_region& region) -> Raster_place {
+    static auto over(const Surface_location within, const constant Material_region& region) -> Raster_place {
         const float2 scale = safe_div(float2(1.0F), float2(region.domain.texel_size));
-        const float2 repeats(extent_of(region) * uint2(region.continued.x, region.continued.y));
-        return {within.point.xy * scale - repeats, metal::float2x2(within.dx.xy * scale, within.dy.xy * scale)};
+        return {within.point.xy * scale, metal::float2x2(within.dx.xy * scale, within.dy.xy * scale)};
+    }
+
+    static auto of(const Surface_location within, const constant Material_region& region) -> Raster_place {
+        const Raster_place held = over(within, region);
+        return {held.at - float2(extent_of(region) * uint2(region.continued.x, region.continued.y)), held.steps};
     }
 
     auto texel(const Relief_domain domain, const uint2 extent) const -> uint2 { return uint2(metal::max(texel_index(domain, int2(metal::floor(at)), extent), int2(0))); }

@@ -38,6 +38,8 @@ struct Page_levels {
 
     auto covering(const Page& page, std::uint32_t level) const -> std::vector<Page>;
 
+    auto closing(const Page& page) const -> std::uint32_t;
+
     auto needed(std::span<const Page> seen, std::uint32_t bias) const -> std::set<Page>;
 };
 

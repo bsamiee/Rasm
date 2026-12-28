@@ -46,6 +46,11 @@ struct Surface_cut {
     std::map<std::array<std::uint32_t, 6U>, Kept_tile> tiles{};
 };
 
+struct Stage_points {
+    std::vector<scheduling::Argument> arguments;
+    std::uint32_t closing;
+};
+
 struct Stages {
     Stages(Recorder& into, const Environment& around, const Surveys& measured)
         : recorder{into}, environment{around}, surveys{measured} {}
@@ -57,8 +62,9 @@ struct Stages {
     std::shared_ptr<const Program> program{};
     std::vector<std::uint64_t> workloads{};
     std::optional<Placement_maps> placement{};
-    std::optional<std::vector<scheduling::Argument>> points{};
+    std::optional<Stage_points> points{};
     std::uint32_t side{};
+    std::uint32_t parts{1U};
     bool keeping{};
 
     auto open(std::shared_ptr<const Program> stated) -> void;

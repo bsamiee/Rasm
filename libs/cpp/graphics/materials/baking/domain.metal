@@ -41,7 +41,8 @@
     const Raster_place seat = raster_place(texel.pixel % extent_of(region), place, region);
     const uint2 raster = seat.texel(region.domain, extent_of(region));
     const auto rise = [&] { return spanning_duals(relief, seat, region)[0]; };
-    const float3 shape = metal::is_null_texture(mesh) ? float3(0.0F, 0.0F, 1.0F) : material_has_points ? values_of(spanning_duals(mesh, seat, region)).xyz : mesh.read(raster).xyz;
+    const auto nearest = [&] { return mesh.read(Raster_place{seat.at * float2(texture_extent(mesh)) / float2(extent_of(region))}.texel(region.domain, texture_extent(mesh))); };
+    const float3 shape = metal::is_null_texture(mesh) ? float3(0.0F, 0.0F, 1.0F) : (material_has_points ? values_of(spanning_duals(mesh, seat, region)) : nearest()).xyz;
     const Surface_surroundings around{.sky = float3(0.0F, 0.0F, 1.0F), .visibility = Dual<2>(shape.z), .shapes = {{{float2(0.0F), shape.xy}}}};
     const Pattern_period period = period_of(region);
     const auto owner = [&] {

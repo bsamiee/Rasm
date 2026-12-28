@@ -113,6 +113,8 @@ struct Domain {
 
     auto size() const -> simd_float2 { return simd_float2{static_cast<float>(extent.x), static_cast<float>(extent.y)} * relief.texel_size; }
 
+    auto at_pitch(float pitch) const -> Domain;
+
     auto over(const Window& window) const -> Relief_domain;
 
     auto origin_of(const Window& window) const -> metal_grid_origin;
