@@ -66,11 +66,10 @@ static inline auto border_normal(const Surface_location& at, const Dual<2> outli
 
 inline auto material_chipping::lost(const Dual<2> outline, const Dual<2> face, const Surface_location& stock, const uint key) const -> Chipped {
     const auto broken = [&] {
-        const Dual_vector<2, 2> normal = border_normal(stock, outline);
         const Dual<2> jagged = min(rough(stock, size, hurst, branch(key, 1U)) * jag, farthest_deviation * jag);
         const auto bitten = [&](const Chipped held, const Boolean_element<2>& chip) {
-            const Dual<2> middle = outline - dot(normal, chip.local) * chip.radius + inside(chip.radius, chip.draw.y);
-            const Dual<2> attached = shape_coverage(-middle, metal::sqrt(metal::max(middle.slope_variance(), 0.0F)));
+            const float inward = inside(chip.radius, chip.draw.y);
+            const Dual<2> attached = saturate(1.0F + (outline + inward) / chip.radius);
             const Dual<2> cut = (1.0F - length_squared(chip.local) + jagged) * (slope * chip.radius);
             return Chipped{max(held.loss, cut * attached), max(held.share, shape_coverage(-cut) * attached)};
         };

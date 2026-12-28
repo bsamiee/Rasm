@@ -1277,8 +1277,20 @@ template <typename Distort>
                         with<&Surface_unit::neighbor, &Surface_unit::neighbor_center, &Surface_unit::neighbor_half_extent, &Surface_unit::neighbor_along, &Surface_unit::joints>(
                             own, neighbor.laid.own, neighbor.laid.center, neighbor.laid.half_extent, neighbor.laid.along, joints);
                     const material_edge_section arris = worked<&material_unit_work::edge, &material_units::edge>(own.own.kind);
-                    const auto chips = with<&material_chipping::share>(arris.chips, metal::min(arris.chips.share / metal::max(soundness, FLT_MIN), 0.9F));
-                    const Chipped chip = chips.lost(corner.distance(), unit_coverage(outline), unit.stock, own.own.element);
+                    const auto worn = [&] {
+                        const float2 place = metal::saturate(0.5F + 0.5F * safe_div(own.within.point.xy, float3(own.half_extent).xy));
+                        const float4 draws = unit_draws(own.own.element, own.face);
+                        const float2 ends = metal::mix(draws.xy, draws.zw, place.y);
+                        const float side_wear = 2.0F * metal::mix(ends.x, ends.y, place.x);
+                        const float damage = 2.0F * unit_draws(own.own.element, own.own.place, own.own.kind, own.own.lot).w / metal::max(soundness, FLT_MIN);
+                        const float wear = damage * side_wear;
+                        const float scale = metal::mix(1.0F, wear, arris.chips.share);
+                        return with<&material_edge_section::width, &material_edge_section::depth, &material_edge_section::chips>(
+                            arris, arris.width * scale, arris.depth * scale,
+                            with<&material_chipping::share, &material_chipping::slope>(arris.chips, metal::min(arris.chips.share * damage, 0.9F), arris.chips.slope * side_wear));
+                    };
+                    const material_edge_section profile = arris.chips.active() ? worn() : arris;
+                    const Chipped chip = profile.chips.lost(corner.distance(), unit_coverage(outline), unit.stock, own.own.element);
                     return broken_off(held.with<&Surface_state::surface,
                                               &Surface_state::stock,
                                               &Surface_state::edge,
@@ -1302,7 +1314,7 @@ template <typename Distort>
                                               0.0F,
                                               corner,
                                               joined ? beside_own : own)
-                                          .raised(rise + arris.fall(outline)),
+                                          .raised(rise + profile.fall(outline)),
                         chip);
                 };
         const float2 drawn_extent = float3(held.unit.half_extent).xy;

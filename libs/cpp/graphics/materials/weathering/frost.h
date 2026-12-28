@@ -211,7 +211,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
     const float drained = pointed ? metal::saturate(1.0F - mortar) * bordering(held, -held.edge, draining).value : 0.0F;
     const float soaked = metal::saturate(safe_div(held.moisture.value * (1.0F - drained) - critical, 1.0F - critical));
     const float inward = metal::max(metal::min(-held.edge.value, held.boundary_distance), 0.0F);
-    const float cornered = bordering(held, inward, arris).value;
+    const float cornered = metal::max(bordering(held, inward, arris).value, held.opened().value);
     const float open = soaked * metal::saturate(1.0F - held.hardness.value) * metal::mix(face, 1.0F, cornered);
     const auto burst = [&]() __attribute__((always_inline)) -> Surface_loss {
         struct Scaled {
@@ -219,11 +219,16 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
             float coverage;
         };
 
-        const Dual<2> stray = raggedness > 0.0F ? raggedness * rough(held.stock, breadth, brownian, branch(seed, 1U)) : Dual<2>();
+        const Dual<2> split = raggedness > 0.0F ? raggedness * rough(held.stock, breadth, brownian, branch(seed, 1U)) : Dual<2>();
+        const Dual<2> grit = raggedness > 0.0F ? raggedness * rough(held.stock, breadth * thickness, brownian, branch(seed, 2U)) : Dual<2>();
         const auto broken = [&](const Scaled before, const Boolean_element<2>& scale) {
-            const Dual<2> inside = (1.0F + stray - length(scale.local)) * scale.radius;
-            const auto lifted = [&]() -> Scaled { return {before.depth + max(min(inside, 2.0F * thickness * scale.radius), 0.0F), metal::max(before.coverage, shape_coverage(-inside).value)}; };
-            return scale.draw.z < open ? lifted() : before;
+            const Dual<2> across = dot(scale.local, bearing(math_tau * scale.draw.y));
+            const Dual<2> inside = 1.0F + split - length(scale.local);
+            const Dual<2> ramp = saturate(inside / (thickness + 0.5F * saturate(0.5F + 0.5F * across)));
+            const float loosened = metal::saturate(2.0F * open - scale.draw.z);
+            const Dual<2> fracture = 1.0F - 0.5F * across + grit;
+            const Dual<2> depth = ramp * max(fracture, 0.0F) * (2.0F * thickness * scale.radius * loosened);
+            return Scaled{before.depth + depth, metal::max(before.coverage, shape_coverage(-inside).value * float(loosened > 0.0F))};
         };
         const Scaled found = boolean_fold<2>(Boolean_model{.share = scaled, .size = breadth, .least = least, .stray = raggedness},
             held.stock,
@@ -231,9 +236,12 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
             Scaled{},
             broken,
             [&](const Scaled& before, const Scaled drawn, const Boolean_level sieve) -> Scaled {
-                const float hidden = with<&Boolean_level::share>(sieve, open * sieve.share).covered().value;
+                const float touched = metal::saturate(2.0F * open);
+                const float lift = metal::saturate(2.0F * open - 1.0F);
+                const float mean = 0.5F * touched * touched + lift * (1.0F - 0.5F * lift);
+                const float hidden = with<&Boolean_level::share>(sieve, touched * sieve.share).covered().value;
                 return {
-                    before.depth + drawn.depth * sieve.seen + 2.0F * thickness * sieve.radius * open * sieve.share * (1.0F - sieve.seen),
+                    before.depth + drawn.depth * sieve.seen + 2.0F * thickness * sieve.radius * mean * sieve.share * (1.0F - sieve.seen),
                     before.coverage + (1.0F - before.coverage) * (drawn.coverage * sieve.seen + hidden)
                 };
             });
