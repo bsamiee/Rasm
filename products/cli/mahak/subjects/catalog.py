@@ -5,6 +5,7 @@ import copy
 from functools import partial
 from itertools import chain, starmap
 from pathlib import Path
+import re
 from typing import Final
 
 from expression import Error, Ok
@@ -14,7 +15,7 @@ import msgspec
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import Capture, captured, MANIFEST, pictured, pictures
 from rasm.mahak.subjects.designs import Design, Entry
-from rasm.mahak.subjects.maps import mapped
+from rasm.mahak.subjects.maps import mapped, SUPPLIED
 from rasm.mahak.subjects.sources import Lookup, Place, Provenance, spelled, Subject
 from rasm.records.faults import Fault, Faults, named, Outcome, Reason
 from rasm.records.files import read_bytes
@@ -74,9 +75,11 @@ class Catalog(Lookup, frozen=True, kw_only=True):
         return self.entries(read_bytes(files[0]), copy.replace(place, path=files[0])) if files else ()
 
     def nested(self, place: Place, /) -> tuple[Outcome[Subject], ...]:
-        """Takes a folder nothing else recognizes for the only one in it, or for the lists below it."""
+        """Takes a folder nothing else recognizes for the lists in it, else for the only folder in it, else for the documents below it."""
         folders, kinds = tuple(filter(Path.is_dir, place.files)), sorted({file.suffix.lower() for file in place.files} - {""})
-        inner = folders if len(folders) == 1 else sorted(place.path.rglob(LIST)) or sorted(place.path.rglob("*.json"))
+        documents = tuple(file for file in sorted(place.path.rglob("*.json")) if file.name != SUPPLIED)
+        lists, beside = tuple(file for file in documents if file.name == LIST), tuple(file for file in documents if file.parent == place.path)
+        inner = lists or beside or (folders if len(folders) == 1 else documents)
         has = (folders, f"Each folder in it is a word of its own: {', '.join(map(spelled, folders))}"), (kinds, f"It has {', '.join(kinds)}")
         nothing = Fault.of(Reason.ABSENT, place.path, next((text for held, text in has if held), None), member="picture, clip, map set, manifest or list this reads")
         return tuple(chain.from_iterable(self.read(Place.of(path, place.said)) for path in inner)) or (Error(nothing),)
@@ -92,18 +95,24 @@ class Catalog(Lookup, frozen=True, kw_only=True):
             return catch(msgspec.json.Decoder(tuple[Entry, ...] | Entry).decode, exception=msgspec.DecodeError)(raw).map_error(partial(Fault.of, Reason.INVALID, path))
 
         def only(name: str, rows: tuple[Entry, ...], /) -> Outcome[Subject]:
-            row, *others = rows
-            if others:
-                return Error(Fault.of(Reason.INVALID, path, f"{len(rows)} rows are named {name}"))
-            called = copy.replace(place, word=f"{spelled(path)}#{place.said or name}", said=said)
-            return near.entered(copy.replace(row, families=row.families | {title}), f"{title}/{name}", called).map_error(partial(owned, f"{title}/{name}"))
+            match rows:
+                case (Entry(candidate="", captures=(), stages=()),):
+                    return Error(Fault.of(Reason.UNMET, f"{title}/{name}", member="either a candidate, captures or the stages of a design"))
+                case (row,):
+                    called = copy.replace(place, word=f"{spelled(path)}#{place.said or name}", said=said)
+                    return near.entered(copy.replace(row, families=row.families | {title}), f"{title}/{name}", called).map_error(partial(owned, f"{title}/{name}"))
+                case several:
+                    return Error(Fault.of(Reason.INVALID, path, f"{len(several)} rows are named {name}"))
 
         def read(held: tuple[Entry, ...] | Entry, /) -> tuple[Outcome[Subject], ...]:
-            if isinstance(held, Entry):
-                return (near.entered(held, held.name or title, place),)
-            rows = grouped((row.name or Path(row.candidate.partition("#")[0]).stem or f"{at}", row) for at, row in enumerate(held, 1))
-            asked = (named(path, chosen, rows).bind(partial(only, chosen)),) if chosen else tuple(starmap(only, rows.items()))
-            return asked if rows else (Error(Fault.of(Reason.ABSENT, path, member="row")),)
+            match held:
+                case Entry():
+                    return (near.entered(held, held.name or title, place),)
+                case ():
+                    return (Error(Fault.of(Reason.ABSENT, path, member="row")),)
+                case several:
+                    rows = grouped((row.name or Path(row.candidate.partition("#")[0]).stem or f"{at}", row) for at, row in enumerate(several, 1))
+                    return (named(path, chosen, rows).bind(partial(only, chosen)),) if chosen else tuple(starmap(only, rows.items()))
 
         return content.bind(decoded).map(read).default_with(lambda faults: (Error(faults),))
 
@@ -113,7 +122,7 @@ class Catalog(Lookup, frozen=True, kw_only=True):
         match entry:
             case Entry(candidate="", stages=()):
                 origin, variant = Capture(provenance=layered(entry.provenance, Provenance(specimen=entry.name))), ""
-                found = captured(near, place, tuple(row.over(origin) for row in entry.captures or (Capture(),)))
+                found = captured(near, place, tuple(layered(row, origin) for row in entry.captures or (Capture(),)))
             case Entry(candidate="", captures=()):
                 own = entry.variant(variant) if variant else Ok(entry)
                 designs = own.map(lambda held: Entry(formed=held.formed, weathered=held.weathered, fields=held.fields, chains=held.chains, variants=held.variants, source=held.source))
@@ -129,16 +138,22 @@ class Catalog(Lookup, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def _there(path: Path, /) -> bool:
+    """Whether something lies at a path. No file has a name as long as a design in JSON, which the system refuses to look up."""
+    return catch(Path.exists, exception=OSError)(path).default_value(value=False)
+
+
 def _parted(folder: Path, word: str, /) -> tuple[str, str]:
-    name, _, said = word.partition("#")
-    return (word, "") if (folder / Path(word).expanduser()).exists() else (name, said)
+    """Parts a word from what stands behind its name: at the last `#` a path ends before, as a file can hold one in its name, else at the first."""
+    ends = tuple((word[: found.start()], word[found.end() :]) for found in re.finditer(r"#|\Z", word))
+    return next((parts for parts in reversed(ends) if _there(folder / Path(parts[0]).expanduser())), ends[0])
 
 
 def lasting(word: str, /) -> str:
     """Spells a word that names a file so that it names it from any folder, with what stands behind it."""
     name, said = _parted(Path(), word)
     path = Path(name).expanduser()
-    return "#".join(filter(None, (spelled(path.resolve()), said))) if path.exists() else word
+    return "#".join(filter(None, (spelled(path.resolve()), said))) if _there(path) else word
 
 
 def owned(name: str, faults: Faults, /) -> Faults:

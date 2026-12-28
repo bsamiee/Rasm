@@ -1,7 +1,7 @@
 [
     {
         "name": "ambientcg-cardboard-002",
-        "reference": "Cardboard 002_ambientCG",
+        "reference": "Cardboard 002_ambientCG#procedural",
         "formed": [
             { "stage": "material_paper", "base": "kraft", "pulp": { "color": [0.495, 0.279, 0.074], "mottle": 0.14, "grade": { "weight": 0.6, "density": 500.0, "formation": 0.067, "floc": 0.03 } } },
             { "stage": "material_corrugation", "base": "washboard_e", "flutes": { "pitch": [0.0034, 0.0], "depth": -0.00012 } }
@@ -29,7 +29,7 @@
             }
         ]
     },
-    { "name": "ambientcg-paper-001", "reference": "Paper 001_ambientCG", "formed": [{ "stage": "material_paper", "base": "watercolor", "pulp": { "color": [0.909, 0.9, 0.885] }, "tooth": { "amplitude": 3.9e-5, "wavelength": 0.0011 } }] },
+    { "name": "ambientcg-paper-001", "reference": "Paper 001_ambientCG#approximated", "formed": [{ "stage": "material_paper", "base": "watercolor", "pulp": { "color": [0.909, 0.9, 0.885] }, "tooth": { "amplitude": 3.9e-5, "wavelength": 0.0011 } }] },
     {
         "name": "lokta",
         "reference": "Raw Nepalese Lokta Paper_10072_Poliigon",

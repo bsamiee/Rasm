@@ -1,7 +1,7 @@
 [
     {
         "name": "ambientcg-bamboo-001a",
-        "reference": "Bamboo 001A_ambientCG",
+        "reference": "Bamboo 001A_ambientCG#procedural",
         "width": 1.3,
         "formed": [
             { "stage": "material_units", "base": "culms" },

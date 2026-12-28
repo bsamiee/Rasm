@@ -14,7 +14,7 @@
     },
     {
         "name": "ambientcg-wicker-004",
-        "reference": "Wicker 004_ambientCG",
+        "reference": "Wicker 004_ambientCG#procedural",
         "formed": [
             {
                 "stage": "material_plaiting",

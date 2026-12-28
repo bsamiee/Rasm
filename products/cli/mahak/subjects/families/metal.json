@@ -11,7 +11,7 @@
     },
     {
         "name": "ambientcg-metal-046b",
-        "reference": "Metal 046B_ambientCG",
+        "reference": "Metal 046B_ambientCG#procedural",
         "width": 0.5,
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },
@@ -34,7 +34,7 @@
     },
     {
         "name": "ambientcg-painted-metal-004",
-        "reference": "Painted Metal 004_ambientCG",
+        "reference": "Painted Metal 004_ambientCG#procedural",
         "width": 0.5,
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },
@@ -45,7 +45,7 @@
     },
     {
         "name": "ambientcg-chainmail-004",
-        "reference": "Chainmail 004_ambientCG",
+        "reference": "Chainmail 004_ambientCG#procedural",
         "width": 0.062,
         "formed": [{ "stage": "material_mail", "base": "flat_riveted" }, { "stage": "material_alloy", "base": "chromium" }, { "chain": "scuffed_finish" }, { "stage": "material_tarnish", "base": "straw", "thickness": 0.04 }, { "stage": "material_corrosion", "base": "flash_rust", "age": 0.02 }]
     },
@@ -72,7 +72,7 @@
     },
     {
         "name": "ambientcg-rust-004",
-        "reference": "Rust 004_ambientCG",
+        "reference": "Rust 004_ambientCG#procedural",
         "width": 0.4,
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },
@@ -92,7 +92,7 @@
     },
     {
         "name": "ambientcg-diamond-plate-008c",
-        "reference": "Diamond Plate 008C_ambientCG",
+        "reference": "Diamond Plate 008C_ambientCG#procedural",
         "width": 0.4,
         "formed": [
             { "stage": "material_stamping", "base": "teardrop" },
@@ -113,7 +113,7 @@
     },
     {
         "name": "ambientcg-foil-002",
-        "reference": "Foil 002_ambientCG",
+        "reference": "Foil 002_ambientCG#procedural",
         "width": 0.3,
         "formed": [
             { "stage": "material_alloy", "base": "gold" },
@@ -121,8 +121,8 @@
             { "stage": "material_folding", "base": "foil" }
         ]
     },
-    { "name": "ambientcg-metal-009", "reference": "Metal 009_ambientCG", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "stainless_steel" }, { "chain": "satin_finish" }, { "stage": "material_tarnish", "base": "straw" }] },
-    { "name": "ambientcg-metal-032", "reference": "Metal 032_ambientCG", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "carbon_steel" }, { "chain": "satin_finish" }, { "stage": "material_tarnish", "base": "blued" }] },
+    { "name": "ambientcg-metal-009", "reference": "Metal 009_ambientCG#procedural", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "stainless_steel" }, { "chain": "satin_finish" }, { "stage": "material_tarnish", "base": "straw" }] },
+    { "name": "ambientcg-metal-032", "reference": "Metal 032_ambientCG#procedural", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "carbon_steel" }, { "chain": "satin_finish" }, { "stage": "material_tarnish", "base": "blued" }] },
     {
         "name": "polyhaven-metal-plate",
         "reference": "Metal Plate_Poly Haven",

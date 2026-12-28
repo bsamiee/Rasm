@@ -1,5 +1,5 @@
 [
-    { "name": "ambientcg-carpet-016", "reference": "Carpet 016_ambientCG", "formed": [{ "chain": "loop_carpet" }] },
+    { "name": "ambientcg-carpet-016", "reference": "Carpet 016_ambientCG#scan", "formed": [{ "chain": "loop_carpet" }] },
     { "name": "polyhaven-dirty-carpet", "reference": "Dirty Carpet_Poly Haven", "width": 0.6, "formed": [{ "chain": "berber_carpet" }] },
     {
         "name": "thick-pile",

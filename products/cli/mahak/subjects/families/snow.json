@@ -11,7 +11,7 @@
     { "name": "footprints-cracked", "reference": "Footprints On Cracked Snow_11994_Poliigon", "width": 2.5, "formed": [{ "chain": "trodden_snow" }] },
     { "name": "fresh-scan", "reference": "Fresh Snow_Textures", "width": 2.5, "formed": [{ "chain": "wind_rippled_snow" }] },
     { "name": "fresh-thick", "reference": "Fresh Thick Snow_11632_Poliigon", "width": 2.5, "formed": [{ "stage": "material_snow", "base": "fresh" }] },
-    { "name": "ambientcg-snow-006", "reference": "Snow 006_ambientCG", "formed": [{ "chain": "wind_rippled_snow" }] },
+    { "name": "ambientcg-snow-006", "reference": "Snow 006_ambientCG#scan", "formed": [{ "chain": "wind_rippled_snow" }] },
     {
         "name": "polyhaven-snow-02",
         "reference": "Snow 02_Poly Haven",

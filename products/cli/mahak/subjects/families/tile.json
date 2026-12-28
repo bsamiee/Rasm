@@ -44,7 +44,7 @@
     },
     {
         "name": "ambientcg-tiles-119",
-        "reference": "Tiles 119_ambientCG",
+        "reference": "Tiles 119_ambientCG#procedural",
         "width": 0.7,
         "formed": [
             { "stage": "material_fired_clay", "base": "penny_tile", "units": { "bond": "penny_dotted", "joint": [0.0015, 0.0015] } },
@@ -103,7 +103,7 @@
     },
     {
         "name": "ambientcg-tiles-107",
-        "reference": "Tiles 107_ambientCG",
+        "reference": "Tiles 107_ambientCG#procedural",
         "width": 1.2,
         "formed": [
             { "stage": "material_fired_clay", "base": "wall_tile", "units": { "size": [0.147, 0.147], "joint": [0.003, 0.003] } },

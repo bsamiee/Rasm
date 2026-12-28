@@ -218,7 +218,7 @@
     },
     {
         "name": "ambientcg-fabric-004",
-        "reference": "Fabric 004_ambientCG",
+        "reference": "Fabric 004_ambientCG#procedural",
         "formed": [
             { "stage": "material_composite", "base": "twill_carbon", "cloth": { "warp": { "pitch": 0.01, "yarn": { "diameter": 0.0022 } }, "weft": { "pitch": 0.01, "yarn": { "diameter": 0.0022 } } } },
             { "stage": "material_paint", "coats": [{ "name": "finish", "base": "lacquer" }] }
@@ -283,7 +283,7 @@
             }
         ]
     },
-    { "name": "ambientcg-fabric-061", "reference": "Fabric 061_ambientCG", "formed": [{ "base": "basket", "stage": "material_weave" }] },
+    { "name": "ambientcg-fabric-061", "reference": "Fabric 061_ambientCG#procedural", "formed": [{ "base": "basket", "stage": "material_weave" }] },
     {
         "name": "polyhaven-hessian-380",
         "reference": "Hessian 380_Poly Haven",

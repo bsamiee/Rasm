@@ -1,7 +1,7 @@
 [
     {
         "name": "ambientcg-grass-004",
-        "reference": "Grass 004_ambientCG",
+        "reference": "Grass 004_ambientCG#procedural",
         "width": 1.4,
         "formed": [
             { "stage": "material_bed", "base": "loose_earth" },

@@ -48,7 +48,7 @@
     },
     {
         "name": "ambientcg-travertine-009",
-        "reference": "Travertine 009_ambientCG",
+        "reference": "Travertine 009_ambientCG#procedural",
         "formed": [
             {
                 "stage": "material_rock",

@@ -19,7 +19,7 @@
             { "stage": "material_application", "base": "masonry_roller" }
         ]
     },
-    { "name": "ambientcg-solar-panel-003", "reference": "Solar Panel 003_ambientCG", "width": 1.3, "formed": [{ "stage": "material_photovoltaic", "base": "monocrystalline" }] },
+    { "name": "ambientcg-solar-panel-003", "reference": "Solar Panel 003_ambientCG#procedural", "width": 1.3, "formed": [{ "stage": "material_photovoltaic", "base": "monocrystalline" }] },
     {
         "name": "asphalt-shingle",
         "reference": "Weathered Asphalt Shingle Roofing, Warm Grey_11967_Poliigon",

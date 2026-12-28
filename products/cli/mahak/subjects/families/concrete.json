@@ -1,7 +1,7 @@
 [
     {
         "name": "ambientcg-concrete-034",
-        "reference": "Concrete 034_ambientCG",
+        "reference": "Concrete 034_ambientCG#approximated",
         "formed": [
             { "stage": "material_plaster", "base": "gypsum_skim", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.4975, 0.4975, 0.4975] }, "mottle": 0.05, "patch": 0.5, "relief": 0.0006 } }, "tool": { "direction": 0.0, "swing": 0.25, "bow": 0.6, "bead": 0.0006, "load": 0.35 }, "struck": 0.9 } } }
         ]

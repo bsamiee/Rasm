@@ -136,7 +136,7 @@
     },
     {
         "name": "ambientcg-marble-006",
-        "reference": "Marble 006_ambientCG",
+        "reference": "Marble 006_ambientCG#procedural",
         "width": 1.0,
         "formed": [
             { "stage": "material_rock", "base": "belvedere" },
@@ -145,7 +145,7 @@
     },
     {
         "name": "ambientcg-marble-012",
-        "reference": "Marble 012_ambientCG",
+        "reference": "Marble 012_ambientCG#procedural",
         "width": 1.0,
         "formed": [
             { "stage": "material_rock", "base": "nuvolato" },
@@ -154,7 +154,7 @@
     },
     {
         "name": "ambientcg-marble-016",
-        "reference": "Marble 016_ambientCG",
+        "reference": "Marble 016_ambientCG#procedural",
         "width": 1.0,
         "formed": [
             { "stage": "material_rock", "base": "grigio_carnico" },
@@ -163,7 +163,7 @@
     },
     {
         "name": "ambientcg-marble-021",
-        "reference": "Marble 021_ambientCG",
+        "reference": "Marble 021_ambientCG#procedural",
         "width": 1.0,
         "formed": [
             { "stage": "material_rock", "base": "dolomite" },

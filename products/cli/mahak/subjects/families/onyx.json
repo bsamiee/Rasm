@@ -1,7 +1,7 @@
 [
     {
         "name": "ambientcg-onyx-015",
-        "reference": "Onyx 015_ambientCG",
+        "reference": "Onyx 015_ambientCG#procedural",
         "formed": [
             { "stage": "material_rock", "base": "onyx" },
             { "stage": "material_abrasion", "base": "polished" }

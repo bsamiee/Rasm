@@ -20,7 +20,7 @@
     },
     {
         "name": "ambientcg-plastic-010",
-        "reference": "Plastic 010_ambientCG",
+        "reference": "Plastic 010_ambientCG#procedural",
         "width": 0.3,
         "formed": [
             { "stage": "material_compound", "base": "abs_white", "body": { "color": [0.366, 0.385, 0.407], "roughness": 0.33 } },
@@ -32,7 +32,7 @@
     },
     {
         "name": "ambientcg-sponge-001",
-        "reference": "Sponge 001_ambientCG",
+        "reference": "Sponge 001_ambientCG#procedural",
         "width": 0.1,
         "formed": [
             { "stage": "material_compound", "base": "cellulose", "body": { "color": [0.459, 0.268, 0.018] } },

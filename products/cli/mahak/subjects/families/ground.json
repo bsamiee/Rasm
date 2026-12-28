@@ -22,7 +22,7 @@
     },
     {
         "name": "ambientcg-scattered-leaves-008",
-        "reference": "Scattered Leaves 008_ambientCG",
+        "reference": "Scattered Leaves 008_ambientCG#scan",
         "width": 2.3,
         "formed": [
             { "stage": "material_bed", "base": "loose_earth" },
@@ -63,7 +63,7 @@
     { "name": "polyhaven-ganges-river-pebbles", "reference": "Ganges River Pebbles_Poly Haven", "formed": [{ "stage": "material_bed", "base": "river_pebbles" }] },
     {
         "name": "ambientcg-moss-001",
-        "reference": "Moss 001_ambientCG",
+        "reference": "Moss 001_ambientCG#scan",
         "formed": [
             { "stage": "material_bed", "base": "loose_earth" },
             { "stage": "material_litter", "base": "moss_shoots" },
@@ -82,7 +82,7 @@
     { "name": "polyhaven-sand-01", "reference": "Sand 01_Poly Haven", "formed": [{ "chain": "trodden_clay" }] },
     {
         "name": "ambientcg-wood-chips-002",
-        "reference": "Wood Chips 002_ambientCG",
+        "reference": "Wood Chips 002_ambientCG#scan",
         "width": 1.8,
         "formed": [
             { "stage": "material_bed", "base": "loose_earth" },

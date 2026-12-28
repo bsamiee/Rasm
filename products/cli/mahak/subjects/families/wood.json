@@ -12,7 +12,7 @@
             { "stage": "material_pointing", "base": "floor_dirt" }
         ]
     },
-    { "name": "ambientcg-wood-floor-051", "reference": "Wood Floor 051_ambientCG", "width": 1.8, "formed": [{ "chain": "golden_oak_strip_floor" }] },
+    { "name": "ambientcg-wood-floor-051", "reference": "Wood Floor 051_ambientCG#procedural", "width": 1.8, "formed": [{ "chain": "golden_oak_strip_floor" }] },
     { "name": "polyhaven-wood-floor", "reference": "Wood Floor_Poly Haven", "width": 1.7, "formed": [{ "chain": "worn_brown_oak_floor" }] },
     {
         "name": "substance-bamboo-wood-varnished",
@@ -25,14 +25,14 @@
             { "stage": "material_paint", "coats": [{ "name": "finish", "base": "varnish" }] }
         ]
     },
-    { "name": "ambientcg-chipboard-004", "reference": "Chipboard 004_ambientCG", "width": 0.5, "formed": [{ "stage": "material_panel", "base": "chipboard" }] },
+    { "name": "ambientcg-chipboard-004", "reference": "Chipboard 004_ambientCG#procedural", "width": 0.5, "formed": [{ "stage": "material_panel", "base": "chipboard" }] },
     { "name": "substance-natural-cross-laminated-wood-timber", "reference": "Natural Cross Laminated Wood Timber_Substance", "width": 0.8, "formed": [{ "chain": "strip_glued_spruce" }] },
     { "name": "polyhaven-oriented-strand-board", "reference": "Oriented Strand Board_Poly Haven", "width": 2.51, "formed": [{ "stage": "material_panel", "base": "oriented" }] },
     { "name": "polyhaven-plywood", "reference": "Plywood_Poly Haven", "width": 0.5, "formed": [{ "chain": "rotary_meranti_veneer" }] },
-    { "name": "ambientcg-tree-end-005", "reference": "Tree End 005_ambientCG", "width": 0.45, "formed": [{ "chain": "pine_log_end" }] },
+    { "name": "ambientcg-tree-end-005", "reference": "Tree End 005_ambientCG#scan", "width": 0.45, "formed": [{ "chain": "pine_log_end" }] },
     {
         "name": "ambientcg-painted-wood-005",
-        "reference": "Painted Wood 005_ambientCG",
+        "reference": "Painted Wood 005_ambientCG#procedural",
         "width": 0.8,
         "formed": [
             { "stage": "material_units", "base": "plank_floor", "size": [100, 100] },
@@ -117,5 +117,5 @@
             { "stage": "material_pointing", "base": "floor_dirt" }
         ]
     },
-    { "name": "ambientcg-wood-051", "reference": "Wood 051_ambientCG", "width": 0.8, "formed": [{ "chain": "ebonized_ash" }] }
+    { "name": "ambientcg-wood-051", "reference": "Wood 051_ambientCG#procedural", "width": 0.8, "formed": [{ "chain": "ebonized_ash" }] }
 ]

@@ -10,6 +10,7 @@ from anyio import to_thread
 from expression import Error, Ok
 import msgspec
 
+from rasm.lighting_design.rigs.skies import PhotographedSky
 from rasm.mahak.comparisons.comparison import Comparison, named
 from rasm.mahak.rendering.drawings import Drawing
 from rasm.mahak.rendering.settings import formed, Selection
@@ -20,7 +21,8 @@ from rasm.mahak.subjects.catalog import Catalog, owned
 from rasm.mahak.subjects.designs import Design
 from rasm.mahak.subjects.sources import Evidence, Subject
 from rasm.mahak.tasks import gathered
-from rasm.mahak.views.frames import Conditions, Side
+from rasm.mahak.views.frames import Conditions, Factor, Frame, Side
+from rasm.mahak.views.lights import Light
 from rasm.mahak.views.shots import View
 from rasm.mahak.views.windows import planned, Window
 from rasm.records.faults import combined, completed, Fault, Outcome, Reason
@@ -62,12 +64,22 @@ class Prepared(msgspec.Struct, frozen=True, kw_only=True):
 
 
 def prepared(catalog: Catalog, subject: Subject, library: Outcome[Shaders], selection: Selection, /, *, study: str, home: Path, reference: str | None = None) -> Outcome[Prepared]:
-    """Reads what a subject and its own reference, or the one named here, hold and plans what is left to draw. The comparison is named by what both sides are and by the settings, so that a later run finds its account."""
+    """Reads what a subject and its own reference, or the one named here, hold and plans what is left to draw.
+
+    Returns:
+        A comparison named by what both sides are and what is said of them, pictures by their content, designs by what they state at one revision and map sets by their maps, so that a later run finds its account. What Mahak's own code makes of that and what files are called play no part.
+    """
 
     def read(medium: Medium, subjects: Mapping[Side, Subject], lights: tuple[Conditions, ...], sources: tuple[Evidence | Mapping[str, Drawing], ...], /) -> Outcome[Prepared]:
-        captured = {side: own for side, own in zip(subjects, sources, strict=True) if isinstance(own, Evidence)}
-        surfaces = {side: own for side, own in zip(subjects, sources, strict=True) if not isinstance(own, Evidence)}
         crossed = next((own for own in (selection.thickness, *(item.thickness for item in subjects.values())) if own is not None), None)
+
+        def behind(frame: Frame, /) -> Frame:
+            """Takes the thickness both sides share for a picture lit from behind that states none."""
+            lacks = crossed is not None and frame.light == Light.TRANSMITTED and Factor.THICKNESS in frame.unknown
+            return copy.replace(frame, thickness=crossed, unknown=frame.unknown - {Factor.THICKNESS}) if lacks else frame
+
+        captured = {side: copy.replace(own, frames=tuple((behind(frame), path) for frame, path in own.frames)) for side, own in zip(subjects, sources, strict=True) if isinstance(own, Evidence)}
+        surfaces = {side: own for side, own in zip(subjects, sources, strict=True) if not isinstance(own, Evidence)}
         views, opposite = tuple(view for view in medium.views if view in (selection.view or View)), tuple(frame for evidence in captured.values() for frame, _ in evidence.frames)
 
         def windows(side: Side, name: str, drawing: Drawing, piece: tuple[int, int], /) -> Iterator[Window]:
@@ -76,8 +88,8 @@ def prepared(catalog: Catalog, subject: Subject, library: Outcome[Shaders], sele
             bounds, texel = (min(spans[0]), min(spans[1])) if spans else None, max(own.texel for own in both) if len(both) > 1 else 0.0
             asked = planned(side, views, selection.seed, lights=lights, bounds=bounds, texel=texel, thickness=crossed, pixels=selection.pixels, opposite=opposite, piece=piece)
             for window in asked:
-                known = named(drawing.name, drawing_code(), window)
-                frames = (copy.replace(frame, source=f"{known}-{frame.match}", specimen=name or frame.specimen, estimated=drawing.estimated) for frame in window.frames)
+                follows = named(drawing.name, drawing_code(), window)
+                frames = (copy.replace(frame, source=f"{follows}-{frame.match}", specimen=name or frame.specimen, estimated=drawing.estimated) for frame in window.frames)
                 yield copy.replace(window, frames=tuple(frames))
 
         drawings = {(side, name): (own, tuple(windows(side, name, own, (at, len(held))))) for side, held in surfaces.items() for at, (name, own) in enumerate(held.items())}
@@ -87,26 +99,41 @@ def prepared(catalog: Catalog, subject: Subject, library: Outcome[Shaders], sele
         stages = (stage for item in subjects.values() if isinstance(item.source, Design) for stage in item.source.document.stages)
         chains, finished = {str(stage["chain"]) for stage in stages if "chain" in stage}, library.map(lambda source: source.finished).default_value({})
         synonyms = {name.replace("_", " ") for name in chains}.union(*(finished[name].synonyms for name in chains & finished.keys()))
-        shown = {side: (evidence.identity, tuple(frame for frame, _ in evidence.frames)) for side, evidence in captured.items()}
-        made = {key: copy.replace(own.provenance, specimen="") if own.files and "-dirty" not in own.provenance.revision else own.name for key, (own, _) in drawings.items()}
-        own = subjects[Side.CANDIDATE]
+        own, described = subjects[Side.CANDIDATE], {side: item.source.described(medium) for side, item in subjects.items()}
+
+        def known(held: Comparison, /) -> Prepared:
+            """Names the comparison. A name of a file or a specimen counts by where it comes again alone, as that decides what stands beside what and what is one sample."""
+            said = tuple((side, source, stated, (specimen, held.called.get(source, ""))) for side, evidence in captured.items() for source, specimen, stated in evidence.said)
+            order = tuple(dict.fromkeys(chain.from_iterable(names for *_, names in said)))
+            skies = tuple((light.light, *(sky.file for sky in (light.lighting.sky,) if isinstance(sky, PhotographedSky))) for light in lights)
+            made = tuple(
+                (
+                    side,
+                    copy.replace(drawing.provenance, specimen="") if drawing.files and "-dirty" not in drawing.provenance.revision else drawing.name,
+                    drawing.estimated,
+                    selection.view,
+                    skies,
+                    selection.pixels,
+                )
+                for (side, _), (drawing, _) in drawings.items()
+            )
+            taken = tuple((side, source, stated, tuple(map(order.index, names))) for side, source, stated, names in said)
+            digest = named(medium, selection.seed, crossed, own.anchor, held.real_reference, taken, made)
+            return Prepared(comparison=copy.replace(held, digest=digest), captured=captured, drawings=drawings, described=described)
+
         comparison = Comparison(
             subject=own.name,
             word=own.word,
             medium=medium,
             study=study,
             home=str(home),
-            digest=named(medium, selection.view, lights, selection.pixels, selection.seed, crossed, own.anchor, shown, tuple(made.items())),
             seed=selection.seed,
             families=frozenset(synonyms).union(*(item.families for item in subjects.values())),
             thickness=crossed,
             anchor=own.anchor,
             missing=own.missing,
         )
-        described = {side: item.source.described(medium) for side, item in subjects.items()}
-        return comparison.assembled({side: captured[side] if side in captured else Evidence.joined(foreseen[side]) for side in subjects}).map(
-            lambda held: Prepared(comparison=held, captured=captured, drawings=drawings, described=described)
-        )
+        return comparison.assembled({side: captured[side] if side in captured else Evidence.joined(foreseen[side]) for side in subjects}).map(known)
 
     def opposed(beside: Mapping[Side, Subject], /) -> Outcome[Prepared]:
         """Goes on in the medium of both sides, which one can state for the other."""

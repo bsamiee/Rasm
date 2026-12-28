@@ -1,8 +1,8 @@
-"""The parts of a surface that frames are drawn from, as the pictures opposite were taken or as a medium is shown."""
+"""The parts of a surface that frames are drawn from."""
 
 from collections.abc import Iterable, Iterator, Mapping
 import copy
-from itertools import accumulate, chain
+from itertools import chain, cycle
 import math
 from typing import Final
 
@@ -18,8 +18,10 @@ from rasm.records.iterables import grouped, reachable
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_SPANS: Final = sorted((view.shot.across, view) for view in View if view.shot.across)
-_FIELDS: Final[Mapping[View | None, tuple[float, float]]] = {view: (left, span) for (span, view), left in zip(_SPANS, accumulate((span for span, _ in _SPANS), initial=0.0), strict=False)}
+_FIELDS: Final[Mapping[View | None, tuple[float, float]]] = {
+    view: (sum(other.shot.across for other in View if (other.shot.across, other) < (view.shot.across, view)), view.shot.across) for view in View if view.shot.across
+}
+"""Meters the narrower views span together, and those of each view."""
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -61,91 +63,91 @@ def planned(
     opposite: Iterable[Frame] = (),
     piece: tuple[int, int] = (0, 1),
 ) -> tuple[Window, ...]:
-    """Plans what a drawing shows: every picture opposite as it was taken, or without one what a medium is judged in, and crops beside another drawing.
+    """Plans what a drawing shows: every picture opposite as it was taken, else what a medium is judged in, and crops beside another drawing.
 
-    `bounds` are the meters the surface spans and `texel` those of a texel, the smaller and the coarser of two drawings. A
-    surface without bounds has no end, and one drawing alone has no texel. `piece` is the number of the thing, from 0, and
-    how many share the places. The first of the `lights` stands in where nobody knows that of a picture opposite.
+    `bounds` are the meters the surface spans, None without an end, and `texel` those of a texel, 0 for one drawing alone.
+    `piece` is the number of the thing, from 0, and how many share the places. A picture of unknown light is taken in the first
+    of its view among the `lights`.
 
     Returns:
-        Windows of each view, without views the surface is far too small for and pictures of unknown width.
+        Windows of each view, without pictures of unknown width and views the surface is far too small for.
     """
+    chosen, facing, (at, pieces), named = frozenset(views), tuple(opposite), piece, {held.light: held for held in lights}
 
-    def followed(track: tuple[Frame, ...], /) -> Iterator[Frame]:
-        """Takes what a judge looks at of a still or clip as it was taken, and in the first light asked for where nobody knows its own."""
-        asked = {held.light: held for held in lights}
-        first = next(asked[light] for light in (*track[0].shot.lights, *asked) if light in asked).lighting
-        dark = {Factor.LIGHT, Factor.LAMPS} <= track[0].unknown
-        for frame in watched(track):
-            reduced = min(1.0, (pixels or 8192) / max(frame.columns, frame.rows))
-            columns, rows = (max(1, round(count * reduced)) for count in (frame.columns, frame.rows))
-            unknown = frame.unknown.intersection((Factor.WIDTH,))
-            taken = copy.replace(frame, side=side, source="", content="", specimen="", columns=columns, rows=rows, unknown=unknown, estimated=frozenset[Factor]())
-            yield taken.under(first) if dark else taken
+    def lit(frame: Frame, /) -> Frame:
+        first = next(named[light] for light in (*frame.shot.lights, *named) if light in named)
+        return frame.under(first.lighting) if {Factor.LIGHT, Factor.LAMPS} <= frame.unknown else frame
+
+    def followed(frame: Frame, /) -> Frame:
+        """Draws a picture as it was taken, which decides all but what stays `unknown`."""
+        reduced = min(1.0, (pixels or 8192) / max(frame.columns, frame.rows))
+        columns, rows = (max(1, round(count * reduced)) for count in (frame.columns, frame.rows))
+        unknown = frame.unknown.intersection((Factor.WIDTH, Factor.LIGHT, Factor.THICKNESS, Factor.CADENCE))
+        return copy.replace(frame, side=side, source="", content="", specimen="", columns=columns, rows=rows, unknown=unknown, estimated=frozenset[Factor](), gray=None)
 
     def beside(across: tuple[float, float], /) -> Iterator[Frame]:
-        """Takes the largest square two drawings share, then separate squares of it in turning light."""
+        """Takes the largest square two drawings share, then parts of it in turning light."""
         shades = taken_in(View.WALL, lights)
         size = max(1, round(min(across) / texel))
         step = min(across) / size
         left, top = ((length - min(across)) / 2.0 for length in across)
-        for nth, (x, y, count) in enumerate(((0, 0, size), *crops(size, size, CONTESTS, seed)) if shades else ()):
-            shade = shades[max(nth - 1, 0) % len(shades)]
-            yield Frame(side=side, light=shade.light, rig=shade.lighting, crop=nth, columns=count, rows=count, width=count * step, origin=(left + x * step, top + y * step))
+        squares = zip(((0, 0, size), *crops(size, size, CONTESTS, seed)), chain(shades[:1], cycle(shades)), strict=False)
+        for nth, ((x, y, count), shade) in enumerate(squares):
+            at = left + x * step, top + y * step
+            yield Frame(side=side, light=shade.light, rig=shade.lighting, crop=nth, columns=count, rows=count, width=count * step, origin=at, unknown=frozenset((Factor.THICKNESS,)))
 
-    chosen, facing, (at, pieces) = frozenset(views), tuple(opposite), piece
     plain = requested(side, (view for view in View if view in chosen), lights, thickness=thickness, pixels=pixels)
     asked = (frame for frame in facing if frame.place % pieces == at) if facing else (copy.replace(frame, place=frame.place * pieces + at) for frame in plain)
-    refused = frozenset(Light).difference(held.light for held in lights)
-    shown = tracks(frame for frame in asked if (frame.view is None or frame.view in chosen) and frame.light not in refused)
+    refused = frozenset(Light).difference(named)
+    shown = tracks(lit(frame) for frame in asked if (frame.view is None or frame.view in chosen) and frame.light not in refused)
     squares = tuple(beside(bounds)) if not facing and bounds is not None and texel > 0.0 else ()
-    frames = chain.from_iterable(map(followed, shown))
+    frames = (followed(frame) for track in shown for frame in watched(track))
     return (*placed(squares[:1], seed, bounds=bounds, sample="whole"), *placed(squares[1:], seed, bounds=bounds, sample="square"), *placed(frames, seed, bounds=bounds))
 
 
 def placed(frames: Iterable[Frame], seed: int, /, *, bounds: tuple[float, float] | None = None, sample: str = "place") -> Iterator[Window]:
-    """Finds each place of a view on a surface, centers every picture of it there and gathers those one window serves.
+    """Finds each place of a view on a surface and gathers the pictures one window serves.
 
-    Without bounds every place has a field of its own, near enough to the start that a 32 bit float tells its texels apart. A
-    bounded surface spreads its places evenly, where a frame keeps an origin the bounds hold. A view too wide for it is
-    drawn narrower, down to the width of the next one.
+    Without bounds every place has a field of its own, so near the start that a 32 bit float tells its texels apart. Within them
+    places spread evenly, a frame keeps an origin they hold, and a view too wide is drawn narrower, down to the width of the next
+    one.
 
     Yields:
-        Windows of each place, their frames naming the `sample` they show, one for all windows that share some of the surface.
+        Windows of each place, their frames naming the `sample` they show, one for all that share some of the surface.
     """
 
     def sized(frame: Frame, /) -> Iterator[Frame]:
-        """Measures a whole thing by its bounds, leaves out what has no width, and stands off a camera that needs a distance."""
+        """Measures a whole thing by its bounds, leaves out what has no width, and stands a camera off."""
         match frame.shot.whole, bounds:
             case _ if Factor.WIDTH not in frame.unknown:
-                yield copy.replace(frame, distance=frame.form.away * max(frame.extent)) if frame.distance is None and frame.pitch is None else frame
+                yield frame if frame.distance or frame.pitch else copy.replace(frame, distance=frame.form.away * max(frame.extent))
             case whole, (across, down) if whole:
                 wide, high = (max(1, round(max(frame.columns, frame.rows) * length / max(across, down))) for length in (across, down))
-                yield copy.replace(frame, width=whole * across, columns=wide, rows=high, unknown=frozenset[Factor]())
+                yield copy.replace(frame, width=whole * across, columns=wide, rows=high, unknown=frame.unknown - {Factor.WIDTH})
             case _:
                 return
 
     def field(view: View | None, place: int, size: tuple[float, float], /) -> tuple[tuple[float, float], tuple[float, float]]:
-        """Corner and free lengths of the field a place has to itself, beside those of every other view, or half decade of width where none is named."""
+        """Corner and free lengths of the ground of a place: the bounds, or a field beside those of other views, or of half decades of width where none is named."""
         half = math.pow(10.0, 0.5 * math.ceil(2.0 * math.log10(max(size))))
         left, scale = _FIELDS.get(view, (0.5 * half, half))
         broad, deep = 8.0 * max(scale, size[0] / 4.0), 8.0 * max(scale, size[1] / 2.0)
-        return (8.0 * left, place * deep), (broad - size[0], deep - size[1])
+        return ((8.0 * left, place * deep), (broad - size[0], deep - size[1])) if bounds is None else ((0.0, 0.0), bounds)
 
     def windows(view: View | None, place: int, held: tuple[Frame, ...], /) -> Iterator[Window]:
         whole = held[0].shot.whole > 0
         left, far, right, near = (max(lengths) for lengths in zip(*(frame.reach for frame in held), strict=True))
         size = left + right, far + near
-        share = 1.0 if whole or bounds is None else min(bounds[0] / size[0], bounds[1] / size[1])
-        if share < 1.0:
+        corners, domain = field(view, place, size)
+        share = min(domain[0] / size[0], domain[1] / size[1])
+        if share < 1.0 and not whole:
             fitting = share * (1.0 - 1e-9)
             narrower = (copy.replace(frame, width=fitting * frame.width, distance=frame.distance and fitting * frame.distance) for frame in held)
             yield from windows(view, place, tuple(narrower)) if share * SPAN >= 1.0 else ()
             return
-        start = numpy.random.default_rng([seed, len(View) if view is None else tuple(View).index(view)]).random(2)
+        start = numpy.random.default_rng([seed, (*View, None).index(view)]).random(2)
         shares = numpy.zeros(2) if whole else numpy.modf(start + place * numpy.array((0.7548776662466927, 0.5698402909980532)))[0]
-        corners, domain = field(view, place, size) if bounds is None else ((0.0, 0.0), bounds)
-        middle = tuple(corner + float(share) * (length - span) + before for corner, share, length, span, before in zip(corners, shares, domain, size, (left, far), strict=True))
+        across, down = numpy.sum((corners, shares * numpy.subtract(domain, size), (left, far)), axis=0).tolist()
 
         def corner(frame: Frame, /) -> tuple[float, float]:
             west, beyond, east, before = frame.reach
@@ -153,9 +155,9 @@ def placed(frames: Iterable[Frame], seed: int, /, *, bounds: tuple[float, float]
                 case (x, y), (wide, high) if whole or (0.0 <= x <= wide - west - east + 1e-9 and 0.0 <= y <= high - beyond - before + 1e-9):
                     return x, y
                 case _:
-                    return middle[0] - west, middle[1] - beyond
+                    return across - west, down - beyond
 
-        served = grouped(((corner(frame), frame.reach, frame.width / frame.columns, frame.elevation, frame.distance, frame.form, frame.thickness), frame) for frame in held)
+        served = grouped(((corner(frame), frame.reach, frame.width / frame.columns, frame.elevation, frame.distance, frame.form, frame.thickness, frame.backdrop), frame) for frame in held)
         for (at, (west, beyond, east, before), pitch, *_), group in served.items():
             yield Window(
                 pitch=pitch,

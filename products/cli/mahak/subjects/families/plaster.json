@@ -57,7 +57,7 @@
     },
     {
         "name": "ambientcg-painted-plaster-017",
-        "reference": "Painted Plaster 017_ambientCG",
+        "reference": "Painted Plaster 017_ambientCG#scan",
         "formed": [
             {
                 "stage": "material_plaster",

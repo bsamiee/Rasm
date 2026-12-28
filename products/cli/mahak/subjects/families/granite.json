@@ -10,7 +10,7 @@
     },
     {
         "name": "ambientcg-granite-002a",
-        "reference": "Granite 002A_ambientCG",
+        "reference": "Granite 002A_ambientCG#procedural",
         "formed": [
             { "stage": "material_granite", "base": "bianco_sardo", "growth": { "domain": 0.005, "seed": 23 } },
             { "stage": "material_abrasion", "base": "fine_honed" }

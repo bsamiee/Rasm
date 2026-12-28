@@ -10,7 +10,7 @@
     },
     {
         "name": "ambientcg-office-ceiling-005",
-        "reference": "Office Ceiling 005_ambientCG",
+        "reference": "Office Ceiling 005_ambientCG#procedural",
         "width": 13.0,
         "formed": [{ "stage": "material_acoustic_tile", "base": "fissured", "body": { "body": { "color": [0.89, 0.89, 0.89] } }, "tiles": { "size": [1.58, 1.58], "joint": [0.03, 0.03] }, "rail": { "color": [0.8, 0.8, 0.8] }, "fitting": { "color": [0.13, 0.13, 0.13], "roughness": 0.3, "ior": 1.5 }, "fittings": [4, 4] }]
     }

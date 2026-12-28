@@ -1,7 +1,7 @@
 [
     {
         "name": "ambientcg-grate-002",
-        "reference": "Grate 002_ambientCG",
+        "reference": "Grate 002_ambientCG#scan",
         "missing": "A model, not a surface: frame, bars and the hole below. Its iron is the chain",
         "formed": [{ "stage": "material_alloy", "base": "iron" }, { "chain": "sand_cast_skin" }, { "stage": "material_grain_structure", "base": "cast", "slope": 0.005 }, { "stage": "material_corrosion", "base": "layered_rust", "age": 15 }]
     },

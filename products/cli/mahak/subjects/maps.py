@@ -4,6 +4,7 @@ from collections.abc import Mapping
 import copy
 from functools import partial
 import math
+from typing import Final
 
 from expression import Ok
 import msgspec
@@ -20,6 +21,10 @@ from rasm.records.hashes import content_hash, file_hash
 from rasm.records.names import words
 from rasm.records.structs import layered
 from rasm.textures.materials.texture_sets import HeightRange, texture_files, TextureSet
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+SUPPLIED: Final = "source.json"
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -54,11 +59,11 @@ class Maps(msgspec.Struct, frozen=True, kw_only=True):
 
 
 def mapped(lookup: Lookup, place: Place, /) -> tuple[Outcome[Subject], ...]:
-    """Recognizes a folder of pictures whose names tell the relief of a surface, or its color beside another map, unless a person says it holds photographs or renders."""
+    """Recognizes a folder of pictures whose names tell the relief of a surface, or its color beside another map, unless a person says it holds photographs or renders. How its maps were made is what that person says, else its supplier, and a scanned one is measured."""
     files = tuple(file for file in pictures(place.files) if place.path.is_dir() and file.suffix.lower() in STILLS and "preview" not in words(file.stem.casefold()))
 
     def read(known: Capture, /) -> Outcome[Subject]:
-        stated = RecordFile(path=place.path / "source.json", decoder=msgspec.json.Decoder(Supplied)).found().map(lambda found: found.default_value(Supplied()))
+        stated = RecordFile(path=place.path / SUPPLIED, decoder=msgspec.json.Decoder(Supplied)).found().map(lambda found: found.default_value(Supplied()))
         return combined(stated, TextureSet.read(files)).bind(partial(measured, known.over(Conditions(width=lookup.width))))
 
     def measured(known: Capture, supplied: Supplied, textures: TextureSet, /) -> Outcome[Subject]:
@@ -71,14 +76,14 @@ def mapped(lookup: Lookup, place: Place, /) -> tuple[Outcome[Subject], ...]:
         wide, high = own or (across, across * rows / columns)
         sized = copy.replace(textures, size=(across, high * across / wide))
         said = f"{across:g} m across" if math.isclose(across, wide, rel_tol=0.01) else f"{across:g} m stated, {wide:g} m by its supplier"
-        origin = layered(supplied.provenance, Provenance(route=Route.MAPS, specimen=place.path.name, input=name))
+        origin = layered(known.provenance, supplied.provenance, Provenance(specimen=place.path.name, input=name))
         settings = {**origin.settings, "width": "of unknown width" if Factor.WIDTH in settled.estimated else said}
 
         def subject(found: HeightRange, hashes: tuple[bytes, ...], /) -> Subject:
             depth = found.depth if supplied.height_scale_m is None else supplied.height_scale_m * across / wide
             relief = 0.0 if found.agreement is not None and found.agreement < 0.5 else depth
             drawing = Mapped(
-                name=content_hash(Drawing, sized.size, relief, tuple(zip((file.name for file in sized.files), hashes, strict=True))).hex(),
+                name=content_hash(Drawing, sized.size, relief, sorted((digest, file.channels, file.color) for file, digest in zip(sized.files.values(), hashes, strict=True))).hex(),
                 provenance=copy.replace(origin, route=Route.MAPS if origin.route.recorded else origin.route, settings=settings),
                 bounds=sized.size,
                 textures=sized,

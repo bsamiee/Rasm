@@ -19,7 +19,7 @@ from rasm.mahak.subjects.captures import displayed, visited
 from rasm.mahak.subjects.sources import Anchor, Evidence, Provenance
 from rasm.mahak.views.frames import differences, Factor, Frame, Side
 from rasm.mahak.views.lights import Light
-from rasm.mahak.views.matching import Coverage, crops, cut_alike, matched, Matching, shared, tracks, watched
+from rasm.mahak.views.matching import Coverage, crops, cut_alike, matched, Matching, shared, tracks, watched, worded
 from rasm.mahak.views.shots import Channel, CROP, WHOLE
 from rasm.rasters.analysis.texture import Measure, relative_differences, Texture
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_eotf
@@ -125,8 +125,11 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
 
     @cached_property
     def coverage(self) -> Coverage:
-        """What its matched pictures settle and lack."""
-        return Coverage.of(self.medium, self.matching, self.called, thickness=self.thickness)
+        """What its matched pictures settle and lack, a thing somebody made settling as little of the real one as its route says."""
+        shown, route = Coverage.of(self.medium, self.matching, self.called, thickness=self.thickness), self.opposite.route
+        made = shown.settled.difference(route.settles)
+        real = (f"something real to stand beside for {worded(made)}, as the route of its reference is `{route}`",) if made else ()
+        return copy.replace(shown, settled=shown.settled - made, lacking=(*shown.lacking, *real))
 
     @cached_property
     def called(self) -> Mapping[str, str]:
@@ -142,7 +145,7 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
     @property
     def unsaid(self) -> tuple[str, ...]:
         """What the origins of both sides leave out."""
-        return tuple(f"{side} states no {', '.join(origin.lacking)}" for side, origin in self.origins.items() if origin.lacking)
+        return tuple(f"{side} states no {origin.lacking}" for side, origin in self.origins.items() if origin.lacking)
 
     @property
     def lacking(self) -> tuple[str, ...]:
@@ -153,14 +156,19 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
         return (*shown, *few, *filter(None, (self.missing,)), *self.omitted)
 
     @property
+    def opposite(self) -> Provenance:
+        """The origin of the reference, unstated where there is none."""
+        return self.origins.get(Side.REFERENCE, Provenance())
+
+    @property
     def real_reference(self) -> bool:
         """Whether the reference is the real thing, straight off an instrument."""
-        return self.origins.get(Side.REFERENCE, Provenance()).route.recorded
+        return self.opposite.route.recorded
 
     @cached_property
     def views(self) -> tuple[tuple[Frame, ...], ...]:
-        """Both sides of each view, or one without a reference."""
-        return self.matching.pairs or tuple((frame,) for frame in self.singles)
+        """Both sides of each view, each saying no more than is known of both, or one without a reference."""
+        return tuple((own.beside(other), other.beside(own)) for own, other in self.matching.pairs) or tuple((frame,) for frame in self.singles)
 
     @cached_property
     def frames(self) -> tuple[Frame, ...]:
@@ -187,9 +195,13 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
         return numpy.random.default_rng(int.from_bytes(content_hash(Comparison, self.study, self.seed, self.sources.get(Side.CANDIDATE, ""), purpose)))
 
     def assembled(self, sides: Mapping[Side, Evidence], /) -> "Outcome[Comparison]":
-        """Stands the pictures of both sides, planned or drawn, beside each other, cuts both at the same places and shuffles the trials."""
-        whole = Evidence.joined(tuple(sides.values()))
-        frames = tuple(copy.replace(frame, side=side, content=frame.content or frame.source, specimen=frame.specimen or own.identity) for side, own in sides.items() for frame, _ in own.frames)
+        """Stands the pictures of both sides, planned or drawn, beside each other, cuts both at the same places and shuffles the trials. A frame of a film or a screen is the thing itself, so one without color stays as it is."""
+        whole, pictured = Evidence.joined(tuple(sides.values())), self.medium not in {Medium.FILM, Medium.INTERFACE}
+        frames = tuple(
+            copy.replace(frame, side=side, content=frame.content or frame.source, specimen=frame.specimen or own.identity, gray=frame.gray if pictured else None)
+            for side, own in sides.items()
+            for frame, _ in own.frames
+        )
         doubled = len(frames) - len({frame.file for frame in frames})
         if doubled:
             return Error(Fault.of(Reason.INVALID, self.subject, f"{doubled} pictures share the view, light, place, setting and moment of another"))
@@ -219,11 +231,11 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
         chosen = tuple(shuffled[at] for rank, at in ranked if alone or not rank)[: TRIALS if real else CONTESTS]
         tests = tuple(both if draw.integers(2) else both[::-1] for both in starmap(partial(Pair.both, Role.TEST), chosen))
 
-        photographs = tuple((other,) for _, other in self.matching.pairs if real and alone and other.channel is None)
+        photographs = tuple((view[-1],) for view in self.views if real and alone and view[-1].channel is None)
         small = islice((view for view in uncropped(photographs) if view[0].plain), 2)
         halves = tuple(part for view in small for part in cut_alike(view, crops(view[0].columns, view[0].rows, 3, self.seed)))
         real_ones = combinations((frame for (frame,) in mixed(draw, (*photographs, *halves))), 2)
-        alike = (pair for pair in real_ones if pair[0].names == pair[1].names and not differences(*pair) and shared(*pair) == pair)
+        alike = (pair for pair in real_ones if (pair[0].names, bool(pair[0].gray)) == (pair[1].names, bool(pair[1].gray)) and not differences(*pair) and shared(*pair) == pair)
         controls = (Pair(role=Role.REFERENCE, left=left.file, right=right.file) for left, right in islice(alike, 2))
         spoiled = chain.from_iterable(Pair.both(Role.DEGRADED, other, other) for _, other in chosen[:1] if alone)
 
@@ -247,7 +259,7 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
         return visited(frames, lambda _, codes: Ok(float(linear[codes].mean((0, 1)) @ BT709_RGB_TO_XYZ[1]))).map(shown)
 
     def measured(self) -> "Comparison":
-        """Measures the textures of both sides over the flat crops they share, and over squares of pictures too small for crops. What cannot be measured keeps nobody from judging, and is named among what is left out."""
+        """Measures the textures of both sides over the flat crops they share, and over squares of pictures too small for crops. Black and white says nothing of a palette. What cannot be measured keeps nobody from judging, and is named among what is left out."""
         flat = tuple(pair for pair in self.matching.pairs if pair[0].channel is None and pair[0].pitch is not None and pair[0].light in {"", Light.OVERCAST, Light.SUN})
         squares = (cut_alike(pair, crops(pair[0].columns, pair[0].rows, 4, self.seed)) for pair in uncropped(flat))
         pairs = tuple(cut for cut in chain((pair for pair in flat if pair[0].crop), *squares) if min(frame.resolution for frame in cut) >= 64)
@@ -261,10 +273,10 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
             return planes.map(lambda held: Texture.of(held[Channel.COLOR], roughness=held.get(Channel.ROUGHNESS), height=held.get(Channel.HEIGHT)))
 
         def compared(textures: tuple[Texture, ...], /) -> "Comparison":
-            made = textures[::2]
-            apart = relative_differences(made, textures[1::2])
+            made, unseen = textures[::2], {Measure.PALETTE for own, _ in pairs if own.gray}
+            apart = {measure: value for measure, value in relative_differences(made, textures[1::2]).items() if measure not in unseen}
             told = ("fine detail", Measure.EDGES), ("tone range", Measure.TONE_RANGE), ("hue spread", Measure.PALETTE)
-            kept = {name: float(numpy.median([patch.value(measure) for patch in made])) for name, measure in told}
+            kept = {name: float(numpy.median([patch.value(measure) for patch in made])) for name, measure in told if measure not in unseen}
             return copy.replace(
                 self,
                 measures={str(measure): abs(value) for measure, value in apart.items()},

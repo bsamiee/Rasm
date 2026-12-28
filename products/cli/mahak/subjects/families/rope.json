@@ -1,7 +1,7 @@
 [
     {
         "name": "ambientcg-rope-001",
-        "reference": "Rope 001_ambientCG",
+        "reference": "Rope 001_ambientCG#procedural",
         "formed": [
             {
                 "stage": "material_laid_work",
