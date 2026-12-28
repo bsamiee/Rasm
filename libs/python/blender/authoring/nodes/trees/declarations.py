@@ -144,4 +144,4 @@ def applied_changes(changes: Iterable[Outcome[bool]], /) -> Outcome[bool]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ()
+__all__ = ["recalled", "remembered"]

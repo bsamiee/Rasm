@@ -1,4 +1,4 @@
-"""Items a node makes sockets of: zone states, bundles, captures, lists and menu choices, matched to the native items they declare."""
+"""Items a node makes sockets of: zone states, bundles, captures, lists, menu choices and written files, matched to the native items they declare."""
 
 from abc import abstractmethod
 from collections.abc import Callable, Collection, Iterable, Mapping
@@ -202,6 +202,7 @@ class ItemCollection(Enum):
     VIEWER = "viewer_items", r"Item_\d+|Geometry|Value"
     FORMAT = "format_items"
     MENU = "enum_items"
+    FILE = "file_output_items"
 
     pattern: re.Pattern[str]
 
@@ -448,4 +449,4 @@ def is_choice(value: object, /) -> TypeIs[MenuItem | Choice]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Choice", "MenuItem", "MenuItems", "ordered_items"]
+__all__ = ["Choice", "DeclaredItems", "Item", "ItemCollection", "MenuItem", "MenuItems", "NodeItems"]
