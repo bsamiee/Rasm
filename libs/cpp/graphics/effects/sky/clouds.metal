@@ -105,8 +105,8 @@
                     const float3 beyond(shades.stored(here.deck, body, level).y);
                     const auto beam = [&] {
                         constexpr float grazing = 0.2F;
-                        const float path = safe_div(1.0F, shading::channel_mean(diffusion.transport) * here.extinction, edge.turbulence);
-                        const float turned = clouds.facing(here.deck, level, toward, metal::clamp(path, edge.interface, metal::max(edge.turbulence, edge.interface)));
+                        const float path = safe_div(1.0F, shading::channel_mean(diffusion.transport) * here.extinction, edge.billows.turbulence);
+                        const float turned = clouds.facing(here.deck, level, toward, metal::clamp(path, edge.billows.interface, metal::max(edge.billows.turbulence, edge.billows.interface)));
                         const float inclination = 0.5F * (turned + metal::sqrt(metal::fma(turned, turned, grazing * grazing)));
                         return shading::slab_of(diffusion, shading::Optical_depths<>{through, beyond, inclination}).beam();
                     };

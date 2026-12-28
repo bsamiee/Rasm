@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/effects/billows.h"
 #include "graphics/imaging/patterns/density.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
@@ -121,9 +122,7 @@ typedef struct SUBJECT(pattern) effect_cloud_noise {
 // --- [EDGE_AND_MATTER]
 
 typedef struct SUBJECT(form) effect_cloud_edge {
-    float turbulence PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Size of the largest billows") USUAL(150.0F, 2500.0F);
-    float protrusion PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Height of a billow over its size") USUAL(0.0F, 0.7F);
-    float roughness PARAMETER(parameter_unit_one, 0.5F, 2.0F, "Power of size that billow height follows. The surface dimension is 3 less this") USUAL(0.65F, 1.2F);
+    effect_billows billows;
     float finest PARAMETER(parameter_unit_meter, 0.0F, 10000.0F, "Size of the smallest billows, so an outline keeps its shape from any distance. 0 for as fine as a pixel shows") USUAL(0.0F, 500.0F);
     float intermittency PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread in how lively the billows on each billow are") USUAL(0.2F, 0.6F);
     float refinement PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shift from large to small billows and to crisp edges between base and top") USUAL(0.0F, 0.6F) PER_PIECE;
@@ -132,7 +131,6 @@ typedef struct SUBJECT(form) effect_cloud_edge {
     float mixing_depth PARAMETER(parameter_unit_meter, 0.0F, 2000.0F, "Depth dry air reaches there, and how far scraps stray") USUAL(50.0F, 300.0F);
     float leeward PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far old towers dissolve on the side they lean to while the other side and young ones stay hard, 0 for all sides alike")
         USUAL(0.0F, 0.8F);
-    float interface PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Depth over which water rises from the edge of a billow to 63 % of what the parcel holds") USUAL(10.0F, 50.0F);
     float curl PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Turn of the eddies that wind shreds up") USUAL(0.1F, 0.4F);
     float stretch PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Length of a shred across the ground over its height") USUAL(1.0F, 12.0F);
 } effect_cloud_edge;

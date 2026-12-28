@@ -24,6 +24,7 @@
 #include "data/outcomes/traversal.hpp"
 #include "ephemeris.h"
 #include "fog.h"
+#include "graphics/effects/billows.h"
 #include "graphics/effects/particles/sprites.h"
 #include "graphics/effects/particles/sprites.hpp"
 #include "graphics/effects/seen_scene.hpp"
@@ -364,7 +365,8 @@ auto shaped(const Seen_sky& sky, const scheduling_request& request, std::uint32_
         deck.base_height = base_height;
         deck.depth = rise;
         return entry_within_limits<&effect_cloud_drawing::decks>(
-            deck, row, deck.base_height, deck.depth, deck.matter.diameter, deck.matter.crystal, deck.edge.turbulence, deck.edge.stretch, deck.edge.interface);
+            deck, row, deck.base_height, deck.depth, deck.matter.diameter, deck.matter.crystal, deck.edge.stretch, deck.edge.billows.interface)
+            .and_then([&] { return within("decks.edge.billows.turbulence", deck.edge.billows.turbulence, least_normal, greatest_finite, row); });
     };
     const auto given = [&](Control_name control, std::uint32_t number) {
         const bool held = number > 0U && number <= effect_cloud_most_textures && includes(request.held, effect_sky_role_cloud_textures + number - 1U);
@@ -501,13 +503,13 @@ auto each_deck(std::span<const Cloud_row> rows, auto make) -> std::vector<Resour
 // --- [CLOUDS]
 
 auto lift_of(const effect_cloud_edge& edge) -> float {
-    const auto gain = std::exp2(-edge.roughness);
-    return edge.turbulence * edge.protrusion * (cloud_lobe_widest - cloud_lobe_datum) / (1.0F - gain);
+    const auto gain = std::exp2(-edge.billows.roughness);
+    return edge.billows.turbulence * edge.billows.protrusion * (billow_widest - billow_datum) / (1.0F - gain);
 }
 
 auto strayed(const effect_cloud_edge& edge) -> float {
     constexpr auto scraps = 1.8F;
-    return edge.interface + (scraps * edge.mixing_depth * (1.0F + edge.leeward));
+    return edge.billows.interface + (scraps * edge.mixing_depth * (1.0F + edge.leeward));
 }
 
 auto heights_of(const effect_cloud_deck& deck, Span base, Span depth) -> Span {
