@@ -75,17 +75,7 @@ extension FieldSource {
     }
 }
 
-extension AuthoredRecord {
-    internal var drivers: EffectDriver {
-        let asked = pictures.map { picture -> EffectDriver in
-            switch picture.source {
-            case .made(let reading as FieldReading): reading.drivers
-            case .content, .texture, .file, .image, .made: []
-            }
-        }
-        return EffectDriver(asked + reads.map(\.drivers))
-    }
-}
+extension AuthoredRecord { internal var drivers: EffectDriver { EffectDriver([pictures.drivers] + reads.map(\.drivers)) } }
 
 extension Field { public var drivers: EffectDriver { record.drivers.union(isMoving ? .clock : []) } }
 
