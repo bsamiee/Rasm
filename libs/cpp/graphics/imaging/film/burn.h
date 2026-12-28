@@ -22,16 +22,16 @@ enum { imaging_film_burn_cells = 128, imaging_film_burn_planes = 2 };
 
 typedef struct SUBJECT(age) Imaging_film_burn_lamp {
     packed_float2 center PARAMETER(parameter_unit_micrometer, -1.0e+5F, 1.0e+5F, "Hottest place of the lamp from the middle of the frame");
-    float beam PARAMETER(parameter_unit_micrometer, 100.0F, 1.0e+5F, "Deviation of the lamp's spot on the film") USUAL(500.0F, 1.0e+4F);
-    float pace PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Speed of the burn against the clock") USUAL(0.25F, 8.0F);
-    float heating PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Heat the lamp gives black film at its hottest place each second, 1 being the heat that opens the base") USUAL(0.05F, 1.0F);
+    float beam PARAMETER(parameter_unit_micrometer, 0x1p-126F, __FLT_MAX__, "Deviation of the lamp's spot on the film") USUAL(500.0F, 1.0e+4F);
+    float pace PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Speed of the burn against the clock") USUAL(0.25F, 8.0F);
+    float heating PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Heat the lamp gives black film at its hottest place each second, 1 being the heat that opens the base") USUAL(0.05F, 1.0F);
     float cooling PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Share of its heat the film loses to the air each second") USUAL(0.05F, 0.5F);
     float spreading PARAMETER(parameter_unit_micrometer, 0.0F, 1.0e+4F, "Distance heat travels through the film in a second") USUAL(100.0F, 600.0F);
-    float soaking PARAMETER(parameter_unit_one, 0.005F, 1.0F, "Heat that staying warm for 2.7 times as long makes up for") USUAL(0.02F, 0.12F);
+    float soaking PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Heat that staying warm for 2.7 times as long makes up for") USUAL(0.02F, 0.12F);
     float absorption PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the heat that follows the picture. At 1 clear film takes none, at 0 clear and black film take alike");
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Standard deviation of the heat from place to place, as film lies against the gate in some places and off it in others")
         USUAL(0.0F, 0.25F);
-    float unevenness_size PARAMETER(parameter_unit_micrometer, 10.0F, 1.0e+5F, "Size of those places");
+    float unevenness_size PARAMETER(parameter_unit_micrometer, 0x1p-126F, __FLT_MAX__, "Size of those places") USUAL(10.0F, 1.0e+5F);
 } Imaging_film_burn_lamp;
 
 typedef struct SUBJECT(age) Imaging_film_burn_dyes {
@@ -47,7 +47,7 @@ typedef struct SUBJECT(age) Imaging_film_burn_dyes {
 typedef struct SUBJECT(pattern) Imaging_film_burn_blisters {
     float boiling PARAMETER(parameter_unit_one, 0.01F, 2.0F, "Heat at which the first blisters rise");
     float bursting PARAMETER(parameter_unit_one, 0.01F, 2.0F, "Heat at which the last wall between two blisters has broken");
-    float size PARAMETER(parameter_unit_micrometer, 1.0F, 5000.0F, "Median diameter of the largest blisters") USUAL(30.0F, 400.0F);
+    float size PARAMETER(parameter_unit_micrometer, 0x1p-126F, __FLT_MAX__, "Median diameter of the largest blisters") USUAL(30.0F, 400.0F);
     float size_spread PARAMETER(parameter_unit_one, 0.0F, 1.5F, "Deviation of the logarithm of that diameter") USUAL(0.0F, 0.7F);
     float fineness PARAMETER(parameter_unit_one, 0.25F, 1.0F, "Size of each finer generation of blisters against the one before");
     float crowding PARAMETER(parameter_unit_one, 0.1F, 1.0F, "Diameter of a blister against the distance between them");
@@ -77,7 +77,7 @@ typedef struct SUBJECT(age) Imaging_film_burn_support {
     float buckling PARAMETER(parameter_unit_micrometer, 0.0F, 5000.0F, "Distance the buckled film shifts the picture") USUAL(0.0F, 200.0F);
     float crease PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Density of the wrinkles that cross softened film");
     float crease_width PARAMETER(parameter_unit_micrometer, 1.0F, 1000.0F, "Width of a wrinkle");
-    float shards PARAMETER(parameter_unit_micrometer, 10.0F, 1.0e+5F, "Size of the pieces the base tears in");
+    float shards PARAMETER(parameter_unit_micrometer, 0x1p-126F, __FLT_MAX__, "Size of the pieces the base tears in") USUAL(10.0F, 1.0e+5F);
     float facets PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the hole's outline that follows those pieces and not the heat");
     float tearing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Heat past which film beside a hole tears away with it, which sets how far the hole snaps open");
     float retreat PARAMETER(parameter_unit_micrometer, 0.0F, 1.0e+5F, "Distance the edge of the hole draws back each second through that film") USUAL(100.0F, 5000.0F);

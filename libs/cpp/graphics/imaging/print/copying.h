@@ -41,7 +41,7 @@ typedef struct SUBJECT(tone) Imaging_scan {
     packed_float3 lid COLOR("Color seen past the edge of the sheet");
     float texel_size SUPPLIED("Width of the scan one pixel covers, meters");
     packed_float2 size SUPPLIED("Width and height of the sheet on the glass, meters, 0 for one as large as the scan");
-    float enlargement PARAMETER(parameter_unit_one, 0.1F, 10.0F, "Size of the scan over that of what lies on the glass") USUAL(0.5F, 2.0F);
+    float enlargement PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Size of the scan over that of what lies on the glass") USUAL(0.5F, 2.0F);
     packed_float2 shift PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Shift of the sheet from the middle of the glass") LANES("across", "down");
     float shift_spread PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Standard deviation of that shift from page to page, as each is laid on the glass by hand") USUAL(0.0F, 2.0e-3F);
     float skew PARAMETER(parameter_unit_radian, -0.5F, 0.5F, "Turn of the sheet on the glass");
@@ -50,7 +50,7 @@ typedef struct SUBJECT(tone) Imaging_scan {
     float spine PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Place of a book's spine, in widths of the sheet from its middle");
     float gutter PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Height of the page above the glass at the spine, 0 for a loose sheet");
     float gutter_reach PARAMETER(parameter_unit_meter, 1.0e-3F, 0.2F, "Distance from the spine over which the page comes down");
-    float lamp PARAMETER(parameter_unit_meter, 1.0e-3F, 0.1F, "Height above the glass at which the lamp's light has halved");
+    float lamp PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Height above the glass at which the lamp's light has halved") USUAL(1.0e-3F, 0.1F);
     float lamp_lean PARAMETER(parameter_unit_radian, 0.0F, 1.4F, "Angle between the lamp's light and the line of sight, which shades relief along the travel") USUAL(0.5F, 0.9F);
     float lamp_return PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light a mirror sends back from the far side, 1 leaving creases without shade");
     float lift PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Height of the lid over the sheet's edge, which sets how far beside it the lid is shaded or lit") USUAL(0.0F, 0.02F);
@@ -88,7 +88,7 @@ typedef struct SUBJECT(tone) Page_shadow {
 typedef struct SUBJECT(tone) Imaging_page_photograph {
     packed_float2 size SUPPLIED("Width and height of the page or the open spread, meters");
     packed_float2 aim PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Place on the page the lens looks at") LANES("across", "down");
-    float distance PARAMETER(parameter_unit_meter, 0.02F, 100.0F, "Distance from the lens to that place") USUAL(0.15F, 3.0F);
+    float distance PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Distance from the lens to that place") USUAL(0.15F, 3.0F);
     float tilt PARAMETER(parameter_unit_radian, 0.0F, 1.4F, "Lean of the phone from looking straight down");
     float turn PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Side of the page the phone leans toward");
     float roll PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Turn of the photograph around the line of sight");

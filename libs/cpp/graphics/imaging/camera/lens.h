@@ -21,9 +21,9 @@ constexpr constant float caustic_gain = 8.0F;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Lens_focus {
-    float focal_length PARAMETER(parameter_unit_meter, 1.0e-4F, 10.0F, "Distance behind the lens at which light from far away meets") USUAL(0.008F, 0.6F);
-    float f_number PARAMETER(parameter_unit_one, 1.0e-4F, 1.0e+9F, "Focal length over the width of the opening") USUAL(1.2F, 22.0F);
-    float sensor_height PARAMETER(parameter_unit_meter, 1.0e-5F, 1.0F, "Height of the picture on the sensor") USUAL(0.005F, 0.056F);
+    float focal_length PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Distance behind the lens at which light from far away meets") USUAL(0.008F, 0.6F);
+    float f_number PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Focal length over the width of the opening") USUAL(1.2F, 22.0F);
+    float sensor_height PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Height of the picture on the sensor") USUAL(0.005F, 0.056F);
     float distance PARAMETER(parameter_unit_meter, 1.0e-3F, 1.0e+9F, "Distance to what is sharp in the middle of the view") USUAL(0.3F, 100.0F);
     packed_float2 tilt LANES("across", "up") PARAMETER(parameter_unit_radian, -1.5F, 1.5F, "Turn of the lens toward the right and the top of the picture, which leans the plane that is sharp")
         USUAL(-0.14F, 0.14F);

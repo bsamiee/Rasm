@@ -129,7 +129,7 @@ typedef struct SUBJECT(light) effect_volume_view {
     float contact_reach PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance over which such a surface throws its shaft, 0 for none");
     effect_froxels froxels MEANING("Distance drawn, 0 for the far side of the volumes, and how its slices are cut");
     uint32_t slices PARAMETER(parameter_unit_one, 1, effect_volume_most_slices, "Slices of the froxels") USUAL(48, 128);
-    uint32_t pixels PARAMETER(parameter_unit_pixel, 1, 64, "Width of a froxel") USUAL(4, 16);
+    uint32_t pixels PARAMETER(parameter_unit_pixel, 1, 16384U, "Width of a froxel") USUAL(4, 16);
     uint32_t shadow_samples PARAMETER(parameter_unit_one, 1, effect_volume_most_shadow_samples, "Steps through a volume toward a light") USUAL(4, 32);
     float shadow_growth PARAMETER(parameter_unit_one, 0.125F, 8.0F, "Exponent of distance over those steps") USUAL(1.0F, 3.0F);
     uint32_t cells PARAMETER(parameter_unit_one, 8, effect_volume_most_cells, "Cells along the longest side of a volume that hold the light reaching it from flames") USUAL(24, 48);

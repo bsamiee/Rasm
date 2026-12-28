@@ -29,7 +29,7 @@ typedef struct SUBJECT(motion) imaging_motion_blur {
     shading_camera_depth depth MEANING("How the picture of depth stores it");
     packed_float2 light PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shares of the light at which this picture starts and stops standing for the scene. 0 and 1 where it stands for the whole exposure");
     float discontinuity PARAMETER(parameter_unit_meter, 0.0F, 1.0e+9F, "Distance between surfaces that hide one another") USUAL(0.05F, 2.0F);
-    float reach PARAMETER(parameter_unit_short_side, 0.0F, 100.0F, "Farthest a point is followed from its pictured place, at most 2,048 pixels") USUAL(0.02F, 0.5F);
+    float reach PARAMETER(parameter_unit_short_side, 0.0F, __FLT_MAX__, "Farthest a point is followed from its pictured place, at most 2,048 pixels") USUAL(0.02F, 0.5F);
     uint32_t taps PARAMETER(parameter_unit_one, 1, imaging_motion_blur_tap_limit, "Most moments of the exposure a pixel looks at") USUAL(16, 64);
     uint32_t poses MEANING("Places of the camera, spread evenly over the seconds this picture stands for. 0 for one that stands still, or whose motion the picture of motion holds");
     metal_seed_parameters seed MEANING("Noise between the moments. Its draw is the number of the frame");

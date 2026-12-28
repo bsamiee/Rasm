@@ -36,9 +36,9 @@ typedef struct SUBJECT(color) imaging_match_fit {
     uint32_t smoothing PARAMETER(parameter_unit_one, 0U, 64U, "Times the table is smoothed, which keeps neighboring colors together") USUAL(0U, 4U);
     uint32_t seed SEED("Set of directions and sample places");
     float adaptation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the difference closed along each direction") USUAL(0.5F, 1.0F);
-    float span PARAMETER(parameter_unit_one, 0.1F, 8.0F, "Oklab distance from gray the two pictures are compared over") USUAL(1.0F, 2.0F);
+    float span PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Oklab distance from gray the two pictures are compared over") USUAL(1.0F, 2.0F);
     float clipping PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light at which a channel stops recording. Clipped pixels are left out, as their color is unknown") USUAL(0.9F, 16.0F);
-    float peak PARAMETER(parameter_unit_one, 1e-3F, 1e4F, "Light the table reaches. A brighter color changes as the brightest there does") USUAL(1.0F, 16.0F);
+    float peak PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Light the table reaches. A brighter color changes as the brightest there does") USUAL(1.0F, 16.0F);
 } imaging_match_fit;
 
 typedef struct imaging_match_round {

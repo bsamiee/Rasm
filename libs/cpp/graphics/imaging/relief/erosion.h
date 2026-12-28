@@ -32,14 +32,15 @@ typedef struct SUBJECT(relief) imaging_erosion_storm {
         USUAL(0.003F, 0.1F);
     float fall PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth of loose matter one storm lets fall on the mean plane") USUAL(0.0F, 0.001F);
     packed_float3 dust COLOR("Color of that matter when dry, linear Rec.709");
-    float storms PARAMETER(parameter_unit_one, 0.0F, 1.0e6F, "Storms alike that follow one another, 0 for none") USUAL(1.0F, 1000.0F);
+    float storms PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Storms alike that follow one another, 0 for none") USUAL(1.0F, 1000.0F);
 } imaging_erosion_storm;
 
 typedef struct SUBJECT(relief) imaging_erosion_ground {
     float scale PARAMETER(
         parameter_unit_meter, 0.0F, 1.0F, "Size of the finest relief that steers water and loose matter, near 2.7 mm for a film of water that levels what is finer, 0 for every texel")
         USUAL(0.001F, 0.01F);
-    float travel PARAMETER(parameter_unit_meter, 0.001F, 100.0F, "Longest way water and wind are followed at each level of detail, several times that over which water soaks in") USUAL(0.1F, 5.0F);
+    float travel PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Longest way water and wind are followed at each level of detail, several times that over which water soaks in")
+        USUAL(0.1F, 5.0F);
     float gathering PARAMETER(parameter_unit_one, 0.0F, 8.0F, "How far water keeps to the steepest way down and cuts deeper where it ran together, a sheet at 0 and single streams at 4");
     float soaking PARAMETER(parameter_unit_per_meter, 0.0F, 1.0e6F, "Share of the water that ground all of pores takes in per meter it runs") USUAL(0.0F, 20.0F);
     float drying PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth of water the air takes in one storm, which ends a thin film before a deep one") USUAL(0.0F, 0.005F);

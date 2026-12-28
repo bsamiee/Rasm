@@ -48,8 +48,8 @@ typedef struct imaging_noise_mask {
     Noise_mask_domain_code domain MEANING("Spread of the values, or the shape their directions fill");
     uint32_t frames PARAMETER(parameter_unit_one, 1U, 256U, "Masks stacked down the picture, even from frame to frame as well") USUAL(1U, 64U);
     uint32_t seed SEED("Order of the texels");
-    float spread PARAMETER(parameter_unit_one, 0.1F, 64.0F, "Deviation in texels of the space a value keeps free around it") USUAL(1.0F, 3.0F);
-    float persistence PARAMETER(parameter_unit_one, 0.1F, 64.0F, "Deviation in frames of the time it keeps free") USUAL(1.0F, 3.0F);
+    float spread PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Deviation in texels of the space a value keeps free around it") USUAL(1.0F, 3.0F);
+    float persistence PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Deviation in frames of the time it keeps free") USUAL(1.0F, 3.0F);
 } imaging_noise_mask;
 
 typedef struct imaging_noise_mask_pass {

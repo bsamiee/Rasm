@@ -63,9 +63,9 @@ typedef struct SUBJECT(relief) imaging_paint_sheet {
 // --- [WATER]
 
 typedef struct SUBJECT(pattern) imaging_paint_water {
-    float viscosity PARAMETER(parameter_unit_pascal_second, 5.0e-4F, 1.0e+7F, "Viscosity of the wet paint at rest, 0.001 for water and over 1000 for paint that holds a brush mark")
+    float viscosity PARAMETER(parameter_unit_pascal_second, 0x1p-126F, __FLT_MAX__, "Viscosity of the wet paint at rest, 0.001 for water and over 1000 for paint that holds a brush mark")
         USUAL(1.0e-3F, 1.0e+4F);
-    float drying PARAMETER(parameter_unit_second, 1.0F, 1.0e+8F, "Time a film 100 um deep takes to dry") USUAL(200.0F, 2000.0F);
+    float drying PARAMETER(parameter_unit_second, 0x1p-126F, __FLT_MAX__, "Time a film 100 um deep takes to dry") USUAL(200.0F, 2000.0F);
     float rim PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Pigment fine enough to travel that a wash gathers where it ends, over what lies in its middle, for a dark edge") USUAL(0.0F, 2.0F);
     float rim_width PARAMETER(parameter_unit_meter, 1.0e-5F, 0.01F, "Width of that edge at half its height. Under two pixels it keeps its amount over two") USUAL(1.0e-4F, 5.0e-4F);
     float spreading PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance colors spread into each other in still water") USUAL(0.0F, 5.0e-3F);

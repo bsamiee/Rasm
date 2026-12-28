@@ -96,7 +96,7 @@ typedef struct SUBJECT(tone) Film_photograph {
 } Film_photograph;
 
 typedef struct SUBJECT(age) Imaging_film_burning {
-    double seconds PARAMETER(parameter_unit_second, 0.0F, 1.0e+5F, "Time of the shot at which the picture is seen");
+    double seconds PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time of the shot at which the picture is seen") USUAL(0.0F, 1.0e+5F);
     double before PARAMETER(
         parameter_unit_second, 0.0F, 1.0e+5F, "Time of the shot in the picture drawn before this one, whose burn goes on here. A time after this one makes the burn from its start");
     Imaging_film_burn burn;

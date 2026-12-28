@@ -156,7 +156,7 @@ typedef struct SUBJECT(light) imaging_shafts {
     packed_float3 light PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Factor on the red, green and blue light the source holds. 0 with no shade for none") USUAL(0.0F, 4.0F);
     float reach PARAMETER(parameter_unit_short_side, 0.0F, 16.0F, "Short sides over which light gathers toward the lamp") USUAL(0.0F, 2.0F);
     float density PARAMETER(parameter_unit_one, 0.0F, 1.5F, "Share of the way to the lamp over which light gathers, above 1 for past it") USUAL(0.0F, 1.0F);
-    float falloff PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Power of the fade along a shaft") USUAL(0.0F, 4.0F);
+    float falloff PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Power of the fade along a shaft") USUAL(0.0F, 4.0F);
     float jitter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a step by which samples stray, which trades bands for noise");
     uint32_t samples PARAMETER(parameter_unit_one, 1, imaging_shafts_sample_limit, "Most samples along a shaft");
     float shade PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the picture held back where the lamp is hidden, which draws dark bands among the bright. 0 adds light alone") USUAL(0.0F, 0.5F);

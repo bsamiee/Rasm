@@ -27,7 +27,7 @@ extern "C" {
 #endif
 
 typedef struct SUBJECT(form) effect_lightning_channel {
-    float width PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Width of the bright core, for a way that states none") USUAL(0.02F, 2.0F);
+    float width PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Width of the bright core, for a way that states none") USUAL(0.02F, 2.0F);
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which that width differs along the way");
     float taper PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Width of a fork over that of the channel it leaves");
     uint32_t forks PARAMETER(parameter_unit_one, 0, effect_lightning_fork_limit, "Most forks. The first seven leave the channel, the others leave those") USUAL(0, 31);
@@ -86,11 +86,11 @@ typedef struct SUBJECT(form) effect_lightning {
     effect_lightning_flash flash;
     effect_lightning_gas gas;
     float light PARAMETER(parameter_unit_watt_per_square_meter_steradian, 0.0F, INFINITY, "Light of the core at the peak of the first stroke, in the light of the picture") USUAL(1.0F, 1000.0F);
-    float glow PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Light at the edge of the core over that of the core, 0 for a bare channel") USUAL(0.0F, 1.0F);
+    float glow PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Light at the edge of the core over that of the core, 0 for a bare channel") USUAL(0.0F, 1.0F);
     float air PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance over which the air lets 1/e of that light through") USUAL(0.1F, 100.0F);
     float brightening PARAMETER(parameter_unit_stop, -24.0F, 24.0F, "Stops of light the whole picture gains at the peak") USUAL(0.0F, 2.0F);
     float seconds MEANING("Time since the leader set out");
-    float shutter PARAMETER(parameter_unit_second, 0.0F, 60.0F, "Time the picture is exposed for from then on, over which strokes are averaged. 0 for an instant") USUAL(0.0F, 0.05F);
+    float shutter PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time the picture is exposed for from then on, over which strokes are averaged. 0 for an instant") USUAL(0.0F, 0.05F);
     shading_camera_view view MEANING("Camera that sees it, and how the depth of the scene is stored");
     shading_color_encoding source MEANING("How the picture is stored");
     shading_color_encoding destination MEANING("How the result is stored");
