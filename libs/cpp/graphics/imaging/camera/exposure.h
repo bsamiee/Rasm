@@ -81,9 +81,3 @@ MEANING("First and last second at which any pixel gathers the light between two 
     const packed_float2 span = {imaging_shutter_moment(shutter, light.x, middle) - across, imaging_shutter_moment(shutter, light.y, middle) + across};
     return span;
 }
-
-static inline float imaging_shutter_reach(const imaging_shutter shutter) {
-    const packed_float2 whole = {0.0F, 1.0F};
-    const packed_float2 span = imaging_shutter_span(shutter, whole);
-    return -span.x > span.y ? -span.x : span.y;
-}

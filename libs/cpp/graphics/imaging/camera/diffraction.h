@@ -36,7 +36,7 @@ typedef struct SUBJECT(light) imaging_diffraction {
         USUAL(0.0F, 1.0F);
     float bandwidth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Width of such a band over its middle");
     uint32_t samples PARAMETER(
-        parameter_unit_one, 0, imaging_diffraction_sample_limit, "Fours of points averaged over a pixel, more for a star whose rings are finer than one. 0 for those daylight needs");
+        parameter_unit_one, 0, imaging_diffraction_sample_limit, "Fours of points averaged over a pixel, more for a star whose rings are finer than one. 0 for as many as its size needs");
     metal_working_gamut gamut SUPPLIED("Primaries the light is given in");
 } imaging_diffraction;
 

@@ -5,14 +5,6 @@
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/textures.h"
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-namespace {
-
-constexpr metal::sampler picture_uv(metal::coord::normalized, metal::filter::linear, metal::address::clamp_to_edge);
-
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 namespace {
@@ -56,9 +48,10 @@ inline auto distance_at(const metal::texture2d<float, metal::access::read> dista
     metal::texture2d<float, metal::access::read> distances [[texture(4)]],
     metal::texture2d<float, metal::access::sample> dirt [[texture(5)]],
     constant imaging_glare& parameters [[buffer(0)]]) {
+    constexpr metal::sampler linear(metal::coord::normalized, metal::filter::linear, metal::address::clamp_to_edge);
     const uint2 position = grid_position();
     const imaging_glare glare = parameters;
-    const float soil = metal::is_null_texture(dirt) ? 0.0F : dirt.sample(picture_uv, (float2(position) + 0.5F) / float2(texture_extent(picture))).r;
+    const float soil = metal::is_null_texture(dirt) ? 0.0F : dirt.sample(linear, (float2(position) + 0.5F) / float2(texture_extent(picture))).r;
     const float3 moved = metal::is_null_texture(source) ? float3(0.0F) : imaging_glare_taken(glare) * source.read(position).rgb;
     const float4 joined = glare.joined(display_decoded(picture.read(position), glare.source), spread.read(position), moved, distance_at(distances, position), soil);
     output.write(display_encoded(joined, glare.destination), position);
