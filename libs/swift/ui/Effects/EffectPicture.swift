@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import CoreGraphics
 internal import EffectsLayout
 internal import Foundation

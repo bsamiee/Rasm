@@ -1,3 +1,4 @@
+internal import Algorithms
 public import CoreGraphics
 internal import EffectsLayout
 public import Foundation
@@ -267,7 +268,7 @@ private nonisolated struct AnimatedSurfaceEffect<Value: VectorArithmetic & Senda
     func body(content: Content) -> some View {
         let steps = resolve(interaction).compactMap { pass -> InlineSteps.Step? in
             switch pass.pass {
-            case .inline(let draw): .init(draw: isEnabled && pass.isEnabled ? draw : nil, frame: pass.frame)
+            case .inline(let draw): InlineSteps.Step(draw: isEnabled && pass.isEnabled ? draw : nil, frame: pass.frame)
             case .surface: nil
             }
         }
