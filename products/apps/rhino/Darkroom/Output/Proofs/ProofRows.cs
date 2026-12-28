@@ -360,7 +360,7 @@ internal static class ProofRows {
 
         return (from detail in focus
                 from sheet in readable.Find(held => held.Key == detail.Sheet)
-                select Seq(Row.Show<Workspace>(nameof(OutputProof.Detail), _ => Enlarged(detail, sheet)))).IfNone(Slides);
+                select Seq<Row<Workspace>>(Row.Show<Workspace>(nameof(OutputProof.Detail), _ => Enlarged(detail, sheet)))).IfNone(Slides);
 
         View Enlarged(OutputProof.Detail detail, OutputProof.Sheet sheet) {
             Option<DisplayMapping> mapping = ProofImages.Mapping(sheet.Mapping, detail.Channel);

@@ -192,8 +192,8 @@ internal sealed record DeliveryPlan(DeliveryRequest Request, Guid Key, FolderPat
             Option<Seq<RenderChannel>> channels = archive.Map(static held => FrameSource.ChannelsFor(held.Guides));
             return parts.Map<PlannedFile>(part => new PlannedFile.Print(saved, part.Target, (stem, new OutputName(output.Scope, output.Version, part.Parts, number, part.Extension)),
                     folder[stem, part.Extension], extent.Map(size => part.Target.EstimatedBytes(size, grade.IfNone(EffectChain.Empty), channels)).IfNone(0L)) {
-                    Resolution = resolution, Extent = extent, PaperWidth = width, Channels = channels,
-                }) + archive.Filter(held => request.Capture.ExportStMap && grade.Exists(look => OutputExport.HasLensMap(held.Camera, look)))
+                Resolution = resolution, Extent = extent, PaperWidth = width, Channels = channels,
+            }) + archive.Filter(held => request.Capture.ExportStMap && grade.Exists(look => OutputExport.HasLensMap(held.Camera, look)))
                     .Map(held => LensMap(folder, stem, output, held.Camera, number, Some(saved), Some(held.Window))).ToSeq();
         }
     }
