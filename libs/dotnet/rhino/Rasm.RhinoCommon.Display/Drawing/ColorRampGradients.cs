@@ -2,7 +2,7 @@ using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Documents.Settings;
 using Rhino.Display;
 
-namespace Rasm.RhinoCommon.Display.Modes;
+namespace Rasm.RhinoCommon.Display.Drawing;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
