@@ -116,7 +116,4 @@ public sealed record Tabs(Seq<Destination> Destinations, Bound<Key> Chosen) : Vi
                 Label = Readout.Words.Write(culture, "More"),
             },
         }, new Lazy<View>(menu)) { Key = Slots.Overflow };
-
-    internal static View Overflow(Func<View> menu)
-        => new Adaptive(context => Overflow(menu, context.Format.Culture) with { Key = None }) { Key = Slots.Overflow };
 }

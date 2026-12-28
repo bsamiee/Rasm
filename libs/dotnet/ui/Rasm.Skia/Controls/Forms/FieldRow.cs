@@ -54,7 +54,7 @@ public sealed record FieldRow(string Label, View Control) : View.Component {
     internal Option<Text> Refusal => Refused.Map(error => Form.Refusal(Subject, error));
 
     [Description("The control and its tools without a label to be seen, as a sentence or a strip of frames shows them")]
-    internal View Inline => Tools.IsEmpty ? Shown(Control, None) : Tooled(Shown(Control, None));
+    internal View Inline => Tooled(Shown(Control, None));
 
     public override View Build(BuildContext context) {
         Tracks columns = Columns(context, SharedColumns, None);
@@ -71,14 +71,10 @@ public sealed record FieldRow(string Label, View Control) : View.Component {
             Behavior = Behavior.None with { Help = CommandAppearance.HelpTip(Help) },
         });
         View control = Shown(named.Map(slider => slider.Placed(label)).IfNone(Control), label.Key.Filter(_ => !within && !replaced));
-        Seq<Seq<View>> lines = (within, Placement == LabelPlacement.Above, Tools.IsEmpty) switch {
-            (true, _, true) => [[Spanned(control, columns)]],
-            (true, _, false) => [[Spanned(Tooled(control), columns)]],
-            (false, true, true) => [[Spanned(label, columns)], [Spanned(control, columns)]],
-            (false, true, false) => [[Spanned(Tooled(label), columns)], [Spanned(control, columns)]],
-            (false, false, true) => [[label, control]],
-            (false, false, false) => [[Spanned(Tooled(new Grid(columns, Seq(label, control))), columns)]],
-        };
+        Seq<Seq<View>> lines = within ? [[Spanned(Tooled(control), columns)]]
+            : Placement == LabelPlacement.Above ? [[Spanned(Tooled(label), columns)], [Spanned(control, columns)]]
+            : Tools.IsEmpty ? [[label, control]]
+            : [[Spanned(Tooled(new Grid(columns, Seq(label, control))), columns)]];
         return lines + Refusal.Filter(_ => !replaced && named.IsNone).Map(note => Seq(Spanned(note, columns))).ToSeq();
     }
 
@@ -96,8 +92,8 @@ public sealed record FieldRow(string Label, View Control) : View.Component {
             StaysWhileHeld = true,
         });
 
-    private Flex Tooled(View lead)
-        => new(PhysicalAxis.Horizontal, lead.Stretched(PhysicalAxis.Horizontal).Cons(Tools)) {
+    private View Tooled(View lead)
+        => Tools.IsEmpty ? lead : new Flex(PhysicalAxis.Horizontal, lead.Stretched(PhysicalAxis.Horizontal).Cons(Tools)) {
             Key = new Key.Named(nameof(StyleRole.FieldRow)).Under(Subject),
             Style = StyleRole.FieldRow,
             Align = UnitPoint.Center,
