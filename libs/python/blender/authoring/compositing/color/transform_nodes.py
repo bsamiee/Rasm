@@ -200,10 +200,9 @@ def tetrahedral(encoded: Annotated[Expr, bpy.types.NodeSocketVector], tile: Anno
     base = vector_math("FLOOR", index)
     fraction = index - base
     red, green, blue = fraction["X"], fraction["Y"], fraction["Z"]
-    ordered = (red > green, green > blue, red > blue)
-    unordered = tuple(1.0 - order for order in ordered)
-    largest = (ordered[0] * ordered[2], unordered[0] * ordered[1])
-    smallest = (unordered[0] * unordered[2], ordered[0] * ordered[1])
+    red_over_green, green_over_blue, red_over_blue = red > green, green > blue, red > blue
+    largest = red_over_green * red_over_blue, (1.0 - red_over_green) * green_over_blue
+    smallest = (1.0 - red_over_green) * (1.0 - red_over_blue), red_over_green * (1.0 - green_over_blue)
     toward, away = combine_xyz(*largest, 1.0 - (largest[0] + largest[1])), combine_xyz(*smallest, 1.0 - (smallest[0] + smallest[1]))
     high, low = vector_math("DOT_PRODUCT", fraction, toward), vector_math("DOT_PRODUCT", fraction, away)
     middle = vector_math("DOT_PRODUCT", fraction, (1.0, 1.0, 1.0)) - high - low
