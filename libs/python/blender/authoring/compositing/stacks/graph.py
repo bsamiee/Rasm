@@ -12,29 +12,30 @@ from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import Seq
 import msgspec
 import PyOpenColorIO
-from rasm.compositing.operations.coordinates import FrameSpace
-from rasm.nodes.expressions.choices import switched
-from rasm.nodes.expressions.placement import group_input, place_group
-from rasm.nodes.expressions.terms import Expr, math
-from rasm.nodes.interfaces.ports import Socket
 
 from rasm.addons.lifecycle.identity import Identity
-from rasm.compositing.color.transforms import COLOR_INPUT, COLOR_RESULT, with_alpha
+from rasm.compositing.color.transforms import with_alpha
 from rasm.compositing.effects.camera_inputs import FRAME, FRAME_ASPECT, FRAME_SCALE
+from rasm.compositing.effects.entries import COLOR_INPUT, COLOR_RESULT
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Entry
 from rasm.compositing.effects.registration import SceneEffects
 from rasm.compositing.operations.blending import Blend, mixed_back, MODE, OPACITY
+from rasm.compositing.operations.coordinates import FrameSpace
 from rasm.compositing.operations.masks import KEY, luminance_group, mask_coverage, matte, relayed, TRACK_MATTE
 from rasm.compositing.render_layers.nodes import OutputPorts, render_layer
-from rasm.compositing.render_layers.recombination import lobe_group, Recombined, TermFilter
+from rasm.compositing.render_layers.recombination import Recombined, TermFilter
 from rasm.compositing.stacks.layers import Adjustment, COMPOSITE_PART, EFFECTS, LayerStack, NodeSource, OWNERSHIP, RenderPass, StackLayer, TITLE
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.paths import subclass
+from rasm.nodes.expressions.choices import switched
 from rasm.nodes.expressions.lowering import lower_expressions
+from rasm.nodes.expressions.placement import group_input, place_group
+from rasm.nodes.expressions.terms import Expr, math
 from rasm.nodes.graphs.groups import build_group
 from rasm.nodes.graphs.topology import INPUTS, Members, Node, NodeGroup
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
+from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import item_key
 from rasm.nodes.interfaces.sockets import DATA_TYPES
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
@@ -42,7 +43,7 @@ from rasm.render_jobs.outputs import Output
 from rasm.render_outputs.files.nodes import FileItem, FileItems
 from rasm.render_outputs.formats.images import OutputFormat
 from rasm.render_outputs.paths.templates import Pathed
-from rasm.render_outputs.view_layers.passes import PassFlags
+from rasm.render_outputs.view_layers.passes import lobe_group, PassFlags
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

@@ -7,22 +7,19 @@ from typing import Final, Self
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
-from rasm.nodes.expressions.placement import group_input, place_group
-from rasm.nodes.expressions.terms import Expr, math, mixed, Term
-from rasm.nodes.interfaces.ports import Socket
 
 from rasm.compositing.color.transforms import with_alpha
 from rasm.compositing.render_layers.nodes import OutputPorts
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.nodes.graphs.groups import build_group
+from rasm.nodes.expressions.terms import Expr, math, mixed
 from rasm.nodes.graphs.topology import NodeGroup
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
+from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import item_key
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
-from rasm.records.names import label
 from rasm.records.structs import Case
-from rasm.render_outputs.view_layers.passes import EMISSION, ENVIRONMENT, Family, LightSlot, OCCLUSION, PassFlags, PassRequest
+from rasm.render_outputs.view_layers.passes import EMISSION, ENVIRONMENT, Family, lobed, OCCLUSION, PassFlags, PassRequest
 from rasm.scene_editing.lights.groups import LightGroupEdits
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -159,31 +156,6 @@ class Recombined(Case, frozen=True, kw_only=True):
                 return accumulated(socket(f"Combined_{name}") for name in groups).bind(grouped)
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def lobe_group() -> Outcome[NodeGroup]:
-    """Builds shared lobe total group, `(direct + indirect) * color`."""
-    interface = Interface(
-        outputs=(Socket(key="total", kind=bpy.types.NodeSocketColor),),
-        inputs=tuple(Socket(key=slot, kind=bpy.types.NodeSocketColor, default_value=(1.0, 1.0, 1.0, 1.0) if slot is LightSlot.COLOR else (0.0, 0.0, 0.0, 1.0)) for slot in LightSlot),
-    )
-    terms = {slot: group_input(slot, bpy.types.NodeSocketColor) for slot in LightSlot}
-    return build_group("lobe_total", interface, {"total": (terms[LightSlot.DIRECT] + terms[LightSlot.INDIRECT]) * terms[LightSlot.COLOR]}, bpy.types.CompositorNodeTree)
-
-
-def lobed(slots: Mapping[LightSlot, frozenset[Descriptor]], offered: Mapping[str, Term], group: NodeGroup, *, lighting: frozenset[LightSlot] = frozenset(LightSlot)) -> Option[Expr]:
-    """Places the lobe group over offered pass sockets, absent without a selected direct or indirect output."""
-    linked: dict[Key, Term] = {
-        slot: offered[name]
-        for slot, flags in slots.items()
-        if slot in lighting or slot is LightSlot.COLOR
-        for names in (sorted({label(flag.prop.identifier.removeprefix("use_pass_")) for flag in flags}) + sorted({flag.prop.name for flag in flags}),)
-        if (name := next((candidate for candidate in names if candidate in offered), None)) is not None
-    }
-    return Some(place_group(group, linked, "total")) if linked.keys() & {LightSlot.DIRECT, LightSlot.INDIRECT} else NOTHING
-
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["TERMS", "LightGroups", "LightPass", "Lobes", "Recombination", "Recombined", "TermFilter", "lobed"]
+__all__ = ["TERMS", "LightGroups", "LightPass", "Lobes", "Recombination", "Recombined", "TermFilter"]

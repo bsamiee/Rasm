@@ -9,18 +9,16 @@ from typing import Annotated, Final, Literal
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
-from rasm.nodes.expressions.terms import Expr, rgba, xyz
 
 from rasm.addons.settings.attachments import Attachment
 from rasm.compositing.color.transforms import with_alpha
-from rasm.compositing.render_layers.recombination import lobed
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import choices, enum_choices, flagged
 from rasm.datablocks.rna.paths import PropertyRows, RnaPath
 from rasm.datablocks.rna.values import Value
-from rasm.materials.overrides import DataPass
+from rasm.nodes.expressions.terms import Expr, rgba, xyz
 from rasm.nodes.graphs.topology import NodeGroup
 from rasm.nodes.interfaces.sockets import base_socket, DATA_TYPES
 from rasm.records.faults import accumulated, combined, Fault, Faults, Outcome, Reason
@@ -31,7 +29,7 @@ from rasm.render_outputs.files.nodes import FileItem, FileItems, FileLabels
 from rasm.render_outputs.formats.images import OutputFormat
 from rasm.render_outputs.paths.templates import NodePaths, OutputPath, Pathed
 from rasm.render_outputs.view_layers.cryptomatte import named_entities
-from rasm.render_outputs.view_layers.passes import CryptomatteKind, DEPTH, Derived, Family, PassFlags
+from rasm.render_outputs.view_layers.passes import CryptomatteKind, DEPTH, Derived, Family, lobed, PassFlags
 from rasm.render_outputs.view_layers.tags import Role
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -80,6 +78,12 @@ class Routing(bpy.types.PropertyGroup):
     split: Annotated[str, bpy.props.EnumProperty(name="Files", description="One file, a file per output class, or a file per pass", items=enum_choices(FileSplit))]
     nuke: Annotated[bool, bpy.props.BoolProperty(name="Nuke", description="Write the layer names and axes Nuke reads, host names when off")]
     normals: Annotated[str, bpy.props.EnumProperty(name="Normals", description="Normal pass space", items=enum_choices(VectorSpace))]
+    world_vectors: Annotated[
+        str,
+        bpy.props.StringProperty(
+            name="World Vectors", description="Shader AOVs holding a world-space vector, separated by commas and turned to Nuke's axes with the Position pass", default="position, reference"
+        ),
+    ]
     totals: Annotated[set[str], bpy.props.EnumProperty(name="Totals", description="Light families summed into one layer each", options={"ENUM_FLAG"}, items=enum_choices(Family))]
     derived: Annotated[set[str], bpy.props.EnumProperty(name="Derived", description="Light sums and depth layers built from passes", options={"ENUM_FLAG"}, items=enum_choices(Derived))]
     ids: Annotated[set[str], bpy.props.EnumProperty(name="ID Colors", description="Cryptomatte kinds drawn as one color per name", options={"ENUM_FLAG"}, items=enum_choices(CryptomatteKind))]
@@ -134,7 +138,7 @@ def sources(
     families = flags.families
     offered = {socket.name: socket for socket in live.outputs if socket.enabled and socket.name != "Alpha" and base_socket(type(socket)) in DATA_TYPES}
     outputs = {name: rendered.at(socket.identifier, type(socket)) for name, socket in offered.items()}
-    spaces = {"Normal": VectorSpace[routing.normals], "Position": VectorSpace.WORLD, DataPass.POSITION.name.lower(): VectorSpace.WORLD, DataPass.REFERENCE.name.lower(): VectorSpace.WORLD}
+    spaces = {**dict.fromkeys(("Position", *map(str.strip, routing.world_vectors.split(","))), VectorSpace.WORLD), "Normal": VectorSpace[routing.normals]}
     rows = {row.name: row for row in routing.files}
 
     def key(owner: type[object], member: str | None) -> Key:

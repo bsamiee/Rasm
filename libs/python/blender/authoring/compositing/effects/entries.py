@@ -11,12 +11,9 @@ from expression import NOTHING, Ok, Option, option, Some, try_downcast
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
-from rasm.nodes.expressions.placement import group_input
-from rasm.nodes.expressions.terms import Expr
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.resources import Resource
-from rasm.compositing.color.transforms import COLOR_INPUT, COLOR_RESULT
 from rasm.datablocks.errors import HostReason
 from rasm.datablocks.ids.blocks import tracked
 from rasm.datablocks.ids.marks import Mark
@@ -25,13 +22,18 @@ from rasm.datablocks.operators import called
 from rasm.datablocks.rna.conditions import Condition, Setting
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.writes import written
+from rasm.nodes.expressions.placement import group_input
+from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.graphs.groups import build_group
 from rasm.nodes.interfaces.declarations import Interface
+from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.trees.reconciliation import install_group
 from rasm.records.faults import accumulated, combined, Fault, Outcome
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
+COLOR_INPUT: Final = Socket(key="image", kind=bpy.types.NodeSocketColor)
+COLOR_RESULT: Final = Socket(key="result", name="Image", kind=bpy.types.NodeSocketColor)
 composites: Final = Setting(descriptor=Descriptor(root=bpy.types.Scene, owner=("render",), prop=bpy.types.RenderSettings.bl_rna.properties["use_compositing"]))
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -176,4 +178,4 @@ EXECUTING: Final = Resource[set[int]](made=lambda _identity: nullcontext(set()))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["EXECUTING", "Enabled", "Named", "Pinned", "StackEnd", "Toward", "added_entry", "capturing", "composites"]
+__all__ = ["COLOR_INPUT", "COLOR_RESULT", "EXECUTING", "Enabled", "Named", "Pinned", "StackEnd", "Toward", "added_entry", "capturing", "composites"]

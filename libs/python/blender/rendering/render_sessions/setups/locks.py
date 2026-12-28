@@ -16,8 +16,7 @@ from rasm.addons.commands.placements import Placement
 from rasm.addons.commands.results import Done
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
-from rasm.compositing.color.transforms import COLOR_INPUT
-from rasm.compositing.effects.entries import Enabled
+from rasm.compositing.effects.entries import COLOR_INPUT, Enabled
 from rasm.compositing.effects.inputs import input_sockets
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.paths import parsed_path, rna, RnaPath, Struct

@@ -9,8 +9,9 @@ import PyOpenColorIO
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.compositing.color import transforms
-from rasm.compositing.color.transforms import associated_color, COLOR_INPUT, COLOR_RESULT, converted_color, pointwise_color, with_alpha
+from rasm.compositing.color.transforms import associated_color, converted_color, pointwise_color, with_alpha
 from rasm.compositing.effects.camera_inputs import FRAME_ASPECT, FRAME_SCALE
+from rasm.compositing.effects.entries import COLOR_INPUT, COLOR_RESULT
 from rasm.compositing.effects.graph_inputs import declared_inputs, GraphInputs, PreviewFrame
 from rasm.compositing.effects.inputs import DerivedInputs
 from rasm.compositing.effects.records import CompositorRecord, Entry, Mix, ResultOverBase

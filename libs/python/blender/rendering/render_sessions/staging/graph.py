@@ -14,9 +14,8 @@ import msgspec
 import PyOpenColorIO
 
 from rasm.addons.lifecycle.identity import Identity
-from rasm.compositing.color.transforms import COLOR_INPUT, COLOR_RESULT
 from rasm.compositing.effects.camera_inputs import CameraFrame
-from rasm.compositing.effects.entries import EXECUTING
+from rasm.compositing.effects.entries import COLOR_INPUT, COLOR_RESULT, EXECUTING
 from rasm.compositing.effects.inputs import captured, grouped, inputs_of, interface_input, value, valued
 from rasm.compositing.operations.coordinates import dimensions, FrameSpace
 from rasm.compositing.stacks.staging import StageTarget

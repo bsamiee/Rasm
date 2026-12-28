@@ -14,16 +14,16 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.nodes.expressions.placement import group_input
-from rasm.nodes.expressions.terms import Expr, mixed
 
 from rasm.addons.lifecycle.identity import Identity
-from rasm.compositing.color.transforms import COLOR_INPUT, COLOR_RESULT, with_alpha
-from rasm.compositing.effects.entries import added_entry
+from rasm.compositing.color.transforms import with_alpha
+from rasm.compositing.effects.entries import added_entry, COLOR_INPUT, COLOR_RESULT
 from rasm.datablocks.errors import HostReason
 from rasm.datablocks.ids.blocks import tracked
 from rasm.datablocks.ids.ownership import Saved
 from rasm.datablocks.ids.references import IdName
+from rasm.nodes.expressions.placement import group_input
+from rasm.nodes.expressions.terms import Expr, mixed
 from rasm.nodes.graphs.groups import build_group
 from rasm.nodes.interfaces.declarations import Interface
 from rasm.nodes.interfaces.sockets import DATA_TYPES
