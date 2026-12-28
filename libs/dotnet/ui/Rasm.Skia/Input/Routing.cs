@@ -33,7 +33,7 @@ internal static class Routing {
                             new InputEvent.Perform(InputAction.ShowMenu, new EventTarget.At(at)) { Modifiers = pointer.Modifiers }),
                         None: () => mount.Remodified(pointer.Modifiers)),
                 InputEvent.Pointer pointer when mount.Pointers.Capture.Exists(capture => capture switch {
-                    PointerCapture.Tracking tracking => tracking.Press.Button != pointer.Button,
+                    PointerCapture.Interaction part => part.Press.Button != pointer.Button,
                     PointerCapture.Handle or PointerCapture.Pane => pointer.Button != PointerButton.Primary,
                 }) => mount,
                 InputEvent.Pointer pointer when pointer.Phase == EditPhase.Begin => pointer.Location.Match(
@@ -142,8 +142,8 @@ internal static class Routing {
                 double value when node.Range().Exists(range => range.Accepts(value))
                     => node.Role == AccessRole.ScrollArea
                         ? mount.Offset(map, node.Path, _ => Some((float)value)).Map(static moved => moved.Handled)
-                        : Answered(mount, aim => aim.Owner.Interaction is Interaction.Drag drag ? drag.Assigned(value, aim) : None),
-                SelectionChange change => Answered(mount.Refocused(Some(node.Path)), aim => aim.Owner.Interaction is Interaction.Choose choose ? choose.Changed(change, aim) : None),
+                        : Answered(mount, aim => aim.Owner.Interaction is Interaction.Drag drag ? drag.On(aim).Bind(held => held.Assigned(value)) : None),
+                SelectionChange change => Answered(mount.Refocused(Some(node.Path)), aim => aim.Owner.Interaction is Interaction.Choose choose ? new KeyChoice(choose, aim).Changed(change) : None),
                 double or null => None,
             };
 
@@ -172,7 +172,7 @@ internal static class Routing {
         internal Mount Replied(Reply reply, Option<Seq<Key>> busy = default) {
             Option<TextSession> entering = reply.ClearedEntering ? None : reply.Track.Bind(static held => held.Entering) || mount.Keys.Entering;
             Mount answered = mount with { Keys = mount.Keys with { Entering = entering } };
-            Mount owned = answered.Pointers.Tracking.Exists(tracking => !tracking.Current(entering)) ? answered.Routed(answered.Pointers.Uncaptured) : answered;
+            Mount owned = answered.Pointers.Interaction.Exists(part => !part.Current(entering)) ? answered.Routed(answered.Pointers.Uncaptured) : answered;
             return owned.Ran(busy, reply.Effects).Handled;
         }
 
@@ -181,10 +181,10 @@ internal static class Routing {
                 (Interaction.Browse browse, Gesture.Perform { Action.Activates: true }) => owner.Path.Head.Map(pane =>
                     mount.Requested(new HostRequest.Browse(pane, new Key.Path(owner.Path), browse.Rules, browse.Current, owner.Bounds)).Handled),
                 (Interaction, Gesture) => from tree in owner.Path.Head.Bind(map.Presented)
-                                   from reply in new HitTarget(tree, owner, over).Performed(mount.Keys.Editing(owner), gesture with { Convention = mount.Theme.Host.Modifiers })
-                                   let activated = gesture is Gesture.Perform { Action.Activates: true } ? Some(owner.Path) : None
-                                   let held = mount.Replied(reply, activated).Copied(gesture, reply)
-                                   select activated.IsSome ? held.Picked(map, owner.Path) : held,
+                                          from reply in mount.Keys.Editing(owner).Performed(gesture with { Convention = mount.Theme.Host.Modifiers }, new HitTarget(tree, owner, over))
+                                          let activated = gesture is Gesture.Perform { Action.Activates: true } ? Some(owner.Path) : None
+                                          let held = mount.Replied(reply, activated).Copied(gesture, reply)
+                                          select activated.IsSome ? held.Picked(map, owner.Path) : held,
             };
 
         private Mount Copied(Gesture gesture, Reply reply)
@@ -301,6 +301,10 @@ internal static class Routing {
                         held.Mount.Offset(held.Map, focus, scroller => scroller.Navigated(toward))) || held.Mount.Navigated(toward)),
                 confirm: static held => held.Mount.Confirmed(held.Map),
                 cancel: static held => held.Mount.Laid.Openings.Layers(held.Map).Filter(static view => view.Dismisses).Last.Map(view => held.Mount.Closed([view]).Handled),
+                copy: static held => from path in held.Mount.Keys.Focused || held.Mount.Pointers.Hover.Head
+                                     from tree in held.Map.Tree(path)
+                                     from lift in Lift.At(tree, path)
+                                     select held.Mount.Lifting(lift.Payload(path.Last.ToSeq()).Map(static HostRequest (transfer) => new HostRequest.Copy(transfer))).Handled,
                 paste: static held => (held.Mount.Keys.Focused || held.Mount.Pointers.Hover.Head).Bind(path => held.Mount.Pasting(path)),
                 next: static held => held.Mount.Traversing(held.Mount.Keys.Focused, 1),
                 previous: static held => held.Mount.Traversing(held.Mount.Keys.Focused, -1));
@@ -365,7 +369,7 @@ internal static class Routing {
         // --- [OPENINGS]
 
         internal Mount Toggled(HitMap map, OpenedView view, Option<SKPoint> at) {
-            (Openings next, Seq<IO<Unit>> dismissed) = mount.Laid.Openings.Toggled(mount.Laid.Openings.Layers(map), view, at);
+            (Openings next, Seq<IO<Unit>> dismissed) = mount.Laid.Openings.Toggled(map, view, at);
             Mount focused = next.Open.ContainsKey(view.Anchor) switch {
                 true => mount with {
                     Keys = mount.Keys.Refocused(Element(map, view.Anchor, view.Anchor)
@@ -381,13 +385,13 @@ internal static class Routing {
 
         internal Mount Picked(HitMap map, Seq<Key> owner) {
             Seq<OpenedView> picked = mount.Keys.Entering.Exists(session => session.Field == new Key.Path(owner)) ? [] : mount.Laid.Openings.Picked(map, owner);
-            Mount closed = mount.Closed(picked);
+            Mount closed = mount.Closed(picked, settled: owner);
             return mount.Laid.Openings.Completing.Exists(completion => picked.Exists(view => view.Anchor == completion.Anchor))
                 ? closed with { Keys = closed.Keys with { Entering = None } } : closed;
         }
 
-        internal Mount Closed(Seq<OpenedView> closing) {
-            (Openings next, Seq<IO<Unit>> dismissed) = mount.Laid.Openings.Closed(closing);
+        internal Mount Closed(Seq<OpenedView> closing, Seq<Key> settled = default) {
+            (Openings next, Seq<IO<Unit>> dismissed) = mount.Laid.Openings.Closed(mount.Laid.Map, closing, settled);
             return (mount with { Laid = mount.Laid with { Openings = next } }).WithEffects(dismissed);
         }
     }

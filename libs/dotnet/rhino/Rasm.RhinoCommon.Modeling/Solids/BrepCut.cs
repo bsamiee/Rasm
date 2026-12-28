@@ -26,23 +26,6 @@ public closed record WireCutter {
     }
 }
 
-[SmartEnum]
-public sealed partial class BrepPartition {
-    public static readonly BrepPartition Disjoint = new(static brep =>
-        Shapes<Brep>.Mapped(() => (Brep.SplitDisjointPieces(brep, out List<int[]> map), map)).Bind(parts => parts.Values.IsEmpty
-            ? Scopes.Transfer(Calls.Of(brep.DuplicateBrep), BrepEdit.Outward).Map(whole => new BrepPieces(whole) { Sources = [toSeq(Range(0, brep.Faces.Count))] })
-            : IO.pure(new BrepPieces(parts.Values) { Sources = parts.Sources })));
-    public static readonly BrepPartition Regions = new(static brep =>
-        from regions in IO.lift(() => toSeq(brep.GetRegions()).Filter(static region => region.IsFinite).Strict())
-        from pieces in Scopes.Transfer(regions.Map(static region => Calls.Of(region.BoundaryBrep)).Strict())
-        select new BrepPieces(pieces) {
-            Sources = regions.Map(static region => toSeq(region.GetFaceSides().Select(static side => side.Face.FaceIndex).Distinct())).Strict(),
-        });
-
-    [UseDelegateFromConstructor]
-    internal partial IO<BrepPieces> Parted(Brep brep);
-}
-
 public closed record BrepCut : IOperation<Brep, BrepPieces> {
     public sealed record ByBreps(IterableNE<Brep> Cutters) : BrepCut {
         public bool Trim { get; init; }
@@ -64,7 +47,17 @@ public closed record BrepCut : IOperation<Brep, BrepPieces> {
         public bool SplitKinkyFaces { get; init; }
     }
 
-    public sealed record IntoPieces(BrepPartition By) : BrepCut;
+    public static BrepCut Disjoint { get; } = new Plain(nameof(Disjoint), Shells);
+    public static BrepCut Regions { get; } = new Plain(nameof(Regions), static brep =>
+        from regions in IO.lift(() => toSeq(brep.GetRegions()).Filter(static region => region.IsFinite).Strict())
+        from pieces in Scopes.Transfer(regions.Map(static region => Calls.Of(region.BoundaryBrep)).Strict())
+        select new BrepPieces(pieces) {
+            Sources = regions.Map(static region => toSeq(region.GetFaceSides().Select(static side => side.Face.FaceIndex).Distinct())).Strict(),
+        });
+
+    private sealed record Plain(string Name, Func<Brep, IO<BrepPieces>> Parts) : BrepCut {
+        public override string ToString() => Name;
+    }
 
     public sealed record IntoFaces : BrepCut {
         public bool Meshes { get; init; }
@@ -85,7 +78,7 @@ public closed record BrepCut : IOperation<Brep, BrepPieces> {
             ByProjection by => [brep, .. by.Cutters],
             ByWire { Cutter: WireCutter.Closed closed } => [brep, .. closed.Curves],
             ByWire { Cutter: WireCutter.Open open } => [brep, open.Curve],
-            ByPlane or IntoPieces or IntoFaces or AtTangents or AtEdges => [brep],
+            ByPlane or Plain or IntoFaces or AtTangents or AtEdges => [brep],
         }, this switch {
             ByBreps { Trim: true, Cutters: var cutters } => Shapes.Successive((Kept: Seq(brep), Away: Seq<Brep>()), toSeq(cutters), (held, cutter) =>
                 Scopes.Captured(
@@ -130,7 +123,7 @@ public closed record BrepCut : IOperation<Brep, BrepPieces> {
                  from kept in Calls.Many(() => cut.Kept, minimum: 0)
                  from away in Calls.Many(() => cut.Away, minimum: 0)
                  select new BrepPieces(kept) { CutAway = away }).BracketFail(),
-            IntoPieces { By: var partition } => partition.Parted(brep),
+            Plain plain => plain.Parts(brep),
             IntoFaces { Meshes: var meshes } =>
                 from pieces in Scopes.Transfer(toSeq(brep.Faces).Map(face => Calls.Of(() => face.DuplicateFace(meshes))))
                 select new BrepPieces(pieces) { Sources = pieces.Map(static (_, index) => Seq(index)).Strict() },
@@ -141,4 +134,9 @@ public closed record BrepCut : IOperation<Brep, BrepPieces> {
                 .Bind(held => Calls.Many(() => brep.UnjoinEdges(held), minimum: 0))
                 .Map(static pieces => new BrepPieces(pieces)),
         });
+
+    internal static IO<BrepPieces> Shells(Brep brep)
+        => Shapes<Brep>.Mapped(() => (Brep.SplitDisjointPieces(brep, out List<int[]> map), map)).Bind(parts => parts.Values.IsEmpty
+            ? Scopes.Transfer(Calls.Of(brep.DuplicateBrep), BrepEdit.Outward).Map(whole => new BrepPieces(whole) { Sources = [toSeq(Range(0, brep.Faces.Count))] })
+            : IO.pure(new BrepPieces(parts.Values) { Sources = parts.Sources }));
 }

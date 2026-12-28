@@ -51,7 +51,7 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
     public bool Wrap { get; init; }
     public bool Follows { get; init; } = true;
 
-    public override View Build(BuildContext context) {
+    public override View Drawn(Context context) {
         CultureInfo culture = context.Format.Culture;
         Search asked = Find.With(Query);
         Option<LocalTimePattern> stamp = Stamp.Map(pattern => pattern.WithCulture(culture));
@@ -60,7 +60,7 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
         Lift text = Lift.Text(key => rows.ByKey.Find(key).Map(held => string.Join(' ',
             Stamped(stamp, held.Entry).ToSeq() + held.Entry.Source.ToSeq() + Seq(held.Entry.Message)
             + held.Entry.Fields.ToSeq().Map(static field => $"{field.Key}={field.Value}"))));
-        Interaction.Choose choose = new(rows.Keys, Chosen) { Lifted = text.Payload };
+        Interaction.Choose choose = new(rows.Keys, Chosen);
         List listed = choose.Listed(PhysicalAxis.Vertical, key =>
             rows.ByKey.Find(key).Map(run => (View)Line(culture, asked, stamp, run)).IfNone(static () => new Layers())) with {
             VariableExtent = Wrap,
@@ -73,7 +73,7 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
         };
         return new Flex(PhysicalAxis.Vertical,
             Bar(culture, rows.Counts).ToSeq().Add((rows.Keys.IsEmpty ? Query.Unfound(culture) : None)
-                .IfNone(() => new Scroll(PhysicalAxis.Vertical, listed) { KeepsEnd = Follows }.Grown()))).Grown();
+                .IfNone(() => new Scroll(PhysicalAxis.Vertical, listed) { KeepsEnd = Follows, Behavior = Behavior.None with { Lift = text } }.Grown()))).Grown();
     }
 
     private Option<string> Stamped(Option<LocalTimePattern> stamp, LogEntry entry) => stamp.Map(pattern => pattern.Format(entry.At.InZone(Zone).TimeOfDay));

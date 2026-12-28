@@ -163,7 +163,7 @@ public sealed record Shapes(ShapePrimitive First, ShapeStyle Style, int Seed = 0
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from first in First.Field(context.Canvas)
-           from field in Join.Map(join => join.Joined(first, context.Canvas)).IfNone(first)
+           from field in Join.Map(other => other.Joined(first, context.Canvas)).IfNone(first)
            from layer in Copies.Map(copies => Copied(input, context, field, copies)).IfNone(Style.Drawn(field, context, Seed))
            select Some<EffectResult>(new EffectResult.Layer(layer));
 

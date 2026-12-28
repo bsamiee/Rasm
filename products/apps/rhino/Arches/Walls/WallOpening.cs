@@ -80,7 +80,7 @@ internal static class WallOpening {
                     .Map(static cut => cut.Values)).Bracket();
 
     private static IO<Brep> Carved(Interior.Solid wall, Seq<Arch> arches, Tolerances tolerances)
-        => (from components in Scopes.Acquired(new BrepCut.IntoPieces(BrepPartition.Disjoint).Run(tolerances, wall.Brep))
+        => (from components in Scopes.Acquired(BrepCut.Disjoint.Run(tolerances, wall.Brep))
             from pieces in Scopes.Acquired(Scopes.Transfer(components.Values.Map(piece => IO.lift(() => Interior.Solid.Validated(piece))
                     .Bind(solid => CutComponent(solid, arches, tolerances))))
                 .Map(static cuts => cuts.Flatten().Strict()))

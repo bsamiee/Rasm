@@ -32,7 +32,7 @@ internal sealed record Gallery<T>(CollectionView<T> Collection, CollectionRows<T
         internal Key Key { get; } = new Key.Named($"{nameof(Slots.Grid)}:{Cells[0].Cell.Row.Key.Identifier}");
     }
 
-    internal View Build(BuildContext context) {
+    internal View Drawn(Context context) {
         CultureInfo culture = context.Format.Culture;
         Columns columns = Fitted(context).IfNone(() => Filled(context));
         ElementStyle spacing = ElementStyle.Styled(StyleRole.Flex, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Gap, new StyleLength(columns.Gap))] });
@@ -58,7 +58,7 @@ internal sealed record Gallery<T>(CollectionView<T> Collection, CollectionRows<T
             Align = UnitPoint.Center,
         }) {
             KeepsEnd = Collection.Follows,
-            Behavior = Collection.Transfers(choose),
+            Behavior = Collection.Transfers(Rows),
             Spoken = spatial ? speech with {
                 Grid = new AccessGrid { RowCount = bands.Bind(static band => band.Cells).Max(static placed => placed.Cell.End), ColumnCount = columns.Count },
             } : speech,
@@ -67,9 +67,9 @@ internal sealed record Gallery<T>(CollectionView<T> Collection, CollectionRows<T
 
     // --- [COLUMNS]
 
-    private float Spacing(BuildContext context) => context.Theme.Points(Layout.Spacing.IfNone(Gap.Group));
+    private float Spacing(Context context) => context.Theme.Points(Layout.Spacing.IfNone(Gap.Group));
 
-    private Columns Filled(BuildContext context) {
+    private Columns Filled(Context context) {
         float gap = Spacing(context);
         float least = Layout.Tile is Sizing.Share { Of: var share } ? (float)share * (context.Width + gap) - gap
             : Layout.Tile.Based(context.Theme.Control * (float)Collection.Aspect, context.Width, context.Theme);
@@ -79,7 +79,7 @@ internal sealed record Gallery<T>(CollectionView<T> Collection, CollectionRows<T
             .IfNone(() => _ => float.Max(1f, width / (float)Collection.Aspect))) { Fixed = Layout.RowHeight.IsSome };
     }
 
-    private Option<Columns> Fitted(BuildContext context)
+    private Option<Columns> Fitted(Context context)
         => Layout.Fit.Filter(_ => !Rows.Rows.IsEmpty).Bind(fit => {
             int items = Rows.Rows.Count;
             float gap = Spacing(context);

@@ -20,7 +20,7 @@ public sealed record ShareEditor(Bound<Shares> Value) : View.Component {
     public Option<int> Units { get; init; }
     public bool Lists { get; init; } = true;
 
-    public override View Build(BuildContext context) {
+    public override View Drawn(Context context) {
         QuantityFormat format = Value.Formatted(context.Format);
         Seq<TrackSegment> segments = Value.Value.Map(held => Faced(held, format)).IfNone([]);
         View bar = Value.Value.Map(held => new Interaction.Drag<Shares>(Value, Grips.Shares(PhysicalAxis.Horizontal))
@@ -39,8 +39,8 @@ public sealed record ShareEditor(Bound<Shares> Value) : View.Component {
     private Seq<TrackSegment> Faced(Shares held, QuantityFormat format) {
         Option<Seq<int>> whole = Units.Bind(total => held.Apportioned(total).ToOption());
         return held.Rows.Map((row, index) => Face(index) with {
-            Weight = (float)row.Interaction,
-            Value = whole.Bind(counts => counts.At(index)).Map(count => format.Write(Scale.Count.Notation, count)).IfNone(() => format.Write(Scale.Percent.Notation, row.Interaction)),
+            Weight = (float)row.Part,
+            Value = whole.Bind(counts => counts.At(index)).Map(count => format.Write(Scale.Count.Notation, count)).IfNone(() => format.Write(Scale.Percent.Notation, row.Part)),
         }).Strict();
     }
 
@@ -55,8 +55,8 @@ public sealed record ShareEditor(Bound<Shares> Value) : View.Component {
     }
 
     private Slider<double> Typed(Shares held, TrackSegment segment, int index) {
-        double kept = held.Rows.Map((row, at) => at != index && row.Held ? row.Interaction : 0d).Sum(identity);
-        return new(Value.Focused(shares => shares.Rows.At(index).Map(static row => row.Interaction), (shares, part) => shares.With(index, part),
+        double kept = held.Rows.Map((row, at) => at != index && row.Held ? row.Part : 0d).Sum(identity);
+        return new(Value.Focused(shares => shares.Rows.At(index).Map(static row => row.Part), (shares, part) => shares.With(index, part),
             new Domain<double>.Measured(Scale.Percent.Below(double.Max(0d, 1d - kept)))) with { Key = segment.Key.Under(Value.Key), Name = segment.Label }) { Kind = ControlKind.Scrub };
     }
 

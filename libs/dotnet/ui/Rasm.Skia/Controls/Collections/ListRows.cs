@@ -19,7 +19,7 @@ namespace Rasm.Skia.Controls.Collections;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record ListRows<T>(CollectionView<T> Collection, CollectionRows<T> Rows, Arrangement.List List) where T : notnull {
-    internal View Build(BuildContext context) {
+    internal View Drawn(Context context) {
         CultureInfo culture = context.Format.Culture;
         Interaction.Choose choose = Collection.Chooser(Rows) with {
             Reveal = List.ScrollChosenIntoView,
@@ -29,7 +29,7 @@ internal sealed record ListRows<T>(CollectionView<T> Collection, CollectionRows<
         float extent = (List.RowHeight.Definite(context.Theme) || List.Thumbnail.Bind(thumb => thumb.Height.Definite(context.Theme))).IfNone(context.Theme.Control);
         Option<View> addition = Collection.Addition(culture);
         View content = choose.Drawn(List.RowHeight.Stretches ? Shared : Windowed) with {
-            Behavior = Collection.Transfers(choose, ownsChoice: true),
+            Behavior = Collection.Transfers(Rows, choose),
             Spoken = Collection.CollectionSpeech(choose, Collection.Hierarchical ? AccessRole.Tree : AccessRole.List, PhysicalAxis.Vertical),
         };
         View scroll = new View.Scroll(PhysicalAxis.Vertical, content) {

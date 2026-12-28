@@ -26,7 +26,7 @@ internal sealed record TimelineFrame(PlotPlane.Track Plane, Option<Interaction.N
 
     internal View Spanned(AxisRange span, ElementStyle style) => new View.Mark(Figure.Region.Across(Along, span)) { Inspect = false, Style = style };
 
-    internal View.Plotted Strip(params Seq<View> content) => new(Plane, content.Map<Positioned>(static view => view)) { Style = StyleRole.Lane };
+    internal View.Plotted Strip(params Seq<View> content) => new(Plane, content.Map<Pinned>(static view => view)) { Style = StyleRole.Lane };
 }
 
 internal sealed record LaneTrack<T>(Timeline<T> Timeline, OutlineRow<Lane<T>> Row, TimelineFrame Frame) where T : notnull {
@@ -73,7 +73,7 @@ internal sealed record LaneTrack<T>(Timeline<T> Timeline, OutlineRow<Lane<T>> Ro
     }
 
     private View Faces(Seq<KeyedEntry<(T Item, Cue Cue)>> shown, Seq<View> ground, Func<View, Key, View> member)
-        => new View.Plotted(Frame.Plane, ground.Map<Positioned>(static view => view) + shown.Map(entry => new Positioned(
+        => new View.Plotted(Frame.Plane, ground.Map<Pinned>(static view => view) + shown.Map(entry => new Pinned(
             Frame.At(entry.Item.Cue is Cue.Clip clip ? clip.Span.Mid : entry.Item.Cue.Handles(Frame.Display)[0]),
             member(Faced(entry), Occurrence(_index, entry))) { Align = UnitPoint.Center })).Grown();
 
@@ -88,17 +88,16 @@ internal sealed record LaneTrack<T>(Timeline<T> Timeline, OutlineRow<Lane<T>> Ro
         Bound<Seq<T>> items = Timeline.Focused(Row, new Key.Path(Row.Path), _lane.Name, static held => held.Items, Reconciled);
         return new Interaction.Drag<Seq<T>>(items, new Grips<Seq<T>>(
             current => Read(current).Handles.Map(static held => held.Grip),
-            (current, targets, modifiers) => (Moved(Read(current), current, targets.Map(target => (target.Key, (double)Frame.Along.Of(target.At))), Scrubber.Snaps(modifiers)), [])) {
+            (current, targets, modifiers) => Moved(Read(current), current, targets.Map(target => (target.Key, (double)Frame.Along.Of(target.At))), modifiers.StepSize != StepSize.Fine)) {
             Placed = Timeline.Inserted.Map<Func<Seq<T>, Vector2, Option<Key>, KeyModifiers, Option<(Seq<T> Value, Key Key)>>>(insert => (current, at, _, modifiers) =>
-                insert(_lane, Frame.Domain.Quantize(Frame.Along.Of(at), Frame.Display, Frame.Total, Scrubber.Snaps(modifiers)))
+                insert(_lane, Frame.Domain.Quantize(Frame.Along.Of(at), Frame.Display, Frame.Total, modifiers.StepSize != StepSize.Fine))
                     .Map(item => (current.Add(item), Timeline.Identity(item)))),
-            Removed = Some<Func<Seq<T>, Seq<Key>, Option<(Seq<T> Value, HashMap<Key, Option<Key>> Renames)>>>(Removed).Filter(_ => Timeline.Removable),
-            Incremented = Some<Func<Seq<T>, Key, int, StepSize, KeyModifiers, Option<Seq<T>>>>((current, key, steps, size, modifiers) =>
-                Adjusted(current, key, at => Frame.Domain.StepBy(at, steps, size, Frame.Display, Frame.Total, Scrubber.Snaps(modifiers)))),
-            Endpoint = Some<Func<Seq<T>, Key, int, Option<Seq<T>>>>((current, key, sign) =>
-                Adjusted(current, key, at => Frame.Domain.EndOf(at, sign, Frame.Display, Frame.Total), sign)),
-            Assigned = Some<Func<Seq<T>, Key, double, Option<Seq<T>>>>((current, key, value) =>
-                double.IsFinite(value) ? Adjusted(current, key, _ => Frame.Domain.Quantize(value, Frame.Display, Frame.Total), absolute: true) : None),
+            Removed = Some<Func<Seq<T>, Seq<Key>, Option<GripEdit<Seq<T>>>>>(Removed).Filter(_ => Timeline.Removable),
+            Adjusted = Some((Seq<T> current, Key key, Adjustment change) => change switch {
+                Adjustment.Step step => Adjusted(current, key, at => Frame.Domain.StepBy(at, step.Count, step.StepSize, Frame.Display, Frame.Total, step.StepSize != StepSize.Fine)),
+                Adjustment.End end => Adjusted(current, key, at => Frame.Domain.EndOf(at, end.Sign, Frame.Display, Frame.Total), end.Sign),
+                Adjustment.Number number => Adjusted(current, key, _ => Frame.Domain.Quantize(number.Value, Frame.Display, Frame.Total), absolute: true),
+            }),
         }) {
             Chosen = Timeline.Chosen.Map(chosen => chosen.Focused(static value => Some(value), (_, next) => next.Renamed(owners))),
             Marquee = Marquee.Box,
@@ -125,10 +124,10 @@ internal sealed record LaneTrack<T>(Timeline<T> Timeline, OutlineRow<Lane<T>> Ro
                    select Moved(read, current, Seq((key, (double)at + move(reference) - reference)), snap: false);
         }
 
-        Option<(Seq<T> Value, HashMap<Key, Option<Key>> Renames)> Removed(Seq<T> current, Seq<Key> keys) {
+        Option<GripEdit<Seq<T>>> Removed(Seq<T> current, Seq<Key> keys) {
             CueGrips read = Read(current);
             HashSet<int> orders = toHashSet(keys.Choose(read.Find).Map(static held => held.Order));
-            return orders.IsEmpty ? None : Some((
+            return orders.IsEmpty ? None : Some(new GripEdit<Seq<T>>(
                 current.Map((item, order) => orders.Contains(order) ? Option<T>.None : Some(item)).Somes().Strict(),
                 toHashMap(toSeq(orders).Map(order => read.Index.Entries[order].Key).Distinct()
                     .Filter(key => read.Index.OrdersOf(key).ForAll(orders.Contains)).Map(static key => (key, Option<Key>.None)))));

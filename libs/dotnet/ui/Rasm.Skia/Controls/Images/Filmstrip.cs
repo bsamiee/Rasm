@@ -17,14 +17,14 @@ namespace Rasm.Skia.Controls.Images;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows<T> Rows, Arrangement.Frames Frames) where T : notnull {
-    private sealed record Frame(CollectionRows<T> Rows, Seq<float> Weights, Interaction.Choose Choose, Option<int> Lead, Option<int> Over, BuildContext Context) {
+    private sealed record Frame(CollectionRows<T> Rows, Seq<float> Weights, Interaction.Choose Choose, Option<int> Lead, Option<int> Over, Context Context) {
         internal SolvedTheme Theme => Context.Theme;
         internal int Count => Rows.Keys.Count;
     }
 
     private static readonly Key s_cancel = new Key.Named(nameof(InputAction.Cancel));
 
-    internal View Build(BuildContext context) {
+    internal View Drawn(Context context) {
         SolvedTheme theme = context.Theme;
         Seq<(OutlineRow<CollectionItem<T>> Row, float Weight)> weighted = Rows.Rows
             .Map(row => (Row: row, Weight: Collection.Weight.Map(weight => weight(row.Item.Item)).IfNone(1f)))
@@ -74,7 +74,7 @@ internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows
             }),
         }) with { Spoken = Collection.CollectionSpeech(frame.Choose, AccessRole.List, PhysicalAxis.Horizontal) },
             Tracked(Physical(frame.Rows.Rows.Zip(widths, static (row, width) => (Item: Some(row.Item.Item), Length: width)), frame.Context, PhysicalAxis.Horizontal), spacing, PhysicalAxis.Horizontal),
-            square ? Sizing.Content : film.Height, Collection.Transfers(frame.Choose), frame.Context, PhysicalAxis.Horizontal);
+            square ? Sizing.Content : film.Height, Collection.Transfers(frame.Rows), frame.Context, PhysicalAxis.Horizontal);
 
         float Extent(Key key) => frame.Rows.ByKey.Find(key).Map(tile => widths[tile.Index]).IfNone(size.Height);
     }
@@ -150,7 +150,7 @@ internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows
             Face = Some<Func<Key, View, View>>((key, piece) => frame.Rows.ByKey.Find(key).Map(tile => Tile(film, frame, tile.Row, tile.Index,
                 along.Map(horizontal: new SKSize(lengths[leading + tile.Index], size.Height), vertical: new SKSize(size.Width, lengths[leading + tile.Index])),
                 size, Some(piece))).IfNone(piece)).Filter(_ => pieces),
-        }).Build(frame.Context);
+        }).Drawn(frame.Context);
         Seq<(Option<T> Item, float Length)> tiles = compared.Pictures.Zip(lengths, static (_, length) => (Item: Option<T>.None, Length: length))
             + frame.Rows.Rows.Zip(lengths.Skip(leading), static (row, length) => (Item: Some(row.Item.Item), Length: length));
         return Surfaced(stage with {
@@ -158,7 +158,7 @@ internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows
             Style = pieces ? stage.Style : StyleRole.Card,
             Spoken = pieces ? Collection.CollectionSpeech(frame.Choose, AccessRole.List, along) : stage.Spoken,
         }, Tracked(pieces ? Physical(tiles, frame.Context, along) : tiles, gap, along), film.Height,
-            pieces ? Collection.Transfers(frame.Choose) : Behavior.None, frame.Context, along);
+            pieces ? Collection.Transfers(frame.Rows) : Behavior.None, frame.Context, along);
     }
 
     private ComparedPicture Pictured(OutlineRow<CollectionItem<T>> row, ImageRules rules)
@@ -208,7 +208,7 @@ internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows
 
     // --- [TRACK]
 
-    private static Seq<(Option<T> Item, float Length)> Physical(Seq<(Option<T> Item, float Length)> tiles, BuildContext context, PhysicalAxis along)
+    private static Seq<(Option<T> Item, float Length)> Physical(Seq<(Option<T> Item, float Length)> tiles, Context context, PhysicalAxis along)
         => context.RightToLeft && along == PhysicalAxis.Horizontal ? tiles.Rev() : tiles;
 
     private Option<View> Tracked(Seq<(Option<T> Item, float Length)> tiles, float spacing, PhysicalAxis along)
@@ -224,7 +224,7 @@ internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows
             };
         });
 
-    private View Surfaced(View primary, Option<View> track, Sizing height, Behavior transfers, BuildContext context, PhysicalAxis along) {
+    private View Surfaced(View primary, Option<View> track, Sizing height, Behavior transfers, Context context, PhysicalAxis along) {
         View content = track.Map<View>(beside => new View.Flex(along.Cross, primary, beside) { Gap = new StyleLength(0f) }).IfNone(primary);
         View scrolled = new View.Scroll(PhysicalAxis.Horizontal, content) {
             BoxSizing = new BoxSizing(Sizing.Fill, track.IsSome ? Sizing.Content : height),

@@ -15,7 +15,7 @@ public sealed class BrepCutTests {
         right.Flip();
         Assert.Equal(BrepSolidOrientation.Inward, right.SolidOrientation);
         joined.Append(right);
-        using BrepPieces pieces = await RhinoHost.RunAsync(new BrepCut.IntoPieces(BrepPartition.Disjoint).Run(ModelGrid.Model, joined));
+        using BrepPieces pieces = await RhinoHost.RunAsync(BrepCut.Disjoint.Run(ModelGrid.Model, joined));
         Assert.Equal(2, pieces.Values.Count);
         Assert.Equal(2, pieces.Sources.Count);
         Assert.All(pieces.Values.Zip(pieces.Sources, static (piece, faces) => (Piece: piece, Faces: faces))

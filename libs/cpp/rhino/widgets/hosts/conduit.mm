@@ -162,8 +162,8 @@ struct Pose {
 };
 
 struct Drawn_object {
-    const CRhinoObject& object;
-    const CRhinoObject& holder;
+    std::reference_wrapper<const CRhinoObject> object;
+    std::reference_wrapper<const CRhinoObject> holder;
 
     static auto of(const CRhinoDisplayPipeline& pipeline, const CRhinoObject& object [[clang::lifetimebound]]) -> Drawn_object {
         const auto* const outermost = object.IsInstanceDefinitionGeometry() ? pipeline.ActiveTopLevelObject() : nullptr;
@@ -178,9 +178,9 @@ struct Scope {
 
     auto includes(const Drawn_object& drawn) const -> bool {
         const auto selected = [this](const CRhinoObject& held) { return held.IsSelected(selection != rhino_selection_scope_selected) != 0; };
-        return (geometry & (std::to_underlying(drawn.object.ObjectType()) | std::to_underlying(drawn.holder.ObjectType()))) != 0U
+        return (geometry & (std::to_underlying(drawn.object.get().ObjectType()) | std::to_underlying(drawn.holder.get().ObjectType()))) != 0U
                && (selection == rhino_selection_scope_any || (selection != rhino_selection_scope_unselected) == (selected(drawn.object) || selected(drawn.holder)))
-               && (objects.Count() == 0 || objects.FindUuid(drawn.object.ModelObjectId()) || objects.FindUuid(drawn.holder.ModelObjectId()));
+               && (objects.Count() == 0 || objects.FindUuid(drawn.object.get().ModelObjectId()) || objects.FindUuid(drawn.holder.get().ModelObjectId()));
     }
 };
 
@@ -433,11 +433,10 @@ private:
 
     auto restyle(CRhinoDisplayPipeline& pipeline, CChannelAttributes&, const Drawn_object& drawn) -> void {
         std::ranges::for_each(borrowed(drawing_looks_ || !splits(pipeline) ? m_pDisplayAttrs : nullptr), [&](CDisplayPipelineAttributes& display) {
-            std::array<const Attribute*, std::variant_size_v<decltype(Attribute::value)>> last{};
+            std::array<std::optional<const Attribute&>, std::variant_size_v<decltype(Attribute::value)>> last{};
             std::ranges::for_each(looks_at(drawn, &Object_display_attributes::restyles) | std::views::transform(&Object_display_attributes::attributes) | std::views::join,
-                [&last](const Attribute& stated) { last.at(stated.value.index()) = &stated; });
-            std::ranges::for_each(last | std::views::transform([](const Attribute* stated) static { return borrowed(stated); }) | std::views::join,
-                [&display, scale = viewport::pixel_scale_of(pipeline)](const Attribute& stated) { stated.apply(display, scale); });
+                [&last](const Attribute& stated) { last.at(stated.value.index()).emplace(stated); });
+            std::ranges::for_each(last | std::views::join, [&display, scale = viewport::pixel_scale_of(pipeline)](const Attribute& stated) { stated.apply(display, scale); });
         });
     }
 

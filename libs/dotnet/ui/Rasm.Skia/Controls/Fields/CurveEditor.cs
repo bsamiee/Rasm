@@ -7,7 +7,6 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Figures;
-using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
@@ -37,7 +36,7 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
 
     public CurveEditor(Bound<ResponseCurve> curve) : this(curve.Focused(static held => Some(held.Response), static (_, next) => ResponseCurve.Of(next))) { }
 
-    public override View Build(BuildContext context) {
+    public override View Drawn(Context context) {
         QuantityFormat format = Value.Formatted(context.Format);
         Seq<Knot<double>> knots = Value.Value.Map(static held => held.Knots).IfNone([]);
         Scale along = Spanned(Along, knots.Map(static knot => knot.At) + Distribution.ToSeq().Bind(static held => Seq(held.Least, held.Most)));
@@ -53,7 +52,7 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
         View Editor() => Value.Value.Bind(held => graph.Map(mark => Edited(held, mark))).IfNone(Bound.Blank);
 
         View Edited(Response<double> held, Mark mark) {
-            View canvas = new Interaction.Drag<Response<double>>(Value, Placed(along, up)) {
+            View canvas = new Interaction.Drag<Response<double>>(Value, Grips.Curve(along, up).OnLattice().Through(Projected, Unprojected)) {
                 Chosen = Chosen,
                 Fine = Fine,
                 Snaps = Snaps,
@@ -96,16 +95,6 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
     private Mark Graphed(Func<double, double> level, Scale along, Scale up, ElementStyle style)
         => new(new Figure.Graph(Plane.X.Domain, input => Plane.Y.Value(up.Share(level(along.AtShare(Plane.X.Fraction(input))))))) { Style = style };
 
-    private Grips<Response<double>> Placed(Scale along, Scale up) {
-        Grips<Response<double>> unit = FieldGrips.Latticed(Grips.Curve(along, up));
-        return unit with {
-            Read = response => unit.Read(response).Map(grip => grip with { At = Projected(grip.At) }),
-            Moved = (response, targets, modifiers) => unit.Moved(response, targets.Map(grip => grip with { At = Unprojected(grip.At) }), modifiers),
-            Placed = unit.Placed.Map<Func<Response<double>, Vector2, Option<Key>, KeyModifiers, Option<(Response<double> Value, Key Key)>>>(place =>
-                (response, at, nearest, modifiers) => place(response, Unprojected(at), nearest, modifiers)),
-        };
-    }
-
     // --- [DISTRIBUTION]
 
     private Option<View> Spread(IDistribution spread, Scale along) {
@@ -118,7 +107,7 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
                };
     }
 
-    private Positioned Affecting(Knot<double> knot, IDistribution spread, QuantityFormat format, Scale along, Scale up) {
+    private Pinned Affecting(Knot<double> knot, IDistribution spread, QuantityFormat format, Scale along, Scale up) {
         Vector2 at = new(along.Share(knot.At), up.Share(knot.Value));
         return new(Projected(at), new Text(format.Write(Scale.Percent.Notation, 1d - spread.ShareBelow(knot.At))) { Role = TypeRole.Note, MaxLines = 1, Style = StyleRole.OverlayCaption }) {
             Align = UnitPoint.Clamped(at with { Y = at.Y < 0.5f ? 1f : 0f }),

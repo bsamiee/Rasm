@@ -161,7 +161,7 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
                        ? Some(new AccessRange(ranged.Value, ranged.Min, ranged.Max) { Description = ranged.Description }) : None));
                    bool writable = native.IsNone && range.IsSome && !phase.Has(StyleState.Disabled)
                        && (item.Role == AccessRole.ScrollArea ? layout.View is View.Scroll && tree.ScrollerAt(layout.Path).Exists(static scroller => scroller.Overflow.Max > 0f)
-                           : control.Exists(part => part.Enabled && part.Interaction is Interaction.Drag drag && drag.CanAssign(new HitTarget(tree, part, layout.Path))));
+                           : control.Exists(part => part.Enabled && part.Interaction is Interaction.Drag drag && drag.On(new HitTarget(tree, part, layout.Path)).Exists(static held => held.CanAssign)));
                    (Seq<AccessibilityNode> children, Option<AccessGrid> grid) = gridContainer ? Grid(metadata, items.Children)
                        : (row ? Indexed(items.Children, PhysicalAxis.Horizontal, metadata.Bind(static held => held.RowIndex)) : items.Children, metadata);
                    Accessible spoken = text with {
@@ -205,9 +205,7 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
     private Seq<InputAction> Offered(InteractionOwner owner, Seq<Key> path, bool secret) {
         HitTarget target = new(tree, owner, path);
         return owner.Enabled ? s_offered.Filter(act => (!secret || (act != InputAction.Copy && act != InputAction.Cut && act != InputAction.SelectAll))
-            && (act != InputAction.ShowMenu || owner.Interaction is not Interaction.Choose)
-            && (owner.Interaction.CanPerform(act, target) || (act == InputAction.Press && owner.Interaction is Interaction.Choose choice
-                && choice.Acted(new Gesture.Perform(act) { Modifiers = KeyModifiers.Primary }, target).IsSome))).Strict() : [];
+            && owner.Interaction.CanPerform(act, target)).Strict() : [];
     }
 
     // --- [DESCRIPTIONS]

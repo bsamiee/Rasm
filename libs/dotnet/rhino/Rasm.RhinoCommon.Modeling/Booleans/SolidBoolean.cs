@@ -195,7 +195,7 @@ public sealed record SolidBoolean(SetOperation Operation) : IOperation<Operands<
                 from made in Scopes.Acquired(Calls.Many(() => Brep.CreatePlanarUnion(rows.Map(static row => row.Brep), plane, tolerance)))
                 from covered in IO.lift(() => Covered(tolerance, rows, made))
                 select (Pieces: covered, Refused: Seq<(int Source, Error Error)>())).BracketFail(),
-            ([var only], _) => BrepPartition.Disjoint.Parted(only.Brep)
+            ([var only], _) => BrepCut.Shells(only.Brep)
                 .Map(parts => (Pieces: parts.Values.Map(piece => new SolidPiece(piece, [only.At], [])).Strict(), Refused: Seq<(int Source, Error Error)>())),
             _ => (
                 from answer in BrepBooleans.Union(rows, tolerance, ManifoldOnly)

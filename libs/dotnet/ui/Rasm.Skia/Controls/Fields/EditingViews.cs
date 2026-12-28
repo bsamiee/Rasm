@@ -76,14 +76,16 @@ public static class EditingViews {
             } : measured.Reading;
 
         public Interaction.Drag<T> Drag(Func<double, Vector2> project, Func<Vector2, StepSize, double> place, params Seq<int> indices) {
-            return new(measured.Value, FieldGrips.Fixed<T>(Placed, (value, key, at, size) => At(key, index => measured.Adjusted(value, index, (_, _) => place(at, size)))) with {
-                Incremented = Some<Func<T, Key, int, StepSize, KeyModifiers, Option<T>>>((value, key, steps, size, _) => At(key, index => measured.Stepped(value, index, steps, size))),
-                Endpoint = Some<Func<T, Key, int, Option<T>>>((value, key, sign) => At(key, index => measured.Ended(value, index, sign))),
-                Assigned = Some<Func<T, Key, double, Option<T>>>((value, key, number) => At(key, index => measured.Assigned(value, index, number))),
+            return new(measured.Value, Grips.Of<T>(Placed, (value, grip, modifiers) => Grips.Index(grip.Key).Bind(index => measured.Adjusted(value, index, (_, _) => place(grip.At, modifiers.StepSize)))) with {
+                Adjusted = Some((T value, Key key, Adjustment change) => Grips.Index(key).Bind(index => change switch {
+                    Adjustment.Step step => measured.Stepped(value, index, step.Count, step.StepSize),
+                    Adjustment.End end => measured.Ended(value, index, end.Sign),
+                    Adjustment.Number number => measured.Assigned(value, index, number.Value),
+                })),
             }) {
                 Fine = measured.Fine,
                 Detents = measured.Stops.Map(project).Distinct().Strict(),
-                Face = (key, _) => new View.Layers { Spoken = At(key, index => measured.Spoken(index)).IfNone(Accessible.Derived) },
+                Face = (key, _) => new View.Layers { Spoken = Grips.Index(key).Bind(index => measured.Spoken(index)).IfNone(Accessible.Derived) },
             };
 
             Seq<Grip> Placed(T value) {
@@ -91,8 +93,6 @@ public static class EditingViews {
                 return (indices.IsEmpty ? toSeq(Range(0, numbers.Count)) : indices)
                     .Choose(index => numbers.At(index).Map(number => new Grip(Grips.Keyed(index), project(number)))).Strict();
             }
-
-            static Option<TResult> At<TResult>(Key key, Func<int, Option<TResult>> read) => FieldGrips.Channel(key).Bind(read);
         }
 
         internal Seq<(Fraction Share, StyleRole Role)> Marked
@@ -120,38 +120,6 @@ public static class EditingViews {
 
 internal static class FieldGrips {
     private static readonly StyleSheet s_hidden = new([(StyleRole.Handle, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Extent, new StyleLength())] })]);
-
-    internal static Grips<T> Fixed<T>(Func<T, Seq<Grip>> read, Func<T, Key, Vector2, StepSize, Option<T>> place) where T : notnull
-        => new(read, (value, targets, modifiers) => (targets.Fold(value, (held, target) =>
-            place(held, target.Key, target.At, modifiers.StepSize).IfNone(held)), [])) {
-            Placed = Some<Func<T, Vector2, Option<Key>, KeyModifiers, Option<(T Value, Key Key)>>>((value, at, nearest, modifiers) =>
-                from key in nearest
-                from moved in place(value, key, at, modifiers.StepSize)
-                select (moved, key)),
-        };
-
-    internal static Grips<T> Latticed<T>(Grips<T> grips, Option<Vector2> divisions = default) where T : notnull {
-        Vector2 lattice = divisions.IfNone(new Vector2(20f));
-        return grips with {
-            Moved = (value, targets, modifiers) => {
-                Seq<Grip> held = grips.Read(value).Strict();
-                return grips.Moved(value, targets.Map(target => target with {
-                    At = Quantized(held.Find(grip => grip.Key == target.Key).Map(static grip => grip.At), target.At, modifiers),
-                }), modifiers);
-            },
-            Placed = grips.Placed.Map<Func<T, Vector2, Option<Key>, KeyModifiers, Option<(T Value, Key Key)>>>(place =>
-                (value, at, nearest, modifiers) => place(value, Quantized(None, at, modifiers), nearest, modifiers)),
-        };
-
-        Vector2 Quantized(Option<Vector2> from, Vector2 to, KeyModifiers modifiers)
-            => modifiers.StepSize == StepSize.Coarse
-                ? Vector2.ConditionalSelect(Vector2.Equals(from.IfNone(new Vector2(float.NaN)), to), to, Vector2.Round(to * lattice) / lattice)
-                : to;
-    }
-
-    internal static Vector2 OnTrack(PhysicalAxis along, double share) => along.With(UnitPoint.Center.Vector, (float)share);
-
-    internal static Option<int> Channel(Key key) => key is Key.Ordinal { Index: <= int.MaxValue and var index } ? Some((int)index) : None;
 
     internal static View Chevron(bool flipped)
         => new View.Layers { Style = new(StyleRole.Chevron) { Transform = flipped ? Some(SKMatrix.CreateScale(-1f, 1f)) : None } };
