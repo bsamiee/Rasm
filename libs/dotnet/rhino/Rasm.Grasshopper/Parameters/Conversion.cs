@@ -206,14 +206,12 @@ internal static class DerivedConversions {
         => DerivedDefaults<T>.Keyed.Map(key => StateShape.Of(key.KeyType).Read(new Keys<T>(Choices(definition.Presets)))).IfNone(() => Choices(definition.Presets))
             + Projected("Its curve.", definition.Curve)
             + Projected("Its surface.", definition.Surface)
-            + definition.Geometry
-                .Filter(static _ => !typeof(T).IsAssignableTo(typeof(GeometryBase)))
-                .Map(static role => Seq<Conversion>(new Conversion<T, GeometryBase>(Merit.Plausible, "Its only shape.",
-                    value => role.Parts(value) switch {
-                        [var part] => part,
-                        var parts => Fault.Of(RhinoReason.Mismatched, (typeof(T), parts.Count)),
-                    })))
-                .IfNone([]);
+            + (definition.HasParts && !typeof(T).IsAssignableTo(typeof(GeometryBase))
+                ? Seq<Conversion>(new Conversion<T, GeometryBase>(Merit.Plausible, "Its only shape.", value => definition.Shapes(Garden.Pear(value)) switch {
+                    [var shape] => shape,
+                    var shapes => Fault.Of(RhinoReason.Mismatched, (typeof(T), shapes.Count)),
+                }))
+                : []);
 
     private static Seq<Conversion> Choices<T>(Seq<Preset<T>> presets) where T : notnull
         => StateShape.Of<T>() switch {

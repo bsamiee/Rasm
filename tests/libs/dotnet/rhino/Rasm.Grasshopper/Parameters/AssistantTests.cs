@@ -20,8 +20,8 @@ public interface ICurvePair : IDisposable {
 internal sealed record Elbow(LineCurve First, LineCurve Second) : IDefined<TypeDefinition>, ICurvePair {
     public static TypeDefinition Definition { get; } = new TypeDefinition<Elbow>(
         new(0xaa91705b, 0x52a7, 0x4990, 0xb4, 0x54, 0xc6, 0xc2, 0x21, 0x80, 0x30, 0xab)) {
+        Parts = static pear => [new ModelPart(pear.Item.First), new ModelPart(pear.Item.Second)],
         Geometry = new GeometryRole<Elbow>(
-            static elbow => [elbow.First, elbow.Second],
             static (elbow, matrix) => elbow.Mapped(point => matrix * point),
             static (elbow, morph) => elbow.Mapped(morph.MorphPoint)) {
             Metrics = [Metric.Length],
@@ -43,8 +43,8 @@ internal sealed record Elbow(LineCurve First, LineCurve Second) : IDefined<TypeD
 internal sealed class Brace(Line first, Line second) : IDefined<TypeDefinition>, ICurvePair {
     public static TypeDefinition Definition { get; } = new TypeDefinition<Brace>(
         new(0xb83cc108, 0xdea9, 0x4b3c, 0x89, 0x91, 0x96, 0xe7, 0x2b, 0x55, 0x3e, 0x6f)) {
+        Parts = static pear => [new ModelPart(pear.Item.First), new ModelPart(pear.Item.Second)],
         Geometry = new GeometryRole<Brace>(
-            static brace => [brace.First, brace.Second],
             static (brace, matrix) => brace.Mapped(point => matrix * point),
             static (brace, morph) => brace.Mapped(morph.MorphPoint)),
     };

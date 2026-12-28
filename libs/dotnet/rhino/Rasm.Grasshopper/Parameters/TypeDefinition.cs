@@ -14,10 +14,10 @@ using Grasshopper2.UI.Icon;
 using Grasshopper2.UI.Slider;
 using Grasshopper2.Undo;
 using Rasm.Editing.Properties;
+using Rasm.Grasshopper.Solutions;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
-using Rhino.DocObjects;
 using SuperLinq;
 
 namespace Rasm.Grasshopper.Parameters;
@@ -52,11 +52,17 @@ public abstract record TypeDefinition(Guid Id) {
         private static readonly Atom<int> s_done = Atom(0);
         internal static TypeDefinition Definition { get; } = TMarker.Definition;
 
+        private static Fin<Installation> Plan => s_plan.Value.Match<Fin<Installation>>(Some: static ready => ready, None: Definition.Prepare<TMarker>);
+
+        internal static Fin<Unit> Check() {
+            lock (s_registration) {
+                return Plan.Map(static _ => unit);
+            }
+        }
+
         internal static Fin<(Type Host, Guid Id)> Register() {
             lock (s_registration) {
-                return s_plan.Value.Match(
-                        Some: static ready => ready,
-                        None: static () => Definition.Prepare<TMarker>().Map(static prepared => ignore(s_plan.Swap(_ => Some(prepared))).Return(prepared)))
+                return Plan.Map(static prepared => ignore(s_plan.Swap(_ => Some(prepared))).Return(prepared))
                     .Bind(static plan => plan.Steps.Skip(s_done.Value).FoldM(s_done.Value, (done, step) => Try.lift(step.Add).Run()
                         .MapFail(error => Fault.Of(RhinoReason.Declined, (step.Subject, Installed: plan.Steps.Take(done).Map(static item => item.Subject).Strict()), inner: error))
                         .Map(static _ => s_done.Swap(static count => count + 1))).As()
@@ -76,10 +82,24 @@ public abstract record TypeDefinition(Guid Id) {
     internal static string Explained<T>(string? info) where T : notnull
         => string.Join(System.Environment.NewLine, Conversions.Present(info).ToSeq() + Assistant<T>().Map(static assistant => assistant.Accepts).IfNone([]));
 
+    internal static Seq<(GeometryBase Shape, bool HasMaterial)> Placed(ModelPart part, Transform motion)
+        => part.Shape switch {
+            GeometryBase shape => [(motion.IsIdentity ? shape : Moved(shape, motion), part.Material.IsSome || !part.Faces.IsEmpty)],
+            BlockPlacement { Block: var block, Motion: var placed } => block.Members.Bind(member => Placed(member, motion * placed)),
+        };
+
+    private static GeometryBase Moved(GeometryBase shape, Transform motion) {
+        GeometryBase copy = shape.Duplicate();
+        _ = copy.Transform(motion);
+        return copy;
+    }
+
     public static Option<Func<Parameter<T>, Control>> Slider<T>() where T : notnull, IMinMaxValue<T> => DerivedDefaults<T>.Ranged(T.MinValue, T.MaxValue);
 }
 
 public sealed record TypeDefinition<T>(Guid Id) : TypeDefinition(Id) where T : notnull {
+    private static readonly Func<Pear<T>, Seq<ModelPart>> s_undeclared = static _ => [];
+
     private Option<TextForm<T>>? SuppliedText { get; init; }
 
     public Option<(string Singular, string Plural, string Article)> Name { get; init; }
@@ -91,6 +111,7 @@ public sealed record TypeDefinition<T>(Guid Id) : TypeDefinition(Id) where T : n
     public StoredForm<T> Storage { get; init; } = StoredForm.Of<T>();
     public Option<Func<T, T>> Copy { get; init; }
     public Option<Func<T, T, int>> Sort { get; init; } = DerivedDefaults<T>.Sort;
+    public Func<Pear<T>, Seq<ModelPart>> Parts { get; init; } = s_undeclared;
     public Option<GeometryRole<T>> Geometry { get; init; }
     public Option<Func<T, Curve>> Curve { get; init => field = value.Map(static project => memo(project)); }
     public Option<Func<T, Brep>> Surface { get; init => field = value.Map(static project => memo(project)); }
@@ -102,12 +123,14 @@ public sealed record TypeDefinition<T>(Guid Id) : TypeDefinition(Id) where T : n
     public Option<Type> Algebra { get; init; }
     public Func<ParameterDefinition<T>, ParameterDefinition<T>> Parameter { get; init; } = static parameter => parameter;
 
-    internal bool HasGeometry => Geometry.IsSome || Curve.IsSome || Surface.IsSome;
+    internal bool HasParts => !ReferenceEquals(Parts, s_undeclared);
 
-    internal Seq<GeometryBase> Parts(T instance)
-        => Geometry.Match(
-            Some: role => role.Parts(instance),
-            None: () => (Surface.Map(surface => Seq<GeometryBase>(surface(instance))) || Curve.Map(curve => Seq<GeometryBase>(curve(instance)))).IfNone([]));
+    internal bool HasGeometry => HasParts || Curve.IsSome || Surface.IsSome;
+
+    internal Seq<GeometryBase> Shapes(Pear<T> pear)
+        => HasParts
+            ? Parts(pear).Bind(static part => Placed(part, Transform.Identity)).Map(static placed => placed.Shape).Strict()
+            : (Surface.Map(surface => Seq<GeometryBase>(surface(pear.Item))) || Curve.Map(curve => Seq<GeometryBase>(curve(pear.Item)))).IfNone([]);
 
     internal bool Measures(Metric metric)
         => Geometry.Match(Some: role => role.Metrics.Contains(metric),
@@ -165,10 +188,9 @@ public sealed record TextForm<T>(Func<T, string> Format, Func<string, string, Op
             .IfNone(() => Result<T>.Fail(refusal.Message, text, 0, text.Length));
 }
 
-public sealed record GeometryRole<T>(Func<T, Seq<GeometryBase>> Parts, Func<T, Transform, T> Transformed, Func<T, SpaceMorph, Fin<T>> Morphed) {
+public sealed record GeometryRole<T>(Func<T, Transform, T> Transformed, Func<T, SpaceMorph, Fin<T>> Morphed) {
     public HashSet<Metric> Metrics { get; init; }
     public Option<Action<Pear<T>, DisplayBag>> Draw { get; init; }
-    public Func<Pear<T>, ObjectAttributes, ObjectAttributes> Attributes { get; init; } = static (_, attributes) => attributes;
 
     internal T Copied(T instance) => Transformed(instance, Transform.Identity);
 }
