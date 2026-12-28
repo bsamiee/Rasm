@@ -111,13 +111,14 @@ class RenderHistory:
 
     def versions(self, scene: bpy.types.Scene, /) -> tuple[tuple[str, ContentHash | int], ...]:
         """Names every render of a scene's frame through its camera: the stored ones by key, newest first, then those a slot alone holds by number."""
-        session, origin, held = self._named(scene.session_uid), RenderOrigin.of(scene), RENDERS[self.addon].held
+        session, origin, renders = self._named(scene.session_uid), RenderOrigin.of(scene), self.stored.renders
+        keys = frozenset(render.key for render in renders)
 
         def alike(made: RenderOrigin) -> bool:
             return made.camera_name == origin.camera_name and made.sample in {None, origin.sample}
 
-        stored = ((render.title, render.key) for render in self.stored.renders if render.shares_scene(session, origin) and alike(render.origin))
-        slots = ((f"Render {number}", number) for number, made in held.items() if number not in self._keys and made.scene_name == origin.scene_name and alike(made))
+        stored = ((render.title, render.key) for render in renders if render.shares_scene(session, origin) and alike(render.origin))
+        slots = ((f"Render {number}", number) for number, made in RENDERS[self.addon].held.items() if self._keys.get(number) not in keys and made.scene_name == origin.scene_name and alike(made))
         return (*stored, *slots)
 
     def selected(self, context: bpy.types.Context, /) -> Outcome[StoredRender]:
@@ -170,8 +171,8 @@ class RenderHistory:
 
     # --- [STORING]
 
-    def store(self, completed: CompletedRender, settings: Snapshot, moment: datetime.datetime, /) -> Outcome[Option[StoredRender]]:
-        """Stores a finished render with the settings of its scene, Nothing while the preferences turn the history off."""
+    def store(self, settings: Snapshot, moment: datetime.datetime, completed: CompletedRender, /) -> Outcome[None]:
+        """Stores a finished render with the settings of its scene, unless the preferences turn the history off."""
         file = completed.file
 
         def filled(files: RenderFiles) -> Outcome[object]:
@@ -179,34 +180,30 @@ class RenderHistory:
             self.addon.log.faults(combined(_write_picture(completed, files.picture), codes).outcome)
             return files.keep_frame(file.path).bind(lambda _: files.settings.write(settings))
 
-        def stored(picture: ContentHash, space: str, capacity: int) -> Outcome[Option[StoredRender]]:
+        def stored(picture: ContentHash, space: str, capacity: int) -> Outcome[None]:
             origin, session = completed.origin, completed.scene.map(lambda scene: self._named(scene.uid)).default_value("")
             raw, spec = completed.raw.to_optional(), next(iter(file.parts.values()))
             made = origin.blend_file or session, origin.scene_name, origin.camera_name, tuple(layer.name for layer in file.layers)
             key = content_hash(StoredRender, made, settings, space, raw, *option.of_optional(origin.sample).to_list(), picture)
             render = StoredRender(key=key, picture=picture, space=space, raw=raw, size=(spec.full_width, spec.full_height), moment=moment, session=session, origin=origin)
 
-            def linked(held: StoredRender) -> StoredRender:
+            def linked(held: StoredRender) -> None:
                 numbers = RENDERS[self.addon].held
                 self._keys = {number: known for number, known in self._keys.items() if number in numbers} | ({} if completed.number is None else {completed.number: held.key})
                 self.addon.log.faults(self.stored.trim(capacity, session, origin))
-                return held
 
-            return self.stored.add(render, filled).map(linked).map(Some)
+            return self.stored.add(render, filled).map(linked)
 
         content = picture_hash(file, completed.finished) if completed.picture is None else Ok(completed.picture)
         space = present(file.path, "captured output encoding", completed.space)
-        return RENDER_HISTORY.read(self.addon).bind(lambda held: combined(content, space, Ok(held.capacity)).bind(stored) if held.capacity else Ok(NOTHING))
+        return RENDER_HISTORY.read(self.addon).bind(lambda held: combined(content, space, Ok(held.capacity)).bind(stored) if held.capacity else Ok(None))
 
     def prepare(self, scene: bpy.types.Scene, _config: PyOpenColorIO.Config, /) -> Outcome[Callable[[CompletedRender], Outcome[None]]]:
         """Reads the settings a render is stored with while its scene still has them, those the render itself works with left as someone set them."""
         moment, own = datetime.datetime.now(datetime.UTC), own_settings(scene)
-
-        def consumed(settings: Snapshot, completed: CompletedRender) -> Outcome[None]:
-            return self.store(completed, settings, moment).map(lambda _: None)
-
-        held = Snapshot.capture(scene, owned=self.addon.owns)
-        return held.map(lambda settings: partial(consumed, Snapshot(struct=settings.struct, values={path: own.get(path, value) for path, value in settings.values.items()})))
+        captured = Snapshot.capture(scene, owned=self.addon.owns)
+        settings = captured.map(lambda held: Snapshot(struct=held.struct, values={path: own.get(path, value) for path, value in held.values.items()}))
+        return settings.map(lambda held: partial(self.store, held, moment))
 
     # --- [SESSION]
 
