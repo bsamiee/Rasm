@@ -27,7 +27,10 @@ typedef struct SUBJECT(age) material_foam {
     float parting PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Deviation of the logarithm of that share between places") USUAL(0.0F, 1.5F);
     float reach PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Depth of liquid by which rafts have parted, 0 keeping them everywhere alike");
     float raft PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Size of a raft") USUAL(0.02F, 1.0F);
-    float hole PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Size of the largest hole in the lace a raft breaks into") USUAL(0.005F, 0.1F);
+    float hole PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Mean size of the holes in the lace a raft breaks into, 0 for a raft that thins alike everywhere") USUAL(0.005F, 0.1F);
+    float sizes PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of the sizes of those holes, 0 for holes alike and 1 for small ones beside large ones");
+    float spread PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Farthest a wall of the lace departs from the mean width, over it. Past 1 some are missing and their holes run together") USUAL(0.0F, 1.0F);
+    float corner PARAMETER(parameter_unit_one, 0.0F, 0.6F, "Radius of the corners of a hole over the mean size, which thickens the lace where its walls meet") USUAL(0.0F, 0.5F);
     float bubble PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Diameter of the largest bubbles") USUAL(0.0005F, 0.01F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of a bubble's skin with the finer bubbles on it");
     uint32_t seed SEED("Draw of the rafts");
@@ -76,6 +79,8 @@ typedef struct ROLE(wear, 0.1F) SUBJECT(age) material_condensation {
 
 #include "fronts.h"
 #include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/cellular.h"
+#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/shapes.h"
@@ -93,17 +98,15 @@ static inline auto submerged(const metal_surface_properties bed, const material_
 }
 
 inline auto material_foam::operator()(const Surface_state wet, const Dual<2> depth) const -> Surface_state {
-    constexpr float ripened_area = 2.0F / 3.0F;
     const auto floating = [&] {
-        const Dual<2> dense = min(max(amount * uneven(wet.site, raft, parting, branch(seed, 1U)) * exp(depth * -safe_div(1.0F, reach)), FLT_EPSILON), 1.0F);
-        const auto torn = [](const Dual<2> wall, const Boolean_element<2> place) { return wall * (1.0F - shape_coverage(length(place.local) - metal::sqrt(1.0F - place.draw.x * place.draw.x))); };
-        const auto laced = [&] {
-            return boolean_fold<2>(Boolean_model{.share = -metal::log(dense.value) / ripened_area, .size = hole},
-                wet.site,
-                branch(seed, 2U),
-                Dual<2>(1.0F),
-                torn,
-                [&](const Dual<2> wall, const Dual<2> drawn_wall, const Boolean_level sieve) { return wall * mix(dense, drawn_wall, sieve.seen); });
+        const Dual<2> dense = min(amount * uneven(wet.site, raft, parting, branch(seed, 1U)) * exp(depth * -safe_div(1.0F, reach)), 1.0F);
+        const auto laced = [&]() -> Dual<2> {
+            constexpr float closing = 0.05F;
+            const Cells<Euclidean_norm, 1U> holes{{}, 1.0F, sizes};
+            const Place<2, 2, true> level{in_plane(wet.site), metal::float2x2(1.0F), int2(0), branch(seed, 2U), 0U};
+            const Dual<2> walls = walled(holes, Cell_walls{0.0F, spread, corner}.covering(dense.value, sizes), level.repeating(wet.site.tile(), float2(hole))).covered;
+            const float closed = metal::fdim(dense.value, 1.0F - closing) / closing;
+            return mix(walls, Dual<2>(1.0F), Dual<2>(closed * closed));
         };
         const Dual<2> lace = hole > 0.0F ? laced() : dense;
         const float packed = -metal::log(1.0F - 0.5F * M_PI_F * metal::rsqrt(3.0F));
