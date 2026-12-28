@@ -109,6 +109,12 @@
             "joint": [0.0008, 0.0008],
             "crown": { "rise": [-0.025, 0.0], "fullness": 3.0, "share": 0.62, "rolls": 24 },
             "seed": 34
+        },
+        "fin_form": {
+            "base": "ribbed_form",
+            "source": "studies/evidence/masonry/cement.md, Blasted, hammered and ribbed faces: fins of 25 mm at 51 mm. studies/evidence/references/concrete-and-ground.md [12]: ribs half an inch wide at their narrowest, so the ridges of the liner take three quarters of the way between two. Their round section is an estimate",
+            "crown": { "rise": [0.025, 0.0], "share": 0.75 },
+            "seed": 35
         }
     },
     "material_formwork": {

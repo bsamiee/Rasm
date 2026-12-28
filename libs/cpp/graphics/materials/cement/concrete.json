@@ -443,6 +443,16 @@
                 { "stage": "material_concrete", "base": "poured", "form": { "base": "steel", "uses": 30.0, "variety": 0.4 }, "air": { "volume": 0.003 } }
             ]
         },
+        "broken_rib_concrete_wall": {
+            "synonyms": ["corduroy concrete", "hammered ribs", "fractured fin concrete", "broken fluted concrete"],
+            "source": "studies/evidence/masonry/cement.md, Blasted, hammered and ribbed faces: the break lies in the outer part of the rib. studies/evidence/references/concrete-and-ground.md [12]: Paul Rudolph had his ribs broken with a three-pound hammer. How deep the blows went and how the break wanders along a rib are estimates",
+            "width": 1.2,
+            "stages": [
+                { "stage": "material_units", "base": "fin_form" },
+                { "stage": "material_concrete", "base": "poured", "form": { "base": "steel", "uses": 30.0, "variety": 0.4 }, "air": { "volume": 0.003 } },
+                { "stage": "material_dressing", "base": "split", "breaking": { "amplitude": 0.003, "wavelength": 0.045 }, "depth": 0.009 }
+            ]
+        },
         "weathered_board_formed_wall": {
             "synonyms": ["repaired board-formed concrete", "pointed foot of a concrete wall"],
             "source": "The same boards, their wall mended: a foot of half a meter pointed by hand from the ground, a top ground back as far as an arm reaches down, joints that leaked and some of the torn places patched. The points took the foot back by 10 mm and their pits go up to 12 mm below that, by studies/evidence/masonry/cement.md, Blasted, hammered and ribbed faces. Heights and shares of the work are designed",
