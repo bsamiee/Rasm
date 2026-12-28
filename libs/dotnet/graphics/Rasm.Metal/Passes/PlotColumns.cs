@@ -49,7 +49,7 @@ public sealed record PlotColumn {
         return _column with { origin = new Vector2(high, (float)(origin - high)), number = (float)-origin };
     }
 
-    private static KernelResource Held(BufferLease lease) => new KernelRows.Held(lease, int.CreateSaturating(lease.Length), sizeof(byte));
+    private static KernelRows.Held Held(BufferLease lease) => new KernelRows.Held(lease, int.CreateSaturating(lease.Length), sizeof(byte));
 
     private static Fin<chart_scalar> Scalar<T>(T number) where T : unmanaged
         => number switch {
@@ -125,7 +125,8 @@ public sealed record PlotColumns(int Count, PlotColumn Across, PlotColumn Up) {
 }
 
 internal sealed class PlotTable {
-    private readonly PlotScale _across, _up;
+    private readonly PlotScale _across;
+    private readonly PlotScale _up;
     private readonly Seq<PlotColumns> _rows;
     private readonly int _first;
     private readonly Seq<PlotResponse> _channels;
