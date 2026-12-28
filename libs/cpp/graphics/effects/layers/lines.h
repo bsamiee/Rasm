@@ -9,6 +9,7 @@
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "regions.h"
+#include "tube.h"
 #endif
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
@@ -186,13 +187,7 @@ template <typename Ink>
         const float3 level = line_level(line, region, point, crest, span);
         const float4 color = ink(level.y);
         const float3 paint = line.wave.split != 0.0F ? float3(ink(level.x).r, color.g, ink(level.z).b) : color.rgb;
-        const auto thrown = [&] {
-            const float squared = (away / radius) * (away / radius);
-            const float end = squared / (line.glow.y * line.glow.y);
-            const float window = metal::saturate(1.0F - end * end);
-            return line.glow.z * (1.0F - stroke) * window * window / (1.0F + squared);
-        };
-        const float shed = radius > 0.0F && line.glow.y > 0.0F ? thrown() : 0.0F;
+        const float shed = line.glow.z > 0.0F ? line.glow.z * (1.0F - stroke) * tube_glow(away, float2(radius, line.glow.y)) : 0.0F;
         const float steepness = metal::length(middle.slope);
         const auto bore = [&] { return stroke * safe_div(tube_light(middle.distance, width, pixel * steepness), middle.outlined(width).area(float2(pixel))); };
         const float gathered = line.tube > 0.0F && stroke > 0.0F && steepness > 0.0F ? metal::mix(stroke, bore(), line.tube) : stroke;
