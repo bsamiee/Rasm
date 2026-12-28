@@ -285,7 +285,7 @@ inline auto material_pointing::batched(const Surface_state& held) const -> float
         return cover.value > 0.0F ? covered(held, strip, cover).with<&Surface_state::edge, &Surface_state::gap_depth>(held.edge, held.gap_depth) : held;
     };
     const bool jointed = metal::isfinite(held.bed.value) && !runs_through(held);
-    const bool points = named == 0U || named == held.unit.joint;
+    const bool points = (named == 0U || named == held.unit.joint) && (ribbon == 0U || joint.line.width > 0.0F);
     const bool touches = lot == 0U || lot == held.unit.own.lot || lot == held.unit.neighbor.lot;
     return !jointed || !touches ? held : ribbon != 0U ? points ? ribboned() : held : bonded(held, !points ? held : filled || beside ? worked() : held.with<&Surface_state::gap_depth>(0.0F));
 }

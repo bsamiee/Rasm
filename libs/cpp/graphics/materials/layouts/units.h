@@ -485,6 +485,18 @@ public:
         Unit_pair pair;
         Dual<2> opening = INFINITY;
         Dual<2> trim MEANING("What cuts the units laid around it") = -INFINITY;
+
+        template <typename Solid, typename Open>
+        [[gnu::always_inline]] auto met(const material_vacancy vacancy, const Solid laid, const Open opened) const -> Laid_units {
+            switch (vacancy) {
+            case material_vacancy_none:
+                return with<&Laid_units::pair>(*this, pair.met(laid()));
+            case material_vacancy_joint:
+                return *this;
+            case material_vacancy_open:
+                return with<&Laid_units::opening>(*this, min(opening, opened()));
+            }
+        }
     };
 
     // --- [UNITS]
@@ -767,21 +779,13 @@ public:
         const auto seen = [&](const float3 held) { return float2(held[lanes.x], held[lanes.y]); };
         const auto met = [&](const Laid_units& held, const Unit_place& unit) __attribute__((always_inline)) {
             return by_reference([&]() __attribute__((always_inline)) {
-                const auto opened = [&]() __attribute__((always_inline)) {
+                const auto opened = [&] {
                     const float2 low = seen(2.0F * float3(unit.nominal.low) - float3(unit.piece.low));
                     const float2 high = seen(2.0F * float3(unit.nominal.high) - float3(unit.piece.high));
-                    const auto beyond = [&](const float2 axis)
-                                            __attribute__((always_inline)) { return abs(plane_axis(at, axis) - 0.5F * metal::dot(low + high, axis)) - 0.5F * metal::dot(high - low, axis); };
-                    return with<&Laid_units::opening>(held, min(held.opening, max(beyond(float2(1.0F, 0.0F)), beyond(float2(0.0F, 1.0F)))));
+                    const auto beyond = [&](const float2 axis) { return abs(plane_axis(at, axis) - 0.5F * metal::dot(low + high, axis)) - 0.5F * metal::dot(high - low, axis); };
+                    return max(beyond(float2(1.0F, 0.0F)), beyond(float2(0.0F, 1.0F)));
                 };
-                switch (row_at(units.bond.kinds, unit.kind).vacancy) {
-                case material_vacancy_none:
-                    return with<&Laid_units::pair>(held, held.pair.met(clay(set, unit, trim)));
-                case material_vacancy_joint:
-                    return held;
-                case material_vacancy_open:
-                    return opened();
-                }
+                return held.met(row_at(units.bond.kinds, unit.kind).vacancy, [&]() __attribute__((always_inline)) { return clay(set, unit, trim); }, opened);
             });
         };
         const auto window = [&](const float side) {
@@ -901,18 +905,26 @@ public:
         return with<&Unit_place::kind, &Unit_place::projection>(unit, kind, row_at(units.bond.kinds, kind).projection);
     }
 
-    [[gnu::always_inline]] auto rounds(const Unit_pair& before, const Outline_copy& laid, const Dual<2> cover) const -> Unit_pair {
+    auto aperture(const Unit_wedge& wedge, const float2 joint, const Dual<2> trim) const -> Dual<2> {
+        const Dual<2> rim = Closed_outline::traced(Steps<4U>(wedge.count), [&](const uint index) { return wedge.corners[index]; }, at.point.xy).distance(at);
+        return max(trim, rim - 0.5F * length(border_normal(at, rim) * joint));
+    }
+
+    [[gnu::always_inline]] auto rounds(const Laid_units& before, const Outline_copy& laid, const Dual<2> cover) const -> Laid_units {
         const float2 spoke = at.point.xy - laid.place(laid.outline.place(float4(laid.outline.row.foot)));
         const float distance = metal::length(spoke) / (laid.outline.row.ring * grid.pitch.x);
         const float turn = distance > 0.0F ? metal::precise::atan2(spoke.y, spoke.x) / math_tau : 0.0F;
-        const auto met = [&](const uint visit, const Unit_pair& held) __attribute__((always_inline)) {
+        const auto met = [&](const uint visit, const Laid_units& held) __attribute__((always_inline)) {
             const int level = int(distance) + int(visit / 2U) * (metal::fract(distance) < 0.5F ? -1 : 1);
             const Sett_ring own = ring(laid, uint(metal::max(level, 0)));
             const float along = metal::fract(turn - own.from) * float(own.count);
             const int index = int(metal::floor(along)) + int(visit % 2U) * (metal::fract(along) < 0.5F ? -1 : 1);
             const auto found = [&]() __attribute__((always_inline)) {
                 const Unit_place unit = sett(laid, uint(level), index, own.count);
-                return held.met(contact(unit, row_at(units.bond.kinds, unit.kind).name, own.sett(index), units.joint, cover));
+                const material_unit_kind kind = row_at(units.bond.kinds, unit.kind);
+                const Unit_wedge wedge = own.sett(index);
+                return held.met(
+                    kind.vacancy, [&]() __attribute__((always_inline)) { return contact(unit, kind.name, wedge, units.joint, cover); }, [&] { return aperture(wedge, units.joint, cover); });
             };
             return level >= 0 ? found() : held;
         };
@@ -937,7 +949,7 @@ public:
                 };
                 const auto whole = [&]() __attribute__((always_inline)) {
                     const Unit_place unit = with<&Unit_place::projection>(laid.unit(0U), kind.projection);
-                    return held.pair.met(with<&Unit_contact::mirrored>(contact(unit, frame, trim, laid.outline.count(), corner), laid.copy.mirrored));
+                    return with<&Unit_contact::mirrored>(contact(unit, frame, trim, laid.outline.count(), corner), laid.copy.mirrored);
                 };
                 const auto edge = [&] { return Closed_outline::traced(Steps<field_rows_limit>(laid.outline.count()), corner, at.point.xy).distance(at); };
                 const auto inset = [&](const Dual<2> rim, const float side) { return rim + side * 0.5F * length(border_normal(at, rim) * units.joint); };
@@ -945,16 +957,11 @@ public:
                     const Dual<2> rim = edge();
                     return rim.value <= 0.0F ? Tiling{held, laid, inset(rim, 1.0F)} : before;
                 };
-                switch (kind.vacancy) {
-                case material_vacancy_none:
-                    return laid.outline.row.inside - 1U < units.bond.divisions.count
-                               ? divided()
-                               : with<&Tiling::tiles>(before, with<&Laid_units::pair>(held, laid.outline.row.ring > 0.0F ? rounds(held.pair, laid, max(trim, inset(edge(), 1.0F))) : whole()));
-                case material_vacancy_joint:
-                    return before;
-                case material_vacancy_open:
-                    return with<&Tiling::tiles>(before, with<&Laid_units::opening>(held, min(held.opening, inset(edge(), -1.0F))));
-                }
+                const bool occupied = kind.vacancy == material_vacancy_none;
+                return occupied && laid.outline.row.inside - 1U < units.bond.divisions.count
+                           ? divided()
+                           : with<&Tiling::tiles>(before,
+                                 occupied && laid.outline.row.ring > 0.0F ? rounds(held, laid, max(trim, inset(edge(), 1.0F))) : held.met(kind.vacancy, whole, [&] { return inset(edge(), -1.0F); }));
             };
             return outlines(grid.tile.laid * at.point.xy, margin, Tiling{}, met);
         });
@@ -989,7 +996,7 @@ public:
                     const Curve_place found = cut.at;
                     const Dual<2> inside = min(cut.band, cut.aperture);
                     const Dual<2> trim = -inside + 0.5F * length(border_normal(place, inside) * units.gaps());
-                    const auto ringed = [&](const uint ring, const Unit_pair& before) __attribute__((always_inline)) {
+                    const auto ringed = [&](const uint ring, const Laid_units& before) __attribute__((always_inline)) {
                         const uint count = cut.rings.voussoirs(ring, found.turned);
                         const float step = found.length / float(count);
                         const float2 joint(units.bond.between(zone.rings.first[ring].joint, units.joint).width);
@@ -997,7 +1004,7 @@ public:
                         const Dual<2> back = cut.rings.built(ring + 1U, found.along);
                         const float share = safe_div(found.outward.value - soffit.value, back.value - soffit.value);
                         const int nearest = int(metal::clamp(metal::floor(found.along.value / step), 0.0F, float(count - 1U)));
-                        return fold(Steps<6U>(), before, [&](const uint visit, const Unit_pair& last) __attribute__((always_inline)) {
+                        return fold(Steps<6U>(), before, [&](const uint visit, const Laid_units& last) __attribute__((always_inline)) {
                             const int next = nearest + int(visit / 2U) - 1;
                             const uint voussoir = uint(zone.closed != 0U ? wrapped_index(next, int(count)) : metal::clamp(next, 0, int(count) - 1));
                             const uint2 bricks = cut.rings.nearest(ring, voussoir, share);
@@ -1010,12 +1017,13 @@ public:
                                     back.value - soffit.value,
                                     found.outward - 0.5F * (soffit + back));
                             };
-                            const bool solid_brick = zone.rings.first[ring].mortar == 0U && row_at(units.bond.kinds, unit.kind).vacancy == material_vacancy_none;
-                            return solid_brick && once && near(wedge.middle, wedge.half_box) ? last.met(laid()) : last;
+                            return zone.rings.first[ring].mortar == 0U && once && near(wedge.middle, wedge.half_box)
+                                       ? last.met(row_at(units.bond.kinds, unit.kind).vacancy, laid, [&] { return aperture(wedge, joint, stop); })
+                                       : last;
                         });
                     };
-                    const Unit_pair pair = cut.band.value < margin ? fold(Steps<field_rows_limit>(zone.rings.count), held.pair, ringed) : held.pair;
-                    return {pair, min(held.opening, cut.aperture), max(held.trim, trim)};
+                    const Laid_units built = found.length > 0.0F && cut.band.value < margin ? fold(Steps<field_rows_limit>(zone.rings.count), held, ringed) : held;
+                    return {built.pair, min(built.opening, cut.aperture), max(held.trim, trim)};
                 };
                 return zone.lots.count == 0U && zone.sides() > 0U ? laid_zone() : held;
             };

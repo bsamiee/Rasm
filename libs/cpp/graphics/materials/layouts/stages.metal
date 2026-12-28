@@ -398,10 +398,11 @@ static inline auto outlines_listed(const material_units& laid,
                     const Unit_wedge wedge = ring.sett(int(index));
                     const auto finished = inset_corners([&](const uint next) { return wedge.corners[next]; }, wedge.count, laid.joint);
                     const float2 half_extent = metal::max(wedge.half_extent - 0.5F * layout.parted(wedge.axis, laid.joint), finest_relief);
-                    const bool near = metal::all(metal::abs(wedge.middle - framed.middle) <= unit.half_box + wedge.half_box);
                     const auto trimmed = [&](const uint next) { return next < wedge.count ? finished(next) : edge(next - wedge.count); };
                     const Unit_place sett = layout.sett(unit, level, int(index), ring.count);
-                    near ? listed(sett, {wedge.middle, half_extent, wedge.axis, laid.joint, row_at(laid.bond.kinds, sett.kind).name}, wedge.count, wedge.count + count, trimmed) : void();
+                    const material_unit_kind stone = row_at(laid.bond.kinds, sett.kind);
+                    const bool solid = stone.vacancy == material_vacancy_none && metal::all(metal::abs(wedge.middle - framed.middle) <= unit.half_box + wedge.half_box);
+                    solid ? listed(sett, {wedge.middle, half_extent, wedge.axis, laid.joint, stone.name}, wedge.count, wedge.count + count, trimmed) : void();
                 });
             });
         };
