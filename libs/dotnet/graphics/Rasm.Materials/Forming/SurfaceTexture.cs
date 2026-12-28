@@ -30,7 +30,15 @@ public abstract class SurfaceTexture : IDisposable {
 
     private protected abstract void Release();
 
-    public void Dispose() => Release();
+    protected virtual void Dispose(bool disposing) {
+        if (disposing)
+            Release();
+    }
+
+    public void Dispose() {
+        Dispose(true);
+        GC.SuppressFinalize(this);
+    }
 }
 
 [Description("Texels in memory of this process, which the processor forms in place")]
