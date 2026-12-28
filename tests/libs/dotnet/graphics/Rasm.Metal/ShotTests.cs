@@ -5,6 +5,7 @@ using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Film;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Video;
 using Rasm.Testing;
@@ -76,11 +77,26 @@ public sealed class ShotTests {
 
         Vector4[] shown = Drawn(Frames, static _ => Street(0), dragged);
 
-        int moved = Enumerable.Range(-Speed * Frames - 4, 2 * Speed * Frames + 9).MinBy(shift => Enumerable.Range(0, s_extent.Width * s_extent.Height)
-            .Where(index => index % s_extent.Width is > 48 and < 80)
-            .Sum(index => Vector4.DistanceSquared(shown[index], street[index - shift])));
-        Assert.InRange(moved, Speed * Frames - 2, Speed * Frames + 2);
+        Assert.InRange(Moved(street, shown, Speed * Frames), Speed * Frames - 2, Speed * Frames + 2);
     }
+
+    [Theory]
+    [InlineData(3)]
+    [InlineData(-3)]
+    public void TheBlocksOfAGlitchAreCarriedByTheMotionOfTheClipForTheTimeStated(int frames) {
+        Glitch broken = Glitch.Default with {
+            Blocks = new Scatter(ShortSideLength.Create(1f), ShortSideLength.Create(0.5f)) { Density = 1f }, Divided = 0f, BlockShift = None,
+            Clip = new Clip("dancer.mov"), Carried = NodaTime.Duration.FromSeconds(frames / Rate),
+        };
+        Vector4[] street = [.. TestHost.Renderer.Rendered(Street(0), s_extent).Run().View.Span];
+
+        Assert.InRange(Moved(street, Drawn(8, static _ => Street(0), broken), 24), Speed * frames - 2, Speed * frames + 2);
+    }
+
+    private static int Moved(Vector4[] still, Vector4[] shown, int farthest)
+        => Enumerable.Range(-farthest - 4, 2 * farthest + 9).MinBy(shift => Enumerable.Range(0, s_extent.Width * s_extent.Height)
+            .Where(static index => index % s_extent.Width is > 48 and < 80)
+            .Sum(index => Vector4.DistanceSquared(shown[index], still[index - shift])));
 
     // --- [FILM]
 
