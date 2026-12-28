@@ -103,11 +103,11 @@ class Preset[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dict=
 
     def written(self, target: Path, value: T) -> Outcome[Path]:
         """Writes JSON at target through one atomic commit."""
-        return RecordFile(path=target, decoder=self.decoder).written(value)
+        return RecordFile(path=target, decoder=self.decoder).write(value)
 
     def saved(self, addon: Addon, name: str, value: T) -> Outcome[Path]:
         """Creates user preset file under a valid preset name, refusing a name a user file holds."""
-        return named_stem(name).bind(lambda stem: RecordFile(path=self.folder(addon) / f"{stem}.json", decoder=self.decoder).written(value, overwrite=False))
+        return named_stem(name).bind(lambda stem: RecordFile(path=self.folder(addon) / f"{stem}.json", decoder=self.decoder).write(value, overwrite=False))
 
     @staticmethod
     def renamed(source: Path, name: str) -> Outcome[Path]:

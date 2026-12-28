@@ -28,7 +28,7 @@ class ScopeForm(bpy.types.PropertyGroup):
 
     def chosen(self) -> Outcome[Scope]:
         """Return the chosen scope, refusing a choice that names none."""
-        return converted_value({Case.__struct_config__.tag_field: self.scope, "collection": self.collection}, Scope, self)
+        return converted_value(Scope, self, {Case.__struct_config__.tag_field: self.scope, "collection": self.collection})
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

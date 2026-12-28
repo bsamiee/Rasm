@@ -31,7 +31,7 @@ from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import PropertyOwner, RecordProperty
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
-from rasm.records.history import Dated, History, Retention
+from rasm.records.history import Dated, History, Retention, Step
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -141,12 +141,12 @@ class Attached[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
         """Undoes for positive offset, redoes for negative, preserving both branches on refusal."""
         group = self.struct(host)
 
-        def moved(target: Snapshot, arrived: History[Snapshot], kept: History[Snapshot]) -> Outcome[Option[None]]:
-            answer = target.apply(group).outcome
-            return combined(answer, self.history_store.write(group, arrived if answer.is_ok() else kept)).map(lambda *_: Some(None))
+        def moved(step: Step[Snapshot]) -> Outcome[Option[None]]:
+            answer = step.value.apply(group).outcome
+            return combined(answer, self.history_store.write(group, step.applied if answer.is_ok() else step.refused)).map(lambda *_: Some(None))
 
         def navigated(record: Snapshot, history: History[Snapshot]) -> Outcome[Option[None]]:
-            return history.step(offset, Dated(moment=moment, value=record), retention).map(lambda found: moved(*found)).default_value(Ok(NOTHING))
+            return history.step(offset, Dated(moment=moment, value=record), retention).map(moved).default_value(Ok(NOTHING))
 
         return combined(Snapshot.capture(group), self._history(group)).bind(navigated)
 
