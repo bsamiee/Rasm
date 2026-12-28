@@ -183,18 +183,33 @@ struct Material_host {
         return once() ? whole() : own;
     }
 
-    MEANING("A property its relief was measured for within a radius, with what is known of the object there. The sky holds the share open in its fourth lane") [[gnu::always_inline]] auto measured(
-        const metal_table_texture map, const uint property, const float radius) const -> Field_sample {
-        const Surface_location site = places().site;
-        const Raster_place seat = raster_place(texel.pixel, site, region);
+    MEANING("A property its relief was measured for within a radius, with what is known of the object there. The sky holds the share open in its fourth lane. Once for a piece it is the mean over it")
+    [[gnu::always_inline]] auto
+    measured(const metal_table_texture map, const metal_table_texture pieces, const uint property, const float radius) const -> Field_sample {
         const bool opens = property == uint(material_property_sky);
-        const auto over = [&] {
-            const auto found = image_duals(map, region.windowed != 0U ? region.measured : region.domain, seat.at + float2(region.windowed != 0U ? window_origin(region) : int2(0)));
-            return collected<4>([&](const uint lane) { return seat.seen(found[lane]) * (opens && lane == 1U ? -1.0F : 1.0F); });
+        const bool counted = once() && !metal::is_null_texture(pieces);
+        const Supplied whole = counted ? Piece_means{pieces}.of(reach == field_reach_piece && present(float3(held.unit.half_extent).xy) ? held.element : 0U) : Supplied{{}, 0.0F};
+        const auto read = [&]() __attribute__((always_inline)) {
+            const Surface_location site = places().site;
+            const Surface_location there = within(site, region);
+            const bool middle = once() && region.solid == 0U;
+            const Raster_place seat = middle ? Raster_place::of(there, region) : raster_place(texel.pixel, site, region);
+            const auto beside = [&] {
+                const auto found = image_duals(map, region.windowed != 0U ? region.measured : region.domain, seat.at + float2(region.windowed != 0U ? window_origin(region) : int2(0)));
+                return collected<4>([&](const uint lane) { return seat.seen(found[lane]); });
+            };
+            const auto over = [&] {
+                const auto found = middle ? spanning_duals(map, seat, region) : beside();
+                return collected<4>([&](const uint lane) { return found[lane] * (opens && lane == 1U ? -1.0F : 1.0F); });
+            };
+            const auto paged = [&] {
+                const uint side = once() ? 4U : 1U;
+                return mean_over(side, [&](const float2 apart) { return pages().seen(map, there.shifted(there.dx * apart.x + there.dy * apart.y).widened(1.0F / float(side))); });
+            };
+            const auto relief = metal::is_null_texture(map) ? held_lanes(flat_relief(property)) : material_has_points() ? paged() : over();
+            return Supplies{supplies, seat, region}.measured(property, radius, relief);
         };
-        const auto relief = metal::is_null_texture(map) ? held_lanes(opens ? float4(0.0F, 0.0F, 1.0F, 1.0F) : float4(0.0F)) : material_has_points() ? pages().seen(map, within(site, region)) : over();
-        const Supplies known{supplies, seat, region};
-        const auto lanes = opens ? known.opened(relief, radius) : known.within(property, radius, relief);
+        const auto lanes = whole.share.value > 0.0F ? whole.lanes : read();
         return {lanes[0], lanes[1], lanes[2], lanes[3]};
     }
 };

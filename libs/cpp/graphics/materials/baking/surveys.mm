@@ -62,7 +62,13 @@ auto usual_finest(float width) -> float { return width / 1024.0F; }
 auto carries(const Relief_erosion& weather) -> bool { return weather.ground.dissolving.x > 0.0F; }
 
 auto reads_heights(const Relief_requests& requests, const Relief_survey& survey) -> bool {
-    return requests.opens || requests.finest > 0.0F || requests.weathering || requests.wash || !survey.fields.empty();
+    return requests.opens || requests.finest > 0.0F || requests.weathering || requests.wash || !std::ranges::all_of(survey.fields, &Relief_field::pieces);
+}
+
+auto pieces_side(double texels) -> std::uint32_t {
+    constexpr auto texels_a_piece = 16.0;
+    constexpr auto least = 16.0;
+    return std::bit_ceil(static_cast<std::uint32_t>(std::clamp(std::ceil(std::sqrt(texels / texels_a_piece)), least, double{material_pieces_side})));
 }
 
 auto planes_of(const Relief_requests& requests, const Relief_survey& survey) -> std::map<Formed_map, Formed_plane> {
@@ -90,6 +96,7 @@ auto planes_of(const Relief_requests& requests, const Relief_survey& survey) -> 
     state(reads_heights(requests, survey), Formed_map::relief, MTLPixelFormatR32Float, lanes(material_property_coat_height, 1U));
     std::ranges::for_each(requests.wash, [&](const material_wash& wash) { stated(Formed_map::taken, wash.lane == 0U ? MTLPixelFormatR32Float : MTLPixelFormatRGBA32Float, wash.property); });
     std::ranges::for_each(requests.grouping, [&](const material_grouping& rule) { stated(Formed_map::divided, MTLPixelFormatRGBA32Float, rule.property); });
+    state(std::ranges::any_of(survey.fields, &Relief_field::pieces), Formed_map::pieces, MTLPixelFormatR32Uint, lanes(material_property_element, 1U));
     return made;
 }
 
@@ -148,20 +155,27 @@ auto Surveys::plan(const Program& program, const Evaluations& evaluations, std::
         return found == held.end() ? added() : static_cast<std::size_t>(found - held.begin());
     };
     const auto external = [&](std::size_t at) -> std::optional<std::size_t> { return at == surfaces.formed ? std::optional{add_survey({.source = at, .external = true})} : std::nullopt; };
-    const auto measured = [&](const Field_evaluation& evaluation, std::uint32_t number) {
-        const auto& field = surfaces.fields[number - 1U];
-        const auto stated = got<material_shelter>(field.made.record);
-        const Relief_field asked{.shelters = field.stage == "material_shelter", .radius = stated.radius};
-        const auto source = std::size_t{stated.surface != 0U ? stated.surface : evaluation.before};
-        const auto formed = std::ranges::find_if(held, [=](const Relief_survey& known) { return known.source == source && !known.external; });
-        const auto survey = formed != held.end() ? static_cast<std::size_t>(formed - held.begin()) : add_survey({.source = source});
+    const auto measured_on = [&](std::size_t source, std::size_t first, const Relief_field& asked) -> std::optional<Measured_place> {
+        const auto formed = std::ranges::find_if(held | std::views::drop(first), [=](const Relief_survey& known) { return known.source == source && !known.external; });
+        const auto survey = first + static_cast<std::size_t>(formed - (held | std::views::drop(first)).begin());
+        held.insert(held.end(), survey == held.size() ? 1U : 0U, Relief_survey{.source = source});
         auto& fields = held[survey].fields;
         const auto entry = static_cast<std::size_t>(std::ranges::find_if(fields, [&](const Relief_field& known) { return known.answers(asked); }) - fields.begin());
         fields.insert(fields.end(), entry == fields.size() ? 1U : 0U, asked);
-        return Field_reading{.field = number, .survey = survey, .entry = entry};
+        return Measured_place{.survey = survey, .entry = entry};
     };
-    const auto open_to = [&](std::uint32_t number) {
-        return !environment.finishes(surfaces.fields[number - 1U].stage == "material_shelter" ? material_property_visibility : material_property_convexity);
+    const auto measured = [&](const Field_evaluation& evaluation, std::uint32_t number) {
+        const auto& field = surfaces.fields[number - 1U];
+        const auto stated = got<material_shelter>(field.made.record);
+        const bool shelters = field.stage == "material_shelter";
+        const bool finished = environment.finishes(shelters ? material_property_visibility : material_property_convexity);
+        const bool once = std::ranges::contains(evaluation.once, number);
+        const auto relief = finished ? std::nullopt : measured_on(stated.surface != 0U ? stated.surface : evaluation.before, 0U, {.shelters = shelters, .radius = stated.radius});
+        const auto first = relief ? relief->survey : 0UZ;
+        const auto pieces = once && !domain.covers_all() ? measured_on(evaluation.before, first, {.shelters = shelters, .radius = stated.radius, .pieces = true, .relief = relief}) : std::nullopt;
+        const Field_reading made{.field = number, .relief = relief, .pieces = pieces};
+        std::ranges::for_each(made.surveys(), [&](std::size_t survey) { held[survey].entire = held[survey].entire || once; });
+        return made;
     };
     sites.assign(surfaces.nodes.size() + 1U, {});
     sites[0].output = external(0U);
@@ -177,29 +191,36 @@ auto Surveys::plan(const Program& program, const Evaluations& evaluations, std::
         std::ranges::for_each(evaluations.needed(index), [&](std::size_t evaluation) {
             const auto& stated = evaluations.plan().evaluations[evaluation];
             auto& reads = readings[evaluation];
-            reads.append_range(
-                reads.empty() ? stated.measured | std::views::filter(open_to) | std::views::transform([&](std::uint32_t field) { return measured(stated, field); }) | std::ranges::to<std::vector>()
-                              : std::vector<Field_reading>{});
-            site.fields.append_range(reads | std::views::transform(&Field_reading::survey));
+            auto found = stated.measured | std::views::take(reads.empty() ? stated.measured.size() : 0UZ) | std::views::transform([&](std::uint32_t field) {
+                return measured(stated, field);
+            }) | std::ranges::to<std::vector>();
+            std::erase_if(found, [](const Field_reading& read) static { return !read.relief && !read.pieces; });
+            reads.append_range(found);
+            site.fields.append_range(reads | std::views::transform(&Field_reading::surveys) | std::views::join);
         });
         site.output = external(index + 1U);
     });
     std::ranges::for_each(readings, [&](const std::vector<Field_reading>& reads) {
-        const bool apart = std::ranges::any_of(reads, [&](const Field_reading& read) { return read.survey != reads.front().survey; });
-        std::ranges::for_each(reads, [&](const Field_reading& read) { held[read.survey].entire = held[read.survey].entire || apart; });
+        const auto read = reads | std::views::transform(&Field_reading::surveys) | std::views::join | std::ranges::to<std::vector>();
+        const bool apart = std::ranges::any_of(read, [&](std::size_t survey) { return survey != read.front(); });
+        std::ranges::for_each(read, [&](std::size_t survey) { held[survey].entire = held[survey].entire || apart; });
     });
 }
 
 auto Surveys::behind(std::size_t evaluation) const -> std::optional<const Relief_survey&> {
-    const auto& reads = readings[evaluation];
-    return reads.empty() || !held[reads.front().survey].covered ? std::nullopt : std::optional<const Relief_survey&>{held[reads.front().survey]};
+    const auto read = readings[evaluation] | std::views::take(1) | std::views::transform(&Field_reading::surveys) | std::views::join | std::ranges::to<std::vector>();
+    return read.empty() || !held[read.front()].covered ? std::nullopt : std::optional<const Relief_survey&>{held[read.front()]};
 }
 
-auto Surveys::maps_of(std::size_t evaluation) const -> std::map<std::uint32_t, id<MTLTexture>> {
-    std::map<std::uint32_t, id<MTLTexture>> maps{};
-    std::ranges::for_each(
-        readings[evaluation], [&](const Field_reading& read) { std::ranges::for_each(filled(held[read.survey].fields[read.entry].map), [&](id<MTLTexture> map) { maps.emplace(read.field, map); }); });
-    return maps;
+auto Surveys::map_at(std::optional<Measured_place> place) const -> id<MTLTexture> _Nullable {
+    const std::optional<id<MTLTexture>> found = place.and_then([this](const Measured_place& at) { return filled(held[at.survey].fields[at.entry].map); });
+    return found.value_or(nil);
+}
+
+auto Surveys::maps_of(std::size_t evaluation) const -> std::map<std::uint32_t, Field_maps> {
+    return readings[evaluation]
+           | std::views::transform([this](const Field_reading& read) { return std::pair{read.field, Field_maps{.relief = map_at(read.relief), .pieces = map_at(read.pieces)}}; })
+           | std::ranges::to<std::map<std::uint32_t, Field_maps>>();
 }
 
 auto Surveys::ask(Wanted_measures more) -> bool {
@@ -342,8 +363,12 @@ auto Surveys::bytes_over(const Relief_survey& survey, const Window& over) const 
     const imaging_relief plain{.domain = domain.relief, .complete = domain.covers_all() ? 1U : 0U};
     const auto levels = planes.contains(Formed_map::relief) ? relief(plain, {}, imaging_relief_role_levels) : Held_bytes{};
     const auto open = requests.opens ? relief(plain, {imaging_relief_role_levels}, imaging_relief_role_sky) : Held_bytes{};
+    const auto counted = [&] {
+        const auto entries = std::pow(static_cast<double>(pieces_side(over.texels())), 2.0);
+        return Held_bytes{.kept = 2.0 * static_cast<double>(texel_bytes(MTLPixelFormatRGBA32Float)) * entries, .working = static_cast<double>(sizeof(Material_piece)) * entries};
+    };
     const auto measured = std::ranges::fold_left(survey.fields, open, [&](Held_bytes sum, const Relief_field& field) {
-        return sum.beside(relief(plain, {imaging_relief_role_levels}, field.shelters ? imaging_relief_role_sky : imaging_relief_role_curvature));
+        return sum.beside(field.pieces ? counted() : relief(plain, {imaging_relief_role_levels}, field.shelters ? imaging_relief_role_sky : imaging_relief_role_curvature));
     });
     const auto weathered = [&](const Relief_erosion& weather) {
         const bool joins = requests.opens && environment.supplied(material_property_visibility) != nil;
@@ -412,12 +437,33 @@ auto Surveys::finish(std::size_t index, const Window& over, const Window& need) 
     };
     const auto opened = [&](const Relief_sky_view& search) { return measured({.sky_view = search}, imaging_relief_role_sky); };
     const id<MTLTexture> _Nullable sky = requests.opens ? opened(search_of(requests.search)) : nil;
+    const auto averaged = [&](const Relief_field& field) {
+        const auto side = pieces_side(over.texels());
+        const Tile whole{.first = {}, .width = domain.bounds.width, .height = domain.bounds.height};
+        const auto measure =
+            scheduling::bytes(Piece_measure{.property = static_cast<std::uint32_t>(field.shelters ? material_property_sky : material_property_convexity), .radius = field.radius, .side = side});
+        const id<MTLBuffer> sums = recorder.storing.copy(std::vector<Material_piece>(std::size_t{side} * side));
+        const id<MTLTexture> means = recorder.image(MTLPixelFormatRGBA32Float, MTLSizeMake(2U * side, side, 1U));
+        const auto pass = [&](const char* kernel, MTLSize grid, std::vector<id<MTLTexture> _Nullable> textures) {
+            auto stated = Recorder::pass({.name = kernel}, whole, std::move(textures), {{3U, sums}}, domain.region(whole, whole.width));
+            stated.grid = grid;
+            stated.arguments.push_back({.slot = 0U, .value = measure});
+            return stated;
+        };
+        auto counting = pass("material_pieces_counted",
+            MTLSizeMake(whole.height, 1U, 1U),
+            {made.texture(Formed_map::pieces), map_at(field.relief), borrowed(domain.bounds.positions), borrowed(domain.bounds.charts), borrowed(domain.bounds.slots)});
+        counting.weight = whole.width;
+        recorder.enqueue(environment.supply(std::move(counting), nil));
+        recorder.enqueue(pass("material_pieces_averaged", MTLSizeMake(side, side, 1U), {means}));
+        return means;
+    };
     std::ranges::for_each(survey.fields, [&](Relief_field& field) {
         const auto opening = [&] {
             const auto search = search_of(requests, field);
             return requests.opens && std::is_eq(search.radius <=> search_of(requests.search).radius) ? sky : opened(search);
         };
-        field.map = field.shelters ? opening() : measured({.curvature = {.radius = field.radius}}, imaging_relief_role_curvature);
+        field.map = field.pieces ? averaged(field) : field.shelters ? opening() : measured({.curvature = {.radius = field.radius}}, imaging_relief_role_curvature);
     });
 
     // --- [MATTER]

@@ -151,35 +151,38 @@ auto varies_inside_a_piece(Surface_field kind, std::span<const std::byte> record
     switch (kind) {
     case Surface_field::material_reading:
         return !whole();
-    case Surface_field::material_shelter:
-    case Surface_field::material_curvature:
     case Surface_field::material_facing:
     case Surface_field::material_edge:
         return true;
     case Surface_field::material_setting:
         return got<material_setting>(record).quantity == material_setting_quantity_light;
     case Surface_field::material_identity:
+    case Surface_field::material_shelter:
+    case Surface_field::material_curvature:
     case Surface_field::material_piece_side:
     case Surface_field::material_patches:
     case Surface_field::material_vine_reading:
     case Surface_field::material_wheel_paths:
+    case Surface_field::material_lift_joints:
         return false;
     }
     __builtin_verbose_trap("fields", "a field that reads a surface is of a kind no case names");
 }
 
+auto united(const std::vector<std::uint32_t>& held, const std::vector<std::uint32_t>& more) -> std::vector<std::uint32_t> {
+    std::vector<std::uint32_t> both{};
+    std::ranges::set_union(held, more, std::back_inserter(both));
+    return both;
+}
+
 auto merged(const Surface_reads& one, const Surface_reads& other) -> Surface_reads {
-    const auto united = [](const std::vector<std::uint32_t>& held, const std::vector<std::uint32_t>& more) static {
-        std::vector<std::uint32_t> both{};
-        std::ranges::set_union(held, more, std::back_inserter(both));
-        return both;
-    };
     return {
         .reader = one.reader != 0U ? one.reader : other.reader,
         .uneven = one.uneven != 0U ? one.uneven : other.uneven,
         .following = one.following || other.following,
         .named = united(one.named, other.named),
         .measured = united(one.measured, other.measured),
+        .once = united(one.once, other.once),
     };
 }
 
@@ -210,7 +213,15 @@ auto reads_of(std::span<const Surface_reads> earlier, const field_node& node) ->
     };
     const Surface_reads itself{.uneven = kind && varies_inside_a_piece(*kind, record) ? number : 0U, .measured = std::vector<std::uint32_t>(measures ? 1U : 0U, number)};
     const auto own = std::ranges::fold_left(borrowed(type.members, type.member_count), itself, member);
-    return std::ranges::fold_left(controls_of(node), own, [&](const Surface_reads& held, const field_control& control) { return merged(held, earlier[control.field - 1U]); });
+    const auto followed = [&](const Surface_reads& held, const field_control& control) {
+        const auto lays = [&](const field_member& laid) { return laid.kind == field_member_kind_laid && control.rows == 0U && control.offset - laid.offset < laid.size; };
+        const bool once = control.reach != field_reach_texel || std::ranges::any_of(borrowed(type.members, type.member_count), lays);
+        auto read = earlier[control.field - 1U];
+        read.following = read.following || (once && read.reader != 0U);
+        read.once = once ? read.measured : read.once;
+        return merged(held, read);
+    };
+    return std::ranges::fold_left(controls_of(node), own, followed);
 }
 
 auto reads_of(std::span<const field_node> fields) -> std::vector<Surface_reads> {
@@ -299,6 +310,7 @@ struct Planner {
         plan.evaluations.insert(plan.evaluations.end(), open == plan.evaluations.end() ? 1U : 0U, wanted);
         auto& results = plan.evaluations[place].results;
         plan.evaluations[place].measured = united(plan.evaluations[place].measured, read.measured);
+        plan.evaluations[place].once = united(plan.evaluations[place].once, control.reach != field_reach_texel ? read.measured : read.once);
         results.insert(results.end(), std::ranges::contains(results, control.field) ? 0U : 1U, control.field);
         return {.field = control.field, .evaluation = place, .result = static_cast<std::size_t>(std::ranges::find(results, control.field) - results.begin()) + 1U, .lane = control.lane};
     }

@@ -24,11 +24,11 @@ extension SurfaceField {
     public static func property(_ property: material_property, of surface: Material? = nil) -> Self { Self(material_reading(property: property, surface: 0), off: surface, at: \.surface) }
 
     public static func shelter(within radius: Float, of surface: Material? = nil) -> Self {
-        Self(material_shelter(map: .init(), radius: radius, surface: 0), off: surface, at: \.surface)
+        Self(material_shelter(map: .init(), pieces: .init(), radius: radius, surface: 0), off: surface, at: \.surface)
     }
 
     public static func curvature(over radius: Float, of surface: Material? = nil) -> Self {
-        Self(material_curvature(map: .init(), radius: radius, surface: 0), off: surface, at: \.surface)
+        Self(material_curvature(map: .init(), pieces: .init(), radius: radius, surface: 0), off: surface, at: \.surface)
     }
 
     public static func facing(lean: Float = 0, heading: Float = 0, of surface: Material? = nil) -> Self {
