@@ -98,7 +98,7 @@ public sealed record SurfaceAtlas([property: Range(double.Epsilon, double.MaxVal
     private IO<Option<Point2d[]>> Unwrapped(Mesh part, int[] faces)
         => (from piece in Scopes.Acquired(Calls.Of(() => Meshed(faces.Select(face => part.Faces[face]).SelectMany(static face => Seq(face.A, face.B, face.C)), part.Vertices.Point3dAt).Mesh))
             from accepted in use(() => new MeshUnwrapper([piece])).Bind(unwrapper => IO.lift(() => unwrapper.Unwrap(MeshUnwrapMethod.ARAP)))
-            select Conversions.Present(accepted && piece.Faces.Count == faces.Length && piece.TextureCoordinates.Count == piece.Vertices.Count, piece).Bind(static made => {
+            select Conversions.Present(accepted && piece.Faces.Count == faces.Length && piece.TextureCoordinates.Count == piece.Vertices.Count, piece).Bind(made => {
                 Point3d[] points = made.Vertices.ToPoint3dArray();
                 int[] vertices = [.. made.Faces.SelectMany(static face => Seq(face.A, face.B, face.C))];
                 Point2d[] corners = [.. vertices.Select(vertex => new Point2d(made.TextureCoordinates[vertex].X, made.TextureCoordinates[vertex].Y))];
