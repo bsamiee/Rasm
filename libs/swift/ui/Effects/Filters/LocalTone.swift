@@ -51,8 +51,11 @@ internal import SwiftUI
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let surround = details.map { detail in frame.points(detail.width) }.max() ?? 0
+        let side = max(Double(min(frame.bounds.width, frame.bounds.height)), Double(frame.context.pixelLength))
         let record = imaging_nearby_tone(tone: tone(), radius: Float(surround), gain: details.first?.gain ?? 0)
-        return EffectDraw(record, reach: .square(record.held.radius), spread: .zero, dithers: true, refusal: haze == nil ? nil : .textureInputs)
+        return EffectDraw(
+            record, reach: .square(record.held.radius), spread: .zero, dithers: true, refusal: haze == nil ? nil : .textureInputs,
+            refusals: unsafe imaging_tone_by_area.refusals(of: frame.points(area) / side, at: \.area))
     }
 
     // --- [TEXTURES]
@@ -69,7 +72,10 @@ internal import SwiftUI
             let veil = try distances.flatMap { distances throws(RenderingError) in try haze?.depth?.veil(from: distances, over: input, of: textures, in: frame, into: &graph) }
             let measures = [imaging_local_tone_role.depth: veil == nil ? distances : nil, .veil: veil?.texture].compactMapValues(\.self)
             return (veil?.passes ?? []) + [
-                .plan(tone.plan(of: input, gains: gains, area: min(max(share(area), 0), 1), density: haze?.depth?.density ?? 0, measuresAir: haze?.air == nil, reading: measures, into: output))
+                .plan(
+                    tone.plan(
+                        of: input, gains: gains, area: unsafe imaging_tone_by_area.held(share(area), at: \.area), density: haze?.depth?.density ?? 0, measuresAir: haze?.air == nil,
+                        reading: measures, into: output))
             ]
         }
     }

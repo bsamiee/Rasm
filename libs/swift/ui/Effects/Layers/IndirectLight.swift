@@ -26,8 +26,10 @@ public import Rendering
         var light = light(in: frame, over: 1)
         let held = light.held
         let (reads, levels) = (frame.reads(), held.levels == 0 ? 2 : Int(held.levels))
-        let rays = max(1, min(1 << (2 * levels), reads / 4, Int(effect_indirect_light_ray_limit)))
-        let steps = min(Float(reads / rays), Float(effect_indirect_light_step_limit), (held.reach / Float(held.spacing)).rounded(.up))
+        let directions: Int = min(1 << (2 * levels), reads / 4)
+        let rays: Float = effect_indirect_light.held(Float(directions), at: \.rays)
+        let affordable: Float = (Float(reads) / rays).rounded(.down)
+        let steps: Float = effect_indirect_light.held(min(affordable, (held.reach / Float(held.spacing)).rounded(.up)), at: \.steps)
         (light.rays, light.steps) = (UInt32(rays), UInt32(steps))
         return EffectDraw(light, reach: .square(held.reach))
     }

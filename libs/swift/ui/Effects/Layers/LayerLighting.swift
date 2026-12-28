@@ -204,7 +204,7 @@ internal import simd
         let scene = EffectFrame(size: stage ?? frame.bounds.size, context: frame.context)
         let lit = lamps.lazy.filter { lamp in lamp.intensity > 0 }.prefix(Int(effect_layer_most_lamps)).map { lamp in lamp.record(in: scene) }
         let light = effect_layer_light(
-            room: room.record(in: frame.context), surroundings: SIMD2(room.surroundings.unit, Float(max(scene.points(room.reach), 0))), origin: SIMD2(Float(origin.x), Float(origin.y)), white: white,
+            room: room.record(in: frame.context), surroundings: SIMD2(room.surroundings.unit, Float(scene.points(room.reach))), origin: SIMD2(Float(origin.x), Float(origin.y)), white: white,
             lamps: 0)
         return (light, Array(lit))
     }

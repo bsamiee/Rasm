@@ -50,8 +50,8 @@ extension RecordParameter: Decodable {
         let scalar: String = try row.decode(forKey: .scalar, default: "")
         try self.init(
             name: row.decode(forKey: .path), title: row.decode(forKey: .title), meaning: row.decode(forKey: .meaning, default: ""), subject: row.decodeIfPresent(String.self, forKey: .subject),
-            kind: row.decode(forKey: .kind), unit: parameter_unit(rawValue: unit), code: row.decode(forKey: .code, default: "1"), isWhole: scalar.contains("int"), isSeed: row.contains(.seed), limits: limits,
-            usual: number(.usualLeast, else: limits.lowerBound)...number(.usualMost, else: limits.upperBound), cases: row.decode(forKey: .cases, default: []))
+            kind: row.decode(forKey: .kind), unit: parameter_unit(rawValue: unit), code: row.decode(forKey: .code, default: "1"), isWhole: scalar.contains("int"), isSeed: row.contains(.seed),
+            limits: limits, usual: number(.usualLeast, else: limits.lowerBound)...number(.usualMost, else: limits.upperBound), cases: row.decode(forKey: .cases, default: []))
     }
 
     internal static func listed(by record: any ListedRecord.Type) -> [String: Self] {
@@ -121,6 +121,10 @@ extension ListedRecord where Self: BitwiseCopyable {
 
     public static func refusals(of number: some BinaryFloatingPoint, at member: KeyPath<Self, some FieldNumber>) -> [RenderingError.Refusal] {
         [parameter(member).flatMap { parameter in parameter.refusal(of: Double(number), at: "\(String(describing: Self.self)).\(parameter.name)") }].compactMap(\.self)
+    }
+
+    public static func held<Number: BinaryFloatingPoint>(_ number: Number, at member: KeyPath<Self, some FieldNumber>) -> Number {
+        parameter(member).map { parameter in min(max(number, Number(parameter.limits.lowerBound)), Number(parameter.limits.upperBound)) } ?? number
     }
 
     private var answered: (held: Self, refusals: [RenderingError.Refusal]) {

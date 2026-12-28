@@ -100,7 +100,7 @@ public struct Warp: DrawnEffect {
 
     private func sampled(in frame: EffectFrame) -> imaging_warp_sampling {
         let edges = edges ?? steps.first?.edges ?? .mirrored
-        let moments = exposure.shutter.seconds > 0 || exposure.shutter.readout != .zero ? min(max(1, exposure.moments), Int(imaging_warp_most_moments)) : 1
+        let moments = exposure.shutter.seconds > 0 || exposure.shutter.readout != .zero ? imaging_warp_sampling.held(Double(exposure.moments), at: \.moments) : 1
         return imaging_warp_sampling(
             softened: .init(handle: 0), sampling: sampling, reach: 3, softness: 0, overshoot: 0.75, across: edges.across, down: edges.down, share: 1, fields: 0, feather: Float(edges.feather),
             dispersion: fringe.dispersion, axis: fringe.axis.vector, fringe: fringe.amount, fringe_power: fringe.power, sides: sides, taps: taps, shutter: exposure.shutter,
@@ -149,7 +149,7 @@ public struct Warp: DrawnEffect {
             let unread: [RenderingError.Refusal] = (step as? UnreadEffect)?.refusals(in: frame) ?? []
             return step.maps(in: frame).flatMap(\.refusals) + unread
         }
-        return draw(in: frame).refusals + stated
+        return draw(in: frame).refusals + stated + imaging_warp_sampling.refusals(of: Double(exposure.moments), at: \.moments)
     }
 
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
@@ -202,7 +202,9 @@ extension Warp: Codable {
 
     public init(from decoder: any Decoder) throws(any Error) {
         let (stated, parts) = (try decoder.container(keyedBy: CodingKeys.self), DesignParts.effects(decoder.userInfo))
-        let listed: [any WarpStep] = try stated.decode([JSONValue].self, forKey: .steps).map { step in step.effect(by: parts, else: "moves no place of a picture, so a warp takes no step from it") { unread in unread } }
+        let listed: [any WarpStep] = try stated.decode([JSONValue].self, forKey: .steps).map { step in
+            step.effect(by: parts, else: "moves no place of a picture, so a warp takes no step from it") { unread in unread }
+        }
         self.init { listed }
         share = try stated.decode(forKey: .share, default: share)
         edges = try stated.decodeIfPresent(Edges.self, forKey: .edges)

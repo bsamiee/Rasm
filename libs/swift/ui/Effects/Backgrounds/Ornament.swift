@@ -122,7 +122,7 @@ extension Ornament {
             return field_touch(place: .init(x: place.x, y: place.y, z: 0), began: Float(pulse.time - frame.context.time), ended: .infinity, strength: pulse.strength)
         }
         let spreading = unsafe field_touches(
-            touches: .init(), basis: .site, clock: 0, speed: tilesPerSecond * side, wavelength: 0, attack: max(attack, 0), decay: max(decay, 0.0001), fading: 0, glow: 0,
+            touches: .init(), basis: .site, clock: 0, speed: tilesPerSecond * side, wavelength: 0, attack: attack, decay: decay, fading: 0, glow: 0,
             facets: UInt32(clamping: facets), reserved: 0)
         let rings = unsafe Field(spreading, .rows(touches, at: \.touches), .field(.value(0), at: \.clock))
         return Following(rings, at: [.init(0, resting), .init(1, 1 + resting)], blend: .linear)

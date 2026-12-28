@@ -163,7 +163,9 @@ internal import simd
         let runs = try textures.session.resources(of: Self.self, for: (scene.width, scene.height, origin.x, origin.y), in: graph) { _ in TimedStream() }
         let interval = runs.interval(to: frame.context.time, in: &graph)
         let motion = try motion(over: textures, in: frame, into: &graph)
-        return record.plan(of: scene, along: motion, share: share, hold: Float(max(0, hold)), interval: Float(interval), from: origin, into: picture, moves: moves, stream: runs.stream)
+        return record.plan(
+            of: scene, along: motion, share: share, hold: unsafe imaging_sort.held(Float(hold), at: \.hold), interval: Float(interval), from: origin, into: picture, moves: moves,
+            stream: runs.stream)
     }
 
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { try reach(of: draws(in: frame), in: frame) + window }

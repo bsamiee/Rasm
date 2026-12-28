@@ -58,8 +58,8 @@ public import SwiftUI
         let context = frame.context
         let edge = outline.edge(in: frame)
         let path = WipePath(course, in: frame)
-        let width = max(0, frame.points(width)) / 2
-        let margin = path.length > 0 ? width / path.length : 0
+        let width = frame.points(width) / 2
+        let margin = path.length > 0 ? effect_front.held(width, at: \.width) / path.length : 0
         let reached =
             switch (pace, path.isPlain) {
             case _ where share >= 1: 2.0

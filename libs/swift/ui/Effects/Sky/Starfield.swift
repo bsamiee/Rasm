@@ -198,10 +198,10 @@ internal import simd
         expectedCount.map { count in
             let aspect = Double(max(size.width, size.height) / max(min(size.width, size.height), .leastNormalMagnitude))
             let strata = (4 - exp2(2 - 2 * Double(stars.effectiveLevels))) / 3
-            let layers = min(max(stars.layers, 1), Int(shading_scatter_layers))
+            let layers = Int(shading_scatter_settings.held(Double(max(stars.layers, 1)), at: \.layers))
             let recession = max(1, stars.recession)
             let depth = (0..<layers).reduce(0.0) { total, layer in total + pow(recession, Double(2 * layer)) }
-            let held = min(max(stars.density.value, 0), 1) * strata * depth * aspect / (stars.effectiveSpacing * stars.effectiveSpacing)
+            let held = shading_scatter_settings.held(stars.density.value, at: \.density) * strata * depth * aspect / (stars.effectiveSpacing * stars.effectiveSpacing)
             let share = Double(max(0, count)) / held
             var fitted = stars
             fitted.density.value *= share.isFinite ? min(share, 1) : 1
