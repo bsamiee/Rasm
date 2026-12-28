@@ -79,7 +79,7 @@ public static class ViewportPreview {
 
         public IO<ViewportRef> Present(SolutionReport solution, RhinoDoc model, ViewportTarget target, TimeProvider clock, NodaTime.Duration timeout)
             => from valid in IO.lift(() => Fault.Unless(timeout > NodaTime.Duration.Zero, RhinoReason.OutOfRange, timeout))
-               from accepted in IO.lift(solution.Valid)
+               from accepted in IO.lift(solution.Valid())
                from view in Viewports.Resolve(model, target)
                from drawn in Drawn(clock, document, accepted.Id, model, view, timeout.ToTimeSpan())
                select view;

@@ -265,7 +265,7 @@ public sealed class PortTests {
                 Assert.Equal([0, 2], report.Messages.Where(static row => row.Message.Level is MessageLevel.Warning)
                     .Select(static row => int.Parse(row.Message.Info, CultureInfo.InvariantCulture)));
             })
-            from valid in IO.lift(report.Valid)
+            from valid in IO.lift(report.Valid())
             select unit).Bracket());
 
     [Fact]

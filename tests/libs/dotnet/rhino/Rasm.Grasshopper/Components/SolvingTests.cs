@@ -106,7 +106,7 @@ public sealed class SolvingTests(Fixtures fixtures) {
                 Message error = Assert.Single(graph.Component.State.Data.Messages.Errors);
                 Assert.Contains(RhinoReason.Mismatched.Message, error.Text, StringComparison.Ordinal);
                 Assert.True(graph.Component.Parameters.Output(0).State.Data.Tree() is null or { ItemCount: 0 });
-                _ = Expect.FailedReason(report.Valid, RhinoReason.Unfinished);
+                _ = Expect.FailedReason(report.Valid(), RhinoReason.Unfinished);
             })
             select unit).Bracket());
 

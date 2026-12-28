@@ -245,7 +245,7 @@ public sealed class DocumentsTests {
         static async Task<double> EvaluateAsync(Document document, double value) {
             (Map<string, ITree> outputs, SolutionReport report) = await RhinoHost.RunAsync(
                 DocumentSolutions.Evaluate(document, Map<string, ITree>((nameof(Listen), Garden.TreeFromList([value])))));
-            _ = report.Valid.ThrowIfFail();
+            _ = report.Valid().ThrowIfFail();
             return Assert.IsType<double>(Assert.Single(outputs[nameof(Shout)].AllItems));
         }
     }

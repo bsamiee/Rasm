@@ -123,7 +123,7 @@ public sealed class ComponentTests {
             select (solved, Definition.Output<int>(graph.Component).NonNullItems.ToArray())).Bracket());
         Assert.Equal([-5, -11], values);
         Assert.Contains(nameof(Frame), Assert.Single(report.Messages, static row => row.Message.Level is MessageLevel.Error).Message.Text, StringComparison.Ordinal);
-        _ = Expect.FailedReason(report.Valid, RhinoReason.Unfinished);
+        _ = Expect.FailedReason(report.Valid(), RhinoReason.Unfinished);
     }
 
     [Fact]
@@ -160,7 +160,7 @@ public sealed class ComponentTests {
                 new DocumentEdit.Assign(other.Parameters.Input(1), Garden.TreeFromList([73d])))
             from solved in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             from observed in IO.lift(() => {
-                Fault<RhinoReason> error = Expect.FailedReason(solved.Valid, RhinoReason.Unfinished);
+                Fault<RhinoReason> error = Expect.FailedReason(solved.Valid(), RhinoReason.Unfinished);
                 Assert.Equal((graph.Component.State.CurrentId, SolutionPhase.Completed), error.Subject);
                 Assert.Equal(new[] { graph.Component.InstanceId, other.InstanceId }.Order(), solved.Messages
                     .Where(static row => row.Message.Level is MessageLevel.Error).Select(static row => row.Object.InstanceId).Order());
