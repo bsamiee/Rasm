@@ -321,7 +321,7 @@ auto answered(oidn::DeviceRef& device) -> std::expected<void, Failure> {
 constexpr auto advanced = [](void* _Nullable context, double done) static noexcept -> bool {
     const auto& progress = *static_cast<const Progress*>(context);
     std::ranges::for_each(borrowed(progress.share), [&](double& share) { std::atomic_ref<double>{share}.store(progress.done + progress.span * done, std::memory_order_relaxed); });
-    return !stopped(progress.cancelled);
+    return !stopped(borrowed(progress.cancelled));
 };
 
 // --- [REQUESTS]
@@ -333,7 +333,7 @@ auto accepted(const denoising_request& request, id<MTLDevice> device) -> std::ex
     const id<MTLTexture> output = request.output;
     const bool beauty = request.kind == denoising_kind_beauty;
     const bool known = request.kind <= denoising_kind_normal && request.quality <= denoising_quality_high && request.encoding <= denoising_encoding_srgb && request.guides <= denoising_guides_clean;
-    return stopped(request.cancelled)
+    return stopped(borrowed(request.cancelled))
                ? failure(Cause::cancelled, "the caller stopped the work")
                : valid(
                      {{.holds = image != nil, .reason = "a request needs an image"},
