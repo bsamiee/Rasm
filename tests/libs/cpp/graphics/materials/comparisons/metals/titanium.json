@@ -5,9 +5,22 @@
         "width": 0.28,
         "formed": [
             { "stage": "material_alloy", "base": "titanium" },
-            { "stage": "material_metal_finish", "base": "hand_rub", "tool": { "grit": { "grooves": { "width": 0.00013, "length": 0.023, "density": 0.35, "orientation_spread": 1.55, "curvature_spread": 21 } } }, "roughness": 0.35, "loss": 0.22, "rebound": 0.32, "mottle": 0.3, "mottle_size": 0.012 },
-            { "stage": "material_tarnish", "base": "passive_titanium" },
-            { "chain": "handling_marks" }
+            {
+                "stage": "material_metal_finish",
+                "base": "hand_rub",
+                "tool": { "grit": { "mesh": 0, "grooves": { "width": 0.000097, "depth": -0.000007, "length": 0.014, "density": 0.21, "orientation_spread": 1.54, "curvature_spread": 29 } }, "lay": { "spot": 0.045, "pitch": 0.018, "sweep": 0 } },
+                "roughness": 0.35,
+                "loss": 0.22,
+                "rebound": 0.32,
+                "mottle": 0.37,
+                "mottle_size": 0.018,
+                "waves": [
+                    { "amplitude": 0.00081, "wavelength": 0.024, "stretch": 1 },
+                    { "amplitude": 0.00038, "wavelength": 0.012, "stretch": 1.07 },
+                    { "amplitude": 0.00008, "wavelength": 0.004, "stretch": 1.08 }
+                ]
+            },
+            { "stage": "material_tarnish", "base": "passive_titanium", "size": 0.042, "spread": 0.12 }
         ]
     },
     {
