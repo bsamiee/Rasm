@@ -548,7 +548,7 @@ template <typename Resolved>
         const float rest = 1.0F - distance * inverse;
         const bool inside = wide * rest * rest > distance;
         const float carried = inside ? distance / wide : rest * rest;
-        const float rate = inside ? 1.0F / wide : -2.0F * inverse * rest;
+        const float rate = inside ? 0.0F : -2.0F * inverse * rest;
         const float bend = inside ? 0.0F : 2.0F * inverse * inverse;
         const float3 along = frame.axes * float3(facing.y, -facing.x, 0.0F);
         const float3 push = wide * (near.wall.pole + along * (cracks.motion.slip * safe_div(1.0F, metal::length(facing.xy))));
