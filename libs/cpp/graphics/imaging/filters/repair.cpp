@@ -180,12 +180,7 @@ auto planned(const Picture_repair& settings, const scheduling_request& request) 
             plan.supplied(imaging_repair_role_first), plan.supplied(imaging_repair_role_second), plan.supplied(imaging_repair_role_first_motion), plan.supplied(imaging_repair_role_second_motion)
         };
         const auto searched = [&] {
-            constexpr Repair_donor beside{
-                .motion = {.across = {1.0F, 0.0F}, .down = {0.0F, 1.0F}, .span = 1.0F, .moment = 0.0F, .confident = 1U, .fit = picture_fit_stretched},
-                .seconds = 1.0F,
-                .offset = {0.0F, 0.0F},
-                .evidence = repair_evidence_copied
-            };
+            const Repair_donor beside{.motion = motion_field_displacement(1.0F), .seconds = 1.0F, .offset = {0.0F, 0.0F}, .evidence = repair_evidence_copied};
             const auto [places, across_hole] = plan.holds(imaging_repair_role_places)
                                                    ? Found{.places = plan.supplied(imaging_repair_role_places), .reach = around(1U)}
                                                    : found_places(plan, settings, spread_out(plan, alone, picture, holes, differences, settings.widest), differences);
