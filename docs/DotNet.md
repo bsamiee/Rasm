@@ -26,13 +26,13 @@ Files of the .NET workspace and the change each owns:
 |  [16]   | `.config/dotnet/ConsumerItems.targets`                     | Items a package adds to each project that installs it                      |
 |  [17]   | `Compiler Types` in root targets                           | `closed` and `union` types on frameworks older than `ToolTargetFramework`  |
 |  [18]   | `.config/licenses/sixlabors.lic`                           | ImageSharp license `Rasm.Imaging` names in its project file                |
-|  [19]   | `libs/dotnet/Directory.Build.props`                        | Packability, tags, `NativeSources`, row of `InterfaceLibrary`, `messages/` |
+|  [19]   | `libs/dotnet/Directory.Build.props`                        | Packability, tags, `NativeSources`, rows of both libraries, `messages/`     |
 |  [20]   | `libs/dotnet/Directory.Build.targets`                      | macOS as the platform of a library that binds `InterfaceLibrary`           |
 |  [21]   | `libs/dotnet/graphics/Directory.Build.props`               | Embedded metallib, image records two packages bind                         |
 |  [22]   | `libs/dotnet/graphics/Directory.Build.targets`             | `FetchedResource` downloads                                                |
 |  [23]   | `libs/dotnet/rhino/Directory.Build.props`                  | `RhinoHost`, the Rhino C library, its headers and renamed declarations     |
 |  [24]   | `libs/dotnet/rhino/Directory.Build.targets`                | Exact versions among the packages that bind the Rhino C library            |
-|  [25]   | `products/apps/rhino/Directory.Build.{props,targets}`      | Plug-ins: `.rhp`, publishable, macOS, toolbar imports, Yak folder          |
+|  [25]   | `products/apps/rhino/Directory.Build.{props,targets}`      | Plug-ins: `.rhp`, publishable, license, macOS, toolbars, Yak folder        |
 |  [26]   | `products/developer/roslyn/taraz/Directory.Build.*`        | Roslyn props, packability, linked engine, rule pages, package folders      |
 |  [27]   | `tests/Directory.Build.{props,targets}`                    | Kind from name, Rhino host from folder, runner packages, launch, Verify    |
 |  [28]   | `tests/benchmarks/dotnet/Directory.Build.props`            | Portable PDBs, settings of projects BenchmarkDotNet generates              |
@@ -178,12 +178,12 @@ Contracts the shared MSBuild files and `MsbuildAnalyzer` read:
 |  [02]   | `PlugInId`                                            | GUID of a Rhino plug-in, which selects the plug-in layout and Yak manifest  |
 |  [03]   | `EmbedMetalLibrary` with `MetalSource`, `MetalHeader` | Metal library compiled, embedded, checked by `AnalyzeMetal`                 |
 |  [04]   | `SupportedPlatforms`                                  | Systems a project runs on, with a `SupportedOSPlatform` attribute each      |
-|  [05]   | `InterfaceLibrary`                                    | C library a package ships, its `NativeLibrary` row, platform and metallib   |
-|  [06]   | `NativeLibrary` (`NxImplicitDependency`)              | Library a build copies and packs, and the C++ project holding it            |
+|  [05]   | `InterfaceLibrary`, `PortableLibrary`                 | C library a package ships, built for macOS alone or for every system        |
+|  [06]   | `NativeLibrary` (`NxImplicitDependency`, `Portable`)  | Library a build copies and packs, its C++ project, and its systems          |
 |  [07]   | `NativeAsset`                                         | File to copy or pack for a runtime identifier and native preset             |
 |  [08]   | `BindingHeader`, `BindingRemap`                       | ClangSharp binding sets by `MethodClassName`, with `Access` and `Presets`   |
 |  [09]   | `FetchedResource` (`Sha256`)                          | URL a graphics library embeds, downloaded once and verified                 |
-|  [10]   | `NxImplicitDependency`                                | Implicit edge to a project (root targets derive it from `NativeLibrary`)    |
+|  [10]   | `NxImplicitDependency` (`Configuration`)              | Implicit edge to a project, built in the configuration it names             |
 |  [11]   | `NxOutput`                                            | Generated file a build supplies to consumers from outside its output folder |
 |  [12]   | `NxRuntimeInput`                                      | Command with output joining task hashes (`clang++ -dumpversion`)            |
 |  [13]   | `NxEnvironmentInput`                                  | Environment variable joining task hashes                                    |
@@ -266,7 +266,8 @@ Settings in force that depart from SDK defaults, root props meaning `Directory.B
 
 Facts the files cannot show:
 - `.globalconfig` keeps that exact name, which gives it global level 100 over package configs (`Rasm.RhinoCommon.globalconfig`)
-- Debug and Release .NET load one optimized native library with its dSYM, and `xcode-asan` is the only other native preset
+- Debug and Release .NET load one optimized native library, from preset `xcode` with its dSYM on macOS and from `release` elsewhere
+- `xcode-asan` is the only other native preset
 - `BC0203` stays a suggestion, as it reads one build alone and reports properties `pack` and Nx read
 - `BC0103` stays a suggestion, as keys hold every environment variable evaluation reads
 - `tests/benchmarks/dotnet` sets `DebugType` `portable` in place of embedded PDBs
@@ -472,7 +473,10 @@ Release projects state `Version` in their project file and are packable or publi
 - NuGet imports packages by dependency, then ID, so a packed file reads properties of an unrelated package in items and targets alone
 - `Rasm.Metal` packs the ClangSharp and consumer item targets, resolver, digest script, and `metal.cfg` its build files read
 - Projects compiling shaders with C headers of their own need `clang++` and the patched `ClangSharpPInvokeGenerator` on `PATH`, and those binding a native library `cmake` too
-- Packable projects place each `NativeLibrary` file under `runtimes/<rid>/native/` and refuse a runtime identifier foreign to the host
+- Packable projects place each `NativeLibrary` file under `runtimes/<rid>/native/` and stop when the file of one system is missing
+- `Portable` libraries pack for `osx-arm64`, `linux-x64`, `win-arm64` and `win-x64`
+- The packing machine reads its own library from the preset’s folder, and the others from `.artifacts/cmake/<rid>/<C++ project>/`, where the release job puts them
+- Packages holding a macOS library pack on a Mac, as no release job hands that library over
 - `defaultPushSource` selects `nuget.org` in `NuGet.config`. NuGet reads `NUGET_API_KEY` from [Trusted Publishing](Workflows.md#021-publishers)
 - Restores outside this workspace need the Forge feed beside nuget.org, as every library depends on the patched `LanguageExt.Core` it holds
 - Rhino packages restore from nuget.org once McNeel publishes a build of the line `RhinoSdkLine` names, and from the Forge feed until then
@@ -516,10 +520,10 @@ Add a Rhino plug-in:
 2. Add `icons/mark.svg` for its icons, then add the project to `Workspace.slnx` and write its lock as for a library
 
 Add a native library:
-1. Name the C library in `InterfaceLibrary`. Set `EmbedMetalLibrary` to `false` in a graphics package whose library has no metallib
+1. Name the C library in `PortableLibrary` where it builds on every system, else in `InterfaceLibrary`. Set `EmbedMetalLibrary` to `false` in a graphics package whose `InterfaceLibrary` has no metallib
 2. Add `BindingHeader` rows for headers ClangSharp binds, from `$(NativeSources)`, the `libs/cpp` folder of the same category
 3. Set `LibraryPath` on the set holding functions, and add `BindingRemap` rows for renamed declarations
-4. Add a `NativeLibrary` row with `NxImplicitDependency` for each further library another C++ project holds in its folder
+4. Add a `NativeLibrary` row for each further library, and `NxImplicitDependency` where its C++ project has another name
 5. Give callers a record with typed units and fill the native one from it. State `Access="Public"` on a set callers hand to native code of their own or read in bulk
 6. Run `nx build <project>`, which builds the native project first through `NxImplicitDependency`
 
