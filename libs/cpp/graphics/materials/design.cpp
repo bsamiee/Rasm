@@ -115,7 +115,7 @@ auto nested(std::span<const std::string> steps, glz::generic value) -> glz::gene
 
 auto found(const glz::generic& root [[clang::lifetimebound]], std::span<const std::string> steps) -> std::optional<const glz::generic&> {
     return std::ranges::fold_left(steps, std::optional<const glz::generic&>{root}, [](std::optional<const glz::generic&> held, const std::string& token) static {
-        return held.and_then([&](const glz::generic& value) -> std::optional<const glz::generic&> {
+        return held.and_then([&](const glz::generic& value [[clang::lifetimebound]]) -> std::optional<const glz::generic&> {
             const auto* const rows = value.get_if<glz::generic::array_t>();
             const auto listed = [&] {
                 const auto named = std::ranges::find_if(*rows, [&](const glz::generic& row) { return text_in(row, "name") == token; });
@@ -138,7 +138,9 @@ auto by_number(const glz::generic& root, std::span<const std::string> steps) -> 
 
 auto by_name(const glz::generic& root, std::span<const std::string> steps) -> std::vector<std::string> {
     return std::views::indices(steps.size()) | std::views::transform([&](std::size_t index) {
-        const std::string name{found(root, steps.first(index + 1U)).transform([](const glz::generic& row) static { return text_in(row, "name"); }).value_or(std::string_view{})};
+        const std::string name{
+            found(root, steps.first(index + 1U)).transform([](const glz::generic& row [[clang::lifetimebound]]) static { return text_in(row, "name"); }).value_or(std::string_view{})
+        };
         return index_of(steps[index]) && is_name(name) ? name : steps[index];
     }) | std::ranges::to<std::vector>();
 }
@@ -713,7 +715,8 @@ auto retold(const glz::generic& value, std::optional<const glz::generic&> one, s
         return held.and_then([&](const glz::generic& row [[clang::lifetimebound]]) { return found(row, std::span{&token, 1UZ}); });
     };
     const auto told = [](std::optional<const glz::generic&> held) static {
-        return held.transform([](const glz::generic& row) static { return row.is_string() ? std::string_view{row.get_string()} : text_in(row, "field"); }).value_or(std::string_view{});
+        return held.transform([](const glz::generic& row [[clang::lifetimebound]]) static { return row.is_string() ? std::string_view{row.get_string()} : text_in(row, "field"); })
+            .value_or(std::string_view{});
     };
     return value.data.visit(Overloaded{
         [&](const std::string& held) { return glz::generic(std::string_view{held == before && told(one) == before && told(other) == after ? after : held}); },
@@ -874,7 +877,7 @@ struct Editor {
         const auto surface = surface_names();
         const auto taken = [&](const char* key, std::uint32_t number) -> std::optional<glz::generic> {
             const auto name = surface(number);
-            const auto kept = held.and_then([&](const glz::generic& row) { return member(row, key); }).transform([](const glz::generic& row) static { return row; });
+            const auto kept = held.and_then([&](const glz::generic& row [[clang::lifetimebound]]) { return member(row, key); }).transform([](const glz::generic& row) static { return row; });
             return number == 0U ? std::nullopt : name.empty() ? kept : text_json(name);
         };
         return importer(surface).step(given, place).and_then([&](const Step& step) {
