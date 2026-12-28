@@ -213,11 +213,11 @@ public sealed record DocumentStamp(HashMap<Guid, ObjectFingerprint> Objects, Has
 }
 
 internal sealed record SceneRefresh(HashSet<Guid> Objects, bool Rescan, bool Scene, bool BoundsChanged) {
-    public static SceneRefresh Empty { get; } = new([], Rescan: false, Scene: false, BoundsChanged: false);
-    public static SceneRefresh Full { get; } = new([], Rescan: true, Scene: true, BoundsChanged: true);
-    public static SceneRefresh SceneOnly { get; } = new([], Rescan: false, Scene: true, BoundsChanged: false);
+    internal static SceneRefresh Empty { get; } = new([], Rescan: false, Scene: false, BoundsChanged: false);
+    internal static SceneRefresh Full { get; } = new([], Rescan: true, Scene: true, BoundsChanged: true);
+    internal static SceneRefresh SceneOnly { get; } = new([], Rescan: false, Scene: true, BoundsChanged: false);
 
-    public SceneRefresh Include(SceneRefresh next)
+    internal SceneRefresh Include(SceneRefresh next)
         => Rescan || next.Rescan
             ? Full
             : new(Objects.Union(next.Objects), Rescan: false, Scene: Scene || next.Scene, BoundsChanged: BoundsChanged || next.BoundsChanged);

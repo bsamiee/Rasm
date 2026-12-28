@@ -64,7 +64,7 @@ public sealed record ArchiveAddress(FilePath Path, bool ReadOnly = false) : Stor
             .Map(StoreInterpreter (model) => new ArchiveInterpreter(now, Path, model, ReadOnly));
 }
 
-internal sealed class ArchiveInterpreter : UserTextInterpreter {
+file sealed class ArchiveInterpreter : UserTextInterpreter {
     private readonly AsyncSemaphore _access = new(1);
     private bool _changed;
     private readonly FilePath _path;

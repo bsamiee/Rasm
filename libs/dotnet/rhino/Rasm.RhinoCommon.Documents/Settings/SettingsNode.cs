@@ -21,8 +21,6 @@ namespace Rasm.RhinoCommon.Documents.Settings;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal delegate bool SettingRead<T>(SettingValue entry, bool isDefault, out T? value);
-
 internal sealed record SettingAccess<T>(
     Type NativeType, Func<SettingValue, bool, Fin<Option<T>>> Read,
     Action<SettingValue, bool, T> Write, Action<PersistentSettings, string, Func<T, bool>> Guard) where T : notnull {
@@ -36,42 +34,42 @@ internal sealed record SettingAccess<T>(
             : Option<T>.None;
 }
 
-internal closed record SettingsRoot {
-    public sealed record ApplicationNode : SettingsRoot;
-
-    public sealed record PlugInNode(Guid Id) : SettingsRoot;
-
-    public sealed record CommandNode(Command Command) : SettingsRoot;
-
-    public sealed record WindowPositionNode(Guid Id) : SettingsRoot;
-
-    public sealed record SkinNode(Skin Skin) : SettingsRoot;
-
-    internal Fin<PersistentSettings> Settings
-        => this switch {
-            ApplicationNode => PersistentSettings.RhinoAppSettings,
-            PlugInNode { Id: var id } => Conversions.Present(id).ToFin(Fault.Of(RhinoReason.Invalid, this)).Map(PersistentSettings.FromPlugInId),
-            CommandNode { Command: var command } => Conversions.Required(command.Settings, subject: this),
-            WindowPositionNode => Owner.ToFin(Fault.Of(RhinoReason.Missing, this)).Bind(plugIn => Conversions.Required(plugIn.WindowPositionSettings, subject: this)),
-            SkinNode { Skin: var skin } => Conversions.Required(skin.Settings, subject: this),
-        };
-
-    internal Option<PlugIn> Owner
-        => this switch {
-            ApplicationNode => Optional(PlugIn.Find(RhinoApp.CurrentRhinoId)),
-            PlugInNode plugIn => Optional(PlugIn.Find(plugIn.Id)),
-            WindowPositionNode window => Optional(PlugIn.Find(window.Id)),
-            CommandNode { Command: var command } => Optional(command.PlugIn),
-            SkinNode => None,
-        };
-}
-
 public sealed record SettingsNode : StoreAddress, IConfigurationSource {
+    private closed record SettingsRoot {
+        public sealed record ApplicationNode : SettingsRoot;
+
+        public sealed record PlugInNode(Guid Id) : SettingsRoot;
+
+        public sealed record CommandNode(Command Command) : SettingsRoot;
+
+        public sealed record WindowPositionNode(Guid Id) : SettingsRoot;
+
+        public sealed record SkinNode(Skin Skin) : SettingsRoot;
+
+        internal Fin<PersistentSettings> Settings
+            => this switch {
+                ApplicationNode => PersistentSettings.RhinoAppSettings,
+                PlugInNode { Id: var id } => Conversions.Present(id).ToFin(Fault.Of(RhinoReason.Invalid, this)).Map(PersistentSettings.FromPlugInId),
+                CommandNode { Command: var command } => Conversions.Required(command.Settings, subject: this),
+                WindowPositionNode => Owner.ToFin(Fault.Of(RhinoReason.Missing, this)).Bind(plugIn => Conversions.Required(plugIn.WindowPositionSettings, subject: this)),
+                SkinNode { Skin: var skin } => Conversions.Required(skin.Settings, subject: this),
+            };
+
+        internal Option<PlugIn> Owner
+            => this switch {
+                ApplicationNode => Optional(PlugIn.Find(RhinoApp.CurrentRhinoId)),
+                PlugInNode plugIn => Optional(PlugIn.Find(plugIn.Id)),
+                WindowPositionNode window => Optional(PlugIn.Find(window.Id)),
+                CommandNode { Command: var command } => Optional(command.PlugIn),
+                SkinNode => None,
+            };
+    }
+
     internal const char ScopeSeparator = '/';
 
-    internal SettingsNode(SettingsRoot root) => Root = root;
+    private SettingsNode(SettingsRoot root) => Root = root;
 
-    internal SettingsRoot Root { get; }
+    private SettingsRoot Root { get; }
 
     public Seq<string> Path { get; private init; }
 
@@ -208,7 +206,7 @@ public sealed record SettingsNode : StoreAddress, IConfigurationSource {
         };
 }
 
-internal sealed class SettingsConfigurationProvider : ConfigurationProvider, IDisposable {
+file sealed class SettingsConfigurationProvider : ConfigurationProvider, IDisposable {
     private readonly EnvIO _scope = EnvIO.New(token: CancellationToken.None);
     private readonly SettingsNode _node;
 
@@ -225,16 +223,16 @@ internal sealed class SettingsConfigurationProvider : ConfigurationProvider, IDi
             HashMap<EqStringOrdinalIgnoreCase, string, string?>().AddOrUpdateRange(found.ToSeq().Bind(static settings => Rows(settings, []))),
             StringComparer.OrdinalIgnoreCase)).OnMainThread.Run(_scope);
 
-    public void Dispose() => _scope.Dispose();
-
     private static Seq<(string Key, string? Value)> Rows(PersistentSettings settings, Seq<string> path)
         => toSeq(settings.Keys)
             .Choose(key => settings.TryGetString(key, out string value) ? Some((Key: ConfigurationPath.Combine(path.Add(key)), Value: (string?)value)) : None)
             + toSeq(settings.ChildKeys).Choose(key => Conversions.Present(settings.TryGetChild(key, out PersistentSettings child), (Key: key, Child: child)))
                 .Bind(row => Rows(row.Child, path.Add(row.Key)));
+
+    public void Dispose() => _scope.Dispose();
 }
 
-internal sealed class SettingsInterpreter(IO<Instant> now, SettingsNode address, Option<HostEvent<Unit>> changed) : StoreInterpreter(now) {
+file sealed class SettingsInterpreter(IO<Instant> now, SettingsNode address, Option<HostEvent<Unit>> changed) : StoreInterpreter(now) {
     private static readonly UTF8Encoding s_utf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     protected override StoreCapabilities Capabilities
@@ -275,7 +273,9 @@ internal sealed class SettingsInterpreter(IO<Instant> now, SettingsNode address,
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class SettingAccess {
+file static class SettingAccess {
+    private delegate bool SettingRead<T>(SettingValue entry, bool isDefault, out T? value);
+
     private static readonly SettingAccess<string> s_text = Native<string>(
         static (entry, rest, out value) => entry.TryGetString(rest, out value),
         static (entry, rest, value, rule) => entry.SetString(rest, value, rule, setChangedFlag: !rest));
