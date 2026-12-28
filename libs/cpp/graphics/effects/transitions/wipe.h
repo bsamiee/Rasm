@@ -174,9 +174,9 @@ struct Wipe_field {
             const float parted = level == 0U ? 1.0F : metal::smoothstep(forked(level), forked(level + 1U), radius);
             const auto grown = [&] {
                 const metal::float3x2 own(channel(spokes, first, level), channel(spokes, first + 1.0F, level), channel(spokes, first + 2.0F, level));
-                const auto apart = [&](const int side) {
-                    const int parent = metal::clamp(int(metal::floor(0.5F * (first + float(side))) - parents), 0, 2);
-                    const float2 line = metal::mix(held.channels[parent], own[side], parted);
+                const auto apart = [&](const int way) {
+                    const int parent = metal::clamp(int(metal::floor(0.5F * (first + float(way))) - parents), 0, 2);
+                    const float2 line = metal::mix(held.channels[parent], own[way], parted);
                     return metal::abs((turn - line.x) * math_tau * radius - line.y) * spokes / finest;
                 };
                 return Forks{metal::min(held.nearest, metal::min3(apart(0), apart(1), apart(2))), own};

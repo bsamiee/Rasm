@@ -255,12 +255,9 @@ auto planned(const effect_transition& transition, const scheduling_request& requ
         Plan plan{request, effect_transition_role_picture};
         const auto drawn = sheet(transition, request);
         const auto image = plan.picture(scheduling_format_any);
-        const auto states = [&](std::uint32_t role) {
-            return role == effect_transition_role_motion ? scene.motion.span != 0.0F : role == effect_transition_role_returning ? scene.returning.span != 0.0F : true;
-        };
         Reads reads{
             .resources = std::views::iota(std::uint32_t{effect_transition_role_first}, std::uint32_t{effect_transition_role_shards}) | std::views::transform([&](std::uint32_t role) {
-                return states(role) ? plan.supplied(role, image) : Resource::none;
+                return plan.supplied(role, image);
             }) | std::ranges::to<std::vector>(),
             .records = drawn.records
         };
