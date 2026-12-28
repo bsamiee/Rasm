@@ -132,7 +132,7 @@ class Units(Process, frozen=True, kw_only=True):
         row = courses.at(point["Y"])
         heading = math("GREATER_THAN", order.header_courses, 0.0) * (row % math("MAXIMUM", order.header_courses, 1.0) < 0.5)
         stretchers = mix(heading, math("ROUND", order.stretchers), 0.0)
-        headed = math("MAXIMUM", heading, order.headed)
+        headed = math("MAXIMUM", stretchers < 0.5, order.headed)
         period = stretchers * 2.0 + headed
         climbed = row - math("FLOOR", row / order.header_courses)
         start = mix(heading, climbed * order.advance * 2.0, 0.5) * half

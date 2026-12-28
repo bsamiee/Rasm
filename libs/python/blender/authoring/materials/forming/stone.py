@@ -100,7 +100,7 @@ class Banded(Process, frozen=True, kw_only=True):
         contact = bed + ((high - depth) < (depth - low))
         filmed = WhiteNoise(noise_dimensions="4D").node(combine_xyz(contact, 5.0), seed) < partings.share
         separation = abs(math("MINIMUM", depth - low, high - depth) + teeth * (filmed > 0.0))
-        film = math("EXPONENT", (separation / partings.thickness) ** 2.0 * -1.0) * filmed
+        film = fading(separation, partings.thickness, power=2.0) * filmed
 
         solid, soft = self.solid, marks["Green"] + film * (1.0 - marks["Green"])
         body = Substance.of(partings.color, 0.85, ior=solid.ior).over(Substance.of(mix(shade, self.dark, self.pale), solid.roughness, ior=solid.ior), film)

@@ -4,14 +4,20 @@ from collections.abc import Callable, Iterable, Iterator
 from functools import reduce
 from itertools import accumulate
 from math import e, pi, sqrt
-from typing import Annotated
+from typing import Annotated, Final
 
 import bpy
 import msgspec
 
 from rasm.nodes.expressions.textures import MapRange, Noise, Voronoi, WhiteNoise
 from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, Input, math, mix, positive, vector_math
+from rasm.nodes.interfaces.controls import controls, replace_controls
 from rasm.nodes.interfaces.sockets import Fixed
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+LENGTHS: Final = frozenset({bpy.types.NodeSocketFloatDistance, bpy.types.NodeSocketVectorTranslation})
+"""Sockets that hold a length, which Blender shows and reads in units of the scene."""
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -263,6 +269,13 @@ class Fragment(msgspec.Struct, frozen=True, kw_only=True):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
+
+def in_meters[R: msgspec.Struct](record: R, meters_per_unit: Input[float], /) -> R:
+    """The same record with the lengths its sockets hold taken from units of the scene to meters."""
+    held = ((key, part.value) for key, part in controls(record) if part.socket is not None and part.socket.refined in LENGTHS)
+    return replace_controls(record, {key: value * meters_per_unit for key, value in held if isinstance(value, Expr)})
+
+
 # --- [NOISE]
 
 
@@ -384,9 +397,9 @@ def cracked(
 
 
 def profile(value: Input[float], transition: tuple[Input[float], Input[float]], /) -> Expr:
-    """Remaps a range to zero to one with zero slope at either end."""
+    """Remaps a range to zero to one with zero slope at either end, a range of no width being a step, where Map Range answers 0 on both sides."""
     lower, upper = transition
-    return MapRange(interpolation_type="SMOOTHERSTEP", from_min=lower, from_max=upper).node(value)
+    return MapRange(interpolation_type="SMOOTHERSTEP", from_min=lower, from_max=math("MAXIMUM", upper, math("ADD", lower, 1e-6))).node(value)
 
 
 def resolved(footprint_m: Input[float], pitch_m: Input[float], /) -> Expr:
@@ -394,9 +407,14 @@ def resolved(footprint_m: Input[float], pitch_m: Input[float], /) -> Expr:
     return 1.0 - profile(footprint_m, (pitch_m * 0.35, pitch_m))
 
 
-def fading(distance: Input[float], reach: Input[float], /) -> Expr:
-    """What is left of 1 after a distance or a time, a third of it at the reach, all of it before the start and none past a reach of 0."""
-    return math("EXPONENT", positive(distance) / math("MAXIMUM", reach, 1e-9) * -1.0)
+def fading(distance: Input[float], reach: Input[float], /, *, power: float = 1.0) -> Expr:
+    """What is left of 1 after a distance or a time, a third of it at the reach, all of it before the start and none past a reach of 0. A power above 1 holds on longer and then falls faster."""
+    return math("EXPONENT", (positive(distance) / math("MAXIMUM", reach, 1e-9)) ** power * -1.0)
+
+
+def notch(distance: Input[float], width: Input[float], /) -> Expr:
+    """Depth of a V of a width at a distance from its middle, 1 there and 0 from its sides outward, and nothing at a width of 0."""
+    return positive(1.0 - distance * 2.0 / math("MAXIMUM", width, 1e-9))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

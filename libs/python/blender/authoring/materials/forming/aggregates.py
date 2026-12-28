@@ -7,10 +7,11 @@ from typing import Annotated, override
 import bpy
 import msgspec
 
-from rasm.materials.forming.fields import Amount, Coverage, cracked, fading, Length, packed, Population, profile, Relief, Share, Stretch, Variation, Years
+from rasm.materials.forming.fields import Amount, Coverage, cracked, fading, Length, notch, packed, Population, profile, Relief, Share, Stretch, Variation, Years
 from rasm.materials.forming.processes import Coating, Layer, number, Process, Solid, SurfaceState
 from rasm.materials.surfaces.inputs import Color
-from rasm.nodes.expressions.values import combine_transform, combine_xyz, Expr, Input, math, mix, positive, vector_math
+from rasm.nodes.expressions.values import clamp, combine_transform, combine_xyz, Expr, Input, math, mix, positive, transform_direction, vector_math
+from rasm.nodes.expressions.zones import repeat_zone
 from rasm.nodes.geometry.fields import object_geometry, POSITION, self_object_transform, shader_attribute
 from rasm.nodes.groups.definitions import node_group
 from rasm.nodes.interfaces.sockets import Fixed
@@ -130,9 +131,9 @@ class Fractures(Process, frozen=True, kw_only=True):
 
         def deepened(state: tuple[Expr, Expr], crack: tuple[Expr, Expr, Expr], /) -> tuple[Expr, Expr]:
             (groove, dirt), (distance, opened, size) = state, crack
-            half = size * self.aperture * 0.5
-            cut = positive(1.0 - distance / half) * opened * size * self.depth
-            return math("MAXIMUM", groove, cut), math("MAXIMUM", dirt, fading(distance - half, self.soaking) * opened * size)
+            width = size * self.aperture
+            cut = notch(distance, width) * opened * size * self.depth
+            return math("MAXIMUM", groove, cut), math("MAXIMUM", dirt, fading(distance - width * 0.5, self.soaking) * opened * size)
 
         drawn = shader_attribute(self.attribute, bpy.types.NodeSocketVector) if self.attribute else vector_math("ADD", self.traces, (0.0, 0.0, 0.0))
         traced = ((lane, lane > 0.0, generation) for generation, lane in enumerate((drawn["X"], drawn["Y"], drawn["Z"])))
@@ -177,6 +178,9 @@ def trace_distances(
     secondary: Annotated[Input, bpy.types.NodeSocketObject, msgspec.Meta(description="Curves of the next ones")] = None,
     tertiary: Annotated[Input, bpy.types.NodeSocketObject, msgspec.Meta(description="Curves of the finest ones")] = None,
     reach: Annotated[Length, msgspec.Meta(description="Farthest distance kept", extra={"usual": (0.005, 0.1)})] = 0.02,
+    spacing: Annotated[
+        Length, msgspec.Meta(description="Edge the mesh is divided to beside a curve, a quarter of a crack's width or less. 0 leaves it as it is", extra={"usual": (0.0001, 0.005)})
+    ] = 0.0005,
     sheet: Annotated[int | Expr, bpy.types.NodeSocketInt, msgspec.Meta(description="Number of the sheet a point lies on, where folds of a mesh come near each other")] = 0,
     trace_sheet: Annotated[int | Expr, bpy.types.NodeSocketInt, msgspec.Meta(description="Number of the sheet a curve was drawn on")] = 0,
     attribute: Annotated[Input, bpy.types.NodeSocketString, msgspec.Meta(description="Name a Fractures process reads the distances by")] = "drawn_cracks",
@@ -184,20 +188,41 @@ def trace_distances(
 ) -> Expr:
     """Stores the distance in meters from every point of a mesh to three sets of curves, as one vector attribute.
 
-    The mesh needs points about as close together as the cracks are wide.
+    Faces divide where a curve is nearer than they are wide, those beside it down to Spacing. They share
+    no edge with the wider ones around them, so a storm belongs before this modifier.
 
     Returns:
         The mesh with the attribute, 0 standing for a set without curves.
     """
-    place = self_object_transform() @ POSITION
+    frame, geometries = self_object_transform(), bpy.types.NodeSocketGeometry
+    wires = tuple(Expr.of(bpy.types.GeometryNodeCurveToMesh, object_geometry(drawn, combine_transform()), socket="Mesh", socket_type=geometries) for drawn in (primary, secondary, tertiary))
 
-    def distance(drawn: Input, /) -> Expr:
-        wire = Expr.of(bpy.types.GeometryNodeCurveToMesh, object_geometry(drawn, combine_transform()), socket="Mesh", socket_type=bpy.types.NodeSocketGeometry)
-        nearest = Expr.of(bpy.types.GeometryNodeProximity, wire, trace_sheet, place, sheet, target_element="EDGES")
-        held = math("MINIMUM", math("MAXIMUM", nearest.at("Distance", bpy.types.NodeSocketFloat) * meters_per_unit, 0.000001), reach)
+    def near(wire: Expr, /) -> Expr:
+        return Expr.of(bpy.types.GeometryNodeProximity, wire, trace_sheet, frame @ POSITION, sheet, target_element="EDGES")
+
+    # --- [DIVISION]
+
+    end = Expr.of(bpy.types.GeometryNodeInputMeshEdgeVertices, socket="Position 1", socket_type=bpy.types.NodeSocketVector)
+    edge = vector_math("LENGTH", transform_direction(end - end.at("Position 2", bpy.types.NodeSocketVector), frame))
+    breadth, traced = Expr.of(bpy.types.GeometryNodeFieldOnDomain, edge, domain="EDGE"), near(Expr.of(bpy.types.GeometryNodeJoinGeometry, wires))
+    broad = traced.at("Is Valid", bpy.types.NodeSocketBool) * (breadth > math("MAXIMUM", spacing, traced.at("Distance", bpy.types.NodeSocketFloat)))
+
+    def divided(_step: Expr, held: Expr, /) -> Expr:
+        parts = Expr.of(bpy.types.GeometryNodeSeparateGeometry, held, broad, domain="FACE", socket="Selection", socket_type=geometries)
+        faces = Expr.of(bpy.types.GeometryNodeSeparateComponents, parts, socket="Mesh", socket_type=geometries)
+        return Expr.of(bpy.types.GeometryNodeJoinGeometry, (parts.at("Inverted", geometries), Expr.of(bpy.types.GeometryNodeSubdivideMesh, faces, 1)))
+
+    halvings = math("LOGARITHM", Expr.of(bpy.types.GeometryNodeAttributeStatistic, geometry, None, breadth, socket="Max", domain="FACE") / spacing, 2.0)
+    fine = repeat_zone(Expr.of(bpy.types.FunctionNodeFloatToInt, clamp(halvings, 0.0, 16.0), rounding_mode="CEILING"), geometry, divided)
+
+    # --- [DISTANCES]
+
+    def distance(wire: Expr, /) -> Expr:
+        nearest = near(wire)
+        held = math("MAXIMUM", math("MINIMUM", nearest.at("Distance", bpy.types.NodeSocketFloat), reach) * meters_per_unit, 0.000001)
         return held * nearest.at("Is Valid", bpy.types.NodeSocketBool)
 
-    return Expr.of(bpy.types.GeometryNodeStoreNamedAttribute, geometry, None, attribute, combine_xyz(*map(distance, (primary, secondary, tertiary))))
+    return Expr.of(bpy.types.GeometryNodeStoreNamedAttribute, fine, None, attribute, combine_xyz(*map(distance, wires)))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

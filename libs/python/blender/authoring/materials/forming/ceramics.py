@@ -6,7 +6,7 @@ from typing import Annotated, override
 
 import msgspec
 
-from rasm.materials.forming.fields import allotted, Amount, Coverage, deviate, Length, likened, Offset, Population, profile, Relief, ruggedness, Share, Strokes, Temperature, Variation
+from rasm.materials.forming.fields import allotted, Amount, Coverage, deviate, Length, likened, notch, Offset, Population, profile, Relief, ruggedness, Share, Strokes, Temperature, Variation
 from rasm.materials.forming.processes import Layer, number, Process, Substance, SurfaceState
 from rasm.materials.surfaces.inputs import Color, Ior
 from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, Input, math, mix, positive, vector_math
@@ -45,14 +45,14 @@ class Forming(Process, frozen=True, kw_only=True):
         folds, tool = self.creases, self.marks
         bent = stock + combine_xyz(y=ruggedness(stock, folds.distance * 2.0, seed=seed + 1.0, octaves=2.0) * folds.distance * 0.5)
         lines = abs(ruggedness(bent / combine_xyz(folds.stretch, 1.0, 1.0), folds.distance, 0.45, seed=seed + 2.0, octaves=3.0)) * folds.distance * 0.3
-        crease = positive(1.0 - lines * 2.0 / folds.width) ** 1.5 * folds.place.over(stock, seed + 3.0) * folds.depth
+        crease = notch(lines, folds.width) ** 1.5 * folds.place.over(stock, seed + 3.0) * folds.depth
 
         scored = reduce(lambda total, stroke: total + stroke.pressure * mix(stroke.marks["Red"], 0.3, 1.0), tool.drawn(stock, seed + 4.0), number(0.0)) * tool.depth
 
         dried = held.draw(seed, 5.0)
         across = vector_math("DOT_PRODUCT", held.within, combine_xyz(math("COSINE", dried["Green"] * tau), math("SINE", dried["Green"] * tau)))
         split = abs(across + ruggedness(stock, 0.03, 0.6, seed=seed + 6.0) * 0.004)
-        gash = positive(1.0 - split * 2.0 / self.gape) * (dried["Red"] < self.cracked) * self.gape * 3.0
+        gash = notch(split, self.gape) * (dried["Red"] < self.cracked) * self.gape * 3.0
 
         pit, grain = self.pits.size, self.sand.size
         lost, sunk, _ = self.pits.cover(stock, seed + 7.0, pit * 0.1)

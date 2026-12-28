@@ -56,7 +56,7 @@ class Growth(Process, frozen=True, kw_only=True):
 class Erosion(Process, frozen=True, kw_only=True):
     """Washes films off and wears soft matter back faster than hard, most at an arris and least in a hollow."""
 
-    depth: Annotated[Length, msgspec.Meta(description="Depth the softest open face loses in a century", extra={"usual": (0.0, 0.01)})] = 0.002
+    depth: Annotated[Length, msgspec.Meta(description="Depth the softest open face loses in a century", extra={"usual": (0.0, 0.04)})] = 0.008
     age: Annotated[Years, msgspec.Meta(description="Time in the open")] = 50.0
     exposure: Annotated[Share, msgspec.Meta(description="Share of the rain that arrives. Link a baked Rain of Surroundings to shelter a wall")] = 1.0
     arris: Annotated[Share, msgspec.Meta(description="Extra loss along an edge")] = 0.6
@@ -66,10 +66,10 @@ class Erosion(Process, frozen=True, kw_only=True):
     @override
     def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
         """Takes depth by hardness, so mortar recedes behind brick and a skin holds until it is breached."""
-        soft, chance = positive(1.0 - held.hardness) ** 3.0 * 4.0, positive(1.0 + self.unevenness.at(held.stock, seed))
+        soft, chance = positive(1.0 - held.hardness) ** 3.0, positive(1.0 + self.unevenness.at(held.stock, seed))
         open_face = (held.arris(self.reach) * self.arris + 1.0) * fading(held.hollow, self.reach)
         lost = soft * chance * open_face * (held.years(self.age) / 100.0) * self.depth * self.exposure
-        return held.carved(lost, self.unevenness.wavelength, deviation=self.depth * 0.2)
+        return held.carved(lost, self.unevenness.wavelength, deviation=self.depth * 0.05)
 
 
 class Leaks(Process, frozen=True, kw_only=True):
@@ -104,7 +104,7 @@ class Leaks(Process, frozen=True, kw_only=True):
         def run(back: float, /) -> Expr:
             marks, chance = (draws(combine_xyz(lane, cell - back), seed + stream) for stream in (0.0, 1.0))
             below = mix(eave, (lifted - (cell - back) - marks["Green"]) * reach, self.drop)
-            half = below * self.spreading + mix(marks["Blue"], 0.4, 1.0) * self.width
+            half = math("MAXIMUM", below * self.spreading + mix(marks["Blue"], 0.4, 1.0) * self.width, 1e-6)
             aside = (wandered / self.spacing - lane - mix(marks["Red"], 0.3, 0.7)) * self.spacing / half
             section = positive(1.0 - aside**4.0) * mix(self.rim, 1.0, aside * aside)
             started = (chance["Red"] < self.share) * profile(below, (0.0, self.width))

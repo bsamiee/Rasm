@@ -12,7 +12,7 @@ from typing import Annotated, get_type_hints, override, Self, TypeGuard
 import bpy
 import msgspec
 
-from rasm.materials.forming.fields import Amount, Angle, Direction, draws, fading, Length, Offset, Place, profile, Relief, resolved, Share, Variation, Years
+from rasm.materials.forming.fields import Amount, Angle, Direction, draws, fading, in_meters, Length, Offset, Place, profile, Relief, resolved, Share, Variation, Years
 from rasm.materials.surfaces.inputs import Color, Ior
 from rasm.materials.surfaces.normals import shading_vector, uv_frame
 from rasm.nodes.expressions.conditions import menu_switches
@@ -93,7 +93,7 @@ class Layer(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def opacity(self) -> Expr:
         """Share of what lies beneath that the layer hides."""
-        return (1.0 - self.clear) * (1.0 - math("EXPONENT", -self.thickness / self.hiding))
+        return (1.0 - self.clear) * (1.0 - fading(self.thickness, self.hiding))
 
     @property
     def transmittance(self) -> Expr:
@@ -411,8 +411,9 @@ class Process(msgspec.Struct, frozen=True, kw_only=True):
     """One process, its fields the controls of its node.
 
     Called with a surface it places the process's node group, and returns the surface it leaves.
-    Any control takes a value or an expression, and in the shader editor any link. A saved material
-    finds the next release of a process by the names of its module and class.
+    Any control takes a value or an expression, and in the shader editor any link. A length in a node is
+    in units of the scene, as Blender shows it, and `formed` reads it in meters. A saved material finds
+    the next release of a process by the names of its module and class.
     """
 
     seed: Annotated[Input[float], msgspec.Meta(description="Draw of everything the process leaves to chance")] = 0.0
@@ -439,7 +440,8 @@ class _Body:
         self.__signature__ = Signature((Parameter("surface", Parameter.POSITIONAL_ONLY, default=None), *(Parameter(name, Parameter.KEYWORD_ONLY, default=getattr(self.plain, name)) for name in names)))
 
     def __call__(self, surface: Expr | None, /, **controls: object) -> Mapping[str, Input]:
-        held, process = SurfaceState.entered(surface), msgspec.structs.replace(self.plain, **controls)
+        held, stated = SurfaceState.entered(surface), msgspec.structs.replace(self.plain, **controls)
+        process = in_meters(stated, stated.meters_per_unit if isinstance(stated, Stock) else held.meters_per_unit)
         return process.formed(held, held.object + process.seed).bundle
 
 

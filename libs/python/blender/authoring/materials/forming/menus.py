@@ -26,7 +26,7 @@ from rasm.materials.forming.placement import crack_along, displace, place_proces
 from rasm.materials.forming.processes import Process, summary
 from rasm.materials.forming.recipes import PROCESSES, RECIPES
 from rasm.nodes.groups.definitions import GroupFunction
-from rasm.records.faults import combined, Outcome, present
+from rasm.records.faults import combined, Fault, Outcome, present
 from rasm.records.fields import Identifier
 from rasm.records.names import label
 
@@ -43,7 +43,7 @@ class ReliefChoice(bpy.types.PropertyGroup):
     spacing: Annotated[
         float,
         bpy.props.FloatProperty(
-            name="Spacing", description="Longest edge of the divided mesh, 0 keeps relief in the shading alone", min=0.0, soft_max=0.02, default=0.002, subtype="DISTANCE", precision=5
+            name="Spacing", description="Longest edge of the divided mesh in millimeters, 0 keeps relief in the shading alone", min=0.0, soft_max=20.0, default=2.0, subtype="DISTANCE_CAMERA"
         ),
     ]
 
@@ -62,7 +62,20 @@ class StepChoice(bpy.types.PropertyGroup):
 class NameChoice(bpy.types.PropertyGroup):
     """Property the objects keep their own values under."""
 
-    name: Annotated[str, bpy.props.StringProperty(name="Property", description="Custom property of each object. Controls varied under one name follow one property. Empty names it after the control")]
+    name: Annotated[
+        str,
+        bpy.props.StringProperty(
+            name="Property", description="Custom property of each object. Controls varied under one name follow one property. Empty names it after the control", options={"SKIP_SAVE"}
+        ),
+    ]
+
+
+class AttributeChoice(bpy.types.PropertyGroup):
+    """Name on the mesh that a modifier and a material share."""
+
+    name: Annotated[
+        str, bpy.props.StringProperty(name="Attribute", description="Name it is kept under on the mesh, for the material to read. Empty takes one nothing on the object uses", options={"SKIP_SAVE"})
+    ]
 
 
 class ProcessMenu(msgspec.Struct, frozen=True, kw_only=True):
@@ -119,7 +132,11 @@ class ProcessMenu(msgspec.Struct, frozen=True, kw_only=True):
         @Operator.of(key=f"update_{self.key}", label="Update Processes", condition=_SHADER_EDITOR, icon="FILE_REFRESH")
         def update(call: Call) -> Outcome[OperatorResult]:
             """Moves the processes of the tree on screen to their current release, every value and link kept."""
-            return _shown(call.context, "space_data.edit_tree", bpy.types.NodeTree).bind(lambda tree: update_processes(tree, self.processes)).map(lambda _: Finished())
+            return (
+                _shown(call.context, "space_data.edit_tree", bpy.types.NodeTree)
+                .bind(lambda tree: update_processes(tree, self.processes, meters_per_unit=length_scale(call.context.scene)))
+                .map(lambda _: Finished())
+            )
 
         materials = (("materials", Button(OperatorCall(start, {"recipe": key}), text=label(key))) for key in self.recipes)
         processes = ((trade, Button(OperatorCall(place, {"process": f"{trade}_{name}"}), text=label(name))) for trade, group in self.processes.items() for name in group)
@@ -169,22 +186,29 @@ def vary_control_by_object(call: Call[NameChoice]) -> Outcome[OperatorResult]:
 @Operator.of(ReliefChoice, condition=ACTIVE_OBJECT, icon="MOD_DISPLACE")
 def displace_formed_material(call: Call[ReliefChoice]) -> Outcome[OperatorResult]:
     """Moves the mesh of the active object by the relief of its material."""
-    units = length_scale(call.context.scene)
+    units, spacing = length_scale(call.context.scene), call.properties.spacing * 0.001
     worn = combined(_shown(call.context, "active_object", bpy.types.Object), _shown(call.context, "active_object.active_material", bpy.types.Material))
-    return worn.bind(lambda receiver, material: displace(receiver, material, call.properties.spacing * units or None, meters_per_unit=units)).map(lambda _: Finished())
+    return worn.bind(lambda receiver, material: displace(receiver, material, spacing or None, meters_per_unit=units)).map(lambda _: Finished())
 
 
-@Operator.of(condition=ACTIVE_OBJECT, icon="MOD_FLUIDSIM")
-def rain_on_object(call: Call) -> Outcome[OperatorResult]:
+@Operator.of(AttributeChoice, condition=ACTIVE_OBJECT, icon="MOD_FLUIDSIM")
+def rain_on_object(call: Call[AttributeChoice]) -> Outcome[OperatorResult]:
     """Rains on the active object, water and salt running over its mesh, at one moment or as the animation plays."""
-    return _shown(call.context, "active_object", bpy.types.Object).bind(lambda receiver: rain_on(receiver, meters_per_unit=length_scale(call.context.scene))).map(lambda _: Finished())
+    units, name = length_scale(call.context.scene), call.properties.name or None
+    rained = _shown(call.context, "active_object", bpy.types.Object).bind(lambda receiver: rain_on(receiver, attribute=name, meters_per_unit=units))
+    return rained.map(lambda held: Finished(skipped=held[1]))
 
 
-@Operator.of(condition=ACTIVE_OBJECT, icon="MOD_EDGESPLIT")
-def crack_along_curves(call: Call) -> Outcome[OperatorResult]:
-    """Opens the selected curves as cracks in the active object, the first object of curves by name the widest."""
-    drawn = tuple(item for item in call.context.selected_objects if isinstance(item.data, bpy.types.Curve | bpy.types.Curves))
-    return _shown(call.context, "active_object", bpy.types.Object).bind(lambda receiver: crack_along(receiver, drawn, meters_per_unit=length_scale(call.context.scene))).map(lambda _: Finished())
+@Operator.of(AttributeChoice, condition=ACTIVE_OBJECT, icon="MOD_EDGESPLIT")
+def crack_along_curves(call: Call[AttributeChoice]) -> Outcome[OperatorResult]:
+    """Opens the other selected curves as cracks in the active object, the first object of curves by name the widest."""
+    units, name = length_scale(call.context.scene), call.properties.name or None
+
+    def cracked(receiver: bpy.types.Object, /) -> Outcome[tuple[bpy.types.NodesModifier, tuple[Fault, ...]]]:
+        drawn = (item for item in call.context.selected_objects if item != receiver and isinstance(item.data, bpy.types.Curve | bpy.types.Curves))
+        return crack_along(receiver, sorted(drawn, key=lambda item: item.name), attribute=name, meters_per_unit=units)
+
+    return _shown(call.context, "active_object", bpy.types.Object).bind(cracked).map(lambda held: Finished(skipped=held[1]))
 
 
 _EDITS: Final = (

@@ -4,7 +4,7 @@ from typing import Annotated, override
 
 import msgspec
 
-from rasm.materials.forming.fields import Courses, Coverage, deviate, fading, Length, Offset, Place, profile, Relief, ruggedness, Share, Signed
+from rasm.materials.forming.fields import Courses, Coverage, deviate, fading, Length, notch, Offset, Place, profile, Relief, ruggedness, Share, Signed
 from rasm.materials.forming.processes import Process, Substance, SurfaceState
 from rasm.materials.surfaces.inputs import Color
 from rasm.nodes.expressions.textures import WhiteNoise
@@ -34,7 +34,7 @@ class Lifts(Process, frozen=True, kw_only=True):
         above, below = lifts.edge(lift + 1.0) - height, height - lifts.edge(lift)
         batch = deviate(WhiteNoise().node(combine_xyz(lift, seed, 3.0), socket="Value")) * self.tone
         risen = fading(above, self.depth) * self.bleed * (1.0 + ruggedness(held.site, 0.15, 0.6, seed=seed + 1.0) * 0.5)
-        seam = positive(1.0 - math("MINIMUM", above, below) * 2.0 / self.width)
+        seam = notch(math("MINIMUM", above, below), self.width)
         broken = clamp(0.6 + ruggedness(held.site, 0.2, 0.6, seed=seed + 2.0) * 0.5)
         return held.toned(math("EXPONENT", batch + risen)).pressed(seam * seam * broken * self.line * -1.0, self.width)
 
@@ -70,7 +70,7 @@ class WoodGrain(Process, frozen=True, kw_only=True):
         away = combine_xyz((math("FRACT", point["X"] / self.spacing) - 0.5) * self.spacing, point["Y"] - (aside - 0.5) * breadth * 1.6)
         distance = vector_math("LENGTH", away / combine_xyz(1.25, 1.0, 1.0)) + ruggedness(point, self.knot, 0.5, seed=seed + 1.0, octaves=2.0) * size * 0.08
         present = marks < self.knots
-        parted = math("EXPONENT", (distance / (size * 2.4)) ** 2.0 * -1.0) * present * size * 2.2
+        parted = fading(distance, size * 2.4, power=2.0) * present * size * 2.2
 
         years = (math("SQRT", heart * heart + deep * deep) + parted) / self.ring
         uneven = years + ruggedness(combine_xyz(math("FLOOR", years) * 0.37, seed), 1.0, seed=seed + 2.0, octaves=1.0) * 0.12
