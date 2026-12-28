@@ -27,7 +27,7 @@ internal import zlib
                 ? Data.chunk("tEXt", Data(key.utf8) + Data([0]) + Data(value.utf8)) : Data.chunk("iTXt", Data(key.utf8) + Data(count: 5) + Data(value.utf8))
         }
         let parts: [Data] = [Self.signature, .chunk("IHDR", header), isColor ? .chunk("sRGB", Data([0])) : Data(), scale] + texts + [.chunk("IDAT", Data([0x78, 0x9C]))]
-        return parts.reduce(into: Data()) { held, part in held.append(part) }
+        return Data(joining: parts)
     }
 
     fileprivate static let signature = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
@@ -38,7 +38,7 @@ public actor PNGWriter {
     private let file: FileHandle
     private let packing: OutputFilter
     private var above: [UInt8]
-    private var check = unsafe adler32(0, nil, 0)
+    private var check = adler32(0, nil, 0)
     private var lines = 0
 
     public init(_ picture: PNG, to url: URL) throws(RenderingError) {
