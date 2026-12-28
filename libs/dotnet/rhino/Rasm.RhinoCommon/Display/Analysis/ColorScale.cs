@@ -101,7 +101,7 @@ public closed record ColorScale {
             Continuous graded => Graded(graded).Bind(_ => Axis.Over(graded.Values with { Origin = graded.Ends.Low })(Reach.Empty))
                 .Map<Legend>(axis => new Legend.Ramp(new ColorAxis(axis, graded.Ramp))),
             Categorical { Distinct: var distinct } => distinct.Map<Legend>(static rows => new Legend.Swatches(rows.Map(static row =>
-                new Series(new Key.Ordinal(unchecked((uint)row.Code)), row.Label, new Figure.Region()) {
+                new LegendEntry(new Key.Ordinal(unchecked((uint)row.Code)), row.Label) {
                     Color = new ColorValue.Fixed(RhinoTheme.ToUnicolour(row.Color)),
                 }).Strict())),
         };
