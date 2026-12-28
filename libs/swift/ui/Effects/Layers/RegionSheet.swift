@@ -102,7 +102,7 @@ internal struct SheetRows: Sendable {
         groups = stated
         corner = frame.canvas.map { canvas in CGSize(width: frame.bounds.minX - canvas.minX, height: frame.bounds.minY - canvas.minY) } ?? .zero
         openings = unsafe zip(stated, lowered).map { group, layer in unsafe group.opening(around: layer.edge.regions) }
-        bodies = unsafe Data(elements: lowered.map { layer in unsafe layer.record })
+        bodies = unsafe RecordRows(lowered.map { layer in unsafe layer.record }).bytes
         regions = unsafe RowList(lowered.map { layer in unsafe layer.edge.regions })
         sides = unsafe RowList(lowered.map { layer in unsafe layer.edge.sides })
         styles = unsafe RowList(lowered.map { layer in unsafe layer.styles })

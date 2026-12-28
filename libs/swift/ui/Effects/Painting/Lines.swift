@@ -106,7 +106,7 @@ internal import simd
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         EffectDraw(
-            record(), payload: Data(elements: layers), colors: [ink, paper].map { color in color.displayP3(in: frame.context) }, picture: map.map(FieldPicture.image), refusal: failure)
+            record(), payload: RecordRows(layers), colors: [ink, paper].map { color in color.displayP3(in: frame.context) }, picture: map.map(FieldPicture.image), refusal: failure)
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {

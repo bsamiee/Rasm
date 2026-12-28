@@ -152,7 +152,7 @@ extension TransitionFieldGrid {
     }
 }
 
-extension effect_transition_scene { internal var data: Shader.Argument { .data(Data(elements: [self])) } }
+extension effect_transition_scene { internal var data: Shader.Argument { .data(RecordRows([self]).bytes) } }
 
 extension effect_transition {
     fileprivate func waiting(over extent: SIMD2<Float>) -> CGSize? {

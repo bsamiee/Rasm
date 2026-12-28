@@ -17,9 +17,8 @@ internal import SwiftUI
     public var authoredColors: [EffectColor] { [foreground, background] }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let texels = radius.isFinite ? Float(max(0, radius)) : 0
-        let matte = Threshold_matte(
-            at: threshold, softness: softness, foreground: frame.context.perceived(foreground), background: frame.context.perceived(background))
-        return EffectDraw(Edge_matte(matte: matte, reach: texels), reach: .square(texels * Float(frame.context.pixelLength)))
+        let matte = Threshold_matte(at: threshold, softness: softness, foreground: frame.context.perceived(foreground), background: frame.context.perceived(background))
+        let record = Edge_matte(matte: matte, reach: Float(radius))
+        return EffectDraw(record, reach: .square(record.held.reach * Float(frame.context.pixelLength)))
     }
 }

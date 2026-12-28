@@ -46,12 +46,11 @@ public import SwiftUI
         let readout = (motion?.readout ?? .zero) * Float(share)
         return imaging_path_blur(
             travel: .init(x: along.x, y: along.y), center: .init(x: Float(center.x), y: Float(center.y)), zoom: Float(frame.points(zoom) * share), spin: Float(frame.points(spin) * share),
-            order: min(max(order, 0), 8), roundness: min(max(roundness, 0), 1),
+            order: order, roundness: roundness,
             shutter: imaging_shutter(
-                seconds: Float(share) * max(motion?.seconds ?? 0, 0), opening: min(max(opening, 0), 1), closing: min(max(closing, 0), 1), phase: min(max(phase, -0.5), 0.5),
+                seconds: Float(share) * (motion?.seconds ?? 0), opening: opening, closing: closing, phase: phase,
                 readout: .init(x: readout.x, y: readout.y)),
-            reach: motion?.reach.map { Float(frame.points($0)) } ?? .infinity, softness: min(max(softness, 0.2), 16), dispersion: min(max(dispersion, 0), 1),
-            steadiness: min(max(steadiness, 0), 1), edge: edge)
+            reach: motion?.reach.map { Float(frame.points($0)) } ?? .infinity, softness: softness, dispersion: dispersion, steadiness: steadiness, edge: edge)
     }
 
     // --- [VIEWS]
@@ -70,7 +69,7 @@ public import SwiftUI
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         let share = try textures.share(in: frame, into: &graph)
-        let work = imaging_path_blur_work(blur: record(in: frame, share: share.value), motion: motion?.field ?? motion_field(), frame: imaging_blur_frame(frame, of: source))
+        let work = imaging_path_blur_work(blur: record(in: frame, share: share.value), motion: motion?.field ?? motion_field(), frame: imaging_blur_frame(frame, of: source)).held
         try RenderingError.require(motion == nil || textures.picture != nil, .requiredInput)
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
             input, output, _ throws(RenderingError) in [.plan(work.plan(of: input, share: share.picture, motion: motion == nil ? nil : textures.picture, into: output))]
@@ -96,16 +95,21 @@ public import SwiftUI
     public var behind: (any MTLTexture)? = nil
     public var draw: UInt32 = 0
 
+    private func record(behind lens: shading_camera_depth = .init(), over size: CGSize, in frame: EffectFrame) -> imaging_motion_blur {
+        imaging_motion_blur(
+            through: shutter, following: motion_field_displacement(-Float(interval)), depth: lens, discontinuity: discontinuity, reach: Float(frame.points(reach) / Double(min(size.width, size.height))),
+            taps: taps, seed: metal_seed_parameters(seed: 0, draw: draw, stream: "camera-motion-blur"))
+    }
+
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { record(over: frame.bounds.size, in: frame).refusals }
+
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         try textures.destination.requireExtent(of: [depth, moved?.identifiers, behind].compactMap(\.self))
         try RenderingError.require(interval.isFinite && interval > 0, .parameters)
-        let (view, poses) = try Frame_motion(camera, after: previous, covering: source).parted(over: shutter, after: Float(interval))
+        let (view, poses) = try Frame_motion(camera, after: previous, covering: source).parted(over: shutter.held, after: Float(interval))
         let motion = try graph.effectTexture(like: source, format: .rgba16Float, label: "Camera.Motion")
-        let record = imaging_motion_blur(
-            through: shutter, following: motion_field_displacement(-Float(interval)), depth: view.current.depth, discontinuity: max(discontinuity, .ulpOfOne),
-            reach: Float(frame.points(reach) / (Double(min(source.width, source.height)) * Double(frame.context.pixelLength))), taps: taps,
-            seed: metal_seed_parameters(seed: 0, draw: draw, stream: "camera-motion-blur"))
+        let record = record(behind: view.current.depth, over: frame.context.size(of: source), in: frame).held
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
             input, output, _ throws(RenderingError) in
             [

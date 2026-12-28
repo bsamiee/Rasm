@@ -67,8 +67,4 @@ extension Adaptive_sharpen_parameters: SingleImageKernel {
     public init(luminance: SIMD3<Float>, amount: Float = 0.5, radius: Float = 1, contrast: ClosedRange<Float> = 0.2...0.85) {
         self.init(light: .init(luminance), amount: amount, radius: radius, onset: contrast.lowerBound, ceiling: contrast.upperBound)
     }
-
-    public func validate(into _: any MTLTexture) throws(RenderingError) {
-        try RenderingError.require([light.rgb.x, light.rgb.y, light.rgb.z, amount, radius, onset, ceiling].allSatisfy { $0.isFinite && $0 >= 0 }, .parameters)
-    }
 }

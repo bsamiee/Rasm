@@ -56,7 +56,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_blur_opening : 
 // --- [BLURS]
 
 typedef struct SUBJECT(form) imaging_blur {
-    packed_float2 radius PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Reach in points along the axis and across it. Equal for an even blur, 0 on one of them for one direction alone")
+    packed_float2 radius PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Reach in points along the axis and across it. Equal for an even blur, 0 on one of them for one direction alone")
         USUAL(0.0F, 64.0F) LANES("along", "across");
     float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of the axis") USUAL(-3.1415927F, 3.1415927F);
     imaging_blur_opening opening;

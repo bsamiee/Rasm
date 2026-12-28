@@ -55,7 +55,7 @@ public import SwiftUI
         return block.count < head
             ? .unchanged
             : EffectDraw(
-                block.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: effect_lightning_drawing.self) }, payload: Data(block.dropFirst(head)), colors: colors)
+                block.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: effect_lightning_drawing.self) }, payload: RecordRows(bytes: Data(block.dropFirst(head))), colors: colors)
     }
 
     private func block(in size: CGSize, at time: Double) -> [UInt8] {

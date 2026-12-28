@@ -157,7 +157,7 @@ extension Scatter? {
         let pictures = try lowered.pictures.map { picture throws(RenderingError) in try picture.texture(on: device, made: made) }
         let chain = lowered.chain.isEmpty ? Data(count: RecordArena.alignment) : lowered.chain
         let usages = pictures.map { picture in PassResourceUsage(resource: picture, access: .read(stages: .dispatch)) }
-        return [.bytes(Array(lowered.bytes)), .bytes(Array(chain + Data(elements: pictures.map(\.gpuResourceID))), accesses: usages), .value(extent)]
+        return [.bytes(Array(lowered.bytes)), .bytes(Array(chain + RecordRows(pictures.map(\.gpuResourceID)).bytes), accesses: usages), .value(extent)]
     }
 }
 

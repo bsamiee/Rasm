@@ -93,7 +93,7 @@ internal import simd
         let record = imaging_density_picture(
             paint: paint, cover: Float(opacity.unit), matter: density, frame: placed, sun: .init(sun))
         let (ink, shine) = (ColorTable([palette]), ColorTable([glow.map { color in color.sRGB(in: frame.context) }]))
-        return EffectDraw(record, payload: ink.bytes + shine.bytes)
+        return EffectDraw(record, payload: RecordRows(bytes: ink.bytes + shine.bytes))
     }
 }
 

@@ -119,7 +119,7 @@ extension effect_placement {
         }
         var placement = self
         placement.chain = chain.isEmpty ? 0 : UInt32(start)
-        let head = Data(elements: [placement]) + Data(elements: rows)
+        let head = RecordRows([placement]).bytes + RecordRows(rows).bytes
         return parts.reduce(head + Data(count: start - head.count) + chain) { bytes, part in bytes + part.texels }
     }
 }

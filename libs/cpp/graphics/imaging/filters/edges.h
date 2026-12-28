@@ -108,17 +108,17 @@ typedef struct SUBJECT(pattern) imaging_coherent_lines {
 
 typedef struct Edge_matte {
     Threshold_matte matte MEANING("Slope of light at which a texel counts as an edge, where 1 is black to white within the reach, and its two colors");
-    float reach MEANING("Width each way over which the slope is measured, 0 for none");
+    float reach PARAMETER(parameter_unit_pixel, 0.0F, __FLT_MAX__, "Width each way over which the slope is measured, 0 for none") USUAL(0.0F, 8.0F);
 } Edge_matte;
 
 // --- [SHARPNESS]
 
 typedef struct Adaptive_sharpen_parameters {
     Light_weights light MEANING("Shares of the channels in the light whose contrast sets the gain");
-    float amount;
-    float radius MEANING("Pixels to the neighbors compared");
-    float onset MEANING("Contrast at which the gain starts to fall");
-    float ceiling MEANING("Contrast that stays as it is");
+    float amount PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Contrast added where the neighbors differ little, 0 for none") USUAL(0.0F, 1.0F);
+    float radius PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Pixels to the neighbors compared") USUAL(0.5F, 3.0F);
+    float onset PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Contrast at which the gain starts to fall") USUAL(0.0F, 1.0F);
+    float ceiling PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Contrast that stays as it is") USUAL(0.0F, 1.0F);
 } Adaptive_sharpen_parameters;
 
 static_assert(sizeof(imaging_edge_source) == 16U && alignof(imaging_edge_source) == 4U);

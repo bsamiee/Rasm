@@ -53,8 +53,8 @@ public import SwiftUI
             drawn.lamps = lamps.map { lamp in
                 let (place, color) = (lamp.position.point(in: size, following: frame.context.interaction), lamp.tint.sRGB(in: frame.context))
                 var source = imaging_lamp(
-                    at: CGPoint(x: pixels * place.x, y: pixels * place.y), light: max(lamp.intensity, 0) * color.w * SIMD3(color.x, color.y, color.z), radius: max(unit * lamp.radius, 0))
-                source.measured = min(max(lamp.measured, 0), 1)
+                    at: CGPoint(x: pixels * place.x, y: pixels * place.y), light: lamp.intensity * color.w * SIMD3(color.x, color.y, color.z), radius: unit * lamp.radius)
+                source.measured = lamp.measured
                 return source
             }
             drawn.shafts.lamp = drawn.lamps[0]
@@ -70,12 +70,12 @@ public import SwiftUI
             return look.lamps.map { lamp in effect_flare_lamp(flare: flare, lamp: lamp, first: UInt32(first)) }
         }
         return EffectDraw(
-            effect_flare(lamps: UInt32(seen.count)), payload: Data(elements: seen) + Data(elements: flares.flatMap(\.elements)),
+            effect_flare(lamps: UInt32(seen.count)), payload: RecordRows(seen) + RecordRows(flares.flatMap(\.elements)),
             reach: seen.contains { lamp in lamp.lamp.measured > 0 } ? frame.bounds.size : .zero, spread: .zero, dithers: true, refusal: flares.contains(where: \.readsTextures) ? .textureInputs : nil)
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let flares = flares(in: frame, scale: 1 / frame.context.pixelLength)
+        let flares = flares(in: frame, scale: 1 / frame.context.pixelLength).map(\.held)
         return try flares.contains(where: \.readsTextures)
             ? EffectLibrary.filter(Self.self, source: textures.content(), destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
                 input, output, graph throws(RenderingError) in
@@ -94,7 +94,7 @@ extension SurfaceEffect where Self == LensFlare {
         var look = ImageFlare()
         look.flare.lens.pupil = Lens_pupil(blades: 7)
         var star = imaging_flare_element(.star, size: 1, light: SIMD3(repeating: 0.6))
-        (star.spikes, star.sharpness, star.falloff) = (UInt32(max(arms, 1)), 18, 2)
+        (star.spikes, star.sharpness, star.falloff) = (UInt32(clamping: arms), 18, 2)
         look.elements = [imaging_flare_element(.glow, size: 1 / 6)] + (arms > 0 ? [star] : [])
         return Self(lamps: [LensFlare.Lamp(position: .pointer(), intensity: 0.6, radius: 1 / 24)], look: look, scale: radius)
     }

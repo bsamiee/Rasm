@@ -219,7 +219,7 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer {
         return (
             Shader(
                 function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: "effect_text_transition_view"),
-                arguments: [origin, .data(Data(elements: [record])), .data(Data(elements: rows)), .data(Data(elements: slots))] + (played?.arguments ?? Self.still)),
+                arguments: [origin, .data(RecordRows([record]).bytes), .data(RecordRows(rows).bytes), .data(RecordRows(slots).bytes)] + (played?.arguments ?? Self.still)),
             CGSize(width: CGFloat(reach.x), height: CGFloat(reach.y))
         )
     }

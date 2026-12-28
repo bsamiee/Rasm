@@ -32,13 +32,13 @@ internal import SwiftUI
         let color = tint.sRGB(in: frame.context)
         let longest = reach.map(frame.points) ?? Double(hypot(size.width, size.height))
         let shafts = imaging_shafts(
-            lamp: imaging_lamp(at: place, light: .one, radius: max(lampRadius, 0)), light: .init(max(intensity, 0) * color.w * SIMD3(color.x, color.y, color.z)),
-            reach: Float(max(longest, 0) / Double(max(1, min(size.width, size.height)))), density: min(max(density, 0), 1.5), falloff: max(falloff, 0), jitter: min(max(jitter, 0), 1),
-            samples: UInt32(min(frame.reads(), Int(imaging_shafts_sample_limit))), shade: min(max(shade, 0), 1), seed: metal_seed_parameters(seed: seed, stream: "light-rays"))
-        let span = CGFloat(shafts.density)
+            lamp: imaging_lamp(at: place, light: .one, radius: lampRadius), light: .init(intensity * color.w * SIMD3(color.x, color.y, color.z)),
+            reach: Float(longest / Double(max(1, min(size.width, size.height)))), density: density, falloff: falloff, jitter: jitter,
+            samples: UInt32(min(frame.reads(), Int(imaging_shafts_sample_limit))), shade: shade, seed: metal_seed_parameters(seed: seed, stream: "light-rays"))
+        let span = CGFloat(shafts.held.density)
         let reach = CGSize(width: max(abs(place.x), abs(size.width - place.x)) * span, height: max(abs(place.y), abs(size.height - place.y)) * span)
         return EffectDraw(
-            effect_shafts(shafts: shafts, threshold: max(threshold, 0), knee: max(knee, 0), from: 1), members: Varying(1, follows: from).members(at: \.from, reach: .element), reach: reach,
+            effect_shafts(shafts: shafts, threshold: threshold, knee: knee, from: 1), members: Varying(1, follows: from).members(at: \.from, reach: .element), reach: reach,
             dithers: true)
     }
 }

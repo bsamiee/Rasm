@@ -15,8 +15,8 @@
 
 typedef struct Peak_key {
     Light_weights light;
-    float stops MEANING("Stops a peak stands above its surroundings");
-    float within MEANING("Stops below the brightest light a peak can still be");
+    float stops PARAMETER(parameter_unit_stop, -__FLT_MAX__, __FLT_MAX__, "Stops a peak stands above its surroundings") USUAL(0.0F, 6.0F);
+    float within PARAMETER(parameter_unit_stop, 0.0F, __FLT_MAX__, "Stops below the brightest light a peak can still be") USUAL(0.0F, 12.0F);
 } Peak_key;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_screen_key_limit : uint32_t { imaging_screen_key_limit_backings = 4U } imaging_screen_key_limit;
@@ -42,8 +42,8 @@ typedef struct SUBJECT(color) imaging_screen_key {
 typedef struct Threshold_matte {
     packed_float4 foreground MEANING("Light where the level passes, premultiplied");
     packed_float4 background MEANING("Light where it does not, premultiplied");
-    float threshold;
-    float softness MEANING("Level on each side of the threshold over which the two mix");
+    float threshold PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Level at which the light passes");
+    float softness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Level on each side of the threshold over which the two mix") USUAL(0.0F, 0.25F);
     packed_float3 luminance;
 } Threshold_matte;
 

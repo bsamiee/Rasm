@@ -47,7 +47,10 @@ public import SwiftUI
             sprite: population_sprite(program: metal_field_program_parameters(count: 1, depth: 1), style: style, radius: hypot(half.x, half.y), colors: 2),
             turn: Float(remainder(turn.radians, 2 * .pi)), reserved: 0)
         let inks = [primaryColor.opacity(fillOpacity.unit), secondaryColor.opacity(fillOpacity.unit), rimColor ?? primaryColor]
-        return EffectDraw(layer, members: shapes.members(at: \.population.elements), payload: Data(step: outline), colors: inks.map { ink in ink.displayP3(in: frame.context) }, reach: .zero)
+        let stride = MemoryLayout<metal_step_header>.stride + RecordArena.aligned(MemoryLayout<metal_field_instruction_parameters>.size)
+        return EffectDraw(
+            layer, members: shapes.members(at: \.population.elements), payload: RecordRows([metal_step_header(stride: UInt32(stride), reserved: (0, 0, 0))]) + RecordRows([outline]),
+            colors: inks.map { ink in ink.displayP3(in: frame.context) }, reach: .zero)
     }
 }
 

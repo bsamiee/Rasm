@@ -61,16 +61,10 @@ extension imaging_guided_filter {
 
 extension Fringe_removal: SingleImageKernel {
     public static let function = "imaging_fringes_removed"
-
-    public func validate(into _: any MTLTexture) throws(RenderingError) {
-        try RenderingError.require(radius.isFinite && radius > 0 && contrast.isFinite && contrast > 0 && (0...1).contains(amount) && hue.isFinite && width > 0 && width <= 0.5, .parameters)
-    }
 }
 
 extension Flicker_removal: ImageKernel {
     public static let function = "imaging_flicker_removed"
-
-    public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require((0...1).contains(amount) && limit.isFinite && limit >= 0, .parameters) }
 
     public func passes(from source: any MTLTexture, levels: any MTLTexture, steady: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         [try ImageGPU.pass(self, into: target, matching: [source], sampling: [levels, steady])]
@@ -86,8 +80,4 @@ extension Antialias {
 
 extension imaging_debanding: SingleImageKernel {
     public static let function = "imaging_deband"
-
-    public func validate(into _: any MTLTexture) throws(RenderingError) {
-        try RenderingError.require([deband.radius, deband.threshold, deband.dither, deband.step].allSatisfy { $0.isFinite && $0 >= 0 }, .parameters)
-    }
 }

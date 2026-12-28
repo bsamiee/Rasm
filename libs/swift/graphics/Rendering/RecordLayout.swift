@@ -160,7 +160,7 @@ public struct RecordLayout: Equatable, Sendable {
         }
     }
 
-    package func hold<Record: BitwiseCopyable>(_ records: inout [Record]) -> [RenderingError.Refusal] { records.indices.flatMap { row in hold(&records[row], row: row) } }
+    package func hold<Record: BitwiseCopyable>(_ records: inout [Record]) -> [RenderingError.Refusal] { isRecord ? records.indices.flatMap { row in hold(&records[row], row: row) } : [] }
 
     // --- [COMPARISON]
 

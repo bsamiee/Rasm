@@ -30,7 +30,7 @@ internal import SwiftUI
             return effect_background_point(position: point.position + point.orbit * SIMD2(Float(sin(phase)), Float(cos(phase))))
         }
         let record = effect_background_points(grain: grain, mixing: mixing, falloff: max(falloff, 0), points: UInt32(placed.count))
-        return EffectDraw(record, payload: Data(elements: placed), colors: drawn.map { point in point.color.displayP3(in: frame.context) })
+        return EffectDraw(record, payload: RecordRows(placed), colors: drawn.map { point in point.color.displayP3(in: frame.context) })
     }
 }
 

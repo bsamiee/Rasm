@@ -43,7 +43,7 @@ public import SwiftUI
         let (reach, spread) = placed.reduce((CGSize.zero, CGSize.zero)) { held, lens in (held.0.covering(lens.reach), held.1.covering(lens.spread)) }
         let shown = (placed.map(\.edge.image) + [picture]).shared
         return EffectDraw(
-            record, payload: placed.map(\.edge).joined(source: .regions).rows(after: Data(elements: records)), picture: shown.picture, reach: picture == nil ? reach : .zero, spread: spread,
+            record, payload: placed.map(\.edge).joined(source: .regions).rows(after: RecordRows(records)), picture: shown.picture, reach: picture == nil ? reach : .zero, spread: spread,
             refusal: shown.refusal)
     }
 }

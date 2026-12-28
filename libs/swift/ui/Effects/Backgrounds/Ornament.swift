@@ -81,7 +81,7 @@ internal import simd
             strap: strap, frame: metal_packed_float3x2(rows: (SIMD2(Float(laid.a), Float(laid.b)), SIMD2(Float(laid.c), Float(laid.d)), near)), repeats: repeats, behind: behind.unit, kinds: kinds.unit,
             spread: spread.unit, edge: Float(max(frame.points(softness), 0)), lip: lip.unit, lip_light: max(lipLight, 0), resting: resting.unit, attack: max(attack, 0), decay: decay.positive,
             speed: (tilesPerSecond * Float(side)).positive, facets: UInt32(min(max(facets, 0), 64)), waves: UInt32(waves.count))
-        return EffectDraw(record, payload: Data(elements: waves) + rows, colors: authoredColors.map { color in color.displayP3(in: frame.context) })
+        return EffectDraw(record, payload: RecordRows(waves) + RecordRows(bytes: rows), colors: authoredColors.map { color in color.displayP3(in: frame.context) })
     }
 }
 
@@ -101,7 +101,7 @@ extension Ornament.Pattern {
     private static let made = Mutex(BoundedCache<Self, Data>(capacity: 64, costLimit: 16 << 20) { _, rows in (cost: rows.count, pinned: false) })
 
     fileprivate var rows: Data {
-        Self.made.withLock { cache in cache.value(forKey: self) { unsafe field.made(by: field_ornament_made) ?? Data(elements: [shading_ornament_rows()]) } }
+        Self.made.withLock { cache in cache.value(forKey: self) { unsafe field.made(by: field_ornament_made) ?? RecordRows([shading_ornament_rows()]).bytes } }
     }
 }
 

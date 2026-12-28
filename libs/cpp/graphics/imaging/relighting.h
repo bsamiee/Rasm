@@ -34,7 +34,7 @@ typedef struct SUBJECT(light) Relighting {
     packed_float3 level
         MEANING("What a white matte surface turned to the full light shows in the scene as it was taken, a pi-th of the light that falls on it. Albedo is found by it where none is bound");
     float retained PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the old light that stays with its shadows. 1 adds the lamps to the scene, 0 evens the old light out first");
-    packed_float3 ambient MEANING("Light from every side once the old light is evened out, as a share of level in each channel, so a dim blue one turns noon into dusk");
+    packed_float3 ambient PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Light from every side once the old light is evened out, as a share of level in each channel, so a dim blue one turns noon into dusk") USUAL(0.0F, 1.0F);
     float discontinuity PARAMETER(parameter_unit_meter, 0.0F, 1.0e+6F, "Distance between surfaces that hide one another");
     float shadow_bias PARAMETER(parameter_unit_meter, 0.0F, 1.0e+6F, "Distance behind a surface where its shadow starts");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the surfaces under the new lamps");

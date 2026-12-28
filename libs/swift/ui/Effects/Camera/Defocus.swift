@@ -55,7 +55,8 @@ public import SwiftUI
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let record = record(over: frame.bounds.size, in: frame)
-        let widest = Float(frame.bounds.height) * record.limit * imaging_defocus_spread(record.lens.pupil, record.channel_scale)
+        let held = record.held
+        let widest = Float(frame.bounds.height) * held.limit * imaging_defocus_spread(held.lens.pupil, held.channel_scale)
         let members = Varying(1, follows: amount.meters).members(at: \effect_defocus.depth, reach: .element)
         let readsTextures = opening != nil || behind != nil || grain != nil || !lens_glass_clear(record.lens.glass)
         return EffectDraw(
@@ -67,7 +68,7 @@ public import SwiftUI
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         let share = try textures.share(in: frame, into: &graph)
-        let record = record(over: frame.context.size(of: source), in: frame, share: share.value)
+        let record = record(over: frame.context.size(of: source), in: frame, share: share.value).held
         let depth = try amount.meters.map { meters throws(RenderingError) in try graph.picture(of: meters, over: textures, in: frame) }
         let measures: [imaging_defocus_role: (any MTLTexture)?] = [.depth: depth, .share: share.picture, .aperture: opening, .behind: behind, .grain: grain]
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
