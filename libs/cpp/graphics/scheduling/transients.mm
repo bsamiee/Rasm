@@ -1,5 +1,7 @@
 #include "transients.hxx"
 
+#include <objc/runtime.h>
+
 #include <functional>
 #include <memory>
 
@@ -88,17 +90,31 @@ Memory::Registration::~Registration() {
 }
 
 auto Memory::trim() const -> void {
-    NSArray<NSMutableData*>* entries = nil;
-    @synchronized(caches) {
-        entries = [caches copy];
-    }
-    [entries enumerateObjectsUsingBlock:[](NSMutableData* entry, NSUInteger, BOOL*) {
-        static_cast<Entry*>(entry.mutableBytes)->trim([&](auto visit) {
-            @synchronized(entry) {
-                visit();
-            }
-        });
-    }];
+    std::ranges::for_each(filled(caches), [](NSMutableArray<NSMutableData*>* list) static {
+        const SEL key = sel_registerName("schedulingCacheSweep");
+        const auto opened = [&] {
+            NSMutableData* const gate = [NSMutableData dataWithLength:sizeof(Sweep)];
+            std::construct_at(static_cast<Sweep*>(gate.mutableBytes));
+            objc_setAssociatedObject(list, key, gate, OBJC_ASSOCIATION_RETAIN);
+            return gate;
+        };
+        NSMutableData* gate = nil;
+        NSArray<NSMutableData*>* entries = nil;
+        @synchronized(list) {
+            NSMutableData* const held = objc_getAssociatedObject(list, key);
+            gate = held != nil ? held : opened();
+            entries = [list copy];
+        }
+        @synchronized(gate) {
+            static_cast<Sweep*>(gate.mutableBytes)->run([&] {
+                [entries enumerateObjectsUsingBlock:[](NSMutableData* entry, NSUInteger, BOOL*) {
+                    @synchronized(entry) {
+                        static_cast<Entry*>(entry.mutableBytes)->trim();
+                    }
+                }];
+            });
+        }
+    });
 }
 
 // --- [RESOURCE_ALLOCATION]

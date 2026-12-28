@@ -8,7 +8,6 @@
 #include <objc/objc.h>
 
 #include <algorithm>
-#include <atomic>
 #include <bit>
 #include <concepts>
 #include <cstddef>
@@ -43,18 +42,12 @@ struct Memory {
     struct Entry {
         void* _Nullable context;
         void (*release)(void*) noexcept;
-        bool busy{};
 #ifndef __OBJC__
         std::recursive_mutex lock{};
 #endif
 
-        auto trim(auto guard) -> void {
-            const std::atomic_ref claimed{busy};
-            const auto available = claimed.exchange(true) ? std::nullopt : std::optional<Entry&>{*this};
-            std::ranges::for_each(available, [&](Entry& entry) {
-                guard([&] { std::ranges::for_each(filled(entry.context), [&](void* owner) { entry.release(owner); }); });
-                claimed.store(false);
-            });
+        auto trim() const -> void {
+            std::ranges::for_each(filled(context), [&](void* owner) { release(owner); });
         }
     };
 
@@ -98,6 +91,18 @@ struct Memory {
     }
 
 private:
+    struct Sweep {
+        bool busy{};
+
+        auto run(auto visit) -> void {
+            std::ranges::for_each(busy ? std::nullopt : std::optional<Sweep&>{*this}, [&](Sweep& sweep) {
+                sweep.busy = true;
+                visit();
+                sweep.busy = false;
+            });
+        }
+    };
+
     auto trim() const -> void;
 };
 

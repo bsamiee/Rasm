@@ -183,6 +183,8 @@ auto Kernel::operator<(const Kernel& other) const -> bool {
 
 struct Memory::Caches {
     std::mutex lock{};
+    std::recursive_mutex gate{};
+    Sweep sweep{};
     std::vector<std::shared_ptr<Entry>> entries{};
 };
 
@@ -209,10 +211,11 @@ auto Memory::trim() const -> void {
             const std::unique_lock held{list.lock};
             return list.entries;
         }();
-        std::ranges::for_each(entries, [](const std::shared_ptr<Entry>& entry) static {
-            entry->trim([&](auto visit) {
+        const std::unique_lock sweeping{list.gate};
+        list.sweep.run([&] {
+            std::ranges::for_each(entries, [](const std::shared_ptr<Entry>& entry) static {
                 const std::unique_lock held{entry->lock};
-                visit();
+                entry->trim();
             });
         });
     });
