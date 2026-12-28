@@ -113,7 +113,7 @@ internal static class DesignGraph {
         = memo<(MaterialDesign Design, string Step), Seq<Port>>(static asked => asked.Design.Inputs(asked.Step).Map(Ported).Strict());
 
     private static readonly Func<MaterialListing, HashMap<Key, ListedMaterial>> s_listed = memo<MaterialListing, HashMap<Key, ListedMaterial>>(static listing =>
-        toHashMap((listing.Materials + listing.Fields).Map(static material => (Kind(material), material))));
+        toHashMap((listing.Materials + listing.Fields).Map(static material => ((Key)Kind(material), material))));
 
     private static readonly Func<MaterialDesign, Seq<GraphNode>> s_offered = memo<MaterialDesign, Seq<GraphNode>>(static design =>
         design.Library.Map(static library => library.Listing.Materials + library.Listing.Fields).IfFail([]).Map(material => {
@@ -176,7 +176,7 @@ internal static class DesignGraph {
             Write = Some<Func<StudioState, T, Fin<StudioState>>>((state, value) => state.With(bench => bench with { Graph = write(bench.Graph, value) })),
         };
 
-    private static View Graphed(Snapshot<StudioState> snapshot, MaterialDesign design)
+    private static View.Adaptive Graphed(Snapshot<StudioState> snapshot, MaterialDesign design)
         => new View.Adaptive(context => {
             PlotPlane whole = PlotPlane.Cartesian.FromBounds(new SKRect(0f, 0f, float.Max(context.Width, 1f), Height), PhysicalAxis.Vertical).ThrowIfFail();
             Bound<PlotPlane> seen = Held<PlotPlane>(nameof(GraphView.Seen), view => view.Seen.Bind(plane => Fitted(plane, whole)), static (view, plane) => view with { Seen = plane }).In(snapshot);
