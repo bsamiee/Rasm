@@ -134,7 +134,10 @@ auto formed(const scheduling_pass& pass, std::span<const Held> held, std::uint32
         std::ranges::for_each(arguments | std::views::filter(std::not_fn(named)), [&](const scheduling_argument& argument) { storage.bind(argument, held); });
         std::ranges::for_each(arguments | std::views::filter(named), [&](const scheduling_argument& argument) { storage.bind(argument, held); });
         std::ranges::for_each(listed(pass.constants, pass.constant_count), [&](const scheduling_constant& constant) { bindings.state(constant.index, constant.value); });
-        std::ranges::copy(pass.group | std::views::transform([](std::uint32_t threads) static { return std::max(threads, 1U); }), bindings.group.begin());
+        const bool decided = pass.group[0] == 0U;
+        const std::array<std::uint32_t, 3U> lanes{pass.unit == scheduling_unit_simdgroups ? bindings.lanes : 1U, 1U, 1U};
+        const std::array<std::uint32_t, 3U> stated{pass.group[0], std::max(pass.group[1], 1U), std::max(pass.group[2], 1U)};
+        bindings.group = kernel->group[0] != 0U ? kernel->group : decided ? lanes : stated;
         std::ranges::copy(pass.origin, bindings.origin.begin());
         const auto counted = [&] {
             std::array<std::uint32_t, 3U> grid{};
