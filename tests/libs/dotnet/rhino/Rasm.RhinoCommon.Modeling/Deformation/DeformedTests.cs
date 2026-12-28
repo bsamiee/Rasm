@@ -121,7 +121,7 @@ public sealed class VertexAlignmentTests {
                 Average = true,
                 Vertices = [Seq(a: true, b: false), Seq(a: false, b: true)],
             };
-            using AlignedShapes made = await RhinoHost.RunAsync(align.Run(ModelGrid.Model, [first, second]));
+            using EditShapes made = await RhinoHost.RunAsync(align.Run(ModelGrid.Model, [first, second]));
             Point3d midpoint = new(0d, gap / 2d, 0d);
             Assert.Collection(made.Values,
                 value => {

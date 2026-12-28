@@ -113,11 +113,7 @@ public readonly union ControlChange(Point3d, Vector3d, Transform, double, Contro
             select written);
 }
 
-public sealed record AlignedShapes(params Seq<GeometryBase> Values) : Shapes<GeometryBase>(Values) {
-    public int Moved { get; init; }
-}
-
-public sealed record VertexAlignment : IOperation<Seq<GeometryBase>, AlignedShapes> {
+public sealed record VertexAlignment : IOperation<Seq<GeometryBase>, EditShapes> {
     public Option<double> Distance { get; init; }
 
     public bool OnlyNaked { get; init; }
@@ -132,7 +128,7 @@ public sealed record VertexAlignment : IOperation<Seq<GeometryBase>, AlignedShap
             _ => None,
         };
 
-    public IO<AlignedShapes> Run(Conditions conditions, Seq<GeometryBase> subjects)
+    public IO<EditShapes> Run(Conditions conditions, Seq<GeometryBase> subjects)
         => Calls.OnGeometry(subjects,
             (from distance in IO.lift(Fault.Unless(Distance.ForAll(static value => value is >= 0d and < double.PositiveInfinity), RhinoReason.OutOfRange, Distance))
              from count in IO.lift(Fault.Unless(Vertices.IsEmpty || Vertices.Count == subjects.Count, RhinoReason.Mismatched, (Vertices.Count, subjects.Count)))
@@ -142,7 +138,7 @@ public sealed record VertexAlignment : IOperation<Seq<GeometryBase>, AlignedShap
                  Some: limit => VertexAligner.Align(copies, limit, OnlyNaked, Average, Vertices.IsEmpty ? null : Vertices.Map(static row => row.AsEnumerable())),
                  None: static () => 0))
              from aligned in IO.lift(Fault.Unless(moved >= 0, RhinoReason.Declined, moved))
-             select new AlignedShapes(copies) { Moved = moved, Sources = copies.Map(static (_, index) => Seq(index)).Strict() }).BracketFail());
+             select new EditShapes(copies) { Affected = checked((uint)moved), Sources = copies.Map(static (_, index) => Seq(index)).Strict() }).BracketFail());
 
     private Fin<Unit> Validated(GeometryBase subject, int index)
         => Fault.Unless(VertexAligner.SupportsGeometry(subject), RhinoReason.Mismatched, subject.ObjectType, index)
