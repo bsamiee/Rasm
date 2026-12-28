@@ -31,7 +31,7 @@ public sealed record HostFont(Rhino.UI.Fonts.Style Style, Rhino.UI.Fonts.Size Si
     internal IO<(TextFace Face, float Size)> Metrics
         => Read.Map(static font => (new TextFace {
             Family = font.Name,
-            Weight = font.Bold ? SKFontStyleWeight.Bold : SKFontStyleWeight.Normal,
+            Weight = (int)(font.Bold ? SKFontStyleWeight.Bold : SKFontStyleWeight.Normal),
             Italic = font.Italic,
         }, font.SizeInPoints));
 }

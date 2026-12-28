@@ -98,7 +98,7 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
         => (from session in Session
             where !session.Rules.Secret
             from local in FromScreen(point)
-            from index in session.Geometry.Bind(geo => geo.HitTest(local)).Bind(static hit => hit.Character)
+            from index in session.Geometry.Bind(geo => geo.CharacterAt(local))
             select (nuint)index).IfNone((nuint)NSRange.NotFound);
 
     [Export("baselineDeltaForCharacterAtIndex:")]
@@ -115,11 +115,11 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
             where !session.Rules.Secret
             from geo in session.Geometry
             from local in FromScreen(point)
-            from hit in geo.HitTest(local)
-            from glyph in hit.Character.Map(geo.CharacterBounds)
+            from character in geo.CharacterAt(local)
+            let glyph = geo.CharacterBounds(character)
             select glyph.Width > 0f
                 ? (NFloat)float.Clamp((local.X - glyph.Left) / glyph.Width, 0f, 1f)
-                : (NFloat)(hit.Trailing ? 1f : 0f)).IfNone((NFloat)0);
+                : (NFloat)(geo.CaretAt(local).Exists(caret => caret.Offset > character) ? 1f : 0f)).IfNone((NFloat)0);
 
     [Export("drawsVerticallyForCharacterAtIndex:")]
     public bool DrawsVertically(nuint charIndex) => false;

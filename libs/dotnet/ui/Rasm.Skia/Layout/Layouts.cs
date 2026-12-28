@@ -104,7 +104,7 @@ internal static class Layouts {
             Cascade inner = cascade.Entered(node with { Style = node.Style with { States = node.Style.States.Union(live) } });
             LayoutNode shell = node.Written.Match(
                 Some: text => {
-                    (Passage passage, Inking inking) = Typesetting.Composed(pass.Fonts, inner, text,
+                    (TextLayout laid, Inking inking) = Typesetting.Composed(pass.Fonts, inner, text,
                         node.Behavior.Interaction.Bind(Option<TextSelection> (part) => part switch {
                             Interaction.Select select => select.Share(text.Content),
                             Interaction.Enter { Selection: var selection } => selection.Bind(static bound => bound.Value),
@@ -208,7 +208,7 @@ internal static class Layouts {
 
         float content = layout switch {
             { View.Shrinks: true } when minimum => 0f,
-            LayoutNode.Text text => minimum ? text.Typeset.Paragraph.MinContent : along.Of(text.Typeset.Size),
+            LayoutNode.Text text => minimum ? text.Typeset.MinContentWidth : along.Of(text.Typeset.Size),
             LayoutNode.Box { View: View.Flex stack } box => FlexLines.Extent(box, stack, along, offer, minimum, Reach),
             LayoutNode.Box { View: View.Overflowing overflowing } box => CollapsedItems.Extent(box, overflowing, along, minimum, Reach),
             LayoutNode.Box { View: View.Grid grid } box => Lattice.Of(box, grid).Extent(along),
@@ -278,11 +278,7 @@ internal static class Layouts {
     private static LayoutNode Wrapped(AvailableSpace available, LayoutNode layout)
         => layout switch {
             LayoutNode.Text wrapped when wrapped.Typeset.Width.CompareTo(available.Space) is not 0 => wrapped with {
-                Typeset = available.Pass.Prior.Find(wrapped.Path)
-                    .Bind(static held => held.TextNode)
-                    .Map(static held => held.Typeset)
-                    .Filter(held => held.Width.CompareTo(available.Space) is 0 && ReferenceEquals(held.Paragraph, wrapped.Typeset.Paragraph))
-                    .IfNone(() => wrapped.Typeset.Paragraph.At(available.Space)),
+                Typeset = wrapped.Typeset.At(available.Space),
             },
             LayoutNode.Text or LayoutNode.Box => layout,
         };

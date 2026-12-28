@@ -59,6 +59,7 @@ internal sealed record Keyboard {
                 Selection = Some(new Bound<TextSelection>(entry.Text.Key, entry.Text.Name, Some(session.Selection),
                     edit => entry.Selection.Map(selection => selection.Edited(edit)).IfNone(unitIO))),
                 Editor = session.Editor,
+                Unconfirmed = session.Unconfirmed,
             }).IfNone(owner.Interaction)
             : owner.Interaction;
 

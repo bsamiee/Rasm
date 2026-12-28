@@ -489,7 +489,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Detai
 
             Seq<Point2d> dimension = path.Joins.Map(at => At(at, offset)).Strict();
             DetailMark.Label label = new(At(middle, offset), caption, ink, 10.5d);
-            SKRect bounds = Readout.ContentBounds(caption.Measure(theme, new WidgetStyle { FontSize = Some<Scalar>(label.Size) }));
+            SKRect bounds = caption.Measure(theme, new WidgetStyle { FontSize = Some<Scalar>(label.Size) }).Bounds;
             Vector2d normal = double.CopySign(1d, offset) * Normal(middle);
             Vector2d along = new(normal.Y, -normal.X);
             double clear = bounds.Height / 2d + 2d * theme.Stem;

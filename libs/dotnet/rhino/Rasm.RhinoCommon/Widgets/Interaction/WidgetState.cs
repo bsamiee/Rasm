@@ -252,7 +252,7 @@ public sealed record WidgetState<TState> where TState : notnull {
 
     public double Width(string text, double size, WidgetStyle style) {
         CultureInfo culture = Theme.Map(static theme => theme.Host.Format.Culture).IfNone(LocalText.Culture);
-        return Fonts.Layout([style.Uppercase.IfNone(noneValue: false) ? text.ToUpper(culture) : text], style.Typeface(WidgetStyle.DefaultFace(Theme)) with { Size = (float)size }, culture).Size.Width;
+        return Fonts.Layout([text], style.Typeface(WidgetStyle.DefaultFace(Theme)) with { Size = (float)size }, culture).Size.Width;
     }
 
     // --- [TRANSITIONS]

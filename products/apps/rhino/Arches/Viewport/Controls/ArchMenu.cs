@@ -109,7 +109,7 @@ internal static class ArchMenu {
         => state.Type == type ? state.Arch : s_forms.GetOrAdd((state.Arch, type), proposal =>
             state.Shaped(proposal.Arch.Shape.Taking(proposal.Type)).Map(static next => next.Arch));
 
-    private static double WidthOf(SolvedTheme theme, Readout label, WidgetStyle style) => Readout.ContentBounds(label.Measure(theme, style)).Width;
+    private static double WidthOf(SolvedTheme theme, Readout label, WidgetStyle style) => label.Measure(theme, style).Bounds.Width;
 
     private static (StripTile Tile, Option<Seq<ArchState>> Proposal) Edit(WidgetState<ArchState> state, SolvedTheme theme, WidgetStyle style, double pad, Key key, string label,
         string help, Func<ArchState, Fin<ArchState>> change, bool stay, Option<string> reason = default) {

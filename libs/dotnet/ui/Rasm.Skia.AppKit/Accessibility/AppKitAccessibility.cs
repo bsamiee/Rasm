@@ -285,7 +285,7 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
         => (from held in Current
             let text = held.Node.Text(held.Tree.Entering)
             from local in held.Tree.LocalFromScreen(point)
-            from index in text.Geometry.Bind(geometry => geometry.HitTest(local)).Bind(static hit => hit.Character)
+            from index in text.Geometry.Bind(geometry => geometry.CharacterAt(local))
             select CocoaRange(text.Character(index))).IfNone(default(NSRange));
 
     public override NSRange GetAccessibilityRange(nint index)

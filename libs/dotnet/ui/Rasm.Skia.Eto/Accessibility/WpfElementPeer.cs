@@ -474,12 +474,12 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
 
     private WpfTextRange PointRange(Option<SKPoint> local) {
         AccessibilityText text = Text;
-        Option<TextHit> hit = from point in local
-                              from geometry in text.Geometry
-                              from at in geometry.HitTest(point)
-                              select at;
-        int offset = hit.Map(held => int.Clamp(held.Offset, 0, text.Length)).IfNone(0);
-        return TextRange(text, (offset, offset), hit.Map(static held => held.Affinity));
+        Option<TextCaret> caret = from point in local
+                                  from geometry in text.Geometry
+                                  from at in geometry.CaretAt(point)
+                                  select at;
+        int offset = caret.Map(held => int.Clamp(held.Offset, 0, text.Length)).IfNone(0);
+        return TextRange(text, (offset, offset), caret.Map(static held => held.Affinity));
     }
 
     private WpfTextRange TextRange(AccessibilityText text, (int Start, int End) range, Option<CaretAffinity> affinity = default)

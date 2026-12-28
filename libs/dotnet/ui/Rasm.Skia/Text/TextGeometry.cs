@@ -22,11 +22,7 @@ public sealed class TextGeometry {
 
     private TextGeometry(TextLayout set, SKPoint origin, NodePlace place, int start) {
         (Set, Start, _origin, _place) = (set, start, origin, place);
-        _lines = new(() => set.Lines.Map(line => {
-            Seq<SKRect> boxes = line.Runs.Map(line.Box);
-            return (start + line.Range.Start, start + line.Range.End, ToPane(boxes.Head.Map(box => boxes.Tail.Fold(box, SKRect.Union))
-                .IfNone(() => SKRect.Create(set.Caret(line.Range.Start).Primary.Left, line.Top, 0f, line.Height))));
-        }).Strict());
+        _lines = new(() => set.Lines.Map(line => (start + line.Range.Start, start + line.Range.End, ToPane(line.Bounds))).Strict());
     }
 
     internal static Option<TextGeometry> Of(PaneTree tree, LayoutNode.Text node, TextLayout set, int start = 0)
@@ -36,12 +32,14 @@ public sealed class TextGeometry {
 
     // --- [POINTS]
 
-    public Option<TextHit> HitTest(SKPoint at)
-        => _place.Local(at).Map(point => point - _origin).Filter(InputCoordinates.IsFinite).Map(Set.Hit)
-            .Map(hit => hit with { Offset = Start + hit.Offset, Character = hit.Character.Map(index => Start + index) });
+    public Option<TextCaret> CaretAt(SKPoint at) => ToText(at).Map(point => Placed(Set.Caret(point)));
 
-    internal static Option<(TextGeometry Text, TextHit Hit)> Nearest(Seq<TextGeometry> texts, SKPoint at) {
-        return toSeq(texts.OrderBy(Distance)).Choose(text => text.HitTest(at).Map(hit => (text, hit))).Head;
+    public Option<int> CharacterAt(SKPoint at) => ToText(at).Bind(point => Set.CharacterAt(point)).Map(index => Start + index);
+
+    private Option<SKPoint> ToText(SKPoint at) => _place.Local(at).Map(point => point - _origin).Filter(InputCoordinates.IsFinite);
+
+    internal static Option<(TextGeometry Text, TextCaret Caret)> Nearest(Seq<TextGeometry> texts, SKPoint at) {
+        return toSeq(texts.OrderBy(Distance)).Choose(text => text.CaretAt(at).Map(caret => (text, caret))).Head;
 
         (float Down, float Across) Distance(TextGeometry text) {
             SKRect frame = text.ToPane(SKRect.Create(text.Set.Size));
@@ -53,14 +51,15 @@ public sealed class TextGeometry {
 
     // --- [RANGES]
 
-    public TextCaret CaretAt(int offset, CaretAffinity affinity = CaretAffinity.Leading) {
-        TextCaret caret = Set.Caret(offset - Start, affinity);
-        return caret with {
+    public TextCaret CaretAt(int offset, CaretAffinity affinity = CaretAffinity.Leading) => Placed(Set.Caret(offset - Start, affinity));
+
+    private TextCaret Placed(TextCaret caret)
+        => caret with {
+            Offset = Start + caret.Offset,
             Primary = ToPane(caret.Primary),
             Secondary = caret.Secondary.Map(ToPane),
             Baseline = _place.Transform.MapPoint(new SKPoint(caret.Primary.Left, caret.Baseline) + _origin).Y,
         };
-    }
 
     public Seq<SKRect> SelectionRects(int start, int end) => Set.Selection(start - Start, end - Start).Map(ToPane).Strict();
 

@@ -98,7 +98,7 @@ public static class EtoAppearance {
     public static TextFace Face(Font font)
         => new() {
             Family = font.FamilyName,
-            Weight = font.Bold ? SKFontStyleWeight.Bold : SKFontStyleWeight.Normal,
+            Weight = (int)(font.Bold ? SKFontStyleWeight.Bold : SKFontStyleWeight.Normal),
             Italic = font.Italic,
         };
 

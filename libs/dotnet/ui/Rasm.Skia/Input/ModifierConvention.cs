@@ -69,26 +69,36 @@ public sealed record ModifierConvention {
         return string.Concat(Signs.Filter(sign => canonical.Includes(sign.Flag)).Map(static sign => sign.Sign));
     }
 
-    public Option<(TextMove Direction, bool Extend)> TextMoveFor(InputAction act, KeyModifiers modifiers) {
+    public Option<(CaretDirection Direction, TextGranularity By, bool Extend)> TextMoveFor(InputAction act, KeyModifiers modifiers) {
         KeyModifiers normalized = Normalize(modifiers);
         return act.Toward.Map(toward => {
-            bool forward = toward.Sign > 0;
             bool horizontal = toward.Along == PhysicalAxis.Horizontal;
-            TextMove document = forward ? TextMove.DocumentEnd : TextMove.DocumentStart;
-            TextMove step = (horizontal, normalized.Includes(Line), normalized.Includes(Word)) switch {
-                (true, true, _) => forward ? TextMove.LineRight : TextMove.LineLeft,
-                (true, false, true) => forward ? TextMove.WordRight : TextMove.WordLeft,
-                (true, false, false) => forward ? TextMove.Right : TextMove.Left,
-                (false, true, _) => document,
-                (false, false, _) => forward ? TextMove.Down : TextMove.Up,
+            (CaretDirection arrow, CaretDirection reading) = (horizontal, toward.Sign > 0) switch {
+                (true, true) => (CaretDirection.Right, CaretDirection.Forward),
+                (true, false) => (CaretDirection.Left, CaretDirection.Backward),
+                (false, true) => (CaretDirection.Down, CaretDirection.Forward),
+                (false, false) => (CaretDirection.Up, CaretDirection.Backward),
             };
-            return (toward.Granularity.Map(step: step, page: forward ? TextMove.PageDown : TextMove.PageUp,
-                end: horizontal && !normalized.Includes(KeyModifiers.Primary) ? forward ? TextMove.LineEnd : TextMove.LineStart : document), normalized.Includes(Extend));
+            (CaretDirection direction, TextGranularity by) = toward.Granularity.Map(
+                step: (arrow, (horizontal, normalized.Includes(Line), normalized.Includes(Word)) switch {
+                    (true, true, _) => TextGranularity.Line,
+                    (false, true, _) => TextGranularity.Document,
+                    (true, false, true) => TextGranularity.Word,
+                    (false, false, true) => TextGranularity.Paragraph,
+                    (_, false, false) => TextGranularity.Character,
+                }),
+                page: (arrow, TextGranularity.Page),
+                end: (reading, horizontal && !normalized.Includes(KeyModifiers.Primary) ? TextGranularity.Line : TextGranularity.Document));
+            return (direction, by, normalized.Includes(Extend));
         });
     }
 
     internal TextEditCommand.Delete DeleteFor(KeyModifiers modifiers, bool forward) {
         KeyModifiers normalized = Normalize(modifiers);
-        return new(forward, ByWord: normalized.Includes(Word), ToLineEnd: normalized.Includes(Line));
+        return new(forward ? CaretDirection.Forward : CaretDirection.Backward, (normalized.Includes(Line), normalized.Includes(Word)) switch {
+            (true, _) => TextGranularity.Line,
+            (false, true) => TextGranularity.Word,
+            (false, false) => TextGranularity.Character,
+        });
     }
 }

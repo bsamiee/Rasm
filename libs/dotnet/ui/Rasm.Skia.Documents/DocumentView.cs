@@ -263,7 +263,7 @@ public sealed record DocumentView(string Markdown) : View.Component {
                     .Map(flags => (StyledRole(flags), Monoid.combine(s_formatRoles.Filter(item => flags.HasFlag(item.Format))
                         .Map(item => styles.Resolve(item.Role))).Combine(ViewStyle.Empty with {
                             Face = new TextFace {
-                                StrikeThrough = flags.HasFlag(Format.Strike) ? Some(StrikeThroughStyle.Solid) : None,
+                                StrikeThrough = flags.HasFlag(Format.Strike) ? Some(true) : None,
                                 Underline = flags.HasFlag(Format.Underline) ? Some(UnderlineStyle.Solid) : None,
                                 Variant = flags.HasFlag(Format.Super) ? Some(FontVariant.Superscript) : flags.HasFlag(Format.Sub) ? Some(FontVariant.Subscript) : None,
                             },

@@ -105,7 +105,7 @@ internal static class FlexLines {
                 held => Children(held.Layout, held.Offset)))
             .Choose(held => from text in held.Layout.TextNode
                             from line in text.Typeset.Lines.At(baseline.Line.GetOffset(text.Typeset.Lines.Count))
-                            select held.Offset + (arranged ? text.Origin.Y : NaturalOrigin(text)) + line.Baseline - text.Typeset.Paragraph.CapHeight * (float)baseline.Rise);
+                            select held.Offset + (arranged ? text.Origin.Y : NaturalOrigin(text)) + line.Baseline - text.Typeset.CapHeight * (float)baseline.Rise);
         return baseline.Line.IsFromEnd ? lines.Last : lines.Head;
 
         Seq<(LayoutNode Layout, float Offset)> Children(LayoutNode node, float offset)

@@ -18,6 +18,7 @@ public sealed record TextSession(Key Pane, Key Field, TextSelection Selection, T
     public bool IsComposing => Editor.Match(Some: static editor => editor.IsComposing, None: () => Selection.HasMarkedText);
     public Option<Error> Refused { get; init; }
     internal Option<TextEditorState> Editor { get; init; }
+    internal Option<string> Unconfirmed { get; init; }
     internal IO<Unit> Cancelled { get; init; } = unitIO;
     internal bool PreserveOnBlur { get; init; }
 
@@ -28,13 +29,13 @@ public sealed record TextSession(Key Pane, Key Field, TextSelection Selection, T
     public InputEvent.TextInput Stamp(InputEvent.TextInput input) => input with { Field = Field, Revision = Revision };
 
     internal bool Retyped(Option<TextSession> before)
-        => (before.Filter(held => held.Field == Field).Map(static held => held.Selection.Text) || Editor.Map(static state => state.BaselineText)) != Some(Selection.Text);
+        => (before.Filter(held => held.Field == Field).Map(static held => held.Selection.Text) || Editor.Map(static state => state.SavedText)) != Some(Selection.Text);
 
     public bool Matches(Option<Key> field, Option<int> revision) => field.ForAll(target => target == Field) && revision.ForAll(expected => expected == Revision);
 }
 
 internal closed record TextEditCommand {
-    internal sealed record Move(TextMove Direction, bool Extend) : TextEditCommand;
+    internal sealed record Move(CaretDirection Direction, TextGranularity By, bool Extend) : TextEditCommand;
 
     internal sealed record Selection(InputEvent.SelectText Input) : TextEditCommand {
         internal bool Matches(int revision) => Input.Revision.ForAll(expected => expected == revision);
@@ -43,7 +44,7 @@ internal closed record TextEditCommand {
             => text.WithGraphemeRange(Input.Start, Input.End, Input.Affinity, layout);
     }
 
-    internal sealed record Delete(bool Forward, bool ByWord, bool ToLineEnd) : TextEditCommand;
+    internal sealed record Delete(CaretDirection Direction, TextGranularity By) : TextEditCommand;
 
     internal sealed record Paste(string Text) : TextEditCommand;
 

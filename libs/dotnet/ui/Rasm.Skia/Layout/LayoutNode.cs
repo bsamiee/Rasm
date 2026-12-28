@@ -85,10 +85,9 @@ internal closed record LayoutNode {
                 : Joined(box, StraightInk());
 
             SKRect StraightInk() {
-                SKRect set = SKRect.Create(Frame.Location + Origin, Typeset.Size);
-                SKRect painted = Typeset.Overhang;
-                return new SKRect(set.Left - float.Max(Overhang, painted.Left), set.Top - float.Max(Overhang, painted.Top),
-                    set.Right + float.Max(Overhang, painted.Right), set.Bottom + float.Max(Overhang, painted.Bottom));
+                SKRect painted = SKRect.Union(SKRect.Inflate(SKRect.Create(Typeset.Size), Overhang, Overhang), Typeset.Bounds);
+                painted.Offset(Frame.Location + Origin);
+                return painted;
             }
         }
     }

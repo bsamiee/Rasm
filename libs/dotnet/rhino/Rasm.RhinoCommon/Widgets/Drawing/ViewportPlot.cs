@@ -33,7 +33,7 @@ public sealed record ViewportPlot(PartFrame Frame, params Seq<PlotPoint> Points)
     public static (Vector2d Size, SKRect Body, Seq<Vector2d> Labels) Layout(SolvedTheme theme, Vector2d body, Vector2d padding, int after, double plotGap,
         params Seq<(Seq<Readout> Variants, WidgetStyle Style, double Gap)> rows) {
         Seq<(double Width, double Height, double Gap, double Overhang, double Rise)> text = rows.Map(row => {
-            SKRect bounds = row.Variants.Fold(SKRect.Empty, (box, caption) => SKRect.Union(box, Readout.ContentBounds(caption.Measure(theme, row.Style))));
+            SKRect bounds = row.Variants.Fold(SKRect.Empty, (box, caption) => SKRect.Union(box, caption.Measure(theme, row.Style).Bounds));
             return (Width: (double)bounds.Width, Height: (double)bounds.Height, row.Gap, Overhang: -(double)bounds.Left, Rise: -(double)bounds.Top);
         }).Strict();
         int slot = int.Clamp(after, 0, rows.Count);

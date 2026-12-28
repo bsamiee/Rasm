@@ -39,10 +39,9 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
     private static readonly StyleRole s_lettered = new();
 
     internal static SKSize LetterSize(TextLayout text) {
-        SKSize advance = text.Size;
-        SKRect ink = text.InkBounds;
-        return ink.IsEmpty ? SKSize.Empty : new SKSize(advance.Width + 2f * float.Max(0f, float.Max(-ink.Left, ink.Right - advance.Width)),
-            advance.Height + 2f * float.Max(0f, float.Max(-ink.Top, ink.Bottom - advance.Height)));
+        (SKSize advance, SKRect painted) = (text.Size, text.Bounds);
+        return text.InkBounds.IsEmpty ? SKSize.Empty : new SKSize(advance.Width + 2f * float.Max(-painted.Left, painted.Right - advance.Width),
+            advance.Height + 2f * float.Max(-painted.Top, painted.Bottom - advance.Height));
     }
 
     // --- [DRAWING]

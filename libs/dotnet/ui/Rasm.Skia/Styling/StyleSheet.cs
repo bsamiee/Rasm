@@ -44,7 +44,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
 
     // --- [FACES]
 
-    private static readonly TextFace s_semiBold = new() { Weight = SKFontStyleWeight.SemiBold };
+    private static readonly TextFace s_semiBold = new() { Weight = (int)SKFontStyleWeight.SemiBold };
     private static readonly TextFace s_italic = new() { Italic = true };
 
     // --- [STYLES]
@@ -198,7 +198,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Mark, ViewStyle.Unpainted with { TextPaint = Marked(new ColorValue.Hue(HueRole.Warning)), States = Signals(static signal => new ViewStyle { TextPaint = Marked(signal) }) }),
         (StyleRole.Emphasis, ViewStyle.Unpainted with { Face = s_italic }),
         (StyleRole.Strong, ViewStyle.Unpainted with { Face = s_semiBold }),
-        (StyleRole.Link, ViewStyle.Unpainted with { Text = s_accent, Face = new TextFace { Underline = UnderlineStyle.Gapped } }),
+        (StyleRole.Link, ViewStyle.Unpainted with { Text = s_accent, Face = new TextFace { Underline = UnderlineStyle.SkipInk } }),
         (StyleRole.Stat, ViewStyle.Unpainted with { Type = TypeRole.Figure, States = s_signaled }),
         (StyleRole.ListRow, new ViewStyle { Fills = Seq<Paint>(), Lengths = [(LengthProperty.Extent, s_control), (LengthProperty.Inset, Gap.Cell), (LengthProperty.Gap, Gap.Cell)],
             States = (s_tones + s_picked + s_edits + s_signaled + s_reached).AddOrUpdate(StyleState.Refused, s_refused) }),
@@ -209,7 +209,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Sentence, ViewStyle.Unpainted with {
             Type = TypeRole.Prose,
             Within = toHashMap(Seq(StyleRole.Field, StyleRole.Button).Map(static role => (role, ViewStyle.Unpainted with {
-                Type = TypeRole.Prose, Face = new TextFace { Underline = UnderlineStyle.Gapped },
+                Type = TypeRole.Prose, Face = new TextFace { Underline = UnderlineStyle.SkipInk },
                 Lengths = [(LengthProperty.Inset, s_none), (LengthProperty.Extent, s_none)],
                 States = s_unbounded.Add(StyleState.Disabled, new ViewStyle { Face = new TextFace { Underline = UnderlineStyle.None } }),
             }))),

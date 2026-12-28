@@ -307,7 +307,7 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
     }
 
     private static bool Masked(LayoutNode layout, Option<int> part = default)
-        => layout is LayoutNode.Text text && text.Typeset.Paragraph.Passage.Runs.Exists(run => run.Face.Masks && (part.IsNone || run.Group == part));
+        => layout is LayoutNode.Text text && text.Typeset.Runs.Exists(run => run.Face.Exists(static face => face.Masks) && (part.IsNone || run.Group == part));
 
     private static bool DeclaredSecret(LayoutNode layout)
         => layout.View.Spoken.Text.Exists(static text => text.Secret)
@@ -317,7 +317,7 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
         Seq<LayoutNode> visible = DeclaredSecret(layout) ? [] : toSeq(SuperEnumerable.TraverseDepthFirst(layout, static parent =>
             parent.Children.Filter(static child => child.Visible && !DeclaredSecret(child) && child.View.Behavior.Interaction.IsNone))).Strict();
         return Accessible.Joined(visible.Choose(static node => node.TextNode).Map(static text => Masked(text)
-                ? string.Concat(text.Typeset.Paragraph.Passage.Runs.Filter(static run => !run.Face.Masks).Map(static run => run.Text))
+                ? string.Concat(text.Typeset.Runs.Filter(static run => !run.Face.Exists(static face => face.Masks)).Map(static run => run.Text))
                 : text.Written.Content))
             || Accessible.Joined(visible.Filter(static node => node.View is View.Glyph or View.Image)
                 .Choose(static node => node.View.Spoken.Label));
