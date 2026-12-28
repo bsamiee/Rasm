@@ -55,6 +55,25 @@ public sealed class RasterFixture : IDisposable {
         return new(role) { Rules = new StyleSheet(HashMap((role, style))) };
     }
 
+    // --- [VIEWS]
+
+    internal static Seq<View> Flattened(View root, Context context)
+        => root.Cons((root switch {
+            View.Flex flex => flex.Views,
+            View.Grid grid => grid.Rows.Flatten(),
+            View.List list => list.Keys.Map(list.Element),
+            View.Scroll scroll => [scroll.Content],
+            View.Layers layers => layers.Views,
+            View.Fitted fitted => fitted.First.Cons(fitted.Others),
+            View.Overflowing overflowing => overflowing.Views,
+            View.Opening opening => [opening.Owner],
+            View.Plotted plotted => plotted.Views.Map(static pinned => pinned.View),
+            View.Component component => [component.Drawn(context)],
+            View.Mark or View.Text or View.Glyph or View.Image or View.Native => [],
+        }).Bind(child => Flattened(child, context)));
+
+    internal static Seq<string> Texts(Seq<View> views) => toSeq(views.OfType<View.Text>().Select(static text => text.Content));
+
     // --- [INPUT]
 
     internal static InputEvent.Pointer Pointer(EditPhase phase, SKPoint position, int clicks = 1) => new(phase, position, PointerButton.Primary, clicks);

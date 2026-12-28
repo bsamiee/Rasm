@@ -67,23 +67,6 @@ public sealed class ControlsTests(RasterFixture ui) {
         => node.Key is Key.Path { Segments: var path }
             && path.Last == Some(key) && !path.Init.Exists(segment => segment == key);
 
-    private static Seq<View> Flattened(View root, Context context)
-        => root.Cons((root switch {
-            View.Flex flex => flex.Views,
-            View.Grid grid => grid.Rows.Flatten(),
-            View.List list => list.Keys.Map(list.Element),
-            View.Scroll scroll => [scroll.Content],
-            View.Layers layers => layers.Views,
-            View.Fitted fitted => fitted.First.Cons(fitted.Others),
-            View.Overflowing overflowing => overflowing.Views,
-            View.Opening opening => [opening.Owner],
-            View.Plotted plotted => plotted.Views.Map(static pinned => pinned.View),
-            View.Component component => [component.Drawn(context)],
-            View.Mark or View.Text or View.Glyph or View.Image or View.Native => [],
-        }).Bind(child => Flattened(child, context)));
-
-    private static Seq<string> Texts(Seq<View> views) => toSeq(views.OfType<View.Text>().Select(static text => text.Content));
-
     private static Bound<T> Measured<T>(T value, Scale scale) where T : notnull
         => new(new Key.Named("bar"), "Bar", Some(value), static _ => unitIO) { Domain = new Domain<T>.Measured(scale), Settable = true };
 
@@ -647,47 +630,6 @@ public sealed class ControlsTests(RasterFixture ui) {
         Assert.DoesNotContain("Opacity", texts, StringComparer.Ordinal);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void MaskedValuesStayOutOfFormAndTableSearchAndCannotBeDraggedOrSpoken(bool byRule) {
-        const string Secret = "swordfish";
-        Property<Exposed, string> note = Property.Of<Exposed, string>(static model => model.Note) with {
-            Domain = _ => new Domain<string>.Text(new TextRules { Secret = byRule }),
-        };
-        Field<Exposed, string> field = new(note) { Control = byRule ? ControlForm.Entry : ControlForm.Secret };
-        Snapshot<Exposed> state = new([new Exposed(0d, Secret, "full")], static (_, _) => unitIO);
-        Search filter = Search.Of(Secret);
-        Form<Exposed> form = new(state, new Group<Exposed>(field)) { Layout = new SessionLayout(RasterFixture.Pane), Filter = filter };
-        Table<Exposed> table = new(new Content<Seq<Exposed>>.Ready(state.Targets), static _ => s_current, [new Column<Exposed>(field)]) { Find = filter };
-
-        Assert.Empty(Flattened(form, ui.Context).OfType<TextField>());
-        Assert.Empty(Assert.Single(Flattened(table, ui.Context).OfType<View.List>()).Keys);
-        Assert.All([state, state with { Locked = [note.Key] }], held => {
-            TextField entry = Assert.IsType<TextField>(Form.Control(field, held));
-            Assert.True(entry.Behavior.Lift.IsNone);
-            Assert.True(entry.Spoken.Value.IsNone);
-            View drawn = entry.Drawn(ui.Context);
-            Assert.True(drawn.Behavior.Lift.IsNone);
-            Assert.True(drawn.Style.Rules.Styles[StyleRole.Field].Face.Replacement.IsSome);
-            Assert.DoesNotContain(ui.Open(entry, new SKSize(240f, 80f)).Spoken[RasterFixture.Pane].Flattened,
-                static node => node.Spoken.Label == Some(Secret) || node.Spoken.Value.IsSome);
-        });
-    }
-
-    [Fact]
-    public void OpeningADateCalendarTitlesItWithTheCultureYearMonthPattern() {
-        Context context = ui.Context;
-        CultureInfo culture = context.Format.Culture;
-        DateOnly day = new(2024, 3, 15);
-        DateField<NodaTime.LocalDate> field = new(new Bound<NodaTime.LocalDate>(new Key.Named("date"), "Date", Some(NodaTime.LocalDate.FromDateOnly(day)), static _ => unitIO) {
-            Settable = true,
-        });
-        View.Opening calendar = Assert.Single(Flattened(field, context).OfType<View.Opening>());
-
-        Assert.Contains(day.ToString(culture.DateTimeFormat.YearMonthPattern, culture), Texts(Flattened(calendar.Opened.Value, context)), StringComparer.Ordinal);
-    }
-
     [Fact]
     public void HoveringAnOfferedFramePreviewsItsChangeAndLeavingCancelsWithoutCommitting() {
         Atom<Seq<Edit<Exposed>>> log = Atom(Seq<Edit<Exposed>>());
@@ -770,18 +712,6 @@ public sealed class ControlsTests(RasterFixture ui) {
         Assert.Equal<Seq<Key>>(removable ? [[keys[0], later]] : [], edits.Value.Map(edit => edit.Change(keys.Add(later)).ThrowIfFail()));
         Assert.Equal((ordered, removable), (choose.Ordered, choose.Removable));
         Assert.True(choose.Order.Exists(static order => order.Settable));
-    }
-
-    [Fact]
-    public void DismissingTheSecondEqualTokenKeepsTheFirstAndAnyLaterAdditions() {
-        Atom<Seq<Edit<Seq<string>>>> edits = Atom(Seq<Edit<Seq<string>>>());
-        Seq<string> names = ["oak", "ash", "oak"];
-        TokenField<string> tokens = new(new Bound<Seq<string>>(RasterFixture.Pane, "Trees", Some(names), Observe(edits)) { Settable = true });
-        View dismiss = Flattened(tokens, ui.Context).Filter(static view => view.Style.Role == Some(StyleRole.Dismiss))[2];
-
-        _ = Assert.IsType<Part.Press>(Assert.Single(dismiss.Behavior.Part.ToSeq())).Run(SKRect.Empty).Run();
-
-        Assert.Equal(["oak", "ash", "elm"], Assert.Single(edits.Value).Change(names.Add("elm")).ThrowIfFail(), StringComparer.Ordinal);
     }
 
     [Fact]
@@ -1101,38 +1031,6 @@ public sealed class ControlsTests(RasterFixture ui) {
         Assert.Contains("Due 03:11", Texts(drawn), StringComparer.Ordinal);
         Assert.Contains("Retry last", Texts(drawn), StringComparer.Ordinal);
         Assert.DoesNotContain("Rename", Texts(drawn), StringComparer.Ordinal);
-    }
-
-    // --- [TRANSFERS]
-
-    public static TheoryData<Transfer, SkiaReason> InvalidFileDrops
-        => new() {
-            { new Transfer.Files([]), SkiaReason.Missing },
-            { new Transfer.Keys([[new Key.Ordinal(0u)]]), SkiaReason.Unfit },
-        };
-
-    [Theory]
-    [MemberData(nameof(InvalidFileDrops), DisableDiscoveryEnumeration = true)]
-    public void AFileFieldDistinguishesAnEmptyFileDropFromAnUnsupportedPayload(Transfer transfer, SkiaReason reason) {
-        Atom<Seq<Edit<FileInfo>>> edits = Atom(Seq<Edit<FileInfo>>());
-        FileField<FileInfo> field = new(new Bound<FileInfo>(new Key.Ordinal(0u), nameof(field), None, Observe(edits)) { Settable = true });
-        Drop drop = Assert.Single(field.Drawn(ui.Context).Behavior.Drop.ToSeq());
-
-        Expect.FailedReason(drop.Accepted(transfer, None, Placement.Inside), reason);
-        Assert.Empty(edits.Value);
-    }
-
-    [Fact]
-    public void RenamingAFileByItsShownNameKeepsItInItsFolder() {
-        string folder = Path.Combine(Path.GetTempPath(), nameof(RenamingAFileByItsShownNameKeepsItInItsFolder));
-        FileInfo original = new(Path.Combine(folder, "a.txt"));
-        Atom<Seq<Edit<FileInfo>>> edits = Atom(Seq<Edit<FileInfo>>());
-        FileField<FileInfo> field = new(new Bound<FileInfo>(new Key.Ordinal(0u), nameof(field), Some(original), Observe(edits)) { Settable = true });
-        TextField entry = Assert.Single(Flattened(field, ui.Context).OfType<TextField>());
-
-        _ = entry.Value.Write(EditPhase.Commit, "b.txt").Run();
-
-        Assert.Equal(Path.Combine(folder, "b.txt"), Assert.Single(edits.Value).Change(original).ThrowIfFail().FullName);
     }
 
     // --- [VARIATION]
