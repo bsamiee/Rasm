@@ -326,7 +326,7 @@ public static class Domain {
         };
 
     private static Seq<Error> Refusals<TState>(TState state) where TState : notnull
-        => Property.Derived(state).Bind(property => property.Open(new Held<TState>(property, state))).Strict();
+        => Property.Derived(state).Filter(static property => property.Settable).Bind(property => property.Open(new Held<TState>(property, state))).Strict();
 
     internal static Seq<Error> Refusals<T>(Domain<T> domain, T value) where T : notnull
         => StateShape.Of<T>() switch {
