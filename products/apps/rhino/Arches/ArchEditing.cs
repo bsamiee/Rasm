@@ -52,6 +52,8 @@ internal static class ArchEditing {
 
     private static readonly HashSet<Key> s_ofRow = HashSet(ArchParameters.Bays.Key, ArchParameters.Piers.Key, ArchParameters.Heading.Key, ArchParameters.Tilt.Key, ArchParameters.Thrust.Key);
 
+    private static Seq<Property<ArchState>> OfOne(ArchState state) => s_values.Filter(handle => handle.Offered(state) && !s_ofRow.Contains(handle.Value.Key)).Map(static handle => handle.Value).Strict();
+
     private static readonly Seq<PropertyHandle<ArchState>> s_values = ArchParts.All.Filter(static handle => handle.Value.Key != ArchParameters.Pier.Key).Map(static handle =>
         handle is PropertyHandle<ArchState, ArchType> profile ? profile with { Member = profile.Member with { Domain = static _ => ArchParameters.Types } } : handle).Strict();
 
@@ -62,7 +64,7 @@ internal static class ArchEditing {
            from ids in held.IsEmpty ? Arches(run).Ask(run.Document) : IO.pure(held)
            from selected in Selected(run.Document, ids)
            let source = ArchState.Selected(run.Document, ids.Head)
-           from edited in run.Edit("Value to change", source, static state => s_values.Filter(handle => handle.Offered(state)).Map(static handle => handle.Value).Strict(),
+           from edited in run.Edit("What to change", source, static state => s_values.Filter(handle => handle.Offered(state)).Map(static handle => handle.Value).Strict(),
                [.. RowOptions(run.Document, source, commit => run.Commit(commit.Name, source.Write(commit)) >> Notice.Tell(commit.Name)),
                    .. BayOptions(run, source), .. Placing(run, ids)])
            select edited;
@@ -93,16 +95,18 @@ internal static class ArchEditing {
     private static Seq<Command<ArchState>> BayOptions(CommandRun run, StateSource<ArchState> source) => [
         new Command<ArchState>.Run(state =>
             from bay in AskBay(run.Document, state)
-            from edited in run.Edit(string.Create(CultureInfo.CurrentCulture, $"Value of arch {bay + 1} to change"), ArchState.OneBay(source, bay),
-                static one => s_values.Filter(handle => handle.Offered(one) && !s_ofRow.Contains(handle.Value.Key)).Map(static handle => handle.Value).Strict(), [
-                    new Command<ArchState>.Run(_ => run.Commit("Arch like its row", source.Write(new Commit<ArchState>("Arch like its row",
-                        row => row.Touched ? row.Arch.Matched(bay).Map(row.With) : row)))) { Name = "LikeRow" },
-                ])
+            from edited in run.Edit("What to change on this arch", ArchState.OneBay(source, bay), OfOne, [
+                new Command<ArchState>.Run(_ => run.Commit("Arch like its row", source.Write(new Commit<ArchState>("Arch like its row",
+                    row => row.Touched ? row.Arch.Matched(bay).Map(row.With) : row)))) { Name = "LikeRow" },
+            ])
             select edited) { Name = "OneArch", Shown = static state => state.Bays > 1 },
+        new Command<ArchState>.Run(_ => run.Edit("What to change on every arch", ArchState.EveryBay(source), OfOne)) {
+            Name = "EveryArch", Shown = static state => !state.Arch.Row.Altered.IsEmpty,
+        },
     ];
 
     private static IO<int> AskBay(RhinoDoc doc, ArchState row)
-        => Prompt.Of("Arch of the row to change, or its number", new ObjectRequest(ObjectType.Curve | ObjectType.Brep) {
+        => Prompt.Of("Arch to change, or its number in the row", new ObjectRequest(ObjectType.Curve | ObjectType.Brep) {
             Filter = Some<GetObjectGeometryFilter>((found, _, _) => ArchObjects.Definition.OwnerOf(found).Exists(owner => owner.Id == row.Owner)),
             PreSelect = false, DeselectAllBeforePostSelect = false, AlreadySelectedObjectSelect = true,
         }, picks => IO.lift(() => Conversions.Present(picks[0].SelectionPoint()).Map(at => row.Arch.Stood.Map((bay, index) => (Index: index, Distance: bay.Span.DistanceTo(at)))

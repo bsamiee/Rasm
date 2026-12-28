@@ -175,7 +175,7 @@ internal sealed record PlacementSession(ArchShape Shape, RingProportions Ring) {
     public Option<PlacementSite> Site { get; init; }
 
     public ArchType Type => Shape.Type;
-    public int Rings => Edits.Find(ArchParameters.Rings.Key).Bind(static edit => edit.Target is int rings ? Some(rings) : None).IfNone(Ring.Share.Orders.Count);
+    public int Rings => Edits.Find(ArchParameters.Rings.Key).Bind(static edit => edit.Target is int rings ? Some(rings) : None).IfNone(() => RingOrders.Of(Ring.Share).Rings);
 
     public static PlacementSession First(ArchType type) => new(ArchShape.First(type), RingProportions.Of(type));
 
