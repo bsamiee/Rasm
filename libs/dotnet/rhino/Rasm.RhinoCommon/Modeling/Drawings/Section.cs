@@ -189,9 +189,9 @@ public sealed record Section(FrameArray Planes) : IOperation<Seq<DrawingSubject>
              let clips = ClipCuts ? placed.Subject.Clips.Distinct().Strict() : []
              from rows in stations.Map(static (station, at) => (station.Frame, Index: at)).MapM(row => {
                  IO<(Seq<Curve> Curves, Seq<Point3d> Points)> cut = pieces.MapM(intersect => from raw in Scopes.Captured(() => intersect(row.Frame), static result => result.Curves ?? [])
-                     from accepted in IO.lift(token.IsCancellationRequested ? Errors.Cancelled : Fault.Unless(raw.Accepted, RhinoReason.Declined, (index, row.Frame), row.Index))
-                     from curves in Calls.Many(() => raw.Curves, minimum: 0)
-                     select (Curves: curves, Points: Conversions.Rows(raw.Points))).Map(static made => (made.Bind(static piece => piece.Curves).Strict(), made.Bind(static piece => piece.Points).Strict()));
+                                                                                             from accepted in IO.lift(token.IsCancellationRequested ? Errors.Cancelled : Fault.Unless(raw.Accepted, RhinoReason.Declined, (index, row.Frame), row.Index))
+                                                                                             from curves in Calls.Many<Curve>(() => raw.Curves, minimum: 0)
+                                                                                             select (Curves: curves, Points: Conversions.Rows(raw.Points))).Map(static made => (made.Bind(static piece => piece.Curves).Strict(), made.Bind(static piece => piece.Points).Strict()));
                  return (clips.IsEmpty ? cut : Clipped(cut, clips, tolerances.Absolute)).Bind(visible => visible.Curves.IsEmpty && visible.Points.IsEmpty
                      ? IO.pure(Option<SectionProfile>.None)
                      : Filled(row.Frame, new SectionProfile(index, placed.Subject.Name, visible.Curves, visible.Points), placed.Subject.Hatch, tolerances.Absolute, token)
