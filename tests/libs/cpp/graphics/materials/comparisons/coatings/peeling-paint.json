@@ -97,14 +97,14 @@
                 "coats": [
                     {
                         "name": "first",
-                        "film": { "thickness": 0.0002, "leveling": 0.002, "cling": 0.3, "roughness": 0.85, "ior": 1.5 },
+                        "film": { "thickness": 0.00046, "leveling": 0.002, "cling": 0.3, "roughness": 0.85, "ior": 1.5 },
                         "pigments": {
                             "colorants": [
                                 { "pigment": "titanium_white", "share": 0.03 },
                                 { "pigment": "iron_oxide_red", "share": 0.10407 },
                                 { "pigment": "ivory_black", "share": 0.01774 }
                             ],
-                            "chalking": 0.3,
+                            "chalking": 0.105,
                             "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 }
                         },
                         "strokes": "brush",
@@ -112,14 +112,14 @@
                     },
                     {
                         "name": "second",
-                        "film": { "thickness": 0.0002, "leveling": 0.002, "cling": 0.3, "roughness": 0.8, "ior": 1.5 },
+                        "film": { "thickness": 0.00046, "leveling": 0.002, "cling": 0.3, "roughness": 0.8, "ior": 1.5 },
                         "pigments": {
                             "colorants": [
                                 { "pigment": "titanium_white", "share": 0.15 },
                                 { "pigment": "ivory_black", "share": 0.0374 },
                                 { "pigment": "cobalt_turquoise", "share": 0.00177 }
                             ],
-                            "chalking": 0.3,
+                            "chalking": 0.105,
                             "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 }
                         },
                         "strokes": "brush",
@@ -127,14 +127,14 @@
                     },
                     {
                         "name": "third",
-                        "film": { "thickness": 0.0002, "leveling": 0.002, "cling": 0.3, "roughness": 0.8, "ior": 1.5 },
+                        "film": { "thickness": 0.00046, "leveling": 0.002, "cling": 0.3, "roughness": 0.8, "ior": 1.5 },
                         "pigments": {
                             "colorants": [
                                 { "pigment": "titanium_white", "share": 0.15 },
                                 { "pigment": "iron_oxide_yellow", "share": 0.037 },
                                 { "pigment": "iron_oxide_red", "share": 0.00337 }
                             ],
-                            "chalking": 0.3,
+                            "chalking": 0.105,
                             "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 }
                         },
                         "strokes": "brush",
@@ -142,14 +142,14 @@
                     },
                     {
                         "name": "fourth",
-                        "film": { "thickness": 0.0002, "leveling": 0.002, "cling": 0.3, "roughness": 0.8, "ior": 1.5 },
+                        "film": { "thickness": 0.00046, "leveling": 0.002, "cling": 0.3, "roughness": 0.8, "ior": 1.5 },
                         "pigments": {
                             "colorants": [
                                 { "pigment": "titanium_white", "share": 0.15 },
                                 { "pigment": "ultramarine", "share": 0.000308 },
                                 { "pigment": "ivory_black", "share": 0.00593 }
                             ],
-                            "chalking": 0.3,
+                            "chalking": 0.105,
                             "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 }
                         },
                         "strokes": "brush",
@@ -157,8 +157,8 @@
                     },
                     {
                         "name": "fifth",
-                        "film": { "thickness": 0.0003, "leveling": 0.002, "cling": 0.3, "roughness": 0.8, "ior": 1.5 },
-                        "pigments": { "colorants": [{ "name": "ochre", "pigment": { "color": [0.57, 0.467, 0.385], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.14, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } },
+                        "film": { "thickness": 0.00046, "leveling": 0.002, "cling": 0.3, "roughness": 0.8, "ior": 1.5 },
+                        "pigments": { "colorants": [{ "name": "ochre", "pigment": { "color": [0.63, 0.55, 0.48], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.105, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } },
                         "strokes": "brush",
                         "seed": 77
                     }
@@ -166,18 +166,19 @@
                 "loss": {
                     "fronts": {
                         "preference": { "reach": 0.009, "seam": 1.4, "pit": 1.3, "runoff": 0.35 },
-                        "sites": { "delay": 3.5, "speed": 0.027, "speed_spread": 0.77, "raggedness": 0.6, "sizes": { "least": 0.001953, "most": 0.25, "exponent": 1.235, "reach": 1.1, "contrast": 0.18, "bare": 0.2 } },
+                        "sites": { "delay": 3.5, "speed": 0.036, "speed_spread": 0.77, "raggedness": 0.6, "sizes": { "least": 0.001, "most": 0.26, "exponent": 1.48, "reach": 0.65, "contrast": 0.31, "bare": 0.035 } },
                         "seed": 82,
-                        "scoring": 0.53,
-                        "drift": [0, 0.04725]
+                        "scoring": 0.26,
+                        "drift": [0.014, 0.003]
                     },
                     "age": {
                         "field": "course",
                         "knots": [
-                            [0, 5],
-                            [0.82, 4.1],
-                            [1.12, 1.52],
-                            [2.5, 0.93]
+                            [0, 7],
+                            [0.76, 5.8],
+                            [1.02, 2.75],
+                            [1.24, 1.35],
+                            [2.5, 1.46]
                         ],
                         "blend": "linear"
                     },
