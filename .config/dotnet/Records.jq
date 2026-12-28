@@ -51,7 +51,7 @@ def seeded: .part == "metal_seed_parameters";
 
 def gamut: .type == "metal_working_gamut";
 
-def given: .supplied or (.kind | IN("picture", "guide", "response", "field"));
+def given: .supplied or gamut or (.kind | IN("picture", "guide", "response", "field"));
 
 def shape: quantity as $quantity | (.part // .enumeration) as $stated
     | if seeded then {type: "int", form: "seed"}
