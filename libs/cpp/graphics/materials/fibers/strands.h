@@ -102,7 +102,7 @@ private:
     auto met(const Chord chord, const Shape shape, const Weight weight, const struct Strand_sample sum, const Finish finish) const -> struct Strand_sample;
 
     MEANING("The strands a search does not draw, which draws the widest searched of them as far as they are seen") auto undrawn(
-        const Strand_guide guide, const Shape shape, const float shown, const Dual<2> seen, const float searched) const -> struct Strand_sample;
+        const Strand_guide guide, const Shape shape, const float shown, const Dual<2> seen, const float searched, const float rooted) const -> struct Strand_sample;
 
     template <typename Finish>
     auto paced(const Strand_guide guide, const Finish finish) const -> struct Strand_sample;
@@ -289,11 +289,13 @@ struct material_strands::Weight {
 
 struct material_strands::Lanes {
     uint count;
-    float crowding MEANING("Rows of all sets over a meter across them");
     float close MEANING("Meters a strand strays from its direction");
     float farthest MEANING("Meters it lies from the middle of its set");
+    uint columns;
+    float stride;
+    float3 budget MEANING("Rows within reach, steps to open and round the columns, and extra rows per meter of pixel width");
 
-    auto asked(const float pixel) const -> float3 { return float3(crowding * (2.0F * farthest + pixel), 3.0F * float(count), crowding); }
+    auto asked(const float pixel) const -> float3 { return budget + float3(pixel * budget.z, 0.0F, 0.0F); }
 };
 
 struct Crease_profile {
@@ -385,6 +387,11 @@ inline auto material_strands::extent() const -> float2 { return float2(length * 
 MEANING("Whether a strand stands, asked by the way to its middle. A finish that roots its strands somewhere states its own") template <typename Finish>
 static inline auto strand_rooted(const thread Finish&, const Dual<2>, const Dual<2>, const uint) -> bool {
     return true;
+}
+
+template <typename Finish>
+static inline auto strand_share(const thread Finish&) -> float {
+    return 1.0F;
 }
 
 template <typename Finish>
@@ -485,8 +492,9 @@ template <typename Finish>
 
 // --- [MANY_STRANDS]
 
-[[gnu::always_inline]] inline auto material_strands::undrawn(const Strand_guide guide, const Shape shape, const float shown, const Dual<2> seen, const float searched) const -> Strand_sample {
-    return by_reference([&]() __attribute__((always_inline)) -> Strand_sample {
+[[gnu::always_inline]] inline auto material_strands::undrawn(const Strand_guide guide, const Shape shape, const float shown, const Dual<2> seen, const float searched, const float rooted) const
+    -> Strand_sample {
+    return rooted > 0.0F ? by_reference([&]() __attribute__((always_inline)) -> Strand_sample {
         constexpr float squared_fullness = 13.0F / 35.0F;
         const auto varied = [](const float octaves) {
             const float reach = 0.5F * M_LN2_F * octaves;
@@ -495,8 +503,8 @@ template <typename Finish>
         };
         const metal::float2x2 metric = guide.metric();
         const float2 sides = extent();
-        const float places = pitch > 0.0F ? metal::min(density, 1.0F) : 0.0F;
-        const float covering = places > 0.0F ? places * float(ways()) * sides.x * sides.y / (pitch * (longest() + gap)) : density;
+        const float places = pitch > 0.0F ? metal::min(density, 1.0F) * rooted : 0.0F;
+        const float covering = places > 0.0F ? places * float(ways()) * sides.x * sides.y / (pitch * (longest() + gap)) : density * rooted;
         const float alignment = safe_div(metal::sin(orientation_spread), orientation_spread, 1.0F);
         const float spread = curl > 0.0F ? safe_div(metal::sin(curl), curl) : 1.0F;
         const float2 heading = bearing(2.0F * orientation) * (alignment * alignment * metal::cos(crossing) * spread);
@@ -523,7 +531,8 @@ template <typename Finish>
         const float4 kept = 1.0F - seen.value * (1.0F - narrow);
         const Dual<2> hiding(0.0F, 0.0F, metal::float2x2(0.0F), variance * kept.w, slopes * kept.z);
         return {.height = (1.0F - seen * (1.0F - narrow.y)) * raised + hiding, .clear = clear.value, .edge = -clear.slope, .loft = (8.0F / 15.0F) * (1.0F - clear)};
-    });
+    })
+                         : Strand_sample{};
 }
 
 // --- [STRANDS_AT_A_PITCH]
@@ -576,7 +585,7 @@ template <typename Finish>
         };
         return fold(Steps<material_strand_lines>(metal::floor((y.value + reach) / step.y) - first + 1.0F), held, met_on);
     };
-    return laid(fold(Steps<2U>(seen.value > 0.0F ? ways() : 0U), Strand_sample{}, along_way), undrawn(guide, shape, 1.0F, seen, 1.0F));
+    return laid(fold(Steps<2U>(seen.value > 0.0F ? ways() : 0U), Strand_sample{}, along_way), undrawn(guide, shape, 1.0F, seen, 1.0F, strand_share(finish)));
 }
 
 // --- [STREWN_STRANDS]
@@ -588,9 +597,24 @@ inline auto material_strands::lanes(const bool looped, const uint most) const ->
     const auto beside = [&](const float deviation) { return 0.5F * longest() * metal::sin(metal::min(deviation, M_PI_2_F)); };
     const float2 one = extent();
     const float crowding = density * metal::exp2(density_spread) * longest() / (one.x * one.y);
-    const float directions = looped ? 1.0F : metal::clamp(metal::ceil(2.0F * metal::sqrt(crowding * beside(orientation_spread))), 1.0F, float(metal::max(most / ways(), 1U)));
-    const float fan = looped ? orientation_spread + metal::abs(orientation) + 0.5F * crossing : orientation_spread * metal::rsqrt(directions);
-    return {ways() * uint(directions), crowding, close, close + beside(fan)};
+    const auto layout = [&](const uint columns) -> Lanes {
+        const float groups = float(columns + 1U);
+        const float sets = metal::sqrt(crowding * beside(orientation_spread) / groups);
+        const uint directions = columns == 0U ? 1U : uint(metal::clamp(metal::ceil(sets), 1.0F, float(metal::max(most / (ways() * (columns + 1U)), 1U))));
+        const uint count = ways() * directions;
+        const float fan = looped ? orientation_spread + metal::abs(orientation) + 0.5F * crossing : orientation_spread * metal::rsqrt(float(directions));
+        const float farthest = close + beside(fan);
+        const float span = columns > 0U ? longest() + 2.0F * close * metal::sin(metal::min(fan, M_PI_2_F)) : longest();
+        const float stride = span / float(metal::max(columns, 1U));
+        const float rate = crowding * stride / (longest() * (columns > 0U ? 4.0F : 1.0F));
+        return {count, close, farthest, columns, stride, float3(rate * 2.0F * farthest * groups, 3.0F * float(count) * groups, rate * groups)};
+    };
+    const auto better = [&](const int power, const Lanes held) {
+        const Lanes trial = layout(1U << power);
+        const auto cost = [](const Lanes choice) { return choice.budget.x + choice.budget.y; };
+        return trial.budget.y <= 3.0F * float(most) && cost(trial) < cost(held) ? trial : held;
+    };
+    return looped || pitch > 0.0F ? layout(0U) : unrolled<1, 4>(layout(1U), better);
 }
 
 template <uint Visits, typename Finish>
@@ -625,7 +649,7 @@ template <uint Visits, typename Finish>
                 const material_strands own = graded(grade);
                 return own.template found<Visits>(guide, shape, own.lanes(looped, most), Weight{seen, shown}, searched, sum, finish);
             });
-        return laid(drawn, undrawn(guide, shape, shown, seen, searched));
+        return laid(drawn, undrawn(guide, shape, shown, seen, searched, strand_share(finish)));
     });
 }
 
@@ -646,14 +670,15 @@ template <uint Visits, typename Finish>
         const float longest = this->longest();
         const float richest = 1.0F / bounded_moment(density_spread);
         const uint directions = lanes.count / ways();
-        const float spacing = float(lanes.count) / (lanes.crowding * searched);
+        const float columns = float(lanes.columns);
+        const float spacing = float(lanes.count * (lanes.columns + 1U)) / (lanes.budget.z * searched);
         const float ending = metal::max(taper * (1.0F - metal::abs(blunt)), FLT_EPSILON);
 
         struct Family {
             uint count;
             uint key;
             float lean;
-            float reach;
+            float column;
             float lowest;
             float2 rank;
             float2 arc;
@@ -664,7 +689,7 @@ template <uint Visits, typename Finish>
         struct Laid {
             Strand_sample sum;
             int bundle = 0;
-            float2 odds = 1.0F;
+            float odds = 1.0F;
         };
 
         const float curvature_limit = metal::abs(curvature) + curvature_spread;
@@ -687,22 +712,27 @@ template <uint Visits, typename Finish>
         };
 
         const auto family = [&](const uint group) -> Family {
-            const uint own = group / copies;
+            const uint own = group / copies / (lanes.columns + 1U);
             const uint copy = group % copies;
             const float side = (float(own & 1U) - 0.5F) * crossing;
             const float3 rank = (float(own >> (ways() - 1U)) + float3(0.0F, 0.5F, 1.0F)) / float(directions);
             const float3 bin = orientation_spread * triangular_quantile(rank);
             const float2 arc = bearing(metal::min(M_PI_2_F, metal::max(bin.y - bin.x, bin.z - bin.y)));
-            const float reach = looped ? lanes.farthest : lanes.close + 0.5F * longest * arc.y;
-            const float beyond = reach + 0.5F * pixel;
             const auto axes = rotation(looped ? 0.0F : orientation + side + bin.y);
             const float2 lattice = (here - sides * (earliest + float2(copy % tiles.x, copy / tiles.x))) * axes;
+            const float position = circled ? lattice.x : looped ? lattice.x / repeat : lattice.x / lanes.stride;
+            const float column = metal::floor(position - 0.5F * columns) + float(group / copies % (lanes.columns + 1U));
+            const float dx = (metal::abs(position - column - 0.5F) + 0.5F) * lanes.stride;
+            const float reach = metal::min(0.5F * longest, dx + (lanes.farthest + 0.5F * pixel) * arc.y);
+            const float slope = curvature_limit * reach;
+            const float bowed = 0.5F * (widest() * metal::length(float2(1.0F, slope)) + slope * reach);
+            const float beyond = (looped ? lanes.farthest : curl > 0.0F ? lanes.close + 0.5F * longest * arc.y : bowed + reach * arc.y) + 0.5F * pixel;
             const float2 ahead = spanned(axes[0]);
             const float2 aside = spanned(axes[1]);
             const bool near = lattice.x + around > ahead.x && lattice.x - around < ahead.y;
             const float lowest = metal::ceil(metal::max(lattice.y - beyond, aside.x) / spacing - 1.0F);
             const uint rows = near ? Steps<Visits>(metal::floor(metal::min(lattice.y + beyond, aside.y) / spacing - lowest) + 1.0F).count : 0U;
-            return {rows, branch(seed, own), looped ? orientation + side : -bin.y, reach, lowest, rank.xz, arc, float2(circled ? lattice.x : lattice.x / (looped ? repeat : longest), lattice.y), axes};
+            return {rows, branch(seed, own), looped ? orientation + side : -bin.y, column, lowest, rank.xz, arc, float2(position, lattice.y), axes};
         };
         const auto richness = [&](const uint key, const int column, const int bundle) {
             const float draw = unit_draws(pcg(uint3(as_type<uint2>(int2(column, bundle)), ~key))).x;
@@ -713,42 +743,40 @@ template <uint Visits, typename Finish>
             const float circuit = circled ? math_tau * (line + 0.5F) * spacing : repeat;
             const float sites = looped ? metal::max(1.0F, metal::ceil(circuit / longest)) : 1.0F;
             const float position = among.place.x * sites;
-            const float2 site = metal::floor(position - 0.5F) + float2(0.0F, 1.0F);
-            const int2 columns = int2(looped ? site - sites * metal::floor(site / sites) : site);
+            const float first = looped ? metal::floor(position - 0.5F) : among.column;
+            const float4 site = first + (looped ? float4(0.0F, 1.0F, 0.0F, 0.0F) : float4(0.0F));
+            const int4 cells = int4(looped ? site - sites * metal::floor(site / sites) : site);
             const float gathered = bundle_span * (spacing + longest * (0.5F * among.arc.y + 0.125F * curvature_limit * longest));
             const int bundle = density_spread > 0.0F ? int(metal::floor((line + 0.5F) * spacing / gathered)) : 0;
-            const auto bundled = [&] { return float2(richness(among.key, columns.x, bundle), richness(among.key, columns.y, bundle)); };
-            const float2 odds = density_spread > 0.0F && (looped || row == 0U || bundle != laid.bundle) ? bundled() : laid.odds;
-            const auto column_words = [&](const int column) { return pcg(uint4(as_type<uint2>(int2(column, int(line))), among.key, 0U)); };
-            const uint4 left_column = column_words(columns.x);
-            const uint4 right_column = column_words(columns.y);
-            const uint2 along(left_column.x, right_column.x);
-            const float2 chance = unit_draws(along & 0xFFFF0000U);
-            const float2 within = unit_draws(along << 16U);
-            const float2 ahead = position - site - within;
-            const float2 round = looped ? sites * metal::round(ahead / sites) : float2(0.0F);
-            const float2 shifts = ahead - round;
-            const float unit = looped ? circuit / sites : longest;
-            const float2 middles = (site + within + round) * unit;
-            const float2 rows = line + unit_draws(uint2(left_column.y, right_column.y) << 16U);
-            const float2 drops = among.place.y - rows * spacing;
-            const auto kept = [&](const uint choice) { return metal::all(copy_of(among.axes * float2(middles[choice], rows[choice] * spacing)) == 0.0F); };
-            const float2 dx = metal::abs(shifts * longest);
-            const float2 dy = metal::abs(drops);
-            const float2 lengthwise = dx * among.arc.x - dy * among.arc.y;
-            const float2 sideways = dy * among.arc.x - dx * among.arc.y;
-            const auto reachable = [&] {
-                const float2 reach = metal::min(0.5F * longest, dx + dy * among.arc.y);
-                const float2 bend = metal::max(curvature_spread + metal::sign(drops) * curvature, 0.0F);
-                return lengthwise < 0.5F * longest && sideways - 0.5F * bend * reach * reach <= margin;
-            };
+            const float odds = density_spread > 0.0F && !looped && (row == 0U || bundle != laid.bundle) ? richness(among.key, cells.x, bundle) : laid.odds;
+            const auto column_words = [&](const int column, const uint lane) { return pcg(uint4(as_type<uint2>(int2(column, int(line))), among.key, lane)); };
+            const uint4 left = column_words(cells.x, 0U);
+            const uint4 right = looped ? column_words(cells.y, 0U) : uint4(0U);
+            const float4 within = unit_draws((looped ? uint4(left.x, right.x, 0U, 0U) : left) << 16U);
+            const float4 ahead = position - site - within;
+            const float4 round = looped ? sites * metal::round(ahead / sites) : float4(0.0F);
+            const float4 shifts = ahead - round;
+            const float unit = looped ? circuit / sites : lanes.stride;
+            const float4 middles = (site + within + round) * unit;
+            const float4 rows = line + unit_draws(looped ? uint4(left.y, right.y, 0U, 0U) << 16U : left & 0xFFFF0000U);
+            const float4 drops = among.place.y - rows * spacing;
+            const float4 dx = metal::abs(shifts * unit);
+            const float4 dy = metal::abs(drops);
+            const float4 reach = metal::min(0.5F * longest, dx + dy * among.arc.y);
+            const float4 bend_limit = metal::max(curvature_spread + metal::sign(drops) * curvature, 0.0F);
+            const float4 sideways = dy * among.arc.x - dx * among.arc.y;
+            const bool4 near = dx * among.arc.x - dy * among.arc.y < 0.5F * longest && sideways - 0.5F * bend_limit * reach * reach <= margin;
             const bool wound = !circled || line >= 0.0F;
-            const bool2 distinct = looped ? bool2(wound, wound && sites > 1.0F) : curl > 0.0F ? bool2(true) : reachable();
-            const bool2 homed = tiled ? bool2(kept(0U), kept(1U)) : bool2(true);
-            const bool2 hit = distinct && homed && chance < odds && dy < among.reach + 0.5F * pixel;
-            const auto candidate = [&](const uint index, const Strand_sample sum) __attribute__((always_inline)) -> Strand_sample {
-                const uint choice = index + uint(!hit.x);
-                const uint4 words = choice == 0U ? left_column : right_column;
+            const bool4 distinct = looped ? bool4(wound, wound && sites > 1.0F, false, false) : bool4(curl > 0.0F) || near;
+            const bool4 hit = distinct && dy < lanes.farthest + 0.5F * pixel && (bool4(looped) || dx <= 0.5F * columns * unit);
+            const uint mask = uint(hit.x) | (uint(hit.y) << 1U) | (uint(hit.z) << 2U) | (uint(hit.w) << 3U);
+            struct Pending {
+                Strand_sample sum;
+                uint mask;
+            };
+            const auto candidate = [&](const uint, const Pending pending) __attribute__((always_inline)) -> Pending {
+                const uint choice = metal::ctz(pending.mask);
+                const uint4 words = looped ? (choice == 0U ? left : right) : column_words(cells.x, choice + 1U);
                 const auto draws = paired_draws(words);
                 const float drop = drops[choice];
                 const float shift = shifts[choice];
@@ -782,14 +810,17 @@ template <uint Visits, typename Finish>
                     const Dual<2> travel(2.0F * shift, turning * linear.slope, turning * linear.curvature);
                     const Weight own = with<&Weight::order>(weight, draws[1].w * weight.seen.value);
                     const bool wrap = looped && metal::abs(travel.value) > metal::abs(straight.travel.value);
-                    return met(wrap ? with<&Chord::travel, &Chord::breadth>(straight, travel, thinned(travel)) : straight, shape, own, sum, finish);
+                    return met(wrap ? with<&Chord::travel, &Chord::breadth>(straight, travel, thinned(travel)) : straight, shape, own, pending.sum, finish);
                 };
-                const bool meets = looped ? chance[choice] * longest < odds[choice] * metal::max(2.0F * half_length, circuit / sites) : curl > 0.0F || nearby();
-                return meets && (curl > 0.0F || metal::abs(run) < 1.0F) ? crossed() : sum;
+                const float rich = looped && density_spread > 0.0F ? richness(among.key, cells[choice], bundle) : odds;
+                const bool kept = !tiled || metal::all(copy_of(among.axes * float2(middles[choice], rows[choice] * spacing)) == 0.0F);
+                const bool meets = looped ? draws[1].x * longest < rich * metal::max(2.0F * half_length, unit) : curl > 0.0F || nearby();
+                const bool accepted = kept && draws[1].x < rich && meets && (curl > 0.0F || metal::abs(run) < 1.0F);
+                return {accepted ? crossed() : pending.sum, pending.mask & (pending.mask - 1U)};
             };
-            return {fold(Steps<2U>(uint(hit.x) + uint(hit.y)), laid.sum, candidate), bundle, odds};
+            return {fold(Steps<4U>(metal::popcount(mask)), Pending{laid.sum, mask}, candidate).sum, bundle, odds};
         };
-        return fold_groups(Steps<4U * Visits>(tiled ? 4U * Visits : Visits), lanes.count * copies, Laid{beneath}, family, visited).sum;
+        return fold_groups(Steps<4U * Visits>(tiled ? 4U * Visits : Visits), lanes.count * copies * (lanes.columns + 1U), Laid{beneath}, family, visited).sum;
     });
 }
 
