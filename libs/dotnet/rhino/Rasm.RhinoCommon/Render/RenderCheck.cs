@@ -290,11 +290,11 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
                 ? Located(doc, LocalText.Of("Linked block folder")) >> Reload()
                 : (from row in Definition(link.Definition)
                    from path in StockDialog.File(LocalText.Of("Locate {0}", link.Name), new FileRules(FileChoice.Open), doc)
-                   from changed in Plans.Reconcile(doc, [new PlannedDefinition.FromFile(DefinitionMetadata.Of(row), path) {
+                   from changed in Definitions.Reconcile(doc, [new PlannedDefinition.FromFile(DefinitionMetadata.Of(row), path) {
                        Update = row.UpdateType,
                        Layers = row.LayerStyle,
                        SkipNested = row.SkipNestedLinkedDefinitions,
-                       Paths = Conversions.Present(row.SourceArchiveRelativePath).IsSome ? PathStyle.Relative : PathStyle.Absolute,
+                       Relative = row.HasRelativePath,
                    }])
                    select unit).Bracket().OnMainThread;
     }
