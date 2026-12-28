@@ -184,7 +184,7 @@ internal static class RenderPicture {
                        None: () => IO.lift(entry.Stack(workspace.Looks, workspace.Stack)))
                    .Bind(chain => Backed(cache.GetOrRender(new PictureKey(entry.Id, kept.Generation, new PictureKind.Graded(chain), s_whole, extent) {
                        Moment = moment, Kept = Some(kept),
-                   }, () => cache.KeptProxy(workspace.Document, kept, proxy => Proxy(proxy, chain, None, extent))))),
+                   }, () => cache.Kept(workspace.Document, kept, KeptSize.Picture, proxy => Proxy(proxy, chain, None, extent))))),
                None: () => entry.Camera(workspace.Document, moment)
                    .Bind(camera => Backed(Model(cache, workspace, entry.Id, new PictureKind.ModelCapture(camera, DisplayModeDescription.WireframeId), extent))))
            select picture;

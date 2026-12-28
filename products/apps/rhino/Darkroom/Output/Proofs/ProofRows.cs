@@ -10,6 +10,8 @@ using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls.Fields;
+using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Editing;
@@ -56,11 +58,68 @@ internal static class ProofRows {
                 Some: proof => proof switch {
                     OutputProof.Reading reading => Seq(Header(workspace, reading.Path, Located(workspace, reading), culture, Wording.Write(culture, "Files.Reading"))),
                     OutputProof.Read actual => Opened(workspace, actual, culture),
+                    OutputProof.Beside beside => SideBySide(workspace, beside, culture),
                     OutputProof.Planned => Planned(),
                 },
                 None: Planned);
         }).IfNone([]),
     };
+
+    private static Seq<Row<Workspace>> SideBySide(Workspace workspace, OutputProof.Beside proof, CultureInfo culture) {
+        RhinoDoc doc = workspace.Document;
+        string Word(string key) => Wording.Write(culture, key);
+        IO<Unit> Change(Func<OutputProof.Beside, OutputProof.Beside> change) => OutputProof.Beside.Change(doc, change);
+        Bound<UnitPoint> place = Bound.OnCommit(new Key.Named(nameof(OutputProof.Beside.At)), Word("Files.Proof.Place"), proof.At,
+            at => Change(held => held with { At = at }));
+
+        return workspace.Delivery.Plan.Map(plan => (Plan: plan, Prints: proof.Prints(plan))).Filter(static shown => !shown.Prints.IsEmpty).Match(
+            Some: shown => {
+                double finest = shown.Prints.Choose(static print => print.PrintDensity).Max(0d);
+                return Seq<Row<Workspace>>(
+                    Row.Show<Workspace>(nameof(OutputProof.Beside), _ => new View.Flex(PhysicalAxis.Vertical, [
+                        new View.Text(Wording.Write(culture, "Files.Proof.Compared", ("count", shown.Prints.Count))) {
+                            Role = TypeRole.Title, MaxLines = 1, Spoken = Accessible.Derived with { Role = AccessRole.Heading },
+                        },
+                        PanelLayout.Note(Word((shown.Prints.Count, proof.Enlarged) switch {
+                            (1, _) => "Files.Proof.CompareHint",
+                            (_, true) => "Files.Proof.EnlargedHint",
+                            (_, false) => "Files.Proof.PlaceHint",
+                        })),
+                        new View.Flex(PhysicalAxis.Horizontal,
+                            PanelLayout.Button(Word(proof.Enlarged ? "Files.Proof.WholePrints" : "Files.Proof.PrintPixels"),
+                                Some(Change(static held => held with { Enlarged = !held.Enlarged }))),
+                            PanelLayout.Button(Word("Pill.Done"), Some(OutputProof.Close(doc)))) { Gap = Gap.Inner },
+                    ]) { Gap = Gap.Inner }),
+                    Row.Show<Workspace>(nameof(OutputProof.Beside.Files), _ => new View.Flex(PhysicalAxis.Horizontal,
+                        shown.Prints.Map(print => Compared(shown.Plan, print, print.PrintDensity.Map(density => finest / density).IfNone(1d)))) {
+                        Gap = Gap.Group,
+                    }.Grown()));
+            },
+            None: () => Seq(Header(workspace, proof.Path, None, culture, Word("Files.Unavailable"))));
+
+        View Compared(DeliveryPlan plan, PlannedFile.Print print, double scale)
+            => new View.Flex(PhysicalAxis.Vertical, [
+                plan.Grade(print).Match<View>(Succ: grade => Pictured(print, grade, scale), Fail: static error => PanelLayout.Note(error.Message)).Grown(),
+                new View.Text(print.DisplayName) { Role = TypeRole.Label, MaxLines = 1 },
+                .. PrintDescription(print, culture).Map<View>(PanelLayout.Note).ToSeq(),
+                PanelLayout.Button(Word("Files.Proof.TakeOut"), Some(OutputProof.Beside.Toggle(workspace, plan, print))),
+            ]) { Gap = Gap.Inner }.Grown();
+
+        View Pictured(PlannedFile.Print print, EffectChain grade, double scale) {
+            LayerKey layer = print.Output.Cover(grade, print.Output.IncludedLayers(grade, Some(print.Channels.IfNone([])))).IfNone(static () => new LayerKey.Beauty());
+            LivePicture Picture(Option<(UnitPoint At, double Scale)> detail) => ProofImages.Displayed(
+                ProofImages.Print(doc, print, grade, layer, detail: detail), print.DisplayName, ProofImages.Mapping(print.Output, layer), detail.IsSome);
+            LivePicture whole = Picture(None);
+            View placed = whole with {
+                Presentation = Some<Func<Content<Rasm.Skia.Media.ImageSource>, View>>(content => new ImageView(content) {
+                    Rules = whole.Rules, Marks = [new ImageMark.Point(place)],
+                }),
+            };
+            return proof.Enlarged
+                ? new View.Layers(Picture(Some((proof.At, scale))).Grown(), placed with { BoxSizing = new BoxSizing(PanelInterface.Fixed(120f), PanelInterface.Fixed(90f)) }) { Align = UnitPoint.Start }
+                : placed;
+        }
+    }
 
     private static Seq<Row<Workspace>> PlannedPrint(Workspace workspace, DeliveryPlan plan, PlannedFile.Print print,
         Option<OutputProof.Planned> selected, CultureInfo culture) {

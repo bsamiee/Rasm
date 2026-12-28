@@ -1,8 +1,10 @@
+using System.Drawing;
 using System.Globalization;
 using System.Numerics;
 using Darkroom.Output.Delivery;
 using Darkroom.Output.Formats;
 using Darkroom.Pictures;
+using Darkroom.Queue.Frames;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
@@ -18,6 +20,7 @@ using Rasm.RhinoCommon.UI.Panes;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Images;
+using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Media;
 using Rasm.Storage.Files;
@@ -38,14 +41,30 @@ internal static class ProofImages {
     private static readonly FileExtension s_tiff = FileExtension.Create(".tiff");
 
     internal static ItemPicture.Live Print(RhinoDoc doc, PlannedFile.Print print, EffectChain stack, LayerKey layer,
-        Option<DifferenceGain> difference = default, float exposure = 0f)
-        => new((print.Identity, print.LegacyTime, stack, print.Output, layer, difference, exposure), size => PictureCache.Of(doc).KeptProxy(doc, print.Source,
-            frame => IO.lift(frame.Print).Bind(output => Mapped(print.Output.Proof(output with { Time = output.Time || print.LegacyTime }, stack, layer, difference),
-                size, difference.IsSome ? None : Mapping(print.Output, layer), exposure))));
+        Option<DifferenceGain> difference = default, float exposure = 0f, Option<(UnitPoint At, double Scale)> detail = default)
+        => new((print.Identity, print.LegacyTime, stack, print.Output, layer, difference, exposure, detail), size => PictureCache.Of(doc).Kept(doc, print.Source,
+            detail.IsSome ? KeptSize.Print : KeptSize.Picture, frame => IO.lift(frame.Print).Bind(output => Mapped(print.Output.Proof(output with {
+                Time = output.Time || print.LegacyTime,
+                Window = detail.Map(place => Around(output.Window.IfNone(new Rectangle(Point.Empty, output.Camera.Pixels)), place.At, size, place.Scale)) || output.Window,
+            }, stack, layer, difference), size, difference.IsSome ? None : Mapping(print.Output, layer), exposure))));
 
-    internal static LivePicture Displayed(ItemPicture.Live picture, string title, Option<DisplayMapping> mapping)
+    private static Rectangle Around(Rectangle sheet, UnitPoint at, SKSizeI shown, double scale) {
+        (int left, int width) = Part(sheet.Width, at.Vector.X, shown.Width);
+        (int top, int height) = Part(sheet.Height, at.Vector.Y, shown.Height);
+        return new(sheet.Left + left, sheet.Top + top, width, height);
+
+        (int Start, int Length) Part(int length, float middle, int pixels) {
+            int part = int.Clamp(int.CreateSaturating(double.Round(pixels / scale, MidpointRounding.AwayFromZero)), 1, length);
+            return (int.Clamp(int.CreateSaturating(double.Round(middle * length - part / 2d, MidpointRounding.AwayFromZero)), 0, length - part), part);
+        }
+    }
+
+    internal static LivePicture Displayed(ItemPicture.Live picture, string title, Option<DisplayMapping> mapping, bool enlarged = false)
         => new(picture) {
-            Rules = new() { Fit = ImageFit.Contain, Rendering = mapping.ForAll(static display => display is DisplayMapping.Color) ? ImageRendering.Auto : ImageRendering.CrispEdges },
+            Rules = new() {
+                Fit = ImageFit.Contain,
+                Rendering = !enlarged && mapping.ForAll(static display => display is DisplayMapping.Color) ? ImageRendering.Auto : ImageRendering.CrispEdges,
+            },
             Spoken = Accessible.Derived with { Role = AccessRole.Image, Label = title },
         };
 

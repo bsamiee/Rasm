@@ -7,6 +7,7 @@ using Darkroom.Grading.Masks;
 using Darkroom.Grading;
 using Darkroom.Lighting;
 using Darkroom.Output.Proofs;
+using Darkroom.Queue.Frames;
 using Darkroom.Queue;
 using Rasm.Imaging.Effects.Atmosphere;
 using Rasm.Imaging.Effects.Optics;
@@ -271,7 +272,7 @@ internal static class ViewportHandles {
                 let camera = print.Camera
                 let behind = state.Picture.LiveCamera.Exists(live => camera.Sheet.Plane.DistanceTo(live.Pose.Frame.Origin) < 0d)
                 select new WidgetPart(new CameraPicture(camera, entry.Id, (print, stack), size =>
-                    cache.KeptProxy(state.Document, print.Source, frame => RenderPicture.Shown(cache, state, frame, new PictureKind.Graded(stack))(size))) {
+                    cache.Kept(state.Document, print.Source, KeptSize.Picture, frame => RenderPicture.Shown(cache, state, frame, new PictureKind.Graded(stack))(size))) {
                     Projection = new PictureProjection.Standing(),
                     Opacity = behind ? 0.45f : 1f,
                 }) {
