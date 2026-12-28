@@ -266,7 +266,7 @@ class Attachment[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
             seeding = (Startup(lambda: seed(addon).bind(attached.seeded)),) if seed is not None else ()
             yield (*groups, attached_property(self.owner, attached.name, pointer), *seeding, *(self._kept(addon, attached) if self.text else ()))
 
-    def _kept(self, addon: Addon, attached: Attached[G], /) -> Declarations:
+    def _kept(self, addon: Addon, attached: Attached, /) -> Declarations:
         """Saves the settings into a text block with the file, and reads them back when one opens."""
         ownership, title = Ownership(kind=bpy.types.Text, key=self.key, persistence=Persistence.FAKE_USER), f"{addon.manifest.name} {label(self.key)}"
 
