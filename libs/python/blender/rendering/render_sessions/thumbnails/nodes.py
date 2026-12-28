@@ -17,7 +17,7 @@ from rasm.datablocks.ids.ownership import Ownership, Saved
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.edits import assigned
 from rasm.datablocks.rna.writes import written
-from rasm.materials.shading.presets import Clay, shaded
+from rasm.materials.overrides import Clay, shaded
 from rasm.nodes.expressions.lowering import lower_expressions
 from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.graphs.topology import Graph, Members

@@ -16,8 +16,8 @@ from rasm.addons.commands.results import Answer, Done, ReportEntry, Unchanged
 from rasm.addons.lifecycle.identity import Identity
 from rasm.datablocks.ids.blocks import retained
 from rasm.datablocks.rna.enums import choices
-from rasm.materials.shading.presets import material
-from rasm.materials.shading.slots import ACTIVE_OBJECT, assign_material
+from rasm.materials.overrides import material
+from rasm.materials.slots import ACTIVE_OBJECT, assign_material
 from rasm.materials.texture_maps.sets import DisplacementMap, Textured, TextureProjection
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import label
