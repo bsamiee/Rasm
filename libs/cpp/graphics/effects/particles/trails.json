@@ -1,0 +1,5 @@
+{
+    "effect_trails": {
+        "slime": { "synonyms": ["slime mold", "physarum", "veins"], "source": "Judged by eye at 1,080 cells", "sense": 0.0074074, "angle": 0.7853982, "turn": 12.0, "speed": 0.0444444, "hunger": 1.0, "deposits": 10.0, "decay": 0.6, "spreading": 7.0, "width": 0.00092593 }
+    }
+}

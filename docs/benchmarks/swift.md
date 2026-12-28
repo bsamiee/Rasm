@@ -200,7 +200,7 @@ Each case group names the production change that turns it red and the metric tha
 - `Simulation` `Waves`: a lower `stable_crossing` in `simulation_waves_plan` divides a step into more passes (`gpu_ns`)
 - `Simulation` `Reaction`: `simulation_reaction_advance` takes one step a pass in place of four (`gpu_ns`), or `Reaction` keys its state on time and allocates it again (`alloc_count`)
 - `Particles` `ParticleSystem`: a flock heeds every particle in place of those in the cells around it, or a step runs over its whole room in place of the living (`gpu_ns`)
-- `Particles` `BokehParticles`, `FluidDust`: `effect_population_layer` visits cells that none of its elements reach (`gpu_ns`)
+- `Particles` `Population`: `effect_population_layer` visits cells that none of its elements reach (`gpu_ns`)
 - `Particles` `Ribbons`: `evolve` keys ribbons by their time and allocates their stations again (`alloc_count`)
 - `Particles` `TrailAgents`: cache keys on time reallocate agents and fields (`alloc_count`)
 - `Charts` `SeriesLayer`: a line draws every sample in place of its buckets, or each line takes a pass of its own (`gpu_ns`, `instructions`)
