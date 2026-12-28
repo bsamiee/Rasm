@@ -251,8 +251,10 @@ auto weighed(Plan& plan, const Lowered& design) -> Resource {
     const auto cells = static_cast<std::uint32_t>(design.outlines.size()) * std::uint32_t{simulation_source_cells};
     const auto made = [&](Plan& apart) {
         const auto weights = apart.result(simulation_particles_role_weights, counts(cells));
-        std::ranges::fold_left(std::views::enumerate(design.outlines), design.rows.pictures.size(), [&](std::size_t before, const auto& entry) {
+        std::ranges::for_each(std::views::enumerate(design.outlines), [&](const auto& entry) {
             const auto& [index, outline] = entry;
+            const auto before = std::ranges::fold_left(
+                design.outlines | std::views::take(index), design.rows.pictures.size(), [](std::size_t sum, const Rows& earlier) static { return sum + earlier.pictures.size(); });
             const simulation_source_table table{
                 .first = static_cast<std::uint32_t>(index) * std::uint32_t{simulation_source_cells},
                 .whole = std::numeric_limits<std::uint32_t>::max() / cells,
@@ -262,7 +264,6 @@ auto weighed(Plan& plan, const Lowered& design) -> Resource {
             std::ranges::for_each(handles, [](Handle& handle) static { handle.record = 1U; });
             apart.update(
                 {.function = "simulation_source_weights", .grid = {simulation_source_cells, 1U, 1U}}, weights, {.records = {Record{table}, Record{outline.bytes}}, .handles = std::move(handles)});
-            return before + outline.pictures.size();
         });
         return scheduling::summed(apart, weights, cells);
     };
