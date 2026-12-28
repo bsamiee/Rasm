@@ -5,7 +5,7 @@
         "width": 2.5,
         "formed": [
             { "stage": "material_units", "base": "plain_tiles", "size": [0.36, 0.415], "crown": "ribbed" },
-            { "stage": "material_concrete", "base": "steel_formed", "paste": { "cement": { "color": [0.175, 0.141, 0.112] } } }
+            { "stage": "material_concrete", "base": "poured", "matrix": { "body": { "color": [0.175, 0.141, 0.112] }, "sand": { "color": [0.247, 0.199, 0.158], "dark": [0.073, 0.059, 0.047] } } }
         ]
     },
     { "name": "terracotta-tiles", "title": "Roofing Terracotta 2_Textures", "width": 2.0, "formed": [{ "stage": "material_fired_clay", "base": "plain_tile", "clays": { "red": { "color": [0.135, 0.064, 0.036] } }, "kiln": { "arris": 55.0 } }] },
