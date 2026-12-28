@@ -20,7 +20,6 @@ from rasm.textures.synthesis.exemplars import Exemplar, Placement, Scan
 
 _SHRUNK: Final = 4
 _SEARCHED: Final = 4
-_UNSEEN: Final = 4.0
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -213,7 +212,7 @@ class Candidates(msgspec.Struct, frozen=True, eq=False, dict=True):
 def distance(one: Plane, other: Plane, both: NDArray[numpy.bool] | None = None, /) -> Plane:
     """Distance of features, and more than any mismatch where not `both` are there."""
     apart = numpy.linalg.norm(one - other, axis=-1)
-    return apart if both is None else numpy.where(both, apart, _UNSEEN)
+    return apart if both is None else numpy.where(both, apart, 4.0)
 
 
 def spacing(values: Plane, usable: NDArray[numpy.bool], /) -> tuple[tuple[float, float], tuple[float | None, float | None]]:

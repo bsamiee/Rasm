@@ -30,7 +30,6 @@ from rasm.textures.synthesis.plans import around, PatchPlan, seams
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _BARE: Final = 1e3
-_SIDES: Final = ((numpy.s_[:-1, :], numpy.s_[1:, :]), (numpy.s_[:, :-1], numpy.s_[:, 1:]))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -102,7 +101,8 @@ class _Canvas(msgspec.Struct, frozen=True, eq=False):
             leaving = (distance(new[first], before, came) + distance(new[second], old[second])) * laid[second]
             return kept.ravel(), entering.ravel(), leaving.ravel()
 
-        kept, entering, leaving = map(numpy.concatenate, zip(*(along(*sides, step) for sides, step in zip(_SIDES, (self.candidates.shape[1], 1), strict=True)), strict=True))
+        below, beside = along(numpy.s_[:-1, :], numpy.s_[1:, :], self.candidates.shape[1]), along(numpy.s_[:, :-1], numpy.s_[:, 1:], 1)
+        kept, entering, leaving = map(numpy.concatenate, zip(below, beside, strict=True))
         return kept, entering, leaving
 
     def flaws(self) -> Plane:

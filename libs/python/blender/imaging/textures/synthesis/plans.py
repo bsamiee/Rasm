@@ -24,8 +24,6 @@ from rasm.textures.synthesis.exemplars import Exemplar, Patchwork, Placement, Sc
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_DARKEST: Final = 1e-3
-_FORMED: Final = 2**21
 _RELIEF: Final[Mapping[str, str]] = MappingProxyType({"slope": "height", "geometry_normal": "height", "coat_slope": "coat_height", "geometry_coat_normal": "coat_height"})
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -128,9 +126,12 @@ class PatchPlan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                         yield 0.0
                         shown, laid = reading.shown(area)
                         held = {**{name: shown[name] for name in names}, COVERAGE: shown.get(COVERAGE, numpy.float32(1.0)) * laid[..., None]}
-                        return Ok({name: _reduced(plane, reduction, listing.channels[name].transform) for name, plane in held.items()})
+                        labels = {name for name in held if listing.channels[name].transform is Transform.IDENTITY}
+                        middles = numpy.s_[reduction // 2 :: reduction, reduction // 2 :: reduction]
+                        blocks = area.height // reduction, reduction, area.width // reduction, reduction, -1
+                        return Ok({name: plane[middles] if reduction == 1 or name in labels else plane.reshape(blocks).mean(axis=(1, 3)) for name, plane in held.items()})
 
-                    return (yield from portion(stepped(formed, window, reduction, rows=_FORMED // (window.width * reduction)), start=begun, share=1.0 - begun))
+                    return (yield from portion(stepped(formed, window, reduction, rows=2**21 // (window.width * reduction)), start=begun, share=1.0 - begun))
                 case Error(faults):
                     return Error(faults)
 
@@ -340,7 +341,7 @@ def _mixture(
 
 def _dense(values: Plane, channel: Channel, /) -> Plane:
     """Logarithm of a color, in which light that falls off across a photograph is a shift."""
-    return numpy.concatenate((numpy.log(numpy.maximum(values[:, :3], _DARKEST)), values[:, 3:]), axis=1) if channel.color else values
+    return numpy.concatenate((numpy.log(numpy.maximum(values[:, :3], 1e-3)), values[:, 3:]), axis=1) if channel.color else values
 
 
 def _shifted(values: Plane, channel: Channel, shift: Plane, /) -> Plane:
@@ -356,12 +357,6 @@ def _shifted(values: Plane, channel: Channel, shift: Plane, /) -> Plane:
         case _:
             tone = numpy.concatenate((values[:, :3] * numpy.exp(shift[:, :3]), values[:, 3:] + shift[:, 3:]), axis=1) if channel.color else values + shift
             return tone.clip(channel.least, channel.most)
-
-
-def _reduced(plane: Plane, reduction: int, transform: Transform, /) -> Plane:
-    """Mean of each square of texels, or the label in its middle."""
-    middles = plane[reduction // 2 :: reduction, reduction // 2 :: reduction]
-    return middles if reduction == 1 or transform is Transform.IDENTITY else plane.reshape(len(middles), reduction, middles.shape[1], reduction, -1).mean(axis=(1, 3))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
