@@ -1,25 +1,18 @@
-using System.Collections.Generic;
+using System.ComponentModel;
 using System.Numerics;
 using MathNet.Numerics.Integration;
-using NetTopologySuite.Algorithm;
 using NetTopologySuite.Geometries;
+using NetTopologySuite.Index.Strtree;
+using Rasm.Geometry.Curves;
 
 namespace Rasm.Geometry.Statics;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-file readonly record struct Edge(Complex Start, Complex End) {
-    public double HeightAt(double at) => double.Lerp(Start.Imaginary, End.Imaginary, (at - Start.Real) / (End.Real - Start.Real));
-}
-
-file readonly record struct Strip((double At, double Height, double Depth) Start, (double At, double Height, double Depth) End) {
-    public (double Height, double Depth) At(double position) {
-        double share = (position - Start.At) / (End.At - Start.At);
-        return (double.Lerp(Start.Height, End.Height, share), double.Lerp(Start.Depth, End.Depth, share));
-    }
-}
-
 public sealed record Load(Complex At, Complex Force) {
+    private static readonly GaussLegendreRule s_sides = new(0d, 1d, 16);
+    private static readonly GaussLegendreRule s_columns = new(0d, 1d, 2);
+
     internal bool IsFinite => Complex.IsFinite(At) && Complex.IsFinite(Force);
 
     internal static Fin<Complex> Pull(Option<Complex> gravity)
@@ -33,22 +26,45 @@ public sealed record Load(Complex At, Complex Force) {
            from valid in Fault.Unless(measure >= 0d && density >= 0d && load.IsFinite, GeometryReason.OutOfRange, (measure, centroid, density))
            select load;
 
-    public static Fin<Load> Region(Seq<Complex> outline, double density, Option<Complex> gravity = default)
-        => from shaped in (Fault.Unless(outline.Count >= 3 && (outline.Count > 3 || outline[0] != outline[^1]), GeometryReason.Count, outline.Count),
-                   Fault.Unless(outline.ForAll(Complex.IsFinite), GeometryReason.OutOfRange, outline))
+    // --- [REGIONS]
+
+    [Description("Weight of a region one unit thick. A revolved one is a slice of a dome that turns one radian about the line through the origin along gravity, so it is as thick as it lies far from that line")]
+    public static Fin<Load> Region(ArcPolygon region, double density, Option<Complex> gravity = default, bool revolved = false)
+        => from pull in Pull(gravity)
+           from finite in Fault.Unless(!region.Shell.IsEmpty && region.Shell.ForAll(static vertex => Complex.IsFinite(vertex.Position)), GeometryReason.OutOfRange, region.Shell)
+           let level = Level(pull)
+           let origin = region.Shell[0].Position
+           let local = region.Placed(-origin * Complex.Conjugate(level), Complex.Conjugate(level))
+           from sized in Fault.Unless(local.Area is > 0d and < double.PositiveInfinity, GeometryReason.OutOfRange, region.Shell)
+           let box = local.Bounds
+           let reach = level.Dot(origin)
+           from shaped in (Fault.Unless(IsSimple(local, 1e-4d * Complex.Abs(box.Size.Planar)), GeometryReason.Shape, region.Shell),
+                   Fault.Unless(!revolved || box.Min.X + reach >= 0d || box.Max.X + reach <= 0d, GeometryReason.OutOfRange, (box.Min.X + reach, box.Max.X + reach)))
                .Apply(static (_, _) => unit).As()
-           let origin = outline[0]
-           let local = (outline[^1] == origin ? outline : outline.Add(origin)).Map(point => point - origin).Strict()
-           from extent in Fault.Unless(local.ForAll(Complex.IsFinite), GeometryReason.OutOfRange, outline)
-           let polygon = GeometryFactory.Default.CreatePolygon([.. local.Map(static point => new Coordinate(point.Real, point.Imaginary))])
-           let area = polygon.Area
-           from valid in (Fault.Unless(area is > 0d and < double.PositiveInfinity, GeometryReason.OutOfRange, outline),
-                   Fault.Unless(polygon.IsValid, GeometryReason.Shape, outline))
-               .Apply(static (_, _) => unit).As()
-           let center = Centroid.GetCentroid(polygon)
-           from load in Weight(area, origin + new Complex(center.X, center.Y), density, gravity)
+           let mass = Massed(local, revolved ? (double.Abs(reach), double.Sign(box.Center.X + reach)) : (1d, 0))
+           from load in Weight(revolved ? mass.Volume : local.Area, origin + level * mass.Centroid, density, pull)
            select load;
 
+    private static bool IsSimple(ArcPolygon region, double tolerance) {
+        Seq<LinearRing> rings = region.Flattened(tolerance)
+            .Map(static line => GeometryFactory.Default.CreateLinearRing([.. line.Map(static at => new Coordinate(at.Real, at.Imaginary))])).Strict();
+        return GeometryFactory.Default.CreatePolygon(rings[0], [.. rings.Tail]).IsValid;
+    }
+
+    private static (double Volume, Complex Centroid) Massed(ArcPolygon region, (double AtOrigin, int Widening) thickness) {
+        (double volume, Complex moment) = region.Rings.Flatten()
+            .Bind(static side => toSeq(Range(0, s_sides.Order)).Map(node => (At: side.At(s_sides.GetAbscissa(node)), Rise: s_sides.GetWeight(node) * side.Velocity(s_sides.GetAbscissa(node)).Imaginary)))
+            .Fold((Volume: 0d, Moment: Complex.Zero), (sum, node) => {
+                (double x, double y) = (node.At.Real, node.At.Imaginary);
+                double across = x * (thickness.AtOrigin + thickness.Widening * x / 2d);
+                return (sum.Volume + across * node.Rise, sum.Moment + node.Rise * new Complex(x * x * (thickness.AtOrigin / 2d + thickness.Widening * x / 3d), across * y));
+            });
+        return (volume, moment / volume);
+    }
+
+    // --- [FILL]
+
+    [Description("Weight of what fills the space above each surface up to a crest, a load for each surface that carries any. The higher of two surfaces carries what lies above both")]
     public static Fin<Seq<Seq<Load>>> Fill(Seq<Seq<Complex>> surfaces, Seq<(double At, double Height, double Depth)> crest, double density, Option<Complex> gravity = default)
         => (Pull(gravity),
             Fault.Unless(density is >= 0d and < double.PositiveInfinity, GeometryReason.OutOfRange, density),
@@ -58,91 +74,50 @@ public sealed record Load(Complex At, Complex Force) {
                 && crest.Zip(crest.Tail).ForAll(static pair => pair.First.At < pair.Second.At), GeometryReason.Order, crest))
             .Apply((pull, _, _, _, _) => {
                 Complex level = Level(pull);
-                Seq<Seq<Complex>> upright = surfaces.Map(surface => surface.Map(at => at * Complex.Conjugate(level)).Strict()).Strict();
-                Seq<double> along = upright.Flatten().Map(static at => at.Real).Strict();
-                HashMap<int, (double Volume, Complex Moment)> carried = Overburden.Above(upright, crest is [var even]
-                    ? Seq(along.Min(double.PositiveInfinity), along.Max(double.NegativeInfinity)).Map(at => (At: at, even.Height, even.Depth)).Strict()
-                    : crest);
-                return surfaces.Map((_, block) => carried.Find(block).Filter(static mass => mass.Volume > 0d)
-                    .Map(mass => new Load(level * mass.Moment / mass.Volume, mass.Volume * density * pull)).ToSeq()).Strict();
+                Seq<(int Block, Complex Start, Complex End)> floors = surfaces.Map(surface => surface.Map(at => at * Complex.Conjugate(level)).Strict())
+                    .Map(static (surface, block) => surface.Zip(surface.Tail).Map(pair => pair.First.Real <= pair.Second.Real
+                        ? (Block: block, Start: pair.First, End: pair.Second)
+                        : (Block: block, Start: pair.Second, End: pair.First)))
+                    .Flatten().Filter(static floor => floor.Start.Real < floor.End.Real).Strict();
+                ILookup<int, (int Block, double Volume, Complex Moment)> columns = Columns(floors, crest is [var even]
+                    ? Seq(floors.Map(static floor => floor.Start.Real).Min(double.PositiveInfinity), floors.Map(static floor => floor.End.Real).Max(double.NegativeInfinity)).Map(at => (At: at, even.Height, even.Depth)).Strict()
+                    : crest).ToLookup(static column => column.Block);
+                return surfaces.Map((_, block) => {
+                    (double volume, Complex moment) = columns[block].Aggregate((Volume: 0d, Moment: Complex.Zero), static (sum, column) => (sum.Volume + column.Volume, sum.Moment + column.Moment));
+                    return volume > 0d ? Seq(new Load(level * moment / volume, volume * density * pull)) : [];
+                }).Strict();
             }).As();
-}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+    private static Seq<(int Block, double Volume, Complex Moment)> Columns(Seq<(int Block, Complex Start, Complex End)> floors, Seq<(double At, double Height, double Depth)> crest) {
+        STRtree<(int Block, Complex Start, Complex End)> index = new();
+        floors.Iter(floor => index.Insert(new Envelope(floor.Start.Real, floor.End.Real, 0d, 0d), floor));
+        Seq<double> stops = toSeq((floors.Bind(static floor => Seq(floor.Start.Real, floor.End.Real)) + crest.Map(static station => station.At)).Distinct().Order()).Strict();
+        return stops.Zip(stops.Tail).Bind(slab => crest.Zip(crest.Tail).Find(strip => strip.First.At <= slab.First && strip.Second.At >= slab.Second).ToSeq()
+            .Bind(strip => Between(slab.First, slab.Second, strip.First, strip.Second))).Strict();
 
-file static class Overburden {
-    private static readonly GaussLegendreRule s_quadrature = new(0d, 1d, 2);
-
-    public static HashMap<int, (double Volume, Complex Moment)> Above(Seq<Seq<Complex>> surfaces, Seq<(double At, double Height, double Depth)> crest) {
-        Seq<Strip> strips = crest.Zip(crest.Tail, static (start, end) => new Strip(start, end)).Strict();
-        return toHashMap(Exposed(surfaces).Bind(row => toSeq(strips.SkipWhile(strip => strip.End.At <= row.Edge.Start.Real)
-                .TakeWhile(strip => strip.Start.At < row.Edge.End.Real)).Choose(strip => Between(row.Edge, strip)).Map(mass => (row.Block, mass.Volume, mass.Moment)))
-            .AggregateBy(static row => row.Block, (Volume: 0d, Moment: Complex.Zero), static (total, row) => (total.Volume + row.Volume, total.Moment + row.Moment))
-            .Select(static row => (row.Key, row.Value)));
-    }
-
-    private static Seq<(int Block, Edge Edge)> Exposed(Seq<Seq<Complex>> surfaces) {
-        IOrderedEnumerable<IGrouping<double, (double At, int Index, int Block, Edge Edge, bool Entering)>> events = surfaces
-            .Map(static (surface, block) => surface.Zip(surface.Tail)
-                .Map(pair => (Block: block, Edge: pair.First.Real <= pair.Second.Real ? new Edge(pair.First, pair.Second) : new Edge(pair.Second, pair.First)))).Flatten()
-            .Filter(static row => row.Edge.Start.Real < row.Edge.End.Real)
-            .SelectMany(static (row, index) => Seq(
-                (At: row.Edge.Start.Real, Index: index, row.Block, row.Edge, Entering: true),
-                (At: row.Edge.End.Real, Index: index, row.Block, row.Edge, Entering: false)))
-            .GroupBy(static change => change.At).OrderBy(static group => group.Key);
-        Seq<(double At, Map<int, (int Block, Edge Edge)> Active)> sweep = toSeq(events)
-            .Scan((At: 0d, Active: Map<int, (int Block, Edge Edge)>()), static (prior, station) => (station.Key, toSeq(station).Fold(prior.Active,
-                static (active, change) => change.Entering ? active.Add(change.Index, (change.Block, change.Edge)) : active.Remove(change.Index)))).Tail.Strict();
-        return sweep.Zip(sweep.Tail).Bind(static slab => Highest(slab.First.Active.Values, slab.First.At, slab.Second.At)).Strict();
-    }
-
-    private static Seq<(int Block, Edge Edge)> Highest(IEnumerable<(int Block, Edge Edge)> active, double start, double end) {
-        Seq<(int Block, Edge Edge)> edges = toSeq(active).Strict();
-        return edges switch {
-            [] => [],
-            [var only] => [Clipped(only, start, end)],
-            _ => Cut(),
-        };
-
-        Seq<(int Block, Edge Edge)> Cut() {
-            Seq<double> breaks = toSeq(edges.SelectMany((first, index) => edges.Skip(index + 1).Choose(second => {
-                double low = first.Edge.HeightAt(start) - second.Edge.HeightAt(start);
-                double high = first.Edge.HeightAt(end) - second.Edge.HeightAt(end);
-                return (low, high) is ( < 0d, > 0d) or ( > 0d, < 0d) ? Some(double.Lerp(start, end, low / (low - high))) : None;
-            })).Append(start).Append(end).Distinct().Order()).Strict();
-            return breaks.Zip(breaks.Tail, (from, to) => Clipped(edges.MaxBy(row => row.Edge.HeightAt(double.Lerp(from, to, 0.5d))), from, to)).Strict();
+        Seq<(int Block, double Volume, Complex Moment)> Between(double from, double to, (double At, double Height, double Depth) first, (double At, double Height, double Depth) last) {
+            (double enter, double leave) = ((from - first.At) / (last.At - first.At), (to - first.At) / (last.At - first.At));
+            (double Start, double End) top = (double.Lerp(first.Height, last.Height, enter), double.Lerp(first.Height, last.Height, leave));
+            (double Start, double End) depth = (double.Lerp(first.Depth, last.Depth, enter), double.Lerp(first.Depth, last.Depth, leave));
+            Seq<(int Block, double Start, double End)> under = toSeq(index.Query(new Envelope(from, to, 0d, 0d))).Filter(floor => floor.Start.Real <= from && floor.End.Real >= to)
+                .Map(floor => (floor.Block, Height(floor, from), Height(floor, to))).Strict();
+            Seq<(double Start, double End)> lines = top.Cons(under.Map(static row => (row.Start, row.End))).Strict();
+            Seq<double> cuts = toSeq(lines.Bind(one => lines.Choose(other =>
+                (one.Start - other.Start, one.End - other.End) is ( < 0d and var below, > 0d and var above) ? Some(below / (below - above)) : None)).Add(0d).Add(1d).Distinct().Order()).Strict();
+            return cuts.Zip(cuts.Tail).Choose(part => {
+                double middle = (part.First + part.Second) / 2d;
+                return toSeq(under.OrderByDescending(row => double.Lerp(row.Start, row.End, middle))).Head
+                    .Filter(row => double.Lerp(row.Start, row.End, middle) < double.Lerp(top.Start, top.End, middle))
+                    .Map(row => Seq(0, 1).Fold((row.Block, Volume: 0d, Moment: Complex.Zero), (sum, node) => {
+                        double at = double.Lerp(part.First, part.Second, s_columns.GetAbscissa(node));
+                        (double above, double below) = (double.Lerp(top.Start, top.End, at), double.Lerp(row.Start, row.End, at));
+                        double volume = s_columns.GetWeight(node) * (part.Second - part.First) * (to - from) * (above - below) * double.Lerp(depth.Start, depth.End, at);
+                        return (sum.Block, sum.Volume + volume, sum.Moment + volume * new Complex(double.Lerp(from, to, at), (above + below) / 2d));
+                    }));
+            });
         }
 
-        static (int Block, Edge Edge) Clipped((int Block, Edge Edge) row, double from, double to)
-            => (row.Block, new Edge(new(from, row.Edge.HeightAt(from)), new(to, row.Edge.HeightAt(to))));
-    }
-
-    private static Option<(double Volume, Complex Moment)> Between(Edge floor, Strip strip) {
-        double from = double.Max(floor.Start.Real, strip.Start.At);
-        double to = double.Min(floor.End.Real, strip.End.At);
-        double first = Gap(from);
-        double last = Gap(to);
-        return (first, last) switch {
-            ( <= 0d, <= 0d) => None,
-            ( < 0d, > 0d) => Integrated(double.Lerp(from, to, first / (first - last)), to),
-            ( > 0d, < 0d) => Integrated(from, double.Lerp(from, to, first / (first - last))),
-            _ => Integrated(from, to),
-        };
-
-        double Gap(double at) => strip.At(at).Height - floor.HeightAt(at);
-
-        Option<(double Volume, Complex Moment)> Integrated(double start, double end) {
-            (double amount, Complex moment) = Sample(0);
-            (double additional, Complex other) = Sample(1);
-            return amount + additional is > 0d and < double.PositiveInfinity and var volume ? Some((volume, moment + other)) : None;
-
-            (double Volume, Complex Moment) Sample(int index) {
-                double at = double.Lerp(start, end, s_quadrature.GetAbscissa(index));
-                (double top, double depth) = strip.At(at);
-                double bottom = floor.HeightAt(at);
-                double weight = (end - start) * (top - bottom) * depth * s_quadrature.GetWeight(index);
-                return (weight, weight * new Complex(at, double.Lerp(bottom, top, 0.5d)));
-            }
-        }
+        static double Height((int Block, Complex Start, Complex End) floor, double at)
+            => double.Lerp(floor.Start.Imaginary, floor.End.Imaginary, (at - floor.Start.Real) / (floor.End.Real - floor.Start.Real));
     }
 }

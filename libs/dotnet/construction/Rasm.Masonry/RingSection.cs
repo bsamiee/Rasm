@@ -457,7 +457,7 @@ public sealed class RingSection {
         return from projected in Fault.Unless(Complex.Abs(pull) > ArchProfile.Tolerance && Complex.IsFinite(pull), MasonryReason.GravityOutsideSection, pull)
                from toward in Fault.Unless(wall.IsNone || -pull.Imaginary > ArchProfile.Tolerance * Complex.Abs(pull), MasonryReason.WallGravityOutsideSection, pull)
                from above in wall.Map(load => load.Over(this, pull).MapFail(static error => Fault.Of(MasonryReason.LoadBroken, subject: null, inner: error))).IfNone(Seq<Seq<Load>>())
-               from ring in RigidBlockRing.Of(Stones.Map(static stone => new Block(stone.Beds[0], stone.Beds[1], stone.Face.Flattened(Drawn)[0])).Strict(),
+               from ring in RigidBlockRing.Of(Stones.Map(static stone => new Block(stone.Beds[0], stone.Beds[1], stone.Face)).Strict(),
                    1d, ArchProfile.Tolerance, above, pull)
                select ring;
     }

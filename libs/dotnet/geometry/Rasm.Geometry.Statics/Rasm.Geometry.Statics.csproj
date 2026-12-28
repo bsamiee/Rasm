@@ -4,7 +4,7 @@
 
     <PropertyGroup>
         <Version>0.1.0</Version>
-        <Description>Weigh rigid blocks and the fill above them, draw the polygon their loads hang in, and find whether a ring of blocks stands, how safely, and what it carries</Description>
+        <Description>Weigh rigid blocks and the fill above them, draw the polygon their loads hang in, and find whether a ring of blocks or the courses of a dome laid so far stand, how safely, and what they carry</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

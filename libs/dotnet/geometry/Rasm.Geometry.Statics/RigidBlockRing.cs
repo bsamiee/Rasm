@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using Highs;
@@ -9,15 +10,16 @@ namespace Rasm.Geometry.Statics;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record Block(Joint Start, Joint End, Seq<Complex> Outline) {
+[Description("Stone between two beds, weighed by its face")]
+public sealed record Block(Joint Start, Joint End, ArcPolygon Face) {
     public static Fin<Seq<Block>> Cut(ParametricCurve edge, Seq<double> shares, double depth, double chordTolerance, double gap = 0d, Option<Complex> aim = default)
         => from valid in (Fault.Unless(shares.Count >= 2, GeometryReason.Count, shares.Count),
                    Fault.Unless(shares.ForAll(static share => share is >= 0d and <= 1d) && shares.Zip(shares.Tail).ForAll(static pair => pair.First < pair.Second), GeometryReason.Order, shares),
                    Fault.Unless(depth is > 0d and < double.PositiveInfinity, GeometryReason.OutOfRange, depth),
                    Fault.Unless(gap is >= 0d and < double.PositiveInfinity, GeometryReason.OutOfRange, gap))
                .Apply(static (_, _, _, _) => unit).As()
-           from samples in edge.Sample(chordTolerance)
-           from flat in Fault.Unless(samples.ForAll(at => double.Abs(at.Position.Z) <= chordTolerance), GeometryReason.Shape, edge.Domain)
+           from box in edge.Extent(chordTolerance)
+           from flat in Fault.Unless(double.Max(-box.Min.Z, box.Max.Z) <= chordTolerance, GeometryReason.Shape, edge.Domain)
            let length = edge.Length()
            let last = shares.Count - 2
            let spans = shares.Zip(shares.Tail).Map((pair, block) => (
@@ -25,36 +27,37 @@ public sealed record Block(Joint Start, Joint End, Seq<Complex> Outline) {
            from open in spans.Map(static (span, block) => Fault.Unless(span.Start < span.End, GeometryReason.OutOfRange, span, block)).Traverse(identity).As()
            from starts in edge.AtLengths(spans.Map(static span => span.Start).Strict())
            from ends in edge.AtLengths(spans.Map(static span => span.End).Strict())
-           select starts.Zip(ends).Map(cut => Between(edge, samples, cut.First, cut.Second, depth, aim)).Strict();
+           select starts.Zip(ends).Map(cut => Between(edge, cut.First.Parameter, cut.Second.Parameter, depth, chordTolerance, aim)).Strict();
 
-    private static Block Between(ParametricCurve edge, Seq<CurvePoint> samples, CurvePoint first, CurvePoint last, double depth, Option<Complex> aim) {
-        Seq<Joint> rungs = first.Cons(samples.Filter(at => at.Parameter > first.Parameter && at.Parameter < last.Parameter)).Add(last)
-            .Map(at => Across(edge, at, depth, aim)).Strict();
-        return new(rungs[0], rungs[^1], (rungs.Map(static rung => rung.Intrados) + rungs.Rev().Map(static rung => rung.Extrados)).Strict());
-    }
+    private static Block Between(ParametricCurve edge, double first, double last, double depth, double tolerance, Option<Complex> aim) {
+        Seq<double> stations = first.Cons(edge.Joins.Filter(join => join > first && join < last)).Add(last).Strict();
+        return new(Across(first), Across(last), new ArcPolygon((ArcPolygon.Traced(at => Across(at).Intrados, stations, tolerance)
+            + ArcPolygon.Traced(at => Across(at).Extrados, stations.Rev().Strict(), tolerance)).Strict()));
 
-    private static Joint Across(ParametricCurve edge, CurvePoint at, double depth, Option<Complex> aim) {
-        double beside = 1e-9d * edge.Domain.Length;
-        (Complex Outward, double Bend) before = Side(double.Max(at.Parameter - beside, edge.Domain.Start));
-        (Complex Outward, double Bend) after = Side(double.Min(at.Parameter + beside, edge.Domain.End));
-        Complex point = at.Position.Planar;
-        Complex along = aim.Map(center => point - center).IfNone(before.Outward + after.Outward);
-        Complex direction = along / Complex.Abs(along);
-        return new(point, point + direction * ((Reach(before) + Reach(after)) / 2d));
+        Joint Across(double at) {
+            double beside = 1e-9d * edge.Domain.Length;
+            (Complex Outward, double Bend) before = Side(double.Max(at - beside, edge.Domain.Start));
+            (Complex Outward, double Bend) after = Side(double.Min(at + beside, edge.Domain.End));
+            Complex point = edge.At(at).Planar;
+            Complex along = aim.Map(center => point - center).IfNone(before.Outward + after.Outward);
+            Complex direction = along / Complex.Abs(along);
+            return new(point, point + direction * ((Reach(before) + Reach(after)) / 2d));
+
+            double Reach((Complex Outward, double Bend) side) {
+                double facing = direction.Dot(side.Outward);
+                double spread = depth * side.Bend;
+                return depth * (2d + spread) / (facing + double.Sqrt(facing * facing + spread * (2d + spread)));
+            }
+        }
 
         (Complex Outward, double Bend) Side(double parameter) {
             CurvePoint side = edge.Evaluate(parameter);
             return (Complex.ImaginaryOne * side.Tangent.Map(static tangent => tangent.Planar).IfNone(Complex.NaN), -side.SignedCurvature(new(0d, 0d, 1d)));
         }
-
-        double Reach((Complex Outward, double Bend) side) {
-            double facing = direction.Dot(side.Outward);
-            double spread = depth * side.Bend;
-            return depth * (2d + spread) / (facing + double.Sqrt(facing * facing + spread * (2d + spread)));
-        }
     }
 }
 
+[Description("Stones on their beds from one support to the other, or up a slice of a dome from its springing to its open eye")]
 public sealed record RigidBlockRing {
     private sealed record Section(Joint Joint, int Bed, int Before, Complex Middle, Complex UnitHalf, double Reach) {
         public (double Moment, double Shift, double Slide) Dead { get; init; }
@@ -74,10 +77,21 @@ public sealed record RigidBlockRing {
 
         public double Normal(Complex reaction) => UnitHalf.Cross(reaction) + Dead.Shift;
 
-        public double Bending((Complex Reaction, double Moment) state) => state.Moment * Reach + Dead.Moment - Middle.Cross(state.Reaction);
+        public double Bending(State state) => state.Moment * Reach + Dead.Moment - Middle.Cross(state.Reaction);
     }
 
-    private sealed record Trial(double Margin, double Band, (Complex Reaction, double Moment) State);
+    private sealed record State(Complex Reaction, double Moment, Seq<double> Pushes) {
+        public State Scaled(double ratio) => new(Reaction * ratio, Moment * ratio, Pushes.Map(push => push * ratio).Strict());
+    }
+
+    private sealed record Trial(double Margin, double Band, State State);
+
+    [Description("What the program may add to the reaction, an amount within its limits of a load that acts before a bed or of slack in every bed")]
+    private sealed record Column(Func<int, (Complex Force, double Moment)> Carried) {
+        public double Cost { get; init; }
+        public double Slack { get; init; }
+        public (double Lower, double Upper) Limits { get; init; }
+    }
 
     private const double SolverFeasibility = 1e-10;
     private const int PrimalSimplex = 4;
@@ -87,10 +101,6 @@ public sealed record RigidBlockRing {
     private readonly Seq<(Section Center, Seq<Section> Faces)> _beds;
     private readonly Seq<Section> _sections;
     private readonly (int Sense, int Span) _sides;
-    private readonly int _rows;
-    private readonly double[] _rowUpper;
-    private readonly int[] _aStart;
-    private readonly int[] _aIndex;
 
     public Seq<Joint> Joints { get; }
 
@@ -102,14 +112,16 @@ public sealed record RigidBlockRing {
 
     public Option<double> Friction { get; }
 
-    private RigidBlockRing(Seq<Joint> joints, Seq<Seq<Load>> blocks, Seq<Seq<Joint>> faces, double tolerance, Option<double> friction, Loading loading,
-        Seq<(Section Center, Seq<Section> Faces)> beds, (int Sense, int Span) sides) {
-        (Joints, Blocks, Faces, Tolerance, Friction, _loading, _beds, _sides) = (joints, blocks, faces, tolerance, friction, loading, beds, sides);
-        _sections = beds.Bind(static bed => bed.Center.Cons(bed.Faces)).Strict();
-        _rows = _sections.Count * (friction.IsSome ? 5 : 3);
-        _rowUpper = [.. Enumerable.Repeat(double.PositiveInfinity, _rows)];
-        _aStart = [.. Enumerable.Sequence(0, (_rows - 1) * 4, 4)];
-        _aIndex = [.. Enumerable.Range(0, _rows * 4).Select(static cell => cell % 4)];
+    [Description("Way the closed ring of each course pushes its stone, by as much as it takes. A ring with these is a slice of a dome whose last joint is open and carries nothing, and none makes an arch")]
+    public Seq<Load> Hoops { get; }
+
+    private RigidBlockRing(Seq<Joint> joints, Seq<Seq<Load>> blocks, Seq<Seq<Joint>> faces, double tolerance, Option<double> friction, Seq<Load> hoops, Loading loading, (int Sense, int Span) sides) {
+        (Joints, Blocks, Faces, Tolerance, Friction, Hoops, _loading, _sides) = (joints, blocks, faces, tolerance, friction, hoops, loading, sides);
+        Seq<int> before = Before(blocks);
+        _beds = joints.Take(hoops.IsEmpty ? joints.Count : joints.Count - 1).Map((joint, bed) => (
+            Center: Section.Of(loading, joint, bed, before[bed]),
+            Faces: faces.At(bed).IfNone([]).Map(face => Section.Of(loading, face, bed, before[bed])).Strict())).Strict();
+        _sections = _beds.Bind(static bed => bed.Center.Cons(bed.Faces)).Strict();
     }
 
     public Complex Resultant => _loading.Weight * _loading.Carried[^1].Force;
@@ -117,28 +129,30 @@ public sealed record RigidBlockRing {
     private double Precision => Tolerance + _loading.Length * SolverFeasibility;
 
     public bool Equals([NotNullWhen(true)] RigidBlockRing? other) => other is not null && Tolerance == other.Tolerance && Joints == other.Joints
-        && Friction == other.Friction && Blocks == other.Blocks && Faces == other.Faces;
+        && Friction == other.Friction && Blocks == other.Blocks && Faces == other.Faces && Hoops == other.Hoops;
 
-    public override int GetHashCode() => HashCode.Combine(Joints, Blocks, Faces, Tolerance, Friction);
+    public override int GetHashCode() => HashCode.Combine(Joints, Blocks, Faces, Tolerance, Friction, Hoops);
 
     [MethodShape]
-    public static Fin<RigidBlockRing> Validated(Seq<Joint> joints, Seq<Seq<Load>> blocks, double tolerance, Seq<Seq<Joint>> faces = default, Option<double> friction = default)
-        => from valid in (Fault.Unless(joints.Count >= 2 && blocks.Count == joints.Count - 1 && (faces.IsEmpty || faces.Count == joints.Count),
+    public static Fin<RigidBlockRing> Validated(
+        Seq<Joint> joints, Seq<Seq<Load>> blocks, double tolerance, Seq<Seq<Joint>> faces = default, Option<double> friction = default, Seq<Load> hoops = default)
+        => from valid in (Fault.Unless(joints.Count >= 2 && blocks.Count == joints.Count - 1 && (faces.IsEmpty || faces.Count == joints.Count) && (hoops.IsEmpty || hoops.Count == blocks.Count),
                        GeometryReason.Count, (joints.Count, blocks.Count)),
                    Fault.Unless(tolerance is > 0d and < double.PositiveInfinity, GeometryReason.OutOfRange, tolerance),
                    Fault.Unless(friction.ForAll(static held => held is >= 0d and < double.PositiveInfinity), GeometryReason.OutOfRange, friction),
                    (joints + faces.Flatten()).Map((joint, index) => Fault.Unless(
                        Complex.IsFinite(joint.Intrados) && Complex.IsFinite(joint.Extrados) && Complex.IsFinite(joint.Span) && Complex.Abs(joint.Span) > tolerance,
                        GeometryReason.Degenerate, joint, index)).Traverse(identity).As(),
-                   Loaded(blocks))
-               .Apply(static (_, _, _, _, _) => unit).As()
+                   Loaded(blocks),
+                   Fault.Unless(hoops.ForAll(static hoop => hoop.IsFinite && hoop.Force != Complex.Zero), GeometryReason.OutOfRange, hoops))
+               .Apply(static (_, _, _, _, _, _) => unit).As()
            let sides = joints.Map((joint, ordinal) => (Center: joint, Faces: faces.At(ordinal).IfNone([]).Strict())).Strict()
            let middles = joints.Map(static joint => joint.Middle).Strict()
            let travels = middles.Zip(middles.Tail, static (first, next) => next - first).Strict()
            let senses = sides.Zip(travels.Add(travels[^1])).Bind(static bed => bed.First.Center.Cons(bed.First.Faces)
                .Map(joint => Orientation((joint.Span / Complex.Abs(joint.Span)).Cross(bed.Second / Complex.Abs(bed.Second))))).Distinct().Strict()
            from sense in Fault.Unless(senses is [-1 or 1], GeometryReason.Shape, senses).Map(_ => senses[0])
-           let span = Orientation((middles[^1] - middles[0]).Real)
+           let span = hoops.Head.Match(Some: static hoop => -Orientation(hoop.Force.Real), None: () => Orientation((middles[^1] - middles[0]).Real))
            let weight = blocks.Flatten().Sum(static load => Complex.Abs(load.Force))
            let length = (joints + faces.Flatten()).Max(joint => double.Max(Complex.Abs(joint.Intrados - middles[0]), Complex.Abs(joint.Extrados - middles[0])))
            from loaded in (Fault.Unless(span is not 0, GeometryReason.Degenerate, (middles[0], middles[^1])),
@@ -146,27 +160,25 @@ public sealed record RigidBlockRing {
                    Fault.Unless(length is > 0d and < double.PositiveInfinity, GeometryReason.OutOfRange, length))
                .Apply(static (_, _, _) => unit).As()
            let loading = new Loading(blocks.Flatten().Strict(), middles[0], length, weight)
-           let before = Before(blocks)
-           let beds = sides.Map((side, ordinal) => (
-               Center: Section.Of(loading, side.Center, ordinal, before[ordinal]),
-               Faces: side.Faces.Map(face => Section.Of(loading, face, ordinal, before[ordinal])).Strict())).Strict()
-           from finite in Fault.Unless(loading.Carried.ForAll(static row => Complex.IsFinite(row.Force) && double.IsFinite(row.Moment))
-                   && beds.ForAll(static bed => bed.Center.IsFinite && bed.Faces.ForAll(static face => face.IsFinite)), GeometryReason.OutOfRange, (length, weight))
-           select new RigidBlockRing(joints.Strict(), blocks.Map(static block => block.Strict()).Strict(), faces.Map(static row => row.Strict()).Strict(),
-               tolerance, friction, loading, beds, (sense, span));
+           let ring = new RigidBlockRing(joints.Strict(), blocks.Map(static block => block.Strict()).Strict(), faces.Map(static row => row.Strict()).Strict(),
+               tolerance, friction, hoops.Strict(), loading, (sense, span))
+           from finite in Fault.Unless(loading.Carried.ForAll(static row => Complex.IsFinite(row.Force) && double.IsFinite(row.Moment)) && ring._sections.ForAll(static section => section.IsFinite),
+               GeometryReason.OutOfRange, (length, weight))
+           select ring;
 
     public static Fin<RigidBlockRing> Of(
-        Seq<Block> blocks, double density, double tolerance, Seq<Seq<Load>> added = default, Option<Complex> gravity = default, Option<double> friction = default)
+        Seq<Block> blocks, double density, double tolerance, Seq<Seq<Load>> added = default, Option<Complex> gravity = default, Option<double> friction = default,
+        [Description("The blocks are the courses of a dome laid so far, from its springing up, in a slice one radian wide about the line through the origin along gravity")] bool dome = false)
         => from paired in Fault.Unless(!blocks.IsEmpty && (added.IsEmpty || added.Count == blocks.Count), GeometryReason.Count, (blocks.Count, added.Count))
            from pull in Load.Pull(gravity)
-           from weights in blocks.Map(block => Load.Region(block.Outline, density, pull)).Traverse(identity).As()
+           from weights in blocks.Map(block => Load.Region(block.Face, density, pull, revolved: dome)).Traverse(identity).As()
            let beds = toSeq(Enumerable.Range(0, blocks.Count + 1)).Map(at => Bed(((at > 0 ? blocks.At(at - 1) : None).Map(static block => block.End).ToSeq()
                + blocks.At(at).Map(static block => block.Start).ToSeq()).Distinct().Strict())).Strict()
            let level = Load.Level(pull)
            let travel = level * Orientation(level.Dot(beds[^1].Center.Middle - beds[0].Center.Middle))
            from ring in Validated(beds.Map(static bed => bed.Center).Strict(),
                weights.Map((weight, block) => toSeq(added.At(block).IfNone([]).Add(weight).OrderBy(load => travel.Dot(load.At)))).Strict(),
-               tolerance, beds.Map(static bed => bed.Faces).Strict(), friction)
+               tolerance, beds.Map(static bed => bed.Faces).Strict(), friction, dome ? weights.Map(weight => new Load(weight.At, level * double.Sign(level.Dot(weight.At)))) : [])
            select ring;
 
     private static (Joint Center, Seq<Joint> Faces) Bed(Seq<Joint> sides) {
@@ -194,7 +206,7 @@ public sealed record RigidBlockRing {
     // --- [THRUST]
 
     public Fin<ThrustLine> Thrust(double thrust, double start, double end)
-        => Fault.Unless(double.IsFinite(thrust) && double.IsFinite(start) && double.IsFinite(end), GeometryReason.OutOfRange, (thrust, start, end))
+        => Fault.Unless(Hoops.IsEmpty && double.IsFinite(thrust) && double.IsFinite(start) && double.IsFinite(end), GeometryReason.OutOfRange, (thrust, start, end))
             .Bind(_ => Line(Joints[0].At(start), Joints[^1].At(end), _sides.Span * thrust));
 
     public Fin<(Option<ThrustLine> Least, Option<ThrustLine> Greatest)> Range(Option<ThrustBand> band = default, CancellationToken token = default)
@@ -240,10 +252,8 @@ public sealed record RigidBlockRing {
                 ThrustBand limit = band.IfNone(ThrustBand.Ring);
                 Seq<(Complex Force, double Moment)> carried = new Loading(live.Flatten().Strict(), _loading.Origin, _loading.Length, _loading.Weight).Carried;
                 Seq<int> before = Before(live);
-                return WithSolver(solver => Pose(solver, (double)limit, (0d, -1d, 0d, double.PositiveInfinity), section => {
-                    (double moment, double shift, double slide) = section.Terms(carried[before[section.Bed]]);
-                    return (moment, shift, slide, 0d);
-                }, token).Bind(_ => Optimum(solver, () => Collapse(solver, live, limit), token)), token);
+                return WithSolver(solver => Pose(solver, (double)limit, 0d, new Column(bed => carried[before[bed]]) { Cost = -1d, Limits = (0d, double.PositiveInfinity) }, token)
+                    .Bind(_ => Optimum(solver, () => Collapse(solver, live, limit), token)), token);
             });
 
     public static Fin<double> Critical(Func<double, Fin<RigidBlockRing>> family, ParameterSpan span, Option<ThrustBand> band = default, double accuracy = 1e-7, CancellationToken token = default)
@@ -324,27 +334,40 @@ public sealed record RigidBlockRing {
     private Fin<ThrustLine> Line(Complex start, Complex end, double horizontal)
         => from polygon in Funicular.Carried(_loading, start, end, horizontal)
            let reaction = polygon.Start.Force / _loading.Weight
-           let joints = Crossings((reaction, _loading.Local(start).Cross(reaction)))
+           let joints = Crossings(new State(reaction, _loading.Local(start).Cross(reaction), []))
            from crossed in Fault.Unless(joints.ForAll(static crossing => crossing.Joint.Contacts.ForAll(static contact => Complex.IsFinite(contact.At))),
                StaticsReason.Unsolved, Joints.Count)
            select new ThrustLine(polygon, joints, _sides.Span, Precision);
 
-    private Seq<(JointThrust Joint, int Before)> Crossings((Complex Reaction, double Moment) state)
-        => _beds.Map(bed => (Joint: Read(bed.Center, state, bed.Faces.Map(face => Read(face, state, [])).Strict()), bed.Center.Before)).Strict();
+    private Seq<(JointThrust Joint, int Before)> Crossings(State state) {
+        return _beds.Map(bed => (Joint: Read(bed.Center, bed.Faces.Map(face => Read(face, [])).Strict()), bed.Center.Before)).Strict();
 
-    private JointThrust Read(Section section, (Complex Reaction, double Moment) state, Seq<JointThrust> faces)
-        => new(section.Joint, _loading.Weight * (state.Reaction + _loading.Carried[section.Before].Force),
-            section.Bending(state) / section.Normal(state.Reaction), _sides.Sense, faces);
+        JointThrust Read(Section section, Seq<JointThrust> faces)
+            => new(section.Joint, _loading.Weight * (state.Reaction + _loading.Carried[section.Before].Force),
+                section.Bending(state) / section.Normal(state.Reaction), _sides.Sense, faces);
+    }
 
-    private Fin<ThrustLine> Resolved((Complex Reaction, double Moment) state) {
-        Seq<(JointThrust Joint, int Before)> joints = Crossings(state);
+    private (RigidBlockRing Ring, State State) Carrying(Seq<Seq<Load>> added, State state) {
+        Seq<Seq<Load>> blocks = Blocks.Zip(added, static (own, more) => (own + more).Strict()).Strict();
+        Loading loading = new(blocks.Flatten().Strict(), _loading.Origin, _loading.Length, blocks.Flatten().Sum(static load => Complex.Abs(load.Force)));
+        return (new(Joints, blocks, Faces, Tolerance, Friction, Hoops, loading, _sides), state.Scaled(_loading.Weight / loading.Weight));
+    }
+
+    private (RigidBlockRing Ring, State State) Pushed(State state)
+        => Hoops.IsEmpty ? (this, state)
+            : Carrying(Hoops.Zip(state.Pushes, (hoop, push) => Seq(hoop with { Force = push * _loading.Weight / Complex.Abs(hoop.Force) * hoop.Force })).Strict(), state);
+
+    private Fin<ThrustLine> Resolved(State state) {
+        (RigidBlockRing ring, State held) = Pushed(state);
+        Seq<(JointThrust Joint, int Before)> joints = ring.Crossings(held);
+        Loading loading = new(ring._loading.Loads.Take(joints[^1].Before).Strict(), ring._loading.Origin, ring._loading.Length, ring._loading.Weight);
         return from compressed in Fault.Unless(joints.ForAll(static crossing => crossing.Joint.Contacts.ForAll(static contact => contact.IsCompressed)),
                    StaticsReason.Unsolved, Joints.Count)
-               from polygon in Funicular.Balanced(_loading, joints[0].Joint.At, joints[^1].Joint.At, state.Reaction, state.Moment)
+               from polygon in Funicular.Balanced(loading, joints[0].Joint.At, joints[^1].Joint.At, held.Reaction, held.Moment)
                select new ThrustLine(polygon, joints, _sides.Span, Precision);
     }
 
-    private Fin<ThrustLine> Fitted((Complex Reaction, double Moment) state, ThrustBand band)
+    private Fin<ThrustLine> Fitted(State state, ThrustBand band)
         => from line in Resolved(state)
            from fitted in Fault.Unless(line.Joints.ForAll(joint => line.Contains(joint, band)), StaticsReason.Unsolved, band)
            select line;
@@ -353,59 +376,66 @@ public sealed record RigidBlockRing {
         => from state in Equilibrium(solver)
            let factor = -solver.getObjectiveValue()
            from finite in Fault.Unless(factor is >= 0d and < double.PositiveInfinity, StaticsReason.Unsolved, factor)
-           from ring in Validated(Joints, Blocks.Zip(live, (dead, added) => dead + added.Map(load => load with { Force = load.Force * factor })).Strict(), Tolerance, Faces, Friction)
-           let ratio = _loading.Weight / ring._loading.Weight
-           from line in ring.Fitted((state.Reaction * ratio, state.Moment * ratio), band)
+           let loaded = Carrying(live.Map(added => added.Map(load => load with { Force = load.Force * factor })), state)
+           from line in loaded.Ring.Fitted(loaded.State, band)
            select (Factor: factor, Line: line);
 
     // --- [EQUILIBRIUM]
 
-    private HighsModel Program(double band, (double Horizontal, double Cost, double Lower, double Upper) column,
-        Func<Section, (double Moment, double Shift, double Slide, double Slack)> terms) {
-        int sense = _sides.Sense;
+    private HighsModel Program(double band, double horizontal, Seq<Column> columns) {
+        int width = 3 + columns.Count;
+        Seq<(double Lower, double[] Values)> rows = (_sections.Bind(section => Rows(section, band, columns)) + (Hoops.IsEmpty ? [] : Eye(columns))).Strict();
         return new(
-            colcost: [column.Horizontal, 0d, 0d, column.Cost],
-            collower: [double.NegativeInfinity, double.NegativeInfinity, double.NegativeInfinity, column.Lower],
-            colupper: [double.PositiveInfinity, double.PositiveInfinity, double.PositiveInfinity, column.Upper],
-            rowlower: [.. _sections.AsEnumerable().SelectMany(section => (double[])[
-                -sense * (section.Dead.Moment + section.Dead.Shift * band),
-                sense * (section.Dead.Moment - section.Dead.Shift * band),
-                CompressionResolution - sense * section.Dead.Shift,
-                .. Friction.ToSeq().Bind(friction => Seq(section.Dead.Slide, -section.Dead.Slide).Map(slide => slide - friction * sense * section.Dead.Shift)),
-            ])],
-            rowupper: _rowUpper,
-            astart: _aStart,
-            aindex: _aIndex,
-            avalue: [.. _sections.AsEnumerable().SelectMany(section => Coefficients(section, band, sense, terms(section)))],
+            colcost: [horizontal, 0d, 0d, .. columns.Map(static column => column.Cost)],
+            collower: [double.NegativeInfinity, double.NegativeInfinity, double.NegativeInfinity, .. columns.Map(static column => column.Limits.Lower)],
+            colupper: [double.PositiveInfinity, double.PositiveInfinity, double.PositiveInfinity, .. columns.Map(static column => column.Limits.Upper)],
+            rowlower: [.. rows.Map(static row => row.Lower)],
+            rowupper: [.. rows.Map((row, index) => Hoops.IsEmpty || index < rows.Count - 3 ? double.PositiveInfinity : row.Lower)],
+            astart: [.. Enumerable.Range(0, rows.Count).Select(row => row * width)],
+            aindex: [.. Enumerable.Range(0, rows.Count * width).Select(cell => cell % width)],
+            avalue: [.. rows.AsEnumerable().SelectMany(static row => row.Values)],
             a_format: HighsMatrixFormat.kRowwise);
     }
 
-    private double[] Coefficients(Section section, double band, int sense, (double Moment, double Shift, double Slide, double Slack) terms) {
+    private Seq<(double Lower, double[] Values)> Rows(Section section, double band, Seq<Column> columns) {
+        int sense = _sides.Sense;
         Complex offset = section.UnitHalf * band;
         Complex low = sense * (section.Middle - offset);
         Complex high = sense * (section.Middle + offset);
         Complex normal = sense * section.UnitHalf;
         double moment = sense * section.Reach;
-        double carried = sense * band * terms.Shift;
+        Seq<(double Moment, double Shift, double Slide, double Slack)> added = columns.Map(column => (Terms: section.Terms(column.Carried(section.Bed)), column.Slack))
+            .Map(row => (sense * row.Terms.Moment, sense * row.Terms.Shift, row.Terms.Slide, row.Slack)).Strict();
+        return Seq<(double Lower, double[] Values)>(
+            (-sense * (section.Dead.Moment + section.Dead.Shift * band), [low.Imaginary, -low.Real, moment, .. added.Map(terms => terms.Moment + band * terms.Shift - terms.Slack)]),
+            (sense * (section.Dead.Moment - section.Dead.Shift * band), [-high.Imaginary, high.Real, -moment, .. added.Map(terms => band * terms.Shift - terms.Moment - terms.Slack)]),
+            (CompressionResolution - sense * section.Dead.Shift, [-normal.Imaginary, normal.Real, 0d, .. added.Map(static terms => terms.Shift)]))
+            + Friction.ToSeq().Bind(friction => Seq(-1d, 1d).Map(side => (
+                Lower: -side * section.Dead.Slide - friction * sense * section.Dead.Shift,
+                Values: (double[])[side * section.UnitHalf.Real - friction * normal.Imaginary, side * section.UnitHalf.Imaginary + friction * normal.Real, 0d, .. added.Map(terms => side * terms.Slide + friction * terms.Shift)])));
+    }
+
+    [Description("Balance of the whole slice at its open eye, across, up and about the first joint")]
+    private Seq<(double Lower, double[] Values)> Eye(Seq<Column> columns) {
+        (Complex force, double moment) = _loading.Carried[^1];
+        Seq<(Complex Force, double Moment)> added = columns.Map(column => column.Carried(Blocks.Count)).Strict();
         return [
-            low.Imaginary, -low.Real, moment, sense * terms.Moment + carried - terms.Slack,
-            -high.Imaginary, high.Real, -moment, carried - sense * terms.Moment - terms.Slack,
-            -normal.Imaginary, normal.Real, 0d, sense * terms.Shift,
-            .. Friction.ToSeq().Bind(friction => Seq(-1d, 1d).Bind(side => Seq(
-                side * section.UnitHalf.Real - friction * normal.Imaginary, side * section.UnitHalf.Imaginary + friction * normal.Real, 0d,
-                side * terms.Slide + friction * sense * terms.Shift))),
+            (-force.Real, [1d, 0d, 0d, .. added.Map(static load => load.Force.Real)]),
+            (-force.Imaginary, [0d, 1d, 0d, .. added.Map(static load => load.Force.Imaginary)]),
+            (-moment, [0d, 0d, 1d, .. added.Map(static load => load.Moment)]),
         ];
     }
 
     private Fin<Trial> Margin(HighsLpSolver solver, double band, CancellationToken token)
-        => from posed in Pose(solver, band, (0d, -1d, double.NegativeInfinity, 1d), static _ => (0d, 0d, 0d, 1d), token)
+        => from posed in Pose(solver, band, 0d, new Column(static _ => default) { Cost = -1d, Slack = 1d, Limits = (double.NegativeInfinity, 1d) }, token)
            from status in Solve(solver, token)
            from optimal in Fault.Unless(status is HighsModelStatus.kOptimal, StaticsReason.Unsolved, status)
            from state in Equilibrium(solver)
            let margin = -solver.getObjectiveValue()
            from finite in Fault.Unless(double.IsFinite(margin), StaticsReason.Unsolved, margin)
-           select new Trial(margin, _sections.Max(section => (_sides.Sense * section.Normal(state.Reaction)) switch {
-               > 0d and var normal => double.Abs(section.Bending(state)) / normal,
+           let pushed = Pushed(state)
+           select new Trial(margin, pushed.Ring._sections.Max(section => (_sides.Sense * section.Normal(pushed.State.Reaction)) switch {
+               > 0d and var normal => double.Abs(section.Bending(pushed.State)) / normal,
                _ => double.PositiveInfinity,
            }), state);
 
@@ -416,18 +446,21 @@ public sealed record RigidBlockRing {
     // --- [SOLVER]
 
     private Fin<Unit> PoseThrust(HighsLpSolver solver, ThrustBand band, CancellationToken token)
-        => Pose(solver, (double)band, (_sides.Span, 0d, 0d, 0d), static _ => (0d, 0d, 0d, 0d), token);
+        => Pose(solver, (double)band, _sides.Span, new Column(static _ => default), token);
 
-    private Fin<Unit> Pose(HighsLpSolver solver, double band, (double Horizontal, double Cost, double Lower, double Upper) column,
-        Func<Section, (double Moment, double Shift, double Slide, double Slack)> terms, CancellationToken token)
-        => Accepted(solver.passLp(Program(band, column, terms)), token);
+    private Fin<Unit> Pose(HighsLpSolver solver, double band, double horizontal, Column added, CancellationToken token)
+        => Accepted(solver.passLp(Program(band, horizontal, added.Cons(Hoops.Map((hoop, block) => {
+            Complex push = hoop.Force / Complex.Abs(hoop.Force);
+            double moment = _loading.Local(hoop.At).Cross(push);
+            return new Column(bed => bed > block ? (push, moment) : default) { Limits = (0d, double.PositiveInfinity) };
+        })).Strict())), token);
 
     private Fin<Option<T>> Optimum<T>(HighsLpSolver solver, Func<Fin<T>> read, CancellationToken token)
         => Solve(solver, token).Bind(status => status is HighsModelStatus.kUnbounded ? Option<T>.None : read().Map(Some));
 
-    private static Fin<(Complex Reaction, double Moment)> Equilibrium(HighsLpSolver solver)
+    private static Fin<State> Equilibrium(HighsLpSolver solver)
         => solver.getSolution().colvalue switch {
-            [var horizontal, var vertical, var moment, _] => (Reaction: new Complex(horizontal, vertical), Moment: moment),
+            [var horizontal, var vertical, var moment, _, .. var pushes] => new State(new Complex(horizontal, vertical), moment, toSeq(pushes)),
             var solution => Fault.Of(GeometryReason.Count, solution.Length),
         };
 
