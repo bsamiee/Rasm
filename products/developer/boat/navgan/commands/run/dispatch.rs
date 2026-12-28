@@ -2,6 +2,7 @@ use core::mem;
 use core::net::Ipv4Addr;
 use core::time::Duration;
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use rasm_ssh::forward::{Bind, Direction, Forward};
 use rasm_ssh::{ForwardAction, Target};
@@ -9,6 +10,7 @@ use rasm_worktrees::Snapshot;
 use tokio::time::Instant;
 use uuid::Uuid;
 
+use super::outcome::CopyBack;
 use super::{Ran, Run};
 use crate::base::member_warning;
 use crate::cli::ServeArgs;
@@ -29,6 +31,7 @@ use crate::transport::{self, TransferError, text};
 
 #[derive(Default)]
 struct Progress {
+    external: BTreeMap<PathBuf, CopyBack>,
     synced: Option<Instant>,
     ready: Option<Seconds>,
     timing: Timing,
@@ -168,7 +171,7 @@ pub(super) fn drive(run: &mut Run<'_>, spec: Option<&Spec>, credentials: &RunCre
         served: run.serve.as_ref().map(|_| Served { capped: probe.fired(), ready_seconds: seen.ready }),
     };
     run.record.hand_back = seen.hand_back.filter(|_| end.is_some() && !outcome.cancelled && !mirrored.cancelled);
-    Ok(Ran { mirrored: sync::Outcome { end, ..mirrored }, outcome, interrupted })
+    Ok(Ran { external: seen.external, mirrored: sync::Outcome { end, ..mirrored }, outcome, interrupted })
 }
 
 fn dispatch(
@@ -181,8 +184,8 @@ fn dispatch(
 ) -> Result<(sync::Outcome<RunEnd>, Progress), AppError> {
     let Taken { member, target, .. } = &connection.taken;
     run.serve.as_ref().map(|serve| lease::serve(&connection.pool.store, target.alias(), serve.service())).transpose()?;
-    fetch::send(target, &run.record.caller.paths)?;
     let nonce = Uuid::new_v4();
+    let operands = fetch::send(target, &run.record.caller.paths, nonce)?;
     let scratch = run.record.caller.scratch.as_deref().map(|path| fetch::scratch(target, path, nonce)).transpose()?;
 
     let request = connection.request(snapshot);
@@ -212,6 +215,15 @@ fn dispatch(
 
     let mirrored = mirrored?;
     drop(scratch.filter(|_| matches!(mirrored.end, RunEnd::Done(_))).map(mem::DropGuard::dismiss));
+    seen.external = operands
+        .into_iter()
+        .filter(|_| !mirrored.cancelled && matches!(&mirrored.end, RunEnd::Done(finished) if finished.exit_code == 0))
+        .filter_map(|operand| {
+            let changes = operand.changes(&connection.pool.workspace.worktree).transpose()?;
+            let path = operand.path.to_owned();
+            Some((path, CopyBack::external(&mut run.stream, operand.path, changes)))
+        })
+        .collect();
     let Timing { blocked, apply, steps } = seen.timing;
     let (began, phases) = (run.lapped, &mut run.record.execution.phases);
     match (seen.synced, run.launched) {

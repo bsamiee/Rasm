@@ -64,6 +64,7 @@ internal import Testing
                 try await gpu.dispatch("doubled", in: library, over: MTLSize(width: 1_024, height: 1, depth: 1), buffers: [input, output], textures: [gpu.device.output(.rgba32, 1_024, 1)])
             }
         }
+        try await GPU.current.recoverAfterChildExit()
         let diagnostic = String(decoding: failure.standardErrorContent, as: UTF8.self)
         #expect(diagnostic.contains("doubled"))
         #expect(diagnostic.lowercased().contains("buffer"))
