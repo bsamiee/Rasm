@@ -141,7 +141,8 @@ ROWS(material_marks);
 static_assert(sizeof(material_marks) == 168U && alignof(material_marks) == 8U);
 
 typedef struct ROLE(finish, 0.05F) SUBJECT(pattern) material_spots {
-    material_marks marks MEANING("Where they lie, how large and how ragged they are, and how far one sinks or stands");
+    material_marks marks MEANING("Where they lie, how large and how ragged they are, and how far one sinks or stands. A stage lays them over the whole work, joints and all, and a clay, a glaze or a "
+                                 "bark over each piece");
     packed_float3 color COLOR("Color of the palest, linear Rec.709");
     packed_float3 dark COLOR("Color of the darkest, linear Rec.709");
     float metalness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a spot that reflects as metal in the color of the palest");
@@ -150,7 +151,7 @@ typedef struct ROLE(finish, 0.05F) SUBJECT(pattern) material_spots {
     float film PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Thickness of the film over the body a spot needs before it forms, 0 for none");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of a spot");
 #ifdef __METAL_VERSION__
-    auto settled(const Surface_state held, const Dual<2> kept, const Dual<2> amplitude = 1.0F, const Dual<2> laid = INFINITY) const -> Surface_state;
+    auto settled(const Surface_state held, const Dual<2> kept = 1.0F, const Dual<2> amplitude = 1.0F, const Dual<2> laid = INFINITY) const -> Surface_state;
 #endif
     STAGE
 } material_spots;
@@ -417,6 +418,8 @@ MEANING("Opened to liquids over a share of the solid face, by pits as deep as th
     return marks.active() && retained.value > 0.0F ? spotted() : held;
 }
 
-[[gnu::always_inline]] inline auto material_spots::operator()(const Surface_state held) const -> Surface_state { return settled(held, 1.0F, 1.0F, held.coat - held.height); }
+[[gnu::always_inline]] inline auto material_spots::operator()(const Surface_state held) const -> Surface_state {
+    return settled(held.with<&Surface_state::stock>(held.site), 1.0F, 1.0F, held.coat - held.height).with<&Surface_state::stock>(held.stock);
+}
 
 #endif
