@@ -68,7 +68,7 @@ public class MaterialRasterBenchmarks {
 
     private MaterialPlanes Moved()
         => DigestValidator.Required(_design).Edit(MaterialEdit.Set("cover.height", Height(_moves++))).ThrowIfFail() switch {
-            var edited => DigestValidator.Required(_raster).Follow(edited, material_property.specular_roughness, material_property.height).Run(DigestValidator.Required(_scope))
+            var edited => DigestValidator.Required(_raster).Follow(edited, [material_property.specular_roughness, material_property.height]).Run(DigestValidator.Required(_scope))
                 .IfNone(static () => throw new InvalidOperationException(nameof(MaterialRaster.Follow))),
         };
 
