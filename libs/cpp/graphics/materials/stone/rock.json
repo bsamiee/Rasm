@@ -982,7 +982,7 @@
             ]
         },
         "limestone_crinoidal": {
-            "source": "Crinoidal limestone, stems and loose rings filling over half of it, which is what makes an encrinite, in a softer lime mud with clay. Stems 4.0 to 12.4 mm wide, the wide ones in discs of 1.4 to 2.7 mm, as measured in Mississippi Geology 16, no. 2, plate 6. Colors mixed from measured mineral spectra, USGS splib06a. Bend of the stems, depth of the grooves between discs, share of clay, pores of the mud, middles of the rings and the rest are designed",
+            "source": "Crinoidal limestone, stems and loose rings filling over half of it, which is what makes an encrinite, in a softer lime mud with clay. Stems 4.0 to 12.4 mm wide, the wide ones in discs of 1.4 to 2.7 mm, as measured in Mississippi Geology 16, no. 2, plate 6. The widest are as long as a Carboniferous column of 220 mm that was found in one piece, pmc.ncbi.nlm.nih.gov/articles/PMC7329281. Neighbors lie partly alike, as columns on one bed lie at random or strongly aligned (Wooster Shale, read in a search excerpt). How far the bed dragged and bent them is designed. Colors mixed from measured mineral spectra, USGS splib06a. Bend of the stems, depth of the grooves between discs, share of clay, pores of the mud, middles of the rings and the rest are designed",
             "layering": { "beds": { "thickness": 0.15, "variation": 0.6, "correlation": 0.2, "extent": 30.0, "doublings": 3, "seed": 5 }, "attitude": { "lean": 1.5708 }, "seed": 53 },
             "minerals": [
                 { "name": "mud", "body": { "base": "dense", "color": [0.627, 0.545, 0.43], "hardness": 0.3 } },
@@ -1019,7 +1019,8 @@
                                 { "opening": 0.004, "passing": 0.0 }
                             ]
                         },
-                        "shape": { "flatness": 0.95, "elongation": 0.2, "roundness": 0.6, "raggedness": 0.02, "fraying": 0.574, "rings": 0.37, "rib_depth": 0.08 },
+                        "shape": { "flatness": 0.95, "elongation": 0.08, "elongation_spread": 0.024, "roundness": 0.6, "raggedness": 0.02, "fraying": 0.574, "rings": 0.37, "rib_depth": 0.08 },
+                        "clustering": { "reach": [0.15, 0.15, 0.15], "likeness": 0.6 },
                         "volume": 0.15,
                         "film": 0.0005,
                         "alignment": 1.0
@@ -1028,7 +1029,7 @@
                     "concentration": 0.95
                 }
             ],
-            "motions": [{ "folds": [{ "name": "drag", "amplitude": 0.007, "wavelength": 0.345, "hinge": 0.69, "persistence": 0.46, "roughness": 0.4, "octaves": 2 }], "attitude": { "strike": 0.4 }, "seed": 5 }]
+            "motions": [{ "folds": [{ "name": "drag", "amplitude": 0.01, "wavelength": 0.2, "hinge": 0.4, "persistence": 0.3, "roughness": 0.4, "octaves": 2 }], "attitude": { "strike": 0.4 }, "seed": 5 }]
         },
         "limestone_stylolite": {
             "source": "studies/evidence/masonry/stone.md, Stylolites: teeth a few mm to 10 mm high, irregularly spaced seams that hold the clay, iron and organic matter the rock lost (Toussaint et al. 2018, Koehn et al. 2016). Colors are estimates",

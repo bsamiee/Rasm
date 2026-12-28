@@ -159,7 +159,7 @@ typedef struct material_grading {
 typedef struct SUBJECT(form) material_particle_shape {
     float flatness PARAMETER(parameter_unit_one, 0.05F, 1.0F, "Mean thickness over breadth") USUAL(0.5F, 0.9F);
     float flatness_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Largest departure of a particle from it");
-    float elongation PARAMETER(parameter_unit_one, 0.2F, 1.0F, "Mean breadth over length") USUAL(0.6F, 0.9F);
+    float elongation PARAMETER(parameter_unit_one, 0.05F, 1.0F, "Mean breadth over length, 0.1 for a rod or a stem ten times as long as it is wide") USUAL(0.6F, 0.9F);
     float elongation_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Largest departure of a particle from it");
     float roundness PARAMETER(parameter_unit_one, 0.05F, 1.0F, "Mean radius of a corner over that of the inscribed circle") USUAL(0.1F, 0.9F);
     float roundness_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Largest departure of a particle from it");
@@ -178,7 +178,7 @@ typedef struct SUBJECT(form) material_particle_shape {
 #ifdef __METAL_VERSION__
     MEANING("Breadth over length, thickness over breadth and roundness of one drawn at these ranks") auto proportions(const float3 draw) const -> float3 {
         const float3 spread(elongation_spread, flatness_spread, roundness_spread);
-        return metal::clamp(float3(elongation, flatness, roundness) + spread * (2.0F * draw - 1.0F), float3(0.2F, 0.05F, 0.05F), float3(1.0F));
+        return metal::clamp(float3(elongation, flatness, roundness) + spread * (2.0F * draw - 1.0F), float3(0.05F), float3(1.0F));
     }
 
     MEANING("Share of the whole body that wear, ribs, rings, a hollow and a break leave") auto solidity() const -> float {
