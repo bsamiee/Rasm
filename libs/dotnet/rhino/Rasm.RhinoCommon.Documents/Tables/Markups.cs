@@ -28,8 +28,6 @@ public sealed class Markups : Table<Markup> {
 
     protected override RhinoDocCommonTable<Markup> Host(RhinoDoc doc) => doc.Markups;
 
-    protected override Markup Fresh() => new();
-
     protected override Markup Copy(Markup live) => new(live);
 
     protected override string FreeName(RhinoDoc doc) => doc.Markups.GetUnusedMarkupName();

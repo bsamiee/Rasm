@@ -12,9 +12,9 @@ namespace Rasm.RhinoCommon.Documents.Tables;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record UnusedRows {
-    private sealed record RowTable(ModelComponentType Type, Func<RhinoDoc, Seq<ModelComponent>> Live, Func<RhinoDoc, Guid, IO<Unit>> Remove) {
-        public static RowTable Of<T>(ModelComponentType type, Table<T> table) where T : ModelComponent
-            => new(type, doc => table.Live(doc).Map<ModelComponent>(static row => row),
+    private sealed record RowTable(ModelComponentType Type, Func<RhinoDoc, Seq<(ModelComponent Row, bool Stays)>> Live, Func<RhinoDoc, Guid, IO<Unit>> Remove) {
+        public static RowTable Of<T>(ModelComponentType type, Table<T> table) where T : ModelComponent, new()
+            => new(type, doc => table.Live(doc).Map(row => ((ModelComponent)row, row.IsReference || table.Stays(doc, row))),
                 (doc, id) => table.Find(doc, id).Bind(row => table.Removed(doc, row, Prune.Delete)).Map(static _ => unit));
     }
 
@@ -22,11 +22,11 @@ public sealed record UnusedRows {
 
     private static readonly Seq<RowTable> s_tables = [
         new RowTable(ModelComponentType.InstanceDefinition,
-            static doc => Conversions.Rows(doc.InstanceDefinitions.GetList(ignoreDeleted: true)).Map<ModelComponent>(static row => row),
+            static doc => Conversions.Rows(doc.InstanceDefinitions.GetList(ignoreDeleted: true)).Map(static row => ((ModelComponent)row, row.IsReference)),
             static (doc, id) => Definitions.Local(doc, id).Bind(row => Definitions.Removed(doc, row.Index, Prune.Delete)).Bracket()),
         RowTable.Of(ModelComponentType.Layer, Layers.Table),
         new RowTable(ModelComponentType.Group,
-            static doc => Conversions.Rows(doc.Groups).Filter(static row => !row.IsDeleted).Map<ModelComponent>(static row => row),
+            static doc => Conversions.Rows(doc.Groups).Filter(static row => !row.IsDeleted).Map(static row => ((ModelComponent)row, row.IsReference)),
             static (doc, id) => Groups.Remove(doc, id).Map(static _ => unit)),
         RowTable.Of(ModelComponentType.DimStyle, DimensionStyles.Table),
         RowTable.Of(ModelComponentType.SectionStyle, SectionStyles.Table),
@@ -56,7 +56,8 @@ public sealed record UnusedRows {
 
     public static IO<UnusedRows> Read(RhinoDoc doc)
         => IO.lift(() => {
-            Seq<ModelComponent> live = Live(doc);
+            Seq<(ModelComponent Row, bool Stays)> held = s_tables.Bind(table => table.Live(doc)).Strict();
+            Seq<ModelComponent> live = held.Map(static row => row.Row).Strict();
             Seq<(ComponentIdentity Identity, string Name)> rows = live.Map(static row => (ComponentIdentity.Of(row), row is Layer layer ? layer.FullPath : row.Name)).Strict();
             FrozenSet<ComponentIdentity> identities = rows.Map(static row => row.Identity).ToFrozenSet();
             FrozenDictionary<(ModelComponentType Type, int Index), ComponentIdentity> indexed = live.ToFrozenDictionary(static row => (row.ComponentType, row.Index), ComponentIdentity.Of);
@@ -66,22 +67,16 @@ public sealed record UnusedRows {
                         Right: id => Some(new ComponentIdentity(id, use.Link.Kind.Target)).Filter(identities.Contains))
                     .Map(target => new ComponentRelation(use.User, target, use.Link.Kind)))
                 .ToLookup(static relation => relation.Source);
-            FrozenSet<ComponentIdentity> held = live.Filter(row => row.IsReference || row switch {
-                Layer layer => layer.Index == doc.Layers.CurrentLayerIndex,
-                Linetype linetype => linetype.Index == doc.Linetypes.CurrentLinetypeIndex,
-                HatchPattern pattern => pattern.Index == doc.HatchPatterns.CurrentHatchPatternIndex || HatchPatterns.BuiltIn(pattern),
-                DimensionStyle style => style.Index == doc.DimStyles.CurrentIndex,
-                PageViewGroup pages => pages.MemberCount is not 0,
-                _ => false,
-            }).Map(ComponentIdentity.Of).Concat(relations[s_document].Select(static relation => relation.Target)).ToFrozenSet();
-            return new UnusedRows(rows.Map(static row => row.Identity).ToBidirectionalGraph(row => relations[row], allowParallelEdges: true), rows, held.Contains);
+            FrozenSet<ComponentIdentity> kept = held.Filter(static row => row.Stays).Map(static row => ComponentIdentity.Of(row.Row))
+                .Concat(relations[s_document].Select(static relation => relation.Target)).ToFrozenSet();
+            return new UnusedRows(rows.Map(static row => row.Identity).ToBidirectionalGraph(row => relations[row], allowParallelEdges: true), rows, kept.Contains);
         }).OnMainThread;
 
-    internal static HashSet<int> Used(RhinoDoc doc, ModelComponentType type)
-        => toHashSet(Uses(doc, Live(doc)).Filter(use => use.Link.Kind.Target == type)
-            .Choose(static use => use.Link.Reference.Match(Left: static index => Some(index), Right: static _ => Option<int>.None)));
-
-    private static Seq<ModelComponent> Live(RhinoDoc doc) => s_tables.Bind(table => table.Live(doc)).Strict();
+    internal static Func<ModelComponent, bool> Used(RhinoDoc doc, ModelComponentType type) {
+        Lazy<FrozenSet<Either<int, Guid>>> links = new(() => Uses(doc, s_tables.Bind(table => table.Live(doc)).Map(static row => row.Row).Strict())
+            .Filter(use => use.Link.Kind.Target == type && use.Link.Kind != RelationKind.ChildOf).Map(static use => use.Link.Reference).ToFrozenSet());
+        return row => links.Value.Contains(row.Index) || links.Value.Contains(row.Id);
+    }
 
     private static Seq<(ComponentIdentity User, DanglingLink Link)> Uses(RhinoDoc doc, Seq<ModelComponent> rows) {
         Seq<RhinoObject> objects = Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings {

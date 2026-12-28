@@ -22,8 +22,6 @@ public sealed class SectionStyles : Table<SectionStyle> {
 
     protected override RhinoDocCommonTable<SectionStyle> Host(RhinoDoc doc) => doc.SectionStyles;
 
-    protected override SectionStyle Fresh() => new();
-
     protected override SectionStyle Copy(SectionStyle live) => new(live);
 
     protected override string FreeName(RhinoDoc doc) => doc.SectionStyles.GetUnusedSectionStyleName();

@@ -58,7 +58,7 @@ public sealed record LayerState(string Name) : NamedState(Table, Name) {
 
     private static IO<DocumentHold> Current(RhinoDoc doc, Option<Seq<Guid>> viewports)
         => from current in IO.lift(() => Optional(doc.Layers.FindIndex(doc.Layers.CurrentLayerIndex)).Map(static layer => layer.Id))
-           from live in Layers.UnsortedLive(doc)
+           from live in Layers.Table.Rows(doc)
            from styles in new StyleOverride(Layers: toHashMap(live.Map(static layer => (layer.Id, Seq<Step<Layer>>())))).Hold(doc, viewports)
            select new DocumentHold(IO.lift(() => current.Bind(id => Optional(doc.Layers.FindId(id)))
                .Filter(layer => !layer.IsDeleted && doc.Layers.CurrentLayerIndex != layer.Index)

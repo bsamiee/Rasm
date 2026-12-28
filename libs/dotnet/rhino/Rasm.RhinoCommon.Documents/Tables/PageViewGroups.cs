@@ -21,7 +21,7 @@ public sealed class PageViewGroups : Table<PageViewGroup> {
     protected internal override Seq<PageViewGroup> Live(RhinoDoc doc)
         => toSeq(doc.PageViewGroups.GetSorted()).Map(index => doc.PageViewGroups[index]).Filter(static row => !row.IsDeleted).Strict();
 
-    protected override PageViewGroup Fresh() => new();
+    protected internal override bool Stays(RhinoDoc doc, PageViewGroup row) => row.MemberCount is not 0;
 
     protected override PageViewGroup Copy(PageViewGroup live) {
         PageViewGroup staged = new();
