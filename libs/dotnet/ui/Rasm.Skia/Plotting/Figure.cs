@@ -401,7 +401,7 @@ public closed partial record Figure : IInterpolated<Figure> {
         return new SeriesSummary(label, count, xRange, yRange, distribution, description);
     }
 
-    internal (int Count, Option<AxisRange> XRange, Option<AxisRange> YRange, string Description) Describe(string label, PlotPlane plane, QuantityFormat format) {
+    public (int Count, Option<AxisRange> XRange, Option<AxisRange> YRange, string Description) Describe(string label, PlotPlane plane, QuantityFormat format) {
         Option<AxisRange> xRange = Reached(PhysicalAxis.Horizontal).Range;
         Option<AxisRange> yRange = Reached(PhysicalAxis.Vertical).Range;
         int count = Recorded.Map(static values => values.FiniteCount).IfNone(() => this is Region ? 1 : Data.Count(static datum => Placeable(datum.Value)));
