@@ -5,7 +5,7 @@
     <PropertyGroup>
         <Description>Compiles inline plug-in definitions and their generated Rhino entry points and host overrides.</Description>
 
-        <TestHost /> <!-- The generator runs in the compiler -->
+        <TestHost />
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

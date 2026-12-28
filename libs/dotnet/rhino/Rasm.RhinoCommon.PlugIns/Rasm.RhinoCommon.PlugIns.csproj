@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-    <!-- [PROPERTIES] ────────────────────────────────────────────────────────────────── -->
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup>
         <Version>0.1.0</Version>
@@ -8,7 +8,7 @@
         <Description>Rhino plug-ins declared as data: commands, prompts, panels, pages, dialogs and toolbars</Description>
     </PropertyGroup>
 
-    <!-- [ITEMS] ─────────────────────────────────────────────────────────────────────── -->
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Packages">
         <PackageReference Include="LanguageExt.Core" />

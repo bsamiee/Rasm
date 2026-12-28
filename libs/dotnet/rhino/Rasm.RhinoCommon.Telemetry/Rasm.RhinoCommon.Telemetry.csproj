@@ -1,13 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-    <!-- [PROPERTIES] ────────────────────────────────────────────────────────────────── -->
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup>
         <Version>0.1.0</Version>
         <Description>Logs, traces and metrics of a Rhino plug-in sent to files and OpenTelemetry</Description>
     </PropertyGroup>
 
-    <!-- [ITEMS] ─────────────────────────────────────────────────────────────────────── -->
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Packages">
         <PackageReference Include="LanguageExt.Core" />

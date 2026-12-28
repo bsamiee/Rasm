@@ -1,6 +1,6 @@
 <Project>
 
-    <!-- [TARGETS] ───────────────────────────────────────────────────────────────────── -->
+    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
     <Target Name="DeclareRendererShell" AfterTargets="ResolveAssemblyReferences" BeforeTargets="GenerateMSBuildEditorConfigFileCore;WriteYakManifest" Condition="'@(ReferencePath->WithMetadataValue('Filename', '$(MSBuildThisFileName)'))' != ''">
         <PropertyGroup>

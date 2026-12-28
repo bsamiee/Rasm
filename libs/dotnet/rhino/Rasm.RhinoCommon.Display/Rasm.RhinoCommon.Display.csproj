@@ -1,13 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-    <!-- [PROPERTIES] ────────────────────────────────────────────────────────────────── -->
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup>
         <Version>0.1.0</Version>
         <Description>Drawing in Rhino viewports, display modes, cameras, captures and layouts</Description>
     </PropertyGroup>
 
-    <!-- [ITEMS] ─────────────────────────────────────────────────────────────────────── -->
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Packages">
         <PackageReference Include="CommunityToolkit.HighPerformance" />

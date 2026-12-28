@@ -1,12 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-    <!-- [PROPERTIES] ────────────────────────────────────────────────────────────────── -->
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup>
         <Description>Rasm.RhinoCommon.Imaging inside the installed Rhino</Description>
     </PropertyGroup>
 
-    <!-- [ITEMS] ─────────────────────────────────────────────────────────────────────── -->
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />

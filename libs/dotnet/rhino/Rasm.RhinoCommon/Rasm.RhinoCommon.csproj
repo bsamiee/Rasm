@@ -1,15 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-    <!-- [PROPERTIES] ────────────────────────────────────────────────────────────────── -->
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup>
         <Version>0.1.0</Version>
         <InterfaceLibrary>rasm-rhino</InterfaceLibrary>
-        <NativeRuntimeIdentifiers>$(MacOSRuntimeIdentifier)</NativeRuntimeIdentifiers> <!-- Rhino elsewhere runs without it -->
+        <NativeRuntimeIdentifiers>$(MacOSRuntimeIdentifier)</NativeRuntimeIdentifiers>
         <Description>RhinoCommon as typed effects on Rhino's main thread, with its events, sessions and scopes</Description>
     </PropertyGroup>
 
-    <!-- [ITEMS] ─────────────────────────────────────────────────────────────────────── -->
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Packages">
         <PackageReference Include="LanguageExt.Core" />

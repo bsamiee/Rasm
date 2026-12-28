@@ -5,7 +5,7 @@
 
     <PropertyGroup>
         <Description>Generates Rhino plug-in and skin entry points, Grasshopper registrations and isolated assembly loaders.</Description>
-        <IsPackable>false</IsPackable> <!-- Rasm.RhinoCommon.PlugIns packs the generator under analyzers/dotnet/cs -->
-        <RhinoHost>false</RhinoHost> <!-- The generator resolves Rhino symbols from the consuming compilation -->
+        <IsPackable>false</IsPackable>
+        <RhinoHost>false</RhinoHost>
     </PropertyGroup>
 </Project>
