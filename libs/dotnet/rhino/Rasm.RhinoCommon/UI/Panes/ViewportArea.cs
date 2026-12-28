@@ -181,7 +181,7 @@ internal sealed class ViewportArea : IDisposable {
         => from held in _held.ValueIO
            from active in IO.lift(() => Optional(_doc.Views.ActiveView).Bind(Of))
            from targets in _targets
-           let axes = AxesSide
+           let axes = Appearance.ViewAids().ToOption().Map(static aids => 2f * aids.axes_icon_length + 4f * aids.axes_icon_label_radius)
            let regions = measured.Regions.Map(region => held.Views.Find(region.Key).Map(seat => region with {
                Occupied = region.Occupied + Occupied(seat, region, axes),
                Subjects = region.Subjects + Placed(held.Subjects, seat.View, region),
@@ -206,10 +206,6 @@ internal sealed class ViewportArea : IDisposable {
             ? region.Frame
             : new SKRect(client.Min(static at => at.X), client.Min(static at => at.Y), client.Max(static at => at.X), client.Max(static at => at.Y));
     }
-
-    private static unsafe Option<float> AxesSide
-        => Native.Value<rhino_world_axes_icon>(nameof(AxesSide), static icon => HostNative.rhino_world_axes_icon_read(icon)).ToOption()
-            .Map(static icon => 2f * icon.axis_length + 4f * icon.label_radius);
 
     private static Seq<SKRect> Occupied(Seat seat, StageRegion region, Option<float> axes)
         => (OperatingSystem.IsMacOS() ? Subviews(seat, region.Frame) : [])
