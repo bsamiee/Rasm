@@ -130,7 +130,10 @@ internal sealed class ViewportPaneHost : IPaneHost {
             }
         });
 
-    public IO<Unit> Request(HostRequest request) => _docked.Request(request);
+    public IO<Unit> Request(HostRequest request)
+        => IO.lift(() => request is HostRequest.Drag drag && _overlaid.Find(drag.Pane).IsNone
+            ? _shown.Find(drag.Pane).Map<HostRequest>(pane => drag with { At = pane.Staged(drag.At) }).IfNone(request)
+            : request).Bind(_docked.Request);
 
     // --- [PRESENTING]
 
