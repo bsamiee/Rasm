@@ -22,10 +22,7 @@ extension shader_occlusion: CameraRecord {
         try target.requireExtent(of: [intermediate] + illumination.compactMap(\.self))
         let record = try seen(from: camera, in: target)
         let filtered: [(any MTLTexture)?] = [target, intermediate] + surface.textures
-        return [
-            try record.pass(into: intermediate, reading: surface.textures, tables: illumination),
-            EffectLibrary.pass("viewport_occlusion_filter", textures: filtered, buffers: [.value(filter)])
-        ]
+        return [try record.pass(into: intermediate, reading: surface.textures, tables: illumination), EffectLibrary.pass("viewport_occlusion_filter", textures: filtered, buffers: [.value(filter)])]
     }
 }
 
@@ -43,27 +40,6 @@ extension shader_contact_shadow: CameraRecord {
 }
 
 // --- [DEPTH_CUES] ----------------------------------------------------------------------
-
-extension shader_cavity: CameraRecord {
-    public static let function = "viewport_cavity_shade"
-
-    public static let standard = Self(camera: .init(), ridge: 0.6, valley: 0.8, stride: 1, reach: 0.5)
-
-    public func pass(_ surface: ViewportSurfaces, color: any MTLTexture, camera: ViewportCamera, into target: any MTLTexture) throws(RenderingError) -> Pass {
-        try seen(from: camera, in: target).pass(into: target, reading: surface.textures + [color])
-    }
-}
-
-extension shader_eye_dome: CameraRecord {
-    public static let function = "viewport_eye_dome_shade"
-
-    public static let standard = Self(camera: .init(), strength: 1.4, near_radius: 2, far_radius: 8, far_share: 0.45)
-
-    public func pass(depth: any MTLTexture, color: any MTLTexture, camera: ViewportCamera, into target: any MTLTexture) throws(RenderingError) -> Pass {
-        try RenderingError.require(depth.pixelFormat.isDepth, .pixelFormat(depth.pixelFormat))
-        return try seen(from: camera, in: target).pass(into: target, reading: [depth, color])
-    }
-}
 
 extension shader_occluded_ghost: CameraRecord {
     public static let function = "viewport_occluded_ghost"

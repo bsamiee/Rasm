@@ -23,12 +23,6 @@ struct Mip_grid {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto depth_crease(const metal::depth2d<float, metal::access::read> scene, const metal_depth_coding meters, const uint2 p, const float depth, const int radius) -> float {
-    const auto nearer = [&](const int tap) { return metal::max(depth - meters.octaves(scene.read(edge_texels, int2(p) + radius * int2(tap % 3 - 1, tap / 3 - 1), int2(0))), 0.0F); };
-    const auto average = [&](const auto... tap) { return (... + nearer(tap)) / float(sizeof...(tap)); };
-    return average(0, 1, 2, 3, 5, 6, 7, 8);
-}
-
 static inline auto reflection_distance(const metal::texture2d<float, metal::access::read> pyramid,
     const viewport::View view,
     const shading::Ray_segment ray,
@@ -108,54 +102,6 @@ static inline auto reflection_distance(const metal::texture2d<float, metal::acce
     const uint2 p [[thread_position_in_grid]]) {
     const auto read = [&](const uint2 at) { return shading::Occlusion_texel{occlusion.read(at).r, normals.read(at).xyz}; };
     output.write(float4(shading::filtered_occlusion(positions, p, filter, read)), p);
-}
-
-[[kernel]] void viewport_cavity_shade(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<float, metal::access::read> positions [[texture(1)]],
-    const metal::texture2d<float, metal::access::read> normals [[texture(2)]],
-    const metal::texture2d<float, metal::access::read> color [[texture(3)]],
-    const constant shader_cavity& settings [[buffer(0)]],
-    const uint2 p [[thread_position_in_grid]]) {
-    const viewport::View view = viewport::View::from(settings.camera);
-    const float4 center = positions.read(p);
-    const float4 base = color.read(p);
-    const auto shade = [&] {
-        const int2 across(settings.stride, 0);
-        const float depth = view.distance(center.xyz);
-        const float3 normal = safe_normalize(normals.read(p).xyz);
-        const auto sample = [&](const int2 offset) {
-            const int2 at = int2(p) + offset;
-            const float4 point = clamped(positions, at);
-            const float difference = depth - view.distance(point);
-            const auto response = [&] {
-                const float bend = metal::dot(safe_normalize(clamped(normals, at).xyz) - normal, safe_normalize(point.xyz - center.xyz));
-                return float2(bend, metal::max(difference, 0.0F) / settings.reach);
-            };
-            return metal::abs(difference) < settings.reach ? response() : float2(0.0F);
-        };
-        const float2 measured = sample(across) + sample(-across) + sample(across.yx) + sample(-across.yx);
-        const float ridge = metal::saturate(0.5F * metal::max(measured.x, 0.0F) * settings.ridge);
-        const float valley = metal::saturate((0.5F * metal::max(-measured.x, 0.0F) + 0.25F * measured.y) * settings.valley);
-        return float4(metal::mix(base.rgb * (1.0F - valley), float3(base.a), ridge), base.a);
-    };
-    output.write(center.w > 0.0F ? shade() : base, p);
-}
-
-[[kernel]] void viewport_eye_dome_shade(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::depth2d<float, metal::access::read> scene [[texture(1)]],
-    const metal::texture2d<float, metal::access::read> color [[texture(2)]],
-    const constant shader_eye_dome& settings [[buffer(0)]],
-    const uint2 p [[thread_position_in_grid]]) {
-    const metal_depth_coding meters = settings.camera.depth;
-    const float4 base = color.read(p);
-    const float depth = meters.octaves(scene.read(p));
-    const auto shade = [&]() {
-        const float foreground = settings.far_share < 1.0F || settings.near_radius == settings.far_radius ? depth_crease(scene, meters, p, depth, settings.near_radius) : 0.0F;
-        const float surround = settings.far_share > 0.0F && settings.near_radius != settings.far_radius ? depth_crease(scene, meters, p, depth, settings.far_radius) : foreground;
-        const float gain = metal::fast::exp2(-settings.strength * metal::mix(foreground, surround, settings.far_share));
-        return float4(gain * base.rgb, base.a);
-    };
-    output.write(settings.strength > 0.0F && metal::isfinite(depth) ? shade() : base, p);
 }
 
 [[kernel]] void viewport_contact_shadow(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
