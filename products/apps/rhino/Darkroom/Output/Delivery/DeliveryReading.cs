@@ -173,7 +173,7 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Opt
                 : current with { Active = None, Writing = None, Revision = current.Revision + 1 })));
 
         IO<Seq<Error>> Frame(Seq<PlannedFile.Print> files)
-            => Tried(files.Map(static file => file.Destination), plan.Reading(doc, files[0], print => files.MapM(file =>
+            => Tried(files.Map(static file => file.Destination), plan.Reading(doc, files[0].Source, print => files.MapM(file =>
                 Write(file, IO.lift(plan.Grade(file).Bind(grade => file.Output.Source(print, grade, file.Resolution))))).Map(static failures => failures.Flatten().Strict())));
 
         IO<Seq<Error>> Write(PlannedFile file, IO<BlobSource> prepared)

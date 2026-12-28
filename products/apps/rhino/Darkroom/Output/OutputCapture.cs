@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Darkroom.Looks;
 using Darkroom.Output.Delivery;
 using Darkroom.Output.Formats;
+using Darkroom.Output.Proofs;
 using Darkroom.Queue;
 using NodaTime;
 using NodaTime.Text;
@@ -48,6 +49,13 @@ internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Fol
     public bool ExportLut { get; init; }
     public bool ExportStMap { get; init; }
 
+    [Description("The paper of a sheet to print beside each still, and beside the first frame of a film")]
+    public Option<ProofPaper> Proof { get; init; }
+
+    [Description("What is written beside the pictures of a frame")]
+    internal Seq<OutputExport> Beside
+        => Conversions.Present<OutputExport>(ExportStMap, new OutputExport.StMap()).ToSeq() + Proof.Map<OutputExport>(static paper => new OutputExport.Proof(paper)).ToSeq();
+
     [Description("The numbering as a person writes it, by the end of a name")]
     internal static Property<OutputCapture, string> Numbers
         => Property.Of(static (OutputCapture held) => held.Numbering).Mapped(static held => held.ToValue(),
@@ -76,12 +84,12 @@ internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Fol
                     ? Seq<NamePart>() : Seq(NamePart.Ordinal(index + 1)))).Strict();
             });
 
-    [Description("The files of one frame: each format, and the lens map where its camera has one")]
-    internal Fin<Seq<StagedFile>> Files(RenderedView print, EffectChain stack, Option<PrintResolution> resolution)
+    [Description("The files of one frame: each format, and what goes beside it")]
+    internal Fin<Seq<StagedFile>> Files(RenderedView print, EffectChain stack, Option<PrintResolution> resolution, Seq<string> caption, SequenceNumber moment)
         => from parts in Parts
            from pictures in parts.Traverse(part => part.Target.Staged(print, stack, part.Parts, resolution)).As()
-           select pictures + Conversions.Present(ExportStMap && OutputExport.HasLensMap(print.Camera, stack), StagedFile.Encoded(OutputTarget.Exr.Suffix,
-               stream => new OutputExport.StMap().Encoded(print.Document, stack, stream, Some(print.Camera), window: print.Window), [new OutputExport.StMap().Part])).ToSeq();
+           select pictures + Beside.Filter(export => export.Fits(print.Camera, stack, moment)).Choose(export => export.Extension.Map(extension =>
+               StagedFile.Encoded(extension, stream => export.Encoded(print, stack, stream, resolution, caption), [export.Part])));
 
     public OutputCapture Added(OutputTarget target) => this with { Targets = Targets.Add(target with { Recipe = Guid.CreateVersion7() }) };
 
@@ -135,6 +143,7 @@ internal sealed record OutputEdit(OutputCapture Capture, int Current) {
         Property.Of(static (OutputEdit held) => held.Capture.Delivers),
         Property.Of(static (OutputEdit held) => held.Capture.ExportLut),
         Property.Of(static (OutputEdit held) => held.Capture.ExportStMap),
+        Property.Of(static (OutputEdit held) => held.Capture.Proof),
         .. edit.Target.ToSeq().Bind(static target => target.Settings)
             .Map(static property => property.Under<OutputEdit>(static held => held.Target, static (held, target) => held.Edited(_ => target))),
     ];

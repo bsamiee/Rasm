@@ -265,6 +265,9 @@ internal closed record OutputTarget {
                from written in Write(print, stack, resolution.Paper(print.Camera.Pixels).Map(static paper => paper.Width), metadata, stream)
                select written));
 
+    internal IO<Unit> Encoded(RenderedView print, EffectChain stack, Stream stream, Option<PrintResolution> resolution = default)
+        => IO.lift(Encoder(print, stack, resolution)).Bind(file => file.Encode(stream));
+
     internal static IO<PrintResolution> Resolution(RhinoDoc doc) => RenderSettingsSource.Read(doc, static settings => IO.lift(() => PrintResolution.Of(settings)));
 
     private bool Transparent => this is Layered or Flat { Alpha: true } or Exr { Alpha: true };

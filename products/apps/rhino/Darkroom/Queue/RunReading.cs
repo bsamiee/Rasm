@@ -130,7 +130,9 @@ internal sealed record RunReading(Option<ViewRun> Work, Seq<RenderFinding> Findi
                      from kept in job.Frames.Find(shot.Number.To()).ToSeq()
                      let targets = job.Work.Output.Targets
                      from file in targets.Zip(shot.Files).Map(row => (File: (FileIdentity)new FileIdentity.Print(kept, row.First.Recipe), Output: Some(row.First), Receipt: row.Second))
-                         + shot.Files.Skip(targets.Count).Map(receipt => (File: (FileIdentity)new FileIdentity.Companion(new OutputExport.StMap(), Some(kept), None), Output: Option<OutputTarget>.None, Receipt: receipt))
+                         + shot.Files.Skip(targets.Count).Choose(receipt => job.Work.Output.Beside
+                             .Find(export => export.Extension.Exists(extension => receipt.Key.EndsWith(extension.To(), StringComparison.OrdinalIgnoreCase)))
+                             .Map(export => (File: (FileIdentity)new FileIdentity.Companion(export, Some(kept), None), Output: Option<OutputTarget>.None, Receipt: receipt)))
                      select (file.File, (destination.Folder, file.Output, file.Receipt)));
 
     // --- [CHECKS]
