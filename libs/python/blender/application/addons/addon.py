@@ -42,7 +42,7 @@ FORMS: Final[Mapping[type[BpyStruct], str]] = MappingProxyType({
         )
     },
     **dict.fromkeys((bpy.types.NodeTree, bpy.types.Node, bpy.types.NodeSocket, bpy.types.NodeTreeInterfaceSocket, bpy.types.KeyingSetInfo, bpy.types.USDHook), "{ID}_{BASE}_{key}"),
-    bpy.types.Operator: "{id}.{key}",
+    bpy.types.Operator: "{ID}.{key}",
     **dict.fromkeys((bpy.types.PropertyGroup, bpy.types.RenderEngine), "{ID}_{key}"),
 })
 
@@ -105,13 +105,16 @@ class Addon(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     def name(self, base: type[BpyStruct], key: Identifier, /) -> str:
         """Return the name Blender registers a class of this base under for a key, a digest standing for a key that makes it longer than Blender takes."""
-        scope, engine = self.manifest.id, base is bpy.types.RenderEngine
-        form, limit = partial(FORMS[base].format, id=scope.lower(), BASE=base.__name__), 31 if engine else 63
-        stated = form(ID=scope.upper(), key=key.upper() if engine else key)
-        if len(stated.encode()) <= limit or base is bpy.types.Operator:
+        operator, engine = base is bpy.types.Operator, base is bpy.types.RenderEngine
+        scope = self.manifest.id.lower() if operator else self.manifest.id.upper()
+        form = partial(FORMS[base].format, BASE=base.__name__)
+        limit = 31 if engine else 60 if operator else 63
+        stated = form(ID=scope, key=key.upper() if engine else key)
+        if len(stated.encode()) <= limit:
             return stated
-        digest = b32encode(uuid5(NAMESPACE_URL, f"{scope}/{key}").bytes).decode().rstrip("=")
-        return form(ID=scope.upper()[: limit - len(form(ID="", key=digest))], key=digest)
+        digest = b32encode(uuid5(NAMESPACE_URL, f"{self.manifest.id}/{key}").bytes).decode().rstrip("=")
+        short = f"_{digest.lower()}" if operator else digest
+        return form(ID=scope[: limit - len(form(ID="", key=short))], key=short)
 
     def identifier(self, key: Identifier, /) -> str:
         """Return the property, record or command identifier for a key, opening with the extension's ID."""

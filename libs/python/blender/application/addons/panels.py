@@ -23,6 +23,7 @@ from rasm.addons.theme import display_color, Metrics
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import BpyStruct, is_collection, rna_definition, struct_at
 from rasm.records.faults import combined, Outcome
+from rasm.records.fields import Identifier
 from rasm.records.names import label
 
 if TYPE_CHECKING:
@@ -151,12 +152,13 @@ class Panel(PopupClass, frozen=True, kw_only=True):
     @override
     def names(self, addon: Addon, /) -> tuple[str, ...]:
         """Returns the class name at each place, the first by the key alone and each further one by its editor and tab or its parent as well."""
+        return tuple(addon.name(bpy.types.Panel, key) for key in self._keys())
 
+    def _keys(self) -> tuple[Identifier, ...]:
         def words(place: EditorRegion) -> str:
             return f"{place.space} {'' if place.region == 'UI' else place.region} {place.category} {place.context}" if place.parent is None else place.parent.__name__
 
-        keys = ("_".join((self.key, *re.findall(r"\w+", words(place).lower()))) if index else self.key for index, place in enumerate(self.at))
-        return tuple(addon.name(bpy.types.Panel, key) for key in keys)
+        return tuple("_".join((self.key, *re.findall(r"\w+", words(place).lower()))) if index else self.key for index, place in enumerate(self.at))
 
     # --- [REGISTRATION]
 
@@ -180,11 +182,15 @@ class Panel(PopupClass, frozen=True, kw_only=True):
             "bl_icon_value": None if stock or icon.value is None else icon.value(display_color(Metrics.read().theme.user_interface.wcol_tab.text)),
         }
 
-        def placed(place: EditorRegion, name: str) -> tuple[type[bpy.types.Panel], ...]:
+        def placed(place: EditorRegion, key: Identifier) -> tuple[type[bpy.types.Panel], ...]:
+            name = addon.name(bpy.types.Panel, key)
             location = {**place.members, "bl_owner_id": addon.package, "bl_order": place.order if self.order is None else self.order}
-            return (parent.registered(name, {**location, **tab}, place.condition), *(child.registered(f"{name}_{child.panel.key}", {**location, "bl_parent_id": name}) for child in children))
+            return (
+                parent.registered(name, {**location, **tab}, place.condition),
+                *(child.registered(addon.name(bpy.types.Panel, f"{key}_{child.panel.key}"), {**location, "bl_parent_id": name}) for child in children),
+            )
 
-        return tuple(cls for place, name in zip(self.at, self.names(addon), strict=True) for cls in placed(place, name))
+        return tuple(cls for place, key in zip(self.at, self._keys(), strict=True) for cls in placed(place, key))
 
     # --- [DRAWING]
 

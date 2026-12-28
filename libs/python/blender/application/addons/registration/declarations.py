@@ -24,7 +24,7 @@ from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.ids.ownership import OwnedIds, Persistence
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.recovery import settling_edits
-from rasm.records.faults import completed, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.iterables import grouped
 
@@ -173,7 +173,7 @@ class Registration:
         def expanded(declarations: Iterable[Declaration]) -> Outcome[None]:
             held = tuple(declarations)
             forms = tuple(item for item in held if isinstance(item, type) and issubclass(item, bpy.types.PropertyGroup))
-            return entered(addon, settings, forms, groups).bind(lambda _: completed(map(reached, held))).map(lambda _: None)
+            return combined(entered(addon, settings, forms, groups), accumulated(map(reached, held))).map(lambda *_: None)
 
         def reached(item: Declaration) -> Outcome[None]:
             if _is_held(item):
@@ -221,14 +221,13 @@ class Registration:
         gathering = tuple(item for item in self.declarations if isinstance(item, Gathering))
         others = tuple(item for item in self.declarations if not isinstance(item, Gathering))
         first = chain.from_iterable(item.prerequisites for item in others if isinstance(item, Dependent))
-        return (
-            expanded((*(item for item in others if isinstance(item, type)), *first))
-            .bind(lambda _: expanded(others))
-            .bind(lambda _: expanded(gathering))
-            .bind(lambda _: expanded(_merging(addon, declared)))
-            .bind(lambda _: completed(map(staged, _Stage)))
-            .map(lambda _: None)
-        )
+        return accumulated((
+            expanded((*(item for item in others if isinstance(item, type)), *first)),
+            expanded(others),
+            expanded(gathering),
+            expanded(_merging(addon, declared)),
+            *map(staged, _Stage),
+        )).map(lambda _: None)
 
     def unregister(self) -> None:
         """Release everything the extension registered. Its module holds that, as Reload Scripts can run the module again without a release."""

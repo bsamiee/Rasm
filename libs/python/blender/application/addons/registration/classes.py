@@ -18,7 +18,7 @@ from rasm.addons.settings.definitions import annotated_subclass, group_target, h
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.operators import operator_type
 from rasm.datablocks.rna.conditions import Condition
-from rasm.records.faults import completed, Fault, Outcome
+from rasm.records.faults import accumulated, combined, Fault, Outcome
 from rasm.records.iterables import reachable
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -76,7 +76,7 @@ def native_class[B](base: type[B], name: str, condition: Condition | None = None
 def registered(*classes: type) -> Generator[Outcome[None]]:
     """Register native classes in the order given until scope exit."""
     with ExitStack() as stack:
-        yield completed(registered_class(stack, kind) for kind in classes).map(lambda _: None)
+        yield accumulated(registered_class(stack, kind) for kind in classes).map(lambda _: None)
 
 
 def entered(addon: Addon, stack: ExitStack, items: tuple[type | Interface | AbstractContextManager[Outcome[None]], ...], groups: Groups, /) -> Outcome[None]:
@@ -121,13 +121,12 @@ def entered(addon: Addon, stack: ExitStack, items: tuple[type | Interface | Abst
                 return made.bind(lambda kinds: entered(addon, stack, kinds, groups))
 
     graph = graphlib.TopologicalSorter({kind: dependencies(kind) for kind in reachable(classes, dependencies)})
-    return (
+    installed = (
         catch(tuple, exception=graphlib.CycleError)(graph.static_order())
         .map_error(lambda error: Fault.of(BlenderReason.UNREGISTERED, ", ".join(kind.__name__ for kind in classes), error))
-        .bind(lambda order: completed(map(register, order)))
-        .bind(lambda _: completed(built(item) for item in items if not isinstance(item, type)))
-        .map(lambda _: None)
+        .bind(lambda order: accumulated(map(register, order)))
     )
+    return combined(installed, accumulated(built(item) for item in items if not isinstance(item, type))).map(lambda *_: None)
 
 
 def registered_class(stack: ExitStack, target: type, /, *, declaration: type | None = None) -> Outcome[None]:
@@ -146,7 +145,7 @@ def registered_class(stack: ExitStack, target: type, /, *, declaration: type | N
                 return Error(Fault.of(BlenderReason.TAKEN, class_name(target), member=held))
             stack.callback(release)
         bpy.utils.register_class(target)
-    except (ValueError, RuntimeError, AttributeError) as error:
+    except (ValueError, RuntimeError, AttributeError, TypeError) as error:
         return Error(Fault.of(BlenderReason.UNREGISTERED, name, error))
     return Ok(None)
 
