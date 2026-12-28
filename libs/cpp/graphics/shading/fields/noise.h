@@ -1077,11 +1077,11 @@ static inline auto self_affine(const Dual_vector<3, 2> at,
 
 template <uint Most = metal_octaves_limit_count>
 static inline auto self_affine(const Surface_location at, const float3 wavelength, const float hurst, const uint seed, const float finest = finest_relief, const float span = 0.0F) -> Relief_bands<> {
-    return self_affine<Most>(at.coordinates(), wavelength, hurst, seed, finest, span, metal::float2x2(at.sides[0].xy, at.sides[1].xy));
+    return self_affine<Most>(at.coordinates(), wavelength, hurst, seed, finest, span, at.tile());
 }
 
 static inline auto undulation(const Surface_location at, const float3 pitch, const uint seed) -> Dual<2> {
-    return along(gradient_noise(seed).repeating(metal::float2x2(at.sides[0].xy, at.sides[1].xy), metal::max(pitch, finest_relief))(at), at);
+    return along(gradient_noise(seed).repeating(at.tile(), metal::max(pitch, finest_relief))(at), at);
 }
 
 template <uint Most = wander_octaves>

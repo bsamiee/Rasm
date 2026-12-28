@@ -53,11 +53,7 @@ auto pressed(const Marks& marks, const std::array<float, 2> at, const float texe
         .seed = 7U
     };
     const Dual<2> rise =
-        struck
-            .landed(Surface_location{
-                float3(at[0], at[1], 0.0F), float3(texel, 0.0F, 0.0F), float3(0.0F, texel, 0.0F), metal::float3x3(0.0F), metal::float2x3(float3(tile, 0.0F, 0.0F), float3(0.0F, tile, 0.0F))
-            })
-            .rise;
+        struck.landed(Surface_location{float3(at[0], at[1], 0.0F), float3(texel, 0.0F, 0.0F), float3(0.0F, texel, 0.0F), 1.0F, {{float3(tile, 0.0F, 0.0F), float3(0.0F, tile, 0.0F)}}}).rise;
     return {.depth = -rise.value, .steepness = (metal::length_squared(rise.slope) + rise.slope_variance()) / (texel * texel)};
 }
 
@@ -82,7 +78,7 @@ auto tilted(const Plane& plane, const std::array<float, 2> slope) -> std::array<
 
 auto sawn(const Board& board, const std::array<float, 3> at) -> std::array<float, 3> {
     const material_sawing saw{.distance = 0.14F, .feed = board.feed, .kerf = board.kerf, .match = static_cast<material_match>(board.match)};
-    const Surface_location own{float3(at[0], at[1], at[2]), float3(1e-4F, 0.0F, 0.0F), float3(0.0F, -1e-4F, 0.0F)};
+    const Surface_location own{float3(at[0], at[1], at[2]), float3(1e-4F, 0.0F, 0.0F), float3(0.0F, -1e-4F, 0.0F), -1.0F};
     const float3 log = saw.cut(unformed(own).with<&Surface_state::unit>(Surface_unit{.within = own, .address = int3(board.place[0], board.place[1], 0)})).point.value();
     return {log.x, log.y, log.z};
 }

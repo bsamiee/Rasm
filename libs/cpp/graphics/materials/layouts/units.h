@@ -401,14 +401,14 @@ static inline auto swayed(const material_tolerance tolerance, const float2 perio
         const Sway sway = fold(Steps<waves>(), Sway{float2(0.0F), metal::float2x2(0.0F)}, swing);
         const float amplitude = tolerance.drift * metal::sqrt(2.0F / float(waves));
         const auto stretched = [&](const float3 step) { return float3(step.xy + amplitude * (sway.strain * step.xy), step.z); };
-        return Surface_location{float3(at.point.xy + amplitude * sway.offset, at.point.z), stretched(at.dx), stretched(at.dy)};
+        return Surface_location{float3(at.point.xy + amplitude * sway.offset, at.point.z), stretched(at.dx), stretched(at.dy), at.outward};
     };
     return tolerance.drift * tolerance.span > 0.0F ? moved() : at;
 }
 
 static inline auto turned_by(const metal::float2x2 frame, const Surface_location at) -> Surface_location {
     const auto turn = [&](const float3 step) { return float3(frame * step.xy, step.z); };
-    return {turn(at.point), turn(at.dx), turn(at.dy)};
+    return {turn(at.point), turn(at.dx), turn(at.dy), at.outward};
 }
 
 static inline auto outline_variation(const material_tolerance tolerance, const float2 period, const Surface_location at, const uint seed) -> Dual_vector<2, 2> {
@@ -536,8 +536,7 @@ struct Unit_layout {
 
     [[gnu::always_inline]] auto projected(const uint key, const float2 middle, const float2 joint) const -> Projection {
         const Unit_pose pose = units.tolerance.posed(cell_words(key), 0.5F * joint);
-        const Surface_location offset{float3(at.point.xy - middle - pose.shift, at.point.z), at.dx, at.dy};
-        return {pose, turned_by(metal::transpose(pose.turned), offset)};
+        return {pose, turned_by(metal::transpose(pose.turned), at.shifted(float3(-middle, 0.0F)).shifted(float3(-pose.shift, 0.0F)))};
     }
 
     struct Fit {
@@ -611,7 +610,7 @@ struct Unit_layout {
         const metal::float2x2 seated = turn * framed;
         const metal::float2x2 unseated = metal::transpose(seated);
         const Surface_location within = turned_by(seated, local);
-        const Surface_location seat = Surface_location{within.point + float3(seated * place, 0.0F), within.dx, within.dy} * wall_axes;
+        const Surface_location seat = within.shifted(float3(seated * place, 0.0F)) * wall_axes;
         const float2 laid = 2.0F * found.half_extent + found.joint - inside;
         const float2 taken = metal::saturate((2.0F * fit.half_extent - fit.interval - fit.setback) / spanned(framed, laid));
         const float2 growth(metal::dot(metal::abs(fit.axes[0]), pose.growth), metal::dot(metal::abs(fit.axes[1]), pose.growth));
@@ -643,7 +642,7 @@ struct Unit_layout {
             },
             found.corner.distance() + dot(variation, found.direction),
             face + (units.crown.rolls > 0U || metal::any(bow != 0.0F) ? crowned() : Dual<2>()),
-            Surface_location{seat.point + (pose.slab - 0.5F) * float3(units.cut), seat.dx, seat.dy},
+            seat.shifted((pose.slab - 0.5F) * float3(units.cut)),
             fit.setback,
             1.0F - taken.x * taken.y
         };
@@ -679,7 +678,7 @@ struct Unit_layout {
         const float2 axis = half_extent.x >= half_extent.y ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F);
         const Fit fit = fitted(axis, half_extent, 0.0F, distortion.strain, 0.0F);
         const float2 offset = 0.5F * (piece.xy + piece.zw);
-        const Surface_location seen{view.local.point - float3(offset, 0.0F), view.local.dx, view.local.dy};
+        const Surface_location seen = view.local.shifted(float3(-offset, 0.0F));
         const auto cut = [&](const float2 side) { return metal::any(metal::select(sawn.xy, sawn.zw, side > 0.0F) && side != 0.0F); };
         const auto inset = [&](const Dual_vector<2, 2> normal) {
             const Dual<2> shrinkage = abs(dot(normal, fit.axes[0])) * fit.setback.x + abs(dot(normal, fit.axes[1])) * fit.setback.y;
@@ -1203,7 +1202,7 @@ struct Unit_layout {
         const float2 fits(arch.span + 2.0F * width, rise + width + arch.jamb);
         const float2 period = metal::select(float2(0.0F), grid.tile.period, grid.tile.period >= fits);
         const float2 crown = arch.spring + period * metal::rint(safe_div(relative, period)) + float2(0.0F, rise);
-        return {{wall.point - float3(crown, 0.0F), wall.dx, wall.dy}, crown, radius, width, metal::precise::atan2(half_span, spring), rise, half_span, arch.jamb};
+        return {wall.shifted(float3(-crown, 0.0F)), crown, radius, width, metal::precise::atan2(half_span, spring), rise, half_span, arch.jamb};
     }
 
     [[gnu::always_inline]] auto voussoirs(const Arch_ring ring, const Unit_pair start) const -> Unit_pair {
@@ -1376,7 +1375,7 @@ inline auto material_units::drawn(const Unit_place unit, const material_unit_cho
 [[gnu::always_inline]] static inline auto from_corner(const Surface_state held) -> Surface_location {
     const float2 half_extent = float3(held.unit.half_extent).xy;
     const Surface_location at = held.unit.within * wall_axes;
-    return present(half_extent) ? Surface_location{at.point + float3(half_extent, 0.0F), at.dx, at.dy} : held.site;
+    return present(half_extent) ? at.shifted(float3(half_extent, 0.0F)) : held.site;
 }
 
 template <typename Distort>
@@ -1397,7 +1396,7 @@ template <typename Distort>
         const Unit_module grid = module(held.period);
         const Surface_location face = site_in_view(held) * wall_axes;
         const float2 first = start(belongings);
-        const Surface_location still{face.point - float3(first, 0.0F), face.dx, face.dy};
+        const Surface_location still{face.point - float3(first, 0.0F), face.dx, face.dy, face.outward};
         const Surface_location wall = swayed(tolerance, grid.tile.period, seed, still);
         const Surface_location at = turned_by(grid.tile.stated, wall);
         const float widest =

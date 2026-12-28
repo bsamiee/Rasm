@@ -77,7 +77,7 @@ static inline auto along_gravity(const float2 gravity, const float2 way) -> floa
 static inline auto lies_flat(const Surface_location at) -> bool { return metal::all(float2(at.dx.z, at.dy.z) == 0.0F); }
 
 struct Ground_frame {
-    metal::float3x3 axes MEANING("Right, down and out of the face, those of the material where it lies in its plane");
+    metal::float3x3 axes MEANING("Across, down and out of the face, the same on every chart of an object, and those of the material where it lies in its plane");
     float2 gravity MEANING("Its pull along the first two, shorter the flatter the face lies");
     bool flat;
 

@@ -149,10 +149,10 @@ struct Heap {
 static inline auto flat_location(const Dual<2> along, const Dual<2> across, const float3 origin = 0.0F) -> Surface_location {
     const auto change = [&](const int first, const int second) { return float3(along.curvature[first][second], across.curvature[first][second], 0.0F); };
     return {
-        origin + float3(along.value, across.value, 0.0F),
-        float3(along.slope.x, across.slope.x, 0.0F),
-        float3(along.slope.y, across.slope.y, 0.0F),
-        metal::float3x3(change(0, 0), change(0, 1), change(1, 1))
+        .point = origin + float3(along.value, across.value, 0.0F),
+        .dx = float3(along.slope.x, across.slope.x, 0.0F),
+        .dy = float3(along.slope.y, across.slope.y, 0.0F),
+        .curvature = metal::float3x3(change(0, 0), change(0, 1), change(1, 1))
     };
 }
 

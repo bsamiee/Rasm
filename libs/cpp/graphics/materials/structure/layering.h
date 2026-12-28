@@ -213,12 +213,15 @@ struct Strata_point {
     float3 outward = 0.0F;
     metal::float2x3 sides MEANING("Of the tile, along the beds, through them and along the strike") = metal::float2x3(0.0F);
     float3 passed MEANING("Way light goes through the body while it reads this one place, 0 for a face") = 0.0F;
+    float side MEANING("1 where right crossed with down points out of the body, counted along, through and across the beds, -1 where it points in") = 1.0F;
 
     static auto framed(const material_attitude attitude, const Surface_location at, const float3 origin = 0.0F) -> Strata_point {
         const auto axes = attitude();
         const auto axis = [&](const int index) { return Dual<3>(metal::dot(at.point, axes[index]), axes[index]); };
         const auto turned = [&](const float3 step) { return float3(metal::dot(step, axes[1]), metal::dot(step, axes[0]), metal::dot(step, axes[2])); };
-        return {axis(1), axis(0), axis(2), 0.0F, metal::float2x3(at.dx, at.dy), turned(origin), 0.0F, 0.0F, metal::float2x3(turned(at.sides[0]), turned(at.sides[1]))};
+        return {
+            axis(1), axis(0), axis(2), 0.0F, metal::float2x3(at.dx, at.dy), turned(origin), 0.0F, 0.0F, metal::float2x3(turned(float3(at.sides[0])), turned(float3(at.sides[1]))), 0.0F, -at.outward
+        };
     }
 
     auto position() const -> float3 { return origin + float3(along.value, depth.value, strike.value); }
@@ -235,7 +238,7 @@ struct Strata_point {
 
     auto location() const -> Surface_location {
         const metal::float3x3 axes(along.slope, depth.slope, strike.slope);
-        return {position(), pixel[0] * axes, pixel[1] * axes, metal::float3x3(0.0F), sides};
+        return {position(), pixel[0] * axes, pixel[1] * axes, side, {{sides[0], sides[1]}}};
     }
 
     auto axes() const -> metal::float3x3 {
@@ -249,7 +252,8 @@ struct Strata_point {
     auto raised(const Dual<3> height, const float3 normal) const -> Strata_point {
         const auto rise = height.pulled_back(metal::float3x3(1.0F) - Dual<3>::outer(normal, normal));
         const auto moved = [&](const Dual<3> axis) { return axis + metal::dot(normal, axis.slope) * rise; };
-        return {moved(along), moved(depth), moved(strike), moved(bulge), pixel, origin, rise, normal, sides, passed};
+        return with<&Strata_point::along, &Strata_point::depth, &Strata_point::strike, &Strata_point::bulge, &Strata_point::lift, &Strata_point::outward>(
+            *this, moved(along), moved(depth), moved(strike), moved(bulge), rise, normal);
     }
 
     auto physical(const Dual<3> level) const -> Dual_vector<3, 3> {
@@ -260,14 +264,13 @@ struct Strata_point {
     template <typename Travel>
     auto displaced(const Travel travel) const -> Strata_point {
         const auto carried = [&](const Dual<3> axis) { return axis + dot(physical(axis.without_unresolved_variance()), travel); };
-        return {carried(along), carried(depth), carried(strike), carried(bulge), pixel, origin, lift, outward, sides, passed};
+        return with<&Strata_point::along, &Strata_point::depth, &Strata_point::strike, &Strata_point::bulge>(*this, carried(along), carried(depth), carried(strike), carried(bulge));
     }
 
     auto turned(const float2 heading) const -> Strata_point {
         const auto swung = [&](const float3 step) { return float3(metal::dot(step.xz, heading), step.y, step.z * heading.x - step.x * heading.y); };
-        return {
-            along * heading.x + strike * heading.y, depth, strike * heading.x - along * heading.y, bulge, pixel, swung(origin), lift, outward, metal::float2x3(swung(sides[0]), swung(sides[1])), passed
-        };
+        return with<&Strata_point::along, &Strata_point::strike, &Strata_point::origin, &Strata_point::sides>(
+            *this, along * heading.x + strike * heading.y, strike * heading.x - along * heading.y, swung(origin), metal::float2x3(swung(sides[0]), swung(sides[1])));
     }
 
     auto drift(const float reach, const uint field) const -> Dual<3> {
@@ -413,7 +416,8 @@ inline auto material_shear::travel(const Dual<3> depth, const uint field) const 
         const Dual<3> radius = length(along * curvature, height * curvature + 1.0F);
         const Dual<3> spoke = max(radius, FLT_EPSILON);
         const Dual<3> depth = ((squared(along) + squared(height)) * curvature + height * 2.0F) / (radius + 1.0F);
-        return Strata_point{along / spoke, depth, flat.strike + flat.origin.z, (height - depth) / spoke, flat.pixel, 0.0F, flat.lift, flat.outward, metal::float2x3(0.0F), flat.passed};
+        return with<&Strata_point::along, &Strata_point::depth, &Strata_point::strike, &Strata_point::bulge, &Strata_point::origin, &Strata_point::sides>(
+            flat, along / spoke, depth, flat.strike + flat.origin.z, (height - depth) / spoke, float3(0.0F), metal::float2x3(0.0F));
     };
     return curvature > 0.0F ? ringed() : flat;
 }

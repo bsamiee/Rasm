@@ -401,8 +401,9 @@ struct Strand_guide {
             float3(x.value, y.value, 0.0F),
             float3(x.slope.x, y.slope.x, 0.0F),
             float3(x.slope.y, y.slope.y, 0.0F),
-            metal::float3x3(bend(0, 0), bend(0, 1), bend(1, 1)),
-            closed ? metal::float2x3(0.0F) : metal::float2x3(float3(tile[0], 0.0F), float3(tile[1], 0.0F))
+            1.0F,
+            {{float3(closed ? float2(0.0F) : tile[0], 0.0F), float3(closed ? float2(0.0F) : tile[1], 0.0F)}},
+            metal::float3x3(bend(0, 0), bend(0, 1), bend(1, 1))
         };
     }
 

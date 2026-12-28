@@ -80,7 +80,7 @@ inline auto material_shell_growth::grown(const Surface_location at) const -> Sur
     const Dual<2> ahead = place[0] * cosine + place[1] * sine;
     const Dual<2> beside = (place[1] * cosine - place[0] * sine) * (1.0F / breadth);
     const Dual<2> reached = (length(ahead, beside * metal::sqrt(1.0F - eccentricity * eccentricity)) - ahead * eccentricity) * (1.0F / (1.0F - eccentricity));
-    return Surface_location::of({{{turn(ahead, beside) * reached * math_tau, reached, at.along(float3(0.0F, 0.0F, 1.0F))}}});
+    return Surface_location::of({{{turn(ahead, beside) * reached * math_tau, reached, at.along(float3(0.0F, 0.0F, 1.0F))}}}, -at.outward);
 }
 
 // --- [LUSTER]

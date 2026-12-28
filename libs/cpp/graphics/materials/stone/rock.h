@@ -257,7 +257,7 @@ struct Bed_reading {
     const float2 way = float2(across, !across) * metal::sign(inside);
     const Dual<2> edge(-(across ? border.x : border.y), float2(metal::dot(way, held.stock.dx.xy), metal::dot(way, held.stock.dy.xy)));
     return held.with<&Surface_state::stock, &Surface_state::edge, &Surface_state::element>(
-        Surface_location{block * (float3(local, side * held.stock.point.z - depth) + start) + float3(place), carried(held.stock.dx), carried(held.stock.dy)},
+        Surface_location{block * (float3(local, side * held.stock.point.z - depth) + start) + float3(place), carried(held.stock.dx), carried(held.stock.dy), held.stock.outward},
         metal::any(cut) ? max(edge, held.edge) : held.edge,
         metal::any(cut) ? hashed(int4(int2(page), 0, 0), held.element).x : held.element);
 }

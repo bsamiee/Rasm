@@ -106,20 +106,14 @@ static inline auto continued_pixel(const constant Material_region& region, const
 // --- [LOCATIONS]
 
 static inline auto within(const Surface_location at, const constant Material_region& region) -> Surface_location {
-    const float4 back = float4(region.turn) * float4(-1.0F, -1.0F, -1.0F, 1.0F);
-    return {
-        rotated(back, at.point - float3(region.origin)), rotated(back, at.dx), rotated(back, at.dy), metal::float3x3(0.0F), metal::float2x3(rotated(back, at.sides[0]), rotated(back, at.sides[1]))
-    };
+    return rotated(float4(region.turn) * float4(-1.0F, -1.0F, -1.0F, 1.0F), at.shifted(-float3(region.origin)));
 }
 
 static inline auto raster_place(const uint2 pixel, const Surface_location site, const constant Material_region& region) -> Raster_place {
     return region.moved != 0U ? Raster_place::of(within(site, region), region) : Raster_place{shading::sample_position(pixel)};
 }
 
-static inline auto placed(const Surface_location at, const constant Material_region& region) -> Surface_location {
-    const auto turned = [&](const float3 step) { return rotated(region.turn, step); };
-    return {turned(at.point) + float3(region.origin), turned(at.dx), turned(at.dy), metal::float3x3(0.0F), metal::float2x3(turned(at.sides[0]), turned(at.sides[1]))};
-}
+static inline auto placed(const Surface_location at, const constant Material_region& region) -> Surface_location { return rotated(float4(region.turn), at).shifted(float3(region.origin)); }
 
 static inline auto planar(const float3 point, const float2 step) -> Surface_location { return {point, float3(step.x, 0.0F, 0.0F), float3(0.0F, step.y, 0.0F)}; }
 
@@ -130,7 +124,7 @@ static inline auto period_of(const constant Material_region& region) -> Pattern_
 static inline auto tiled(const Surface_location at, const constant Material_region& region) -> Surface_location {
     const float2 length = period_of(region).length;
     const auto side = [&](const float3 way) { return rotated(region.turn, way); };
-    return with<&Surface_location::sides>(at, metal::float2x3(side(float3(length.x, 0.0F, 0.0F)), side(float3(0.0F, length.y, 0.0F))));
+    return with<&Surface_location::sides>(at, metal::array<metal::packed_float3, 2>{{side(float3(length.x, 0.0F, 0.0F)), side(float3(0.0F, length.y, 0.0F))}});
 }
 
 static inline auto spread(const Surface_location at, const constant Material_region& region) -> Surface_location {

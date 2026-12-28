@@ -165,7 +165,7 @@ inline auto material_lathe_checks::opened(const Surface_location sheet, const fl
             const auto lean = rotation(flakes.slicing * (2.0F * draw.x - 1.0F));
             const float pith = flakes.distance > 0.0F ? flakes.distance * (0.5F + draw.z) : wood.stem.radius * metal::sqrt(draw.z);
             const auto section = metal::transpose(lean) * Dual_vector<2, 2>{{{across, at.along(float3(0.0F, 0.0F, 1.0F))}}};
-            const Wood_cut cut{{{{along + lengths * strands.length * draw.y, section[0], section[1]}}}, flake.element, pith};
+            const Wood_cut cut{{{{along + lengths * strands.length * draw.y, section[0], section[1]}}}, flake.element, at.outward, pith};
             const Surface_state sliced = wood.grown(start, cut).state;
             const float3 toned = reflectance_scaled(sliced.surface.base.rgb, float3(lognormal(flakes.shade, normal_quantile(draw.w))));
             const float torn = metal::min(flakes.splintering, 0.5F * flake.half_length)
@@ -225,7 +225,7 @@ inline auto material_lathe_checks::opened(const Surface_location sheet, const fl
     const float3 across = safe_normalize(axes[0] * climb.x + axes[1] * climb.y);
     const bool edged = band.plies.count > 0U && metal::length_squared(across) > 0.0F;
     const Dual<2> strip = edged ? shape_coverage(inward - strips.depth) : Dual<2>();
-    const auto turned = [&] { return Surface_location::of({{{at.along(metal::cross(axes[2], across)), at.along(axes[2]), -inward}}}); };
+    const auto turned = [&] { return Surface_location::of({{{at.along(metal::cross(axes[2], across)), at.along(axes[2]), -inward}}}, -at.outward); };
 
     // --- [PLIES]
 

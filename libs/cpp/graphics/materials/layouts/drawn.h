@@ -13,7 +13,8 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #else
-#include <stddef.h>
+#include "graphics/vector/drawings.h"
+#include "graphics/vector/paths.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -23,10 +24,11 @@
 #pragma clang assume_nonnull begin
 
 typedef struct material_drawing {
-    const field_tree* tree MEANING("Outlines of the units as field_outline_tree_write states them, in meters of the material with y up. The source of an edge is the place of its unit in the "
-                                   "list, from 0. Units may touch and never overlap");
-    const material_set_unit* units MEANING("Units drawn. Their piece, corners and stock are not read, as the tree is their outline");
-    size_t unit_count;
+    const vector_paths* paths MEANING("Outlines of the units, a path for each with its holes, in meters of the material with y up. Units may touch and never overlap");
+    const material_set_unit* _Nullable units MEANING("A row for each path, null where the paths say it all. A size of 0 takes the middle, the direction and the size of the area its path encloses. "
+                                                     "Piece, corners and stock are not read");
+    vector_fill_rule rule MEANING("What a path encloses");
+    float flatness PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Most an edge may leave its curve by, 0 for the finest a drawing holds");
 } material_drawing;
 
 static_assert(sizeof(material_drawing) == 24U && alignof(material_drawing) == 8U);
@@ -86,7 +88,7 @@ struct Drawn_unit {
         const float3 laid = normal_draws(int4(int(unit.element), 1, 0, 0), cut.seed).xyz;
         const auto turned = [](const metal::float2x2 frame, const Surface_location at) { return metal::float3x3(float3(frame[0], 0.0F), float3(frame[1], 0.0F), float3(0.0F, 0.0F, 1.0F)) * at; };
         const Surface_location upright = place * float3(1.0F, -1.0F, 1.0F);
-        const Surface_location beside{upright.point + float3(copy - float2(unit.middle), 0.0F), upright.dx, upright.dy};
+        const Surface_location beside{upright.point + float3(copy - float2(unit.middle), 0.0F), upright.dx, upright.dy, upright.outward};
         const Surface_location within = turned(metal::transpose(rotation(along)), beside);
         const Surface_location raw = turned(rotation(cut.turn * draws.w), within) * float3(1.0F, -1.0F, 1.0F);
         const float3 size(float2(unit.size), unit.depth);
@@ -98,7 +100,7 @@ struct Drawn_unit {
                 .along = float3(along, 0.0F),
                 .address = int3(unit.address[0], unit.address[1], unit.address[2]),
                 .projection = unit.projection},
-            {raw.point + draws.xyz * float3(cut.spread), raw.dx, raw.dy},
+            raw.shifted(draws.xyz * float3(cut.spread)),
             plane_axis(beside, cut.tilt * laid.xy) + (cut.rise * laid.z + unit.projection)
         };
     }

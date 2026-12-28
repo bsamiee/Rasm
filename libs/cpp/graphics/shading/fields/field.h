@@ -74,15 +74,16 @@ struct Field_site {
     float3 point;
     float3 dx;
     float3 dy;
+    float outward;
+    metal::array<metal::packed_float3, 2> sides;
     metal::float3x3 curvature;
-    metal::float2x3 sides;
     float time;
     float shutter;
 
     explicit Field_site(const Surface_location at, const float now = 0.0F, const float open = 0.0F)
-        : point(at.point), dx(at.dx), dy(at.dy), curvature(at.curvature), sides(at.sides), time(now), shutter(open) {}
+        : point(at.point), dx(at.dx), dy(at.dy), outward(at.outward), sides(at.sides), curvature(at.curvature), time(now), shutter(open) {}
 
-    auto location() const -> Surface_location { return {point, dx, dy, curvature, sides}; }
+    auto location() const -> Surface_location { return {point, dx, dy, outward, sides, curvature}; }
 
     MEANING("Length after which its place repeats along each of its own axes, 0 where no side of the tile runs along one") auto period() const -> float3 {
         const auto alone = [](const float3 side) {
