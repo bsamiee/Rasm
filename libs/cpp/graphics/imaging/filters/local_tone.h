@@ -18,7 +18,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { local_tone_references = 64U, local_tone_levels = 14U, tone_curve_bins = 256U, airlight_side = 32U };
+enum : uint32_t { local_tone_references = 64U, local_tone_levels = 14U, local_tone_direct_level = 3U, tone_curve_bins = 256U, airlight_side = 32U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -117,7 +117,8 @@ static_assert(sizeof(Tone_by_area) == 160U && alignof(Tone_by_area) == 8U);
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__
-size_t imaging_local_tone_plan(const Tone_by_area* _Nonnull tone, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] size_t imaging_local_tone_plan(
+    const Tone_by_area* _Nonnull tone, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }
