@@ -1084,7 +1084,9 @@ auto haze_of(const effect_sky_place& place, const effect_sky_matter& haze) -> fl
     const auto end = std::chrono::sys_days{(month + std::chrono::months{1}) / 1};
     const auto fraction = static_cast<float>((date - start).count()) / static_cast<float>((end - start).count()) - 0.5F;
     const auto index = static_cast<unsigned>(today.month()) - 1U;
-    const auto daily = std::lerp(nearest.depth[index], nearest.depth[(index + (fraction < 0.0F ? 11U : 1U)) % 12U], std::abs(fraction));
+    const auto depths = std::span{nearest.depth};
+    const auto adjacent = (index + (fraction < 0.0F ? depths.size() - 1UZ : 1UZ)) % depths.size();
+    const auto daily = std::lerp(depths[index], depths[adjacent], std::abs(fraction));
     return std::lerp(haze.extinction, effect_sky_haze_extinction(haze, daily), share * share);
 }
 
