@@ -49,18 +49,22 @@ public sealed record TexturePlacement(int Channel, TextureMapping Mapping) {
         How a material lies on an object, for points of the object itself: by the mapping of a channel, or for channel zero by the box of the model, turned with the frame the object was given.
         None where the channel holds nothing, as Rhino then reads the parameters of the surface. The repeat is in units of the model
         """)]
-    public static IO<Option<TexturePlacement>> Of(PlacedObject placed, int channel, double repeat = 1d) {
-        Interval side = new(-1d, 1d);
-        return Read(placed.Object).Bind(held => channel > 0
+    public static IO<Option<TexturePlacement>> Of(PlacedObject placed, int channel, double repeat = 1d)
+        => Read(placed.Object).Bind(held => channel > 0
             ? IO.pure(held.Find(row => row.Channel == channel))
-            : from local in IO.lift(Fin<Transform> () => Frame(held).IfNone(placed.Placement).TryGetInverse(out Transform back) ? back : Fault.Of(RhinoReason.Invalid, placed.Path))
-              from box in Scopes.Acquired(Calls.Of(() => TextureMapping.CreateBoxMapping(Plane.WorldXY, side, side, side, capped: true)))
-              from laid in IO.lift(() => {
-                  box.Projection = Projection.ClosestPoint;
-                  box.UvwTransform = Transform.Diagonal(1d / repeat, 1d / repeat, 1d) * Transform.Translation(-1d, -1d, 0d) * Transform.Diagonal(2d, 2d, 1d);
-                  return new TexturePlacement(1, box) { Local = Some(local) };
-              })
-              select Some(laid)).OnMainThread;
+            : Boxed(Frame(held).IfNone(placed.Placement), repeat).Map(static laid => Some(laid))).OnMainThread;
+
+    [Description("The box of the model for points that a frame takes there, as those of a mesh that stands in a block. The repeat is in units of the model")]
+    public static IO<TexturePlacement> Boxed(Transform frame, double repeat = 1d) {
+        Interval side = new(-1d, 1d);
+        return from local in IO.lift(Fin<Transform> () => frame.TryGetInverse(out Transform back) ? back : Fault.Of(RhinoReason.Invalid, frame))
+               from box in Scopes.Acquired(Calls.Of(() => TextureMapping.CreateBoxMapping(Plane.WorldXY, side, side, side, capped: true)))
+               from laid in IO.lift(() => {
+                   box.Projection = Projection.ClosestPoint;
+                   box.UvwTransform = Transform.Diagonal(1d / repeat, 1d / repeat, 1d) * Transform.Translation(-1d, -1d, 0d) * Transform.Diagonal(2d, 2d, 1d);
+                   return new TexturePlacement(1, box) { Local = Some(local) };
+               })
+               select laid;
     }
 
     [Description("Takes points of an object to the frame it was given, where it has one. Rhino keeps a frame as a box from 0 to 1 along each axis, which its mapping takes to -1 to 1")]

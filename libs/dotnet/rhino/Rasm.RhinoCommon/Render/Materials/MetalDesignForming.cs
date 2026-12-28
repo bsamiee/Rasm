@@ -224,23 +224,25 @@ internal sealed class MaterialPainter : ISurfacePainter {
                 settings.RenderEnvironmentId(RenderSettings.EnvironmentUsage.Reflection, RenderSettings.EnvironmentPurpose.Standard))))).OnMainThread
             let shown = (environment.Map(static held => held.RenderHash), gamma)
             from stated in unless(_lit.Value == Some(shown),
-                from around in environment.Traverse(held => Around(held, gamma).Bind(surroundings => library.Scenes.Surroundings(new SceneLighting(surroundings)))).As()
+                from around in environment.Traverse(held => Around(held, gamma).Bind(light => library.Scenes.Surroundings(new SceneLighting(light())))).As()
                 from placed in _shading.Light(around)
                 from kept in _lit.SwapIO(_ => Some(shown))
                 select unit).As()
             select unit).Bracket();
 
-    internal static IO<SceneSurroundings> Around(RenderEnvironment environment, float gamma)
-        => from color in use(() => environment.SimulateEnvironment(isForDataOnly: true)).Map(static held => new Color4f(held.BackgroundColor)).OnMainThread
-           from texture in IO.lift(() => Optional(environment.FindChild(environment.TextureChildSlotName) as RenderTexture)).OnMainThread
-           from evaluator in texture.Traverse(static held => use(Calls.Of(() => held.CreateEvaluator(RenderTexture.TextureEvaluatorFlags.Normal)))).As().OnMainThread
-           from extent in IO.lift(PixelExtent.Validated(1_024, 512))
-           select (from held in texture from sampled in evaluator select (Mode: held.GetInternalEnvironmentMappingMode(), Power: held.IsHdrCapable() ? 1f : gamma, Sampled: sampled)).Match<SceneSurroundings>(
-               Some: read => new SceneSurroundings.Panorama(Picture.Of(new PixelFrame(System.Drawing.Point.Empty, extent, extent, new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.LinearSrgb),
-                   pixels => Seen(pixels, extent, direction => RenderTexture.GetEnvironmentMappingProjection(read.Mode, direction, out float u, out float v)
-                       ? Light(read.Sampled.GetColor(new Point3d(u, v, 0d), new Vector3d(1d / extent.Width, 0d, 0d), new Vector3d(0d, 1d / extent.Height, 0d)), read.Power)
-                       : Vector4.Zero)))),
-               None: () => SceneSurroundings.Backdrop.Even(Light(color, gamma).AsVector3()));
+    [Description("Reads an environment on Rhino's thread, and answers what turns it into light on any other while the scope is open")]
+    internal static IO<Func<SceneSurroundings>> Around(RenderEnvironment environment, float gamma)
+        => (from color in use(() => environment.SimulateEnvironment(isForDataOnly: true)).Map(static held => new Color4f(held.BackgroundColor))
+            from texture in IO.lift(() => Optional(environment.FindChild(environment.TextureChildSlotName) as RenderTexture))
+            from evaluator in texture.Traverse(static held => use(Calls.Of(() => held.CreateEvaluator(RenderTexture.TextureEvaluatorFlags.Normal)))).As()
+            let read = from held in texture from sampled in evaluator select (Mode: held.GetInternalEnvironmentMappingMode(), Power: held.IsHdrCapable() ? 1f : gamma, Sampled: sampled)
+            from extent in IO.lift(PixelExtent.Validated(1_024, 512))
+            select fun(() => read.Match<SceneSurroundings>(
+                Some: seen => new SceneSurroundings.Panorama(Picture.Of(new PixelFrame(System.Drawing.Point.Empty, extent, extent, new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.LinearSrgb),
+                    pixels => Seen(pixels, extent, direction => RenderTexture.GetEnvironmentMappingProjection(seen.Mode, direction, out float u, out float v)
+                        ? Light(seen.Sampled.GetColor(new Point3d(u, v, 0d), new Vector3d(1d / extent.Width, 0d, 0d), new Vector3d(0d, 1d / extent.Height, 0d)), seen.Power)
+                        : Vector4.Zero)))),
+                None: () => SceneSurroundings.Backdrop.Even(Light(color, gamma).AsVector3())))).OnMainThread;
 
     private static Vector4 Light(Color4f color, float power)
         => new(float.Pow(float.Max(color.R, 0f), power), float.Pow(float.Max(color.G, 0f), power), float.Pow(float.Max(color.B, 0f), power), 1f);

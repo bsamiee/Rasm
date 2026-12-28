@@ -56,6 +56,7 @@ internal static class StudioTools {
         Row.Run<StudioState>("Show in Rhino Materials", static state => Contents.ShowMaterials(state.Document, state.Stored.Map(static entry => entry.Id).ToSeq())) with {
             Shown = static state => state.Stored.IsSome,
         },
+        FormedView.Show,
         Row.Run<StudioState>("Make an Editable Copy", static state => state.Stored.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialEntry)))
             .Map(entry => entry.Content(state.Document).Bind(content => StudioState.Copied(state.Document, content)))) with {
             Shown = static state => state.Stored.Exists(static entry => !entry.Editable),
