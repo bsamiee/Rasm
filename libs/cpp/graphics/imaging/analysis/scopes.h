@@ -11,7 +11,7 @@ enum { imaging_scope_planes = 4, imaging_scope_most_marks = 256, imaging_scope_m
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum imaging_scope_kind : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_scope_kind : uint32_t {
     imaging_scope_kind_histogram MEANING("Levels across in one row of bins, a plane each for red, green, blue and light"),
     imaging_scope_kind_waveform MEANING("Place in the picture across and levels up, a plane each for red, green, blue and light"),
     imaging_scope_kind_plane MEANING("Colors where a map puts them, as in a vectorscope or a chromaticity diagram")
@@ -52,7 +52,7 @@ typedef struct imaging_scope_drawing {
     float width MEANING("Pixels across the curve of a histogram");
     uint32_t apart MEANING("1 for a panel to each inked plane side by side, 0 to lay the planes over each other");
     uint32_t marks MEANING("Marks to draw, at most 256");
-    packed_float4 inks[4] MEANING("Light a full trace of red, green, blue and light adds, premultiplied. One with no coverage leaves its plane out");
+    packed_float4 inks MEANING("Light a full trace of red, green, blue and light adds, premultiplied. One with no coverage leaves its plane out")[4];
     packed_float4 ground MEANING("Light behind the plot, premultiplied");
 } imaging_scope_drawing;
 

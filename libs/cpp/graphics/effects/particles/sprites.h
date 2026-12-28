@@ -11,7 +11,7 @@ enum { effect_sprite_tile = 8, effect_sprite_level_limit = 12, effect_sprite_til
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum effect_sprite_shape : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) effect_sprite_shape : uint32_t {
     effect_sprite_shape_disc MEANING("Round, fading toward its rim over the softness"),
     effect_sprite_shape_sphere MEANING("Round and lit from one side, with a surface that bulges toward the eye"),
     effect_sprite_shape_sheet MEANING("The whole piece between its half axes, as paper or a grain of a picture"),
@@ -50,7 +50,7 @@ typedef struct effect_sprites {
     metal_depth_view view MEANING("Camera the sprites were placed by, and how the depth already drawn is stored");
 } effect_sprites;
 
-typedef enum effect_sprites_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) effect_sprites_role : uint32_t {
     effect_sprites_role_count MEANING("How many sprites there are, where the GPU counted them. Without it the buffer is full"),
     effect_sprites_role_sprites,
     effect_sprites_role_scene MEANING("Picture behind the sprites, premultiplied"),
@@ -63,7 +63,7 @@ typedef enum effect_sprites_role : uint32_t {
     effect_sprites_role_identity MEANING("Number of the sprite seen there plus one, 0 for the scene")
 } effect_sprites_role;
 
-typedef enum effect_sprites_constant : uint32_t { effect_sprites_constant_by_pixel, effect_sprites_constant_resumes } effect_sprites_constant;
+typedef enum __attribute__((enum_extensibility(closed))) effect_sprites_constant : uint32_t { effect_sprites_constant_by_pixel, effect_sprites_constant_resumes } effect_sprites_constant;
 
 typedef struct effect_sprite_grid {
     uint32_t across MEANING("Pixels of the picture");

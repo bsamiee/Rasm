@@ -89,7 +89,7 @@ typedef struct imaging_stipple_cells {
 #endif
 } imaging_stipple_cells;
 
-typedef enum imaging_stipple_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_stipple_role : uint32_t {
     imaging_stipple_role_finished,
     imaging_stipple_role_picture,
     imaging_stipple_role_sites MEANING("A texel for each dot: its place in pixels from the top left, below 0 where there is none, and the pixels of full darkness it stood for before its last move"),

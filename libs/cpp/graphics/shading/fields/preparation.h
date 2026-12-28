@@ -40,7 +40,7 @@ typedef struct field_point {
 
 // --- [RESULTS]
 
-typedef enum field_texel : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) field_texel : uint32_t {
     field_texel_lanes MEANING("Its four lanes"),
     field_texel_moments MEANING("Mean of one lane, the variance hidden there, then its slope across and down, a texel at a time")
 } field_texel;

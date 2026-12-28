@@ -31,7 +31,7 @@ typedef struct field_waypoint {
 
 ROWS(field_waypoint);
 
-typedef enum field_stroke_reading : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) field_stroke_reading : uint32_t {
     field_stroke_reading_place MEANING("Distance past the edge of the stroke, distance along it, pressure, and the place across it from -1 on the left to 1"),
     field_stroke_reading_extent MEANING("Length of the path to its farthest end, the distance left to that end, the distance along to the nearest corner, and the turn there, positive to the left"),
     field_stroke_reading_heading MEANING("Unit direction of the path in three lanes, then the number of the path")

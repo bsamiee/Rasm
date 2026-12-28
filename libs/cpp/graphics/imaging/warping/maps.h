@@ -13,7 +13,7 @@ enum { warp_most_maps = 32, warp_most_rows = 64 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Warp_map_code : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Warp_map_code : uint32_t {
     warp_map_code_homography,
     warp_map_code_lens,
     warp_map_code_picture,
@@ -26,14 +26,18 @@ typedef enum Warp_map_code : uint32_t {
     warp_map_code_edges
 } Warp_map_code;
 
-typedef enum Warp_reading : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Warp_reading : uint32_t {
     warp_reading_places MEANING("Places in the source as shares of its width and height, with coverage in the fourth lane"),
     warp_reading_offsets MEANING("Ways to move, in short sides of the source"),
     warp_reading_slopes MEANING("Rise of the height in the third lane, over a short side of the source"),
     warp_reading_lattice MEANING("Control points from corner to corner, each the place in the source it shows, as shares")
 } Warp_reading;
 
-typedef enum Warp_unrolling : uint32_t { warp_unrolling_none, warp_unrolling_disc MEANING("Winds a strip into a disc"), warp_unrolling_strip MEANING("Unrolls a disc into a strip") } Warp_unrolling;
+typedef enum __attribute__((enum_extensibility(closed))) Warp_unrolling : uint32_t {
+    warp_unrolling_none,
+    warp_unrolling_disc MEANING("Winds a strip into a disc"),
+    warp_unrolling_strip MEANING("Unrolls a disc into a strip")
+} Warp_unrolling;
 
 typedef struct Warp_map {
     metal_varying_parameters share MEANING("Strength, 1 for the whole move and below 0 the other way");

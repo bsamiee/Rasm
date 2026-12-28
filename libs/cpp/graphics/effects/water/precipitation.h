@@ -32,7 +32,7 @@ enum {
     effect_precipitation_cycle = 64
 };
 
-typedef enum effect_precipitation_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) effect_precipitation_role : uint32_t {
     effect_precipitation_role_picture MEANING("The scene with what falls between it and the eye"),
     effect_precipitation_role_scene MEANING("Light of the scene, premultiplied, which the caller gives. Without it the rain is drawn alone over nothing"),
     effect_precipitation_role_depth MEANING("Depth of the scene, coded as the view states. Without it the scene is a flat backdrop at the farthest distance"),

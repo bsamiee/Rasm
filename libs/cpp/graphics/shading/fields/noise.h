@@ -22,7 +22,7 @@ PRESET float metal_noise_peak_four = 2.16F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum metal_noise_basis_code {
+typedef enum __attribute__((enum_extensibility(closed))) metal_noise_basis_code {
     metal_noise_basis_code_perlin,
     metal_noise_basis_code_voronoi,
     metal_noise_basis_code_gabor,
@@ -32,7 +32,7 @@ typedef enum metal_noise_basis_code {
     metal_noise_basis_code_shard
 } metal_noise_basis_code;
 
-typedef enum metal_fractal_code {
+typedef enum __attribute__((enum_extensibility(closed))) metal_fractal_code {
     metal_fractal_code_fbm,
     metal_fractal_code_multifractal,
     metal_fractal_code_hetero_terrain,
@@ -41,16 +41,21 @@ typedef enum metal_fractal_code {
     metal_fractal_code_turbulence
 } metal_fractal_code;
 
-typedef enum metal_voronoi_feature_code {
+typedef enum __attribute__((enum_extensibility(closed))) metal_voronoi_feature_code {
     metal_voronoi_feature_code_f1,
     metal_voronoi_feature_code_f2,
     metal_voronoi_feature_code_distance_to_edge,
     metal_voronoi_feature_code_n_sphere_radius
 } metal_voronoi_feature_code;
 
-typedef enum metal_wave_type_code { metal_wave_type_code_bands, metal_wave_type_code_rings } metal_wave_type_code;
+typedef enum __attribute__((enum_extensibility(closed))) metal_wave_type_code { metal_wave_type_code_bands, metal_wave_type_code_rings } metal_wave_type_code;
 
-typedef enum metal_wave_profile_code { metal_wave_profile_code_sine, metal_wave_profile_code_saw, metal_wave_profile_code_triangle, metal_wave_profile_code_square } metal_wave_profile_code;
+typedef enum __attribute__((enum_extensibility(closed))) metal_wave_profile_code {
+    metal_wave_profile_code_sine,
+    metal_wave_profile_code_saw,
+    metal_wave_profile_code_triangle,
+    metal_wave_profile_code_square
+} metal_wave_profile_code;
 
 typedef enum metal_octaves_limit : uint32_t { metal_octaves_limit_count = 24U, metal_octaves_limit_cells = 12U } metal_octaves_limit;
 

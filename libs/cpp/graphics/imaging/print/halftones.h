@@ -12,9 +12,9 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-typedef enum Print_limit { print_limit_reach = 4U, print_limit_footprint = 16U } Print_limit;
+typedef enum __attribute__((enum_extensibility(closed))) Print_limit { print_limit_reach = 4U, print_limit_footprint = 16U } Print_limit;
 
-typedef enum Diffusion_tile {
+typedef enum __attribute__((enum_extensibility(closed))) Diffusion_tile {
     diffusion_tile_rows = 32U,
     diffusion_tile_apron = 16U,
     diffusion_tile_height = diffusion_tile_rows - diffusion_tile_apron,
@@ -22,7 +22,7 @@ typedef enum Diffusion_tile {
     diffusion_tile_span = diffusion_tile_width + 2U * diffusion_tile_apron
 } Diffusion_tile;
 
-typedef enum Screen_tile { screen_tile_side = 256U, screen_tile_fields = 8U } Screen_tile;
+typedef enum __attribute__((enum_extensibility(closed))) Screen_tile { screen_tile_side = 256U, screen_tile_fields = 8U } Screen_tile;
 
 #ifdef __METAL_VERSION__
 constexpr constant float meters_per_inch = 0.0254F;
@@ -32,7 +32,7 @@ constexpr constant float meters_per_inch = 0.0254F;
 
 // --- [MARKS]
 
-typedef enum Mark_outline : uint32_t { mark_outline_ellipse, mark_outline_box, mark_outline_star, mark_outline_cross, mark_outline_heart } Mark_outline;
+typedef enum __attribute__((enum_extensibility(closed))) Mark_outline : uint32_t { mark_outline_ellipse, mark_outline_box, mark_outline_star, mark_outline_cross, mark_outline_heart } Mark_outline;
 
 typedef struct Screen_mark {
     Mark_outline outline MEANING("Shape every mark of the screen has, unless a picture gives it");
@@ -71,7 +71,7 @@ typedef struct Screen_grain {
 
 // --- [ROWS]
 
-typedef enum Screen_layout : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Screen_layout : uint32_t {
     screen_layout_rows,
     screen_layout_rings,
     screen_layout_rays,

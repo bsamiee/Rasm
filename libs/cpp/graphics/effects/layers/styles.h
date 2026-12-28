@@ -30,7 +30,7 @@ PRESET float effect_layer_style_deviations = 3.0F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum effect_layer_style_measure : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) effect_layer_style_measure : uint32_t {
     effect_layer_style_measure_blurred MEANING("The shape itself, blurred. A hairline throws a faint shadow, as it holds back little light"),
     effect_layer_style_measure_distance MEANING("Distance from the outline. A hairline glows as brightly as a disc")
 } effect_layer_style_measure;

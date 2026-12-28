@@ -18,7 +18,7 @@ extern "C" {
 
 enum { video_link_limit = 8, video_copy_limit = 64 };
 
-typedef enum Video_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Video_role : uint32_t {
     video_role_picture MEANING("Linear light the camera sees, premultiplied"),
     video_role_later MEANING("Light it sees a field later, for interlaced scan"),
     video_role_first_drive MEANING("Picture that drives links naming the first one"),
@@ -31,13 +31,13 @@ typedef enum Video_role : uint32_t {
     video_role_shown MEANING("Light the set draws, a row for each line of the picture")
 } Video_role;
 
-typedef enum Video_pair : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Video_pair : uint32_t {
     video_pair_timing MEANING("Oscillators of the set"),
     video_pair_source MEANING("Signal of the camera, which a pickup tube holds on to"),
     video_pair_shown MEANING("Light the set drew, which drives the links that feed it back")
 } Video_pair;
 
-typedef enum Video_drive : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Video_drive : uint32_t {
     video_drive_none,
     video_drive_first,
     video_drive_second,

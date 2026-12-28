@@ -20,7 +20,12 @@ typedef struct shader_tube_display {
     Display_tube tube;
 } shader_tube_display;
 
-typedef enum shader_threshold : uint32_t { shader_threshold_dispersed, shader_threshold_white, shader_threshold_blue, shader_threshold_mask } shader_threshold;
+typedef enum __attribute__((enum_extensibility(closed))) shader_threshold : uint32_t {
+    shader_threshold_dispersed,
+    shader_threshold_white,
+    shader_threshold_blue,
+    shader_threshold_mask
+} shader_threshold;
 
 typedef struct shader_dither {
     shader_threshold threshold MEANING("Doubled matrix of dispersed dots, white or blue noise, or the picture bound with the view");

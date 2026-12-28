@@ -19,7 +19,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum material_application_path : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) material_application_path : uint32_t {
     material_application_path_line MEANING("Side by side across a patch, bowed as an arm sweeps"),
     material_application_path_circle MEANING("Round the middle of a patch, as a sponge or a pad is worked")
 } material_application_path;

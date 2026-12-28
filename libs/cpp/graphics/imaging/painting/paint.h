@@ -94,7 +94,7 @@ typedef struct imaging_paint_wash {
     uint32_t seed MEANING("Draw of the pools");
 } imaging_paint_wash;
 
-typedef enum imaging_paint_step_kind : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_paint_step_kind : uint32_t {
     imaging_paint_step_kind_wash MEANING("Water, with or without pigment. Clean water is a drop, stirring and blotting lift paint"),
     imaging_paint_step_kind_brush MEANING("Marks of a loaded brush"),
     imaging_paint_step_kind_glaze MEANING("The dry painting becomes the ground of the layers after it, out of reach of their water")
@@ -115,7 +115,7 @@ typedef struct imaging_paint_view {
     float roughness;
 } imaging_paint_view;
 
-typedef enum imaging_paint_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_paint_role : uint32_t {
     imaging_paint_role_shown MEANING("The finished picture, premultiplied linear Rec.709"),
     imaging_paint_role_surface MEANING("Height of the paint in meters, its slope to the right and down, and roughness"),
     imaging_paint_role_painting MEANING(

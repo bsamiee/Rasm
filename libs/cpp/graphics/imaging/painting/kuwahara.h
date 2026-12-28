@@ -68,7 +68,7 @@ typedef struct imaging_kuwahara {
     uint32_t labeled MEANING("1 where the picture of regions holds integers, 0 where it holds numbers");
 } imaging_kuwahara;
 
-typedef enum imaging_kuwahara_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_kuwahara_role : uint32_t {
     imaging_kuwahara_role_finished,
     imaging_kuwahara_role_picture,
     imaging_kuwahara_role_radii MEANING("Share of the radius each place takes, in red"),
