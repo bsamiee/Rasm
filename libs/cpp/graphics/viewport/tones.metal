@@ -53,10 +53,7 @@ template <typename Place, typename Bent>
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void viewport_toned(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<float, metal::access::read> positions [[texture(1)]],
-    const metal::texture2d<float, metal::access::read> normals [[texture(2)]],
-    const metal::texture2d<uint, metal::access::read> identities [[texture(3)]],
-    const metal::texture2d<float, metal::access::read> depths [[texture(4)]],
+    const viewport::Surface_textures given,
     const metal::texture2d<float, metal::access::sample> table [[texture(5)]],
     const metal::texture2d<float, metal::access::read> object [[texture(6)]],
     const metal::texture2d<float, metal::access::read> measure [[texture(7)]],
@@ -66,7 +63,7 @@ template <typename Place, typename Bent>
     const uint2 pixel = grid_position();
     const viewport_tone_table tones = settings;
     const viewport::View view = viewport::View::from(tones.camera);
-    const viewport::Surface surface = viewport::Surfaces{positions, normals, identities, depths, tones.camera.depth}.at(pixel, view);
+    const viewport::Surface surface = given.surfaces(tones.camera).at(pixel, view);
     const float3 light(tones.light);
     const auto leaning = [&] {
         const float3 right = safe_normalize(view.right - surface.eye * metal::dot(view.right, surface.eye));
@@ -107,29 +104,26 @@ template <typename Place, typename Bent>
 }
 
 [[kernel]] void viewport_relieved(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<float, metal::access::read> positions [[texture(1)]],
-    const metal::texture2d<float, metal::access::read> normals [[texture(2)]],
-    const metal::texture2d<uint, metal::access::read> identities [[texture(3)]],
-    const metal::texture2d<float, metal::access::read> depths [[texture(4)]],
+    const viewport::Surface_textures given,
     const metal::texture2d<float, metal::access::read> color [[texture(5)]],
     const constant viewport_relief& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const viewport_relief relief = settings;
     const viewport::View view = viewport::View::from(relief.camera);
     const float4 base = color.read(pixel);
-    const auto stored = viewport::Surfaces{positions, normals, identities, depths, relief.camera.depth}.placed(view);
+    const auto stored = given.surfaces(relief.camera).placed(view);
     const auto place = [&](const int2 offset) { return stored(int2(pixel) + offset); };
     const float4 center = place(int2(0));
     const auto shade = [&] {
         const float3 eye = -view.ray(shading::sample_position(pixel)).direction;
-        const auto normal = [&](const int2 offset) { return sampled_normal(normals, uint2(int2(pixel) + offset)); };
+        const auto normal = [&](const int2 offset) { return sampled_normal(given.normals, uint2(int2(pixel) + offset)); };
         const auto bent = [&](const int2 offset, const float3 first, const float3 second) {
             const float3 folded = first + second;
             const auto turned = [&] {
                 const float3 own = normal(int2(0));
                 return metal::dot(normal(offset) - own, first) + metal::dot(normal(-offset) - own, second);
             };
-            return metal::is_null_texture(normals) ? -2.0F * metal::copysign(metal::length(folded), metal::dot(folded, eye)) : turned();
+            return metal::is_null_texture(given.normals) ? -2.0F * metal::copysign(metal::length(folded), metal::dot(folded, eye)) : turned();
         };
         const auto read = [&](const int radius) { return relief_at(place, bent, view, center, relief.reach, radius); };
         const int near = view.pixels(relief.near_radius, relief.pixel);

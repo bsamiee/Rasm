@@ -8,6 +8,7 @@
 #include "graphics/shading/textures.h"
 #include "marks.h"
 #include "textures.h"
+#include "view.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -53,10 +54,7 @@ static inline auto facing_plane(const float3 normal, const uint axis) -> metal::
 }
 
 [[kernel]] void viewport_textured(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<float, metal::access::read> positions [[texture(1)]],
-    const metal::texture2d<float, metal::access::read> normals [[texture(2)]],
-    const metal::texture2d<uint, metal::access::read> identities [[texture(3)]],
-    const metal::texture2d<float, metal::access::read> depths [[texture(4)]],
+    const viewport::Surface_textures given,
     const metal::texture2d<float, metal::access::sample> levels [[texture(5)]],
     const metal::texture2d<float, metal::access::read> under [[texture(6)]],
     const constant viewport_texture& settings [[buffer(0)]],
@@ -65,7 +63,7 @@ static inline auto facing_plane(const float3 normal, const uint axis) -> metal::
     const uint2 pixel = grid_position();
     const viewport_texture texture = settings;
     const viewport::View view = viewport::View::from(texture.camera);
-    const viewport::Surface surface = viewport::Surfaces{positions, normals, identities, depths, texture.camera.depth}.at(pixel, view);
+    const viewport::Surface surface = given.surfaces(texture.camera).at(pixel, view);
     const bool raised = viewport::holds_normals(texture.map);
     const bool chosen = texture.material == viewport_every_surface || texture.material == surface.identity.material;
     const float4 lower = read_or(under, pixel, float4(0.0F));

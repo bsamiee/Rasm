@@ -38,7 +38,7 @@ struct Written_surface {
     const constant viewport_terrain& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const viewport::Terrain terrain{settings, heights, {}};
-    const float2 point = shading::sample_position(pixel) * float2(terrain.extent()) / float2(positions.get_width(), positions.get_height());
+    const float2 point = shading::sample_position(pixel) * float2(terrain.extent()) / float2(texture_extent(positions));
     Written_surface{positions, normals, identities}(terrain.surface(point, terrain.ground.plane.normal()), pixel);
 }
 
