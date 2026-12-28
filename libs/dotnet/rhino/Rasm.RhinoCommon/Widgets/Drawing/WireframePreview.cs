@@ -195,7 +195,7 @@ public sealed record WireframePreview {
             _ => [],
         } : [];
 
-        Seq<Curve> Projected(GeometryBase geometry) => toSeq(Silhouette.Compute(geometry,
+        Seq<Curve> Projected(GeometryBase geometry) => toSeq(Rhino.Geometry.Silhouette.Compute(geometry,
                 SilhouetteType.Projecting | SilhouetteType.Tangent | SilhouetteType.TangentProjects | SilhouetteType.Crease | SilhouetteType.Boundary,
                 eye, tolerances.Absolute, tolerances.Angle)).Choose(static result => Optional(result.Curve)).Strict();
     }

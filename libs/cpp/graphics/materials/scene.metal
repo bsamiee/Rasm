@@ -1012,13 +1012,13 @@ struct Scene {
                 const device material_part& part = tables->parts[hit.part];
                 const auto depth = strand_depth(*part.strands, at.patch.local);
                 const auto axes = transform(tables->instances[hit.instance].frame.axes);
-                const auto count = [&](const float3 toward) {
+                const auto crossings = [&](const float3 toward) {
                     const float3 way = toward * axes;
                     const float crossed = metal::dot(way, depth[0] * way + depth[1] * way.yzx + depth[2]);
                     return at.texel.surface.opacity * metal::max(0.0F, expm1(crossed) - at.patch.radius / part.strands->pitch);
                 };
                 const Shading_context context = at.texel.context(-ray.direction, view->exterior_ior);
-                return fiber_at(part.fiber, at).lit(fiber_passage(at, context), around, count);
+                return fiber_at(part.fiber, at).lit(fiber_passage(at, context), around, crossings);
             };
             const auto layers = [&] {
                 const Lit_surface surface = opens ? at.texel : with<&Lit_surface::surface>(at.texel, with<&shading_surface_properties::emission>(at.texel.surface, float4(0.0F)));

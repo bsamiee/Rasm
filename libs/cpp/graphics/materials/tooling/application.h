@@ -270,8 +270,8 @@ inline auto material_application::spacings() const -> metal::array<shading_patte
                     const auto swept = [&] {
                         const Dual<2> end = abs(along) - half_size.x;
                         const Dual<2> side = abs(guide.across) - half_size.y;
-                        const float radius = metal::min(half_size.x, half_size.y);
-                        return fade > 0.0F ? radius - ::length(max(end + radius, 0.0F), max(side + radius, 0.0F)) : -max(end, side);
+                        const float corner = metal::min(half_size.x, half_size.y);
+                        return fade > 0.0F ? corner - ::length(max(end + corner, 0.0F), max(side + corner, 0.0F)) : -max(end, side);
                     };
                     const Dual<2> edge = circling ? half_size.y - guide.across : swept();
                     const float2 after = cell - home;
