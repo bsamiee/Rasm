@@ -1,0 +1,31 @@
+{
+    "material_place": {
+        "town_wall": { "climate": "london", "since": 1926, "until": 2026, "bearing": 3.1416, "shelter": 0.6 },
+        "roman_house": { "climate": "rome", "since": 1726, "until": 2026, "bearing": 0.7854, "shelter": 0.6, "overhang": 0.6, "roof": 9.0 },
+        "garden_wall": { "climate": "yazd", "since": 1850, "until": 2026, "bearing": 3.1416, "shelter": 0.4 },
+        "harbor_warehouse": { "climate": "hamburg_harbor", "since": 1905, "until": 2026, "bearing": 4.7124, "shelter": 0.2 }
+    },
+    "material_setting": {
+        "years": { "places": ["town_wall"], "quantity": "years" },
+        "light": { "base": "years", "quantity": "light" },
+        "filtered": { "base": "years", "quantity": "filtered" },
+        "drying": { "base": "years", "quantity": "drying" },
+        "drying_behind": { "base": "years", "quantity": "drying_behind" },
+        "drying_season": { "base": "years", "quantity": "drying_season" },
+        "rain": { "base": "years", "quantity": "rain" },
+        "storms": { "base": "years", "quantity": "storms" },
+        "rains": { "base": "years", "quantity": "rains" },
+        "frosts": { "base": "years", "quantity": "frosts" },
+        "wet": { "base": "years", "quantity": "wet" },
+        "temperature": { "base": "years", "quantity": "temperature" },
+        "humidity": { "base": "years", "quantity": "humidity" },
+        "sulfur": { "base": "years", "quantity": "sulfur" },
+        "chloride": { "base": "years", "quantity": "chloride" },
+        "dust": { "base": "years", "quantity": "dust" },
+        "sulfide": { "base": "years", "quantity": "sulfide" },
+        "humidity_midwinter": { "base": "humidity", "season": -1.0 },
+        "humidity_midsummer": { "base": "humidity", "season": 1.0 },
+        "temperature_midwinter": { "base": "temperature", "season": -1.0 },
+        "temperature_midsummer": { "base": "temperature", "season": 1.0 }
+    }
+}

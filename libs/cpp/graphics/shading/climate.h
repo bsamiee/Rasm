@@ -38,6 +38,7 @@ typedef struct shading_climate {
     float haze_season PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Midsummer over the mean, as a share of it");
     float dust PARAMETER(parameter_unit_milligram_per_square_meter_day, 0.0F, 100000.0F, "Dust that settles in a day on a level face") USUAL(1.0F, 400.0F);
     float sulfur PARAMETER(parameter_unit_milligram_per_square_meter_day, 0.0F, 300.0F, "Sulfur dioxide that settles, mean over the life of what stands there") USUAL(0.7F, 150.4F);
+    float sulfide PARAMETER(parameter_unit_one, 0.0F, 0.000001F, "Hydrogen sulfide in the air as a share of its volume, which tarnishes silver and copper indoors") USUAL(5.0e-11F, 6.0e-10F);
     float chloride PARAMETER(parameter_unit_milligram_per_square_meter_day, 0.0F, 1500.0F, "Sea salt chloride that settles") USUAL(0.4F, 760.5F);
 } shading_climate;
 
@@ -68,7 +69,7 @@ typedef struct shading_climate_storm {
     float seconds MEANING("How long it lasts");
 } shading_climate_storm;
 
-static_assert(sizeof(shading_climate) == 104U && alignof(shading_climate) == 4U && __builtin_offsetof(shading_climate, sunshine) == 60U);
+static_assert(sizeof(shading_climate) == 108U && alignof(shading_climate) == 4U && __builtin_offsetof(shading_climate, sunshine) == 60U);
 static_assert(sizeof(shading_climate_light) == 32U && sizeof(shading_climate_year) == 60U && sizeof(shading_climate_storm) == 56U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

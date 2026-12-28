@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <type_traits>
 
 #include "graphics/shading/fields/lowering.h"
 #include "types.h"
@@ -20,6 +21,13 @@ template <typename Record>
     requires requires { &Record::surface; }
 inline constexpr std::array surface_field_members<Record>{field_member{.kind = field_member_kind_surface, .offset = __builtin_offsetof(Record, surface), .size = 0U}};
 
+template <>
+inline constexpr std::array surface_field_members<material_setting>{
+    field_member{.kind = field_member_kind_authored, .offset = __builtin_offsetof(material_setting, places), .size = sizeof(material_place)},
+    field_member{.kind = field_member_kind_made, .offset = __builtin_offsetof(material_setting, standings), .size = sizeof(material_standing)},
+    field_member{.kind = field_member_kind_surface, .offset = __builtin_offsetof(material_setting, surface), .size = 0U}
+};
+
 template <typename Record>
 constexpr auto surface_field_type(const char* name) -> field_type {
     return {
@@ -31,7 +39,7 @@ constexpr auto surface_field_type(const char* name) -> field_type {
         .constant = nullptr,
         .moving = nullptr,
         .reach = nullptr,
-        .made = nullptr
+        .made = std::is_same_v<Record, material_setting> ? material_setting_made : nullptr
     };
 }
 
