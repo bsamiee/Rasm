@@ -624,6 +624,18 @@ static inline auto number_of(const float held) -> float {
     return held > FLT_MAX ? FLT_MAX : held;
 }
 
+MEANING("Relief once its openings rise by that much, which takes that many times what the rise hides off what the relief does, as far as it hides any") static inline auto filled_up(
+    const Dual<2> relief, const Dual<2> rise, const float times) -> Dual<2> {
+    const float taken = metal::min(times, safe_div(relief.slope_variance(), rise.slope_variance()));
+    return {
+        relief.value + rise.value,
+        relief.slope + rise.slope,
+        relief.curvature + rise.curvature,
+        metal::fdim(relief.variance, rise.variance * taken),
+        relief.slope_covariance - rise.slope_covariance * taken
+    };
+}
+
 #define HELD_TEXEL(name, number, lanes, start, weight, type, member, ...) .name = number_of(held.member),
 #define AROUND_TEXEL(name, ...) .name = number_of(around.name),
 #define SEEN_TEXEL(name, number, lanes, start, weight, source, ...) .name = number_of(source),
@@ -633,15 +645,7 @@ static inline auto number_of(const float held) -> float {
         const auto& around = held.surroundings;
         const Dual<2> lit = held.pore_light;
         const auto shown = [&](const Dual<2> relief, const float faced) -> Dual<2> {
-            const float raised = 1.0F - held.surface.coat.a;
-            const float taken = metal::min(faced, safe_div(relief.slope_variance(), lit.slope_variance()));
-            return {
-                relief.value + lit.value * raised,
-                relief.slope + lit.slope * faced,
-                relief.curvature + lit.curvature * faced,
-                metal::fdim(relief.variance, lit.variance * taken),
-                relief.slope_covariance - lit.slope_covariance * taken
-            };
+            return filled_up(relief, {lit.value * (1.0F - held.surface.coat.a), lit.slope * faced, lit.curvature * faced, lit.variance, lit.slope_covariance}, faced);
         };
         const Dual<2> body = shown(held.height, 1.0F);
         const Dual<2> outermost = shown(held.coat, 1.0F - held.surface.coat.a);
