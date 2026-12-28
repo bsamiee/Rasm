@@ -475,7 +475,7 @@ public:
             };
         };
         const auto tables = [&](std::size_t at) { return Table_rows{.segments = slice(segment_rows, segments, at), .areas = slice(area_rows, areas, at), .ramps = ramps}; };
-        std::ranges::for_each(std::views::zip(windows_, totals), [](const auto& pair) static { std::get<0>(pair).record.segments = std::get<1>(pair).segments; });
+        std::ranges::for_each(std::views::indices(windows_.size()), [&](std::size_t at) { windows_[at].record.segments = totals[at].segments; });
         std::ranges::for_each(std::views::indices(ready ? 0UZ : windows_.size()), [&](std::size_t at) { fill(windows_[at], totals[at], kept(at), tables(at)); });
         std::ranges::for_each(std::views::indices(results.empty() ? 0UZ : windows_.size()), [&](std::size_t at) { composite(windows_[at], totals[at], kept(at), tables(at), results, request); });
     }
@@ -615,7 +615,7 @@ private:
         });
         const auto patches =
             paints | std::views::transform([](const vector_paint& paint) static { return paint.kind == vector_paint_kind_mesh ? vector_mesh_patches(paint.count, paint.columns) : 0U; });
-        const auto most = std::ranges::fold_left(patches, 0U, [](std::uint32_t held, std::uint32_t next) static { return std::max(held, next); });
+        const auto most = std::ranges::fold_left(patches, 0U, [](std::uint32_t greatest, std::uint32_t next) static { return std::max(greatest, next); });
         constexpr auto patch_level = std::uint32_t{2};
         const auto needed = [&](std::uint32_t level) { return level == patch_level || vector_mesh_boxes(most, level - 1U) > 1U; };
         std::ranges::for_each(std::views::iota(patch_level, vector_box_levels + 1U) | std::views::take_while(needed), [&](std::uint32_t level) {
