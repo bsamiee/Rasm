@@ -25,6 +25,14 @@ internal sealed class SessionPanes<TState>(
     Func<Key, string, IO<Unit>> announce,
     Func<Edit<string>, IO<Unit>> editSearch,
     IO<Unit> unsearched) where TState : notnull {
+    private sealed record Inputs(Interface<TState> Declared, SessionState State, SessionView View, Snapshot<TState> Snapshot, SolvedTheme Theme, Option<UnitPoint> DockEdge,
+        Seq<Pane<TState>> Visible, Seq<(Key Key, Toast Toast, NodaTime.Duration Lifetime)> Toasts, Option<PaneContent> Question, Option<(string Query, Seq<Row<TState>> Rows)> Search);
+
+    private sealed record Built(SpotReading Reading, Option<Spot> Spot, Seq<PaneContent> Contents);
+
+    private Option<Inputs> _inputs;
+    private HashMap<Key, Built> _built;
+
     internal static Seq<Pane<TState>> Visible(Interface<TState> declared, SessionState state, SessionView view, Snapshot<TState> snapshot)
         => declared.Panes.Filter(pane => (!state.Hidden || pane.WhileHidden) && snapshot.Targets.Head.Exists(head => pane.Shown(head, view))
             && declared.Shows(pane, snapshot, state.Layout.Tool)).Strict();
@@ -55,26 +63,43 @@ internal sealed class SessionPanes<TState>(
         Bound<string> query = typed with {
             Edited = edit => edit.Phase == EditPhase.Cancel ? relaid(next => next with { Queries = next.Queries.Remove(layout.Query) }) : typed.Edited(edit),
         };
-        Seq<Group<TState>> Composed(Page<TState> page)
-            => (page.Groups + page.Composed.Map(compose => compose(snapshot, view, mount.Theme)).IfNone([]))
-                .Map(group => group with { Rows = group.Rows + group.Content(snapshot, query) });
         Seq<Pane<TState>> visible = Visible(declared, state, view, snapshot);
-        Seq<PaneContent> panes = visible.Filter(pane => Opened(snapshot, pane)).Map(pane => {
-            View content = new Form<TState>(snapshot) { Groups = Composed(pane), Arrangement = pane.Arrangement, Style = pane.Style };
-            return Kept(pane.Content(state.Hidden ? content.WithState(StyleState.Inactive) : content, state.Spot), layout, pane.Name, snapshot.Format);
-        });
-        return (state.Hidden ? panes : Received(declared, snapshot,
-            Tools(declared, snapshot, mount, layout, dockEdge, visible, query, Composed) + panes
-            + (toasts.IsEmpty ? Seq<PaneContent>() : Seq(new PaneContent(Slots.Notices, declared.NoticesAt, Tier.Card,
-                new Notices(toasts.Map(toast => (toast.Key, Toast: toast.Toast.In(messages, mount.Theme.Host.Format.Culture), toast.Lifetime)), dismissToast))))
-            + question.ToSeq()
-            + search.Map(open => new PaneContent(Slots.Search, new Place.Modal(), Tier.Menu, new Menu<TState>(
+        Inputs inputs = new(declared, state with { Spot = None }, view with { Spot = None }, snapshot, mount.Theme, dockEdge, visible, toasts, question, search);
+        if (_inputs != Some(inputs))
+            (_inputs, _built) = (inputs, []);
+
+        Seq<PaneContent> panes = visible.Filter(pane => Opened(snapshot, pane)).Bind(pane => Recalled(pane.Key, shown => {
+            View content = new Form<TState>(snapshot) { Groups = Composed(pane, shown), Arrangement = pane.Arrangement, Style = pane.Style };
+            return [Kept(pane.Content(state.Hidden ? content.WithState(StyleState.Inactive) : content), layout, pane.Name, snapshot.Format)];
+        }).Map(content => content.Place is Place.Pointer ? content with { Place = content.Place.Anchored(state.Spot) } : content)).Strict();
+        return state.Hidden ? panes
+            : Recalled(Slots.Tools, shown => Tools(declared, snapshot, mount, layout, dockEdge, visible, query, page => Composed(page, shown))) + panes
+            + Recalled(Slots.Notices, _ => toasts.IsEmpty ? [] : [new PaneContent(Slots.Notices, declared.NoticesAt, Tier.Card,
+                new Notices(toasts.Map(toast => (toast.Key, Toast: toast.Toast.In(messages, mount.Theme.Host.Format.Culture), toast.Lifetime)), dismissToast))])
+            + Recalled(Slots.Question, _ => question.ToSeq())
+            + Recalled(Slots.Search, _ => search.Map(open => new PaneContent(Slots.Search, new Place.Modal(), Tier.Menu, new Menu<TState>(
                 open.Rows.Rewritten((Command<TState>.Run run) => run with { Effect = held => run.Effect(held).Map(effect => effect.Bind(_ => unsearched)) }),
                 Closing(snapshot, open.Rows)) {
                 Messages = messages,
                 Query = Some(new Bound<string>(Slots.Search, nameof(Interface<>.Search), Some(open.Query), editSearch) { Settable = true }),
                 Preview = item => Recording(layout, open.Rows, item),
-            })).ToSeq())).Map(content => content with { Layout = Some(remembered) });
+            })).ToSeq());
+
+        Seq<Group<TState>> Composed(Page<TState> page, SessionView shown)
+            => (page.Groups + page.Composed.Map(compose => compose(snapshot, shown, mount.Theme)).IfNone([]))
+                .Map(group => group with { Rows = group.Rows + group.Content(snapshot, query) });
+
+        Seq<PaneContent> Recalled(Key slot, Func<SessionView, Seq<PaneContent>> build) {
+            Option<Built> kept = _built.Find(slot).Filter(held => !held.Reading.Taken || held.Spot == state.Spot);
+            _ = kept.Iter(held => held.Reading.Latest = state.Spot);
+            return kept.Map(static held => held.Contents).IfNone(() => {
+                SpotReading reading = new(state.Spot);
+                Seq<PaneContent> contents = build(view with { Reading = reading });
+                Seq<PaneContent> built = (state.Hidden ? contents : Received(declared, snapshot, contents)).Map(content => content with { Layout = Some(remembered) }).Strict();
+                _built = _built.AddOrUpdate(slot, new Built(reading, state.Spot, built));
+                return built;
+            });
+        }
     }
 
     internal (object Asked, PaneContent Pane, IO<Unit> Dismissed, Option<(Key Pane, Key Node)> Returns) Questioned<TAnswer>(
