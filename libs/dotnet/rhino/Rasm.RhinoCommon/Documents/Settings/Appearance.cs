@@ -97,7 +97,7 @@ public static class Appearance {
         => Preference.Of(read,
             value => from admitted in IO.lift(option(value)).Bind(CommandMode)
                      from observed in read
-                     from completed in IO.lift(Fault.Unless(Preference.Same(observed, value), RhinoReason.Unfinished, (value, observed)))
+                     from completed in IO.lift(Fault.Unless(Conversions.Same(observed, value), RhinoReason.Unfinished, (value, observed)))
                      select unit,
             Some(SettingsNode.Application.Saved));
 

@@ -1,14 +1,12 @@
 using System.Collections.Generic;
 using System.Drawing;
 using System.Runtime.CompilerServices;
-using System.Text;
 using System.Text.Json.Nodes;
 using LanguageExt.ClassInstances;
 using Microsoft.Extensions.Configuration;
 using NodaTime;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Events;
-using Rasm.Storage.Digests;
 using Rasm.Storage.Serialization;
 using Rasm.Storage.Watching;
 using Rhino;
@@ -158,7 +156,7 @@ public sealed record SettingsNode : StoreAddress, IConfigurationSource {
             Some: held => from entry in IO.lift(() => settings.GetValue(name, access.NativeType))
                           from put in IO.lift(() => access.Write(entry, arg2: false, held))
                           from read in IO.lift(() => access.Read(entry, arg2: false))
-                          from landed in IO.lift(Fault.Unless(read.Exists(actual => Preference.Same(actual, held)), RhinoReason.Invalid, name))
+                          from landed in IO.lift(Fault.Unless(read.Exists(actual => Conversions.Same(actual, held)), RhinoReason.Invalid, name))
                           from concealed in IO.lift(() => Conceal(settings, name))
                           select unit,
             None: () => IO.lift(() => settings.DeleteItem(name)) >>
@@ -232,8 +230,6 @@ file sealed class SettingsConfigurationProvider : ConfigurationProvider, IDispos
 }
 
 file sealed class SettingsInterpreter(IO<Instant> now, SettingsNode address, Option<HostEvent<Unit>> changed) : StoreInterpreter(now) {
-    private static readonly UTF8Encoding s_utf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
-
     protected override StoreCapabilities Capabilities
         => StoreCapabilities.Values | (changed.IsSome ? StoreCapabilities.Watch : StoreCapabilities.None);
 
@@ -244,15 +240,13 @@ file sealed class SettingsInterpreter(IO<Instant> now, SettingsNode address, Opt
             .MapFail(error => error.HasReason(RhinoReason.Unwritable) ? Fault.Of(StorageReason.AccessDenied, (address, keyspace, key), inner: error) : error);
 
     protected override Fin<Execution<Option<(EncodedBytes Value, Revision Revision)>>> GetValue(string keyspace, string key)
-        => Execution.Direct(Node(keyspace).Stored<string>(key, None, None).Read.Map(static found => found.Map(static text => Encoding.UTF8.GetBytes(text))
-            .Map(static bytes => (Value: new EncodedBytes(CodecKind.Json, bytes), Revision: Revision.Of(ContentDigest.Compute(DigestKind.Xxh128, bytes))))));
+        => Execution.Direct(Node(keyspace).Stored<string>(key, None, None).Read.Map(static found => found.Map(RhinoJson.StoredValue)));
 
     protected override Fin<Execution<Revision>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
         => from supported in Fault.Unless(when.IsNone && expiry.IsNone && value.Kind == CodecKind.Json,
                StorageReason.Unsupported, (address, Keyspace: keyspace, Key: key, When: when, Expiry: expiry, Content: value.Kind))
-           from text in Try.lift(() => s_utf8.GetString(value.Bytes.Span)).Run()
-               .MapFail(error => Fault.Of(StorageReason.Unreadable, (keyspace, key), inner: error))
-           select Execution.Direct(Store(keyspace, key, text).Map(_ => Revision.Of(ContentDigest.Compute(DigestKind.Xxh128, value.Bytes.Span))));
+           from text in value.StorageText((keyspace, key))
+           select Execution.Direct(Store(keyspace, key, text).Map(_ => value.Digest));
 
     protected override Fin<Execution<bool>> RemoveValue(string keyspace, string key, Option<Precondition> when)
         => Fault.Unless(when.IsNone, StorageReason.Unsupported, (address, Keyspace: keyspace, Key: key, Precondition: when))

@@ -9,7 +9,6 @@ using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Events;
-using Rasm.Storage.Digests;
 using Rasm.Storage.Documents;
 using Rasm.Storage.Serialization;
 using Rasm.Storage.Watching;
@@ -92,17 +91,18 @@ internal class UserTextInterpreter(IO<Instant> now, TextOwner owner, Option<KeyN
            from place in Placed(collection, key, hasKey: true)
            from payload in Try.lift(() => {
                using JsonDocument parsed = JsonDocument.Parse(content.Bytes);
-               return new EncodedBytes(CodecKind.Json, Encoding.UTF8.GetBytes(parsed.RootElement.GetRawText()));
+               return RhinoJson.StoredValue(parsed.RootElement.GetRawText());
            }).Run().MapFail(error => Fault.Of(StorageReason.Unreadable, (owner, collection, key), inner: error))
            select Execution.Direct(
                from time in Now
-               from saved in Access(Written(place.Section, place.Entry, Some(Enveloped(time, version, payload.Bytes.Span))))
-               select payload.Digest);
+               from saved in Access(Written(place.Section, place.Entry, Some(Enveloped(time, version, payload.Value.Bytes.Span))))
+               select payload.Revision);
 
     protected override Fin<Execution<bool>> DeleteDocument(string collection, string key, Option<Precondition> when) => RemoveValue(collection, key, when);
 
     protected override Fin<Execution<Seq<Stored<Unit>>>> ListDocuments(string collection, Page page)
-        => ListDocumentValues(collection, page).Map(static plan => plan.Map(static rows => rows.Map(static row => row.Metadata).Strict()));
+        => ListDocumentValues(collection, page).Map(static plan => plan.Map(static rows => rows.Map(static row =>
+            new Stored<Unit>(row.Key, unit, row.Revision, row.UpdatedAt, row.ByteCount, row.SchemaVersion)).Strict()));
 
     protected override Fin<Execution<Seq<Stored<EncodedBytes>>>> ListDocumentValues(string collection, Page page)
         => Placed(collection, "").Map(place => Execution.Direct(Listed(place.Section, place.Entry, page, StringComparison.Ordinal)
@@ -126,8 +126,8 @@ internal class UserTextInterpreter(IO<Instant> now, TextOwner owner, Option<KeyN
         => Try.lift(() => {
             using JsonDocument envelope = JsonDocument.Parse(text);
             JsonElement root = envelope.RootElement;
-            EncodedBytes content = new(CodecKind.Json, Encoding.UTF8.GetBytes(root.GetProperty(ContentProperty).GetRawText()));
-            return content.Stored(key, Instant.FromUnixTimeTicks(root.GetProperty(TimeProperty).GetInt64()),
+            (EncodedBytes content, Revision revision) = RhinoJson.StoredValue(root.GetProperty(ContentProperty).GetRawText());
+            return new Stored<EncodedBytes>(key, content, revision, Instant.FromUnixTimeTicks(root.GetProperty(TimeProperty).GetInt64()), content.Bytes.Length,
                 root.TryGetProperty(SchemaProperty, out JsonElement schema) ? Some(schema.GetInt32()) : None);
         }).Run().MapFail(error => Fault.Of(StorageReason.Unreadable, (owner, key), inner: error));
 
@@ -135,14 +135,14 @@ internal class UserTextInterpreter(IO<Instant> now, TextOwner owner, Option<KeyN
 
     protected override Fin<Execution<Option<(EncodedBytes Value, Revision Revision)>>> GetValue(string keyspace, string key)
         => Placed(keyspace, key, hasKey: true).Map(place => Execution.Direct(Access(UserText.Get(owner, place.Entry, place.Section))
-            .Map(found => found.Map(static text => new EncodedBytes(CodecKind.Json, Encoding.UTF8.GetBytes(text)))
-                .Map(static content => (Value: content, Revision: content.Digest)))));
+            .Map(static found => found.Map(RhinoJson.StoredValue))));
 
     protected override Fin<Execution<Revision>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
         => from supported in Fault.Unless(when.IsNone && expiry.IsNone && value.Kind == CodecKind.Json,
                StorageReason.Unsupported, (owner, keyspace, key, when, expiry, value.Kind))
            from place in Placed(keyspace, key, hasKey: true)
-           from text in UserText.StorageText(value.Bytes)
+           from text in value.StorageText(value.Bytes.Length)
+           from valid in Fault.Unless(text.Length > 0 && !text.Contains('\0', StringComparison.Ordinal), StorageReason.Unreadable, value.Bytes.Length)
            select Execution.Direct(Access(Written(place.Section, place.Entry, Some(text))).Map(_ => value.Digest));
 
     protected override Fin<Execution<bool>> RemoveValue(string keyspace, string key, Option<Precondition> when)
@@ -208,27 +208,6 @@ public static class UserText {
     private sealed record Entries(
         Func<string, Fin<Option<string>>> Get, Func<HashMap<EqStringOrdinalIgnoreCase, string, string>> Read, Func<Seq<(string Key, Option<string> Value)>, IO<Unit>> Write);
 
-    private static readonly UTF8Encoding s_utf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
-
-    // --- [CONVERSIONS]
-
-    extension(EncodedBytes content) {
-        internal Revision Digest => Revision.Of(ContentDigest.Compute(DigestKind.Xxh128, content.Bytes.Span));
-
-        internal Stored<EncodedBytes> Stored(string key, Instant at, Option<int> version) => new(key, content, content.Digest, at, content.Bytes.Length, version);
-    }
-
-    extension(Stored<EncodedBytes> stored) {
-        internal Stored<Unit> Metadata => new(stored.Key, unit, stored.Revision, stored.UpdatedAt, stored.ByteCount, stored.SchemaVersion);
-    }
-
-    internal static Fin<string> StorageText(ReadOnlyMemory<byte> bytes)
-        => Try.lift(() => s_utf8.GetString(bytes.Span)).Run()
-            .MapFail(error => Fault.Of(StorageReason.Unreadable, bytes.Length, inner: error))
-            .Bind(text => text.Length > 0 && !text.Contains('\0', StringComparison.Ordinal)
-                ? Fin.Succ(text)
-                : Fault.Of(StorageReason.Unreadable, bytes.Length));
-
     public static HashMap<EqStringOrdinalIgnoreCase, string, string> Of(NameValueCollection bag)
         => toHashMap<EqStringOrdinalIgnoreCase, string, string>(Conversions.Rows(bag.AllKeys).Choose(key => Conversions.Present(bag[key]).Map(value => (key, value))));
 
@@ -271,7 +250,7 @@ public static class UserText {
         };
 
     internal static IO<bool> Apply(TextOwner owner, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits, Option<KeyName> section)
-        => Hosted(owner, 
+        => Hosted(owner,
             from entries in IO.lift(() => Opened(owner, section))
             from held in IO.lift(entries.Read)
             let changes = Changed(held, edits)

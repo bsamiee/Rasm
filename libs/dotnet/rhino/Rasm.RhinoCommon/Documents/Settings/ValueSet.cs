@@ -200,7 +200,7 @@ public sealed record ValueBinding : Monoid<ValueBinding> {
                 select (diff, diff.Changes.IsEmpty ? IO.pure(unitIO) : Preference.Exchange(replace(prior, current, next), restore))))))
         };
 
-    private static bool Same<T>(string owner, Guid target, T held, T expected, ValueSet expectedSet) => Preference.Same(held, expected) || ValueSet.Fields(owner, held, target: target) == expectedSet;
+    private static bool Same<T>(string owner, Guid target, T held, T expected, ValueSet expectedSet) => Conversions.Same(held, expected) || ValueSet.Fields(owner, held, target: target) == expectedSet;
 
     // --- [VALUES]
 

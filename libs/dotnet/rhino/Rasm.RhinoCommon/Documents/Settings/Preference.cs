@@ -20,25 +20,22 @@ namespace Rasm.RhinoCommon.Documents.Settings;
 public readonly union PreferenceSource(SettingsNode, DictionaryOwner, Func<string, Preference<Option<string>>>) {
     public static PreferenceSource Of(RhinoDoc doc, KeyName section)
         => Text(name => new(
-            Entry(doc, name, Some(section)), text => Write(doc, name, text, Some(section)), DocumentEvents.UserTextChanged.In(doc).Signal()));
+            UserText.Get(doc, name, Some(section)), text => Write(doc, name, text, Some(section)), DocumentEvents.UserTextChanged.In(doc).Signal()));
 
     public static PreferenceSource Of(RhinoDoc doc, ViewportTarget target)
         => Text(name => Viewports.Member(
-            doc, target, port => Entry(port, name), (port, text) => Write(port, name, text) >> IO.lift(() => ignore(doc.Modified = true))));
+            doc, target, port => UserText.Get(port, name), (port, text) => Write(port, name, text) >> IO.lift(() => ignore(doc.Modified = true))));
 
     public static PreferenceSource Of(RhinoDoc doc, Guid id)
         => Text(name => {
-            IO<RhinoObject> found = IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id));
+            IO<RhinoObject> found = IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id)).OnMainThread;
             return new(
-                found.Bind(item => Entry(item, name)),
+                found.Bind(item => UserText.Get(item, name)),
                 text => found.Bind(item => Write(item, name, text)),
                 DocumentEvents.AttributesChanged.In(doc).Choose(args => Conversions.Present(args.RhinoObject.Id == id, unit)));
         });
 
     private static PreferenceSource Text(Func<string, Preference<Option<string>>> open) => open;
-
-    private static IO<Option<string>> Entry(TextOwner owner, string name, Option<KeyName> section = default)
-        => UserText.Read(owner, section).Map(rows => rows.Find(name));
 
     private static IO<Unit> Write(TextOwner owner, string name, Option<string> value, Option<KeyName> section = default)
         => UserText.Write(owner, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>((name, value)), section);
@@ -53,7 +50,7 @@ public sealed class Preference<T> where T : notnull {
 
     internal Preference(IO<T> read, Func<T, IO<Unit>> write, HostEvent<Unit> signal, Option<T> fallback = default, Option<IO<Unit>> reset = default,
         Option<Func<T, T, bool>> same = default, Option<IO<Seq<(Key Setting, Error Reason)>>> refused = default) {
-        (Read, Store, Signal, _same) = (read, write, signal, same.IfNone(static () => Preference.Same));
+        (Read, Store, Signal, _same) = (read, write, signal, same.IfNone(static () => Conversions.Same));
         Refused = refused.IfNone(static () => IO.pure(Seq<(Key Setting, Error Reason)>()));
         _reset = reset || fallback.Map(write);
     }
@@ -222,12 +219,6 @@ public static class Preference {
 
     // --- [CODING]
 
-    internal static bool Same<T>(T prior, T value)
-        => (prior, value) switch {
-            (Array left, Array right) => System.Collections.StructuralComparisons.StructuralEqualityComparer.Equals(left, right),
-            _ => Conversions.Same(prior, value),
-        };
-
     internal static Fin<(T State, Seq<(Key Setting, Error Reason)> Refused)> Decoded<T>(
         string name, Option<T> fallback, string text, Seq<Func<JsonNode, Fin<JsonNode>>> migrations = default) where T : notnull
         => Migrated(name, text, migrations).Bind(node => fallback.Match(
@@ -280,7 +271,7 @@ public static class Preference {
                 value => text.Read.Bind(stored => text.Store(
                     from held in value
                     let kept = Encoded(name, held, stored, migrations)
-                    where !fallback.Exists(rest => Same(rest, held)) || !string.Equals(kept, Encoded(name, held, None, migrations), StringComparison.Ordinal)
+                    where !fallback.Exists(rest => Conversions.Same(rest, held)) || !string.Equals(kept, Encoded(name, held, None, migrations), StringComparison.Ordinal)
                     select kept)),
                 text.Signal,
                 refused: Some(read.Map(static held => held.Map(static found => found.Refused).IfNone([]))));

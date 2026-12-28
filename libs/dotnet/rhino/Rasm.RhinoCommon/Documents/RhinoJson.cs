@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
@@ -7,6 +8,7 @@ using Rasm.Drafting.Sheets;
 using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.Storage.Digests;
 using Rasm.Storage.Serialization;
 using Rhino;
 
@@ -82,6 +84,8 @@ file sealed class StoredJson<T, TStored>(Func<TStored, Fin<T>> read, Func<T, TSt
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class RhinoJson {
+    private static readonly UTF8Encoding s_utf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
     public static JsonSerializerOptions Options { get; } = new JsonSerializerOptions(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver())) {
         Converters = {
             new ColorJson(), new LengthUnitJson(), new SheetSizeJson(),
@@ -121,4 +125,17 @@ public static class RhinoJson {
         => Try.lift(read).Run()
             .MapFail(error => error.HasException<JsonException>() || error.HasException<NotSupportedException>() ? Fault.Of(RhinoReason.Unreadable, name, inner: error) : error)
             .Bind(value => value is { } held ? Fin.Succ(held) : Fault.Of(RhinoReason.Missing, name));
+
+    internal static (EncodedBytes Value, Revision Revision) StoredValue(string text) {
+        EncodedBytes content = new(CodecKind.Json, Encoding.UTF8.GetBytes(text));
+        return (content, content.Digest);
+    }
+
+    extension(EncodedBytes content) {
+        internal Revision Digest => Revision.Of(ContentDigest.Compute(DigestKind.Xxh128, content.Bytes.Span));
+
+        internal Fin<string> StorageText(object subject)
+            => Try.lift(() => s_utf8.GetString(content.Bytes.Span)).Run()
+                .MapFail(error => Fault.Of(StorageReason.Unreadable, subject, inner: error));
+    }
 }

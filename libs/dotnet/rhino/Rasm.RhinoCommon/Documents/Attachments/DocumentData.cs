@@ -11,9 +11,13 @@ namespace Rasm.RhinoCommon.Documents.Attachments;
 public abstract record DocumentData {
     public abstract string Name { get; }
 
-    public Func<FileReadOptions, bool> Reads { get; init; } = static options => options.OpenMode || options.NewMode;
+    public Func<FileReadOptions, bool> Reads { get; init; } = ReadsDocument;
 
-    public Func<FileWriteOptions, bool> Writes { get; init; } = static options => !options.WriteSelectedObjectsOnly;
+    public Func<FileWriteOptions, bool> Writes { get; init; } = WritesDocument;
+
+    private static bool ReadsDocument(FileReadOptions options) => options.OpenMode || options.NewMode;
+
+    private static bool WritesDocument(FileWriteOptions options) => !options.WriteSelectedObjectsOnly;
 
     internal abstract IO<Option<Func<Fin<ArchivableDictionary>>>> Pending(RhinoDoc doc, FileWriteOptions options);
 
@@ -39,22 +43,23 @@ public abstract record DocumentData {
         => options.WriteGeometryOnly || !options.WriteUserData
             ? IO.pure(Seq<(string Name, Func<Fin<ArchivableDictionary>> Payload)>())
             : from kept in Kept(doc, plugIn).ValueIO
-              from pending in data.Filter(row => row.Writes(options) && !kept.ContainsKey(row.Name))
+              from pending in data.Filter(row => !kept.ContainsKey(row.Name) && row.Writes(options))
                   .MapM(row => row.Pending(doc, options).Map(found => found.Map(payload => (row.Name, Payload: payload))))
+              let known = kept.IsEmpty ? null : data.ToLookup(static row => row.Name, StringComparer.Ordinal)
               select (pending.Somes() + toSeq(kept.AsIterable())
-                  .Filter(entry => data.Find(row => string.Equals(row.Name, entry.Key, StringComparison.Ordinal))
-                      .Match(Some: row => row.Writes(options), None: () => !options.WriteSelectedObjectsOnly))
+                  .Filter(entry => known?[entry.Key].FirstOrDefault()?.Writes(options) ?? WritesDocument(options))
                   .Map(static entry => (Name: entry.Key, Payload: fun(() => Fin.Succ(entry.Value))))).Strict();
 
     // --- [READS]
 
     public static IO<Unit> Read(RhinoDoc doc, Guid plugIn, BinaryArchiveReader reader, FileReadOptions options, Seq<DocumentData> data)
-        => IO.lift(() => AttachedData.Dictionary(reader, plugIn))
-            .Bind(root => Calls.Each(toSeq(root.Keys).Map(name => Opened(doc, plugIn, options, root, name, data.Find(row => string.Equals(row.Name, name, StringComparison.Ordinal))))))
-            .Map(static _ => unit).Uninterrupted;
+        => (from root in IO.lift(() => AttachedData.Dictionary(reader, plugIn))
+            let known = data.ToLookup(static row => row.Name, StringComparer.Ordinal)
+            from opened in Calls.Each(toSeq(root.Keys).Map(name => Opened(doc, plugIn, options, root, name, Optional(known[name].FirstOrDefault()))))
+            select unit).Uninterrupted;
 
     private static IO<Unit> Opened(RhinoDoc doc, Guid plugIn, FileReadOptions options, ArchivableDictionary root, string name, Option<DocumentData> known)
-        => when(known.Match(Some: row => row.Reads(options), None: () => options.OpenMode || options.NewMode),
+        => when(known.Match(Some: row => row.Reads(options), None: () => ReadsDocument(options)),
                 from stored in IO.lift(() => root.Required<ArchivableDictionary>(name))
                 from restore in IO.lift(() => known.Match(Some: row => row.Restored(doc, stored), None: static () => Option<IO<Unit>>.None))
                 from restored in restore.IfNone(unitIO)
