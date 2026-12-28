@@ -108,11 +108,7 @@ inline auto material_plaiting::operator()(const Surface_state held) const -> Sur
     const metal::float2x2 cell(first[0] * (repeats(1U) * ways[1].pitch / slant), second[0] * (repeats(0U) * ways[0].pitch / slant));
     const bool joined = metal::any(held.period.length > 0.0F) && ways[1].laid() && metal::abs(slant) > FLT_EPSILON;
     const Repeating_lattice lattice = joined ? repeating(cell, held.period.length) : Repeating_lattice{metal::float2x2(1.0F), {{int2(0), int2(0)}}};
-    const auto straightened = [&] {
-        const metal::float2x2 fitted = lattice.cell;
-        return cell * metal::float2x2(float2(fitted[1].y, -fitted[0].y), float2(-fitted[1].x, fitted[0].x)) * (1.0F / metal::determinant(fitted));
-    };
-    const metal::float2x2 strain = joined ? straightened() : metal::float2x2(1.0F);
+    const metal::float2x2 strain = joined ? cell * inverted(lattice.cell) : metal::float2x2(1.0F);
     const auto strands_round = [&](const uint way) {
         const auto moved = [&](const int2 step) { return uint(metal::abs(metal::rint(metal::dot(turn_of(way)[1], cell * float2(step)) / ways[way].pitch))) * metal::max(ways[way].grouped, 1U); };
         return fold(
