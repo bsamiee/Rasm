@@ -33,7 +33,7 @@ struct Surface_location {
     }
 
     template <typename Map>
-    MEANING("The same place through a linear map, whose volume is below 0 where it mirrors") auto mapped(const Map map, const float volume) const -> Surface_location {
+    MEANING("The same place through a linear map, whose volume is below 0 where it mirrors") auto mapped(const Map& map, const float volume) const -> Surface_location {
         return {
             map(point), map(dx), map(dy), volume < 0.0F ? -outward : outward, {{map(float3(sides[0])), map(float3(sides[1]))}}, metal::float3x3(map(curvature[0]), map(curvature[1]), map(curvature[2]))
         };
@@ -71,7 +71,7 @@ struct Surface_location {
     MEANING("The two sides of the tile in its plane") auto tile() const -> metal::float2x2 { return metal::float2x2(float3(sides[0]).xy, float3(sides[1]).xy); }
 
     MEANING("Length after which it repeats along each of its own axes, 0 where no side of the tile runs along one") auto period() const -> float3 {
-        const auto alone = [](const float3 side) __attribute__((always_inline)) {
+        const auto alone = [](const float3 side) {
             constexpr float straight = 0x1p-12F;
             const float3 size = metal::abs(side);
             const float whole = metal::max3(size.x, size.y, size.z);
@@ -159,7 +159,7 @@ static inline auto placed(const metal::texture2d<float, metal::access::read> pos
 }
 
 template <typename Place>
-[[gnu::always_inline]] static inline auto surface_delta(const Place place, const uint2 position, const float3 center, const int2 offset) -> float3 {
+static inline auto surface_delta(const Place& place, const uint2 position, const float3 center, const int2 offset) -> float3 {
 #pragma METAL fp math_mode(safe)
 #pragma METAL fp contract(off)
     const float4 next = place(int2(position) + offset);

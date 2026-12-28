@@ -8,6 +8,7 @@
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/primitives.h"
 #include "layers.h"
 #include "lobes.h"
 #include "properties.h"
@@ -103,7 +104,7 @@ struct Fiber_response {
     }
 
     template <typename Around>
-    [[gnu::always_inline]] auto lit(const Around around) const -> Seen_light {
+    auto lit(const Around& around) const -> Seen_light {
         const float nearer = metal::precise::tanh(0.5F * M_PI_F / logistic_width());
         const float front = 0.5F + 0.5F * nearer * nearer;
         const auto sides = [&](const auto found) { return 0.5F * (found(Mirror_lobe::lambertian(normal())) + found(Mirror_lobe::lambertian(-normal()))); };
@@ -164,42 +165,44 @@ struct Fiber {
 
     static auto pigmented(const float eumelanin, const float pheomelanin) -> float3 { return melanin_absorption * float2(eumelanin, pheomelanin); }
 
-    [[gnu::always_inline]] auto operator()(const Passage passage) const -> Fiber_response {
-        const float ior = optics.ior / passage.ior;
-        const auto axes = basis(axis, passage.view);
-        const float sine = metal::clamp(metal::dot(passage.view, axes[2]), -1.0F, 1.0F);
-        const float cosine = metal::sqrt((1.0F - sine) * (1.0F + sine));
-        const float3 side = -axes[1];
-        const float offset = metal::clamp(metal::dot(normal, side), -1.0F, 1.0F);
-        const float bent = metal::clamp(offset * cosine * metal::rsqrt(metal::max(ior * ior - sine * sine, FLT_EPSILON)), -1.0F, 1.0F);
-        const float inside = safe_div(metal::sqrt((1.0F - bent) * (1.0F + bent)), refraction_cosine(cosine, ior));
+    [[gnu::always_inline]] auto operator()(const Passage& passage) const -> Fiber_response {
+        return by_reference([&]() __attribute__((always_inline)) -> Fiber_response {
+            const float ior = optics.ior / passage.ior;
+            const auto axes = basis(axis, passage.view);
+            const float sine = metal::clamp(metal::dot(passage.view, axes[2]), -1.0F, 1.0F);
+            const float cosine = metal::sqrt((1.0F - sine) * (1.0F + sine));
+            const float3 side = -axes[1];
+            const float offset = metal::clamp(metal::dot(normal, side), -1.0F, 1.0F);
+            const float bent = metal::clamp(offset * cosine * metal::rsqrt(metal::max(ior * ior - sine * sine, FLT_EPSILON)), -1.0F, 1.0F);
+            const float inside = safe_div(metal::sqrt((1.0F - bent) * (1.0F + bent)), refraction_cosine(cosine, ior));
 
-        const float mirrored = dielectric_fresnel(cosine * metal::sqrt(1.0F - offset * offset), ior);
-        const float3 passed = metal::exp(-2.0F * inside * absorption);
-        const float3 crossed = (1.0F - mirrored) * (1.0F - mirrored) * passed;
-        const float3 returned = mirrored * passed;
-        const metal::float4x3 shares(float3(mirrored), crossed, crossed * returned, safe_div(crossed, 1.0F - returned) * returned * returned);
+            const float mirrored = dielectric_fresnel(cosine * metal::sqrt(1.0F - offset * offset), ior);
+            const float3 passed = metal::exp(-2.0F * inside * absorption);
+            const float3 crossed = (1.0F - mirrored) * (1.0F - mirrored) * passed;
+            const float3 returned = mirrored * passed;
+            const metal::float4x3 shares(float3(mirrored), crossed, crossed * returned, safe_div(crossed, 1.0F - returned) * returned * returned);
 
-        constexpr float4 order(0.0F, 1.0F, 2.0F, 2.0F);
-        const float4 leaning = optics.tilt * (3.0F * order - 2.0F);
-        const float4 leaned = metal::cos(leaning);
-        const float4 risen = metal::sin(leaning);
-        const float deviation = metal::dot(longitudinal_roughness_fit, float3(optics.roughness, optics.roughness * optics.roughness, metal::powr(optics.roughness, 20.0F)));
-        const float turning = metal::dot(azimuthal_roughness_fit, float3(optics.spread, optics.spread * optics.spread, metal::powr(optics.spread, 22.0F)));
-        const float variance = deviation * deviation + metal::dot(axes[2], passage.variance * axes[2]);
-        const float azimuthal = metal::dot(side, passage.variance * side);
-        return {
-            .frame = metal::float3x3(axes[2], side, axes[0]),
-            .shares = shares,
-            .sines = sine * leaned + cosine * risen,
-            .cosines = metal::abs(cosine * leaned - sine * risen),
-            .variances = variance * float4(1.0F, 0.25F, 4.0F, 4.0F),
-            .headings = 2.0F * (metal::asin(offset) - order * metal::asin(bent)) + M_PI_F * order,
-            .turning = M_PI_F * M_PI_F * M_PI_F / 24.0F * turning * turning + azimuthal,
-            .outgoing = {.mirrored = shares * float4(1.0F)},
-            .metamerism = metamerism,
-            .glow = glow,
-        };
+            constexpr float4 order(0.0F, 1.0F, 2.0F, 2.0F);
+            const float4 leaning = optics.tilt * (3.0F * order - 2.0F);
+            const float4 leaned = metal::cos(leaning);
+            const float4 risen = metal::sin(leaning);
+            const float deviation = metal::dot(longitudinal_roughness_fit, float3(optics.roughness, optics.roughness * optics.roughness, metal::powr(optics.roughness, 20.0F)));
+            const float turning = metal::dot(azimuthal_roughness_fit, float3(optics.spread, optics.spread * optics.spread, metal::powr(optics.spread, 22.0F)));
+            const float variance = deviation * deviation + metal::dot(axes[2], passage.variance * axes[2]);
+            const float azimuthal = metal::dot(side, passage.variance * side);
+            return {
+                .frame = metal::float3x3(axes[2], side, axes[0]),
+                .shares = shares,
+                .sines = sine * leaned + cosine * risen,
+                .cosines = metal::abs(cosine * leaned - sine * risen),
+                .variances = variance * float4(1.0F, 0.25F, 4.0F, 4.0F),
+                .headings = 2.0F * (metal::asin(offset) - order * metal::asin(bent)) + M_PI_F * order,
+                .turning = M_PI_F * M_PI_F * M_PI_F / 24.0F * turning * turning + azimuthal,
+                .outgoing = {.mirrored = shares * float4(1.0F)},
+                .metamerism = metamerism,
+                .glow = glow,
+            };
+        });
     }
 
 private:

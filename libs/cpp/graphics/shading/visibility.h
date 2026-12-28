@@ -84,7 +84,7 @@ struct Sky_slice {
 
     MEANING("Light its hidden sectors would give a face, what the whole half circle gives, then the open light across and ahead") auto flux(const float2 normal) const -> float4 {
         const float horizon = inclination(normal) - M_PI_2_F;
-        const auto primitive = [&](const float at) __attribute__((always_inline)) {
+        const auto primitive = [&](const float at) {
             const float2 turn = bearing(metal::abs(at));
             const float radial = metal::fma(-turn.x, turn.y, metal::abs(at));
             const float axial = metal::copysign(turn.y * turn.y, at);
@@ -158,7 +158,7 @@ static inline auto covered(const float4 position) -> bool { return position.w > 
 
 template <typename Place, typename View, typename Radiance>
 static inline auto sky_view(
-    const Place place, const uint2 extent, const uint2 position, const float3 normal, const float3 facing, const shading_visibility_occlusion parameters, const View& view, const Radiance radiance)
+    const Place& place, const uint2 extent, const uint2 position, const float3 normal, const float3 facing, const shading_visibility_occlusion parameters, const View& view, const Radiance& radiance)
     -> Sky_view {
     struct Searched {
         uint hidden;
@@ -223,7 +223,7 @@ static inline auto sky_view(
 }
 
 template <typename Place, typename Read>
-static inline auto filtered_occlusion(const Place place, const uint2 position, const shading_visibility_filter filter, const Read read) -> float {
+static inline auto filtered_occlusion(const Place& place, const uint2 position, const shading_visibility_filter filter, const Read& read) -> float {
     const float4 center = place(int2(position));
     const Occlusion_texel original = read(position);
     const auto filtered = [&] {
@@ -254,7 +254,7 @@ static inline auto filtered_occlusion(const Place place, const uint2 position, c
 // --- [SHADOWS]
 
 template <typename Place, typename View>
-[[gnu::always_inline]] static inline auto position_blocker(const Place place, const View& view) {
+[[gnu::always_inline]] static inline auto position_blocker(const Place& place, const View& view) {
     return [=](const uint2 at) {
         const float4 hit = place(int2(at));
         return covered(hit) ? Blocker{camera_pixel(view, float4(hit.xyz, 1.0F)).depth, metal::saturate(hit.w)} : Blocker{};

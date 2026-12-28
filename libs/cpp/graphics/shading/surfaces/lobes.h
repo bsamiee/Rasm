@@ -132,7 +132,7 @@ struct Mirror_lobe {
             const float3 center = forward(0.5F);
             const float aside = slope_at(0.75F, 0.0F, widths.y / rising, critical - center.x * center.x);
             const float3 middle = safe_normalize(emerging(surface * center));
-            const auto beside = [&](const float3 inside, const float3 way) __attribute__((always_inline)) {
+            const auto beside = [&](const float3 inside, const float3 way) {
                 const float3 out = emerging(surface * inside);
                 return width_over_quartile * metal::dot(out, way) / metal::max(metal::dot(out, middle), narrowest);
             };
@@ -166,7 +166,7 @@ struct Mirror_lobe {
     }
 
     template <typename Room>
-    auto reflected(const Room room) const -> float3 {
+    auto reflected(const Room& room) const -> float3 {
         const metal::float3x3 surface = basis(normal, axis);
         const float2 widths(rise() * along, across);
         const float2 power = widths * widths;
@@ -317,7 +317,7 @@ struct Microfacets {
     }
 
     template <typename Value>
-    [[gnu::always_inline]] auto mirrored(const float3 view, const float3 light, const float radius, const Value value) const -> Scattered {
+    auto mirrored(const float3 view, const float3 light, const float radius, const Value& value) const -> Scattered {
         const float tilt = 0.5F * radius;
         const float3 half_vector = safe_normalize(view + light);
         const float2 sharp = reflected(view, light, half_vector);
@@ -554,13 +554,13 @@ static inline auto chosen(const float draw, const float share) -> Choice {
 }
 
 template <typename Share, typename First, typename Second>
-static inline auto mixed(const Share share, const First first, const Second second) {
+static inline auto mixed(const Share share, const First& first, const Second& second) {
     const Share part = metal::saturate(share);
     return (metal::any(float3(part) < 1.0F) ? first() : decltype(first()){}) * (1.0F - part) + (metal::any(float3(part) > 0.0F) ? second() : decltype(first()){}) * part;
 }
 
 template <typename Source>
-[[gnu::always_inline]] static inline auto contribution(const float3 share, const Source source) -> float3 {
+static inline auto contribution(const float3 share, const Source& source) -> float3 {
     return metal::any(share != 0.0F) ? share * source() : float3(0.0F);
 }
 
@@ -572,12 +572,12 @@ struct Hazy_facets {
     float3 haze;
 
     template <typename Value>
-    auto over(const Value value) const {
+    auto over(const Value& value) const {
         return mixed(haze, [&] { return value(core); }, [&] { return value(broad); });
     }
 
     template <typename Value>
-    auto mean(const Value value) const {
+    auto mean(const Value& value) const {
         return mixed(share(), [&] { return value(core); }, [&] { return value(broad); });
     }
 
