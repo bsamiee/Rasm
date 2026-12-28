@@ -60,7 +60,7 @@ internal import ShadingLayout
         let limit = min(Int(UInt32.max), device.maxBufferLength / MemoryLayout<SIMD4<Float>>.stride)
         try RenderingError.require((1...limit).contains(count), .capacity(count, limit: limit))
         let content = try textures.content(for: [food] + (starts?.followed ?? []), in: frame, into: &graph)
-        let (state, last, share) = try textures.session.shared.instance(id).evolve(
+        let grown = try textures.session.shared.instance(id).evolve(
             Self.self, for: (count, seed, starts), over: [width, height], clock: clock, to: frame.context.time, into: &graph,
             make: { allocator throws(RenderingError) in
                 State(
@@ -76,10 +76,9 @@ internal import ShadingLayout
                     let births = try starts.arguments(at: frame.context.looped(step).time, over: extent, reading: content, stream: "trail-agents", on: device) { made throws(RenderingError) in
                         try graph.standing(for: made, in: textures, of: frame.at(step.time))
                     }
-                    try graph.write([FieldTarget(.value(0), into: trod.after)], over: FieldBox(SIMD2(1, 1)), of: textures, in: frame)
-                    try EffectLibrary.encode(
-                        [EffectLibrary.pass("effect_trails_seed", textures: [trod.after], buffers: [.buffer(state.agents), .value(seed)] + births, grid: points)], into: &graph,
-                        label: "Effects.TrailAgents")
+                    return try Pass.fields([FieldTarget(.value(0), into: trod.after)], over: FieldBox(SIMD2(1, 1))).passes + [
+                        EffectLibrary.pass("effect_trails_seed", textures: [trod.after], buffers: [.buffer(state.agents), .value(seed)] + births, grid: points)
+                    ]
                 default:
                     let fed = try food.map { food throws(RenderingError) in
                         let fed = try graph.effectTexture(like: trod.after, format: .r16Float, label: "Trails.Food")
@@ -88,14 +87,13 @@ internal import ShadingLayout
                     }
                     let scale = frame.points(span) * Double(min(width, height)) / Double(extent.min())
                     let walk = effect_trails_step(trails: trails.held, scale: Float(scale), interval: Float(step.seconds), seed: seed, index: UInt32(truncatingIfNeeded: step.index))
-                    let passes = [
+                    return [
                         Pass.fill(state.deposits, range: 0..<state.deposits.length, value: 0),
                         EffectLibrary.pass("effect_trails_walk", textures: [trod.before, fed], buffers: [.buffer(state.agents), .buffer(state.deposits), .value(walk)], grid: points),
                         EffectLibrary.pass("effect_trails_spread", textures: [trod.after, trod.before], buffers: [.buffer(state.deposits), .value(walk)])
                     ]
-                    try EffectLibrary.encode(passes, into: &graph, label: "Effects.TrailAgents")
                 }
             })
-        return grid.field(of: last.states(in: state.trails), share: share, lanes: 0..<1, unit: parameter_unit_one)
+        return grid.field(of: grown.last.states(in: grown.state.trails), share: grown.share, lanes: 0..<1, unit: parameter_unit_one)
     }
 }

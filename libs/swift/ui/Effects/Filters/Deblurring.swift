@@ -66,12 +66,12 @@ public import SwiftUI
         of lens: imaging_defocus, through opening: (any MTLTexture)?, across side: Int, over source: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) -> (picture: (any MTLTexture)?, version: UInt64?) {
         let version = lens.version
-        let sheet = try session.resources(of: Self.self, for: (version, side, opening.map { opening in ObjectIdentifier(opening) }), in: graph) { allocator throws(RenderingError) in
-            PreparedTextures(try [allocator.texture(width: side, height: side, pixelFormat: .rgba32Float, label: "Deblurring.Spread"), opening].compactMap(\.self))
-        }
         let radius = lens.radius * Float(source.height)
         let shapes = imaging_defocus_shapes(radii: .init(x: radius, y: radius), first: .init(), last: .init(), columns: 1, rows: 1)
-        try sheet.fill(in: &graph, label: "Deblurring.Spread", [.plan(lens.plan(of: shapes, through: opening, into: sheet.textures[0]))])
-        return (sheet.textures[0], opening == nil ? version : nil)
+        let sheet = try session.prepared(of: Self.self, for: (version, side, opening.map { opening in ObjectIdentifier(opening) }), into: &graph) { allocator throws(RenderingError) in
+            opening.map { opening in allocator.track(opening) }
+            return try allocator.texture(width: side, height: side, pixelFormat: .rgba32Float, label: "Deblurring.Spread")
+        } filling: { sheet throws(RenderingError) in [.plan(lens.plan(of: shapes, through: opening, into: sheet))] }
+        return (sheet, opening == nil ? version : nil)
     }
 }
