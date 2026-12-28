@@ -26,8 +26,8 @@ namespace Rasm.Imaging.Filters;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Deband(
-    [property: Unit(RatioUnit.DecimalFraction)] [property: Range(0f, 1f)] [property: Usual(0d, 0.04d)] float Threshold = 2f / byte.MaxValue,
-    [property: Unit(RatioUnit.DecimalFraction)] [property: Range(0f, 4f)] float Dither = 1f) : IEffect<Deband> {
+    [property: Unit(RatioUnit.DecimalFraction)][property: Range(0f, 1f)][property: Usual(0d, 0.04d)] float Threshold = 2f / byte.MaxValue,
+    [property: Unit(RatioUnit.DecimalFraction)][property: Range(0f, 4f)] float Dither = 1f) : IEffect<Deband> {
     public static Deband Default { get; } = new();
 
     public ShortSideLength Radius { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(16d));
@@ -58,7 +58,7 @@ public sealed record Debanding(Picture Picture, float Radius, float Threshold, f
     public Point Origin { get; init; }
 }
 
-public sealed record Defringe([property: Unit(RatioUnit.DecimalFraction)] [property: Range(0f, 1f)] float Amount = 1f) : IEffect<Defringe> {
+public sealed record Defringe([property: Unit(RatioUnit.DecimalFraction)][property: Range(0f, 1f)] float Amount = 1f) : IEffect<Defringe> {
     public static Defringe Default { get; } = new();
     public static Seq<EffectLook<Defringe>> Looks { get; } = [new("Purple", Default), new("Green", new Defringe { Hue = Angle.FromDegrees(120d) }), new("Every Hue", new Defringe { HueWidth = Angle.FromDegrees(180d) })];
 
@@ -66,7 +66,8 @@ public sealed record Defringe([property: Unit(RatioUnit.DecimalFraction)] [prope
     [Description("Stops across an edge that count as a full edge")]
     [Range(0.1f, 16f)] public float Contrast { get; init; } = 2f;
     public Angle Hue { get; init; } = Angle.FromDegrees(288d);
-    [Description("Hues removed on each side")] [Range(0d, double.Pi, MinimumIsExclusive = true)]
+    [Description("Hues removed on each side")]
+    [Range(0d, double.Pi, MinimumIsExclusive = true)]
     public Angle HueWidth { get; init; } = Angle.FromDegrees(60d);
 
     public Option<EffectReach> Reach(EffectContext context) => context.Reach(Cleaned(context));
@@ -249,7 +250,7 @@ public sealed record NoisePower([property: Range(0f, float.MaxValue)] float Ligh
 public closed record Healing : IEffect<Healing> {
     [Description("Patches of the picture itself, which keep its grain, as a wall is mended with its own bricks")]
     public sealed record Matched : Healing {
-        [Description("Distance a patch may lie away")] public ShortSideLength Reach { get; init; } = ShortSideLength.Create(0.1f);
+        [Description("Distance a patch may lie away")] public ShortSideLength SearchDistance { get; init; } = ShortSideLength.Create(0.1f);
         [Description("Direction of the courses patches are taken from, as of brick")] public Angle Course { get; init; } = Angle.Zero;
         [Description("Distance a patch may lie beside its own course. Everywhere within reach when unset")] public Option<ShortSideLength> Aside { get; init; }
         [Description("Pixels from the middle of a patch to its side")][Range(1, 4)] public int Radius { get; init; } = 3;
@@ -270,7 +271,7 @@ public closed record Healing : IEffect<Healing> {
 
     private static readonly Coverage s_spot = new CoverageSource.Shape(ShapePrimitive.Default with { Width = ShortSideLength.Create(0.04f), Height = ShortSideLength.Create(0.04f) }, ShortSideLength.Create(0.004f));
 
-    public static Healing Default { get; } = new Matched { Holes = Coverage.Dust, Reach = ShortSideLength.Create(0.02f) };
+    public static Healing Default { get; } = new Matched { Holes = Coverage.Dust, SearchDistance = ShortSideLength.Create(0.02f) };
 
     public static Seq<EffectLook<Healing>> Looks { get; } = [
         new("Dust", Default), new("Negative", Default with { Holes = new CoverageSource.Dust { Dark = 0f } }), new("Film", new Recorded { Holes = new CoverageSource.Dust { Frames = true } }),
@@ -287,7 +288,7 @@ public closed record Healing : IEffect<Healing> {
     public RepairStage Stage { get; init; } = RepairStage.Density;
 
     [Description("Strength of the grain laid where only the light around fills the place, 1 as strong as that of the picture")]
-    [Range(0f, float.MaxValue)] [Usual(0d, 1d)] public float Grain { get; init; } = 1f;
+    [Range(0f, float.MaxValue)][Usual(0d, 1d)] public float Grain { get; init; } = 1f;
 
     [Description("Noise measured before, as of a camera at one sensitivity, which that grain is drawn by. Measured in each picture when unset")]
     public Option<NoiseProfile> Noise { get; init; }
@@ -339,7 +340,7 @@ public closed record Healing : IEffect<Healing> {
         RepairFilter around = Around(place, context);
         return this switch {
             Matched matched => around with {
-                Patches = new PatchSearch(Pixels(matched.Reach)) {
+                Patches = new PatchSearch(Pixels(matched.SearchDistance)) {
                     Course = matched.Course, Aside = matched.Aside.Map(Pixels), Radius = matched.Radius, Spread = matched.Spread, Rounds = matched.Rounds, Within = allowed,
                     Seed = unchecked((uint)matched.Seed),
                 },
@@ -452,19 +453,19 @@ public closed record Deblurring : IEffect<Deblurring> {
     public static Seq<EffectLook<Deblurring>> Looks { get; } = [new(nameof(Focus), Default), new(nameof(Shake), new Shake()), new(nameof(Corners), new Corners())];
 
     [Description("Power of the noise against that of the picture. Detail the blur passed more weakly than this stays blurred")]
-    [Range(0.000001f, 1f)] [Usual(0.001d, 0.01d)] public float Noise { get; init; } = 0.003f;
+    [Range(0.000001f, 1f)][Usual(0.001d, 0.01d)] public float Noise { get; init; } = 0.003f;
 
     [Description("Times the noise counts more in the finest detail")]
-    [Range(0f, 1000f)] [Usual(0d, 60d)] public float Smoothness { get; init; } = 10f;
+    [Range(0f, 1000f)][Usual(0d, 60d)] public float Smoothness { get; init; } = 10f;
 
     [Description("How far a pixel may pass the light around it. 0 leaves no ringing and keeps points of light dim")]
-    [Range(0f, 1000f)] [Usual(0.1d, 1d)] public float Overshoot { get; init; } = 0.5f;
+    [Range(0f, 1000f)][Usual(0.1d, 1d)] public float Overshoot { get; init; } = 0.5f;
 
     [Description("Light at which the picture stopped recording. Clipped light is then found from what it spread around itself")]
     [Range(0f, float.MaxValue, MinimumIsExclusive = true)] public Option<float> Clipping { get; init; }
 
     [Description("Rounds in which clipped light is found")]
-    [Range(1, 16)] [Usual(3d, 5d)] public int Rounds { get; init; } = 4;
+    [Range(1, 16)][Usual(3d, 5d)] public int Rounds { get; init; } = 4;
 
     [Description("Share of the lost detail that comes back at each place, as less in an empty sky")]
     public Coverage Strength { get; init; } = Coverage.Whole;
