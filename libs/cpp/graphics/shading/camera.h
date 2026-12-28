@@ -93,8 +93,8 @@ typedef struct shading_camera_view {
 
 typedef struct shading_camera_matrices {
     metal_packed_float4x4 world_to_view MEANING("Columns");
-    metal_packed_float4x4 view_to_clip MEANING(
-        "Columns, without the jitter. Depth as the view stores it where a matrix can state that, else one over the meters of a perspective view and the meters of a parallel one");
+    metal_packed_float4x4 view_to_clip
+        MEANING("Columns, without the jitter. Depth as the view stores it where a matrix can state that, else one over the meters of a perspective view and the meters of a parallel one");
     uint32_t exact MEANING("0 for a lens no matrix can state, whose matrices are zeros");
 } shading_camera_matrices;
 
@@ -146,9 +146,8 @@ static inline shading_camera_bend shading_camera_bent(const shading_camera_disto
     return bend;
 }
 
-MEANING("Where a point of a perfect image plane lands, with y down. No number past the fold")
-
-static inline packed_float2 shading_camera_distorted(const shading_camera_distortion lens, const packed_float2 point) {
+MEANING("Where a point of a perfect image plane lands, with y down. No number past the fold") static inline packed_float2 shading_camera_distorted(
+    const shading_camera_distortion lens, const packed_float2 point) {
     const packed_float2 none = {UNSEEN, UNSEEN};
     return shading_camera_holds(lens, point) ? shading_camera_bent(lens, point).point : none;
 }
@@ -182,9 +181,8 @@ static inline shading_camera_trial shading_camera_settled(const shading_camera_d
 }
 #endif
 
-MEANING("Point of a perfect image plane that lands here, with y down. No number where none does")
-
-static inline packed_float2 shading_camera_undistorted(const shading_camera_distortion lens, const packed_float2 sought) {
+MEANING("Point of a perfect image plane that lands here, with y down. No number where none does") static inline packed_float2 shading_camera_undistorted(
+    const shading_camera_distortion lens, const packed_float2 sought) {
 #ifdef __METAL_VERSION__
 #pragma METAL fp math_mode(safe)
 #endif
@@ -222,9 +220,7 @@ static inline float shading_camera_fold_after(const shading_camera_distortion le
     return reached ? squared : nearest > 0.0F ? shading_camera_fold_after(lens, squared + 1.0F / nearest, left - 1) : 0.0F;
 }
 
-MEANING("The same bend with the radius where it folds")
-
-static inline shading_camera_distortion shading_camera_folding(const shading_camera_distortion lens) {
+MEANING("The same bend with the radius where it folds") static inline shading_camera_distortion shading_camera_folding(const shading_camera_distortion lens) {
     const shading_camera_distortion folding = {lens.k1, lens.k2, lens.p1, lens.p2, lens.k3, lens.k4, shading_camera_fold_after(lens, 0.0F, 128)};
     return folding;
 }
@@ -278,15 +274,18 @@ static inline packed_float3 shading_camera_round_heading(const float turn, const
     return heading;
 }
 
+static inline packed_float3 shading_camera_flat_heading(const packed_float2 point, const float spread) {
+    const packed_float3 heading = {spread * point.x, spread * point.y, -1.0F};
+    return heading;
+}
+
 static inline packed_float3 shading_camera_heading(const shading_camera_lens lens, const packed_float2 point) {
-    const packed_float3 flat = {point.x, point.y, -1.0F};
-    const packed_float3 ahead = {0.0F, 0.0F, -1.0F};
     const packed_float3 none = {UNSEEN, UNSEEN, UNSEEN};
     switch (lens.kind) {
     case shading_camera_projection_rectilinear:
-        return flat;
+        return shading_camera_flat_heading(point, 1.0F);
     case shading_camera_projection_orthographic:
-        return ahead;
+        return shading_camera_flat_heading(point, 0.0F);
     case shading_camera_projection_fisheye:
         return shading_camera_fisheye_heading(lens, point);
     case shading_camera_projection_equirectangular:
@@ -296,12 +295,11 @@ static inline packed_float3 shading_camera_heading(const shading_camera_lens len
     case shading_camera_projection_panini:
         return shading_camera_panini_heading(lens, point);
     }
-    return flat;
+    return shading_camera_flat_heading(point, 1.0F);
 }
 
-MEANING("Unit direction in view space, right, up and backward, in which the lens sees a pixel. No number for a pixel it does not see")
-
-static inline packed_float3 shading_camera_direction(const shading_camera_lens lens, const packed_float2 pixel) {
+MEANING("Unit direction in view space, right, up and backward, in which the lens sees a pixel. No number for a pixel it does not see") static inline packed_float3 shading_camera_direction(
+    const shading_camera_lens lens, const packed_float2 pixel) {
 #ifdef __METAL_VERSION__
 #pragma METAL fp math_mode(safe)
 #endif
@@ -375,9 +373,8 @@ static inline packed_float2 shading_camera_point(const shading_camera_lens lens,
     return shading_camera_flat_point(view, -view.z);
 }
 
-MEANING("Pixel in which the lens shows a point of view space, or a direction of any length. No number for one it does not see")
-
-static inline packed_float2 shading_camera_image_point(const shading_camera_lens lens, const packed_float3 view) {
+MEANING("Pixel in which the lens shows a point of view space, or a direction of any length. No number for one it does not see") static inline packed_float2 shading_camera_image_point(
+    const shading_camera_lens lens, const packed_float3 view) {
 #ifdef __METAL_VERSION__
 #pragma METAL fp math_mode(safe)
 #endif
@@ -394,11 +391,9 @@ static inline packed_float2 shading_camera_image_point(const shading_camera_lens
 
 #ifndef __METAL_VERSION__
 
-MEANING(
-    "The view of a part of a picture, drawn this many pixels wide and high. The part is its first pixel and its size in pixels of the view, all 0 for the whole. Every pixel keeps its ray, so parts "
-    "drawn apart meet")
-
-static inline shading_camera_view shading_camera_part(const shading_camera_view view, const packed_float4 part, const uint32_t width, const uint32_t height) {
+MEANING("The view of a part of a picture, drawn this many pixels wide and high. The part is its first pixel and its size in pixels of the view, all 0 for the whole. Every pixel keeps its ray, so "
+        "parts "
+        "drawn apart meet") static inline shading_camera_view shading_camera_part(const shading_camera_view view, const packed_float4 part, const uint32_t width, const uint32_t height) {
     const shading_camera_lens lens = view.camera.lens;
     const float across = part.z > 0.0F && part.w > 0.0F ? part.z : (float)lens.width;
     const float down = part.z > 0.0F && part.w > 0.0F ? part.w : (float)lens.height;
@@ -414,9 +409,7 @@ static inline shading_camera_view shading_camera_part(const shading_camera_view 
     return seen;
 }
 
-MEANING("Whether a lens can exist: it has pixels and a window, and its projection reaches the edge of its sweep")
-
-static inline bool shading_camera_exists(const shading_camera_lens lens) {
+MEANING("Whether a lens can exist: it has pixels and a window, and its projection reaches the edge of its sweep") static inline bool shading_camera_exists(const shading_camera_lens lens) {
     const float half = 0.5F * lens.sweep;
     const bool window = lens.width > 0U && lens.height > 0U && lens.size.x > 0.0F && lens.size.y > 0.0F && lens.size.x - lens.size.x == 0.0F && lens.size.y - lens.size.y == 0.0F;
     const bool centered = lens.center.x - lens.center.x == 0.0F && lens.center.y - lens.center.y == 0.0F && lens.sweep >= 0.0F;
@@ -425,9 +418,8 @@ static inline bool shading_camera_exists(const shading_camera_lens lens) {
     return window && centered && (lens.kind != shading_camera_projection_fisheye || round) && (lens.kind != shading_camera_projection_panini || wide);
 }
 
-MEANING("The same lens with a window in which this many pixels span an angle, centered on the axis")
-
-static inline shading_camera_lens shading_camera_spanning(const shading_camera_lens lens, const float angle, const float pixels) {
+MEANING("The same lens with a window in which this many pixels span an angle, centered on the axis") static inline shading_camera_lens shading_camera_spanning(
+    const shading_camera_lens lens, const float angle, const float pixels) {
     const float half = 0.5F * angle;
     const packed_float3 edge = {__builtin_sinf(half), 0.0F, -__builtin_cosf(half)};
     const bool round = lens.kind == shading_camera_projection_equirectangular || lens.kind == shading_camera_projection_cylindrical;
@@ -470,9 +462,8 @@ static inline shading_camera_border shading_camera_border_within(const shading_c
     return border;
 }
 
-MEANING("The perfect lens that shows what a bent one saw: at 0 the largest upright window without an empty pixel, at 1 the smallest that holds the whole picture")
-
-static inline shading_camera_lens shading_camera_straightened(const shading_camera_lens lens, const float whole) {
+MEANING("The perfect lens that shows what a bent one saw: at 0 the largest upright window without an empty pixel, at 1 the smallest that holds the whole picture") static inline shading_camera_lens
+shading_camera_straightened(const shading_camera_lens lens, const float whole) {
     const shading_camera_border border = shading_camera_border_within(lens, 0U, 260U);
     const packed_float2 low = {border.low.x + whole * (border.lowest.x - border.low.x), border.low.y + whole * (border.lowest.y - border.low.y)};
     const packed_float2 high = {border.high.x + whole * (border.highest.x - border.high.x), border.high.y + whole * (border.highest.y - border.high.y)};
@@ -495,9 +486,8 @@ static inline packed_float3 shading_camera_unit(const float x, const float y, co
     return unit;
 }
 
-MEANING("Camera at an eye that looks at a target, upright along a third direction. Another axis takes its place where the camera looks along it")
-
-static inline shading_camera_pose shading_camera_look_at(const packed_float3 eye, const packed_float3 target, const packed_float3 up, const shading_camera_lens lens) {
+MEANING("Camera at an eye that looks at a target, upright along a third direction. Another axis takes its place where the camera looks along it") static inline shading_camera_pose
+shading_camera_look_at(const packed_float3 eye, const packed_float3 target, const packed_float3 up, const shading_camera_lens lens) {
     const packed_float3 back = shading_camera_unit(eye.x - target.x, eye.y - target.y, eye.z - target.z);
     const packed_float3 level = shading_camera_unit(up.x, up.y, up.z);
     const float along = back.x * level.x + back.y * level.y + back.z * level.z;
@@ -516,9 +506,7 @@ static inline shading_camera_pose shading_camera_look_at(const packed_float3 eye
     return pose;
 }
 
-MEANING("Matrices of a view for a system that takes no other camera")
-
-static inline shading_camera_matrices shading_camera_matrices_of(const shading_camera_view view) {
+MEANING("Matrices of a view for a system that takes no other camera") static inline shading_camera_matrices shading_camera_matrices_of(const shading_camera_view view) {
     const shading_camera_lens lens = view.camera.lens;
     const packed_float4 right = view.camera.view_to_world.rows[0];
     const packed_float4 up = view.camera.view_to_world.rows[1];
