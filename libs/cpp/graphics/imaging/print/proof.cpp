@@ -469,7 +469,8 @@ auto rows_along_form(Plan& plan, const Shop& shop, Resource picture, Resource to
             rows.stagger = 0.0F;
             rows.crowding = {0.0F, 0.0F};
             const Stripe_pairs pairs{.first = 2U * field, .stripes = imaging_print_role_swells, .waves = imaging_print_role_swells};
-            return stripes(plan, rows, Stripe_grid::over(proof.columns, proof.rows, rows), lead, Resource::none, lasts ? std::optional{pairs} : std::nullopt);
+            const bool follows_last = lasts && !plan.holds(std::to_underlying(imaging_print_role_rows) + pairs.first);
+            return stripes(plan, rows, Stripe_grid::over(proof.columns, proof.rows, rows), lead, Resource::none, follows_last ? std::optional{pairs} : std::nullopt);
         };
         return plate != shop.plates.end() ? counted() : Solved_stripes{};
     }) | std::ranges::to<std::vector>();
