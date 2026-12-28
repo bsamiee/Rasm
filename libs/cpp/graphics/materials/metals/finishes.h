@@ -142,7 +142,7 @@ inline auto material_metal_finish::lost(const Surface_state held) const -> Dual<
             .with<&Surface_state::surface, &Surface_state::oxide, &Surface_state::taken, &Surface_state::leveled, &Surface_state::flakes>(
                 with<&metal_surface_properties::conductor>(shown, float4(shown.conductor.rgb, metallic + removed)),
                 held.oxide - removed,
-                held.taken + (met.height.value - contact.relief.height.value) - taken.value,
+                held.taken.field() + min(met.height - contact.relief.height, 0.0F),
                 held.leveled.field() - contact.relief.crest,
                 held.flakes.mixed(shading::Flakes::of(blows.facets, smooth), area))
             .raised(with<&Dual<2>::variance, &Dual<2>::slope_covariance>(moved, hidden, form.slope_covariance));

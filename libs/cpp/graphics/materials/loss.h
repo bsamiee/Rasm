@@ -102,7 +102,7 @@ static inline auto depth_through(const Dual<2> worn, const Dual<2> laid, const D
     const float bare = 1.0F - held.surface.coat.a;
     const auto body = with<&Dual<2>::variance, &Dual<2>::slope_covariance>(cut, cut.variance * bare, cut.slope_covariance * bare);
     return held.with<&Surface_state::height, &Surface_state::coat, &Surface_state::pieces, &Surface_state::taken>(
-        held.height + body, held.coat + cut, held.pieces.lowered(loss.value), held.taken + loss.value);
+        held.height + body, held.coat + cut, held.pieces.lowered(loss.value), held.taken.field() + loss);
 }
 
 template <typename Event>

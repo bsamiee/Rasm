@@ -521,6 +521,31 @@
                 { "stage": "material_grain_structure", "base": "regular_spangle" }
             ]
         },
+        "galvanized_post": {
+            "synonyms": ["galvanized lamp post", "zinc runs and drips", "white rust", "wet storage stain"],
+            "source": "ISO 1461: a mean coat of 70 um on steel 3 to 6 mm thick. Runs, drops and the places water stood are estimates",
+            "width": 0.3,
+            "fields": { "down": { "stage": "field_ramp", "start": [0.0, -0.15, 0.0], "end": [0.0, 0.15, 0.0] }, "stood": { "stage": "material_patches", "share": 0.25, "size": 0.05, "hurst": 0.7, "border": 0.004, "direction": 1.5708, "stretch": 2.0, "seed": 1 } },
+            "stages": [
+                { "chain": "galvanized_steel" },
+                {
+                    "stage": "material_mixture",
+                    "base": "emboss",
+                    "share": {
+                        "field": "down",
+                        "knots": [
+                            [0.1, 0.0],
+                            [0.3, 1.0]
+                        ]
+                    },
+                    "name": "drips",
+                    "with": [{ "stage": "material_paint", "coats": [{ "name": "zinc", "film": { "base": "clear_coat", "thickness": 7e-5, "shrinkage": 0.0 }, "runs": { "base": "drips", "spacing": 0.04, "hold": 4e-5, "length": 0.16, "width": 0.006, "rise": 0.0016, "trail": 0.5 }, "seed": 1 }] }]
+                },
+                { "stage": "material_adjustment", "base": "damp", "value": [1.0, 0.0, 0.0, 0.0], "share": { "field": "stood" }, "name": "wet" },
+                { "stage": "material_corrosion", "base": "white_rust" },
+                { "stage": "material_adjustment", "property": "moisture", "operation": "over", "share": 1.0, "name": "dry" }
+            ]
+        },
         "large_spangle_steel": {
             "synonyms": ["flowered galvanized steel", "leaded galvanizing"],
             "width": 0.3,
@@ -637,83 +662,88 @@
                 { "stage": "material_metal_finish", "base": "shot_peen", "waves": ["sheet"], "seed": 330 }
             ]
         },
-        "random_pattern_steel": {
-            "synonyms": ["Damascus steel", "pattern-welded blade"],
+        "ground_nickel_steel": {
+            "synonyms": ["belt-ground billet", "blade before the etch"],
             "width": 0.08,
             "stages": [
                 { "stage": "material_alloy", "base": "nickel" },
                 { "stage": "material_metal_finish", "base": "belt_120", "waves": ["sheet"], "seed": 130, "name": "coarse" },
-                { "stage": "material_metal_finish", "base": "belt_180", "seed": 131, "name": "fine" },
-                { "stage": "material_pattern_weld", "base": "random" }
+                { "stage": "material_metal_finish", "base": "belt_180", "seed": 131, "name": "fine" }
             ]
         },
-        "stacked_pattern_steel": {
-            "synonyms": ["layered Damascus"],
-            "width": 0.08,
-            "stages": [
-                { "stage": "material_alloy", "base": "nickel" },
-                { "stage": "material_metal_finish", "base": "belt_120", "waves": ["sheet"], "seed": 130, "name": "coarse" },
-                { "stage": "material_metal_finish", "base": "belt_180", "seed": 131, "name": "fine" },
-                { "stage": "material_pattern_weld", "base": "stacked" }
-            ]
-        },
+        "random_pattern_steel": { "synonyms": ["Damascus steel", "pattern-welded blade"], "width": 0.08, "stages": [{ "chain": "ground_nickel_steel" }, { "stage": "material_pattern_weld", "base": "random" }] },
+        "stacked_pattern_steel": { "synonyms": ["layered Damascus"], "width": 0.08, "stages": [{ "chain": "ground_nickel_steel" }, { "stage": "material_pattern_weld", "base": "stacked" }] },
         "ladder_pattern_steel": {
             "synonyms": ["ladder Damascus"],
+            "source": "Knife makers sink the rungs of a ladder 2.0 to 2.3 mm into a billet of 6 to 8 mm, forge it and grind it flat (studies/evidence/metals/crystals.md). Forged down to 1.6 mm, assumed",
             "width": 0.08,
             "stages": [
+                {
+                    "stage": "material_stamping",
+                    "rows": { "spacing": [0.1, 0.0125], "stray": 0.0004, "angle": 1.5708, "seed": 1 },
+                    "section": {
+                        "corners": [
+                            { "place": -2.9, "height": -1.0, "radius": 2.6 },
+                            { "place": -0.5, "radius": 2.6 }
+                        ]
+                    },
+                    "gauge": 0.0016,
+                    "extent": [0.12, 0.011],
+                    "name": "rungs"
+                },
                 { "stage": "material_alloy", "base": "nickel" },
-                { "stage": "material_metal_finish", "base": "belt_120", "waves": ["sheet"], "seed": 130, "name": "coarse" },
+                { "stage": "material_metal_finish", "base": "belt_120", "waves": ["sheet"], "tool": { "removal": 0.0017, "bridging": 0.1 }, "seed": 130, "name": "coarse" },
                 { "stage": "material_metal_finish", "base": "belt_180", "seed": 131, "name": "fine" },
-                { "stage": "material_pattern_weld", "base": "ladder" }
+                { "stage": "material_pattern_weld", "base": "straight" }
             ]
         },
         "raindrop_pattern_steel": {
             "synonyms": ["raindrop Damascus", "pool and eye Damascus", "Damascus dial"],
+            "source": "A die presses dimples to between a quarter and a third of the billet, which is then ground flat (studies/evidence/metals/crystals.md). Width and spacing of the dimples are assumed",
             "width": 0.08,
             "stages": [
                 { "stage": "material_alloy", "base": "stainless_steel" },
+                { "stage": "material_metal_finish", "tool": { "share": 1.0 }, "dents": [{ "name": "die", "share": 0.62, "size": 0.0095, "least": 1.0, "depth": 0.19, "easing": 2.0, "evenness": 0.85 }], "seed": 2, "name": "die" },
+                { "stage": "material_metal_finish", "base": "belt_120", "tool": { "removal": 0.0019, "bridging": 0.1 }, "seed": 130, "name": "coarse" },
                 { "stage": "material_metal_finish", "base": "buff", "waves": ["sheet", "buffed"], "seed": 110 },
-                { "stage": "material_pattern_weld", "base": "raindrop" }
+                { "stage": "material_pattern_weld", "base": "straight" }
             ]
         },
-        "twist_pattern_steel": {
-            "synonyms": ["twist Damascus", "star pattern"],
+        "twist_pattern_steel": { "synonyms": ["twist Damascus", "star pattern"], "width": 0.08, "stages": [{ "chain": "ground_nickel_steel" }, { "stage": "material_pattern_weld", "base": "twist" }] },
+        "opposed_twist_steel": { "synonyms": ["composite twist", "Viking sword core", "herringbone Damascus"], "width": 0.08, "stages": [{ "chain": "ground_nickel_steel" }, { "stage": "material_pattern_weld", "base": "opposed_twist" }] },
+        "mosaic_pattern_steel": { "synonyms": ["mosaic Damascus"], "width": 0.08, "stages": [{ "chain": "ground_nickel_steel" }, { "stage": "material_pattern_weld", "base": "mosaic" }] },
+        "mirrored_mosaic_steel": { "synonyms": ["explosion pattern", "book-matched mosaic Damascus"], "width": 0.08, "stages": [{ "chain": "ground_nickel_steel" }, { "stage": "material_pattern_weld", "base": "mirrored_mosaic" }] },
+        "hollow_ground_mosaic_steel": {
+            "synonyms": ["mosaic Damascus knife", "hollow ground blade", "double-etched Damascus"],
+            "source": "A wheel of radius r hollows a bevel of height h by h^2 / 8r under its chord: 0.48 mm for 22 mm on a wheel 254 mm across, the edge 1.8 mm down. Those three sizes are a choice",
             "width": 0.08,
+            "fields": { "bevel": { "stage": "field_ramp", "start": [0.0, -0.004, 0.0], "end": [0.0, 0.018, 0.0] } },
             "stages": [
-                { "stage": "material_alloy", "base": "nickel" },
-                { "stage": "material_metal_finish", "base": "belt_120", "waves": ["sheet"], "seed": 130, "name": "coarse" },
-                { "stage": "material_metal_finish", "base": "belt_180", "seed": 131, "name": "fine" },
-                { "stage": "material_pattern_weld", "base": "twist" }
-            ]
-        },
-        "opposed_twist_steel": {
-            "synonyms": ["composite twist", "Viking sword core", "herringbone Damascus"],
-            "width": 0.08,
-            "stages": [
-                { "stage": "material_alloy", "base": "nickel" },
-                { "stage": "material_metal_finish", "base": "belt_120", "waves": ["sheet"], "seed": 130, "name": "coarse" },
-                { "stage": "material_metal_finish", "base": "belt_180", "seed": 131, "name": "fine" },
-                { "stage": "material_pattern_weld", "base": "opposed_twist" }
-            ]
-        },
-        "mosaic_pattern_steel": {
-            "synonyms": ["mosaic Damascus"],
-            "width": 0.08,
-            "stages": [
-                { "stage": "material_alloy", "base": "nickel" },
-                { "stage": "material_metal_finish", "base": "belt_120", "waves": ["sheet"], "seed": 130, "name": "coarse" },
-                { "stage": "material_metal_finish", "base": "belt_180", "seed": 131, "name": "fine" },
-                { "stage": "material_pattern_weld", "base": "mosaic" }
-            ]
-        },
-        "mirrored_mosaic_steel": {
-            "synonyms": ["explosion pattern", "book-matched mosaic Damascus"],
-            "width": 0.08,
-            "stages": [
-                { "stage": "material_alloy", "base": "nickel" },
-                { "stage": "material_metal_finish", "base": "belt_120", "waves": ["sheet"], "seed": 130, "name": "coarse" },
-                { "stage": "material_metal_finish", "base": "belt_180", "seed": 131, "name": "fine" },
-                { "stage": "material_pattern_weld", "base": "mirrored_mosaic" }
+                { "chain": "ground_nickel_steel" },
+                {
+                    "stage": "material_metal_finish",
+                    "base": "belt_120",
+                    "tool": {
+                        "lay": { "direction": 1.5708 },
+                        "removal": {
+                            "field": "bevel",
+                            "knots": [
+                                [0.0, 0.0],
+                                [0.0055, 0.000807],
+                                [0.011, 0.001376],
+                                [0.0165, 0.001707],
+                                [0.022, 0.0018]
+                            ]
+                        },
+                        "bridging": 0.1
+                    },
+                    "seed": 132,
+                    "name": "wheel"
+                },
+                { "stage": "material_metal_finish", "base": "belt_180", "seed": 133, "name": "bevel" },
+                { "stage": "material_pattern_weld", "base": "twisted_mosaic", "name": "first_etch" },
+                { "stage": "material_metal_finish", "base": "hand_rub", "tool": { "removal": 1e-6, "bridging": 0.003 }, "seed": 134, "name": "rub" },
+                { "stage": "material_pattern_weld", "base": "twisted_mosaic", "name": "second_etch" }
             ]
         },
         "liquid_chrome": {
