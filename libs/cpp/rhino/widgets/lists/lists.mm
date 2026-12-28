@@ -425,7 +425,6 @@ auto adopt(List& list, List_snapshot next, Clock::time_point now) -> void {
         auto& [position, warm, left] = saved;
         Evaluation& held = *position;
         held.bounds.reset();
-        held.apertures.clear();
         held.prepared.reset();
         held.published = std::move(left);
         const auto retire = [&] { departure->evaluations.splice(departure->evaluations.end(), list.evaluations, position); };

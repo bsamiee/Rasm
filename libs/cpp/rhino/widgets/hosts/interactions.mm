@@ -53,7 +53,6 @@
 #include "rhino/widgets/lists/scenes.hpp"
 #include "rhino/widgets/lists/states.hpp"
 #include "rhino/widgets/motion/motions.hpp"
-#include "rhino/widgets/primitives/apertures.hpp"
 #include "rhino/widgets/primitives/geometry.hpp"
 #include "rhino/widgets/primitives/picking.hpp"
 #include "rhino/widgets/primitives/primitives.hpp"
@@ -280,7 +279,7 @@ auto locate_in(const Overlay& overlay, const CRhinoViewport& viewport, ON_2dPoin
         });
     }).transform([](const Located& located) {
         const auto world = located.source || located.surface || !located.selection_point.IsValid() ? located.contact_world : std::optional{located.selection_point};
-        return Pointer_hit{.target = located.target, .station = located.selection_point, .surface = located.surface, .source = located.source, .world = world, .aperture = located.aperture};
+        return Pointer_hit{.target = located.target, .station = located.selection_point, .surface = located.surface, .source = located.source, .world = world, .pictured = located.pictured};
     });
 }
 
@@ -456,28 +455,14 @@ auto admits(const Overlay& overlay, const Pointer_drag& drag, const CRhinoViewpo
     const auto same_view = drag.down.viewport == view.RuntimeSerialNumber();
     const auto original = viewport::viewport_of(drag.down.viewport);
     const auto portable = drag.grabbed && !active.drag->pull && active.drag->guide.sets(rhino_drag_flags_portable);
-    const auto retains_aperture = [&](const rhino_part& current) {
-        return drag.aperture
-            .transform([&](const Aperture_map& map) {
-                const auto& captured = *active.drag->base.snapshot.rows;
-                const auto& rows = *active.list->rows;
-                const auto marker = contains(captured.parts[active.drag->part].primitives, map.primitive) ? as<Aperture_marker>(captured.primitives[map.primitive]) : std::nullopt;
-                const auto matches = [&](const Primitive& primitive) {
-                    const auto candidate = as<Aperture_marker>(primitive);
-                    return candidate && candidate->identity == marker->identity;
-                };
-                return marker && (&captured == &rows || (marker->identity != 0U && std::ranges::count_if(slice(rows.primitives, current.primitives), matches) == 1));
-            })
-            .value_or(true);
-    };
     return active.authority->active() && active.document == view.DocumentRuntimeSerialNumber() && overlay.shows(view) && overlay.list_of(active.list->handle) == active.list
            && magic_enum::enum_flags_test(presentation(*active.list, view).flags, rhino_display_presentation_flags_live) && original && overlay.shows(*original)
-           && (same_view || (portable && !drag.aperture))
+           && (same_view || (portable && !drag.pictured))
            && active.part()
                   .transform([&](std::uint32_t part) {
                       const auto& row = active.list->rows->parts[part];
                       return eligible(*active.list, part) && row.input.kind == rhino_input_kind_hold && belongs_to(row, view.ViewportId()) && belongs_to(row, original->ViewportId())
-                             && retains_aperture(row);
+                             && (!drag.pictured || active.list->rows->facts[part].picture);
                   })
                   .value_or(false);
 }
@@ -503,7 +488,8 @@ auto solve(Pointer_drag& dragging, const CRhinoViewport& viewport, const CRhinoM
             pointer.screen = delta.transform([&](ON_2dVector movement) { return drag.screen + movement; }).value_or(observed.screen);
             return pointer;
         };
-        const auto source = dragging.aperture && position.viewport == dragging.down.viewport ? captured.and_then([&](ON_2dPoint pixel) { return dragging.aperture->at(pixel); }) : std::nullopt;
+        const auto source =
+            position.viewport == dragging.down.viewport ? dragging.pictured.and_then([&](const ON_Xform& picture) { return screen_point(picture, ON_3dPoint{position.device}); }) : std::nullopt;
         std::ranges::for_each(source, [&](ON_2dPoint uv) {
             observation.source = {.x = uv.x, .y = uv.y};
             observation.flags = static_cast<rhino_display_pointer_flags>(observation.flags | rhino_display_pointer_flags_source);
@@ -868,7 +854,7 @@ auto handle_mouse_down(
         const auto solve = [&] {
             const auto authority = acquire();
             return start_dragging(held.list, target.part, viewport, down, pointer, authority).transform([&](Dragging dragging) {
-                dragging.state->aperture = hit->aperture;
+                dragging.state->pictured = hit->pictured;
                 dragging.state->grabbed = !dragging.state->held->drag->pull && !hit->source && (observed.flags & rhino_display_pointer_flags_world) != 0U
                                               ? std::optional{std::bit_cast<ON_3dPoint>(observed.world)}
                                               : std::nullopt;
@@ -939,7 +925,7 @@ auto handle_mouse_down(
                     const auto current = overlay.part_of(hit->target);
                     const bool keeps = current && current->row().input.kind == held.row().input.kind && viewport.DocumentRuntimeSerialNumber() == model && overlay.shows(viewport)
                                        && belongs_to(current->row(), viewport.ViewportId()) && !is_disabled(*current->list, current->index) && !current->list->marked[current->index].hidden
-                                       && !magic_enum::enum_flags_test(current->rows->presence, rhino_presence_flags_hidden) && (!hit->aperture || hit->target.defined == current->defined);
+                                       && !magic_enum::enum_flags_test(current->rows->presence, rhino_presence_flags_hidden) && (!hit->pictured || hit->target.defined == current->defined);
                     return values::require(keeps, values::Rhino_error::declined).and_then([&] { return act(*current, document, viewport); });
                 },
                 values::present(live_document(), values::Rhino_error::declined),

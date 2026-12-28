@@ -26,7 +26,6 @@
 #include "rhino/widgets/lists.h"
 #include "rhino/widgets/motion/motions.hpp"
 #include "rhino/widgets/motion/scalars.hpp"
-#include "rhino/widgets/primitives/apertures.hpp"
 #include "rhino/widgets/primitives/primitives.hpp"
 #include "rhino/widgets/styles/styles.hpp"
 #include "rhino/widgets/styles/transitions.hpp"
@@ -116,8 +115,7 @@ auto build_ghost(const List& list, Evaluation& evaluation, const View& view, std
     const rhino_range ghosted = style_of(ghost, ghost.row().style).ghosted_opacity > 0.0 ? ghost.row().primitives : rhino_range{};
     evaluation.ghosted.resize(ghosted.count);
     evaluation.ghost = ghosted.count == 0U ? Part_frame{} : part_frame_of(ghost, view);
-    const auto drawn = [&ghost](std::uint32_t primitive) { return !is_shape<Aperture_marker>(ghost.rows().primitives[primitive]); };
-    std::ranges::for_each(indices_of(ghosted) | std::views::filter(drawn), [&ghost](std::uint32_t primitive) { build(ghost, primitive); });
+    std::ranges::for_each(indices_of(ghosted), [&ghost](std::uint32_t primitive) { build(ghost, primitive); });
 }
 
 auto evaluate_parts(const List& list, Evaluation& evaluation, const View& view, const Refresh_rows& due, Clock::time_point now) -> Evaluation& {
@@ -287,17 +285,6 @@ auto in_frame(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_poi
         const auto current = std::ranges::find_if(slots, [&](const Evaluation& held) {
             return same_frame(held) && held.frame->model == frame.model && held.frame->sections == frame.sections && held.refreshed && held.refreshed->revision == list.revision;
         });
-        const auto prior = std::ranges::find_if(slots, [](const Evaluation& held) static { return !held.apertures.empty(); });
-        const auto* const channel = pipeline.ChannelAttrs();
-        const bool retained = channel != nullptr && channel->m_nActiveChannel == CSupportChannels::SC_DRAWOVERLAY && !channel->m_bFramebufferCleared;
-        const auto carried = [&] {
-            auto batches = std::exchange(prior->apertures, {});
-            const bool same_view = prior->frame && prior->frame->pipeline == frame.pipeline && prior->view.matches(view) && prior->prepared && prior->prepared->defined == list.defined;
-            const bool same_buffer = same_view && prior->frame->serial == frame.serial;
-            const bool carries = same_view && retained;
-            std::erase_if(batches, [=](const Aperture_batch& batch) { return !same_buffer && (!carries || batch.stage == rhino_pipeline_stage_flags_overlays); });
-            return batches;
-        };
         const auto advanced = [&] -> Evaluation& {
             const auto existing = std::ranges::find_if(slots, same_frame);
             frame.at = existing != slots.end() ? existing->frame->at : now;
@@ -306,10 +293,7 @@ auto in_frame(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_poi
             evaluation.sighted.reset();
             return evaluation;
         };
-        auto apertures = prior == slots.end() ? std::vector<Aperture_batch>{} : carried();
-        Evaluation& evaluation = current != slots.end() ? *current : advanced();
-        evaluation.apertures = std::move(apertures);
-        return evaluation;
+        return current != slots.end() ? *current : advanced();
     });
 }
 
@@ -384,7 +368,7 @@ auto viewless(List& list, Clock::time_point now) -> Evaluation& {
     return prepare(list, View{.projection = {.camera = ON_Xform::IdentityTransformation}, .device = ON_Xform::IdentityTransformation, .local = ON_Xform::IdentityTransformation, .dpi = 1.0}, now);
 }
 
-// --- [APERTURES]
+// --- [CHOICES]
 
 auto Evaluation::accepted_choices() const -> std::optional<decltype(chosen)> {
     const auto accepted = [&] {

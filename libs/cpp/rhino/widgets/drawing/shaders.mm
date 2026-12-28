@@ -48,7 +48,9 @@ auto Shaders::open(id<MTLDevice> device) -> std::expected<std::shared_ptr<Shader
     return viewport::library_of(device).and_then([device](id<MTLLibrary> library) {
         const auto load = [library](Entry entry) {
             const std::string_view name = magic_enum::enum_name(entry);
-            return [library newFunctionWithName:[[NSString alloc] initWithBytes:name.data() length:name.size() encoding:NSASCIIStringEncoding]];
+            return [library newFunctionWithName:[[NSString alloc] initWithBytes:name.data() length:name.size() encoding:NSASCIIStringEncoding]
+                                 constantValues:[MTLFunctionConstantValues new]
+                                          error:nil];
         };
         const auto functions = std::apply([&load](auto... entries) { return std::array<id<MTLFunction>, sizeof...(entries)>{load(entries)...}; }, magic_enum::enum_values<Entry>());
         return values::require(std::ranges::none_of(functions, [](id<MTLFunction> function) static { return function == nil; }), values::Rhino_error::missing).transform([&] {
@@ -70,6 +72,10 @@ auto Shaders::burst() const -> viewport::Stage {
 auto Shaders::surface(id<MTLFunction> fragment) const -> viewport::Stage { return {.vertex = at(Entry::rhino_widget_surface_vertex), .fragment = fragment}; }
 
 auto Shaders::inset() const -> viewport::Stage { return surface(at(Entry::rhino_widget_inset_fragment)); }
+
+auto Shaders::picture(bool flat, bool sectioned) const -> viewport::Stage {
+    return {.vertex = at(flat ? Entry::present_placed_vertex : Entry::present_projected_vertex), .fragment = at(sectioned ? Entry::present_sectioned_fragment : Entry::present_fragment)};
+}
 
 // --- [PASSES]
 

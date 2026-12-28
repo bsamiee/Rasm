@@ -24,7 +24,6 @@
 #include "rhino/widgets/lists/lists.hpp"
 #include "rhino/widgets/lists/rows.hpp"
 #include "rhino/widgets/lists/scenes.hpp"
-#include "rhino/widgets/primitives/apertures.hpp"
 #include "rhino/widgets/styles/transitions.hpp"
 
 @class NSCursor;
@@ -120,7 +119,7 @@ struct Pointer_hit {
     std::optional<ON_2dPoint> surface{};
     std::optional<ON_2dPoint> source{};
     std::optional<ON_3dPoint> world{};
-    std::optional<Aperture_map> aperture{};
+    std::optional<ON_Xform> pictured{};
 
     auto part() const noexcept -> Part { return target.at; }
 
@@ -199,7 +198,7 @@ struct Pointer_drag {
     std::unique_ptr<Resolver> solver;
     ON_2dVector offset{ON_2dVector::ZeroVector};
     std::optional<ON_3dPoint> grabbed{};
-    std::optional<Aperture_map> aperture{};
+    std::optional<ON_Xform> pictured{};
     std::optional<Accepted_pointer> accepted{};
     Pointer_position down;
     bool moved{};

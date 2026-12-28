@@ -35,8 +35,6 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
     private static readonly BoundingBox s_unit = new(-1d, -1d, -1d, 1d, 1d, 1d);
     private const int Samples = 64;
     private readonly RhinoDoc _document = document;
-    private readonly Atom<HashMap<(Guid Viewport, DrawFrameStages Stage), (ViewportScreen Screen, float Dpi, Seq<CameraAperture> Apertures)>> _apertures =
-        Atom(HashMap<(Guid, DrawFrameStages), (ViewportScreen, float, Seq<CameraAperture>)>());
     private readonly ILookup<object, WidgetPart> _sites = widget.Parts.Bind(static part => part.Group.ToSeq().Add(part))
         .DistinctBy(static part => (part.Identity, DisplayIdentity.Site.Of(part)))
         .ToLookup(static part => part.Identity, System.Collections.Generic.ReferenceEqualityComparer.Instance);
@@ -165,14 +163,6 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
     // --- [PICKING]
 
     internal readonly record struct Contact(WidgetPart Part, Point3d Anchor, Option<Point3d> Surface, Option<Point3d> Image, ScalarScope Scope);
-
-    internal IO<Unit> Published(DisplayPipeline pipeline, DrawFrameStages stage, Seq<CameraAperture> apertures)
-        => IO.lift(() => Optional(pipeline.Viewport).Filter(_ => !pipeline.IsCapturing)).Bind(port => port.Traverse(viewport => {
-            Seq<CameraAperture> editable = apertures.Filter(Paintings.CanEdit).Strict();
-            return _apertures.SwapIO(held => Viewports.Screen(viewport).Filter(_ => !editable.IsEmpty)
-                .Match(screen => held.AddOrUpdate((viewport.Id, stage), (screen, pipeline.DpiScale, editable)),
-                    () => held.Remove((viewport.Id, stage))));
-        }).As()).Map(unit);
 
     internal Option<Contact> Hit(RhinoViewport viewport, Point2d at, double dpi, bool observe, bool capture = false, Func<WidgetPart, bool>? accepts = null) {
         DisplayPipeline? pipeline = viewport.ParentView?.DisplayPipeline;
@@ -337,15 +327,8 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
         bool clear = part.Primitives is [Primitive.Path { ScreenRectangle: false, Degree: 1 }]
             && appearance.Fill.Exists(static fill => fill.A is 0) && appearance.Stroke.Exists(static stroke => stroke.A is 0);
         bool fills = appearance.Fill.Exists(static fill => fill.A > 0) || focused.Exists(static look => look.Fill.Exists(static fill => fill.A > 0));
-        Option<(Point3d Image, Option<Point3d> World)> camera = toSeq(toSeq(_apertures.Value.AsIterable())
-            .Filter(entry => entry.Key.Viewport == viewport.Id && entry.Value.Screen == screen && entry.Value.Dpi == dpi)
-            .OrderByDescending(static entry => entry.Key.Stage == DrawFrameStages.DrawOverlay ? 2 : entry.Key.Stage == DrawFrameStages.DrawForeGround ? 1 : 0))
-            .Bind(static entry => entry.Value.Apertures.Rev())
-            .Filter(aperture => ReferenceEquals(aperture.Part.Identity, part.Identity) && DisplayIdentity.Site.Of(aperture.Part) == DisplayIdentity.Site.Of(part))
-            .Choose(aperture => CameraAt(aperture, pointer).Filter(contact => contact.World.ForAll(world =>
-                aperture.Vertices.Exists(static vertex => vertex.Depth.IsNone) || Seen(viewport, pipeline, world)))).Head;
-        Option<Point3d> image = camera.Map(static contact => contact.Image) || toSeq(part.Primitives.OfType<Primitive.Image>()).Choose(ImageAt).Head;
-        Option<Point3d> surface = camera.Bind(static contact => contact.World) || part.Primitives.Filter(primitive => primitive switch {
+        Option<Point3d> image = toSeq(part.Primitives.OfType<Primitive.Image>()).Choose(ImageAt).Head;
+        Option<Point3d> surface = part.Primitives.Filter(primitive => primitive switch {
             Primitive.Path { Closed: true } path => path.ScreenRectangle || fills || path.Fill.IsSome || clear,
             Primitive.Sector sector => fills || sector.Fill.IsSome,
             Primitive.Geometry or Primitive.Built or Primitive.Path or Primitive.Samples or Primitive.Ruler or Primitive.Shape or Primitive.Label
@@ -360,21 +343,6 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
         return Conversions.Present(distance <= radius, (part, anchor, distance,
             (surface.IfNone(anchor) - viewport.CameraLocation) * viewport.CameraDirection, surface, image, background));
     }
-
-    private static Option<(Point3d Image, Option<Point3d> World)> CameraAt(CameraAperture aperture, Point2d pointer)
-        => aperture.Vertices.Head.Bind(first => aperture.Vertices.Tail.Zip(aperture.Vertices.Skip(2)).Choose(pair => {
-            Triangle3d triangle = new(new Point3d(first.Device.X, first.Device.Y, 0d),
-                new Point3d(pair.First.Device.X, pair.First.Device.Y, 0d), new Point3d(pair.Second.Device.X, pair.Second.Device.Y, 0d));
-            Point2d mass = triangle.BarycentricCoordsAt(new Point3d(pointer.X, pointer.Y, 0d), out _);
-            double head = (1d - mass.X - mass.Y) / first.W;
-            double next = mass.X / pair.First.W;
-            double last = mass.Y / pair.Second.W;
-            double total = head + next + last;
-            double x = (first.Image.X * head + pair.First.Image.X * next + pair.Second.Image.X * last) / total;
-            double y = (first.Image.Y * head + pair.First.Image.Y * next + pair.Second.Image.Y * last) / total;
-            return Conversions.Present(mass.X >= 0d && mass.Y >= 0d && mass.X + mass.Y <= 1d && double.IsFinite(x) && double.IsFinite(y),
-                (new Point3d(x, y, 0d), aperture.Sheet.Map(sheet => sheet.PointAt(UnitPoint.Clamped(new System.Numerics.Vector2((float)x, (float)y))))));
-        }).Head);
 
     // --- [DRAWING]
 

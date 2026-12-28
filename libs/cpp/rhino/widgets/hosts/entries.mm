@@ -47,7 +47,6 @@
 #include "rhino/widgets/lists/states.hpp"
 #include "rhino/widgets/lists/values.hpp"
 #include "rhino/widgets/motion/rails.hpp"
-#include "rhino/widgets/primitives/apertures.hpp"
 #include "rhino/widgets/styles/styles.hpp"
 #include "rhino/widgets/styles/transitions.hpp"
 #include "rhino/widgets/text/candidates.hpp"
@@ -93,10 +92,12 @@ auto reader_of(const Held_part& held, unsigned int viewport, Clock::time_point n
 auto document_of(const Authority& held) -> std::optional<CRhinoDoc&> { return borrowed(CRhinoDoc::FromRuntimeSerialNumber(held.document)); }
 
 auto admits_entry(const Overlay& owner, const Held_part& held, const CRhinoViewport& viewport) -> bool {
-    const auto aperture = [](const Primitive& primitive) static { return is_shape<Aperture_marker>(primitive); };
+    const auto pictured = [&] {
+        const auto shown = held.list->evaluation(viewport.RuntimeSerialNumber());
+        return shown && std::ranges::any_of(indices_of(held.row().primitives), [&](std::uint32_t at) { return shown->built[at].pictured.has_value(); });
+    };
     return belongs_to(held.row(), viewport.ViewportId()) && !waits(owner, *held.list, viewport) && !held.list->marked[held.index].hidden && !is_disabled(*held.list, held.index)
-           && !magic_enum::enum_flags_test(held.rows->presence, rhino_presence_flags_hidden)
-           && (std::ranges::none_of(slice(held.rows->primitives, held.row().primitives), aperture) || aperture_admitted(*held.list, viewport, held.index));
+           && !magic_enum::enum_flags_test(held.rows->presence, rhino_presence_flags_hidden) && (!held.rows->facts[held.index].picture || pictured());
 }
 
 auto fields_at(const Overlay& owner, Part part, unsigned int viewport) {

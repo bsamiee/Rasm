@@ -143,7 +143,9 @@ private:
             flush();
             target.PushModelTransform(target.ModelTransform() * frame.placed(copy));
             const boost::scope::scope_exit popped{[&target] noexcept { target.PopModelTransform(); }};
-            const auto visible = [&](std::uint32_t index) { return pass != viewport::Depth_test::Shown::behind || !is_shape<rhino_field, rhino_burst, rhino_inset>(reader.rows().primitives[index]); };
+            const auto visible = [&](std::uint32_t index) {
+                return pass != viewport::Depth_test::Shown::behind || !is_shape<rhino_field, rhino_burst, rhino_inset, rhino_picture>(reader.rows().primitives[index]);
+            };
             const auto paint = [&](std::uint32_t primitive) {
                 const auto submitted = widgets::draw(state, reader, primitive, copy, resolved, pass, view, target, patterned);
                 return is_shape<rhino_inset>(reader.rows().primitives[primitive]) ? submitted : values::all();
@@ -244,12 +246,16 @@ auto paint_parts(Scene& state,
             .style = resolved_style_of(reader, at),
             .passes = passes_of(in_front, style_of(reader, reader.row().style)),
             .part = reader.part(),
-            .passive = reader.row().input.kind == rhino_input_kind_passive
+            .layer = reader.rows().facts[reader.part()].picture            ? Layer_order::pictures
+                     : reader.row().input.kind == rhino_input_kind_passive ? Layer_order::passive
+                                                                           : Layer_order::active
         };
     }));
     const auto members_of = [&](viewport::Depth_test::Shown pass) {
-        const auto in = [pass](bool passive) { return [pass, passive](const Staged& staged) { return staged.passive == passive && std::ranges::contains(staged.passes, pass); }; };
-        return std::views::concat(evaluation.staged | std::views::filter(in(true)), evaluation.staged | std::views::filter(in(false)));
+        const auto in = [pass, &evaluation](Layer_order layer) {
+            return evaluation.staged | std::views::filter([pass, layer](const Staged& staged) { return staged.layer == layer && std::ranges::contains(staged.passes, pass); });
+        };
+        return std::views::concat(in(Layer_order::pictures), in(Layer_order::passive), in(Layer_order::active));
     };
     const auto stipple = static_cast<std::uint16_t>(CRhWidgetThickerDottedDrawAttr{}.m_pattern);
     const std::array hidden_dash{static_cast<double>(std::countl_one(stipple)), static_cast<double>(std::countr_zero(stipple))};
@@ -306,6 +312,9 @@ auto draw(List& list, Scene& state, CRhinoDisplayPipeline& pipeline, const Selec
                 const auto painted =
                     paint_parts(state, list, evaluation, evaluation.view, frame.at, pipeline, indices_of(parts_of(list, selection)), selection, borrowed(interactive || output ? &list : nullptr));
                 const auto result = departed ? painted : departed;
+                const auto left_out = [&](std::uint32_t primitive) { return !is_selected(Reader{list, evaluation, list.rows->owners[primitive]}, {}); };
+                std::ranges::for_each((interactive || output ? std::span<const std::uint32_t>{list.rows->pictures} : std::span<const std::uint32_t>{}) | std::views::filter(left_out),
+                    [&](std::uint32_t primitive) { ask_picture(Reader{list, evaluation, list.rows->owners[primitive]}, primitive, list, pipeline); });
                 with_depth(pipeline, viewport::Depth_test::Shown::always, [&] { draw_labels(list, evaluation, pipeline, selection, frame.at); });
                 const bool current = interactive && list.registration.active();
                 const auto shown = current ? result.transform([&] { publish(list, evaluation); }) : result;

@@ -54,11 +54,13 @@ struct Frame {
     std::vector<ON_PlaneEquation> sections{};
 };
 
+enum class Layer_order : std::uint8_t { pictures, passive, active };
+
 struct Staged {
     Resolved_style style;
     std::span<const viewport::Depth_test::Shown> passes;
     std::uint32_t part;
-    bool passive;
+    Layer_order layer;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

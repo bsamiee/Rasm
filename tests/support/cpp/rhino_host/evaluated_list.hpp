@@ -34,7 +34,7 @@ namespace test {
 // --- [VALUES] --------------------------------------------------------------------------
 
 inline constexpr rhino_display_callbacks display_callbacks{
-    .on = [](void*, const rhino_display_event*) static noexcept { return rhino_status_done; }, .released = [](void*) static noexcept {}, .context = nullptr, .paint = nullptr
+    .on = [](void*, const rhino_display_event*) static noexcept { return rhino_status_done; }, .released = [](void*) static noexcept {}, .context = nullptr, .paint = nullptr, .picture = nullptr
 };
 
 // --- [TYPES] ---------------------------------------------------------------------------

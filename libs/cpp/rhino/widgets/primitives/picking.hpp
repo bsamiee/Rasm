@@ -10,7 +10,6 @@
 #include <utility>
 #include <vector>
 
-#include "apertures.hpp"
 #include "data/outcomes/overloaded.hpp"
 #include "rhino/widgets/styles/transitions.hpp"
 
@@ -38,7 +37,7 @@ struct Hit {
     std::uint64_t identity{};
     std::optional<ON_2dPoint> source{};
     std::optional<ON_3dPoint> contact_world{};
-    std::optional<Aperture_map> aperture{};
+    std::optional<ON_Xform> pictured{};
 };
 
 struct Copy_pick {
@@ -54,6 +53,8 @@ struct Pick_sample {
     double selection_depth{};
     std::optional<ON_3dPoint> point{};
     std::optional<ON_2dPoint> surface{};
+    std::optional<ON_2dPoint> source{};
+    std::optional<ON_Xform> pictured{};
     ON_COMPONENT_INDEX component{};
     bool background{};
 };

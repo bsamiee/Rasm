@@ -121,13 +121,10 @@ internal sealed class DisplayIdentity {
 
     private readonly OrderedDictionary<(Key Key, int Component), Unit> _components = [];
     private readonly OrderedDictionary<TargetKey, Unit> _parts = [];
-    private readonly OrderedDictionary<(object Identity, int Ordinal), Unit> _apertures = [];
 
     internal ulong Component(Key key, int component) => DisplayRows.Index(_components, (key, component), static _ => unit) + 1ul;
 
     internal ulong Part(TargetKey target) => DisplayRows.Index(_parts, target, static _ => unit) + 1ul;
-
-    internal ulong Aperture(object identity, int ordinal) => DisplayRows.Index(_apertures, (identity, ordinal), static _ => unit) + 1ul;
 
     internal static Option<TargetKey> Target(WidgetPart part)
         => part.StableTarget.Map(key => new TargetKey(key, part.Viewport, part.FocusKey.IsSome ? None : Some(part.Role),

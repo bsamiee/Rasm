@@ -16,7 +16,6 @@
 #include <utility>
 #include <vector>
 
-#include "apertures.hpp"
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
 #include "geometry.hpp"
@@ -298,7 +297,26 @@ auto pick_sample(const Reader& reader, std::uint32_t primitive, Copy_pick& copy,
     const auto near = [&] { return region || boxed(built.bounds).has_value(); };
     const auto sampled = [&] {
         return reader.rows().primitives[primitive].shape.visit(Overloaded{
-            [](const Aperture_marker&) static -> std::optional<Pick_sample> { return std::nullopt; },
+            [&](const rhino_picture& picture) {
+                const auto shows = [&](const ON_2dPoint& at) {
+                    const ON_2dPoint from{picture.edge_from.x, picture.edge_from.y};
+                    const ON_2dVector along = ON_2dPoint{picture.edge_to.x, picture.edge_to.y} - from;
+                    const ON_2dVector off = at - from;
+                    return ON_Interval{picture.crop_across.t0, picture.crop_across.t1}.Includes(at.x) && ON_Interval{picture.crop_down.t0, picture.crop_down.t1}.Includes(at.y)
+                           && along.y * off.x >= along.x * off.y;
+                };
+                const auto sample = [&](const ON_Xform& source) {
+                    return screen_point(source, ON_3dPoint{pointer->at}).and_then([&](const ON_2dPoint& at) -> std::optional<Pick_sample> {
+                        const auto stands = [&] { return std::optional{sheet_of(picture) * ON_3dPoint{at}}; };
+                        const auto point = picture.projection == rhino_picture_projection_screen ? std::nullopt : stands();
+                        const auto cut = [&](const ON_PlaneEquation& plane) { return point && plane.ValueAt(placed * *point) > 0.0; };
+                        const auto& frame = reader.evaluation().frame;
+                        const bool sectioned = !lies_flat(picture) && frame && std::ranges::any_of(frame->sections, cut);
+                        return shows(at) && !sectioned ? std::optional{Pick_sample{.point = point, .source = at, .pictured = source, .background = true}} : std::nullopt;
+                    });
+                };
+                return pointer ? built.pictured.and_then(sample) : std::nullopt;
+            },
             [&](const rhino_geometry_primitive& row) {
                 const Geometry& geometry = reader.rows().geometries[row.geometry];
                 const bool reachable = as<ON_Light>(geometry) || near();
@@ -464,7 +482,10 @@ auto pick_point(const List& list, Evaluation& evaluation, const CRhinoViewport& 
                 .background = picked.background || menu_backdrop(part),
                 .passive = part.input.kind == rhino_input_kind_passive,
                 .priority = part.rank == 0U ? std::numeric_limits<std::uint32_t>::max() : part.rank,
-                .identity = part.id
+                .identity = part.id,
+                .source = picked.source,
+                .contact_world = picked.source && picked.point ? std::optional{point} : std::nullopt,
+                .pictured = picked.pictured
             };
         };
         const auto near_copy = [&](std::uint32_t copy) {
@@ -479,7 +500,7 @@ auto pick_point(const List& list, Evaluation& evaluation, const CRhinoViewport& 
                         .transform([&](const Pick_sample& picked) { return hit_on(copy, placed, picked); });
                 };
                 return sample(true, style).and_then([&](Hit hit) -> std::optional<Hit> {
-                    const bool revealed = hidden && !is_shape<rhino_field, rhino_burst, rhino_inset>(shape);
+                    const bool revealed = hidden && !is_shape<rhino_field, rhino_burst, rhino_inset, rhino_picture>(shape);
                     const bool visible = front || label || !live_depth || (!comparative && revealed) || rhino::viewport::seen(*pipeline, depth_space * hit.selection_point);
                     return visible ? std::optional{hit} : comparative && revealed ? sample(false, fade(style, style.row.get().occluded_opacity)) : std::nullopt;
                 });
@@ -524,13 +545,12 @@ auto pick_point(List& list, const CRhinoPickContext& context, const Selection& s
 
 auto pick_pixel(List& list, const CRhinoViewport& viewport, ON_2dPoint pointer, const Selection& selection, Clock::time_point now, View_source source) -> std::optional<Hit> {
     return list.read(now, [&] {
-        const auto geometry = evaluation_in(list, viewport, now, source).and_then([&](Evaluation& evaluation) {
+        return evaluation_in(list, viewport, now, source).and_then([&](Evaluation& evaluation) {
             CRhinoPickContext context;
             context.m_view = viewport.ParentView();
             context.m_pick_mode = viewport.DisplayModeIsShaded() ? CRhinoPickContext::shaded_pick : CRhinoPickContext::wireframe_pick;
             return pick_point(list, evaluation, viewport, selection, context, pointer);
         });
-        return source == View_source::published ? nearer(geometry, aperture_hit(list, viewport, pointer, selection)) : geometry;
     });
 }
 

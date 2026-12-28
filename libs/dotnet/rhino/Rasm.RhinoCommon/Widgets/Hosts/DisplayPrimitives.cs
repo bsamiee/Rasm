@@ -1,10 +1,12 @@
 using System.Collections.Generic;
-using System.Runtime.InteropServices;
+using System.Numerics;
 using System.Runtime.Versioning;
 using Metal;
 using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.RhinoCommon.Widgets.Pictures;
@@ -18,7 +20,7 @@ namespace Rasm.RhinoCommon.Widgets.Hosts;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [SupportedOSPlatform("macos")]
-internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms programs, DisplayStyles styles, DisplayIdentity identity) {
+internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms programs, DisplayStyles styles) {
     private readonly Pool<rhino_graduation> _graduations = rows.Pool<rhino_graduation>(rhino_display_pool.graduations);
     private readonly Pool<rhino_label_place> _labelPlaces = rows.Pool<rhino_label_place>(rhino_display_pool.label_places);
     private readonly Pool<rhino_rail> _rails = rows.Pool<rhino_rail>(rhino_display_pool.rails);
@@ -35,7 +37,9 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
     private readonly Dictionary<DisplayPrograms.Located<Rail>, uint> _railed = rows.Cache<DisplayPrograms.Located<Rail>, uint>();
     private readonly Dictionary<Seq<LabelPlace>, rhino_range> _placed = rows.Cache<Seq<LabelPlace>, rhino_range>();
     private readonly Dictionary<uint, (Mesh Mesh, GrasshopperDisplayMaterial Material)> _patterns = rows.Cache<uint, (Mesh, GrasshopperDisplayMaterial)>();
-    private readonly Dictionary<(uint First, int Ordinal), uint> _apertures = rows.Cache<(uint, int), uint>();
+    private readonly Dictionary<uint, CameraPicture> _pictures = rows.Cache<uint, CameraPicture>();
+
+    internal LengthUnit Units { private get; set; }
 
     // --- [PLACEMENT]
 
@@ -124,9 +128,6 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
     // --- [PRIMITIVES]
 
     internal rhino_range Primitives(Seq<Primitive> primitives, uint style, uint label, StyleEnvironment environment, Func<DisplayImage, rhino_handle> image) {
-        uint first = (uint)_primitives.Rows.Length;
-        int cameraOrdinal = 0;
-        Dictionary<object, int>? ordinals = null;
         return _primitives.Each(primitives, primitive => {
             _ = primitive switch {
                 Primitive.Geometry { Value: Point point } => At(DisplayPrograms.At(point.Location)),
@@ -191,7 +192,7 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
                 Primitive.Object { Id: var id } => Add(rhino_primitive_kind.@object, new() { @object = id }),
                 Primitive.Grip { Dot.IsNone: true, Direction.IsNone: true } grip => At(programs.Lowered(grip.At)),
                 Primitive.Grip grip => Grip(grip),
-                CameraPicture picture => Mark(picture.Identity),
+                CameraPicture picture => picture.ActiveIn(None) ? Pictured(picture) : unit,
             };
         });
 
@@ -241,11 +242,33 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
             }));
         }
 
-        Unit Mark(object camera) {
-            int ordinal = CollectionsMarshal.GetValueRefOrAddDefault(ordinals ??= [], camera, out _)++;
-            uint index = _primitives.Add(new rhino_primitive { kind = rhino_primitive_kind.aperture, data = new() { aperture = identity.Aperture(camera, ordinal) } });
-            _apertures.Add((first, cameraOrdinal++), index);
-            return unit;
+        Unit Pictured(CameraPicture picture) {
+            CameraView camera = picture.Camera.In(Units);
+            Rectangle3d sheet = camera.Sheet;
+            UnitRect crop = picture.Clip.IfNone(UnitRect.Unit);
+            (Vector2 from, Vector2 to) = picture.Side.Map(static edge => (edge.From.Vector, edge.To.Vector)).IfNone((Vector2.Zero, Vector2.Zero));
+            PictureProjection.Worn? worn = picture.Projection as PictureProjection.Worn;
+            LengthUnit units = Units;
+            return fun(() => _pictures.Add(_primitives.Add(new rhino_primitive {
+                kind = rhino_primitive_kind.picture,
+                data = new() {
+                    picture = new() {
+                        camera = camera.Pose.Frame, across = sheet.X, up = sheet.Y, depth = camera.TargetDepth, meters_per_unit = LengthUnit.Scale(in units, in LengthUnit.Meters),
+                        crop_across = new Interval((float)crop.Low.X, (float)crop.High.X), crop_down = new Interval((float)crop.Low.Y, (float)crop.High.Y),
+                        edge_from = new Vector2d(from.X, from.Y), edge_to = new Vector2d(to.X, to.Y),
+                        width = (uint)camera.Pixels.Width, height = (uint)camera.Pixels.Height,
+                        columns = (uint)(worn?.GridWidth ?? 1), rows = (uint)(worn?.GridHeight ?? 1), largest_jump = worn?.JumpThreshold ?? 0d,
+                        opacity = picture.Opacity, fallback_opacity = worn?.FallbackOpacity ?? 1f,
+                        projection = picture.Projection switch {
+                            PictureProjection.Matched => rhino_picture_projection.matched,
+                            PictureProjection.Screen => rhino_picture_projection.screen,
+                            PictureProjection.Standing => rhino_picture_projection.standing,
+                            PictureProjection.Worn => rhino_picture_projection.worn,
+                        },
+                        parallel = camera.Pose.Lens is CameraLens.Parallel, snaps_to_pixels = picture is { SnapCropToPixels: true, FrameGroup.IsNone: true },
+                    }
+                },
+            }), picture))();
         }
 
         Unit Add(rhino_primitive_kind kind, rhino_primitive_data data, rhino_range fill = default, Option<(double Pitch, double Angle)> hatch = default) {
@@ -257,8 +280,7 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
     internal Option<(Mesh Mesh, GrasshopperDisplayMaterial Material)> Pattern(uint primitive)
         => _patterns.TryGetValue(primitive, out (Mesh Mesh, GrasshopperDisplayMaterial Material) pattern) ? Some(pattern) : None;
 
-    internal Option<uint> Aperture(rhino_range range, int ordinal)
-        => _apertures.TryGetValue((range.first, ordinal), out uint index) && index - range.first < range.count ? Some(index) : None;
+    internal Option<CameraPicture> Picture(uint primitive) => _pictures.TryGetValue(primitive, out CameraPicture? picture) ? Some(picture) : None;
 
     private rhino_inset Framed(Primitive.Inset inset, StyleEnvironment environment, Func<DisplayImage, rhino_handle> image) {
         rhino_inset frame = new() {

@@ -199,7 +199,9 @@ auto draw(Scene& state,
             });
             return values::all();
         },
-        [](const Aperture_marker&) static { return values::all(); },
+        [&](const rhino_picture& picture) {
+            return live.transform([&](const List& list) { return draw_effect(state, reader, picture, primitive, style, shown, view, pipeline, list); }).value_or(values::all());
+        },
         [](const rhino_place&) static -> std::expected<void, values::Rhino_error> { __builtin_verbose_trap("drawing", "points draw in batches"); },
         [&](const rhino_path& path) {
             const auto panel = panel_box_of(path, built, style, view.device * pipeline.ModelTransform());

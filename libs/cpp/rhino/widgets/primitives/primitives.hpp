@@ -61,11 +61,25 @@ struct Primitive_cache {
     ON_BoundingBox bounds{};
     ON_3dPoint anchor{ON_3dPoint::UnsetPoint};
     std::optional<ON_2dVector> image_half{};
+    std::optional<ON_Xform> pictured{};
 
     auto image_box(const ON_Xform& screen, double dpi) const -> ON_BoundingBox;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [PICTURES]
+
+constexpr auto lies_flat(const rhino_picture& picture) noexcept -> bool { return picture.projection == rhino_picture_projection_matched || picture.projection == rhino_picture_projection_screen; }
+
+auto sheet_of(const rhino_picture& picture) -> ON_Xform;
+
+auto ask_picture(const Reader& reader,
+    std::uint32_t primitive,
+    const List& live,
+    CRhinoDisplayPipeline& pipeline,
+    std::optional<const viewport::Pass&> pass = std::nullopt,
+    const ON_BoundingBox& area = ON_BoundingBox::EmptyBoundingBox) -> std::optional<rhino_picture_frame>;
 
 // --- [BUILDS]
 
@@ -163,6 +177,16 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_field& field, c
 
 auto draw_effect(Scene& state, const Reader& reader, const rhino_burst& burst, const ON_3dPoint& at, const Resolved_style& style, CRhinoDisplayPipeline& pipeline)
     -> std::expected<void, values::Rhino_error>;
+
+auto draw_effect(Scene& state,
+    const Reader& reader,
+    const rhino_picture& picture,
+    std::uint32_t primitive,
+    const Resolved_style& style,
+    viewport::Depth_test::Shown shown,
+    const View& view,
+    CRhinoDisplayPipeline& pipeline,
+    const List& live) -> std::expected<void, values::Rhino_error>;
 
 auto fills(const Primitive_cache& built, const Resolved_style& style) -> bool;
 

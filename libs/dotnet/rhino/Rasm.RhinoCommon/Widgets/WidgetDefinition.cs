@@ -89,8 +89,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
             from preparation in Scopes.Acquired(IO.lift(static () => new WidgetPreparation()), static held => IO.lift(held.Dispose).OnMainThread)
             let source = stated with { Together = store.Together }
             from refresh in atomIO(unitIO)
-            from pictures in atomIO(Seq<CameraPicture>())
-            from readiness in atomIO(HashMap<CameraPicture.ReadinessKey, CameraPicture.Availability>())
+            from cameras in CameraPresentation.Open(document)
             from history in IO.lift(static () => new WidgetHistory())
             from drawing in atomIO(s_empty)
             from fonts in Scopes.Acquired(IO.lift(static () => new FontCollection()))
@@ -121,9 +120,8 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
             let adopted = new Action<Widget, WidgetState<TState>>((widget, state) => ignore(live.ValueIO.Bind(active => when(active,
                 drawing.SwapIO(prior => prior.Next(widget, state)).Map(unit)
                 >> when(state.Transitions.Moving, refreshed).As()).As()).RunSafe()))
-            from hosted in source.Host.Mount(source, document, defined, pictures, readiness, preparation.Sweep, Commands.IsEmpty ? WidgetNeeds.None : WidgetNeeds.Keys, store, adopted)
+            from hosted in source.Host.Mount(source, document, defined, cameras, preparation.Sweep, Commands.IsEmpty ? WidgetNeeds.None : WidgetNeeds.Keys, store, adopted)
             from wired in refresh.SwapIO(_ => hosted.Refreshed)
-            from sampled in CameraPicture.Shown(pictures, readiness, document)
             from watched in (HostEvent.Of(store.Changed).Signal()
                     + HostEvent.Of(transient).Signal()
                     + HostEvent.Of(motion).Signal()
@@ -145,7 +143,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                     }).Distinct(static _ => unit, static at => at).Signal()
                     + HostEvent.Of(source.Inspecting).Signal()
                     + HostEvent.Of(source.Panel).Signal()
-                    + HostEvent.Of(readiness).Signal()
+                    + HostEvent.Of(cameras.Ready).Signal()
                     + HostEvent.Of(hosting).Signal())
                 .Within(_ => refreshed)
             from drafted in source.Drafted.Traverse(draft => Drafts(draft, store, live)).As()
@@ -162,7 +160,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                 >> drawing.SwapIO(static _ => s_empty)).Map(unit))
             from published in refreshed
             select hosted.Shown with {
-                Pictures = sampled,
+                Pictures = cameras.Samples,
                 Pointed = new(source.Hovered.ValueIO, HostEvent.Of(source.Hovered).Signal().Feed),
                 Refreshed = mounted.ValueIO.Bind(active => active ? store.Refresh() >> hosted.Shown.Refreshed : hosted.Shown.Presentation),
                 Together = store.Together

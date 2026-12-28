@@ -10,7 +10,7 @@
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
 #include "rhino/sdk.h"
-#include "rhino/views.h"
+#include "rhino/viewport/frames.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -638,6 +638,36 @@ typedef struct rhino_inset {
     rhino_range anchor;
 } rhino_inset;
 
+typedef enum rhino_picture_projection : uint32_t {
+    rhino_picture_projection_matched,
+    rhino_picture_projection_screen,
+    rhino_picture_projection_standing,
+    rhino_picture_projection_worn
+} rhino_picture_projection;
+
+typedef struct rhino_picture {
+    rhino_plane camera;
+    rhino_interval across;
+    rhino_interval up;
+    double depth;
+    double meters_per_unit;
+    rhino_interval crop_across;
+    rhino_interval crop_down;
+    rhino_vector2d edge_from;
+    rhino_vector2d edge_to;
+    double largest_jump;
+    uint32_t width;
+    uint32_t height;
+    uint32_t columns;
+    uint32_t rows;
+    float opacity;
+    float fallback_opacity;
+    rhino_picture_projection projection;
+    bool parallel;
+    bool snaps_to_pixels;
+    uint8_t reserved[2];
+} rhino_picture;
+
 typedef enum rhino_primitive_kind : uint32_t {
     rhino_primitive_kind_geometry,
     rhino_primitive_kind_point,
@@ -651,7 +681,7 @@ typedef enum rhino_primitive_kind : uint32_t {
     rhino_primitive_kind_field,
     rhino_primitive_kind_burst,
     rhino_primitive_kind_inset,
-    rhino_primitive_kind_aperture
+    rhino_primitive_kind_picture
 } rhino_primitive_kind;
 
 typedef union rhino_primitive_data {
@@ -667,7 +697,7 @@ typedef union rhino_primitive_data {
     rhino_field field;
     rhino_burst burst;
     rhino_inset inset;
-    uint64_t aperture;
+    rhino_picture picture;
 } rhino_primitive_data;
 
 typedef struct rhino_primitive {
@@ -914,49 +944,36 @@ typedef struct rhino_display_event {
     const rhino_display_contact* _Nullable contact RHINO_EVENT_DEFAULT;
 } rhino_display_event;
 
+typedef enum rhino_picture_primaries : uint32_t { rhino_picture_primaries_target, rhino_picture_primaries_srgb, rhino_picture_primaries_display_p3 } rhino_picture_primaries;
+
+typedef struct rhino_picture_frame {
+    const void* _Nullable texture;
+    const void* _Nullable depth;
+    rhino_picture_primaries primaries;
+    float headroom;
+    bool linear;
+    uint8_t reserved[7];
+} rhino_picture_frame;
+
+typedef struct rhino_picture_request {
+    const rhino_frame* _Nullable frame;
+    const rhino_frame_pass* _Nullable pass;
+    CRhinoDisplayPipeline* pipeline;
+    rhino_bounding_box area;
+    uint64_t definition;
+    uint32_t part;
+    uint32_t primitive;
+} rhino_picture_request;
+
 typedef struct rhino_display_callbacks {
     rhino_status (*on)(void* _Nullable context, const rhino_display_event* event);
     void (*_Nullable released)(void* _Nullable context);
     void* _Nullable context;
     rhino_status (*_Nullable paint)(void* _Nullable context, uint64_t definition, uint32_t part, uint32_t primitive, uint32_t fill, CRhinoDisplayPipeline* pipeline);
+    rhino_status (*_Nullable picture)(void* _Nullable context, const rhino_picture_request* request, rhino_picture_frame* frame);
 } rhino_display_callbacks;
 
 #undef RHINO_EVENT_DEFAULT
-
-// --- [APERTURES]
-
-typedef enum __attribute__((flag_enum)) rhino_display_aperture_flags : uint32_t {
-    rhino_display_aperture_flags_none = 0U,
-    rhino_display_aperture_flags_world = 1U << 0U,
-    rhino_display_aperture_flags_depth = 1U << 1U
-} rhino_display_aperture_flags;
-
-typedef struct rhino_display_aperture_vertex {
-    rhino_vector2d device;
-    rhino_vector2d source;
-    rhino_point world;
-    double depth;
-    double reciprocal_w;
-} rhino_display_aperture_vertex;
-
-typedef struct rhino_display_aperture {
-    uint64_t part_id;
-    rhino_range vertices;
-    uint32_t part;
-    uint32_t primitive;
-    rhino_display_aperture_flags flags;
-    uint32_t reserved;
-} rhino_display_aperture;
-
-typedef struct rhino_display_apertures {
-    const rhino_display_aperture* _Nullable rows;
-    const rhino_display_aperture_vertex* _Nullable vertices;
-    size_t row_count;
-    size_t vertex_count;
-    uint64_t definition;
-    rhino_pipeline_stage_flags stage;
-    uint32_t reserved;
-} rhino_display_apertures;
 
 #pragma clang diagnostic pop
 
@@ -976,8 +993,6 @@ typedef struct rhino_display_apertures {
 [[gnu::nothrow]] rhino_status rhino_display_list_presentation_read(rhino_session* session, rhino_handle handle, uint32_t document, rhino_uuid viewport, rhino_display_presentation* presentation);
 
 [[gnu::nothrow]] rhino_status rhino_display_list_cancel(rhino_session* session, rhino_handle handle, uint64_t hold);
-
-[[gnu::nothrow]] rhino_status rhino_display_list_apertures_set(rhino_session* session, rhino_handle handle, CRhinoDisplayPipeline* pipeline, const rhino_display_apertures* apertures);
 
 [[gnu::nothrow]] rhino_status rhino_display_list_draw(rhino_session* session, rhino_handle handle, CRhinoDisplayPipeline* pipeline);
 

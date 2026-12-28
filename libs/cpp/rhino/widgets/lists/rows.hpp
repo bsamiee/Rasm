@@ -59,17 +59,12 @@ struct Value;
 
 // --- [ROWS]
 
-struct Aperture_marker {
-    std::uint64_t identity{};
-};
-
 struct Primitive {
     double hatch_pitch{};
     double hatch_angle{};
     rhino_range fill{};
-    std::
-        variant<rhino_geometry_primitive, rhino_place, rhino_sector, rhino_path, rhino_ruler, rhino_shape, rhino_label, rhino_image, rhino_uuid, rhino_field, rhino_burst, rhino_inset, Aperture_marker>
-            shape;
+    std::variant<rhino_geometry_primitive, rhino_place, rhino_sector, rhino_path, rhino_ruler, rhino_shape, rhino_label, rhino_image, rhino_uuid, rhino_field, rhino_burst, rhino_inset, rhino_picture>
+        shape;
     std::shared_ptr<const void> resource{};
 };
 
@@ -97,6 +92,7 @@ struct Part_facts {
     bool locked{};
     bool responsive{};
     bool field{};
+    bool picture{};
 
     auto strokes_on(std::uint32_t copy) const& noexcept [[clang::lifetimebound]] -> std::span<const std::uint32_t> { return copy == 0U ? strokes : repeated; }
 
@@ -157,6 +153,7 @@ struct Rows {
     std::vector<std::uint32_t> owners;
     ankerl::unordered_dense::set<std::uint64_t> programs{};
     std::vector<std::uint32_t> rulers{};
+    std::vector<std::uint32_t> pictures{};
     std::vector<std::uint32_t> ranked{};
     std::vector<std::uint32_t> nearby{};
     std::vector<std::uint32_t> sighted{};

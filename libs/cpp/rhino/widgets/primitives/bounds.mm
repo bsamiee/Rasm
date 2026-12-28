@@ -32,7 +32,10 @@ namespace rhino::widgets {
 auto bounds_of(const Reader& reader, std::uint32_t primitive) -> ON_BoundingBox {
     constexpr auto at = [](const ON_3dPoint& point) static { return ON_BoundingBox{point, point}; };
     return reader.rows().primitives[primitive].shape.visit(Overloaded{
-        [](const Aperture_marker&) static { return ON_BoundingBox::EmptyBoundingBox; },
+        [](const rhino_picture& picture) static {
+            ON_BoundingBox sheet{ON_3dPoint::Origin, ON_3dPoint{1.0, 1.0, 0.0}};
+            return !lies_flat(picture) && sheet.Transform(sheet_of(picture)) ? sheet : ON_BoundingBox::EmptyBoundingBox;
+        },
         [&](const rhino_field& field) { return std::ranges::fold_left(corners_of(field) | std::views::transform(at), ON_BoundingBox::EmptyBoundingBox, united); },
         [&](const rhino_uuid& item) {
             return object_of(document_of(reader.evaluation().view), item).transform([](const CRhinoObject& object) static { return object.BoundingBox(); }).value_or(ON_BoundingBox::EmptyBoundingBox);

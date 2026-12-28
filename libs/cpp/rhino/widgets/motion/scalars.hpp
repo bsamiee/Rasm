@@ -83,7 +83,7 @@ struct Scalar_walk {
 
     auto operator()(const rhino_inset& inset) const -> void { (*this)(inset.center, inset.anchor, inset.zoom, inset.radius, inset.edge, inset.minimum, inset.section, inset.camera_axes); }
 
-    auto operator()(const values::One_of<rhino_geometry_primitive, rhino_shape, rhino_uuid, Aperture_marker> auto&) const -> void {}
+    auto operator()(const values::One_of<rhino_geometry_primitive, rhino_shape, rhino_uuid, rhino_picture> auto&) const -> void {}
 
     auto operator()(const Primitive& primitive) const -> void {
         (*this)(slice(rows_.get().gradients, primitive.fill));

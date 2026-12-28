@@ -244,7 +244,7 @@ auto cache_of(const Reader& reader, const Primitive& row) -> Primitive_cache {
             const auto places = places_of(reader, inset.anchor);
             return Primitive_cache{.anchor = places.empty() ? place_of(reader, inset.center) : places.front()};
         },
-        [](const values::One_of<rhino_uuid, rhino_field, Aperture_marker> auto&) static { return Primitive_cache{}; }
+        [](const values::One_of<rhino_uuid, rhino_field, rhino_picture> auto&) static { return Primitive_cache{}; }
     });
 }
 

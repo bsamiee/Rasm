@@ -69,7 +69,7 @@ auto view_hint(const CRhinoView& view, const auto& request) -> std::optional<uns
 
 auto drawn_on(const Evaluation& held, const CRhinoViewport& port) -> bool {
     return !held.complete && held.viewport == port.RuntimeSerialNumber() && held.view.id == port.ViewportId() && held.view.document == port.DocumentRuntimeSerialNumber()
-           && (!held.apertures.empty() || std::ranges::any_of(held.placements, &Placement::visible));
+           && std::ranges::any_of(held.placements, &Placement::visible);
 }
 
 }

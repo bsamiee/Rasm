@@ -20,7 +20,6 @@
 #include "rhino/widgets/lists.h"
 #include "rhino/widgets/motion/motions.hpp"
 #include "rhino/widgets/motion/rails.hpp"
-#include "rhino/widgets/primitives/apertures.hpp"
 #include "rhino/widgets/primitives/primitives.hpp"
 #include "rhino/widgets/styles/transitions.hpp"
 #include "rhino/widgets/text/candidates.hpp"
@@ -120,7 +119,6 @@ struct Evaluation {
     std::vector<std::optional<Text>> readouts{};
     std::vector<Candidate> candidates{};
     std::vector<Cover> covers{};
-    std::vector<Aperture_batch> apertures{};
     std::vector<ON_3dPoint> points{};
     std::vector<double> components{};
     std::optional<ON_BoundingBox> bounds{};

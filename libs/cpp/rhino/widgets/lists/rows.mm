@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -334,7 +335,7 @@ auto check(const Rows& rows, const rhino_geometry_primitive& geometry) -> std::e
         values::require(geometry.display != rhino_geometry_display_features || (geometry.feature_angle > 0.0 && geometry.feature_angle <= ON_PI), values::Rhino_error::out_of_range));
 }
 
-auto check(const Rows&, const values::One_of<rhino_place, rhino_uuid, Aperture_marker> auto&) -> std::expected<void, values::Rhino_error> { return {}; }
+auto check(const Rows&, const values::One_of<rhino_place, rhino_uuid> auto&) -> std::expected<void, values::Rhino_error> { return {}; }
 
 auto check(const Rows&, const rhino_sector& sector) -> std::expected<void, values::Rhino_error> {
     return values::all(values::plane_of(sector.plane), from_unsigned<&ON_Arrowhead::ArrowTypeFromUnsigned>(sector.start_arrow), from_unsigned<&ON_Arrowhead::ArrowTypeFromUnsigned>(sector.end_arrow));
@@ -346,6 +347,19 @@ auto check(const Rows& rows, const rhino_field& field) -> std::expected<void, va
         values::require(field.program != nullptr && [(__bridge id<MTLFunction>)field.program functionType] == MTLFunctionTypeFragment && std::isfinite(field.right - field.left)
                             && std::isfinite(field.top - field.bottom) && std::islessgreater(field.right, field.left) && std::islessgreater(field.top, field.bottom),
             values::Rhino_error::invalid));
+}
+
+auto check(const Rows&, const rhino_picture& picture) -> std::expected<void, values::Rhino_error> {
+    const auto increases = [](const rhino_interval& interval) static { return ON_Interval{interval.t0, interval.t1}.IsIncreasing(); };
+    const auto shares = [&](const rhino_interval& crop) { return increases(crop) && crop.t0 >= 0.0 && crop.t1 <= 1.0; };
+    const auto finite = [](const rhino_vector2d& at) static { return ON_2dPoint{at.x, at.y}.IsValid(); };
+    return values::all(values::plane_of(picture.camera),
+        values::enumerator_of(picture.projection),
+        values::require(increases(picture.across) && increases(picture.up) && finite_positive(picture.depth) && finite_positive(picture.meters_per_unit) && shares(picture.crop_across)
+                            && shares(picture.crop_down) && finite(picture.edge_from) && finite(picture.edge_to) && picture.width != 0U && picture.height != 0U && picture.columns != 0U
+                            && picture.rows != 0U && picture.columns <= std::numeric_limits<std::uint32_t>::max() / 6U / picture.rows && picture.largest_jump >= 0.0,
+            values::Rhino_error::invalid),
+        values::require(picture.opacity >= 0.0F && picture.opacity <= 1.0F && picture.fallback_opacity >= 0.0F && picture.fallback_opacity <= 1.0F, values::Rhino_error::out_of_range));
 }
 
 auto check(const Rows&, const rhino_burst& burst) -> std::expected<void, values::Rhino_error> {
@@ -505,7 +519,7 @@ auto decode(const rhino_primitive& raw) -> std::expected<Primitive, values::Rhin
             [&](magic_enum::enum_constant<rhino_primitive_kind_field>) { return make(data.field, data.field.program); },
             [&](magic_enum::enum_constant<rhino_primitive_kind_burst>) { return make(data.burst); },
             [&](magic_enum::enum_constant<rhino_primitive_kind_inset>) { return make(data.inset, data.inset.texture); },
-            [&](magic_enum::enum_constant<rhino_primitive_kind_aperture>) { return make(Aperture_marker{.identity = data.aperture}); }
+            [&](magic_enum::enum_constant<rhino_primitive_kind_picture>) { return make(data.picture); }
         });
 }
 

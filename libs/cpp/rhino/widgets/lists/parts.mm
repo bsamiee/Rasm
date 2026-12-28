@@ -147,12 +147,13 @@ auto with_refreshes(Rows rows, const Programs& programs, std::span<const Part_re
     rows.ranked = every | where([&rows](std::uint32_t part) { return rows.parts[part].rank != 0U; });
     rows.defined = {.frames = std::move(order), .presences = every};
     rows.rulers.clear();
+    rows.pictures.clear();
     rows.referencing = false;
     std::ranges::for_each(indices_of(rows.primitives), [&](std::uint32_t index) {
         const auto& primitive = rows.primitives[index];
         const auto& read = primitives[index];
         const auto ruler = as<rhino_ruler>(primitive);
-        const bool build = !is_shape<rhino_uuid, rhino_field, Aperture_marker>(primitive);
+        const bool build = !is_shape<rhino_uuid, rhino_field, rhino_picture>(primitive);
         const bool varying = build && read.varies;
         const auto chosen = [index](bool included) { return included ? std::optional{index} : std::nullopt; };
         rows.defined.primitives.append_range(chosen(build));
@@ -160,6 +161,7 @@ auto with_refreshes(Rows rows, const Programs& programs, std::span<const Part_re
         rows.viewed.primitives.append_range(chosen(varying && (follows(read) || (!read.parts.empty() && turns(rows.owners[index])))));
         rows.sighting.primitives.append_range(chosen(varying && read.sights));
         rows.rulers.append_range(chosen(ruler.has_value()));
+        rows.pictures.append_range(chosen(is_shape<rhino_picture>(primitive)));
         rows.referencing = rows.referencing || is_shape<rhino_uuid>(primitive);
         rows.tracks_pointer = rows.tracks_pointer || is_shape<rhino_field, rhino_inset>(primitive) || (ruler && (ruler->reach > 0.0 || ruler->major_reach > 0.0 || ruler->minor_reach > 0.0));
     });
@@ -220,7 +222,8 @@ auto drawn_of(const Rows& rows, const Programs& programs, const rhino_part& part
             geometry(shape.geometry);
             text(shape.texture);
         },
-        [](const values::One_of<rhino_place, Aperture_marker> auto&) static {},
+        [](const rhino_place&) static {},
+        [&](const rhino_picture& shape) { add(shape.projection); },
         [&](const rhino_sector& shape) {
             form(shape.plane);
             add(shape.start_arrow, shape.end_arrow);
@@ -313,13 +316,13 @@ auto facts_of(const Rows& rows, const Programs& programs, std::uint32_t index, s
         .locked = locked,
         .responsive = input.kind != rhino_input_kind_passive || part.step.count != 0U || part.scroll.count != 0U || part.tooltip.count != 0U || part.secondary.count != 0U
     };
-    const auto drawn = [&](std::uint32_t at) { return !is_shape<Aperture_marker>(rows.primitives[at]); };
-    std::ranges::for_each(indices_of(part.primitives) | std::views::filter(drawn), [&](std::uint32_t at) {
+    std::ranges::for_each(indices_of(part.primitives), [&](std::uint32_t at) {
         const auto& primitive = rows.primitives[at];
         const bool point = is_shape<rhino_place>(primitive);
         (point ? facts.points : facts.strokes).push_back(at);
-        facts.repeated.append_range(!point && !is_shape<rhino_label, rhino_ruler>(primitive) ? std::optional{at} : std::nullopt);
+        facts.repeated.append_range(!point && !is_shape<rhino_label, rhino_ruler, rhino_picture>(primitive) ? std::optional{at} : std::nullopt);
         facts.field = facts.field || is_shape<rhino_field>(primitive);
+        facts.picture = facts.picture || is_shape<rhino_picture>(primitive);
     });
     return facts;
 }
