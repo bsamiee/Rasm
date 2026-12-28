@@ -3,7 +3,7 @@
 from collections.abc import Iterator, Mapping
 import ctypes
 from enum import auto, StrEnum
-from functools import cache, cached_property, partial, reduce
+from functools import cached_property, partial, reduce
 from itertools import chain
 from os.path import relpath
 from pathlib import Path
@@ -11,25 +11,24 @@ import re
 from types import MappingProxyType
 from typing import Self
 
-from expression import Ok, Some
+from expression import Ok
 from expression.extra.result import catch
 import msgspec
 import numpy
 import OpenImageIO
-import PyOpenColorIO
 
 from rasm.bindings.library import Handle
 from rasm.bindings.listing import named
 from rasm.bindings.metal import Texture
-from rasm.rasters.color.processors import space_processor
 from rasm.rasters.files.formats import Storage
-from rasm.rasters.files.images import ImageFile, read_file
+from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
 from rasm.records.files import atomic_write
 from rasm.records.hashes import content_hash, ContentHash, file_hash
 from rasm.textures.materials.library import Device, MaterialLibrary
 from rasm.textures.materials.listing import Control, joined, Part, Plane, Role, SlotKind, Stage, Value
 from rasm.textures.materials.programs import Program
+from rasm.textures.materials.texture_sets import color_config, read_plane
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -408,7 +407,7 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             if plane is not None:
                 return device.picture(image.path, lambda: Ok(plane))
             written = catch(Path.stat, exception=OSError)(path).map_error(partial(Fault.of, Reason.UNREADABLE, path))
-            return written.bind(lambda file: device.picture((path.resolve(), file.st_mtime_ns, file.st_size, image.color), lambda: _pixels(path, color=image.color)))
+            return written.bind(lambda file: device.picture((path.resolve(), file.st_mtime_ns, file.st_size, image.color), lambda: read_plane(path, color=image.color)))
 
         def compiled(device: Device, pictures: tuple[Texture | None, ...], /) -> Outcome[Program]:
             name = "design" if self.substance is None else self.substance.name
@@ -434,7 +433,7 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             lanes = pixels.size // (rows * columns)
             header = OpenImageIO.ImageSpec(columns, rows, lanes, OpenImageIO.FLOAT)
             image = ImageFile(pixels=pixels.reshape(rows, columns, lanes), colorspace="lin_rec709", header=header)
-            stored = Ok(target) if target.is_file() else image.written(target, Storage(), {}, _color_config(), straight=True)
+            stored = Ok(target) if target.is_file() else image.written(target, Storage(), {}, color_config(), straight=True)
             return stored.map(lambda _: (name, f"textures/{name}"))
 
         def rebased(files: tuple[tuple[str, str], ...], /) -> Outcome[Self]:
@@ -529,34 +528,12 @@ def _encoded(value: object, /) -> tuple[bytes, Mapping[str, Plane]]:
     return msgspec.json.encode(value, enc_hook=named), planes
 
 
-# --- [IMAGES]
-
-
 def _between(target: Path, folder: Path, /) -> str:
     """Returns the path to a file from a folder as every machine reads it, whole where they lie on two Windows drives."""
     try:
         return Path(relpath(target, folder)).as_posix()
     except ValueError:
         return target.resolve().as_posix()
-
-
-@cache
-def _color_config() -> PyOpenColorIO.Config:
-    return PyOpenColorIO.Config.CreateFromBuiltinConfig("cg-config-latest")
-
-
-def _pixels(path: Path, /, *, color: bool) -> Outcome[Plane]:
-    """Reads an image as a plane, converted to linear Rec.709 where it holds a color and as stored where it holds data."""
-    config = _color_config()
-
-    def converted(image: ImageFile, /) -> Outcome[Plane]:
-        return space_processor(config, image.colorspace, "lin_rec709").map(lambda cpu: image.transformed(cpu, "lin_rec709", straight=True).pixels)
-
-    if not color:
-        return read_file(path, config, colorspace=Some(PyOpenColorIO.ROLE_DATA)).map(lambda image: image.pixels)
-    options = OpenImageIO.ImageSpec()
-    options.attribute("oiio:UnassociatedAlpha", 1)
-    return read_file(path, config, options=Some(options)).bind(converted)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
