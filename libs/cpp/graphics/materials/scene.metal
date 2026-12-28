@@ -907,7 +907,6 @@ struct Scene {
         tracer.assume_curve_basis(metal::raytracing::curve_basis::catmull_rom);
         tracer.assume_curve_type(metal::raytracing::curve_type::round);
         tracer.accept_any_intersection(payload.shadows);
-        tracer.set_geometry_multiplier(0U);
         const auto met = tracer.intersect({origin, direction, 0.0F, reach}, shapes, *openings, tables, payload);
         const bool strand = met.type == metal::raytracing::intersection_type::curve;
         const bool raised = met.type == metal::raytracing::intersection_type::bounding_box;

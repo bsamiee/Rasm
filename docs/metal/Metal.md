@@ -309,7 +309,7 @@ struct Coverage {
 - Mark a triangle opaque when its whole interpolant clears the threshold, and leave out one that never reaches it
 - `intersector` returns the accepted hit, and `intersection_query` hands each candidate to the caller, which commits it
 - Writes to a `[[payload]]` survive a rejected candidate, so read shading state from the committed result
-- With `intersection_function_buffer`, `set_base_id` picks the ray kind and `set_geometry_multiplier` the entries per geometry, from 4 bits each
+- With `intersection_function_buffer`, `set_base_id` picks the ray kind and `set_geometry_multiplier` the entries per geometry, from 4 bits each. For [one function per geometry](https://developer.apple.com/videos/play/wwdc2025/211/?time=1165), keep the default multiplier of one. Materials uses offset zero for triangles and one for relief boxes. Shadow and camera rays share the same entries
 - `user_data` hands every function one pointer to records indexed by `[[geometry_id]]`, or by `[[function_id]]` where entries share geometry
 - Compact surviving rays, group them by material where order is free, and scatter results to the original ray
 

@@ -708,7 +708,7 @@ h2, h3 { break-after: avoid; }
 <li>Mark a triangle opaque when its whole interpolant clears the threshold, and leave out one that never reaches it</li>
 <li><code>intersector</code> returns the accepted hit, and <code>intersection_query</code> hands each candidate to the caller, which commits it</li>
 <li>Writes to a <code>[[payload]]</code> survive a rejected candidate, so read shading state from the committed result</li>
-<li>With <code>intersection_function_buffer</code>, <code>set_base_id</code> picks the ray kind and <code>set_geometry_multiplier</code> the entries per geometry, from 4 bits each</li>
+<li>With <code>intersection_function_buffer</code>, <code>set_base_id</code> picks the ray kind and <code>set_geometry_multiplier</code> the entries per geometry, from 4 bits each. For <a href="https://developer.apple.com/videos/play/wwdc2025/211/?time=1165">one function per geometry</a>, keep the default multiplier of one. Materials uses offset zero for triangles and one for relief boxes. Shadow and camera rays share the same entries</li>
 <li><code>user_data</code> hands every function one pointer to records indexed by <code>[[geometry_id]]</code>, or by <code>[[function_id]]</code> where entries share geometry</li>
 <li>Compact surviving rays, group them by material where order is free, and scatter results to the original ray</li>
 </ul>
