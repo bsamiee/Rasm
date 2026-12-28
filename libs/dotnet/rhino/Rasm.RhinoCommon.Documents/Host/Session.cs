@@ -562,6 +562,11 @@ public static class Session {
             false => SwitchedAsync(work, environment),
         });
 
+        public IO<T> OffMainThread => IO.liftVAsync(environment => RhinoApp.IsOnMainThread switch {
+            true => new ValueTask<T>(Task.Run(() => work.RunAsync(environment).AsTask(), environment.Token)),
+            false => work.RunAsync(environment),
+        });
+
         public IO<T> Scoped(Option<EnvIO> scope = default) => IO.liftVAsync(environment => work.RunAsync((scope || ResolvePrimary().Map(static bound => bound.Scope)).IfNone(environment)));
 
         internal IO<T> Blocking
