@@ -38,7 +38,7 @@
             "ground": "plain",
             "hairs": { "base": "jute", "strands": { "length": 0.0065, "length_spread": 0.5, "width": 5e-5, "curvature_spread": 160.0, "density": 0.03, "density_spread": 3.0 } },
             "distortion": 0.00024,
-            "distortion_reach": 0.014,
+            "distortion_reach": [0.014, 0.014],
             "seed": 1,
             "source": "Fitted to the CC0 scan Hessian 380 of Poly Haven: pitches of 1.55 and 1.42 mm, yarns 0.7 to 1.5 mm wide that differ more from one another than along themselves, loose fibers 5 to 9 mm long and under 0.07 mm wide"
         },
@@ -49,7 +49,7 @@
             "ground": "plain",
             "hairs": "cotton",
             "distortion": 0.00012,
-            "distortion_reach": 0.02,
+            "distortion_reach": [0.02, 0.02],
             "seed": 1
         },
         "canvas": {
@@ -59,7 +59,7 @@
             "ground": "plain",
             "hairs": "cotton",
             "distortion": 0.0001,
-            "distortion_reach": 0.02,
+            "distortion_reach": [0.02, 0.02],
             "seed": 1
         },
         "poplin": {
@@ -113,7 +113,7 @@
             "ground": "plain",
             "hairs": { "base": "cotton", "strands": { "density": 0.02 } },
             "distortion": 0.0002,
-            "distortion_reach": 0.05,
+            "distortion_reach": [0.05, 0.05],
             "seed": 1
         },
         "patola": {
@@ -123,10 +123,10 @@
             "weft": { "yarn": { "base": "patola", "diameter": 0.00038, "dyeing": { "bundle": 9 } }, "pitch": 0.00045, "crimp": 0.5, "compression": 0.35, "bloom": 0.2 },
             "ground": "plain",
             "distortion": 0.0002,
-            "distortion_reach": 0.05,
+            "distortion_reach": [0.05, 0.05],
             "seed": 1
         },
-        "organza": { "warp": { "yarn": "organza", "pitch": 0.00025, "crimp": 0.5, "compression": 0.1 }, "weft": { "yarn": "organza", "pitch": 0.00028, "crimp": 0.5, "compression": 0.1 }, "ground": "plain", "distortion": 0.0001, "distortion_reach": 0.02, "seed": 1 },
+        "organza": { "warp": { "yarn": "organza", "pitch": 0.00025, "crimp": 0.5, "compression": 0.1 }, "weft": { "yarn": "organza", "pitch": 0.00028, "crimp": 0.5, "compression": 0.1 }, "ground": "plain", "distortion": 0.0001, "distortion_reach": [0.02, 0.02], "seed": 1 },
         "leno": {
             "source": "Cotton leno of 11 ends and 4 picks a cm in yarn of Ne 10 in three plies (four-warp leno study, researchgate.net/publication/387725114, read in extract). Spacing within a pair is an estimate",
             "synonyms": ["gauze weave", "cross weave"],
@@ -136,7 +136,7 @@
             "ground": { "base": "squared", "columns": 2, "squares": ["x.", "x."] },
             "hairs": { "base": "cotton", "strands": { "density": 0.01 } },
             "distortion": 0.0001,
-            "distortion_reach": 0.03,
+            "distortion_reach": [0.03, 0.03],
             "seed": 1
         },
         "denim": {
@@ -147,7 +147,7 @@
             "hairs": { "base": "cotton", "strands": { "length": 0.001, "width": 1.4e-5, "depth": 7e-6, "density": 0.006 }, "color": { "sections": [{ "color": [0.3, 0.32, 0.36] }] }, "paling": 0.12, "lift": 0.0001, "fuzz": 0.05, "lie": 0.6 },
             "rise": 0.04,
             "distortion": 0.0001,
-            "distortion_reach": 0.02,
+            "distortion_reach": [0.02, 0.02],
             "seed": 1
         },
         "denim_2_1": {
@@ -186,10 +186,10 @@
             "hairs": "wool",
             "dyes": [{ "name": "white", "color": [0.62, 0.59, 0.52] }, { "name": "black", "color": [0.018, 0.016, 0.017] }],
             "distortion": 0.0003,
-            "distortion_reach": 0.02,
+            "distortion_reach": [0.02, 0.02],
             "seed": 1
         },
-        "donegal": { "warp": { "yarn": "flecked_wool", "pitch": 0.00105, "crimp": 0.5, "compression": 0.3 }, "weft": { "yarn": "flecked_wool", "pitch": 0.00115, "crimp": 0.5, "compression": 0.3 }, "ground": "plain", "hairs": "wool", "distortion": 0.0002, "distortion_reach": 0.02, "seed": 1 },
+        "donegal": { "warp": { "yarn": "flecked_wool", "pitch": 0.00105, "crimp": 0.5, "compression": 0.3 }, "weft": { "yarn": "flecked_wool", "pitch": 0.00115, "crimp": 0.5, "compression": 0.3 }, "ground": "plain", "hairs": "wool", "distortion": 0.0002, "distortion_reach": [0.02, 0.02], "seed": 1 },
         "royal_stewart": {
             "source": "Runs of the Scottish Register of Tartans, no. 3958, at a quarter of their count",
             "warp": "worsted",
@@ -390,7 +390,7 @@
             "rise": 0.6,
             "lean": -0.8,
             "distortion": 0.00012,
-            "distortion_reach": 0.018,
+            "distortion_reach": [0.018, 0.018],
             "seed": 1
         },
         "waffle_towel": {
@@ -402,7 +402,7 @@
             "hairs": { "base": "cotton", "strands": { "density": 0.03 } },
             "rise": 0.4,
             "distortion": 0.0002,
-            "distortion_reach": 0.02,
+            "distortion_reach": [0.02, 0.02],
             "seed": 2,
             "lean": 0.8
         },
