@@ -7,8 +7,11 @@ module ImagingLayout {
     exclude header "analysis/sorting.hpp"
     exclude header "analysis/stripes.hpp"
     exclude header "analysis/structure_tensor.hpp"
+    exclude header "filters/blur.hpp"
     exclude header "filters/distance_transform.hpp"
     exclude header "filters/downsampling.hpp"
+    exclude header "masks/selection.hpp"
     exclude header "painting/hatching.hpp"
+    exclude header "print/scanning.hpp"
     export *
 }
