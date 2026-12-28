@@ -2,8 +2,8 @@
 #include "graphics/materials/forming.h"
 #include "ice.h"
 #include "impact.h"
+#include "pane.h"
 #include "photovoltaic.h"
-#include "sheet.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

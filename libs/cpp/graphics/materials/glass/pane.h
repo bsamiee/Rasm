@@ -334,7 +334,8 @@ inline auto material_glass::spacings() const -> metal::array<Pattern_steps, 3> {
         const float reach = 4.0F * net.ways.first[0].pitch;
         const Dual<2> dragged = material_roughness{.amplitude = stray, .wavelength = reach, .hurst = 2.0F, .ductility = 1.0F}(held.stock, net.seed);
         const Interlacing_sample seen = net(held.stock.moved(float3(1.0F, 1.0F, 0.0F), dragged), held.period);
-        const auto wire = with<&metal_surface_properties::anisotropy>(material_constituent{.color = color, .metalness = 1.0F, .roughness = roughness}.surface(held.surface), seen.heading * -anisotropy);
+        const auto wire =
+            with<&metal_surface_properties::anisotropy>(material_constituent{.color = color, .metalness = 1.0F, .roughness = roughness}.surface(held.surface), seen.heading * -anisotropy);
         return behind_glass(held, depth, wire, seen.area, material_glass_constituent_wire);
     };
     return net.ways.count > 0U ? meshed() : held;
