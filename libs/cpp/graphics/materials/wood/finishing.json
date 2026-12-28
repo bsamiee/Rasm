@@ -16,7 +16,7 @@
             "synonyms": ["torn out", "planed against the grain"],
             "source": "Camber of a smoothing iron, 0.002 inch: Popular Woodworking, Coarse, Medium and Fine, over the 1.5 inches of it that cut. Depth of the splits under a cap iron set back is estimated",
             "base": "planed",
-            "tools": [{ "cut": { "flank": 1.0, "feed": 0.038, "nose": 3.0, "stroke": 0.9, "lift": 3e-5, "stray": 0.4, "runout": 3e-5 }, "share": 1.0, "removal": 0.0002, "bridging": 0.2 }],
+            "tools": [{ "cut": { "flank": 1.0, "feed": 0.038, "nose": 3.55, "stroke": 0.9, "lift": 3e-5, "stray": 0.4, "runout": 3e-5 }, "share": 1.0, "removal": 0.0002, "bridging": 0.2 }],
             "tears": { "depth": -0.00008 },
             "clean_angle": 0.12,
             "seed": 42
