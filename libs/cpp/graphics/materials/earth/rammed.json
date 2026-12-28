@@ -89,7 +89,7 @@
             "polish": 0.1
         },
         "sleeved": { "base": "ochre", "ties": "sleeved" },
-        "repaired": { "base": "ochre", "ties": { "plug": { "base": "ochre_soil", "relief": -0.004 }, "plugged": 0.95 }, "settlement": "settlement" },
+        "repaired": { "base": "ochre", "ties": { "plug": { "base": "ochre_soil" }, "plug_rise": -0.004, "plugged": 0.95 }, "settlement": "settlement" },
         "calcified": { "base": "repaired", "settlement": { "filling": "banded_calcite" } },
         "cement_stabilized": {
             "base": "ochre",

@@ -28,13 +28,16 @@ typedef struct material_glass_color {
 ROWS(material_glass_color);
 
 typedef struct material_came {
-    material_constituent metal MEANING("Lead, zinc, brass or copper foil, its relief the rise of its crown above the glass");
-    material_constituent solder MEANING("Solder at a crossing, its relief the rise of the blob above the crown");
-    material_constituent cement MEANING("Cement brushed under the leaf, its relief the height it stands on the glass");
+    material_constituent metal MEANING("Lead, zinc, brass or copper foil");
+    material_constituent solder MEANING("Solder at a crossing");
+    material_constituent cement MEANING("Cement brushed under the leaf");
     float width PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Breadth of the leaf over both pieces, 0 for no came") USUAL(0.003F, 0.0127F);
     float fullness PARAMETER(parameter_unit_one, 0.1F, 64.0F, "Exponent of its section: 2 round, more flatter") USUAL(2.0F, 12.0F);
+    float crown PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Rise of the middle of the leaf above the glass") USUAL(0.0008F, 0.002F);
     float blob PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Radius of the solder at a crossing, 0 for none") USUAL(0.003F, 0.012F);
+    float swell PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Rise of that solder above the crown") USUAL(0.0F, 0.0015F);
     float smear PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Breadth of the cement that shows beside the leaf") USUAL(0.0F, 0.002F);
+    float fillet PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Height that cement stands on the glass") USUAL(0.0F, 0.0005F);
 #ifdef __METAL_VERSION__
     auto over(const Surface_state piece, const Surface_state unit, const float heart) const -> Surface_state;
 #endif
@@ -100,14 +103,14 @@ typedef struct ROLE(substance, 1.0F) material_glazing {
         const Dual<2> away = 0.5F * heart - unit.edge;
         const Dual<2> crossing = length(0.5F * heart - unit.corner.across.field(), 0.5F * heart - unit.corner.along.field());
         const Dual<2> soldered = blob > 0.0F ? coverage(crossing - blob) * unit.corner.visibility : Dual<2>();
-        const Dual<2> risen = blob > 0.0F ? mound<2>(crossing, 0.6F * blob, pixel) * (solder.relief * unit.corner.visibility) : Dual<2>();
-        const Dual<2> top = unit.bed + power_cap(away * (2.0F / width), fullness, false) * metal.relief + risen;
+        const Dual<2> risen = blob > 0.0F ? mound<2>(crossing, 0.6F * blob, pixel) * (swell * unit.corner.visibility) : Dual<2>();
+        const Dual<2> top = unit.bed + power_cap(away * (2.0F / width), fullness, false) * crown + risen;
         const auto face = phase_mixed(metal.surface(), solder.surface(), soldered.value);
         const Surface_state leaf =
             unit.with<&Surface_state::stock, &Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::constituent, &Surface_state::element, &Surface_state::part>(
                 unit.site, face, top, top, soldered.value > 0.5F ? uint(material_glass_constituent_solder) : uint(material_glass_constituent_came), 0U, 0U);
         const Dual<2> brushed = smear > 0.0F ? coverage(away - 0.5F * width - smear) : Dual<2>();
-        const Surface_state cemented = piece.replaced(cement.surface(beneath(piece.surface, float3(1.0F))), brushed, material_glass_constituent_filler).raised(brushed * cement.relief);
+        const Surface_state cemented = piece.replaced(cement.surface(beneath(piece.surface, float3(1.0F))), brushed, material_glass_constituent_filler).raised(brushed * fillet);
         return covered(cemented, leaf, coverage(blob > 0.0F ? min(away - 0.5F * width, crossing - blob) : away - 0.5F * width)).with<&Surface_state::edge, &Surface_state::gap_depth>(unit.edge, 0.0F);
     };
     return width > 0.0F ? leaded() : piece;
@@ -158,7 +161,7 @@ typedef struct ROLE(substance, 1.0F) material_glazing {
     };
     const Surface_state piece = inner && fog.coverage > 0.0F ? fogged() : framed;
     const auto bedded = [&] {
-        const Surface_state sealed = joint.bedded(unit).with<&Surface_state::surface, &Surface_state::constituent>(filler.surface(), uint(material_glass_constituent_filler)).raised(filler.relief);
+        const Surface_state sealed = joint.bedded(unit).with<&Surface_state::surface, &Surface_state::constituent>(filler.surface(), uint(material_glass_constituent_filler));
         return pointed(piece, sealed);
     };
     const float2 gaps(units.joint);

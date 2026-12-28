@@ -181,7 +181,7 @@ inline auto material_spots::crest() const -> float { return share > 0.0F ? metal
 
 // --- [MATRIX]
 
-inline auto material_matrix::crest() const -> float { return body.relief + farthest_deviation * relief * (1.0F - skin) + sand.crest() + grit.crest(); }
+inline auto material_matrix::crest() const -> float { return farthest_deviation * relief * (1.0F - skin) + sand.crest() + grit.crest(); }
 
 [[gnu::always_inline]] inline auto material_matrix::formed(const Surface_state held, const Matrix_face face) const -> Particle_bed {
     const Surface_location at = held.stock;
@@ -197,7 +197,7 @@ inline auto material_matrix::crest() const -> float { return body.relief + farth
         const Dual<2> amplitude = face.standing * (relief * (1.0F - skin * (1.0F - rubbed)));
         const Surface_state laid = held.with<&Surface_state::surface, &Surface_state::pores, &Surface_state::moisture, &Surface_state::hardness, &Surface_state::wear>(
                                            dry, porosity * face.openness, max(held.moisture.field(), moisture), body.hardness > 0.0F ? Dual<2>(body.hardness) : held.hardness, rubbed.value)
-                                       .raised(body.relief + bands.support * amplitude);
+                                       .raised(bands.support * amplitude);
         const Surface_state spotted = laid.with<&Surface_state::height, &Surface_state::coat>(Dual<2>(), laid.coat - laid.height) >> sand >> grit;
         return {
             .state = spotted.with<&Surface_state::height, &Surface_state::coat>(laid.height, laid.coat),

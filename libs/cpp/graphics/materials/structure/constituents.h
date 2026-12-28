@@ -34,7 +34,6 @@ typedef struct material_constituent {
     float metalness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the constituent that conducts");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of its own face at the finest polish it takes");
     float hardness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mohs over 10, 0 keeping the hardness of the surface beneath") USUAL(0.15F, 0.75F);
-    float relief PARAMETER(parameter_unit_meter, -0.1F, 0.1F, "Height it stands above its host, negative where it is lost");
 #ifdef __METAL_VERSION__
     static auto of(const metal_surface_properties surface) -> material_constituent;
 
@@ -53,7 +52,7 @@ typedef struct material_constituent {
 #endif
 } material_constituent;
 
-static_assert(sizeof(material_constituent) == 92U && alignof(material_constituent) == 4U);
+static_assert(sizeof(material_constituent) == 88U && alignof(material_constituent) == 4U);
 
 #ifdef __METAL_VERSION__
 
@@ -66,7 +65,7 @@ struct Constituent_mixture {
     float3 absorbed = 0.0F;
     float3 turned = 0.0F;
     float forward = 0.0F;
-    float4 bulk MEANING("Index, dispersion, metalness and relief") = 0.0F;
+    float3 bulk MEANING("Index, dispersion and metalness") = 0.0F;
     float variance MEANING("Fourth power of roughness") = 0.0F;
     float2 firm MEANING("Hardness, and the share that states one") = 0.0F;
     float share MEANING("Settled at a segregation of 0 the parts lie finer than light travels, at 1 as patches that each send their own light back") = 0.0F;
@@ -156,7 +155,7 @@ inline auto material_constituent::transmitted(const float distance) const -> flo
         .absorbed = absorbed + amount * float3(body.absorption),
         .turned = turned + scattered,
         .forward = forward + body.asymmetry * metal::dot(scattered, float3(1.0F)),
-        .bulk = bulk + amount * float4(body.ior, body.dispersion, body.metalness, body.relief),
+        .bulk = bulk + amount * float3(body.ior, body.dispersion, body.metalness),
         .variance = variance + amount * roughness_variance(body.roughness),
         .firm = firm + (body.hardness > 0.0F ? amount : 0.0F) * float2(body.hardness, 1.0F),
         .share = share + amount
@@ -170,7 +169,7 @@ inline auto material_constituent::transmitted(const float distance) const -> flo
     const float3 scattered = scale * turned;
     const float3 whole = taken + scattered;
     const float asymmetry = safe_div(forward, metal::dot(turned, float3(1.0F)));
-    const float4 mean = scale * bulk;
+    const float3 mean = scale * bulk;
     const auto between = [&](const float3 fine, const float3 apart) { return even ? fine : metal::mix(fine, apart, segregation); };
     return {
         .color = between(shading::Scattering_body{whole, safe_div(scattered, whole), asymmetry}.color(), scale * returned),
@@ -182,8 +181,7 @@ inline auto material_constituent::transmitted(const float distance) const -> flo
         .dispersion = mean.y,
         .metalness = mean.z,
         .roughness = variance_roughness(scale * variance),
-        .hardness = safe_div(firm.x, firm.y),
-        .relief = mean.w
+        .hardness = safe_div(firm.x, firm.y)
     };
 }
 

@@ -24,10 +24,11 @@ enum { material_nail_rows = 8 };
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(finish, 1.0F) material_nailing {
-    material_constituent head MEANING("Metal or rust of a head, its relief the height it stands above the board, below 0 where it was punched in");
+    material_constituent head MEANING("Metal or rust of a head");
     float pitch PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between the studs, battens or joists behind the boards, 0 for no nails") USUAL(0.3F, 0.7F);
     float inset PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance from the edge of a board to a head, one row down the middle of boards no wider than two of it") USUAL(0.015F, 0.05F);
     float radius PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Radius of a head") USUAL(0.001F, 0.006F);
+    float rise PARAMETER(parameter_unit_meter, -0.02F, 0.02F, "Height a head stands above the board, below 0 where it was punched in") USUAL(-0.003F, 0.002F);
     float stray PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Farthest a head was driven beside its place") USUAL(0.0F, 0.01F);
     packed_float3 stain COLOR("Color of wood full of its iron: blue-black where tannin holds it, rust brown in wood without");
     float strength PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Iron the wood beside a head holds once the stain is full, 1 for as much as that color shows, 0 for a head that never rusts")
@@ -103,7 +104,7 @@ struct Nail_marks {
         const Surface_state stained = redyed(held, [&](const Band_spectrum own) { return own + black * iron.value; });
         return stained.replaced(head.surface(stained.surface), marks.cover, held.constituent + 1U)
             .with<&Surface_state::hardness>(mix(held.hardness, head.hardness, marks.cover))
-            .raised(marks.cover * head.relief);
+            .raised(marks.cover * rise);
     };
     return pitch > 0.0F && present(half_extent) ? driven() : held;
 }

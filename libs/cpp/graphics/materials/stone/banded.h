@@ -26,6 +26,7 @@ enum {
 
 typedef struct material_banded_mineral {
     material_constituent body MEANING("Substance it is");
+    float rise PARAMETER(parameter_unit_meter, -0.01F, 0.01F, "Height it stands above the others on a worn face") USUAL(-0.0002F, 0.0002F);
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mean share of the volume it takes, the first mineral taking what the others leave");
     float swing PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Stops its concentration changes by between patches of a layer, minerals of one sign gathering together") USUAL(-3.0F, 3.0F);
     material_variation beds MEANING("Change of its concentration from bed to bed");
@@ -219,8 +220,9 @@ static inline auto roughness_power(const float roughness) -> float {
 }
 
 static inline auto mix_minerals(const material_banded_mineral* const minerals, const Rock_texture rock, const float segregation) -> material_constituent {
-    const auto mixture = fold(Steps<material_banded_minerals>(), Constituent_mixture{}, [&](const uint index, const Constituent_mixture held) { return held.joined(minerals[index].body, rock.parts[index]); });
-    return with<&material_constituent::relief>(mixture.settled(segregation), rock.rise.value);
+    const auto mixture =
+        fold(Steps<material_banded_minerals>(), Constituent_mixture{}, [&](const uint index, const Constituent_mixture held) { return held.joined(minerals[index].body, rock.parts[index]); });
+    return mixture.settled(segregation);
 }
 
 struct Mineral_fraction {
@@ -528,7 +530,7 @@ inline auto material_banded::sectioned(const Surface_state held, const float ope
     const Layer_grading bedded = Layer_grading::of(minerals[1].beds, minerals[2].beds, minerals[3].beds, porosity.beds);
     const Layer_grading laminated = Layer_grading::of(minerals[1].laminae, minerals[2].laminae, minerals[3].laminae, porosity.laminae);
     const float3 shares(minerals[1].share, minerals[2].share, minerals[3].share);
-    const float4 levels = lanes_of<material_banded_minerals, float>([&](const int index) { return minerals[index].body.relief; });
+    const float4 levels = lanes_of<material_banded_minerals, float>([&](const int index) { return minerals[index].rise; });
     const float4 stops = M_LN2_F * float4(minerals[1].swing, minerals[2].swing, minerals[3].swing, porosity.swing);
     const Steps<material_mottling_octaves> patches(mottling.wavelength > 0.0F ? mottling.octaves : 0U);
     const float patch_power = noise_deviation * noise_deviation * octave_weight(patches, mottling.roughness * mottling.roughness);
@@ -633,9 +635,7 @@ inline auto material_banded::operator()(const Surface_state held) const -> Surfa
 
 inline auto material_filling::operator()(const Surface_state held) const -> Surface_state {
     const Dual<2> share = held.pores * opacity;
-    const material_constituent filler{
-        .color = color, .free_path = held.surface.subsurface_radius.rgb * held.surface.subsurface.a, .ior = held.surface.ior, .roughness = roughness
-    };
+    const material_constituent filler{.color = color, .free_path = held.surface.subsurface_radius.rgb * held.surface.subsurface.a, .ior = held.surface.ior, .roughness = roughness};
     const auto level = [&] {
         const Surface_state filled = held.replaced(filler.surface(held.surface), share, held.constituent).with<&Surface_state::pores>(held.pores * (1.0F - opacity));
         return held.height.value < -sag ? planed(filled, 1.0F - opacity, -sag * opacity) : filled;

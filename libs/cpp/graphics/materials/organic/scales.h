@@ -153,7 +153,7 @@ inline auto material_scaled_skin::operator()(const Surface_state held) const -> 
         const auto plated = plate.surface(held.surface);
         const auto horn = hazed(with<&metal_surface_properties::base, &metal_surface_properties::subsurface>(plated, float4(tone, 1.0F), float4(tone, plated.subsurface.a)), haze, haze_spread);
         const auto polished = scale.ground.value > 0.0F && core.stated() ? phase_mixed(horn, core.surface(held.surface), scale.ground.value) : horn;
-        const Dual<2> relief = mix(plate.relief, hinge.relief, scale.bare) + scale.height + ((ridge + sense - lined.depth) * scale.face - cleft * slit) * scale.seen;
+        const Dual<2> relief = scale.height + ((ridge + sense - lined.depth) * scale.face - cleft * slit) * scale.seen;
         const float flexed = metal::max(flexing * scale.openness.value, wrinkles.strain * lined.openness.value * scale.face.value * scale.seen.value);
         const float2 rearward = safe_normalize(metric_relief(held.site, skin.along).slope);
         return held.raised(relief)
@@ -166,7 +166,7 @@ inline auto material_scaled_skin::operator()(const Surface_state held) const -> 
                 held.constituent + uint(scale.bare.value > 0.5F),
                 held.displacement + scale.hung * rearward);
     };
-    return scales.laid() ? scaled() : held.raised(plate.relief).with<&Surface_state::surface>(plate.surface(held.surface));
+    return scales.laid() ? scaled() : held.with<&Surface_state::surface>(plate.surface(held.surface));
 }
 
 #endif

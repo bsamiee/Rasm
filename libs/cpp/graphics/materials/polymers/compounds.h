@@ -91,9 +91,7 @@ static inline auto uneven(const Surface_location at, const float patch, const fl
             &metal_surface_properties::coat_darkening>(bed, float4(1.0F), body.index(), body.roughness, float2(0.0F), 1.0F);
         return held.with<&Surface_state::surface, &Surface_state::glint_density, &Surface_state::glint_roughness>(sealed, flake.share / (flake.size * flake.size), flake.roughness);
     };
-    return (flake.share > 0.0F ? flaked() : held.with<&Surface_state::surface>(face))
-        .with<&Surface_state::conductor, &Surface_state::hardness>(Band_spectrum(), body.resistance(held.hardness))
-        .raised(body.relief);
+    return (flake.share > 0.0F ? flaked() : held.with<&Surface_state::surface>(face)).with<&Surface_state::conductor, &Surface_state::hardness>(Band_spectrum(), body.resistance(held.hardness));
 }
 
 #endif
