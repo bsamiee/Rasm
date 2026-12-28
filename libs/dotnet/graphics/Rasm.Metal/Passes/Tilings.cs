@@ -188,8 +188,8 @@ internal static class Tilings {
 
     [Description("What a whole page is printed from, by the role each table has: the character and the ink of each cell, and the cells with the contours they stop at where they stand on rows")]
     private static Seq<(imaging_glyph_role Role, Picture Table)> Tables(Tiling.Typeset page, Picture sheet, float aspect, PixelExtent extent) {
-        Seq<imaging_glyph_role> roles = [imaging_glyph_role.choices, imaging_glyph_role.inks, .. page.Lined ? Seq(imaging_glyph_role.cells) : [],
-            .. page.Lined && (page.Lead.Outlines.IsSome || page.Page.Course.Contrast > 0f) ? Seq(imaging_glyph_role.contours) : []];
+        Seq<imaging_glyph_role> roles = [imaging_glyph_role.choices, imaging_glyph_role.inks, .. page.RequiresCellLayout ? Seq(imaging_glyph_role.cells) : [],
+            .. page.RequiresCellLayout && (page.Lead.Outlines.IsSome || page.Page.Course.Contrast > 0f) ? Seq(imaging_glyph_role.contours) : []];
         KernelRun run = Stated(page, sheet, aspect, roles).Run(extent, page.Lead.Motion.IsSome ? None : Some(Reliefs.Version(Parameters(page, aspect))), roles.Map(static KernelOutput (_) => new KernelOutput.Picture()));
         return roles.Map((role, index) => (role, run.Values(index, whole: role is imaging_glyph_role.cells))).Strict();
     }
