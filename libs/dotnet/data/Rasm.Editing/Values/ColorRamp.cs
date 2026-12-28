@@ -196,7 +196,7 @@ public closed record ColorRamp {
 public sealed record RampStop(Unicolour Color, Fraction At);
 
 [Description("A color as linear red, green, blue and alpha in the default configuration, whatever its own is")]
-public sealed class UnicolourJson : JsonConverter<Unicolour> {
+internal sealed class UnicolourJson : JsonConverter<Unicolour> {
     public override Unicolour Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
         => JsonSerializer.Deserialize<double[]>(ref reader, options) is [var red, var green, var blue, var alpha]
             ? new Unicolour(ColourSpace.RgbLinear, red, green, blue, alpha)

@@ -4,7 +4,6 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.Storage.Serialization;
@@ -103,7 +102,7 @@ file sealed class LightPowerJson : JsonConverter<LightPower> {
 
 public static class RhinoJson {
     public static JsonSerializerOptions Options { get; } = new JsonSerializerOptions(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver())) {
-        Converters = { new ColorJson(), new UnicolourJson(), new LengthUnitJson(), new GeoCoordinateJson(), new LightColorJson(), new LightPowerJson() },
+        Converters = { new ColorJson(), new LengthUnitJson(), new GeoCoordinateJson(), new LightColorJson(), new LightPowerJson() },
     }.WithCases();
 
     public static JsonTypeInfo<T> Info<T>() => (JsonTypeInfo<T>)Options.GetTypeInfo(typeof(T));

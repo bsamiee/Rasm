@@ -8,6 +8,7 @@ using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.FileIO;
 using Rhino.Runtime;
@@ -42,21 +43,6 @@ file sealed class ObjectJson(int rhinoVersion) : JsonConverter<CommonObject> {
             .IfFail(static error => throw new JsonException(error.Message, error.ToException())));
 }
 
-file sealed class OptionJson<T> : JsonConverter<Option<T>> {
-    public override Option<T> Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
-        => reader.TokenType is JsonTokenType.Null ? None : Optional(JsonSerializer.Deserialize<T>(ref reader, options));
-
-    public override void Write(Utf8JsonWriter writer, Option<T> value, JsonSerializerOptions options)
-        => value.Match(Some: held => JsonSerializer.Serialize(writer, held, options), None: writer.WriteNullValue);
-}
-
-file sealed class OptionJson : JsonConverterFactory {
-    public override bool CanConvert(Type typeToConvert) => typeToConvert.IsConstructedGenericType && typeToConvert.GetGenericTypeDefinition() == typeof(Option<>);
-
-    public override JsonConverter? CreateConverter(Type typeToConvert, JsonSerializerOptions options)
-        => (JsonConverter?)Activator.CreateInstance(typeof(OptionJson<>).MakeGenericType(typeToConvert.GenericTypeArguments));
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ComputeJson {
@@ -77,8 +63,8 @@ internal static class ComputeJson {
             PropertyNameCaseInsensitive = true,
             RespectNullableAnnotations = true,
             RespectRequiredConstructorParameters = true,
-            TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { KeepSettable } },
-            Converters = { new NumberJson(), new ArchiveJson(), new ObjectJson(version), new OptionJson() },
+            TypeInfoResolver = JsonTypeInfoResolver.Combine(LanguageExtJson.Instance, new DefaultJsonTypeInfoResolver { Modifiers = { KeepSettable } }),
+            Converters = { new NumberJson(), new ArchiveJson(), new ObjectJson(version) },
         });
 
     private static void KeepSettable(JsonTypeInfo info) {

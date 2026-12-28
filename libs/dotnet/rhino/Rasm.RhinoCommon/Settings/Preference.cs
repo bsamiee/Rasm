@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -52,12 +53,17 @@ public sealed class Preference<T> where T : notnull {
     private readonly Option<IO<Unit>> _reset;
 
     internal Preference(IO<T> read, Func<T, IO<Unit>> write, HostEvent<Unit> signal, Option<T> fallback = default, Option<IO<Unit>> reset = default,
-        Option<Func<T, T, bool>> same = default) {
+        Option<Func<T, T, bool>> same = default, Option<IO<Seq<(Key Setting, Error Reason)>>> refused = default) {
         (Read, Store, Signal, _same) = (read, write, signal, same.IfNone(static () => Preference.Same));
+        Refused = refused.IfNone(static () => IO.pure(Seq<(Key Setting, Error Reason)>()));
         _reset = reset || fallback.Map(value => Write(value));
     }
 
     public IO<T> Read { get; }
+
+    [Description("The stored values this version cannot read or holds outside their limits, each with its reason. Read has the default in their place")]
+    public IO<Seq<(Key Setting, Error Reason)>> Refused { get; }
+
     internal Func<T, IO<Unit>> Store { get; }
 
     public IO<Unit> Reset => _reset.IfNone(static () => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, typeof(Preference<T>))));
@@ -69,7 +75,7 @@ public sealed class Preference<T> where T : notnull {
             commit => Read.Bind(held => IO.lift(commit.Change(held)).Bind(next => Swap(held, next))).Map(unit));
 
     public Preference<TOut> Map<TOut>(Func<T, TOut> to, Func<TOut, T> from) where TOut : notnull
-        => new(Read.Map(to), value => Write(from(value)), Signal, reset: _reset);
+        => new(Read.Map(to), value => Write(from(value)), Signal, reset: _reset, refused: Some(Refused));
 
     public IO<Unit> Changed(Func<T, IO<Unit>> react) => Signal.Within(_ => Read.Bind(react));
 
@@ -136,7 +142,8 @@ public static class Preference {
             opened.Bind(static held => held.Read),
             value => opened.Bind(held => held.Store(value)),
             new HostEvent<Unit>(named.Identifier, deliver => opened.Bind(held => held.Signal.Subscribe(deliver))),
-            reset: Some(opened.Bind(static held => held.Reset)));
+            reset: Some(opened.Bind(static held => held.Reset)),
+            refused: Some(opened.Bind(static held => held.Refused)));
     }
 
     public static Preference<T> Of<T>(
@@ -148,7 +155,8 @@ public static class Preference {
             IO.lift(() => Valid(fallback)).Bind(_ => stored.Read).Map(found => found.Filter(value => rule.ForAll(accept => accept(value))).IfNone(fallback)),
             value => IO.lift(() => Valid(value)).Bind(_ => stored.Store(Some(value))),
             stored.Signal,
-            fallback: Some(fallback));
+            fallback: Some(fallback),
+            refused: Some(stored.Refused));
     }
 
     public static Preference<Option<T>> Stored<T>(PreferenceSource source, Key key) where T : notnull => Open<T>(source, key.Identifier, None, None);
@@ -157,10 +165,13 @@ public static class Preference {
         Seq<Member<TState>> members = properties
             .Choose(property => property.Open(new Opener<TState>(source, property, fallback))).Strict();
         return new(
-            members.FoldM(fallback, static (state, member) => member.Recall(state)),
+            members.FoldM(fallback, static (state, member) => member.Recall(state) | @catch(static error => !error.IsCancellation, _ => IO.pure(state))),
             state => Swap(members.Map(member => member.Keep(state))).Map(unit),
             Monoid.combine(members.Map(static member => member.Changed)),
-            fallback: Some(fallback));
+            fallback: Some(fallback),
+            refused: Some(Calls.Each(members.Map(member => member.Recall(fallback).Map(static _ => Seq<(Key Setting, Error Reason)>())
+                | @catch(static error => !error.IsCancellation, error => IO.pure(Seq((Setting: member.Key, Reason: error))))))
+                .Map(static refused => refused.Flatten().Strict())));
     }
 
     public static Preference<T> Of<T>(IO<T> read, Func<T, IO<Unit>> write, Option<HostEvent<Unit>> changed = default, Option<Func<T, T, bool>> same = default) where T : notnull
@@ -196,14 +207,22 @@ public static class Preference {
             _ => Conversions.Same(prior, value),
         };
 
-    internal static Fin<T> Decoded<T>(string name, Option<T> fallback, string text, Seq<Func<JsonNode, Fin<JsonNode>>> migrations = default) where T : notnull
-        => fallback.IsNone && migrations.IsEmpty
-            ? RhinoJson.Decoded<T>(name, text)
-            : RhinoJson.Decoded(name, () => JsonNode.Parse(text))
-                .Bind(node => migrations.FoldM(node, static (current, step) => step(current)).As())
-                .Bind(node => fallback.Match(
-                    Some: rest => ValueSet.Recalled(name, rest, node),
-                    None: () => RhinoJson.Decoded(name, () => node.Deserialize<T>(RhinoJson.Options))));
+    internal static Fin<(T State, Seq<(Key Setting, Error Reason)> Refused)> Decoded<T>(
+        string name, Option<T> fallback, string text, Seq<Func<JsonNode, Fin<JsonNode>>> migrations = default) where T : notnull
+        => Migrated(name, text, migrations).Bind(node => fallback.Match(
+            Some: rest => from read in RhinoJson.Decoded(name, () => RhinoJson.Options.Restored(node, rest))
+                          from held in read.Refused.Find(static row => row.Setting is Key.Path { Segments.IsEmpty: true }).Match<Fin<Unit>>(
+                              Some: row => Fault.Of(RhinoReason.Unreadable, name, inner: row.Reason), None: static () => unit)
+                          select (read.State, read.Refused),
+            None: () => RhinoJson.Decoded(name, () => node.Deserialize<T>(RhinoJson.Options)).Map(static held => (State: held, Refused: Seq<(Key Setting, Error Reason)>()))));
+
+    [Description("A value as text, beside the names of a newer version in the text it takes the place of")]
+    internal static string Encoded<T>(string name, T held, Option<string> stored, Seq<Func<JsonNode, Fin<JsonNode>>> migrations = default) where T : notnull
+        => RhinoJson.Options.Stored(held, stored.Bind(text => Migrated(name, text, migrations).ToOption())
+            .Map(node => RhinoJson.Options.Restored(node, held).Unknown).IfNone(static () => []))?.ToJsonString(RhinoJson.Options) ?? "null";
+
+    private static Fin<JsonNode> Migrated(string name, string text, Seq<Func<JsonNode, Fin<JsonNode>>> migrations)
+        => RhinoJson.Decoded(name, () => JsonNode.Parse(text)).Bind(node => migrations.FoldM(node, static (current, step) => step(current)).As());
 
     // --- [STORES]
 
@@ -220,14 +239,22 @@ public static class Preference {
             Func<string, Preference<Option<string>>> open => Decoding(open(name)),
         };
 
-        Preference<Option<T>> Decoding(Preference<Option<string>> text)
-            => new(
-                text.Read.Bind(held => IO.lift(held.Traverse(stored => Decoded(name, fallback, stored, migrations)).As())),
-                value => text.Store(value.Filter(held => !fallback.Exists(rest => Same(rest, held))).Map(static held => JsonSerializer.Serialize(held, RhinoJson.Options))),
-                text.Signal);
+        Preference<Option<T>> Decoding(Preference<Option<string>> text) {
+            IO<Option<(T State, Seq<(Key Setting, Error Reason)> Refused)>> read =
+                text.Read.Bind(held => IO.lift(held.Traverse(stored => Decoded(name, fallback, stored, migrations)).As()));
+            return new(
+                read.Map(static held => held.Map(static found => found.State)),
+                value => text.Read.Bind(stored => text.Store(
+                    from held in value
+                    let kept = Encoded(name, held, stored, migrations)
+                    where !fallback.Exists(rest => Same(rest, held)) || !string.Equals(kept, Encoded(name, held, None), StringComparison.Ordinal)
+                    select kept)),
+                text.Signal,
+                refused: Some(read.Map(static held => held.Map(static found => found.Refused).IfNone([]))));
+        }
     }
 
-    private sealed record Member<TState>(Func<TState, IO<TState>> Recall, Func<TState, IO<IO<Unit>>> Keep, HostEvent<Unit> Changed);
+    private sealed record Member<TState>(Key Key, Func<TState, IO<TState>> Recall, Func<TState, IO<IO<Unit>>> Keep, HostEvent<Unit> Changed);
 
     private sealed record Opener<TState>(PreferenceSource Source, Property<TState> Property, TState Fallback) : IShapeReader<Option<Member<TState>>> where TState : notnull {
         public Option<Member<TState>> Read<T>() where T : notnull
@@ -236,6 +263,7 @@ public static class Preference {
                from rest in typed.Read(Fallback)
                let stored = Of(Source, typed.Key, rest)
                select new Member<TState>(
+                   typed.Key,
                    state => stored.Read.Bind(value => IO.lift(write(state, value))),
                    state => typed.Read(state).Match(Some: stored.Swap, None: static () => IO.pure(unitIO)),
                    stored.Signal);
