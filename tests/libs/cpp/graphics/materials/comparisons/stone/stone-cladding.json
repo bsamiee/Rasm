@@ -5,11 +5,11 @@
         "width": 2.5,
         "source": "Width estimated in the reference study",
         "formed": [
-            { "stage": "material_units", "base": "coursed_rubble", "size": [0.308, 0.13], "joint": [0.009, 0.009], "crown": "split_courses" },
-            { "stage": "material_rock", "base": "sandstone", "minerals": { "quartz": { "body": { "color": [0.144, 0.132, 0.123] } } } },
-            { "stage": "material_dressing", "base": "split", "breaking": { "amplitude": 0.0032, "wavelength": 0.26 } },
+            { "stage": "material_units", "base": "ashlar", "size": [0.336, 0.13], "joint": [0.009, 0.009], "crown": { "base": "split_courses", "rise": [0.002, 0.002] }, "edge": { "base": "hammer_dressed", "width": 0.008, "depth": 0.004 } },
+            { "stage": "material_rock", "base": "sandstone", "minerals": { "quartz": { "body": { "color": [0.066, 0.068, 0.075] } } }, "layering": { "attitude": { "lean": 1.38 }, "laminae": { "thickness": 0.0016 } }, "veils": { "size": 0.014, "stretch": 1.7, "contrast": 0.77, "hurst": 0.41 } },
+            { "stage": "material_dressing", "base": "split", "breaking": { "amplitude": 0.0016, "wavelength": 0.128, "hurst": 0.53 }, "splitting": 0.047, "bruising": 0.186 },
             { "stage": "material_shade_variation", "base": "slight" },
-            { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.18, 0.165, 0.14] } } }, "joint": { "recess": 0.012 } }
+            { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.027, 0.026, 0.026] } } }, "joint": { "recess": 0.006 } }
         ]
     },
     {
@@ -18,11 +18,11 @@
         "width": 2,
         "source": "Width estimated in the reference study",
         "formed": [
-            { "stage": "material_units", "base": "ashlar", "size": [0.392, 0.192], "joint": [0.008, 0.008] },
-            { "stage": "material_rock", "base": "sandstone", "minerals": { "quartz": { "body": { "color": [0.386, 0.278, 0.172] } } } },
+            { "stage": "material_units", "base": "ashlar", "size": [0.392, 0.192], "joint": [0.004, 0.004], "edge": "square" },
+            { "stage": "material_rock", "base": "sandstone", "minerals": { "quartz": { "body": { "color": [0.297, 0.213, 0.131] } } }, "layering": { "attitude": { "lean": 1.38 }, "laminae": { "thickness": 0.0016 } }, "veils": { "size": 0.014, "stretch": 1.7, "contrast": 0.77, "hurst": 0.41 } },
             { "stage": "material_dressing", "base": "frame_sawn" },
-            { "stage": "material_shade_variation", "base": "slight" },
-            { "stage": "material_pointing", "base": "sanded", "mortar": { "matrix": { "body": { "color": [0.257, 0.216, 0.174] } } }, "joint": { "recess": 0.008 } }
+            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.17, 0.183, 0.195] } } },
+            { "stage": "material_pointing", "base": "sanded", "mortar": { "matrix": { "body": { "color": [0.257, 0.216, 0.174] } } }, "joint": { "recess": 0.002 } }
         ]
     },
     {
@@ -31,11 +31,11 @@
         "width": 2,
         "source": "Width estimated in the reference study",
         "formed": [
-            { "stage": "material_units", "base": "random_ashlar", "size": [0.369, 0.173], "joint": [0.009, 0.009], "edge": "worn" },
-            { "stage": "material_rock", "base": "sandstone", "minerals": { "quartz": { "body": { "color": [0.351, 0.207, 0.091] } } } },
-            { "stage": "material_dressing", "base": "split", "breaking": { "amplitude": 0.0018, "wavelength": 0.21 } },
-            { "stage": "material_rind", "base": "patina", "tint": [1.14, 0.89, 0.61] },
-            { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.32, 0.267, 0.195] } } }, "joint": { "recess": 0.006 } }
+            { "stage": "material_units", "base": "ashlar", "size": [0.392, 0.215], "joint": [0.005, 0.005], "edge": { "base": "worn", "depth": 0.002, "width": 0.006 } },
+            { "stage": "material_rock", "base": "sandstone", "minerals": { "quartz": { "body": { "color": [0.351, 0.207, 0.091] } } }, "layering": { "attitude": { "lean": 1.38 }, "laminae": { "thickness": 0.0016 } }, "veils": { "size": 0.014, "stretch": 1.7, "contrast": 0.77, "hurst": 0.41 } },
+            { "stage": "material_dressing", "base": "split", "breaking": { "amplitude": 0.00062, "wavelength": 0.11, "hurst": 0.53 }, "splitting": 0.047, "bruising": 0.186 },
+            { "stage": "material_rind", "base": "patina", "tint": [0.75, 0.68, 0.63] },
+            { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.142, 0.091, 0.048] } } }, "joint": { "recess": 0.0017 } }
         ]
     }
 ]
