@@ -7,6 +7,43 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+private struct StageTime: Sendable {
+    var shift = 0.0
+    var turn: Int? = nil
+    var paced: (@Sendable (Double) -> Double)? = nil
+
+    func stage(at screen: Double) -> Double { paced?(screen) ?? screen }
+
+    func landing(on tick: Double, by clock: SimulationClock, until screen: Double) -> Double {
+        switch isPlain(at: tick, by: clock) {
+        case true: tick
+        case false: clock.tick(reaching: stage(at: around(tick + 1, by: clock, until: screen).before) - shift)
+        }
+    }
+
+    func screen(reaching tick: Double, by clock: SimulationClock, until screen: Double) -> Double {
+        switch isPlain(at: tick, by: clock) {
+        case true: tick / clock.stepsPerSecond + shift
+        case false: around(tick, by: clock, until: screen).after
+        }
+    }
+
+    private func isPlain(at tick: Double, by clock: SimulationClock) -> Bool { stage(at: tick / clock.stepsPerSecond + shift) == tick / clock.stepsPerSecond + shift }
+
+    private func around(_ tick: Double, by clock: SimulationClock, until screen: Double) -> (before: Double, after: Double) {
+        func isReached(at time: Double) -> Bool { clock.tick(reaching: stage(at: time) - shift) >= tick }
+        return switch (isReached(at: 0), isReached(at: screen)) {
+        case (true, _): (0, 0)
+        case (false, false): (screen, screen)
+        case (false, true):
+            (0..<64).reduce((before: 0, after: screen)) { span, _ in
+                let middle = 0.5 * (span.before + span.after)
+                return isReached(at: middle) ? (span.before, middle) : (middle, span.after)
+            }
+        }
+    }
+}
+
 public final class ComputeEffectSession: Sendable {
     fileprivate final class Progress: Sendable {
         struct Origin: Sendable {
@@ -17,7 +54,7 @@ public final class ComputeEffectSession: Sendable {
 
         private struct Position {
             var timeline: SimulationClock.Timeline
-            var missed: Double?
+            var missed: ClosedRange<Double>?
             var time = 0.0
             var frame = -Double.infinity
         }
@@ -26,9 +63,17 @@ public final class ComputeEffectSession: Sendable {
             var submitted: Position
             var recorded: Position
             var origin: Origin?
-            var loop: (turn: Int, shift: Double)?
+            var stage = StageTime()
             var clock = SimulationClock()
             var taken = 0
+            var forgets = false
+            var sought: Sought?
+        }
+
+        private struct Sought {
+            let target: Double
+            let held: Double
+            let first: Double
         }
 
         private let reached: Mutex<Reached>
@@ -43,7 +88,7 @@ public final class ComputeEffectSession: Sendable {
         }
 
         func begin(
-            at time: Double, of frame: Double, by clock: SimulationClock, in loop: (turn: Int, shift: Double)?, isRecorded: Bool
+            at time: Double, of frame: Double, by clock: SimulationClock, on stage: StageTime, isRecorded: Bool
         ) -> (timeline: SimulationClock.Timeline, origin: Origin?, back: Double?, owed: Double, taken: Int, isStill: Bool) {
             reached.withLock { held in
                 let before = isRecorded ? held.recorded : held.submitted
@@ -51,7 +96,7 @@ public final class ComputeEffectSession: Sendable {
                 held.recorded.time = isRecorded ? max(before.time, time) : time
                 held.recorded.frame = frame
                 held.taken = isRecorded ? held.taken : 0
-                (held.clock, held.loop) = (clock, loop)
+                (held.clock, held.stage) = (clock, stage)
                 let owed = held.submitted.timeline.owed(at: held.submitted.time, by: clock)
                 return (before.timeline, before.timeline.last == nil ? held.origin : nil, frame < before.frame ? frame : nil, owed, held.taken, !isRecorded && frame == before.frame)
             }
@@ -60,9 +105,9 @@ public final class ComputeEffectSession: Sendable {
         func record(_ timeline: SimulationClock.Timeline, taking step: SimulationStep? = nil, missesInput: Bool = false) {
             reached.withLock { held in
                 let last = timeline.last?.time ?? 0
-                let missed = held.recorded.missed ?? (missesInput ? last : nil)
+                let missed = held.recorded.missed.flatMap { missed in missed.lowerBound <= last ? missed.clamped(to: 0...last) : nil }
                 held.recorded.timeline = timeline
-                held.recorded.missed = missed.flatMap { missed in missed <= last ? missed : nil }
+                held.recorded.missed = missesInput ? (missed?.lowerBound ?? last)...last : missed
                 held.taken += step.map { step in step.index > 0 ? 1 : 0 } ?? 0
             }
         }
@@ -74,16 +119,38 @@ public final class ComputeEffectSession: Sendable {
             }
         }
 
-        func isExact(at time: Double) -> Bool { reached.withLock { held in held.recorded.timeline.isExact(at: time, by: held.clock, missing: held.recorded.missed) } }
+        func isExact(at time: Double, from first: Double?) -> Bool {
+            reached.withLock { held in held.recorded.timeline.isExact(at: time, by: held.clock, missing: held.recorded.missed, from: first) }
+        }
 
         var isBehind: Bool { reached.withLock { held in held.submitted.timeline.owed(at: held.submitted.time, by: held.clock) > 0 } }
 
-        func next(before time: Double, from turn: Int?) -> Double? {
+        func first(toward screen: Double, by clock: SimulationClock, on stage: StageTime, remembering memory: SimulationMemory) -> Double {
+            let target = clock.tick(reaching: stage.stage(at: screen) - stage.shift)
+            func landing(_ tick: Double) -> Double { stage.landing(on: tick, by: clock, until: screen) }
+            let (known, held) = reached.withLock { state in
+                (state.sought.flatMap { sought in sought.target == target ? sought : nil }, state.recorded.timeline.whole(before: target, by: clock, missing: state.recorded.missed, landing: landing))
+            }
+            switch known {
+            case let known? where known.held <= held: return known.first
+            case .some, nil:
+                let found = memory.first(for: target, after: held, by: clock)
+                let first = found > held || found == 0 ? landing(found) : found
+                reached.withLock { state in (state.sought, state.forgets) = (Sought(target: target, held: held, first: first), memory.pictures != nil) }
+                return first
+            }
+        }
+
+        func next(before screen: Double, looping seconds: Double?) -> Double? {
             reached.withLock { held in
-                let shift = held.loop?.shift ?? 0
-                let isNeeded = held.loop.map { loop in loop.turn >= turn ?? loop.turn } ?? true
-                let next = held.submitted.timeline.next(before: time - shift, by: held.clock, isBack: time - shift < held.submitted.frame, missing: held.submitted.missed)
-                return isNeeded ? next.map { next in next + shift } : nil
+                let (stage, clock) = (held.stage, held.clock)
+                let time = stage.stage(at: screen)
+                let isNeeded = stage.turn.map { turn in Double(turn) >= seconds.map { seconds in (time / seconds).rounded(.down) } ?? 0 } ?? true
+                let known = held.sought.flatMap { sought in sought.target == clock.tick(reaching: time - stage.shift) ? sought.first : nil }
+                let next = held.submitted.timeline.next(
+                    before: time - stage.shift, by: clock, isBack: time - stage.shift < held.submitted.frame, missing: held.submitted.missed, from: known ?? (held.forgets ? nil : 0),
+                    landing: { tick in stage.landing(on: tick, by: clock, until: screen) })
+                return isNeeded ? next.map { tick in stage.screen(reaching: tick, by: clock, until: screen) } : nil
             }
         }
     }
@@ -185,6 +252,7 @@ public final class ComputeEffectSession: Sendable {
         var evolved: [(scope: [ConcurrencyExtras.AnyHashableSendable], progress: Progress)] = []
         var needsFrame = false
         var frame: Double?
+        var sought: Double?
         var missesInput = false
 
         var residentRoots: [ObjectIdentifier: any MTLAllocation] {
@@ -228,26 +296,34 @@ public final class ComputeEffectSession: Sendable {
     public let device: any MTLDevice
     private let storage: Storage
     private let path: [ConcurrencyExtras.AnyHashableSendable]
-    private let loop: (turn: Int, shift: Double)?
+    private let stage: StageTime
 
-    private var scope: [ConcurrencyExtras.AnyHashableSendable] { path + (loop.map { loop in [ConcurrencyExtras.AnyHashableSendable(LoopSide(isOdd: !loop.turn.isMultiple(of: 2)))] } ?? []) }
+    private var scope: [ConcurrencyExtras.AnyHashableSendable] { path + (stage.turn.map { turn in [ConcurrencyExtras.AnyHashableSendable(LoopSide(isOdd: !turn.isMultiple(of: 2)))] } ?? []) }
 
     public convenience init(device: any MTLDevice) { self.init(device: device, storage: Storage(ring: nil)) }
 
     public convenience init(ring: FrameRing) { self.init(device: ring.device, storage: Storage(ring: ring)) }
 
-    private init(device: any MTLDevice, storage: Storage, path: [ConcurrencyExtras.AnyHashableSendable] = [], loop: (turn: Int, shift: Double)? = nil) {
+    private init(device: any MTLDevice, storage: Storage, path: [ConcurrencyExtras.AnyHashableSendable] = [], stage: StageTime = StageTime()) {
         self.device = device
         self.storage = storage
         self.path = path
-        self.loop = loop
+        self.stage = stage
     }
 
-    public func instance(_ id: some Hashable & Sendable) -> ComputeEffectSession { ComputeEffectSession(device: device, storage: storage, path: path + [ConcurrencyExtras.AnyHashableSendable(id)], loop: loop) }
+    public func instance(_ id: some Hashable & Sendable) -> ComputeEffectSession {
+        ComputeEffectSession(device: device, storage: storage, path: path + [ConcurrencyExtras.AnyHashableSendable(id)], stage: stage)
+    }
 
-    public var shared: ComputeEffectSession { ComputeEffectSession(device: device, storage: storage, loop: loop) }
+    public var shared: ComputeEffectSession { ComputeEffectSession(device: device, storage: storage, stage: stage) }
 
-    internal func apart(_ turn: Int, by shift: Double) -> ComputeEffectSession { ComputeEffectSession(device: device, storage: storage, path: path, loop: (turn, shift)) }
+    internal func apart(_ turn: Int, by shift: Double) -> ComputeEffectSession {
+        ComputeEffectSession(device: device, storage: storage, path: path, stage: StageTime(shift: shift, turn: turn, paced: stage.paced))
+    }
+
+    internal func paced(_ pace: @escaping @Sendable (Double) -> Double) -> ComputeEffectSession {
+        ComputeEffectSession(device: device, storage: storage, path: path, stage: StageTime(shift: stage.shift, turn: stage.turn, paced: { [stage] time in pace(stage.stage(at: time)) }))
+    }
 
     public var isResident: Bool {
         get { storage.held.withLock(\.isResident) }
@@ -338,13 +414,17 @@ public final class ComputeEffectSession: Sendable {
 
     public func evolve<each Key: Hashable & Sendable, State: Sendable>(
         _ owner: Any.Type, for key: (repeat each Key), over extent: [Int] = [], keeping parts: [Int] = [], clock: SimulationClock, to time: Double, retakes: Bool = false,
-        into graph: inout PassGraph, make: (Allocator) throws(RenderingError) -> State, step: (State, SimulationStep, inout PassGraph) throws(RenderingError) -> Void
+        decidedBy pictures: (@Sendable (SimulationStep) -> Int?)? = nil, into graph: inout PassGraph, make: (Allocator) throws(RenderingError) -> State, step: (State, SimulationStep, inout PassGraph) throws(RenderingError) -> Void,
+        waiting: (State, SimulationStep, inout PassGraph) throws(RenderingError) -> Void = { _, _, _ in }
     ) throws(RenderingError) -> (state: State, last: SimulationStep, share: Double) {
         try RenderingError.require(clock.isValid && time.isFinite, .parameters)
         let identity = Self.signature(of: repeat each key)
         let slot = ResourceSlot(scope: scope, effect: ObjectIdentifier(owner))
         let revision = graph.historyRevision
-        let (prior, history, frame) = storage.held.withLock { state in (state.revision == revision ? state.resources[slot]?.value as? Evolution<State> : nil, state.history, state.frame) }
+        let (prior, history, frame, sought) = storage.held.withLock { state in
+            (state.revision == revision ? state.resources[slot]?.value as? Evolution<State> : nil, state.history, state.frame, state.sought)
+        }
+        let memory = SimulationMemory(pictures: pictures)
         let earlier = prior.flatMap { prior in prior.identity == identity && !prior.memory.isEmpty ? prior.progress.origin(in: prior.memory, over: prior.extent) : nil }
         let evolution = try resources(of: owner, for: (identity, extent, parts, history), in: graph) { allocator throws(RenderingError) -> Evolution<State> in
             allocator.earlier = earlier.flatMap { earlier in earlier.extent == extent ? earlier.memory : nil } ?? []
@@ -362,7 +442,7 @@ public final class ComputeEffectSession: Sendable {
         let progress = evolution.progress
         let isRecorded = graph.isPrepared(progress)
         let isFirst = !graph.isPrepared(storage)
-        let turn = progress.begin(at: time, of: frame ?? time, by: clock, in: loop, isRecorded: isRecorded)
+        let turn = progress.begin(at: time, of: frame ?? time, by: clock, on: stage, isRecorded: isRecorded)
         storage.held.withLock { state in
             state.evolved = (isFirst ? [] : state.evolved) + (isRecorded ? [] : [(scope: scope, progress: progress)])
             state.frame = frame ?? time
@@ -377,8 +457,11 @@ public final class ComputeEffectSession: Sendable {
             return turn.timeline.reaching(origin.last)
         } ?? turn.timeline
         progress.record(start, missesInput: turn.origin != nil)
-        let steps = start.moves(to: time, by: clock, back: turn.back, owing: turn.owed, taken: turn.taken)
-        let again = steps.isEmpty && retakes && turn.isStill ? start.last.map { last in [(move: SimulationClock.Timeline.Move.take(last), timeline: start)] } : nil
+        let first = sought.map { screen in progress.first(toward: screen, by: clock, on: stage, remembering: memory) }
+        let steps = start.moves(to: time, by: clock, back: turn.back, owing: turn.owed, taken: turn.taken, remembering: memory, seeking: first)
+        let waits = steps.isEmpty && first != nil && !progress.isExact(at: time, from: first)
+        try waits ? waiting(evolution.state, clock.step(at: clock.tick(reaching: time)), &graph) : ()
+        let again = steps.isEmpty && !waits && retakes && turn.isStill ? start.last.map { last in [(move: SimulationClock.Timeline.Move.take(last), timeline: start)] } : nil
         let moves = again ?? steps
         _ = try moves.map { move, timeline throws(RenderingError) in
             switch move {
@@ -394,7 +477,7 @@ public final class ComputeEffectSession: Sendable {
             }
         }
         let reached = moves.last?.timeline ?? start
-        let isExact = progress.isExact(at: time)
+        let isExact = progress.isExact(at: time, from: first)
         storage.held.withLock { state in state.missesInput = state.missesInput || !isExact }
         return (evolution.state, reached.last ?? SimulationStep(index: 0, time: time, seconds: 0), reached.share(at: time, by: clock))
     }
@@ -436,10 +519,13 @@ public final class ComputeEffectSession: Sendable {
 
     public var isBehind: Bool { evolved.contains(where: \.isBehind) }
 
-    public func nextStep(before time: Double, from turn: Int? = nil) -> Double? { evolved.compactMap { progress in progress.next(before: time, from: turn) }.min() }
+    public func nextStep(before time: Double, looping seconds: Double? = nil) -> Double? { evolved.compactMap { progress in progress.next(before: time, looping: seconds) }.min() }
 
     @discardableResult public func render<Value, Failure: Error>(_ frame: EffectFrame, _ submit: (EffectFrame) async throws(Failure) -> Value) async throws(Failure) -> Value {
-        let first = nextStep(before: frame.context.time, from: frame.context.turn) ?? frame.context.time
+        let time = frame.context.time
+        let outer = storage.held.withLock { state in exchange(&state.sought, with: time) }
+        defer { storage.held.withLock { state in state.sought = outer } }
+        let first = nextStep(before: time, looping: frame.context.loop) ?? time
         var shown = (time: first, value: try await submit(frame.at(first)))
         while let next = try await following(shown.time, to: frame, submit) { shown = next }
         return shown.value
@@ -448,7 +534,7 @@ public final class ComputeEffectSession: Sendable {
     private func following<Value, Failure: Error>(
         _ shown: Double, to frame: EffectFrame, _ submit: (EffectFrame) async throws(Failure) -> Value
     ) async throws(Failure) -> (time: Double, value: Value)? {
-        switch nextStep(before: frame.context.time, from: frame.context.turn) ?? (shown == frame.context.time ? nil : frame.context.time) {
+        switch nextStep(before: frame.context.time, looping: frame.context.loop) ?? (shown == frame.context.time ? nil : frame.context.time) {
         case let time?: (time, try await submit(frame.at(time)))
         case nil: nil
         }

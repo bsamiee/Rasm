@@ -30,7 +30,7 @@ internal import ShadingLayout
             case nil: return [.plan(try painting.plan(of: input, reading: pictures, along: drawings, wet: depth, left: medium, into: [.shown: output]))]
             case let motion?:
                 let drawn = try textures.streamed(Self.self, for: input.pixelFormat, like: input, by: clock, reading: [motion.drawn].compactMap(\.self), in: frame, into: &graph) {
-                    step, picture, stream, read throws(RenderingError) in
+                    step, picture, stream, read, _ throws(RenderingError) in
                     let moved = motion.read(read.first, over: input)
                     return try painting.plan(
                         of: input, reading: pictures.merging([.motion: moved.picture]) { _, motion in motion }, along: drawings, wet: depth, left: medium, moving: moved.field ?? motion_field(),

@@ -62,7 +62,7 @@ internal import simd
         switch pictures[.motion] {
         case nil: return [.plan(try plan(.first, output, nil))]
         case .some:
-            let drawn = try textures.streamed(owner, for: key, like: input, by: clock, in: frame, into: &graph) { step, picture, stream, _ throws(RenderingError) in try plan(step, picture, stream) }
+            let drawn = try textures.streamed(owner, for: key, like: input, by: clock, in: frame, into: &graph) { step, picture, stream, _, _ throws(RenderingError) in try plan(step, picture, stream) }
             return try ImagePresentation.copy(drawn.picture, into: output)
         }
     }

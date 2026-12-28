@@ -16,6 +16,8 @@ public struct DrivenEffect<Base: DrawnEffect>: DrawnEffect {
     public var withoutFlashes: Self { Self(base: base.withoutFlashes, control: control, record: record) }
     public var withoutTransparency: Self { Self(base: base.withoutTransparency, control: control, record: record) }
 
+    public func sourceTime(at time: Double) -> Double { base.sourceTime(at: time) }
+
     public func draw(in frame: EffectFrame) -> EffectDraw { base.draw(in: frame).driven(by: control, of: record) }
 
     public func draws(in frame: EffectFrame) -> [EffectDraw] {

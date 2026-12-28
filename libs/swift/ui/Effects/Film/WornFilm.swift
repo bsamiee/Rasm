@@ -108,7 +108,9 @@ extension WornFilm {
         return running + (stop.map { stop in running > Double(stop.start) ? Double(stop.length) : 0 } ?? 0)
     }
 
-    public func sceneTime(at time: Double) -> Double { sceneTime(of: index(at: time)) }
+    public func sceneTime(at time: Double) -> Double { pace.speed > 0 ? sceneTime(of: index(at: time)) : time - (stop?.stood(at: time) ?? 0) }
+
+    public func sourceTime(at time: Double) -> Double { pace.direction * sceneTime(at: time) }
 
     private func sceneTime(of index: Int32) -> Double { pace.speed > 0 ? Double(index) / pace.speed - start : 0 }
 

@@ -92,6 +92,8 @@ extension EffectPass {
 extension Limited: ComputeEffect where Base: ComputeEffect {
     public var appliesLimit: Bool { base.appliesLimit }
 
+    public func sourceTime(at time: Double) -> Double { base.sourceTime(at: time) }
+
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         let limit = limit.within(textures.limit)

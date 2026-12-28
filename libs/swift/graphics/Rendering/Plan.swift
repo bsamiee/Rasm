@@ -175,9 +175,18 @@ extension Pass {
             }
         }
 
+        private func requested(keeping pairs: UInt64) -> scheduling_request {
+            scheduling_request(width: UInt32(clamping: size.x), height: UInt32(clamping: size.y), kept: pairs, held: reading.keys.bits, wanted: making.union(writing.keys).bits)
+        }
+
+        public var decidingPictures: Int? {
+            get throws(RenderingError) {
+                try unsafe PlanStorage().answered(requested(keeping: .max), by: ask).read { stated in unsafe stated.earlier == 0 ? nil : Int(stated.earlier) }
+            }
+        }
+
         func asked(following pairs: [UInt32: Stream.Pair]) throws(RenderingError) -> PlanStorage {
-            var request = scheduling_request(
-                width: UInt32(clamping: size.x), height: UInt32(clamping: size.y), kept: pairs.filter { $1.held != nil }.keys.bits, held: reading.keys.bits, wanted: making.union(writing.keys).bits)
+            var request = requested(keeping: pairs.filter { $1.held != nil }.keys.bits)
             let first = try unsafe PlanStorage().answered(request, by: ask)
             let lost = first.resources.filter { stated in stated.source == .previous && pairs[stated.pair]?.holds(stated) != true }.map(\.pair).bits
             switch lost {
