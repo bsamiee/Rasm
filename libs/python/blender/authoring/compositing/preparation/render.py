@@ -50,7 +50,7 @@ from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT, effect_cur
 from rasm.render.execution.render import FrameFinished, listening, render, render_scope, RenderCall, rendered_as
 from rasm.render.execution.replay import engined, PassSource, replaying, ScenePasses
 from rasm.render.files.written import Written
-from rasm.render.resolution.overscan import render_rasters, stated_rasters
+from rasm.render.resolution.framing import render_rasters, stated_rasters
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

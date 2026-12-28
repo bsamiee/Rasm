@@ -215,7 +215,7 @@ def _brightened(given: Mapping[str, Input], _expr: Expr, /) -> Input:
 
 def _ramped(given: Mapping[str, Input], expr: Expr, /) -> Input:
     """Writes out a color ramp between its stops, for the interpolations a few nodes state exactly."""
-    if not isinstance(ramp := expr.content.to_optional(), ColorRamp) or ramp.color_mode != "RGB" or ramp.interpolation not in {"LINEAR", "EASE", "CONSTANT"}:
+    if not isinstance(ramp := expr.content, ColorRamp) or ramp.color_mode != "RGB" or ramp.interpolation not in {"LINEAR", "EASE", "CONSTANT"}:
         return None
     first, *rest = sorted(ramp.stops, key=lambda stop: stop.position)
     alpha = expr.socket == "Alpha"
@@ -249,7 +249,7 @@ def _curved(points: tuple[tuple[float, float], ...], value: Input, /, *, extende
 
 def _drawn(given: Mapping[str, Input], expr: Expr, /) -> Input:
     """Writes out curve nodes whose segments are straight."""
-    curves = expr.content.to_optional()
+    curves = expr.content
     if not isinstance(curves, CurvePoints) or curves.tone == "FILMLIKE" or {handle for row in curves.handle for handle in row} != {"VECTOR"}:
         return None
     extended = curves.extend == "EXTRAPOLATED"

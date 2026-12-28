@@ -170,6 +170,6 @@ def _pictures(comparison: Comparison, /) -> Path:
     return Path(comparison.home) / "pictures"
 
 
-def _kept(comparison: Comparison, judge: Judge, session: Session[Response], /) -> RecordFile[Answered]:
+def _kept[T: Response](comparison: Comparison, judge: Judge, session: Session[T], /) -> RecordFile[Answered]:
     """The file a study keeps an answer in."""
     return RecordFile(path=Path(comparison.home) / "answers" / judge.name / f"{judge.identity(session)}.json", decoder=msgspec.json.Decoder(Answered))

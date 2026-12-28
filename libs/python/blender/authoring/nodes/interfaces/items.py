@@ -241,6 +241,13 @@ class SocketItem(Item, frozen=True):
     key: Identifier | None = None
     settings: tuple[tuple[str, Value], ...] = ()
 
+    @classmethod
+    def read(cls, native: NativeItem, /) -> Self:
+        """Reads the item that declares a native one as it stands, every member it has stated by name."""
+        held = writable_members(native)
+        carried = held.get("socket_type", held.get("data_type"))
+        return cls(native.name, next((kind for kind in DATA_TYPES if carried in carriers(kind)), bpy.types.NodeSocketFloat), settings=tuple(held.items()))
+
     @property
     @override
     def address(self) -> str:
@@ -291,7 +298,9 @@ class DeclaredItems(ItemSettings, frozen=True, kw_only=True):
     @override
     def sockets(self, live: bpy.types.Node, namespace: str, /) -> SocketMap:
         def side(*, output: bool) -> Mapping[str, str]:
-            return {address: native for section, items in self.declared for native, item in zip(section.identifiers(live, output=output), items) for address in (item.address, section.address(item))}
+            fixed = frozenset(socket.identifier for socket in (live.outputs if output else live.inputs))
+            rows = tuple((native, item, section.address(item)) for section, items in self.declared for native, item in zip(section.identifiers(live, output=output), items))
+            return {item.address: native for native, item, _ in rows if item.address not in fixed} | {address: native for native, _, address in rows}
 
         return SocketMap(inputs=side(output=False), outputs=side(output=True))
 

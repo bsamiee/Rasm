@@ -50,7 +50,7 @@ from rasm.render.sets.commands import (
     render_set_unsync,
 )
 from rasm.render.sets.locks import SETTING_LOCKS
-from rasm.render.sets.members import Category, Form, KEY, Members, MemberScope, Membership, OWNERSHIP, SceneMembership, Sets
+from rasm.render.sets.members import CATEGORIES, Category, Form, KEY, Members, MemberScope, Membership, OWNERSHIP, SceneMembership, Sets
 from rasm.render.sets.setups import Capture, SetupScope
 
 if TYPE_CHECKING:
@@ -64,7 +64,7 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
 
     Attributes:
         capture: What a setup keeps of a member, `SettingSetups()` for its settings alone.
-        categories: Settings members share, each with a sync command, presets and a panel of its own.
+        categories: Settings members share, each with a sync command, presets and a panel of its own. Every render setting by the job it does while none are named.
     """
 
     key: ClassVar[Identifier] = KEY
@@ -72,7 +72,7 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
     scenes: ClassVar[Attachment[SceneMembership]] = Attachment(key="render_set", form=SceneMembership, owner=bpy.types.Scene)
     layers: ClassVar[Attachment[Membership]] = Attachment(key="render_set", form=Membership, owner=bpy.types.ViewLayer)
     capture: Capture[C]
-    categories: tuple[Category, ...] = ()
+    categories: tuple[Category, ...] = CATEGORIES
 
     # --- [BINDING]
 

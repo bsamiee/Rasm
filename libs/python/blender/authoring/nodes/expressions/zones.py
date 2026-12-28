@@ -5,7 +5,6 @@ from types import MappingProxyType
 from typing import Annotated, Final, TYPE_CHECKING, TypeGuard, TypeIs
 
 import bpy
-from expression import NOTHING, Option, Some
 import msgspec.structs
 
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -40,7 +39,7 @@ class Closure[I: InputRecord, O: InputRecord](msgspec.Struct, frozen=True, kw_on
     define_signature: bool = False
 
     @property
-    def content(self) -> Option[SocketItems]:
+    def content(self) -> SocketItems:
         """Items a definition and an evaluation of the closure share."""
         return declared((ItemCollection.INPUT, self.arguments), (ItemCollection.OUTPUT, self.results))
 
@@ -136,9 +135,9 @@ def items(section: ItemCollection, held: InputRecord, /) -> tuple[SocketItem, ..
     return tuple(item if section in DOMAIN_SECTIONS else msgspec.structs.replace(item, domain=None) for item, _ in ports(held))
 
 
-def declared(*records: tuple[ItemCollection, InputRecord]) -> Option[SocketItems]:
+def declared(*records: tuple[ItemCollection, InputRecord]) -> SocketItems:
     """Native collections holding the items of a record each."""
-    return Some(SocketItems(sections=tuple((section, items(section, held)) for section, held in records)))
+    return SocketItems(sections=tuple((section, items(section, held)) for section, held in records))
 
 
 def wired(section: ItemCollection, held: InputRecord, /) -> tuple[tuple[str, Input], ...]:
@@ -159,14 +158,14 @@ def projected[S: InputRecord](held: S, node: Expr, section: ItemCollection, stru
 # --- [REGIONS]
 
 
-def region_input(kind: type[bpy.types.Node], key: Option[Identifier], /, *inputs: tuple[str, Input]) -> Expr:
+def region_input(kind: type[bpy.types.Node], key: Identifier | None, /, *inputs: tuple[str, Input]) -> Expr:
     """Enters a region under its saved input key."""
-    return Expr(kind=kind, inputs=inputs, key=key.map(lambda base: f"{base}_in"), region=object())
+    return Expr(kind=kind, inputs=inputs, key=None if key is None else f"{key}_in", region=object())
 
 
-def region_output(kind: type[bpy.types.Node], entry: Expr, key: Option[Identifier], content: Option[SocketItems], members: Mapping[str, Value], /, *inputs: tuple[str, Input]) -> Expr:
+def region_output(kind: type[bpy.types.Node], entry: Expr, key: Identifier | None, content: SocketItems, members: Mapping[str, Value], /, *inputs: tuple[str, Input]) -> Expr:
     """Leaves the region an entry opened under the saved output key."""
-    return Expr(kind=kind, inputs=inputs, members=members, content=content, key=key.map(lambda base: f"{base}_out"), paired=Some(entry))
+    return Expr(kind=kind, inputs=inputs, members=members, content=content, key=None if key is None else f"{key}_out", paired=entry)
 
 
 def carried_zone[S: InputRecord](
@@ -175,7 +174,7 @@ def carried_zone[S: InputRecord](
     state: S,
     step: tuple[str, type[bpy.types.NodeSocket]],
     body: Callable[[Expr, S], S],
-    key: Option[Identifier],
+    key: Identifier | None,
     /,
     *,
     initial: tuple[tuple[str, Input], ...] = (),
@@ -193,13 +192,13 @@ def carried_zone[S: InputRecord](
     return projected(state, region_output(leaving, entry, key, declared((section, state)), members, *final, *wired(section, result)), section, structure)
 
 
-def repeat_zone[S: InputRecord](iterations: Input, state: S, body: Callable[[Expr, S], S], /, *, inspection_index: int = 0, key: Option[Identifier] = NOTHING) -> S:
+def repeat_zone[S: InputRecord](iterations: Input, state: S, body: Callable[[Expr, S], S], /, *, inspection_index: int = 0, key: Identifier | None = None) -> S:
     """Runs a body over the iteration and the state the last one left, a record of terms or one term."""
     pair, initial = (bpy.types.GeometryNodeRepeatInput, bpy.types.GeometryNodeRepeatOutput), (("Iterations", iterations),)
     return carried_zone(pair, ItemCollection.REPEAT, state, ("Iteration", bpy.types.NodeSocketInt), body, key, initial=initial, members={"inspection_index": inspection_index})
 
 
-def closure_zone[I: InputRecord, O: InputRecord](arguments: I, body: Callable[[I], O], /, *, define_signature: bool = False, key: Option[Identifier] = NOTHING) -> Closure[I, O]:
+def closure_zone[I: InputRecord, O: InputRecord](arguments: I, body: Callable[[I], O], /, *, define_signature: bool = False, key: Identifier | None = None) -> Closure[I, O]:
     """Defines a closure from a body, taking the types of its arguments from a record of terms."""
     entry = region_input(bpy.types.NodeClosureInput, key)
     closure = Closure(value=entry, arguments=arguments, results=body(projected(arguments, entry, ItemCollection.INPUT)), define_signature=define_signature)
@@ -207,7 +206,7 @@ def closure_zone[I: InputRecord, O: InputRecord](arguments: I, body: Callable[[I
     return msgspec.structs.replace(closure, value=output.at("Closure", bpy.types.NodeSocketClosure))
 
 
-def simulation_zone[S: InputRecord](state: S, body: Callable[[Expr, S], S], /, *, skip: Input = False, key: Option[Identifier] = NOTHING) -> S:
+def simulation_zone[S: InputRecord](state: S, body: Callable[[Expr, S], S], /, *, skip: Input = False, key: Identifier | None = None) -> S:
     """Carries a record through frame updates, the body reading the seconds since the last one, a field stored on the domain its annotation names, points without one."""
     pair = (bpy.types.GeometryNodeSimulationInput, bpy.types.GeometryNodeSimulationOutput)
     return carried_zone(pair, ItemCollection.STATE, state, ("Delta Time", bpy.types.NodeSocketFloat), body, key, final=(("Skip", skip),))
@@ -222,7 +221,7 @@ def foreach_zone[S: InputRecord, M: InputRecord, G: InputRecord](
     domain: "rna_enums.AttributeDomainItems" = "POINT",
     selection: Input = True,
     inspection_index: int = 0,
-    key: Option[Identifier] = NOTHING,
+    key: Identifier | None = None,
 ) -> ForeachResult[M, G]:
     """Applies a body on selected elements, which returns a record for the element and one of generated geometry, each followed by its fields, an empty mapping for none."""
     entry = region_input(bpy.types.GeometryNodeForeachGeometryElementInput, key, ("Geometry", geometry), ("Selection", selection), *wired(ItemCollection.INPUT, fields))

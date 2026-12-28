@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from typing import Self, TYPE_CHECKING
 
 import bpy
-from expression import Error, Ok, option, Some, try_downcast
+from expression import Error, Ok, option, try_downcast
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
@@ -150,13 +150,13 @@ class StagedScene:
                 kind=bpy.types.CompositorNodeOutputFile,
                 inputs=(("image", neutral),),
                 members=OutputFormat.lossless(linear.getName()).file_output(directory),
-                content=Some(FileItems(items={"image": FileItem(name=name, socket_type="RGBA")})),
+                content=FileItems(items={"image": FileItem(name=name, socket_type="RGBA")}),
             ).keyed("capture_file"),
             Expr(
                 kind=bpy.types.CompositorNodeOutputFile,
                 inputs=tuple(terms.items()),
                 members=OutputFormat.lossless(data.getName(), layered=True).file_output(directory, f"{name}_geometry"),
-                content=Some(FileItems(items={key: FileItem(name=key, socket_type="RGBA") for key in terms})),
+                content=FileItems(items={key: FileItem(name=key, socket_type="RGBA") for key in terms}),
             ).keyed("capture_file_geometry"),
         )
 

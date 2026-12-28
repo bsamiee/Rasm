@@ -152,7 +152,7 @@ def test_a_changed_control_is_never_answered_with_the_old_frame(wall: bpy.types.
 
 
 def test_frames_that_go_on_from_each_other_are_drawn_in_order_or_loaded(wall: bpy.types.Scene, library: EffectLibrary, tmp_path: Path) -> None:
-    """One stream runs through the shot. Its last frame then renders alone, until a change asks for the frames before it."""
+    """One stream runs through the shot. Its last frame then renders alone, until a frame before it was drawn from something else."""
     wall.frame_start, wall.frame_end = 1, 3
     placed, staged = _placed(wall, _Following(folder=str(tmp_path / "following")))
     settled(staged.render(wall, RenderCall(frames=range(1, 4)), namespace=STUDIO))
@@ -161,7 +161,10 @@ def test_frames_that_go_on_from_each_other_are_drawn_in_order_or_loaded(wall: bp
     wall.frame_set(3)
     settled(staged.render(wall, RenderCall(write=True), namespace=STUDIO))
     _assert_lit(wall, 0.5)
+
     settled(placed.change(lambda held: Ok(msgspec.structs.replace(held, left=0.25))))
+    settled(staged.render(wall, RenderCall(frames=range(1, 3)), namespace=STUDIO))
+    settled(placed.change(lambda held: Ok(msgspec.structs.replace(held, left=0.5))))
     refused(staged.render(wall, RenderCall(write=True), namespace=STUDIO), Reason.UNMET)
 
 

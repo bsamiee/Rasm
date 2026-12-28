@@ -6,13 +6,12 @@ from types import MappingProxyType
 from typing import Annotated, Final, Literal, TYPE_CHECKING, TypeIs
 
 import bpy
-from expression import NOTHING, Option, option, Some
-import msgspec.structs
+import msgspec
 
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.interfaces.socket_types import base_socket, data_inputs, data_member, DATA_TYPES, declared_type, node_form, StructureType
-from rasm.nodes.settings.contents import Membered, NodeContent
+from rasm.nodes.settings.contents import NodeContent
 from rasm.records.fields import Identifier
 
 if TYPE_CHECKING:
@@ -36,18 +35,19 @@ else:
     type Input[T = Value] = Annotated[T, Expr]
 
 
-class Expr(Membered, frozen=True, kw_only=True, eq=False, dict=True):
+class Expr(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     """Value a graph computes: an output of one node over its inputs, read in arithmetic, by component, or in place of any value a node takes."""
 
     kind: type[bpy.types.Node]
     inputs: tuple[tuple[str | int, Input], ...] = ()
-    content: Option[NodeContent] = NOTHING
+    members: Mapping[str, Value] = MappingProxyType({})
+    content: NodeContent | None = None
     socket: str | int = "Value"
     socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketFloat
     structure_type: StructureType = "AUTO"
-    key: Option[Identifier] = NOTHING
+    key: Identifier | None = None
     kept: tuple["Expr", ...] = ()
-    paired: Option["Expr"] = NOTHING
+    paired: "Expr | None" = None
     region: Hashable | None = None
     _origin: "Expr | None" = None
 
@@ -181,15 +181,13 @@ class Expr(Membered, frozen=True, kw_only=True, eq=False, dict=True):
         """Reads an output of this declaration, preserving any known native type and structure."""
         origin = self.occurrence
         held = next((expr for expr in (self, origin) if expr.socket == socket), None)
-        given = self.content.bind(lambda content: option.of_optional(content.outputs.get(socket))).default_with(
-            lambda: (socket_type or output_type(self.kind, socket, self.members, dict(self.inputs)), "AUTO")
-        )
-        shape, structure = given if held is None else (held.socket_type, held.structure_type)
+        stated = (held.socket_type, held.structure_type) if held is not None else None if self.content is None else self.content.outputs.get(socket)
+        shape, structure = stated or (socket_type or output_type(self.kind, socket, self.members, dict(self.inputs)), "AUTO")
         return msgspec.structs.replace(self, socket=socket, socket_type=socket_type or shape, structure_type=structure_type or structure, _origin=origin)
 
     def keyed(self, key: Identifier) -> "Expr":
         """Returns the same node under a stable key."""
-        return msgspec.structs.replace(self, key=Some(key))
+        return msgspec.structs.replace(self, key=key)
 
     def keeping(self, *roots: "Expr") -> "Expr":
         """Returns the same node holding `roots` in every graph it lowers into."""

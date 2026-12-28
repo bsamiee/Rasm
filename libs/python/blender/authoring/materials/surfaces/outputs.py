@@ -6,7 +6,6 @@ from types import MappingProxyType
 from typing import Final, Literal
 
 import bpy
-from expression import Some
 import numpy
 
 from rasm.datablocks.errors import bpy_call
@@ -63,7 +62,7 @@ def install_surface(
             kind=bpy.types.ShaderNodeOutputMaterial,
             inputs=tuple(ports((name.title(), held.get(name)) for name in ("surface", "volume", "displacement", "thickness")).items()),
             members={"target": target, "is_active_output": True},
-            key=Some(OUTPUTS if target == "ALL" else f"{OUTPUTS}_{target.lower()}"),
+            key=OUTPUTS if target == "ALL" else f"{OUTPUTS}_{target.lower()}",
         )
         for target, held in placed.items()
     )

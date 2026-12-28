@@ -12,6 +12,7 @@ from numpy.typing import NDArray
 import pytest
 
 from rasm.addons.addon import Addon
+from rasm.blender_host.scenes import passthrough_sockets
 from rasm.datablocks.evaluation.geometry import evaluated_mesh
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.writes import write
@@ -140,7 +141,7 @@ def test_a_ramp_a_person_changed_holds_until_its_definition_does(addon: Addon) -
 
     def toned(*positions: float, **others: Node) -> NodeGroup:
         ramp = ColorRamp(stops=tuple(ColorStop(position=position, color=(position, 0.0, 0.0)) for position in positions))
-        return NodeGroup(key="toned", name="Toned", graph=Graph(kind=bpy.types.CompositorNodeTree, nodes={"ramp": Node(kind=bpy.types.ShaderNodeValToRGB, content=Some(ramp)), **others}))
+        return NodeGroup(key="toned", name="Toned", graph=Graph(kind=bpy.types.CompositorNodeTree, nodes={"ramp": Node(kind=bpy.types.ShaderNodeValToRGB, content=ramp), **others}))
 
     ramp = _one(settled(toned(0.0, 0.5, 1.0).install(addon.manifest.id)), bpy.types.ShaderNodeValToRGB).color_ramp
     assert ramp is not None
@@ -162,7 +163,7 @@ def test_an_image_a_program_computes_is_computed_once(addon: Addon) -> None:
 
     ownership = Ownership(kind=bpy.types.Image, key="gradient", persistence=Persistence.RUNTIME)
     shown = GeneratedImageSettings(image=GeneratedImage(ownership=ownership, content=content_hash(GeneratedImage, "gradient"), name="Gradient", pixels=plane))
-    group = NodeGroup(key="shown", name="Shown", graph=Graph(kind=bpy.types.CompositorNodeTree, nodes={"image": Node(kind=bpy.types.CompositorNodeImage, content=Some(shown))}))
+    group = NodeGroup(key="shown", name="Shown", graph=Graph(kind=bpy.types.CompositorNodeTree, nodes={"image": Node(kind=bpy.types.CompositorNodeImage, content=shown)}))
     image = _one(settled(group.install(addon.manifest.id)), bpy.types.CompositorNodeImage).image
     assert image is not None
     assert image.packed_file is not None
@@ -173,6 +174,58 @@ def test_an_image_a_program_computes_is_computed_once(addon: Addon) -> None:
 
 
 # --- [GROUPS]
+
+
+def test_a_group_made_by_hand_takes_the_change_of_a_script_and_keeps_that_of_its_artist(addon: Addon) -> None:
+    """Read a group with a node whose class is gone, take it over as it stands, and let an artist and a script each change one number."""
+
+    class Gone(bpy.types.Node):
+        bl_idname = "GoneNode"
+        bl_label = "Gone"
+
+        def init(self, _context: bpy.types.Context) -> None:
+            self.outputs.new(bpy.types.NodeSocketFloat.__name__, "Value")
+
+    tree = settled(new_group(bpy.types.GeometryNodeTree, "Made by Hand"))
+    passthrough_sockets(tree, "Value", bpy.types.NodeSocketFloat)
+    entry, leaving, bend = (settled(new_node(tree, kind)) for kind in (bpy.types.NodeGroupInput, bpy.types.NodeGroupOutput, bpy.types.NodeReroute))
+    scale, lift = (settled(new_node(tree, bpy.types.ShaderNodeMath)) for _ in range(2))
+    bpy.utils.register_class(Gone)
+    gone = tree.nodes.new(Gone.bl_idname)
+    for source, target, inlet in ((entry, scale, 0), (scale, bend, 0), (bend, lift, 0), (gone, lift, 1), (lift, leaving, 0)):
+        _joined(tree, source, 0, target, inlet)
+    bpy.utils.unregister_class(Gone)
+
+    held = settled(NodeGroup.read(tree, addon.manifest.id))
+    assert held.graph.nodes[gone.name].kind is bpy.types.Node
+    assert Link(source=End(node=scale.name, socket="Value"), target=End(node=lift.name, socket="Value"), muted=False) in held.graph.links
+    settled(reconcile_tree(held, tree, addon.manifest.id, adopt={key: tree.nodes[key] for key in held.graph.nodes}))
+    assert settled(NodeGroup.read(tree, addon.manifest.id)) == held
+
+    settled(write(scale, {"inputs[1].default_value": 7.0}))
+    stated = held.graph.nodes[lift.name]
+    changed = replace(held.graph, nodes={**held.graph.nodes, lift.name: replace(stated, members={**stated.members, "operation": "SUBTRACT"})})
+    settled(reconcile_tree(replace(held, graph=changed), tree, addon.manifest.id))
+    now = settled(NodeGroup.read(tree, addon.manifest.id)).graph
+    assert (now.nodes[scale.name].inputs["Value_001"], now.nodes[lift.name].members["operation"]) == (7.0, "SUBTRACT")
+    assert {key for key, step in now.steps.items() if step != held.graph.steps[key]} == {scale.name, lift.name}
+    assert len(tree.nodes) == 6
+
+
+def test_one_group_opens_in_the_editor_of_every_kind_of_tree(addon: Addon) -> None:
+    """Read a shader group that takes a color apart and puts it together, and give a shader, a geometry and a compositor tree the same."""
+    tree = settled(new_group(bpy.types.ShaderNodeTree, "Swapped"))
+    passthrough_sockets(tree, "Color", bpy.types.NodeSocketColor)
+    kinds = (bpy.types.NodeGroupInput, bpy.types.ShaderNodeSeparateColor, bpy.types.ShaderNodeCombineColor, bpy.types.NodeGroupOutput)
+    entry, apart, together, leaving = (settled(new_node(tree, kind)) for kind in kinds)
+    for source, outlet, target, inlet in ((entry, 0, apart, 0), (apart, 2, together, 0), (apart, 1, together, 1), (apart, 0, together, 2), (together, 0, leaving, 0)):
+        _joined(tree, source, outlet, target, inlet)
+    group = settled(NodeGroup.read(tree, addon.manifest.id))
+    for kind in (bpy.types.ShaderNodeTree, bpy.types.GeometryNodeTree, bpy.types.CompositorNodeTree):
+        made = settled(settled(group.within(kind)).install(addon.manifest.id))
+        assert type(made) is kind
+        assert len(made.links) == len(tree.links)
+        assert all(link.is_valid for link in made.links)
 
 
 def test_a_persons_copy_of_an_inner_group_grows_with_its_definition_and_a_tree_of_their_own_stays(addon: Addon, scene: bpy.types.Scene) -> None:

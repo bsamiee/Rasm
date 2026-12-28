@@ -18,7 +18,7 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.files import RecordFile
-from rasm.render.execution.renderers import Renderer
+from rasm.render.execution.render import Renderer
 from rasm.render.files.controls import PassRouting
 from rasm.render.queues.plans import Dispatch, Plan, plan_scenes
 from rasm.render.queues.preferences import QueuePreferences, SentPlan

@@ -11,7 +11,7 @@ from types import FunctionType, MappingProxyType
 from typing import get_type_hints, Protocol, TypeIs
 
 import bpy
-from expression import Error, Ok, Some
+from expression import Error, Ok
 import msgspec
 
 from rasm.datablocks.ids.references import IdName
@@ -73,8 +73,8 @@ class GroupFunction[**P](msgspec.Struct, frozen=True, kw_only=True, eq=False, di
         def declared(held: inspect.Parameter, /) -> Part:
             hint, default = hints.get(held.name, float), None if held.default is inspect.Parameter.empty else held.default
             part = Part.of(held.name, default, hint)
-            linked = part.socket.is_none() and takes_expression(hint)
-            return msgspec.structs.replace(part, socket=Some(Socket(key=held.name, kind=bpy.types.NodeSocketFloat, default_value=default))) if linked else part
+            linked = part.socket is None and takes_expression(hint)
+            return msgspec.structs.replace(part, socket=Socket(key=held.name, kind=bpy.types.NodeSocketFloat, default_value=default)) if linked else part
 
         return tuple(map(declared, self.__signature__.parameters.values()))
 
@@ -88,7 +88,7 @@ class GroupFunction[**P](msgspec.Struct, frozen=True, kw_only=True, eq=False, di
 
     def _placed(self, key: Identifier | None, arguments: Mapping[str, object], /) -> Expr:
         given = {part.name: msgspec.structs.replace(part, value=arguments[part.name]) for part in self.parameters if part.name in arguments}
-        fixed = (part for part in self.parameters if part.name in given and (part.socket.is_none() or isinstance(given[part.name].value, NodeContent)))
+        fixed = (part for part in self.parameters if part.name in given and (part.socket is None or isinstance(given[part.name].value, NodeContent)))
         forms = {part.name: form for part in fixed if (form := shaped(given[part.name])) != shaped(part)}
         variant = f"_{content_hash(Recipe, encode(forms)).hex()[:16]}" if forms else ""
         group = self.definition(Recipe(tuple(given[part.name] if part.name in forms else part for part in self.parameters), variant))
@@ -104,7 +104,7 @@ def shaped(part: Part, /) -> object:
     match part.value:
         case NodeContent() as content:
             return part.name, content.digest_form
-        case value if part.socket.is_some():
+        case value if part.socket is not None:
             return part.name, value is None
         case Expr():
             raise TypeError(f"{part.name} takes an expression and states no socket class")

@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from functools import partial
-from typing import Final, TYPE_CHECKING
+from typing import TYPE_CHECKING
 
 from bl_ui.node_add_menu import NodeMenu
 from bl_ui.space_node import NODE_MT_add, NODE_MT_swap
@@ -16,38 +16,35 @@ from rasm.addons.keymaps import Keymap
 from rasm.addons.layout.buttons import Button, JobProgress
 from rasm.addons.menus import Append, Menu
 from rasm.addons.operators.calls import OperatorCall
-from rasm.addons.operators.files import OpenFiles, SaveFile
-from rasm.addons.operators.operator import Call, Draw, Operator, OperatorType
-from rasm.addons.operators.results import Finished, OperatorResult
+from rasm.addons.operators.operator import Draw, OperatorType
 from rasm.addons.registration.declarations import Declarations
-from rasm.addons.screens.areas import AreaQuery
-from rasm.addons.screens.node_editor import NodeEditor
 from rasm.datablocks.operators import OperatorValue
-from rasm.datablocks.rna.conditions import ACTIVE_OBJECT
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.materials.designs.baking import bake_material_design, bake_shader_nodes, export_material_atlas, export_material_textures, import_material_atlas, receiving_maps
-from rasm.materials.designs.definitions import LIBRARY, Offered, shared_definitions
-from rasm.materials.designs.live import LIVE, live_updates
-from rasm.materials.designs.materials import active_item, MaterialDesign
-from rasm.materials.designs.nodes import draw_stage, GroupNode, InputSocket, OutputNode, StageNode, TREE
-from rasm.materials.designs.stages import (
+from rasm.materials.designs.commands import (
     add_design_stage,
+    edit_material_design,
     enter_design_group,
     follow_design_field,
     lay_material_design,
     measure_design_relief,
     move_design_stage,
+    open_material_design,
     paint_design_picture,
     release_design_control,
     remove_design_stage,
+    save_material_design,
     show_design_control,
     vary_material_design,
 )
-from rasm.materials.designs.trees import DesignTree
+from rasm.materials.designs.definitions import LIBRARY, Offered, shared_definitions
+from rasm.materials.designs.live import LIVE, live_updates
+from rasm.materials.designs.materials import MaterialDesign
+from rasm.materials.designs.nodes import GroupNode, InputSocket, OutputNode, StageNode, TREE
+from rasm.materials.designs.trees import design_trees, DesignTree
 from rasm.records.faults import Outcome
 from rasm.records.names import label
-from rasm.textures.materials.designs import Design
-from rasm.textures.materials.listing import Listing, packaged_listing, Stage
+from rasm.textures.materials.listing import Listing, packaged_listing, Role, Stage
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -99,10 +96,6 @@ class DesignRows(msgspec.Struct, frozen=True):
         return Ok(_drawn)
 
 
-# --- [VALUES] ---------------------------------------------------------------------------
-
-_SUFFIX: Final = ".json"
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [PANEL]
@@ -113,7 +106,7 @@ def _drawn(layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyS
         Button(OperatorCall(command, values), text=title, icon=icon).draw(under, context, addon)
 
     def connect(node: StageNode | GroupNode, row: bpy.types.UILayout, path: str, /) -> None:
-        if isinstance(node, StageNode) and path in node.pictures:
+        if isinstance(node, StageNode) and any(slot.name == path for slot in node.pictures):
             press(row, paint_design_picture, "Paint", node=node.name, control=path)
             return
         socket = next((held for held in node.inputs if held.identifier == path), None)
@@ -140,7 +133,7 @@ def _drawn(layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyS
             press(actions, add_design_stage, "Add After", after=node.name)
             press(actions, measure_design_relief, "Measure Relief Here", node=node.name)
         if isinstance(node, StageNode):
-            draw_stage(body, context, node, partial(connect, node))
+            node.draw_controls(context, body, partial(connect, node))
             return
         body.template_ID(node, "node_tree")
         for socket in node.inputs:
@@ -155,7 +148,7 @@ def _drawn(layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyS
         for run in tree.runs:
             for at, node in enumerate(run):
                 step(node, (at, len(run)), measured=node == relief)
-        fields = tuple(node for node in tree.nodes if isinstance(node, StageNode) and node.is_field)
+        fields = tuple(node for node in tree.nodes if isinstance(node, StageNode) and node.role is Role.FIELD)
         if fields:
             layout.label(text="Fields")
             seq.iter(lambda node: step(node, None, measured=False))(fields)
@@ -225,8 +218,8 @@ def _menus(addon: Addon, listing: Callable[[], Outcome[Listing]], /) -> tuple[Ap
         def drawn(layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyStruct, _addon: Addon) -> None:
             space = context.space_data
             edited = space.edit_tree if isinstance(space, bpy.types.SpaceNodeEditor) else None
-            for tree in bpy.data.node_groups:
-                if isinstance(tree, DesignTree) and (edited is None or not tree.lays(edited)):
+            for tree in design_trees():
+                if edited is None or not tree.lays(edited):
                     path = tree.name if tree.library is None else (tree.name, tree.library.filepath)
                     placed(menu, layout, GroupNode.bl_idname, tree.name, {"node_tree": f"bpy.data.node_groups[{path!r}]"})
 
@@ -246,36 +239,6 @@ def _menus(addon: Addon, listing: Callable[[], Outcome[Listing]], /) -> tuple[Ap
         return Append(target=menu, items=(shown,), condition=Offered()), held
 
     return tuple(item for pair in (listed("add_design_node", NODE_MT_add), listed("swap_design_node", NODE_MT_swap)) for item in pair)
-
-
-# --- [FILES]
-
-
-def _active_tree(call: Call, /) -> Outcome[DesignTree]:
-    return MaterialDesign.active(call.context).bind(lambda design: design.required)
-
-
-@Operator.of(condition=ACTIVE_OBJECT & Offered(), invoke=OpenFiles(extensions=lambda _: (_SUFFIX,)), icon="FILE_FOLDER")
-def open_material_design(call: Call) -> Outcome[OperatorResult]:
-    """Opens a design file on the active object as a new material, its stages and fields as nodes and its chains as shared designs."""
-    path = call.paths[0]
-    receiver = active_item(call.context)
-    opened = LIBRARY[call.addon]().bind(lambda library: Design.read(library, path))
-    return opened.bind(lambda design: receiver.bind(lambda item: MaterialDesign.place(call.context, item, design, name=label(path.stem)))).map(lambda _: Finished())
-
-
-@Operator.of(condition=Offered(), invoke=SaveFile(extensions=lambda _: (_SUFFIX,)), icon="FILE_TICK")
-def save_material_design(call: Call) -> Outcome[OperatorResult]:
-    """Writes the design of the active material to a file that states every value, painted images beside it."""
-    design = LIBRARY[call.addon]().bind(lambda library: _active_tree(call).bind(lambda tree: tree.design(library)))
-    return design.bind(lambda held: held.write(call.paths[0])).map(lambda path: Finished.wrote((path,)))
-
-
-@Operator.of(condition=Offered(), icon="NODETREE")
-def edit_material_design(call: Call) -> Outcome[OperatorResult]:
-    """Shows the nodes of the active material's design in the largest node editor, or in the largest editor where none is open."""
-    editor = AreaQuery(space=bpy.types.SpaceNodeEditor).largest().or_else_with(lambda _: AreaQuery().largest(where=lambda at: at.area != call.context.area))
-    return _active_tree(call).bind(lambda tree: editor.bind(lambda at: NodeEditor.open(at, tree))).bind(lambda shown: shown.frame()).map(lambda _: Finished())
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

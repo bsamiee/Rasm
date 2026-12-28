@@ -75,7 +75,7 @@ def substituted(expr: Expr, held: Expr, value: Input, suffix: Identifier, /) -> 
 
     def sources(node: Expr) -> tuple[Expr, ...]:
         terms = (term for address, term in node.inputs if isinstance(term, Expr) and followed(node, address))
-        return () if node is held else (*terms, *node.paired.to_list())
+        return () if node is held else (*terms, *filter(None, (node.paired,)))
 
     order = tuple(TopologicalSorter({node: sources(node) for node in reachable((expr,), sources)}).static_order())
 
@@ -87,7 +87,7 @@ def substituted(expr: Expr, held: Expr, value: Input, suffix: Identifier, /) -> 
             return node in seeds or any(map(reads, sources(node)))
 
         found = frozenset(filter(reads, order))
-        zones = {entry.region for node in found for entry in node.paired.to_list()}
+        zones = {node.paired.region for node in found if node.paired is not None}
         opened = frozenset(node for node in order if node.region in zones)
         return found if opened <= found else reached(seeds | opened)
 
@@ -97,7 +97,12 @@ def substituted(expr: Expr, held: Expr, value: Input, suffix: Identifier, /) -> 
     def rebuilt(node: Expr) -> Expr:
         inputs = ((address, fitted(over(term), input_shape(node, address)) if isinstance(term, Expr) and followed(node, address) else term) for address, term in node.inputs)
         return msgspec.structs.replace(
-            node, inputs=tuple(inputs), key=node.key.map(lambda key: f"{key}_{suffix}"), kept=(), paired=node.paired.map(rebuilt), region=None if node.region is None else region(node.region)
+            node,
+            inputs=tuple(inputs),
+            key=None if node.key is None else f"{node.key}_{suffix}",
+            kept=(),
+            paired=None if node.paired is None else rebuilt(node.paired),
+            region=None if node.region is None else region(node.region),
         )
 
     @cache
@@ -134,7 +139,7 @@ def shorter(expr: Expr, operands: Inputs, /, *, shader: bool) -> Input:
                     return found
                 case int() | float() as number:
                     return min(max(number, 0.0), 1.0)
-                case Expr(kind=bpy.types.ShaderNodeMath) as source if source.key.is_none():
+                case Expr(kind=bpy.types.ShaderNodeMath) as source if source.key is None:
                     return msgspec.structs.replace(source, members={**source.members, "use_clamp": True})
                 case _:
                     return None

@@ -2220,7 +2220,6 @@ dependencies = [
     { name = "openimageio" },
     { name = "pytest" },
     { name = "rasm-bindings" },
-    { name = "rasm-rasters" },
     { name = "rasm-records" },
     { name = "rasm-testing" },
     { name = "rasm-textures", extra = ["materialx", "metal"] },

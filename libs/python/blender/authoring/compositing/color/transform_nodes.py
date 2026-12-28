@@ -5,7 +5,7 @@ from functools import partial, reduce
 from itertools import groupby
 
 import bpy
-from expression import Ok, Some
+from expression import Ok
 import numpy
 import PyOpenColorIO
 
@@ -93,7 +93,7 @@ def table_curves(color: Expr, maps: tuple[Points, Points, Points]) -> Expr:
     heights = tuple(height for points in maps for _, height in points)
     identity = ((min(0.0, *heights), min(0.0, *heights)), (max(1.0, *heights), max(1.0, *heights)))
     content = CurvePoints(maps=(*maps, identity), clip=(low, identity[0][1], high, identity[1][1]), extend="HORIZONTAL", tone="STANDARD")
-    return Expr(kind=bpy.types.CompositorNodeCurveRGB, inputs=(("Image", color),), content=Some(content), socket="Image", socket_type=bpy.types.NodeSocketColor)
+    return Expr(kind=bpy.types.CompositorNodeCurveRGB, inputs=(("Image", color),), content=content, socket="Image", socket_type=bpy.types.NodeSocketColor)
 
 
 def ranged(operation: PyOpenColorIO.RangeTransform, color: Expr) -> Expr:

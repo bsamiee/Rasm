@@ -24,7 +24,7 @@ from rasm.records.fields import Count
 from rasm.records.files import RecordFile
 from rasm.records.hashes import content_hash
 from rasm.records.iterables import grouped
-from rasm.render.cameras.views import camera_cuts
+from rasm.render.cameras import camera_cuts
 from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render.sets.members import Members
 from rasm.render.view_layers.selection import rendered_layers

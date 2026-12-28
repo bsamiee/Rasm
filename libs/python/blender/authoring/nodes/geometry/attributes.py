@@ -5,7 +5,6 @@ from types import MappingProxyType
 from typing import Final, Literal, TYPE_CHECKING
 
 import bpy
-from expression import Some
 import msgspec.structs
 import numpy
 
@@ -73,7 +72,7 @@ def closure_to_list[S: InputRecord](count: Input, body: Callable[[Expr], S], /) 
     section = ItemCollection.LIST
     closure = closure_zone({"Index": INDEX.at(0, structure_type="SINGLE")}, lambda held: body(held["Index"]))
     evaluated = (msgspec.structs.replace(item, structure_type="SINGLE") if item.structure_type == "AUTO" else item for item in items(section, closure.results))
-    node = Expr(kind=bpy.types.GeometryNodeClosureToList, inputs=(("Count", count), ("Closure", closure.value)), content=Some(SocketItems.of(section, evaluated)))
+    node = Expr(kind=bpy.types.GeometryNodeClosureToList, inputs=(("Count", count), ("Closure", closure.value)), content=SocketItems.of(section, evaluated))
     return projected(closure.results, node, section, lambda _: "LIST")
 
 

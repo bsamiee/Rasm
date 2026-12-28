@@ -41,7 +41,7 @@ from rasm.render.files.nodes import render_layer
 from rasm.render.files.passes import FileSocket, FileSplit, PASS_FILES, PassFiles, reconcile_passes, sources, VectorSpace
 from rasm.render.paths.templates import OutputPath, Outputs, ScenePaths
 from rasm.render.resolution.controls import FrameSize
-from rasm.render.resolution.overscan import add_overscan
+from rasm.render.resolution.framing import add_overscan
 from rasm.render.view_layers.passes import CryptomatteKind, Derived, Family, LightSlot, lobe_group, named_entities, PassFlags, Recolor, Recoloring
 from rasm.render.view_layers.selection import colors, layer_listing, LAYER_TAG, LayerTag, rendered_layers, Role
 from rasm.render_jobs.outputs import Output

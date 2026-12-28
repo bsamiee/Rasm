@@ -261,11 +261,11 @@ class Judge:
         judge = cls(called, asked, client or Questionnaire(study / "judges" / called), anyio.CapacityLimiter(1 if client is None else 4), closed)
         return Error(Fault.of(Reason.INVALID, text, "a judge's name also names its folder")) if re.fullmatch(r"\w[\w.:+@ -]*", called) is None else Ok(judge)
 
-    def identity(self, session: Session[Response], /) -> str:
+    def identity[T: Response](self, session: Session[T], /) -> str:
         """Names a question together with who is asked, by which its answer is found again."""
         return session.identity(self.name, self.model, _EFFORT)
 
-    async def replied(self, session: Session[Response], pictures: Path, /) -> Outcome[Option[tuple[object, Reply]]]:
+    async def replied[T: Response](self, session: Session[T], pictures: Path, /) -> Outcome[Option[tuple[object, Reply]]]:
         """Asks the service of the judge, and no more once it refused what no wait can mend, or looks into the folder of one who answers by hand.
 
         Returns:

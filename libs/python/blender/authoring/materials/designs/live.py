@@ -20,7 +20,7 @@ from rasm.materials.baking.objects import ObjectBake
 from rasm.materials.baking.surfaces import pack_session_images, ShownMaps
 from rasm.materials.designs.definitions import LIBRARY
 from rasm.materials.designs.materials import MaterialDesign, scene_unit
-from rasm.materials.designs.trees import DesignTree
+from rasm.materials.designs.trees import design_trees, DesignTree
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.progress import run_steps
 
@@ -272,8 +272,8 @@ def live_updates(addon: Addon, /) -> Declarations:
 def fit_designs() -> Outcome[None]:
     """Holds the lengths of every design in the units of the scene, each as long as before."""
     unit = scene_unit(bpy.context)
-    for tree in bpy.data.node_groups:
-        if isinstance(tree, DesignTree) and tree.library is None and not math.isclose(tree.unit, unit, rel_tol=1e-6):
+    for tree in design_trees():
+        if tree.library is None and not math.isclose(tree.unit, unit, rel_tol=1e-6):
             tree.rescale(unit)
     return Ok(None)
 

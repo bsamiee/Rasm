@@ -8,7 +8,7 @@ from types import MappingProxyType
 from typing import override
 
 import bpy
-from expression import NOTHING, Ok, Option, Some
+from expression import Ok, Option, Some
 from expression.extra.result import catch
 import msgspec.structs
 
@@ -37,34 +37,37 @@ class ImageFrames(msgspec.Struct, frozen=True, kw_only=True):
     frame_duration: int
     frame_offset: int
 
-    @property
-    def members(self) -> Mapping[str, Value]:
-        """Frame settings by their native member path."""
-        return msgspec.structs.asdict(self)
-
 
 class FileImage(NodeSettings, frozen=True, kw_only=True):
-    """File, movie, sequence, or tiled image a node shows."""
+    """File, movie, sequence, or tiled image a node shows, or one layer and pass of an OpenEXR file."""
 
     path: Path | str
     settings: ImageSettings = ImageSettings()
     frames: ImageFrames | None = None
+    layer_name: str | None = None
+    pass_name: str | None = None
     packed: bool = False
+
+    @property
+    def user(self) -> Mapping[str, Value]:
+        """What the image user of the node is told, by member."""
+        frames = {} if self.frames is None else msgspec.structs.asdict(self.frames)
+        return {**frames, **{name: value for name, value in (("layer_name", self.layer_name), ("pass_name", self.pass_name)) if value is not None}}
 
     @override
     def holds(self, live: bpy.types.Node, namespace: str, /) -> Outcome[bool]:
         def shown(image: bpy.types.Image) -> Outcome[bool]:
             return self.settings.matches(image, str(self.path)).map(lambda same: same and (not self.packed or image.packed_file is not None))
 
-        wanted = self.frames
-        framed = Ok(True) if wanted is None else framed_holder(live).map(lambda user: not differing(user, wanted.members))
-        return combined(framed, shown_image(live).map(shown).default_value(Ok(False))).map(lambda same, read: same and read)
+        wanted = self.user
+        told = framed_holder(live).map(lambda user: not differing(user, wanted)) if wanted else Ok(True)
+        return combined(told, shown_image(live).map(shown).default_value(Ok(False))).map(lambda same, read: same and read)
 
     @override
     def apply(self, live: bpy.types.Node, namespace: str, scope: ExitStack | None, rollback: ExitStack, /) -> Outcome[None]:
         def shown(image: bpy.types.Image) -> Outcome[None]:
-            framed = Ok(None) if (frames := self.frames) is None else framed_holder(live).bind(lambda user: write(user, frames.members, scope=rollback)).map(lambda _: None)
-            return show_image(live, image, rollback).bind(lambda _: framed)
+            placed, wanted = show_image(live, image, rollback).map(lambda _: None), self.user
+            return placed.bind(lambda _: framed_holder(live)).bind(lambda user: write(user, wanted, scope=rollback)).map(lambda _: None) if wanted else placed
 
         def packed(image: bpy.types.Image) -> Outcome[None]:
             return catch(image.pack, exception=RuntimeError)().map_error(partial(Fault.of, BlenderReason.REFUSED, image)).bind(lambda _: shown(image))
@@ -93,8 +96,7 @@ class GeneratedImageSettings(NodeSettings, frozen=True, kw_only=True):
     @override
     def apply(self, live: bpy.types.Node, namespace: str, scope: ExitStack | None, rollback: ExitStack, /) -> Outcome[None]:
         def shown(identity: ContentHash, image: Option[bpy.types.Image]) -> Outcome[None]:
-            stamp = Some(identity) if image.is_none() else NOTHING
-            return show_image(live, image.to_optional(), rollback).bind(lambda _: stamped_mark(namespace, live, stamp))
+            return show_image(live, image.to_optional(), rollback).bind(lambda _: stamped_mark(namespace, live, identity if image.is_none() else None))
 
         return combined(self.image.identity, self.image.acquire(namespace, scope=scope)).bind(shown)
 
@@ -118,13 +120,13 @@ def image_texture(
     """
     match image:
         case bpy.types.Image():
-            members, content = {**members, "image": IdName.of(image)}, NOTHING
+            members, content = {**members, "image": IdName.of(image)}, None
         case Path():
-            content = Some(FileImage(path=image, settings=ImageSettings() if settings is None else settings))
+            content = FileImage(path=image, settings=ImageSettings() if settings is None else settings)
         case FileImage():
-            content = Some(image if settings is None else msgspec.structs.replace(image, settings=settings))
+            content = image if settings is None else msgspec.structs.replace(image, settings=settings)
         case GeneratedImage():
-            content = Some(GeneratedImageSettings(image=image if settings is None else msgspec.structs.replace(image, settings=settings)))
+            content = GeneratedImageSettings(image=image if settings is None else msgspec.structs.replace(image, settings=settings))
     inputs = () if coordinates is None else (("Vector", coordinates),)
     return Expr(kind=bpy.types.ShaderNodeTexImage, inputs=inputs, members=members, content=content, socket=0, socket_type=bpy.types.NodeSocketColor)
 
@@ -140,7 +142,9 @@ def shown_image(live: bpy.types.Node, /) -> Option[bpy.types.Image]:
 
 
 def show_image(live: bpy.types.Node, image: bpy.types.Image | None, rollback: ExitStack, /) -> Outcome[bool]:
-    """Gives a node an image, which a rollback takes back."""
+    """Gives a node an image, which a rollback takes back together with the layer and pass that assigning one resets."""
+    for user in find_struct(live, bpy.types.ImageUser).to_option().to_list():
+        rollback.callback(write, user, {"layer_name": user.layer_name, "pass_name": user.pass_name})
     return image_holder(live).bind(lambda held: write(held[0], {held[1]: image}, scope=rollback)).map(bool)
 
 

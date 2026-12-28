@@ -5,8 +5,8 @@ import numpy
 import PyOpenColorIO
 import pytest
 
-from rasm.rasters.analysis.metering import Meter, Samples
-from rasm.rasters.analysis.scopes import Chromaticity, StopHistogram, Vectorscope
+from rasm.rasters.analysis.metering import Meter, pq_peak, Samples
+from rasm.rasters.analysis.scopes import Chromaticity, Histogram, Vectorscope
 from rasm.rasters.color.colour_science import colour
 from rasm.rasters.color.processors import REC709_SCENE
 from rasm.rasters.color.viewing import DisplayView
@@ -25,12 +25,12 @@ def test_samples_read_straight_color_and_leave_out_what_nothing_covers(ocio_conf
     (mean,), (extent,) = samples.mean().to_list(), samples.extent().to_list()
     numpy.testing.assert_allclose((*mean, extent.low, extent.white), (0.27, 0.27, 0.27, 0.18, 0.36), rtol=1e-4)
     clear = settled(Samples.of(ocio_config, numpy.zeros((2, 2, 4), dtype=numpy.float32)))
-    assert (clear.mean(), clear.extent(), clear.peak()) == (NOTHING, NOTHING, NOTHING)
+    assert (clear.mean(), clear.extent(), pq_peak(clear.color, clear.covered)) == (NOTHING, NOTHING, NOTHING)
 
 
-def test_a_pq_code_peaks_at_the_luminance_of_st_2084(ocio_config: PyOpenColorIO.Config) -> None:
+def test_a_pq_code_peaks_at_the_luminance_of_st_2084() -> None:
     """SMPTE ST 2084 codes 100 cd/m² as 0.5081."""
-    (peak,) = settled(Samples.of(ocio_config, numpy.full((2, 2, 3), 0.50807842, dtype=numpy.float32))).peak().to_list()
+    (peak,) = pq_peak(numpy.full((2, 2, 3), 0.50807842, dtype=numpy.float32), numpy.ones((2, 2), dtype=numpy.bool)).to_list()
     assert peak == pytest.approx(100.0, rel=1e-4)
 
 
@@ -73,9 +73,9 @@ def test_scopes_place_graded_exposure_and_signed_chroma_in_distinct_bins(ocio_co
     rows = numpy.column_stack((numpy.repeat(exposure[:, None], 3, axis=1), numpy.ones(4, dtype=numpy.float32)))
     plane = numpy.array([[*rows, [50, 50, 50, 0]]], dtype=numpy.float32)
     graded = plane * numpy.array([2**-0.75] * 3 + [1], dtype=numpy.float32)
-    histogram = settled(StopHistogram.of(ocio_config, plane, graded=graded, bins=4, stop_range=(-2.0, 2.0), working=REC709_SCENE))
-    numpy.testing.assert_array_equal((histogram.ungraded, *histogram.graded.to_list()), [[1, 1, 1, 1], [2, 1, 0, 1]])
-    assert (histogram.clipped.high_union_count, histogram.clipped.covered_count) == (1, 4)
+    before, after = (settled(Histogram.of(ocio_config, shown, Histogram.stops(-2.0, 2.0, 4), working=REC709_SCENE)) for shown in (plane, graded))
+    numpy.testing.assert_array_equal((before.counts, after.counts), [[1, 1, 1, 1], [2, 1, 0, 1]])
+    assert (before.covered, *before.percent) == (4, 0.0, 25.0)
 
     colors = numpy.array([[[0.68, 0.28, 0.18, 1.0], [0.16, 0.24, 0.72, 1.0], [0.99, 0.4, 0.6, 0.0]]], dtype=numpy.float32)
     codes = colour.RGB_to_YCbCr(colors[0, :2, :3], out_legal=False)

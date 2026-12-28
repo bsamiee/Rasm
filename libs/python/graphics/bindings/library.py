@@ -96,7 +96,7 @@ class NativeLibrary[Shared: Queue | None](msgspec.Struct, frozen=True, kw_only=T
         """Opens a library built from the headers its listing measured, with what lies beside it under its name.
 
         Args:
-            path: Folder and name its files share, as `tools/denoiser` for the library `libdenoiser.dylib`, its listing `denoiser.json` and its shaders `denoiser.metallib`.
+            path: Folder and name its files share, as `tools/denoiser` for the library `libdenoiser.dylib`, its listing `denoiser.json`, its shaders `denoiser.metallib` and pipelines compiled ahead, `denoiser.mtl4archive`.
             queue: Queue it shares, which also says how much memory all of them may take together.
             records: Records of a listing read already.
             shaders: Compiled shaders in place of those beside it, where its `_open` function takes any.
@@ -127,14 +127,14 @@ class NativeLibrary[Shared: Queue | None](msgspec.Struct, frozen=True, kw_only=T
             entry = next((name for name in functions if name.endswith("_open")), None)
             taken = frozenset() if entry is None else frozenset(argument.name for argument in functions[entry].parameters)
             sources = (path.with_suffix(".metallib"),) * ("shaders" in taken) if shaders is None else tuple(shaders)
-            archives = options.get("archives")
-            stated = {
-                "interface_digest": int(records.listing.interface.digest, 16),
-                "queue": queue,
-                "shaders": [{"path": bytes(file)} for file in sources],
-                "count": len(sources),
-                "opening": {"archives": None if archives is None else bytes(archives), "kept": options.get("kept", 0), "memory": {"room": None if queue is None else queue.room}},
+            archives, compiled = options.get("archives"), path.with_suffix(".mtl4archive")
+            opening = {
+                "archives": None if archives is None else bytes(archives),
+                "shipped": bytes(compiled) if compiled.is_file() else None,
+                "kept": options.get("kept", 0),
+                "memory": {"room": None if queue is None else queue.room},
             }
+            stated = {"interface_digest": int(records.listing.interface.digest, 16), "queue": queue, "shaders": [{"path": bytes(file)} for file in sources], "count": len(sources), "opening": opening}
             library = accumulated(map(present, (_file(path), *sources))).bind(lambda files: loaded(records, files))
             if entry is None:
                 return library

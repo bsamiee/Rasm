@@ -1,4 +1,7 @@
-"""What the last edit of a tree declared, kept in the tree so the next edit tells a person's changes from its own."""
+"""What the last edit of a tree declared, kept in the tree so the next edit tells a person's changes from its own.
+
+Keys are any text here, as a node or socket a script took over from a person goes by the name or identifier it had.
+"""
 
 from collections.abc import Iterable, Mapping
 from contextlib import ExitStack
@@ -17,27 +20,26 @@ from rasm.datablocks.rna.structs import BpyStruct, rna_definition
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import differing
 from rasm.records.faults import completed, Outcome
-from rasm.records.fields import Identifier
 from rasm.records.hashes import ContentHash
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Side = Literal["INPUT", "OUTPUT", "PANEL", "TOGGLE"]
-type Wire = tuple[Identifier, str, Identifier, str]
+type Wire = tuple[str, str, str, str]
 
 
 class DeclaredItem(msgspec.Struct, frozen=True, omit_defaults=True):
     """Interface item by side and key, with the identifier Blender gave it, its panel, its members and the curve or ramp drawn in it."""
 
     side: Side
-    key: Identifier
+    key: str
     identifier: str | int = ""
-    parent: Identifier | None = None
+    parent: str | None = None
     members: dict[str, Value] = {}
     drawn: ContentHash | None = None
 
     @property
-    def address(self) -> tuple[Side, Identifier]:
+    def address(self) -> tuple[Side, str]:
         """Side and key, which tell a panel, its checkbox, an input and an output of one key apart."""
         return self.side, self.key
 
@@ -56,7 +58,7 @@ class DeclaredNode(msgspec.Struct, frozen=True, omit_defaults=True):
 
     digest: ContentHash | None = None
     derived: bool = True
-    parent: Identifier | None = None
+    parent: str | None = None
     members: dict[str, Value] = {}
     inputs: dict[str, Value] = {}
     outputs: dict[str, Value] = {}
@@ -125,8 +127,8 @@ def native_defaults(struct: BpyStruct, paths: Iterable[str], /) -> dict[str, Val
 
 
 def writable_members(struct: BpyStruct, /) -> dict[str, Value]:
-    """Copies every member a rollback can write back, the name left out."""
-    return {descriptor.path: descriptor.read(struct) for descriptor in Descriptor.saved(struct) if not descriptor.prop.is_readonly}
+    """Copies every member that can be written back, the name left out and a choice that stands on no item."""
+    return {descriptor.path: descriptor.read(struct) for descriptor in Descriptor.saved(struct) if descriptor.valued() and descriptor.restorable(struct).is_some()}
 
 
 def applied_changes(changes: Iterable[Outcome[bool]], /) -> Outcome[bool]:

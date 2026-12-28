@@ -43,7 +43,7 @@ from rasm.rasters.files.images import ImageFile
 from rasm.rasters.frames import Raster, StMap
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative, Unit
-from rasm.render.resolution.regions import Framing, Whole
+from rasm.render.resolution.framing import Framing
 from rasm.render.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -270,7 +270,7 @@ def export_st_map(call: Call[EffectForm]) -> Outcome[Finished]:
 
     def exported(scene: bpy.types.Scene) -> Outcome[Finished]:
         lens = EffectForm.placed(call, lens_distortion).bind(lambda placed: placed.read()).map(lambda held: held.record)
-        whole = msgspec.structs.replace(Framing.of(scene.render), extent=Whole()).rendered()
+        whole = msgspec.structs.replace(Framing.of(scene.render), border=None).rendered()
         return combined(lens, whole.map(lambda framing: framing.rasters(framing)[1])).bind(written)
 
     return context_member(call.context, bpy.types.Scene).bind(exported)

@@ -32,8 +32,7 @@ from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT
 from rasm.render.files.nodes import output_ports, OutputPorts, render_layer, render_layers
-from rasm.render.resolution.overscan import base_framing, render_rasters, stated_rasters
-from rasm.render.resolution.regions import Framing
+from rasm.render.resolution.framing import base_framing, Framing, render_rasters, stated_rasters
 from rasm.render.view_layers.passes import enable_passes, PassRequest
 from rasm.render.view_layers.selection import rendered_layers
 
@@ -61,7 +60,7 @@ class CameraFrame(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def values(self) -> dict[Identifier, Value]:
         """Values of the hidden inputs by key."""
-        return {key: socket.default_value for key, part in controls(self, FRAME) for socket in part.socket.to_list()}
+        return {key: socket.default_value for key, part in controls(self, FRAME) for socket in (part.socket,) if socket is not None}
 
     @classmethod
     def of(cls, scene: bpy.types.Scene, namespace: str, /) -> Outcome[Self]:
@@ -94,7 +93,7 @@ class CameraFrame(msgspec.Struct, frozen=True, kw_only=True):
 
 
 FRAME_SOCKETS: Final = tuple(
-    msgspec.structs.replace(socket, key=key, name=bpy.path.display_name(key), hide_in_modifier=True) for key, part in controls(CameraFrame(), FRAME) for socket in part.socket.to_list()
+    msgspec.structs.replace(socket, key=key, name=bpy.path.display_name(key), hide_in_modifier=True) for key, part in controls(CameraFrame(), FRAME) for socket in (part.socket,) if socket is not None
 )
 FRAME_INPUTS: Final = replace_controls(CameraFrame(), {socket.key: group_input(socket) for socket in FRAME_SOCKETS}, FRAME)
 

@@ -54,10 +54,11 @@ class InterfaceEdit(msgspec.Struct, frozen=True, kw_only=True):
 
 
 def edited_interface(keys: KeyedTree, desired: Interface, rollback: ExitStack, watch_users: Callable[[], None], /) -> Outcome[InterfaceEdit]:
-    """Keeps, adds and states the declared items beside a user's own, before any node socket is addressed, and orders them where the declaration orders them another way."""
-    interface, held, before = interface_of(keys.tree), keys.resolved, {item.address: item for item in keys.declared.items}
+    """Keeps, adds and states the declared items beside a user's own, before any node socket is addressed, and orders them where the declaration orders them another way. A key that is the identifier of a live item takes that item over."""
+    interface, before = interface_of(keys.tree), {item.address: item for item in keys.declared.items}
     rows = tuple(_items(desired))
     wanted = frozenset(item.address for item, _ in rows)
+    held = {address: item for address, item in keys.standing.items() if address in wanted} | keys.resolved
     foreign = frozenset(address for address in held if address not in before and ("PANEL", address[1]) in wanted)
     retiring = frozenset(held[address] for address in held.keys() - wanted - foreign)
     ordered = wanted <= held.keys() and [(item.address, item.parent) for item, _ in rows] == [(item.address, item.parent) for item in keys.declared.items]
@@ -106,12 +107,12 @@ def _items(desired: Interface, /) -> Iterator[tuple[DeclaredItem, EditorSettings
         members: dict[str, Value] = {"socket_type": rna_definition(socket.base).identifier, "name": socket.title, "description": socket.description, **socket.members}
         return DeclaredItem(side=side, key=key, parent=parent, members=members, drawn=None if socket.control is None else socket.control.stamp), socket.control
 
-    for key, entry, above, _ in desired.walked():
-        match entry, above.to_optional():
-            case InterfacePanel(title=title, checkbox=checkbox) as panel, parent:
+    for key, entry, parent in desired.walked():
+        match entry:
+            case InterfacePanel(title=title, checkbox=checkbox) as panel:
                 yield DeclaredItem(side="PANEL", key=key, parent=parent, members={"name": title, "description": panel.description, "default_closed": panel.closed}), None
-                yield from (port("TOGGLE", key, key, gate) for gate in checkbox.to_list())
-            case (socket, side), parent:
+                yield from (port("TOGGLE", key, key, gate) for gate in (checkbox,) if gate is not None)
+            case socket, side:
                 yield port(side, key, parent, socket)
 
 
@@ -140,7 +141,7 @@ def _pending(live: InterfaceItem, before: DeclaredItem | None, item: DeclaredIte
     native, said, members = live.type_recast(), {} if before is None else before.members, item.members
     dropped, kind = withdrawn(native, said, members), members.get("socket_type")
     defaults = native_defaults(native, (path for path in dropped if path not in RESET_BY_TYPE))
-    if kind is not None and (kind != said.get("socket_type") or not RESET_BY_TYPE.isdisjoint(dropped)):
+    if kind is not None and (kind != said.get("socket_type", getattr(native, "socket_type", None)) or not RESET_BY_TYPE.isdisjoint(dropped)):
         return {"socket_type": kind, **defaults, **members}
     return {**defaults, **{path: value for path, value in restated(native, said, members).items() if path != "socket_type"}}
 

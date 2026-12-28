@@ -31,7 +31,7 @@ from rasm.nodes.settings.curves import ColorRamp, ColorStop
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative, Unit
-from rasm.render.cameras.views import camera_type
+from rasm.render.cameras import camera_type
 from rasm.render.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -205,7 +205,7 @@ class GhostRow(msgspec.Struct, frozen=True, kw_only=True):
             ghost = vector_math("SCALE", uv_mapped(soft, uv, interpolation="Anisotropic"), 1.0 / (shrink * shrink))
             return held + vector_math("MULTIPLY", ghost, emit(menu_switch(self.coloring, {GhostColoring.EACH: slot, GhostColoring.ALONG: graded})))
 
-        return repeat_zone(self.count, combine_xyz(), reflected, key=Some("ghosts"))
+        return repeat_zone(self.count, combine_xyz(), reflected, key="ghosts")
 
 
 class LensFlare(CompositorRecord, frozen=True, kw_only=True):

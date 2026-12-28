@@ -157,7 +157,7 @@ def test_a_mask_reaches_another_scene_with_its_keyframes(scene: bpy.types.Scene)
     assert settled(target.copy_mask(source, "mask_1")) == "mask_2"
     blend = settled(target.read()).blend
     assert blend is not None
-    assert [mask.shape.size for mask in blend.masks] == [MaskShape().size, pytest.approx((0.3, 0.2))]
+    assert [mask.shape.size for mask in blend.masks] == [pytest.approx(MaskShape().size), pytest.approx((0.3, 0.2))]
     assert settled(sample(settled(target.input(lambda entry: entry.blend.masks[1].invert)), "value", (1.0, 24.0))).tolist() == [0.0, 1.0]
 
     strip = second.sequence_editor_create().strips.new_effect("Plate", "COLOR", 1, 1, length=24)

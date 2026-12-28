@@ -39,8 +39,7 @@ from rasm.render.execution.render import private_scenes, rendering
 from rasm.render.files.written import frame_files, Written
 from rasm.render.formats import EXR, OutputFormat
 from rasm.render.paths.templates import path_version
-from rasm.render.resolution.overscan import base_framing
-from rasm.render.resolution.regions import Framing
+from rasm.render.resolution.framing import base_framing, Framing
 from rasm.render_jobs.outputs import Output
 
 # --- [TYPES] ----------------------------------------------------------------------------

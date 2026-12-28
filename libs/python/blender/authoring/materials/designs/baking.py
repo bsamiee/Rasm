@@ -182,7 +182,8 @@ def export_material_textures(call: Call[SetChoices]) -> Generator[float, None, O
         delivery = yield from continued(design.tile(library, unit, texels=texels), formed)
         return delivery.map(lambda written: finished(written.paths, written.losses, unread))
 
-    def worn(bake: ObjectBake, /) -> Generator[float, None, Outcome[OperatorResult]]:
+    def worn(whole: ObjectBake, /) -> Generator[float, None, Outcome[OperatorResult]]:
+        bake = whole.delivered
         stem, lost = bpy.path.clean_name(bake.item.name), node_losses(bake.nodes.values())
 
         def packed(files: dict[int, MaterialFile], /) -> Generator[float, None, Outcome[OperatorResult]]:
@@ -204,7 +205,8 @@ def export_material_atlas(call: Call) -> Generator[float, None, Outcome[Operator
     """Writes everything the active object wears as full-precision material properties, one file for each UDIM tile."""
     path = call.paths[0]
 
-    def written(bake: ObjectBake, /) -> Generator[float, None, Outcome[OperatorResult]]:
+    def written(whole: ObjectBake, /) -> Generator[float, None, Outcome[OperatorResult]]:
+        bake = whole.delivered
         files = yield from bake.write(path.parent, name=path.stem)
         return files.map(lambda held: msgspec.structs.replace(Finished.wrote(file.file.path for file in held.values()), skipped=node_losses(bake.nodes.values())))
 

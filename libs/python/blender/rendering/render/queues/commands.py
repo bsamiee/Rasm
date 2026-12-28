@@ -38,7 +38,7 @@ from rasm.records.names import label
 from rasm.records.transactions import commit
 from rasm.render.capture.results import RENDERS
 from rasm.render.execution.preflight import file_audit, Preflight, preflight, templated
-from rasm.render.execution.renderers import NATIVE_RENDERER, Renderer
+from rasm.render.execution.render import NATIVE_RENDERER, Renderer
 from rasm.render.files.controls import FileOutputs
 from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render.queues.jobs import prepared

@@ -121,7 +121,7 @@ class Depth(IntEnum):
 def by_rows[T](work: Callable[["slice[int, int, None]"], T], rows: int, width: int, /) -> tuple[T, ...]:
     """Runs `work` over bands of rows, `width` samples read for each row, on as many threads as OpenImageIO uses, and returns its results in the order of the rows."""
     held = max(1, 2**19 // max(width, 1))
-    match tuple(numpy.s_[start : min(start + held, rows)] for start in range(0, rows, held)):
+    match tuple(numpy.s_[start : min(start + held, rows)] for start in range(0, max(rows, 1), held)):
         case (whole,):
             return (work(whole),)
         case bands:

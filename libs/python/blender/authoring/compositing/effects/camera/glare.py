@@ -193,7 +193,7 @@ class Streaks(CompositorRecord, frozen=True, kw_only=True):
         def lined(index: Expr, held: Expr) -> Expr:
             return held + streaked(light, length, math("ADD", self.angle, index * pi / self.lines))
 
-        spread = repeat_zone(self.lines, combine_xyz(), lined, key=Some("lines"))
+        spread = repeat_zone(self.lines, combine_xyz(), lined, key="lines")
         return Ok(mix(1.0, inputs.color, vector_math("SCALE", vector_math("MULTIPLY", spread, self.color), self.strength), blend="ADD"))
 
 
@@ -235,7 +235,7 @@ class Ghosts(CompositorRecord, frozen=True, kw_only=True):
             light = combine_xyz(channel("Red", -0.5), channel("Green", 0.0), channel("Blue", 0.5))
             return held + where(abs(magnification) > 1e-3, vector_math("MULTIPLY", light, ramp(self.coating, position)), (0.0, 0.0, 0.0))
 
-        ghosts = repeat_zone(self.count, combine_xyz(), reflected, key=Some("ghosts"))
+        ghosts = repeat_zone(self.count, combine_xyz(), reflected, key="ghosts")
         return Ok(mix(1.0, inputs.color, vector_math("SCALE", ghosts, self.strength), blend="ADD"))
 
 

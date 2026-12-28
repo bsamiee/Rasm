@@ -61,7 +61,7 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             settings = tuple(item for held in row.registers if isinstance(held, Attachment) and held.owner is bpy.types.Scene for item in properties(held))
             wheels = tuple(
                 panel
-                for _, panel, _, _ in row.interface.walked()
+                for _, panel, _ in row.interface.walked()
                 if isinstance(panel, InterfacePanel) and not panel.panels and len(panel.inputs) == 2
                 for hue, luma in (panel.inputs,)
                 if hue.source.is_none() and luma.source.is_none() and hue.base is bpy.types.NodeSocketColor and luma.base is bpy.types.NodeSocketFloat

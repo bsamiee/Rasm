@@ -3,7 +3,7 @@
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import suppress
 from functools import cached_property, lru_cache
-from itertools import accumulate, chain, cycle, product
+from itertools import accumulate, chain, cycle, product, starmap
 import math
 from types import MappingProxyType
 from typing import Final, Self
@@ -89,7 +89,7 @@ class _Features(msgspec.Struct, frozen=True, eq=False):
     def along(self, properties: Plane, /) -> Plane:
         """Properties side by side as a scan holds them, along the compared axes."""
         parts = numpy.split(properties, numpy.cumsum([channel.lanes for channel in self.channels])[:-1], axis=-1)
-        return (numpy.concatenate([_told(channel, part) for channel, part in zip(self.channels, parts, strict=True)], axis=-1, dtype=numpy.float32) - self.mean) @ self.basis
+        return (numpy.concatenate(list(starmap(_told, zip(self.channels, parts, strict=True))), axis=-1, dtype=numpy.float32) - self.mean) @ self.basis
 
     def apart(self, one: Plane, other: Plane, both: NDArray[numpy.bool], /) -> Plane:
         """Distance of two patches at texels both cover, heights up to one shift, and more than any mismatch at the others."""
@@ -144,7 +144,10 @@ class _Candidates(msgspec.Struct, frozen=True, eq=False, dict=True):
         texels = numpy.full((len(ways), *shape), starts[-1], numpy.int32)
         for number, raster in enumerate(rasters):
             texels[number, : raster.shape[0], : raster.shape[1]] = raster
-        flat, shown = (numpy.concatenate([*(plane.reshape(math.prod(plane.shape[:2]), plane.shape[2]) for plane in planes), numpy.zeros((1, planes[0].shape[2]))]).astype(numpy.float32) for planes in (values, guided))
+        flat, shown = (
+            numpy.concatenate([*(plane.reshape(math.prod(plane.shape[:2]), plane.shape[2]) for plane in planes), numpy.zeros((1, planes[0].shape[2]))]).astype(numpy.float32)
+            for planes in (values, guided)
+        )
         moments = numpy.stack([way.carried(Transform.MOMENT, numpy.eye(2)) for way in laid]).astype(numpy.float32) if turned else None
         return cls(laid, searched, tuple(raster.shape for raster in rasters), shape, texels, flat, shown, moments, relief, guidance, pitch)
 
@@ -290,7 +293,9 @@ class _Canvas(msgspec.Struct, frozen=True, eq=False):
         costs = self.candidates.costs(known, shared[..., None].astype(numpy.float32), self.wanted[place], self.painted[place], self.free[place][..., None].astype(numpy.float32))
         near = shape[0] // 2, shape[1] // 2
         ends = tuple(accumulate((math.prod(size) for size in self.sources), initial=0))
-        crowded = numpy.concatenate([uniform_filter(self.uses[first : first + math.prod(size)].reshape(size), near, mode="nearest").ravel() for first, size in zip(ends, self.sources)] + [numpy.zeros(1)])
+        crowded = numpy.concatenate(
+            [uniform_filter(self.uses[first : first + math.prod(size)].reshape(size), near, mode="nearest").ravel() for first, size in zip(ends, self.sources)] + [numpy.zeros(1)]
+        )
 
         def told(number: int, cost: Plane, /) -> tuple[Plane, NDArray[numpy.intp]]:
             middles = self.candidates.texels[number, near[0] : near[0] + cost.shape[0], near[1] : near[1] + cost.shape[1]]
@@ -300,7 +305,7 @@ class _Canvas(msgspec.Struct, frozen=True, eq=False):
 
         if not costs:
             return []
-        totals, places = (numpy.concatenate(parts) for parts in zip(*(told(*held) for held in costs.items()), strict=True))
+        totals, places = (numpy.concatenate(parts) for parts in zip(*starmap(told, costs.items()), strict=True))
         chosen: list[tuple[int, int, int]] = []
         for number, row, column in chain((places[totals.argmin()].tolist(),), places[self.generator.permutation(numpy.flatnonzero(totals <= totals.min() * 1.15 + 0.02))].tolist()):
             if len(chosen) < count and all(number != other or abs(row - down) + abs(column - across) > 3 for other, down, across in chosen):
@@ -338,7 +343,7 @@ class _Canvas(msgspec.Struct, frozen=True, eq=False):
             change = float((after - kept).sum(dtype=numpy.float64)) + float(lean[taken].sum()) + self.reuse * scale * float(spent)
             return change if taken.any() else math.inf, (number, row, column), raised, taken, index
 
-        trials = [tried(*fit) for fit in self.fits(place, shape, laid & ~renewed, 3 if core is None else 4)]
+        trials = list(starmap(tried, self.fits(place, shape, laid & ~renewed, 3 if core is None else 4)))
         change, (number, row, column), raised, taken, index = min(trials, key=lambda trial: trial[0], default=(math.inf, (0, 0, 0), 0.0, renewed, shown))
         if change == math.inf or (core is not None and change > -1e-3):
             return False
@@ -576,7 +581,7 @@ def _told(channel: Channel, values: Plane, /) -> Plane:
             return values
 
 
-def _distance(one: Plane, other: Plane, both: "NDArray[numpy.bool] | bool" = True, /) -> Plane:  # noqa
+def _distance(one: Plane, other: Plane, both: "NDArray[numpy.bool] | bool" = True, /) -> Plane:  # ruff: ignore[boolean-positional-parameter-default]
     return numpy.where(both, numpy.linalg.norm(one - other, axis=-1), _UNSEEN)
 
 
@@ -626,14 +631,7 @@ def _staying(held: tuple[PatchPlan, NDArray[numpy.bool]] | None, shape: tuple[in
 
 
 def _aligned(
-    work: Patchwork,
-    features: _Features,
-    rows: NDArray[numpy.intp],
-    columns: NDArray[numpy.intp],
-    patches: NDArray[numpy.int32],
-    still: frozenset[int],
-    generator: numpy.random.Generator,
-    /,
+    work: Patchwork, features: _Features, rows: NDArray[numpy.intp], columns: NDArray[numpy.intp], patches: NDArray[numpy.int32], still: frozenset[int], generator: numpy.random.Generator, /
 ) -> Generator[float, None, Patchwork]:
     """Slides each patch by at most one texel to where it agrees best with those it meets, yielding the share done."""
     one, other = (numpy.tile(side, 2) for side in patches)

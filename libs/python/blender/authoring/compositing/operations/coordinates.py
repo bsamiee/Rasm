@@ -4,7 +4,7 @@ from enum import IntEnum
 from typing import Annotated, Final, Literal, Self
 
 import bpy
-from expression import Option, Some
+from expression import Option
 import msgspec
 import numpy
 import OpenImageIO
@@ -283,7 +283,7 @@ def extended(source: Input[float], uv: Expr, borders: Border | Input[float] | tu
             case Border():
                 return border
             case selector:
-                return menu_switch(selector, {MenuItem.of(member): native[member] for member in Border}, socket_type=Some(bpy.types.NodeSocketMenu))
+                return menu_switch(selector, {MenuItem.of(member): native[member] for member in Border}, socket_type=bpy.types.NodeSocketMenu)
 
     def axis(name: Literal["X", "Y"], choice: Border | Expr) -> tuple[Expr, Expr | float, Input]:
         coordinate = uv[name]

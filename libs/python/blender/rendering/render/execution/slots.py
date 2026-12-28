@@ -38,8 +38,7 @@ from rasm.records.history import Retention
 from rasm.records.transactions import commit
 from rasm.render.capture.results import RENDERS
 from rasm.render.capture.slots import added_slot
-from rasm.render.execution.render import render_scope, RenderCall
-from rasm.render.execution.renderers import NATIVE_RENDERER, Renderer
+from rasm.render.execution.render import NATIVE_RENDERER, render_scope, RenderCall, Renderer
 from rasm.render.files.controls import FileOutputs, PassRouting
 from rasm.render.files.written import Written
 from rasm.render.paths.templates import OutputPath, ScenePaths
