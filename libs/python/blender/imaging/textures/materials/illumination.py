@@ -2,13 +2,13 @@
 
 from collections.abc import Callable
 import ctypes
-from functools import cache
-from itertools import starmap
+from functools import cache, reduce
 
 import msgspec
 import numpy
 
 from rasm.rasters.color.colorimetry import Rgb
+from rasm.records.iterables import grouped
 from rasm.records.transactions import unwrap
 from rasm.textures.materials.library import MaterialLibrary
 from rasm.textures.materials.listing import Plane
@@ -31,28 +31,32 @@ class Illumination(msgspec.Struct, frozen=True):
     lamps: tuple[Lamp, ...] = ()
     response: Callable[..., object] | None = None
 
-    def colors(self, maps: MaterialMaps, surface: OpenPBR, /) -> dict[str, Plane]:
-        """Gives the excitation by primary for measured light and the equivalent diffuse weight where each primary scatters alone."""
+    def colors(self, maps: MaterialMaps, surface: OpenPBR, /, *, primaries: Plane | None = None) -> dict[str, Plane]:
+        """Gives excitation and diffuse weights for the renderer's primaries, one row per Rec.709 primary. Material colors stay in Rec.709."""
         glowing = maps.reach("fluorescence")[1, 3] > 0.0
-        shifting = any(lamp.temperature > 0.0 for lamp in self.lamps) and maps.reach("metamerism").any()
+        shifting = any(lamp.temperature > 0.0 for lamp in self.lamps) and maps.reach("metamerism").any() and maps.reach("base_metalness")[0, 0] < 1.0
         if not (glowing or shifting):
             return {}
         bodies = numpy.ascontiguousarray(beside(surface.fluorescence, surface.fluorescence_band * 1e6), numpy.float32)
-        lamps = self.lamps or (Lamp((1.0, 1.0, 1.0)),)
-        light = numpy.array([lamp.light for lamp in lamps], numpy.float32)
+        lamps = grouped((lamp.temperature, lamp.light) for lamp in self.lamps or (Lamp((1.0, 1.0, 1.0)),))
+        light = numpy.array([numpy.sum(group, axis=0) for group in lamps.values()], numpy.float32)
         total = light.sum(axis=0)
         weights = light / numpy.where(total > 0.0, total, 1.0)
         read = self.response or _response()
 
-        def seen(temperature: float, /) -> tuple[Plane, Plane]:
+        def seen(temperature: float, weight: Plane, /) -> tuple[Plane, Plane]:
             gains = numpy.empty((*bodies.shape[:2], 3), numpy.float32)
             colors = numpy.empty((7, 3), numpy.float32)
             read(temperature, bodies.size // 6, *(plane.ctypes.data_as(ctypes.POINTER(ctypes.c_float)) for plane in (bodies, gains, colors)))
-            return gains, colors
+            white = colors[:3].sum(axis=0)
+            matrix = colors / numpy.where(white > 0.0, white, 1.0) if temperature > 0.0 else numpy.eye(7, 3, dtype=numpy.float32)
+            return gains * weight, matrix * weight
 
-        answers = {temperature: seen(temperature) for temperature in {lamp.temperature for lamp in lamps}}
-        gains = numpy.add.reduce([answers[lamp.temperature][0] * weight for lamp, weight in zip(lamps, weights, strict=True)])
+        gains, mixture = reduce(lambda held, row: (held[0] + row[0], held[1] + row[1]), map(seen, lamps, weights))
         emitted = surface.fluorescence[..., :3] * (gains @ total)[..., None]
+        if primaries is not None:
+            gains = gains @ numpy.linalg.inv(primaries).T
+            emitted, total = numpy.maximum(emitted @ primaries, 0.0), total @ primaries
         glow = {
             "excitation": gains,
             "fluoresced": numpy.divide(emitted, total, out=numpy.zeros_like(emitted), where=total > 0.0),
@@ -65,14 +69,7 @@ class Illumination(msgspec.Struct, frozen=True):
             return glow
 
         def reflected(color: Plane, /) -> Plane:
-            bands = beside(color, surface.metamerism * color.mean(axis=-1, keepdims=True))
-
-            def under(lamp: Lamp, energy: Plane, /) -> Plane:
-                matrix = answers[lamp.temperature][1]
-                white = matrix[:3].sum(axis=0)
-                return numpy.broadcast_to(color * energy, (*bands.shape[:2], 3)) if lamp.temperature <= 0.0 else (bands @ matrix) * energy / numpy.where(white > 0.0, white, 1.0)
-
-            return numpy.maximum(numpy.add.reduce(list(starmap(under, zip(lamps, weights, strict=True)))), 0.0)
+            return numpy.maximum(beside(color, surface.metamerism * color.mean(axis=-1, keepdims=True)) @ mixture, 0.0)
 
         return {
             **(glow if glowing else {}),

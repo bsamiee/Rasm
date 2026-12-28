@@ -1,13 +1,14 @@
 """Shader socket types, fallback values, and arithmetic on literal or connected terms."""
 
 from collections.abc import Iterable
+from functools import reduce
 from typing import Annotated, overload, TYPE_CHECKING
 
 import bpy
 import msgspec
 
 from rasm.nodes.expressions.simplification import simplified
-from rasm.nodes.expressions.values import clamp, elementwise, Expr, Input
+from rasm.nodes.expressions.values import clamp, elementwise, Expr, Input, mix, socket_type_of
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -73,6 +74,38 @@ def lanes(color: Input, /) -> tuple[Input[float], Input[float], Input[float]]:
 def unit_factor(value: Input, /) -> Input[float]:
     """Restricts a factor to its physical interval."""
     return min(1.0, max(0.0, value)) if isinstance(value, int | float) else clamp(value)
+
+
+def is_color(term: Input, /) -> bool:
+    return socket_type_of(term) in {bpy.types.NodeSocketColor, bpy.types.NodeSocketVector}
+
+
+def brightest(color: Input, /) -> Input[float]:
+    """Brightest band of a color."""
+    return reduce(lambda most, lane: arithmetic("MAXIMUM", most, lane), lanes(color))
+
+
+def mean_share(share: Input, /) -> Input[float]:
+    """Mean of the bands of a share, or the number that stands for all of them."""
+    match share:
+        case Expr() | int() | float() if not is_color(share):
+            return share
+        case _:
+            red, green, blue = lanes(share)
+            return product(arithmetic("ADD", arithmetic("ADD", red, green), blue), 1.0 / 3.0)
+
+
+@overload
+def blended(factor: Input[float], first: Input[float], second: Input[float], /) -> Input[float]: ...
+
+
+@overload
+def blended(factor: Input, first: Input, second: Input, /) -> Input: ...
+
+
+def blended(factor: Input, first: Input, second: Input, /) -> Input:
+    """Blends terms, equal ones, an end of the range and literals needing no node."""
+    return simplified(mix(factor, first, second))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

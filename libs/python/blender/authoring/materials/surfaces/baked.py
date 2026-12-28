@@ -25,7 +25,7 @@ from rasm.textures.materials.maps import beside, extremes, in_bands, MaterialFil
 # --- [VALUES] ---------------------------------------------------------------------------
 
 FACINGS: Final = ("geometry_normal", "geometry_coat_normal")
-SIGNED: Final = frozenset({"fuzz_normal", "spread_normal", "excitation", "subsurface_radius_scale", "flash_normal", "conductor_ior", "conductor_extinction", *FACINGS})
+SIGNED: Final = frozenset({"fuzz_normal", "spread_normal", "excitation", "fluoresced", "subsurface_radius_scale", "flash_normal", "conductor_ior", "conductor_extinction", *FACINGS})
 LOBES: Final = ("specular", "coat", "haze")
 _HALF: Final = 2.0**-10
 _SOURCE: Final = "material:source"
@@ -119,11 +119,14 @@ def restated(maps: MaterialMaps, white_luminance: float, illumination: Illuminat
     lights = tuple((float(BT709_RGB_TO_XYZ[1] @ lamp.light), lamp.direction) for lamp in illumination.lamps)
     surface, channels = maps.openpbr(white_luminance=white_luminance, lights=lights), maps.listing.channels
     body, metal, (least, most) = maps.reach("base_color"), maps.reach("conductor")[:, :3], maps.reach("base_metalness")
-    parted = least[0] < 1.0 and most[0] > 0.0 and not numpy.array_equal(body[:, :3] * body[:, 3:], metal)
+    linear = primaries(Color.from_rec709_linear_to_scene_linear)
+    transform = None if numpy.allclose(linear, numpy.eye(3), atol=1e-6) else linear
+    lit = illumination.colors(maps, surface, primaries=transform)
+    parted = least[0] < 1.0 and most[0] > 0.0 and ("base_color" in lit or not numpy.array_equal(body[:, :3] * body[:, 3:], metal))
     share, bands, flashes = surface.haze[..., :3], maps.reach("haze"), maps.flashes
-    terms = {**surface.terms, **({"base_color": maps.returned, "conductor_color": maps["conductor"][..., :3]} if parted else {}), **_clouded(maps, surface.terms), **illumination.colors(maps, surface)}
+    terms = {**surface.terms, **({"base_color": maps.returned, "conductor_color": maps["conductor"][..., :3]} if parted else {}), **_clouded(maps, surface.terms), **lit}
     return {
-        **{term: converted(plane) if plane.shape[-1] == 3 and term not in SIGNED else plane for term, plane in terms.items()},
+        **{term: numpy.maximum(plane @ transform, 0.0) if transform is not None and plane.shape[-1] == 3 and term not in SIGNED else plane for term, plane in terms.items()},
         **{name: maps[name] for name, channel in channels.items() if channel.lanes == 1 and not channel.derived and not channel.inputs and name != "coat_height"},
         **{name: plane for name in ("coat_height", *FACINGS) if (plane := maps.sampled(name)) is not None},
         "haze": converted(share) if bands[1, 3] > 0.0 and numpy.ptp(bands[:, :3]) > 0.0 else share[..., :1],
