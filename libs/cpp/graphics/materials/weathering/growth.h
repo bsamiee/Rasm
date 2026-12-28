@@ -264,6 +264,7 @@ struct Grown_crust {
     Deposit layer;
     float3 places MEANING("Standard draws of the place, which a choice between kinds of matter follows");
     float seen MEANING("Share of the spread between places a pixel still shows") = 1.0F;
+    Dual<2> surplus MEANING("Local excess in growth between mounds, bounded by the depth already built") = 0.0F;
 };
 
 struct material_vine_paths::Stem {
@@ -320,13 +321,14 @@ inline auto material_crust::place(const Surface_location& at, const uint seed, c
     const Dual<2> rise = peak * (standing * resolved + 0.5F * added * site.covered.value * (1.0F - resolved)) + held.site.unresolved_slopes(site.covered.value * power, resolved);
     const float surplus = metal::precise::tanh(0.5F * ageing.value);
     const float rate = 0.5F * (1.0F - surplus * surplus);
-    const Dual<2> gathered = under.depth + rise + saturating_growth(under.depth + rise, crystal * crumble) * ageing.mapped(surplus, rate, -surplus * rate);
+    const Dual<2> excess = ageing.mapped(surplus, rate, -surplus * rate);
+    const Dual<2> gathered = under.depth + rise + saturating_growth(under.depth + rise, crystal * crumble) * excess;
     const Dual<2> depth = max(gathered + saturating_growth(gathered, crystal) * crumble * tips, 0.0F);
 
     const float seen = metal::mix(1.0F - places[0].variance, 1.0F - grains[0].variance, crumbs);
     const float unit = safe_div(1.0F, metal::sqrt(seen));
     const float2 exposure = (float2(places[1].value, places[2].value) * metal::sqrt(1.0F - crumbs) + float2(grains[1].value, -tips.value) * metal::sqrt(crumbs)) * unit;
-    return {{depth, formed, {ageing.value, exposure.x, exposure.y}, metal::max(rise.value, 0.0F)}, float3(places[0].value, places[1].value, places[2].value) * unit, seen};
+    return {{depth, formed, {ageing.value, exposure.x, exposure.y}, metal::max(rise.value, 0.0F)}, float3(places[0].value, places[1].value, places[2].value) * unit, seen, excess};
 }
 
 // --- [LOBES]
@@ -501,16 +503,17 @@ inline auto material_cover::tips(const Surface_location& at, const Pattern_perio
         const Deposit even{built * body.section * (1.0F + lip) * thickness, years, {}, 0.0F};
         const Grown_crust skin = thickness > 0.0F ? crust(fronts, held, since, even, 1.0F) : Grown_crust{even, 0.0F};
         const Dual<2> growth = tufted && area.value * left.value > 0.0F && skin.layer.depth.value > 0.0F ? tips(held.site, held.period) * built * body.section : Dual<2>();
+        const Dual<2> mat = tufted ? skin.layer.depth * (1.0F + skin.surplus) : skin.layer.depth;
         const auto cushion = [&] {
             const Dual<2> shoots_up = saturate(safe_div(growth, shoots.depth));
-            const Dual<2> shelter = saturate(safe_div(skin.layer.depth, thickness));
+            const Dual<2> shelter = saturate(safe_div(mat, thickness));
             return mix(shelter, 1.0F, shoots_up);
         };
         const Dual<2> density = tufted ? cushion() : Dual<2>(1.0F);
-        const Deposit whole = with<&Deposit::depth>(skin.layer, (skin.layer.depth + growth) * density);
+        const Deposit whole = with<&Deposit::depth>(skin.layer, (mat + growth) * density);
         const Deposit seen = whole.worn(held.surroundings.worn);
         const float exposed = metal::saturate(safe_div(seen.depth.value, thickness));
-        const float young = tufted ? exposed * metal::saturate(safe_div(seen.depth.value - even.depth.value, crust.crystal + shoots.depth)) : 0.0F;
+        const float young = tufted ? exposed * metal::saturate(safe_div(seen.depth.value - even.depth.value + growth.value, shoots.depth + skin.layer.mound)) : 0.0F;
         const material_deposit living_tone = young > 0.0F ? matter.hemmed(matter.fresh, young) : matter;
         const float margin_share = hem > 0.0F ? shape_coverage(min(body.inside, territory.seam) - hem, hem).value : 0.0F;
         const material_deposit toned = (hem > 0.0F ? living_tone.hemmed(margin, margin_share) : living_tone).parted(skin.seen);
