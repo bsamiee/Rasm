@@ -26,7 +26,7 @@ public sealed class LinesTests {
             UnitsNet.Length span = UnitsNet.Length.FromMillimeters(tenths / 10m);
             double cycles = ((span / hidden.FitScale(span).IfNone(QuantityValue.Zero) - hidden.Pattern.Head) / hidden.Period).ToDouble();
 
-            Assert.Equal(double.Max(1d, double.Round(cycles)), cycles, 1e-9);
+            Assert.Equal(double.Max(1d, double.Round(cycles, MidpointRounding.ToEven)), cycles, 1e-9);
         });
 
     [Fact]
