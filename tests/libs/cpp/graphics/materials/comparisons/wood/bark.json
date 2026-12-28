@@ -4,8 +4,39 @@
         "reference": "Bark Brown 02_Poly Haven",
         "width": 1,
         "formed": [
-            { "stage": "material_bark", "base": "oak", "variety": 0.28, "girth": { "dilatation": 0.85, "laid": 0.00046 }, "furrows": { "spread": 0.91, "turn": 0.086, "bend": 0.34, "spacing": 0.031, "length": 0.17 } },
-            { "stage": "material_growth", "base": "moss", "years": { "age": 11 }, "cover": { "fronts": { "sites": { "delay": 9, "spacing": 0.063 } }, "thickness": 0.0014 } }
+            {
+                "stage": "material_bark",
+                "base": "oak",
+                "variety": 0.28,
+                "girth": {
+                    "dilatation": 0.31,
+                    "laid": 0.00086
+                },
+                "furrows": {
+                    "spread": 0.49,
+                    "turn": 0.1,
+                    "bend": 0.34,
+                    "spacing": 0.034,
+                    "length": 0.152,
+                    "aperture": 0.00082
+                }
+            },
+            {
+                "stage": "material_growth",
+                "base": "moss",
+                "years": {
+                    "age": 11
+                },
+                "cover": {
+                    "fronts": {
+                        "sites": {
+                            "delay": 9,
+                            "spacing": 0.063
+                        }
+                    },
+                    "thickness": 0.0014
+                }
+            }
         ]
     },
     {
@@ -13,19 +44,163 @@
         "reference": "King Palm Bark 1_Textures",
         "width": 1.2,
         "formed": [
-            { "stage": "material_bark", "base": "palm", "faces": [{ "base": "palm", "skin": { "relief": 0.00046 } }], "rings": { "rise": -0.00086 } },
-            { "stage": "material_growth", "base": "lichen", "years": { "age": 15 }, "cover": { "fronts": { "sites": { "spacing": 0.094, "delay": 18, "speed": 0.00111, "raggedness": 0.54 } }, "matter": { "fresh": { "color": [0.274, 0.256, 0.201] }, "aged": { "color": [0.23, 0.217, 0.17] } }, "thickness": 0.00016 } }
+            {
+                "stage": "material_bark",
+                "base": "palm",
+                "faces": [
+                    {
+                        "base": "palm",
+                        "skin": {
+                            "relief": 0.00046
+                        }
+                    }
+                ],
+                "rings": {
+                    "rise": -0.00086
+                }
+            },
+            {
+                "stage": "material_growth",
+                "base": "lichen",
+                "years": {
+                    "age": 24
+                },
+                "cover": {
+                    "fronts": {
+                        "sites": {
+                            "spacing": 0.092,
+                            "delay": 8,
+                            "speed": 0.0023,
+                            "raggedness": 0.54
+                        }
+                    },
+                    "matter": {
+                        "fresh": {
+                            "color": [
+                                0.274,
+                                0.256,
+                                0.201
+                            ]
+                        },
+                        "aged": {
+                            "color": [
+                                0.23,
+                                0.217,
+                                0.17
+                            ]
+                        }
+                    },
+                    "thickness": 0.0018
+                }
+            }
         ]
     },
-    { "name": "polyhaven-pine-bark", "reference": "Pine Bark_Poly Haven", "width": 1.59, "formed": [{ "stage": "material_bark", "base": "pine", "variety": 0.28, "girth": { "dilatation": 0.79, "laid": 0.00058 }, "furrows": { "spread": 0.91, "turn": 0.23, "bend": 0.34, "spacing": 0.127, "length": 0.21 } }] },
+    {
+        "name": "polyhaven-pine-bark",
+        "reference": "Pine Bark_Poly Haven",
+        "width": 1.59,
+        "formed": [
+            {
+                "stage": "material_bark",
+                "base": "pine",
+                "variety": 0.28,
+                "girth": {
+                    "dilatation": 0.38,
+                    "laid": 0.00074
+                },
+                "furrows": {
+                    "spread": 0.52,
+                    "turn": 0.14,
+                    "bend": 0.34,
+                    "spacing": 0.049,
+                    "length": 0.143,
+                    "aperture": 0.0011
+                }
+            }
+        ]
+    },
     {
         "name": "tree-fern",
         "reference": "Tropical Bark (Cyathea Arborea)_Textures",
         "width": 0.4,
         "formed": [
-            { "stage": "material_bark", "base": "fern", "heading": 1.57, "strings": { "density": 0.39, "depth": 0.00056, "width": 0.0014, "length": 0.092 }, "variety": 0.35, "faces": [{ "base": "fern", "skin": { "relief": 0.00067 }, "scales": { "shedding": { "amplitude": 0.00148 } } }] },
-            { "stage": "material_growth", "base": "lichen", "years": { "age": 11 }, "cover": { "fronts": { "sites": { "spacing": 0.046, "delay": 18, "speed": 0.00111, "raggedness": 0.54 } }, "matter": { "fresh": { "color": [0.274, 0.256, 0.201] }, "aged": { "color": [0.23, 0.217, 0.17] } }, "thickness": 0.00025 } },
-            { "stage": "material_growth", "base": "moss", "name": "moss", "years": { "age": 7 }, "cover": { "thickness": 0.00046, "fronts": { "sites": { "delay": 7, "spacing": 0.055 } } } }
+            {
+                "stage": "material_bark",
+                "base": "fern",
+                "heading": 1.57,
+                "strings": {
+                    "density": 0.39,
+                    "depth": 0.00056,
+                    "width": 0.0014,
+                    "length": 0.092
+                },
+                "variety": 0.35,
+                "faces": [
+                    {
+                        "base": "fern",
+                        "skin": {
+                            "relief": 0.00067
+                        },
+                        "scales": {
+                            "shedding": {
+                                "amplitude": 0.00148
+                            }
+                        }
+                    }
+                ]
+            },
+            {
+                "stage": "material_growth",
+                "base": "lichen",
+                "years": {
+                    "age": 24
+                },
+                "cover": {
+                    "fronts": {
+                        "sites": {
+                            "spacing": 0.092,
+                            "delay": 8,
+                            "speed": 0.0023,
+                            "raggedness": 0.54
+                        }
+                    },
+                    "matter": {
+                        "fresh": {
+                            "color": [
+                                0.274,
+                                0.256,
+                                0.201
+                            ]
+                        },
+                        "aged": {
+                            "color": [
+                                0.23,
+                                0.217,
+                                0.17
+                            ]
+                        }
+                    },
+                    "thickness": 0.0018
+                }
+            },
+            {
+                "stage": "material_growth",
+                "base": "moss",
+                "name": "moss",
+                "years": {
+                    "age": 24
+                },
+                "cover": {
+                    "thickness": 0.0032,
+                    "fronts": {
+                        "sites": {
+                            "delay": 8,
+                            "spacing": 0.092,
+                            "speed": 0.0023
+                        }
+                    }
+                }
+            }
         ]
     },
     {
@@ -37,10 +212,80 @@
                 "stage": "material_bark",
                 "base": "tropical",
                 "variety": 0.28,
-                "girth": { "dilatation": 0.65, "laid": 0.00044 },
-                "furrows": { "spread": 0.91, "turn": 0.086, "bend": 0.34, "spacing": 0.024, "length": 0.255 },
-                "faces": [{ "base": "tropical", "skin": { "body": { "color": [0.047, 0.036, 0.022] }, "relief": 0.00044, "patch": 0.07, "mottle": 0.31 }, "fresh": { "color": [0.082, 0.032, 0.014] }, "turned": { "color": [0.058, 0.043, 0.026] }, "scales": { "shedding": { "amplitude": 0.0011, "wavelength": 0.05 } } }],
-                "cork": { "body": { "color": [0.064, 0.034, 0.019] } }
+                "girth": {
+                    "dilatation": 0.65,
+                    "laid": 0.00044
+                },
+                "furrows": {
+                    "spread": 0.91,
+                    "turn": 0.086,
+                    "bend": 0.34,
+                    "spacing": 0.024,
+                    "length": 0.255
+                },
+                "faces": [
+                    {
+                        "base": "tropical",
+                        "skin": {
+                            "body": {
+                                "color": [
+                                    0.047,
+                                    0.036,
+                                    0.022
+                                ]
+                            },
+                            "relief": 0.00044,
+                            "patch": 0.07,
+                            "mottle": 0.31
+                        },
+                        "fresh": {
+                            "color": [
+                                0.082,
+                                0.032,
+                                0.014
+                            ]
+                        },
+                        "turned": {
+                            "color": [
+                                0.058,
+                                0.043,
+                                0.026
+                            ]
+                        },
+                        "scales": {
+                            "shedding": {
+                                "amplitude": 0.0011,
+                                "wavelength": 0.05
+                            }
+                        }
+                    }
+                ],
+                "cork": {
+                    "body": {
+                        "color": [
+                            0.064,
+                            0.034,
+                            0.019
+                        ]
+                    }
+                }
+            },
+            {
+                "stage": "material_growth",
+                "base": "moss",
+                "years": {
+                    "age": 18
+                },
+                "cover": {
+                    "thickness": 0.0033,
+                    "fronts": {
+                        "sites": {
+                            "spacing": 0.096,
+                            "delay": 8,
+                            "speed": 0.0022
+                        }
+                    }
+                }
             }
         ]
     }

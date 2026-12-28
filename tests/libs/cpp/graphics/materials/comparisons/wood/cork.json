@@ -1,1 +1,67 @@
-[{ "name": "ambientcg-cork-001", "reference": "Cork 001_ambientCG#approximated", "width": 0.3, "formed": [{ "stage": "material_terrazzo", "base": "cork_fine", "mixes": { "board": { "air": { "volume": 0.008 } } } }] }]
+[
+    {
+        "name": "ambientcg-cork-001",
+        "reference": "Cork 001_ambientCG#approximated",
+        "width": 0.3,
+        "formed": [
+            {
+                "stage": "material_terrazzo",
+                "base": "cork_fine",
+                "mixes": {
+                    "board": {
+                        "air": {
+                            "volume": 0.008
+                        },
+                        "matrix": {
+                            "body": {
+                                "color": [
+                                    0.356,
+                                    0.178,
+                                    0.097
+                                ]
+                            }
+                        },
+                        "chips": {
+                            "packing": {
+                                "grading": {
+                                    "sieves": [
+                                        {
+                                            "opening": 0.007,
+                                            "passing": 1
+                                        },
+                                        {
+                                            "opening": 0.0035,
+                                            "passing": 0.51
+                                        },
+                                        {
+                                            "opening": 0.0017,
+                                            "passing": 0.12
+                                        },
+                                        {
+                                            "opening": 0.001,
+                                            "passing": 0
+                                        }
+                                    ]
+                                }
+                            },
+                            "parts": {
+                                "cork": {
+                                    "kind": {
+                                        "body": {
+                                            "color": [
+                                                0.632,
+                                                0.359,
+                                                0.198
+                                            ]
+                                        },
+                                        "variety": 0.32
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        ]
+    }
+]

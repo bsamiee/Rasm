@@ -5,12 +5,61 @@
         "reference": "Natural Cross Laminated Wood Timber_Substance",
         "width": 0.8,
         "formed": [
-            { "stage": "material_units", "base": "lamellae", "size": [1.45, 0.0123] },
-            { "stage": "material_sawing", "base": "laminated" },
-            { "stage": "material_log", "base": "select_pine", "grain": { "fibers": { "variety": 0.33, "clouding": 0.055, "contrast": 0.3 } } },
-            { "stage": "material_tooling", "base": "sanded" },
-            { "stage": "material_oiling", "base": "brown", "tint": [0.7, 0.637, 0.61] },
-            { "stage": "material_pointing", "base": "glue_line" }
+            {
+                "stage": "material_units",
+                "base": "lamellae",
+                "size": [
+                    0.39,
+                    0.0123
+                ],
+                "joint": [
+                    0.00034,
+                    0.00027
+                ]
+            },
+            {
+                "stage": "material_sawing",
+                "base": "laminated"
+            },
+            {
+                "stage": "material_log",
+                "base": "select_pine",
+                "grain": {
+                    "fibers": {
+                        "variety": 0.33,
+                        "clouding": 0.055,
+                        "contrast": 0.3
+                    }
+                }
+            },
+            {
+                "stage": "material_tooling",
+                "base": "sanded"
+            },
+            {
+                "stage": "material_oiling",
+                "base": "brown",
+                "tint": [
+                    0.7,
+                    0.637,
+                    0.61
+                ]
+            },
+            {
+                "stage": "material_pointing",
+                "base": "glue_line",
+                "mortar": {
+                    "matrix": {
+                        "body": {
+                            "color": [
+                                0.179,
+                                0.169,
+                                0.156
+                            ]
+                        }
+                    }
+                }
+            }
         ]
     },
     { "name": "polyhaven-oriented-strand-board", "reference": "Oriented Strand Board_Poly Haven", "width": 1.28, "formed": [{ "stage": "material_panel", "base": "oriented", "substances": { "strands": { "wood": { "grain": { "fibers": { "variety": 0.53, "contrast": 0.36 } } } } } }] },
