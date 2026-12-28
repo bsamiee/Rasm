@@ -158,8 +158,8 @@ typedef struct SUBJECT(form) imaging_paint_step {
     uint32_t drawing PARAMETER(parameter_unit_one, 0, imaging_paint_limit_drawings, "Drawn stroke it follows, counted from 1. 0 follows the picture, or covers the sheet where there is none");
     uint32_t medium PARAMETER(parameter_unit_one,
         0,
-        imaging_paint_limit_media - 1U,
-        "Medium it is painted in, by its place in the list from 0. A step in another palette than the one before lays its paint over the dry painting, out of reach of its water");
+        imaging_paint_limit_media,
+        "Medium it is painted in, counted from 1. 0 goes on in that of the step before. Paint of another palette lies over the dry painting, out of reach of its water");
     float seconds PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time the paint then runs before the next step. Past the time it takes to dry, it is dry. A glaze is dry already");
     imaging_paint_wash wash;
     imaging_paint_brush brush;
@@ -172,7 +172,7 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_paint_role : uint
     MEANING("The painting after the last step, for a caller who paints on. Planes of floating pigment, of settled pigment, then height, water and wet share, in micrometers, and the roughness "
             "of what is dry below"),
     imaging_paint_role_ground MEANING("What is dry below it, as reflectance seen in air in eight bands on two planes"),
-    imaging_paint_role_painted_before MEANING("A painting to go on from, with as many planes as the medium it was left in gives it. It comes with its ground"),
+    imaging_paint_role_painted_before MEANING("A painting to go on from, with the planes of the medium it was left in. It comes with its ground"),
     imaging_paint_role_ground_before,
     imaging_paint_role_picture MEANING("Picture to paint from, premultiplied linear Rec.709"),
     imaging_paint_role_relief MEANING("Height of the bare sheet over the painting in meters, as a formed sheet or a print gives it, or the prepared picture its tooth repeats"),
@@ -204,10 +204,10 @@ typedef struct SUBJECT(form) imaging_paint_work {
     imaging_paint_sheet sheet;
     Sheet_light light MEANING("Lamp over the finished sheet, all ambient for its color alone");
     float depth PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Deepest water still on a painting it goes on from");
-    uint32_t before PARAMETER(parameter_unit_one, 0, imaging_paint_limit_media - 1U, "Medium that painting was left in, by its place in the list from 0");
+    uint32_t before PARAMETER(parameter_unit_one, 0, imaging_paint_limit_media, "Medium that painting was left in, counted from 1. 0 counts as 1");
     float interval SUPPLIED("Seconds since the frame before, for strokes that stay on what moves");
     motion_field motion SUPPLIED("What the picture of motion holds");
-    const imaging_paint_medium* _Nullable media MEANING("Paints it is made with");
+    const imaging_paint_medium* _Nullable media MEANING("Paints it is made with, the first one for steps that name none");
     uint32_t medium_count;
     const imaging_paint_step* _Nullable steps MEANING("What is done to the sheet, in order");
     uint32_t step_count;

@@ -220,10 +220,10 @@ auto brushed(Plan& plan, const Studio& studio, const imaging_paint_step& step, c
     return step.seconds > 0.0F ? washed(plan, studio, {.seconds = step.seconds, .wash = {.ending = 1.0F}}, {}, painted) : painted;
 }
 
-auto glazed(Plan& plan, std::span<const Studio> studios, const Painting& held, std::uint32_t medium) -> Painting {
-    const std::array outputs{studios[medium].paint, studios[medium].ground};
-    const auto dry = plan.run({.function = "imaging_paint_glaze"}, outputs, {.resources = {held.paint, held.ground, studios[held.medium].optics}});
-    return {.paint = dry[0], .ground = dry[1], .depth = 0.0F, .brushes = held.brushes, .medium = medium};
+auto glazed(Plan& plan, const Studio& below, const Studio& studio, const Painting& held) -> Painting {
+    const std::array outputs{studio.paint, studio.ground};
+    const auto dry = plan.run({.function = "imaging_paint_glaze"}, outputs, {.resources = {held.paint, held.ground, below.optics}});
+    return {.paint = dry[0], .ground = dry[1], .depth = 0.0F, .brushes = held.brushes, .medium = held.medium};
 }
 
 auto workable(const imaging_paint_palette& below, const imaging_paint_palette& palette) -> bool {
@@ -234,7 +234,6 @@ auto workable(const imaging_paint_palette& below, const imaging_paint_palette& p
 
 auto carried(const imaging_paint_work& work, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     const auto holds = [&](std::uint32_t role) { return includes(request.held, role); };
-    const auto last = double{work.medium_count} - 1.0;
     const auto mixed = [&](const imaging_paint_medium& medium, std::uint32_t row) {
         return every(within("media.palette.count", medium.palette.count, 1.0, imaging_paint_limit_pigments, row),
             entry_within_limits<&imaging_paint_work::media>(medium, row, medium.water.viscosity, medium.water.drying));
@@ -244,14 +243,14 @@ auto carried(const imaging_paint_work& work, const scheduling_request& request) 
         const auto role = imaging_paint_role_drawings + (2U * (std::clamp(step.drawing, 1U, std::uint32_t{imaging_paint_limit_drawings}) - 1U));
         const bool drawn = step.drawing == 0U || holds(role) || holds(role + 1U);
         return every(within("steps.drawing", step.drawing, paints && !holds(imaging_paint_role_picture) ? 1.0 : 0.0, drawn ? double{imaging_paint_limit_drawings} : 0.0, row),
-            within("steps.medium", step.medium, 0.0, last, row),
+            within("steps.medium", step.medium, 0.0, work.medium_count, row),
             entry_within_limits<&imaging_paint_work::steps>(step, row, step.seconds),
             within("steps.brush.width", paints ? step.brush.width : 1.0F, least_normal, greatest_finite, row),
             within("steps.brush.length", paints ? step.brush.length : 1.0F, 1.0, 16.0, row));
     };
     return every(sized(request),
         within("medium_count", work.medium_count, 1.0, includes(request.held | request.wanted, imaging_paint_role_mixtures) ? 1.0 : double{imaging_paint_limit_media}),
-        within("before", work.before, 0.0, last),
+        within("before", work.before, 0.0, work.medium_count),
         supplies(request, imaging_paint_role_painted_before, "painted_before", holds(imaging_paint_role_ground_before)),
         supplies(request, imaging_paint_role_ground_before, "ground_before", holds(imaging_paint_role_painted_before)),
         within("sheet.pixel", work.sheet.pixel, least_normal, greatest_finite),
@@ -312,20 +311,24 @@ auto planned(const imaging_paint_work& work, const scheduling_request& request) 
             return Painting{.paint = sheet[0], .ground = sheet[1], .depth = 0.0F, .brushes = 0U, .medium = 0U};
         };
         const auto before = [&] {
+            const auto medium = std::max(work.before, 1U) - 1U;
             return Painting{
-                .paint = plan.supplied(imaging_paint_role_painted_before, any_size(studios[work.before].paint)),
+                .paint = plan.supplied(imaging_paint_role_painted_before, any_size(studios[medium].paint)),
                 .ground = plan.supplied(imaging_paint_role_ground_before, bands),
                 .depth = work.depth,
                 .brushes = 0U,
-                .medium = work.before
+                .medium = medium
             };
         };
         const auto painted = [&](const Painting& held, const imaging_paint_step& step) {
-            const auto& studio = studios[step.medium];
+            const auto medium = step.medium != 0U ? step.medium - 1U : held.medium;
+            const auto& below = studios[held.medium];
+            const auto& studio = studios[medium];
             const auto role = imaging_paint_role_drawings + (2U * (std::max(step.drawing, 1U) - 1U));
             const auto drawing = step.drawing != 0U ? Drawing{.deposit = plan.supplied(role), .contact = plan.supplied(role + 1U)} : Drawing{};
-            const bool dry = step.kind == imaging_paint_step_kind_glaze || !workable(studios[held.medium].medium.palette, studio.medium.palette);
-            const auto under = dry ? glazed(plan, studios, held, step.medium) : held;
+            const bool dry = step.kind == imaging_paint_step_kind_glaze || !workable(below.medium.palette, studio.medium.palette);
+            auto under = dry ? glazed(plan, below, studio, held) : held;
+            under.medium = medium;
             switch (step.kind) {
             case imaging_paint_step_kind_wash:
                 return washed(plan, studio, step, drawing, under);

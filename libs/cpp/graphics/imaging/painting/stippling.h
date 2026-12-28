@@ -47,7 +47,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_stipple_role : 
     imaging_stipple_role_start MEANING("Sites to begin from in place of those of the last frame"),
     imaging_stipple_role_form MEANING("Direction of form as a structure tensor, for dots drawn out along another form than that of the picture"),
     imaging_stipple_role_stamp MEANING("Shape of a dot in red over its square, drawn to the right"),
-    imaging_stipple_role_motion MEANING("Motion that carries the dots of the frame before")
+    imaging_stipple_role_motion MEANING("Motion that carries the dots of the frame before, which the stream of the run keeps. Without a stream every frame sets them anew")
 } imaging_stipple_role;
 
 static_assert(sizeof(imaging_stipple) == 96U + sizeof(motion_field) && alignof(imaging_stipple) == 4U);
