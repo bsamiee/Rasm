@@ -3,13 +3,7 @@ project(rasm-graphics VERSION 0.1.0 DESCRIPTION "Give a picture film, print, lig
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 include(metallib)
-
-# --- [TARGETS] --------------------------------------------------------------------------
-
-add_library(${PROJECT_NAME} SHARED presets.cpp session.mm)
-target_interface(${PROJECT_NAME})
-target_components(
-    ${PROJECT_NAME}
+set(packages
     rasm-charts
     rasm-effects
     rasm-imaging
@@ -21,8 +15,7 @@ target_components(
     rasm-vector-pictures
     rasm-viewport
 )
-target_exports(
-    ${PROJECT_NAME}
+set(exports
     chart_
     effect_
     field_
@@ -34,7 +27,20 @@ target_exports(
     vector_
     viewport_
 )
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+add_library(${PROJECT_NAME} SHARED presets.cpp session.mm)
+target_interface(${PROJECT_NAME})
+target_components(${PROJECT_NAME} ${packages})
+target_exports(${PROJECT_NAME} ${exports})
 target_link_libraries(${PROJECT_NAME} PRIVATE rasm-outcomes rasm-scheduling)
 target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal)
-target_metallib(${PROJECT_NAME} EMBEDDED_IN session.mm)
-target_listing(${PROJECT_NAME})
+
+# --- [SHADERS]
+
+target_metallib(${PROJECT_NAME} INCLUDE_TARGETS ${packages} EMBEDDED_IN session.mm)
+
+# --- [LISTING]
+
+target_listing(${PROJECT_NAME} graphics/session EXPORTS ${exports})

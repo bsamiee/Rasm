@@ -18,4 +18,7 @@ target_link_libraries(
     ${PROJECT_NAME}
     PRIVATE Eigen3::Eigen embree rasm-outcomes rasm-shading TBB::tbb xxHash::xxhash
 )
-target_listing(${PROJECT_NAME})
+
+# --- [LISTING]
+
+target_listing(${PROJECT_NAME} geometry/meshes EXPORTS mesh_)

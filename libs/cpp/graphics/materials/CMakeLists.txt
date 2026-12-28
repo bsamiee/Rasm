@@ -6,6 +6,7 @@ find_package(cavalier-contours CONFIG REQUIRED GLOBAL)
 find_package(glaze CONFIG REQUIRED GLOBAL)
 find_package(magic_enum CONFIG REQUIRED GLOBAL)
 find_package(utf8proc CONFIG REQUIRED GLOBAL)
+include(listing.cmake)
 
 # --- [PATHS] ----------------------------------------------------------------------------
 
@@ -18,6 +19,7 @@ get_target_property(relief rasm-imaging SOURCE_SET_kernels)
 list(FILTER relief INCLUDE REGEX "/(relief/|filters/distance_transform[.])")
 get_target_property(preparation rasm-shading SOURCE_SET_kernels)
 get_target_property(ordering rasm-scheduling-abi SOURCE_SET_kernels)
+get_target_property(reconstruction rasm-reconstruction SOURCE_SET_kernels)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -49,7 +51,7 @@ target_metal_sources(${PROJECT_NAME}-processor SOURCES ${lowered} INCLUDES "${na
 target_link_libraries(${PROJECT_NAME}-processor PRIVATE rasm-emulation-scheduling)
 interface_digest(${PROJECT_NAME}-processor)
 set(listing "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${PROJECT_NAME}-processor.json")
-package_listing("${listing}" INTERFACE_DIGEST "${interface_digest}" DIGEST "${interface_digest}" PACKAGES "${CMAKE_CURRENT_SOURCE_DIR}")
+material_listing("${listing}" "${interface_digest}" "${interface_digest}")
 set_source_files_properties(processor/opening.cpp PROPERTIES OBJECT_DEPENDS "${listing}" COMPILE_OPTIONS "--embed-dir=${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
 set_source_files_properties(processor/refusals.cpp PROPERTIES SKIP_LINTING ON COMPILE_OPTIONS "-Wno-unused-parameter")
 
@@ -60,20 +62,13 @@ if(TARGET rasm-scheduling)
     target_sources(${PROJECT_NAME} PRIVATE ${metal_host})
     target_link_libraries(${PROJECT_NAME} PRIVATE rasm-reconstruction-frames rasm-scheduling)
     target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal)
-    set(stages "")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${kernels})
-    foreach(kernel IN LISTS kernels)
-        file(STRINGS "${kernel}" stated REGEX "^MATERIAL_(STAGE|LOSS)\\(" LIMIT_COUNT 1)
-        if(stated)
-            list(APPEND stages "${kernel}")
-        endif()
-    endforeach()
+    material_stages(stages ${kernels})
     target_metallib(
         ${PROJECT_NAME}
+        LISTING material_listing
         INTERFACE interface.h ${stages}
-        KERNELS ${PROJECT_NAME} rasm-reconstruction rasm-scheduling-abi rasm-shading
-        SOURCES ${relief}
-        INCLUDE_TARGETS rasm-imaging rasm-viewport
+        SOURCES ${kernels} ${ordering} ${relief} ${preparation} ${reconstruction}
+        INCLUDE_TARGETS ${PROJECT_NAME} rasm-imaging rasm-reconstruction rasm-viewport
         OPTIONS -mllvm -inline-threshold=1000000
     )
 endif()

@@ -24,62 +24,6 @@ foreach(language IN ITEMS C CXX OBJC OBJCXX)
     set(CMAKE_${language}_VISIBILITY_PRESET hidden)
 endforeach()
 
-# --- [COMPILER_FLAGS]
-
-add_compile_options(
-    -Weverything
-    -Wno-align-mismatch
-    -Wno-c++98-compat-pedantic
-    -Wno-c23-extensions
-    -Wno-missing-designated-field-initializers
-    -Wno-nullability-extension
-    -Wno-objc-missing-property-synthesis
-    -Wno-padded
-    -Wno-pre-c11-compat
-    -Wno-pre-c23-compat
-    -Wno-selector-type-mismatch
-    -Wno-switch-default
-    -Wno-thread-safety-negative
-    -Wno-undefined-func-template
-    "$<$<AND:$<CXX_COMPILER_ID:Clang>,$<VERSION_GREATER_EQUAL:$<CXX_COMPILER_VERSION>,23>>:-Wno-lifetime-safety-lifetimebound-violation>"
-    -ferror-limit=0
-    "$<$<AND:$<BOOL:${TOOLCHAIN_SANITIZERS}>,$<PLATFORM_ID:Darwin>>:-O0>"
-    "$<$<COMPILE_LANGUAGE:C>:-Wno-declaration-after-statement>"
-    "$<$<COMPILE_LANGUAGE:C>:-Wno-empty-translation-unit>"
-    "$<$<COMPILE_LANGUAGE:OBJC,OBJCXX>:-fobjc-arc>"
-)
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$" OR x86_64 IN_LIST CMAKE_OSX_ARCHITECTURES)
-    add_compile_options(-fmax-type-align=8)
-endif()
-add_link_options("$<$<LINK_LANGUAGE:OBJC,OBJCXX>:-fobjc-link-runtime>")
-
-# --- [THIN_LTO]
-
-set(TOOLCHAIN_LTO OFF CACHE BOOL "Compile and link Release targets with ThinLTO")
-set(TOOLCHAIN_LTO_CACHE_DIR "$ENV{TOOLCHAIN_LTO_CACHE_DIR}" CACHE PATH "Incremental ThinLTO cache directory of Release links")
-set(TOOLCHAIN_LTO_CACHE_EXPIRATION 86400 CACHE STRING "Seconds a ThinLTO cache entry no link reads stays before the linker prunes it")
-set(TOOLCHAIN_LTO_CACHE_PERCENT 10 CACHE STRING "ThinLTO cache limit of Apple links as a percentage of available disk space")
-set(TOOLCHAIN_LTO_CACHE_BYTES 8g CACHE STRING "ThinLTO cache limit of other links in bytes, with optional k, m or g suffix")
-if(TOOLCHAIN_LTO)
-    set(lto_link -flto=thin)
-    set(lto_policy "prune_after=${TOOLCHAIN_LTO_CACHE_EXPIRATION}s:cache_size_bytes=${TOOLCHAIN_LTO_CACHE_BYTES}")
-    if(TOOLCHAIN_LTO_CACHE_DIR AND APPLE)
-        list(
-            APPEND lto_link
-            "LINKER:-cache_path_lto,${TOOLCHAIN_LTO_CACHE_DIR}"
-            "LINKER:-prune_after_lto,${TOOLCHAIN_LTO_CACHE_EXPIRATION}"
-            "LINKER:-max_relative_cache_size_lto,${TOOLCHAIN_LTO_CACHE_PERCENT}"
-        )
-    elseif(TOOLCHAIN_LTO_CACHE_DIR AND WIN32)
-        list(APPEND lto_link "LINKER:/lldltocache:${TOOLCHAIN_LTO_CACHE_DIR}" "LINKER:/lldltocachepolicy:${lto_policy}")
-    elseif(TOOLCHAIN_LTO_CACHE_DIR)
-        list(APPEND lto_link "LINKER:--thinlto-cache-dir=${TOOLCHAIN_LTO_CACHE_DIR}" "LINKER:--thinlto-cache-policy=${lto_policy}")
-    endif()
-    list(TRANSFORM lto_link REPLACE "^(.+)$" "$<$<CONFIG:Release>:\\1>")
-    add_compile_options("$<$<AND:$<CONFIG:Release>,$<NOT:$<STREQUAL:$<TARGET_PROPERTY:TYPE>,STATIC_LIBRARY>>>:-flto=thin>")
-    add_link_options(${lto_link})
-endif()
-
 # --- [SEARCH_PATHS]
 
 set(native_include_root "${CMAKE_CURRENT_SOURCE_DIR}/libs/cpp")

@@ -4,7 +4,7 @@ project(rasm-reconstruction VERSION 0.1.0 DESCRIPTION "Enlarge, clean and interp
 
 add_library(${PROJECT_NAME} STATIC history.cpp)
 target_interface(${PROJECT_NAME})
-target_limits(${PROJECT_NAME})
+target_limits(${PROJECT_NAME} graphics/reconstruction)
 target_link_libraries(${PROJECT_NAME} PUBLIC rasm-scheduling-abi rasm-shading)
 if(TARGET rasm-scheduling)
     add_library(rasm-reconstruction-frames STATIC frames.mm)

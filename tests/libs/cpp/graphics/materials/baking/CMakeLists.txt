@@ -9,6 +9,7 @@ add_metal_suite(
     rasm-test-materials
     rasm-vector
     LISTING
+    material_listing
     TIMEOUT 7200
 )
 test_package(rasm-materials)
