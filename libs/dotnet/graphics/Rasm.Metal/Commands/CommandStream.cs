@@ -424,11 +424,11 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
         _ = Interlocked.Exchange(ref _copyOutput, value: null);
         Fin<Option<IMTLCommandBuffer>> root = Try.lift(() => Handle == NativeHandle.Zero ? None : Some(Settled().RootCommandBuffer)).Run();
-        return IO.lift(root).Bind(command => command.Match(
-                Some: static buffer => IO.liftAsync(environment => SubmitAsync(buffer, environment.Token)).Map(unit),
-                None: static () => IO.pure(unit)))
-            .Ensuring(_ => Joined()).Ensuring(release)
-            .Ensuring(IO.lift(() => ignore(_completion.TrySetResult(Errors.Closed))));
+        return IO.lift(root.Map(static _ => unit)).Ensuring(_ => Joined()).Ensuring(release)
+            .Ensuring(IO.lift(() => {
+                GC.KeepAlive(root);
+                return ignore(_completion.TrySetResult(Errors.Closed));
+            }));
     }
 
     private static async Task CloseAsync(IO<Unit> closing) => _ = await closing.RunSafeAsync().ConfigureAwait(false);
