@@ -25,7 +25,7 @@ from rasm.nodes.expressions.conditions import menu_switch, switch
 from rasm.nodes.expressions.textures import Noise
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, vector_math, vector_rotate
 from rasm.nodes.expressions.zones import repeat_zone
-from rasm.nodes.interfaces.menus import MenuItem
+from rasm.nodes.interfaces.items import MenuItem
 from rasm.nodes.interfaces.sockets import NodeInput, PanelToggle
 from rasm.nodes.settings.curves import ColorRamp, ColorStop
 from rasm.rasters.sampling.noise import Seed, stream

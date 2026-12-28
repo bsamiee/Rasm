@@ -27,7 +27,7 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.values import storable_text
 from rasm.nodes.interfaces.controls import controls, item_key, replace_controls
 from rasm.nodes.trees.keys import GroupUser
-from rasm.nodes.trees.traversal import nested
+from rasm.nodes.trees.links import nested
 from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
 from rasm.records.fields import Identifier, Name
 from rasm.records.names import words

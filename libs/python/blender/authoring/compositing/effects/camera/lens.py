@@ -34,7 +34,7 @@ from rasm.nodes.expressions.conditions import menu_switch, switch, where
 from rasm.nodes.expressions.textures import MapRange
 from rasm.nodes.expressions.values import combine_color, Component, Expr, Input, math, mix, set_alpha
 from rasm.nodes.interfaces.controls import item_key
-from rasm.nodes.interfaces.menus import MenuItem
+from rasm.nodes.interfaces.items import MenuItem
 from rasm.rasters.arithmetic import ARRAYS
 from rasm.rasters.camera.lenses import Radial
 from rasm.rasters.files.formats import Storage

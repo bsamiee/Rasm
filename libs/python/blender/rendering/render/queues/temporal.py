@@ -19,7 +19,7 @@ from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.presets import Preset
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.nodes.trees.traversal import nested
+from rasm.nodes.trees.links import nested
 from rasm.rasters.analysis import temporal
 from rasm.rasters.analysis.temporal import TemporalFrame
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason

@@ -23,7 +23,7 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import struct_at
 from rasm.nodes.trees.editing import group_tree
-from rasm.nodes.trees.traversal import successors
+from rasm.nodes.trees.links import successors
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.iterables import grouped, reachable
 from rasm.render.previews.studio import PreviewLighting, PreviewMesh

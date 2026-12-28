@@ -24,7 +24,7 @@ from rasm.materials.designs.sources import read_plane, read_strokes, Receiver
 from rasm.materials.designs.trees import DesignTree, NAMESPACE
 from rasm.nodes.trees.editing import tree_of
 from rasm.nodes.trees.keys import KeyedTree
-from rasm.nodes.trees.traversal import predecessors
+from rasm.nodes.trees.links import predecessors
 from rasm.records.faults import accumulated, combined, completed, Fault, keyed, Outcome, Reason
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.records.iterables import reachable

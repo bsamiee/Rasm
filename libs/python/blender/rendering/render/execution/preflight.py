@@ -27,7 +27,7 @@ from rasm.datablocks.rna import conditions
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member, rna_definition
 from rasm.image_data.images import awaited_files
-from rasm.nodes.trees.traversal import nested
+from rasm.nodes.trees.links import nested
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render.errors import RenderReason
 from rasm.render.paths.templates import OutputPath, SAVED_FILE

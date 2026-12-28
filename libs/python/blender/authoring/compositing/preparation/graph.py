@@ -36,8 +36,7 @@ from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.settings.contents import EditorSettings
 from rasm.nodes.trees.editing import group_tree, new_node, set_group_tree
 from rasm.nodes.trees.keys import KeyedTree, runtime_properties
-from rasm.nodes.trees.links import endpoints, links_of, new_link, socket_at
-from rasm.nodes.trees.traversal import nested
+from rasm.nodes.trees.links import endpoints, links_of, nested, new_link, socket_at
 from rasm.rasters.color.processors import color_space
 from rasm.rasters.files.buffers import pixels
 from rasm.rasters.files.images import ImageFile

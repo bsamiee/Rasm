@@ -45,7 +45,7 @@ from rasm.datablocks.rna.enums import enum_items, EnumItem
 from rasm.datablocks.rna.structs import BpyStruct, context_member, rna_definition
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.trees.keys import GroupUser
-from rasm.nodes.trees.traversal import dependent_trees
+from rasm.nodes.trees.links import dependent_trees
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.names import words

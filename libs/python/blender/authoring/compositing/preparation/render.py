@@ -35,7 +35,7 @@ from rasm.nodes.groups.definitions import group_input, NodeGroup
 from rasm.nodes.settings.contents import EditorSettings
 from rasm.nodes.trees.editing import set_group_tree
 from rasm.nodes.trees.keys import KeyedTree
-from rasm.nodes.trees.traversal import nested
+from rasm.nodes.trees.links import nested
 from rasm.rasters.color.processors import color_space
 from rasm.rasters.files.buffers import checked, pixels
 from rasm.rasters.files.images import emitted, Subimage

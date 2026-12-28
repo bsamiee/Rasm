@@ -17,7 +17,7 @@ from rasm.nodes.geometry.evaluation import attach_modifier
 from rasm.nodes.groups.definitions import group_input, node_group, NodeGroup
 from rasm.nodes.groups.graphs import Graph, Node
 from rasm.nodes.interfaces.controls import decode_controls
-from rasm.nodes.interfaces.menus import MenuItem, MenuItems
+from rasm.nodes.interfaces.items import MenuItem, MenuItems
 from rasm.nodes.interfaces.panels import Interface, InterfacePanel
 from rasm.nodes.interfaces.sockets import Fixed, Socket
 from rasm.nodes.settings.curves import CurvePoints

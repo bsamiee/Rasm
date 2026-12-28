@@ -21,7 +21,7 @@ from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.structs import context_member, struct_at
 from rasm.datablocks.rna.writes import write
-from rasm.nodes.trees.traversal import nested
+from rasm.nodes.trees.links import nested
 from rasm.records.faults import accumulated, combined, Fault, Faults, Outcome, Reason
 from rasm.records.files import move, RecordFile, remove_folder
 from rasm.records.hashes import content_hash
