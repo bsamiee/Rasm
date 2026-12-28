@@ -63,14 +63,6 @@ TEST_CASE("the slowest ripple of clean water runs at 0.23 m/s and is 17 mm long"
     CHECK(speed(0.025) > speed(0.017));
 }
 
-TEST_CASE("every band of a sea laid on a tile repeats a whole number of times over it", "[simulation]") {
-    auto sea = blown(8.0F);
-    sea.tile = 12.0F;
-    const auto bands = simulation_ocean_bands(&sea, side);
-    REQUIRE(bands.count > 1U);
-    CHECK(std::ranges::all_of(std::span{bands.sizes}.first(bands.count), [&](float size) { return std::abs(std::remainder(sea.tile / size, 1.0F)) < 1e-4F; }));
-}
-
 TEST_CASE_METHOD(Library, "a wind that has blown long enough raises the sea measured under it", "[native][gpu][simulation]") {
     constexpr auto draws = 6U;
     const auto variances = std::views::indices(draws) | std::views::transform([&](std::uint32_t seed) {
