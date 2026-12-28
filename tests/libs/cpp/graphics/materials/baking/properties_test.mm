@@ -113,7 +113,7 @@ auto specimens() {
         };
     };
     const auto varnish = @"checked_varnish";
-    const auto paint = @{@"primer" : varnish, @"color" : varnish, @"clear" : varnish};
+    const auto paint = @{@"coats" : @[ varnish, varnish, varnish ]};
     const auto birch = @{@"base" : @"lenticels_birch", @"share" : @0.2};
     const auto beech = @{@"base" : @"lenticels_beech", @"share" : @0.2};
     const auto cork = @{@"grit" : beech, @"sand" : birch};
@@ -125,7 +125,12 @@ auto specimens() {
     return std::array {
         observe(@{@"stage" : @"material_fingerprints", @"base" : @"hand"}, 0x1p-13F, fingertip), observe(@{@"stage" : @"material_fingerprints", @"base" : @"hand"}, 0x1p-13F, fingertip, "cast_bronze"),
             observe(@{@"stage" : @"material_pattern_weld", @"base" : @"random"}, 0x1p-13F, fingertip, "cast_bronze"),
-            observe(@{@"stage" : @"material_coating", @"base" : varnish}, 0x1p-13F, fingertip, "cast_bronze"),
+            observe(
+                @{@"stage" : @"material_paint",
+                    @"coats" : @[ varnish ]},
+                0x1p-13F,
+                fingertip,
+                "cast_bronze"),
             observe(
                 @{@"stage" : @"material_painted_metal",
                     @"base" : @"peeling_steel",
@@ -135,7 +140,8 @@ auto specimens() {
                 fingertip,
                 "cast_bronze"),
             observe(@{@"stage" : @"material_painted_metal", @"base" : @"peeling_steel", @"corrosion" : cooling}, 0x1p-9F, {}, "material_alloy/carbon_steel+material_metal_finish/roll_ground"),
-            observe(@{@"stage" : @"material_painted_metal", @"base" : @"peeling_steel", @"corrosion" : @"bronze_streaks"}, 0x1p-9F, {}, "material_alloy/carbon_steel+material_metal_finish/roll_ground"),
+            observe(
+                @{@"stage" : @"material_painted_metal", @"base" : @"peeling_steel", @"corrosion" : @"bronze_streaks"}, 0x1p-9F, {}, "material_alloy/carbon_steel+material_metal_finish/roll_ground"),
             observe(@{@"stage" : @"material_weld", @"base" : @"stick"}, 0x1p-11F), observe(@{@"stage" : @"material_glazing", @"base" : @"fritted_pane"}, 0x1p-10F, {-0.15F, 0.15F}),
             observe(@{@"stage" : @"material_sheeting", @"base" : @"clear_tape"}, 0x1p-10F, {0.04F, 0.04F}),
             observe(@{@"stage" : @"material_composite", @"base" : @"twill_carbon", @"cloth" : @"brocade"}, 0x1p-8F),
@@ -145,12 +151,14 @@ auto specimens() {
             observe(@{@"stage" : @"material_embossing", @"base" : @"crocodile", @"creases" : @"crushed"}, 0x1p-11F, {}, "material_granules/sports_floor"),
             observe(@{@"stage" : @"material_acoustic_tile", @"base" : @"fissured", @"body" : body, @"pinholes" : pinholes}, 0x1p-12F, {0.15F, 0.15F}),
             observe(
-                @{@"stage" : @"material_glazed_tile",
+                @{@"stage" : @"material_ceramic_glazing",
                     @"base" : @"clear",
-                    @"forming" : @{@"sand" : @{@"base" : @"grog", @"running" : @2.5}},
-                    @"glaze" : @{@"pinholes" : @"fired_pores"}},
+                    @"glazes" : @[
+                        @{@"glaze" : @{@"base" : @"clear", @"pinholes" : @"fired_pores"}}
+                    ]},
                 0x1p-12F,
-                {0.03F, 0.03F}),
+                {0.03F, 0.03F},
+                "material_fired_clay/wall_tile"),
             observe(
                 @{@"stage" : @"material_pointing",
                     @"base" : @"sanded",
