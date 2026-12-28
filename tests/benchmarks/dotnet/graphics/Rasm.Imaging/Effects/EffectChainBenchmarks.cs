@@ -16,7 +16,7 @@ namespace Rasm.Imaging.Benchmarks.Effects;
 public class EffectChainBenchmarks {
     private readonly EffectContext _context = new(PixelExtent.Reference, Gamut.Acescg, DisplayDevice.DisplayP3) { Depth = OutputDepth.UInt8 };
     private readonly EffectFiles _files = EffectFiles.Create();
-    private readonly PixelPass.Frame _input = new();
+    private readonly Picture.Frame _input = new();
     private EffectChain _chain = EffectChain.Empty;
     private Guid _selected;
     private Seq<Effect> _replacement;

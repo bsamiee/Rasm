@@ -28,9 +28,9 @@ public closed record MapDisplacement : IEffect<MapDisplacement> {
         public ShortSideLength Softness { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(28.8d));
         public Option<ShortSideLength> TileSize { get; init; }
 
-        internal CoordinateMap Map(PixelPass source, Option<PixelFrame> image, EffectContext context) {
+        internal CoordinateMap Map(Picture source, Option<PixelFrame> image, EffectContext context) {
             PixelExtent extent = context.Extent;
-            PixelPass plane = image.Match(Some: Fitted, None: () => source.Content is PixelContent.Values ? source.Opaque : source.Straight);
+            Picture plane = image.Match(Some: Fitted, None: () => source.Content is PixelContent.Values ? source.Opaque : source.Straight);
             double sigma = Softness.Pixels(extent);
             Matrix3x2 gain = Matrix3x2.CreateScale(-Amount * extent.ShortSide) * Matrix3x2.CreateRotation(-(float)Rotation.Radians);
             return Reading.Switch(
@@ -38,26 +38,26 @@ public closed record MapDisplacement : IEffect<MapDisplacement> {
                 luma: () => Shifted(Relief(), 1f),
                 offsets: () => Shifted(plane, -1f));
 
-            CoordinateMap Shifted(PixelPass offsets, float down)
+            CoordinateMap Shifted(Picture offsets, float down)
                 => new CoordinateMap.Offsets(offsets, (Matrix4x4.CreateScale(2f, 2f * down, 0f) with { Translation = new(-1f, -down, 0f) }) * new Matrix4x4(gain), Sampler);
 
-            PixelPass Fitted(PixelFrame frame) {
-                PixelPass pixels = Reading == MapReading.Offsets ? PixelPass.Of(frame) : PixelPass.Of(frame, new ColorEncoding(context.Working, new Transfer.Linear()));
-                PixelPass fitted = TileSize.Filter(static length => length > 0f).Match(
-                    Some: length => new PixelPass.Generated(extent, new ProceduralField.Tiled(
+            Picture Fitted(PixelFrame frame) {
+                Picture pixels = Reading == MapReading.Offsets ? Picture.Of(frame) : Picture.Of(frame, new ColorEncoding(context.Working, new Transfer.Linear()));
+                Picture fitted = TileSize.Filter(static length => length > 0f).Match(
+                    Some: length => new Picture.Generated(extent, new ProceduralField.Tiled(
                         pixels, Matrix3x2.CreateScale((float)(frame.Extent.Height / length.Pixels(extent))), None)),
-                    None: () => frame.Extent == extent ? pixels : new PixelPass.Filtered(pixels, new ImageFilter.Scale(extent, Sampling.Linear)));
+                    None: () => frame.Extent == extent ? pixels : new Picture.Filtered(pixels, new ImageFilter.Scale(extent, Sampling.Linear)));
                 return frame.Content is PixelContent.Values ? fitted.Opaque : fitted.Straight;
             }
 
-            PixelPass Relief() {
+            Picture Relief() {
                 Vector3 weights = context.Working.Luminance * (float.Exp2((float)context.Exposure) / Metering.MiddleGray);
-                PixelPass height = new PixelPass.Point(plane, ColorTransform.Of([
+                Picture height = new Picture.Point(plane, ColorTransform.Of([
                     new ColorTransform.Affine(Gamut.Columns(axis => new Vector3(Vector3.Dot(weights, axis)))),
                     new ColorTransform.Range(Some((0f, 0f)), None),
                     new ColorTransform.ToneCurve(new ToneCurveShape.Reinhard(), 0f),
                 ]));
-                return sigma is 0d ? height : new PixelPass.Filtered(height, new ImageFilter.Gaussian(sigma, WrapMode.Clamp));
+                return sigma is 0d ? height : new Picture.Filtered(height, new ImageFilter.Gaussian(sigma, WrapMode.Clamp));
             }
         }
     }
@@ -76,14 +76,14 @@ public closed record MapDisplacement : IEffect<MapDisplacement> {
             Displaced displaced => displaced.Source.Match(Some: static path => new EffectNeeds { Images = [path] }, None: () => displaced.Field.Needs),
         };
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => this switch {
             Displaced displaced =>
                 from image in displaced.Source.Traverse(context.Image).As()
-                from field in image.IsSome ? Option<PixelPass>.None : displaced.Field.Plane(input, context)
-                let source = field.Map(PixelPass (plane) => new PixelPass.Filtered(plane, new ImageFilter.Scale(context.Extent, Sampling.Linear))).IfNone(input)
+                from field in image.IsSome ? Option<Picture>.None : displaced.Field.Plane(input, context)
+                let source = field.Map(Picture (plane) => new Picture.Filtered(plane, new ImageFilter.Scale(context.Extent, Sampling.Linear))).IfNone(input)
                 select Some<EffectResult>(new EffectResult.Movement(displaced.Map(source, image, context))),
             Coordinates { Source: var source } => context.Image(source).Map(frame => Some<EffectResult>(new EffectResult.Movement(
-                new CoordinateMap.STMap(PixelPass.Of(frame.As(new PixelContent.Values())), Sampler)))),
+                new CoordinateMap.STMap(Picture.Of(frame.As(new PixelContent.Values())), Sampler)))),
         };
 }

@@ -15,10 +15,10 @@ namespace Rasm.Imaging.Effects;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record Enhancement : ProceduralField {
-    public sealed record Guided(PixelPass Picture, PixelPass Guide, int Radius, int Downsample, float Epsilon, Vector3 Luminance) : Enhancement;
+    public sealed record Guided(Picture Picture, Picture Guide, int Radius, int Downsample, float Epsilon, Vector3 Luminance) : Enhancement;
 
     [Description("Share of the light that comes from the air in front of each surface")]
-    public sealed record Veil(PixelPass Distances, float Density) : Enhancement;
+    public sealed record Veil(Picture Distances, float Density) : Enhancement;
 }
 
 public sealed record GuidedFilter : IEffect<GuidedFilter>, IDomains<GuidedFilter> {
@@ -35,16 +35,16 @@ public sealed record GuidedFilter : IEffect<GuidedFilter>, IDomains<GuidedFilter
 
     public EffectNeeds Needs => new() { Images = Guide.ToSeq() };
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Radius.Pixels(context.Extent) switch {
             < 0.5d => Option<EffectResult>.None,
             var pixels =>
                 from valid in Fault.Unless(Downsample > 0 && EdgeTolerance is > 0f and <= 1f && EdgeTolerance * EdgeTolerance > 0f,
                     ImagingReason.Range, (Downsample, EdgeTolerance))
                 from imported in Guide.Traverse(context.Image).As()
-                let guide = imported.Map(frame => PixelPass.Of(frame, context.Encoding)).IfNone(input)
+                let guide = imported.Map(frame => Picture.Of(frame, context.Encoding)).IfNone(input)
                 let radius = int.CreateSaturating(double.Round(pixels, MidpointRounding.AwayFromZero))
-                select Some(context.Picture(new Enhancement.Guided(input, guide, radius, Downsample, EdgeTolerance * EdgeTolerance, context.Working.Luminance))),
+                select Some(context.Replacement(new Enhancement.Guided(input, guide, radius, Downsample, EdgeTolerance * EdgeTolerance, context.Working.Luminance))),
         };
 }
 
@@ -93,10 +93,10 @@ public sealed record LocalTone : IEffect<LocalTone>, IDomains<LocalTone> {
     [Description("Stops from middle gray to half of the change in shadows or highlights")]
     [Range(0.25f, 8f)] public float Reach { get; init; } = 2f;
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => this is { Shadows: 0f, Highlights: 0f, Sharpness: 0f, Texture: 0f, Clarity: 0f, Structure: 0f }
             ? Option<EffectResult>.None
-            : Some<EffectResult>(new PixelPass.Filtered(input, new ImageFilter.LocalTone(Gains(context.Extent), context.Working) {
+            : Some<EffectResult>(new Picture.Filtered(input, new ImageFilter.LocalTone(Gains(context.Extent), context.Working) {
                 Lift = new Vector2(Shadows, Highlights), Edge = Edge, Noise = Noise, Reach = Reach,
             }));
 
@@ -137,21 +137,21 @@ public closed record Dehaze : IEffect<Dehaze> {
 
     public EffectNeeds Needs => this is Depth { Density: not 0f } && Strength is not 0f ? new EffectNeeds { Guides = [GuideRole.Depth] } : EffectNeeds.None;
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         return this switch { { Strength: 0f } or Depth { Density: 0f } => Option<EffectResult>.None,
             Measured measured => Removed(new HazeRemoval(Strength) { Selectivity = measured.Selectivity, Spread = measured.Spread }),
             Depth depth =>
                 from tolerance in Fault.Unless(depth.EdgeTolerance is > 0f and <= 1f && depth.EdgeTolerance * depth.EdgeTolerance > 0f, ImagingReason.Range, depth.EdgeTolerance)
                 from distances in context.Required(GuideRole.Depth)
-                let veil = (PixelPass)new PixelPass.Generated(context.Extent, new Enhancement.Veil(distances, depth.Density))
+                let veil = (Picture)new Picture.Generated(context.Extent, new Enhancement.Veil(distances, depth.Density))
                 let radius = (int)double.Round(double.Min(int.Max(context.Extent.Width, context.Extent.Height), depth.RefinementRadius.Pixels(context.Extent)), MidpointRounding.ToEven)
                 from removed in Removed(new HazeRemoval(Strength, Some(context.Working.Linear(depth.Air).AsVector3())) {
-                    Veil = Some(radius is 0 ? veil : new PixelPass.Filtered(veil, new ImageFilter.Guided(input.Straight, 2 * radius + 1, depth.EdgeTolerance * depth.EdgeTolerance))),
+                    Veil = Some(radius is 0 ? veil : new Picture.Filtered(veil, new ImageFilter.Guided(input.Straight, 2 * radius + 1, depth.EdgeTolerance * depth.EdgeTolerance))),
                 })
                 select removed,
         };
 
-        Fin<Option<EffectResult>> Removed(HazeRemoval haze) => Some<EffectResult>(new PixelPass.Filtered(input, new ImageFilter.LocalTone([], context.Working) {
+        Fin<Option<EffectResult>> Removed(HazeRemoval haze) => Some<EffectResult>(new Picture.Filtered(input, new ImageFilter.LocalTone([], context.Working) {
             Haze = haze with { MinimumTransmission = MinimumTransmission, AirTolerance = AirTolerance },
         }));
     }
@@ -172,10 +172,10 @@ public sealed record Equalize(
     [Description("Stops around middle gray the histogram covers")]
     public LevelRange Stops { get; init; } = new(-9.5f, 4.5f);
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         int Tiles(int length) => int.Clamp((int)double.Round(length / double.Max(1d, Tile.Pixels(context.Extent)), MidpointRounding.ToEven), 1, 64);
         return Amount is 0f ? Option<EffectResult>.None
-            : Some<EffectResult>(new PixelPass.Filtered(input,
+            : Some<EffectResult>(new Picture.Filtered(input,
                 new ImageFilter.Equalized(Tiles(context.Extent.Width), Tiles(context.Extent.Height), Stops, Limit, Amount, context.Working)));
     }
 }
@@ -193,9 +193,9 @@ public sealed record NoiseRemoval(
     [Description("Halvings the noise is searched over. Coarse blotches need more")]
     [Range(1, 12)] public int Levels { get; init; } = 5;
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => this is { Luminance: 0f, Chroma: 0f } ? Option<EffectResult>.None
-            : Some<EffectResult>(new PixelPass.Filtered(input, new ImageFilter.NoiseReduction(Luminance, Chroma, Levels)));
+            : Some<EffectResult>(new Picture.Filtered(input, new ImageFilter.NoiseReduction(Luminance, Chroma, Levels)));
 }
 
 public sealed record DustRemoval(
@@ -213,10 +213,10 @@ public sealed record DustRemoval(
     [Range(0f, 1f)] public float Dark { get; init; } = 1f;
     [Range(0f, 1f)] public float Bright { get; init; } = 1f;
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         double radius = double.Round(Radius.Pixels(context.Extent), MidpointRounding.ToEven);
         return radius is 0d || this is { Dark: 0f, Bright: 0f } ? Option<EffectResult>.None
-            : Some<EffectResult>(new PixelPass.Filtered(input, new ImageFilter.DefectRepair(new DefectBounds.Small(radius), Threshold, context.Working) {
+            : Some<EffectResult>(new Picture.Filtered(input, new ImageFilter.DefectRepair(new DefectBounds.Small(radius), Threshold, context.Working) {
                 Isolation = Isolation, Dark = Dark, Bright = Bright, Reach = (float)(5d * radius),
             }));
     }
@@ -234,8 +234,8 @@ public sealed record Defringe([property: Range(0f, 1f)] float Amount = 1f) : IEf
     [Description("Hues removed on each side")]
     public Angle HueWidth { get; init; } = Angle.FromDegrees(60d);
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Amount is 0f || (float)Radius is 0f ? Option<EffectResult>.None
-            : Some<EffectResult>(new PixelPass.Filtered(input, new ImageFilter.FringeRemoval(
+            : Some<EffectResult>(new Picture.Filtered(input, new ImageFilter.FringeRemoval(
                 (float)Radius.Pixels(context.Extent), Contrast, Amount, (float)Hue.Revolutions, (float)HueWidth.Revolutions, context.Working)));
 }

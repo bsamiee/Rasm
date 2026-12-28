@@ -62,7 +62,7 @@ public sealed class EffectChoiceTests(Fixtures fixtures) {
 
     [Fact]
     public void ClearAirNeedsNeitherCameraNorDepthAndLeavesThePictureUntouched() {
-        PixelPass input = new PixelPass.Frame();
+        Picture input = new Picture.Frame();
         EffectChain chain = EffectChain.Validated([EffectSamples.Entry<Fog>(new Fog.Depth { Density = 0f })]).ThrowIfFail();
         EffectGraph graph = chain.Graph(input, EffectSamples.Context(), EffectFiles.Create()).Run();
 
@@ -91,7 +91,7 @@ public sealed class EffectChoiceTests(Fixtures fixtures) {
 
     [Fact]
     public void AMissingSecondGuideRefusesTheWholeMaskAndNamesTheMissingPlane() {
-        PixelPass input = new PixelPass.Frame();
+        Picture input = new Picture.Frame();
         Coverage area = new(new CoverageSource.Subject(), CoverageSource.Distance.Default);
         EffectContext context = EffectSamples.Context() with { Subject = Some(input) };
 
@@ -107,7 +107,7 @@ public sealed class EffectChoiceTests(Fixtures fixtures) {
         EffectFiles files = EffectFiles.Create() with { Resolve = _ => IO.pure(path) };
         EffectChain chain = EffectChain.Validated([EffectSamples.Entry(ColorLut.Default with { Lut = Some(reference) }, EffectStage.Display)]).ThrowIfFail();
 
-        IO<EffectGraph> refused = chain.Graph(new PixelPass.Frame(), EffectSamples.Context(), files);
+        IO<EffectGraph> refused = chain.Graph(new Picture.Frame(), EffectSamples.Context(), files);
         Assert.Equal((reference, path), Assert.IsType<(string, string)>((await Expect.FailReasonAsync(refused, ImagingReason.Unreadable)).Subject));
     }
 

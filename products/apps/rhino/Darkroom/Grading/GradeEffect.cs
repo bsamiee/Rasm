@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using Rasm.Imaging;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents.Attachments;
@@ -80,7 +81,7 @@ internal static class EffectStack {
     }
 
     extension(EffectGraph graph) {
-        public (PixelPass Pass, EffectContext Context) LightStep
+        public (Picture Pass, EffectContext Context) LightStep
             => graph.Steps
                 .TakeWhile(static step => step.Effect.Kind.Stage == EffectStage.SceneLight).Last
                 .Map(static step => (Pass: step.Mixed, step.Context))

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using Metal;
+using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 using Xunit.Sdk;
 
@@ -16,7 +17,7 @@ internal static class TextureSamples {
         return new(default, extent, extent, content ?? s_associated, PixelSamples.Fill(pixels));
     }
 
-    public static PixelPass Pass(Vector4[] pixels, PixelExtent extent) => PixelPass.Of(Frame(pixels, extent));
+    public static Picture Pass(Vector4[] pixels, PixelExtent extent) => Picture.Of(Frame(pixels, extent));
 
     public static IMTLTexture Allocate(IMTLDevice device, PixelExtent extent, MTLPixelFormat format, MTLTextureUsage usage, MTLStorageMode storage = MTLStorageMode.Shared) {
         using MTLTextureDescriptor descriptor = MTLTextureDescriptor.CreateTexture2DDescriptor(format, (nuint)extent.Width, (nuint)extent.Height, mipmapped: false);

@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text;
 using Darkroom.Grading;
 using ImageIO;
+using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
@@ -353,20 +354,20 @@ internal closed record OutputTarget {
                 Display = display.IfNone(run.Display)
             }).Prepared(print.Frame));
 
-    private static Fin<(PixelPass Pass, ColorEncoding Encoding)> Formed(PixelPass pass, EffectContext context, ImageFormation formation)
+    private static Fin<(Picture Pass, ColorEncoding Encoding)> Formed(Picture pass, EffectContext context, ImageFormation formation)
         => context.Formed
             ? (pass, context.Encoding)
-            : formation.Pass(pass, context).Bind(result => result.Match<Fin<(PixelPass, ColorEncoding)>>(
+            : formation.Pass(pass, context).Bind(result => result.Match<Fin<(Picture, ColorEncoding)>>(
                 Some: formed => formed switch {
-                    EffectResult.Picture picture => (picture.Pass, formation.Shown(context.Display).Encoding),
+                    EffectResult.Replacement picture => (picture.Pass, formation.Shown(context.Display).Encoding),
                     EffectResult.Light or EffectResult.Layer or EffectResult.Movement => Fault.Of(RhinoReason.Unsupported, formed),
                 },
                 None: () => (pass, context.Encoding)));
 
-    private static IO<PixelFrame> Raster(Option<Rectangle> window, FramePixels pixels, PixelPass pass, ColorEncoding encoding)
+    private static IO<PixelFrame> Raster(Option<Rectangle> window, FramePixels pixels, Picture pass, ColorEncoding encoding)
         => from bounds in IO.lift(window.Traverse(static region => PixelExtent.Validated(region.Width, region.Height)).As())
            let cropped = window.Filter(region => region != new Rectangle(System.Drawing.Point.Empty, new Size(pixels.Extent.Width, pixels.Extent.Height)))
-               .Fold(pass, static (source, region) => new PixelPass.Filtered(source, new ImageFilter.Crop(region)))
+               .Fold(pass, static (source, region) => new Picture.Filtered(source, new ImageFilter.Crop(region)))
            from rendered in MetalRenderer.Rendered(cropped, pixels with { Extent = bounds.IfNone(pixels.Extent) })
            select rendered.As(rendered.Content.Encoded(Some(encoding)));
 
@@ -385,7 +386,7 @@ internal closed record OutputTarget {
                 from after in IO.lift(Formed(current.Root, current.Context, stack.Formation))
                 let brighter = after.Pass.Converted(after.Encoding, ColorEncoding.Srgb)
                 let reference = before.Pass.Converted(before.Encoding, ColorEncoding.Srgb)
-                let pass = new PixelPass.Positional(brighter, new PositionalOperation.Difference(new PixelPass.Retained(reference), gain))
+                let pass = new Picture.Positional(brighter, new PositionalOperation.Difference(new Picture.Retained(reference), gain))
                 from pixels in Raster(print.Window, prepared.Pixels, pass, ColorEncoding.Srgb)
                 select pixels,
             (Layered layered, LayerKey.Raw or LayerKey.Effect or LayerKey.Stage) =>
@@ -426,7 +427,7 @@ internal closed record OutputTarget {
            select (Rasm.Imaging.Files.ImageFile)new Rasm.Imaging.Files.ImageFile.Exr(pictures + extra, exr.Depth, exr.Codec, Multipart: exr.Reader.IsSome);
 
     private static IO<PixelFrame> ExrPicture(Option<Rectangle> window, FramePixels pixels, EffectGraph graph, LayerKey key)
-        => Raster(window, pixels, key is LayerKey.Raw ? new PixelPass.Frame() : graph.Root.Converted(graph.Context.Encoding, graph.Start.Encoding),
+        => Raster(window, pixels, key is LayerKey.Raw ? new Picture.Frame() : graph.Root.Converted(graph.Context.Encoding, graph.Start.Encoding),
             graph.Start.Encoding);
 
     private static IO<Rasm.Imaging.Files.ImageFile> TiffDocument(FramePrint print, EffectChain stack, Layered layered)
@@ -445,16 +446,16 @@ internal closed record OutputTarget {
            from file in Rasm.Imaging.Files.ImageFile.Document.From(layered.Depth, pictures + sheets, static (pass, extent) => MetalRenderer.Rendered(pass, extent))
            select (Rasm.Imaging.Files.ImageFile)file;
 
-    private static Seq<(LayerKey Key, PixelPass Pass, EffectContext Context)> TiffImages(Layered target, EffectChain stack, EffectGraph graph) {
-        (PixelPass light, EffectContext context) = graph.LightStep;
-        HashMap<Guid, (PixelPass Pass, EffectContext Context)> steps = toHashMap(graph.Steps.Map(static step => (step.Effect.Id, (Pass: step.Mixed, step.Context))));
+    private static Seq<(LayerKey Key, Picture Pass, EffectContext Context)> TiffImages(Layered target, EffectChain stack, EffectGraph graph) {
+        (Picture light, EffectContext context) = graph.LightStep;
+        HashMap<Guid, (Picture Pass, EffectContext Context)> steps = toHashMap(graph.Steps.Map(static step => (step.Effect.Id, (Pass: step.Mixed, step.Context))));
         return target.Layers(stack, Some(Seq<RenderChannel>())).Choose(key => key switch {
             LayerKey.Effect effect => steps.Find(effect.Id).Map(step => (Key: key, step.Pass, step.Context)),
             LayerKey.Stage { Value: var stage } when stage == EffectStage.Display => Some((Key: key, Pass: graph.Root, graph.Context)),
             LayerKey.Stage => Some((Key: key, Pass: light, Context: context)),
-            LayerKey.Raw => Some((Key: key, Pass: (PixelPass)new PixelPass.Frame(), Context: graph.Start)),
+            LayerKey.Raw => Some((Key: key, Pass: (Picture)new Picture.Frame(), Context: graph.Start)),
             LayerKey.Beauty or LayerKey.Channel or LayerKey.Matte or LayerKey.InverseDepth or LayerKey.Position =>
-                Option<(LayerKey Key, PixelPass Pass, EffectContext Context)>.None,
+                Option<(LayerKey Key, Picture Pass, EffectContext Context)>.None,
         });
     }
 
@@ -462,7 +463,7 @@ internal closed record OutputTarget {
         => target.Depth.Levels.IsSome ? formation.Shown(display).Encoding : source;
 
     private static IO<PixelFrame> TiffPicture(FramePrint print, ImageFormation formation, FramePixels source,
-        (LayerKey Key, PixelPass Pass, EffectContext Context) row, bool display, ColorEncoding encoding)
+        (LayerKey Key, Picture Pass, EffectContext Context) row, bool display, ColorEncoding encoding)
         => IO.lift(((display && row.Key is LayerKey.Effect) || (row.Key is LayerKey.Stage { Value: var stage } && stage == EffectStage.Display))
                ? Formed(row.Pass, row.Context, formation) : (row.Pass, row.Context.Encoding))
             .Bind(pass => Raster(print.Window, source, pass.Pass.Converted(pass.Encoding, encoding), encoding));
@@ -526,6 +527,6 @@ internal closed record OutputTarget {
     private static IO<PixelFrame> TiffGuidePixels(PixelFrame source, ColorEncoding input, ColorEncoding output)
         => source.Content is not PixelContent.Colors ? IO.pure(source)
             : input == output ? IO.pure(source.As(source.Content.Encoded(output)))
-            : MetalRenderer.Rendered(PixelPass.Of(source).Converted(input, output), source.Size)
+            : MetalRenderer.Rendered(Picture.Of(source).Converted(input, output), source.Size)
                 .Map(pixels => pixels.As(pixels.Content.Encoded(output)));
 }

@@ -70,10 +70,10 @@ public closed record DisplayMapping {
         => new((stated || unstated).Filter(static source => source.Transfer is Transfer.Linear or Transfer.Pq or Transfer.Hlg or Transfer.Log or Transfer.AcesCc)
             .Map(static _ => ViewTransform.PbrNeutral)) { Unstated = unstated };
 
-    public IO<PixelPass> Preview(PixelFrame frame, PixelExtent bound) {
+    public IO<Picture> Preview(PixelFrame frame, PixelExtent bound) {
         PixelExtent extent = frame.Extent.Fitted(bound);
         return this switch {
-            Color image => IO.pure(Picture(image, frame, extent)),
+            Color image => IO.pure(Displayed(image, frame, extent)),
             Distance distance => Rasterized(frame.View, DistanceSignal(distance, frame)),
             Normal => Rasterized(frame.View, static sample => NormalSignal(sample.AsVector3())),
             Coordinates coordinates => Rasterized(frame.View, PositionSignal(coordinates, frame)),
@@ -83,23 +83,23 @@ public closed record DisplayMapping {
                 None: () => Rasterized(frame.View, static sample => Identity(sample.X))),
         };
 
-        IO<PixelPass> Rasterized<T>(ReadOnlyMemory2D<T> source, Func<T, Vector4> map)
+        IO<Picture> Rasterized<T>(ReadOnlyMemory2D<T> source, Func<T, Vector4> map)
             => PixelFrame.Filled(extent, s_signal, canvas => IO.lift(() =>
-                ParallelHelper.For2D(..extent.Height, ..extent.Width, new Raster<T>(frame, extent, source, map, canvas)))).Map(PixelPass.Of);
+                ParallelHelper.For2D(..extent.Height, ..extent.Width, new Raster<T>(frame, extent, source, map, canvas)))).Map(Picture.Of);
     }
 
-    private static PixelPass Picture(Color image, PixelFrame frame, PixelExtent extent) {
+    private static Picture Displayed(Color image, PixelFrame frame, PixelExtent extent) {
         ColorEncoding source = (frame.Content.Encoding || image.Unstated).IfNone(ColorEncoding.Srgb);
         ColorEncoding linear = ColorEncoding.Linear(source.Gamut);
         bool same = frame.Extent == extent && image.Exposure is 0f && image.Formation.IsNone;
-        PixelPass pixels = PixelPass.Of(frame);
+        Picture pixels = Picture.Of(frame);
         return same ? pixels.Converted(source, ColorEncoding.Srgb)
             : Extent(pixels.Converted(source, linear), frame.Extent, extent).Exposed(image.Exposure).Graded(image.Formation
                 .Map(view => view.Formed(linear, ColorEncoding.Srgb)).IfNone(() => linear.To(ColorEncoding.Srgb)));
     }
 
-    private static PixelPass Extent(PixelPass pass, PixelExtent source, PixelExtent target)
-        => source == target ? pass : new PixelPass.Filtered(pass, new ImageFilter.Scale(target, Sampling.Lanczos));
+    private static Picture Extent(Picture pass, PixelExtent source, PixelExtent target)
+        => source == target ? pass : new Picture.Filtered(pass, new ImageFilter.Scale(target, Sampling.Lanczos));
 
     private static Vector4 NormalSignal(Vector3 normal)
         => Finite(normal) && normal != Vector3.Zero

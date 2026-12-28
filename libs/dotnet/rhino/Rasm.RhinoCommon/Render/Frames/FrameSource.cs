@@ -3,6 +3,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
 using CommunityToolkit.HighPerformance;
+using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Filtering;
@@ -11,7 +12,6 @@ using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
 using Rasm.Metal;
-using Rasm.Metal.Frames;
 using Rasm.Metal.Textures;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
@@ -264,7 +264,7 @@ public sealed class FrameSource : IRenderedFrame {
                (int)(((long)Window.Right * size.Width + extent.Width - 1) / extent.Width), (int)(((long)Window.Bottom * size.Height + extent.Height - 1) / extent.Height)), Owners);
 
     internal static IO<PixelFrame> Scaled(PixelFrame frame, PixelExtent size, Sampling sampling)
-        => frame.Size == size ? IO.pure(frame) : MetalRenderer.Rendered(StackRun.Scaled(PixelPass.Of(frame), frame.Size, size, sampling), size)
+        => frame.Size == size ? IO.pure(frame) : MetalRenderer.Rendered(StackRun.Scaled(Picture.Of(frame), frame.Size, size, sampling), size)
             .Map(rendered => rendered.As(rendered.Content.Encoded(frame.Content.Encoding)));
 
     // --- [PATCHES]
@@ -295,19 +295,19 @@ public sealed class FrameSource : IRenderedFrame {
         Vector2 half = (new Vector2(size.Width, size.Height) - Vector2.One) / (2f * size.ShortSide);
         DistanceField inside = new DistanceField.Inverted(new DistanceField.Box(half, 0f));
         Matrix3x2 frame = DistanceField.Frame(size, size.Point(UnitPoint.Center.Vector), UnitsNet.Angle.Zero);
-        PixelPass distance = new PixelPass.Generated(size, new ProceduralField.Focus(inside, frame, (float)feather / size.ShortSide, Power: 1, Cap: 1f));
+        Picture distance = new Picture.Generated(size, new ProceduralField.Focus(inside, frame, (float)feather / size.ShortSide, Power: 1, Cap: 1f));
         int steps = int.Clamp((size.ShortSide - 1) / 2, 1, feather);
         float[] weights = [.. Enumerable.Range(0, steps + 1).Select(inset => 0.5f * (1f - float.CosPi((float)inset / feather)))
             .SelectMany(static weight => Enumerable.Repeat(weight, 3))];
         return Lut1D.From(weights, Vector3.Zero, new Vector3((float)steps / feather)).Map(curve =>
             new Mask(MaskOperation.Multiply, new MaskKey.Lightness(Gamut.StandardRgb),
-                Some<PixelPass>(new PixelPass.Point(distance, new ColorTransform.ChannelCurve(curve))), Inverted: false));
+                Some<Picture>(new Picture.Point(distance, new ColorTransform.ChannelCurve(curve))), Inverted: false));
     }
 
     private static IO<PixelFrame> Spliced(PixelFrame prior, PixelFrame patch, Rectangle area, Option<Mask> mask)
         => from tile in mask.Traverse(matte => {
-            PixelPass incoming = PixelPass.Of(patch.As(prior.Content));
-            PixelPass original = new PixelPass.Filtered(PixelPass.Of(prior), new ImageFilter.Crop(area));
+            Picture incoming = Picture.Of(patch.As(prior.Content));
+            Picture original = new Picture.Filtered(Picture.Of(prior), new ImageFilter.Crop(area));
             return MetalRenderer.Rendered(BlendingMode.Normal.Mixed(original, incoming, 1f, [matte]).IfNone(incoming), patch.Size);
         }).As()
            select new PixelFrame(prior.Origin, prior.Size, prior.Extent, prior.Content, pixels => {

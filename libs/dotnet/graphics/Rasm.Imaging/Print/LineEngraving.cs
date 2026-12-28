@@ -32,10 +32,10 @@ public sealed record LineEngraving : IEffect<LineEngraving>, IDomains<LineEngrav
 
     public EffectNeeds Needs => new() { Images = Map.ToSeq() };
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from valid in Fault.Unless((float)Spacing > 0f && float.IsFinite(Bend), ImagingReason.Range, (Spacing, Bend))
            from map in Map.Traverse(context.Image).As()
            from palette in context.Table([Ink, Paper])
-           select Some(context.Picture(new Printing.Engraving(
-               input, palette, map.Map(frame => (Relief, PixelPass.Of(frame))), First, Crossing, (float)Spacing.Pixels(context.Extent), Bend)));
+           select Some(context.Replacement(new Printing.Engraving(
+               input, palette, map.Map(frame => (Relief, Picture.Of(frame))), First, Crossing, (float)Spacing.Pixels(context.Extent), Bend)));
 }

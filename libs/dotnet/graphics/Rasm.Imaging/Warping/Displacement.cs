@@ -24,7 +24,7 @@ public closed record Displacement {
 
     private protected virtual Fin<Unit> Admitted => unit;
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Idle ? Option<EffectResult>.None
             : Admitted.Map(_ => Some<EffectResult>(new EffectResult.Movement(
                 new CoordinateMap.Displaced(this, context.Extent, Moving.Map(clock => clock.At(context).Held.TotalSeconds).IfNone(0d)))));

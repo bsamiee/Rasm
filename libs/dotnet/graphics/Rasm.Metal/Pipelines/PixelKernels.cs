@@ -18,7 +18,7 @@ internal static class PixelKernels {
 
     internal static KernelDispatch Premultiply { get; } = Parameters.NoArguments.Called(new PositionalOperation.Premultiply());
 
-    internal static Fin<KernelDispatch> Positional(PositionalOperation operation, PixelPass input)
+    internal static Fin<KernelDispatch> Positional(PositionalOperation operation, Picture input)
         => operation switch {
             PositionalOperation.Difference { Gain: DifferenceGain.Scaled scaled } when
                 !(scaled.Quantile is >= 0f and <= 1f && scaled.Low <= scaled.High && scaled.Floor is >= 0f and < float.PositiveInfinity) =>
@@ -32,7 +32,7 @@ internal static class PixelKernels {
                 return difference.Gain switch {
                     DifferenceGain.Fixed fixedGain => parameters with { gain = fixedGain.Gain },
                     DifferenceGain.Scaled gain => parameters with {
-                        reach = bind(new PixelPass.Measured(input, new Measurement.Reach(difference.Reference, gain.Quantile, gain.Window, gain.Analysis, gain.Interior))),
+                        reach = bind(new Picture.Measured(input, new Measurement.Reach(difference.Reference, gain.Quantile, gain.Window, gain.Analysis, gain.Interior))),
                         scaled = 1u,
                         gain = gain.Target,
                         low = gain.Low,
@@ -131,7 +131,7 @@ internal static class PixelKernels {
         }
     }
 
-    internal static KernelDispatch Composited(PixelPass.Composited composited)
+    internal static KernelDispatch Composited(Picture.Composited composited)
         => Parameters.Of(bind => new Composited_parameters {
             transmission = composited.Transmission.Map(plane => bind(plane)).IfNone(default(metal_table_texture)), blending = composited.Space.Parameters(composited.Mode),
             opacity = composited.Opacity, alpha = composited.Alpha.Code(), masks = (uint)composited.Masks.Count, seed = composited.Seed,
@@ -154,7 +154,7 @@ internal static class PixelKernels {
             short_side = region.Extent.ShortSide,
         }).IfNone(default(metal_noise_window));
 
-    internal static metal_scatter_parameters Scattering(PointScatter scatter, Func<PixelPass, metal_table_texture> bind)
+    internal static metal_scatter_parameters Scattering(PointScatter scatter, Func<Picture, metal_table_texture> bind)
         => scatter.Parameters(bind);
 
     private static Fin<Func<Func<TextureBinding, metal_table_texture>, Overlay, Overlay>> Hatched(HatchGeometry geometry, float pitch, SignalLight ink, float opacity)

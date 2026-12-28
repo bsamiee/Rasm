@@ -28,7 +28,7 @@ public sealed record Liquify : IEffect<Liquify> {
 
     public static Liquify Default { get; } = new() { Strokes = [new BrushStroke { Travel = new Vector2(0.06f, 0f) }] };
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         Seq<CoordinateMap> moves = Strokes.Filter(static stroke => !stroke.Idle)
             .Map(CoordinateMap (stroke) => new CoordinateMap.Displaced(stroke with { Sampler = Sampler }, context.Extent)).Strict();
         return moves.Head.Map(EffectResult (first) => new EffectResult.Movement(

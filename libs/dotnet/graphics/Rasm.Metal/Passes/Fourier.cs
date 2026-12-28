@@ -2,6 +2,7 @@ using Foundation;
 using Metal;
 using MetalPerformanceShaders;
 using MetalPerformanceShadersGraph;
+using Rasm.Imaging;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
@@ -79,16 +80,16 @@ internal static class Fourier {
 
     // --- [CONVOLUTION]
 
-    internal static IO<Unit> Convolved(CommandScope scope, MPSImage input, MPSImage spread, PixelPass.Convolved pass, MPSImage destination)
+    internal static IO<Unit> Convolved(CommandScope scope, MPSImage input, MPSImage spread, Picture.Convolved pass, MPSImage destination)
         => (from extent in input.Colored
             from blocks in spread.Colored
-            let logical = pass.Spread is PixelPass.Generated generated ? generated.Extent : blocks
+            let logical = pass.Spread is Picture.Generated generated ? generated.Extent : blocks
             from layers in Slices(scope, spread)
             from product in scope.Execute(new PointSpreadProduct(extent, logical, pass.Border), input.Cons(layers), [destination])
             select product).Bracket();
 
     internal static IO<Unit> Optical(
-        CommandScope scope, (PixelPass.Generated Spread, PixelExtent Size, WrapMode Border) optical, MPSImage source, MPSImage destination)
+        CommandScope scope, (Picture.Generated Spread, PixelExtent Size, WrapMode Border) optical, MPSImage source, MPSImage destination)
         => (from spread in scope.Image(optical.Spread)
             let size = optical.Size
             let kernel = optical.Spread.Extent

@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using Darkroom.Grading;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
+using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
@@ -64,7 +65,7 @@ internal sealed record LegendChoice([property: Range(-24f, 0f)] float Low = -16f
 
 internal sealed record ReferenceChoice(ReferencePreset Preset, Option<ReferenceDistribution> Distribution = default, [property: Range(0, int.MaxValue)] int Seed = 0) {
     internal IO<PixelFrame> Rendered(PixelExtent extent)
-        => MetalRenderer.Rendered(new PixelPass.Generated(extent, new ProceduralField.ReferenceScene(
+        => MetalRenderer.Rendered(new Picture.Generated(extent, new ProceduralField.ReferenceScene(
                 Distribution.Map(distribution => distribution.Rolled(Seed)).IfNone(Preset.Lighting), Seed)), extent)
             .Map(static frame => frame.As(frame.Content.Encoded(ColorMetadata.LinearSrgb.Encoding)));
 
@@ -182,8 +183,8 @@ internal closed record OutputExport {
            let identity = new CoordinateMap.Planar(Matrix3x2.Identity, new(Sampling.Linear, WrapMode.Clamp, WrapMode.Clamp))
            let maps = lenses.Map(lens => lens.State.Map(lensView)).Strict()
            let map = maps.Head.Map(first => maps.Tail.Fold(first, static (prior, lens) => new CoordinateMap.Composed(prior, lens))).IfNone(identity)
-           let pass = (PixelPass)new PixelPass.Generated(grid, new ProceduralField.STMap(map, grid))
-           let local = output == grid ? pass : new PixelPass.Point(new PixelPass.Filtered(pass, new ImageFilter.Crop(cropped)), new ColorTransform.Affine(
+           let pass = (Picture)new Picture.Generated(grid, new ProceduralField.STMap(map, grid))
+           let local = output == grid ? pass : new Picture.Point(new Picture.Filtered(pass, new ImageFilter.Crop(cropped)), new ColorTransform.Affine(
                Matrix4x4.CreateScale((float)grid.Width / output.Width, (float)grid.Height / output.Height, 1f)
                * Matrix4x4.CreateTranslation(-(float)left / output.Width, -(float)(grid.Height - cropped.Bottom) / output.Height, 0f)))
            from coordinates in MetalRenderer.Rendered(local, output)
@@ -193,7 +194,7 @@ internal closed record OutputExport {
         => from run in GradeEffect.Definition.Run(Some(doc), stack)
            from extent in Framed(doc)
            from context in run.Context(extent)
-           from graph in stack.Graph(new PixelPass.Frame(), context, run.Files)
+           from graph in stack.Graph(new Picture.Frame(), context, run.Files)
            select graph;
 
     private static Seq<string> Omitted(EffectGraph graph) => graph.Omitted.Map(static effect => effect.Kind.Name).Distinct().Strict();

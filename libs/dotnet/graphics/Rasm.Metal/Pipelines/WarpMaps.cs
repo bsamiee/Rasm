@@ -1,4 +1,5 @@
 using System.Numerics;
+using Rasm.Imaging;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
@@ -15,7 +16,7 @@ internal static class WarpMaps {
             groups.Last.Filter(open => open.Count < (int)InternalMetalTypes.warp_group_samples && Grouped(sample) && Grouped(open[0]))
                 .Map(open => groups.Init.Add(open.Add(sample))).IfNone(() => groups.Add([sample])));
 
-    internal static Fin<KernelDispatch> Encode(PixelPass.Warped warped)
+    internal static Fin<KernelDispatch> Encode(Picture.Warped warped)
         => from samples in warped.Samples.Filter(static sample => sample.Gains != Vector4.Zero).TraverseM(sample =>
                from map in Prepared(warped.Input, sample.Map)
                let record = Parameters.Of(new Warp_sample_parameters { gains = sample.Gains }).Record(map.Steps)
@@ -27,27 +28,27 @@ internal static class WarpMaps {
            select arguments.Record(samples.Map(static sample => sample.Record))
                .Called(samples.Count > 1 ? "warped_group" : "warped", taps: samples.Sum(static sample => sample.Work));
 
-    internal static Fin<KernelDispatch> Encode(PixelPass.Placed placed)
+    internal static Fin<KernelDispatch> Encode(Picture.Placed placed)
         => Coordinates(new St_map_parameters { open = placed.Open.Flag, raw = placed.Probe.IsSome.Flag, offset = placed.Probe.IfNone(Vector2.Zero) }, placed.Map,
-            prefix => new PixelPass.Placed(placed.Input, prefix) { Probe = Some(placed.Probe.IfNone(Vector2.Zero)), Open = false });
+            prefix => new Picture.Placed(placed.Input, prefix) { Probe = Some(placed.Probe.IfNone(Vector2.Zero)), Open = false });
 
     internal static Fin<Work> Encode(ProceduralField.STMap field, PixelExtent extent)
         => Coordinates(new St_map_parameters { width = (uint)field.Source.Width, height = (uint)field.Source.Height, open = field.Open.Flag, raw = (!field.Normalized).Flag },
-            field.Map, prefix => new PixelPass.Generated(extent, new ProceduralField.STMap(prefix, extent) { Normalized = false }))
+            field.Map, prefix => new Picture.Generated(extent, new ProceduralField.STMap(prefix, extent) { Normalized = false }))
             .Map<Work>(static dispatch => new Work.Kernel(dispatch));
 
-    private static Fin<KernelDispatch> Coordinates(St_map_parameters record, CoordinateMap map, Func<CoordinateMap, PixelPass> preceding) {
+    private static Fin<KernelDispatch> Coordinates(St_map_parameters record, CoordinateMap map, Func<CoordinateMap, Picture> preceding) {
         (Seq<CoordinateMap> prefix, Seq<CoordinateMap> suffix) = Sections(map, includeField: true);
         Parameters coordinates = prefix.IsEmpty ? Parameters.Of(record) : Parameters.Of(bind => record with { previous = bind(preceding(Composed(prefix))) });
         return Lower(Composed(suffix)).Map(lowered => coordinates.Record(Parameters.NoArguments.Record(lowered.Steps)).Called("st_map", taps: lowered.Work));
     }
 
-    private static Fin<(Seq<Parameters> Steps, long Work, long FinalReads)> Prepared(PixelPass frame, CoordinateMap map) {
+    private static Fin<(Seq<Parameters> Steps, long Work, long FinalReads)> Prepared(Picture frame, CoordinateMap map) {
         (Seq<CoordinateMap> prefix, Seq<CoordinateMap> suffix) = Sections(map, includeField: false);
         return prefix.IsEmpty ? Lower(map) : Placed(Composed(prefix));
 
         Fin<(Seq<Parameters>, long, long)> Placed(CoordinateMap section) {
-            PixelPass Probe(Vector2 offset) => new PixelPass.Placed(frame, section) { Probe = Some(offset) };
+            Picture Probe(Vector2 offset) => new Picture.Placed(frame, section) { Probe = Some(offset) };
             bool nearest = map.Sampler.Sampling == Sampling.Nearest;
             Parameters points = Parameters.Of(bind => new Placed_map_parameters {
                 map = Header(section) with { kind = Coordinate_map_code.placed },
@@ -134,7 +135,7 @@ internal static class WarpMaps {
                 map = header with { kind = Coordinate_map_code.offsets }, plane = bind(offsets.Plane), gain = offsets.Gain,
             })), window, read),
             CoordinateMap.Gradient gradient => (Seq(Parameters.Of(bind => new Gradient_map_parameters {
-                map = header with { kind = Coordinate_map_code.gradient }, slopes = bind(new PixelPass.Filtered(gradient.Height, new ImageFilter.Slopes())), gain = gradient.Gain,
+                map = header with { kind = Coordinate_map_code.gradient }, slopes = bind(new Picture.Filtered(gradient.Height, new ImageFilter.Slopes())), gain = gradient.Gain,
                 plane = gradient.Plane.Map(plane => bind(plane)).IfNone(default(metal_table_texture)),
                 light = gradient.Light.Map(light => bind(light)).IfNone(default(metal_table_texture)),
                 refraction = gradient.Refraction, dispersion = gradient.Dispersion,
@@ -155,18 +156,18 @@ internal static class WarpMaps {
             CoordinateMap.Displaced displaced => Moved(displaced, header, read),
             CoordinateMap.Shaken shaken => PixelExtent.Validated(1, 1).Map(texel => (Seq(Parameters.Of(bind => new Posed_map_parameters {
                 map = header with { kind = Coordinate_map_code.posed },
-                pose = bind(new PixelPass.Kernel(new PixelKernel<Shake_pose>(
+                pose = bind(new Picture.Kernel(new PixelKernel<Shake_pose>(
                     new Shake_pose { shake = shaken.Shake.Parameters(HashSeed.Of<Shake>(shaken.Shake.Seed).Parameters()), time = shaken.Time }, 8L * (1L + (long)float.Ceiling(shaken.Shake.Octaves.Detail))), [], texel)),
                 motion = shaken.Motion, placed = shaken.Placed,
             })), 1L, read)),
         };
     }
 
-    private static Fin<Option<PixelPass>> Window(Projection lens)
+    private static Fin<Option<Picture>> Window(Projection lens)
         => lens is Projection.Fitted fitted
-            ? PixelExtent.Validated(int.Max(fitted.Extent.Width, fitted.Extent.Height) + 1, 4).Map(extent => Some<PixelPass>(new PixelPass.Filtered(
-                new PixelPass.Kernel(new PixelKernel<Fitted_edges>(new Fitted_edges { lens = fitted.Distorted.Parameters() }), [], extent), new ImageFilter.RowMinimum())))
-            : Option<PixelPass>.None;
+            ? PixelExtent.Validated(int.Max(fitted.Extent.Width, fitted.Extent.Height) + 1, 4).Map(extent => Some<Picture>(new Picture.Filtered(
+                new Picture.Kernel(new PixelKernel<Fitted_edges>(new Fitted_edges { lens = fitted.Distorted.Parameters() }), [], extent), new ImageFilter.RowMinimum())))
+            : Option<Picture>.None;
 
     private static Fin<(Seq<Parameters> Steps, long Work, long FinalReads)> Moved(CoordinateMap.Displaced displaced, Map_parameters header, long read) {
         return displaced.Field switch {

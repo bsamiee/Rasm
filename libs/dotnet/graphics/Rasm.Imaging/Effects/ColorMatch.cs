@@ -48,13 +48,13 @@ public sealed record ColorMatch(
 
     private bool Inactive => Strength is 0f || (Tone is 0f && Color is 0f);
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Inactive || Pictures.IsEmpty ? Option<EffectResult>.None
             : from frames in Pictures.Traverse(context.Image).As()
               from kept in Kept.Traverse(coverage => coverage.Plane(input, context)).As()
               let linear = ColorMetadata.LinearSrgb.Encoding
               let source = input.Converted(context.Encoding, linear)
-              let lattice = new PixelPass.Generated(Matching.Lattice.Extent, new Matching.Lattice(source, frames.Map(frame => PixelPass.Of(frame, linear))))
+              let lattice = new Picture.Generated(Matching.Lattice.Extent, new Matching.Lattice(source, frames.Map(frame => Picture.Of(frame, linear))))
               let matched = context.Field(new Matching.Apply(source, lattice, kept.Flatten()) {
                   Strength = Strength, Tone = Tone, Color = Color, Limit = Limit, NeutralProtection = NeutralProtection, Protection = Protection,
                   ProtectedColor = new Vector3((float)ProtectedColor.Oklab.L, (float)ProtectedColor.Oklab.A, (float)ProtectedColor.Oklab.B), ProtectedReach = ProtectedReach,
@@ -63,7 +63,7 @@ public sealed record ColorMatch(
 }
 
 public closed record Matching : ProceduralField {
-    public sealed record Lattice(PixelPass Source, Seq<PixelPass> References) : Matching {
+    public sealed record Lattice(Picture Source, Seq<Picture> References) : Matching {
         private const int Side = 25;
 
         public static PixelExtent Extent { get; } = PixelExtent.Validated(Side * Side, Side).ThrowIfFail();
@@ -76,7 +76,7 @@ public closed record Matching : ProceduralField {
         public float Clipping { get; init; } = 0.98f;
     }
 
-    public sealed record Apply(PixelPass Source, PixelPass.Generated Transfer, Option<PixelPass> Kept) : Matching {
+    public sealed record Apply(Picture Source, Picture.Generated Transfer, Option<Picture> Kept) : Matching {
         public float Strength { get; init; } = 1f;
         public float Tone { get; init; } = 1f;
         public float Color { get; init; } = 1f;

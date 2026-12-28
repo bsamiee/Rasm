@@ -7,6 +7,7 @@ using Darkroom.Queue.Frames;
 using Darkroom.Queue.Planning;
 using Darkroom.Queue.Runs;
 using Darkroom.Styles;
+using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
@@ -366,10 +367,10 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
     // --- [MEASUREMENTS]
 
     private static IO<PictureReading> Plain(GradedFrame proxy, PictureReading picture) {
-        PixelPass.Frame frame = new();
-        PixelPass.Measured levels = new(frame, new Measurement.Percentiles(0.01f, ScopeKind.HighlightQuantile, Some(picture.Working)));
-        PixelPass signal = frame.Converted(new ColorEncoding(picture.Working, new Transfer.Linear()), ColorEncoding.Srgb);
-        PixelPass.Measured colors = new(signal, new Measurement.ChromaticProfile(ColorEncoding.Srgb.Gamut, [
+        Picture.Frame frame = new();
+        Picture.Measured levels = new(frame, new Measurement.Percentiles(0.01f, ScopeKind.HighlightQuantile, Some(picture.Working)));
+        Picture signal = frame.Converted(new ColorEncoding(picture.Working, new Transfer.Linear()), ColorEncoding.Srgb);
+        Picture.Measured colors = new(signal, new Measurement.ChromaticProfile(ColorEncoding.Srgb.Gamut, [
             new ChromaticBand(new UnitRect(UnitPoint.Start, UnitPoint.BottomTrailing), new ChromaticWeight.Powered(1f, 1f)),
         ]));
         return use(proxy.Run(EffectChain.Empty, proxy.Extent, [levels, colors]), static ran => ran.Picture.Dispose())
@@ -390,30 +391,30 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
     }
 
     private IO<PictureReading> Graded(GradedFrame proxy, EffectChain stack, Option<ScopeKind> scope, bool includeTones) {
-        Fin<(PixelPass Output, Seq<PixelPass.Measured> Readings, Func<HashMap<PixelPass.Measured, MeasuredValue>, PictureReading> Value)> Select(EffectGraph graph) {
-            (PixelPass light, EffectContext sceneEncoding) = graph.LightStep;
-            PixelPass picture = graph.Root.Converted(graph.Context.Encoding, ColorEncoding.Srgb);
-            PixelPass linear = graph.Root.Converted(graph.Context.Encoding, s_linearDisplay);
+        Fin<(Picture Output, Seq<Picture.Measured> Readings, Func<HashMap<Picture.Measured, MeasuredValue>, PictureReading> Value)> Select(EffectGraph graph) {
+            (Picture light, EffectContext sceneEncoding) = graph.LightStep;
+            Picture picture = graph.Root.Converted(graph.Context.Encoding, ColorEncoding.Srgb);
+            Picture linear = graph.Root.Converted(graph.Context.Encoding, s_linearDisplay);
             ColorEncoding sceneLinear = new(sceneEncoding.Working, new Transfer.Linear());
-            PixelPass surface = light.Converted(sceneEncoding.Encoding, sceneLinear).Exposed(-s_labelHeadroom);
-            Option<PixelPass.Measured> display = includeTones ? Some(new PixelPass.Measured(linear, new Measurement.Tones(s_grid, s_linearDisplay.Gamut, 0.12f, 0.88f))) : None;
-            PixelPass.Measured scene = new(surface, new Measurement.Tones(s_grid, sceneLinear.Gamut, 0f, 1f));
-            PixelPass.Measured clipping = new(linear, new Measurement.Clipping(new LevelRange(0f, 1f)));
+            Picture surface = light.Converted(sceneEncoding.Encoding, sceneLinear).Exposed(-s_labelHeadroom);
+            Option<Picture.Measured> display = includeTones ? Some(new Picture.Measured(linear, new Measurement.Tones(s_grid, s_linearDisplay.Gamut, 0.12f, 0.88f))) : None;
+            Picture.Measured scene = new(surface, new Measurement.Tones(s_grid, sceneLinear.Gamut, 0f, 1f));
+            Picture.Measured clipping = new(linear, new Measurement.Clipping(new LevelRange(0f, 1f)));
             return from baseline in graph.AtStage(EffectStage.Formation)
                    from histogram in s_histogram
                    from plot in scope.Filter(static shown => shown != ScopeKind.Histogram).Traverse(static shown => shown.Scoped(s_linearDisplay.Gamut)).As()
-                   let bars = new PixelPass.Measured(linear, new Measurement.Scope(histogram))
+                   let bars = new Picture.Measured(linear, new Measurement.Scope(histogram))
                    let reference = ReferenceEquals(baseline.Root, graph.Root) && baseline.Context.Encoding == graph.Context.Encoding
                        ? bars
-                       : new PixelPass.Measured(baseline.Root.Converted(baseline.Context.Encoding, s_linearDisplay), new Measurement.Scope(histogram))
-                   let field = plot.Map(kind => new PixelPass.Measured(kind switch {
+                       : new Picture.Measured(baseline.Root.Converted(baseline.Context.Encoding, s_linearDisplay), new Measurement.Scope(histogram))
+                   let field = plot.Map(kind => new Picture.Measured(kind switch {
                        Rasm.Imaging.Pixels.Scope.Histogram or Rasm.Imaging.Pixels.Scope.Chromaticity => linear,
                        Rasm.Imaging.Pixels.Scope.Waveform or Rasm.Imaging.Pixels.Scope.Vectorscope => picture,
                    }, new Measurement.Scope(kind)))
                    let cells = plot.Bind(specification => specification is Rasm.Imaging.Pixels.Scope.Grid grid
-                       ? Some(new PixelPass.Measured(specification is Rasm.Imaging.Pixels.Scope.Chromaticity ? linear : picture, new Measurement.ScopeCells(grid))) : None)
+                       ? Some(new Picture.Measured(specification is Rasm.Imaging.Pixels.Scope.Chromaticity ? linear : picture, new Measurement.ScopeCells(grid))) : None)
                    let requests = display.ToSeq() + Seq(clipping, bars, reference).Distinct() + scope.Map(_ => scene).ToSeq() + field.ToSeq() + cells.ToSeq()
-                   select (graph.Root, requests, new Func<HashMap<PixelPass.Measured, MeasuredValue>, PictureReading>(readings => {
+                   select (graph.Root, requests, new Func<HashMap<Picture.Measured, MeasuredValue>, PictureReading>(readings => {
                        Seq<ReadOnlyMemory<uint>> measured = Histograms(readings, bars);
                        ReadOnlyMemory<uint> formed = (ReferenceEquals(reference, bars) ? measured : Histograms(readings, reference)).Last.IfNone(default(ReadOnlyMemory<uint>));
                        Option<(Fraction Shadows, Fraction Highlights)> clipped =
@@ -431,8 +432,8 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                    }));
         }
 
-        Option<(ScopeKind Kind, Rasm.Imaging.Pixels.Scope Specification, Seq<Figure.Field> Fields)> ScopePlot(HashMap<PixelPass.Measured, MeasuredValue> readings,
-            Option<Rasm.Imaging.Pixels.Scope> plot, Option<PixelPass.Measured> field)
+        Option<(ScopeKind Kind, Rasm.Imaging.Pixels.Scope Specification, Seq<Figure.Field> Fields)> ScopePlot(HashMap<Picture.Measured, MeasuredValue> readings,
+            Option<Rasm.Imaging.Pixels.Scope> plot, Option<Picture.Measured> field)
             => from kind in scope
                from specification in plot
                from measured in field.Bind(readings.Find)
@@ -445,7 +446,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             .Map(static ran => ran.Value(ran.Measured)).Bracket();
     }
 
-    private static Seq<ReadOnlyMemory<uint>> Histograms(HashMap<PixelPass.Measured, MeasuredValue> readings, PixelPass.Measured pass)
+    private static Seq<ReadOnlyMemory<uint>> Histograms(HashMap<Picture.Measured, MeasuredValue> readings, Picture.Measured pass)
         => readings.Find(pass).Map(static result => result is MeasuredValue.Histogram counts ? counts.Planes : []).IfNone([]);
 
     private static Seq<(UnitPoint At, int Stops)> Labels(ToneField.Grid grid) {

@@ -36,7 +36,7 @@ public sealed class MetalRendererTests(TestHost host) {
         using IMTLTexture input = TextureSamples.Texture(host.Device, extent, source);
         using IMTLTexture output = TextureSamples.Texture(host.Device, extent, PixelSamples.Create(extent.Width, extent.Height, new Vector4(-11f)));
 
-        using MPSCommandBuffer command = MetalRenderer.For(host.Device).Run().Encode(new PixelPass.Frame().Exposed(1f), new FrameTextures(input, output, [])).Run();
+        using MPSCommandBuffer command = MetalRenderer.For(host.Device).Run().Encode(new Picture.Frame().Exposed(1f), new FrameTextures(input, output, [])).Run();
         command.Commit();
         command.WaitUntilCompleted();
 
@@ -58,9 +58,9 @@ public sealed class MetalRendererTests(TestHost host) {
         using IMTLTexture output = TextureSamples.Allocate(host.Device, extent, MTLPixelFormat.BGRA8Unorm, usage);
         MetalRenderer renderer = await MetalRenderer.For(host.Device).RunAsync(token);
         FrameTextures frame = new(input, output, []) { Region = Some(region) };
-        using (MPSCommandBuffer seeded = await renderer.Encode(new PixelPass.Frame(), frame with { Region = None }).RunAsync(token))
+        using (MPSCommandBuffer seeded = await renderer.Encode(new Picture.Frame(), frame with { Region = None }).RunAsync(token))
             _ = await MetalRenderer.Completed(seeded).RunAsync(token);
-        using MPSCommandBuffer command = await renderer.Encode(new PixelPass.Frame().Exposed(1f), frame).RunAsync(token);
+        using MPSCommandBuffer command = await renderer.Encode(new Picture.Frame().Exposed(1f), frame).RunAsync(token);
 
         _ = await MetalRenderer.Completed(command).RunAsync(token);
 
@@ -78,7 +78,7 @@ public sealed class MetalRendererTests(TestHost host) {
             new(-2f, 1f, 0.375f, 1f), new(0f, -0.25f, 4f, 0.125f),
         ]);
         using IMTLTexture output = TextureSamples.Allocate(host.Device, extent, MTLPixelFormat.RGBA16Float, usage);
-        using MPSCommandBuffer command = MetalRenderer.For(host.Device).Run().Encode(new PixelPass.Frame().Exposed(1f), new FrameTextures(input, output, [])).Run();
+        using MPSCommandBuffer command = MetalRenderer.For(host.Device).Run().Encode(new Picture.Frame().Exposed(1f), new FrameTextures(input, output, [])).Run();
 
         command.Commit();
         command.WaitUntilCompleted();
@@ -101,7 +101,7 @@ public sealed class MetalRendererTests(TestHost host) {
         using IMTLSharedEvent? gate = host.Device.CreateSharedEvent();
         Assert.NotNull(gate);
         MetalRenderer renderer = await MetalRenderer.For(host.Device).RunAsync(test);
-        using MPSCommandBuffer command = await renderer.Encode(new PixelPass.Frame().Exposed(1f), new FrameTextures(input, output, [])).RunAsync(test);
+        using MPSCommandBuffer command = await renderer.Encode(new Picture.Frame().Exposed(1f), new FrameTextures(input, output, [])).RunAsync(test);
         IMTLCommandBuffer root = command.RootCommandBuffer;
         root.EncodeWait(gate, 1);
         using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(test);
@@ -138,8 +138,8 @@ public sealed class MetalRendererTests(TestHost host) {
             Content = Some(TexturePool.Digest(PixelFrame.Row([original], colors).ThrowIfFail())),
             GuideContents = new Dictionary<GuideRole, UInt128> { [GuideRole.Albedo] = guideDigest }.ToFrozenDictionary(),
         };
-        PixelPass blend = BlendingMode.Normal.Composite(new PixelPass.Frame(), new PixelPass.Guide(GuideRole.Albedo), 0.5f, []);
-        PixelPass pass = new PixelPass.Retained(blend).Exposed(2f);
+        Picture blend = BlendingMode.Normal.Composite(new Picture.Frame(), new Picture.Guide(GuideRole.Albedo), 0.5f, []);
+        Picture pass = new Picture.Retained(blend).Exposed(2f);
         MetalRenderer renderer = MetalRenderer.For(host.Device).Run();
         using MPSCommandBuffer initial = renderer.Encode(pass, textures).Run();
         initial.Commit();
@@ -167,15 +167,15 @@ public sealed class MetalRendererTests(TestHost host) {
         using IMTLTexture input = TextureSamples.Texture(host.Device, extent, source);
         using IMTLTexture output = TextureSamples.Texture(host.Device, extent, new Vector4[source.Length]);
         Measurement meter = new Measurement.Luminance(FrameStatistic.MeanColor, Gamut.StandardRgb);
-        PixelPass.Frame frame = new();
-        PixelPass exposed = frame.Exposed(2f);
-        PixelPass.Measured before = new(frame, meter);
-        PixelPass.Measured after = new(exposed, meter);
+        Picture.Frame frame = new();
+        Picture exposed = frame.Exposed(2f);
+        Picture.Measured before = new(frame, meter);
+        Picture.Measured after = new(exposed, meter);
         MetalRenderer renderer = await MetalRenderer.For(host.Device).RunAsync(token);
         using MPSCommandBuffer command = await renderer.Encode(exposed.Exposed(-1f), new FrameTextures(input, output, []), readings: [before, after]).RunAsync(token);
 
         _ = await MetalRenderer.Completed(command).RunAsync(token);
-        HashMap<PixelPass.Measured, MeasuredValue> readings = MetalRenderer.Measured(command).ThrowIfFail();
+        HashMap<Picture.Measured, MeasuredValue> readings = MetalRenderer.Measured(command).ThrowIfFail();
 
         Assert.Equal(0.1875f, Assert.IsType<MeasuredValue.Statistic>(readings[before]).Value.X, 1e-5f);
         Assert.Equal(0.75f, Assert.IsType<MeasuredValue.Statistic>(readings[after]).Value.X, 1e-5f);
@@ -209,7 +209,7 @@ public sealed class MetalRendererTests(TestHost host) {
         Vector4[] sentinel = PixelSamples.Create(extent.Width, extent.Height, static sample => new Vector4(-sample.X, -sample.Y, -1f, -1f));
         using IMTLTexture input = TextureSamples.Texture(host.Device, extent, source);
         using IMTLTexture output = TextureSamples.Texture(host.Device, extent, sentinel);
-        PixelPass pass = new PixelPass.Filtered(new PixelPass.Frame(), filter);
+        Picture pass = new Picture.Filtered(new Picture.Frame(), filter);
 
         MetalRenderer.For(host.Device).Run().Encode(pass, new FrameTextures(input, output, [])).Run().Dispose();
 
@@ -221,7 +221,7 @@ public sealed class MetalRendererTests(TestHost host) {
     [InlineData(MTLTextureUsage.RenderTarget)]
     public void CuttingWorkIntoTheShortestCommandsKeepsEveryPixel(MTLTextureUsage usage) {
         PixelExtent extent = PixelExtent.Validated(19, 7).ThrowIfFail();
-        PixelPass pass = new PixelPass.Point(new PixelPass.Filtered(new PixelPass.Frame().Exposed(1f), new ImageFilter.Gaussian(1.5d, WrapMode.Clamp)),
+        Picture pass = new Picture.Point(new Picture.Filtered(new Picture.Frame().Exposed(1f), new ImageFilter.Gaussian(1.5d, WrapMode.Clamp)),
             new ColorTransform.Exponent(ExponentStyle.BasicFwd, new(1.25f), Vector3.Zero));
         using IMTLTexture input = TextureSamples.Texture(host.Device, extent, Samples(extent, 1f));
         MetalRenderer renderer = MetalRenderer.For(host.Device).Run();
@@ -244,7 +244,7 @@ public sealed class MetalRendererTests(TestHost host) {
         using IMTLTexture input = TextureSamples.Texture(host.Device, extent, Samples(extent, 1f));
         using IMTLTexture output = TextureSamples.Texture(host.Device, extent, sentinel);
 
-        MetalRenderer.For(host.Device).Run().Encode(new PixelPass.Frame().Exposed(1f), new FrameTextures(input, output, [])).Run().Dispose();
+        MetalRenderer.For(host.Device).Run().Encode(new Picture.Frame().Exposed(1f), new FrameTextures(input, output, [])).Run().Dispose();
 
         Assert.Equal(sentinel, TextureSamples.Read(output));
     }
@@ -256,17 +256,17 @@ public sealed class MetalRendererTests(TestHost host) {
         Vector4[] sentinel = PixelSamples.Create(extent.Width, extent.Height, static sample => new Vector4(-sample.X, -sample.Y, -1f, -1f));
         using IMTLTexture input = TextureSamples.Texture(host.Device, extent, source);
         using IMTLTexture output = TextureSamples.Texture(host.Device, extent, sentinel);
-        PixelPass intermediate = new PixelPass.Filtered(new PixelPass.Frame(), new ImageFilter.Gaussian(1.5d, WrapMode.Clamp));
+        Picture intermediate = new Picture.Filtered(new Picture.Frame(), new ImageFilter.Gaussian(1.5d, WrapMode.Clamp));
         PixelExtent oversized = PixelExtent.Validated(TexturePool.MaximumExtent + 1, extent.Height).ThrowIfFail();
-        PixelPass expanded = new PixelPass.Filtered(intermediate, new ImageFilter.Scale(oversized, Sampling.Linear));
-        PixelPass broken = new PixelPass.Filtered(expanded, new ImageFilter.Crop(new(0, 0, extent.Width, extent.Height)));
+        Picture expanded = new Picture.Filtered(intermediate, new ImageFilter.Scale(oversized, Sampling.Linear));
+        Picture broken = new Picture.Filtered(expanded, new ImageFilter.Crop(new(0, 0, extent.Width, extent.Height)));
 
         MetalRenderer renderer = MetalRenderer.For(host.Device).Run();
         FrameTextures textures = new(input, output, []);
 
         Expect.FailedReason(renderer.Encode(broken, textures).RunSafe(), MetalReason.Oversize);
         Assert.Equal(sentinel, TextureSamples.Read(output));
-        using MPSCommandBuffer retry = renderer.Encode(new PixelPass.Frame().Exposed(1f), textures).Run();
+        using MPSCommandBuffer retry = renderer.Encode(new Picture.Frame().Exposed(1f), textures).Run();
         retry.Commit();
         retry.WaitUntilCompleted();
 
@@ -282,7 +282,7 @@ public sealed class MetalRendererTests(TestHost host) {
         using IMTLTexture input = TextureSamples.Texture(host.Device, inputSize, source);
         using IMTLTexture output = TextureSamples.Texture(host.Device, outputSize, sentinel);
 
-        Expect.FailedReason(MetalRenderer.For(host.Device).Run().Encode(new PixelPass.Frame().Exposed(1f), new FrameTextures(input, output, [])).RunSafe(), MetalReason.Mismatch);
+        Expect.FailedReason(MetalRenderer.For(host.Device).Run().Encode(new Picture.Frame().Exposed(1f), new FrameTextures(input, output, [])).RunSafe(), MetalReason.Mismatch);
 
         Assert.Equal(sentinel, TextureSamples.Read(output));
     }
@@ -312,8 +312,8 @@ public sealed class MetalRendererTests(TestHost host) {
         PixelExtent extent = PixelExtent.Validated(2, 1).ThrowIfFail();
         Vector4[] samples = [new(0.375f, 0.625f, 0.125f, 1f), new(0.875f, 0.125f, 0.625f, 1f)];
 
-        ColorTransform baked = MetalRenderer.Bake(LutSpace.Of(linear), 33, pass => new PixelPass.Point(pass, new ColorTransform.Affine(grade)), linear.Gamut, linear).Run();
-        PixelFrame result = MetalRenderer.Rendered(new PixelPass.Point(TextureSamples.Pass(samples, extent), baked), extent).Run();
+        ColorTransform baked = MetalRenderer.Bake(LutSpace.Of(linear), 33, pass => new Picture.Point(pass, new ColorTransform.Affine(grade)), linear.Gamut, linear).Run();
+        PixelFrame result = MetalRenderer.Rendered(new Picture.Point(TextureSamples.Pass(samples, extent), baked), extent).Run();
 
         Expect.Close([new Vector4(0.3125f, 0.15625f, 0.03125f, 1f), new Vector4(0.5625f, 0.03125f, 0.40625f, 1f)], result.View.Span.GetRowSpan(0), 1e-5f);
     }
@@ -327,7 +327,7 @@ public sealed class MetalRendererTests(TestHost host) {
         Vector4[] source = [new(0.125f, 3f, 1.5f, 1f), new(2.5f, 0.25f, 3.5f, 1f)];
 
         ColorTransform baked = MetalRenderer.Bake(new LutSpace(linear, shaper, unshaper), 5, static pass => pass.Exposed(-1f), linear.Gamut, linear).Run();
-        PixelFrame result = MetalRenderer.Rendered(new PixelPass.Point(TextureSamples.Pass(source, extent), baked), extent).Run();
+        PixelFrame result = MetalRenderer.Rendered(new Picture.Point(TextureSamples.Pass(source, extent), baked), extent).Run();
 
         Expect.Close([new Vector4(0.0625f, 1.5f, 0.75f, 1f), new Vector4(1.25f, 0.125f, 1.75f, 1f)], result.View.Span.GetRowSpan(0), 1e-5f);
     }
@@ -346,7 +346,7 @@ public sealed class RendererQueueTests(TestHost host) {
         using IMTLTexture output = TextureSamples.Texture(host.Device, extent, new Vector4[source.Length]);
         using IMTLSharedEvent? gate = host.Device.CreateSharedEvent();
         Assert.NotNull(gate);
-        using MPSCommandBuffer command = await renderer.Encode(new PixelPass.Frame().Exposed(1f), new FrameTextures(input, output, [])).RunAsync(token);
+        using MPSCommandBuffer command = await renderer.Encode(new Picture.Frame().Exposed(1f), new FrameTextures(input, output, [])).RunAsync(token);
         IMTLCommandBuffer root = command.RootCommandBuffer;
         root.EncodeWait(gate, 1);
         Task<Unit> completed = MetalRenderer.Completed(command).RunAsync(token).AsTask();
@@ -372,7 +372,7 @@ public sealed class RendererQueueTests(TestHost host) {
         using IMTLTexture input = TextureSamples.Texture(host.Device, extent, PixelSamples.Create(3, 2, static sample => new Vector4(sample.X * 0.5f, sample.Y, 0.25f, 1f)));
         using IMTLTexture output = TextureSamples.Texture(host.Device, extent, new Vector4[extent.Width * extent.Height]);
         MetalRenderer renderer = await MetalRenderer.For(host.Device).RunAsync(token);
-        using MPSCommandBuffer command = await renderer.Encode(new PixelPass.Frame().Exposed(1f), new FrameTextures(input, output, [])).RunAsync(token);
+        using MPSCommandBuffer command = await renderer.Encode(new Picture.Frame().Exposed(1f), new FrameTextures(input, output, [])).RunAsync(token);
         command.Commit();
 
         await MetalRenderer.Completed(command).RunAsync(token);
@@ -397,7 +397,7 @@ public sealed class RendererQueueTests(TestHost host) {
             Content = Some(TexturePool.Digest(PixelFrame.Row([frame], colors).ThrowIfFail())),
             GuideContents = new Dictionary<GuideRole, UInt128> { [GuideRole.Albedo] = TexturePool.Digest(PixelFrame.Row([albedo], colors).ThrowIfFail()) }.ToFrozenDictionary(),
         };
-        PixelPass pass = new PixelPass.Retained(BlendingMode.Normal.Composite(new PixelPass.Frame(), new PixelPass.Guide(GuideRole.Albedo), 0.5f, []));
+        Picture pass = new Picture.Retained(BlendingMode.Normal.Composite(new Picture.Frame(), new Picture.Guide(GuideRole.Albedo), 0.5f, []));
         MetalRenderer renderer = await MetalRenderer.For(host.Device).RunAsync(token);
         async Task<Vector4> BlendedAsync(FrameTextures textures) {
             using MPSCommandBuffer command = await renderer.Encode(pass, textures).RunAsync(token);

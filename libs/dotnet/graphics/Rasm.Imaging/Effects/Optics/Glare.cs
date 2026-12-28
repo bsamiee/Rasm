@@ -17,7 +17,7 @@ namespace Rasm.Imaging.Effects.Optics;
 public sealed record LensDirt(float Coverage = 0.2f, int Seed = 0) {
     public ShortSideLength Scale { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Across(0.05f));
 
-    public PixelPass Soil(PixelExtent extent) => new PixelPass.Generated(extent, new ProceduralField.Spectral(2d, Scale.Pixels(extent), Coverage, HashSeed.Of<LensDirt>(Seed)));
+    public Picture Soil(PixelExtent extent) => new Picture.Generated(extent, new ProceduralField.Spectral(2d, Scale.Pixels(extent), Coverage, HashSeed.Of<LensDirt>(Seed)));
 }
 
 public sealed record Bloom([property: Range(0d, double.PositiveInfinity)] float DirtGain = 1f) : IEffect<Bloom>, IDomains<Bloom> {
@@ -51,7 +51,7 @@ public sealed record Bloom([property: Range(0d, double.PositiveInfinity)] float 
 
     public EffectNeeds Needs => Strength is 0f ? EffectNeeds.None : From.Needs;
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         PixelExtent extent = context.Extent;
         double support = double.Clamp(Size.Pixels(extent), 1d, int.Max(extent.Width, extent.Height));
         double octaves = double.Max(0d, double.Log2(support) - 1d);
@@ -60,12 +60,12 @@ public sealed record Bloom([property: Range(0d, double.PositiveInfinity)] float 
             from valid in Fault.Unless(Falloff is >= 0f and < float.PositiveInfinity && Core is >= 0f and < float.PositiveInfinity && DirtGain is >= 0f and < float.PositiveInfinity
                 && OutlierSuppressionLevels >= 0, ImagingReason.Range, (Falloff, Core, DirtGain, OutlierSuppressionLevels))
             let levels = (int)double.Ceiling(octaves)
-            let glow = new PixelPass.Filtered(bright, new ImageFilter.Bloom(levels, Core, Falloff) {
+            let glow = new Picture.Filtered(bright, new ImageFilter.Bloom(levels, Core, Falloff) {
                 Tint = context.Working.Linear(Tint).AsVector3(),
                 OutermostWeight = levels is 1 ? 1f : (float)(1d + octaves - levels),
                 OutlierSuppressionLevels = OutlierSuppressionLevels,
             })
-            select Dirt.Fold<PixelPass>(glow, (light, dirt) => Glare.Dirt(light, dirt.Soil(size), DirtGain))));
+            select Dirt.Fold<Picture>(glow, (light, dirt) => Glare.Dirt(light, dirt.Soil(size), DirtGain))));
     }
 }
 
@@ -87,7 +87,7 @@ public sealed record VeilingGlare(
 
     public EffectNeeds Needs => Strength is 0f ? EffectNeeds.None : From.Needs;
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => context.Spread(input, From, Strength, Threshold, Knee, (bright, size) =>
             new PointSpread.Veiling(double.Lerp((double)Widest.Degrees, (double)Narrowest.Degrees, double.Cbrt(Size)) / int.Max(size.Width, size.Height))
                 .Convolved(bright, size, WrapMode.Black));
@@ -127,7 +127,7 @@ public sealed record StarGlare : IEffect<StarGlare>, IDomains<StarGlare> {
 
     public EffectNeeds Needs => Dark ? EffectNeeds.None : From.Needs;
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Dark ? Option<EffectResult>.None : context.Spread(input, From, Strength, Threshold, Knee, (bright, size) =>
             Fault.Unless(SpectralSpread is >= 0f and <= 1f && float.IsFinite(Recovery), ImagingReason.Range, (SpectralSpread, Recovery))
                 .Bind(_ => new PointSpread.Diffraction(Aperture, Radius.Pixels(size), context.Working, SpectralSpread)
@@ -156,7 +156,7 @@ public sealed record Ghosts(
 
     public EffectNeeds Needs => Copies is 0 || Aperture.Obstruction is 1d ? EffectNeeds.None : From.Needs;
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Copies is 0 || Aperture.Obstruction is 1d ? Option<EffectResult>.None :
             from valid in Fault.Unless(
                 Threshold is >= 0f and < float.PositiveInfinity && Knee is >= 0f and < float.PositiveInfinity
@@ -168,5 +168,5 @@ public sealed record Ghosts(
             let radius = (float)Softness.Pixels(context.Extent)
             from narrow in Bokeh.Uniform(bright, context.Extent, new BokehShape(Aperture), new VaryingNumber(radius), WrapMode.Black)
             from wide in Copies is 1 || Spread is 1f ? narrow : Bokeh.Uniform(bright, context.Extent, new BokehShape(Aperture), new VaryingNumber(radius * Spread), WrapMode.Black)
-            select Some<EffectResult>(new EffectResult.Light(new PixelPass.Filtered(narrow, new ImageFilter.Ghosts(wide, Copies, First, Last, Modulation, ColorShift))));
+            select Some<EffectResult>(new EffectResult.Light(new Picture.Filtered(narrow, new ImageFilter.Ghosts(wide, Copies, First, Last, Modulation, ColorShift))));
 }

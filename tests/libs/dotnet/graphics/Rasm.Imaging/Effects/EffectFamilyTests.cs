@@ -49,8 +49,8 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
         Assert.True(ScanLines.TryCreate(lines, out ScanLines? scanLines));
         CodecDamage codec = CodecDamage.Default with { Coded = Some(scanLines) };
         EffectContext context = EffectSamples.Context() with { Extent = PixelExtent.Validated(5, 4).ThrowIfFail() };
-        EffectResult.Picture picture = Assert.IsType<EffectResult.Picture>(Assert.Single(codec.Pass(new PixelPass.Frame(), context).ThrowIfFail().ToSeq()));
-        PixelPass.Quantized output = Assert.IsType<PixelPass.Quantized>(picture.Pass);
+        EffectResult.Replacement picture = Assert.IsType<EffectResult.Replacement>(Assert.Single(codec.Pass(new Picture.Frame(), context).ThrowIfFail().ToSeq()));
+        Picture.Quantized output = Assert.IsType<Picture.Quantized>(picture.Pass);
         QuantizationScheme.Jpeg jpeg = Assert.IsType<QuantizationScheme.Jpeg>(output.Scheme);
         PixelExtent coded = Assert.Single(jpeg.Coded.ToSeq());
         Assert.Equal((width, lines), (coded.Width, coded.Height));
@@ -60,18 +60,18 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
     [InlineData(0)]
     [InlineData(101)]
     public void InvalidCodecQualityIsRejected(int quality)
-        => _ = Expect.FailedReason((CodecDamage.Default with { Quality = quality }).Pass(new PixelPass.Frame(), EffectSamples.Context()), ImagingReason.Range);
+        => _ = Expect.FailedReason((CodecDamage.Default with { Quality = quality }).Pass(new Picture.Frame(), EffectSamples.Context()), ImagingReason.Range);
 
     [Theory]
     [InlineData(1)]
     [InlineData(100)]
-    public void CodecQualityAtEitherEndOfItsRangeIsAccepted(int quality) => Assert.True((CodecDamage.Default with { Quality = quality }).Pass(new PixelPass.Frame(), EffectSamples.Context()).IsSucc);
+    public void CodecQualityAtEitherEndOfItsRangeIsAccepted(int quality) => Assert.True((CodecDamage.Default with { Quality = quality }).Pass(new Picture.Frame(), EffectSamples.Context()).IsSucc);
 
     [Fact]
     public void ACodecPassCountStartsAtZeroResizingAlone() {
-        Fin<Option<EffectResult>> negative = (CodecDamage.Default with { Generations = -1 }).Pass(new PixelPass.Frame(), EffectSamples.Context());
+        Fin<Option<EffectResult>> negative = (CodecDamage.Default with { Generations = -1 }).Pass(new Picture.Frame(), EffectSamples.Context());
 
-        Assert.True((CodecDamage.Default with { Generations = 0 }).Pass(new PixelPass.Frame(), EffectSamples.Context()).IsSucc);
+        Assert.True((CodecDamage.Default with { Generations = 0 }).Pass(new Picture.Frame(), EffectSamples.Context()).IsSucc);
         Assert.Equal(-1, Expect.FailedReason(negative, ImagingReason.Range).Subject);
     }
 
@@ -80,7 +80,7 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
     [Fact]
     public void DisabledFlareDoesNotDemandSceneLightsButActiveSunFlareDoes() {
         LensFlare dark = LensFlare.Default with { Source = new FlareSource.Sun(), Hotspot = None, Starburst = None, Bar = None, Ring = None, Ghosts = None };
-        PixelPass input = new PixelPass.Frame();
+        Picture input = new Picture.Frame();
         EffectContext context = EffectSamples.Context();
 
         Assert.True(dark.Pass(input, context).ThrowIfFail().IsNone);
@@ -92,7 +92,7 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
     public void ScreenFlareUsesImageCoordinatesAndNeverDemandsOcclusionGeometry() {
         FlareSource source = new FlareSource.Point(new Vector2(0.25f, 0.75f)) { Occlusion = true };
 
-        (LightAnchor anchor, Option<PixelPass> depth) = source.Located(EffectSamples.Context()).ThrowIfFail()
+        (LightAnchor anchor, Option<Picture> depth) = source.Located(EffectSamples.Context()).ThrowIfFail()
             .IfNone(static () => throw new InvalidOperationException("Screen anchor missing"));
 
         Assert.Empty(source.Needs.Guides);
@@ -102,10 +102,10 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
 
     [Fact]
     public void CurvatureShapesItsSharpAreaWiderThanTallByItsAspect() {
-        EffectResult.Picture picture = Assert.IsType<EffectResult.Picture>(
-            Assert.Single(new Defocus.Curvature(Aspect: 2f).Pass(new PixelPass.Frame(), EffectSamples.Context()).ThrowIfFail().ToSeq()));
-        ImageFilter.BokehGather gather = Assert.IsType<ImageFilter.BokehGather>(Assert.IsType<PixelPass.Filtered>(picture.Pass).Filter);
-        DistanceField.Ellipse sharp = Assert.IsType<DistanceField.Ellipse>(Assert.IsType<ProceduralField.Focus>(Assert.IsType<PixelPass.Generated>(gather.Radius).Field).Region);
+        EffectResult.Replacement picture = Assert.IsType<EffectResult.Replacement>(
+            Assert.Single(new Defocus.Curvature(Aspect: 2f).Pass(new Picture.Frame(), EffectSamples.Context()).ThrowIfFail().ToSeq()));
+        ImageFilter.BokehGather gather = Assert.IsType<ImageFilter.BokehGather>(Assert.IsType<Picture.Filtered>(picture.Pass).Filter);
+        DistanceField.Ellipse sharp = Assert.IsType<DistanceField.Ellipse>(Assert.IsType<ProceduralField.Focus>(Assert.IsType<Picture.Generated>(gather.Radius).Field).Region);
 
         Assert.Equal(2f, sharp.Half.X / sharp.Half.Y, 1e-6f);
     }
@@ -150,21 +150,21 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
         Property<Lightning, int> branches = Property.Of(static (Lightning state) => state.Branches);
         const int Most = (1 << ProceduralField.Bolt.Levels) - 1;
 
-        Assert.True(branches.Written(Lightning.Default, Most).ThrowIfFail().Pass(new PixelPass.Frame(), EffectSamples.Context()).IsSucc);
+        Assert.True(branches.Written(Lightning.Default, Most).ThrowIfFail().Pass(new Picture.Frame(), EffectSamples.Context()).IsSucc);
         _ = Expect.FailedReason(branches.Written(Lightning.Default, Most + 1), SkiaReason.Range);
     }
 
     [Fact]
     public void AnUnphysicalStarSpectrumIsRefusedRatherThanThrown()
         => _ = Expect.FailedReason((Starfield.Default with { Spectrum = new Blackbody(UnitsNet.Temperature.FromKelvins(0d), UnitsNet.Temperature.FromKelvins(0d)) })
-            .Pass(new PixelPass.Frame(), EffectSamples.Context()), ImagingReason.Range);
+            .Pass(new Picture.Frame(), EffectSamples.Context()), ImagingReason.Range);
 
     // --- [STYLIZATION]
 
     [Fact]
     public void LinesOfNoWidthLeaveThePictureUnchanged() {
         EdgeDetect lines = EdgeDetect.Default with { Rendering = new EdgeRendering.Lines { Width = None } };
-        PixelPass input = new PixelPass.Frame();
+        Picture input = new Picture.Frame();
 
         Assert.True(lines.Pass(input, EffectSamples.Context()).ThrowIfFail().IsNone);
     }
@@ -172,7 +172,7 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
     [Fact]
     public void AScatterWithRoomForItsFirstLevelStillRefusesAnOversizedLastLevel() {
         Scatter scatter = new(ShortSideLength.Create(0.01f), ShortSideLength.Create(0.005f)) { Levels = 4 };
-        Fin<PointScatter> Placed(float growth) => EffectSamples.Context().Scattered<ParticleField>(new PixelPass.Frame(), scatter with { Sizes = Distribution.PerLevel(growth, 4) }, NodaTime.Duration.Zero);
+        Fin<PointScatter> Placed(float growth) => EffectSamples.Context().Scattered<ParticleField>(new Picture.Frame(), scatter with { Sizes = Distribution.PerLevel(growth, 4) }, NodaTime.Duration.Zero);
 
         Assert.True(Placed(1.5f).IsSucc);
         Assert.Equal((scatter.Size.Value, scatter.Spacing, scatter.Levels, 1f), Expect.FailedReason(Placed(1.6f), ImagingReason.Range).Subject);
@@ -184,7 +184,7 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
     public async Task AZeroDisplacementDoesNotReadItsImageButAnActiveDisplacementReportsTheMissingFile() {
         string file = await fixtures.PathAsync("missing.png");
         MapDisplacement.Displaced still = new(MapReading.Gradient) { Source = Some(file) };
-        PixelPass input = new PixelPass.Frame();
+        Picture input = new Picture.Frame();
 
         EffectGraph inactive = await EffectChain.Validated([EffectSamples.Entry<MapDisplacement>(still)]).ThrowIfFail()
             .Graph(input, EffectSamples.Context(), EffectFiles.Create()).RunAsync(TestContext.Current.CancellationToken);
@@ -201,17 +201,17 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
     [InlineData(3, float.PositiveInfinity)]
     [InlineData(3, float.NaN)]
     public void KaleidoscopeRejectsInvalidMirrorCountsAndZoom(int mirrors, float zoom)
-        => _ = Expect.FailedReason((Kaleidoscope.Default with { Mirrors = mirrors, Zoom = zoom }).Pass(new PixelPass.Frame(), EffectSamples.Context()), ImagingReason.Range);
+        => _ = Expect.FailedReason((Kaleidoscope.Default with { Mirrors = mirrors, Zoom = zoom }).Pass(new Picture.Frame(), EffectSamples.Context()), ImagingReason.Range);
 
     [Theory]
     [InlineData(1, 1f)]
     [InlineData(3, float.Epsilon)]
     public void KaleidoscopeAcceptsOneMirrorAndAnyPositiveZoom(int mirrors, float zoom)
-        => Assert.True((Kaleidoscope.Default with { Mirrors = mirrors, Zoom = zoom }).Pass(new PixelPass.Frame(), EffectSamples.Context()).IsSucc);
+        => Assert.True((Kaleidoscope.Default with { Mirrors = mirrors, Zoom = zoom }).Pass(new Picture.Frame(), EffectSamples.Context()).IsSucc);
 
     [Fact]
     public void AnUnchangedCornerPinDoesNotResampleThePicture() {
-        PixelPass input = new PixelPass.Frame();
+        Picture input = new Picture.Frame();
         EffectContext context = EffectSamples.Context();
 
         Assert.True(new CornerPin().Pass(input, context).ThrowIfFail().IsNone);
@@ -225,7 +225,7 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
             TopLeft = UnitPoint.Clamped(new(0.2f, 0.1f)), TopRight = UnitPoint.Clamped(new(0.85f, 0.15f)),
             BottomRight = UnitPoint.Clamped(new(0.95f, 0.9f)), BottomLeft = UnitPoint.Clamped(new(0.12f, 0.82f)),
         };
-        EffectResult.Movement motion = Assert.IsType<EffectResult.Movement>(Assert.Single(state.Pass(new PixelPass.Frame(), EffectSamples.Context()).ThrowIfFail().ToSeq()));
+        EffectResult.Movement motion = Assert.IsType<EffectResult.Movement>(Assert.Single(state.Pass(new Picture.Frame(), EffectSamples.Context()).ThrowIfFail().ToSeq()));
         CoordinateMap.Planar map = Assert.IsType<CoordinateMap.Planar>(Assert.Single(motion.Samples).Map);
         (Vector2 Quad, Vector2 Frame)[] corners = [
             (new(64f, 18f), Vector2.Zero), (new(272f, 27f), new(320f, 0f)),

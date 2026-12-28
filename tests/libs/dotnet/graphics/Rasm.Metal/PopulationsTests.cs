@@ -1,4 +1,5 @@
 using System.Numerics;
+using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
@@ -17,7 +18,7 @@ public sealed class PopulationsTests {
     [Fact]
     public void ADenseClusterIsRefusedByItsMembers() {
         PixelExtent extent = PixelExtent.Validated(640, 360).ThrowIfFail();
-        PixelPass dark = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static _ => Vector4.UnitW), extent);
+        Picture dark = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static _ => Vector4.UnitW), extent);
         EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb);
         Fin<long> Visits(float members)
             => from points in context.Populated<Flakes>(dark, Flakes.Default.Elements, Clustering.At(UnitPoint.Center, ShortSideLength.Create(0.3f), members), NodaTime.Duration.Zero)

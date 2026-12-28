@@ -221,7 +221,7 @@ public sealed record Flakes(
     public EffectNeeds Needs
         => Elements.IsEmpty ? EffectNeeds.None : Elements.Timed(Clock) + Clusters.Map(held => held.Places.Timed(Clock)).IfNone(EffectNeeds.None);
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Elements.IsEmpty ? Option<EffectResult>.None
             : from look in Fault.Unless(Softness is >= 0f and <= 1f && Additivity is >= 0f and <= 1f && Crowding >= 0f, ImagingReason.Range, (Softness, Additivity, Crowding))
               from outline in Outline.Traverse(shape => {

@@ -18,8 +18,8 @@ public static class PixelFrameEffects {
                    => row.Effect.Placed(EffectCatalog.Standard, row.Id).ToFin(Fault.Of(ImagingReason.Missing, row.Effect.GetType()))).As())
                from chain in IO.lift(EffectChain.Validated(placed))
                let stated = picture.Content.Encoding.IfNone(ColorEncoding.Srgb)
-               from graph in chain.Graph(new PixelPass.Point(PixelPass.Of(picture), stated.To(context.Encoding)), context, EffectFiles.Create())
-               from drawn in MetalRenderer.Rendered(new PixelPass.Point(graph.Root, graph.Context.Encoding.To(stated)), picture)
+               from graph in chain.Graph(new Picture.Point(Picture.Of(picture), stated.To(context.Encoding)), context, EffectFiles.Create())
+               from drawn in MetalRenderer.Rendered(new Picture.Point(graph.Root, graph.Context.Encoding.To(stated)), picture)
                select drawn.As(drawn.Content.Encoded(Some(stated)));
     }
 }

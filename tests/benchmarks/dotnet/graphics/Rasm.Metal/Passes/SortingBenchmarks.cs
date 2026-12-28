@@ -3,6 +3,7 @@ using System.Numerics;
 using BenchmarkDotNet.Attributes;
 using Metal;
 using Rasm.Benchmarking;
+using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Grade;
@@ -39,16 +40,16 @@ public class SortingBenchmarks : FramePassBenchmarks {
             SortingRegime.TailQuantiles => 3,
         };
 
-    private protected override PixelPass PassAt(int slot)
+    private protected override Picture PassAt(int slot)
         => Regime switch {
             SortingRegime.HorizontalSpans => Spans(SortDirection.Right),
-            SortingRegime.TailQuantiles => new PixelPass.Measured(new PixelPass.Frame(), new Measurement.Percentiles(0.00005f, 0.99995f, Gamut.Acescg)),
+            SortingRegime.TailQuantiles => new Picture.Measured(new Picture.Frame(), new Measurement.Percentiles(0.00005f, 0.99995f, Gamut.Acescg)),
         };
 
     [Benchmark]
     public MTLCommandBufferStatus Sort() => SubmitNextFrame();
 
-    private static PixelPass Spans(SortDirection direction) => direction.Sorted(new PixelPass.Frame(), SortMetric.Luma, GradingStyle.Linear, Gamut.Acescg, 0f, 1f);
+    private static Picture Spans(SortDirection direction) => direction.Sorted(new Picture.Frame(), SortMetric.Luma, GradingStyle.Linear, Gamut.Acescg, 0f, 1f);
 
     private protected override void RequireResult(FrameTextures frame, Vector4[] pixels)
         => DigestValidator.Require(nameof(Sort), Regime switch {

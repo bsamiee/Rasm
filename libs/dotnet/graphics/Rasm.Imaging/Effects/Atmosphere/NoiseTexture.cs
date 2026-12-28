@@ -166,7 +166,7 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
         => (Noise.Animated || VortexShape.Exists(static shape => shape.Spin is not 0f) || Sparks.IsSome ? Clock.Needs : EffectNeeds.None)
             + Sparks.Map(static scatter => scatter.Needs).IfNone(EffectNeeds.None);
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from noise in Noise.Validated()
            from vortex in Fault.Unless(!VortexShape.Exists(static shape => (float)shape.Radius is 0f || shape.Arms < 0), ImagingReason.Range, VortexShape)
            from valid in Fault.Unless(
@@ -198,9 +198,9 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
                    new Vector2(0f, 0.24f * flame.Height), new Vector2(Lean * 1.45f * flame.Height, 1.45f * flame.Height), 0.36f * flame.Width, 0.72f * flame.Width))
                let heat = context.Field(new ProceduralField.Focus(plume, frame, feather, Power: 2, Cap: 1f))
                let air = new NoiseSource(s_shimmer, scaleX, scaleY, noise.DriftX, noise.DriftY + 0.45f, noise.Evolution + 0.55f)
-               select new PixelPass.Warped(input, [new WarpSample(new CoordinateMap.Displaced(
+               select new Picture.Warped(input, [new WarpSample(new CoordinateMap.Displaced(
                    new Turbulence(Seed) { Noise = air, Amount = new Vector2(0.006f, 0.0026f) }, context.Extent, time.TotalSeconds), Vector4.One)]) { Share = new VaryingNumber(1f, Coverage: Some(heat)) }).As()
            select Some(shimmer.Match(
-               Some: backdrop => new EffectResult.Layer(layer) { Backdrop = Some<PixelPass>(backdrop) },
+               Some: backdrop => new EffectResult.Layer(layer) { Backdrop = Some<Picture>(backdrop) },
                None: EffectResult () => Incandescence.IsSome ? new EffectResult.Light(layer) : new EffectResult.Layer(layer)));
 }

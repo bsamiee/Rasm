@@ -278,7 +278,7 @@ public sealed record ParticleField(
 
     public EffectNeeds Needs => Visible ? Elements.Needs + (Clock.Needs with { Guides = Nearest.IsSome ? [GuideRole.Depth] : [] }) : EffectNeeds.None;
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => !Visible ? Option<EffectResult>.None :
                 from weather in Fault.Unless(
                     FrameHeight > UnitsNet.Length.Zero && Rainfall.ForAll(static rate => rate > Speed.Zero) && LargestDrop > UnitsNet.Length.Zero

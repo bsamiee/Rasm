@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using BenchmarkDotNet.Attributes;
 using Metal;
 using Rasm.Benchmarking;
+using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Frames;
@@ -25,7 +26,7 @@ public class StatisticsBenchmarks : FramePassBenchmarks {
 
     private protected override int ExpectedStages => 3;
 
-    private protected override PixelPass PassAt(int slot) => new PixelPass.Measured(new PixelPass.Frame(), new Measurement.Scope(s_histogram));
+    private protected override Picture PassAt(int slot) => new Picture.Measured(new Picture.Frame(), new Measurement.Scope(s_histogram));
 
     private protected override FramePixels Source(uint seed)
         => FlatExposure

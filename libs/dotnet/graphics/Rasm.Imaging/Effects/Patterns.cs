@@ -112,12 +112,12 @@ public sealed record ShapeStyle(Unicolour Outline, bool Inverted) {
 
     internal float Band(PixelExtent extent) => Feather.Map(feather => DistanceField.Band(feather, extent)).IfNone(1f) / extent.ShortSide;
 
-    public PixelPass Drawn(DistanceField field, EffectContext context, int seed) {
+    public Picture Drawn(DistanceField field, EffectContext context, int seed) {
         Matrix3x2 frame = FieldPlacement.Default.Frame(context.Extent);
         return Drawn(context.Field(new ProceduralField.Distance(field, frame)), frame, context, HashSeed.Of<ShapeStyle>(seed));
     }
 
-    public PixelPass Drawn(PixelPass distances, Matrix3x2 frame, EffectContext context, HashSeed seed)
+    public Picture Drawn(Picture distances, Matrix3x2 frame, EffectContext context, HashSeed seed)
         => context.Field(new ProceduralField.ShapeLayer(
             distances, frame, Outline, Fill, context.Encoding, Band(context.Extent),
             OutlineOffset.Share, OutlineWidth.Share, Roughness.Share, Inverted, seed, RoughnessFrequency, EdgeNoise));
@@ -136,7 +136,7 @@ public sealed record GradientFill(
     public static GradientFill Default { get; } = new(GradientKind.Linear, FieldPlacement.Default, ShortSideLength.Create(0.5f), ShortSideLength.Create(0.5f),
         Ramps.Threshold(new Unicolour(ColourSpace.Rgb, 0.39d, 0.58d, 0.93d, 0.3d), Fraction.MinValue, Fraction.MaxValue, eased: true));
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from sized in Fault.Unless(Width > 0f && Height > 0f, ImagingReason.Range, (Width, Height))
            from colors in RampTable.Integral(Colors, context.Working)
            select Some(context.Layer(new ProceduralField.RampGradient(colors, context.Encoding, Kind, Placement.Frame(context.Extent), new Vector2(Width, Height))));
@@ -150,7 +150,7 @@ public sealed record CornerGradient(Unicolour TopLeft, Unicolour TopRight, Unico
     [Description("Share of quintic easing in the blend between corners")]
     public Fraction Ease { get; init; } = Fraction.MaxValue;
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Some(context.Layer(new ProceduralField.CornerColors(TopLeft, TopRight, BottomRight, BottomLeft, (float)Ease, context.Encoding)));
 }
 
@@ -179,12 +179,12 @@ public sealed record ColorField(Seq<ColorPoint> Points,
 
     public EffectNeeds Needs => Points.Exists(static point => point.Drift != Vector2.Zero) ? Clock.Needs : EffectNeeds.None;
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from values in Fault.Unless(!Points.IsEmpty && Falloff >= 0f && float.IsFinite(Falloff) && float.IsFinite(Grain) && Grain >= 0f
                 && Points.ForAll(static point => float.IsFinite(point.Drift.X) && float.IsFinite(point.Drift.Y)), ImagingReason.Range, (Points.Count, Falloff, Grain))
            let time = Clock.At(context).Held.TotalSeconds
            let hue = Points.OrderByDescending(static point => point.Color.Oklch.C * point.Color.Alpha.A).First().Color.Oklch.H is var lead && double.IsFinite(lead) ? lead : 0d
-           from points in PixelPass.Table([.. Points.Bind(point => {
+           from points in Picture.Table([.. Points.Bind(point => {
                Oklch color = point.Color.Oklch;
                double angle = double.IsFinite(color.H) ? color.H : hue;
                float turn = (float)double.DegreesToRadians(double.Ieee754Remainder(angle - hue, 360d));
@@ -193,7 +193,7 @@ public sealed record ColorField(Seq<ColorPoint> Points,
            let encoding = new ColorEncoding(Gamut.StandardRgb, new Transfer.Linear()).To(context.Encoding)
            select Some(context.Layer(
                new ProceduralField.ColorFieldLayer(points, Falloff, Grain, (float)double.DegreesToRadians(hue), HashSeed.Of<ColorField>(Seed)),
-               layer => new PixelPass.Point(layer, encoding)));
+               layer => new Picture.Point(layer, encoding)));
 }
 
 public sealed record Stripes(
@@ -227,7 +227,7 @@ public sealed record Stripes(
             _ => Clock.Needs,
         };
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from span in Fault.Unless(Wavelength > 0f, ImagingReason.Range, Wavelength)
            from colors in RampTable.Levels(Colors, context.Working)
            let time = Clock.At(context).Held.TotalSeconds
@@ -274,7 +274,7 @@ public sealed record Grid(
     [Description("Width over which lines and cell edges soften, one pixel when none")]
     public Option<ShortSideLength> Feather { get; init; }
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         Matrix3x2 frame = Placement.Frame(context.Extent);
         return new BrickPattern(
                 Cell, Cell * (float)Aspect, Offset, OffsetPeriod, (float)Squash, SquashPeriod, LineWidth.Share,
@@ -355,13 +355,13 @@ public sealed record Shapes(ShapePrimitive First, ShapePrimitive Second, ShapeSt
 
     public EffectNeeds Needs => Copies.Map(copies => copies.Timed(Clock)).IfNone(EffectNeeds.None);
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from first in First.Field(context.Extent)
            from field in Join.Map(shape => Second.Field(context.Extent).Map(second => shape.Joined(first, second))).IfNone(first)
            from layer in Copies.Map(copies => Copied(input, context, field, copies)).IfNone(Style.Drawn(field, context, Seed))
            select Some<EffectResult>(new EffectResult.Layer(layer));
 
-    private Fin<PixelPass> Copied(PixelPass input, EffectContext context, DistanceField field, Scatter copies) {
+    private Fin<Picture> Copied(Picture input, EffectContext context, DistanceField field, Scatter copies) {
         Vector2 center = DistanceField.Point(context.Extent, First.Placement.Center);
         float radius = float.Max(First.Reach(context.Extent, center), Join.Map(_ => Second.Reach(context.Extent, center)).IfNone(0f))
             + Join.Bind(static join => join is ShapeJoin.Combined combined ? combined.Smoothing : None).Share;
@@ -401,7 +401,7 @@ public sealed record Letterbox(ShapeStyle Style, int Seed = 0) : IEffect<Letterb
     [Description("Corner radius of the window, up to its shorter half")]
     public Option<ShortSideLength> Radius { get; init; }
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         Vector2 frame = new Vector2(context.Extent.Width, context.Extent.Height) / context.Extent.ShortSide;
         return Some<EffectResult>(new EffectResult.Layer(Style.Drawn(
             (Aspect.Map(static aspect => (float)aspect).Map(aspect => Vector2.Min(frame, new Vector2(frame.Y * aspect, frame.X / aspect)))

@@ -61,7 +61,7 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
 
     public EffectNeeds Needs => this is Depth ? new EffectNeeds { Guides = [GuideRole.Depth] } + Radius.Needs : Radius.Needs;
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         BokehShape shape = new(Aperture, Fringe, CatEye, (float)Swirl.Radians, Highlights);
         return from radius in context.Varied(input, Radius)
                from blurred in this switch {
@@ -75,7 +75,7 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
                }
                select blurred.Map(static EffectResult (pass) => pass);
 
-        Fin<Option<PixelPass>> Focal(VaryingNumber radius, FieldPlacement placement, ShortSideLength extent, ShortSideLength feather, float aspect, int power)
+        Fin<Option<Picture>> Focal(VaryingNumber radius, FieldPlacement placement, ShortSideLength extent, ShortSideLength feather, float aspect, int power)
             => from valid in Fault.Unless(aspect is >= 0f and < float.PositiveInfinity && (float)feather > 0f, ImagingReason.Range, (aspect, feather))
                from region in aspect switch {
                    > 0f => DistanceField.Ellipse.Validated(new Vector2(extent * aspect, extent), 2f).Map(static DistanceField (ellipse) => ellipse),

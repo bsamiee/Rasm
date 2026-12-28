@@ -142,9 +142,9 @@ public sealed record Coverage(params Seq<CoverageLayer> Layers) {
 
     public EffectNeeds Needs => Layers.Fold(EffectNeeds.None, static (needs, layer) => needs + layer.Source.Needs);
 
-    public Fin<Seq<Mask>> Masks(PixelPass input, EffectContext context) => Layers.Traverse(layer => layer.Mask(input, context)).As().Map(static masks => masks.Somes());
+    public Fin<Seq<Mask>> Masks(Picture input, EffectContext context) => Layers.Traverse(layer => layer.Mask(input, context)).As().Map(static masks => masks.Somes());
 
-    internal Fin<Seq<Mask>> Masks(PixelPass input, EffectContext context, Coverage modulation)
+    internal Fin<Seq<Mask>> Masks(Picture input, EffectContext context, Coverage modulation)
         => modulation.Layers.IsEmpty ? Masks(input, context)
             : Layers.IsEmpty ? modulation.Masks(input, context)
             : from placement in Masks(input, context)
@@ -155,15 +155,15 @@ public sealed record Coverage(params Seq<CoverageLayer> Layers) {
                       plane.Map(matte => new Mask(MaskOperation.Multiply, new MaskKey.Lightness(context.Working), Some(matte), Inverted: false)).ToSeq())
               select combined;
 
-    public Fin<Option<PixelPass>> Plane(PixelPass input, EffectContext context) => Masks(input, context).Bind(masks => Plane(masks, context.Extent));
+    public Fin<Option<Picture>> Plane(Picture input, EffectContext context) => Masks(input, context).Bind(masks => Plane(masks, context.Extent));
 
-    internal static Fin<Option<PixelPass>> Plane(Seq<Mask> masks, PixelExtent extent)
+    internal static Fin<Option<Picture>> Plane(Seq<Mask> masks, PixelExtent extent)
         => masks switch {
-            [] => Option<PixelPass>.None,
+            [] => Option<Picture>.None,
             [{ Inverted: false, Matte: var matte } only] when only.Operation != MaskOperation.Subtract => matte,
-            _ => PixelPass.Table([Vector4.One])
-                .Map(texel => new PixelPass.Filtered(texel, new ImageFilter.Scale(extent, Sampling.Nearest)))
-                .Map(full => Some<PixelPass>(BlendingMode.Normal.Composite(full, full, 1f, masks, AlphaComposition.DestIn))),
+            _ => Picture.Table([Vector4.One])
+                .Map(texel => new Picture.Filtered(texel, new ImageFilter.Scale(extent, Sampling.Nearest)))
+                .Map(full => Some<Picture>(BlendingMode.Normal.Composite(full, full, 1f, masks, AlphaComposition.DestIn))),
         };
 }
 
@@ -174,9 +174,9 @@ public sealed record CoverageLayer(CoverageSource Source) {
 
     public static implicit operator CoverageLayer(CoverageSource source) => new(source);
 
-    internal Fin<Option<Mask>> Mask(PixelPass input, EffectContext context)
+    internal Fin<Option<Mask>> Mask(Picture input, EffectContext context)
         => from found in Source.Plane(input, context)
-           from shaped in found.Traverse(plane => Response == ToneCurve.Identity ? plane : Curve.Map(PixelPass (curve) => new PixelPass.Point(plane, curve))).As()
+           from shaped in found.Traverse(plane => Response == ToneCurve.Identity ? plane : Curve.Map(Picture (curve) => new Picture.Point(plane, curve))).As()
            select shaped.Map(plane => new Mask(Operation, new MaskKey.Lightness(context.Working), Some(plane), Inverted));
 
     private Fin<ColorTransform.ChannelCurve> Curve

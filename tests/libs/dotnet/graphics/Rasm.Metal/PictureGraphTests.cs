@@ -20,8 +20,8 @@ public sealed class PictureGraphTests(TestHost host) {
     [Fact]
     public void ACompositeReportsTheRangeFaultOfItsProceduralChild() {
         PixelExtent extent = PixelExtent.Validated(8, 8).ThrowIfFail();
-        PixelPass invalid = new PixelPass.Generated(extent, new ProceduralField.Noise(NoiseSource.Default, Matrix3x2.Identity, double.NaN, default));
-        PixelPass composited = BlendingMode.Add.Composite(new PixelPass.Frame(), invalid, 1f, []);
+        Picture invalid = new Picture.Generated(extent, new ProceduralField.Noise(NoiseSource.Default, Matrix3x2.Identity, double.NaN, default));
+        Picture composited = BlendingMode.Add.Composite(new Picture.Frame(), invalid, 1f, []);
 
         Expect.FailedReason(MetalRenderer.Rendered(composited, extent).RunSafe(), ImagingReason.Range);
     }
@@ -29,10 +29,10 @@ public sealed class PictureGraphTests(TestHost host) {
     [Fact]
     public void ACompositeReportsTheRangeFaultOfItsWarpedChild() {
         PixelExtent extent = PixelExtent.Validated(8, 8).ThrowIfFail();
-        PixelPass frame = new PixelPass.Frame();
-        PixelPass invalid = frame.Through(new CoordinateMap.Displaced(
+        Picture frame = new Picture.Frame();
+        Picture invalid = frame.Through(new CoordinateMap.Displaced(
             new Turbulence { Noise = NoiseSource.Default, Amount = Vector2.One }, extent, double.NaN));
-        PixelPass composited = BlendingMode.Add.Composite(frame, invalid, 1f, []);
+        Picture composited = BlendingMode.Add.Composite(frame, invalid, 1f, []);
 
         Expect.FailedReason(MetalRenderer.Rendered(composited, extent).RunSafe(), ImagingReason.Range);
     }
@@ -40,14 +40,14 @@ public sealed class PictureGraphTests(TestHost host) {
     [Fact]
     public void FusedNonlinearGradingRespectsCoverageAndPreservesZeroAlphaEmission() {
         PixelExtent extent = PixelExtent.Validated(4, 1).ThrowIfFail();
-        PixelPass source = TextureSamples.Pass([
+        Picture source = TextureSamples.Pass([
             new(2f, 0.5f, 0.25f, 0f),
             new(0.25f, 0.5f, 0.125f, 0.5f),
             new(0.125f, 0.0625f, 0.25f, 0.25f),
             new(0.25f, 0.5f, 0.75f, 1f),
         ], extent);
-        PixelPass graded = new PixelPass.Point(source, new ColorTransform.Exponent(ExponentStyle.BasicFwd, new(2f), Vector3.Zero));
-        PixelPass pass = new PixelPass.Positional(graded, new PositionalOperation.Unpremultiply());
+        Picture graded = new Picture.Point(source, new ColorTransform.Exponent(ExponentStyle.BasicFwd, new(2f), Vector3.Zero));
+        Picture pass = new Picture.Positional(graded, new PositionalOperation.Unpremultiply());
 
         PixelFrame rendered = MetalRenderer.Rendered(pass, extent).Run();
 
@@ -65,7 +65,7 @@ public sealed class PictureGraphTests(TestHost host) {
             Frame = Some(color),
             Guides = HashMap((GuideRole.Albedo, albedo), (GuideRole.Normal, color)),
         };
-        PixelPass pass = new PixelPass.Guide(GuideRole.Albedo).Exposed(1f);
+        Picture pass = new Picture.Guide(GuideRole.Albedo).Exposed(1f);
 
         PixelFrame rendered = MetalRenderer.Rendered(pass, supplied).Run();
 
@@ -80,7 +80,7 @@ public sealed class PictureGraphTests(TestHost host) {
             Guides = HashMap((GuideRole.Normal, pixels)),
         };
 
-        Expect.FailedReason(MetalRenderer.Rendered(new PixelPass.Guide(GuideRole.Albedo), supplied).RunSafe(), MetalReason.Missing);
+        Expect.FailedReason(MetalRenderer.Rendered(new Picture.Guide(GuideRole.Albedo), supplied).RunSafe(), MetalReason.Missing);
     }
 
     [Fact]
@@ -99,8 +99,8 @@ public sealed class PictureGraphTests(TestHost host) {
         Vector4[] first = PixelSamples.Create(extent.Width, extent.Height, new Vector4(0.5f, 0.375f, 0.25f, 1f));
         PixelFrame replacement = new(default, extent, extent, colors,
             PixelSamples.Fill(extent.Width, extent.Height, new Vector4(0.125f, 0.75f, 0.5f, 1f)));
-        PixelPass pass = new PixelPass.Denoised(new PixelPass.Frame(), new DenoiseFilter.Beauty(None), DenoiseQuality.Fast);
-        PixelPass reference = new PixelPass.Denoised(PixelPass.Of(replacement), new DenoiseFilter.Beauty(None), DenoiseQuality.Fast);
+        Picture pass = new Picture.Denoised(new Picture.Frame(), new DenoiseFilter.Beauty(None), DenoiseQuality.Fast);
+        Picture reference = new Picture.Denoised(Picture.Of(replacement), new DenoiseFilter.Beauty(None), DenoiseQuality.Fast);
         Vector4[] detached = [.. MetalRenderer.Rendered(reference, extent).Run().View.Span];
         using IMTLTexture input = TextureSamples.Texture(host.Device, extent, first);
         using IMTLTexture output = TextureSamples.Texture(host.Device, extent, new Vector4[first.Length]);

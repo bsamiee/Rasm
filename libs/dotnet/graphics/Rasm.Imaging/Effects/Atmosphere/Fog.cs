@@ -70,11 +70,11 @@ public closed record Fog : IEffect<Fog> {
             ? depth.Density.Needs + new EffectNeeds { Guides = [GuideRole.Depth], Time = depth.Variation is not 0f && depth.Noise.Animated && depth.Clock.Needs.Time }
             : EffectNeeds.None;
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => (this switch {
-            { Clear: true } => Option<PixelPass>.None,
+            { Clear: true } => Option<Picture>.None,
             Veil { Color: var color } => context.Associated([context.Working.Linear(color) with { W = Amount }])
-                .Map(texel => Some<PixelPass>(new PixelPass.Filtered(texel, new ImageFilter.Scale(context.Extent, Sampling.Nearest)))),
+                .Map(texel => Some<Picture>(new Picture.Filtered(texel, new ImageFilter.Scale(context.Extent, Sampling.Nearest)))),
             Depth depth =>
                 from valid in Fault.Unless(depth.Visibility > UnitsNet.Length.Zero && depth.Density.Value is >= 0f and <= 20f,
                     ImagingReason.Range, (depth.Visibility, depth.Density.Value))

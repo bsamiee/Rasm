@@ -7,13 +7,13 @@ namespace Rasm.Imaging.Warping;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record CoordinateMap {
-    public sealed record STMap(PixelPass Coordinates, Sampler Sampler) : CoordinateMap(Sampler);
+    public sealed record STMap(Picture Coordinates, Sampler Sampler) : CoordinateMap(Sampler);
 
-    public sealed record Offsets(PixelPass Plane, Matrix4x4 Gain, Sampler Sampler) : CoordinateMap(Sampler);
+    public sealed record Offsets(Picture Plane, Matrix4x4 Gain, Sampler Sampler) : CoordinateMap(Sampler);
 
-    public sealed record Gradient(PixelPass Height, Matrix3x2 Gain, Sampler Sampler) : CoordinateMap(Sampler) {
-        public Option<PixelPass> Plane { get; init; }
-        public Option<PixelPass> Light { get; init; }
+    public sealed record Gradient(Picture Height, Matrix3x2 Gain, Sampler Sampler) : CoordinateMap(Sampler) {
+        public Option<Picture> Plane { get; init; }
+        public Option<Picture> Light { get; init; }
         public float Refraction { get; init; } = 1f;
         public float Dispersion { get; init; }
     }

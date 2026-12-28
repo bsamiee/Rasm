@@ -22,7 +22,7 @@ public sealed record CornerPin([property: Description("Pulls these points out to
         TopRight = new(Fraction.Clamped(0.945f), Fraction.MinValue),
     };
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from quad in FrameQuad.Validated(
                context.Extent.Point(TopLeft.Vector), context.Extent.Point(TopRight.Vector), context.Extent.Point(BottomRight.Vector), context.Extent.Point(BottomLeft.Vector))
            let pinned = ((TopLeft, TopRight, BottomRight, BottomLeft) == s_frame, Inverse) switch {

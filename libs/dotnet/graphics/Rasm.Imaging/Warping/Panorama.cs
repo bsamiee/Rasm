@@ -22,7 +22,7 @@ public sealed record Panorama : IEffect<Panorama>, IDomains<Panorama> {
 
     public static Panorama Default { get; } = new() { Heading = Angle.FromDegrees(5) };
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => (from camera in context.Camera
             from rendering in camera.Rectilinear
             where Output is not PanoramaProjection.Rectilinear || (Heading, Elevation, Roll) != (Angle.Zero, Angle.Zero, Angle.Zero)

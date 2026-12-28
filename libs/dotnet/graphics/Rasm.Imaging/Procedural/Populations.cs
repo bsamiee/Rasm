@@ -124,8 +124,8 @@ public sealed record Relaxation {
 
 public sealed record PointScatter(Scatter Places, VaryingNumber Density, VaryingNumber Size, VaryingNumber Gain, double Time, HashSeed Seed) {
     public VaryingNumber Attractor { get; init; } = new(0f);
-    public Option<PixelPass> Sites { get; init; }
-    public Option<PixelPass> Stream { get; init; }
+    public Option<Picture> Sites { get; init; }
+    public Option<Picture> Stream { get; init; }
 
     [Description("Short sides the field has moved")]
     public Vector2 Travel { get; init; }

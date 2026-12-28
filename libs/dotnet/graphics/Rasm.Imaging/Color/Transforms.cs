@@ -241,7 +241,7 @@ public closed record ColorTransform {
 
     public sealed record Photoreceptor(float Intensity, Option<float> Contrast, float Light, float Chromatic, Gamut Working) : ColorTransform;
 
-    public sealed record Film(PixelPass Table) : ColorTransform;
+    public sealed record Film(Picture Table) : ColorTransform;
 
     public sealed record Sequence : ColorTransform {
         internal Sequence(Seq<ColorTransform> steps) => Steps = steps;

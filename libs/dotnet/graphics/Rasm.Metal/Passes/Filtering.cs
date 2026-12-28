@@ -22,7 +22,7 @@ internal sealed record Target(CommandScope Scope, MPSImage Source, MPSImage Dest
 
     internal IO<Unit> Dispatch(KernelDispatch dispatch, Seq<MPSImage> inputs) => Scope.Dispatch(dispatch, Destination, inputs);
 
-    internal IO<MPSImage> Read(PixelPass pass)
+    internal IO<MPSImage> Read(Picture pass)
         => from image in Scope.Image(pass)
            from matched in IO.lift(Fault.Unless((image.Width, image.Height) == ((nuint)Extent.Width, (nuint)Extent.Height),
                MetalReason.Mismatch, (image.Width, image.Height, Extent)))
@@ -34,8 +34,8 @@ internal sealed record Target(CommandScope Scope, MPSImage Source, MPSImage Dest
 internal static class Filtering {
     // --- [PLANNING]
 
-    internal static Work Plan(PixelPass.Filtered pass) {
-        (Func<Target, IO<Unit>> encode, Func<PixelExtent, Fin<PixelExtent>> extent, Seq<PixelPass> lights) = Program(pass.Filter);
+    internal static Work Plan(Picture.Filtered pass) {
+        (Func<Target, IO<Unit>> encode, Func<PixelExtent, Fin<PixelExtent>> extent, Seq<Picture> lights) = Program(pass.Filter);
         return Work.Transform(pass.Input, (pass.Filter, lights), (scope, _, source, destination) => Apply(scope, source, destination, encode),
             (_, source) => extent(source));
     }
@@ -46,7 +46,7 @@ internal static class Filtering {
     private static IO<Unit> Apply(CommandScope scope, MPSImage source, MPSImage destination, Func<Target, IO<Unit>> encode)
         => source.Colored.Bind(extent => encode(new Target(scope, source, destination, extent)));
 
-    private static (Func<Target, IO<Unit>> Encode, Func<PixelExtent, Fin<PixelExtent>> Extent, Seq<PixelPass> Lights) Program(ImageFilter filter)
+    private static (Func<Target, IO<Unit>> Encode, Func<PixelExtent, Fin<PixelExtent>> Extent, Seq<Picture> Lights) Program(ImageFilter filter)
         => filter switch {
             ImageFilter.Gaussian gaussian => Pass(target => Blur(target, gaussian.SigmaX, gaussian.SigmaY, gaussian.Border)),
             ImageFilter.Separable separable => Pass(target => Separate(target, separable)),
@@ -122,7 +122,7 @@ internal static class Filtering {
                 from estimate in target.Scope.Image(residual.Estimate)
                 from before in reference.Colored
                 from after in estimate.Colored
-                let denoised = residual.Estimate is PixelPass.Denoised
+                let denoised = residual.Estimate is Picture.Denoised
                 from fitted in IO.lift(Fault.Unless(!denoised || before == after, MetalReason.Mismatch, (before, after)))
                 from restored in target.Scope.Dispatch(denoised ? "denoise_residual" : "apply_residual",
                     target.Destination, [target.Source, reference, estimate])
@@ -158,7 +158,7 @@ internal static class Filtering {
             ImageFilter.Guided guided => Pass(target => Guide(target, guided)),
         };
 
-    private static (Func<Target, IO<Unit>> Encode, Func<PixelExtent, Fin<PixelExtent>> Extent, Seq<PixelPass> Lights) Pass(
+    private static (Func<Target, IO<Unit>> Encode, Func<PixelExtent, Fin<PixelExtent>> Extent, Seq<Picture> Lights) Pass(
         Func<Target, IO<Unit>> encode, Func<PixelExtent, Fin<PixelExtent>>? extent = null, Seq<SignalLight> lights = default)
         => (encode, extent ?? Fin.Succ, lights.Map(ColorKernels.Lit));
 
@@ -252,8 +252,8 @@ internal static class Filtering {
                 : Warp(state.Target, state.Extent, Sampling.Lanczos));
 
     private static IO<Unit> Warp(Target target, PixelExtent extent, Sampling sampling)
-        => IO.lift(WarpMaps.Encode(new PixelPass.Warped(
-                new PixelPass.Frame(),
+        => IO.lift(WarpMaps.Encode(new Picture.Warped(
+                new Picture.Frame(),
                 [new WarpSample(
                     new CoordinateMap.Planar(
                         Matrix3x2.CreateScale(target.Extent.Point(Vector2.One) / extent.Point(Vector2.One)), new(sampling, WrapMode.Clamp, WrapMode.Clamp)),

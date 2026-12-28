@@ -16,10 +16,10 @@ namespace Rasm.Imaging.Effects;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record Drafting : ProceduralField {
-    public sealed record SurfaceMarks(PixelPass Positions, Option<PixelPass> NormalMap, PixelPass Light, Gamut Working, SurfacePrint Print, float Spacing) : Drafting;
+    public sealed record SurfaceMarks(Picture Positions, Option<Picture> NormalMap, Picture Light, Gamut Working, SurfacePrint Print, float Spacing) : Drafting;
 
     public sealed record Bands(
-        PixelPass Scalar, ChannelSource Channel, Isolines Contours, float LineWidth, float IndexWidth, RampTable Ramp, Vector4 Ink, Option<PixelPass> LabelMask = default) : Drafting;
+        Picture Scalar, ChannelSource Channel, Isolines Contours, float LineWidth, float IndexWidth, RampTable Ramp, Vector4 Ink, Option<Picture> LabelMask = default) : Drafting;
 }
 
 public closed record SurfacePrint : IEffect<SurfacePrint>, IDomains<SurfacePrint> {
@@ -57,7 +57,7 @@ public closed record SurfacePrint : IEffect<SurfacePrint>, IDomains<SurfacePrint
 
     public EffectNeeds Needs => new() { Guides = [GuideRole.Depth], OptionalGuides = [GuideRole.Normal] };
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => context.Surface.Map(surface => Some(context.Layer(
             new Drafting.SurfaceMarks(surface.Positions, context.Guide(GuideRole.Normal), context.Decoded(input), context.Working, this,
                 float.Max(1f, (float)Spacing.Pixels(context.Extent))),
@@ -100,7 +100,7 @@ public sealed record Isolines(
 
     public EffectNeeds Needs => Source == IsolineSource.Elevation ? new() { Guides = [GuideRole.Depth] } : EffectNeeds.None;
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from field in Source.Switch((Picture: input, Context: context),
                luminance: static held => Luminance(held.Picture, held.Context),
                elevation: static held => Elevation(held.Context))
@@ -112,11 +112,11 @@ public sealed record Isolines(
                    ramp, context.Working.Linear(Ink)),
                context.Encoded));
 
-    private static Fin<(PixelPass Scalar, ChannelSource Channel)> Luminance(PixelPass input, EffectContext context)
-        => (new PixelPass.Positional(
-            new PixelPass.Point(context.Decoded(input), new ColorTransform.Affine(Gamut.Columns(rgb => new Vector3(Vector3.Dot(rgb, context.Working.Luminance))))),
+    private static Fin<(Picture Scalar, ChannelSource Channel)> Luminance(Picture input, EffectContext context)
+        => (new Picture.Positional(
+            new Picture.Point(context.Decoded(input), new ColorTransform.Affine(Gamut.Columns(rgb => new Vector3(Vector3.Dot(rgb, context.Working.Luminance))))),
             new PositionalOperation.Unpremultiply()), ChannelSource.InputRed);
 
-    private static Fin<(PixelPass Scalar, ChannelSource Channel)> Elevation(EffectContext context)
-        => context.Surface.Map(static (PixelPass Scalar, ChannelSource Channel) (surface) => (surface.Positions, ChannelSource.InputBlue));
+    private static Fin<(Picture Scalar, ChannelSource Channel)> Elevation(EffectContext context)
+        => context.Surface.Map(static (Picture Scalar, ChannelSource Channel) (surface) => (surface.Positions, ChannelSource.InputBlue));
 }

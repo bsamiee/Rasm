@@ -24,7 +24,7 @@ public sealed record LensProfile(double Dispersion = 0.05d, [property: Range(0d,
     public LensDirection Direction { get; init; } = LensDirection.Distort;
     public Sampler Sampler { get; init; } = new(Sampling.Linear, WrapMode.Clamp, WrapMode.Clamp);
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => (from camera in context.Camera
             from rendering in camera.Rectilinear
             where this is not { Lens: { K1: 0d, K2: 0d, P1: 0d, P2: 0d, K3: 0d }, Dispersion: 0d }

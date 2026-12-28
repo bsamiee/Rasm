@@ -2,7 +2,6 @@ using System.ComponentModel;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
 using SixLabors.ImageSharp.Processing.Processors.Quantization;
 using Wacton.Unicolour;
@@ -17,7 +16,7 @@ public closed record PaletteSource {
         public int Count => int.Clamp(Colors.IfNone(QuantizerConstants.MaxColors), QuantizerConstants.MinColors, QuantizerConstants.MaxColors);
     }
 
-    public sealed record Mapped(PixelPass Lights) : PaletteSource;
+    public sealed record Mapped(Picture Lights) : PaletteSource;
 }
 
 public sealed record Palettized(PaletteSource Source, Dither Method, float Strength, uint Period = 0u) : QuantizationScheme;
@@ -37,9 +36,9 @@ public sealed record PaletteReduction(
 
     public EffectNeeds Needs => Clock.Reseeding;
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Fault.Unless(DitherStrength is >= 0f and < float.PositiveInfinity, ImagingReason.Range, DitherStrength)
-            .Map(_ => Some<EffectResult>(new PixelPass.Quantized(input, new Palettized(
+            .Map(_ => Some<EffectResult>(new Picture.Quantized(input, new Palettized(
                 new PaletteSource.Reduced(Colors), Method, DitherStrength, Clock.At(context).Period))));
 }
 
@@ -70,9 +69,9 @@ public sealed record PaletteMapping(
 
     public EffectNeeds Needs => Clock.Reseeding;
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from strength in Fault.Unless(DitherStrength is >= 0f and < float.PositiveInfinity, ImagingReason.Range, DitherStrength)
            from lights in context.Table(Palette)
-           select Some<EffectResult>(new PixelPass.Quantized(input, new Palettized(
+           select Some<EffectResult>(new Picture.Quantized(input, new Palettized(
                new PaletteSource.Mapped(lights), Method, DitherStrength, Clock.At(context).Period)));
 }

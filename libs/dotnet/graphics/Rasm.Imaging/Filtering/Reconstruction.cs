@@ -32,10 +32,10 @@ public closed record DenoiseFilter {
     public sealed record Normal : DenoiseFilter;
 }
 
-public sealed record DenoiseGuides(PixelPass Albedo, Option<PixelPass> Normal, bool Clean) {
+public sealed record DenoiseGuides(Picture Albedo, Option<Picture> Normal, bool Clean) {
     public DenoiseGuides Prefiltered(DenoiseQuality quality, Option<uint> memoryBudgetMiB = default)
-        => Clean ? this : new(new PixelPass.Denoised(Albedo, new DenoiseFilter.Albedo(), quality) { MemoryBudgetMiB = memoryBudgetMiB },
-            Normal.Map(PixelPass (normal) => new PixelPass.Denoised(normal, new DenoiseFilter.Normal(), quality) { MemoryBudgetMiB = memoryBudgetMiB }), Clean: true);
+        => Clean ? this : new(new Picture.Denoised(Albedo, new DenoiseFilter.Albedo(), quality) { MemoryBudgetMiB = memoryBudgetMiB },
+            Normal.Map(Picture (normal) => new Picture.Denoised(normal, new DenoiseFilter.Normal(), quality) { MemoryBudgetMiB = memoryBudgetMiB }), Clean: true);
 }
 
 public sealed class TemporalHistory {
@@ -43,12 +43,12 @@ public sealed class TemporalHistory {
 }
 
 public sealed record TemporalInputs(
-    TemporalHistory History, PixelPass Depth, PixelPass Motion, Vector2 Jitter, Vector2 MotionScale, bool DepthReversed, bool Reset,
-    float PreExposure = 1f, Option<PixelPass> Exposure = default, Option<PixelPass> Reactive = default);
+    TemporalHistory History, Picture Depth, Picture Motion, Vector2 Jitter, Vector2 MotionScale, bool DepthReversed, bool Reset,
+    float PreExposure = 1f, Option<Picture> Exposure = default, Option<Picture> Reactive = default);
 
 public sealed record TemporalDenoiseGuides(
-    PixelPass DiffuseAlbedo, PixelPass SpecularAlbedo, PixelPass Normal, PixelPass Roughness, Matrix4x4 WorldToView, Matrix4x4 ViewToClip,
-    Option<PixelPass> SpecularHitDistance = default, Option<PixelPass> DenoiseStrength = default, Option<PixelPass> TransparencyOverlay = default);
+    Picture DiffuseAlbedo, Picture SpecularAlbedo, Picture Normal, Picture Roughness, Matrix4x4 WorldToView, Matrix4x4 ViewToClip,
+    Option<Picture> SpecularHitDistance = default, Option<Picture> DenoiseStrength = default, Option<Picture> TransparencyOverlay = default);
 
 public sealed record Accumulation {
     public static Accumulation Default { get; } = new();
@@ -81,20 +81,20 @@ public closed record UpscaleMethod {
 
     [Description("Frame between the picture and the one before it, both at the size of the result")]
     public sealed record Interpolated(
-        TemporalInputs Frame, PixelPass Previous, [property: Description("Time between the two pictures")] NodaTime.Duration Interval,
+        TemporalInputs Frame, Picture Previous, [property: Description("Time between the two pictures")] NodaTime.Duration Interval,
         float Near, float Far, Angle VerticalFieldOfView) : UpscaleMethod {
         [Description("Overlay the new frame carries, and whether it already holds the picture beneath it")]
-        public Option<(PixelPass Picture, bool Composited)> Overlay { get; init; }
+        public Option<(Picture Picture, bool Composited)> Overlay { get; init; }
     }
 
     [Description("Running mean of a sampled layer MetalFX takes no part in, like occlusion, shadow, fog or cloud")]
     public sealed record Accumulated(
         TemporalHistory History,
-        [property: Description("Meters to the surface of each pixel")] PixelPass Depth,
-        [property: Description("Pixels to the previous place, trust from 0 to 1, and the change of distance in meters")] PixelPass Motion,
+        [property: Description("Meters to the surface of each pixel")] Picture Depth,
+        [property: Description("Pixels to the previous place, trust from 0 to 1, and the change of distance in meters")] Picture Motion,
         [property: Description("Time since the previous frame")] NodaTime.Duration Interval) : UpscaleMethod {
         [Description("Unit normal in world space, the sign of the tangent in the fourth channel")]
-        public Option<PixelPass> Normal { get; init; }
+        public Option<Picture> Normal { get; init; }
         public Accumulation Settings { get; init; } = Accumulation.Default;
         public bool Reset { get; init; }
     }

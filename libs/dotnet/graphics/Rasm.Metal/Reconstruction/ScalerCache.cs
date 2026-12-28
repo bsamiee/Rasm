@@ -215,7 +215,7 @@ internal sealed class ScalerCache(IMTLDevice device) : IDisposable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Upscaling {
-    internal static IO<Unit> Encode(CommandScope scope, PixelPass.Upscaled pass, MPSImage source, MPSImage destination)
+    internal static IO<Unit> Encode(CommandScope scope, Picture.Upscaled pass, MPSImage source, MPSImage destination)
         => from input in source.Colored
            from output in destination.Colored
            from matched in IO.lift(Fault.Unless(output == pass.Extent && (input == output || pass.Method is not (UpscaleMethod.Interpolated or UpscaleMethod.Accumulated)),
@@ -353,9 +353,9 @@ internal static class Upscaling {
                input, output, source.PixelFormat, depth.PixelFormat, motion.PixelFormat, destination.PixelFormat,
                inputs.Exposure.IsNone, reactive.Map(static texture => texture.PixelFormat)), depth, motion, reactive, exposure);
 
-    private static IO<Option<IMTLTexture>> MatchedGuide(CommandScope scope, Option<PixelPass> pass, PixelExtent expected) => pass.TraverseM(guide => MatchedGuide(scope, guide, expected)).As();
+    private static IO<Option<IMTLTexture>> MatchedGuide(CommandScope scope, Option<Picture> pass, PixelExtent expected) => pass.TraverseM(guide => MatchedGuide(scope, guide, expected)).As();
 
-    private static IO<IMTLTexture> MatchedGuide(CommandScope scope, PixelPass pass, PixelExtent expected)
+    private static IO<IMTLTexture> MatchedGuide(CommandScope scope, Picture pass, PixelExtent expected)
         => from image in scope.Image(pass)
            from extent in image.Colored
            let texture = image.Texture
@@ -406,7 +406,7 @@ internal static class Upscaling {
         }
     }
 
-    private static IO<Option<IMTLTexture>> ExposureHalf(CommandScope scope, Option<PixelPass> exposure)
+    private static IO<Option<IMTLTexture>> ExposureHalf(CommandScope scope, Option<Picture> exposure)
         => exposure.TraverseM(pass =>
             from image in scope.Image(pass)
             let source = image.Texture

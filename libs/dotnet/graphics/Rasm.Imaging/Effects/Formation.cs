@@ -3,7 +3,6 @@ using System.ComponentModel.DataAnnotations;
 using System.Linq.Expressions;
 using System.Numerics;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
 using Rasm.Skia.Editing.Properties;
@@ -169,7 +168,7 @@ public sealed record ImageFormation(ToneMapping View, Option<DisplayDevice> Devi
 
     public DisplayDevice Shown(DisplayDevice display) => Device.IfNone(display);
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         DisplayDevice device = Shown(context.Display);
         return context.Formed
             ? EffectResult.Graded(input, context.Encoding.To(device.Encoding))
@@ -195,7 +194,7 @@ public sealed record OutputDither(Dither Method, [property: Range(0f, 2f)] float
 
     public EffectNeeds Needs => Refreshed ? Clock.Reseeding : EffectNeeds.None;
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => context.Depth.Bind(static depth => depth.Levels).Map(EffectResult (levels) => new PixelPass.Quantized(input, new QuantizationScheme.Uniform(
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+        => context.Depth.Bind(static depth => depth.Levels).Map(EffectResult (levels) => new Picture.Quantized(input, new QuantizationScheme.Uniform(
             levels, Method, Amount, Refreshed ? Clock.At(context).Period : 0u) { Encoding = context.Signal, Evenness = Evenness }));
 }

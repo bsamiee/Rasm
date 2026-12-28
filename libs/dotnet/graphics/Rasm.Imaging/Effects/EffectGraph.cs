@@ -5,16 +5,16 @@ namespace Rasm.Imaging.Effects;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record EffectStep(Effect Effect, PixelPass Input, EffectResult Result, PixelPass Mixed, EffectContext Context) {
+public sealed record EffectStep(Effect Effect, Picture Input, EffectResult Result, Picture Mixed, EffectContext Context) {
     internal Option<ColorTransform> PointColor
-        => Effect.Plain && Result is EffectResult.Picture { Pass: PixelPass.Point point } && ReferenceEquals(point.Input, Input) && point.Transform.Statistics.IsEmpty
+        => Effect.Plain && Result is EffectResult.Replacement { Pass: Picture.Point point } && ReferenceEquals(point.Input, Input) && point.Transform.Statistics.IsEmpty
             ? Some(point.Transform)
             : None;
 
-    public Option<ColorTransform> Color => PointColor.Map(color => Effect.Exposure is 0f ? color : ColorTransform.Of([color, PixelPass.Exposure(Effect.Exposure)]));
+    public Option<ColorTransform> Color => PointColor.Map(color => Effect.Exposure is 0f ? color : ColorTransform.Of([color, Picture.Exposure(Effect.Exposure)]));
 }
 
-public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, PixelPass Root, EffectContext Context) {
+public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Picture Root, EffectContext Context) {
     public EffectStage Through { get; init; } = EffectStage.Display;
 
     internal Seq<Effect> Chain { get; init; }
@@ -28,7 +28,7 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pix
         }
     }
 
-    public PixelPass Colored(PixelPass input) => Colors.Fold(input, static (held, step) => held.Graded(step.Color, step.Mix));
+    public Picture Colored(Picture input) => Colors.Fold(input, static (held, step) => held.Graded(step.Color, step.Mix));
 
     public Fin<EffectGraph> Until(Guid effect) {
         Seq<Effect> all = All;

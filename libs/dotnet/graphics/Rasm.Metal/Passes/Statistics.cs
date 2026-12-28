@@ -79,8 +79,8 @@ internal static class Statistics {
 
     // --- [ENCODING]
 
-    internal static Work Plan(PixelPass.Measured measured) {
-        (PixelPass input, Measurement measurement) = Prepared(measured);
+    internal static Work Plan(Picture.Measured measured) {
+        (Picture input, Measurement measurement) = Prepared(measured);
         bool stored = Stored(input);
         (Func<Target, IO<Unit>> encode, Func<PixelExtent, Fin<PixelExtent>> size) = measurement switch {
             Measurement.Luminance luminance => At(Texel, target => Summarize(target, luminance.Statistic, luminance.Working, stored)),
@@ -135,26 +135,26 @@ internal static class Statistics {
             => (encode, _ => extent);
     }
 
-    private static (PixelPass Input, Measurement Measurement) Prepared(PixelPass.Measured measured)
+    private static (Picture Input, Measurement Measurement) Prepared(Picture.Measured measured)
         => (measured.Input, measured.Measurement) switch {
             (var input, Measurement.Reach reach) when Stored(input) != Stored(reach.Reference)
                 => (Straight(input), reach with { Reference = Straight(reach.Reference) }),
             (var input, Measurement.Comparison comparison) => (Straight(input), comparison with { Reference = Straight(comparison.Reference) }),
             (var input, (Measurement.Tones or Measurement.Clipping or Measurement.Lighting) and var measurement)
-                => (input.Content.Code() is metal_pixel_alpha.straight ? new PixelPass.Positional(input, new PositionalOperation.Premultiply()) : input, measurement),
+                => (input.Content.Code() is metal_pixel_alpha.straight ? new Picture.Positional(input, new PositionalOperation.Premultiply()) : input, measurement),
             (var input, Measurement.Scope { Kind: Scope.Chromaticity { Signal.Transfer: not Transfer.Linear } color }) =>
-                (Straight(new PixelPass.Point(input, color.Signal.Decode)), new Measurement.Scope(color with { Signal = color.Signal with { Transfer = new Transfer.Linear() } })),
+                (Straight(new Picture.Point(input, color.Signal.Decode)), new Measurement.Scope(color with { Signal = color.Signal with { Transfer = new Transfer.Linear() } })),
             (var input, Measurement.ScopeCells { Kind: Scope.Chromaticity { Signal.Transfer: not Transfer.Linear } color }) =>
-                (Straight(new PixelPass.Point(input, color.Signal.Decode)), new Measurement.ScopeCells(color with { Signal = color.Signal with { Transfer = new Transfer.Linear() } })),
+                (Straight(new Picture.Point(input, color.Signal.Decode)), new Measurement.ScopeCells(color with { Signal = color.Signal with { Transfer = new Transfer.Linear() } })),
             (var input, (Measurement.ChromaticProfile or Measurement.Palette or Measurement.Patches or Measurement.ScopeCells
                 or Measurement.Scope { Kind: not Scope.Histogram }) and var measurement)
                 => (Straight(input), measurement),
             var original => original,
         };
 
-    private static bool Stored(PixelPass input) => input.Content.Code() is metal_pixel_alpha.premultiplied;
+    private static bool Stored(Picture input) => input.Content.Code() is metal_pixel_alpha.premultiplied;
 
-    private static PixelPass Straight(PixelPass input) => Stored(input) ? new PixelPass.Positional(input, new PositionalOperation.Unpremultiply()) : input;
+    private static Picture Straight(Picture input) => Stored(input) ? new Picture.Positional(input, new PositionalOperation.Unpremultiply()) : input;
 
     // --- [REDUCTIONS]
 
@@ -396,8 +396,8 @@ internal static class Statistics {
         Projection.Equirectangular panorama = new(target.Extent);
         return (
             from view in target.Scope.Scratch(latLong.Lens.Extent)
-            from warp in IO.lift(WarpMaps.Encode(new PixelPass.Warped(
-                new PixelPass.Frame(),
+            from warp in IO.lift(WarpMaps.Encode(new Picture.Warped(
+                new Picture.Frame(),
                 [new WarpSample(new CoordinateMap.Reprojection(latLong.Lens, panorama, latLong.View.Rotation, new(Sampling.Nearest, panorama.Wrap.Across, panorama.Wrap.Down)), Vector4.One)])))
             from warped in target.Scope.Dispatch(warp, view, [target.Source])
             from sampled in target.Dispatch(dispatch, [view])

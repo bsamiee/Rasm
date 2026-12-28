@@ -59,17 +59,17 @@ public sealed record FlowSettings {
 
 public closed record Reprojection : ProceduralField {
     public sealed record Relight(
-        PixelPass Picture, PixelPass Depth, Option<PixelPass> Normal, Option<PixelPass> Albedo, Camera Camera,
+        Picture Picture, Picture Depth, Option<Picture> Normal, Option<Picture> Albedo, Camera Camera,
         Seq<RelightLamp> Lamps, float Discontinuity, float ShadowBias, float Roughness, float PriorIllumination) : Reprojection;
 
     [Description("Blur along the motion of each point to its place an interval of the shutter ago, as Velocity and Flow measure it")]
     public sealed record Blur(
-        PixelPass Picture, PixelPass Motion, ShutterCurve Shutter,
+        Picture Picture, Picture Motion, ShutterCurve Shutter,
         [property: Description("Time between the two moments a motion vector joins")] NodaTime.Duration Interval,
         [property: Description("Farthest a point moves from its pictured place, at most 32 tiles")] ShortSideLength Radius,
         int Taps, int Tile) : Reprojection {
         [Description("Meters to the surface of each pixel, which sorts what hides what")]
-        public Option<PixelPass> Depth { get; init; }
+        public Option<Picture> Depth { get; init; }
 
         [Description("Meters between surfaces that hide one another")]
         public float Discontinuity { get; init; } = 1f;
@@ -79,13 +79,13 @@ public closed record Reprojection : ProceduralField {
     }
 
     [Description("Pixels from each point to its place under the previous camera, trust from 0 to 1, and the change of distance in meters")]
-    public sealed record Velocity(PixelPass Depth, Camera Current, Camera Previous) : Reprojection;
+    public sealed record Velocity(Picture Depth, Camera Current, Camera Previous) : Reprojection;
 
     [Description("Pixels from each point of the picture to its place in the target, with trust from 0 to 1 in the third channel")]
-    public sealed record Flow(PixelPass Picture, PixelPass Target, FlowSettings Settings) : Reprojection;
+    public sealed record Flow(Picture Picture, Picture Target, FlowSettings Settings) : Reprojection;
 
     [Description("Picture between two others, its moment the share of the way to the second")]
-    public sealed record Between(PixelPass Picture, PixelPass Next, FlowSettings Settings, float Moment, int Tile) : Reprojection;
+    public sealed record Between(Picture Picture, Picture Next, FlowSettings Settings, float Moment, int Tile) : Reprojection;
 }
 
 [Description("Lamp in the world. Without a range, Place is the direction toward it")]
@@ -175,7 +175,7 @@ public sealed record DepthRelight : IEffect<DepthRelight>, IDomains<DepthRelight
             Lights = Light.Cons(AdditionalLights).Choose(static light => light is RelightSource.Document document ? Some(document.Light) : None).Distinct(),
         };
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from depth in context.Required(GuideRole.Depth)
            from camera in context.View
            let discontinuity = (float)Discontinuity.Meters
@@ -183,7 +183,7 @@ public sealed record DepthRelight : IEffect<DepthRelight>, IDomains<DepthRelight
            from valid in Fault.Unless(discontinuity is > 0f and < float.PositiveInfinity && bias is >= 0f and < float.PositiveInfinity
                && Roughness is >= 0f and <= 1f && PriorIllumination is > 0f and < float.PositiveInfinity, ImagingReason.Range, this)
            from lamps in Light.Cons(AdditionalLights).Traverse(light => light.Lamp(context, camera)).As()
-           select Some(context.Picture(new Reprojection.Relight(
+           select Some(context.Replacement(new Reprojection.Relight(
                input, depth, context.Guide(GuideRole.Normal), context.Guide(GuideRole.Albedo), camera, lamps, discontinuity, bias, Roughness, PriorIllumination)));
 }
 
@@ -223,7 +223,7 @@ public sealed record CameraMotionBlur : IEffect<CameraMotionBlur>, IDomains<Came
 
     public EffectNeeds Needs => Moving ? new() { Guides = [GuideRole.Depth] } : EffectNeeds.None;
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => !Moving
             ? Option<EffectResult>.None
             : from camera in context.View
@@ -234,7 +234,7 @@ public sealed record CameraMotionBlur : IEffect<CameraMotionBlur>, IDomains<Came
               from valid in Fault.Unless(float.IsFinite(previous.ViewToWorld.GetDeterminant()), ImagingReason.Range, this)
               from effect in camera == previous
                   ? Option<EffectResult>.None
-                  : context.Required(GuideRole.Depth).Map(depth => Some(context.Picture(
+                  : context.Required(GuideRole.Depth).Map(depth => Some(context.Replacement(
                       new Reprojection.Blur(input, context.Field(new Reprojection.Velocity(depth, camera, previous)), Shutter, Interval, MaximumRadius, Taps, Tile) {
                           Depth = depth, Discontinuity = (float)Discontinuity.Meters, Readout = Readout,
                       })))

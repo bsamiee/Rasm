@@ -60,13 +60,13 @@ public sealed record StarInstrument(
 
     internal double Fringe => 2d * double.Sqrt((1d - Obstruction) / ((1d + Obstruction) * double.Pi * double.Pi * double.Pi));
 
-    internal Fin<PixelPass> Spread
+    internal Fin<Picture> Spread
         => from valid in Fault.Unless(
                this is { Obstruction: >= 0f and < 1f, Edges: 0 or (>= 3 and <= 16), Vanes: >= 0 and <= 12, Bandwidth: >= 0f and <= 1f, Resolution: >= 16 and <= 1024, Samples: >= 1 and <= 32 }
                && (float)Aperture.Meters is > 0f and < float.PositiveInfinity && (float)Field.Radians is > 0f and < 1f && VaneWidth.Meters >= 0d && Vanes * VaneWidth.Meters < Aperture.Meters
                && Vector3.GreaterThanAll(Bands, Vector3.Zero) && Vector3.AllWhereAllBitsSet(Vector3.IsFinite(Bands)), ImagingReason.Range, this)
            from tile in PixelExtent.Validated(Resolution, Resolution)
-           select (PixelPass)new PixelPass.Generated(tile, new ProceduralField.InstrumentReach(new PixelPass.Generated(tile, new ProceduralField.InstrumentSpread(this))));
+           select (Picture)new Picture.Generated(tile, new ProceduralField.InstrumentReach(new Picture.Generated(tile, new ProceduralField.InstrumentSpread(this))));
 }
 
 public sealed record Starfield : IEffect<Starfield>, IDomains<Starfield> {
@@ -306,7 +306,7 @@ public sealed record Starfield : IEffect<Starfield>, IDomains<Starfield> {
                         || (Glowing && Nebula.Animated) || (Dust > 0f && DustNoise.IfNone(Nebula).Animated) ? Clock.Needs : EffectNeeds.None),
                 static (needs, mask) => needs + mask.Needs);
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Dark ? Option<EffectResult>.None
             : from valid in Fault.Unless(
                   this is {

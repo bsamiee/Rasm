@@ -42,7 +42,7 @@ public sealed record Lightning(
 
     public EffectNeeds Needs => Speed is 0f ? EffectNeeds.None : Clock.Needs;
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => (float)Length is 0f || (float)Thickness is 0f ? Option<EffectResult>.None :
             from valid in Fault.Unless(
                 Depth is >= 0 and <= ProceduralField.Bolt.Levels && Branches is >= 0 and < (1 << ProceduralField.Bolt.Levels)
@@ -59,9 +59,9 @@ public sealed record Lightning(
             let field = context.Field(new ProceduralField.Bolt(
                 frame, Length, Thickness, Displacement, Reach, Spread, Taper, 0f, Depth, Branches, seed, Roughness, BranchChance, GlowReach, Glow))
             let channel = Style.Drawn(field, frame, context, seed)
-            let emission = new PixelPass.Positional(field,
+            let emission = new Picture.Positional(field,
                 new PositionalOperation.Channels(field, ChannelSource.InputAlpha, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.InputAlpha))
-            let corona = new PixelPass.Point(emission, new ColorTransform.Affine(Matrix4x4.Create(
+            let corona = new Picture.Point(emission, new ColorTransform.Affine(Matrix4x4.Create(
                 Style.Fill.Map(context.Working.Linear).IfNone(Vector4.Zero) with { W = 0f }, Vector4.Zero, context.Working.Linear(Corona) with { W = 0f }, Vector4.UnitW)))
             let lit = Glow.IsNone || GlowReach <= 0f ? channel : BlendingMode.Normal.Layered(corona, channel, 1f, [])
             let light = lit.Exposed(Radiance + float.Log2(pulse))

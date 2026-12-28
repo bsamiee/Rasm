@@ -11,7 +11,7 @@ namespace Rasm.Metal.Pipelines;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class EffectKernels {
-    private static readonly PixelPass s_black = PixelPass.Table([Vector4.UnitW]).ThrowIfFail();
+    private static readonly Picture s_black = Picture.Table([Vector4.UnitW]).ThrowIfFail();
 
     // --- [DRAFTING]
 
@@ -103,8 +103,8 @@ internal static class EffectKernels {
 
     private static Work.Kernel Occluded(Shading.Occlusion pass, PixelExtent extent) {
         AmbientOcclusion settings = pass.Settings;
-        PixelPass normals = pass.NormalMap.IfNone(pass.PositionMap);
-        PixelPass measured = new PixelPass.Kernel(new PixelKernel<Render_occlusion>(new Render_occlusion {
+        Picture normals = pass.NormalMap.IfNone(pass.PositionMap);
+        Picture measured = new Picture.Kernel(new PixelKernel<Render_occlusion>(new Render_occlusion {
             view = pass.Camera.Metric(),
             occlusion = new metal_occlusion_parameters {
                 radius = (float)settings.Radius.Meters,
@@ -139,7 +139,7 @@ internal static class EffectKernels {
 
     private static Work.Kernel Antialiased(Antialias record, Finishing.Antialiasing edges, PixelExtent extent)
         => Dispatch(record, [
-            edges.Picture, new PixelPass.Kernel(new PixelKernel<Antialias>(record) { Entry = "antialias_signal" }, [edges.Picture], extent), edges.Protection.IfNone(Clear),
+            edges.Picture, new Picture.Kernel(new PixelKernel<Antialias>(record) { Entry = "antialias_signal" }, [edges.Picture], extent), edges.Protection.IfNone(Clear),
         ], taps: 7L + 4L * edges.Search);
 
     private static Gain_encode Gains(GainMap map, Vector3 luminance = default) {

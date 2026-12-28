@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Media;
-using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
@@ -33,7 +32,7 @@ public sealed record ScreenDisplay(
 
     public EffectNeeds Needs => View.shutter > 0f ? Clock.Needs : EffectNeeds.None;
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         ColorEncoding light = ColorMetadata.LinearSrgb.Encoding;
         return Some<EffectResult>(context.Field(new ProceduralField.DisplayFace(
             input.Converted(context.Encoding, light), Fitted ? Machine.Fitted(context.Extent) : Machine, View.After(Clock.At(context).Time, Machine.Screen.rate))).Converted(light, context.Encoding));

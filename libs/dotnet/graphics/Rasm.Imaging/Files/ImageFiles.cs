@@ -272,7 +272,7 @@ public closed record ImageFile {
 
         public static IO<Seq<DocumentLayerSource>> Sources(string path) => Documents.Sources(path);
 
-        public static IO<Document> From(OutputDepth depth, Seq<DocumentLayer> layers, Func<PixelPass, PixelExtent, IO<PixelFrame>> render) => Documents.From(depth, layers, render);
+        public static IO<Document> From(OutputDepth depth, Seq<DocumentLayer> layers, Func<Picture, PixelExtent, IO<PixelFrame>> render) => Documents.From(depth, layers, render);
 
         public override IO<Unit> Write(FileMetadata metadata, Stream stream) => Documents.Written(this, metadata, stream);
     }

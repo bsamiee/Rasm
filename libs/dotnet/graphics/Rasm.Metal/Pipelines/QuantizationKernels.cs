@@ -14,7 +14,7 @@ namespace Rasm.Metal.Pipelines;
 
 internal static class QuantizationKernels {
     private static readonly ConditionalWeakTable<object, Fin<PixelTable>> s_tables = [];
-    private static readonly PixelPass.Retained s_blueNoise = new(ThresholdMap.BlueNoise.Default.Values);
+    private static readonly Picture.Retained s_blueNoise = new(ThresholdMap.BlueNoise.Default.Values);
 
     internal static KernelDispatch Uniform(QuantizationScheme.Uniform uniform)
         => Dithered("quantized", uniform.Amount is 0f ? Dither.Off : uniform.Method, uniform.Period, new Quantized {

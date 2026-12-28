@@ -27,7 +27,7 @@ internal static class ProceduralKernels {
 
     // --- [FIELDS]
 
-    internal static Fin<Work> Generated(PixelPass.Generated generated)
+    internal static Fin<Work> Generated(Picture.Generated generated)
         => (generated.Field switch {
             Enhancement filter => Enhancements.Encode(filter, generated.Extent),
             Reprojection projected => Reprojections.Encode(projected, generated.Extent),
@@ -251,7 +251,7 @@ internal static class ProceduralKernels {
                 select (Work)Dispatch(new Bolt_field {
                     frame = bolt.Frame, gain = Gain(bolt.Glow),
                     reach = bolt.GlowReach,
-                }, [new PixelPass.Kernel(new PixelKernel<Bolt_path>(bolt.Parameters()), [], paths)], taps: (long)paths.Width * paths.Height),
+                }, [new Picture.Kernel(new PixelKernel<Bolt_path>(bolt.Parameters()), [], paths)], taps: (long)paths.Width * paths.Height),
             ProceduralField.DamagedSignal signal => Dispatch(bind => signal.Parameters(Scattering(signal.Blocks, bind)), [signal.Codes], taps: signal.Blocks.Cells + 3L * (long)Glitch_limit.smear),
             ProceduralField.VideoReception video => Received(video, generated.Extent),
             ProceduralField.DisplayResponse cells => Kernel(Media(cells.Response, "display_respond", 256L), [cells.Picture, .. cells.Prior.ToSeq()]),
@@ -262,13 +262,13 @@ internal static class ProceduralKernels {
     private static PixelKernel Media<T>(T record, string entry, long taps) where T : unmanaged
         => new(typeof(ProceduralKernels).Assembly, entry, taps, MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in record)).ToArray());
 
-    private static PixelPass Staged<T>(T record, PixelPass read, PixelExtent extent, params Seq<(string Entry, long Taps)> stages) where T : unmanaged
-        => stages.Fold(read, (held, stage) => new PixelPass.Kernel(Media(record, stage.Entry, stage.Taps), [held], extent));
+    private static Picture Staged<T>(T record, Picture read, PixelExtent extent, params Seq<(string Entry, long Taps)> stages) where T : unmanaged
+        => stages.Fold(read, (held, stage) => new Picture.Kernel(Media(record, stage.Entry, stage.Taps), [held], extent));
 
     private static Fin<Work> Displayed(ProceduralField.DisplayFace display, PixelExtent extent) {
         Display_face face = display.Machine.Screen.face;
         return from size in face.Halo()
-               let halo = Staged(face, new PixelPass.Generated(size, new ProceduralField.DisplayResponse(display.Picture)), size, ("display_halo_across", 64L), ("display_halo_down", 64L))
+               let halo = Staged(face, new Picture.Generated(size, new ProceduralField.DisplayResponse(display.Picture)), size, ("display_halo_across", 64L), ("display_halo_down", 64L))
                from shown in display.Machine switch {
                    DisplayMachine.Tube { Set: var tube } => PixelExtent.Validated(extent.Width, int.CreateSaturating(2L * tube.lines))
                        .Map(beams => Viewed(tube, "tube_face", 24L, halo, picture => Staged(tube, picture, beams, ("tube_beam", 24L)))),
@@ -276,7 +276,7 @@ internal static class ProceduralKernels {
                }
                select shown;
 
-        Work Viewed<T>(T machine, string entry, long taps, PixelPass halo, Func<PixelPass, PixelPass> plane) where T : unmanaged
+        Work Viewed<T>(T machine, string entry, long taps, Picture halo, Func<Picture, Picture> plane) where T : unmanaged
             => new Work.Kernel(Parameters.Of(machine).Called(entry, taps) with { Companion = Parameters.Of(display.View).Bytes }, [plane(display.Picture), halo, .. display.Prior.Map(plane).ToSeq()]);
     }
 
@@ -285,12 +285,12 @@ internal static class ProceduralKernels {
         return from line in PixelExtent.Validated(extent.Width, 1)
                from lanes in PixelExtent.Validated((int)MediaTypes.video_phase_lanes, 1)
                from copies in Fault.Unless(video.Copies >= 0, ImagingReason.Range, video.Copies).Map(_ => path.tape.deviation > 0f ? video.Copies : 0)
-               let scanned = video.Following.Map<PixelPass>(following => new PixelPass.Kernel(Media(path, "video_scan_fields", 4L), [video.Picture, following], extent))
+               let scanned = video.Following.Map<Picture>(following => new Picture.Kernel(Media(path, "video_scan_fields", 4L), [video.Picture, following], extent))
                    .IfNone(() => Staged(path, video.Picture, extent, ("video_scan", 4L)))
                let copied = toSeq(Range(0, copies)).Fold(scanned, (signal, copy) =>
                    Staged(path with { generation = path.generation + (uint)copy }, signal, extent, ("tape_record", 32L), ("tape_play", 160L)))
                let modulated = path is { standard.carrier.system: Video_color_system.secam, wiring: not Video_wiring.component }
-                   ? new PixelPass.Kernel(Media(path, "video_phase", extent.Width) with { Block = Some(line), Group = Some(lanes) }, [copied], extent)
+                   ? new Picture.Kernel(Media(path, "video_phase", extent.Width) with { Block = Some(line), Group = Some(lanes) }, [copied], extent)
                    : copied
                select (Work)Kernel(Media(path, "video_synchronize", 16L),
                    [Staged(path, modulated, extent, ("video_encode", 96L), ("video_transmit", 24L), ("video_demodulate", 64L), ("video_decode", 64L))]);
@@ -304,8 +304,8 @@ internal static class ProceduralKernels {
 
     private static Work.Kernel Marched(ProceduralField.Rays rays, PixelExtent extent) {
         Anchor_parameters anchor = Anchored(rays.Anchor);
-        PixelPass light = rays.Occluders.Map<PixelPass>(depth =>
-            new PixelPass.Kernel(new PixelKernel<Ray_occlusion>(new Ray_occlusion { anchor = anchor }), [rays.Light, depth], extent)).IfNone(rays.Light);
+        Picture light = rays.Occluders.Map<Picture>(depth =>
+            new Picture.Kernel(new PixelKernel<Ray_occlusion>(new Ray_occlusion { anchor = anchor }), [rays.Light, depth], extent)).IfNone(rays.Light);
         return Dispatch(new Ray_march {
             anchor = anchor, seed = rays.Seed.Parameters(), reach = rays.Reach, jitter = rays.Jitter,
             gain = rays.Strength, falloff = rays.Falloff, samples = (uint)rays.Samples, density = 1f,
@@ -321,11 +321,11 @@ internal static class ProceduralKernels {
             Summed(stripes.Colors, stripes.Encoding, stripes.Profile, stripes.Duty));
     }
 
-    private static Fin<PixelPass> Visible(ProceduralField.Flare flare, PixelExtent extent)
+    private static Fin<Picture> Visible(ProceduralField.Flare flare, PixelExtent extent)
         => flare.Occluders.Traverse(depth => {
             float radius = (float)flare.OcclusionRadius.Match(Some: length => length.Pixels(extent), None: () => (double)flare.HotspotSize * extent.ShortSide);
             int side = int.CreateSaturating(double.Ceiling(2d * radius) + 1d);
-            return PixelExtent.Validated(side, side).Bind(size => Resampling.Summed(new PixelPass.Kernel(
+            return PixelExtent.Validated(side, side).Bind(size => Resampling.Summed(new Picture.Kernel(
                 new PixelKernel<Flare_occlusion>(new Flare_occlusion { anchor = Anchored(flare.Anchor), radius = radius }), [depth], size), size));
         }).As().Map(visibility => visibility.IfNone(Clear));
 
@@ -337,18 +337,18 @@ internal static class ProceduralKernels {
 
     private static float Gain(Option<float> exposure) => exposure.Map(static held => float.Exp2(held)).IfNone(0f);
 
-    private static Seq<PixelPass> Summed(RampTable ramp, ColorEncoding encoding, WaveProfile profile, float duty = 0.5f) {
-        PixelPass bins = new PixelPass.Kernel(
+    private static Seq<Picture> Summed(RampTable ramp, ColorEncoding encoding, WaveProfile profile, float duty = 0.5f) {
+        Picture bins = new Picture.Kernel(
             new PixelKernel<Ramp_bins>(new Ramp_bins { profile = profile.Code, offset = ramp.Sampling.Offset, duty = duty }),
             [ColorKernels.Table(ramp.Samples.AsSpan(), encoding.Transfer)], s_rampBins);
-        PixelPass within = new PixelPass.Filtered(bins, new ImageFilter.CumulativeSum(Axis: 1, Exclusive: true));
-        PixelPass totals = new PixelPass.Kernel(Unary("ramp_totals"), [bins, within], s_rampBlocks);
-        return [bins, within, totals, new PixelPass.Filtered(totals, new ImageFilter.CumulativeSum(Axis: 1, Exclusive: false))];
+        Picture within = new Picture.Filtered(bins, new ImageFilter.CumulativeSum(Axis: 1, Exclusive: true));
+        Picture totals = new Picture.Kernel(Unary("ramp_totals"), [bins, within], s_rampBlocks);
+        return [bins, within, totals, new Picture.Filtered(totals, new ImageFilter.CumulativeSum(Axis: 1, Exclusive: false))];
     }
 
     private static Fin<Work> Interpreted(
         ProceduralField field, DistanceField region, Matrix3x2 frame, Func<metal_field_program_parameters, Parameters> record,
-        long samples = 1L, Seq<PixelPass> inputs = default)
+        long samples = 1L, Seq<Picture> inputs = default)
         => from program in DistanceProgram.Encode(region, frame, record)
            select (Work)new Work.Kernel(program.Record.Called(field, taps: samples * program.Instructions), inputs);
 }

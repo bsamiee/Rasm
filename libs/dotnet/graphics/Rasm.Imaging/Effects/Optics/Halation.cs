@@ -31,7 +31,7 @@ public sealed record Halation(
 
     bool IEffect<Halation>.Idle => (float)Radius is 0f || Strength is 0f || (Red, Green, Blue) is (0f, 0f, 0f);
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from valid in Fault.Unless(
                Threshold is >= 0f and < float.PositiveInfinity && Knee is >= 0f and < float.PositiveInfinity && Strength is >= 0f and <= 1f
                && Red is >= 0f and <= 1f && Green is >= 0f and <= 1f && Blue is >= 0f and <= 1f,
@@ -43,9 +43,9 @@ public sealed record Halation(
            let grouped = Seq((Reach: Red, Channel: Vector3.UnitX), (Reach: Green, Channel: Vector3.UnitY), (Reach: Blue, Channel: Vector3.UnitZ))
                .Filter(static layer => layer.Reach > 0f)
                .Fold(Map<float, Vector3>(), static (held, layer) => held.AddOrUpdate(layer.Reach, existing => existing + layer.Channel, layer.Channel))
-           select grouped.Fold(Option<PixelPass>.None, (sum, reach, channel) => {
-               PixelPass layer = new PixelPass.Point(
-                   new PixelPass.Filtered(bright, new ImageFilter.Gaussian(sigma * reach, WrapMode.Clamp)),
+           select grouped.Fold(Option<Picture>.None, (sum, reach, channel) => {
+               Picture layer = new Picture.Point(
+                   new Picture.Filtered(bright, new ImageFilter.Gaussian(sigma * reach, WrapMode.Clamp)),
                    new ColorTransform.Affine(Matrix4x4.CreateScale(reach * tint * channel)));
                return Some(sum.Match(Some: held => BlendingMode.Normal.Composite(held, layer, 1f, [], AlphaComposition.Plus), None: () => layer));
            }).Map(static EffectResult (light) => new EffectResult.Light(light));

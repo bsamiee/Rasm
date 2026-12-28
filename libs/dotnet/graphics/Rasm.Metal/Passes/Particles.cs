@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Numerics;
 using MathNet.Numerics.Integration;
+using Rasm.Imaging;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
@@ -48,18 +49,18 @@ internal static class Particles {
                    + (particles.Twinkle is 0f || particles.Radiance.IsNone ? 0L : particles.Shutter > 0d ? 4L : 1L)
                let arcs = (particles.Gravity is 0f ? 1L : 2L) * (emitted ? 2L : 1L)
                let paints = particles.Shutter is 0d ? 1L : arcs * (stationary ? 1L : nodes.Width)
-               let field = new PixelPass.Kernel(Parameters.Bound(
-                   (Func<PixelPass, metal_table_texture> bind) => new Dust_field { particles = Layered(bind), width = (uint)extent.Width, height = (uint)extent.Height },
+               let field = new Picture.Kernel(Parameters.Bound(
+                   (Func<Picture, metal_table_texture> bind) => new Dust_field { particles = Layered(bind), width = (uint)extent.Width, height = (uint)extent.Height },
                    (value, reads) => new PixelKernel<Dust_field>(value) { Taps = placement, Block = Some(block), Tables = [lattice], Planes = reads }), [], planes)
-               let bounds = new PixelPass.Filtered(field, new ImageFilter.Crop(new Rectangle(0, 0, motes.Width, motes.Height)))
+               let bounds = new Picture.Filtered(field, new ImageFilter.Crop(new Rectangle(0, 0, motes.Width, motes.Height)))
                select (Work)Dispatch(Layered,
                    [
-                       new PixelPass.Sorted(bounds, s_descending),
+                       new Picture.Sorted(bounds, s_descending),
                        ColorKernels.Table([.. particles.Colors.Samples, .. particles.Coating.Samples, .. particles.Glow.Samples], particles.Encoding.Transfer),
                        field,
                    ], taps: motes.Width + candidates * (block.Height - 1L + paints), tables: [nodes, quadrature]);
 
-        Particle_layer Layered(Func<PixelPass, metal_table_texture> bind)
+        Particle_layer Layered(Func<Picture, metal_table_texture> bind)
             => new() {
                 wind = wind, glint = s_glint, elements = Scattering(particles.Elements, bind),
                 scene = particles.Scene.Map(held => bind(held.Depth)).IfNone(default(metal_table_texture)), disc = particles.Aperture.Parameters(), velocity = particles.Velocity,

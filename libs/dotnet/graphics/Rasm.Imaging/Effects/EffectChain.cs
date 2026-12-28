@@ -152,7 +152,7 @@ public sealed record EffectChain {
             })
             .Strict();
 
-    public IO<EffectGraph> Graph(PixelPass input, EffectContext context, EffectFiles files)
+    public IO<EffectGraph> Graph(Picture input, EffectContext context, EffectFiles files)
         => (from unread in Unread.Find(static stored => stored.On && stored.Mix is not 0f).Traverse(static stored => IO.fail<Unit>(stored.Reason)).As()
             from assets in files.Read(Needs with {
                 Images = Needs.Images.Filter(path => !context.Images.ContainsKey(path)),

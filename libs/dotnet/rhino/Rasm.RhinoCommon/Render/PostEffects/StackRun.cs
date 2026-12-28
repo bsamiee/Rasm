@@ -3,6 +3,7 @@ using System.Drawing;
 using System.Numerics;
 using System.Runtime.Versioning;
 using Metal;
+using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filtering;
@@ -58,14 +59,14 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
 
     internal IO<EffectGraph> Graph(
         PixelExtent source, PixelExtent size, Seq<GuideRole> held, IO<PixelFrame> subject, EffectNeeds? additional = null,
-        Option<Rectangle> window = default, Option<PixelPass> input = default)
+        Option<Rectangle> window = default, Option<Picture> input = default)
         => IO.lift(Planned).Bind(chain => Graph(chain, source, size, held, subject, Optional(additional), window, input));
 
     private IO<EffectGraph> Graph(EffectChain chain, PixelExtent source, PixelExtent size, Seq<GuideRole> held, IO<PixelFrame> subject,
-        Option<EffectNeeds> additional = default, Option<Rectangle> window = default, Option<PixelPass> input = default) {
+        Option<EffectNeeds> additional = default, Option<Rectangle> window = default, Option<Picture> input = default) {
         EffectNeeds needs = additional.Fold(chain.Needs, static (needs, more) => needs + more);
         return Scene(size, source, held, needs.Subject ? Some(subject) : None, needs, window).Bind(context =>
-            chain.Graph(Windowed(input.IfNone(static () => new PixelPass.Frame()), source, size, Sampling.Lanczos, window), context, Files));
+            chain.Graph(Windowed(input.IfNone(static () => new Picture.Frame()), source, size, Sampling.Lanczos, window), context, Files));
     }
 
     private IO<EffectContext> Scene(
@@ -85,11 +86,11 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                PreviousCamera = previous,
                Lights = lights,
                Owners = owners,
-               Subject = foreground.Map(mask => Windowed(PixelPass.Of(mask), mask.Size, size, Sampling.Linear, window.Filter(_ => mask.Size.Equals(source)))),
+               Subject = foreground.Map(mask => Windowed(Picture.Of(mask), mask.Size, size, Sampling.Linear, window.Filter(_ => mask.Size.Equals(source)))),
                Time = Time,
                Rendering = Rendering,
                Guides = toHashMap(needs.RequestedGuides.Filter(role => held.Exists(kept => kept == role))
-                   .Map(role => (role, Windowed(role.Measured(new PixelPass.Guide(role), source, meters), source, size, Sampled(role), window)))),
+                   .Map(role => (role, Windowed(role.Measured(new Picture.Guide(role), source, meters), source, size, Sampled(role), window)))),
            }, static (context, samples) => context with { Samples = samples })
            select Position.Fold(started, static (entered, position) => position.Entered(entered));
 
@@ -105,9 +106,9 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
             Some: crop => camera.Sized(new Size(source.Width, source.Height)).Bind(full => full.Cropped(crop)),
             None: () => camera.Sized(new Size(size.Width, size.Height))).Bind(static chosen => chosen.Imaging)).As());
 
-    private static PixelPass Windowed(PixelPass input, PixelExtent source, PixelExtent size, Sampling sampling, Option<Rectangle> window)
+    private static Picture Windowed(Picture input, PixelExtent source, PixelExtent size, Sampling sampling, Option<Rectangle> window)
         => window.Match(
-            Some: PixelPass (crop) => new PixelPass.Filtered(input, new ImageFilter.Crop(crop)),
+            Some: Picture (crop) => new Picture.Filtered(input, new ImageFilter.Crop(crop)),
             None: () => Scaled(input, source, size, sampling));
 
     private static IO<SceneLights> Lit(RhinoDoc doc, Seq<Guid> targets, Option<CameraView> camera)
@@ -140,8 +141,8 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
         => Fault.Unless(vector.IsValid && vector.MaximumCoordinate <= float.MaxValue, RhinoReason.OutOfRange, vector)
             .Map(_ => new Vector4((float)vector.X, (float)vector.Y, (float)vector.Z, weight));
 
-    internal static PixelPass Scaled(PixelPass pass, PixelExtent source, PixelExtent size, Sampling sampling)
-        => source.Equals(size) ? pass : new PixelPass.Filtered(pass, new ImageFilter.Scale(size, sampling));
+    internal static Picture Scaled(Picture pass, PixelExtent source, PixelExtent size, Sampling sampling)
+        => source.Equals(size) ? pass : new Picture.Filtered(pass, new ImageFilter.Scale(size, sampling));
 
     internal static Sampling Sampled(GuideRole role)
         => role.Map(depth: Sampling.Nearest, normal: Sampling.Linear, albedo: Sampling.Linear, objectId: Sampling.Nearest, materialId: Sampling.Nearest);

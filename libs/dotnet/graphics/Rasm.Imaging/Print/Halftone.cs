@@ -45,7 +45,7 @@ public sealed record Halftone(
     [Description("Color of the sheet in place of the stock's own")]
     public Option<Unicolour> Paper { get; init; }
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         PixelExtent canvas = context.Window.Map(static region => region.Extent).IfNone(context.Extent);
         Vector2 origin = context.Window.Map(static region => new Vector2(region.Origin.X, region.Origin.Y)).IfNone(Vector2.Zero);
         ColorEncoding light = ColorMetadata.LinearSrgb.Encoding;
@@ -55,7 +55,7 @@ public sealed record Halftone(
         return from plates in Process.Valid
                from valid in Fault.Unless(float.IsNormal(texel) && texel > 0f && Rounds is >= 1 and <= 32, ImagingReason.Range, (Size, ruling, Rounds))
                let corner = (origin - new Vector2(canvas.Width, canvas.Height) / 2f) * texel
-               select Some<EffectResult>(new PixelPass.Positional(input.Converted(context.Encoding, light),
+               select Some<EffectResult>(new Picture.Positional(input.Converted(context.Encoding, light),
                    new Screening(Paper.Fold(inked, static (held, paper) => held.On(paper)), texel, corner, Rounds)).Converted(light, context.Encoding));
     }
 }

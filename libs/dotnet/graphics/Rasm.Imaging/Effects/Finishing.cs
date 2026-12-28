@@ -15,10 +15,10 @@ namespace Rasm.Imaging.Effects;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record Finishing : ProceduralField {
-    public sealed record Debanding(PixelPass Picture, float Radius, float Threshold, float Dither) : Finishing;
-    public sealed record Antialiasing(PixelPass Picture, Option<PixelPass> Protection, Vector3 Luminance, bool Encoded, float Threshold, int Search) : Finishing;
-    public sealed record EncodeGain(PixelPass Standard, PixelPass Alternate, GainMap Map, Gamut Gamut) : Finishing;
-    public sealed record DecodeGain(PixelPass Standard, PixelPass Gain, GainMap Map, float Weight) : Finishing;
+    public sealed record Debanding(Picture Picture, float Radius, float Threshold, float Dither) : Finishing;
+    public sealed record Antialiasing(Picture Picture, Option<Picture> Protection, Vector3 Luminance, bool Encoded, float Threshold, int Search) : Finishing;
+    public sealed record EncodeGain(Picture Standard, Picture Alternate, GainMap Map, Gamut Gamut) : Finishing;
+    public sealed record DecodeGain(Picture Standard, Picture Gain, GainMap Map, float Weight) : Finishing;
     public sealed record Leak(LightLeak Settings, Vector3 Color, float Time, float Exposure) : Finishing;
 }
 
@@ -36,10 +36,10 @@ public sealed record Deband(
 
     bool IEffect<Deband>.Idle => (float)Radius is 0f && Dither is 0f;
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from valid in Fault.Unless(Threshold is >= 0f and <= 1f && Dither is >= 0f and <= 4f, ImagingReason.Range, (Threshold, Dither))
            let radius = (float)double.Min(Radius.Pixels(context.Extent), int.Max(context.Extent.Width, context.Extent.Height))
-           select Some(context.Picture(new Finishing.Debanding(input, radius, Threshold, Dither)));
+           select Some(context.Replacement(new Finishing.Debanding(input, radius, Threshold, Dither)));
 }
 
 public sealed record EdgeAntialias(
@@ -54,10 +54,10 @@ public sealed record EdgeAntialias(
 
     bool IEffect<EdgeAntialias>.Idle => Protection == Some(Coverage.Whole);
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from valid in Fault.Unless(Threshold is >= 0f and <= 1f && Search is >= 1 and <= byte.MaxValue, ImagingReason.Range, (Threshold, Search))
            from protection in Protection.Traverse(coverage => coverage.Plane(input, context)).As()
-           select Some(context.Picture(new Finishing.Antialiasing(input, protection.Flatten(), context.Working.Luminance, context.Signal is not Transfer.Linear, Threshold, Search)));
+           select Some(context.Replacement(new Finishing.Antialiasing(input, protection.Flatten(), context.Working.Luminance, context.Signal is not Transfer.Linear, Threshold, Search)));
 }
 
 [SmartEnum]
@@ -99,22 +99,22 @@ public sealed record GainMap : IEffect<GainMap>, IDomains<GainMap> {
                 & Vector3.GreaterThanOrEqual(AlternateOffset, Vector3.Zero) & Vector3.IsFinite(AlternateOffset)),
             ImagingReason.Range, this);
 
-    public Fin<PixelPass> Encode(PixelPass standard, PixelPass alternate, Gamut gamut, PixelExtent extent)
-        => Valid.Map(PixelPass (_) => new PixelPass.Generated(extent, new Finishing.EncodeGain(standard, alternate, this, gamut)));
+    public Fin<Picture> Encode(Picture standard, Picture alternate, Gamut gamut, PixelExtent extent)
+        => Valid.Map(Picture (_) => new Picture.Generated(extent, new Finishing.EncodeGain(standard, alternate, this, gamut)));
 
-    public Fin<PixelPass> Decode(PixelPass standard, PixelPass gain, float displayHeadroom, PixelExtent extent)
+    public Fin<Picture> Decode(Picture standard, Picture gain, float displayHeadroom, PixelExtent extent)
         => from valid in Valid
            from headroom in Fault.Unless(displayHeadroom is >= 1f and < float.PositiveInfinity, ImagingReason.Range, displayHeadroom)
            let low = double.Log2(StandardHeadroom)
            let weight = (float)double.Clamp((double.Log2(displayHeadroom) - low) / (double.Log2(AlternateHeadroom) - low), 0d, 1d)
-           select weight is 0f ? standard : new PixelPass.Generated(extent, new Finishing.DecodeGain(standard, gain, this, weight));
+           select weight is 0f ? standard : new Picture.Generated(extent, new Finishing.DecodeGain(standard, gain, this, weight));
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Map.Traverse(path =>
             from map in context.Image(path)
             let headroom = DisplayHeadroom.IfNone(() => (float)(context.Display.Peak.Nits.ToDouble() / DisplayDevice.Srgb.Peak.Nits.ToDouble()))
             let light = context.Decoded(input)
-            from adjusted in Decode(light, PixelPass.Of(map), headroom, context.Extent)
+            from adjusted in Decode(light, Picture.Of(map), headroom, context.Extent)
             select ReferenceEquals(light, adjusted) ? Option<EffectResult>.None
                 : Some<EffectResult>(context.Encoded(adjusted)))
             .As().Map(static result => result.Flatten());
@@ -146,7 +146,7 @@ public sealed record LightLeak([property: Range(0d, double.PositiveInfinity)] fl
 
     public EffectNeeds Needs => Strength > 0f && Openings > 0 && Drift > 0f && Width > 0f ? Clock.Needs : EffectNeeds.None;
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from valid in Fault.Unless(Strength is >= 0f and < float.PositiveInfinity && Progress.ForAll(static at => at is >= 0f and <= 1f)
                    && Peak is >= 0f and <= 65504f && Transmission is >= 0f and <= 1f && Place is >= -4f and <= 4f && Scatter is >= 0f and <= 8f && Width is >= 0f and <= 8f
                    && Distance is >= 0.0001f and <= 8f && Reach is >= 0.0001f and <= 64f && Variation is >= 0f and <= 1f && Drift is >= 0f and <= 8f,

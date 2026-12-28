@@ -26,8 +26,8 @@ public closed record ContourMarks {
     public sealed record Crease(double Angle) : ContourMarks;
 }
 
-public sealed record ContourWidth(VaryingNumber Pixels, Option<(double Meters, Camera Camera)> World, Option<(double Near, PixelPass Taper)> Taper) {
-    public static Fin<ContourWidth> Of(VaryingNumber pixels, Option<double> world, Option<Camera> camera, Option<(double Near, PixelPass Taper)> taper)
+public sealed record ContourWidth(VaryingNumber Pixels, Option<(double Meters, Camera Camera)> World, Option<(double Near, Picture Taper)> Taper) {
+    public static Fin<ContourWidth> Of(VaryingNumber pixels, Option<double> world, Option<Camera> camera, Option<(double Near, Picture Taper)> taper)
         => Fault.Unless(
                 pixels.Value is >= 0f and < float.PositiveInfinity && pixels.Least is >= 0f and < float.PositiveInfinity
                     && world.ForAll(static meters => meters is >= 0d and < double.PositiveInfinity) && taper.ForAll(static held => held.Near is >= 0d and < double.PositiveInfinity),
@@ -39,7 +39,7 @@ public sealed record ContourWidth(VaryingNumber Pixels, Option<(double Meters, C
 }
 
 public sealed record ContourLine(
-    Seq<(ContourMarks Marks, PixelPass Guide)> Sources, float Alignment, ContourWidth Width, SignalLight Color,
+    Seq<(ContourMarks Marks, Picture Guide)> Sources, float Alignment, ContourWidth Width, SignalLight Color,
     float Wobble = 0f, float Breaks = 0f, float Spacing = 0f, int Seed = 0);
 
 [SmartEnum<string>]
@@ -81,16 +81,16 @@ public sealed partial class EdgeOperator {
     private EdgeOperator(string key, Seq<ImageFilter.Correlation> kernels, bool strongest)
         : this(key, kernels, strongest, 1f / kernels.Map(static kernel => kernel.Weights.Sum(static weight => float.Max(weight, 0f))).Max(0f)) { }
 
-    public PixelPass Detected(PixelPass input, EdgeSource source, double sigma, ImageFilter.Canny? canny = null) {
-        PixelPass plane = new PixelPass.Positional(new PixelPass.Positional(input, new PositionalOperation.Unpremultiply()), new PositionalOperation.EdgeSource(source)).Opaque;
+    public Picture Detected(Picture input, EdgeSource source, double sigma, ImageFilter.Canny? canny = null) {
+        Picture plane = new Picture.Positional(new Picture.Positional(input, new PositionalOperation.Unpremultiply()), new PositionalOperation.EdgeSource(source)).Opaque;
         return this == Canny
-            ? new PixelPass.Filtered(plane, canny ?? new ImageFilter.Canny(Sigma: Some((float)sigma)))
+            ? new Picture.Filtered(plane, canny ?? new ImageFilter.Canny(Sigma: Some((float)sigma)))
             : Convolved();
 
-        PixelPass Convolved() {
-            PixelPass field = sigma > 0d ? new PixelPass.Filtered(plane, new ImageFilter.Gaussian(sigma, WrapMode.Clamp)) : plane;
-            PixelPass response = new PixelPass.Filtered(field, new ImageFilter.EdgeResponse(this));
-            return source is EdgeSource.Hue ? new PixelPass.Point(response, s_hueMagnitude) : response;
+        Picture Convolved() {
+            Picture field = sigma > 0d ? new Picture.Filtered(plane, new ImageFilter.Gaussian(sigma, WrapMode.Clamp)) : plane;
+            Picture response = new Picture.Filtered(field, new ImageFilter.EdgeResponse(this));
+            return source is EdgeSource.Hue ? new Picture.Point(response, s_hueMagnitude) : response;
         }
     }
 }

@@ -141,7 +141,7 @@ public sealed class MetalRenderer : IDisposable {
 
     // --- [FRAMES]
 
-    public IO<MPSCommandBuffer> Encode(PixelPass pass, FrameTextures frame, Option<IProgress<double>> progress = default, Seq<PixelPass.Measured> readings = default)
+    public IO<MPSCommandBuffer> Encode(Picture pass, FrameTextures frame, Option<IProgress<double>> progress = default, Seq<Picture.Measured> readings = default)
         => (from buffer in use(Opened(frame.Pace))
             from _ in Encoded(buffer, Some(frame), pass, progress, None, readings.Distinct().Strict())
             select (MPSCommandBuffer)buffer).BracketFail();
@@ -149,7 +149,7 @@ public sealed class MetalRenderer : IDisposable {
     public static IO<Unit> Completed(IMTLCommandBuffer command)
         => IO.liftAsync(environment => CommandStream.SubmitAsync(command, environment.Token)).Bind(static outcome => IO.lift(outcome));
 
-    public static Fin<HashMap<PixelPass.Measured, MeasuredValue>> Measured(MPSCommandBuffer encoded)
+    public static Fin<HashMap<Picture.Measured, MeasuredValue>> Measured(MPSCommandBuffer encoded)
         => encoded switch {
             CommandStream stream => stream.Measured(),
             _ => Fault.Of(MetalReason.Missing, encoded.GetType()),
@@ -175,7 +175,7 @@ public sealed class MetalRenderer : IDisposable {
     }
 
     private IO<IMTLTexture> Encoded(
-        CommandStream buffer, Option<FrameTextures> frame, PixelPass pass, Option<IProgress<double>> progress, Option<FramePixels> supplied, Seq<PixelPass.Measured> readings)
+        CommandStream buffer, Option<FrameTextures> frame, Picture pass, Option<IProgress<double>> progress, Option<FramePixels> supplied, Seq<Picture.Measured> readings)
         => from graph in IO.lift(() => PictureGraph.Lowered(pass, readings, Contents, supplied))
            let identified = frame.IsSome ? graph.Identified() : []
            let bound = identified.Choose(entry =>
@@ -193,7 +193,7 @@ public sealed class MetalRenderer : IDisposable {
            from contents in missing.IsEmpty ? IO.pure(known) : Digested(missing).Map(digests => known + digests)
            from observed in IO.lift(() => buffer.Resources.Observe(contents))
            let nodes = graph.Compiled(contents, buffer.Resources.Found)
-           let operation = JsonNamingPolicy.SnakeCaseLower.ConvertName(frame.IsSome ? nameof(PixelPass.Frame) : nameof(ReadBack))
+           let operation = JsonNamingPolicy.SnakeCaseLower.ConvertName(frame.IsSome ? nameof(Picture.Frame) : nameof(ReadBack))
            from scope in IO.lift(() => {
                buffer.Label = operation;
                CommandScope opened = new(this, buffer, frame, graph, operation, nodes.Count, StartSpan(operation), progress);
@@ -254,18 +254,18 @@ public sealed class MetalRenderer : IDisposable {
 
     // --- [READ_BACKS]
 
-    public static IO<PixelFrame> Rendered(PixelPass pass, FramePixels frame)
+    public static IO<PixelFrame> Rendered(Picture pass, FramePixels frame)
         => Default.Bind(renderer => renderer.ReadBack(pass, frame))
             .Bind(read => IO.lift(Fault.Unless(read.Extent == frame.Extent, MetalReason.Mismatch, (read.Extent, frame.Extent)).Map(_ => read)));
 
-    public static IO<MeasuredValue> Measure(PixelPass pass, Measurement measurement)
-        => Default.Bind(renderer => renderer.Measured(new PixelPass.Measured(pass, measurement)));
+    public static IO<MeasuredValue> Measure(Picture pass, Measurement measurement)
+        => Default.Bind(renderer => renderer.Measured(new Picture.Measured(pass, measurement)));
 
-    private IO<MeasuredValue> Measured(PixelPass.Measured reading)
+    private IO<MeasuredValue> Measured(Picture.Measured reading)
         => Read(reading, None, [reading], static (_, _) => IO.pure(unit),
             (buffer, _) => IO.lift(() => buffer.Measured().Map(values => values[reading])));
 
-    public static IO<ColorTransform> Bake(LutSpace space, int size, Func<PixelPass, PixelPass> chain, Gamut working, ColorEncoding target)
+    public static IO<ColorTransform> Bake(LutSpace space, int size, Func<Picture, Picture> chain, Gamut working, ColorEncoding target)
         => from nodes in IO.lift(Nodes(size))
            from extent in IO.lift(TexturePool.Folded(nodes))
            from renderer in Default
@@ -275,8 +275,8 @@ public sealed class MetalRenderer : IDisposable {
                (int green, int red) = int.DivRem(plane, size);
                return new Vector4(red, green, blue, size - 1) / (size - 1);
            })
-           let lattice = new PixelPass.Point(cube, ColorTransform.Of([space.Back, space.Encoding.To(linear)]))
-           from read in renderer.ReadBack(new PixelPass.Point(chain(lattice), linear.To(target)))
+           let lattice = new Picture.Point(cube, ColorTransform.Of([space.Back, space.Encoding.To(linear)]))
+           from read in renderer.ReadBack(new Picture.Point(chain(lattice), linear.To(target)))
            from table in IO.lift(Lut3D.From(size, Samples(read, nodes), Vector3.Zero, Vector3.One))
            from shaper in space.Into.Steps.IsEmpty ? IO.pure(Seq<ColorTransform>()) : renderer.Shaper(space).Map(static curve => Seq(curve))
            select ColorTransform.Of(shaper.Add(new ColorTransform.Cube(table, LutInterpolation.Tetrahedral)));
@@ -287,21 +287,21 @@ public sealed class MetalRenderer : IDisposable {
         : Fault.Of(MetalReason.Oversize, (size, count));
 
     private IO<ColorTransform> Shaper(LutSpace space)
-        => from bounds in ReadBack(new PixelPass.Point(Ramp(Statistics.Bounds, Vector4.UnitW, Vector4.One), space.Back))
+        => from bounds in ReadBack(new Picture.Point(Ramp(Statistics.Bounds, Vector4.UnitW, Vector4.One), space.Back))
            from extent in IO.lift(TexturePool.Folded(ushort.MaxValue + 1))
            let low = bounds.View.Span[0, 0]
            let high = bounds.View.Span[0, 1]
-           from curve in ReadBack(new PixelPass.Point(Ramp(extent, low, high), space.Into))
+           from curve in ReadBack(new Picture.Point(Ramp(extent, low, high), space.Into))
            from table in IO.lift(Lut1D.From(Samples(curve, extent.Width * extent.Height), low.AsVector3(), high.AsVector3()))
            select (ColorTransform)new ColorTransform.ChannelCurve(table);
 
-    public IO<PixelFrame> ReadBack(PixelPass pass, Option<FramePixels> supplied = default)
+    public IO<PixelFrame> ReadBack(Picture pass, Option<FramePixels> supplied = default)
         => Read(pass, supplied, [], static (stream, root) => stream.Copied(root),
             (_, copy) => IO.lift(() => CommandStream.Framed(copy.Shared, copy.Extent, pass.Content)));
 
-    private IO<T> Read<T, TState>(PixelPass pass, Option<FramePixels> supplied, Seq<PixelPass.Measured> readings,
+    private IO<T> Read<T, TState>(Picture pass, Option<FramePixels> supplied, Seq<Picture.Measured> readings,
         Func<CommandStream, IMTLTexture, IO<TState>> prepare, Func<CommandStream, TState, IO<T>> collect)
-        => (from buffer in use(Opened(supplied.Map(static pixels => pixels.Pace)))
+        => (from buffer in use(Opened())
             from root in Encoded(buffer, None, pass, None, supplied, readings)
             from pending in prepare(buffer, root)
             from done in Completed(buffer)
@@ -325,13 +325,13 @@ public sealed class MetalRenderer : IDisposable {
                 select target,
                 static target => IO.lift(target.Dispose)), _ => IO.lift(ReleaseStream));
 
-    private static PixelPass Ramp(PixelExtent extent, Vector4 low, Vector4 high) {
+    private static Picture Ramp(PixelExtent extent, Vector4 low, Vector4 high) {
         int count = extent.Width * extent.Height;
         return Computed(extent, count, index => Vector4.Lerp(low, high, (float)index / (count - 1)));
     }
 
-    private static unsafe PixelPass Computed(PixelExtent extent, int count, Func<int, Vector4> sample)
-        => PixelPass.Of(new PixelFrame(default, extent, extent, new PixelContent.Values(), block => {
+    private static unsafe Picture Computed(PixelExtent extent, int count, Func<int, Vector4> sample)
+        => Picture.Of(new PixelFrame(default, extent, extent, new PixelContent.Values(), block => {
             block[(4 * count)..].Clear();
             fixed (float* start = block)
                 ParallelHelper.For(0, count, new Placed((Vector4*)start, sample));

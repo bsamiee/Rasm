@@ -49,7 +49,7 @@ public closed record VectorPaint {
     }
 
     [Description("Picture with one pixel to a unit, in the encoding of the view that draws it")]
-    public sealed record Image(PixelPass Picture) : Pattern {
+    public sealed record Image(Picture Picture) : Pattern {
         public WrapMode Across { get; init; } = WrapMode.Black;
         public WrapMode Down { get; init; } = WrapMode.Black;
     }

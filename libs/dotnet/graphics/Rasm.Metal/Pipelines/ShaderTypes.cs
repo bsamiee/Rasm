@@ -191,7 +191,7 @@ public static partial class ShaderTypes {
             },
         };
 
-    internal static metal_varying_parameters Parameters(this VaryingNumber number, Func<PixelPass, metal_table_texture> bind)
+    internal static metal_varying_parameters Parameters(this VaryingNumber number, Func<Picture, metal_table_texture> bind)
         => new() { coverage = number.Coverage.Map(bind).IfNone(default(metal_table_texture)), value = number.Value, least = number.Least };
 
     public static metal_camera_parameters Parameters(this Camera camera) => new() { view_to_world = camera.ViewToWorld, lens = camera.Lens.Parameters() };
@@ -295,7 +295,7 @@ public static partial class ShaderTypes {
 
     internal static partial Mosaic_finish Finish(this Tiling.MosaicSites source);
 
-    internal static metal_distribution_parameters Parameters(this Distribution source, Func<PixelPass, metal_table_texture> bind)
+    internal static metal_distribution_parameters Parameters(this Distribution source, Func<Picture, metal_table_texture> bind)
         => source switch {
             Distribution.Fixed => new metal_distribution_parameters { law = metal_distribution_code.@fixed },
             Distribution.Uniform => new metal_distribution_parameters { law = metal_distribution_code.uniform },
@@ -306,7 +306,7 @@ public static partial class ShaderTypes {
             Distribution.Poisson { Mean: var mean } => new metal_distribution_parameters { law = metal_distribution_code.poisson, location = mean },
             Distribution.MarshallPalmer(var rainfall, var unit) => new metal_distribution_parameters { law = metal_distribution_code.marshall_palmer, location = rainfall, spread = unit },
             Distribution.Tabulated { Shares: var rows } => new metal_distribution_parameters {
-                law = metal_distribution_code.tabulated, table = bind(PixelPass.Table([.. rows.Map(static row => new Vector4(row, 0f, 0f))]).ThrowIfFail()),
+                law = metal_distribution_code.tabulated, table = bind(Picture.Table([.. rows.Map(static row => new Vector4(row, 0f, 0f))]).ThrowIfFail()),
             },
         } with { least = source.Least, most = source.Most.IfNone(float.PositiveInfinity) };
 
@@ -315,7 +315,7 @@ public static partial class ShaderTypes {
     [MapProperty(nameof(ClusterShape.KnotCount), nameof(metal_cluster_parameters.knot_count), Use = nameof(UnsignedCount))]
     private static partial metal_cluster_parameters Parameters(this ClusterShape source);
 
-    internal static metal_scatter_parameters Parameters(this PointScatter source, Func<PixelPass, metal_table_texture> bind) {
+    internal static metal_scatter_parameters Parameters(this PointScatter source, Func<Picture, metal_table_texture> bind) {
         Scatter places = source.Places;
         return new() {
             density = source.Density.Parameters(bind), size = source.Size.Parameters(bind), gain = source.Gain.Parameters(bind), attractor = source.Attractor.Parameters(bind),
@@ -331,7 +331,7 @@ public static partial class ShaderTypes {
         };
     }
 
-    internal static metal_population_parameters Parameters(this PointPopulation source, Func<PixelPass, metal_table_texture> bind)
+    internal static metal_population_parameters Parameters(this PointPopulation source, Func<Picture, metal_table_texture> bind)
         => source.Clusters.Fold(new metal_population_parameters { elements = source.Elements.Parameters(bind) },
             (held, clusters) => held with { clusters = clusters.Places.Parameters(bind), cluster = clusters.Shape.Parameters() });
 

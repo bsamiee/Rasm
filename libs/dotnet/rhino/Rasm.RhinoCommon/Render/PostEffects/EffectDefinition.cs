@@ -6,6 +6,7 @@ using System.Text.Json.Serialization.Metadata;
 using CommunityToolkit.HighPerformance;
 using Metal;
 using Rasm.Editing;
+using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
@@ -110,11 +111,11 @@ public sealed record PipelinePosition(PostEffectType Stage) {
             Some: signal => context with { Signal = signal, DisplayReferred = true },
             None: () => context with { DisplayReferred = Stage is PostEffectType.Late });
 
-    public PixelPass Left(EffectGraph graph)
+    public Picture Left(EffectGraph graph)
         => Applied.Match(
             Some: applied => graph.Root.Converted(graph.Context.Encoding, graph.Context.Encoding with { Transfer = applied }),
             None: () => Pending.Filter(_ => graph.Context.Signal is not Transfer.Linear)
-                .Fold(graph.Root, static PixelPass (root, gamma) => new PixelPass.Point(root, gamma.Decode)));
+                .Fold(graph.Root, static Picture (root, gamma) => new Picture.Point(root, gamma.Decode)));
 }
 
 public sealed record StackDefinition : EffectDefinition<EffectChain> {

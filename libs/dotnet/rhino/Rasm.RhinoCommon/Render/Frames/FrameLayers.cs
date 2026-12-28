@@ -4,6 +4,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Helpers;
+using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
@@ -121,23 +122,23 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
                select (view, position);
     }
 
-    private Fin<(Seq<FramePlane<PixelPass>> Planes, Seq<ExrLayer<PixelPass>> Mattes)> Planes(
+    private Fin<(Seq<FramePlane<Picture>> Planes, Seq<ExrLayer<Picture>> Mattes)> Planes(
         RenderChannel.Standard standard, PixelFrame frame, float meters,
         Seq<(ushort Id, Option<string> Name, Vector3 Color)> owners, Option<Camera> view, Option<Camera> registration) {
         RenderWindow.StandardChannels channel = standard.Channel;
         Option<GuideRole> role = toSeq(GuideRole.Items).Find(guide => guide.Channel == standard);
-        PixelPass plane = role.Fold(PixelPass.Of(frame.Rebased()), (input, guide) => guide.Measured(input, frame.Size, Some(meters)));
-        ExrLayer<PixelPass> layer = role.Map(guide => Naming.Guide(guide, plane, view))
-            .IfNone(() => new ExrLayer<PixelPass>(channel.ToString(), plane, standard.Wireframe ? ExrChannels.Rgba : ExrChannels.V));
-        Seq<FramePlane<PixelPass>> named = new FramePlane<PixelPass>(FramePlaneKind.Sample, layer).Cons(channel is RenderWindow.StandardChannels.DistanceFromCamera
-            ? Seq(new FramePlane<PixelPass>(FramePlaneKind.InverseDepth, Naming.InverseDepth(plane)))
-                + registration.Map(camera => new FramePlane<PixelPass>(FramePlaneKind.Position, Naming.Position(plane, camera))).ToSeq()
+        Picture plane = role.Fold(Picture.Of(frame.Rebased()), (input, guide) => guide.Measured(input, frame.Size, Some(meters)));
+        ExrLayer<Picture> layer = role.Map(guide => Naming.Guide(guide, plane, view))
+            .IfNone(() => new ExrLayer<Picture>(channel.ToString(), plane, standard.Wireframe ? ExrChannels.Rgba : ExrChannels.V));
+        Seq<FramePlane<Picture>> named = new FramePlane<Picture>(FramePlaneKind.Sample, layer).Cons(channel is RenderWindow.StandardChannels.DistanceFromCamera
+            ? Seq(new FramePlane<Picture>(FramePlaneKind.InverseDepth, Naming.InverseDepth(plane)))
+                + registration.Map(camera => new FramePlane<Picture>(FramePlaneKind.Position, Naming.Position(plane, camera))).ToSeq()
             : []);
         return role.Traverse(guide => Naming.Mattes(guide, plane, owners)).As().Map(mattes => (named, mattes.IfNone([])));
     }
 
-    private IO<ExrLayer<PixelFrame>> Rendered(ExrLayer<PixelPass> layer, PixelFrame registered)
-        => (layer.Pixels is PixelPass.Image
+    private IO<ExrLayer<PixelFrame>> Rendered(ExrLayer<Picture> layer, PixelFrame registered)
+        => (layer.Pixels is Picture.Image
                 ? IO.pure(registered)
                 : MetalRenderer.Rendered(layer.Pixels, registered.Size).Map(rendered => new PixelFrame(registered.Origin, registered.Size, registered.Extent,
                     rendered.Content.Encoded(new ColorEncoding(Working, new Transfer.Linear())), block => rendered.Block.CopyTo(block))))

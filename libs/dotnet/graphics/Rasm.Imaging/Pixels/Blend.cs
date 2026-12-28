@@ -23,7 +23,7 @@ public closed record MaskKey {
     public sealed record Clipping(LevelRange Levels) : MaskKey;
 }
 
-public sealed record Mask(MaskOperation Operation, MaskKey Key, Option<PixelPass> Matte, bool Inverted);
+public sealed record Mask(MaskOperation Operation, MaskKey Key, Option<Picture> Matte, bool Inverted);
 
 public closed record BlendingSpace(Gamut Working) {
     public sealed record SceneLinear(Gamut Working) : BlendingSpace(Working) {
@@ -79,15 +79,15 @@ public sealed partial class BlendingMode {
 
     private BlendingMode(string key, ReadOnlySpan<byte> blendModeKey) : this(key, BinaryPrimitives.ReadUInt32BigEndian(blendModeKey)) { }
 
-    public PixelPass.Composited Composite(
-        PixelPass backdrop, PixelPass layer, float opacity, Seq<Mask> masks, AlphaComposition alpha = AlphaComposition.SrcOver, Option<BlendingSpace> space = default,
-        Option<PixelPass> transmission = default, uint seed = 0u)
+    public Picture.Composited Composite(
+        Picture backdrop, Picture layer, float opacity, Seq<Mask> masks, AlphaComposition alpha = AlphaComposition.SrcOver, Option<BlendingSpace> space = default,
+        Option<Picture> transmission = default, uint seed = 0u)
         => new(backdrop, layer, this, opacity, masks, alpha, space.IfNone(BlendingSpace.Scene)) { Transmission = transmission, Seed = seed };
 
-    public PixelPass Layered(PixelPass input, PixelPass layer, float opacity, Seq<Mask> masks, Option<BlendingSpace> space = default)
+    public Picture Layered(Picture input, Picture layer, float opacity, Seq<Mask> masks, Option<BlendingSpace> space = default)
         => opacity is 0f ? input : Composite(input, layer, opacity, masks, this == Add ? AlphaComposition.Light : AlphaComposition.SrcOver, space);
 
-    public Option<PixelPass> Mixed(PixelPass input, PixelPass stage, float mix, Seq<Mask> masks, Option<BlendingSpace> space = default) {
+    public Option<Picture> Mixed(Picture input, Picture stage, float mix, Seq<Mask> masks, Option<BlendingSpace> space = default) {
         Seq<Mask> keyed = masks.Map(mask => mask.Matte.IsSome ? mask : mask with { Matte = Some(input) }).Strict();
         return (mix, this == Normal, masks.IsEmpty) switch {
             (0f, _, _) => None,

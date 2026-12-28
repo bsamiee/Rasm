@@ -19,7 +19,7 @@ namespace Rasm.Imaging.Procedural;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record VaryingNumber(float Value, float Least = 0f, Option<PixelPass> Coverage = default) {
+public sealed record VaryingNumber(float Value, float Least = 0f, Option<Picture> Coverage = default) {
     public bool IsVarying => Coverage.IsSome && Value is not 0f && Least is not 1f;
 
     public float Magnitude => float.Abs(IsVarying ? float.MaxMagnitude(Value, Value * Least) : Value);
@@ -44,7 +44,7 @@ public closed record ProceduralField {
 
     public sealed record Normals(HashSeed Seed, Option<int> Lines) : ProceduralField;
 
-    public sealed record Tiled(PixelPass Tile, Matrix3x2 Frame, Option<HashSeed> Seed) : ProceduralField;
+    public sealed record Tiled(Picture Tile, Matrix3x2 Frame, Option<HashSeed> Seed) : ProceduralField;
 
     public sealed record Spectral(double Exponent, double Scale, double Density, HashSeed Seed) : ProceduralField;
 
@@ -66,9 +66,9 @@ public closed record ProceduralField {
 
     // --- [GUIDES]
 
-    public sealed record DepthMeters(PixelPass Distances, float Meters) : ProceduralField;
+    public sealed record DepthMeters(Picture Distances, float Meters) : ProceduralField;
 
-    public sealed record UnitNormals(PixelPass Sums) : ProceduralField;
+    public sealed record UnitNormals(Picture Sums) : ProceduralField;
 
     // --- [ATMOSPHERE]
 
@@ -76,22 +76,22 @@ public closed record ProceduralField {
 
     public sealed record ClearSky(shader_sky_air Air, Camera Camera, float Limb) : ProceduralField;
 
-    public sealed record CloudDeck(metal_cloud_layer Clouds, shader_sky_air Air, Camera Camera, PixelPass Depth, int Cells) : ProceduralField;
+    public sealed record CloudDeck(metal_cloud_layer Clouds, shader_sky_air Air, Camera Camera, Picture Depth, int Cells) : ProceduralField;
 
-    public sealed record AirLayer(shader_sky_air Air, Option<metal_cloud_layer> Clouds, Camera Camera, PixelPass Depth, int Cells) : ProceduralField;
+    public sealed record AirLayer(shader_sky_air Air, Option<metal_cloud_layer> Clouds, Camera Camera, Picture Depth, int Cells) : ProceduralField;
 
-    public sealed record Slice(PixelPass Table, int Index) : ProceduralField;
+    public sealed record Slice(Picture Table, int Index) : ProceduralField;
 
-    public sealed record SkyProfile(PixelPass Input, float Band = 0.14f) : ProceduralField;
+    public sealed record SkyProfile(Picture Input, float Band = 0.14f) : ProceduralField;
 
-    public sealed record SkyKey(PixelPass Input, PixelPass Profile, float ReachRetention = 0.8f) : ProceduralField;
+    public sealed record SkyKey(Picture Input, Picture Profile, float ReachRetention = 0.8f) : ProceduralField;
 
-    public sealed record LevelKey(PixelPass Input, EdgeSource Channel, LevelRange Levels, float Softness) : ProceduralField;
+    public sealed record LevelKey(Picture Input, EdgeSource Channel, LevelRange Levels, float Softness) : ProceduralField;
 
-    public sealed record GeometryKey(PixelPass Guide, float Low, float High, Option<Vector3> Axis = default, Option<PixelPass> Depth = default) : ProceduralField;
+    public sealed record GeometryKey(Picture Guide, float Low, float High, Option<Vector3> Axis = default, Option<Picture> Depth = default) : ProceduralField;
 
     public sealed record Peaks(
-        PixelPass Input, PixelPass Finest, PixelPass Fine, PixelPass Coarse, PixelPass Coarsest, PixelPass Brightest, float Stops, float Within, Gamut Working) : ProceduralField;
+        Picture Input, Picture Finest, Picture Fine, Picture Coarse, Picture Coarsest, Picture Brightest, float Stops, float Within, Gamut Working) : ProceduralField;
 
     // --- [OPTICS]
 
@@ -107,17 +107,17 @@ public closed record ProceduralField {
     // --- [ATMOSPHERE]
 
     public sealed record Fog(
-        Projection Lens, PixelPass Depth, RampTable Colors, ColorEncoding Encoding, NoiseSource Source, float Variation, double Time, Matrix3x2 Frame,
+        Projection Lens, Picture Depth, RampTable Colors, ColorEncoding Encoding, NoiseSource Source, float Variation, double Time, Matrix3x2 Frame,
         HashSeed Seed, Extinction Extinction, VaryingNumber Density, float Falloff, Vector3 Up, Vector3 Sun, float Glow, float Forward)
         : ProceduralField;
 
     public sealed record Starfield(
-        Effects.Atmosphere.Starfield Settings, PointPopulation Stars, RampTable StarColors, Option<PixelPass> Instrument, RampTable NebulaColors,
-        Option<PixelPass> NebulaMask, Option<PixelPass> DustMask, ColorEncoding Encoding, Matrix3x2 Frame, Matrix3x2 Shares) : ProceduralField;
+        Effects.Atmosphere.Starfield Settings, PointPopulation Stars, RampTable StarColors, Option<Picture> Instrument, RampTable NebulaColors,
+        Option<Picture> NebulaMask, Option<Picture> DustMask, ColorEncoding Encoding, Matrix3x2 Frame, Matrix3x2 Shares) : ProceduralField;
 
     public sealed record InstrumentSpread(StarInstrument Instrument) : ProceduralField;
 
-    public sealed record InstrumentReach(PixelPass Instrument) : ProceduralField;
+    public sealed record InstrumentReach(Picture Instrument) : ProceduralField;
 
     // --- [LIGHTS]
 
@@ -133,7 +133,7 @@ public closed record ProceduralField {
     }
 
     public sealed record Flare(
-        LightAnchor Anchor, Option<PixelPass> Occluders,
+        LightAnchor Anchor, Option<Picture> Occluders,
         Option<(RampTable Colors, float Stops)> Hotspot, float HotspotSize, float HotspotBand,
         Option<(RampTable Colors, float Stops)> Starburst, float StarburstLength, NoiseBasis Streaks, float StarburstDensity, float StarburstSharpness, float Shimmer,
         Option<(RampTable Colors, float Stops)> Bar, float BarLength, float BarThickness, Angle BarAngle, float BarFalloff,
@@ -145,7 +145,7 @@ public closed record ProceduralField {
     }
 
     public sealed record Rays(
-        LightAnchor Anchor, PixelPass Light, Option<PixelPass> Occluders, Unicolour Tint, ColorEncoding Encoding, float Reach, float Jitter,
+        LightAnchor Anchor, Picture Light, Option<Picture> Occluders, Unicolour Tint, ColorEncoding Encoding, float Reach, float Jitter,
         float Falloff, int Samples, float Strength, HashSeed Seed) : ProceduralField;
 
     // --- [PARTICLES]
@@ -165,7 +165,7 @@ public closed record ProceduralField {
     public sealed record Particles(
         PointScatter Elements, float Softness, Vector2 Velocity, NoiseBasis Wind, float Eddy, float Evolution, float Depth, float DepthVariation, float FocusPlane,
         Iris Aperture, float Fringe, double Shutter, float Fade, bool Covering, RampTable Colors, RampTable Coating, RampTable Glow, float Incandescence,
-        float Twinkle, float TwinkleRate, float Turbulence, float Defocus, Option<float> Radiance, float Cooling, float Haze, Option<(PixelPass Depth, float Nearest)> Scene,
+        float Twinkle, float TwinkleRate, float Turbulence, float Defocus, Option<float> Radiance, float Cooling, float Haze, Option<(Picture Depth, float Nearest)> Scene,
         GaussLegendreRule Integration, ColorEncoding Encoding, Vector4 Emitter, float Launch, float Rim, float CatEye, float DropRange, float Gravity = 0f) : ProceduralField {
 
         public double Focal => double.Pow(Depth, -(double)FocusPlane);
@@ -247,7 +247,7 @@ public closed record ProceduralField {
 
     public sealed record CornerColors(Unicolour TopLeft, Unicolour TopRight, Unicolour BottomRight, Unicolour BottomLeft, float Ease, ColorEncoding Encoding) : ProceduralField;
 
-    public sealed record ColorFieldLayer(PixelPass Points, float Falloff, float Grain, float Hue, HashSeed Seed) : ProceduralField;
+    public sealed record ColorFieldLayer(Picture Points, float Falloff, float Grain, float Hue, HashSeed Seed) : ProceduralField;
 
     public sealed record Grid(GridPattern Pattern, BrickPattern Lattice, Matrix3x2 Frame, Unicolour Line, Unicolour Cell,
         Unicolour Alternate, ColorEncoding Encoding, HashSeed Seed, float ColorSpread) : ProceduralField;
@@ -259,7 +259,7 @@ public closed record ProceduralField {
     public sealed record Focus(DistanceField Region, Matrix3x2 Frame, float Feather, int Power, float Cap) : ProceduralField;
 
     public sealed record ShapeLayer(
-        PixelPass Distances, Matrix3x2 Frame, Unicolour Outline, Option<Unicolour> Fill, ColorEncoding Encoding, float Band,
+        Picture Distances, Matrix3x2 Frame, Unicolour Outline, Option<Unicolour> Fill, ColorEncoding Encoding, float Band,
         float OutlineOffset, float OutlineWidth, float Roughness, bool Inverted,
         HashSeed Seed, float RoughnessFrequency, NoiseBasis EdgeNoise) : ProceduralField;
 
@@ -275,7 +275,7 @@ public closed record ProceduralField {
 
     // --- [VIDEO]
 
-    public sealed record DamagedSignal(PixelPass Codes, PointScatter Blocks, float Aspect, float Band, float Strip, WrapMode Wrap, Vector3 Luminance) : ProceduralField {
+    public sealed record DamagedSignal(Picture Codes, PointScatter Blocks, float Aspect, float Band, float Strip, WrapMode Wrap, Vector3 Luminance) : ProceduralField {
         public Vector2 Shift { get; init; }
         public Vector2 Freeze { get; init; }
         public Vector2 Heading { get; init; } = Vector2.UnitX;
@@ -294,13 +294,13 @@ public closed record ProceduralField {
         public float Stops { get; init; }
     }
 
-    public sealed record VideoReception(PixelPass Picture, Video_path Path, int Copies) : ProceduralField {
-        public Option<PixelPass> Following { get; init; }
+    public sealed record VideoReception(Picture Picture, Video_path Path, int Copies) : ProceduralField {
+        public Option<Picture> Following { get; init; }
     }
 
-    public sealed record DisplayResponse(PixelPass Picture, Display_response Response = default, Option<PixelPass> Prior = default) : ProceduralField;
+    public sealed record DisplayResponse(Picture Picture, Display_response Response = default, Option<Picture> Prior = default) : ProceduralField;
 
-    public sealed record DisplayFace(PixelPass Picture, DisplayMachine Machine, Display_view View, Option<PixelPass> Prior = default) : ProceduralField;
+    public sealed record DisplayFace(Picture Picture, DisplayMachine Machine, Display_view View, Option<Picture> Prior = default) : ProceduralField;
 }
 
 [SmartEnum]

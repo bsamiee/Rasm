@@ -34,7 +34,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
     private readonly GpuPace _pace;
     private readonly List<Func<Fin<Unit>>> _completions = [];
     private readonly List<(IMTLCommandBuffer Buffer, TaskCompletionSource<Fin<Unit>> Completion)> _segments = [];
-    private readonly Dictionary<NativeHandle, (Seq<PixelPass.Measured> Readings, IMTLBuffer Shared, Either<Scope.Histogram, PixelExtent> Layout)> _readings = [];
+    private readonly Dictionary<NativeHandle, (Seq<Picture.Measured> Readings, IMTLBuffer Shared, Either<Scope.Histogram, PixelExtent> Layout)> _readings = [];
     private readonly TaskCompletionSource<Fin<Unit>> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly System.Collections.Generic.HashSet<(IMTLResource Resource, bool Written)[]> _touched = [];
     private IMTLComputeCommandEncoder? _dispatching;
@@ -140,8 +140,8 @@ internal sealed class CommandStream : MPSCommandBuffer {
                 return buffer;
             }).BracketFail();
 
-    internal IO<Unit> Reading(PixelPass.Measured reading, MPSImage source)
-        => IO.lift(() => source.Handle).Bind(handle => _readings.TryGetValue(handle, out (Seq<PixelPass.Measured> Readings, IMTLBuffer Shared, Either<Scope.Histogram, PixelExtent> Layout) held)
+    internal IO<Unit> Reading(Picture.Measured reading, MPSImage source)
+        => IO.lift(() => source.Handle).Bind(handle => _readings.TryGetValue(handle, out (Seq<Picture.Measured> Readings, IMTLBuffer Shared, Either<Scope.Histogram, PixelExtent> Layout) held)
             ? IO.lift(() => ignore(_readings[handle] = held with { Readings = held.Readings.Add(reading) }))
             : Copied(source.Texture).Map(copy => ignore(_readings[handle] = ([reading], copy.Shared, copy.Extent))).BracketFail());
 
@@ -154,11 +154,11 @@ internal sealed class CommandStream : MPSCommandBuffer {
            from copied in Blit(blit => blit.CopyFromTexture(source, 0, 0, default, new MTLSize(extent.Width, extent.Height, 1), shared, 0, row, 0))
            select (shared, extent);
 
-    internal Fin<HashMap<PixelPass.Measured, MeasuredValue>> Measured()
+    internal Fin<HashMap<Picture.Measured, MeasuredValue>> Measured()
         => Outcome(this).Bind(_ => toSeq(_readings.Values).Filter(static held => !held.Readings.IsEmpty).Traverse(static held => Read(held.Readings, held.Shared, held.Layout))
             .As().Map(static values => toHashMap(values.Flatten())));
 
-    private static Fin<Seq<(PixelPass.Measured, MeasuredValue)>> Read(Seq<PixelPass.Measured> readings, IMTLBuffer buffer, Either<Scope.Histogram, PixelExtent> layout)
+    private static Fin<Seq<(Picture.Measured, MeasuredValue)>> Read(Seq<Picture.Measured> readings, IMTLBuffer buffer, Either<Scope.Histogram, PixelExtent> layout)
         => layout.Match(
             Left: histogram => {
                 MeasuredValue value = Statistics.Histogram(buffer, histogram);

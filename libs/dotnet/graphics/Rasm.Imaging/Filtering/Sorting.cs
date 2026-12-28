@@ -3,7 +3,6 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Grade;
-using Rasm.Imaging.Pixels;
 
 namespace Rasm.Imaging.Filtering;
 
@@ -26,7 +25,7 @@ public sealed partial class SortDirection {
     public bool Descending { get; }
     public bool Transposed { get; }
 
-    public PixelPass Sorted(PixelPass input, SortMetric metric, GradingStyle style, Gamut working, float low, float high, float jitter = 0f, int seed = 0)
+    public Picture Sorted(Picture input, SortMetric metric, GradingStyle style, Gamut working, float low, float high, float jitter = 0f, int seed = 0)
         => new SortOrder.Spans(metric, this, style, working, low, high, jitter, seed).Pass(input);
 }
 
@@ -34,12 +33,12 @@ public closed record SortOrder {
     public sealed record Spans(SortMetric Metric, SortDirection Direction, GradingStyle Style, Gamut Working, float Low, float High, float Jitter = 0f, int Seed = 0) : SortOrder {
         private static readonly ImageFilter.Transpose s_transpose = new();
 
-        public PixelPass Pass(PixelPass input)
+        public Picture Pass(Picture input)
             => Direction.Transposed
-                ? new PixelPass.Filtered(
-                    new PixelPass.Sorted(new PixelPass.Filtered(input, s_transpose), this with { Direction = Direction.Descending ? SortDirection.Left : SortDirection.Right }),
+                ? new Picture.Filtered(
+                    new Picture.Sorted(new Picture.Filtered(input, s_transpose), this with { Direction = Direction.Descending ? SortDirection.Left : SortDirection.Right }),
                     s_transpose)
-                : new PixelPass.Sorted(input, this);
+                : new Picture.Sorted(input, this);
     }
 
     public sealed record Keyed : SortOrder {

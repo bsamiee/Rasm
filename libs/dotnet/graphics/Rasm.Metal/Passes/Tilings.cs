@@ -1,3 +1,4 @@
+using Rasm.Imaging;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Print;
@@ -39,10 +40,10 @@ internal static class Tilings {
                         return (float)(face.MaximumAdvancement.Width / (face.Ascender - face.Descender + face.Leading));
                     }))
                 from means in Tiling.CellMeans.Fit(tiles.Input, extent, tiles.Atlas.Cell * aspect, tiles.Atlas.Cell)
-                let atlas = new PixelPass.Generated(tiles.Atlas.Extent, tiles.Atlas)
+                let atlas = new Picture.Generated(tiles.Atlas.Extent, tiles.Atlas)
                 from atlasMeans in Tiling.CellMeans.Fit(atlas, atlas.Extent, tiles.Atlas.Side, tiles.Atlas.Side)
                 from ranks in PixelExtent.Validated(tiles.Atlas.Elements.Count, 1)
-                let alignment = new PixelPass.Kernel(new PixelKernel<Glyph_alignment>(new Glyph_alignment {
+                let alignment = new Picture.Kernel(new PixelKernel<Glyph_alignment>(new Glyph_alignment {
                     luminance = tiles.Encoding.Gamut.Luminance, follow = tiles.FollowEdges,
                 }), [means], means.Extent)
                 select (Work)Dispatch(
@@ -53,7 +54,7 @@ internal static class Tilings {
                         seed = tiles.Seed.Parameters(), alignment = tiles.FollowEdges > 0f ? bind(alignment) : default,
                     },
                     [
-                        tiles.Input, atlas, means, new PixelPass.Sorted(new PixelPass.Kernel(Unary("glyph_inks"), [atlasMeans], ranks), s_byInk),
+                        tiles.Input, atlas, means, new Picture.Sorted(new Picture.Kernel(Unary("glyph_inks"), [atlasMeans], ranks), s_byInk),
                         ColorKernels.Table(tiles.Encoding, tiles.Text, tiles.Background),
                     ]),
             Tiling.Glyphs glyphs => Fault.Unless(extent == glyphs.Extent, MetalReason.Mismatch, (extent, glyphs.Extent))
@@ -69,10 +70,10 @@ internal static class Tilings {
             NoiseBasis.Voronoi { Noise: { Smoothness: 0f, Octaves.Detail: 0f } sites }
                 when mosaic.Pitch >= 1f && sites.Dimensions == NoiseDimensions.Two && sites.Feature == VoronoiFeature.F1 => SiteMeans(sites),
             NoiseBasis.Perlin or NoiseBasis.Voronoi or NoiseBasis.Gabor or NoiseBasis.Magic or NoiseBasis.Wave or NoiseBasis.White or NoiseBasis.Shard =>
-                Tiling.CellMeans.Fit(mosaic.Input, extent, mosaic.Pitch, mosaic.Pitch).Map(static mean => (Mean: (PixelPass)mean, Search: 1L)),
+                Tiling.CellMeans.Fit(mosaic.Input, extent, mosaic.Pitch, mosaic.Pitch).Map(static mean => (Mean: (Picture)mean, Search: 1L)),
         }).Map<Work>(averages => Dispatch(parameters, [mosaic.Input, averages.Mean, ColorKernels.Table(mosaic.Encoding, mosaic.GroutColor)], averages.Search));
 
-        Fin<(PixelPass Mean, long Search)> SiteMeans(VoronoiNoise sites) {
+        Fin<(Picture Mean, long Search)> SiteMeans(VoronoiNoise sites) {
             double reach = sites.NearestSiteReach;
             int margin = (int)double.Ceiling(reach + sites.Randomness) + 1;
             long searchSide = (long)double.Ceiling(2d * reach + sites.Randomness) + 1L;
@@ -81,7 +82,7 @@ internal static class Tilings {
             return from grid in PixelExtent.Validated(Count(extent.Width), Count(extent.Height))
                    from fine in Tiling.CellMeans.Fit(mosaic.Input, extent, finePitch, finePitch)
                    let samples = Samples(fine.Extent.Width, extent.Width) * Samples(fine.Extent.Height, extent.Height)
-                   select ((PixelPass)new PixelPass.Kernel(new PixelKernel<Mosaic_sites>(parameters) with { Entry = "mosaic_site_means", Taps = samples * (4L + search) },
+                   select ((Picture)new Picture.Kernel(new PixelKernel<Mosaic_sites>(parameters) with { Entry = "mosaic_site_means", Taps = samples * (4L + search) },
                        [mosaic.Input, fine.Extent == extent ? mosaic.Input : fine], grid), 3L + search);
 
             int Count(int pixels) => (int)float.Ceiling(1f / (mosaic.Pitch / pixels)) + 2 * margin;

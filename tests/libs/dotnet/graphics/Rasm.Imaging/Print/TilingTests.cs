@@ -13,7 +13,7 @@ public sealed class TilingTests {
     [InlineData(-1d)]
     [InlineData(double.NegativeInfinity)]
     public void CellMeansRefusesAnUndefinedOrNegativePitch(double pitch)
-        => _ = Expect.FailedReason(Tiling.CellMeans.Fit(new PixelPass.Frame(), PixelExtent.Validated(8, 4).ThrowIfFail(), pitch, 1d), ImagingReason.Range);
+        => _ = Expect.FailedReason(Tiling.CellMeans.Fit(new Picture.Frame(), PixelExtent.Validated(8, 4).ThrowIfFail(), pitch, 1d), ImagingReason.Range);
 
     [Theory]
     [InlineData(double.PositiveInfinity, 1)]
@@ -22,5 +22,5 @@ public sealed class TilingTests {
     [InlineData(16d, 1)]
     public void CellMeansRoundsPixelsPerPitchIntoTheFrame(double pitch, int across)
         => Assert.Equal(PixelExtent.Validated(across, 4).ThrowIfFail(),
-            Tiling.CellMeans.Fit(new PixelPass.Frame(), PixelExtent.Validated(8, 4).ThrowIfFail(), pitch, 1d).ThrowIfFail().Extent);
+            Tiling.CellMeans.Fit(new Picture.Frame(), PixelExtent.Validated(8, 4).ThrowIfFail(), pitch, 1d).ThrowIfFail().Extent);
 }

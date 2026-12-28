@@ -26,13 +26,13 @@ public sealed record CodecDamage(
     [Description("Line count the picture is coded at, its width kept to aspect")]
     public Option<ScanLines> Coded { get; init; }
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => VideoStandard.Transmitted(input, context, light =>
                 (Coded.Traverse(lines => PixelExtent.Validated(
                         int.CreateSaturating(double.Max(1d, double.Round(context.Extent.Width * (double)lines / context.Extent.Height, MidpointRounding.ToEven))), lines)).As(),
                     RasterCodec.Jpeg.Validated(Quality, ColorType),
                     Fault.Unless(Generations >= 0, ImagingReason.Range, Generations))
-                .Apply(PixelPass (size, codec, _) => new PixelPass.Quantized(light, new QuantizationScheme.Jpeg(codec, Generations, size, VideoStandard.Encoding(context)) { Shown = Some(context.Extent) }))
+                .Apply(Picture (size, codec, _) => new Picture.Quantized(light, new QuantizationScheme.Jpeg(codec, Generations, size, VideoStandard.Encoding(context)) { Shown = Some(context.Extent) }))
                 .As())
             .Map(static coded => Some<EffectResult>(coded));
 }

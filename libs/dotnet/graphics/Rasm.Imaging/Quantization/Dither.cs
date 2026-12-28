@@ -31,7 +31,7 @@ public closed record ThresholdMap {
         public static Mask Default { get; } = new(PixelExtent.Validated(64, 64).ThrowIfFail(), new ProceduralField.NoiseMask());
     }
     public sealed record Mask(PixelExtent Extent, ProceduralField.NoiseMask Noise) : ThresholdMap {
-        public PixelPass Values => new PixelPass.Generated(Extent, Noise with { Domain = Noise_mask_domain_code.uniform });
+        public Picture Values => new Picture.Generated(Extent, Noise with { Domain = Noise_mask_domain_code.uniform });
     }
 
     public static ThresholdMap Bayer8 { get; } = Bayer(8).ThrowIfFail();

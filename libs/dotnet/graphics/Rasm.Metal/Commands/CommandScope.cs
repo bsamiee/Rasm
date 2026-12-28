@@ -4,6 +4,7 @@ using System.Drawing;
 using Foundation;
 using Metal;
 using MetalPerformanceShaders;
+using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Frames;
@@ -52,7 +53,7 @@ internal sealed class CommandScope {
 
     // --- [IMAGES]
 
-    internal IO<MPSImage> Image(PixelPass pass)
+    internal IO<MPSImage> Image(Picture pass)
         => IO.lift(() => _graph.Digest(pass).Bind(digest => _encoded.TryGetValue(digest, out MPSImage? image) ? Fin.Succ(image) : Fault.Of(MetalReason.Missing,
             KernelPrograms.Named(pass))));
 
@@ -106,7 +107,7 @@ internal sealed class CommandScope {
 
     // --- [NODES]
 
-    internal IO<MPSImage> Encoded(Seq<Node> nodes, PixelPass root)
+    internal IO<MPSImage> Encoded(Seq<Node> nodes, Picture root)
         => IO.lift(() => _graph.Digest(root).Map(digest => ignore(_published = _frame
                 .Filter(textures => textures.Region.IsNone && !nodes.Exists(node => node.Inputs.Exists(input => input == digest)) && textures.Writable(Renderer.Device))
                 .Map(textures => (digest, textures.Write)))))
@@ -183,7 +184,7 @@ internal sealed class CommandScope {
                 : IO.lift(() => Stream.Resources.Texture(shape.Extent, shape.Channels, node.Work.Target)).Bind(Wrap))
             .Bind(destination => encode(destination).Map(_ => destination));
 
-    internal IO<MPSImage> Transform(Node node, PixelPass input, Func<PixelExtent, Fin<PixelExtent>> sized, Func<MPSImage, MPSImage, IO<Unit>> encode)
+    internal IO<MPSImage> Transform(Node node, Picture input, Func<PixelExtent, Fin<PixelExtent>> sized, Func<MPSImage, MPSImage, IO<Unit>> encode)
         => from source in Image(input)
            from extent in IO.lift(source.Dimensions)
            from size in IO.lift(sized(extent))
@@ -226,7 +227,7 @@ internal sealed class CommandScope {
 
     private IO<MPSImage> Bound(Work.Supplied work)
         => IO.lift(_frame.Bind(textures => textures.Bound(work)).ToFin(Fault.Of(MetalReason.Missing,
-            work.Role.Match<object>(Some: static role => role, None: static () => nameof(PixelPass.Frame))))).Bind(found => Wrap(found.Texture));
+            work.Role.Match<object>(Some: static role => role, None: static () => nameof(Picture.Frame))))).Bind(found => Wrap(found.Texture));
 
     private IO<IMTLTexture> Content(TextureKey key, IO<IMTLTexture> made)
         => IO.lift(() => Stream.Resources.Found(key)).Bind(found => found.Match(Some: static texture => IO.pure(texture), None: () => made.Map(texture =>
@@ -245,7 +246,7 @@ internal sealed class CommandScope {
 
     private IO<MPSImage> Handle(TextureBinding source)
         => source switch {
-            PixelPass pass => Image(pass),
+            Picture pass => Image(pass),
             MPSImage image => IO.pure(image),
             Fin<PixelTable> table => IO.lift(table).Bind(Table),
             Lut3D lattice => Table(lattice, TexturePool.Digest(lattice), Renderer.Textures.Uploaded),

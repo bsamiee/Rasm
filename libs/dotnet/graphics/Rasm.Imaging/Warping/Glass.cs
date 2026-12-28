@@ -42,7 +42,7 @@ public sealed record Glass(
             ? rain.Fall is 0f ? rain.Elements.Timed(Clock) : rain.Elements.Needs + Clock.Needs
             : EffectNeeds.None;
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Texture switch {
             GlassSurface.Raindrops { Elements.IsEmpty: true } => Option<EffectResult>.None,
             not GlassSurface.Raindrops when Strength is 0f && Blur.IsNone => Option<EffectResult>.None,
@@ -65,10 +65,10 @@ public sealed record Glass(
                     0d => input,
                     var radius => Aperture.Match(
                         Some: iris => Bokeh.Uniform(input, context.Extent, new BokehShape(iris), new VaryingNumber((float)radius), Sampler.Across),
-                        None: () => new PixelPass.Filtered(input, new ImageFilter.Gaussian(radius, Sampler.Across))),
+                        None: () => new Picture.Filtered(input, new ImageFilter.Gaussian(radius, Sampler.Across))),
                 }
                 select Some<EffectResult>(new EffectResult.Movement(new CoordinateMap.Gradient(
-                    sigma > 0d ? new PixelPass.Filtered(surface, new ImageFilter.Gaussian(sigma, WrapMode.Clamp)) : surface,
+                    sigma > 0d ? new Picture.Filtered(surface, new ImageFilter.Gaussian(sigma, WrapMode.Clamp)) : surface,
                     gain, Sampler) {
                     Plane = Some(surface), Light = Some(light), Refraction = 1f - 1f / RefractiveIndex, Dispersion = Dispersion,
                 })),

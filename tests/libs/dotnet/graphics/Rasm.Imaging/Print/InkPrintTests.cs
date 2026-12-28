@@ -37,5 +37,5 @@ public sealed class InkPrintTests {
 
     private static float Texel(InkPrint print, EffectContext context) => Printed(print, context).TexelSize;
 
-    private static PrintedSheet Printed(InkPrint print, EffectContext context) => print.Printed(new PixelPass.Frame(), context).ThrowIfFail();
+    private static PrintedSheet Printed(InkPrint print, EffectContext context) => print.Printed(new Picture.Frame(), context).ThrowIfFail();
 }

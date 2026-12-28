@@ -58,7 +58,7 @@ public sealed record FilmLaboratory {
 
 public closed record FilmExposureSource {
     public sealed record Scene : FilmExposureSource;
-    public sealed record SceneWithLeak(PixelPass IntegratedLayerLeak) : FilmExposureSource;
+    public sealed record SceneWithLeak(Picture IntegratedLayerLeak) : FilmExposureSource;
     public sealed record IntegratedLayers : FilmExposureSource;
 }
 
@@ -104,12 +104,12 @@ public sealed record FilmProcess([property: Description("Stock in the camera")] 
     public Fin<ViewTransform> Developed()
         => Table(Gamut.StandardRgb).Map(static table => new ViewTransform(ColorMetadata.LinearSrgb.Encoding, [new ColorTransform.Film(table)], ColorMetadata.LinearSrgb.Encoding));
 
-    public Fin<PixelPass> Developed(PixelPass photograph, PixelExtent extent, Option<FilmFrame> frame = default, Option<Gamut> working = default, Point origin = default,
+    public Fin<Picture> Developed(Picture photograph, PixelExtent extent, Option<FilmFrame> frame = default, Option<Gamut> working = default, Point origin = default,
         Option<FilmExposureSource> exposure = default)
         => from held in frame.IfNone(FilmFrame.Cinema35).Admitted()
            let gamut = working.IfNone(Gamut.StandardRgb)
            from table in Table(gamut)
-           let film = new PixelPass.Filtered(photograph, new ImageFilter.Film(table, held.InStage(), extent) {
+           let film = new Picture.Filtered(photograph, new ImageFilter.Film(table, held.InStage(), extent) {
                Printed = Print.IsSome, Origin = origin, Exposure = exposure.IfNone(static () => new FilmExposureSource.Scene()), Output = ColorEncoding.Linear(gamut),
            })
            select held.Shown(film, held.Wear.Choose(static wear => wear.InGate()), Print.IfNone(Camera), extent, origin);
@@ -119,8 +119,8 @@ public sealed record FilmProcess([property: Description("Stock in the camera")] 
            from scene in Fault.Unless(Illuminant.ForAll(static light => (double)light.Kelvins is >= 1000d and <= 25_000d), ImagingReason.Range, Illuminant)
            select process;
 
-    private Fin<PixelPass> Table(Gamut working)
-        => Admitted().Map<PixelPass>(process => new PixelPass.Generated(s_table, new ProceduralField.FilmTable(process, working)));
+    private Fin<Picture> Table(Gamut working)
+        => Admitted().Map<Picture>(process => new Picture.Generated(s_table, new ProceduralField.FilmTable(process, working)));
 }
 
 // --- [FRAMES]
@@ -158,13 +158,13 @@ public sealed record FilmFrame(
            from gate in Gate.Traverse(static held => FilmLimits.Admitted(held)).As()
            select frame;
 
-    internal PixelPass Shown(PixelPass picture, Seq<FilmWear> wear, FilmStock stock, PixelExtent extent, Point origin) {
+    internal Picture Shown(Picture picture, Seq<FilmWear> wear, FilmStock stock, PixelExtent extent, Point origin) {
         return Marked(
-            Gate.Fold(Marked(picture, static held => held.OnStrip()), (held, gate) => new PixelPass.Filtered(held, new ImageFilter.FilmGate(gate, this, extent) { Origin = origin })),
+            Gate.Fold(Marked(picture, static held => held.OnStrip()), (held, gate) => new Picture.Filtered(held, new ImageFilter.FilmGate(gate, this, extent) { Origin = origin })),
             static held => held.InGate());
 
-        PixelPass Marked(PixelPass under, Func<FilmWear, Option<FilmWear>> chosen)
-            => wear.Choose(chosen).Fold(under, (held, marks) => new PixelPass.Positional(held, new PositionalOperation.PictureDamage(stock, marks, this, extent) { Origin = origin }));
+        Picture Marked(Picture under, Func<FilmWear, Option<FilmWear>> chosen)
+            => wear.Choose(chosen).Fold(under, (held, marks) => new Picture.Positional(held, new PositionalOperation.PictureDamage(stock, marks, this, extent) { Origin = origin }));
     }
 }
 

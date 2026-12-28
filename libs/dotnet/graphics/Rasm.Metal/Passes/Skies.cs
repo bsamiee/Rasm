@@ -28,9 +28,9 @@ internal static class Skies {
            from extent in PixelExtent.Validated(frame.Width / step, frame.Height / step)
            let stride = (int)InternalMetalTypes.sky_coarse_stride
            from coarseExtent in PixelExtent.Validated((extent.Width - 1) / stride + 1, (extent.Height - 1) / stride + 1)
-           let source = extent == frame ? sky.Input : new PixelPass.Filtered(sky.Input, new ImageFilter.Scale(extent, Sampling.Linear))
-           let key = new PixelPass.Kernel(Unary("sky_key", 5L), [source, sky.Profile], extent)
-           let coarse = new PixelPass.Kernel(
+           let source = extent == frame ? sky.Input : new Picture.Filtered(sky.Input, new ImageFilter.Scale(extent, Sampling.Linear))
+           let key = new Picture.Kernel(Unary("sky_key", 5L), [source, sky.Profile], extent)
+           let coarse = new Picture.Kernel(
                Unary("sky_coarse", (long)int.Min(extent.Width, stride + 2) * int.Min(extent.Height, stride + 2)), [key], coarseExtent)
            from row in PixelExtent.Validated(coarseExtent.Width, 1)
            from column in PixelExtent.Validated(1, coarseExtent.Height)
@@ -38,8 +38,8 @@ internal static class Skies {
                new PixelKernel<Sky_sweep>(new Sky_sweep { axis = scan.Axis, retention = sky.ReachRetention }) {
                    Block = Some(scan.Line), Taps = 3L * scan.Line.Width * scan.Line.Height,
                }).Strict()
-           let empty = new PixelPass.Point(coarse, new ColorTransform.Affine(Matrix4x4.CreateScale(0f)))
-           let reached = (scans + scans).Fold(empty, (PixelPass prior, PixelKernel<Sky_sweep> scan) => new PixelPass.Kernel(scan, [coarse, prior], coarseExtent))
-           let matte = new PixelPass.Kernel(Unary("sky_matte", 56L), [source, key, reached], extent)
+           let empty = new Picture.Point(coarse, new ColorTransform.Affine(Matrix4x4.CreateScale(0f)))
+           let reached = (scans + scans).Fold(empty, (Picture prior, PixelKernel<Sky_sweep> scan) => new Picture.Kernel(scan, [coarse, prior], coarseExtent))
+           let matte = new Picture.Kernel(Unary("sky_matte", 56L), [source, key, reached], extent)
            select (Work)Kernel(Unary("sky_refine", 9L), [sky.Input, matte]);
 }

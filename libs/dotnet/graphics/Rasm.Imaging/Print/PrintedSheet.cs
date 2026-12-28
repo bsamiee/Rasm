@@ -14,15 +14,15 @@ public sealed record Rasterizing(Print_raster Marks, Plate_diffusion Diffusion);
 
 public enum PrintStage { Separations, Plates, Impressions, Surface, Proof, Paper }
 
-public sealed record ExposedPlate(PrintPlate Plate, PixelPass Tones, PixelPass Dots);
+public sealed record ExposedPlate(PrintPlate Plate, Picture Tones, Picture Dots);
 
-public sealed record PrintedSheet(PixelPass Picture, PrintProcess Process, Paper_sheet Paper, PixelExtent Extent, float TexelSize) {
+public sealed record PrintedSheet(Picture Picture, PrintProcess Process, Paper_sheet Paper, PixelExtent Extent, float TexelSize) {
     public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
     public int Rounds { get; init; } = 6;
     public Option<Rasterizing> Raster { get; init; }
-    public Option<PixelPass> Bends { get; init; }
-    public Option<PixelPass> ScreenPicture { get; init; }
-    public Option<PixelPass> Relief { get; init; }
+    public Option<Picture> Bends { get; init; }
+    public Option<Picture> ScreenPicture { get; init; }
+    public Option<Picture> Relief { get; init; }
     public Seq<Photocopier> Copies { get; init; }
     public Option<Scanned_sheet> Scan { get; init; }
     public Option<Print_illuminant> Illumination { get; init; }
@@ -40,23 +40,23 @@ public sealed record PrintedSheet(PixelPass Picture, PrintProcess Process, Paper
 
     // --- [PICTURES]
 
-    public PixelPass At(PrintStage stage) => new PixelPass.Generated(Extent, new Printing.Stage(this, stage));
+    public Picture At(PrintStage stage) => new Picture.Generated(Extent, new Printing.Stage(this, stage));
 
-    public PixelPass Proof => At(PrintStage.Proof);
+    public Picture Proof => At(PrintStage.Proof);
 
-    public (PixelPass Reflectance, PixelPass Relief, PixelPass Transmission) Surface => (Plane(PrintStage.Surface, 0), Plane(PrintStage.Surface, 1), Plane(PrintStage.Surface, 2));
+    public (Picture Reflectance, Picture Relief, Picture Transmission) Surface => (Plane(PrintStage.Surface, 0), Plane(PrintStage.Surface, 1), Plane(PrintStage.Surface, 2));
 
     public Seq<ExposedPlate> Plates
         => Process.Plates.Map((plate, index) => {
             (int slice, int lane) = int.DivRem(index, 4);
             return new ExposedPlate(plate, Lane(Plane(PrintStage.Separations, slice), lane),
-                Lane(new PixelPass.Generated(Extent, new Printing.Dots(Plane(PrintStage.Plates, slice))), lane));
+                Lane(new Picture.Generated(Extent, new Printing.Dots(Plane(PrintStage.Plates, slice))), lane));
         }).Strict();
 
-    private PixelPass Plane(PrintStage stage, int index) => new PixelPass.Generated(Extent, new ProceduralField.Slice(At(stage), index));
+    private Picture Plane(PrintStage stage, int index) => new Picture.Generated(Extent, new ProceduralField.Slice(At(stage), index));
 
-    private static PixelPass Lane(PixelPass planes, int lane) {
+    private static Picture Lane(Picture planes, int lane) {
         ChannelSource source = ChannelSource.Get(lane);
-        return new PixelPass.Positional(planes, new PositionalOperation.Channels(planes, source, source, source, source)).Opaque;
+        return new Picture.Positional(planes, new PositionalOperation.Channels(planes, source, source, source, source)).Opaque;
     }
 }

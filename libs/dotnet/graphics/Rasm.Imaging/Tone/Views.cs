@@ -58,9 +58,9 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
 
     public ColorTransform Formed(ColorEncoding source, ColorEncoding target) => ColorTransform.Of([source.To(Scene), .. Steps, .. Signal.Map(signal => signal.To(target)).ToSeq()]);
 
-    public PixelPass Legend(ColorEncoding working, float low, float high, PixelExtent samples)
-        => new PixelPass.Point(
-            PixelPass.Of(new PixelFrame(default, samples, samples, new PixelContent.Values(), static block => {
+    public Picture Legend(ColorEncoding working, float low, float high, PixelExtent samples)
+        => new Picture.Point(
+            Picture.Of(new PixelFrame(default, samples, samples, new PixelContent.Values(), static block => {
                 Span<Vector4> ramp = MemoryMarshal.Cast<float, Vector4>(block);
                 float last = int.Max(ramp.Length - 1, 1);
                 for (int index = 0; index < ramp.Length; index++)

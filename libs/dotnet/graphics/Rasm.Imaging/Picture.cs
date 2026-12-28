@@ -1,115 +1,108 @@
 using System.Numerics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Warping;
 
-namespace Rasm.Imaging.Pixels;
+namespace Rasm.Imaging;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record WarpSample(CoordinateMap Map, Vector4 Gains);
 
-public closed record ImageSource {
-    public sealed record Frame(PixelFrame Data) : ImageSource;
+public closed class Picture {
+    public sealed class Frame : Picture;
 
-    public sealed record File(string Path, Option<string> Layer = default) : ImageSource {
-        public Option<PixelContent> Content { get; init; }
-    }
-}
-
-public closed class PixelPass {
-    public sealed class Frame : PixelPass;
-
-    public closed class InputPass(PixelPass input) : PixelPass {
-        public PixelPass Input { get; } = input;
+    public closed class InputPass(Picture input) : Picture {
+        public Picture Input { get; } = input;
     }
 
-    public sealed class Retained(PixelPass input) : InputPass(input);
+    public sealed class Retained(Picture input) : InputPass(input);
 
-    public sealed class Guide(GuideRole role) : PixelPass {
+    public sealed class Guide(GuideRole role) : Picture {
         public GuideRole Role { get; } = role;
     }
 
-    public sealed class Image(ImageSource source) : PixelPass {
+    public sealed class Image(ImageSource source) : Picture {
         public ImageSource Source { get; } = source;
     }
 
-    public sealed class Point(PixelPass input, ColorTransform transform) : InputPass(input) {
+    public sealed class Point(Picture input, ColorTransform transform) : InputPass(input) {
         public ColorTransform Transform { get; } = transform;
         internal Option<ColorEncoding> Encoding { get; init; }
     }
 
-    public sealed class Positional(PixelPass input, PositionalOperation operation) : InputPass(input) {
+    public sealed class Positional(Picture input, PositionalOperation operation) : InputPass(input) {
         public PositionalOperation Operation { get; } = operation;
     }
 
-    public sealed class Filtered(PixelPass input, ImageFilter filter) : InputPass(input) {
+    public sealed class Filtered(Picture input, ImageFilter filter) : InputPass(input) {
         public ImageFilter Filter { get; } = filter;
     }
 
-    public sealed class Warped(PixelPass input, Seq<WarpSample> samples) : InputPass(input) {
+    public sealed class Warped(Picture input, Seq<WarpSample> samples) : InputPass(input) {
         public Seq<WarpSample> Samples { get; } = samples;
         public VaryingNumber Share { get; init; } = new(1f);
         public Vector4 Weight { get; init; } = samples.Fold(Vector4.Zero, static (sum, sample) => sum + sample.Gains);
-        public Option<PixelPass> Before { get; init; }
+        public Option<Picture> Before { get; init; }
     }
 
-    public sealed class Placed(PixelPass frame, CoordinateMap map) : InputPass(frame) {
+    public sealed class Placed(Picture frame, CoordinateMap map) : InputPass(frame) {
         public CoordinateMap Map { get; } = map;
         public Option<Vector2> Probe { get; init; }
         public bool Open { get; init; } = true;
     }
 
-    public sealed class Generated(PixelExtent extent, ProceduralField procedure) : PixelPass {
+    public sealed class Generated(PixelExtent extent, ProceduralField procedure) : Picture {
         public PixelExtent Extent { get; } = extent;
         public ProceduralField Field { get; } = procedure;
     }
 
-    public sealed class Convolved(PixelPass input, PixelPass spread, WrapMode border) : InputPass(input) {
-        public PixelPass Spread { get; } = spread;
+    public sealed class Convolved(Picture input, Picture spread, WrapMode border) : InputPass(input) {
+        public Picture Spread { get; } = spread;
         public WrapMode Border { get; } = border;
     }
 
-    public sealed class Composited(PixelPass backdrop, PixelPass layer, BlendingMode mode, float opacity, Seq<Mask> masks, AlphaComposition alpha, BlendingSpace space) : PixelPass {
-        public PixelPass Backdrop { get; } = backdrop;
-        public PixelPass Layer { get; } = layer;
+    public sealed class Composited(Picture backdrop, Picture layer, BlendingMode mode, float opacity, Seq<Mask> masks, AlphaComposition alpha, BlendingSpace space) : Picture {
+        public Picture Backdrop { get; } = backdrop;
+        public Picture Layer { get; } = layer;
         public BlendingMode Mode { get; } = mode;
         public float Opacity { get; } = opacity;
         public Seq<Mask> Masks { get; } = masks;
         public AlphaComposition Alpha { get; } = alpha;
         public BlendingSpace Space { get; } = space;
-        public Option<PixelPass> Transmission { get; init; }
+        public Option<Picture> Transmission { get; init; }
         public uint Seed { get; init; }
     }
 
-    public sealed class Measured(PixelPass input, Measurement measurement) : InputPass(input) {
+    public sealed class Measured(Picture input, Measurement measurement) : InputPass(input) {
         public Measurement Measurement { get; } = measurement;
     }
 
-    public sealed class Quantized(PixelPass input, QuantizationScheme scheme) : InputPass(input) {
+    public sealed class Quantized(Picture input, QuantizationScheme scheme) : InputPass(input) {
         public QuantizationScheme Scheme { get; } = scheme;
     }
 
-    public sealed class Sorted(PixelPass input, SortOrder order) : InputPass(input) {
+    public sealed class Sorted(Picture input, SortOrder order) : InputPass(input) {
         public SortOrder Order { get; } = order;
     }
 
-    public sealed class Denoised(PixelPass input, DenoiseFilter<PixelPass> filter, DenoiseQuality quality) : InputPass(input) {
-        public DenoiseFilter<PixelPass> Filter { get; } = filter;
+    public sealed class Denoised(Picture input, DenoiseFilter<Picture> filter, DenoiseQuality quality) : InputPass(input) {
+        public DenoiseFilter<Picture> Filter { get; } = filter;
         public DenoiseQuality Quality { get; } = quality;
         public Option<uint> MemoryBudgetMiB { get; init; }
     }
 
-    public sealed class Upscaled(PixelPass input, PixelExtent extent, UpscaleMethod method) : InputPass(input) {
+    public sealed class Upscaled(Picture input, PixelExtent extent, UpscaleMethod method) : InputPass(input) {
         public PixelExtent Extent { get; } = extent;
         public UpscaleMethod Method { get; } = method;
     }
 
-    public sealed class Kernel(PixelKernel function, Seq<PixelPass> arguments, PixelExtent extent) : PixelPass {
+    public sealed class Kernel(PixelKernel function, Seq<Picture> arguments, PixelExtent extent) : Picture {
         public PixelKernel Function { get; } = function;
-        public Seq<PixelPass> Arguments { get; } = arguments;
+        public Seq<Picture> Arguments { get; } = arguments;
         public PixelExtent Extent { get; } = extent;
     }
 
@@ -118,15 +111,15 @@ public closed class PixelPass {
 
     // --- [CONTENT]
 
-    public static PixelPass Of(PixelFrame frame) => new Image(new ImageSource.Frame(frame));
+    public static Picture Of(PixelFrame frame) => new Image(new ImageSource.Frame(frame));
 
-    public static PixelPass Of(PixelFrame frame, ColorEncoding working)
+    public static Picture Of(PixelFrame frame, ColorEncoding working)
         => frame.Content.Encoding.Fold(Of(frame), (source, stated) => source.Converted(stated, working));
 
-    public PixelPass Converted(ColorEncoding source, ColorEncoding target)
+    public Picture Converted(ColorEncoding source, ColorEncoding target)
         => source == target ? this : new Point(this, source.To(target)) { Encoding = target };
 
-    public static Fin<PixelPass> Table(ReadOnlySpan<Vector4> texels) => PixelFrame.Row(texels, new PixelContent.Values()).Map(Of);
+    public static Fin<Picture> Table(ReadOnlySpan<Vector4> texels) => PixelFrame.Row(texels, new PixelContent.Values()).Map(Of);
 
     public PixelContent Content
         => this switch {
@@ -170,25 +163,25 @@ public closed class PixelPass {
 
     // --- [ADJUSTMENTS]
 
-    public PixelPass Opaque => Content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Opaque
+    public Picture Opaque => Content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Opaque
         ? this : new Positional(this, new PositionalOperation.Opaque());
 
-    public PixelPass Straight => Content switch {
+    public Picture Straight => Content switch {
         PixelContent.Values => this,
         PixelContent.Colors { Alpha: var alpha } when alpha == AlphaConvention.Associated => new Positional(this, new PositionalOperation.Unpremultiply()).Opaque,
         PixelContent.Colors => Opaque,
     };
 
-    public PixelPass WithAlpha(PixelPass source)
+    public Picture WithAlpha(Picture source)
         => new Positional(this, new PositionalOperation.Channels(source, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.SourceAlpha));
 
-    public PixelPass Times(PixelPass light) => BlendingMode.Multiply.Composite(Opaque, light.Opaque, 1f, []).WithAlpha(this);
+    public Picture Times(Picture light) => BlendingMode.Multiply.Composite(Opaque, light.Opaque, 1f, []).WithAlpha(this);
 
-    public PixelPass Exposed(float stops) => stops is 0f ? this : new Point(this, Exposure(stops));
+    public Picture Exposed(float stops) => stops is 0f ? this : new Point(this, Exposure(stops));
 
     internal static ColorTransform.Affine Exposure(float stops) => new(Matrix4x4.CreateScale(float.Exp2(stops)));
 
-    public PixelPass Graded(ColorTransform grade, float amount = 1f)
+    public Picture Graded(ColorTransform grade, float amount = 1f)
         => amount switch {
             0f => this,
             1f => new Point(this, grade),
@@ -196,7 +189,7 @@ public closed class PixelPass {
             _ => BlendingMode.Normal.Mixed(this, new Point(this, grade), amount, []).IfNone(this),
         };
 
-    public PixelPass Recolored(PixelPass color) => new Positional(color.WithAlpha(this), new PositionalOperation.Premultiply());
+    public Picture Recolored(Picture color) => new Positional(color.WithAlpha(this), new PositionalOperation.Premultiply());
 
-    public PixelPass Through(CoordinateMap map) => new Warped(this, [new WarpSample(map, Vector4.One)]);
+    public Picture Through(CoordinateMap map) => new Warped(this, [new WarpSample(map, Vector4.One)]);
 }

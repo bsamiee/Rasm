@@ -26,13 +26,3 @@ public sealed record FrameTextures(IMTLTexture Read, IMTLTexture Write, FrozenDi
                 (texture, GuideContents.TryGetValue(role, out UInt128 digest) ? Some(digest) : Option<UInt128>.None)),
             None: () => Some((Read, Content)));
 }
-
-public sealed record FramePixels(PixelExtent Extent) {
-    public Option<PixelFrame> Frame { get; init; }
-    public HashMap<GuideRole, PixelFrame> Guides { get; init; }
-    public GpuPace Pace { get; init; } = GpuPace.Default;
-
-    public static implicit operator FramePixels(PixelExtent extent) => new(extent);
-
-    public static implicit operator FramePixels(PixelFrame frame) => new(frame.Extent) { Frame = frame };
-}

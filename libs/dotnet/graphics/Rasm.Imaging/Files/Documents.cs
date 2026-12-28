@@ -344,7 +344,7 @@ internal static class Documents {
 
     // --- [COMPOSITING]
 
-    public static IO<ImageFile.Document> From(OutputDepth depth, Seq<DocumentLayer> layers, Func<PixelPass, PixelExtent, IO<PixelFrame>> render)
+    public static IO<ImageFile.Document> From(OutputDepth depth, Seq<DocumentLayer> layers, Func<Picture, PixelExtent, IO<PixelFrame>> render)
         => from supported in IO.lift(Fault.Unless(Keys.ContainsKey(depth), ImagingReason.Unsupported, depth))
            let ordered = Walk(layers).Strict()
            let records = ordered.Sum(static layer => layer is DocumentLayer.Folder ? 2 : 1)
@@ -353,7 +353,7 @@ internal static class Documents {
                raster.Frame.Cons(raster.Mask.Map(static mask => mask.As(new PixelContent.Values())).ToSeq()))))
            let extent = canvas.Frame.Extent
            let content = new PixelContent.Colors(AlphaConvention.Associated, canvas.Encoding)
-           let clear = PixelPass.Of(new PixelFrame(Point.Empty, extent, extent, content, new Vector4[extent.Width * extent.Height]))
+           let clear = Picture.Of(new PixelFrame(Point.Empty, extent, extent, content, new Vector4[extent.Width * extent.Height]))
            from composite in render(Flatten(layers, clear, clear), extent)
            from matched in IO.lift(Fault.Unless(composite.Size == extent && composite.Extent == extent && composite.Origin == Point.Empty,
                ImagingReason.Mismatch, (composite.Window, composite.Extent, extent)))
@@ -362,10 +362,10 @@ internal static class Documents {
     private static Seq<DocumentLayer> Walk(Seq<DocumentLayer> layers)
         => layers.Bind(static layer => layer is DocumentLayer.Folder folder ? layer.Cons(Walk(folder.Children)) : Seq(layer));
 
-    private static PixelPass Flatten(Seq<DocumentLayer> layers, PixelPass backdrop, PixelPass clear)
+    private static Picture Flatten(Seq<DocumentLayer> layers, Picture backdrop, Picture clear)
         => layers.Filter(static layer => layer.Visible && layer.Opacity is not 0f).Fold(backdrop, (under, layer) => layer switch {
-            DocumentLayer.Raster raster => raster.Mode.Composite(under, PixelPass.Of(raster.Frame), raster.Opacity, raster.Mask.Map(static plane =>
-                new Mask(MaskOperation.Multiply, new MaskKey.Alpha(), Some(PixelPass.Of(plane.As(new PixelContent.Values()))), Inverted: false)).ToSeq(), space: BlendingSpace.Stored),
+            DocumentLayer.Raster raster => raster.Mode.Composite(under, Picture.Of(raster.Frame), raster.Opacity, raster.Mask.Map(static plane =>
+                new Mask(MaskOperation.Multiply, new MaskKey.Alpha(), Some(Picture.Of(plane.As(new PixelContent.Values()))), Inverted: false)).ToSeq(), space: BlendingSpace.Stored),
             DocumentLayer.Folder folder => folder.Mode.Match(
                 Some: mode => mode.Composite(under, Flatten(folder.Children, clear, clear), folder.Opacity, [], space: BlendingSpace.Stored),
                 None: () => BlendingMode.Normal.Mixed(under, Flatten(folder.Children, under, clear), folder.Opacity, []).IfNone(under)),

@@ -25,21 +25,21 @@ public static class VideoSignal {
                 return ImmutableCollectionsMarshal.AsImmutableArray(weights);
             });
 
-    public static Fin<PixelPass> Decomposed(PixelPass input, YbrConfiguration ybr, Transfer encoding, Func<PixelPass, Fin<PixelPass>> planes) {
+    public static Fin<Picture> Decomposed(Picture input, YbrConfiguration ybr, Transfer encoding, Func<Picture, Fin<Picture>> planes) {
         Configuration signal = new(ybrConfig: ybr);
         ColorTransform forward = ColorTransform.Of([encoding.Encode, new ColorTransform.Affine(Gamut.Columns(signal, ColourSpace.Rgb, signal, ColourSpace.Ypbpr))]);
         return from back in forward.Inverse()
-               from processed in planes(new PixelPass.Point(input.Straight, forward))
-               select input.Recolored(new PixelPass.Point(processed.Opaque, back));
+               from processed in planes(new Picture.Point(input.Straight, forward))
+               select input.Recolored(new Picture.Point(processed.Opaque, back));
     }
 
-    public static Fin<PixelPass> Halation(PixelPass input, Seq<(Vector2 Sigma, float Weight)> lobes)
+    public static Fin<Picture> Halation(Picture input, Seq<(Vector2 Sigma, float Weight)> lobes)
         => from _ in Fault.Unless(!lobes.IsEmpty, ImagingReason.NoSamples, lobes)
            let light = input.Straight
            from blurred in lobes.Map((lobe, index) =>
                Fault.Unless(float.IsFinite(lobe.Weight), ImagingReason.Range, lobe.Weight, index)
                    .Bind(_ => Gaussian.Blurred(light, lobe.Sigma.X, lobe.Sigma.Y, WrapMode.Clamp))
-                   .Map(spread => lobe.Weight is 1f ? spread : new PixelPass.Point(spread, new ColorTransform.Affine(Matrix4x4.CreateScale(lobe.Weight)))))
+                   .Map(spread => lobe.Weight is 1f ? spread : new Picture.Point(spread, new ColorTransform.Affine(Matrix4x4.CreateScale(lobe.Weight)))))
                .Traverse(identity).As()
            select input.Recolored(blurred.AsEnumerable().Aggregate(static (sum, lobe) => BlendingMode.Normal.Composite(sum, lobe, 1f, [], AlphaComposition.Plus)));
 }

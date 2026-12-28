@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Numerics;
+using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Effects.Atmosphere;
@@ -25,12 +26,12 @@ public sealed class LightTests {
     [Fact]
     public void AStillSkyKeepsTheSameSparseStarsWhenSceneTimeAdvances() {
         PixelExtent extent = PixelExtent.Validated(640, 360).ThrowIfFail();
-        PixelPass dark = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static _ => Vector4.UnitW), extent);
+        Picture dark = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static _ => Vector4.UnitW), extent);
         Effect stars = EffectSamples.Entry(Starfield.Default with { SkyExposure = 0f }) with { Where = Coverage.Whole };
         EffectChain chain = EffectChain.Validated([stars]).ThrowIfFail();
         Vector4[] Sky(int seconds) {
             EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb) { Time = Some(NodaTime.Duration.FromSeconds(seconds)) };
-            PixelPass image = chain.Graph(dark, context, EffectFiles.Create()).Run().Root;
+            Picture image = chain.Graph(dark, context, EffectFiles.Create()).Run().Root;
             return [.. MetalRenderer.Rendered(image, extent).Run().View.Span];
         }
 
@@ -44,7 +45,7 @@ public sealed class LightTests {
     [Fact]
     public void ThinningASkyRemovesStarsWithoutDimmingTheSurvivors() {
         PixelExtent extent = PixelExtent.Validated(384, 256).ThrowIfFail();
-        PixelPass black = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static _ => Vector4.UnitW), extent);
+        Picture black = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static _ => Vector4.UnitW), extent);
         EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb);
         Vector4[] Sky(float density) {
             Starfield field = Starfield.Default with {
@@ -53,7 +54,7 @@ public sealed class LightTests {
                 Halo = 0f,
             };
             EffectChain chain = EffectChain.Validated([EffectSamples.Entry(field) with { Where = Coverage.Whole }]).ThrowIfFail();
-            PixelPass root = chain.Graph(black, context, EffectFiles.Create()).Run().Root;
+            Picture root = chain.Graph(black, context, EffectFiles.Create()).Run().Root;
             return [.. MetalRenderer.Rendered(root, extent).Run().View.Span];
         }
 
@@ -76,7 +77,7 @@ public sealed class LightTests {
         EffectChain chain = EffectChain.Validated([EffectSamples.Entry(sky) with { Where = Coverage.Whole }]).ThrowIfFail();
         PixelFrame Render(int scale) {
             PixelExtent extent = PixelExtent.Validated(256 * scale, 128 * scale).ThrowIfFail();
-            PixelPass black = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static _ => Vector4.UnitW), extent);
+            Picture black = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static _ => Vector4.UnitW), extent);
             EffectGraph graph = chain.Graph(black, new EffectContext(extent, Gamut.StandardRgb, DisplayDevice.Srgb), EffectFiles.Create()).Run();
             return MetalRenderer.Rendered(graph.Root, extent).Run();
         }
@@ -102,8 +103,8 @@ public sealed class LightTests {
         EffectChain chain = EffectChain.Validated([stars]).ThrowIfFail();
         EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb);
         Vector4[] Render(float alpha) {
-            PixelPass dark = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, _ => Vector4.UnitW * alpha), extent);
-            PixelPass root = chain.Graph(dark, context, EffectFiles.Create()).Run().Root;
+            Picture dark = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, _ => Vector4.UnitW * alpha), extent);
+            Picture root = chain.Graph(dark, context, EffectFiles.Create()).Run().Root;
             return [.. MetalRenderer.Rendered(root, extent).Run().View.Span];
         }
 
@@ -121,9 +122,9 @@ public sealed class LightTests {
     public void BloomVariesWithinAnOctaveAndCannotCrossItsDestinationMask(int width, int height) {
         PixelExtent extent = PixelExtent.Validated(width, height).ThrowIfFail();
         int split = width / 2;
-        PixelPass lamp = TextureSamples.Pass(PixelSamples.Create(width, height, p =>
+        Picture lamp = TextureSamples.Pass(PixelSamples.Create(width, height, p =>
             p.X == split - 1 && p.Y == height / 2 ? new Vector4(8f, 4f, 2f, 0.0625f) : Vector4.UnitW), extent);
-        PixelPass matte = TextureSamples.Pass(PixelSamples.Create(width, height, p => p.X < split ? Vector4.One : Vector4.UnitW), extent);
+        Picture matte = TextureSamples.Pass(PixelSamples.Create(width, height, p => p.X < split ? Vector4.One : Vector4.UnitW), extent);
         EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb) { Subject = Some(matte) };
         Coverage left = new CoverageSource.Subject();
         Effect Spill(double radius) => EffectSamples.Entry(Bloom.Default with {
@@ -155,7 +156,7 @@ public sealed class LightTests {
         Vector4[] source = PixelSamples.Create(width, height, p => new Vector4(new Vector3(p.Y < height / 2 ? 0.25f : 0.75f), 1f));
         EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb);
         EffectChain chain = EffectChain.Validated([EffectSamples.Entry(Turbulence.Default)]).ThrowIfFail();
-        PixelPass root = chain.Graph(TextureSamples.Pass(source, extent), context, EffectFiles.Create()).Run().Root;
+        Picture root = chain.Graph(TextureSamples.Pass(source, extent), context, EffectFiles.Create()).Run().Root;
         PixelFrame image = MetalRenderer.Rendered(root, extent).Run();
 
         int[] horizon = [.. Enumerable.Range(0, width).Select(x => {
@@ -169,9 +170,9 @@ public sealed class LightTests {
     [Fact]
     public async Task EachAdditionalHalfDistanceHalvesOnlyTheLightAboveTheFogColorAfterExposure() {
         PixelExtent extent = PixelExtent.Validated(6, 1).ThrowIfFail();
-        PixelPass depth = PixelPass.Table([new(1f), new(2f), new(5f), new(8f), new(8f), new(8f)]).ThrowIfFail();
-        PixelPass density = PixelPass.Table([Vector4.One, Vector4.One, Vector4.One, Vector4.One, new(0.5f, 0.5f, 0.5f, 1f), Vector4.UnitW]).ThrowIfFail();
-        PixelPass source = TextureSamples.Pass(PixelSamples.Create(6, 1, static _ => new Vector4(new Vector3(0.5f), 1f)), extent);
+        Picture depth = Picture.Table([new(1f), new(2f), new(5f), new(8f), new(8f), new(8f)]).ThrowIfFail();
+        Picture density = Picture.Table([Vector4.One, Vector4.One, Vector4.One, Vector4.One, new(0.5f, 0.5f, 0.5f, 1f), Vector4.UnitW]).ThrowIfFail();
+        Picture source = TextureSamples.Pass(PixelSamples.Create(6, 1, static _ => new Vector4(new Vector3(0.5f), 1f)), extent);
         Camera camera = new(Matrix4x4.Identity, new Projection.Orthographic(extent, ViewWindow.Centered(2f, extent).ThrowIfFail()), None);
         EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb) {
             Camera = Some(camera),
@@ -203,11 +204,11 @@ public sealed class LightTests {
         PixelExtent extent = PixelExtent.Validated(200, 100).ThrowIfFail();
         Projection.Rectilinear lens = new(extent, ViewWindow.Centered(1f, extent).ThrowIfFail());
         LensFocus focus = LensFocus.Validated(UnitsNet.Length.FromMillimeters(50), UnitsNet.Length.FromMillimeters(550), 2d).ThrowIfFail();
-        PixelPass coverage = PixelPass.Table([Vector4.UnitW, Vector4.UnitW, Vector4.One, Vector4.One]).ThrowIfFail();
-        PixelPass distances = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static p =>
+        Picture coverage = Picture.Table([Vector4.UnitW, Vector4.UnitW, Vector4.One, Vector4.One]).ThrowIfFail();
+        Picture distances = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static p =>
             new Vector4(p.X switch { < 60 => 1.1f, < 140 => 0.55f, < 170 => 0.275f, < 190 => 1.1f, _ => 0.05f })), extent);
         PositionalOperation.BokehDepth depth = new(focus, lens, 10d, new VaryingNumber(1f, 0.5f, Some(coverage)));
-        PixelFrame radii = MetalRenderer.Rendered(new PixelPass.Positional(distances, depth), extent).Run();
+        PixelFrame radii = MetalRenderer.Rendered(new Picture.Positional(distances, depth), extent).Run();
 
         Assert.Equal(1.25f, radii.View.Span[50, 20].X, 0.001f);
         Assert.Equal(0f, radii.View.Span[50, 100].X, 0.001f);
@@ -220,7 +221,7 @@ public sealed class LightTests {
     public void LocalAxialBlurConservesEachColorSpreadsBlueFarthestAndLeavesGreenAndAlphaInFocus() {
         PixelExtent extent = PixelExtent.Validated(96, 32).ThrowIfFail();
         Vector4[] source = PixelSamples.Create(extent.Width, extent.Height, static p => p.X is 16 or 80 ? Vector4.One : Vector4.UnitW);
-        PixelPass subject = PixelPass.Table([Vector4.UnitW, Vector4.UnitW, Vector4.One, Vector4.One]).ThrowIfFail();
+        Picture subject = Picture.Table([Vector4.UnitW, Vector4.UnitW, Vector4.One, Vector4.One]).ThrowIfFail();
         EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb) { Subject = Some(subject) };
         AxialAberration lens = new() {
             Aperture = Iris.Create(16, 0d, 1d, 0d, 1d),
@@ -251,12 +252,12 @@ public sealed class LightTests {
             new Vector4(new Vector3(p.X < extent.Width / 2 ? 0.0625f : 1f), 1f));
         Effect grain = EffectSamples.Entry(FilmGrain.Default);
         EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb);
-        static PixelFrame Render(EffectChain chain, PixelPass input, EffectContext view) {
+        static PixelFrame Render(EffectChain chain, Picture input, EffectContext view) {
             EffectGraph graph = chain.Graph(input, view, EffectFiles.Create()).Run();
             return MetalRenderer.Rendered(graph.Root, view.Extent).Run();
         }
 
-        PixelPass full = TextureSamples.Pass(source, extent);
+        Picture full = TextureSamples.Pass(source, extent);
         PixelFrame frame = Render(EffectChain.Validated([grain]).ThrowIfFail(), full, context);
         Vector4[] image = [.. frame.View.Span];
         double[] residuals = [.. image.Zip(source, static (sample, reference) => (double)sample.Y / reference.Y - 1d)];
@@ -272,7 +273,7 @@ public sealed class LightTests {
         Point origin = new(247, 27);
         PixelExtent detail = PixelExtent.Validated(23, 17).ThrowIfFail();
         int At(int x, int y) => (y + origin.Y) * extent.Width + x + origin.X;
-        PixelPass cropped = TextureSamples.Pass(PixelSamples.Create(detail.Width, detail.Height, pixel => source[At(pixel.X, pixel.Y)]), detail);
+        Picture cropped = TextureSamples.Pass(PixelSamples.Create(detail.Width, detail.Height, pixel => source[At(pixel.X, pixel.Y)]), detail);
         Effect sensor = EffectSamples.Entry(SensorNoise.Default with { Row = 0.01f });
         EffectChain chain = EffectChain.Validated([grain, sensor]).ThrowIfFail();
         Vector4[] sheet = [.. Render(chain, full, context).View.Span];
@@ -287,7 +288,7 @@ public sealed class LightTests {
     public void BlockDisplacementAndSignalDamageEachRespectTheUndisturbedHalfOfAMatte(float? blockShift, float lumaCorruption) {
         PixelExtent extent = PixelExtent.Validated(64, 32).ThrowIfFail();
         Vector4[] input = PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4((p.X + 1) / 65f, 0.375f, 0.25f, 1f));
-        PixelPass subject = PixelPass.Table([Vector4.UnitW, Vector4.UnitW, Vector4.One, Vector4.One]).ThrowIfFail();
+        Picture subject = Picture.Table([Vector4.UnitW, Vector4.UnitW, Vector4.One, Vector4.One]).ThrowIfFail();
         EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb) { Subject = Some(subject) };
         Glitch broken = Glitch.Default with {
             BlockShift = Optional(blockShift).Traverse(shift => ShortSideLength.Of(shift * extent.ShortSide, extent)).As().ThrowIfFail(),

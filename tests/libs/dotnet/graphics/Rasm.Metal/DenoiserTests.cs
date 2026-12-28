@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using Metal;
 using MetalPerformanceShaders;
+using Rasm.Imaging;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Frames;
@@ -33,7 +34,7 @@ public sealed class DenoiserTests(TestHost host) {
         Assert.NotNull(queue);
 
         Vector3[] expected = StockOidn.Render(queue, extent, color, albedo, normals, beauty, Quality);
-        PixelFrame actual = await MetalRenderer.Rendered(new PixelPass.Denoised(TextureSamples.Pass(color, extent), beauty, Quality), extent)
+        PixelFrame actual = await MetalRenderer.Rendered(new Picture.Denoised(TextureSamples.Pass(color, extent), beauty, Quality), extent)
             .RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(extent, actual.Extent);
@@ -65,7 +66,7 @@ public sealed class DenoiserTests(TestHost host) {
         Assert.NotNull(queue);
 
         Vector3[] expected = StockOidn.Render(queue, extent, samples, [], [], filter, quality);
-        PixelFrame actual = await MetalRenderer.Rendered(new PixelPass.Denoised(TextureSamples.Pass(samples, extent).Opaque, filter, quality), extent)
+        PixelFrame actual = await MetalRenderer.Rendered(new Picture.Denoised(TextureSamples.Pass(samples, extent).Opaque, filter, quality), extent)
             .RunAsync(TestContext.Current.CancellationToken);
 
         Vector4[] texels = [.. actual.View.Span];
@@ -85,7 +86,7 @@ public sealed class DenoiserTests(TestHost host) {
         ReadOnlySpan<byte> storage = MemoryMarshal.AsBytes(samples.AsSpan());
         using TextureLease input = renderer.Textures.Leased(shape, storage, storage.Length / extent.Height).ThrowIfFail();
         using IMTLTexture output = TextureSamples.Allocate(host.Device, extent, shape.Format, MTLTextureUsage.ShaderWrite);
-        PixelPass pass = new PixelPass.Denoised(new PixelPass.Frame(), new DenoiseFilter.Beauty(None), DenoiseQuality.Fast);
+        Picture pass = new Picture.Denoised(new Picture.Frame(), new DenoiseFilter.Beauty(None), DenoiseQuality.Fast);
         FrameTextures frame = new(input.Texture, output, []);
         using MPSCommandBuffer buffer = await renderer.Encode(pass, frame).RunAsync(token);
         await MetalRenderer.Completed(buffer).RunAsync(token);
@@ -100,9 +101,9 @@ public sealed class DenoiserTests(TestHost host) {
         PixelExtent extent = PixelExtent.Validated(48, 32).ThrowIfFail();
         Vector4 lit = new(2f, 0.5f, 0.25f, 1f);
         Vector4 shaded = new(0.125f, 1.5f, 0.25f, 0.5f);
-        PixelPass first = new PixelPass.Denoised(TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, _ => lit), extent),
+        Picture first = new Picture.Denoised(TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, _ => lit), extent),
             new DenoiseFilter.Beauty(None), DenoiseQuality.Fast);
-        PixelPass second = new PixelPass.Denoised(TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, _ => shaded), extent),
+        Picture second = new Picture.Denoised(TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, _ => shaded), extent),
             new DenoiseFilter.Beauty(None), DenoiseQuality.Fast);
         CancellationToken token = TestContext.Current.CancellationToken;
 
@@ -121,12 +122,12 @@ public sealed class DenoiserTests(TestHost host) {
         PixelExtent extent = PixelExtent.Validated(48, 32).ThrowIfFail();
         PixelExtent transposed = extent.Transposed;
         Vector4[] samples = PixelSamples.Create(extent.Width, extent.Height, static _ => new(0.125f, 0.25f, 0.5f, 1f));
-        PixelPass color = TextureSamples.Pass(samples, extent);
-        PixelPass albedo = TextureSamples.Pass(samples, wrongAlbedo ? transposed : extent);
-        PixelPass normal = TextureSamples.Pass(samples, wrongAlbedo ? extent : transposed);
+        Picture color = TextureSamples.Pass(samples, extent);
+        Picture albedo = TextureSamples.Pass(samples, wrongAlbedo ? transposed : extent);
+        Picture normal = TextureSamples.Pass(samples, wrongAlbedo ? extent : transposed);
         DenoiseFilter.Beauty filter = new(Some(new DenoiseGuides(albedo, Some(normal), Clean: true)));
 
-        await Expect.FailReasonAsync(MetalRenderer.Rendered(new PixelPass.Denoised(color, filter, DenoiseQuality.Fast), extent), MetalReason.Mismatch);
+        await Expect.FailReasonAsync(MetalRenderer.Rendered(new Picture.Denoised(color, filter, DenoiseQuality.Fast), extent), MetalReason.Mismatch);
     }
 
     private static double ImageError(Vector3[] expected, Vector3[] actual)

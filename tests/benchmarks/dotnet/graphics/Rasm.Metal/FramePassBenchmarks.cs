@@ -5,6 +5,7 @@ using Metal;
 using MetalPerformanceShaders;
 using Rasm.Benchmarking;
 using Rasm.Graphics.Benchmarks;
+using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Frames;
 using Rasm.Metal.Textures;
@@ -26,9 +27,9 @@ public abstract class FramePassBenchmarks {
     private EnvIO? _scope;
 
     private MetalRenderer? _renderer;
-    private Seq<PixelPass.Measured> _readings;
+    private Seq<Picture.Measured> _readings;
 
-    private ImmutableArray<(PixelPass Pass, FrameTextures Textures)> _frames;
+    private ImmutableArray<(Picture Pass, FrameTextures Textures)> _frames;
     private ImmutableArray<(ulong Digest, Option<ImmutableArray<Vector4>> Reference)> _expected;
 
     private MPSCommandBuffer? _pending;
@@ -36,12 +37,12 @@ public abstract class FramePassBenchmarks {
 
     private protected PixelExtent Extent { get; private set; } = PixelExtent.Reference;
     private protected virtual PixelExtent Output => Extent;
-    private protected virtual Seq<PixelPass.Measured> Readings => [];
+    private protected virtual Seq<Picture.Measured> Readings => [];
     private protected virtual bool ReusesSource => false;
     private protected virtual bool Approximate => false;
     private protected abstract int ExpectedStages { get; }
-    private protected virtual Option<PixelPass> Equivalent(int slot) => None;
-    private protected abstract PixelPass PassAt(int slot);
+    private protected virtual Option<Picture> Equivalent(int slot) => None;
+    private protected abstract Picture PassAt(int slot);
 
     private protected virtual FramePixels Source(uint seed) => Plates.Hdr(Extent, new PixelContent.Colors(AlphaConvention.Straight), seed);
 
@@ -87,7 +88,7 @@ public abstract class FramePassBenchmarks {
             ActivitySource.AddActivityListener(listener);
 
             _expected = [.. Enumerable.Range(0, RingDepth).Select(slot => {
-                (PixelPass pass, FrameTextures textures) = _frames[slot];
+                (Picture pass, FrameTextures textures) = _frames[slot];
                 using MPSCommandBuffer buffer = renderer.Encode(pass, textures, readings: _readings).Run();
                 _ = Finished(buffer);
                 MetalGpuDiagnoser.ExpectCommandBuffers();
@@ -114,7 +115,7 @@ public abstract class FramePassBenchmarks {
     }
 
     private protected MTLCommandBufferStatus SubmitNextFrame() {
-        (PixelPass pass, FrameTextures textures) = _frames[_next];
+        (Picture pass, FrameTextures textures) = _frames[_next];
         MPSCommandBuffer command = DigestValidator.Required(_renderer).Encode(pass, textures, readings: _readings).Run();
         command.Commit();
         MetalGpuDiagnoser.ExpectCommandBuffers();

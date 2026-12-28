@@ -55,7 +55,7 @@ public closed record Mosaic : IEffect<Mosaic>, IDomains<Mosaic> {
             Cellular { Clock: var clock } => clock.Reseeding,
         };
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from size in Fault.Unless(Size > 0f && float.IsFinite((float)Lighting.Radians) && float.IsFinite(Relief), ImagingReason.Range, (Size, Lighting, Relief))
            let pitch = Size.Pixels(context.Extent)
            let heading = float.SinCos((float)Lighting.Radians)
@@ -72,5 +72,5 @@ public closed record Mosaic : IEffect<Mosaic>, IDomains<Mosaic> {
                        grout, bevel, light, GroutColor, context.Encoding)
                    : fault,
            }
-           select Some(context.Picture(field));
+           select Some(context.Replacement(field));
 }

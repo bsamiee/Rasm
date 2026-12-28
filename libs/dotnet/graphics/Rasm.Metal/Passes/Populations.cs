@@ -17,7 +17,7 @@ public static class Populations {
     private const int MostTiles = 1 << 10;
     private const int PitchesPerTile = 8;
 
-    internal static Population_layer Layer(ProceduralField.PopulationLayer layer, Func<PixelPass, metal_table_texture> bind, metal_field_program_parameters program)
+    internal static Population_layer Layer(ProceduralField.PopulationLayer layer, Func<Picture, metal_table_texture> bind, metal_field_program_parameters program)
         => new() {
             population = layer.Points.Parameters(bind),
             sprite = new population_sprite {

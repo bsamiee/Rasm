@@ -34,7 +34,7 @@ public interface IEffect<TSelf> : IEffect where TSelf : class, IEffect<TSelf> {
 
     public EffectNeeds Needs => EffectNeeds.FromSettings(this);
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context);
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context);
 
     public EffectContext After(float mix, EffectContext context) => context;
 
@@ -53,36 +53,36 @@ public sealed record EffectLook<T>(string Key, T State) where T : class, IEffect
 }
 
 public closed record EffectResult {
-    public sealed record Picture(PixelPass Pass) : EffectResult;
+    public sealed record Replacement(Picture Pass) : EffectResult;
 
-    public sealed record Layer(PixelPass Pass) : EffectResult {
-        public Option<PixelPass> Backdrop { get; init; }
+    public sealed record Layer(Picture Pass) : EffectResult {
+        public Option<Picture> Backdrop { get; init; }
     }
 
-    public sealed record Light(PixelPass Pass) : EffectResult;
+    public sealed record Light(Picture Pass) : EffectResult;
 
     public sealed record Movement(Seq<WarpSample> Samples) : EffectResult {
         public Movement(CoordinateMap map) : this([new WarpSample(map, Vector4.One)]) { }
-        public Option<Func<PixelPass, Fin<PixelPass>>> Finish { get; init; }
+        public Option<Func<Picture, Fin<Picture>>> Finish { get; init; }
     }
 
-    public static implicit operator EffectResult(PixelPass pass) => new Picture(pass);
+    public static implicit operator EffectResult(Picture pass) => new Replacement(pass);
 
-    public static Option<EffectResult> Graded(PixelPass input, Option<ColorTransform> transform) => transform.Map(EffectResult (grade) => new Picture(new PixelPass.Point(input, grade)));
+    public static Option<EffectResult> Graded(Picture input, Option<ColorTransform> transform) => transform.Map(EffectResult (grade) => new Replacement(new Picture.Point(input, grade)));
 
-    internal Fin<PixelPass> Joined(PixelPass input, Effect effect, EffectContext context)
+    internal Fin<Picture> Joined(Picture input, Effect effect, EffectContext context)
         => effect.Where.Masks(input, context, effect.Modulation).Bind(masks => this switch {
-            Picture { Pass: PixelPass.Point { Transform: ColorTransform.Affine affine } point }
+            Replacement { Pass: Picture.Point { Transform: ColorTransform.Affine affine } point }
                 when effect.Blend == BlendingMode.Normal && masks.IsEmpty && ReferenceEquals(point.Input, input) && effect.Mixed is > 0f and < 1f
-                => input.Graded(new ColorTransform.Affine(affine.Matrix * PixelPass.Exposure(effect.Exposure).Matrix), effect.Mixed),
-            Picture { Pass: var pass } => effect.Blend.Mixed(input, pass.Exposed(effect.Exposure), effect.Mixed, masks, context.Blending).IfNone(input),
+                => input.Graded(new ColorTransform.Affine(affine.Matrix * Picture.Exposure(effect.Exposure).Matrix), effect.Mixed),
+            Replacement { Pass: var pass } => effect.Blend.Mixed(input, pass.Exposed(effect.Exposure), effect.Mixed, masks, context.Blending).IfNone(input),
             Layer { Pass: var pass, Backdrop: var backdrop } => effect.Blend.Layered(
                 backdrop.Bind(ground => BlendingMode.Normal.Mixed(input, ground, effect.Mixed, masks)).IfNone(input),
                 pass.Exposed(effect.Exposure), effect.Mixed, masks, context.Blending),
             Light { Pass: var pass } => effect.Blend.Composite(input, pass.Exposed(effect.Exposure), effect.Mixed, masks, AlphaComposition.Light, context.Blending),
             Movement { Samples: var samples, Finish: var finish } =>
                 from plane in Coverage.Plane(masks, context.Extent)
-                let warped = new PixelPass.Warped(input, samples) { Share = new VaryingNumber(effect.Mixed, Coverage: plane) }
+                let warped = new Picture.Warped(input, samples) { Share = new VaryingNumber(effect.Mixed, Coverage: plane) }
                 from combined in finish.Match(
                     Some: step => step(warped).Map(finished => effect.Blend.Mixed(warped, finished.Exposed(effect.Exposure), effect.Mixed, masks, context.Blending).IfNone(warped)),
                     None: () => effect.Blend == BlendingMode.Normal ? warped : effect.Blend.Mixed(input, warped, effect.Mixed, masks, context.Blending).IfNone(input))
@@ -247,7 +247,7 @@ public abstract record Effect(Guid Id) : IDomains<Effect> {
 
     public abstract TResult Read<TResult>(EffectReader<TResult> reader);
 
-    internal abstract Fin<Option<EffectStep>> Stepped(PixelPass input, EffectContext context);
+    internal abstract Fin<Option<EffectStep>> Stepped(Picture input, EffectContext context);
 
     public static Property<Effect, TValue> Setting<T, TValue>(Expression<Func<T, TValue>> member) where T : class, IEffect<T> where TValue : notnull
         => Setting(Property.Of(member));
@@ -280,13 +280,13 @@ public sealed record Effect<T>(Guid Id, EffectKind<T> Of, T State) : Effect(Id) 
 
     public override TResult Read<TResult>(EffectReader<TResult> reader) => reader.Read(this);
 
-    internal override Fin<Option<EffectStep>> Stepped(PixelPass input, EffectContext context)
+    internal override Fin<Option<EffectStep>> Stepped(Picture input, EffectContext context)
         => from state in Motions.FoldM(State, (held, motion) => motion.Moved(held, context)).As()
            from found in state.Idle ? Option<EffectResult>.None : state.Pass(input, context)
            from step in found.Traverse(result => result.Joined(input, this, context).Map(mixed => new EffectStep(
                this, input, result,
-               ReferenceEquals(input, mixed) || (Kind.Stage == EffectStage.SceneLight && mixed is PixelPass.Point { Transform.Statistics.IsEmpty: true })
-                   ? mixed : new PixelPass.Retained(mixed),
+               ReferenceEquals(input, mixed) || (Kind.Stage == EffectStage.SceneLight && mixed is Picture.Point { Transform.Statistics.IsEmpty: true })
+                   ? mixed : new Picture.Retained(mixed),
                Spatial ? context : state.After(Mixed, context)))).As()
            select step;
 }

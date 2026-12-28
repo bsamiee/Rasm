@@ -2,7 +2,6 @@ using System.ComponentModel;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Grade;
-using Rasm.Imaging.Pixels;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
 
@@ -26,7 +25,7 @@ public sealed record PixelSort(
 
     public int Seed { get; init; }
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Fault.Unless(Jitter is >= 0f and < float.PositiveInfinity, ImagingReason.Range, Jitter)
             .Map(_ => Some<EffectResult>(Direction.Sorted(input, Key, context.Signal is Transfer.Linear ? GradingStyle.Linear : GradingStyle.Video, context.Working, Low, High, Jitter, Seed)));
 }

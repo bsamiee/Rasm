@@ -1,7 +1,6 @@
 using System.Numerics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
-using Rasm.Imaging.Pixels;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Effects.Video;
@@ -19,10 +18,10 @@ public sealed partial class VideoStandard {
 
     public static Transfer Encoding(EffectContext context) => context.Formed ? new Transfer.Linear() : context.Display.Encoding.Transfer;
 
-    public Fin<PixelPass> Decomposed(PixelPass input, EffectContext context, Func<PixelPass, Fin<PixelPass>> planes)
+    public Fin<Picture> Decomposed(Picture input, EffectContext context, Func<Picture, Fin<Picture>> planes)
         => Transmitted(input, context, light => VideoSignal.Decomposed(light, Ybr, Encoding(context), planes));
 
-    internal static Fin<PixelPass> Transmitted(PixelPass input, EffectContext context, Func<PixelPass, Fin<PixelPass>> codec)
+    internal static Fin<Picture> Transmitted(Picture input, EffectContext context, Func<Picture, Fin<Picture>> codec)
         => context.Formed ? codec(input) : codec(context.Decoded(input)).Map(coded => context.Encoded(coded));
 }
 

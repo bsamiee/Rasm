@@ -3,6 +3,7 @@ using BenchmarkDotNet.Attributes;
 using Metal;
 using Rasm.Benchmarking;
 using Rasm.Graphics.Benchmarks;
+using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
 using Rasm.Metal.Frames;
@@ -20,8 +21,8 @@ public class QuantizationBenchmarks : FramePassBenchmarks {
 
     private protected override int ExpectedStages => DiffusesError ? 2 : 3;
 
-    private protected override PixelPass PassAt(int slot)
-        => new PixelPass.Quantized(new PixelPass.Frame(), new QuantizationScheme.Uniform(s_uint8, DiffusesError ? Dither.FloydSteinberg : Dither.BlueNoise, 1f));
+    private protected override Picture PassAt(int slot)
+        => new Picture.Quantized(new Picture.Frame(), new QuantizationScheme.Uniform(s_uint8, DiffusesError ? Dither.FloydSteinberg : Dither.BlueNoise, 1f));
 
     private protected override FramePixels Source(uint seed)
         => Plates.Hdr(Extent, new PixelContent.Colors(AlphaConvention.Associated), seed,

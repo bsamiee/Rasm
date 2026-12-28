@@ -114,7 +114,7 @@ public sealed record Sky : IEffect<Sky>, IDomains<Sky> {
 
     public EffectNeeds Needs => new EffectNeeds { Guides = [GuideRole.Depth] } + (Clouds.Exists(static cover => cover.Wind != Vector2.Zero) ? Clock.Needs : EffectNeeds.None);
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from valid in Fault.Unless(
                Sun.LengthSquared() > 0f && float.IsFinite(Radiance) && Haze is >= 0f and <= 20f && Limb is >= 0f and <= 1f && Samples is >= 1 and <= 256 && SolarRadius > Angle.Zero
                    && Clouds.ForAll(static cover => cover.Samples is >= 1 and <= 128 && cover.Scatterings is >= 0 and <= 5 && cover.Cells is >= 8 and <= 256),
@@ -131,8 +131,8 @@ public sealed record Sky : IEffect<Sky>, IDomains<Sky> {
            let layers = context.Field(new ProceduralField.AirLayer(air, cover, upright, depth, cells))
            let far = Distance
                ? BlendingMode.Add.Composite(
-                   BlendingMode.Multiply.Mixed(behind, new PixelPass.Generated(context.Extent, new ProceduralField.Slice(layers, 1)).Opaque, 1f, solid).IfNone(behind),
-                   new PixelPass.Generated(context.Extent, new ProceduralField.Slice(layers, 0)).Opaque, 1f, solid, AlphaComposition.Light)
+                   BlendingMode.Multiply.Mixed(behind, new Picture.Generated(context.Extent, new ProceduralField.Slice(layers, 1)).Opaque, 1f, solid).IfNone(behind),
+                   new Picture.Generated(context.Extent, new ProceduralField.Slice(layers, 0)).Opaque, 1f, solid, AlphaComposition.Light)
                : behind
            let lit = cover.Map(clouds => BlendingMode.Normal.Layered(far, context.Field(new ProceduralField.CloudDeck(clouds, air, upright, depth, cells)), 1f, [])).IfNone(far)
            select Some<EffectResult>(lit);

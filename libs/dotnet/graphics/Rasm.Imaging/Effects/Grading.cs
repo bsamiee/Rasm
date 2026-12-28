@@ -33,7 +33,7 @@ public sealed record SceneExposure([property: Range(-SceneExposure.Reach, SceneE
             _ => Fault.Of(ImagingReason.Range, light),
         };
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) => Stops is 0f ? None : Some<EffectResult>(input.Exposed(Stops));
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Stops is 0f ? None : Some<EffectResult>(input.Exposed(Stops));
 
     public EffectContext After(float mix, EffectContext context) => context with { Exposure = context.Exposure + double.Log2(double.Lerp(1d, double.Exp2(Stops), mix)) };
 }
@@ -55,7 +55,7 @@ public sealed record WhiteBalance(Wacton.Unicolour.Temperature White) : IEffect<
 
     public static Fin<WhiteBalance> Neutral(Vector3 light, Gamut working) => working.Temperature(light).Map(static white => new WhiteBalance(white));
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => this == Default ? None : EffectResult.Graded(input, new ColorTransform.Affine(context.Working.Adapting(White.WhitePoint)));
 }
 
@@ -74,7 +74,7 @@ public sealed record ChannelMixer(Vector3 Red, Vector3 Green, Vector3 Blue, Vect
             .Bind(static row => DomainRule.Each(
                 row, static _ => Scale.Free.Within(-2d, 2d), static channel => channel.X, static channel => channel.Y, static channel => channel.Z));
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         Vector3 weights = context.Working.Luminance;
         Vector3 correction = PreserveLuminance ? weights - (Red * weights.X + Green * weights.Y + Blue * weights.Z) : Vector3.Zero;
         Vector3 offset = PreserveLuminance ? Offset - new Vector3(Vector3.Dot(weights, Offset)) : Offset;
@@ -100,7 +100,7 @@ public sealed record ColorWheels(GradingWheels Wheels) : IEffect<ColorWheels>, I
             static wheels => wheels.ShadowSaturation, static wheels => wheels.MidtoneSaturation, static wheels => wheels.HighlightSaturation),
     ];
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) => EffectResult.Graded(input, Wheels.Graded(context.Working));
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => EffectResult.Graded(input, Wheels.Graded(context.Working));
 }
 
 public sealed record ColorDecisionList(ColorTransform.Cdl Correction, LutInput Input) : IEffect<ColorDecisionList>, IDomains<ColorDecisionList> {
@@ -117,7 +117,7 @@ public sealed record ColorDecisionList(ColorTransform.Cdl Correction, LutInput I
         DomainRule.Of(static (ColorDecisionList state) => state.Correction.Saturation, static _ => Scale.Free.Within(0d, 4d) with { Usual = Some((0d, 2d)) }),
     ];
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Correction == Default.Correction ? Option<EffectResult>.None
             : Input.Space.Map(space => EffectResult.Graded(input, space.Around(context.Encoding, Correction)));
 }
@@ -133,7 +133,7 @@ public sealed record ContrastGrade(
 
     public static ContrastGrade Default { get; } = new();
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => EffectResult.Graded(input, (GradingPrimary.Neutral(GradingStyle.Linear) with {
             Contrast = GradingRgbm.Unit with { Master = Amount },
             Pivot = Pivot,
@@ -151,7 +151,7 @@ public sealed record Levels(
 
     public static Levels Default { get; } = new();
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => this == Default ? Option<EffectResult>.None
             : from gain in Fault.Unless(float.IsFinite(Black), ImagingReason.Range, Black).Map(_ => float.Exp2(-White))
               let offset = -Black * gain
@@ -174,7 +174,7 @@ public sealed record ToneZones(GradingTone Zones) : IEffect<ToneZones>, IDomains
         DomainRule.Of(static (ToneZones state) => state.Zones.SContrast, static _ => Scale.Free.Within(0.01d, 1.99d) with { Usual = Some((0.5d, 1.5d)) }),
     ];
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) => EffectResult.Graded(input, Zones.Graded(GradingStyle.Linear));
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => EffectResult.Graded(input, Zones.Graded(GradingStyle.Linear));
 }
 
 public sealed record HueCurveGrade(GradingHueCurve Curves) : IEffect<HueCurveGrade> {
@@ -186,13 +186,13 @@ public sealed record HueCurveGrade(GradingHueCurve Curves) : IEffect<HueCurveGra
            from knots in ToneCurve.Validated(toSeq((tone.Knots + pins.Map(at => new UnitPoint(at, tone.At(at)))).DistinctBy(static knot => knot.X).OrderBy(static knot => knot.X)))
            select this with { Curves = Curves.Reshaped(curve, knots) };
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) => EffectResult.Graded(input, Curves.Graded(GradingStyle.Linear, context.Working));
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => EffectResult.Graded(input, Curves.Graded(GradingStyle.Linear, context.Working));
 }
 
 public sealed record PointCurveGrade(GradingRgbCurve Curves, [property: Range(0f, 1f)] float PreserveHue = 0f) : IEffect<PointCurveGrade> {
     public static PointCurveGrade Default { get; } = new(GradingRgbCurve.Neutral(GradingStyle.Linear));
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) => EffectResult.Graded(input, Curves.Graded(GradingStyle.Linear, PreserveHue));
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => EffectResult.Graded(input, Curves.Graded(GradingStyle.Linear, PreserveHue));
 }
 
 public sealed record SelectiveColor(
@@ -206,7 +206,7 @@ public sealed record SelectiveColor(
         [DomainRule.Of(static (SelectiveColor state) => state.Saturation, static _ => Scale.Free.Within(0d, 4d) with { Usual = Some((0d, 2d)) }),
          DomainRule.Of(static (SelectiveColor state) => state.Shift, static _ => Scale.Angle.Within(-double.Pi, double.Pi) with { Curve = new ScaleCurve.Periodic(double.Tau) })];
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => EffectResult.Graded(input, Range.Graded(GradingStyle.Linear, context.Working, (float)Shift.Revolutions, Saturation, Exposure));
 }
 
@@ -215,7 +215,7 @@ public sealed record InkAdjustment(InkFamilies Inks, [property: Range(0f, 1f)] f
 
     public static Seq<DomainRule<InkAdjustment>> Domains { get; } = [DomainRule.Of(static (InkAdjustment state) => state.Amount, static _ => Scale.Percent)];
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         InkChange Shared(InkChange change) => new(Amount * change.Ink, Amount * change.Black);
         InkFamilies inks = Inks with {
             Hues = Inks.Hues.Map(hue => (hue.Center, Shared(hue.Change))),
@@ -267,7 +267,7 @@ public sealed record Monochrome(LensFilter Filter, [property: Range(0f, 1f)] flo
     [Description("Ink added to or taken from each hue before the conversion")]
     public InkFamilies Inks { get; init; } = InkAdjustment.Default.Inks;
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Amount is 0f ? Option<EffectResult>.None
             : Filter.Response(context.Working).Map(response => EffectResult.Graded(input, new ColorTransform.SelectiveColor(Inks, response, Amount, context.Working)));
 }
@@ -306,7 +306,7 @@ public sealed record ColorVision(ConeKind Cone, [property: Description("Share of
     [Description("Moves the lost difference into colors the eye still tells apart, in place of showing the loss")]
     public bool Corrected { get; init; }
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Severity is 0f ? Option<EffectResult>.None : Cone.Missing(context.Working, Severity).Map(seen => EffectResult.Graded(input, new ColorTransform.Affine(
             Corrected ? Gamut.Columns(rgb => rgb + Moved(rgb - Vector3.Transform(rgb, seen))) : seen)));
 
@@ -316,7 +316,7 @@ public sealed record ColorVision(ConeKind Cone, [property: Description("Share of
 public sealed record HueIsolation(HueRange Range) : IEffect<HueIsolation> {
     public static HueIsolation Default { get; } = new(HueRange.Open);
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) => EffectResult.Graded(input, Range.Isolated(GradingStyle.Linear, context.Working));
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => EffectResult.Graded(input, Range.Isolated(GradingStyle.Linear, context.Working));
 }
 
 public sealed record GradientMapping(ColorRamp Ramp) : IEffect<GradientMapping> {
@@ -328,7 +328,7 @@ public sealed record GradientMapping(ColorRamp Ramp) : IEffect<GradientMapping> 
             new Unicolour(ColourSpace.Rgb, 0.95d, 0.62d, 0.12d), new Unicolour(ColourSpace.Rgb, 1d, 0.96d, 0.85d))
             .Zip(Fraction.Partition(4), static (color, at) => new Stop(new ColorValue.Fixed(color), at)))));
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => context.Ramp(Ramp).Map(table => EffectResult.Graded(input, ColorTransform.Of([
             context.Signal.Decode, new ColorTransform.Ramp(table, context.Working, ColorTransform.Of([])), context.Signal.Encode])));
 }
@@ -340,7 +340,7 @@ public sealed record ReferenceGamutCompression(Option<Gamut> Target, GamutCompre
     public static Seq<DomainRule<ReferenceGamutCompression>> Domains { get; } =
         [DomainRule.Of(static (ReferenceGamutCompression state) => state.Target, static _ => Gamut.Known)];
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => EffectResult.Graded(input, LutSpace.Of(new ColorEncoding(Target.IfNone(context.Working), new Transfer.Linear())).Around(
             context.Encoding, ShowOutOfGamut ? new ColorTransform.GamutCheck() : new ColorTransform.GamutCompression(Compression)));
 }
@@ -365,8 +365,8 @@ public sealed record ColorLut(Option<string> Lut, LutInput Input) : IEffect<Colo
     private ColorTransform Kept(ColorTransform table) => ColorTransform.Of(table.Steps.Map(step => step is ColorTransform.Cube cube
         ? cube with { KeptTone = KeptTone, KeptColor = KeptColor, Extended = Extended } : step));
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => Lut.Traverse(path => (context.Lut(path), Input.Space).Apply(EffectResult (table, space) => new PixelPass.Point(input, space.Around(context.Encoding, Kept(table)))).As()).As();
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+        => Lut.Traverse(path => (context.Lut(path), Input.Space).Apply(EffectResult (table, space) => new Picture.Point(input, space.Around(context.Encoding, Kept(table)))).As()).As();
 }
 
 public closed record LutInput {

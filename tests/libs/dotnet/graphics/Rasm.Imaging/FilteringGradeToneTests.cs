@@ -114,7 +114,7 @@ public sealed class FilteringGradeToneTests {
         });
 
     [Fact]
-    public void HalationRequiresAtLeastOneScatteringLayer() => Expect.FailedReason(VideoSignal.Halation(new PixelPass.Frame(), []), ImagingReason.NoSamples);
+    public void HalationRequiresAtLeastOneScatteringLayer() => Expect.FailedReason(VideoSignal.Halation(new Picture.Frame(), []), ImagingReason.NoSamples);
 
     // --- [RAMPS]
 

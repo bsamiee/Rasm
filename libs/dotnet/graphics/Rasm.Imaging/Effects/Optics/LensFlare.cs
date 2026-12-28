@@ -37,16 +37,16 @@ public closed record FlareSource {
 
     private Seq<GuideRole> Occluders => Occlusion ? [GuideRole.Depth] : [];
 
-    public Fin<Option<(LightAnchor Anchor, Option<PixelPass> Depth)>> Located(EffectContext context)
+    public Fin<Option<(LightAnchor Anchor, Option<Picture> Depth)>> Located(EffectContext context)
         => this switch {
-            Point { At: var at } => Some<(LightAnchor, Option<PixelPass>)>((new LightAnchor.Screen(context.Extent.Point(at)), None)),
+            Point { At: var at } => Some<(LightAnchor, Option<Picture>)>((new LightAnchor.Screen(context.Extent.Point(at)), None)),
             Sun => context.Lights.ToFin(Fault.Of(ImagingReason.Missing, this)).Bind(lights => lights.Sun.Traverse(target => Projected(target, context)).As()),
             Light { Id: var id } => context.Light(id).Bind(target => Projected(target, context)).Map(static source => Some(source)),
         };
 
-    private Fin<(LightAnchor Anchor, Option<PixelPass> Depth)> Projected(Vector4 target, EffectContext context)
+    private Fin<(LightAnchor Anchor, Option<Picture> Depth)> Projected(Vector4 target, EffectContext context)
         => from anchor in context.View.Map(LightAnchor (camera) => new LightAnchor.Projected(camera, target))
-           from depth in Occlusion ? context.Required(GuideRole.Depth).Map(static plane => Some(plane)) : Option<PixelPass>.None
+           from depth in Occlusion ? context.Required(GuideRole.Depth).Map(static plane => Some(plane)) : Option<Picture>.None
            select (anchor, depth);
 }
 
@@ -72,7 +72,7 @@ public sealed record LightRays(
 
     public EffectNeeds Needs => Strength is 0f ? EffectNeeds.None : Source.Needs + From.Needs + (Jitter is 0f ? EffectNeeds.None : Clock.Needs);
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Strength is 0f ? Option<EffectResult>.None
             : Samples < 1 || Falloff is not (>= 0f and < float.PositiveInfinity) || Jitter is not (>= 0f and <= 1f)
                 ? Fault.Of(ImagingReason.Range, (Samples, Falloff, Jitter))
@@ -141,7 +141,7 @@ public sealed record LensFlare(
 
     public EffectNeeds Needs => Dark ? EffectNeeds.None : Starburst.IsSome && Shimmer is not 0f ? Source.Needs + Clock.Needs : Source.Needs;
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Dark ? Option<EffectResult>.None :
             from valid in Fault.Unless(
                 (Bar.IsNone || BarFalloff is >= 0f and < float.PositiveInfinity)

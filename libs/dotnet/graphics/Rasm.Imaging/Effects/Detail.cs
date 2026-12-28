@@ -32,18 +32,18 @@ public sealed record Denoise(DenoiseQuality Quality = DenoiseQuality.High) : IEf
 
     public EffectNeeds Needs => new() { OptionalGuides = Guides.Roles };
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         PixelExtent size = Resolution.Map(context.Extent.Fitted).IfNone(context.Extent);
-        PixelPass Scaled(PixelPass plane) => size == context.Extent ? plane : new PixelPass.Filtered(plane, new ImageFilter.Scale(size, Sampling.Linear));
-        PixelPass Filtered() {
-            PixelPass source = Scaled(input);
-            HashMap<GuideRole, PixelPass> found = context.Guides.Intersect(Guides.Roles);
+        Picture Scaled(Picture plane) => size == context.Extent ? plane : new Picture.Filtered(plane, new ImageFilter.Scale(size, Sampling.Linear));
+        Picture Filtered() {
+            Picture source = Scaled(input);
+            HashMap<GuideRole, Picture> found = context.Guides.Intersect(Guides.Roles);
             Option<DenoiseGuides> guides = found.Find(GuideRole.Albedo).Map(albedo =>
                 Prefilter.Cleaned(new DenoiseGuides(Scaled(albedo), found.Find(GuideRole.Normal).Map(Scaled), Clean: false), Quality, MemoryBudgetMiB));
-            PixelPass filtered = new PixelPass.Denoised(source, new DenoiseFilter.Beauty(guides) {
+            Picture filtered = new Picture.Denoised(source, new DenoiseFilter.Beauty(guides) {
                 InputScale = size == context.Extent ? 0f : float.Exp2((float)-context.Exposure),
             }, Quality) { MemoryBudgetMiB = MemoryBudgetMiB };
-            return size == context.Extent ? filtered : new PixelPass.Filtered(input, new ImageFilter.Residual(source, filtered));
+            return size == context.Extent ? filtered : new Picture.Filtered(input, new ImageFilter.Residual(source, filtered));
         }
 
         return context.Rendering ? Option<EffectResult>.None : Some<EffectResult>(Filtered());
@@ -84,11 +84,11 @@ public sealed record Sharpen(float Sharpness = 0.5f) : IEffect<Sharpen>, IDomain
     [Description("Exposure-adjusted luminance contrast at which sharpening stops")]
     public float Ceiling { get; init; } = 0.85f;
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         float exposure = float.Exp2((float)-context.Exposure);
         return Sharpness is 0f || (float)Radius is 0f
             ? Option<EffectResult>.None
-            : Some<EffectResult>(new PixelPass.Filtered(input, new ImageFilter.AdaptiveSharpen(
+            : Some<EffectResult>(new Picture.Filtered(input, new ImageFilter.AdaptiveSharpen(
                 Sharpness, (float)Radius.Pixels(context.Extent), Onset * exposure, Ceiling * exposure, context.Working)));
     }
 }
@@ -140,7 +140,7 @@ public sealed record Painterly : IEffect<Painterly>, IDomains<Painterly> {
 
     public EffectNeeds Needs => Size.Needs;
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from radius in context.Varied(input, Size)
            from finish in this is { StrokeHold: 0f, CanvasRelief: 0f }
                ? Option<KuwaharaFinish>.None
@@ -169,7 +169,7 @@ public sealed record EdgeDetect : IEffect<EdgeDetect> {
             ? lines.Width.Filter(static width => (float)width.Value > 0f).Map(static width => width.Needs).IfNone(EffectNeeds.None)
             : EffectNeeds.None;
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Rendering switch {
             EdgeRendering.Magnitude => Some<EffectResult>(input.Recolored(Detected(input, context))),
             EdgeRendering.Lines lines when lines.Fill.IsNone && lines.Width.ForAll(static width => (float)width.Value is 0f) => Option<EffectResult>.None,
@@ -181,13 +181,13 @@ public sealed record EdgeDetect : IEffect<EdgeDetect> {
                 let strength = Operator == EdgeOperator.Canny && lines.WidthByStrength > 0f
                     ? Some(EdgeOperator.Sobel.Detected(input, Source.Plane(context.Working), Softening.Pixels(context.Extent)))
                     : None
-                select Some<EffectResult>(new EffectResult.Layer(new PixelPass.Filtered(
+                select Some<EffectResult>(new EffectResult.Layer(new Picture.Filtered(
                     Detected(input, context),
                     new ImageFilter.Lines(lines.Threshold, width.IfNone(static () => new VaryingNumber(0f)), ink, fill.IfNone(ink),
                         fill.IsSome ? 1f : 0f, lines.WidthByStrength, strength) { Underlay = tone }))),
         };
 
-    private PixelPass Detected(PixelPass input, EffectContext context)
+    private Picture Detected(Picture input, EffectContext context)
         => Operator.Detected(input, Source.Plane(context.Working), Softening.Pixels(context.Extent),
             new ImageFilter.Canny(LowThreshold, HighThreshold, Softening.Map(size => (float)size.Pixels(context.Extent)), HysteresisPasses, Perceptual));
 }
@@ -211,17 +211,17 @@ public closed record EdgeRendering {
         public float WidthByStrength { get; init; }
         public Option<Varying<ShortSideLength>> Width { get; init; } = Some<Varying<ShortSideLength>>(ShortSideLength.Create(PixelExtent.Reference.Share(1d)));
 
-        internal Fin<Option<PixelPass>> Toned(PixelPass input, EffectContext context, Option<SignalLight> fill, SignalLight ink, Option<ShortSideLength> softening)
-            => ToneStrength is 0f || fill.IsNone ? Option<PixelPass>.None
-                : Fault.Unless(ToneStrength is >= 0f and <= 1f, ImagingReason.Range, ToneStrength).Map(_ => fill.Map<PixelPass>(paper => {
-                    PixelPass luminance = new PixelPass.Positional(new PixelPass.Point(input.Straight, context.Signal.Decode),
+        internal Fin<Option<Picture>> Toned(Picture input, EffectContext context, Option<SignalLight> fill, SignalLight ink, Option<ShortSideLength> softening)
+            => ToneStrength is 0f || fill.IsNone ? Option<Picture>.None
+                : Fault.Unless(ToneStrength is >= 0f and <= 1f, ImagingReason.Range, ToneStrength).Map(_ => fill.Map<Picture>(paper => {
+                    Picture luminance = new Picture.Positional(new Picture.Point(input.Straight, context.Signal.Decode),
                         new PositionalOperation.EdgeSource(new EdgeSource.Luma(context.Working)));
-                    PixelPass bounded = new PixelPass.Point(luminance, new ColorTransform.Range(Some((0f, 0f)), Some((1f, 1f))));
+                    Picture bounded = new Picture.Point(luminance, new ColorTransform.Range(Some((0f, 0f)), Some((1f, 1f))));
                     double sigma = (ToneSoftening || softening).Pixels(context.Extent);
-                    PixelPass field = sigma is 0d ? bounded : new PixelPass.Filtered(bounded, new ImageFilter.Gaussian(sigma, WrapMode.Mirror));
+                    Picture field = sigma is 0d ? bounded : new Picture.Filtered(bounded, new ImageFilter.Gaussian(sigma, WrapMode.Mirror));
                     Vector3 start = paper.Linear.AsVector3();
                     Vector3 span = ToneStrength * (ink.Linear.AsVector3() - start);
-                    return new PixelPass.Point(field, ColorTransform.Of([
+                    return new Picture.Point(field, ColorTransform.Of([
                         new ColorTransform.Affine(Gamut.Columns(rgb => rgb.X * span) with { Translation = start }), paper.Encoding,
                     ]));
                 }));
@@ -284,7 +284,7 @@ public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) :
             @object: static _ => Some<ContourMarks>(new ContourMarks.Identity()),
             material: static _ => Some<ContourMarks>(new ContourMarks.Identity()));
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         Seq<(OutlineSource Source, LineClass Line)> sources = Sources.Strict();
         return sources.IsEmpty && Paper.IsNone ? Option<EffectResult>.None :
             from depth in context.Required(GuideRole.Depth)
@@ -293,7 +293,7 @@ public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) :
                 from mark in Marks(item.Source, context).ToFin(Fault.Of(ImagingReason.Missing, nameof(context.Camera)))
                 select (item.Line, Mark: (mark, guide))).As()
             from taper in Taper.Filter(_ => !sources.IsEmpty).Traverse(held =>
-                PixelPass.Table([.. Fraction.Partition(held.Samples).Map(at => new Vector4(new Vector3((float)held.Profile.At(at)), 1f))])
+                Picture.Table([.. Fraction.Partition(held.Samples).Map(at => new Vector4(new Vector3((float)held.Profile.At(at)), 1f))])
                     .Map(table => (held.Near.Meters.ToDouble(), table))).As()
             from lines in toSeq(LineClass.Items)
                 .Map(line => (Style: Drawn(line), Sources: marks.Filter(source => source.Line == line).Map(static source => source.Mark).Strict()))
@@ -306,7 +306,7 @@ public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) :
                         Spacing = (float)line.Style.Stroke.Spacing.Pixels(context.Extent), Seed = line.Style.Stroke.Seed,
                     })
                 .As()
-            select Some<EffectResult>(new EffectResult.Layer(new PixelPass.Filtered(
+            select Some<EffectResult>(new EffectResult.Layer(new Picture.Filtered(
                 input, new ImageFilter.Outlines(depth, lines, Paper.Map(context.Encoded).IfNone(() => new SignalLight(Vector4.Zero, context.Signal.Encode))))));
     }
 }

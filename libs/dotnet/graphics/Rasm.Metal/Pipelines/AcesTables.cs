@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using MathNet.Numerics.RootFinding;
+using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
@@ -16,12 +17,12 @@ internal static class AcesTables {
     private const float TonescaleFlare = 0.04f;
 
     private static readonly PixelExtent s_extent = PixelExtent.Validated(Hues + 1, 2).ThrowIfFail();
-    private static readonly ConditionalWeakTable<AcesRendering, StrongBox<(Aces_rendering Record, PixelPass Texture)>> s_rendering = [];
+    private static readonly ConditionalWeakTable<AcesRendering, StrongBox<(Aces_rendering Record, Picture Texture)>> s_rendering = [];
 
     internal static KernelDispatch Encode(ColorTransform.Aces aces) {
-        (Aces_rendering record, PixelPass texture) = s_rendering.GetValue(aces.Rendering, static rendering => {
+        (Aces_rendering record, Picture texture) = s_rendering.GetValue(aces.Rendering, static rendering => {
             Aces_rendering coefficients = Coefficients(rendering);
-            return new((coefficients, new PixelPass.Kernel(new PixelKernel<Aces_rendering>(coefficients), [], s_extent)));
+            return new((coefficients, new Picture.Kernel(new PixelKernel<Aces_rendering>(coefficients), [], s_extent)));
         }).Value;
         return Parameters.Of(bind => new Aces_parameters {
             tables = bind(texture),

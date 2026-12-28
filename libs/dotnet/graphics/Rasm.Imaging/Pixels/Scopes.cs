@@ -119,7 +119,7 @@ public sealed record ChromaticBand(UnitRect Region, ChromaticWeight Weight);
 
 public closed record Measurement {
     public sealed record Reach(
-        PixelPass Reference, float Quantile, Option<ShortSideLength> Window = default,
+        Picture Reference, float Quantile, Option<ShortSideLength> Window = default,
         Option<PixelExtent> Analysis = default, Option<UnitRect> Interior = default) : Measurement;
     public sealed record ChromaticProfile(Gamut Working, Seq<ChromaticBand> Bands) : Measurement;
     public sealed record Tones(PixelExtent Grid, Gamut Working, float Low, float High) : Measurement;
@@ -132,7 +132,7 @@ public closed record Measurement {
     public sealed record Palette(int Size, Option<Rectangle> Region, Gamut Working) : Measurement;
     public sealed record Lighting(Gamut Working, PixelExtent Analysis, int PaletteSize) : Measurement;
     public sealed record Patches(ChartPlacement Placement, Gamut Working) : Measurement;
-    public sealed record Comparison(PixelPass Reference) : Measurement;
+    public sealed record Comparison(Picture Reference) : Measurement;
     public sealed record Temperature(Gamut Working, Option<Rectangle> Region) : Measurement;
 }
 

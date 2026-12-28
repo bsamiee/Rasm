@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using Metal;
 using MetalFX;
+using Rasm.Imaging;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
@@ -52,10 +53,10 @@ public sealed record GpuSupport {
             FrameInterpolation = MTLFXFrameInterpolatorDescriptor.SupportsDevice(device),
         };
 
-    internal Fin<Unit> Accepts(PixelPass step)
+    internal Fin<Unit> Accepts(Picture step)
         => step switch {
-            PixelPass.Denoised => Fault.Unless(Denoising, MetalReason.NoDenoiser, nameof(Denoise)),
-            PixelPass.Upscaled { Method: var method } => Fault.Unless(method switch {
+            Picture.Denoised => Fault.Unless(Denoising, MetalReason.NoDenoiser, nameof(Denoise)),
+            Picture.Upscaled { Method: var method } => Fault.Unless(method switch {
                 UpscaleMethod.Spatial => SpatialScaling,
                 UpscaleMethod.Temporal => TemporalScaling.IsSome,
                 UpscaleMethod.TemporalDenoised => DenoisedScaling.IsSome,

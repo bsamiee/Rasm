@@ -137,7 +137,7 @@ internal static unsafe class Denoiser {
 
     // --- [EXECUTION]
 
-    internal static IO<Unit> Denoised(CommandScope scope, PixelPass.Denoised pass, MPSImage color, MPSImage destination) {
+    internal static IO<Unit> Denoised(CommandScope scope, Picture.Denoised pass, MPSImage color, MPSImage destination) {
         (metal_denoise_kind kind, metal_denoise_flags flags, float inputScale, Option<DenoiseGuides> guides) = pass.Filter switch {
             DenoiseFilter.Beauty beauty => (metal_denoise_kind.beauty, Encoding(beauty.Encoding)
                 | (beauty.Guides.Exists(static guide => guide.Clean) ? metal_denoise_flags.clean_aux : metal_denoise_flags.none), beauty.InputScale, beauty.Guides),

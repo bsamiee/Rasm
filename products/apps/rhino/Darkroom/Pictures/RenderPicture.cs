@@ -5,6 +5,7 @@ using Darkroom.Grading;
 using Darkroom.Queue.Frames;
 using Darkroom.Queue.Planning;
 using Darkroom.Styles;
+using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
@@ -208,10 +209,10 @@ internal static class RenderPicture {
                         .ToFin(Fault.Of(RhinoReason.Missing, ran.Value.Measurement)).Map(reach => (lease, reach))))), read);
     }
 
-    private static Fin<(PixelPass Output, Seq<PixelPass.Measured> Readings, PixelPass.Measured Value)> Difference(EffectGraph graph, PictureKind.Film film, PixelExtent extent)
+    private static Fin<(Picture Output, Seq<Picture.Measured> Readings, Picture.Measured Value)> Difference(EffectGraph graph, PictureKind.Film film, PixelExtent extent)
         => graph.Without(film.Effect).Map(bypassed => {
-            PixelPass after = Display(graph);
-            PixelPass before = ReferenceEquals(graph.Root, bypassed.Root) && graph.Context.Encoding == bypassed.Context.Encoding ? after : Display(bypassed);
+            Picture after = Display(graph);
+            Picture before = ReferenceEquals(graph.Root, bypassed.Root) && graph.Context.Encoding == bypassed.Context.Encoding ? after : Display(bypassed);
             DifferenceGain gain = film.Gain switch {
                 DifferenceGain.Fixed fixedGain => fixedGain,
                 DifferenceGain.Scaled scaled => scaled with { Analysis = Some(extent.Fitted((film.Analysis || scaled.Analysis).IfNone(extent))) },
@@ -220,36 +221,36 @@ internal static class RenderPicture {
                 DifferenceGain.Fixed => new(before, ReachQuantile, Analysis: Some(extent.Fitted(film.Analysis.IfNone(extent)))),
                 DifferenceGain.Scaled scaled => new(before, scaled.Quantile, scaled.Window, scaled.Analysis, scaled.Interior),
             };
-            PixelPass.Measured measured = new(after, reach);
-            return ((PixelPass)new PixelPass.Positional(after, new PositionalOperation.Difference(before, gain,
+            Picture.Measured measured = new(after, reach);
+            return ((Picture)new Picture.Positional(after, new PositionalOperation.Difference(before, gain,
                 (film.LightTheme ? 150f : 112f) / byte.MaxValue, Some(s_filmAlpha))), Seq(measured), measured);
 
-            static PixelPass Display(EffectGraph picture) => new PixelPass.Retained(picture.Root.Converted(picture.Context.Encoding, ColorEncoding.Srgb));
+            static Picture Display(EffectGraph picture) => new Picture.Retained(picture.Root.Converted(picture.Context.Encoding, ColorEncoding.Srgb));
         });
 
-    private static Fin<(PixelPass Output, Seq<PixelPass.Measured> Readings, Unit Value)> Contours(EffectGraph graph, PictureKind.Stops stops) {
+    private static Fin<(Picture Output, Seq<Picture.Measured> Readings, Unit Value)> Contours(EffectGraph graph, PictureKind.Stops stops) {
         EffectContext context = graph.Context.Shown(DisplayDevice.Srgb);
-        (PixelPass light, EffectContext scene) = graph.LightStep;
-        PixelPass basePicture = graph.Root.Converted(graph.Context.Encoding, context.Encoding);
-        return (new PixelPass.Positional(basePicture, new PositionalOperation.Contours(light.Converted(scene.Encoding, new ColorEncoding(context.Working, new Transfer.Linear())),
+        (Picture light, EffectContext scene) = graph.LightStep;
+        Picture basePicture = graph.Root.Converted(graph.Context.Encoding, context.Encoding);
+        return (new Picture.Positional(basePicture, new PositionalOperation.Contours(light.Converted(scene.Encoding, new ColorEncoding(context.Working, new Transfer.Linear())),
             context.Working, context.Encoded(stops.Above), context.Encoded(s_white), context.Encoded(s_burn), stops.Step,
             Saturation: 0.35f, Dim: 0.82f, LineWidth: 0.62f, ZeroWidth: 1.05f, LineOpacity: 0.86f, HatchPitch: 9f, BurnOpacity: 0.55f,
             BurnStops: Some(stops.BurnStops)) {
             Hatch = HatchGeometry.Default with { Normal = UnitsNet.Angle.FromDegrees(-45d), Duty = Fraction.Clamped(0.29f), FilterWidth = 1f },
-        }), Seq<PixelPass.Measured>(), unit);
+        }), Seq<Picture.Measured>(), unit);
     }
 
-    private static Fin<(PixelPass Output, Seq<PixelPass.Measured> Readings, Unit Value)> Isolated(EffectGraph graph, PictureKind.Isolated isolated) {
-        PixelPass original = graph.Steps.Head.Map(static step => step.Input).IfNone(graph.Root);
+    private static Fin<(Picture Output, Seq<Picture.Measured> Readings, Unit Value)> Isolated(EffectGraph graph, PictureKind.Isolated isolated) {
+        Picture original = graph.Steps.Head.Map(static step => step.Input).IfNone(graph.Root);
         Option<EffectStep> previous = isolated.Effect.Bind(id => {
             HashSet<Guid> earlier = toHashSet(isolated.Stack.Effects.TakeWhile(effect => effect.Id != id).Map(static effect => effect.Id));
             return graph.Steps.TakeWhile(step => earlier.Contains(step.Effect.Id)).Last;
         });
         return isolated.Mask.Plane(previous.Map(static step => step.Mixed).IfNone(original), previous.Map(static step => step.Context).IfNone(graph.Start))
-            .Map(mask => (mask.Fold(graph.Root, (root, plane) => new PixelPass.Positional(root, new PositionalOperation.Isolation(
+            .Map(mask => (mask.Fold(graph.Root, (root, plane) => new Picture.Positional(root, new PositionalOperation.Isolation(
                 plane, graph.Context.Working, graph.Context.Encoded(isolated.Outline), isolated.DimOutside ? 0.45f : 1f,
                 isolated.DimOutside ? 0.48f : 1f, LineWidth: 1.1f, OutlineOpacity: 0.95f, isolated.Hatch)))
-                .Converted(graph.Context.Encoding, ColorEncoding.Srgb), Seq<PixelPass.Measured>(), unit));
+                .Converted(graph.Context.Encoding, ColorEncoding.Srgb), Seq<Picture.Measured>(), unit));
     }
 
     internal static Fin<EffectChain> AvailableGrade(GradedFrame frame, EffectChain stack) {
@@ -270,7 +271,7 @@ internal static class RenderPicture {
         Rectangle padded = Rectangle.Intersect(new Rectangle(0, 0, frame.Extent.Width, frame.Extent.Height), Rectangle.Inflate(area, pad, pad));
         Rectangle inner = new(area.X - padded.X, area.Y - padded.Y, area.Width, area.Height);
         return IO.lift(AvailableGrade(frame, chain)).Bind(grade => frame.Run<Unit>(static graph =>
-                (graph.Root.Converted(graph.Context.Encoding, ColorEncoding.Srgb), Seq<PixelPass.Measured>(), unit),
+                (graph.Root.Converted(graph.Context.Encoding, ColorEncoding.Srgb), Seq<Picture.Measured>(), unit),
                 grade, extent, crop: Some(inner), window: Some(padded)))
             .Map(static ran => ran.Picture);
     }

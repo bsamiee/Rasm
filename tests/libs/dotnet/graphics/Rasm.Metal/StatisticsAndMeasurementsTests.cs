@@ -30,7 +30,7 @@ public sealed class StatisticsAndMeasurementsTests {
     public void LuminanceStatisticsUseStraightLightAndExcludeUncoveredPixels(FrameStatistic statistic, float expected) {
         PixelExtent extent = PixelExtent.Validated(2, 2).ThrowIfFail();
         Vector4[] pixels = [new(new Vector3(0.125f), 0.5f), new(new Vector3(0.5f), 1f), Vector4.Zero, new(new Vector3(0.5f), 0.25f)];
-        PixelPass source = TextureSamples.Pass(pixels, extent);
+        Picture source = TextureSamples.Pass(pixels, extent);
 
         MeasuredValue.Statistic measured = Assert.IsType<MeasuredValue.Statistic>(
             MetalRenderer.Measure(source, new Measurement.Luminance(statistic, Gamut.StandardRgb)).Run());
@@ -47,7 +47,7 @@ public sealed class StatisticsAndMeasurementsTests {
     [MemberData(nameof(OneSidedLevels), DisableDiscoveryEnumeration = true)]
     public void LogExtremesSkipUncoveredTexelsWhenEveryCoveredLevelSitsOnOneSideOfZero(FrameStatistic statistic, float[] levels, float expected) {
         PixelExtent extent = PixelExtent.Validated(3, 1).ThrowIfFail();
-        PixelPass source = TextureSamples.Pass([new(new Vector3(levels[0]), 1f), Vector4.Zero, new(new Vector3(levels[1]), 1f)], extent);
+        Picture source = TextureSamples.Pass([new(new Vector3(levels[0]), 1f), Vector4.Zero, new(new Vector3(levels[1]), 1f)], extent);
 
         MeasuredValue.Statistic measured = Assert.IsType<MeasuredValue.Statistic>(
             MetalRenderer.Measure(source, new Measurement.Luminance(statistic, Gamut.StandardRgb)).Run());
@@ -59,7 +59,7 @@ public sealed class StatisticsAndMeasurementsTests {
     public void MeanColorUsesEachCoveredTexelOnceRegardlessOfOpacity() {
         PixelExtent extent = PixelExtent.Validated(3, 1).ThrowIfFail();
         Vector4[] pixels = [new(0.25f, 0.125f, 0.0625f, 0.5f), Vector4.Zero, new(0.25f, 0.75f, 1f, 1f)];
-        PixelPass source = TextureSamples.Pass(pixels, extent);
+        Picture source = TextureSamples.Pass(pixels, extent);
 
         MeasuredValue.Statistic measured = Assert.IsType<MeasuredValue.Statistic>(
             MetalRenderer.Measure(source, new Measurement.Luminance(FrameStatistic.MeanColor, Gamut.StandardRgb)).Run());
@@ -70,7 +70,7 @@ public sealed class StatisticsAndMeasurementsTests {
     [Fact]
     public async Task MeanColorRefusesAFrameWithoutCoveredPixels() {
         PixelExtent extent = PixelExtent.Validated(2, 2).ThrowIfFail();
-        PixelPass source = TextureSamples.Pass([Vector4.Zero, Vector4.Zero, Vector4.Zero, Vector4.Zero], extent);
+        Picture source = TextureSamples.Pass([Vector4.Zero, Vector4.Zero, Vector4.Zero, Vector4.Zero], extent);
 
         _ = await Expect.FailReasonAsync(MetalRenderer.Measure(source, new Measurement.Luminance(FrameStatistic.MeanColor, Gamut.StandardRgb)), ImagingReason.NoSamples);
     }
@@ -82,7 +82,7 @@ public sealed class StatisticsAndMeasurementsTests {
             new(0.125f, 0.25f, 0.75f, 1f), new(0.75f, 0.875f, 0.875f, 1f),
             new(0.4375f, 0.0625f, 0.5f, 0.5f), new(0.5f, 0.125f, 0.5f, 1f), new(0.5f, 0.875f, 0.5f, 1f), Vector4.Zero,
         ];
-        PixelPass source = TextureSamples.Pass(pixels, extent);
+        Picture source = TextureSamples.Pass(pixels, extent);
 
         MeasuredValue.Clipped measured = Assert.IsType<MeasuredValue.Clipped>(
             MetalRenderer.Measure(source, new Measurement.Clipping(new LevelRange(0.25f, 0.75f))).Run());
@@ -96,10 +96,10 @@ public sealed class StatisticsAndMeasurementsTests {
     [Fact]
     public void ComparisonNormalizesStraightColorErrorOverMutuallyCoveredTexels() {
         PixelExtent extent = PixelExtent.Validated(4, 1).ThrowIfFail();
-        PixelPass source = TextureSamples.Pass([
+        Picture source = TextureSamples.Pass([
             new(0.25f, 0.0625f, 0.125f, 0.25f), new(0f, 0.125f, 0f, 0.5f), new(0.5f, 0.25f, 0f, 0f), Vector4.One,
         ], extent);
-        PixelPass reference = TextureSamples.Pass([
+        Picture reference = TextureSamples.Pass([
             new(0.25f, 0.125f, 0.5f, 0.5f), new(0f, 0.5f, 0f, 1f), new(0.25f, 0.25f, 0.25f, 1f), new(0.25f, 0f, 0.5f, 0f),
         ], extent);
 
@@ -122,7 +122,7 @@ public sealed class StatisticsAndMeasurementsTests {
             < 12 => new Vector4(0f, 0f, 1f, 1f),
             _ => Vector4.Zero,
         });
-        PixelPass source = TextureSamples.Pass(pixels, extent);
+        Picture source = TextureSamples.Pass(pixels, extent);
 
         MeasuredValue.Palette measured = Assert.IsType<MeasuredValue.Palette>(
             MetalRenderer.Measure(source, new Measurement.Palette(2, None, Gamut.StandardRgb)).Run());
@@ -146,7 +146,7 @@ public sealed class StatisticsAndMeasurementsTests {
     public async Task MeteringRejectsAWindowThatRoundsToNoTexels(float right, float bottom) {
         PixelExtent extent = PixelExtent.Validated(8, 8).ThrowIfFail();
         Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static _ => Vector4.One);
-        PixelPass source = TextureSamples.Pass(pixels, extent);
+        Picture source = TextureSamples.Pass(pixels, extent);
         Metering meter = Metering.Validated(0f, 1f, 0f, new Vector2(0.5f), new Vector2(right, bottom)).ThrowIfFail();
 
         _ = await Expect.FailReasonAsync(MetalRenderer.Measure(source, new Measurement.Metering(meter, Gamut.StandardRgb)), ImagingReason.NoSamples);
@@ -156,7 +156,7 @@ public sealed class StatisticsAndMeasurementsTests {
     public void AOneTexelMeteringWindowReadsItsOffsetAndIgnoresItsNeighbors() {
         PixelExtent extent = PixelExtent.Validated(8, 8).ThrowIfFail();
         Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static p => p is { X: 4, Y: 4 } ? new Vector4(new Vector3(0.36f), 1f) : Vector4.One);
-        PixelPass source = TextureSamples.Pass(pixels, extent);
+        Picture source = TextureSamples.Pass(pixels, extent);
         Metering meter = Metering.Validated(0f, 1f, 0f, new Vector2(0.5f), new Vector2(0.625f)).ThrowIfFail();
 
         MeasuredValue.Stops measured = Assert.IsType<MeasuredValue.Stops>(MetalRenderer.Measure(source, new Measurement.Metering(meter, Gamut.StandardRgb)).Run());
@@ -169,7 +169,7 @@ public sealed class StatisticsAndMeasurementsTests {
         PixelExtent extent = PixelExtent.Validated(8, 4).ThrowIfFail();
         Rectangle window = new(5, 1, 2, 2);
         Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, p => window.Contains(p.X, p.Y) ? Vector4.One : new Vector4(1f, 0.35f, 0.08f, 1f));
-        PixelPass source = TextureSamples.Pass(pixels, extent);
+        Picture source = TextureSamples.Pass(pixels, extent);
 
         MeasuredValue.Cct measured = Assert.IsType<MeasuredValue.Cct>(
             MetalRenderer.Measure(source, new Measurement.Temperature(Gamut.StandardRgb, Some(window))).Run());
@@ -183,7 +183,7 @@ public sealed class StatisticsAndMeasurementsTests {
         FrameQuad quad = FrameQuad.Validated(new(2f, 4f), new(14f, 4f), new(14f, 12f), new(2f, 12f)).ThrowIfFail();
         ChartPlacement.Flat placement = ChartPlacement.Flat.Validated(ColorChart.ColorCheckerClassic, quad, 1f).ThrowIfFail();
         Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4(p.X, p.Y, p.X * p.Y, 1f));
-        PixelPass source = TextureSamples.Pass(pixels, extent);
+        Picture source = TextureSamples.Pass(pixels, extent);
 
         MeasuredValue.Patches measured = Assert.IsType<MeasuredValue.Patches>(
             MetalRenderer.Measure(source, new Measurement.Patches(placement, Gamut.StandardRgb)).Run());
@@ -200,7 +200,7 @@ public sealed class StatisticsAndMeasurementsTests {
     public void HistogramCountsStraightCoveredChannelsInStopBinsAboveUnity() {
         PixelExtent extent = PixelExtent.Validated(4, 1).ThrowIfFail();
         Vector4[] pixels = [new(0.2f, 0.55f, 2f, 1f), new(1f, 0.2f, 4f, 1f), new(3f, 2f, 5f, 0f), new(1f, 0.275f, 0.275f, 0.5f)];
-        PixelPass source = TextureSamples.Pass(pixels, extent);
+        Picture source = TextureSamples.Pass(pixels, extent);
         Scope.Histogram histogram = Scope.Histogram.Validated(4, 2, Gamut.StandardRgb).ThrowIfFail();
 
         MeasuredValue.Histogram measured = Assert.IsType<MeasuredValue.Histogram>(MetalRenderer.Measure(source, new Measurement.Scope(histogram)).Run());
@@ -222,7 +222,7 @@ public sealed class StatisticsAndMeasurementsTests {
             new(new Vector3(0.375f), 1f), Vector4.Zero, new(new Vector3(0.875f), 1f), new(new Vector3(0.625f), 1f),
             new(new Vector3(0.375f), 1f), new(new Vector3(0.375f), 1f), Vector4.Zero, new(new Vector3(0.875f), 1f),
         ];
-        PixelPass source = TextureSamples.Pass(pixels, extent);
+        Picture source = TextureSamples.Pass(pixels, extent);
 
         MeasuredValue.Counts measured = Assert.IsType<MeasuredValue.Counts>(
             MetalRenderer.Measure(source, new Measurement.Scope(new Scope.Waveform(plot, Gamut.StandardRgb))).Run());
@@ -236,7 +236,7 @@ public sealed class StatisticsAndMeasurementsTests {
     public void ChromaticityKeepsOneChromaticityForACoveredPrimaryAtDifferentLightLevels() {
         PixelExtent extent = PixelExtent.Validated(4, 1).ThrowIfFail();
         PixelExtent plot = PixelExtent.Validated(20, 10).ThrowIfFail();
-        PixelPass source = TextureSamples.Pass([new(1f, 0f, 0f, 1f), new(0.125f, 0f, 0f, 0.5f), Vector4.Zero, Vector4.UnitW], extent);
+        Picture source = TextureSamples.Pass([new(1f, 0f, 0f, 1f), new(0.125f, 0f, 0f, 0.5f), Vector4.Zero, Vector4.UnitW], extent);
         Scope.Chromaticity kind = new(plot, new ColorEncoding(Gamut.StandardRgb, new Transfer.Linear()));
 
         MeasuredValue.Counts measured = Assert.IsType<MeasuredValue.Counts>(MetalRenderer.Measure(source, new Measurement.Scope(kind)).Run());
@@ -251,7 +251,7 @@ public sealed class StatisticsAndMeasurementsTests {
     public void VectorscopePlacesRedAndBlueOnTheirRec709ChromaAxes() {
         PixelExtent extent = PixelExtent.Validated(3, 1).ThrowIfFail();
         PixelExtent plot = PixelExtent.Validated(20, 10).ThrowIfFail();
-        PixelPass source = TextureSamples.Pass([new(0.75f, 0f, 0f, 1f), Vector4.Zero, new(0f, 0f, 0.55f, 1f)], extent);
+        Picture source = TextureSamples.Pass([new(0.75f, 0f, 0f, 1f), Vector4.Zero, new(0f, 0f, 0.55f, 1f)], extent);
         Scope.Vectorscope kind = Scope.Vectorscope.Validated(plot, YbrConfiguration.Rec709, 1f).ThrowIfFail();
 
         MeasuredValue.Counts measured = Assert.IsType<MeasuredValue.Counts>(MetalRenderer.Measure(source, new Measurement.Scope(kind)).Run());
@@ -272,7 +272,7 @@ public sealed class StatisticsAndMeasurementsTests {
     public void LightingOnAThinUniformFrameDoesNotInventDirectionalLight(int width, int height) {
         PixelExtent extent = PixelExtent.Validated(width, height).ThrowIfFail();
         Vector4 gray = new(0.36f, 0.36f, 0.36f, 1f);
-        PixelPass source = TextureSamples.Pass(PixelSamples.Create(width, height, _ => gray), extent);
+        Picture source = TextureSamples.Pass(PixelSamples.Create(width, height, _ => gray), extent);
 
         MeasuredValue.Lighting measured = Assert.IsType<MeasuredValue.Lighting>(
             MetalRenderer.Measure(source, new Measurement.Lighting(Gamut.StandardRgb, extent, 1)).Run());
@@ -292,7 +292,7 @@ public sealed class StatisticsAndMeasurementsTests {
     [MemberData(nameof(ThinRamps), DisableDiscoveryEnumeration = true)]
     public void LightingPointsTowardTheBrightEndOfAThinRampWithoutCallingItBacklit(int width, int height, float[] levels, Vector2 toward) {
         PixelExtent extent = PixelExtent.Validated(width, height).ThrowIfFail();
-        PixelPass source = TextureSamples.Pass(PixelSamples.Create(width, height, p => new Vector4(new Vector3(levels[p.Index]), 1f)), extent);
+        Picture source = TextureSamples.Pass(PixelSamples.Create(width, height, p => new Vector4(new Vector3(levels[p.Index]), 1f)), extent);
 
         MeasuredValue.Lighting measured = Assert.IsType<MeasuredValue.Lighting>(
             MetalRenderer.Measure(source, new Measurement.Lighting(Gamut.StandardRgb, extent, 1)).Run());
@@ -305,7 +305,7 @@ public sealed class StatisticsAndMeasurementsTests {
     public void LightingCallsAThinFrameBacklitWhenItsBorderOutshinesItsCenter() {
         PixelExtent extent = PixelExtent.Validated(8, 1).ThrowIfFail();
         float[] levels = [1f, 1f, 0.1f, 0.1f, 0.1f, 0.1f, 1f, 1f];
-        PixelPass source = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, p => new Vector4(new Vector3(levels[p.X]), 1f)), extent);
+        Picture source = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, p => new Vector4(new Vector3(levels[p.X]), 1f)), extent);
 
         MeasuredValue.Lighting measured = Assert.IsType<MeasuredValue.Lighting>(
             MetalRenderer.Measure(source, new Measurement.Lighting(Gamut.StandardRgb, extent, 1)).Run());

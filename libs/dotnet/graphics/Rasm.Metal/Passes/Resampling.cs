@@ -1,5 +1,6 @@
 using MathNet.Numerics;
 using MetalPerformanceShaders;
+using Rasm.Imaging;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
@@ -33,14 +34,14 @@ internal static class Resampling {
 
     // --- [REDUCTIONS]
 
-    internal static Fin<PixelPass> Summed(PixelPass picture, PixelExtent extent)
+    internal static Fin<Picture> Summed(Picture picture, PixelExtent extent)
         => from row in PixelExtent.Validated(extent.Width, 1)
            from texel in PixelExtent.Validated(1, 1)
-           select (PixelPass)new PixelPass.Kernel(KernelPrograms.Unary("image_sum", extent.Width), [new PixelPass.Kernel(KernelPrograms.Unary("image_sum", extent.Height), [picture], row)], texel);
+           select (Picture)new Picture.Kernel(KernelPrograms.Unary("image_sum", extent.Width), [new Picture.Kernel(KernelPrograms.Unary("image_sum", extent.Height), [picture], row)], texel);
 
-    internal static Fin<(PixelPass Picture, PixelExtent Extent)> Halved(PixelPass picture, PixelExtent extent)
+    internal static Fin<(Picture Picture, PixelExtent Extent)> Halved(Picture picture, PixelExtent extent)
         => PixelExtent.Validated(int.Max(1, extent.Width / 2), int.Max(1, extent.Height / 2))
-            .Map(size => ((PixelPass)new PixelPass.Filtered(picture, new ImageFilter.Scale(size, Sampling.Linear)), size));
+            .Map(size => ((Picture)new Picture.Filtered(picture, new ImageFilter.Scale(size, Sampling.Linear)), size));
 
     internal static long FootprintReads(PixelExtent source, PixelExtent target)
         => (long)Segments(source.Width, target.Width) * Segments(source.Height, target.Height);

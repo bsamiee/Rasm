@@ -24,7 +24,7 @@ public sealed record AxialAberration : IEffect<AxialAberration>, IDomains<AxialA
 
     bool IEffect<AxialAberration>.Idle => (float)Radius.Value is 0f || Aperture.Obstruction is 1d;
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => context.Varied(input, Radius)
             .Bind(radius => Bokeh.Uniform(input, context.Extent, new BokehShape(Aperture), radius, WrapMode.Clamp, new Vector4(Red, Green, Blue, 0f)))
             .Map(static pass => Some<EffectResult>(pass));

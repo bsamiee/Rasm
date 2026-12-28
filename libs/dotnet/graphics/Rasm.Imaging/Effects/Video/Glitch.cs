@@ -110,7 +110,7 @@ public sealed record Glitch(
         _ => Blocks.Timed(Clock) + Clock.Needs,
     };
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => !Moves && !Corrupts && Split <= 0f ? Option<EffectResult>.None
             : from sized in Fault.Unless(
                   TearPeriod > 0f && Strip > 0f && Torn is >= 0f and <= 1f && CorruptionStops is >= 0f and <= 16f && SplitJitter is >= 0f and <= 1f && Slide is >= 0f and <= 1f
@@ -119,7 +119,7 @@ public sealed record Glitch(
               let sample = Clock.At(context)
               from blocks in context.Scattered<Glitch>(input, Blocks with { Seed = Seed ^ Blocks.Seed }, sample.Time, period: sample.Period)
               let transfer = VideoStandard.Encoding(context)
-              let codes = transfer is Transfer.Linear ? input : new PixelPass.Point(context.Decoded(input), transfer.Encode)
+              let codes = transfer is Transfer.Linear ? input : new Picture.Point(context.Decoded(input), transfer.Encode)
               let damaged = context.Field(new ProceduralField.DamagedSignal(
                   codes, blocks, (float)Aspect, (float)TearPeriod.Pixels(context.Extent), (float)Strip.Pixels(context.Extent), Wrap, Matrix.Luminance) {
                   Shift = new Vector2((float)BlockShift.Pixels(context.Extent), (float)BlockLift.Pixels(context.Extent)), Freeze = Freeze,
@@ -128,5 +128,5 @@ public sealed record Glitch(
                   Lean = new Vector3(RedSplit, 0f, -BlueSplit), Snap = (float)Snap.Pixels(context.Extent), Tear = (float)Tear.Pixels(context.Extent), Drift = (float)Drift.Pixels(context.Extent),
                   Torn = Torn, Ragged = (float)Ragged.Pixels(context.Extent), Jitter = SplitJitter, Smear = Slide, Luma = LumaCorruption, Chroma = ChromaCorruption, Stops = CorruptionStops,
               })
-              select Some<EffectResult>(transfer is Transfer.Linear ? damaged : context.Encoded(new PixelPass.Point(damaged, transfer.Decode)));
+              select Some<EffectResult>(transfer is Transfer.Linear ? damaged : context.Encoded(new Picture.Point(damaged, transfer.Decode)));
 }

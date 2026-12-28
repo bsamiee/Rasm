@@ -54,7 +54,7 @@ public closed record Vignette : IEffect<Vignette> {
     [Description("Share of highlight detail protected from the vignette")]
     [Range(0d, 1d)] public float Highlights { get; init; }
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from valid in Fault.Unless(
                Highlights is >= 0f and <= 1f && this switch {
                    Natural natural => natural.Reach is >= 0f and < float.PositiveInfinity,
@@ -71,5 +71,5 @@ public closed record Vignette : IEffect<Vignette> {
                    context.Encoded(outline.Pull),
                    new PullField.Coverage(boundary with { Center = boundary.Center - origin }, DistanceField.Band(outline.Feather, canvas)), Highlights))),
            }
-           select pull.Map(EffectResult (step) => new PixelPass.Positional(input, step));
+           select pull.Map(EffectResult (step) => new Picture.Positional(input, step));
 }

@@ -2,6 +2,7 @@ using System.Numerics;
 using BenchmarkDotNet.Attributes;
 using Metal;
 using Rasm.Benchmarking;
+using Rasm.Imaging;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Frames;
@@ -19,12 +20,12 @@ public class FourierBenchmarks : FramePassBenchmarks {
 
     private protected override int ExpectedStages => FrequencyDomain ? 3 : 2;
 
-    private protected override PixelPass PassAt(int slot) {
+    private protected override Picture PassAt(int slot) {
         PixelExtent spread = PixelExtent.Validated(Side, Side).ThrowIfFail();
         return FrequencyDomain
-            ? new PixelPass.Convolved(new PixelPass.Frame(),
-                PixelPass.Of(new PixelFrame(default, spread, spread, new PixelContent.Values(), static block => block.Fill(1f))), WrapMode.Clamp)
-            : new PixelPass.Filtered(new PixelPass.Frame(),
+            ? new Picture.Convolved(new Picture.Frame(),
+                Picture.Of(new PixelFrame(default, spread, spread, new PixelContent.Values(), static block => block.Fill(1f))), WrapMode.Clamp)
+            : new Picture.Filtered(new Picture.Frame(),
                 new ImageFilter.Correlation(Side, Side, [.. Enumerable.Repeat(1f / (Side * Side), Side * Side)], WrapMode.Clamp));
     }
 

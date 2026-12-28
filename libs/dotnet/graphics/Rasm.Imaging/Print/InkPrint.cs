@@ -105,7 +105,7 @@ public sealed record InkPrint(
 
     public EffectNeeds Needs => Clock.Reseeding + new EffectNeeds { Images = Relief.ToSeq() + Picture.ToSeq() + Bends.ToSeq() };
 
-    public Fin<PrintedSheet> Printed(PixelPass input, EffectContext context) {
+    public Fin<PrintedSheet> Printed(Picture input, EffectContext context) {
         PixelExtent canvas = context.Window.Map(static region => region.Extent).IfNone(context.Extent);
         double width = (Width || context.PrintWidth).Map(static across => across.Meters.ToDouble()).IfNone(Sheet.size.X);
         float texel = (float)(width / canvas.Width);
@@ -118,14 +118,14 @@ public sealed record InkPrint(
                select new PrintedSheet(input.Converted(context.Encoding, ColorMetadata.LinearSrgb.Encoding), Process with { Seed = unchecked(Process.Seed + Clock.At(context).Period) },
                    sheet, context.Extent, texel) {
                    Window = context.Window, Rounds = Rounds, Raster = Raster,
-                   Bends = bends.Map(static frame => PixelPass.Of(frame)),
-                   ScreenPicture = pattern.Map(static frame => PixelPass.Of(frame)),
-                   Relief = relief.Map(static frame => PixelPass.Of(frame)),
+                   Bends = bends.Map(static frame => Imaging.Picture.Of(frame)),
+                   ScreenPicture = pattern.Map(static frame => Imaging.Picture.Of(frame)),
+                   Relief = relief.Map(static frame => Imaging.Picture.Of(frame)),
                    Copies = Copier.ToSeq().Bind(copier => toSeq(Range(0, Generations)).Map(copy => copier with { texel_size = texel, seed = unchecked(copier.seed + (uint)copy) })),
                    Scan = Scan.Map(scan => scan with { texel_size = texel, size = sheet.size, spine = scan.spine * sheet.size.X / scan.size.X }), Illumination = Illumination,
                };
     }
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Printed(input, context).Map(sheet => Some<EffectResult>(sheet.Proof.Converted(ColorMetadata.LinearSrgb.Encoding, context.Encoding)));
 }
