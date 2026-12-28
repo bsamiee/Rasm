@@ -211,6 +211,11 @@ struct Strand_section {
         return float2(2.0F * flat + (1.0F - flat) * sides.x, sides.y / (1.0F - flat));
     }
 
+    auto height_power() const -> float {
+        const float sides = (256.0F / 315.0F) * (1.0F - shoulder * (2.0F / 11.0F - shoulder * (3.0F / 143.0F)) + bias * bias / 143.0F);
+        return metal::mix(sides, 2.0F, flat);
+    }
+
     auto center() const -> float2 { return bias * float2((1.0F - flat) / -24.0F, (1.0F + 2.0F * shoulder) / (15.0F * (1.0F - flat))); }
 
     auto crossing() const -> float { return flat + (1.0F - flat) * metal::rsqrt(metal::max(shoulder, 1.0F)); }
@@ -221,12 +226,13 @@ struct Strand_shape {
     float2 whole;
     float2 start;
     float2 end;
+    float reach MEANING("Mean square of its height over that of its slope, in half widths");
 
     static auto of(const material_strands strands) -> Strand_shape {
         const Strand_section section = Strand_section::of(strands.displaced, strands.asymmetry, strands.flat);
         const float2 whole = section.whole();
         const float2 center = section.center();
-        return {section, whole, center - 0.5F * whole, center + 0.5F * whole};
+        return {section, whole, center - 0.5F * whole, center + 0.5F * whole, section.height_power() / whole.y};
     }
 };
 
@@ -248,7 +254,7 @@ struct Strand_weight {
 };
 
 struct Strand_mean {
-    metal::float2x2 slopes;
+    Dual<2> hidden MEANING("Height and slopes of strands no pixel tells apart, about their mean");
     float raised;
 };
 
@@ -384,9 +390,10 @@ template <typename Sample, typename Finish>
         const Dual<2> share = whole_ends * fraction;
         const float2 averages = seen.moments * fraction.value;
         const float lost = weight.shown * weight.seen.value * metal::max(averages.y / whole_ends.value - weight.seen.value * averages.x * averages.x, 0.0F);
-        const float2 tilt = (rise.value * whole_ends.value / radius.value) * grade.value();
+        const float peak = rise.value * whole_ends.value;
+        const float2 tilt = (peak / radius.value) * grade.value();
         const auto formed = [&]() __attribute__((always_inline)) -> Sample {
-            const Dual<2> height = rise * seen.height * share * weight.seen + hidden(lost * outer(tilt, tilt));
+            const Dual<2> height = rise * seen.height * share * weight.seen + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), lost * shape.reach * peak * peak, lost * outer(tilt, tilt));
             const Dual<2> area = min(1.0F, weight.seen * min(1.0F, share * seen.width));
             if constexpr (metal::is_same_v<Sample, Strand_contact>) {
                 return {.height = height, .clear = 1.0F - area.value, .edge = area.slope};
@@ -470,17 +477,20 @@ inline auto material_strands::mean(const Strand_guide guide, const Strand_shape 
     const float aspect = depth / width;
     const float fullness = (1.0F - (1.0F - squared_fullness) * narrowed()) * (1.0F - thinning * (1.0F - thinning / 3.0F)) / filling();
     const float bared = metal::mix(1.0F, exprel(-covering), stiffness);
-    const float power = covering * shown * bared * shape.whole.y * bounded_moment(2.0F * depth_spread - width_spread) / mean_width * (aspect * aspect);
+    const float crowd = covering * shown * bared * shape.whole.y / mean_width;
+    const float power = crowd * bounded_moment(2.0F * depth_spread - width_spread) * (aspect * aspect);
     const float3 lie = power * float3(1.0F - turned.x, 1.0F + turned.x, -turned.y);
+    const auto slopes = lie.x * outer(metric[0], metric[0]) + lie.y * outer(metric[1], metric[1]) + lie.z * (outer(metric[0], metric[1]) + outer(metric[1], metric[0]));
+    const float variance = 0.5F * crowd * shape.reach * bounded_moment(2.0F * depth_spread + width_spread) * fullness * (depth * depth);
     return {
-        lie.x * outer(metric[0], metric[0]) + lie.y * outer(metric[1], metric[1]) + lie.z * (outer(metric[0], metric[1]) + outer(metric[1], metric[0])),
+        Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), variance, slopes),
         covering * metal::sqrt(shown) * depth * (0.5F * shape.whole.x) * bounded_moment(depth_spread + width_spread) / mean_width * fullness
     };
 }
 
 template <typename Sample>
 static inline auto strand_ground(const Strand_mean blurred, const Dual<2> left, const Dual<2> clear) -> Sample {
-    const Dual<2> height = hidden(blurred.slopes * left.value);
+    const Dual<2> height(0.0F, 0.0F, metal::float2x2(0.0F), blurred.hidden.variance * left.value, blurred.hidden.slope_covariance * left.value);
     if constexpr (metal::is_same_v<Sample, Strand_contact>) {
         return {.height = height, .clear = clear.value, .edge = -clear.slope};
     } else {
