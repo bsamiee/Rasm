@@ -330,8 +330,8 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         return {
             key: part.value if isinstance(part.value, EditorSettings) else socket.default_value
             for key, part in self.controls(entry).items()
-            for socket in part.socket.to_list()
-            if isinstance(part.value, EditorSettings) or socket.default_value is not None
+            for socket in (part.socket,)
+            if socket is not None and (isinstance(part.value, EditorSettings) or socket.default_value is not None)
         }
 
     def structure[T: CompositorRecord](self, entry: Entry[T], /) -> Entry[T]:
