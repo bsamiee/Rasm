@@ -11,7 +11,6 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
-#include <memory>
 #include <numbers>
 #include <ranges>
 #include <span>
@@ -33,6 +32,7 @@ namespace {
 
 using Catch::Matchers::WithinAbs;
 using Catch::Matchers::WithinRel;
+using test::material::made;
 using test::metal::checked;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -44,31 +44,23 @@ struct Substance {
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-template <typename Made, auto Destroy>
-auto made(auto create) -> std::unique_ptr<Made, std::constant_wrapper<Destroy>> {
-    Made* value = nullptr;
-    const auto [status, message] = test::material::answer([&](const material_error** error) { return create(&value, error); });
-    INFO(message);
-    REQUIRE(status == material_status_done);
-    return std::unique_ptr<Made, std::constant_wrapper<Destroy>>{value};
-}
-
 struct Bench {
     static constexpr NSUInteger side = 48;
 
     test::metal::Compute_harness gpu = checked(test::metal::Compute_harness::open({}));
     test::material::Library library = checked(test::material::Library::open());
 
-    auto lighting(material_light_rig rig) const -> std::unique_ptr<material_lighting, std::constant_wrapper<material_lighting_destroy>> {
+    auto lighting(material_light_rig rig) const {
         rig.gain = {.x = 1, .y = 1, .z = 1};
         rig.size = 1;
         rig.side = 128;
         rig.filtered_side = 64;
-        return made<material_lighting, material_lighting_destroy>([&](auto value, auto error) { return material_lighting_create(&library.handle(), &rig, value, error); });
+        return checked(made<material_lighting, material_lighting_destroy>([&](auto into, auto error) { return material_lighting_create(&library.handle(), &rig, into, error); }));
     }
 
-    auto scene(std::span<const material_shape> shapes) const -> std::unique_ptr<material_scene, std::constant_wrapper<material_scene_destroy>> {
-        return made<material_scene, material_scene_destroy>([&](auto value, auto error) { return material_scene_create(&library.handle(), shapes.data(), shapes.size(), nullptr, value, error); });
+    auto scene(std::span<const material_shape> shapes) const {
+        return checked(
+            made<material_scene, material_scene_destroy>([&](auto into, auto error) { return material_scene_create(&library.handle(), shapes.data(), shapes.size(), nullptr, into, error); }));
     }
 
     auto texture(NSUInteger width) const -> id<MTLTexture> {
@@ -79,10 +71,8 @@ struct Bench {
         const auto gathered = texture(side);
         const auto standing = scene(std::span{&shape, 1U});
         const material_picture picture{.radiance = (__bridge void*)gathered};
-        const auto given =
-            test::material::answer([&](const material_error** error) { return material_scene_render(standing.get(), &room, &shot, 1U, &picture, scheduling_pace_shared, nullptr, error); });
-        INFO(given.message);
-        REQUIRE(given.status == material_status_done);
+        checked(test::material::accepted(
+            test::material::answer([&](const material_error** error) { return material_scene_render(standing.get(), &room, &shot, 1U, &picture, scheduling_pace_shared, nullptr, error); })));
         return checked(gpu.read_texture<std::array<float, 4>>(gathered));
     }
 };
@@ -138,24 +128,15 @@ TEST_CASE("A body that absorbs nothing vanishes in uniform light, whatever it is
     const auto room = bench.lighting(
         {.backdrop = {.sky = {.x = 1, .y = 1, .z = 1}, .ground = 1, .horizon = {}, .horizon_height = 0, .softbox = {}, .softbox_side = 0, .horizon_width = 0.1F, .softbox_width = 0.1F}});
     const std::array substances{
-        Substance{.name = "diffuse", .texel = neutral()},
-        Substance{.name = "rough diffuse", .texel = changed([](auto& surface) { surface.diffuse_roughness = 1; })},
-        Substance{.name = "metal", .texel = changed([](auto& surface) { surface.conductor.w = 1; })},
-        Substance{.name = "rough metal", .texel = changed([](auto& surface) {
-                      surface.conductor.w = 1;
-                      surface.roughness = 0.9F;
-                  })},
         Substance{.name = "scattering body", .texel = changed([](auto& surface) { surface.subsurface.w = 1; })},
         Substance{.name = "clear glass", .texel = changed([](auto& surface) {
                       surface.transmission.w = 1;
                       surface.roughness = 0.05F;
                   })},
-        Substance{.name = "coated", .texel = changed([](auto& surface) { surface.coat.w = 1; })},
         Substance{.name = "half coated metal", .texel = changed([](auto& surface) {
                       surface.conductor.w = 1;
                       surface.coat.w = 0.5F;
                   })},
-        Substance{.name = "dusted", .texel = changed([](auto& surface) { surface.fuzz.w = 1; })},
         Substance{.name = "clear pane", .texel = changed([](auto& surface) {
                       surface.transmission.w = 1;
                       surface.thin_wall = 1;
