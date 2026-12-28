@@ -51,8 +51,7 @@ internal closed record Work {
         Func<CommandScope, Node, IO<Made>> Encode,
         bool Stable = true, bool CacheOutput = true, bool Retain = false) : Work;
 
-    [Description("An operation of the native library, stated once the size it is drawn over is known, and with it the textures of the pictures it reads")]
-    [Description("An operation over a picture or a size. One whose result is whole numbers writes a texture of its own, as no image holds them")]
+    [Description("A native operation whose size comes from a picture or a stated extent. It receives the textures it reads and writes integer results to a separate texture")]
     internal static Work Operation<T>(T state, WorkSize over, Func<T, PixelExtent, Func<Picture, Fin<IMTLTexture>>, Fin<PlannedOperation>> stated, bool stable = true, bool numbers = false)
         => new Render(hash => hash.Appended((new XxHash128(), []), (state, over)), (scope, node) => scope.Operated(node, over, size => stated(state, size, scope.Stands), numbers), stable);
 
