@@ -429,7 +429,7 @@
         "flash_rust": { "synonyms": ["fresh orange rust"], "system": "steel", "climate": "urban", "age": 0.05 },
         "pitted_rust": { "synonyms": ["seaside rust"], "system": "marine_steel", "climate": "marine", "age": 8.0 },
         "layered_rust": { "synonyms": ["rusted through", "scaling rust", "old rusty iron"], "system": "steel", "climate": "industrial", "age": 25.0 },
-        "lapped_rust": { "system": "lapped_steel", "climate": "cellar", "age": 4.0, "rubbing": 3e-5 },
+        "lapped_rust": { "system": "lapped_steel", "climate": "cellar", "age": 4.0 },
         "weathering_steel_3_months": { "synonyms": ["new corten"], "system": "weathering_steel", "climate": "urban", "age": 0.25 },
         "weathering_steel": { "synonyms": ["corten", "Cor-Ten"], "system": "weathering_steel", "climate": "urban", "age": 2.0 },
         "covered_weathering_steel": { "synonyms": ["corten under a roof", "corten soffit"], "system": "weathering_steel", "climate": "sheltered", "age": 1.0 },
@@ -445,8 +445,8 @@
         "green_copper": { "synonyms": ["verdigris", "copper roof", "copper patina"], "system": "copper", "climate": "urban", "age": 60.0 },
         "sea_green_copper": { "synonyms": ["verdigris", "chloride patina"], "system": "copper", "climate": "marine", "age": 40.0 },
         "young_bronze": { "synonyms": ["new bronze outdoors"], "system": "bronze", "climate": "rome", "age": 0.2 },
+        "aged_bronze": { "synonyms": ["bronze patina"], "system": { "base": "bronze", "streaking": { "tracks": { "sites": { "spacing": 0.0 } } } }, "climate": "urban", "age": 45.0 },
         "bronze_streaks": { "synonyms": ["green-streaked statue", "bronze monument"], "system": "bronze", "climate": "industrial", "age": 80.0 },
-        "handled_bronze": { "synonyms": ["touched statue", "rubbed bronze"], "system": { "base": "bronze", "streaking": { "tracks": { "sites": { "spacing": 0.0 } } } }, "climate": "urban", "age": 45.0, "rubbing": 9e-5, "hollow": 0.0002 },
         "black_sulfide": { "synonyms": ["liver of sulfur", "sulfide patina"], "system": "sulfide", "climate": "indoor", "age": 3.0 },
         "white_rust": { "synonyms": ["wet storage stain"], "system": "zinc", "climate": "marine", "age": 1.0 },
         "spangle_white_rust": {
@@ -461,17 +461,16 @@
                 "blend": "linear"
             }
         },
-        "weathered_zinc": { "synonyms": ["gray zinc roof", "patinated zinc"], "system": "weathered_zinc", "climate": "urban", "age": 20.0 },
-        "tarnished_silver": { "synonyms": ["black silver"], "system": "silver", "climate": "indoor", "age": 1.6, "rubbing": 2e-7, "hollow": 0.0001 },
-        "pitted_aluminum": { "synonyms": ["corroded aluminum", "oxidized aluminum"], "system": { "base": "aluminum", "pitting": { "sites": { "spacing": 0.0018 } } }, "climate": "marine", "age": 15.0 }
+        "weathered_zinc": { "synonyms": ["patinated zinc"], "system": "weathered_zinc", "climate": "urban", "age": 20.0 },
+        "tarnished_silver": { "system": "silver", "climate": "indoor", "age": 1.6 },
+        "pitted_aluminum": { "synonyms": ["oxidized aluminum"], "system": { "base": "aluminum", "pitting": { "sites": { "spacing": 0.0018 } } }, "climate": "marine", "age": 15.0 }
     },
     "material_protective_paint": {
         "weathered_steel": {
             "source": "studies/evidence/masonry/coats.md 5: rust creeps 6 mm a year from a scribe under epoxy by the sea, and 0.2 mm inland under heavy paints (Corros. Mater. Degrad. 2024, 5:485, table 5). Thin alkyd in town is taken at 2 mm. Runs follow the CC0 map green_metal_rust, Poly Haven. Waits are estimates",
-            "synonyms": ["old painted steel"],
             "paint": {
                 "coats": [
-                    { "name": "primer", "base": "red_oxide", "loss": { "age": 0.0 } },
+                    { "name": "primer", "base": "red_oxide" },
                     { "name": "color", "base": "enamel", "blisters": { "share": 0.0 }, "loss": { "age": 0.0 } }
                 ],
                 "loss": {
@@ -491,36 +490,29 @@
                 },
                 "undercoat": 0.93
             },
-            "corrosion": { "system": "steel", "climate": "urban", "age": 14.0 },
-            "leaks": { "base": "rust", "age": 0.0, "retention": 0.0025 },
-            "supply": 0.4
+            "system": "steel",
+            "climate": "urban",
+            "supply": 0.4,
+            "leaks": { "base": "rust", "age": 0.0, "retention": 0.0025 }
         },
         "peeling_steel": {
-            "synonyms": ["flaking paint on steel"],
             "base": "weathered_steel",
             "source": "Paint under a roof: the color curls off its primer, and rust stays dry with no run. Rates and waits are estimates",
             "paint": {
                 "coats": {
-                    "primer": {},
                     "color": {
                         "base": "chipped_red",
                         "film": { "leveling": 0.0011 },
                         "pigments": { "hunger": 0.08 },
                         "strokes": { "stipple": [0.0032, 0.0026], "relief": 5e-6, "hurst": 1.06 },
                         "cracks": { "pattern": { "network": { "share": 0.55, "aperture_spread": 0.6 } }, "spacing": 0.233, "loss": 0.0038, "curl": 0.6, "loosened": 5.8 },
-                        "loss": {
-                            "fronts": { "preference": { "seam": 1.0, "reach": 0.01, "clustering": 1.0, "cluster": 0.4 }, "sites": { "spacing": 0.24, "delay": 9.0, "speed": 0.014, "speed_spread": 1.5, "raggedness": 0.5, "generations": 5 }, "seed": 63 },
-                            "breakage": 0.85,
-                            "scatter": 0.0012,
-                            "crazing": 0.01,
-                            "age": 4.0
-                        }
+                        "loss": { "fronts": { "preference": { "seam": 1.0, "reach": 0.01, "clustering": 1.0, "cluster": 0.4 }, "sites": { "spacing": 0.24, "delay": 9.0, "speed": 0.014, "raggedness": 0.5 }, "seed": 63 }, "breakage": 0.85, "scatter": 0.0012, "crazing": 0.01, "age": 4.0 }
                     }
                 },
-                "loss": { "fronts": { "preference": { "runoff": 0.0, "reach": 0.006, "clustering": 0.8, "cluster": 0.14 }, "sites": { "spacing": 0.11, "delay": 30.0, "speed": 0.0014 }, "drift": [0.0009, 0.0005], "scoring": 0.3, "grain": 0.038, "wander": 0.00038 }, "age": 16.0, "holding": 2.0, "crazing": 0.01 },
+                "loss": { "fronts": { "preference": { "runoff": 0.0, "reach": 0.006, "cluster": 0.14 }, "sites": { "spacing": 0.11, "delay": 30.0, "speed": 0.0014 }, "drift": [0.0009, 0.0005], "scoring": 0.3, "grain": 0.038, "wander": 0.00038 }, "age": 16.0, "holding": 2.0, "crazing": 0.01 },
                 "undercoat": 0.85
             },
-            "corrosion": { "climate": "sheltered", "age": 16.0 },
+            "climate": "sheltered",
             "supply": 0.1
         },
         "scored_enamel": {
@@ -546,12 +538,11 @@
                 },
                 "undercoat": 0.97
             },
-            "corrosion": { "system": "underfilm_steel" },
+            "system": "underfilm_steel",
             "leaks": { "matter": { "fresh": { "color": [0.34, 0.11, 0.024] }, "aged": { "color": [0.21, 0.054, 0.009] }, "turning": 4.0 }, "run": { "length": 0.2, "width": 0.0028, "spreading": 0.018, "filling": 2.0 }, "retention": 0.0008, "thickness": 7e-6 }
         },
         "chipped_enamel": {
             "source": "Glass over a black ground coat, as on a street sign. It holds tight up to each chip, so nothing lifts before it breaks. Rates and waits are estimates",
-            "synonyms": ["chipped enamelware", "old enamel sign"],
             "paint": {
                 "coats": [
                     { "name": "primer", "base": "ground_enamel" },
@@ -565,12 +556,12 @@
                 },
                 "undercoat": 0.8
             },
-            "corrosion": { "system": "steel", "climate": "urban", "age": 12.0 },
+            "system": "steel",
+            "climate": "urban",
             "leaks": { "base": "rust", "age": 0.0, "run": { "length": 0.18, "width": 0.003 }, "retention": 0.0015 }
         },
         "distressed_black": {
-            "source": "A handled piece in a heated room, worn through at its edges, where the rubbing keeps rust off the steel. Rates are estimates",
-            "synonyms": ["worn black paint"],
+            "source": "A piece in a heated room, worn through at its edges. Rates are estimates",
             "paint": {
                 "coats": [
                     { "name": "primer", "base": "red_oxide", "film": { "thickness": 4e-5 } },
@@ -584,7 +575,8 @@
                 },
                 "undercoat": 0.7
             },
-            "corrosion": { "system": "steel", "climate": "indoor", "age": 10.0, "rubbing": 4e-5, "hollow": 0.0004 },
+            "system": "steel",
+            "climate": "indoor",
             "supply": 0.05
         },
         "removed_sign": {
@@ -645,11 +637,10 @@
             }
         },
         "salt_blistered": {
-            "synonyms": ["blistered paint"],
             "base": "weathered_steel",
             "source": "Blisters of 1 to 5 mm that stand closed in crowds, as read on the CC0 map green_metal_rust, Poly Haven. Their growth, their wait and the rust fed through the paint are estimates",
             "paint": {
-                "coats": { "color": { "film": { "roughness": 0.5 }, "pigments": { "base": "white", "colorants": { "titanium_white": { "share": 0.18 }, "ivory_black": { "share": 0.002 } } } } },
+                "coats": { "color": { "film": { "roughness": 0.5 }, "pigments": { "base": "white", "colorants": { "titanium_white": { "share": 0.18 } } } } },
                 "loss": {
                     "fronts": { "preference": { "edge": 0.8, "seam": 2.0, "pit": 0.8, "clustering": 1.3, "cluster": 0.15 }, "sites": { "spacing": 0.02, "delay": 7.0, "speed": 0.0004, "speed_spread": 1.0, "raggedness": 0.12, "generations": 2 }, "drift": [0.0, 0.0002], "wander": 0.0006 },
                     "age": 8.0,
@@ -659,12 +650,13 @@
                 },
                 "undercoat": 1.0
             },
-            "corrosion": { "system": "marine_steel", "climate": "marine" },
-            "leaks": { "run": { "length": 0.14, "width": 0.0025 }, "retention": 0.0008 },
-            "supply": 0.45
+            "system": "marine_steel",
+            "climate": "marine",
+            "supply": 0.45,
+            "leaks": { "run": { "length": 0.14, "width": 0.0025 }, "retention": 0.0008 }
         },
         "stone_chipped": {
-            "synonyms": ["chipped car paint", "gravel-chipped paint"],
+            "synonyms": ["chipped car paint"],
             "base": "weathered_steel",
             "source": "Glossy paint of a vehicle hit by grit on salted roads. Some chips stop in the primer. Creep of 0.25 mm a year lies within the 0.06 to 1.2 mm measured in a splash zone over 5 years (Corros. Mater. Degrad. 2024, 5:485, table 5). Salt, number and size of chips are estimates",
             "paint": {
@@ -693,9 +685,9 @@
                 },
                 "undercoat": 0.9
             },
-            "corrosion": { "climate": { "base": "urban", "chloride": 60.0 } },
-            "leaks": { "run": { "length": 0.06, "width": 0.001 }, "retention": 0.0004, "thickness": 5e-6 },
-            "supply": 0.3
+            "climate": { "base": "urban", "chloride": 60.0 },
+            "supply": 0.3,
+            "leaks": { "run": { "length": 0.06, "width": 0.001 }, "retention": 0.0004, "thickness": 5e-6 }
         },
         "pinpoint_rust": {
             "source": "Rust breaking through white paint in clouds of pimples, Poly Haven rusty_metal_02, CC0, 1 m by its publisher. In a model of these sites spots cover 2.4 percent of the face against 2.4 measured, with 0.90, 0.24, 0.057, 0.015 and 0.003 a cm² wider than 0.6, 1.2, 2.4, 4.8 and 9.6 mm against 1.19, 0.34, 0.071, 0.013 and 0.002, and their share strays by 3.5, 1.9, 1.0 and 0.7 of its mean in windows of 5, 20, 80 and 160 mm against 3.3, 2.1, 1.1 and 0.75. The stain falls by 2.72 over 5 mm. Years and the shares of the pigments are estimates",
@@ -713,14 +705,15 @@
                 },
                 "undercoat": 1.0
             },
-            "corrosion": { "system": { "base": "underfilm_steel", "bleed": 0.005, "settling": 0.29 }, "climate": "sheltered", "age": 10.0 }
+            "system": { "base": "underfilm_steel", "bleed": 0.005, "settling": 0.29 },
+            "climate": "sheltered"
         },
         "peeling_galvanized": {
             "source": "Poly Haven worn_corrugated_iron, CC0, 1.8 m by its publisher: gray paint and its red undercoat left clean gray zinc together. Openings reach 50 by 13 mm, and their edges roll back 4 to 10 mm wide and 13 to 55 mm long, run with the ribs and end in a point. Years, rates and the shares of the pigments are estimates",
             "synonyms": ["paint rolling off zinc"],
             "paint": {
                 "coats": [
-                    { "name": "primer", "base": "red_oxide", "loss": { "age": 0.0 } },
+                    { "name": "primer", "base": "red_oxide" },
                     { "name": "color", "base": "enamel", "film": { "roughness": 0.5 }, "pigments": { "base": "white", "colorants": { "ivory_black": { "share": 0.035 } }, "chalking": 0.12 }, "cracks": { "spacing": 4.0, "loss": 0.015, "cycles": 0 }, "blisters": { "share": 0.0 }, "loss": { "age": 0.0 } }
                 ],
                 "loss": {
@@ -734,12 +727,12 @@
                 },
                 "undercoat": 1.0
             },
-            "corrosion": { "system": "weathered_zinc", "climate": "rural", "age": 9.0 },
+            "system": "weathered_zinc",
+            "climate": "rural",
             "supply": 0.3
         },
         "overpainted_rust": {
             "source": "One coat brushed over old rust, a stage a design lays before it, whose crust shows through. It gives way first over the pits. Rates and waits are estimates",
-            "synonyms": ["paint over rust"],
             "paint": {
                 "coats": [
                     { "name": "color", "film": { "base": "oil", "thickness": 0.00014, "coats": 1, "leveling": 0.0008, "cling": 0.25, "roughness": 0.45, "haze": 0.0 }, "strokes": "brush", "seed": 81, "pigments": { "base": "white", "colorants": { "titanium_white": { "share": 0.06 }, "ivory_black": { "share": 0.05 } } } }
@@ -754,9 +747,10 @@
                 },
                 "undercoat": 1.0
             },
-            "corrosion": { "system": "steel", "climate": "urban", "age": 4.0 },
-            "leaks": { "base": "rust", "age": 0.0, "retention": 0.0015 },
-            "supply": 0.5
+            "system": "steel",
+            "climate": "urban",
+            "supply": 0.5,
+            "leaks": { "base": "rust", "age": 0.0, "retention": 0.0015 }
         },
         "salt_fogged_gray": {
             "source": "FHWA-HRT-11-046, eight gray paints on blasted steel after 2,160 hours of frost, ultraviolet light and salt fog. Films of 0.14 to 0.55 mm (table 9), and 0.7 to 15.9 mm of creep from a cut after 4,320 to 6,840 hours (table 16). Rust run estimated at four film thicknesses to each side and eighty down the face. Chloride follows from 0.05% brine at 1.5 ml an hour on 80 cm2, the rate a fog cabinet is set to. Sulfur, waits, the share of black rust a wet cut holds and the rust fed through closed paint are estimates",
@@ -765,15 +759,16 @@
                 "loss": { "fronts": { "sites": { "spacing": 0.01, "delay": 0.3, "speed": 0.025, "speed_spread": 0.6, "raggedness": 0.03, "generations": 1 }, "seed": 91 }, "age": 0.2464, "holding": 1.0, "holding_spread": 1.0, "edge": 0.5, "seed": 92 },
                 "undercoat": 1.0
             },
-            "corrosion": { "system": { "base": "underfilm_steel", "outer": { "black_rust": { "share": 2.0, "forming": 0.05 } } }, "climate": { "base": "marine", "temperature": 309.0, "humidity": 0.8, "sulfur": 150.0, "chloride": 320.0, "rain": 0.38 }, "age": 0.2464 },
-            "leaks": { "base": "rust", "sources": { "sites": { "spacing": 0.0 } }, "age": 0.2464, "run": { "length": 0.02, "width": 0.001, "filling": 0.1, "drip": 0.0006, "gathering": 0.3 }, "thickness": 3e-5, "hanging": 0.0 },
-            "supply": 0.4
+            "system": { "base": "underfilm_steel", "outer": { "black_rust": { "share": 2.0, "forming": 0.05 } } },
+            "climate": { "base": "marine", "temperature": 309.0, "sulfur": 150.0, "chloride": 320.0, "rain": 0.38 },
+            "supply": 0.4,
+            "leaks": { "base": "rust", "sources": { "sites": { "spacing": 0.0 } }, "age": 0.2464, "run": { "length": 0.02, "width": 0.001, "filling": 0.1, "drip": 0.0006, "gathering": 0.3 }, "thickness": 3e-5, "hanging": 0.0 }
         },
         "weathered_in_place": {
             "base": "weathered_steel",
             "source": "Painted in 2012. Its air and years are those of the place a design states, a town wall in London where it states none",
             "paint": { "loss": { "age": { "field": { "stage": "material_setting", "base": "years", "span": [2012.0, 0.0] }, "lane": "x" } } },
-            "corrosion": { "climate": "of_its_place", "age": { "field": { "stage": "material_setting", "base": "years", "span": [2012.0, 0.0] }, "lane": "x" } }
+            "climate": "of_its_place"
         }
     }
 }

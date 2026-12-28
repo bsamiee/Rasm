@@ -65,7 +65,6 @@
         "chrome": { "synonyms": ["molten chrome"], "depth": 0.008, "capillary": 0.004, "wavelength": 0.18, "steepness": 0.16, "turning": 1.2, "waves": 8.0, "shortening": 1.4, "roughness": 0.02, "seed": 1 },
         "skinned_aluminum": {
             "source": "Capillary length from 0.87 N/m and 2375 kg/m3. Volume lost in setting 6.6%",
-            "synonyms": ["dross on aluminum"],
             "depth": 0.012,
             "capillary": 0.0061,
             "wavelength": 0.08,
@@ -85,7 +84,6 @@
         },
         "setting_zinc": {
             "source": "Capillary length from 0.78 N/m and 6570 kg/m3. Volume lost in setting 4.5%",
-            "synonyms": ["freezing zinc", "zinc ingot"],
             "extent": [0.09, 0.06],
             "corner": 0.02,
             "depth": 0.009,
