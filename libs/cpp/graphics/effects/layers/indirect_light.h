@@ -5,13 +5,14 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
+#include "graphics/shading/color/blending.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { effect_indirect_light_level_limit = 8, effect_indirect_light_ray_limit = 32, effect_indirect_light_step_limit = 32 };
+enum { effect_indirect_light_level_limit = 8, effect_indirect_light_ray_limit = 32, effect_indirect_light_step_limit = 32, effect_indirect_light_tile_halvings = 2 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -99,9 +100,9 @@ extern "C" {
 inline auto effect_indirect_light::matter(const float4 color, const float share, const float wall, const float own) const -> float4 {
     const float coverage = association(color.a);
     const float3 light = share * bright_light(color.rgb, threshold * coverage, knee * coverage);
-    const float bright = metal::saturate(metal::max3(light.r, light.g, light.b));
+    const float bright = metal::saturate(channel_range(light).y / coverage);
     const float clear = (1.0F - metal::saturate(opacity * (color.a - own))) * (1.0F - metal::saturate(wall));
-    return float4(light * (1.0F - (1.0F - bright) * clear), 1.0F - (1.0F - shade * bright) * clear);
+    return float4(light * (1.0F - (1.0F - bright) * clear), 1.0F - (1.0F - shade * bright * coverage) * clear);
 }
 
 static inline auto indirect_light_crossed(const float4 matter, const float length, const float falloff) -> float4 {

@@ -29,7 +29,7 @@ using scheduling::Resource;
 using scheduling::within;
 
 constexpr auto unbounded = std::numeric_limits<double>::max();
-constexpr auto tile_halvings = 2U;
+constexpr auto tile_halvings = std::uint32_t{effect_indirect_light_tile_halvings};
 constexpr auto worth_skipping = 4.0F;
 
 struct Cascade {

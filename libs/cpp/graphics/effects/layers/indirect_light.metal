@@ -11,7 +11,7 @@ namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr constant uint tile_halvings = 2U;
+constexpr constant uint tile_halvings = effect_indirect_light_tile_halvings;
 constexpr constant uint most_tiles = 3U;
 constexpr constant uint most_cells = 2U * grid_longest_side;
 constexpr constant float least_open = 1e-4F;
@@ -111,9 +111,8 @@ auto rays_of(const metal::texture2d<float, metal::access::read> level, const uin
     constant effect_indirect_light& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
     const effect_indirect_light light = parameters;
-    const float share = metal::is_null_texture(sources) ? 1.0F : sources.read(position).r;
-    const float wall = metal::is_null_texture(walls) ? 0.0F : walls.read(position).r;
-    output.write(light.matter(display_decoded(scene.read(position), light.source), share, wall), position);
+    const float4 color = display_decoded(scene.read(position), light.source);
+    output.write(light.matter(color, read_or(sources, position, float4(1.0F)).r, read_or(walls, position, float4(0.0F)).r), position);
 }
 
 [[kernel]] void effect_indirect_light_rays(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -178,7 +177,7 @@ auto rays_of(const metal::texture2d<float, metal::access::read> level, const uin
     const uint2 position = grid_position();
     const effect_indirect_light light = parameters;
     const float4 base = display_decoded(scene.read(position), light.source);
-    const float wall = metal::is_null_texture(walls) ? 0.0F : walls.read(position).r;
+    const float wall = read_or(walls, position, float4(0.0F)).r;
     const float own = 1.0F - (1.0F - metal::saturate(light.opacity * base.a)) * (1.0F - metal::saturate(wall));
     output.write(display_encoded(light.joined(base, arriving.read(position), own), light.destination), position);
 }
