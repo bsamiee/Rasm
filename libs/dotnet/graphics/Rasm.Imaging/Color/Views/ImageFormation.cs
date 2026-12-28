@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
-using MathNet.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Film;
@@ -101,16 +100,9 @@ public closed record ToneMapping {
         CurveControls Controls) : ToneMapping {
         public static Sigmoid Default { get; } = new(1.5f, 0f, 0.000152f, new CurveControls());
 
-        internal ToneCurveShape Shape(double headroom) {
-            double paperPower = double.Pow(5d, -Skew);
-            double grayResponse = double.Pow(Metering.MiddleGray / headroom, 1d / paperPower);
-            double blackResponse = double.Pow(Black / headroom, 1d / paperPower);
-            double slope = Contrast * (1d - Metering.MiddleGray) / (1d - grayResponse);
-            double filmPower = slope / paperPower;
-            double delta = Black is 0f ? 0d
-                : double.Log(Metering.MiddleGray / Black) / slope + (SpecialFunctions.Log1p(-blackResponse) - SpecialFunctions.Log1p(-grayResponse)) / filmPower;
-            double filmFog = Black is 0f ? 0d : Metering.MiddleGray / SpecialFunctions.Expm1(delta);
-            return new ToneCurveShape.Sigmoid((float)headroom, (float)filmFog, (float)filmPower, (float)paperPower);
+        internal ToneCurveShape Shape(float headroom) {
+            Tone_curve_sigmoid_parameters film = ToneTypes.tone_curve_sigmoid(new() { peak = headroom, middle_gray = Metering.MiddleGray }, Contrast, Skew, Black);
+            return new ToneCurveShape.Sigmoid(headroom, film.offset, film.exponent, film.skew);
         }
     }
 
@@ -134,13 +126,8 @@ public closed record ToneMapping {
         public static HablePiecewise Default { get; } = new(0.5f, 0.5f, 1f, 1f, 2f, 0.5f, new CurveControls());
 
         internal ToneCurveShape Shape() {
-            double toeX = 0.5d * double.Pow(double.Clamp(ToeLength, 0d, 1d), 2.2d);
-            double toeY = (1d - double.Clamp(ToeStrength, 0d, 1d)) * toeX;
-            double shoulderX = toeX + (1d - double.Clamp(ShoulderLength, 1e-5d, 1d - 1e-5d)) * (1d - toeY);
-            double stops = double.Max(ShoulderStrength, 0d);
-            double white = toeX - toeY + double.Exp2(stops);
-            double overshoot = double.Clamp(ShoulderAngle, 0d, 1d) * stops;
-            return new ToneCurveShape.Segmented(new Vector2((float)toeX, (float)toeY), (float)shoulderX, (float)(white * (1d + 2d * overshoot)), (float)(1d + 0.5d * overshoot), Gamma, (float)white);
+            Tone_curve_segmented_parameters curve = ToneTypes.tone_curve_segmented(new(), ToeStrength, ToeLength, ShoulderStrength, ShoulderLength, ShoulderAngle, Gamma);
+            return new ToneCurveShape.Segmented(curve.toe, curve.shoulder, curve.end, curve.top, curve.gamma, curve.white);
         }
     }
 
