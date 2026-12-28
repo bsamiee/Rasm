@@ -27,6 +27,7 @@
 #include "rhino/values/geometry.hpp"
 #include "rhino/values/identities.h"
 #include "rhino/values/identities.hpp"
+#include "rhino/values/pixels.h"
 #include "rhino/viewport/captures.hpp"
 #include "rhino/viewport/passes.hpp"
 #include "surfaces.h"
@@ -202,6 +203,7 @@ auto Sight::of(CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass, std:
     const auto build = [&](const ON_Xform& world_to_clip, const CRhinoDoc& document) {
         const auto viewport_id = std::bit_cast<ON_UUID>(pass.metadata.get().viewport);
         const auto& view = pipeline.VP();
+        const rhino_region& port = pass.metadata.get().viewport_port;
         const auto moved = moved_objects(pipeline);
         const auto clippings = clippings_of(pipeline, document);
         const auto draws_of = [&](std::size_t index) {
@@ -230,7 +232,7 @@ auto Sight::of(CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass, std:
         return Sight{
             .viewport_id = viewport_id,
             .stereo_eye = pipeline.ActiveStereoProjection(),
-            .size = ON_2iSize{pass.metadata.get().frame_width, pass.metadata.get().frame_height},
+            .size = port.width > 0 && port.height > 0 ? ON_2iSize{port.width, port.height} : ON_2iSize{pass.metadata.get().frame_width, pass.metadata.get().frame_height},
             .world_to_clip = world_to_clip,
             .eye = view.CameraLocation(),
             .toward = view.CameraZ(),

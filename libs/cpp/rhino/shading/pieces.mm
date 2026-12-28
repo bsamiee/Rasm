@@ -96,7 +96,7 @@ auto add(Triangulation& into, const ON_SubDMeshFragment& fragment) -> void {
     into.normals.append_range(std::views::indices(count) | std::views::transform([&](unsigned int index) { return ON_3fVector{ON_3dVector{strided(fragment.m_N, fragment.m_N_stride, index)}}; }));
     std::ranges::for_each(std::views::indices(static_cast<unsigned int>(fragment.m_grid.m_F_count)), [&](unsigned int index) { into.add_quad(base, quad_at(index)); });
     into.end_part();
-    into.labels.push_back(values::borrowed(fragment.m_face).transform(&ON_SubDFace::FaceId).value_or(0U));
+    into.labels.push_back(values::borrowed(fragment.m_face).transform([](const ON_SubDFace& face) static { return face.m_id; }).value_or(0U));
 }
 
 auto triangulated(const std::variant<Render_meshes, Limit_mesh>& source) -> Triangulation {
