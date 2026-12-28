@@ -153,6 +153,7 @@ MATRIX_TYPES(double, 4)
 VECTOR_MAKERS(int, int)
 VECTOR_MAKERS(unsigned int, uint)
 VECTOR_MAKERS(float, float)
+VECTOR_MAKERS(double, double)
 
 #undef VECTOR_MAKERS
 
@@ -246,6 +247,8 @@ VECTOR_GEOMETRY(double, simd_double8)
 #undef VECTOR_GEOMETRY
 
 VECTOR_FUNCTION simd_float3 simd_cross(simd_float3 a, simd_float3 b) { return a.yzx * b.zxy - a.zxy * b.yzx; }
+
+VECTOR_FUNCTION simd_double3 simd_cross(simd_double3 a, simd_double3 b) { return a.yzx * b.zxy - a.zxy * b.yzx; }
 
 // --- [MATRICES]
 

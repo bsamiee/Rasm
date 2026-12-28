@@ -2,12 +2,10 @@
 
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/fields/branches.h"
+#include "graphics/shading/fields/paths.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#ifdef __METAL_VERSION__
-#include "graphics/shading/fields/paths.h"
-#else
+#ifndef __METAL_VERSION__
 #include <stddef.h>
 
 #include "graphics/scheduling/plan.h"

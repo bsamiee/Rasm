@@ -3,7 +3,7 @@
 #include <stddef.h>
 
 #include "graphics/scheduling/plan.h"
-#include "graphics/shading/fields/branches.h"
+#include "graphics/shading/fields/paths.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"

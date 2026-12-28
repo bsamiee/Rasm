@@ -18,7 +18,6 @@
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
-#include "graphics/shading/fields/branches.h"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/primitives.h"
