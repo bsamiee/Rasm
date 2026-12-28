@@ -68,7 +68,7 @@ struct Floating_paint {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto material_marbling_throw::lifted(const Floating_paint above, const uint field) const -> Floating_paint {
+[[gnu::always_inline]] inline auto material_marbling_throw::lifted(const Floating_paint above, const uint field) const -> Floating_paint {
     constexpr float tightest = 1.06F;
     constexpr float roomiest = 0.35F;
     constexpr float loosened = 0.8F;
@@ -111,7 +111,7 @@ inline auto material_marbling_throw::lifted(const Floating_paint above, const ui
     });
 }
 
-inline auto material_marbling_comb::undone(const Dual_vector<2, 2> place) const -> Dual_vector<2, 2> {
+[[gnu::always_inline]] inline auto material_marbling_comb::undone(const Dual_vector<2, 2> place) const -> Dual_vector<2, 2> {
     const auto drawn = [&]() -> Dual_vector<2, 2> {
         const float2 heading = bearing(direction);
         const float2 aside(-heading.y, heading.x);
