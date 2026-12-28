@@ -11,8 +11,6 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.editors.drawing.rectangles import Rect
-from rasm.editors.images.views import framed
 from rasm.image_data.color.views import working_space
 from rasm.image_data.sources.tags import Tag
 import scipy
@@ -34,6 +32,8 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member, rna_definition
 from rasm.editors.elements.gizmos.groups import Gizmo, GizmoGroup
 from rasm.editors.elements.gizmos.shapes import Drag, Shape
+from rasm.editors.image_editor.viewers import image_rect
+from rasm.editors.rectangles import Rect
 from rasm.nodes.controls.images import Generated
 from rasm.nodes.expressions.choices import switched
 from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, vector, xyz
@@ -204,7 +204,7 @@ def pupil_kernel(pupil: Pupil, config: PyOpenColorIO.Config, rasters: tuple[Rast
 def read_bloom_ring(identity: Identity, context: bpy.types.Context) -> Outcome[Option[tuple[bpy.types.Scene, bpy.types.SceneCompositorEffect, float, Rect]]]:
     """Reads the active Bloom entry's size and the displayed Image Editor frame rectangle."""
     match context_member(context, bpy.types.Scene).to_option(), context_member(context, bpy.types.Region).to_option():
-        case Some(scene), Some(region) if (frame := framed(region)).width > 0.0 and frame.height > 0.0:
+        case Some(scene), Some(region) if (frame := image_rect(region)).width > 0.0 and frame.height > 0.0:
             return (
                 option
                 .of_optional(scene.compositor_effects.active)
