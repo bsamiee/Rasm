@@ -259,7 +259,7 @@ public sealed record CommandRun(RhinoDoc Document, RunMode Mode, Command Command
         IO<StageStep<TState, Unit>> resume = read.Map(static StageStep<TState, Unit> (next) => new StageStep<TState, Unit>.Next(next) { Undoable = false });
         return read.Bind(first => IO.lift(() => CommandProperties.Of(Some(first), properties(first))
             .ValidateWith(rows.Bind(static row => row.Preorder()).Choose(static row => row is Field<TState> or Command<TState> ? row.Name : None).Strict())) >> (Stages.Edit(first, prompt, static _ => unit) with {
-                PropertiesAt = Some(properties),
+                Properties = properties,
                 Rows = rows,
                 Changed = (_, commit) => Commit(commit.Name, source.Write(commit)) >> Notice.Tell(commit.Name) >> resume,
                 Executed = _ => resume,

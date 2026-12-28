@@ -383,9 +383,9 @@ internal static class ArchPlacement {
                RunMode.Interactive => memory.Read,
            }
            from placed in new Stages<PlacementSession, Option<PlacedArch>>(start with { Named = false, Metres = read.Metres, Beside = read.All }, stage => Next(run, stage)) {
-               PropertiesAt = Some<Func<PlacementSession, Seq<Property<PlacementSession>>>>(stage => stage.Site.Exists(static site => site is PlacementSite.Review)
+               Properties = stage => stage.Site.Exists(static site => site is PlacementSite.Review)
                    ? Conversions.Present<Property<PlacementSession>>(stage.Wall.IsSome, s_opening).ToSeq()
-                   : s_options.Filter(option => option.Offered(stage)).Map(static option => option.Value)),
+                   : s_options.Filter(option => option.Offered(stage)).Map(static option => option.Value),
                Rewind = static (current, previous) => current with { Site = previous.Site },
                Changed = (stage, change) => Changed(run, stage, change),
            }.Ask(run.Document)

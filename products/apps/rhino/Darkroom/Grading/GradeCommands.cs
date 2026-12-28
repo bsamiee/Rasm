@@ -38,7 +38,7 @@ internal static class GradeCommands {
                 ? IO.fail<(Effect Effect, string Said)>(Error.New(Wording.Write(LocalText.Culture, "Command.NoSettings", ("name", effect.Kind.Name))))
                 : new Stages<Effect<T>, (Effect Effect, string Said)>(effect, _ =>
                     Prompt.Choose(Wording.Write(LocalText.Culture, "Command.Set"), IO.fail<StageStep<Effect<T>, (Effect, string)>>(Errors.Cancelled)) with { TransparentCommands = false }) {
-                    Properties = controls,
+                    Properties = _ => controls,
                     Changed = static (current, commit) => IO.lift(commit.Change(current))
                         .Map<StageStep<Effect<T>, (Effect Effect, string Said)>>(next => new StageStep<Effect<T>, (Effect Effect, string Said)>.Done((next, commit.Name))),
                 }.Ask(Document);

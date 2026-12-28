@@ -19,8 +19,7 @@ public closed record StageStep<TState, T> {
 }
 
 public sealed record Stages<TState, T>(TState Start, Func<TState, Prompt<StageStep<TState, T>>> Prompt) where TState : notnull {
-    public Seq<Property<TState>> Properties { get; init; }
-    public Option<Func<TState, Seq<Property<TState>>>> PropertiesAt { get; init; }
+    public Func<TState, Seq<Property<TState>>> Properties { get; init; } = static _ => [];
     public Seq<Row<TState>> Rows { get; init; }
     public Func<TState, TState, TState> Rewind { get; init; } = static (_, earlier) => earlier;
     public Func<TState, Commit<TState>, IO<StageStep<TState, T>>> Changed { get; init; } =
@@ -32,8 +31,7 @@ public sealed record Stages<TState, T>(TState Start, Func<TState, Prompt<StageSt
 
     private IO<Next<(TState Current, Seq<TState> Earlier), T>> Staged(RhinoDoc doc, (TState Current, Seq<TState> Earlier) trail) {
         Prompt<StageStep<TState, T>> asked = Prompt(trail.Current);
-        Seq<Property<TState>> properties = PropertiesAt.Map(read => read(trail.Current)).IfNone(Properties);
-        PromptOptions<StageStep<TState, T>> options = PromptOptions.Of(properties, trail.Current, commit => Changed(trail.Current, commit),
+        PromptOptions<StageStep<TState, T>> options = PromptOptions.Of(Properties(trail.Current), trail.Current, commit => Changed(trail.Current, commit),
             Rows, afterOperation: Some(() => Executed(trail.Current)));
         return (asked with {
             Options = options.After(asked.Options),

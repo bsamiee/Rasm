@@ -18,7 +18,7 @@ public sealed record SlideRequest<TValue, TShape>(
     public PointRequest Point { get; init; } = new();
 
     public override IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<(Seq<TShape> Shapes, TValue Value), IO<T>> answered)
-        => new Stages<TValue, T>(Start, value => Staged(prompt.Bind(static answer => Done(answer)), value, answered)) { Properties = Property.Derived<TValue>() }.Ask(doc);
+        => new Stages<TValue, T>(Start, value => Staged(prompt.Bind(static answer => Done(answer)), value, answered)) { Properties = static _ => Property.Derived<TValue>() }.Ask(doc);
 
     private Prompt<StageStep<TValue, T>> Staged<T>(Prompt<StageStep<TValue, T>> prompt, TValue value, Func<(Seq<TShape> Shapes, TValue Value), IO<T>> answered) {
         return Prompt.Of(prompt.Text, Point.Previewed(move => new Widget(new WidgetPart(new Primitive.Built((move.At, value), _ => Slide(value, Some(move.At))
