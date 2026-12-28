@@ -189,8 +189,8 @@ struct Scoped_pixel {
     float2 share;
     float weight;
 
-    static auto of(const Measured_picture picture, const uint2 at) -> Scoped_pixel {
-        const float4 color = straight_color(picture.pictures[0].read(at), picture.settings.alpha);
+    static auto of(const Measured_picture picture, const float4 texel, const uint2 at) -> Scoped_pixel {
+        const float4 color = straight_color(texel, picture.settings.alpha);
         const bool counts = picture.bounds().holds(at) && color.a > 0.0F && metal::isfinite(color.a);
         return {color, picture.lanes(color, at), picture.share(at), counts ? metal::max(picture.weight(color, at), 0.0F) : 0.0F};
     }
@@ -622,36 +622,38 @@ inline auto scope_bin(const thread imaging_scope& scope, const thread Scoped_pix
 
 [[kernel]] void imaging_scope_tally(const metal::array<metal::texture2d<float, metal::access::read>, 3U> pictures [[texture(0)]],
     metal::texture2d<float> selection [[texture(3)]],
-    constant imaging_scope& settings [[buffer(0)]],
-    constant Measured_place& place [[buffer(1)]],
+    constant Placed_scope* const scopes [[buffer(0)]],
+    constant Scope_batch& batch [[buffer(1)]],
     device metal::atomic_uint* const bins [[buffer(2)]],
     const uint index [[thread_index_in_threadgroup]],
     const uint2 size [[threads_per_threadgroup]]) {
     constexpr float most_votes = 65535.0F;
     threadgroup metal::atomic_uint held[scope_group_bins];
-    const imaging_scope scope = settings;
     const uint2 position = grid_position();
-    const Scoped_pixel pixel = Scoped_pixel::of(Measured_picture::of(pictures, selection, {scope.pixels, place}), position);
-    const float wanted = metal::min(pixel.weight, most_votes);
-    const uint votes = uint(wanted) + uint(metal::fract(wanted) > unit_draws(place.origin.x + position.x, place.origin.y + position.y, scope.seed).x);
-    const uint cells = scope.columns * scope.rows;
+    const float4 texel = pictures[0].read(position);
     const auto voted = [&](const auto tallies) {
-        return each(Steps<scope_planes>(scope.planes), [&](const uint plane) {
-            const int bin = votes > 0U ? scope_bin(scope, pixel, plane) : -1;
-            return bin >= 0 ? histogram_vote(tallies, plane * cells + uint(bin), votes) : 0U;
+        return each(Steps<uint(imaging_scope_limit)>(batch.count), [&](const uint at) {
+            const Placed_scope placed = scopes[at];
+            const imaging_scope scope = placed.scope;
+            const Scoped_pixel pixel = Scoped_pixel::of(Measured_picture::of(pictures, selection, {scope.pixels, placed.place}), texel, position);
+            const float wanted = metal::min(pixel.weight, most_votes);
+            const uint votes = uint(wanted) + uint(metal::fract(wanted) > unit_draws(placed.place.origin.x + position.x, placed.place.origin.y + position.y, scope.seed).x);
+            return each(Steps<scope_planes>(scope.planes), [&](const uint plane) {
+                const int bin = votes > 0U ? scope_bin(scope, pixel, plane) : -1;
+                return bin >= 0 ? histogram_vote(tallies, placed.first + plane * scope.columns * scope.rows + uint(bin), votes) : 0U;
+            });
         });
     };
-    (scope.planes * cells <= scope_group_bins) ? add_tallies(bins, held, scope.planes * cells, {index, size.x * size.y}, voted) : voted(bins);
+    (batch.bins <= scope_group_bins) ? add_tallies(bins, held, batch.bins, {index, size.x * size.y}, voted) : voted(bins);
 }
 
 [[kernel]] void imaging_scope_cells(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::array<metal::texture2d<float, metal::access::read>, 3U> pictures [[texture(1)]],
     metal::texture2d<float> selection [[texture(4)]],
-    constant imaging_scope& settings [[buffer(0)]],
-    constant Measured_place& place [[buffer(1)]]) {
+    constant Placed_scope& placed [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const imaging_scope scope = settings;
-    const Scoped_pixel pixel = Scoped_pixel::of(Measured_picture::of(pictures, selection, {scope.pixels, place}), position);
+    const imaging_scope scope = placed.scope;
+    const Scoped_pixel pixel = Scoped_pixel::of(Measured_picture::of(pictures, selection, {scope.pixels, placed.place}), pictures[0].read(position), position);
     const auto cell = [&](const uint plane) { return float(scope_bin(scope, pixel, plane)); };
     output.write(float4(cell(0U), cell(1U), cell(2U), cell(3U)), position);
 }

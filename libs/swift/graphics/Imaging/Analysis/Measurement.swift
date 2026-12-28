@@ -20,6 +20,10 @@ internal import simd
         public var drawing: imaging_scope_drawing
         public var marks: [imaging_scope_mark] = []
         public var size: SIMD2<Int> = .zero
+
+        fileprivate var bins: Int { Int(drawing.scope.columns) * Int(drawing.scope.rows) * Int(drawing.scope.planes) }
+
+        public static func role(_ role: imaging_measurement_role, of scope: Int) -> imaging_measurement_role? { imaging_measurement_role(rawValue: imaging_scope_role(UInt32(scope), role)) }
     }
 
     public struct Reading: Sendable {
@@ -46,11 +50,52 @@ internal import simd
 
     public struct Answers: Sendable {
         public let readings: [Reading]
+        public let followed: [Reading]
         public let ranks: [SIMD4<Float>]
         public let palette: [(color: SIMD3<Float>, share: Float, place: SIMD2<Float>)]
-        public let tallies: [UInt32]
+        public let tallies: [[UInt32]]
         public let tones: [SIMD4<Float>]
         public let patches: [SIMD4<Float>]
+
+        fileprivate init(_ held: Held, to asked: PictureMeasurement) {
+            let texels = held.tables.mapValues(ImageGPU.texels)
+            func table(_ role: imaging_measurement_role) -> [SIMD4<Float>] { texels[role] ?? [] }
+            func rows(_ role: imaging_measurement_role) -> [Reading] { table(role).chunks(ofCount: Int(measured_columns)).map(Reading.init) }
+            let colors = table(.palette)
+            let half = colors.count / 2
+            (readings, followed, ranks, tones, patches) = (rows(.readings), rows(.followed), table(.ranks), table(.tones), table(.patches))
+            palette = zip(colors.prefix(half), colors.dropFirst(half)).filter { color, _ in color.w > 0 }.map { color, place in
+                (color: SIMD3<Float>(color.x, color.y, color.z), share: color.w, place: SIMD2<Float>(place.x, place.y))
+            }
+            let bins = asked.scopes.map(\.bins)
+            let counts = held.tallies.map { buffer in unsafe UnsafeBufferPointer(start: buffer.contents().assumingMemoryBound(to: UInt32.self), count: bins.reduce(0, +)) }
+            tallies = zip(bins, bins.reductions(0, +)).map { count, start in unsafe Array(counts.unsafelyUnwrapped[start..<(start + count)]) }
+        }
+    }
+
+    fileprivate struct Held {
+        let tables: [imaging_measurement_role: any MTLTexture]
+        let tallies: (any MTLBuffer)?
+
+        init(_ asked: PictureMeasurement, on device: any MTLDevice) throws(RenderingError) {
+            let rows = SIMD2(Int(measured_columns), asked.rows.count)
+            let sizes: [imaging_measurement_role: SIMD2<Int>?] = [
+                .readings: rows, .followed: asked.followed.map { _ in rows }, .ranks: asked.ranks.map { ranks in SIMD2(ranks.shares.count, 1) },
+                .palette: asked.palette.map { palette in SIMD2(Int(palette.count), 2) }, .tones: asked.tiles.map { tiles in SIMD2(Int(tiles.columns), Int(tiles.rows)) },
+                .patches: asked.patches.map { patches in SIMD2(Int(patches.columns), Int(patches.rows)) }
+            ]
+            tables = try sizes.compactMapValues(\.self).mapValues { size throws(RenderingError) in
+                try ImageGPU.texture(on: device, width: size.x, height: size.y, format: .rgba32Float, storage: .shared, usage: [.shaderRead, .shaderWrite])
+            }
+            let bins = asked.scopes.map(\.bins).reduce(0, +)
+            tallies = bins == 0 ? nil : try device.buffer(copying: [UInt32](repeating: 0, count: bins).span)
+        }
+
+        var resources: [imaging_measurement_role: Pass.Plan.Resource] {
+            var resources = tables.mapValues { table in Pass.Plan.Resource.texture(table) }
+            resources[.tallies] = tallies.map { counts in .buffer(counts) }
+            return resources
+        }
     }
 
     private struct Parts {
@@ -66,7 +111,7 @@ internal import simd
     public var followed: Imaging_followed? = nil
     public var ranks: Ranks? = nil
     public var palette: imaging_palette? = nil
-    public var scope: Scope? = nil
+    public var scopes: [Scope] = []
     public var tiles: imaging_tiles? = nil
     public var patches: imaging_patches? = nil
     public var sum: imaging_running_sum? = nil
@@ -91,31 +136,18 @@ internal import simd
     // --- [ANSWERS]
 
     public func answers(
-        of picture: any MTLTexture, reading: [imaging_measurement_role: Pass.Plan.Resource] = [:], using renderer: Renderer
-    ) async throws(RenderingError) -> Answers {
+        of picture: any MTLTexture, reading: [imaging_measurement_role: Pass.Plan.Resource] = [:], following stream: Pass.Plan.Stream? = nil, using renderer: Renderer
+    ) async throws(RenderingError) -> Answers { try await answers(of: [(picture, reading)], following: stream, using: renderer)[0] }
+
+    public func answers(
+        of frames: [(picture: any MTLTexture, reading: [imaging_measurement_role: Pass.Plan.Resource])], following stream: Pass.Plan.Stream? = nil, using renderer: Renderer
+    ) async throws(RenderingError) -> [Answers] {
         var asked = self
         asked.isSingleColumn = false
-        let sizes: [imaging_measurement_role: SIMD2<Int>?] = [
-            .readings: SIMD2(Int(measured_columns), rows.count), .ranks: ranks.map { ranks in SIMD2(ranks.shares.count, 1) }, .palette: palette.map { palette in SIMD2(Int(palette.count), 2) },
-            .tones: tiles.map { tiles in SIMD2(Int(tiles.columns), Int(tiles.rows)) }, .patches: patches.map { patches in SIMD2(Int(patches.columns), Int(patches.rows)) }
-        ]
-        let tables = try sizes.compactMapValues(\.self).mapValues { size throws(RenderingError) in
-            try ImageGPU.texture(on: renderer.device, width: size.x, height: size.y, format: .rgba32Float, storage: .shared, usage: [.shaderRead, .shaderWrite])
-        }
-        let bins = scope.map { scope in Int(scope.drawing.scope.columns) * Int(scope.drawing.scope.rows) * Int(scope.drawing.scope.planes) } ?? 0
-        let empty = [UInt32](repeating: 0, count: bins)
-        let tallies = try renderer.device.buffer(copying: empty.span)
-        let writing = tables.mapValues { table in Pass.Plan.Resource.texture(table) }.merging(bins == 0 ? [:] : [.tallies: .buffer(tallies)]) { table, _ in table }
-        _ = try await renderer.run([.plan(asked.plan(of: picture, reading: reading, writing: writing))])
-        let texels = tables.mapValues(ImageGPU.texels)
-        let readings = (texels[.readings] ?? []).chunks(ofCount: Int(measured_columns)).map(Reading.init)
-        let colors = texels[.palette] ?? []
-        let half = colors.count / 2
-        let swatches = zip(colors.prefix(half), colors.dropFirst(half)).filter { color, _ in color.w > 0 }.map { color, place in
-            (color: SIMD3<Float>(color.x, color.y, color.z), share: color.w, place: SIMD2<Float>(place.x, place.y))
-        }
-        let counts = unsafe Array(UnsafeBufferPointer(start: tallies.contents().assumingMemoryBound(to: UInt32.self), count: bins))
-        return Answers(readings: readings, ranks: texels[.ranks] ?? [], palette: swatches, tallies: counts, tones: texels[.tones] ?? [], patches: texels[.patches] ?? [])
+        let asking = asked
+        let held = try frames.map { _ throws(RenderingError) in try Held(asking, on: renderer.device) }
+        _ = try await renderer.run(zip(frames, held).map { frame, held in .plan(asking.plan(of: frame.picture, reading: frame.reading, writing: held.resources, stream: stream)) })
+        return held.map { held in Answers(held, to: asking) }
     }
 
     public static func digest(of picture: any MTLTexture, using renderer: Renderer) async throws(RenderingError) -> SIMD4<UInt32> {
@@ -126,7 +158,8 @@ internal import simd
 
     private func withRecord(_ body: (UnsafePointer<imaging_measurement>) -> Int) -> Int {
         let parts = Parts(followed: followed ?? .init(), palette: palette ?? .init(), tiles: tiles ?? .init(), patches: patches ?? .init(), sum: sum ?? .init())
-        let (shares, marks) = (ranks?.shares ?? [], scope?.marks ?? [])
+        let (shares, marks) = (ranks?.shares ?? [], scopes.flatMap(\.marks))
+        let starts = scopes.map(\.marks.count).reductions(0, +)
         return rows.withUnsafeBufferPointer { rows in
             shares.withUnsafeBufferPointer { shares in
                 marks.withUnsafeBufferPointer { marks in
@@ -134,14 +167,17 @@ internal import simd
                         let ranked = unsafe shares.baseAddress.map { first in
                             unsafe imaging_ranks(shares: first, count: shares.count, order: ranks?.order ?? .ranged, lanes: ranks?.takesLanes == true ? 1 : 0)
                         }
-                        let view = unsafe imaging_scope_view(
-                            drawing: scope?.drawing ?? .init(), marks: marks.baseAddress, mark_count: marks.count, width: UInt32(scope?.size.x ?? 0), height: UInt32(scope?.size.y ?? 0))
-                        return withUnsafePointer(to: view) { view in
+                        let views = zip(scopes, starts).map { scope, start in
+                            unsafe imaging_scope_view(
+                                drawing: scope.drawing, marks: marks.baseAddress.map { first in unsafe first + start }, mark_count: scope.marks.count, width: UInt32(scope.size.x),
+                                height: UInt32(scope.size.y))
+                        }
+                        return unsafe views.withUnsafeBufferPointer { views in
                             unsafe [ranked].compactMap(\.self).withUnsafeBufferPointer { ranked in
                                 unsafe withUnsafePointer(
                                     to: imaging_measurement(
                                         rows: rows.baseAddress.unsafelyUnwrapped, row_count: rows.count, single: isSingleColumn ? 1 : 0, followed: followed == nil ? nil : parts.pointer(to: \.followed),
-                                        ranks: ranks == nil ? nil : ranked.baseAddress, palette: palette == nil ? nil : parts.pointer(to: \.palette), scope: scope == nil ? nil : view,
+                                        ranks: ranks == nil ? nil : ranked.baseAddress, palette: palette == nil ? nil : parts.pointer(to: \.palette), scopes: views.baseAddress, scope_count: views.count,
                                         tiles: tiles == nil ? nil : parts.pointer(to: \.tiles), patches: patches == nil ? nil : parts.pointer(to: \.patches),
                                         sum: sum == nil ? nil : parts.pointer(to: \.sum), alignment: alignment, samples: samples, part: part), body)
                             }

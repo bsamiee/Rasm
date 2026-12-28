@@ -47,6 +47,17 @@ struct Measured_batch {
     uint32_t first MEANING("Row of the table the first of them goes to, the others below it");
 };
 
+struct Placed_scope {
+    imaging_scope scope;
+    Measured_place place;
+    uint32_t first MEANING("Place of its first bin among those of every scope");
+};
+
+struct Scope_batch {
+    uint32_t count MEANING("Scopes one pass counts");
+    uint32_t bins MEANING("Bins of all of them");
+};
+
 struct Ranked_share {
     float share;
     uint32_t column MEANING("Texel of the table it goes to");
@@ -65,7 +76,8 @@ struct Ranks_found {
     uint32_t total MEANING("Pixels ranked");
 };
 
-static_assert(sizeof(Placed_reading) == 200U && sizeof(Measured_batch) == 24U && sizeof(Ranked_share) == 8U && sizeof(Ranks_turn) == 16U && sizeof(Ranks_found) == 16U);
+static_assert(sizeof(Placed_reading) == 200U && sizeof(Placed_scope) == 304U && sizeof(Scope_batch) == 8U && sizeof(Measured_batch) == 24U && sizeof(Ranked_share) == 8U && sizeof(Ranks_turn) == 16U
+              && sizeof(Ranks_found) == 16U);
 
 #ifndef __METAL_VERSION__
 #pragma clang assume_nonnull begin
