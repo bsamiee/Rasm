@@ -10,7 +10,6 @@ using Grasshopper2.Doc;
 using Grasshopper2.Extensions;
 using Grasshopper2.Parameters;
 using Grasshopper2.Types.Assistant;
-using Grasshopper2.UI;
 using Grasshopper2.UI.InputPanel;
 using Grasshopper2.UI.Toolbar;
 using Grasshopper2.Undo;

@@ -3,7 +3,6 @@ using System.Globalization;
 using Grasshopper2.Diagnostics;
 using Rasm.RhinoCommon;
 using Rasm.Storage.Files;
-using Rasm.Traversals;
 
 namespace Rasm.Grasshopper.PlugIns;
 

@@ -11,7 +11,6 @@ using Grasshopper2.UI.Flex;
 using Grasshopper2.UI.Skinning;
 using Grasshopper2.UI.Tooltip;
 using Rasm.Editing;
-using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Solutions;

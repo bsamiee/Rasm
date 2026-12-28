@@ -7,7 +7,6 @@ using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon;
-using Rasm.Traversals;
 using Rhino;
 
 namespace Rasm.Grasshopper.Solutions;

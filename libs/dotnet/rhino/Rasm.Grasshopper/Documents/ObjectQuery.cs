@@ -6,7 +6,6 @@ using Grasshopper2.Framework;
 using Grasshopper2.Parameters;
 using Grasshopper2.Parameters.Special;
 using Grasshopper2.SpecialObjects;
-using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Flex;
 using Rasm.RhinoCommon;
 using SuperLinq;

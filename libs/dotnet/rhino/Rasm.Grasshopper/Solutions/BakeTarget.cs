@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Globalization;
 using Grasshopper2.Bake;
-using Grasshopper2.Data;
 using Grasshopper2.Extensions;
 using LanguageExt.ClassInstances;
 using Rasm.RhinoCommon;
@@ -139,9 +138,9 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
                })), static changed => IO.lift(() => changed.Live.CopyFrom(changed.Prior))).Map(_ => id),
                None: () => Inserted(staging, file.AllMaterials, () => file.AllMaterials.AddMaterial(made), file.AllMaterials.FindIndex).Map(static added => added.Id))
            from embedded in IO.lift(() => {
-               FrozenSet<string> files = file.EmbeddedFiles.Select(static embedded => System.IO.Path.GetFileName(embedded.Filename)).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+               FrozenSet<string> files = file.EmbeddedFiles.Select(static embedded => Path.GetFileName(embedded.Filename)).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
                return toSeq(made.GetTextures()).Choose(static texture => Conversions.Present(texture.FileReference?.FullPath)).Distinct()
-                   .Filter(path => !files.Contains(System.IO.Path.GetFileName(path)) && File.Exists(path)).Iter(path => ignore(file.EmbeddedFiles.Add(path)));
+                   .Filter(path => !files.Contains(Path.GetFileName(path)) && File.Exists(path)).Iter(path => ignore(file.EmbeddedFiles.Add(path)));
            })
            select id;
 

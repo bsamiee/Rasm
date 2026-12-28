@@ -12,7 +12,6 @@ using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Documents;
-using Rasm.Grasshopper.Parameters;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rasm.RhinoCommon.Widgets.Drawing;

@@ -7,7 +7,6 @@ using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Settings;
 using Rasm.RhinoCommon.Events;
-using Rasm.Traversals;
 
 namespace Rasm.Grasshopper.PlugIns;
 
