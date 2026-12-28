@@ -145,6 +145,7 @@ struct Portion {
 struct Timeline {
     const std::uint32_t* _Nullable cancelled{};
     double* _Nullable share{};
+    std::chrono::steady_clock::time_point (*now)() noexcept {std::chrono::steady_clock::now};
 };
 
 class Machine {
@@ -163,10 +164,7 @@ private:
 
     static constexpr auto max_pending_buffers = 1UZ;
 
-    explicit Machine(std::unique_ptr<Pipelines> pipelines)
-        : pipelines_{std::move(pipelines)} {
-        dispatch_queue_set_specific(submissions_, this, this, nullptr);
-    }
+    explicit Machine(std::unique_ptr<Pipelines> pipelines);
 
     std::unique_ptr<Pipelines> pipelines_;
     std::array<std::shared_ptr<Command_slot>, max_pending_buffers + 1U> command_slots_{};
@@ -249,11 +247,12 @@ private:
     std::shared_ptr<Command_slot> frame_{};
     id _Nullable backing_;
     Timeline timeline_;
-    scheduling_pace pace_{};
     std::uint64_t memory_;
     std::size_t charges_{};
     double portion_{};
     double landed_{};
+    double until_{1.0};
+    scheduling_pace pace_{};
     std::atomic_flag recording_{};
 };
 
@@ -265,6 +264,7 @@ auto bytes(const Value& value) -> std::vector<std::byte> {
     return std::as_bytes(std::span{&value, 1UZ}) | std::ranges::to<std::vector>();
 }
 
+#ifdef __OBJC__
 template <std::convertible_to<id> Encoder, std::invocable<Encoder> Operation>
 auto with_encoder(Encoder _Nullable encoder, std::string_view subject, Operation encode) -> std::expected<void, Failure> {
     @try {
@@ -273,6 +273,7 @@ auto with_encoder(Encoder _Nullable encoder, std::string_view subject, Operation
         [encoder endEncoding];
     }
 }
+#endif
 
 auto aliases(id<MTLAllocation> _Nullable first, id<MTLAllocation> _Nullable second) -> bool;
 

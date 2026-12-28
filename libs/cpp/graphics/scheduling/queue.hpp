@@ -56,7 +56,7 @@ public:
 
     auto add(const scheduling_shaders& shaders) const -> std::expected<id<MTLLibrary>, Failure>;
 
-    auto prepare(std::span<const Kernel> kernels, const std::uint32_t* _Nullable cancelled = nullptr) const -> std::expected<void, Failure>;
+    auto prepare(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled = {}) const -> std::expected<void, Failure>;
 
     auto pipeline(const Kernel& kernel) const -> std::expected<id<MTLComputePipelineState>, Failure>;
 
