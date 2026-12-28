@@ -67,11 +67,11 @@ public sealed record LocalTone : IEffect<LocalTone>, IDomains<LocalTone> {
             ? Option<EffectResult>.None
             : Toning(context).In(input, context).Map(toning => Some<EffectResult>(new Picture.Filtered(input, toning)));
 
-    private LocalToneFilter Toning(EffectContext context) => new(Gains(), context.Working) { Lift = new Vector2(Shadows, Highlights), Edge = Edge, Noise = Noise, Reach = Reach };
-
-    private Seq<(float Width, float Gain)> Gains()
-        => Seq<(double Octave, float Gain)>((0d, Sharpness), (1.5d, Texture), (4.5d, Clarity), (7.5d, Structure))
+    private LocalToneFilter Toning(EffectContext context) {
+        Seq<(float Width, float Gain)> gains = Seq<(double Octave, float Gain)>((0d, Sharpness), (1.5d, Texture), (4.5d, Clarity), (7.5d, Structure))
             .Map(static band => (Width: PixelExtent.Reference.Share(double.Exp2(band.Octave)), band.Gain)).Strict();
+        return new(gains, context.Working) { Lift = new Vector2(Shadows, Highlights), Edge = Edge, Noise = Noise, Reach = Reach };
+    }
 }
 
 public sealed record LocalToneFilter(
