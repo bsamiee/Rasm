@@ -12,6 +12,7 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_foxing {
     packed_float3 halo COLOR("Color it takes around that, linear Rec.709");
     float rusting PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Mean units at that middle, 0 for the soft marks of mold alone") USUAL(0.0F, 4.0F);
     float browning PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Mean units of the halo") USUAL(0.0F, 2.0F);
+    float edge_reach PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth of the band of damp along a sheet edge where the full stain develops, 0 for even staining");
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance between marks where their number is as stated, 0 for none") USUAL(0.005F, 0.05F);
     float size PARAMETER(parameter_unit_meter, 0.00005F, 0.05F, "Diameter of the largest mark, halo included") USUAL(0.001F, 0.008F);
     float least PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Diameter of the smallest mark over that") USUAL(0.1F, 0.6F);
@@ -70,7 +71,8 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_cockling {
             const float2 mean = level.share * float2(2.0F * rusted - edge / (1.0F - edge), filled) * law.kept;
             return sum + metal::mix(mean, drawn, level.seen);
         };
-        const float2 doses = boolean_fold<2>(law, at, branch(seed, 2U), float2(0.0F), marked, thinned) * float2(rusting, browning);
+        const float damp = edge_reach > 0.0F ? bordering(held, -min(held.edge, 0.0F), edge_reach).value : 1.0F;
+        const float2 doses = boolean_fold<2>(law, at, branch(seed, 2U), float2(0.0F), marked, thinned) * float2(rusting, browning) * damp;
         const Band_spectrum matter = Pigment::from(float3(core)).absorption * doses.x + Pigment::from(float3(halo)).absorption * doses.y;
         return redyed(held, [&](const Band_spectrum own) { return own + matter; });
     };

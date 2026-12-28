@@ -109,10 +109,7 @@
                 "stage": "material_pressing",
                 "base": "blind_tooled",
                 "plane": {
-                    "field": {
-                        "stage": "field_shape",
-                        "base": "palmette"
-                    },
+                    "field": "damask",
                     "knots": [
                         [
                             -0.0016,
@@ -151,7 +148,125 @@
                     }
                 ]
             }
-        ]
+        ],
+        "fields": {
+            "foliage": {
+                "stage": "field_stroke",
+                "period": [
+                    0.076,
+                    0.076
+                ],
+                "width": 1,
+                "reach": 0.002,
+                "waypoints": {
+                    "unit": 0.001,
+                    "region": "M1 1H75V75H1Z",
+                    "leaf": "M0 0C.36 -.54 .68 -.95 1.4 -.8Q1.12 -.44 1.02 -.19Q1.54 -.44 2 0Q1.54 .44 1.02 .19Q1.12 .44 1.4 .8C.68 .95 .36 .54 0 0ZM0 0Q.45 .12 .91 0",
+                    "scroll": {
+                        "width": 0.68,
+                        "clearance": 0.6188,
+                        "leaf": 11,
+                        "angle": 0.82,
+                        "turn": 8.2,
+                        "shrink": 0.74,
+                        "taper": 0.91,
+                        "axis": [
+                            1,
+                            -1
+                        ],
+                        "balance": 0,
+                        "ranks": 5
+                    }
+                }
+            },
+            "petals": {
+                "stage": "field_shape",
+                "depth": 2,
+                "place": {
+                    "origin": [
+                        0.038,
+                        0.038,
+                        0
+                    ]
+                },
+                "figures": [
+                    {
+                        "base": "tiled",
+                        "shape": {
+                            "frame": {
+                                "rows": {
+                                    "[0]": [
+                                        0.076,
+                                        0
+                                    ],
+                                    "[1]": [
+                                        0,
+                                        0.076
+                                    ]
+                                }
+                            },
+                            "second": [
+                                1,
+                                0,
+                                2,
+                                0
+                            ]
+                        }
+                    },
+                    {
+                        "base": "turned",
+                        "shape": {
+                            "second": [
+                                8,
+                                0,
+                                1,
+                                0
+                            ],
+                            "frame": {
+                                "rows": {
+                                    "[2]": [
+                                        0,
+                                        0.008
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    {
+                        "base": "oval",
+                        "shape": {
+                            "frame": {
+                                "rows": {
+                                    "[2]": [
+                                        0,
+                                        -0.008
+                                    ]
+                                }
+                            },
+                            "first": [
+                                0.0021,
+                                0.006,
+                                2,
+                                0
+                            ],
+                            "second": [
+                                -0.38,
+                                0.15,
+                                0,
+                                0
+                            ]
+                        }
+                    }
+                ]
+            },
+            "damask": {
+                "stage": "field_combination",
+                "operation": "least",
+                "first": "foliage",
+                "second": "petals",
+                "share": 1
+            }
+        }
     },
     {
         "name": "distressed-amber",

@@ -68,6 +68,7 @@ struct Gap {
 
 struct Joint {
     simd_double2 start;
+    simd_double2 tangent{};
     simd_double2 heading;
     double length;
     double radius;
@@ -108,7 +109,7 @@ struct Joint {
         const double past = simd_dot(approach - run * way, tangent);
         return past >= 0.0 && past <= span && run > 0.0
                    ? std::optional{Joint{
-                         .start = edge.from + past * tangent, .heading = way, .length = run, .radius = limit, .offset = edge.offset + past, .stem = edge.stem, .rank = edge.rank + 1U, .sense = turn
+                         .start = edge.from + past * tangent, .tangent = tangent, .heading = way, .length = run, .radius = limit, .offset = edge.offset + past, .stem = edge.stem, .rank = edge.rank + 1U, .sense = turn
                      }}
                    : std::nullopt;
     }
@@ -350,9 +351,11 @@ struct Scroll {
         const double leaf_size = leaves.empty() ? 0.0 : double{design.leaf} * std::pow(double{design.shrink}, static_cast<double>(joint.rank));
         Path_record path{.verbs = {vector_verb_move}, .points = {packed(joint.start)}};
         const Pen first{.place = joint.start + joint.length * joint.heading, .way = joint.heading};
-        path.verbs.append_range(std::views::repeat(vector_verb_line, joint.length > 0.0 ? 1 : 0));
-        path.points.append_range(std::views::repeat(packed(first.place), joint.length > 0.0 ? 1 : 0));
-        const double eye = std::clamp(0.5 * leaf_size, spacing, 0.5 * joint.radius);
+        const double handle = std::min(joint.length / 3.0, 0.5 * width(joint.rank));
+        const auto feeder = std::array{packed(joint.start + handle * joint.tangent), packed(first.place - handle * joint.heading), packed(first.place)};
+        path.verbs.append_range(std::views::repeat(vector_verb_cubic, joint.length > 0.0 ? 1 : 0));
+        path.points.append_range(std::span{feeder}.first(joint.length > 0.0 ? feeder.size() : 0UZ));
+        const double eye = std::min(std::max(0.5 * leaf_size, spacing), 0.5 * joint.radius);
         const double sweep = std::min({std::abs(double{design.turn}), 4.0 * quarter * (joint.radius - eye) / spacing, quarter * (vector_curve_limit - 1U)});
         const auto count = static_cast<std::size_t>(std::ceil(sweep / quarter));
         const double angle = static_cast<double>(joint.sense) * sweep / static_cast<double>(count);

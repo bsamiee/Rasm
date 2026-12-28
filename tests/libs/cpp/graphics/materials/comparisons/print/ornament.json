@@ -3,22 +3,377 @@
         "name": "split-leaf-roundel",
         "medium": "pattern",
         "reference": "Tileable Ornamental Patterns and Elements/PNG - Alpha/ATS_Ornamental_Element_69.png#render,sheet",
-        "families": ["ornament", "roundel", "arabesque", "medallion"],
-        "source": "Our split leaves turn around a single center. White ink prints the line and the gold drawing of the medallion together on black card",
+        "families": [
+            "ornament",
+            "roundel",
+            "arabesque",
+            "medallion"
+        ],
+        "source": "Split palmettes and paired flowers on three concentric vines, closed into one white drawing on black card.",
         "formed": [
-            { "stage": "picture", "file": "pictures/scrolls.png", "width": 0.172 },
-            { "stage": "picture", "file": "pictures/scrolls.png", "width": 0.172, "role": "artwork" },
             {
-                "stage": "print",
-                "base": "screen_print",
-                "process": { "stock": "black_card" },
-                "plates": [
-                    { "name": "outline", "ink": "opaque_white", "tones": "artwork", "channel": 2, "screen": { "tool": 0.00004 }, "press": { "base": "screen_print", "misregistration": 0, "skew": 0, "raggedness": 0.000009 } },
-                    { "name": "leaves", "ink": "opaque_white", "tones": "artwork", "channel": 0, "screen": { "tool": 0.00004 }, "press": { "base": "screen_print", "misregistration": 0, "skew": 0, "raggedness": 0.000009 } }
+                "stage": "material_paper",
+                "base": "laid",
+                "pulp": {
+                    "color": [
+                        0.004,
+                        0.004,
+                        0.006
+                    ],
+                    "mottle": 0.01
+                }
+            },
+            {
+                "stage": "material_adjustment",
+                "property": "base",
+                "operation": "over",
+                "value": [
+                    0.934,
+                    0.928,
+                    0.902,
+                    1
                 ],
-                "sheet": { "paper": { "size": [0.122, 0.122] } }
+                "share": {
+                    "field": "white",
+                    "knots": [
+                        [
+                            0.000033,
+                            1
+                        ],
+                        [
+                            0.000143,
+                            0
+                        ]
+                    ],
+                    "blend": "linear"
+                }
+            },
+            {
+                "stage": "material_adjustment",
+                "property": "height",
+                "operation": "sum",
+                "value": [
+                    0.000027,
+                    0,
+                    0,
+                    0
+                ],
+                "share": {
+                    "field": "white",
+                    "knots": [
+                        [
+                            0.000033,
+                            1
+                        ],
+                        [
+                            0.000143,
+                            0
+                        ]
+                    ],
+                    "blend": "linear"
+                }
             }
-        ]
+        ],
+        "width": 0.172,
+        "fields": {
+            "garden": {
+                "stage": "field_stroke",
+                "width": 1,
+                "reach": 0.002,
+                "waypoints": {
+                    "unit": 0.001,
+                    "region": "M141 86C141 116.376 116.376 141 86 141C55.624 141 31 116.376 31 86C31 55.624 55.624 31 86 31C116.376 31 141 55.624 141 86ZM104 86C104 95.941 95.941 104 86 104C76.059 104 68 95.941 68 86C68 76.059 76.059 68 86 68C95.941 68 104 76.059 104 86Z",
+                    "guide": "M123 86C123 106.435 106.435 123 86 123C65.565 123 49 106.435 49 86C49 65.565 65.565 49 86 49C106.435 49 123 65.565 123 86Z",
+                    "leaf": "M0 0C.36 -.54 .68 -.95 1.4 -.8Q1.12 -.44 1.02 -.19Q1.54 -.44 2 0Q1.54 .44 1.02 .19Q1.12 .44 1.4 .8C.68 .95 .36 .54 0 0ZM0 0Q.45 .12 .91 0",
+                    "scroll": {
+                        "width": 0.55,
+                        "clearance": 0.5005,
+                        "leaf": 8,
+                        "angle": 0.82,
+                        "turn": 9.1,
+                        "shrink": 0.74,
+                        "taper": 0.91,
+                        "axis": [
+                            0,
+                            0
+                        ],
+                        "balance": 0,
+                        "ranks": 5
+                    }
+                }
+            },
+            "vine": {
+                "stage": "field_stroke",
+                "width": 1,
+                "reach": 0.002,
+                "waypoints": {
+                    "unit": 0.001,
+                    "region": "M140 86C140 115.823 115.823 140 86 140C56.177 140 32 115.823 32 86C32 56.177 56.177 32 86 32C115.823 32 140 56.177 140 86ZM105 86C105 96.493 96.493 105 86 105C75.507 105 67 96.493 67 86C67 75.507 75.507 67 86 67C96.493 67 105 75.507 105 86Z",
+                    "guide": "M130 86C130 110.301 110.301 130 86 130C61.699 130 42 110.301 42 86C42 61.699 61.699 42 86 42C110.301 42 130 61.699 130 86ZM115 86C115 102.016 102.016 115 86 115C69.984 115 57 102.016 57 86C57 69.984 69.984 57 86 57C102.016 57 115 69.984 115 86Z",
+                    "leaf": "M0 0Q.55 -.13 .35 -.61Q.83 -.83 1 -.27Q1 -.94 1.49 -.73Q1.86 -.48 1.37 -.17Q2 -.52 1.99 0Q2 .52 1.37 .17Q1.86 .48 1.49 .73Q1 .94 1 .27Q.83 .83 .35 .61Q.55 .13 0 0Z",
+                    "scroll": {
+                        "width": 0.235,
+                        "clearance": 0.2138,
+                        "leaf": 3.8,
+                        "angle": 0.82,
+                        "turn": -7.4,
+                        "shrink": 0.74,
+                        "taper": 0.91,
+                        "axis": [
+                            0,
+                            0
+                        ],
+                        "balance": 0,
+                        "ranks": 5
+                    }
+                }
+            },
+            "hem": {
+                "stage": "field_stroke",
+                "width": 1,
+                "reach": 0.002,
+                "waypoints": {
+                    "unit": 0.001,
+                    "region": "M158 86C158 125.765 125.765 158 86 158C46.235 158 14 125.765 14 86C14 46.235 46.235 14 86 14C125.765 14 158 46.235 158 86ZM143 86C143 117.48 117.48 143 86 143C54.52 143 29 117.48 29 86C29 54.52 54.52 29 86 29C117.48 29 143 54.52 143 86Z",
+                    "guide": "M150 86C150 121.346 121.346 150 86 150C50.654 150 22 121.346 22 86C22 50.654 50.654 22 86 22C121.346 22 150 50.654 150 86Z",
+                    "leaf": "M0 0C.36 -.54 .68 -.95 1.4 -.8Q1.12 -.44 1.02 -.19Q1.54 -.44 2 0Q1.54 .44 1.02 .19Q1.12 .44 1.4 .8C.68 .95 .36 .54 0 0ZM0 0Q.45 .12 .91 0",
+                    "scroll": {
+                        "width": 0.38,
+                        "clearance": 0.3458,
+                        "leaf": 4.2,
+                        "angle": 0.82,
+                        "turn": 7.2,
+                        "shrink": 0.74,
+                        "taper": 0.91,
+                        "axis": [
+                            0,
+                            0
+                        ],
+                        "balance": 0,
+                        "ranks": 5
+                    }
+                }
+            },
+            "rosette": {
+                "stage": "field_shape",
+                "depth": 2,
+                "place": {
+                    "origin": [
+                        0.086,
+                        0.086,
+                        0
+                    ]
+                },
+                "figures": [
+                    {
+                        "base": "turned",
+                        "shape": {
+                            "second": [
+                                12,
+                                0,
+                                1,
+                                0
+                            ],
+                            "frame": {
+                                "rows": {
+                                    "[2]": [
+                                        0,
+                                        0.0102
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    {
+                        "base": "oval",
+                        "shape": {
+                            "frame": {
+                                "rows": {
+                                    "[2]": [
+                                        0,
+                                        -0.0102
+                                    ]
+                                }
+                            },
+                            "first": [
+                                0.0027,
+                                0.007,
+                                2,
+                                0
+                            ],
+                            "second": [
+                                -0.38,
+                                0.15,
+                                0,
+                                0
+                            ]
+                        }
+                    }
+                ]
+            },
+            "flames": {
+                "stage": "field_shape",
+                "depth": 2,
+                "place": {
+                    "origin": [
+                        0.086,
+                        0.086,
+                        0
+                    ]
+                },
+                "figures": [
+                    {
+                        "base": "turned",
+                        "shape": {
+                            "second": [
+                                24,
+                                0,
+                                1,
+                                0
+                            ],
+                            "frame": {
+                                "rows": {
+                                    "[2]": [
+                                        0,
+                                        0.067
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    {
+                        "base": "oval",
+                        "shape": {
+                            "frame": {
+                                "rows": {
+                                    "[2]": [
+                                        0,
+                                        -0.067
+                                    ]
+                                }
+                            },
+                            "first": [
+                                0.0027,
+                                0.007,
+                                2,
+                                0
+                            ],
+                            "second": [
+                                -0.38,
+                                0.15,
+                                0,
+                                0
+                            ]
+                        }
+                    }
+                ]
+            },
+            "buds": {
+                "stage": "field_shape",
+                "depth": 2,
+                "place": {
+                    "origin": [
+                        0.086,
+                        0.086,
+                        0
+                    ]
+                },
+                "figures": [
+                    {
+                        "base": "turned",
+                        "shape": {
+                            "second": [
+                                24,
+                                0,
+                                1,
+                                0
+                            ],
+                            "frame": {
+                                "rows": {
+                                    "[2]": [
+                                        0,
+                                        0.056
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    {
+                        "base": "oval",
+                        "shape": {
+                            "frame": {
+                                "rows": {
+                                    "[2]": [
+                                        0,
+                                        -0.056
+                                    ]
+                                }
+                            },
+                            "first": [
+                                0.0019,
+                                0.0022,
+                                2,
+                                0
+                            ],
+                            "second": [
+                                -0.38,
+                                0.15,
+                                0,
+                                0
+                            ]
+                        }
+                    }
+                ]
+            },
+            "rules": {
+                "stage": "field_stroke",
+                "width": 1,
+                "reach": 0.002,
+                "waypoints": "M0.089 0.086C0.089 0.088 0.088 0.089 0.086 0.089C0.084 0.089 0.083 0.088 0.083 0.086C0.083 0.084 0.084 0.083 0.086 0.083C0.088 0.083 0.089 0.084 0.089 0.086ZM0.104 0.086C0.104 0.096 0.096 0.104 0.086 0.104C0.076 0.104 0.068 0.096 0.068 0.086C0.068 0.076 0.076 0.068 0.086 0.068C0.096 0.068 0.104 0.076 0.104 0.086ZM0.142 0.086C0.142 0.117 0.117 0.142 0.086 0.142C0.055 0.142 0.03 0.117 0.03 0.086C0.03 0.055 0.055 0.03 0.086 0.03C0.117 0.03 0.142 0.055 0.142 0.086ZM0.159 0.086C0.159 0.126 0.126 0.159 0.086 0.159C0.046 0.159 0.013 0.126 0.013 0.086C0.013 0.046 0.046 0.013 0.086 0.013C0.126 0.013 0.159 0.046 0.159 0.086ZM0.16 0.086C0.16 0.127 0.127 0.16 0.086 0.16C0.045 0.16 0.012 0.127 0.012 0.086C0.012 0.045 0.045 0.012 0.086 0.012C0.127 0.012 0.16 0.045 0.16 0.086ZM0.162 0.086C0.162 0.128 0.128 0.162 0.086 0.162C0.044 0.162 0.01 0.128 0.01 0.086C0.01 0.044 0.044 0.01 0.086 0.01C0.128 0.01 0.162 0.044 0.162 0.086Z"
+            },
+            "curls": {
+                "stage": "field_combination",
+                "operation": "least",
+                "first": "garden",
+                "second": "vine",
+                "share": 1
+            },
+            "frame": {
+                "stage": "field_combination",
+                "operation": "least",
+                "first": "hem",
+                "second": "rules",
+                "share": 1
+            },
+            "core": {
+                "stage": "field_combination",
+                "operation": "least",
+                "first": "rosette",
+                "second": "buds",
+                "share": 1
+            },
+            "decoration": {
+                "stage": "field_combination",
+                "operation": "least",
+                "first": "flames",
+                "second": "core",
+                "share": 1
+            },
+            "line": {
+                "stage": "field_combination",
+                "operation": "least",
+                "first": "frame",
+                "second": "curls",
+                "share": 1
+            },
+            "white": {
+                "stage": "field_combination",
+                "operation": "least",
+                "first": "line",
+                "second": "decoration",
+                "share": 1
+            }
+        }
     },
     {
         "name": "trailing-leaves",

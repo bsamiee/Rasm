@@ -4,27 +4,16 @@
         "medium": "pattern",
         "reference": "persian-ornament",
         "width": 0.172,
-        "families": ["illumination", "illuminated manuscript", "arabesque", "persian ornament"],
-        "source": "Our own medallion of split leaves on spirals, from pictures/ornament.py. Gold, blue and line are painted by hand on such pages, so the plates stand in register, with no press marks and an uneven film. Films and their unevenness are estimates. Prussian blue takes the place of ultramarine. The width is that of our drawn page. The border, newly composed Persian phrases and ink allocation are design choices",
+        "families": [
+            "illumination",
+            "illuminated manuscript",
+            "arabesque",
+            "persian ornament"
+        ],
+        "source": "Original garden of concentric vines. Gold laid over ochre, green flowering tendrils and a twelve-petal heart on lapis blue. Proportions, spacing and wear are design choices.",
         "formed": [
-            { "stage": "picture", "file": "pictures/scrolls.png", "width": 0.172 },
             {
-                "stage": "picture",
-                "file": "pictures/scrolls.png",
-                "width": 0.172,
-                "role": "artwork",
-                "cartouches": { "font": "DejaVu Sans:lang=fa", "language": "fa", "text": ["نقش باغ", "برگ و بار", "آب و آینه", "روشنای صبح"], "margin": 0.035, "height": 0.055, "length": 0.235, "gap": 0.016, "rule": 0.065, "lettering": 0.65, "border": [1, 0, 0], "ground": [0, 1, 0], "ink": [1, 0, 0] }
-            },
-            {
-                "stage": "print",
-                "base": "screen_print",
-                "process": { "stock": { "base": "laid", "reflectance": "shading_spectrum_table_natural_paper" } },
-                "sheet": { "base": "aged", "paper": { "size": [0.172, 0.25] } },
-                "plates": [
-                    { "name": "gold", "ink": "metallic_gold", "tones": "artwork", "channel": 0, "screen": { "tool": 5e-5 }, "press": { "base": "screen_print", "film": 6e-6, "raggedness": 1.5e-5, "misregistration": 0.0, "skew": 0.0, "mottle": { "amount": 0.18, "width": 0.0006, "length": 0.0006 } } },
-                    { "name": "blue", "ink": "prussian_blue", "tones": "artwork", "channel": 1, "screen": { "tool": 5e-5 }, "press": { "base": "screen_print", "film": 1.6e-5, "roughness": 0.9, "raggedness": 1.5e-5, "misregistration": 0.0, "skew": 0.0, "mottle": { "amount": 0.12, "width": 0.0012, "length": 0.0012 } } },
-                    { "name": "line", "ink": "lampblack", "tones": "artwork", "channel": 2, "screen": { "tool": 3e-5 }, "press": { "base": "screen_print", "film": 3e-6, "raggedness": 1e-5, "misregistration": 0.0, "skew": 0.0 } }
-                ]
+                "chain": "illuminated_garden"
             }
         ]
     },
@@ -33,27 +22,16 @@
         "medium": "pattern",
         "reference": "illumination",
         "width": 0.172,
-        "families": ["illumination", "illuminated manuscript", "arabesque", "persian ornament"],
-        "source": "Our own medallion of split leaves on spirals, from pictures/ornament.py. Gold, blue and line are painted by hand on such pages, so the plates stand in register, with no press marks and an uneven film. Films and their unevenness are estimates. Prussian blue takes the place of ultramarine. The width is that of our drawn page. The border, newly composed Persian phrases and ink allocation are design choices",
+        "families": [
+            "illumination",
+            "illuminated manuscript",
+            "arabesque",
+            "persian ornament"
+        ],
+        "source": "Original garden of concentric vines. Gold laid over ochre, green flowering tendrils and a twelve-petal heart on lapis blue. Proportions, spacing and wear are design choices.",
         "formed": [
-            { "stage": "picture", "file": "pictures/scrolls.png", "width": 0.172 },
             {
-                "stage": "picture",
-                "file": "pictures/scrolls.png",
-                "width": 0.172,
-                "role": "artwork",
-                "cartouches": { "font": "DejaVu Sans:lang=fa", "language": "fa", "text": ["نقش باغ", "برگ و بار", "آب و آینه", "روشنای صبح"], "margin": 0.035, "height": 0.055, "length": 0.235, "gap": 0.016, "rule": 0.065, "lettering": 0.65, "border": [1, 0, 0], "ground": [0, 1, 0], "ink": [1, 0, 0] }
-            },
-            {
-                "stage": "print",
-                "base": "screen_print",
-                "process": { "stock": { "base": "laid", "reflectance": "shading_spectrum_table_natural_paper" } },
-                "sheet": { "base": "aged", "paper": { "size": [0.172, 0.25] } },
-                "plates": [
-                    { "name": "gold", "ink": "metallic_gold", "tones": "artwork", "channel": 0, "screen": { "tool": 5e-5 }, "press": { "base": "screen_print", "film": 6e-6, "raggedness": 1.5e-5, "misregistration": 0.0, "skew": 0.0, "mottle": { "amount": 0.18, "width": 0.0006, "length": 0.0006 } } },
-                    { "name": "blue", "ink": "prussian_blue", "tones": "artwork", "channel": 1, "screen": { "tool": 5e-5 }, "press": { "base": "screen_print", "film": 1.6e-5, "roughness": 0.9, "raggedness": 1.5e-5, "misregistration": 0.0, "skew": 0.0, "mottle": { "amount": 0.12, "width": 0.0012, "length": 0.0012 } } },
-                    { "name": "line", "ink": "lampblack", "tones": "artwork", "channel": 2, "screen": { "tool": 3e-5 }, "press": { "base": "screen_print", "film": 3e-6, "raggedness": 1e-5, "misregistration": 0.0, "skew": 0.0 } }
-                ]
+                "chain": "illuminated_garden"
             }
         ]
     }
