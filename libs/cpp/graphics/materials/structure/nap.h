@@ -216,9 +216,7 @@ struct Nap_lie {
     }
 
     [[gnu::always_inline]] auto combed(const metal_surface_properties surface, const Surface_location at) const -> metal_surface_properties {
-        const metal::float3x3 axes = surface_axes(at);
-        const float3 tip(leaning(), 0.0F);
-        return with<&metal_surface_properties::fuzz_lean>(surface, float2(metal::dot(axes[0], tip), metal::dot(axes[1], tip)));
+        return with<&metal_surface_properties::fuzz_lean>(surface, leaning() * raster_plane(at));
     }
 
     friend auto operator+(const Nap_lie a, const Nap_lie b) -> Nap_lie { return {a.lean + b.lean, a.change + b.change}; }

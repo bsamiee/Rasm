@@ -30,6 +30,16 @@ enum : uint32_t {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+struct Sheet_rows {
+    uint32_t folds MEANING("Rows of Sheet_crease after the sheet that follows these counts in one buffer, in the order of folding");
+    uint32_t curls MEANING("Rows of Paper_curl after them");
+    uint32_t rips MEANING("Rows of Paper_rip after them");
+    uint32_t points MEANING("Rows of Rip_point after them");
+    uint32_t fasteners MEANING("Rows of Paper_fastener after them");
+    uint32_t waves MEANING("Rows of Paper_waves after them");
+    uint32_t marks MEANING("Rows of Paper_marks after them, in the order they came to the sheet");
+};
+
 struct Sheet_lighting {
     Sheet_light light;
     packed_float2 center MEANING("Place on the sheet in the middle of the view, meters");
@@ -56,6 +66,7 @@ struct Print_job {
     Print_process process;
     std::vector<Print_plate> plates;
     Whole_sheet sheet;
+    Sheet_light light;
 
     auto plated() const -> scheduling::Record;
     auto seen(const Sheet_view& view) const -> scheduling::Record;
@@ -84,7 +95,6 @@ struct Printed_films {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto counted(Whole_sheet sheet) -> Whole_sheet;
 auto handled(const Print_job& job) -> std::expected<void, scheduling_refusal>;
 auto rip_paths(scheduling::Plan& plan, const Print_job& job) -> scheduling::Resource;
 auto formed(scheduling::Plan& plan, const Print_job& job, const Sheet_view& view, scheduling::Resource paths, bool finished) -> Sheet_planes;

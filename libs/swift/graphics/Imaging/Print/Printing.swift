@@ -66,6 +66,7 @@ public import ShadingLayout
     public var impression: Int = 0
     public var sheet: Sheet = Sheet()
     public var lamp: Viewing_lamp = Viewing_lamp()
+    public var light: Sheet_light = .window
     public var head: Print_head? = nil
     public var setter: Plate_setter? = nil
     public var exposedRows: Int = 0
@@ -89,7 +90,7 @@ public import ShadingLayout
             let proof = unsafe Print_proof(
                 process: process, plates: .init(first: arena.list(plates.map(\.record)), count: UInt32(clamping: plates.count), offset: 0), impression: UInt32(clamping: impression),
                 columns: UInt32(clamping: drawn?.width ?? 1), rows: UInt32(clamping: drawn?.height ?? 1), exposed_rows: UInt32(clamping: exposedRows), head: head ?? Print_head(),
-                setter: arena.list([setter].compactMap(\.self)), lamp: lamp, sheet: sheet.whole(in: arena), slack: slack, interval: interval, motion: motion)
+                setter: arena.list([setter].compactMap(\.self)), lamp: lamp, light: light, sheet: sheet.whole(in: arena), slack: slack, interval: interval, motion: motion)
             return unsafe withExtendedLifetime(arena) { unsafe withUnsafePointer(to: proof) { proof in unsafe imaging_print_plan(proof, request, storage, size, refusal) } }
         }
     }
@@ -122,7 +123,7 @@ extension ImagePrint {
         process.stock = stock ?? process.stock
         self.init(
             process: process, plates: (inks.isEmpty ? own : inked).enumerated().map { index, record in Plate(name: "\(index + 1)", record: record) }, sheet: unsafe Sheet(press.sheet),
-            lamp: unsafe press.lamp, head: unsafe press.head.marks.resolution.x > 0 ? press.head : nil)
+            lamp: unsafe press.lamp, light: unsafe press.light, head: unsafe press.head.marks.resolution.x > 0 ? press.head : nil)
     }
 }
 

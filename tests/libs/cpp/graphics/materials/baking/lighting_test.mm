@@ -1,6 +1,7 @@
 #import <Metal/Metal.h>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <simd/simd.h>
 
@@ -128,15 +129,24 @@ TEST_CASE("A body that absorbs nothing vanishes in uniform light, whatever it is
     const auto room = bench.lighting(
         {.backdrop = {.sky = {.x = 1, .y = 1, .z = 1}, .ground = 1, .horizon = {}, .horizon_height = 0, .softbox = {}, .softbox_side = 0, .horizon_width = 0.1F, .softbox_width = 0.1F}});
     const std::array substances{
+        Substance{.name = "diffuse", .texel = neutral()},
+        Substance{.name = "rough diffuse", .texel = changed([](auto& surface) { surface.diffuse_roughness = 1; })},
+        Substance{.name = "metal", .texel = changed([](auto& surface) { surface.conductor.w = 1; })},
+        Substance{.name = "rough metal", .texel = changed([](auto& surface) {
+                      surface.conductor.w = 1;
+                      surface.roughness = 0.9F;
+                  })},
         Substance{.name = "scattering body", .texel = changed([](auto& surface) { surface.subsurface.w = 1; })},
         Substance{.name = "clear glass", .texel = changed([](auto& surface) {
                       surface.transmission.w = 1;
                       surface.roughness = 0.05F;
                   })},
+        Substance{.name = "coated", .texel = changed([](auto& surface) { surface.coat.w = 1; })},
         Substance{.name = "half coated metal", .texel = changed([](auto& surface) {
                       surface.conductor.w = 1;
                       surface.coat.w = 0.5F;
                   })},
+        Substance{.name = "dusted", .texel = changed([](auto& surface) { surface.fuzz.w = 1; })},
         Substance{.name = "clear pane", .texel = changed([](auto& surface) {
                       surface.transmission.w = 1;
                       surface.thin_wall = 1;
@@ -221,11 +231,15 @@ TEST_CASE("A sun drawn into a panorama leaves it as a lamp, with the light it ha
     const auto whole = lit(std::numeric_limits<float>::infinity(), 1);
     CHECK_THAT(whole[0], WithinRel(flux, 0.05F));
     CHECK_THAT(whole[1], WithinRel(1 + (flux * toward.z * std::numbers::inv_pi_v<float>), 0.03F));
-    CHECK_THAT(lit(60, 0)[0], WithinRel(6.85F * std::numbers::pi_v<float>, 0.05F));
+    const float iesna_beam = 127.5F * std::exp(-0.21F / toward.z);
+    const float iesna_sky = 0.8F + (15.5F * std::sqrt(toward.z));
+    CHECK_THAT(lit(60, 0)[0], WithinRel(std::numbers::pi_v<float> * iesna_beam / iesna_sky, 0.05F));
 }
 
-TEST_CASE("Every method shows a formed material from every side, and refuses a picture its shots cannot share", "[gpu][materials][lighting]") {
+TEST_CASE("Every view shows a formed material, traced or shaded, and a picture its shots cannot share is refused", "[gpu][materials][lighting]") {
     const std::array views{material_view_face, material_view_grazing, material_view_close, material_view_corner};
+    const auto method = GENERATE(material_method_traced, material_method_shaded);
+    CAPTURE(method);
     const Bench bench;
     const auto& stage = bench.library.stages().front();
     REQUIRE(stage.preset_count > 0);
@@ -233,7 +247,7 @@ TEST_CASE("Every method shows a formed material from every side, and refuses a p
     const material_surface surface{.program = program.get(), .texels = 256};
     const material_shape shape{.surfaces = &surface, .surface_count = 1, .cells = 128};
     const auto scene = bench.scene(std::span{&shape, 1U});
-    const auto render = [&](material_method method, id<MTLTexture> radiance) {
+    const auto render = [&](id<MTLTexture> radiance) {
         const auto shots = views | std::views::transform([&](const material_view& view) {
             auto shot = material_scene_shot_read(scene.get(), view, 1);
             shot.sampling.method = method;
@@ -244,25 +258,16 @@ TEST_CASE("Every method shows a formed material from every side, and refuses a p
         return test::material::answer(
             [&](const material_error** error) { return material_scene_render(scene.get(), nullptr, shots.data(), shots.size(), &picture, scheduling_pace_shared, nullptr, error); });
     };
-    std::ranges::for_each(std::array{material_method_shaded, material_method_traced, material_method_denoised}, [&](material_method method) {
-        CAPTURE(method);
-        const auto picture = bench.texture(views.size() * Bench::side);
-        const auto [status, message] = render(method, picture);
-        INFO(message);
-        REQUIRE(status == (method == material_method_shaded || material_method_supports(&bench.library.handle(), method) ? material_status_done : material_status_unsupported));
-        const auto seen = checked(bench.gpu.read_texture<std::array<float, 4>>(picture));
-        CHECK(std::ranges::all_of(seen | std::views::join, [](float value) static { return std::isfinite(value); }));
-        CHECK(material_scene_samples_read(scene.get(), (__bridge void*)picture) == (status == material_status_done ? 8U : 0U));
-        std::ranges::for_each(std::views::indices(status == material_status_done ? views.size() : 0U), [&](std::size_t view) {
-            CAPTURE(view);
-            const auto covered = std::ranges::count_if(std::views::indices(seen.size()), [&](std::size_t at) {
-                const auto& pixel = seen[at];
-                return at % (views.size() * Bench::side) / Bench::side == view && pixel[0] + pixel[1] + pixel[2] > 0;
-            });
-            CHECK(covered > std::ptrdiff_t{Bench::side * Bench::side / 8});
-        });
-        CHECK(render(method, bench.texture(views.size() * Bench::side + 1U)).status == material_status_invalid);
+    const auto picture = bench.texture(views.size() * Bench::side);
+    checked(test::material::accepted(render(picture)));
+    const auto seen = checked(bench.gpu.read_texture<std::array<float, 4>>(picture));
+    CHECK(std::ranges::all_of(seen | std::views::join, [](float value) static { return std::isfinite(value); }));
+    std::ranges::for_each(std::views::indices(views.size()), [&](std::size_t view) {
+        CAPTURE(view);
+        const auto covered = std::ranges::count_if(std::views::indices(seen.size()), [&](std::size_t at) { return at % (views.size() * Bench::side) / Bench::side == view && seen[at][3] > 0.5F; });
+        CHECK(covered > std::ptrdiff_t{Bench::side * Bench::side / 8});
     });
+    CHECK(render(bench.texture(views.size() * Bench::side + 1U)).status == material_status_invalid);
 }
 
 }

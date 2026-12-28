@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/lookup.hpp"
 #include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "graphics/materials/texel.h"
@@ -39,7 +40,6 @@
 #include "graphics/shading/light/sources.h"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
-#include "rhino/callbacks.hpp"
 #include "rhino/errors.h"
 #include "rhino/errors.hpp"
 #include "rhino/events/changes.hpp"
@@ -131,15 +131,13 @@ public:
 
     auto stage(const Variant& variant) -> std::expected<viewport::Stage, values::Rhino_error> {
         const std::unique_lock held{gate_};
-        const auto found = fragments_.find(variant);
         const auto specialized = [&] {
             MTLFunctionConstantValues* const constants = [MTLFunctionConstantValues new];
             [constants setConstantValues:variant.channels.data() type:MTLDataTypeUInt4 withRange:NSMakeRange(rhino_shading_constant_channels, variant.channels.size() / 4UZ)];
             [constants setConstantValue:&variant.clipped type:MTLDataTypeBool atIndex:rhino_shading_constant_clipped];
             return function_of(library_, @"rhino_shading_composite", constants).transform([&](id<MTLFunction> function) { return fragments_.emplace(variant, function).first->second; });
         };
-        const auto fragment = found != fragments_.end() ? std::expected<id<MTLFunction>, values::Rhino_error>{found->second} : specialized();
-        return fragment.transform([&](id<MTLFunction> function) { return viewport::Stage{.vertex = vertex_, .fragment = function}; });
+        return present(data::outcomes::find(fragments_, variant), specialized).transform([&](id<MTLFunction> function) { return viewport::Stage{.vertex = vertex_, .fragment = function}; });
     }
 
     auto prepare(const viewport::Pass::Format& format, const std::array<std::uint32_t, rhino_shading_most_maps>& channels) -> std::expected<void, values::Rhino_error> {

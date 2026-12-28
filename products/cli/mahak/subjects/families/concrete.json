@@ -200,7 +200,7 @@
                 "air": { "volume": 0.03 },
                 "form": { "transfer": 0.0 }
             },
-            { "stage": "material_spots", "base": "ironstone", "color": [0.44, 0.33, 0.22], "dark": [0.33, 0.24, 0.16], "opacity": 0.55, "size": 0.02, "share": 0.12, "relief": 0.0, "raggedness": 0.35, "grading": 0.6, "halvings": 3 }
+            { "stage": "material_spots", "base": "ironstone", "color": [0.44, 0.33, 0.22], "dark": [0.33, 0.24, 0.16], "opacity": 0.55, "marks": { "share": 0.1278, "size": 0.02, "depth": 0.0, "raggedness": 0.35, "grading": 0.6, "halvings": 3 } }
         ]
     },
     {

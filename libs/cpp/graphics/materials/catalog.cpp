@@ -12,10 +12,12 @@
 #include <limits>
 
 #include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/lookup.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "records.hpp"
 
 using data::outcomes::each;
+using data::outcomes::find;
 using graphics::scheduling::Cause;
 using graphics::scheduling::failure;
 using graphics::scheduling::Failure;
@@ -297,8 +299,7 @@ auto holds(const Definition& definition, const std::function<bool(const material
 // --- [LISTING]
 
 auto Definition::preset(std::string_view wanted) const -> std::optional<const material_preset&> {
-    const auto found = std::ranges::find(presets, wanted, [](const material_preset& held) static { return std::string_view{held.name}; });
-    return found != presets.end() ? std::optional<const material_preset&>{*found} : std::nullopt;
+    return find(presets, wanted, [](const material_preset& held) static { return std::string_view{held.name}; });
 }
 
 auto Catalog::read(const material_shaders& source) -> std::expected<Listed, Failure> {
@@ -451,8 +452,7 @@ auto Catalog::describe() -> std::expected<void, Failure> {
 }
 
 auto Catalog::record(std::string_view name) const -> std::optional<const Definition&> {
-    const auto found = index_.find(name);
-    return found != index_.end() ? std::optional<const Definition&>{*found->second} : std::nullopt;
+    return find(index_, name).transform([](const auto& held) static -> const Definition& { return *held; });
 }
 
 auto Catalog::lanes(std::uint32_t property) const -> std::uint32_t {

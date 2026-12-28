@@ -30,8 +30,8 @@ typedef struct SUBJECT(light) effect_indirect_light {
     float surface PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light that takes the color of what it falls on. 0 for dust in the air, 1 for paint");
     float spill PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light that shows where the picture is clear");
     float elevation PARAMETER(parameter_unit_radian, 0.01F, 1.57079633F, "Angle above the picture at which light meets its relief") USUAL(0.2F, 1.2F);
-    shading_color_encoding source MEANING("How the picture is stored");
-    shading_color_encoding destination MEANING("How the result is stored");
+    shading_color_encoding source SUPPLIED("How the picture is stored");
+    shading_color_encoding destination SUPPLIED("How the result is stored");
     uint32_t spacing PARAMETER(parameter_unit_pixel, 1, 64, "Pixels between the places light is gathered at") USUAL(1, 4);
     float interval PARAMETER(
         parameter_unit_pixel, 0.0F, __FLT_MAX__, "Longest first piece of a ray. A source narrower than twice this can fall between two rays and flicker as it moves. 0 for the spacing")

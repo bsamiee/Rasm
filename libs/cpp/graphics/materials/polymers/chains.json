@@ -521,6 +521,27 @@
                 { "stage": "material_marks", "base": "vdi_45" }
             ]
         },
+        "bath_suds": {
+            "synonyms": ["bubble bath", "soap foam", "dish suds"],
+            "source": "A raft of suds parting over a quarter of a meter of water in a white tub. Reach and share of the raft assumed",
+            "width": 0.3,
+            "fields": { "raft": { "stage": "material_patches", "share": 0.75, "size": 0.25, "finest": 0.01, "hurst": 0.8, "border": 0.004, "seed": 31 } },
+            "stages": [
+                { "stage": "material_compound", "base": "abs_white" },
+                { "stage": "material_liquid", "body": "water", "level": 0.25, "contact": 0.35, "capillary": 0.0027 },
+                {
+                    "stage": "material_layer",
+                    "name": "suds",
+                    "share": { "field": "raft" },
+                    "thickness": 0.012,
+                    "leveling": 1.0,
+                    "with": [
+                        { "stage": "material_compound", "base": "soap_lather" },
+                        { "stage": "material_foaming", "base": "suds" }
+                    ]
+                }
+            ]
+        },
         "silver_housing": {
             "synonyms": ["remote control plastic", "camera body plastic"],
             "width": 0.25,

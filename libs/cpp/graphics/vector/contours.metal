@@ -16,6 +16,8 @@ namespace {
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant int cell_edges = 4;
+constexpr constant metal::array<int2, cell_edges> cell_corners{{int2(0, 0), int2(1, 0), int2(1, 1), int2(0, 1)}};
+constexpr constant metal::array<int2, cell_edges> cells_beside{{int2(0, -1), int2(1, 0), int2(0, 1), int2(-1, 0)}};
 constexpr constant uint most_levels = 1U << 13U;
 constexpr constant float most_turns = 0x1p18F;
 
@@ -52,6 +54,12 @@ struct Cell_end {
     auto inside() const -> bool { return edge == cell_edges; }
 };
 
+struct Cell_piece {
+    Cell_end far;
+    bool leads;
+    int place;
+};
+
 struct Field_cell {
     float4 values = float4(0.0F);
     float4 rises = float4(0.0F);
@@ -60,11 +68,6 @@ struct Field_cell {
     int4 to = int4(0);
     int4 facing = int4(1);
     int4 numbering = int4(0);
-
-    static auto beside(const int edge) -> int2 {
-        constexpr metal::array<int2, cell_edges> steps{{int2(0, -1), int2(1, 0), int2(0, 1), int2(-1, 0)}};
-        return steps[uint(edge)];
-    }
 
     auto low() const -> int4 { return metal::min(from, to); }
 
@@ -86,8 +89,6 @@ struct Field_cell {
         const uint4 edges = uint4(number > low() && number <= high()) << uint4(0U, 1U, 2U, 3U);
         return edges.x | edges.y | edges.z | edges.w;
     }
-
-    auto falls(const Cell_end end) const -> bool { return to[end.edge] < from[end.edge]; }
 
     auto share(const Cell_end end, const Level_set levels) const -> float {
 #pragma METAL fp math_mode(safe)
@@ -125,7 +126,7 @@ struct Field_cell {
             const float below = values.x + rises.w;
             const float4 above = float4(values.x, right, right + senses.x * rises.y, below) - levels[end.number];
             const float saddle = (above.x * above.z - above.y * above.w) * metal::sign(above.x + above.z - above.y - above.w);
-            return (end.edge + ((saddle >= 0.0F) == falls(end) ? 1 : 3)) % cell_edges;
+            return (end.edge + ((saddle >= 0.0F) == (to[end.edge] < from[end.edge]) ? 1 : 3)) % cell_edges;
         };
         const auto paired = [&] {
             const int single = lone(end.number, levels);
@@ -137,23 +138,7 @@ struct Field_cell {
 
     auto lone_range() const -> int2 { return int2(metal::min(from.x, to.w), metal::max(from.x, to.w)); }
 
-    auto folded(const int number) const -> int {
-        const int2 range = lone_range();
-        return turned() ? range.x + range.y + 1 - number : number;
-    }
-
     auto turned() const -> bool { return facing.w < 0; }
-
-    auto beyond(const Cell_end end, const Level_set levels) const -> Cell_end {
-        const int edge = across(end, levels);
-        const int fold = folded(end.number);
-        return edge < cell_edges ? Cell_end{edge, end.number} : fold != end.number ? Cell_end{lone(fold, levels), fold} : Cell_end{cell_edges, end.number};
-    }
-
-    auto leads(const Cell_end end, const Level_set levels) const -> bool {
-        const int fold = folded(end.number);
-        return fold != end.number && across(end, levels) == cell_edges ? end.number < fold : falls(end);
-    }
 
     // --- [PIECES]
 
@@ -165,28 +150,22 @@ struct Field_cell {
         return (passed.x + passed.y + passed.z + passed.w - alone) / 2 + named;
     }
 
-    auto place(const Cell_end end, const Level_set levels) const -> int {
+    auto piece(const Cell_end end, const Level_set levels) const -> Cell_piece {
         const int edge = across(end, levels);
-        const auto alone = [&] {
-            const int home = metal::min(end.number, folded(end.number));
-            return pieces(home - 1) + int(metal::popcount(crossed(home))) / 2;
-        };
-        const auto paired = [&] {
-            const int entry = falls(end) ? end.edge : edge;
-            return pieces(end.number - 1) + (crossed(end.number) == 15U ? entry / 2 : 0);
-        };
-        return edge == cell_edges ? alone() : paired();
+        const int2 range = lone_range();
+        const int fold = turned() ? range.x + range.y + 1 - end.number : end.number;
+        const int home = metal::min(end.number, fold);
+        const bool falls = to[end.edge] < from[end.edge];
+        const auto folded = [&] { return Cell_piece{{lone(fold, levels), fold}, end.number < fold, 0}; };
+        const Cell_piece alone = edge == cell_edges && fold != end.number ? folded() : Cell_piece{{edge, end.number}, falls, 0};
+        const int before = edge == cell_edges ? int(metal::popcount(crossed(home))) / 2 : crossed(end.number) == 15U ? (falls ? end.edge : edge) / 2 : 0;
+        return {alone.far, alone.leads, pieces((edge == cell_edges ? home : end.number) - 1) + before};
     }
 };
 
 struct Level_crossing {
     float2 point;
     float2 inward;
-};
-
-struct Corner_slopes {
-    float4 across;
-    float4 down;
 };
 
 struct Field_reader {
@@ -204,7 +183,7 @@ struct Field_reader {
 
     auto position(const int2 cell) const -> uint { return uint(cell.y) * uint(extent().x) + uint(cell.x); }
 
-    auto wrapped(const float4 change) const -> float4 {
+    auto wrapped(const float change) const -> float {
 #pragma METAL fp math_mode(safe)
 #pragma METAL fp contract(off)
         return view.period > 0.0F ? change - view.period * metal::rint(change / view.period) : change;
@@ -258,41 +237,26 @@ struct Field_reader {
 
     // --- [CURVES]
 
-    auto slopes_at(const int2 at) const -> Corner_slopes {
-        const auto measured = [&] {
-            const auto row = [&](const int down) {
-                const auto [a, b] = clamped_pair<2, 1>(field, at, int2(-1, down));
-                const auto [c, d] = clamped_pair<2, 1>(field, at, int2(1, down));
-                return float4(view.channels) * metal::float4x4(a, b, c, d);
-            };
-            const auto rate = [&](const int2 corner) { return 1.0F / float2(metal::min(corner + 1, extent()) - metal::max(corner - 1, 0)); };
-            const metal::float4x4 window(row(-1), row(0), row(1), row(2));
-            const float2 leading = rate(at);
-            const float2 trailing = rate(at + 1);
-            const float4 above = wrapped(window[1].yzww - window[1].xyzz);
-            const float4 under = wrapped(window[2].yzww - window[2].xyzz);
-            const float4 first = wrapped(window[1] - window[0]);
-            const float4 middle = wrapped(window[2] - window[1]);
-            const float4 last = wrapped(window[3] - window[2]);
-            return Corner_slopes{
-                float4(above.xy + above.yz, under.zy + under.yx) * float4(leading.x, trailing.xx, leading.x), float4(first.yz + middle.yz, (middle + last).zy) * float4(leading.yy, trailing.yy)
-            };
+    auto slopes_at(const int2 at) const -> metal::array<float2, cell_edges> {
+        const auto value = [&](const int2 place) { return metal::dot(float4(view.channels), clamped(field, place)); };
+        const auto measured = [&](const int2 corner) {
+            const auto change = [&](const int2 step) { return wrapped(value(corner + step) - value(corner)) + wrapped(value(corner) - value(corner - step)); };
+            return float2(change(int2(1, 0)), change(int2(0, 1))) / float2(metal::min(corner + 1, extent()) - metal::max(corner - 1, 0));
         };
-        const auto given = [&] {
-            const metal::float4x4 change = metal::transpose(corners(slopes, at));
-            return Corner_slopes{change[0], change[1]};
-        };
-        return metal::is_null_texture(slopes) ? measured() : given();
+        return collected<4U>([&](const uint index) {
+            const int2 corner = at + cell_corners[index];
+            return metal::is_null_texture(slopes) ? measured(corner) : clamped(slopes, corner).xy;
+        });
     }
 
-    [[gnu::always_inline]] auto crossing(const int2 at, const Field_cell cell, const Corner_slopes corner, const Cell_end end) const -> Level_crossing {
+    [[gnu::always_inline]] auto crossing(const int2 at, const Field_cell cell, const metal::array<float2, cell_edges> corner, const Cell_end end) const -> Level_crossing {
 #pragma METAL fp math_mode(safe)
 #pragma METAL fp contract(off)
         constexpr metal::array<int2, cell_edges> ends{{int2(0, 1), int2(1, 2), int2(3, 2), int2(0, 3)}};
-        const auto place = [&](const int number) { return shading::sample_position(uint2(at)) + float2(((number + 1) >> 1) & 1, number >> 1); };
+        const auto place = [&](const int number) { return shading::sample_position(uint2(at + cell_corners[uint(number)])); };
         const int2 along = ends[uint(end.edge)];
         const float share = cell.share(end, levels);
-        const float2 slope = metal::mix(float2(corner.across[along.x], corner.down[along.x]), cell.senses[end.edge] * float2(corner.across[along.y], corner.down[along.y]), share);
+        const float2 slope = metal::mix(corner[uint(along.x)], cell.senses[end.edge] * corner[uint(along.y)], share);
         const bool falls = cell.facing[end.edge] * (cell.to[end.edge] - cell.from[end.edge]) < 0;
         const float2 heading = safe_normalize(float2(slope.y, -slope.x));
         return {place(along.x) + share * (place(along.y) - place(along.x)), falls ? heading : -heading};
@@ -309,7 +273,7 @@ struct Field_reader {
         return {placed(start.point), placed(start.point + handle(start.inward, chord)), placed(end.point + handle(end.inward, -chord)), placed(end.point), 1.0F};
     }
 
-    [[gnu::always_inline]] auto traced(const int2 at, const Field_cell cell, const Corner_slopes corner, const Cell_end start, const Cell_end end) const -> vector_curve {
+    [[gnu::always_inline]] auto traced(const int2 at, const Field_cell cell, const metal::array<float2, cell_edges> corner, const Cell_end start, const Cell_end end) const -> vector_curve {
         const Level_crossing met = crossing(at, cell, corner, start.inside() ? end : start);
         const auto ending = [&] {
             const float2 center = float2(at) + 1.0F;
@@ -352,34 +316,33 @@ struct Field_reader {
     const uint last = firsts[position + 1U];
     const auto traced = [&] {
         const Field_cell cell = reader.cell(at);
-        const Corner_slopes corner = reader.slopes_at(at);
-        const auto neighbors = collected<4U>([&](const uint edge) { return cell.from[edge] != cell.to[edge] ? reader.cell(at + Field_cell::beside(int(edge))) : Field_cell{}; });
+        const auto corner = reader.slopes_at(at);
+        const auto neighbors = collected<4U>([&](const uint edge) { return cell.from[edge] != cell.to[edge] ? reader.cell(at + cells_beside[edge]) : Field_cell{}; });
         const auto met = [&](const Cell_end end, const bool ahead) -> uint {
-            const Field_cell neighbor = neighbors[uint(end.edge)];
             const auto passed = [&] {
-                const Cell_end entry = neighbor.numbered(end.edge ^ 2, cell.on_edge(end));
-                const uint piece = firsts[reader.position(at + Field_cell::beside(end.edge))] + uint(neighbor.place(entry, reader.levels));
-                return 2U * piece + uint(neighbor.leads(entry, reader.levels) != ahead);
+                const Field_cell neighbor = neighbors[uint(end.edge)];
+                const Cell_piece beside = neighbor.piece(neighbor.numbered(end.edge ^ 2, cell.on_edge(end)), reader.levels);
+                const uint start = firsts[reader.position(at + cells_beside[uint(end.edge)])];
+                return neighbor.highest() > neighbor.lowest() ? 2U * (start + uint(beside.place)) + uint(beside.leads != ahead) : uint(vector_none);
             };
-            return neighbor.highest() > neighbor.lowest() ? passed() : uint(vector_none);
-        };
-        const auto stored = [&](const Cell_end near, const Cell_end far, const bool leads) {
-            const Cell_end start = leads ? near : far;
-            const Cell_end end = leads ? far : near;
-            const uint piece = first + uint(cell.place(near, reader.levels));
-            const uint level = uint(reader.levels.place(near.number));
-            curves[piece] = reader.traced(at, cell, corner, start, end);
-            links[piece] = {start.inside() ? uint(vector_none) : met(start, false), end.inside() ? uint(vector_none) : met(end, true)};
-            marks[piece] = {level, branch(position, level)};
+            return end.inside() ? uint(vector_none) : passed();
         };
         const int lowest = cell.lowest();
         const uint numbers = uint(cell.highest() - lowest);
         each(Steps<uint(cell_edges) * most_levels>(uint(cell_edges) * numbers), [&](const uint slot) {
             const Cell_end near{int(slot) % cell_edges, lowest + 1 + int(slot) / cell_edges};
+            const auto stored = [&](const Cell_piece own) {
+                const Cell_end start = own.leads ? near : own.far;
+                const Cell_end end = own.leads ? own.far : near;
+                const uint piece = first + uint(own.place);
+                const uint level = uint(reader.levels.place(near.number));
+                curves[piece] = reader.traced(at, cell, corner, start, end);
+                links[piece] = {met(start, false), met(end, true)};
+                marks[piece] = {level, branch(position, level)};
+            };
             const auto named = [&] {
-                const Cell_end far = cell.beyond(near, reader.levels);
-                const bool leads = cell.leads(near, reader.levels);
-                leads || far.inside() ? stored(near, far, leads) : void();
+                const Cell_piece own = cell.piece(near, reader.levels);
+                own.leads || own.far.inside() ? stored(own) : void();
             };
             (cell.crossed(near.number) >> uint(near.edge) & 1U) != 0U ? named() : void();
         });

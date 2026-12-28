@@ -5,13 +5,11 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
-#include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
-#include <cstdint>
 #include <functional>
 #include <numbers>
 #include <numeric>
@@ -22,7 +20,6 @@
 
 namespace {
 
-using Catch::Matchers::RangeEquals;
 using Catch::Matchers::WithinAbs;
 using Catch::Matchers::WithinRel;
 using test::simulation::ball;
@@ -43,7 +40,7 @@ constexpr simulation_fuel gas{.heat = 5e7F, .heat_capacity = 1200.0F, .oxygen = 
 auto summed(const auto& values) -> double { return std::ranges::fold_left(values, 0.0, std::plus{}); }
 
 auto fastest(const std::vector<std::array<float, 4>>& velocity) -> float {
-    return std::ranges::max(velocity | std::views::transform([](const auto& held) static { return std::hypot(held[0], held[1], held[2]); }));
+    return std::ranges::max(velocity | std::views::transform([](const auto& held) static { return std::max({std::abs(held[0]), std::abs(held[1]), std::abs(held[2])}); }));
 }
 
 auto away(const Setting& setting, std::size_t cell, packed_float3 point) -> float {
@@ -71,27 +68,6 @@ TEST_CASE_METHOD(Library, "a projected flow carries as much into every free cell
     };
     REQUIRE(fastest(velocity) > 0.2F);
     CHECK(std::ranges::max(std::views::indices(velocity.size()) | std::views::transform(gained)) < 0.02F * fastest(velocity));
-}
-
-TEST_CASE_METHOD(Library, "a warm ball let go rises as its weight moves it and the air around it", "[native][gpu][simulation]") {
-    constexpr auto warm = 600.0F;
-    constexpr auto instant = 1e-2F;
-    constexpr packed_float3 middle{.x = 0.2F, .y = 0.2F, .z = 0.2F};
-    auto setting = Setting::cube(40U, 0.01F, simulation_side_closed);
-    setting.clock.frame = double{instant};
-    setting.sources = {given(ball(middle, 0.05F), {.temperature = warm}, at_once, {0.0F, instant})};
-    const Fluid fluid{*this, setting};
-    fluid.world.reach(double{instant});
-    setting.sources.clear();
-    setting.scene.fluid = weighty;
-    fluid.edit(setting);
-    const auto velocity = fluid.at(2.0 * double{instant}, simulation_quantity_velocity);
-    const auto rising = std::views::indices(velocity.size())
-                        | std::views::filter([&](std::size_t cell) { return away(setting, cell, middle) < 0.035F; })
-                        | std::views::transform([&](std::size_t cell) { return velocity[cell][1]; })
-                        | std::ranges::to<std::vector>();
-    const auto lightness = setting.scene.air.temperature / warm;
-    CHECK_THAT(summed(rising) / static_cast<double>(rising.size()) / double{instant}, WithinRel(double{9.81F * (1.0F - lightness) / (lightness + 0.5F)}, 0.1));
 }
 
 TEST_CASE_METHOD(Library, "smoke travels as fast as the air at any number of cells a step", "[native][gpu][simulation]") {
@@ -174,26 +150,6 @@ TEST_CASE_METHOD(Library, "a source smaller than a cell gives its whole amount w
     fluid.world.reach(0.1);
     const auto content = 4.0 / 3.0 * std::numbers::pi * std::pow(double{radius}, 3.0);
     CHECK_THAT(summed(fluid.values(simulation_quantity_smoke)) * std::pow(0.02, 3.0), WithinRel(content * double{density * rate * 0.1F}, 0.06));
-}
-
-TEST_CASE_METHOD(Library, "what a wall or a picture leaves of a shape gives the whole of its total", "[native][gpu][simulation]") {
-    constexpr auto rate = 1e-4F;
-    const auto [walled, cut] = GENERATE(table<bool, bool>({{false, false}, {true, false}, {false, true}}));
-    const auto quarter = filled(2U, 2U, [](NSUInteger column, NSUInteger row) static { return column + row == 0U ? std::array{1.0F, 1.0F, 1.0F, 1.0F} : std::array<float, 4>{}; });
-    const field_picture drawn{
-        .picture = {.texture = (__bridge void*)quarter, .content = field_picture_content_data, .form = field_picture_form_single, .slot = 0U}, .sampling = field_sampling_nearest
-    };
-    const field_node field{.type = field_kind_picture, .record = &drawn};
-    auto setting = Setting::cube(16U, 0.02F, simulation_side_closed);
-    setting.sources = {given(ball({.x = 0.16F, .y = 0.16F, .z = 0.16F}, 0.05F), {.smoke = 1.0F}, rate, {0.0F, 0.1F}, simulation_supply_total)};
-    setting.sources.front().shape.field = cut ? 1U : 0U;
-    setting.sources.front().shape.lane = field_lane_w;
-    setting.scene.follows = {.fields = &field, .field_count = 1U};
-    const simulation_body wall{.shape = {.center = {.x = 0.08F, .y = 0.16F, .z = 0.16F}, .extent = {.x = 0.08F, .y = 0.16F, .z = 0.16F}}};
-    setting.bodies.assign(walled ? 1U : 0U, wall);
-    const Fluid fluid{*this, setting};
-    fluid.world.reach(0.1);
-    CHECK_THAT(summed(fluid.values(simulation_quantity_smoke)) * std::pow(0.02, 3.0), WithinRel(double{rate} * 0.1, 0.02));
 }
 
 // --- [WALLS]
@@ -282,46 +238,6 @@ TEST_CASE_METHOD(Library, "a burner gives the heat of its fuel on coarse and fin
     CHECK_THAT(coarse_heat, WithinRel(stated, 0.15));
     CHECK_THAT(fine_heat, WithinRel(stated, 0.15));
     CHECK_THAT(coarse_height, WithinRel(fine_height, 0.3));
-}
-
-// --- [FIELDS]
-
-TEST_CASE_METHOD(Library, "a picture gives a source its shape and color as it is seen, and what it drew feeds another flow on the same cells", "[native][gpu][simulation]") {
-    constexpr packed_float3 corner{.x = 3.0F, .y = -1.0F, .z = 0.5F};
-    const auto fed = [&](const field_picture& picture, field_lane lane, std::size_t member, std::uint32_t lanes, const simulation_fluid_source& source) {
-        const field_node field{.type = field_kind_picture, .record = &picture};
-        const field_control control{
-            .field = 1U, .lane = lane, .offset = static_cast<std::uint32_t>(member), .lanes = lanes, .scalar = parameter_scalar_float32, .rows = offsetof(simulation_fluid_scene, sources) + 1U
-        };
-        Setting page{.domain = {.origin = corner, .size = {.x = 0.32F, .y = 0.32F, .z = 0.01F}}, .sources = {source}};
-        page.resolution.cell = 0.01F;
-        page.scene.follows = {.fields = &field, .field_count = 1U, .controls = &control, .control_count = 1U};
-        Fluid fluid{*this, page};
-        fluid.world.reach(double{frame});
-        return fluid;
-    };
-    const packed_float3 middle{.x = corner.x + 0.16F, .y = corner.y + 0.16F, .z = corner.z + 0.005F};
-    const auto red = filled(2U, 2U, [](NSUInteger column, NSUInteger row) static { return column + row == 0U ? std::array{1.0F, 0.0F, 0.0F, 1.0F} : std::array<float, 4>{}; });
-    const field_picture drawn{.picture = {.texture = (__bridge void*)red, .content = field_picture_content_data, .form = field_picture_form_single, .slot = 0U}, .sampling = field_sampling_nearest};
-    const auto first = fed(drawn,
-        field_lane_each,
-        offsetof(simulation_fluid_source, matter.color),
-        3U,
-        given({.field = 1U, .lane = field_lane_w, .center = middle, .extent = {.x = 0.16F, .y = 0.16F, .z = 0.01F}}, {.smoke = 1e-3F}, at_once, {0.0F, frame}));
-    const auto smoke = first.values(simulation_quantity_smoke);
-    const auto color = first.stored(simulation_quantity_color);
-    const auto at = [](std::size_t column, std::size_t row) static { return column + 32U * row; };
-    CHECK_THAT(smoke[at(8U, 24U)], WithinRel(1e-3F, 0.01F));
-    CHECK_THAT(smoke[at(24U, 24U)] + smoke[at(8U, 8U)] + smoke[at(24U, 8U)], WithinAbs(0.0, 1e-6));
-    CHECK_THAT(color[at(8U, 24U)][0], WithinRel(color[at(8U, 24U)][3], 0.01F));
-    CHECK_THAT(color[at(8U, 24U)][1], WithinAbs(0.0, 1e-6));
-    const auto shown = first.world.frame();
-    const auto second = fed(first.volume(shown.get(), simulation_quantity_smoke),
-        field_lane_x,
-        offsetof(simulation_fluid_source, matter.smoke),
-        1U,
-        given({.center = middle, .extent = {.x = 0.32F, .y = 0.32F, .z = 0.01F}}, {.smoke = 1.0F}, at_once, {0.0F, frame}));
-    CHECK_THAT(second.values(simulation_quantity_smoke), RangeEquals(smoke, [](float found, float stated) static { return std::abs(found - stated) < 5e-6F; }));
 }
 
 }

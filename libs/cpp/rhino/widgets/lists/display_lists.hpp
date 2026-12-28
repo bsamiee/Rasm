@@ -24,11 +24,11 @@
 #include "data/outcomes/borrowed.hpp"
 #include "display_lists.h"
 #include "evaluations.hpp"
-#include "rhino/callbacks.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"
 #include "rhino/registrations.hpp"
+#include "rhino/threads.hpp"
 #include "rhino/widgets/drawing/styles.hpp"
 #include "rhino/widgets/text/labels.hpp"
 #include "rhino/widgets/text/lettering.hpp"
@@ -137,7 +137,7 @@ struct Departure {
     std::vector<std::uint32_t> parts;
     Clock::time_point until;
 
-    auto shown_in(const View& view) -> std::optional<Evaluation&>;
+    auto shown_in(const View& view) [[clang::lifetimebound]] -> std::optional<Evaluation&>;
 };
 
 struct Drag_base {

@@ -383,8 +383,7 @@ auto Drainage::steepest_face(std::uint32_t body, std::uint32_t point, bool back)
         return opens && held.back == back ? std::optional{Turn_at_point{.corner = corner, .side = 0U, .slope = -held.down.dot(courses[body].up)}} : std::nullopt;
     };
     const auto faces = shape(body).fan(point) | std::views::transform(down) | std::views::join | std::ranges::to<std::vector>();
-    const auto found = std::ranges::max_element(faces, {}, &Turn_at_point::slope);
-    return found != faces.end() ? std::optional{*found} : std::nullopt;
+    return borrowed(std::ranges::max_element(faces, {}, &Turn_at_point::slope), faces.end());
 }
 
 auto Drainage::steepest_side(std::uint32_t body, std::uint32_t point) const -> std::optional<Turn_at_point> {

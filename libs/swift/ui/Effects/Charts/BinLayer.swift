@@ -96,7 +96,7 @@ extension ChartCells {
                     request, storage, size, refusal in
                     unsafe knots.withUnsafeBufferPointer { knots in
                         let drawing = unsafe chart_bins_drawing(
-                            binning: binning, crowding: crowding, rows: UInt32(rows), colors: field_response(of: Array(knots), blend: .linear), knots: knots.baseAddress, knot_count: knots.count)
+                            binning: binning, crowding: crowding.held, rows: UInt32(rows), colors: field_response(of: Array(knots), blend: .linear), knots: knots.baseAddress, knot_count: knots.count)
                         return unsafe withUnsafePointer(to: drawing) { drawing in unsafe chart_bins_plan(drawing, request, storage, size, refusal) }
                     }
                 })

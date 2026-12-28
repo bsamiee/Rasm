@@ -144,6 +144,8 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_units {
     auto spacings() const -> metal::array<Pattern_steps, 1> { return {{divided() ? steps() : Pattern_steps{}}}; }
 
     auto module(const Pattern_period period) const -> struct Unit_module;
+
+    auto zone(const uint index, const material_unit_object wall, const float2 from, const float2 near, const struct Unit_module grid) const -> material_zone;
 #endif
     STAGE
 } material_units;
@@ -829,12 +831,8 @@ public:
     };
 
     [[gnu::always_inline]] auto zoned(const Surface_location place) const -> Laid_units {
-        const material_zone_rows own = wall.zones;
         const auto met = [&](const uint index, const Laid_units held) __attribute__((always_inline)) {
-            const uint shared = units.zones.count;
-            const material_zone stated = index < shared ? units.zones.first[index] : own.first[index - shared];
-            const material_zone zone =
-                index < shared ? stated.homed(place.point.xy, grid.tile.period, grid.pitch) : with<&material_zone::place>(stated, metal::packed_float2(float2(stated.place) - start));
+            const material_zone zone = units.zone(index, wall, start, place.point.xy, grid);
             const Zone_cut cut = zone.cut(place, grid.pitch);
             const Curve_place found = cut.at;
             const Laid_zone laid{cut.rings, index};
@@ -858,7 +856,7 @@ public:
             const Unit_pair pair = cut.band.value < margin ? fold(Steps<field_rows_limit>(zone.rings.count), held.pair, ringed) : held.pair;
             return Laid_units{pair, min(held.opening, cut.aperture), max(held.trim, trim)};
         };
-        return fold(Steps<field_rows_limit>(units.zones.count + own.count), Laid_units{}, met);
+        return fold(Steps<field_rows_limit>(units.zones.count + wall.zones.count), Laid_units{}, met);
     }
 };
 
@@ -896,6 +894,15 @@ inline auto material_units::owner(const uint object) const -> material_unit_obje
 inline auto material_units::start(const material_unit_object wall) const -> float2 {
     const bool2 centered(wall.along == material_landing_middle, wall.up == material_landing_middle);
     return origin + float3(wall.origin).xy - 0.5F * pitch() * float2(centered && !coursed());
+}
+
+MEANING("Zone of the pattern, or of the wall past those, counted from a place on the wall") inline auto material_units::zone(
+    const uint index, const material_unit_object wall, const float2 from, const float2 near, const Unit_module grid) const -> material_zone {
+    const bool shared = index < zones.count;
+    const float2 shift = shared ? start(wall) - from : -from;
+    const material_zone stated = shared ? zones.first[index] : wall.zones.first[index - zones.count];
+    const material_zone found = shared ? stated.homed(near - shift, grid.tile.period, grid.pitch) : stated;
+    return with<&material_zone::place>(found, metal::packed_float2(float2(found.place) + shift));
 }
 
 [[gnu::always_inline]] inline auto material_units::set_out(const material_unit_object wall, const Bond_module module) const -> Set_out_wall {
@@ -1008,25 +1015,48 @@ template <typename Distort>
         return !present(float3(held.unit.half_extent).xy) ? held.with<&Surface_state::unit>(whole) : stated ? held : batched();
     };
     const auto pieced = [&] {
+        struct Panel {
+            float2 place = 0.0F;
+            float turn = 0.0F;
+            uint index MEANING("Zone it is, counted from 1, 0 for the wall itself") = 0U;
+        };
+
         const material_unit_object belongings = owner(held.object.object);
-        const Unit_module grid = module(held.period);
+        const Unit_module whole = module(held.period);
         const Surface_location face = site_in_view(held) * wall_axes;
         const float2 first = start(belongings);
         const Surface_location still{face.point - float3(first, 0.0F), face.dx, face.dy, face.outward};
-        const Surface_location wall = swayed(tolerance, grid.tile.period, seed, still);
+        const Surface_location upright = swayed(tolerance, whole.tile.period, seed, still);
+        const auto panelled = [&](const uint index, const Panel before) {
+            const material_zone found = zone(index, belongings, first, upright.point.xy, whole);
+            return found.panel != 0U && found.placed(upright).outward.value < 0.0F ? Panel{found.station(0.0F).place, found.turn, index + 1U} : before;
+        };
+        const Panel panel = fold(Steps<field_rows_limit>(coursed() ? zones.count + belongings.zones.count : 0U), Panel{}, panelled);
+        const metal::float2x2 turned = rotation(panel.turn);
+        const Repeating_lattice own_frame{.stated = metal::transpose(turned), .laid = turned, .period = 0.0F};
+        const Unit_module fresh = with<&Unit_module::tile, &Unit_module::bond>(whole, own_frame, with<&Bond_module::period, &Bond_module::closed>(whole.bond, float2(0.0F), float2(0.0F)));
+        const Unit_module grid = panel.index != 0U ? fresh : whole;
+        const Surface_location wall = upright.shifted(float3(-panel.place, 0.0F));
+        const auto parted = [&] {
+            const auto endless =
+                with<&material_unit_object::low, &material_unit_object::high, &material_unit_object::choices>(belongings, packed_float3(0.0F), packed_float3(0.0F), material_unit_choice_rows{});
+            return with<&material_unit_object::left, &material_unit_object::right>(endless, material_wall_end{}, material_wall_end{});
+        };
+        const material_unit_object bounded = panel.index != 0U ? parted() : belongings;
         const Surface_location solid = turned_by(grid.tile.stated, wall);
-        const bool deep = coursed() && angle == 0.0F && belongings.high.z > belongings.low.z;
+        const bool deep = coursed() && angle == 0.0F && panel.index == 0U && belongings.high.z > belongings.low.z;
         const uint facing = deep ? side_in_view(metal::abs(solid.normal())) : 0U;
         const int2 lanes = facing == 0U ? int2(0, 1) : facing == 1U ? int2(2, 1) : int2(0, 2);
         const auto seen_on = [&](const float3 held) { return float3(held[lanes.x], held[lanes.y], 0.0F); };
         const Surface_location at = facing == 0U ? solid : Surface_location{seen_on(solid.point), seen_on(solid.dx), seen_on(solid.dy), solid.outward};
         const float margin = widest() + farthest_deviation * (metal::length(tolerance.shift) + metal::length(tolerance.size) + tolerance.wander)
                              + metal::min(metal::max(at.span().x, at.span().y), coursed() ? metal::min(grid.pitch.x, grid.pitch.y) : metal::max(grid.pitch.x, grid.pitch.y));
-        const uint object = named(held.object.object, held.object.instance);
+        const uint whose = named(held.object.object, held.object.instance);
+        const uint object = panel.index != 0U ? branch(whose, panel.index) : whose;
         const Unit_layout<Distort> layout{
             *this,
             grid,
-            belongings,
+            bounded,
             solid,
             lanes,
             at,
@@ -1035,10 +1065,10 @@ template <typename Distort>
             Unit_layout<Distort>::outline_variation(tolerance, grid.tile.period, facing == 0U ? wall : at, branch(seed, 3U)),
             object,
             held.object.instance,
-            first
+            first + panel.place
         };
 
-        const auto zones = facing == 0U ? layout.zoned(wall) : typename Unit_layout<Distort>::Laid_units{};
+        const auto arches = facing == 0U ? layout.zoned(wall) : typename Unit_layout<Distort>::Laid_units{};
         const auto fenced = [&] {
             const auto beyond = [&](const float2 axis, const float2 limits) {
                 const Dual<2> along = plane_axis(still, axis) + metal::dot(first, axis);
@@ -1070,17 +1100,17 @@ template <typename Distort>
             return max(found.walls.value < INFINITY ? found.walls : Dual<2>(-INFINITY), -found.openings);
         };
         const Dual<2> outside = facing == 0U && edges.count > 0U ? outlined() : Dual<2>(-INFINITY);
-        const Dual<2> trim = max(max(zones.trim, outside), coursed() && angle == 0.0F ? Dual<2>(-INFINITY) : fenced());
-        const auto searched = [&] { return coursed() ? layout.courses(set_out(belongings, grid.bond), trim) : layout.tiled(trim); };
+        const Dual<2> trim = max(max(arches.trim, outside), coursed() && angle == 0.0F ? Dual<2>(-INFINITY) : fenced());
+        const auto searched = [&] { return coursed() ? layout.courses(set_out(bounded, grid.bond), trim) : layout.tiled(trim); };
         const auto found = trim.value < margin ? searched() : typename Unit_layout<Distort>::Laid_units{};
-        const auto pair = found.pair.met(zones.pair.first).met(zones.pair.second);
+        const auto pair = found.pair.met(arches.pair.first).met(arches.pair.second);
         const Unit unit = pair.first.distance < FLT_MAX ? layout.finished(pair.first) : Unit{.laid = {.within = at, .period = grid.tile.period}, .edge = margin, .stock = at * wall_axes, .open = 1.0F};
         const bool joined = pair.second.distance < FLT_MAX;
         const Unit neighbor = joined ? layout.finished(pair.second) : unit;
         const float3 footprints = unit.laid.within.span() * 0.5F / float3(unit.laid.half_extent);
         const float seen = pair.first.distance < FLT_MAX ? frequency_clamp(metal::max3(footprints.x, footprints.y, footprints.z)) : 1.0F;
         const auto merged = [&] {
-            const float open = coursed() || zones.pair.first.distance < FLT_MAX ? unit.open : layout.openness();
+            const float open = coursed() || arches.pair.first.distance < FLT_MAX ? unit.open : layout.openness();
             const Dual<2> mean = -sqrt(unit.edge.slope_energy().without_unresolved_variance()) * metal::sin(metal::asin(1.0F - 2.0F * open) / 3.0F);
             return mix(mean, unit.edge, seen) + hidden(unit.edge, 1.0F, seen);
         };
@@ -1093,7 +1123,7 @@ template <typename Distort>
         const float gap_depth = parting.depth > 0.0F ? parting.depth : depth;
         const float thickness = breadth > 0.0F && gap_depth >= breadth ? breadth : held.surface.thickness;
         const Dual<2> beyond = breadth > 0.0F && gap_depth > breadth ? -outline : Dual<2>(INFINITY);
-        const Surface_unit own = with<&Surface_unit::opening>(unit.laid, min(min(min(zones.opening, -outside), found.opening), beyond));
+        const Surface_unit own = with<&Surface_unit::opening>(unit.laid, min(min(min(arches.opening, -outside), found.opening), beyond));
         const Surface_unit beside_own = with<&Surface_unit::neighbor, &Surface_unit::neighbor_center, &Surface_unit::neighbor_half_extent, &Surface_unit::neighbor_along>(
             own, neighbor.laid.own, neighbor.laid.center, neighbor.laid.half_extent, neighbor.laid.along);
         const auto chips = with<&material_chipping::share>(edge.chips, metal::min(edge.chips.share / metal::max(pair.first.distortion.soundness, FLT_MIN), 0.9F));

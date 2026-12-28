@@ -1,7 +1,7 @@
 #pragma once
 
 #include "graphics/imaging/camera/aperture.h"
-#include "graphics/imaging/patterns/shapes.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/parameter.h"
@@ -9,9 +9,14 @@
 #include "sprites.h"
 #ifdef __METAL_VERSION__
 #include "graphics/effects/effect.h"
+#include "graphics/shading/color/blending.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
 #else
 #include "graphics/scheduling/plan.h"
 #endif
@@ -94,12 +99,21 @@ typedef struct SUBJECT(motion) population_wind {
     float evolution MEANING("Turns the eddies have taken");
 } population_wind;
 
+typedef struct SUBJECT(form) population_style {
+    field_noise edge MEANING("Noise that tears the edge, in the lengths of the shape. It stands still, and its origin moves it");
+    float band PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Width over which the edge fades, a pixel at least");
+    float outline_offset PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Way from the edge to the side of the outline that faces the element, above 0 outward");
+    float outline_width PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Width of the outline, 0 for none");
+    float roughness PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Farthest the noise carries the edge from its line");
+    uint32_t inverted PARAMETER(parameter_unit_one, 0, 1, "1 to cut the elements out of the fill");
+} population_style;
+
 typedef struct SUBJECT(form) population_sprite {
     metal_packed_float3x2 frame MEANING("Pixels to places of the field");
     metal_packed_float3x2 within MEANING("Places of the field to shares of the whole picture");
     packed_float2 extent MEANING("Pixels of the target along each axis");
     metal_field_program_parameters program MEANING("Outline of an element, empty for a disc");
-    Shape_layer style MEANING("Feather, outline and rough edge of an element, and whether the elements cut holes into the fill");
+    population_style style MEANING("Feather, outline and rough edge of an element, and whether the elements cut holes into the fill");
     population_lens lens;
     population_wind wind;
     float radius PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Radius of that outline in its own units");
@@ -141,7 +155,8 @@ static_assert(sizeof(population_emission) == 592U && alignof(population_emission
 static_assert(sizeof(population_draw) == 20U && alignof(population_draw) == 4U);
 static_assert(sizeof(population_relaxation) == 16U && alignof(population_relaxation) == 4U);
 static_assert(sizeof(population_lens) == 64U && alignof(population_lens) == 4U);
-static_assert(sizeof(population_sprite) == sizeof(Shape_layer) + 168U && alignof(population_sprite) == 4U);
+static_assert(sizeof(population_style) == sizeof(field_noise) + 20U && alignof(population_style) == 4U);
+static_assert(sizeof(population_sprite) == sizeof(population_style) + 168U && alignof(population_sprite) == 4U);
 static_assert(sizeof(effect_population_layer) == sizeof(population_sprite) + 552U && alignof(effect_population_layer) == 8U);
 
 #ifdef __METAL_VERSION__
@@ -203,7 +218,7 @@ struct Stamp {
 };
 
 struct Stamped_shape {
-    Shape_layer style;
+    population_style style;
     Shape_sample<float> field;
     float2 local;
     uint key;
@@ -212,10 +227,31 @@ struct Stamped_shape {
 
     auto seen() const -> Shape_sample<float> { return style.inverted != 0U ? shape_inverted(field) : field; }
 
-    auto smooth() const -> float2 { return shape_coverages(style, seen(), 0.0F) * kept; }
+    MEANING("Shares its fill and its outline cover, grown by a length") auto covering(const float growth) const -> float2 {
+        const auto coverage = [&](const float offset) { return shape_coverage(seen(), offset + growth, style.band); };
+        const float fill = coverage(0.0F);
+        const float inner = style.outline_offset == 0.0F ? fill : coverage(style.outline_offset);
+        return kept * float2(fill, style.outline_width > 0.0F ? coverage(style.outline_offset + style.outline_width) - inner : 0.0F);
+    }
 
-    auto rough() const -> float2 { return shape_coverages(style, field, local, pixel, key) * kept; }
+    MEANING("Whether noise can carry an edge over the place") auto torn() const -> bool {
+        const float margin = metal::abs(style.roughness) + 0.5F * style.band;
+        const float distance = seen().distance;
+        return style.roughness != 0.0F && distance >= metal::min(style.outline_offset, 0.0F) - margin && distance <= metal::max(style.outline_offset + style.outline_width, 0.0F) + margin;
+    }
+
+    auto smooth() const -> float2 { return covering(0.0F); }
+
+    auto rough() const -> float2 {
+        const auto carried = [&] {
+            const Field_site place(Surface_location{float3(local, 0.0F), float3(pixel, 0.0F, 0.0F), float3(0.0F, pixel, 0.0F)});
+            return style.roughness * (1.0F - 2.0F * metal::saturate(with<&field_noise::seed>(style.edge, branch(style.edge.seed, key)).share(place).value));
+        };
+        return covering(torn() ? carried() : 0.0F);
+    }
 };
+
+static inline auto shape_paint(const float2 cover, const float4 fill, const float4 ink) -> float4 { return source_over(premultiply(fill, cover.x), premultiply(ink, cover.y)); }
 
 struct Sprite {
     population_sprite drawn;
@@ -270,7 +306,7 @@ struct Sprite {
         const float scale = drawn.program.count == 0U ? 1.0F : size / drawn.radius;
         const float kept = stamped.element.size / size;
         return {
-            with<&Shape_layer::band>(drawn.style, metal::max(drawn.style.band, pixel) * steepness),
+            with<&population_style::band>(drawn.style, metal::max(drawn.style.band, pixel) * steepness),
             field.scaled(scale),
             Facing(stamped.attitude, drawn.thinness).local(stamped.offset),
             stamped.element.key,
@@ -406,7 +442,7 @@ struct Stamps {
             const uint at = place(rank);
             const Stamped_shape stamped = shape(at);
             covers[at] = stamped.smooth();
-            return shape_banded(stamped.style, stamped.seen()) ? uint2(at, held.x) : held;
+            return stamped.torn() ? uint2(at, held.x) : held;
         });
         each(Steps<most_rough>(), [&](const uint index) { rough[index] < most ? void(covers[rough[index]] = shape(rough[index]).rough()) : void(); });
         return fold(Steps<most>(count()), under, [&](const uint rank, const float4 held) {

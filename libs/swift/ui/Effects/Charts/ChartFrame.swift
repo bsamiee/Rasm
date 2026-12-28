@@ -57,14 +57,16 @@ extension ChartFrame {
 
     func record(in area: CGRect) -> chart_frame {
         let radius = min(area.width, area.height) / 2
-        return switch layout {
-        case .rectangular:
-            chart_frame(
-                across: across.scale, up: up.scale, origin: SIMD2(Float(area.minX), Float(area.maxY)), extent: SIMD2(Float(area.width), -Float(area.height)), start: 0, sweep: 1, layout: .rectangular)
-        case .round(let inner, let outer, let start, let sweep):
-            chart_frame(
-                across: across.scale, up: up.scale, origin: SIMD2(Float(area.midX), Float(area.midY)), extent: SIMD2(Float(inner * radius), Float(outer * radius)), start: Float(start.radians),
-                sweep: Float(sweep.radians), layout: .round)
-        }
+        let record =
+            switch layout {
+            case .rectangular:
+                chart_frame(
+                    across: across.scale, up: up.scale, origin: SIMD2(Float(area.minX), Float(area.maxY)), extent: SIMD2(Float(area.width), -Float(area.height)), start: 0, sweep: 1, layout: .rectangular)
+            case .round(let inner, let outer, let start, let sweep):
+                chart_frame(
+                    across: across.scale, up: up.scale, origin: SIMD2(Float(area.midX), Float(area.midY)), extent: SIMD2(Float(inner * radius), Float(outer * radius)),
+                    start: Float(start.radians), sweep: Float(sweep.radians), layout: .round)
+            }
+        return record.held
     }
 }

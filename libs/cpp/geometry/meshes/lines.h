@@ -63,11 +63,10 @@ typedef struct mesh_lines mesh_lines;
 
 [[gnu::nothrow]] MEANING("Straight pieces that live as long as the lines") size_t mesh_lines_segments_read(const mesh_lines* lines, const mesh_segment* _Nullable* _Nonnull segments);
 
-[[gnu::nothrow]]
-MEANING("Nearest line to each place, exact at every texel, the last one drawn where strokes lie over each other. Edges on the far side of a thin body are passed over. Distances are the meters to the "
-        "middle of the line whose stroke lies nearest, and heights the meters above that place against gravity, less than 0 below it. Strokes hold the meters from the start of the line, 1 to its "
-        "left seen from outside, -1 to its right and 0 beside a single point, the width and the pressure. Numbers give the line. Where none is within reach, distance and height are the largest "
-        "number and the line is the greatest value. Null for what is not wanted") mesh_status
+[[gnu::nothrow]] MEANING("Nearest line to each place, exact at every texel, the last one drawn where strokes lie over each other. Edges on the far side of a thin body are passed over. Distances are "
+                         "the meters to the middle of the line whose stroke lies nearest, and heights the meters above that place against gravity, less than 0 below it. Strokes hold the meters from "
+                         "the start of the line, 1 to its left seen from outside, -1 to its right and 0 beside a single point, the width and the pressure. Numbers give the line. Where none is within "
+                         "reach, distance and height are the largest number and the line is the greatest value. Null for what is not wanted") mesh_status
 mesh_lines_measure(const mesh_lines* lines,
     const mesh_places* places,
     float reach,

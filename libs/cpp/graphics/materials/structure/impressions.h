@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/slots.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/fields/field.h"
@@ -182,36 +183,6 @@ struct Outline_measure {
     float girth MEANING("Meters around it, or edges for each meter run");
     float reach MEANING("Meters from its middle to the farthest place on its edge");
     float breadth MEANING("Meters across it, which carry its load");
-};
-
-struct Impression {
-    Dual<2> rise MEANING("Height over the untouched face, averaged over the pressed part and the rest");
-    Dual<2> pressed MEANING("Share of the area pressed");
-    Dual<2> wall MEANING("Meters to the wall of the nearest mark, below 0 inside it") = INFINITY;
-    float depth MEANING("Meters the wall around this place reaches down") = 0.0F;
-    uint name MEANING("Draw of the mark this place lies in, 0 outside all of them") = 0U;
-
-    auto bounded(const Dual<2>& edge, const float deep, const uint mark) const -> Impression {
-        const bool inside = mark != 0U;
-        const bool nearer = inside || metal::abs(edge.value) < metal::abs(wall.value);
-        return with<&Impression::wall, &Impression::depth, &Impression::name>(*this, select(wall, edge, nearer), inside ? deep : depth, inside ? mark : name);
-    }
-
-    auto joined(const Impression& next, const float ridge = 0.0F) const -> Impression {
-        const Dual<2> first = rise * next.pressed;
-        const Dual<2> second = next.rise * pressed;
-        const float width = ridge * pressed.value * next.pressed.value;
-        const float side = first.value > 0.0F && second.value > 0.0F ? 1.0F : -1.0F;
-        const Dual<2> farther = resolved_maximum(side * first, side * second, width, 0.0F) * side;
-        return with<&Impression::rise, &Impression::pressed>(*this, rise * (1.0F - next.pressed) + next.rise * (1.0F - pressed) + farther, pressed + next.pressed * (1.0F - pressed))
-            .bounded(next.wall, next.depth, next.name);
-    }
-
-    auto marked(const Surface_state held) const -> Surface_state {
-        const Dual<2> edge = metal::isfinite(wall.value) ? max(held.edge, -abs(wall)) : held.edge;
-        const bool parted = name != 0U && depth > 0.0F && 2.0F * depth >= held.pieces.within.depth;
-        return held.with<&Surface_state::edge, &Surface_state::pieces>(edge, parted ? held.pieces.parted(name, depth) : held.pieces);
-    }
 };
 
 struct Impression_section {

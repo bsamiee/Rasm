@@ -230,7 +230,7 @@ auto laid(const std::shared_ptr<const Shape>& shape, const mesh_raster& raster, 
                 atlas->borders = std::move(limits);
                 return std::move(atlas);
             },
-            binned(
+            celled(
                 *atlas, seen, progress.part(0.2), [&](std::uint32_t triangle) { return atlas->texels(triangle); }, touches_cell),
             celled(*atlas, borders, progress.part(0.1), border_corners, [](const Eigen::Matrix<float, 2, 3>&, const mesh_window&) static { return true; }));
     };

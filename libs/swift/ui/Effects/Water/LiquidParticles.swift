@@ -92,6 +92,6 @@ public import ShadingLayout
         let outline = EffectLibrary.pass(
             "liquid_particles_outline", textures: [contour, grid.density], buffers: [.value(SIMD3(cell, onset.unit * restDensity, Float(frame.context.pixelLength)))])
         try EffectLibrary.encode(gathered(particles, before: Float((1 - share) * last.seconds)) + [outline], into: &graph, label: "Effects.LiquidParticles")
-        try body.encode(textures.with { held in held.picture = contour }, in: frame, into: &graph)
+        try body.encode(textures.with { held in held.picture = contour }, in: frame.inClip, into: &graph)
     }
 }

@@ -2,7 +2,6 @@ public import CoreGraphics
 internal import Darwin
 internal import EffectsLayout
 internal import Foundation
-internal import ImagingLayout
 public import Interface
 internal import MemberwiseInit
 internal import Rendering
@@ -39,8 +38,8 @@ public import SwiftUI
         let length = 1 / CGFloat(max(edgeFrequency, .leastNormalMagnitude))
         let edge = Noise(octaves: Octaves(detail: Float(edgeOctaves - 1)), dimensions: 2).layout(
             cell: CGSize(width: length, height: length), time: 0, seed: metal_seed_parameters(seed: edgeSeed, stream: Self.stream))
-        let style = Shape_layer(
-            frame: .identity, edge: edge, band: Float(frame.context.pixelLength) / max(1, frame.bounds.size.extent.min()), outline_offset: -rim / 2, outline_width: rim,
+        let style = population_style(
+            edge: edge, band: Float(frame.context.pixelLength) / max(1, frame.bounds.size.extent.min()), outline_offset: -rim / 2, outline_width: rim,
             roughness: Float(max(0, edgeRoughness)), inverted: 0)
         let layer = effect_population_layer(
             population: metal_population_parameters(elements: shapes.record(at: frame.context.time, stream: Self.stream), clusters: .init(), cluster: .init()),
@@ -62,7 +61,7 @@ extension metal_packed_float3x2 { internal static let identity = Self(rows: (SIM
 
 extension population_sprite {
     internal init(
-        program: metal_field_program_parameters = .init(), style: Shape_layer = .init(), lens: population_lens = .init(), wind: population_wind = .init(), radius: Float = 1, softness: Float = 0,
+        program: metal_field_program_parameters = .init(), style: population_style = .init(), lens: population_lens = .init(), wind: population_wind = .init(), radius: Float = 1, softness: Float = 0,
         thinness: Float = 0.04, additivity: Float = 0, crowding: Float = 0, colors: UInt32
     ) {
         self.init(

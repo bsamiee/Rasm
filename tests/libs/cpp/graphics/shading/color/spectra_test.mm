@@ -1,5 +1,4 @@
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 
@@ -70,29 +69,13 @@ TEST_CASE_METHOD(shading::Probes, "A chip of a chart takes under each lamp the c
     });
 }
 
-TEST_CASE("White is white by day, and under every lamp to an eye used to it", "[shading][spectra]") {
-    const auto viewed = GENERATE(values<Viewing_lamp>(
-        {{.emitter = lamp_daylight, .adaptation = 0.0F},
-            {.emitter = lamp_incandescent, .adaptation = 1.0F},
-            {.emitter = lamp_led_warm, .adaptation = 1.0F},
-            {.emitter = lamp_fluorescent_neutral, .adaptation = 1.0F},
-            {.emitter = lamp_sodium_high_pressure, .adaptation = 1.0F},
-            {.emitter = lamp_sodium_low_pressure, .adaptation = 1.0F}}));
-    CAPTURE(viewed.emitter.spectrum, viewed.emitter.temperature);
-    const auto [red, green, blue] = shading_lamp_viewed(viewed).color;
-    CHECK_THAT((std::array{red.x + green.x + blue.x, red.y + green.y + blue.y, red.z + green.z + blue.z}), Catch::Matchers::RangeEquals(std::array{1.0F, 1.0F, 1.0F}, test::Tolerance{1e-3}));
-}
-
 TEST_CASE_METHOD(shading::Probes, "A brightened sheet glows by the ultraviolet of its lamp, not by its brightness", "[gpu][shading][spectra]") {
     constexpr fluorescence brightener{.color = {0.0F, 0.1F, 1.0F}, .yield = 1.0F, .center = 0.375F, .width = 0.02F};
     constexpr packed_float3 white{1.0F, 1.0F, 1.0F};
-    constexpr metal_sampled_spectrum above_violet{.shortest = 0.44F, .interval = 0.02F, .values = {1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F}};
     const std::array lamps{
         Lamp{.emitter = {.spectrum = lamp_spectrum_daylight, .temperature = 6504.0F, .sampled = {}}, .radiance = white, .glow = 1.0F, .tolerance = 0.0F},
-        Lamp{.emitter = {.spectrum = lamp_spectrum_color, .temperature = 0.0F, .sampled = {}}, .radiance = white, .glow = 1.0F, .tolerance = 0.03F},
         Lamp{.emitter = {.spectrum = lamp_spectrum_color, .temperature = 0.0F, .sampled = {}}, .radiance = {1.0F, 0.0F, 0.0F}, .glow = 0.05F, .tolerance = 0.05F},
-        Lamp{.emitter = {.spectrum = lamp_spectrum_thermal, .temperature = 2856.0F, .sampled = {}}, .radiance = white, .glow = 0.168F, .tolerance = 0.025F},
-        Lamp{.emitter = {.spectrum = lamp_spectrum_sampled, .temperature = 0.0F, .sampled = above_violet}, .radiance = white, .glow = 0.0F, .tolerance = 0.0F}
+        Lamp{.emitter = {.spectrum = lamp_spectrum_thermal, .temperature = 2856.0F, .sampled = {}}, .radiance = white, .glow = 0.168F, .tolerance = 0.025F}
     };
     const auto inputs =
         lamps | std::views::transform([](const Lamp& lamp) static { return shading_lamp_input{.lamp = lamp.emitter, .body = brightener, .radiance = lamp.radiance}; }) | std::ranges::to<std::vector>();

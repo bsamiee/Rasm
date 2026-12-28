@@ -97,18 +97,6 @@ MEANING("Farthest the opening reaches in any color, over the radius of the blur"
     return lens_spread(defocus.lens.focus) * (apart < 0.0F ? defocus.strength.x : defocus.strength.y) * apart;
 }
 
-// --- [HIGHLIGHTS]
-
-static inline auto highlights_raised(const float4 color, const float stops) -> float4 {
-    const float peak = safe_div(metal::max3(color.r, color.g, color.b), color.a);
-    return float4(color.rgb / (1.0F - (1.0F - metal::exp2(-stops)) * metal::saturate(peak)), color.a);
-}
-
-static inline auto highlights_lowered(const float4 color, const float stops) -> float4 {
-    const float peak = safe_div(metal::max3(color.r, color.g, color.b), color.a);
-    return float4(color.rgb / (1.0F + (1.0F - metal::exp2(-stops)) * metal::clamp(peak, 0.0F, metal::exp2(stops))), color.a);
-}
-
 // --- [OCCLUSION]
 
 struct Pupil_light {

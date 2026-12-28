@@ -12,6 +12,7 @@
 #include <string>
 #include <utility>
 
+#include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "graphics/shading/kernel.h"
 #include "plan.hpp"
@@ -459,7 +460,7 @@ auto reopened(const Command_slot& frame, Earlier& model, Encoder _Nullable curre
         model.encoder = made;
         return required<Encoder>(made, nil, "the command buffer opened no encoder");
     };
-    return current != nil ? std::expected<Encoder, Failure>{current} : fresh();
+    return data::outcomes::present(filled(current), fresh);
 }
 
 auto dispatching(const Command_slot& frame, Earlier& model) -> std::expected<id<MTLComputeCommandEncoder>, Failure> {
@@ -562,7 +563,7 @@ auto stored(Command_slot& frame, std::span<const std::byte> contents) -> std::ex
         return Range{.buffer = frame.constants, .offset = start};
     };
     const bool fits = length <= frame.constants.length - frame.constant_offset;
-    return length > constant_bytes ? separate() : (fits ? std::expected<void, Failure>{} : grown()).transform(packed);
+    return length > constant_bytes ? separate() : data::outcomes::require(fits, grown).transform(packed);
 }
 
 auto bind(Command_slot& frame, const auto& into, const Slots& used, const Bound_stage& stage, std::size_t first = 0U, std::size_t count = 0U) -> std::expected<void, Failure> {

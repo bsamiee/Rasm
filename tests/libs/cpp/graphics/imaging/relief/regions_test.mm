@@ -19,7 +19,7 @@
 #include "testing/tolerance.hpp"
 
 extern "C" {
-#include "graphics/imaging/relief/measurement.h"
+#include "graphics/imaging/relief/regions.h"
 }
 
 namespace imaging {

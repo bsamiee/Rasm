@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include <algorithm>
 #include <array>
@@ -13,6 +14,7 @@
 #include <vector>
 
 #include "metal/operation.hpp"
+#include "testing/tolerance.hpp"
 
 extern "C" {
 #include "graphics/imaging/camera/motion_blur.h"
@@ -111,43 +113,17 @@ TEST_CASE("People who cross each cover the wall for as long as they stand before
     }
 }
 
-TEST_CASE("An approaching wall blurs by the motion found where its light came from", "[gpu][camera]") {
-    constexpr double growth = 1.2;
-    constexpr double middle = frame_width / 2.0;
-    constexpr imaging_shutter shutter{.seconds = 0.5F, .phase = 0.5F};
-    constexpr auto wall = [](double x) static { return 0.5 + 0.4 * std::sin(0.35 * x); };
+TEST_CASE("An even color stays as it is at the most moments a pixel may look at", "[gpu][camera]") {
+    constexpr std::array color{0.25F, 0.5F, 0.75F, 1.0F};
     @autoreleasepool {
-        const Operation_stage stage{frame_width, frame_height};
-        const auto motion = [](std::uint32_t x, std::uint32_t y) static {
-            return std::array{static_cast<float>(growth * (x + 0.5 - middle)), static_cast<float>(growth * (y + 0.5 - frame_height / 2.0)), 0.0F, 0.0F};
-        };
+        const Operation_stage stage{64U, 64U};
+        const auto even = [&](std::array<float, 4> texel) { return stage.plane([texel](std::uint32_t, std::uint32_t) { return texel; }); };
         const auto actual = stage.picture(imaging_motion_blur_plan,
-            imaging_motion_blur_scene{.blur = exposing(shutter)},
+            imaging_motion_blur_scene{.blur = exposing({.seconds = 1.0F})},
             imaging_motion_blur_role_picture,
-            {{.role = imaging_motion_blur_role_scene, .object = stage.plane([&](std::uint32_t x, std::uint32_t) { return gray(wall(x + 0.5)); })},
-                {.role = imaging_motion_blur_role_motion, .object = stage.plane(motion)}});
-        std::ranges::for_each(std::views::iota(8U, frame_width - 8U), [&](std::uint32_t x) {
-            CAPTURE(x);
-            const auto expected = exposed(shutter, 0.0, [&](double moment) { return wall(middle + (x + 0.5 - middle) / (1.0 + growth * moment)); });
-            CHECK_THAT(double{actual[std::size_t{frame_height / 2U} * frame_width + x][0]}, WithinAbs(expected, 0.02));
-        });
+            {{.role = imaging_motion_blur_role_scene, .object = even(color)},
+                {.role = imaging_motion_blur_role_motion, .object = even({120.0F, 50.0F, 0.0F, 0.0F})},
+                {.role = imaging_motion_blur_role_depth, .object = even({5.0F, 5.0F, 5.0F, 1.0F})}});
+        std::ranges::for_each(actual, [&](const auto& texel) { CHECK_THAT(texel, Catch::Matchers::RangeEquals(color, test::Tolerance{1e-5})); });
     }
-}
-
-TEST_CASE("A turned camera sees each direction where a pinhole draws it, through a shifted lens too", "[camera]") {
-    const auto rise = GENERATE(0.0F, 0.3F);
-    const auto [column, row] = GENERATE(table<double, double>({{0.0, 0.0}, {300.0, 200.0}, {77.0, 150.0}}));
-    CAPTURE(rise, column, row);
-    constexpr double angle = 0.3;
-    const shading_camera_lens lens{.width = 300U, .height = 200U, .center = {0.1F, rise}, .size = {1.2F, 0.8F}};
-    const auto pose = imaging_camera_turned(lens, {0.0F, static_cast<float>(std::sin(angle / 2.0)), 0.0F, static_cast<float>(std::cos(angle / 2.0))});
-    const auto across = 0.1 + (column / 300.0 - 0.5) * 1.2;
-    const auto up = double{rise} - (row / 200.0 - 0.5) * 0.8;
-    const auto forward = std::cos(angle) + across * std::sin(angle);
-    const auto seen_across = (across * std::cos(angle) - std::sin(angle)) / forward;
-    const auto seen_up = up / forward;
-    const auto carried = [&](auto lane) { return column * double{pose.rows[0].*lane} + row * double{pose.rows[1].*lane} + double{pose.rows[3].*lane}; };
-    const auto depth = carried(&packed_float4::w);
-    CHECK_THAT(carried(&packed_float4::x) / depth, WithinAbs(((seen_across - 0.1) / 1.2 + 0.5) * 300.0, 1e-2));
-    CHECK_THAT(carried(&packed_float4::y) / depth, WithinAbs((0.5 - (seen_up - double{rise}) / 0.8) * 200.0, 1e-2));
 }

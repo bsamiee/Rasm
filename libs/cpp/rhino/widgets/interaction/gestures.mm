@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/lookup.hpp"
 #include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "drags.hpp"
@@ -35,10 +36,10 @@
 #include "pointers.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
-#include "rhino/callbacks.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/geometry.hpp"
 #include "rhino/identities.h"
+#include "rhino/threads.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/widgets/drawing/styles.hpp"
 #include "rhino/widgets/drawing/views.hpp"
@@ -736,8 +737,7 @@ auto motion_for(const Rows& rows [[clang::lifetimebound]], std::uint32_t part, N
     const auto kind = turns ? rhino_motion_kind_rotate : rhino_motion_kind_scale;
     const auto held = drag_motions(rows, part);
     const auto steers = [turns](const rhino_motion& motion) { return !turns || motion.components.count == 1U || (moves_plane(motion) && std::has_single_bit(motion.axes)); };
-    const auto found = std::ranges::find_if(held, [kind, steers](const rhino_motion& motion) { return motion.kind == kind && motion.axes != 0U && motion.components.count != 0U && steers(motion); });
-    return found == held.end() ? std::nullopt : std::optional<const rhino_motion&>{*found};
+    return data::outcomes::find(held, [kind, steers](const rhino_motion& motion) { return motion.kind == kind && motion.axes != 0U && motion.components.count != 0U && steers(motion); });
 }
 
 auto steer(Holding& held, const rhino_motion& motion, const CRhinoViewport& viewport, NSEvent* event, Clock::time_point now) -> std::expected<void, values::Rhino_error> {

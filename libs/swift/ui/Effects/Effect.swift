@@ -122,6 +122,7 @@ public protocol InlineSurfaceEffect: SurfaceEffect { func inlinePass(in frame: E
 public protocol ComputeEffect: Effect {
     var appliesLimit: Bool { get }
 
+    func sourceTime(at time: Double) -> Double
     func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError)
 }
 
@@ -141,7 +142,11 @@ extension Effect {
     internal func isEnabled(context: EffectContext, budget: EffectBudget) -> Bool { budget.permitsShaders && !(context.reduceTransparency && degradesOnReduceTransparency) }
 }
 
-extension ComputeEffect { public var appliesLimit: Bool { false } }
+extension ComputeEffect {
+    public var appliesLimit: Bool { false }
+
+    public func sourceTime(at time: Double) -> Double { time }
+}
 
 extension SurfaceEffect {
     public var resolvesOverTime: Bool { false }
@@ -247,6 +252,12 @@ public struct ImageEffectChain: ComputeEffect {
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { effects.flatMap { effect in effect.refusals(in: frame) } }
 
+    public func sourceTime(at time: Double) -> Double { Self.sourceTime(behind: effects, at: time) }
+
+    private static func sourceTime(behind effects: some BidirectionalCollection<any ComputeEffect>, at time: Double) -> Double {
+        effects.reversed().reduce(time) { time, effect in effect.sourceTime(at: time) }
+    }
+
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         try encode(textures, encodedAs: metal_pixel_encoding(space: frame.context.destination), in: frame, into: &graph)
     }
@@ -297,8 +308,9 @@ public struct ImageEffectChain: ComputeEffect {
                 let step = firstEffect + index
                 let from = step == 0 ? source : links[(step - 1) % count]
                 let to = step == lastEffect && !finish ? textures.destination : links[step % count]
-                let held = textures.with { held in (held.source, held.destination, held.session) = (from, to, textures.session.instance(entry.offset)) }
-                try graph.encode(entry.element, held, in: working)
+                let pace = { @Sendable [later = effects.dropFirst(entry.offset + 1)] (time: Double) in Self.sourceTime(behind: later, at: time) }
+                let held = textures.with { held in (held.source, held.destination, held.session) = (from, to, textures.session.instance(entry.offset).paced(pace)) }
+                try graph.encode(entry.element, held, in: working.at(pace(working.context.time)))
             }
             let completion =
                 finish
@@ -315,6 +327,8 @@ public struct ImageEffectChain: ComputeEffect {
 }
 
 extension EffectChain: ComputeEffect {
+    public func sourceTime(at time: Double) -> Double { ImageEffectChain(entries.compactMap { entry in entry.effect as? any ComputeEffect }).sourceTime(at: time) }
+
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let drawn = try entries.map { entry throws(RenderingError) -> any ComputeEffect in
             switch entry.effect as? any ComputeEffect {
@@ -465,6 +479,8 @@ public struct SurfaceKeyframeEffect<Input: Equatable & Sendable>: FiniteSurfaceE
 }
 
 extension SurfaceKeyframeEffect: ComputeEffect {
+    public func sourceTime(at time: Double) -> Double { shown(at: time).sourceTime(at: time) }
+
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         try graph.encode(shown(at: frame.context.time), textures, in: frame)
     }

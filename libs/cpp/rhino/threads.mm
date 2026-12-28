@@ -1,4 +1,4 @@
-#include "callbacks.hpp"
+#include "threads.hpp"
 
 #include <CoreFoundation/CFBase.h>
 #include <CoreFoundation/CFRunLoop.h>
@@ -99,7 +99,7 @@ Protected_region::~Protected_region() noexcept {
     });
 }
 
-auto Protected_region::end(std::shared_ptr<Retire_node> object) noexcept -> void {
+auto Protected_region::retire(std::shared_ptr<Retire_node> object) noexcept -> void {
     const Protected_region region;
     const bool immediate = pending.active.load(std::memory_order::seq_cst) == 1UZ && pthread_main_np() != 0;
     auto released = immediate ? std::move(object) : pending.enqueue(std::move(object));

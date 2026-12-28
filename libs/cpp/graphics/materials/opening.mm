@@ -29,9 +29,9 @@ auto matched(std::span<const id<MTLLibrary>> before, id<MTLLibrary> holder, cons
                : earlier != before.end() && ![(*earlier).functionNames containsObject:layout] ? failure(Cause::invalid, held->name + " already denotes a function in another shader library")
                                                                                               : std::expected<void, Failure>{};
     };
-    const auto formed = listed.stages | std::views::filter([](const Definition* held) static { return held->role != material_role_field; });
-    return !listed.stages.empty() && ![holder.functionNames containsObject:layout] ? failure(Cause::unsupported, listed.stages.front()->name + ": the listing and shader library use different layouts")
-                                                                                   : each(formed, stage);
+    const auto formed = listed.stages | std::views::filter([](const Definition* held) static { return held->role != material_role_field; }) | std::ranges::to<std::vector>();
+    const auto differs = [&] { return failure(Cause::unsupported, (formed.empty() ? listed.stages : formed).front()->name + ": the listing and shader library use different layouts"); };
+    return !listed.stages.empty() && ![holder.functionNames containsObject:layout] ? differs() : each(formed, stage);
 }
 
 }

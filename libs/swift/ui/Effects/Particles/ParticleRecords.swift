@@ -60,17 +60,15 @@ public struct ParticleSource: Equatable, Sendable {
 
     internal func cells(over bounds: SIMD2<Float>) -> Double? {
         var laid = row
-        laid.record = placed(over: bounds, after: 0).record
+        laid.record = placed(over: bounds, after: 0, in: .idle).record
         return laid.stated(as: simulation_particle_grid_source.self).map { grid in
             let extent = grid.shape.extent
             return [extent.x, extent.y].map { half in max(1, Double(2 * half / grid.width).rounded()) }.reduce(1, *)
         }
     }
 
-    internal func placed(over bounds: SIMD2<Float>, after lead: Double) -> (type: UInt32, record: AuthoredRecord) {
-        let begun = emission.map { emission in
-            emission.isUnderway ? row.record : row.record.setting(\simulation_particle_shape_source.emission.start, to: Float(Double(emission.start) + lead))
-        }
+    internal func placed(over bounds: SIMD2<Float>, after lead: Double, in context: EffectContext) -> (type: UInt32, record: AuthoredRecord) {
+        let begun = emission.map { emission in row.record.setting(\simulation_particle_shape_source.emission, to: emission.begun(after: lead, in: context)) }
         let record = begun ?? row.record
         return (row.type, place.map { place in Self.record(record, from: place.outline, in: place.region.standardized, over: bounds) } ?? record)
     }
@@ -196,8 +194,32 @@ extension simulation_particle_emission {
 
     internal func births(within span: Double) -> Double {
         let pulses = isPulsed ? (span / Double(on + off)).rounded(.up) + 1 : 1
-        let given = Double(burst) * pulses + Double(rate) * min(span, Double(length))
+        let given = Double(burst) * pulses + Double(rate) * min(span, Double(length), isPulsed ? Double(on) * pulses : .infinity)
         return most > 0 ? min(given, Double(most)) : given
+    }
+
+    internal func begun(after lead: Double, in context: EffectContext) -> Self {
+        var again = self
+        switch (context.loop, context.overlap) {
+        case (_, _) where isUnderway: ()
+        case (let seconds?, let overlap?):
+            let first = lead + overlap + Double(start)
+            let shortest = 1e-3
+            switch (isPulsed, Double(start) < seconds) {
+            case (true, true) where start == 0 && length == .infinity:
+                let period = Double(on) + Double(off)
+                let fitted = seconds / max(1, (seconds / period).rounded())
+                (again.on, again.off) = (on * Float(fitted / period), off * Float(fitted / period))
+                again.start = Float(first + seconds - fitted * ((overlap + seconds) / fitted).rounded(.down))
+            case (true, _): again.start = Float(first + seconds)
+            case (false, true):
+                let lasting = min(max(min(end ?? .infinity, seconds) - Double(start), shortest), seconds - shortest)
+                (again.start, again.length, again.on, again.off, again.most) = (Float(first), .infinity, Float(lasting), Float(seconds - lasting), 0)
+            case (false, false): (again.rate, again.burst) = (0, 0)
+            }
+        case (nil, _), (_, nil): again.start = Float(Double(start) + lead)
+        }
+        return again
     }
 }
 

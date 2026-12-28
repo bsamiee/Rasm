@@ -19,6 +19,7 @@
 #include "followed_rows.h"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/plan.h"
+#include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/lowering.h"
 #include "graphics/shading/fields/pictures.h"
@@ -60,6 +61,17 @@ struct Rows {
     auto add(const field_graph& graph, std::span<const std::byte> record, std::uint32_t type = 0U) -> std::expected<std::size_t, field_lowered>;
 };
 
+class Bound_pictures {
+public:
+    Bound_pictures(scheduling::Plan& plan, std::uint32_t role, std::vector<field_picture_slot> known);
+
+    auto handles(const Rows& rows, std::size_t record) const -> std::vector<scheduling::Handle>;
+
+private:
+    std::vector<field_picture_slot> known_;
+    std::vector<scheduling::Resource> bound_{};
+};
+
 struct Field_moment {
     double time;
     double interval;
@@ -70,6 +82,8 @@ struct Field_moment {
 auto refusal_of(const field_lowered& lowered) -> scheduling::Failure;
 
 auto content_of(const field_picture_slot& slot) -> scheduling_resource;
+
+auto pictures_in(const Rows& rows, std::vector<field_picture_slot> known = {}) -> std::vector<field_picture_slot>;
 
 template <std::invocable Read>
 auto named(Read read, field_picture_slot* _Nullable slots, std::size_t count) noexcept -> std::size_t {

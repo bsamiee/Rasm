@@ -7,6 +7,8 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/surfaces/lobes.h"
+#include "graphics/shading/surfaces/properties.h"
+#include "graphics/shading/surfaces/sheets.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -35,6 +37,26 @@ static_assert(sizeof(Sheet_light) == 28U && alignof(Sheet_light) == 4U);
 #ifdef __METAL_VERSION__
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [SURFACE]
+
+MEANING("Thin sheet a renderer lights, from the planes of a finished one at a place: the light it turns back without its coverage, what it mirrors with its roughness, what it passes with the metal in its "
+        "face, and what its inks give off, held in the first too, with the wavelength that excites them") [[gnu::always_inline]] static inline auto printed_surface(
+    const float3 color, const float4 specular, const float4 transmission, const float4 emission = float4(0.0F)) -> metal_surface_properties {
+    const metal_surface_properties bare = dielectric_surface();
+    const float plated = metal::saturate(transmission.a);
+    const float open = 1.0F - plated;
+    const float3 given = safe_div(emission.rgb, float3(open));
+    const float glow = metal::max3(given.x, given.y, given.z);
+    const auto face = with<&metal_surface_properties::roughness, &metal_surface_properties::conductor, &metal_surface_properties::fluorescence, &metal_surface_properties::fluorescence_band>(bare,
+        specular.a,
+        float4(safe_div(specular.rgb - open * surface_index_reflect(bare.ior), float3(plated), bare.conductor.rgb), plated),
+        float4(safe_div(given, float3(glow), bare.fluorescence.rgb), metal::min(glow, 1.0F)),
+        float2(emission.a > 0.0F ? emission.a : bare.fluorescence_band.x, bare.fluorescence_band.y));
+    return shading::lit_through(face, shading::Sheet{metal::saturate(safe_div(color, float3(open)) - given), metal::saturate(transmission.rgb)});
+}
+
+// --- [LAMP]
 
 inline auto Sheet_light::direction() const -> float3 {
     constexpr float lowest = 0.02F;

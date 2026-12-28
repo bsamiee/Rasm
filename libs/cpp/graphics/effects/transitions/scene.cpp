@@ -25,7 +25,6 @@ namespace {
 
 using scheduling::as_role;
 using scheduling::buffer;
-using scheduling::every;
 using scheduling::memory;
 using scheduling::Plan;
 using scheduling::plane;
@@ -33,6 +32,7 @@ using scheduling::Reads;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -160,19 +160,14 @@ auto broken(const effect_transition& transition, const scheduling_request& reque
         return within("shatter.cracks.radials", cracks.radials, fewest, most).transform([&] { return Shard_count{.asked = field_star_crack_pieces(&cracks, reach), .held = parts(cracks.radials)}; });
     };
     const auto around_blow = [&] {
-        return every(within("shatter.cracks.length", cracks.length, 0.0F, 0.0F),
-            within("shatter.cracks.unevenness", cracks.unevenness, 0.0F, 1.0F),
-            within("shatter.cracks.forks", cracks.forks, 0.0F, field_star_crack_forks),
-            within("shatter.cracks.first", cracks.first, 0.0001F, 10.0F),
-            within("shatter.cracks.growth", cracks.growth, 1.05F, 10.0F),
-            within("shatter.toughness", settings.toughness, 0.1F, 10000.0F))
+        return within("shatter.cracks.length", cracks.length, 0.0F, 0.0F)
+            .and_then([&] { return within_limits(settings, cracks.unevenness, cracks.forks, cracks.first, cracks.growth, settings.toughness); })
             .and_then(counted);
     };
     const auto around_sites = [&] {
-        return every(within("shatter.sites", settings.sites, 1.0F, effect_transition_limit_sites),
-            within("shatter.evenness", settings.evenness, 0.0F, 1.0F),
-            within("shatter.concentration", settings.concentration, 0.0F, 1.0F))
-            .transform([&] { return Shard_count{.asked = settings.sites * effect_transition_limit_parts, .held = settings.sites + (settings.sites / 2U)}; });
+        return within_limits(settings, settings.sites, settings.evenness, settings.concentration).transform([&] {
+            return Shard_count{.asked = settings.sites * effect_transition_limit_parts, .held = settings.sites + (settings.sites / 2U)};
+        });
     };
     const auto planned = [&](const Shard_count& shards) -> std::expected<Breakage, scheduling_refusal> {
         const auto meetings = std::uint32_t{effect_transition_limit_meetings} / (shards.held * shards.held);

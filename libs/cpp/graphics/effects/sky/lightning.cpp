@@ -29,11 +29,10 @@ namespace {
 
 using scheduling::as_role;
 using scheduling::every;
-using scheduling::greatest_finite;
 using scheduling::Plan;
 using scheduling::Record;
-using scheduling::unlimited;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -300,14 +299,8 @@ auto drawable(const effect_lightning& lightning) -> std::expected<void, scheduli
     const auto count = data::outcomes::borrowed(lightning.way, lightning.way_count).size();
     const auto pieces = std::bit_width(std::size_t{field_tree_leaf_limit} / (4U * std::max(count, 1UZ)));
     return every(within("way_count", static_cast<double>(count), 2.0, static_cast<double>(field_tree_leaf_limit) / 4.0),
-        within("channel.width", double{lightning.channel.width}, 0.0, greatest_finite),
-        within("channel.forks", lightning.channel.forks, 0.0, effect_lightning_fork_limit),
-        within("channel.bends.depth", lightning.channel.bends.depth, 0.0, std::min(static_cast<double>(pieces - 1), 12.0)),
-        within("flash.strokes", lightning.flash.strokes, 1.0, effect_lightning_stroke_limit),
-        within("light", double{lightning.light}, 0.0, greatest_finite),
-        within("glow", double{lightning.glow}, 0.0, greatest_finite),
-        within("air", double{lightning.air}, 0.0, unlimited),
-        within("shutter", double{lightning.shutter}, 0.0, greatest_finite));
+        within("channel.bends.depth", lightning.channel.bends.depth, 0.0, static_cast<double>(pieces - 1)),
+        within_limits(lightning));
 }
 
 auto planned(const effect_lightning& lightning, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {

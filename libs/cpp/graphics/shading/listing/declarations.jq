@@ -81,7 +81,7 @@ def accepted($own; faults): ([faults] | unique | map(.severity = if .path == nul
 def scalars($records; $enumerations):
     ($enumerations.parameter_scalar.cases | map({key: .notes.scalar[0], value: {scalar: .name, lane: .notes.scalar[0], lanes: 1}}) | from_entries) as $types
     | $types + (declared("TypedefDecl") | map(.name as $name | (.type | .desugaredQualType // .qualType) | capture("^(?<lane>.*) __attribute__\\(\\((?:__)?ext_vector_type(?:__)?\\((?<lanes>\\d+)\\)\\)\\)$")
-            | $types[{"unsigned int": "uint32_t", int: "int32_t", "unsigned short": "uint16_t", "unsigned char": "uint8_t"}[.lane] // .lane] as $lane | select($lane != null) | {key: $name, value: ($lane + {lanes: (.lanes | tonumber)})}) | from_entries)
+            | .lanes as $count | $types[{"unsigned int": "uint32_t", int: "int32_t", "unsigned short": "uint16_t", "unsigned char": "uint8_t"}[.lane] // .lane] // {lane} | {key: $name, value: (. + {lanes: ($count | tonumber)})}) | from_entries)
         + ($records | with_entries(select(.key | test("^(packed|simd)_")) | .value.fields[0].type as $lane
         | select($lane != null and $types[$lane] != null and all(.value.fields[]; .type == $lane and .pointer == 0 and .count == null))
         | .value |= ($types[$lane] + {lanes: (.fields | length)})));
@@ -108,7 +108,7 @@ def member($book; $fields; $held): ($held and ($fields | bare)) as $operands | .
             part: (if $slot == "rows" then first($record.fields[] | select(.pointer == 1) | .type) else null end)}
         elif ($record.fields // [] | map(.type)) == ["uint64_t"] then {kind: "picture"}
         elif $enum != null then $scalar + {kind: "choice", enumeration: $type, flags: (if $enum.flags then true else null end), cases: $enum.cases}
-        elif $scalar != null then $scalar + {part: $notes.entry[0], lane_names: $notes.lanes, kind: (first("color", "field", "surface", "word", "entry" | select($notes[.] != null)) // "number")}
+        elif $scalar.scalar != null then $scalar + {part: $notes.entry[0], lane_names: $notes.lanes, kind: (first("color", "field", "surface", "word", "entry" | select($notes[.] != null)) // "number")}
         elif $record != null then {kind: "part", part: $type}
         else error("holds a \($type), neither a scalar of parameter.h nor a record declared in full") end)
     | .subject //= (if .kind == "color" then "color" elif .seed then "variation" else null end) | del(.lane)

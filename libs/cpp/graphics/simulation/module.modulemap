@@ -12,6 +12,7 @@ module SimulationLayout {
     exclude header "library.hpp"
     exclude header "particles/solver.hpp"
     exclude header "potentials/poisson.hpp"
+    exclude header "walls.hpp"
     exclude header "water/ocean.hpp"
     exclude header "world.hpp"
     export *

@@ -257,7 +257,7 @@ struct Cloth_sample {
         return held.raised(rise).with<&Surface_state::surface, &Surface_state::element, &Surface_state::local_visibility, &Surface_state::bed>(sheet, element, visible, held.height);
     }
 
-    auto over(const Surface_state held, const float depth) const -> Surface_state { return over(held, depth, depth, lit(held.surface)); }
+    auto over(const Surface_state held, const float depth) const -> Surface_state { return over(held, depth, depth, warped(raster_plane(held.stock)).lit(held.surface)); }
 
     auto bedded(const Surface_state ground) const -> Surface_state;
 };
@@ -273,9 +273,11 @@ struct Crossed_sample {
     MEANING("As one system lies down. A caliper of 0 is a cloth bound in resin, which has no openings") auto over(const Surface_state held, const float depth, const float caliper) const
         -> Surface_state {
         const Cloth_sample whole = first + second;
-        const auto optics = whole.lit(held.surface);
+        const metal::float2x2 plane = raster_plane(held.stock);
+        const Cloth_sample seen = whole.warped(plane);
+        const auto optics = seen.lit(held.surface);
         const auto crossed = [&] {
-            const auto one = [&](const Cloth_sample system) { return with<&metal_surface_properties::opacity>(system.lit(held.surface, whole.lean()), 1.0F); };
+            const auto one = [&](const Cloth_sample system) { return with<&metal_surface_properties::opacity>(system.warped(plane).lit(held.surface, seen.lean()), 1.0F); };
             return with<&metal_surface_properties::opacity>(phase_mixed(one(first), one(second), second.cover / whole.cover), optics.opacity);
         };
         return (caliper > 0.0F ? whole : whole.resolved()).over(held, depth, caliper, metal::min(first.cover, second.cover) > 0.0F ? crossed() : optics);
@@ -414,15 +416,12 @@ inline auto material_fiber::operator()(const Dual<2> across, const Dual<2> along
 
 // --- [COMPOSITING]
 
-static inline auto plane_field(const Surface_location at, const Dual<2> field) -> Dual<2> {
-    const metal::float3x3 axes = surface_axes(at);
-    return {field.value, metal::float2x2(axes[0].xy, axes[1].xy) * metric_relief(at, field).slope};
-}
+static inline auto plane_field(const Surface_location at, const Dual<2> field) -> Dual<2> { return {field.value, raster_plane(at) * metric_relief(at, field).slope}; }
 
 inline auto Cloth_sample::bedded(const Surface_state ground) const -> Surface_state {
     const float share = metal::saturate(cover);
     const Cloth_sample layer = cover > 1.0F ? resolved() : *this;
-    const auto surface = phase_mixed(ground.surface, with<&metal_surface_properties::opacity>(lit(ground.surface), 1.0F), share);
+    const auto surface = phase_mixed(ground.surface, with<&metal_surface_properties::opacity>(warped(raster_plane(ground.stock)).lit(ground.surface), 1.0F), share);
     const Dual<2> rise = layer.raised(layer.height, 0.0F, ground.stock.differential(float3(layer.grade, 0.0F)));
     return ground.raised(rise).with<&Surface_state::surface, &Surface_state::element, &Surface_state::local_visibility>(
         surface, share > 0.5F ? element : ground.element, ground.local_visibility * metal::saturate(1.0F - share + layer.open));

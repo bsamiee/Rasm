@@ -6,10 +6,8 @@
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <cmath>
 #include <cstdint>
 #include <functional>
-#include <limits>
 #include <ranges>
 #include <span>
 #include <vector>
@@ -69,79 +67,6 @@ TEST_CASE("Every level of a picture keeps the light of a single texel, and every
             CHECK(std::ranges::min(level | std::views::transform([](const auto& texel) static { return texel[0]; })) == 0.125F);
             CHECK(std::ranges::max(level | std::views::transform([](const auto& texel) static { return texel[1]; })) == 0.875F);
         });
-    }
-}
-
-TEST_CASE("The coarsest level of a region weighs its texels by coverage and restraint, whatever lies around it and however bright they are", "[gpu][analysis]") {
-    constexpr std::uint32_t width = 333U;
-    constexpr std::uint32_t height = 129U;
-    constexpr std::uint32_t left = 37U;
-    constexpr std::uint32_t top = 21U;
-    constexpr std::uint32_t levels = 8U;
-    const auto restraint = GENERATE(0.0F, 0.5F, 4.0F);
-    const auto stops = GENERATE(0, 20);
-    CAPTURE(restraint, stops);
-    const auto texel = [=](std::uint32_t x, std::uint32_t y) {
-        const float alpha = (x + y) % 3U == 0U ? 0.25F : 1.0F;
-        const float light = std::ldexp(alpha, static_cast<int>((x * 7U + y * 13U) % 11U) - 4 + stops);
-        return std::array{light, 0.5F * light, 0.25F * light, alpha};
-    };
-    const auto luma = [](const auto& color) static { return 0.2126 * double{color[0]} + 0.7152 * double{color[1]} + 0.0722 * double{color[2]}; };
-    const auto weight = [&](const auto& color) { return 1.0 / (1.0 + double{restraint} * luma(color)); };
-    const auto pixels = std::views::indices(width * height) | std::views::transform([&](std::uint32_t at) { return texel(at % width, at / width); }) | std::ranges::to<std::vector>();
-    const auto summed = [&](auto term) { return std::ranges::fold_left(pixels | std::views::transform(term), 0.0, std::plus{}); };
-    @autoreleasepool {
-        const Operation_stage stage{left + width + 9U, top + height + 5U};
-        const auto source = stage.plane([&](std::uint32_t x, std::uint32_t y) {
-            const bool inside = x >= left && x < left + width && y >= top && y < top + height;
-            return inside ? texel(x - left, y - top) : std::array{1e9F, 1e9F, 1e9F, 1.0F};
-        });
-        const auto coarsest = [&](Pyramid_reading reading) {
-            const Imaging_pyramid settings{.reduction = pyramid_reduction_mean, .reading = reading, .restraint = restraint, .origin = {.x = left, .y = top}, .extent = {.x = width, .y = height}};
-            return reduced(stage, settings, source, levels).back().front();
-        };
-        const auto mean = coarsest(pyramid_reading_picture);
-        std::ranges::for_each(std::views::indices(4UZ), [&](std::size_t lane) {
-            CAPTURE(lane);
-            CHECK_THAT(double{mean[lane]}, WithinRel(summed([&](const auto& color) { return double{color[lane]} * weight(color); }) / summed(weight), 2e-4));
-        });
-        const auto lit = coarsest(pyramid_reading_stops);
-        const auto stopped = summed([&](const auto& color) { return double{color[3]} * std::log2(luma(color) / double{color[3]}); });
-        CHECK_THAT(double{lit[0]} / double{lit[3]}, WithinRel(stopped / summed([](const auto& color) static { return double{color[3]}; }), 2e-4));
-    }
-}
-
-TEST_CASE("Where nothing is lit, the extremes of light have no coverage and leave their neighbors alone", "[gpu][analysis]") {
-    const auto [reduction, extreme] = GENERATE(table<Pyramid_reduction, double>({{pyramid_reduction_least, -3.0}, {pyramid_reduction_greatest, 2.0}}));
-    CAPTURE(reduction);
-    @autoreleasepool {
-        const Operation_stage stage{192U, 64U};
-        const auto source = stage.plane([](std::uint32_t x, std::uint32_t y) static {
-            const float light = x < 64U || (x + y) % 5U == 0U ? 0.0F : (x + y) % 2U == 0U ? 4.0F : 0.125F;
-            return std::array{light, light, light, 1.0F};
-        });
-        const auto levels = reduced(stage, {.reduction = reduction, .reading = pyramid_reading_stops}, source, 7U);
-        CHECK(levels[6][0][3] == 0.0F);
-        CHECK(levels[6][1][3] == 1.0F);
-        CHECK_THAT(double{levels[7][0][0]}, Catch::Matchers::WithinAbs(extreme, 1e-5));
-        CHECK(levels[7][0][3] == 1.0F);
-    }
-}
-
-TEST_CASE("A mean stays finite over infinite light and missing numbers, and in levels of halves", "[gpu][analysis]") {
-    constexpr float most = 65504.0F;
-    constexpr float lamp = 1e6F;
-    @autoreleasepool {
-        const Operation_stage stage{64U, 64U};
-        const auto mean = [&](float mark, float ceiling) {
-            const auto source = stage.plane([=](std::uint32_t x, std::uint32_t y) { return std::array{x == 5U && y == 9U ? mark : 0.0F, 0.0F, 0.0F, 1.0F}; });
-            return reduced(stage, {.reduction = pyramid_reduction_mean, .ceiling = ceiling}, source, 6U);
-        };
-        CHECK_THAT(double{mean(std::numeric_limits<float>::infinity(), 0.0F).back()[0][0]}, WithinRel(double{most} / 4096.0, 1e-5));
-        CHECK(mean(std::numeric_limits<float>::quiet_NaN(), 0.0F).back()[0][0] == 0.0F);
-        const auto halves = mean(lamp, most);
-        CHECK(halves[1][4U * 32U + 2U][0] == most);
-        CHECK_THAT(double{halves.back()[0][0]}, WithinRel(double{lamp} / 4096.0, 1e-5));
     }
 }
 

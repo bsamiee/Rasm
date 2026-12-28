@@ -1,5 +1,9 @@
 {
-    "imaging_lamp": { "disc": { "title": "Disc", "source": "Estimated, a disc as wide as the glow of the classic flare", "light": [1.0, 1.0, 1.0], "radius": 0.0533 } },
+    "imaging_lamp": {
+        "disc": { "title": "Disc", "source": "Estimated, a disc as wide as the glow of the classic flare", "light": [1.0, 1.0, 1.0], "radius": 0.0533 },
+        "sun": { "title": "Sun", "source": "A disc of 0.53 degrees behind a 50 mm lens on a picture 24 mm high, 1.6e9 cd/m2 beside a white of 3.2e4 cd/m2 in its light", "light": [50000.0, 48000.0, 44000.0], "radius": 0.0097 },
+        "street_lamp": { "title": "Street lamp", "source": "Estimated, a sodium lamp 0.3 m wide at 20 m, exposed for the street under it", "light": [20000.0, 12000.0, 4500.0], "radius": 0.0156 }
+    },
     "imaging_flare_answer": { "steady": { "title": "Steady", "source": "Nothing changes as the lamp moves", "light": [1.0, 1.0, 1.0], "size": 1.0 } },
     "imaging_flare_element": {
         "glow": { "title": "Glow", "source": "Estimated", "shape": "glow", "copies": 1, "light": [1.0, 1.0, 1.0], "first": 1.0, "last": 1.0, "spacing": 1.0, "size": 0.05, "softness": 0.02, "sharpness": 1.0, "answer": "steady" },
@@ -60,7 +64,10 @@
                 }
             ],
             "ghosts": { "base": "three_images", "count": 0 },
-            "shafts": { "base": "beams", "light": [0.0, 0.0, 0.0] }
+            "shafts": { "base": "beams", "light": [0.0, 0.0, 0.0] },
+            "size": 1.0,
+            "threshold": 0.6,
+            "knee": 0.1
         },
         "three_blades": { "title": "Three blades", "source": "Estimated", "base": "classic", "flare": { "lens": { "pupil": { "iris": { "blades": 3, "rotation": 0.179, "roundness": 0.332 }, "axial_color": -0.1 } } } },
         "mirror_rings": { "title": "Mirror lens", "source": "Estimated, ghosts as thin rings around the mirror in the middle", "base": "classic", "flare": { "lens": { "pupil": { "iris": { "roundness": 0.796, "obstruction": 0.902 }, "axial_color": 0.189 } } } },
@@ -112,6 +119,6 @@
         "double_gauss": { "title": "Double Gauss, traced", "source": "Reflections traced through the prescription of that name", "base": "classic", "flare": { "base": "normal", "lens": { "focus": "double_gauss" } }, "elements": [], "glass": "double_gauss" },
         "triplet": { "title": "Triplet, traced", "source": "Reflections traced through the prescription of that name", "base": "classic", "flare": { "base": "normal", "lens": { "focus": "triplet" } }, "elements": [], "glass": "triplet" },
         "beams": { "title": "Beams of light", "source": "Estimated, shafts alone", "base": "classic", "flare": "normal", "elements": [], "shafts": "beams" },
-        "images": { "title": "Images in the glass", "source": "Estimated, images of the picture alone", "base": "classic", "flare": "normal", "elements": [], "ghosts": "three_images" }
+        "images": { "title": "Images in the glass", "source": "Estimated, images of the picture alone", "base": "classic", "flare": "normal", "elements": [], "ghosts": "three_images", "threshold": 0.78, "knee": 0.12 }
     }
 }

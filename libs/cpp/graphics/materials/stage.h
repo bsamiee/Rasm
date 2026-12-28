@@ -392,7 +392,8 @@ struct Surface_state {
     MEANING("Dry grains lying loose on it, which hide a share of it and leave a share of their own layer open") [[gnu::always_inline]] auto strewn(
         const Dual<2> depth, const metal_surface_properties grains, const Dual<2> hidden = 0.0F, const Dual<2> open = 0.0F) const -> Surface_state {
         return replaced(grains, hidden, constituent, open)
-            .with<&Surface_state::surroundings, &Surface_state::coat, &Surface_state::deposit>(surroundings.settled(depth, grains.base.rgb), coat + depth, metal::max(deposit, hidden.value));
+            .with<&Surface_state::surroundings, &Surface_state::coat, &Surface_state::deposit>(
+                surroundings.settled(depth.without_unresolved_variance(), grains.base.rgb), coat + depth, metal::max(deposit, hidden.value));
     }
 };
 

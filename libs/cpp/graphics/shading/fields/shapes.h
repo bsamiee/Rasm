@@ -64,16 +64,8 @@ typedef struct metal_field_instruction_parameters {
     packed_float4 second;
 } metal_field_instruction_parameters;
 
-typedef struct metal_focus_parameters {
-    metal_field_program_parameters program;
-    float feather;
-    int32_t power;
-    float cap;
-} metal_focus_parameters;
-
 static_assert(sizeof(metal_field_program_parameters) == 8U && alignof(metal_field_program_parameters) == 4U);
 static_assert(sizeof(metal_field_instruction_parameters) == 60U && alignof(metal_field_instruction_parameters) == 4U);
-static_assert(sizeof(metal_focus_parameters) == 20U && alignof(metal_focus_parameters) == 4U);
 
 typedef struct SUBJECT(form) periodic_pulse {
     float rise PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a period over which it rises");

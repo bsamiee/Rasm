@@ -40,7 +40,7 @@ auto proof_of(std::span<const Print_plate> plates) -> Print_proof {
     proof.process.texel_size = pitch;
     proof.process.size = {side * pitch, side * pitch};
     proof.process.separation = {.ink_limit = 4.0F, .absolute = 1.0F, .economy = 1.0e-5F};
-    proof.process.stock.formation = 0.0F;
+    proof.process.stock.grade.formation = 0.0F;
     proof.process.stock.tooth.height = 0.0F;
     proof.plates = {.first = plates.data(), .count = static_cast<std::uint32_t>(plates.size())};
     proof.columns = side;
@@ -73,7 +73,7 @@ TEST_CASE("A faultless press prints the color it is given, and a flat sheet keep
             return plate;
         }) | std::ranges::to<std::vector>();
         auto proof = proof_of(plates);
-        proof.sheet.paper.light = light;
+        proof.light = light;
         const Operation_stage stage{side, side};
         const auto picture = stage.plane([&](std::uint32_t, std::uint32_t) { return color; });
         const auto shown = [&](print_role role) {
@@ -177,7 +177,7 @@ TEST_CASE("A view one millimeter across takes no picture wider than itself, what
     proof.columns = side;
     proof.rows = side;
     proof.sheet.paper.duplex = 1.0F;
-    proof.sheet.paper.light = {.toward = {-1.0F, 0.0F, 0.1F}, .spread = 0.05F};
+    proof.light = {.toward = {-1.0F, 0.0F, 0.1F}, .spread = 0.05F};
     proof.sheet.marks = {.first = &drops, .count = 1U};
     proof.sheet.curls = {.first = &curl, .count = 1U};
     const scheduling_request request{.width = 4096U, .height = 4096U, .held = std::uint64_t{1} << std::to_underlying(print_role_picture)};

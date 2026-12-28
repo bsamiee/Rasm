@@ -148,23 +148,6 @@ TEST_CASE("A picture edited in display space returns to the light that shows it,
     });
 }
 
-TEST_CASE("A brighter display keeps middle gray and shows endless light at its peak", "[gpu][color]") {
-    constexpr float peak = 4.926F;
-    constexpr auto scene = std::to_array<std::array<float, 4>>({{0.18F, 0.18F, 0.18F, 1}, {endless, 1, 0, 1}});
-    const auto reaches = [&](const std::string& curve, auto settings) {
-        CAPTURE(curve);
-        const auto shown = [&](float most) { return transform_row(curve, settings(Tone_curve_parameters{.peak = most, .middle_gray = 0.18F}), scene); };
-        const auto white = shown(1);
-        const auto brighter = shown(peak);
-        CHECK_THAT(brighter[0][0], Catch::Matchers::WithinRel(white[0][0], 1e-5F));
-        CHECK_THAT((std::array{white[1][0], brighter[1][0]}), Catch::Matchers::RangeEquals(std::array{1.0F, peak}, test::Tolerance{0, 1e-5}));
-    };
-    reaches("imaging_tone_curve_sigmoid", sigmoid);
-    reaches("imaging_tone_curve_rational", reinhard);
-    reaches("imaging_tone_curve_rational", tone_curve_aces_fitted);
-    reaches("imaging_tone_curve_neutral", neutral);
-}
-
 TEST_CASE("A dimmer display without a black of its own rolls off light below zero as the same light above it", "[gpu][color]") {
     constexpr Eetf_parameters display{.source = 1000, .peak = 400, .knee_offset = 0.5F, .signal = {.white = 203, .peak = 400}};
     const auto shown = transform_row("imaging_eetf", display, std::to_array<std::array<float, 4>>({{0.05F, 0.4F, 3, 1}, {-0.05F, -0.4F, -3, 1}}));

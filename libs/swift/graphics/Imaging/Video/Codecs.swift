@@ -39,10 +39,11 @@ extension Field { public static func coded(_ quantity: imaging_codec_quantity) -
 
 extension imaging_codec_stream {
     public func plan(
-        of picture: any MTLTexture, reading given: [imaging_codec_role: any MTLTexture] = [:], following controls: [FieldControl] = [], on stream: Pass.Plan.Stream, step: Int? = nil
+        of picture: any MTLTexture, reading given: [imaging_codec_role: any MTLTexture] = [:], following controls: [FieldControl] = [], on stream: Pass.Plan.Stream, step: Int? = nil,
+        made: (any PictureSource) throws(RenderingError) -> any MTLTexture = { _ throws(RenderingError) in throw .unmet(.requiredInput) }
     ) throws(RenderingError) -> Pass.Plan {
         let canvas = imaging_canvas(extent: .zero, time: time, shutter: 0)
-        let (record, pictures) = try AuthoredRecord(self, controls.map(FieldMember.control)).chain(on: canvas, over: picture, types: .coded) { _ throws(RenderingError) in throw .unmet(.requiredInput) }
+        let (record, pictures) = try AuthoredRecord(self, controls.map(FieldMember.control)).chain(on: canvas, over: picture, types: .coded, made: made)
         try RenderingError.require(!record.readsContent, .requiredInput)
         let followed = zip(imaging_codec_role_followed.rawValue..., pictures).map { role, picture in (imaging_codec_role(rawValue: role), picture) }
         let fields = given.merging(followed) { _, followed in followed }.merging([imaging_codec_role_picture: picture]) { _, picture in picture }

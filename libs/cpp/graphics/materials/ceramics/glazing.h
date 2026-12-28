@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/materials/aggregates/matrix.h"
+#include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/coatings/paint.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/roughness.h"
@@ -187,16 +187,11 @@ template <typename Overglaze>
     -> Surface_state {
     const auto topped = [&](const Surface_state set, const Dual<2> kept) {
         const Dual<2> thickness = max(set.coat - bare.coat, 0.0F);
-        const auto gathered = [&](const material_spots feature, const Surface_state ground, const float left, const bool bubble) {
-            const Dual<2> formed = feature.depth > 0.0F ? smoothstep(0.5F * feature.depth, feature.depth, thickness) : Dual<2>(1.0F);
-            const Dual<2> survives = formed * kept * left;
-            const auto settled = [&] {
-                const Dual<2> sunk = bubble && feature.relief < 0.0F ? min(1.0F, thickness * (-2.0F / (feature.size * feature.relief))) : Dual<2>(1.0F);
-                return with<&material_spots::depth>(feature, 0.0F).settled(ground, survives, sunk);
-            };
-            return feature.share * feature.size * survives.value > 0.0F ? settled() : ground;
+        const auto gathered = [&](const material_spots feature, const Surface_state ground, const float left) {
+            const float deepest = feature.marks.depth * feature.marks.size * metal::exp2(-feature.marks.stretch);
+            return feature.settled(ground, kept * left, deepest > 0.0F ? min(1.0F, thickness * (1.0F / deepest)) : Dual<2>(1.0F), thickness);
         };
-        return overglaze(gathered(pinholes, gathered(spots, set, metal::min(1.0F, fired.fluid), false), metal::min(1.0F, 1.0F / fired.fluid), true), kept);
+        return overglaze(gathered(pinholes, gathered(spots, set, metal::min(1.0F, fired.fluid)), metal::min(1.0F, 1.0F / fired.fluid)), kept);
     };
     const bool crawled = metal::min(crawling.sites.spacing, crawling.sites.speed) > 0.0F;
     const Film_laying drawn_back = crawled ? with<&Film_laying::margin>(laying, min(laying.margin, -crawling(bare.with<&Surface_state::site>(bare.stock), 1.0F).depth)) : laying;

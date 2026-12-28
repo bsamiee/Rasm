@@ -91,9 +91,10 @@ auto shop_of(const Print_proof& proof, const scheduling_request& request) -> Sho
     process.count = static_cast<std::uint32_t>(plates.size());
     process.size = std::min(process.size.x, process.size.y) > 0.0F ? process.size : proof.sheet.paper.size;
     process.texel_size = process.texel_size > 0.0F ? process.texel_size : process.size.x / static_cast<float>(request.width);
-    auto sheet = counted(proof.sheet);
+    process.stock.flecks = includes(request.held, print_role_stock) ? Paper_marks{} : process.stock.flecks;
+    auto sheet = proof.sheet;
     sheet.paper.seed = process.paper;
-    return {.proof = proof, .job = {.process = process, .plates = plates | std::views::transform(worn) | std::ranges::to<std::vector>(), .sheet = sheet}, .groups = (process.count + 3U) / 4U};
+    return {.proof = proof, .job = {.process = process, .plates = plates | std::views::transform(worn) | std::ranges::to<std::vector>(), .sheet = sheet, .light = proof.light}, .groups = (process.count + 3U) / 4U};
 }
 
 auto job_of(const Shop& shop, Print_process process, auto kept) -> Record {

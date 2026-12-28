@@ -77,3 +77,21 @@ done > "$(printf '%s\\n' "$@" | tail -n 1)"
     expect(library()).toContain('-O0');
     expect(calls()).toBe(6);
 });
+
+test('keeps an empty operand with its option and leaves out an empty word that stands alone', async ({ workspace }) => {
+    workspace.write({ 'unit.metal': '' }).commands({
+        xcrun: `
+shift 3
+printf '%s\\n' "$@" > words.log
+for output in "$@"; do :; done
+printf 'unit.air: unit.metal\\n' > "$output.d"
+printf 'air\\n' > "$output"
+`,
+    });
+    const at = (path: string) => join(workspace.root, path);
+
+    await workspace.run(execPath, [COMPILER, 'test-toolchain', workspace.root, '', at('unit.metal'), at('out/unit.air'), '-I', '', '-DDEBUG', '', '-O2'], { env: { XDG_CACHE_HOME: at('.cache') } });
+
+    expect(readFileSync(at('words.log'), 'utf-8').split('\n').slice(0, 4)).toStrictEqual(['-I', '', '-DDEBUG', '-O2']);
+    expect(readFileSync(at('out/unit.air'), 'utf-8')).toBe('air\n');
+});

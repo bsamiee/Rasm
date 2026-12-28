@@ -126,31 +126,25 @@ struct Block_rise {
     output.write(float4(convexity, axis), pixel);
 }
 
-[[kernel]] void relief_statistics(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel]] void relief_level(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     metal::texture2d<float, metal::access::write> filled [[texture(2)]],
     metal::texture2d<float, metal::access::read> shares [[texture(3)]],
-    constant Relief_level& level [[buffer(0)]]) {
+    constant uint& channel [[buffer(0)]]) {
     struct Pool {
-        float3 moments;
-        float2 range;
+        float2 moments;
         float pivot;
     };
 
     const uint2 pixel = grid_position();
     const uint2 extent = texture_extent(source);
     const float2 ratio = float2(extent) / float2(texture_extent(output));
-    const auto [moments, range, pivot] = fold_footprint(
-        Footprint(shading::sample_position(pixel) * ratio, ratio), extent, Pool{float3(0.0F), float2(INFINITY, -INFINITY), 0.0F}, [&](const uint2 at, const float share, const Pool held) {
-            const float4 stored = source.read(at);
-            const auto [center, minimum, maximum, variance] = level.reduced != 0U ? stored : float4(float3(stored[level.channel & 3U]), 0.0F);
-            const float origin = metal::select(center, held.pivot, held.moments.x > 0.0F);
-            const float offset = center - origin;
-            const float3 counted = share * read_or(shares, at, float4(1.0F)).r * float3(1.0F, offset, variance + offset * offset);
-            return present(offset) ? Pool{held.moments + counted, float2(metal::min(held.range.x, minimum), metal::max(held.range.y, maximum)), origin} : held;
-        });
-    const float2 mean = moments.yz / moments.x;
-    output.write(float4(pivot + mean.x, range, metal::max(0.0F, mean.y - mean.x * mean.x)), pixel);
+    const auto [moments, pivot] = fold_footprint(Footprint(shading::sample_position(pixel) * ratio, ratio), extent, Pool{float2(0.0F), 0.0F}, [&](const uint2 at, const float share, const Pool held) {
+        const float height = source.read(at)[channel & 3U];
+        const float origin = held.moments.x > 0.0F ? held.pivot : height;
+        return present(height) ? Pool{held.moments + share * read_or(shares, at, float4(1.0F)).r * float2(1.0F, height - origin), origin} : held;
+    });
+    output.write(float4(present(pivot + moments.y / moments.x, moments.x > 0.0F), 0.0F, 0.0F, 1.0F), pixel);
     write_bound(filled, float4(moments.x), pixel);
 }
 
@@ -222,4 +216,78 @@ struct Block_rise {
     };
     const float2 pull = pulled(int2(1, 0)) + pulled(int2(-1, 0)) + pulled(int2(0, 1)) + pulled(int2(0, -1));
     output.write(float4(height + settings.relaxation * safe_div(pull.x, pull.y), 0.0F, 0.0F, 1.0F), pixel);
+}
+
+// --- [TRANSPORT]
+
+[[kernel]] void relief_downslope(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::sample> heights [[texture(1)]],
+    constant Relief_downslope& settings [[buffer(0)]],
+    constant Relief_domain& domain [[buffer(1)]]) {
+    const uint2 pixel = grid_position();
+    const float2 pull = float2(settings.drift) - relief_slope(heights, domain, shading::sample_position(pixel), settings.radius);
+    output.write(float4(safe_div(pull, float2(metal::length(pull) + settings.steepness)), 0.0F, 1.0F), pixel);
+}
+
+[[kernel]] void relief_transport(metal::array<metal::texture2d<float, metal::access::write>, relief_planes> outputs [[texture(0)]],
+    metal::array<metal::texture2d<float, metal::access::sample>, relief_planes> sources [[texture(8)]],
+    metal::texture2d<float, metal::access::sample> flow [[texture(16)]],
+    metal::texture2d<float, metal::access::read> controls [[texture(17)]],
+    constant Relief_transport& settings [[buffer(0)]],
+    constant Relief_domain& domain [[buffer(1)]]) {
+    struct Path {
+        float2 at;
+        float length;
+        float level;
+    };
+
+    struct Load {
+        Path path;
+        metal::array<float4, relief_planes> sums;
+        float mass;
+    };
+
+    struct Extreme {
+        Path path;
+        Path found;
+        float rank;
+    };
+
+    const uint2 pixel = grid_position();
+    const Steps<relief_steps> steps(settings.steps);
+    const float2 control = metal::is_null_texture(controls) ? float2(0.0F, 1.0F) : controls.read(pixel).xy;
+    const float step = safe_div(settings.distance * control.y, float(steps.count));
+    const float2 scale = float2(texture_extent(flow)) / float2(texture_extent(sources[0]));
+    const auto turn = rotation(settings.angle + control.x);
+    const auto velocity = [&](const float2 at) { return safe_div(turn * domain_sample(flow, domain, at * scale, 0.0F).xy, float2(domain.texel_size)); };
+    const auto advanced = [&](const Path path) {
+        const float2 moved = step * velocity(path.at - 0.5F * step * velocity(path.at));
+        return Path{path.at - moved, path.length + metal::length(moved * float2(domain.texel_size)), span_level(metal::length(moved))};
+    };
+    const auto weight = [&](const Path path) { return metal::exp(-safe_div(path.length, settings.decay, INFINITY)); };
+    const auto sampled = [&](const uint plane, const Path path) { return domain_sample(sources[plane], domain, path.at, path.level); };
+    const auto planes = [&](const auto plane) { return collected<relief_planes>([&](const uint index) { return metal::is_null_texture(outputs[index]) ? float4(0.0F) : plane(index); }); };
+    const auto here = planes([&](const uint plane) { return sources[plane].read(pixel); });
+    const Path start{shading::sample_position(pixel), 0.0F, 0.0F};
+    const auto averaged = [&] {
+        const Load load = fold(steps, Load{start, here, 1.0F}, [&](const uint, const Load held) {
+            const Path path = advanced(held.path);
+            const float share = weight(path);
+            return Load{path, planes([&](const uint plane) { return metal::fma(sampled(plane, path), float4(share), held.sums[plane]); }), held.mass + share};
+        });
+        return planes([&](const uint plane) { return load.sums[plane] / load.mass; });
+    };
+    const auto spread = [&] {
+        const float sense = settings.carried == transport_code_highest ? 1.0F : -1.0F;
+        const uint channel = metal::min(settings.channel, 3U);
+        const float own = sources[0].read(pixel)[channel];
+        const Extreme extreme = fold(steps, Extreme{start, start, 0.0F}, [&](const uint, const Extreme held) {
+            const Path path = advanced(held.path);
+            const float rank = sense * weight(path) * (sampled(0U, path)[channel] - own);
+            return rank > held.rank ? Extreme{path, path, rank} : Extreme{path, held.found, held.rank};
+        });
+        return planes([&](const uint plane) { return extreme.rank > 0.0F ? metal::mix(here[plane], sampled(plane, extreme.found), weight(extreme.found)) : here[plane]; });
+    };
+    const auto carried = settings.carried == transport_code_average ? averaged() : spread();
+    each(Steps<relief_planes>(), [&](const uint plane) { write_bound(outputs[plane], carried[plane], pixel); });
 }

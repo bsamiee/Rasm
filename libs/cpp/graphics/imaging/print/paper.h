@@ -7,7 +7,6 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/folding.h"
-#include "sheet_light.h"
 #include "variation.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/noise.h"
@@ -48,15 +47,10 @@ ROWS(Paper_marks);
 typedef struct SUBJECT(color) Paper_stock {
     metal_sampled_spectrum reflectance MEANING("Reflectance of a thick stack of the bare sheet");
     packed_float3 dye PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Optical density of the stock's own dye, 0 for the sheet as measured") LANES("red", "green", "blue");
-    float weight PARAMETER(parameter_unit_kilogram_per_square_meter, 0.001F, 2.0F, "Weight of a square meter of the sheet") USUAL(0.04F, 0.35F);
-    float density PARAMETER(parameter_unit_kilogram_per_cubic_meter, 100.0F, 1600.0F, "Weight of a cubic meter of it, which with the weight gives the caliper") USUAL(500.0F, 1200.0F);
-    float scattering PARAMETER(parameter_unit_square_meter_per_kilogram, 1.0F, 200.0F, "Light its fibers and fillers turn back, as ISO 9416 measures it") USUAL(20.0F, 80.0F);
+    paper_grade grade;
     float spread PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Mean distance light travels sideways inside the sheet") USUAL(3.0e-5F, 1.5e-4F);
-    float grain PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction the machine laid the fibers in, which rips and waves follow") USUAL(-3.1415927F, 3.1415927F);
     paper_tooth tooth MEANING("Height of the bare face, laid along the grain. A picture handed over without a repeat is that height in meters over the whole sheet");
     float fiber PARAMETER(parameter_unit_meter, 1.0e-6F, 0.01F, "Length by which fibers stand out of a torn edge or a worn fold") USUAL(5.0e-5F, 3.0e-4F);
-    float formation PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Standard deviation of the weight from the clumping of fibers, seen against light");
-    float formation_size PARAMETER(parameter_unit_meter, 1.0e-4F, 0.1F, "Size of one clump");
     float roughness PARAMETER(parameter_unit_one, 0.02F, 1.0F, "Roughness of the bare sheet");
     float relaxation PARAMETER(parameter_unit_meter, 0.0001F, 0.5F, "Distance from a crease to where the sheet lies flat again") USUAL(0.005F, 0.08F);
     float softness PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Roundness of the ridges a crushed sheet keeps, 0 for a stock that creases sharp") USUAL(0.1F, 1.0F);
@@ -196,15 +190,8 @@ typedef struct SUBJECT(form) Paper_punches {
 
 typedef struct SUBJECT(relief) Paper_sheet {
     packed_float2 size PARAMETER(parameter_unit_meter, 1.0e-4F, 100.0F, "Width and height of the whole sheet") LANES("width", "height");
-    uint32_t fold_count SUPPLIED("Rows of Sheet_crease that follow this record in the same buffer, in the order of folding");
-    uint32_t curl_count SUPPLIED("Rows of Paper_curl after them");
-    uint32_t rip_count SUPPLIED("Rows of Paper_rip after them");
-    uint32_t point_count SUPPLIED("Rows of Rip_point after them");
-    uint32_t fastener_count SUPPLIED("Rows of Paper_fastener after them");
-    uint32_t wave_count SUPPLIED("Rows of Paper_waves after them");
-    uint32_t mark_count SUPPLIED("Rows of Paper_marks after them, in the order they came to the sheet");
     metal_seed_parameters seed MEANING("Draw of fibers, spots, drops and torn edges. Folds, rips and fasteners stay where they were made");
-    float contact PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light that returns through the sheet from what lies behind it, 1 pasted down or on a pile, 0 hanging free");
+    float contact PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light that returns through the sheet from what lies behind it, 1 pasted down or on a pile, 0 hanging free, where light from behind comes through");
     float duplex PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the ink printed on the back too, the same print turned over");
     Sheet_crushing crushing;
     Paper_plate_mark plate_mark;
@@ -213,7 +200,6 @@ typedef struct SUBJECT(relief) Paper_sheet {
     Paper_burn burn;
     Paper_age age;
     Paper_punches punches;
-    Sheet_light light;
 } Paper_sheet;
 
 typedef struct Whole_sheet {
@@ -231,14 +217,14 @@ static_assert(sizeof(Paper_marks) == 88U && sizeof(Paper_stock) == 268U && align
 static_assert(sizeof(Rip_point) == 8U && alignof(Rip_point) == 4U && sizeof(Paper_tear) == 24U && sizeof(Paper_rip) == 36U && sizeof(Paper_fastener) == 48U && alignof(Paper_fastener) == 4U);
 static_assert(sizeof(Paper_curl) == 28U && sizeof(Paper_waves) == 20U && sizeof(Paper_plate_mark) == 36U && sizeof(Paper_rubbing) == 16U);
 static_assert(sizeof(Paper_burn) == 68U && sizeof(Paper_age) == 32U && sizeof(Paper_punches) == 16U);
-static_assert(sizeof(Paper_sheet) == 312U && alignof(Paper_sheet) == 4U);
+static_assert(sizeof(Paper_sheet) == 256U && alignof(Paper_sheet) == 4U);
 
 #ifdef __METAL_VERSION__
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto tooth_of(const Paper_stock stock, const metal::texture2d<float> heights, const float2 point, const float texel, const metal_seed_parameters draw) -> Paper_relief {
-    const metal::float2x2 along = rotation(-stock.grain);
+    const metal::float2x2 along = rotation(-stock.grade.grain);
     const auto own = with<&paper_tooth::seed>(stock.tooth, stock.tooth.seed + as_type<uint>(draw.seed) + draw.draw + draw.stream);
     const Paper_relief laid = own(along * point, along * texel, heights);
     return {laid.seen.pulled_back(along), laid.whole.pulled_back(along)};

@@ -118,13 +118,13 @@ internal import SwiftUI
                 return stream
             },
             step: { stream, step, graph throws(RenderingError) in
-                let isLaid = begins(at: step) || parameters.period > 0
+                let begins = begins(at: frame.context.looped(step), every: frame.context.loop ?? 0)
                 let followed: [(role: simulation_reaction_role, field: Field?, format: MTLPixelFormat)] = [
-                    (simulation_reaction_role_raised, isLaid ? begun.beside(quieted) : nil, .rg16Float), (simulation_reaction_role_rates, rates, .rg16Float),
+                    (simulation_reaction_role_raised, begins ? begun.beside(quieted) : nil, .rg16Float), (simulation_reaction_role_rates, rates, .rg16Float),
                     (simulation_reaction_role_pace, pace, .r8Unorm), (simulation_reaction_role_grain, grain, .rg16Float), (simulation_reaction_role_openness, walls?.inverted, .rgba8Unorm)
                 ]
                 let supplied = try grid.volumes(followed, at: step, showing: content, of: textures, in: frame, into: &graph)
-                try graph.encode(plan(of: step, on: stream, over: grid, reading: supplied))
+                try graph.encode(plan(of: step, on: stream, over: grid, reading: supplied, begins: begins))
             })
         let states = stream.states(of: simulation_reaction_role_state, at: last.index)
         switch (states.before?.texture, states.current?.texture) {
@@ -133,7 +133,11 @@ internal import SwiftUI
         }
     }
 
-    private func begins(at step: SimulationStep) -> Bool { step.index == 0 || starts.contains { start in start > step.time - step.seconds && start <= step.time } }
+    private func begins(at step: SimulationStep, every seconds: Double) -> Bool {
+        let (from, period) = (step.time - step.seconds, Double(parameters.period))
+        func falls(_ start: Double) -> Bool { start > from && start <= step.time }
+        return step.index == 0 || starts.contains { start in falls(start) || falls(start + seconds) } || (period > 0 && (step.time / period).rounded(.down) > (from / period).rounded(.down))
+    }
 
     private func scattered(over grid: SimulationSpace.Grid) -> Field {
         let meters = Double(space.metersAcross)
@@ -143,23 +147,25 @@ internal import SwiftUI
         return spots.covered(at: field_placement(basis: .site, origin: .init(x: 0.5 * grid.size.x, y: 0.5 * grid.size.y, z: 0), turn: .init()), softness: 0.25, stream: "reaction")
     }
 
-    private func record(of step: SimulationStep, over grid: SimulationSpace.Grid) -> simulation_reaction_step {
+    private func record(of step: SimulationStep, over grid: SimulationSpace.Grid, begins: Bool) -> simulation_reaction_step {
         var record = simulation_reaction_step()
         record.domain = grid.domain
         record.cells = (UInt32(grid.cells.x), UInt32(grid.cells.y), UInt32(grid.cells.z))
-        (record.parameters, record.time, record.interval, record.begins) = (parameters, Float(step.time), Float(step.seconds), begins(at: step) ? 1 : 0)
+        (record.parameters, record.time, record.interval, record.begins) = (parameters, Float(step.time), Float(step.seconds), begins ? 1 : 0)
+        record.parameters.period = 0
         return record
     }
 
     private func plan(
-        of step: SimulationStep, on stream: Pass.Plan.Stream, over grid: SimulationSpace.Grid, reading supplied: [simulation_reaction_role: Pass.Plan.Resource?]
+        of step: SimulationStep, on stream: Pass.Plan.Stream, over grid: SimulationSpace.Grid, reading supplied: [simulation_reaction_role: Pass.Plan.Resource?],
+        begins: Bool = true
     ) -> Pass.Plan {
-        Pass.Plan(simulation_reaction_plan, record(of: step, over: grid), reading: supplied, stream: stream, step: step.index, library: .bundle(EffectLibrary.bundle))
+        Pass.Plan(simulation_reaction_plan, record(of: step, over: grid, begins: begins), reading: supplied, stream: stream, step: step.index, library: .bundle(EffectLibrary.bundle))
     }
 
     private func grid(in frame: EffectFrame) throws(RenderingError) -> SimulationSpace.Grid {
         let grid = try space.grid(in: frame)
-        var asked = record(of: .first, over: grid)
+        var asked = record(of: .first, over: grid, begins: true)
         asked.parameters.spacing = 0
         var (request, refusal) = (scheduling_request(), unsafe scheduling_refusal())
         _ = unsafe simulation_reaction_plan(&asked, &request, nil, 0, &refusal)

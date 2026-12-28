@@ -13,8 +13,8 @@
 
 namespace {
 
+using material::design_of;
 using material::finished;
-using material::library;
 using material::made_by;
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -23,11 +23,6 @@ constexpr std::size_t ends = 400U;
 constexpr std::size_t stripe = 50U;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto design_of(std::string_view text) {
-    return made_by<material_design, material_design_destroy>(
-        [&](material_design** made, const material_error** error) { return material_design_read(&library(), text.data(), text.size(), made, error); });
-}
 
 auto written(const material_design& design) -> std::string {
     const char* text{};

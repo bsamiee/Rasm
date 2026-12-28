@@ -204,7 +204,7 @@ vector_paths_measure(const vector_curve* _Nullable curves,
 // --- [HANDS]
 
 typedef struct SUBJECT(quality) vector_smoothing {
-    float window PARAMETER(parameter_unit_second, 0.0F, 10.0F, "Time over which a place is averaged. 0 keeps every place the hand was seen at. It needs the times of the samples") USUAL(0.0F, 0.4F);
+    float window PARAMETER(parameter_unit_second, 0.0F, 10.0F, "Time over which a place is averaged. 0, or samples without times, keep every place the hand was seen at") USUAL(0.0F, 0.4F);
     float trimmed PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Share of the places in the window that lie farthest out and are left out of the average") USUAL(0.0F, 0.4F);
     float returned PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the wobble taken out that is given back") USUAL(0.0F, 0.5F);
     float corner PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Least turn that stays a corner. A half turn keeps none") USUAL(0.6F, 1.2F);
@@ -214,7 +214,7 @@ typedef struct SUBJECT(quality) vector_smoothing {
 
 typedef struct SUBJECT(variation) vector_hand {
     float unit PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Meters of paper for one unit of the paths");
-    float duration PARAMETER(parameter_unit_second, 0.0F, 600.0F, "Time a straight line of 0.1 m takes") USUAL(0.2F, 0.5F);
+    float duration PARAMETER(parameter_unit_second, 0.001F, 600.0F, "Time a straight line of 0.1 m takes") USUAL(0.2F, 0.5F);
     float lengthening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Power by which that time grows with the length. 1 draws at one speed, 0 in one time") USUAL(0.24F, 0.56F);
     float bending PARAMETER(
         parameter_unit_meter_per_second, 0.0F, 10.0F, "Speed in a steady bend of 1 mm radius, which grows with the radius to the power 2/3. 0 for a hand that keeps its speed in bends")
@@ -243,19 +243,17 @@ static_assert(sizeof(vector_smoothing) == 24U && alignof(vector_smoothing) == 4U
 static_assert(sizeof(vector_hand) == 108U && alignof(vector_hand) == 4U);
 
 [[gnu::nothrow]] MEANING("Turns the places a hand was seen at into one path of curves and returns the bytes that takes. Storage of that size, aligned to 8 bytes, starts with the vector_paths made. "
-                         "Corners stay corners whatever the window. Samples are null, or one for each point, and come back with their pressure, angles and time at their distance along the "
-                         "path") size_t
-vector_paths_fit(const packed_float2* points,
-    const vector_pen_sample* _Nullable samples,
-    size_t count,
-    const vector_smoothing* smoothing,
-    void* _Nullable storage,
-    size_t size,
-    scheduling_refusal* _Nullable refusal);
+                         "Corners stay corners whatever the window. The samples come back on the path, at their distance along it, with their pressure, angles and time") size_t
+vector_paths_fit(const vector_pen_sample* samples, size_t count, const vector_smoothing* smoothing, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Draws paths as a hand would and returns the bytes that takes, in storage laid out as above. Every contour gets a time from its length and its bends, and samples of "
                          "pressure and angles from that time. With bow or wobble the paths stray as the hand does, and without either they keep their own curves") size_t
 vector_paths_draw_by_hand(const vector_paths* paths, const vector_hand* hand, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Measures the hand that drew strokes from their samples as they were recorded, a vector_path for each stroke whose verbs are not read. usual states the unit, and what the "
+                         "strokes do not show stays as it says. Straight strokes show the time, the pace, the bow and the wobble, bent ones without a corner the speed in a bend. Measured once more "
+                         "from its own answer it comes nearer") vector_hand
+vector_hand_measured(vector_hand usual, vector_paths strokes, vector_smoothing smoothing);
 
 // --- [HATCHES]
 
@@ -269,7 +267,7 @@ typedef struct SUBJECT(pattern) vector_hatch {
     packed_float2 scatter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of its start and of its end from there, as a share of its length. Without any the tips draw a second outline")
         USUAL(0.0F, 0.11F);
     float bow PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Height of the arc a line bends into, as a share of its length") USUAL(0.0F, 0.012F);
-    float same_side PARAMETER(parameter_unit_one, 0.5F, 1.0F, "Share of the lines that bend to one side") USUAL(0.7F, 1.0F);
+    float same_side PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the lines that bend to one side, 0.5 for as many to the other") USUAL(0.7F, 1.0F);
     float joined PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the solid lines from which the pen goes on into the next, turning back at the edge. 0 lifts it after each, 1 draws one zigzag");
     float rounding PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roundness of those turns, 0 for a sharp one and 1 for a half circle, which passes the edge by half a gap");
     uint32_t seed SEED("Which lines stray, and how");

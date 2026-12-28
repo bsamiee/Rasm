@@ -17,6 +17,7 @@
 #include "evaluations.hpp"
 #include "formings.hpp"
 #include "graphics/imaging/relief/erosion.h"
+#include "graphics/imaging/relief/heights.h"
 #include "graphics/imaging/relief/sky_view.h"
 #include "graphics/materials/weathering/exposure.h"
 #include "steps.hpp"
@@ -189,9 +190,7 @@ struct Surveys {
     }
 
 private:
-    auto reduce(id<MTLTexture> _Nullable heights, const Relief_domain& over) -> void;
-    auto map_relief(id<MTLTexture> relief, const Window& over, const Window& need, MTLPixelFormat format, std::array<const char*, 2U> kernels, std::vector<std::byte> settings, double weight)
-        -> id<MTLTexture>;
+    auto measure(imaging_relief asked, const Window& over, const Window& need, id<MTLTexture> levels, imaging_relief_role role) const -> id<MTLTexture>;
 
     struct Support;
 

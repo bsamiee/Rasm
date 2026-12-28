@@ -74,6 +74,8 @@ struct Reach {
     std::uint16_t down{};
 };
 
+inline constexpr auto stands_whole = std::numeric_limits<std::uint32_t>::max();
+
 struct Reads {
     std::vector<Resource> resources{};
     std::vector<Record> records{};
@@ -477,7 +479,9 @@ private:
 
     static constexpr auto counted_from_one(std::uint16_t texels) -> std::uint16_t { return static_cast<std::uint16_t>(texels + 1U); }
 
-    static constexpr auto spacing(const scheduling_resource& resource, std::uint32_t level = 1U) -> std::uint32_t { return std::max(resource.step, 1U) << (std::max(level, 1U) - 1U); }
+    static constexpr auto spacing(const scheduling_resource& resource, std::uint32_t level = 1U) -> std::uint32_t {
+        return resource.step == stands_whole ? 1U : std::max(resource.step, 1U) << (std::max(level, 1U) - 1U);
+    }
 
     auto reads_picture(std::uint32_t made) const -> bool {
         const auto selection = selected();
@@ -500,8 +504,9 @@ private:
                     const auto& step = steps_[index];
                     std::uint32_t decided = step.counted != 0U ? whole : 0U;
                     touches(step, [&](std::uint32_t resource, scheduling_access access) { decided = access != scheduling_access_read ? std::max(decided, margins[resource]) : decided; });
-                    std::ranges::for_each(
-                        arguments_of(step) | std::views::filter([](const scheduling_argument& argument) static { return argument.resource != 0U && argument.access == scheduling_access_read; }),
+                    std::ranges::for_each(arguments_of(step) | std::views::filter([&](const scheduling_argument& argument) {
+                        return argument.resource != 0U && argument.access == scheduling_access_read && resources_[argument.resource - 1U].step != stands_whole;
+                    }),
                         [&](const scheduling_argument& argument) {
                             const auto texels = std::span{argument.reach}[axis];
                             const auto pixels = spacing(resources_[argument.resource - 1U], argument.level);
@@ -615,6 +620,11 @@ private:
 // --- [CONTENT]
 
 constexpr auto plane(scheduling_format format, std::uint32_t width, std::uint32_t height) -> scheduling_resource { return {.format = format, .extent = {width, height, 1U}}; }
+
+constexpr auto standing_whole(scheduling_resource content) -> scheduling_resource {
+    content.step = stands_whole;
+    return content;
+}
 
 constexpr auto buffer(std::uint64_t bytes, bool zeroed = false) -> scheduling_resource { return {.kind = scheduling_resource_kind_buffer, .bytes = bytes, .zeroed = zeroed ? 1U : 0U}; }
 

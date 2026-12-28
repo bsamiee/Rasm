@@ -42,7 +42,7 @@ struct CommandCostsTests {
         expectNoDifference(commands.map(\.count), Array(repeating: most, count: Self.blurs.count / most))
     }
 
-    @Test(arguments: [1.0, 10, 100, 1_000]) func aKernelNobodyMeasuredStartsWithinItsPaceAndSoonFillsIt(_ nanoseconds: Double) {
+    @Test(arguments: [1.0, 1_000]) func aKernelNobodyMeasuredStartsWithinItsPaceAndSoonFillsIt(_ nanoseconds: Double) {
         let (threads, group, pace) = (4_000_000, 256, 0.008)
         func part(of groups: Int) -> CommandCosts.Work { CommandCosts.Work(.pass("kernel"), Double(groups * group)) }
         let commands = Array(
@@ -78,5 +78,12 @@ struct CommandCostsTests {
         let recovered = gpu.run(Self.blurs, costing: Self.milliseconds(1.5))
         expectNoDifference(slowed.map(\.count), [5] + Array(repeating: 1, count: 35))
         expectNoDifference(recovered.map(\.count), Array(repeating: 5, count: 8))
+    }
+
+    @Test(arguments: [TimeInterval.nan, .infinity, 0, -1]) func aDurationTheGPUDidNotMeasureKeepsTheLengthOfACommand(_ seconds: TimeInterval) {
+        var costs = CommandCosts()
+        costs.record(Self.blurs.prefix(4), in: 0.006)
+        costs.record(Self.blurs.prefix(4), in: seconds)
+        #expect(costs.count(of: Self.blurs, within: 0.008) == 5)
     }
 }

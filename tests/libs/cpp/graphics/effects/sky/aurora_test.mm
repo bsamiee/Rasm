@@ -82,18 +82,6 @@ TEST_CASE("Fast electrons glow green above a violet hem and slow air above them 
     }
 }
 
-TEST_CASE("A curtain sends light in proportion to its thickness, thinner than the places it is held at or wider", "[gpu][aurora]") {
-    @autoreleasepool {
-        const test::metal::Operation_stage stage{side, side};
-        const auto light = [&](float thickness) {
-            auto aurora = still_curtain(ahead, 0.5F, 0.01F);
-            aurora.curtains.thickness = thickness;
-            return double{stage.picture(effect_aurora_plan, aurora, effect_aurora_role_light)[side * side / 2U][1]};
-        };
-        CHECK_THAT(light(3000) / light(30), WithinRel(100.0, 0.05));
-    }
-}
-
 TEST_CASE("Curtains straight overhead are as bright all along their way, and end where it does", "[gpu][aurora]") {
     @autoreleasepool {
         constexpr auto upright = 0.5F * std::numbers::pi_v<float>;

@@ -15,7 +15,7 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/callbacks.hpp"
+#include "rhino/threads.hpp"
 
 namespace rhino::values {
 
@@ -81,8 +81,8 @@ TEST_CASE("Concurrent retirements survive a nested run loop and release every ow
                     start.arrive_and_wait();
                     std::ranges::for_each(std::views::indices(items), [&](int item) {
                         auto retired = std::make_shared<Retired>(observed, producer * items + item);
-                        Protected_region::end(retired);
-                        Protected_region::end(std::move(retired));
+                        Protected_region::retire(retired);
+                        Protected_region::retire(std::move(retired));
                     });
                 }};
             });

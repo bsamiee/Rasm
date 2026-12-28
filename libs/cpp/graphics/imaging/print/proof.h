@@ -12,6 +12,7 @@
 #include "inks.h"
 #include "paper.h"
 #include "processes.h"
+#include "sheet_light.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -29,6 +30,9 @@ typedef enum __attribute__((enum_extensibility(closed))) print_role : uint32_t {
     print_role_toner MEANING("Finished copy, as imaging_scan_role_picture holds it, over the same size. What is dark in it lies on the sheet as the toner of the first plate, and no plate prints"),
     print_role_bends MEANING("Shifts the rows of a screen follow, meters across in red and down in green, over the same size"),
     print_role_tooth MEANING("Height of the bare stock over the sheet, meters, or the prepared picture its tooth repeats"),
+    print_role_stock MEANING("Face of a stock formed elsewhere, as material_property_base bakes it for a sheet laid flat, around the middle of the view at its pixels. With print_role_stock_light it stands in "
+                             "place of the color, grade and flecks of the process, and with print_role_tooth for its height the press prints on that very sheet"),
+    print_role_stock_light MEANING("Light within that stock, as material_property_subsurface bakes it, over the same place"),
     print_role_mark MEANING("Picture whose dark parts print first in every cell, in place of the drawn mark"),
     print_role_labels MEANING("Name of each plate, one plane a plate"),
     print_role_films MEANING("Tones of every plate over all colors"),
@@ -48,7 +52,7 @@ typedef enum __attribute__((enum_extensibility(closed))) print_role : uint32_t {
     print_role_reflectance MEANING("Light the printed sheet turns back with what lies beneath it, linear Rec.709 and premultiplied with its coverage in alpha"),
     print_role_surface MEANING("Height of the printed sheet, meters, its slope across and down, and its coverage"),
     print_role_specular MEANING("Light its face mirrors straight on, then its roughness"),
-    print_role_transmission MEANING("Light it passes from behind, then the share of metal in its face"),
+    print_role_transmission MEANING("Light it passes from behind as far as it hangs free, then the share of metal in its face"),
     print_role_sheet MEANING("Printed sheet in the light it hangs in, premultiplied"),
     print_role_inks MEANING("Solved inks, a row for each plate, as a halftone drawn in a color step reads them beside films and thresholds"),
     print_role_passed MEANING("Light the inks of a print pass once, without their sheet"),
@@ -82,8 +86,9 @@ typedef struct Print_proof {
     uint32_t exposed_rows SUPPLIED("Rows of dots in one image of the setter, 0 for all from its first row on");
     Print_head head MEANING("Print head that sets fixed marks in place of the screens. Plates print where its resolution is 0");
     const Plate_setter* _Nullable setter MEANING("Setter whose dots the plates are exposed at, read where they are asked for");
-    Viewing_lamp lamp;
-    Whole_sheet sheet MEANING("The plan counts its rows");
+    Viewing_lamp lamp MEANING("Lamp its colors are matched in");
+    Sheet_light light MEANING("Lamp the finished sheet hangs in");
+    Whole_sheet sheet;
     float slack PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its distance a row of a screen can stray as it moves with the picture before it is laid again. 0 lays every frame from nothing")
         USUAL(0.3F, 0.6F);
     float interval SUPPLIED("Seconds since the frame before");

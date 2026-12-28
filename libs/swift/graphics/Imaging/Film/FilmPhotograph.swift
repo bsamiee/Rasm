@@ -64,7 +64,8 @@ public import ShadingLayout
 
     public func sceneTime(at time: Double) -> Double {
         let shot = seconds + time
-        return gauge.rate == 0 ? -seconds : Double(gauge.index(at: shot - (stop?.stood(at: shot) ?? 0))) / Double(gauge.rate) - seconds
+        let running = shot - (stop?.stood(at: shot) ?? 0)
+        return (gauge.rate == 0 ? running : Double(gauge.index(at: running)) / Double(gauge.rate)) - seconds
     }
 
     public func passes(from source: any MTLTexture, into target: any MTLTexture) -> [Pass] { [.plan(plan(reading: [.scene: .texture(source)], writing: [.picture: .texture(target)]))] }

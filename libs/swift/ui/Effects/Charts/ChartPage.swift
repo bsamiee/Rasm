@@ -138,7 +138,7 @@ extension ChartPage {
         var laid = unsafe chart_scaled(colors.scale, columns: lattice.columns, rows: lattice.rows, width: Float(target.width), height: Float(target.height))
         unsafe (laid.frame, laid.lattice) = (frame.record(in: CGRect(x: 0, y: 0, width: target.width, height: target.height)), lattice)
         unsafe laid.edge = chart_edge(corners: edge.corners * min(scale.x, scale.y), gap: edge.gap * scale, least: edge.least * scale)
-        unsafe (laid.sizing, laid.encoding) = (held(sizing, in: 0...1), placement.encoding)
+        unsafe (laid.sizing, laid.encoding) = (sizing, placement.encoding)
         return try unsafe [colors.pass(values, in: lane, covering: coverage, tinted: tints, into: picture, laid: laid, resolving: context)] + ImagePresentation().passes(picture, into: target, load: .load)
     }
 }

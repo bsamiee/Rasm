@@ -161,7 +161,7 @@ auto glowing(const benchmark::State& state) -> Work {
     const auto reach = 0.01F * static_cast<float>(state.range(2));
     const auto spread = std::make_shared<Spread>(Spread{
         .cause = {.kind = imaging_glare_kind_halo, .halo = {.share = {0.12F, 0.1F, 0.08F}, .reach = {reach, reach, reach}, .core = 0.001F, .falloff = 0.25F}},
-        .scene = {.glare = {.tint = {1.0F, 1.0F, 1.0F}}}
+        .scene = {.glare = {.tint = {1.0F, 1.0F, 1.0F}}, .strength = 1.0F, .size = 1.0F}
     });
     spread->scene.causes = {.first = &spread->cause, .count = 1U};
     return {

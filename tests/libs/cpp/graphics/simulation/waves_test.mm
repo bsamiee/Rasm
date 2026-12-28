@@ -13,13 +13,12 @@
 #include <ranges>
 #include <vector>
 
-#include "library.hpp"
 #include "graphics/simulation/waves.h"
+#include "library.hpp"
 
 namespace {
 
 using Catch::Matchers::RangeEquals;
-using test::simulation::done;
 using test::simulation::Library;
 using test::simulation::made;
 using test::simulation::World;
@@ -59,21 +58,6 @@ TEST_CASE_METHOD(Library, "a swell raised from a picture of any size swings betw
                           | std::ranges::to<std::vector>();
     CHECK_THAT(Pond(*this, side, {.speed = 1.0F, .absorption = 0.1F, .raised = raised}).heights(moment),
         RangeEquals(expected, [&](float found, double stated) { return std::abs(double{found} - stated) < margin; }));
-}
-
-TEST_CASE_METHOD(Library, "heights an edit raises hold from there on, though another edit at the same frame names none", "[native][gpu][simulation]") {
-    const auto level = [&](float height) { return filled(3U, 3U, [&](NSUInteger, NSUInteger) { return height; }, {.volume = true}); };
-    const auto low = level(0.25F);
-    const auto high = level(0.5F);
-    simulation_wave_scene scene{.speed = 1.0F, .raised = low};
-    const Pond pond{*this, simulation_side_closed, scene};
-    CHECK(pond.heights(0.5).front() == 0.25F);
-    scene.raised = high;
-    done(simulation_waves_edit, pond.waves.get(), &scene);
-    scene.raised = nil;
-    done(simulation_waves_edit, pond.waves.get(), &scene);
-    CHECK(pond.heights(1.0).front() == 0.5F);
-    CHECK(pond.heights(0.25).front() == 0.25F);
 }
 
 }

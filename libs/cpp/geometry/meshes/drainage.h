@@ -32,18 +32,15 @@ typedef struct mesh_drainage mesh_drainage;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]]
-MEANING("Follows rain of unit depth on open ground over every body of a scene, down each face, along valleys and from one body to the next, until it falls off, soaks in or stands. With the "
-        "drainage of a scene before a change it takes over the arrival of rain wherever no changed body stands in its way") mesh_status
+[[gnu::nothrow]] MEANING("Follows rain of unit depth on open ground over every body of a scene, down each face, along valleys and from one body to the next, until it falls off, soaks in or stands. "
+                         "With the drainage of a scene before a change it takes over the arrival of rain wherever no changed body stands in its way") mesh_status
 mesh_drainage_create(
     const mesh_scene* scene, const mesh_rain* rain, const mesh_drainage* _Nullable before, const uint32_t* _Nullable cancelled, double* _Nullable share, mesh_drainage* _Nullable* _Nonnull drainage);
 
-[[gnu::nothrow]]
-MEANING("Water at each place of the scene the drainage was made for, whatever scene the places name. Runoff is the volume that crosses a meter of width to the right and down the texture, which is "
-        "the "
-        "length of ground that sheds through it. Arriving is the depth that lands from the sky or from an edge above, and unsheltered the depth the same face takes with nothing around it, 0 where it "
-        "turns away from the rain, both 1 where no chart lies. Splash is the depth thrown there by drops landing nearby, joined between texels where it changes by less than the error, a depth. Null "
-        "for what is not wanted") mesh_status
+[[gnu::nothrow]] MEANING("Water at each place of the scene the drainage was made for, whatever scene the places name. Runoff is the volume that crosses a meter of width to the right and down the "
+                         "texture, which is the length of ground that sheds through it. Arriving is the depth that lands from the sky or from an edge above, and unsheltered the depth the same face "
+                         "takes with nothing around it, 0 where it turns away from the rain, both 1 where no chart lies. Splash is the depth thrown there by drops landing nearby, joined between "
+                         "texels where it changes by less than the error, a depth. Null for what is not wanted") mesh_status
 mesh_drainage_measure(const mesh_drainage* drainage,
     const mesh_places* places,
     float error,

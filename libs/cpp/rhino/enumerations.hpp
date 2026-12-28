@@ -14,6 +14,8 @@
 #include <type_traits>
 #include <utility>
 
+#include "data/outcomes/lookup.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "errors.hpp"
 
 namespace rhino::values {
@@ -31,13 +33,11 @@ struct Correspondence {
     std::array<Row<Encoded, Decoded>, Count> rows;
 
     constexpr auto decode(Encoded value) const noexcept -> std::expected<Decoded, Rhino_error> {
-        const auto found = std::ranges::find(rows, value, &Row<Encoded, Decoded>::encoded);
-        return found == rows.end() ? std::unexpected{Rhino_error::invalid} : std::expected<Decoded, Rhino_error>{found->decoded};
+        return data::outcomes::present(data::outcomes::find(rows, value, &Row<Encoded, Decoded>::encoded).transform(&Row<Encoded, Decoded>::decoded), Rhino_error::invalid);
     }
 
     constexpr auto encode(Decoded value) const noexcept -> std::optional<Encoded> {
-        const auto found = std::ranges::find(rows, value, &Row<Encoded, Decoded>::decoded);
-        return found == rows.end() ? std::nullopt : std::optional{found->encoded};
+        return data::outcomes::find(rows, value, &Row<Encoded, Decoded>::decoded).transform(&Row<Encoded, Decoded>::encoded);
     }
 };
 

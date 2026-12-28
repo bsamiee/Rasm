@@ -167,7 +167,7 @@ inline auto material_fallen_leaf::rested(const Heaped piece, const Dual<2> along
     const Leaf_place blade = form.laid(run, lying.across);
     const Dual<2> bladed = radius > 0.0F ? max(blade.margin, abs(aside) - radius) : blade.margin;
     const Dual<2> climbed = heap.blades > 1U ? blade.run * (2.0F - blade.run) : squared(blade.run);
-    const bool whole = blade.outward.value < 1.0F - form.notch && !leaf.bites.active() && metal::max(leaf.skeleton, leaf.rotting) <= 0.0F;
+    const bool whole = blade.outward.value < 1.0F - form.notch && leaf.whole();
     const Heaped_section section{
         .edge = min(bladed, blade.stalk(leaf.veins.midrib)) * piece.size,
         .rise = (lying.rise + climbed * (lift * dryness * draw.w * form.length)) * piece.size,

@@ -115,7 +115,7 @@
     },
     "material_forming": {
         "pressed_tile": { "name": "pressed_tile", "swell": { "amplitude": 5e-5, "wavelength": 0.06, "hurst": 1.0, "ductility": 1.0 }, "seed": 2 },
-        "chiseled": { "name": "chiseled", "pores": { "size": 0.003, "share": 0.012, "relief": -0.5, "raggedness": 0.25, "halvings": 2, "seed": 5 }, "swell": { "amplitude": 0.0007, "wavelength": 0.035, "hurst": 0.9, "ductility": 0.8 }, "seed": 2 }
+        "chiseled": { "name": "chiseled", "pores": { "marks": { "base": "specks", "share": 0.01207, "size": 0.003, "depth": 0.25, "raggedness": 0.25, "halvings": 2, "seed": 5 } }, "swell": { "amplitude": 0.0007, "wavelength": 0.035, "hurst": 0.9, "ductility": 0.8 }, "seed": 2 }
     },
     "material_clay": {
         "white_slip": { "name": "slip", "source": "Slip of quartz and frit. Color, pores and hardness are estimates", "body": { "matrix": { "body": { "color": [0.82, 0.8, 0.74], "roughness": 0.85, "ior": 1.5, "hardness": 0.5 }, "porosity": 0.3 } } },

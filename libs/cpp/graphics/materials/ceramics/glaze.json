@@ -51,9 +51,17 @@
         "lead_tin_yellow": { "source": "Fitted to the median of 49 yellow haft rang tiles, https://sfera.unife.it/bitstream/11392/2389473/1/780.pdf", "color": [0.8, 0.58, 0.16], "scattering": 1000000.0 }
     },
     "material_spots": {
-        "oil": { "color": [0.36, 0.33, 0.3], "dark": [0.36, 0.33, 0.3], "metalness": 0.55, "opacity": 0.85, "size": 0.0055, "share": 0.63, "relief": -0.015, "raggedness": 0.12, "grading": 0.25, "depth": 0.0009, "roughness": 0.28, "halvings": 3, "seed": 47 },
-        "hare_fur": { "color": [0.3, 0.13, 0.045], "dark": [0.3, 0.13, 0.045], "metalness": 0.15, "opacity": 0.7, "size": 0.0018, "share": 0.51, "relief": -0.011, "raggedness": 0.12, "grading": 0.25, "running": 17.0, "fall": 1.5708, "depth": 0.0006, "roughness": 0.3, "halvings": 2, "seed": 49 },
-        "pinholes": { "color": [0.24, 0.1, 0.06], "dark": [0.24, 0.1, 0.06], "opacity": 0.8, "size": 0.0016, "share": 0.0041, "relief": -0.25, "raggedness": 0.12, "grading": 0.25, "roughness": 0.6, "halvings": 2, "seed": 55 }
+        "oil": { "color": [0.36, 0.33, 0.3], "dark": [0.36, 0.33, 0.3], "metalness": 0.55, "opacity": 0.85, "marks": { "base": "specks", "share": 0.9943, "size": 0.0055, "depth": 0.0075, "raggedness": 0.12, "grading": 0.25, "halvings": 3, "seed": 47 }, "film": 0.0009, "roughness": 0.28 },
+        "hare_fur": {
+            "color": [0.3, 0.13, 0.045],
+            "dark": [0.3, 0.13, 0.045],
+            "metalness": 0.15,
+            "opacity": 0.7,
+            "marks": { "base": "specks", "share": 0.7133, "size": 0.0324, "depth": 0.0055, "stretch": 4.17, "direction": 1.5708, "raggedness": 0.12, "grading": 0.25, "halvings": 2, "seed": 49 },
+            "film": 0.0006,
+            "roughness": 0.3
+        },
+        "pinholes": { "color": [0.24, 0.1, 0.06], "dark": [0.24, 0.1, 0.06], "opacity": 0.8, "marks": { "base": "specks", "share": 0.004108, "size": 0.0016, "depth": 0.125, "raggedness": 0.12, "grading": 0.25, "halvings": 2, "seed": 55 }, "roughness": 0.6 }
     },
     "material_fracture_filling": { "crackle_stain": { "base": "iron_stain", "alteration_scaling": 0.8 }, "smoked_crackle": { "base": "crackle_stain", "body": { "color": [0.012, 0.011, 0.01] }, "alteration": [0.2, 0.18, 0.16], "alteration_strength": 0.6, "alteration_reach": 0.0008 } },
     "material_glaze": {

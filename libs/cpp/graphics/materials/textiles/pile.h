@@ -78,7 +78,7 @@ MEANING("Tufts across and along the rows after which the pile comes round again"
 
 inline auto material_pile::spacings() const -> metal::array<Pattern_steps, 3> {
     const float2 drawn(1.0F, 1.0F / fed());
-    const Pattern_steps dyed = dye_steps(yarn.dyeing, pitch().x, true);
+    const Pattern_steps dyed = yarn.dyeing.steps(pitch().x, true);
     return {
         {grid_steps(pitch() * repeat()),
             Pattern_steps{float2(nap.swaths.active() ? 2.0F * nap.swaths.width : 0.0F, 0.0F), float2(0.0F), nap.swaths.direction + M_PI_2_F},
@@ -156,9 +156,8 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
     const auto looped = [&](const Cut cut) { return metal::mix(tufts.looped, carving.looped, cut.inside); };
     const auto second_share = [&](const float inside) { return 1.0F - (1.0F - heather_share) * (1.0F - carving.inlaid * inside); };
     const auto spun_at = [&](const float2 at, const float lane, const float width) {
-        const float home = grid.wrapped(float2(lane, 0.0F)).x;
-        const float3 stretched = dyed_along(yarn.dyeing, yarn.color, stretches, at, width * fed(), as_type<uint>(int(home)), seed);
-        return bathed(yarn.dyeing, stretched, held.stock, at, metal::float2x2(float2(0.0F, 1.0F / fed()), float2(grid.pitch.x, 0.0F)), home, width * fed(), seed);
+        const metal::float2x2 way(float2(0.0F, 1.0F / fed()), float2(grid.pitch.x, 0.0F));
+        return yarn.dyeing(yarn.color, (stretches.inverse * at).x, held.stock, at, way, grid.wrapped(float2(lane, 0.0F)).x, width * fed(), seed);
     };
     const auto dyed = [&](const Tuft tuft, const float width) {
         const float2 draw = unit_draws(tuft.key.x, seed, 9U).xy;

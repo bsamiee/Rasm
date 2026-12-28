@@ -40,6 +40,36 @@ auto presented(const Image& image, test::metal::Render_draw draw, std::optional<
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
+TEST_CASE("The viewport intersects four crop edges with a directed half plane before flipping the image", "[gpu][present]") {
+    const auto flipped = GENERATE(0U, 1U);
+    constexpr auto side = 8UZ;
+    with_image(side, side, [&](const Image& image) {
+        const Present_uniforms settings{
+            .opacity = 0.5F, .flipped = flipped, .software_linear = 1, .sections = 0, .half_plane = {.start = {0, 0.25F}, .end = {1, 0.75F}}, .clip = {0.125F, 0.125F, 0.875F, 0.625F}, .color = {}
+        };
+        const auto uniforms = image.uniform(settings);
+        const auto input = std::views::indices(side * side) | std::views::transform([](std::size_t pixel) static {
+            constexpr auto step = 1.0F / static_cast<float>(side);
+            const auto row = pixel / side;
+            return std::array{static_cast<float>(pixel % side) * step, static_cast<float>(row) * step, 0.25F, 1.0F};
+        }) | std::ranges::to<std::vector>();
+        const auto actual = presented(image,
+            {.vertex_entry = "imaging_present_vertex",
+                .fragment_entry = "imaging_present_fragment",
+                .vertex_buffers = {{.buffer = uniforms}},
+                .fragment_buffers = {{.buffer = uniforms}},
+                .fragment_textures = {{.texture = image.plane(input, side)}}});
+        constexpr std::array first_column{8U, 1U, 1U, 3U, 5U, 8U, 8U, 8U};
+        image.each_pixel(actual, [&](NSUInteger x, NSUInteger y, const auto& pixel) {
+            const auto source_row = flipped == 0 ? y : side - 1 - y;
+            const bool visible = x >= first_column[y] && x < 7U;
+            const auto expected = input[source_row * side + x] | std::views::transform([visible](float channel) { return visible ? channel * 0.5F : 0.0F; });
+            CAPTURE(flipped, x, y);
+            CHECK_THAT(pixel, Catch::Matchers::RangeEquals(expected, test::Tolerance{1e-6}));
+        });
+    });
+}
+
 TEST_CASE("A picture shown smaller keeps the light of a line between two samples, on its feet or on its head", "[gpu][present]") {
     const auto [flipped, software] = GENERATE(table<unsigned, unsigned>({{0, 1}, {1, 0}}));
     CAPTURE(flipped, software);
