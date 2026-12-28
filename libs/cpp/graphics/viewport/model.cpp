@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -63,7 +64,7 @@ auto drawn_by(const viewport_model& model) -> std::vector<Drawn> {
     const auto planes = model.section.count;
     const auto with = [batches](viewport_batch_flags work, bool runs = true) { return batches | std::views::filter([=](const viewport_batch& batch) { return runs && (batch.work & work) != 0U; }); };
     const auto cleared = planes > 0U || with(viewport_batch_flags_faces).empty();
-    const auto nearer = model.section.camera.depth.empty == 0.0F ? scheduling_comparison_greater : scheduling_comparison_less;
+    const auto nearer = std::is_eq(model.section.camera.depth.empty <=> 0.0F) ? scheduling_comparison_greater : scheduling_comparison_less;
     constexpr std::string_view whole = "viewport_fullscreen_vertex";
     constexpr auto written = scheduling_access_written;
     constexpr auto updated = scheduling_access_updated;
