@@ -1,0 +1,70 @@
+{
+    "material_skin": {
+        "cast": { "source": "studies/evidence/masonry/cement.md, Skin at the form: a paste layer of 0.1 mm at a cast face. Leveling and burnish are estimates", "thickness": 0.0001, "leveling": 0.9, "burnish": 0.2 },
+        "trowelled": { "source": "studies/evidence/masonry/cement.md, Skin at the form: the dense layer of a dark patch, 0.1 to 0.2 mm, gone when 0.2 mm is ground off. Tint, leveling and burnish are estimates", "tint": [0.8, 0.8, 0.8], "thickness": 0.00015, "leveling": 0.95, "burnish": 0.55 },
+        "struck": {
+            "source": "studies/evidence/masonry/coats.md, Two reference surfaces: the pale lime over the sand of a plastered wall, 0.658, 0.597, 0.497 over 0.445, 0.356, 0.246. Thickness as at a cast face, leveling and burnish are estimates",
+            "tint": [1.686, 1.995, 2.498],
+            "thickness": 0.00015,
+            "leveling": 0.7,
+            "burnish": 0.1
+        },
+        "molded": { "source": "Clay pressed against a sanded mold. Estimates", "thickness": 0.0004, "leveling": 0.4 },
+        "cut": { "source": "Clay smeared behind a wire, thinner than its own grains, which it drags open. Estimates", "thickness": 6e-5, "leveling": 0.25 },
+        "bitumen": {
+            "source": "studies/evidence/masonry/ground.md, Binder and polish: a film of 6 to 10 µm in a dense mix. Color and albedo: tar without stone, 0.025, 0.025, 0.026, over an old road, 0.104, 0.084, 0.067. Leveling and burnish are estimates",
+            "tint": [0.274, 0.323, 0.405],
+            "thickness": 8e-6,
+            "leveling": 0.3,
+            "burnish": 0.7
+        }
+    },
+    "material_matrix": {
+        "lime_mortar": {
+            "source": "studies/evidence/masonry/coats.md, Two reference surfaces: bare sand plaster under lime, and its relief from 0.04 mm at 3 mm to 0.33 mm at 100 mm. cement.md, Lime, gypsum and cement coats: sand up to 3 or 4 mm. Shares, tones and hardness are estimates",
+            "body": { "color": [0.445, 0.356, 0.246], "roughness": 0.88, "ior": 1.5, "hardness": 0.25 },
+            "skin": "struck",
+            "mottle": 0.06,
+            "patch": 0.15,
+            "mottle_hurst": 0.5,
+            "pitch": 0.1,
+            "relief": 0.00033,
+            "hurst": 0.6,
+            "porosity": 0.3,
+            "sand": { "color": [0.574, 0.464, 0.324], "dark": [0.135, 0.123, 0.095], "opacity": 0.85, "size": 0.0035, "share": 0.5, "relief": 0.7, "raggedness": 0.28, "roughness": 0.75, "halvings": 3, "seed": 2 },
+            "seed": 1
+        },
+        "brushed_lime_mortar": { "base": "lime_mortar", "source": "The same mortar brushed as it stiffened. Depth is an estimate", "skin": { "thickness": 0.0 }, "recess": 0.0008 },
+        "wintered_lime_mortar": { "base": "lime_mortar", "source": "The same mortar after eighty winters took its struck skin and the lime between its sand. Depth is an estimate", "recess": 0.0005 },
+        "cement_paste": {
+            "source": "docs/metal/Surfaces.md, Diffuse albedo: construction concrete of ECOSTRESS. studies/evidence/masonry/cement.md, Faces cut after casting: sand of 0 to 3 mm. Shares, tones and hardness are estimates",
+            "body": { "color": [0.34, 0.3, 0.25], "roughness": 0.86, "ior": 1.52, "hardness": 0.35 },
+            "skin": "trowelled",
+            "mottle": 0.05,
+            "patch": 0.6,
+            "mottle_hurst": 0.5,
+            "pitch": 0.03,
+            "relief": 0.0002,
+            "hurst": 0.7,
+            "porosity": 0.18,
+            "sand": { "color": [0.48, 0.427, 0.359], "dark": [0.141, 0.128, 0.111], "opacity": 0.9, "size": 0.003, "share": 0.5, "relief": 0.6, "raggedness": 0.2, "roughness": 0.65, "halvings": 4, "seed": 12 },
+            "seed": 11
+        },
+        "washed_cement_paste": { "base": "cement_paste", "source": "studies/evidence/masonry/cement.md, Faces cut after casting: sand of 0 to 3 mm washed 0.2 mm, here past the skin of a trowelled face", "recess": 0.00045 },
+        "mastic": {
+            "source": "studies/evidence/masonry/ground.md, Color and albedo: old black road, 0.104, 0.084, 0.067. Sand, porosity and hardness are estimates",
+            "body": { "color": [0.104, 0.084, 0.067], "roughness": 0.9, "ior": 1.55, "hardness": 0.12 },
+            "skin": "bitumen",
+            "mottle": 0.08,
+            "patch": 0.4,
+            "mottle_hurst": 0.5,
+            "pitch": 0.004,
+            "relief": 0.00012,
+            "hurst": 0.7,
+            "porosity": 0.05,
+            "sand": { "color": [0.242, 0.199, 0.161], "dark": [0.083, 0.067, 0.053], "opacity": 0.85, "size": 0.0024, "share": 0.45, "relief": 0.4, "raggedness": 0.25, "roughness": 0.7, "halvings": 3, "seed": 22 },
+            "seed": 21
+        },
+        "worn_mastic": { "base": "mastic", "source": "The same mastic after wheels took its film and some of the binder between its sand. Depth is an estimate", "recess": 0.00015 }
+    }
+}

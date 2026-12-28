@@ -26,37 +26,37 @@
     },
     "material_mud": {
         "adobe": {
-            "source": "studies/evidence/masonry/cement.md, Adobe, cob and coursed mud: Munsell 10YR 6/4, shrinkage of cob with fiber 1 to 5% by volume. Crack spacing 3.6 thicknesses where the backing grips. Relief and hardness are estimates",
+            "source": "studies/evidence/masonry/cement.md, Adobe, cob and coursed mud: Munsell 10YR 6/4, shrinkage of cob with fiber 1 to 5% by volume. Crack spacing 3.6 thicknesses where the backing grips. Relief and hardness are estimates. How thick a skin the mold or the hand closed is an estimate",
             "mix": {
                 "sand": { "color": [0.52, 0.355, 0.19], "dark": [0.2, 0.13, 0.07], "opacity": 0.5, "size": 0.0022, "share": 0.3, "relief": 0.3, "raggedness": 0.2, "roughness": 0.88, "halvings": 2, "seed": 31 },
                 "body": { "color": [0.414, 0.273, 0.137], "roughness": 0.93, "ior": 1.5, "hardness": 0.12 },
                 "porosity": 0.35,
                 "relief": 0.0005,
                 "pitch": 0.03,
-                "persistence": 0.6,
-                "skin": 0.5,
+                "hurst": 0.74,
+                "skin": { "thickness": 0.0002, "leveling": 0.5 },
                 "mottle": 0.08,
                 "patch": 0.09,
-                "marbling": 0.7,
+                "mottle_hurst": 0.51,
                 "seed": 30
             },
             "fibers": "long_straw",
-            "drying": { "base": "skin", "depth": 0.03, "spacing": 0.052, "loss": 0.006, "curl": 0.0, "settling": 0.0, "irregularity": 0.85, "seed": 32 }
+            "drying": { "base": "skin", "pattern": { "network": { "spread": 0.85, "seed": 32 }, "motion": { "rise": 0.0, "tilt": 0.0 } }, "depth": 0.03, "spacing": 0.052, "loss": 0.006, "curl": 0.0 }
         },
-        "clay_mortar": { "base": "adobe", "mix": { "relief": 0.0008, "skin": 0.1, "seed": 34, "body": { "hardness": 0.1 } }, "fibers": { "strands": { "density": 0.2, "seed": 35 } }, "drying": { "depth": 0.02, "loss": 0.012, "seed": 36 } },
+        "clay_mortar": { "base": "adobe", "mix": { "relief": 0.0008, "skin": { "thickness": 0.0001, "leveling": 0.1 }, "seed": 34, "body": { "hardness": 0.1 } }, "fibers": { "strands": { "density": 0.2, "seed": 35 } }, "drying": { "pattern": { "network": { "seed": 36 } }, "depth": 0.02, "loss": 0.012 } },
         "pressed_earth": {
             "base": "adobe",
             "source": "studies/evidence/masonry/cement.md, Pressed-earth block of 102 x 254 x 356 mm, Munsell 5YR 4/4. Hardness is an estimate for 6% cement",
-            "mix": { "body": { "color": [0.211, 0.096, 0.05], "roughness": 0.88, "hardness": 0.28 }, "sand": { "color": [0.28, 0.13, 0.07], "dark": [0.1, 0.045, 0.025], "size": 0.0012, "share": 0.2 }, "relief": 0.00012, "skin": 0.85, "mottle": 0.04 },
+            "mix": { "body": { "color": [0.211, 0.096, 0.05], "roughness": 0.88, "hardness": 0.28 }, "sand": { "color": [0.28, 0.13, 0.07], "dark": [0.1, 0.045, 0.025], "size": 0.0012, "share": 0.2 }, "relief": 0.00012, "skin": { "thickness": 0.0001, "leveling": 0.85 }, "mottle": 0.04 },
             "fibers": { "strands": { "density": 0.0 } },
             "drying": { "loss": 0.0 }
         },
         "chineh": {
             "base": "adobe",
             "source": "studies/evidence/masonry/cement.md, Munsell 10YR 7/3, straw 5 to 10% by weight in Persian mud",
-            "mix": { "body": { "color": [0.538, 0.402, 0.257] }, "sand": { "color": [0.63, 0.49, 0.33], "dark": [0.26, 0.19, 0.12] }, "relief": 0.0011, "pitch": 0.08, "skin": 0.2, "seed": 37 },
+            "mix": { "body": { "color": [0.538, 0.402, 0.257] }, "sand": { "color": [0.63, 0.49, 0.33], "dark": [0.26, 0.19, 0.12] }, "relief": 0.0011, "pitch": 0.08, "skin": { "thickness": 0.0002, "leveling": 0.2 }, "seed": 37 },
             "fibers": "chopped_straw",
-            "drying": { "depth": 0.08, "spacing": 0.06, "loss": 0.012, "seed": 38 }
+            "drying": { "pattern": { "network": { "seed": 38 } }, "depth": 0.08, "spacing": 0.06, "loss": 0.012 }
         },
         "cob": {
             "base": "adobe",
@@ -67,73 +67,128 @@
                 "grit": { "color": [0.25, 0.2, 0.15], "dark": [0.1, 0.08, 0.06], "opacity": 0.9, "size": 0.02, "share": 0.06, "relief": 0.25, "raggedness": 0.25, "roughness": 0.85, "halvings": 2, "seed": 41 },
                 "relief": 0.0016,
                 "pitch": 0.06,
-                "skin": 0.1,
+                "skin": { "thickness": 0.0002, "leveling": 0.1 },
                 "seed": 40
             },
             "fibers": { "strands": { "density": 0.7, "seed": 42 } },
-            "drying": { "depth": 0.07, "spacing": 0.065, "loss": 0.01, "seed": 43 }
+            "drying": { "pattern": { "network": { "seed": 43 } }, "depth": 0.07, "spacing": 0.065, "loss": 0.01 }
         },
         "daub": {
             "base": "cob",
             "source": "Clay daub over wattle, smeared by hand. Its cracks follow the 13% by volume bare red clay shrank in studies/evidence/masonry/cement.md, Shrinkage cracks. The rest are estimates",
             "mix": { "body": { "color": [0.388, 0.278, 0.169] }, "sand": { "color": [0.47, 0.34, 0.21], "dark": [0.18, 0.13, 0.08] }, "relief": 0.0022 },
-            "drying": { "depth": 0.03, "spacing": 0.055, "loss": 0.03, "seed": 45 }
+            "drying": { "pattern": { "network": { "seed": 45 } }, "depth": 0.03, "spacing": 0.055, "loss": 0.03 }
         }
     },
-    "material_mud_wall": {
+    "material_strands": { "palm": { "source": "Fingers side by side, about 18 mm wide. An estimate", "length": 0.14, "length_spread": 0.6, "width": 0.018, "width_spread": 0.3, "depth": -0.0012, "depth_spread": 0.8, "taper": 0.5, "displaced": 0.5, "pitch": 0.0215, "wander": 0.15, "density": 0.95, "seed": 65 } },
+    "material_units": {
         "adobe": {
             "source": "studies/evidence/masonry/cement.md, Usual New Mexico brick 102 x 254 x 356 mm, 97% of production, laid in the soil of the bricks. Joint and tolerance are estimates",
-            "body": "adobe",
-            "blocks": {
-                "cell": "running",
-                "tolerance": { "shift": [0.004, 0.004], "size": [0.005, 0.004], "tilt": [0.012, 0.012], "turn": 0.008, "thickness": 0.004, "wander": 0.002, "reach": 0.06, "raggedness": 0.55, "drift": 0.006, "span": 1.5 },
-                "edge": { "chips": { "share": 0.3, "size": 0.025, "slope": 0.35, "jag": 0.3, "raggedness": 0.6, "halvings": 2 }, "width": 0.008, "depth": 0.005, "fullness": 2.0, "corner": 0.008 },
-                "size": [0.356, 0.102],
-                "joint": [0.02, 0.02],
-                "depth": 0.02,
-                "cut": [8.0, 8.0, 1.0],
-                "turns": 2,
-                "seed": 51
-            },
-            "joint": { "recess": 0.004, "fullness": 2.0, "feather": 1.0 },
-            "mortar": "clay_mortar",
-            "variety": 0.08
+            "cell": "running",
+            "tolerance": { "shift": [0.004, 0.004], "size": [0.005, 0.004], "tilt": [0.012, 0.012], "turn": 0.008, "thickness": 0.004, "wander": 0.002, "reach": 0.06, "raggedness": 0.55, "drift": 0.006, "span": 1.5 },
+            "edge": { "chips": { "share": 0.3, "size": 0.025, "slope": 0.35, "jag": 0.3, "raggedness": 0.6, "halvings": 2 }, "width": 0.008, "depth": 0.005, "fullness": 2.0, "corner": 0.008 },
+            "size": [0.356, 0.102],
+            "joint": [0.02, 0.02],
+            "depth": 0.02,
+            "cut": [8.0, 8.0, 1.0],
+            "turns": 2,
+            "seed": 51
         },
-        "mud_brick": { "base": "adobe", "source": "studies/evidence/masonry/cement.md, Mud brick at Merv, 230 to 290 mm a side and 50 to 70 mm high, Munsell 10YR 7/3", "body": "chineh", "blocks": { "size": [0.26, 0.06], "tolerance": { "size": [0.006, 0.003] }, "seed": 52 } },
+        "mud_brick": { "source": "studies/evidence/masonry/cement.md, Mud brick at Merv, 230 to 290 mm a side and 50 to 70 mm high, Munsell 10YR 7/3", "base": "adobe", "size": [0.26, 0.06], "tolerance": { "size": [0.006, 0.003] }, "seed": 52 },
         "pressed_blocks": {
-            "base": "adobe",
             "source": "studies/evidence/masonry/cement.md, Pressed-earth block 102 x 254 x 356 mm. The thin joint and square arris follow from the press and are estimates",
-            "body": "pressed_earth",
-            "blocks": {
-                "tolerance": { "shift": [0.001, 0.001], "size": [0.001, 0.001], "tilt": [0.003, 0.003], "turn": 0.002, "thickness": 0.001, "wander": 0.0004, "drift": 0.0015 },
-                "edge": { "chips": { "share": 0.1, "size": 0.008, "slope": 0.3, "jag": 0.2, "raggedness": 0.55, "halvings": 2 }, "width": 0.002, "depth": 0.0012, "corner": 0.002 },
-                "joint": [0.01, 0.01],
-                "seed": 53
-            },
-            "joint": { "recess": 0.002 },
-            "mortar": "pressed_earth",
-            "variety": 0.04
-        },
-        "cob": {
-            "source": "studies/evidence/masonry/cement.md, Lift laid in a day 150 to 900 mm, about 450 mm. The spade that pares the face is an estimate",
-            "body": "cob",
-            "courses": { "height": 0.45, "variation": 0.35, "slump": 0.03, "reach": 0.5, "tone": 0.05, "bleed": -0.05, "depth": 0.03, "seam": 0.004, "seed": 61 },
-            "paring": { "marks": "trowel_edge", "pass": [0.28, 0.18], "overlap": 0.25, "direction": -1.5708, "swing": 0.35, "bow": 0.5, "feather": 0.02, "bead": 0.0012, "load": 0.4, "stipple": [0.12, 0.09], "relief": 0.0025, "persistence": 0.5, "seed": 62 }
-        },
-        "chineh": {
-            "base": "cob",
-            "source": "studies/evidence/masonry/cement.md, Chineh course of 460 to 610 mm",
-            "body": "chineh",
-            "courses": { "height": 0.55, "variation": 0.12, "slump": 0.012, "reach": 0.9, "tone": 0.04, "seam": 0.012, "seed": 63 },
-            "paring": { "pass": [0.45, 0.2], "direction": 0.0, "swing": 0.5, "bead": 0.0008, "stipple": [0.2, 0.12], "relief": 0.002, "seed": 64 }
-        },
-        "daub": {
-            "body": "daub",
-            "source": "Smeared by hand in one coat between the posts. Passes a palm wide are an estimate",
-            "paring": { "marks": "palm", "pass": [0.22, 0.09], "overlap": 0.35, "swing": 1.2, "bow": 4.0, "feather": 0.015, "bead": 0.0009, "load": 0.35, "stipple": [0.05, 0.035], "relief": 0.0012, "persistence": 0.55, "seed": 66 }
+            "base": "adobe",
+            "tolerance": { "shift": [0.001, 0.001], "size": [0.001, 0.001], "tilt": [0.003, 0.003], "turn": 0.002, "thickness": 0.001, "wander": 0.0004, "drift": 0.0015 },
+            "edge": { "chips": { "share": 0.1, "size": 0.008, "slope": 0.3, "jag": 0.2, "raggedness": 0.55, "halvings": 2 }, "width": 0.002, "depth": 0.0012, "corner": 0.002 },
+            "joint": [0.01, 0.01],
+            "seed": 53
         }
     },
-    "material_strands": {
-        "palm": { "source": "Fingers side by side, about 18 mm wide. An estimate", "length": 0.14, "length_spread": 0.6, "width": 0.018, "width_spread": 0.3, "depth": -0.0012, "depth_spread": 0.8, "orientation_spread": 0.08, "density": 0.9, "density_spread": 0.4, "taper": 0.5, "displaced": 0.5, "seed": 65 }
+    "material_lifts": {
+        "cob": { "source": "studies/evidence/masonry/cement.md, Lift laid in a day 150 to 900 mm, about 450 mm", "height": 0.45, "variation": 0.35, "slump": 0.03, "reach": 0.5, "tone": 0.05, "bleed": -0.05, "depth": 0.03, "seam": 0.004, "seed": 61 },
+        "chineh": { "base": "cob", "source": "studies/evidence/masonry/cement.md, Chineh course of 460 to 610 mm", "height": 0.55, "variation": 0.12, "slump": 0.012, "reach": 0.9, "tone": 0.04, "seam": 0.012, "seed": 63 }
+    },
+    "material_application": {
+        "pared": {
+            "source": "Cuts of a spade that pares a cob face downward. An estimate",
+            "marks": "trowel_edge",
+            "pass": [0.28, 0.18],
+            "overlap": 0.25,
+            "direction": -1.5708,
+            "swing": 0.35,
+            "bow": 0.5,
+            "feather": 0.02,
+            "bead": 0.0012,
+            "load": 0.4,
+            "stipple": [0.12, 0.09],
+            "relief": 0.0025,
+            "persistence": 0.5,
+            "seed": 62
+        },
+        "patted": { "base": "pared", "source": "A course of chineh patted level by hand. An estimate", "pass": [0.45, 0.2], "direction": 0.0, "swing": 0.5, "bead": 0.0008, "stipple": [0.2, 0.12], "relief": 0.002, "seed": 64 },
+        "smeared": { "source": "Passes a palm wide over daub. An estimate", "marks": "palm", "pass": [0.22, 0.09], "overlap": 0.35, "swing": 1.2, "bow": 4.0, "feather": 0.015, "bead": 0.0009, "load": 0.35, "stipple": [0.05, 0.035], "relief": 0.0012, "persistence": 0.55, "seed": 66 }
+    },
+    "chains": {
+        "adobe_wall": {
+            "source": "studies/evidence/masonry/cement.md, Usual New Mexico brick 102 x 254 x 356 mm, 97% of production, laid in the soil of the bricks. Joint and tolerance are estimates",
+            "width": 2.0,
+            "synonyms": ["adobe brick wall", "kheshti wall"],
+            "stages": [
+                { "stage": "material_units", "base": "adobe" },
+                { "stage": "material_mud", "base": "adobe" },
+                { "stage": "material_shade_variation", "shades": [{ "name": "blocks", "tint": [1.0, 1.0, 1.0], "spread": [0.08, 0.08, 0.08] }], "seed": 71 },
+                { "stage": "material_joint_filler", "share": 1.0, "section": { "recess": 0.004, "fullness": 2.0, "feather": 1.0 }, "with": [{ "stage": "material_mud", "base": "clay_mortar" }] }
+            ]
+        },
+        "mud_brick_wall": {
+            "source": "studies/evidence/masonry/cement.md, Mud brick at Merv, 230 to 290 mm a side and 50 to 70 mm high, Munsell 10YR 7/3",
+            "width": 1.5,
+            "synonyms": ["khesht", "sun-dried brick"],
+            "stages": [
+                { "stage": "material_units", "base": "mud_brick" },
+                { "stage": "material_mud", "base": "chineh" },
+                { "stage": "material_shade_variation", "shades": [{ "name": "blocks", "tint": [1.0, 1.0, 1.0], "spread": [0.08, 0.08, 0.08] }], "seed": 72 },
+                { "stage": "material_joint_filler", "share": 1.0, "section": { "recess": 0.004, "fullness": 2.0, "feather": 1.0 }, "with": [{ "stage": "material_mud", "base": "clay_mortar" }] }
+            ]
+        },
+        "pressed_block_wall": {
+            "source": "studies/evidence/masonry/cement.md, Pressed-earth block 102 x 254 x 356 mm. The thin joint and square arris follow from the press and are estimates",
+            "width": 2.0,
+            "synonyms": ["compressed earth block", "CEB"],
+            "stages": [
+                { "stage": "material_units", "base": "pressed_blocks" },
+                { "stage": "material_mud", "base": "pressed_earth" },
+                { "stage": "material_shade_variation", "shades": [{ "name": "blocks", "tint": [1.0, 1.0, 1.0], "spread": [0.04, 0.04, 0.04] }], "seed": 73 },
+                { "stage": "material_joint_filler", "share": 1.0, "section": { "recess": 0.002, "fullness": 2.0, "feather": 1.0 }, "with": [{ "stage": "material_mud", "base": "pressed_earth" }] }
+            ]
+        },
+        "cob_wall": {
+            "source": "studies/evidence/masonry/cement.md, Lift laid in a day 150 to 900 mm, about 450 mm. The spade that pares the face is an estimate",
+            "width": 2.0,
+            "stages": [
+                { "stage": "material_mud", "base": "cob" },
+                { "stage": "material_lifts", "base": "cob" },
+                { "stage": "material_application", "base": "pared" }
+            ]
+        },
+        "chineh_wall": {
+            "source": "studies/evidence/masonry/cement.md, Chineh course of 460 to 610 mm",
+            "width": 3.0,
+            "synonyms": ["chineh", "pakhsa", "coursed mud"],
+            "stages": [
+                { "stage": "material_mud", "base": "chineh" },
+                { "stage": "material_lifts", "base": "chineh" },
+                { "stage": "material_application", "base": "patted" }
+            ]
+        },
+        "daub_wall": {
+            "source": "Smeared by hand in one coat between the posts. Passes a palm wide are an estimate",
+            "width": 1.5,
+            "synonyms": ["wattle and daub"],
+            "stages": [
+                { "stage": "material_mud", "base": "daub" },
+                { "stage": "material_application", "base": "smeared" }
+            ]
+        }
     }
 }

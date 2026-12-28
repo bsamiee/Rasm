@@ -14,6 +14,7 @@
 #include "graphics/materials/composition.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/relief.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
@@ -92,7 +93,7 @@ static inline auto plaster_support(const Surface_state ground, const Dual<2> are
             const float2 heading = bearing(tool.direction);
             const metal::float3x3 travel(float3(heading.x, -heading.y, 0.0F), float3(heading.y, heading.x, 0.0F), float3(0.0F, 0.0F, 1.0F));
             const float grain = mix.coarsest();
-            return ruggedness(travel * split.stock, float3(metal::max(grain, tool.pass[0]), grain, grain), mix.persistence, branch(mix.seed, 3U)) * saturate(thrown.height / peak) * tear;
+            return rough(travel * split.stock, float3(metal::max(grain, tool.pass[0]), grain, grain), mix.hurst, branch(mix.seed, 3U)) * saturate(thrown.height / peak) * tear;
         };
         const Application_sample hand = tool.laid(split.stock, 0.0F, tear * peak > 0.0F ? dragged() : Dual<2>(), ground.period);
         const float level = peak - struck;

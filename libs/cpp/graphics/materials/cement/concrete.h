@@ -143,6 +143,7 @@ typedef struct ROLE(substance, 1.5F) material_concrete {
 
 #include "graphics/materials/aggregates/matrix.h"
 #include "graphics/materials/structure/relief.h"
+#include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
@@ -200,7 +201,7 @@ inline auto material_paste::formed(const Surface_state held) const -> Particle_b
         return (clump + fines * brownian) * metal::rsqrt(1.0F + brownian * brownian);
     };
     const Dual<2> speck = flour + relief > 0.0F ? granulated() : Dual<2>();
-    const float3 tone = metal::mix(float3(cement.solved().color), float3(shade), share) * (uneven(speck)(flour) * clouds.uneven(2)(mottling * share));
+    const float3 tone = metal::mix(float3(cement.solved().color), float3(shade), share) * (uneven(speck, flour).value * clouds.uneven(2)(mottling * share));
     const auto skin = with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(
         recolored(cement.surface(), metal::mix(tone, metal::sqrt(tone), bleached * milk)), metal::saturate(cement.roughness * (1.0F - densified * share) + powdered * milk), porous);
     return {held.with<&Surface_state::surface, &Surface_state::constituent>(skin, 0U), speck * relief};
@@ -381,11 +382,11 @@ inline auto material_dressing::over(const Particle_bed bed, const metal_surface_
             return exp(-abs(held.edge) / reach) * (1.0F + leverage) * tearing;
         };
         const Dual<2> pry = tearing * reach > 0.0F && metal::isfinite(held.bed.value) ? stripped() : Dual<2>();
-        return exceeding(fracture + pry, -normal_quantile(share));
+        return positive_share(fracture + pry + normal_quantile(share));
     };
     const Dual<2> bare = share > 0.0F && share < 1.0F && patch > 0.0F ? detached() : Dual<2>(share);
     const Dual<2> clearance = level - held.height;
-    const Dual<2> reached = cutting ? bare * (clearance.variance > 0.0F ? exceeding(-clearance, 0.0F) : coverage(clearance)) : bare;
+    const Dual<2> reached = cutting ? bare * (clearance.variance > 0.0F ? positive_share(-clearance) : coverage(clearance)) : bare;
     const auto dressed_height = [&](const Dual<2>& top) {
         const Dual<2> gap = level - top;
         const auto struck = [&] {

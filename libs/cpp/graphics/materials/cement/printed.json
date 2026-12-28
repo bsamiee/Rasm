@@ -2,7 +2,7 @@
     "material_printed_wall": {
         "walled": {
             "source": "studies/evidence/masonry/cement.md, Bead of 19.1 mm as on ICON walls. How far a bead stands out, its seam, its tone, hardness and pores are estimates",
-            "paste": { "body": { "color": [0.77, 0.768, 0.71], "roughness": 0.8, "ior": 1.52, "hardness": 0.45 }, "speckle": 0.05, "pitch": 0.0008, "relief": 5e-5, "persistence": 0.55, "mottle": 0.045, "patch": 0.6, "marbling": 0.7, "porosity": 0.14, "seed": 1 },
+            "paste": { "body": { "color": [0.77, 0.768, 0.71], "roughness": 0.8, "ior": 1.52, "hardness": 0.45 }, "speckle": 0.05, "pitch": 0.0008, "relief": 5e-5, "hurst": 0.86, "mottle": 0.045, "patch": 0.6, "mottle_hurst": 0.51, "porosity": 0.14, "seed": 1 },
             "beads": { "height": 0.0191, "slump": 0.0012, "reach": 0.18, "tone": 0.03, "seam": 0.004, "seed": 2 },
             "bulge": 0.005,
             "fullness": 2.4,

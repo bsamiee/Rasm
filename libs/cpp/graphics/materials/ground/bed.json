@@ -32,7 +32,7 @@
     },
     "material_bed": {
         "river_pebbles": {
-            "fines": { "body": { "color": [0.24, 0.185, 0.125], "roughness": 0.92, "ior": 1.5 }, "pitch": 0.003, "relief": 0.0005, "persistence": 0.6, "speckle": 0.2, "mottle": 0.1, "patch": 0.3, "porosity": 0.4, "marbling": 0.707, "seed": 1 },
+            "fines": { "body": { "color": [0.24, 0.185, 0.125], "roughness": 0.92, "ior": 1.5 }, "pitch": 0.003, "relief": 0.0005, "hurst": 0.74, "speckle": 0.2, "mottle": 0.1, "patch": 0.3, "porosity": 0.4, "mottle_hurst": 0.5, "seed": 1 },
             "stones": {
                 "aggregate": {
                     "packing": {
@@ -75,7 +75,7 @@
             "source": "studies/evidence/masonry/ground.md [01]: flat stones of a stream dip 35 degrees upstream, 18 to 38. How flat and how well aligned they lie is a choice, not a measurement"
         },
         "crushed_stone": {
-            "fines": { "body": { "color": [0.17, 0.145, 0.125], "roughness": 0.92, "ior": 1.5 }, "pitch": 0.002, "relief": 0.0004, "persistence": 0.6, "speckle": 0.2, "porosity": 0.4, "seed": 3 },
+            "fines": { "body": { "color": [0.17, 0.145, 0.125], "roughness": 0.92, "ior": 1.5 }, "pitch": 0.002, "relief": 0.0004, "hurst": 0.74, "speckle": 0.2, "porosity": 0.4, "seed": 3 },
             "stones": {
                 "aggregate": {
                     "packing": {
@@ -111,7 +111,7 @@
             "source": "studies/evidence/masonry/ground.md [03]: stones of 22 mm are 0.41 as thick as broad"
         },
         "scree": {
-            "fines": { "body": { "color": [0.31, 0.15, 0.08], "roughness": 0.92, "ior": 1.5 }, "pitch": 0.006, "relief": 0.0012, "persistence": 0.62, "speckle": 0.12, "mottle": 0.1, "patch": 0.3, "porosity": 0.38, "marbling": 0.707, "seed": 5 },
+            "fines": { "body": { "color": [0.31, 0.15, 0.08], "roughness": 0.92, "ior": 1.5 }, "pitch": 0.006, "relief": 0.0012, "hurst": 0.69, "speckle": 0.12, "mottle": 0.1, "patch": 0.3, "porosity": 0.38, "mottle_hurst": 0.5, "seed": 5 },
             "stones": {
                 "aggregate": {
                     "packing": {
@@ -145,7 +145,7 @@
             "terrain": { "swell": { "amplitude": 0.0099, "wavelength": 0.7, "hurst": 0.7, "ductility": 0.9 }, "strength": "loose_gravel" }
         },
         "compacted_gravel": {
-            "fines": { "body": { "color": [0.2, 0.165, 0.13], "roughness": 0.92, "ior": 1.5 }, "pitch": 0.003, "relief": 0.0004, "persistence": 0.55, "speckle": 0.12, "mottle": 0.08, "patch": 0.4, "porosity": 0.22, "marbling": 0.707, "seed": 41 },
+            "fines": { "body": { "color": [0.2, 0.165, 0.13], "roughness": 0.92, "ior": 1.5 }, "pitch": 0.003, "relief": 0.0004, "hurst": 0.86, "speckle": 0.12, "mottle": 0.08, "patch": 0.4, "porosity": 0.22, "mottle_hurst": 0.5, "seed": 41 },
             "stones": {
                 "aggregate": {
                     "packing": {
@@ -181,7 +181,7 @@
             "terrain": { "swell": { "amplitude": 0.002, "wavelength": 0.6, "hurst": 0.7, "ductility": 1.0 }, "strength": "compacted_gravel" }
         },
         "chippings": {
-            "fines": { "body": { "color": [0.24, 0.155, 0.09], "roughness": 0.92, "ior": 1.5 }, "pitch": 0.003, "relief": 0.0005, "persistence": 0.55, "speckle": 0.12, "mottle": 0.08, "patch": 0.4, "porosity": 0.4, "marbling": 0.707, "seed": 43 },
+            "fines": { "body": { "color": [0.24, 0.155, 0.09], "roughness": 0.92, "ior": 1.5 }, "pitch": 0.003, "relief": 0.0005, "hurst": 0.86, "speckle": 0.12, "mottle": 0.08, "patch": 0.4, "porosity": 0.4, "mottle_hurst": 0.5, "seed": 43 },
             "stones": {
                 "aggregate": {
                     "packing": {
@@ -215,7 +215,7 @@
             "terrain": { "swell": { "amplitude": 0.004, "wavelength": 0.5, "hurst": 0.7, "ductility": 0.9 }, "strength": "loose_gravel" }
         },
         "shingle": {
-            "fines": { "body": { "color": [0.24, 0.185, 0.125], "roughness": 0.92, "ior": 1.5 }, "pitch": 0.003, "relief": 0.0005, "persistence": 0.6, "speckle": 0.2, "mottle": 0.1, "patch": 0.3, "porosity": 0.4, "marbling": 0.707, "seed": 1 },
+            "fines": { "body": { "color": [0.24, 0.185, 0.125], "roughness": 0.92, "ior": 1.5 }, "pitch": 0.003, "relief": 0.0005, "hurst": 0.74, "speckle": 0.2, "mottle": 0.1, "patch": 0.3, "porosity": 0.4, "mottle_hurst": 0.5, "seed": 1 },
             "stones": {
                 "aggregate": {
                     "packing": {
@@ -252,24 +252,24 @@
             "terrain": { "swell": { "amplitude": 0.0061, "wavelength": 0.6, "hurst": 0.7, "ductility": 1.0 }, "strength": "loose_gravel" }
         },
         "regolith": {
-            "fines": { "body": { "color": [0.215, 0.195, 0.17], "roughness": 0.92, "ior": 1.5 }, "pitch": 0.0016, "relief": 0.00018, "persistence": 0.55, "speckle": 0.14, "mottle": 0.1, "patch": 0.25, "porosity": 0.45, "marbling": 0.707, "seed": 48 },
+            "fines": { "body": { "color": [0.215, 0.195, 0.17], "roughness": 0.92, "ior": 1.5 }, "pitch": 0.0016, "relief": 0.00018, "hurst": 0.86, "speckle": 0.14, "mottle": 0.1, "patch": 0.25, "porosity": 0.45, "mottle_hurst": 0.5, "seed": 48 },
             "stones": { "aggregate": { "base": "sand", "packing": { "volume": 0.12, "seed": 49 }, "parts": [{ "name": "basalt", "kind": "basalt", "share": 1.0 }] }, "exposure": { "cut": 0.0008, "recess": 0.0003 }, "roughness": 0.9, "dusting": 0.3 },
             "terrain": { "swell": { "amplitude": 0.002, "wavelength": 0.2, "hurst": 0.75, "ductility": 1.0 }, "strength": "dry_sand" }
         },
         "sandstone": {
-            "fines": { "body": { "color": [0.64, 0.38, 0.19], "roughness": 0.92, "ior": 1.5 }, "pitch": 0.006, "relief": 0.0006, "persistence": 0.56, "speckle": 0.06, "mottle": 0.08, "patch": 0.5, "porosity": 0.2, "marbling": 0.707, "seed": 51 },
+            "fines": { "body": { "color": [0.64, 0.38, 0.19], "roughness": 0.92, "ior": 1.5 }, "pitch": 0.006, "relief": 0.0006, "hurst": 0.84, "speckle": 0.06, "mottle": 0.08, "patch": 0.5, "porosity": 0.2, "mottle_hurst": 0.5, "seed": 51 },
             "terrain": { "swell": { "amplitude": 0.005, "wavelength": 0.4, "hurst": 0.75, "ductility": 0.3 } }
         },
         "ironstone": {
-            "fines": { "body": { "color": [0.24, 0.13, 0.075], "roughness": 0.92, "ior": 1.5 }, "pitch": 0.012, "relief": 0.0007, "persistence": 0.56, "speckle": 0.1, "mottle": 0.18, "patch": 0.35, "porosity": 0.12, "marbling": 0.707, "seed": 52 },
+            "fines": { "body": { "color": [0.24, 0.13, 0.075], "roughness": 0.92, "ior": 1.5 }, "pitch": 0.012, "relief": 0.0007, "hurst": 0.84, "speckle": 0.1, "mottle": 0.18, "patch": 0.35, "porosity": 0.12, "mottle_hurst": 0.5, "seed": 52 },
             "terrain": { "swell": { "amplitude": 0.033, "wavelength": 1.1, "hurst": 0.72, "ductility": 0.25 } }
         },
         "basalt": {
-            "fines": { "body": { "color": [0.12, 0.12, 0.115], "roughness": 0.92, "ior": 1.5 }, "pitch": 0.006, "relief": 0.0005, "persistence": 0.56, "speckle": 0.12, "mottle": 0.12, "patch": 0.3, "porosity": 0.05, "marbling": 0.707, "seed": 53 },
+            "fines": { "body": { "color": [0.12, 0.12, 0.115], "roughness": 0.92, "ior": 1.5 }, "pitch": 0.006, "relief": 0.0005, "hurst": 0.84, "speckle": 0.12, "mottle": 0.12, "patch": 0.3, "porosity": 0.05, "mottle_hurst": 0.5, "seed": 53 },
             "terrain": { "swell": { "amplitude": 0.029, "wavelength": 1.4, "hurst": 0.75, "ductility": 0.25 } }
         },
         "cliff": {
-            "fines": { "body": { "color": [0.36, 0.29, 0.22], "roughness": 0.92, "ior": 1.5 }, "pitch": 0.25, "relief": 0.006, "persistence": 0.58, "speckle": 0.08, "mottle": 0.05, "patch": 3.0, "porosity": 0.18, "marbling": 0.707, "seed": 54 },
+            "fines": { "body": { "color": [0.36, 0.29, 0.22], "roughness": 0.92, "ior": 1.5 }, "pitch": 0.25, "relief": 0.006, "hurst": 0.79, "speckle": 0.08, "mottle": 0.05, "patch": 3.0, "porosity": 0.18, "mottle_hurst": 0.5, "seed": 54 },
             "stones": {
                 "aggregate": {
                     "packing": {
@@ -299,14 +299,14 @@
             "terrain": { "swell": { "amplitude": 0.39, "wavelength": 7.0, "hurst": 0.72, "ductility": 0.45 } }
         },
         "rippled_sand": {
-            "fines": { "body": { "color": [0.285, 0.212, 0.155], "roughness": 0.92, "ior": 1.5 }, "pitch": 0.0009, "relief": 8e-5, "persistence": 0.6, "speckle": 0.12, "mottle": 0.03, "patch": 0.5, "porosity": 0.4, "marbling": 0.707, "seed": 8 },
+            "fines": { "body": { "color": [0.285, 0.212, 0.155], "roughness": 0.92, "ior": 1.5 }, "pitch": 0.0009, "relief": 8e-5, "hurst": 0.74, "speckle": 0.12, "mottle": 0.03, "patch": 0.5, "porosity": 0.4, "mottle_hurst": 0.5, "seed": 8 },
             "terrain": { "swell": { "amplitude": 0.0029, "wavelength": 0.9, "hurst": 0.8, "ductility": 1.0 }, "crests": [{ "base": "wind_ripples", "steepness": 0.04, "direction": 1.5708 }], "strength": "dry_sand" },
             "stones": "sand",
             "source": "studies/evidence/masonry/ground.md [01]: ripples of 0.12 mm sand 60 to 135 mm apart and 0.04 of that high",
             "loose": 0.05
         },
         "trodden_sand": {
-            "fines": { "body": { "color": [0.32, 0.205, 0.115], "roughness": 0.92, "ior": 1.5 }, "pitch": 0.0009, "relief": 8e-5, "persistence": 0.6, "speckle": 0.12, "mottle": 0.03, "patch": 0.5, "porosity": 0.4, "marbling": 0.707, "seed": 11 },
+            "fines": { "body": { "color": [0.32, 0.205, 0.115], "roughness": 0.92, "ior": 1.5 }, "pitch": 0.0009, "relief": 8e-5, "hurst": 0.74, "speckle": 0.12, "mottle": 0.03, "patch": 0.5, "porosity": 0.4, "mottle_hurst": 0.5, "seed": 11 },
             "terrain": {
                 "swell": { "amplitude": 0.0059, "wavelength": 0.5, "hurst": 0.8, "ductility": 1.0 },
                 "crests": [{ "base": "wind_ripples", "wavelength": 0.075, "steepness": 0.04, "direction": 1.2, "sorting": 0.06, "seed": 9 }],
@@ -336,7 +336,7 @@
         },
         "rained_sand": {
             "base": "rippled_sand",
-            "fines": { "body": { "color": [0.3, 0.235, 0.2] }, "pitch": 0.012, "relief": 0.0009, "persistence": 0.55, "mottle": 0.18, "patch": 0.05, "seed": 47 },
+            "fines": { "body": { "color": [0.3, 0.235, 0.2] }, "pitch": 0.012, "relief": 0.0009, "hurst": 0.86, "mottle": 0.18, "patch": 0.05, "seed": 47 },
             "terrain": { "swell": { "amplitude": 0.002, "wavelength": 0.5, "hurst": 0.8 }, "crests": [{ "base": "wind_ripples", "wavelength": 0.045, "steepness": 0.04, "direction": 1.5708, "run": 5.0, "spread": 0.3, "sorting": -0.1 }], "strength": "damp_sand" },
             "loose": 0.0
         },
@@ -360,7 +360,7 @@
             "source": "studies/evidence/masonry/ground.md [01]: wave ripples under short waves, 0.17 of their wavelength high and alike on both flanks. Color of coastal quartz sand 87P706"
         },
         "raked_gravel": {
-            "fines": { "body": { "color": [0.4, 0.38, 0.34], "roughness": 0.92, "ior": 1.5 }, "pitch": 0.002, "relief": 0.0003, "persistence": 0.6, "speckle": 0.1, "mottle": 0.03, "patch": 0.5, "porosity": 0.4, "marbling": 0.707, "seed": 66 },
+            "fines": { "body": { "color": [0.4, 0.38, 0.34], "roughness": 0.92, "ior": 1.5 }, "pitch": 0.002, "relief": 0.0003, "hurst": 0.74, "speckle": 0.1, "mottle": 0.03, "patch": 0.5, "porosity": 0.4, "mottle_hurst": 0.5, "seed": 66 },
             "terrain": { "swell": { "amplitude": 0.00098, "wavelength": 0.8, "hurst": 0.8, "ductility": 1.0 }, "crests": [{ "base": "raked_gravel", "wavelength": 0.063, "direction": 1.5708, "repose": 0.6458, "seed": 67 }], "strength": "loose_gravel" },
             "stones": {
                 "aggregate": {
@@ -395,7 +395,7 @@
             "loose": 0.04
         },
         "desert_pavement": {
-            "fines": { "body": { "color": [0.536, 0.402, 0.259], "roughness": 0.94, "ior": 1.5 }, "pitch": 0.002, "relief": 0.0002, "persistence": 0.6, "speckle": 0.06, "mottle": 0.06, "patch": 0.4, "porosity": 0.42, "marbling": 0.707, "seed": 69 },
+            "fines": { "body": { "color": [0.536, 0.402, 0.259], "roughness": 0.94, "ior": 1.5 }, "pitch": 0.002, "relief": 0.0002, "hurst": 0.74, "speckle": 0.06, "mottle": 0.06, "patch": 0.4, "porosity": 0.42, "mottle_hurst": 0.5, "seed": 69 },
             "terrain": { "swell": { "amplitude": 0.002, "wavelength": 0.5, "hurst": 0.75, "ductility": 1.0 }, "strength": "dry_clay" },
             "stones": {
                 "aggregate": {
@@ -431,7 +431,7 @@
             "source": "studies/evidence/masonry/ground.md [02]: common mosaic on Cima basalt, stones of 22 mm covering 87 percent and set in the top 10 mm of a pale vesicular layer"
         },
         "railway_ballast": {
-            "fines": { "body": { "color": [0.11, 0.095, 0.08], "roughness": 0.92, "ior": 1.5 }, "pitch": 0.004, "relief": 0.0008, "persistence": 0.6, "speckle": 0.15, "porosity": 0.44, "seed": 71 },
+            "fines": { "body": { "color": [0.11, 0.095, 0.08], "roughness": 0.92, "ior": 1.5 }, "pitch": 0.004, "relief": 0.0008, "hurst": 0.74, "speckle": 0.15, "porosity": 0.44, "seed": 71 },
             "terrain": { "swell": { "amplitude": 0.0099, "wavelength": 0.6, "hurst": 0.7, "ductility": 0.9 }, "strength": "loose_gravel" },
             "stones": {
                 "aggregate": {
@@ -464,7 +464,7 @@
             "source": "studies/evidence/masonry/ground.md [03]: ballast 31.5/50 class A, with 44 percent air between the stones"
         },
         "hoggin": {
-            "fines": { "body": { "color": [0.329, 0.186, 0.07], "roughness": 0.93, "ior": 1.5 }, "pitch": 0.002, "relief": 0.0003, "persistence": 0.6, "speckle": 0.12, "mottle": 0.1, "patch": 0.5, "porosity": 0.25, "marbling": 0.707, "seed": 73 },
+            "fines": { "body": { "color": [0.329, 0.186, 0.07], "roughness": 0.93, "ior": 1.5 }, "pitch": 0.002, "relief": 0.0003, "hurst": 0.74, "speckle": 0.12, "mottle": 0.1, "patch": 0.5, "porosity": 0.25, "mottle_hurst": 0.5, "seed": 73 },
             "terrain": { "swell": { "amplitude": 0.002, "wavelength": 0.7, "hurst": 0.75, "ductility": 1.0 }, "strength": "compacted_gravel" },
             "stones": {
                 "aggregate": {
@@ -500,7 +500,7 @@
             "source": "studies/evidence/masonry/ground.md [03]: stones to 20 mm in 5 to 20 percent of clay"
         },
         "resin_bound_gravel": {
-            "fines": { "body": { "color": [0.3, 0.235, 0.15], "roughness": 0.4, "ior": 1.52 }, "pitch": 0.001, "relief": 0.0001, "persistence": 0.6, "porosity": 0.27, "seed": 75 },
+            "fines": { "body": { "color": [0.3, 0.235, 0.15], "roughness": 0.4, "ior": 1.52 }, "pitch": 0.001, "relief": 0.0001, "hurst": 0.74, "porosity": 0.27, "seed": 75 },
             "terrain": { "swell": { "amplitude": 0.00051, "wavelength": 0.6, "hurst": 0.7, "ductility": 1.0 }, "strength": "asphalt" },
             "stones": {
                 "aggregate": {
@@ -535,7 +535,7 @@
             "source": "studies/evidence/masonry/ground.md [03]: 2 to 5 mm stone at a solid share of 0.63 with 0.27 air, coated by about 80 um of resin"
         },
         "dried_mud": {
-            "fines": { "body": { "color": [0.68, 0.44, 0.25], "roughness": 0.94, "ior": 1.5 }, "pitch": 0.006, "relief": 0.0003, "persistence": 0.6, "speckle": 0.03, "mottle": 0.05, "patch": 0.15, "porosity": 0.45, "marbling": 0.707, "seed": 1 },
+            "fines": { "body": { "color": [0.68, 0.44, 0.25], "roughness": 0.94, "ior": 1.5 }, "pitch": 0.006, "relief": 0.0003, "hurst": 0.74, "speckle": 0.03, "mottle": 0.05, "patch": 0.15, "porosity": 0.45, "mottle_hurst": 0.5, "seed": 1 },
             "terrain": { "swell": { "amplitude": 0.002, "wavelength": 0.7, "hurst": 0.75, "ductility": 1.0 }, "strength": "clay" },
             "evaporation": 0.08,
             "capillary": 0.005,
@@ -543,7 +543,7 @@
             "skin": "skin"
         },
         "playa": {
-            "fines": { "body": { "color": [0.255, 0.185, 0.135], "roughness": 0.94, "ior": 1.5 }, "pitch": 0.002, "relief": 0.0003, "persistence": 0.65, "speckle": 0.1, "mottle": 0.08, "patch": 0.12, "porosity": 0.42, "marbling": 0.707, "seed": 4 },
+            "fines": { "body": { "color": [0.255, 0.185, 0.135], "roughness": 0.94, "ior": 1.5 }, "pitch": 0.002, "relief": 0.0003, "hurst": 0.62, "speckle": 0.1, "mottle": 0.08, "patch": 0.12, "porosity": 0.42, "mottle_hurst": 0.5, "seed": 4 },
             "terrain": { "swell": { "amplitude": 0.0025, "wavelength": 0.4, "hurst": 0.75, "ductility": 1.0 }, "strength": "clay" },
             "stones": {
                 "aggregate": {
@@ -579,7 +579,7 @@
             "layer": { "base": "lake_bed", "pattern": { "filling": { "body": { "color": [0.13, 0.09, 0.06] }, "open": 0.6 } }, "depth": 0.0145, "loss": 0.024 }
         },
         "drying_clay": {
-            "fines": { "body": { "color": [0.1, 0.064, 0.042], "roughness": 0.94, "ior": 1.5 }, "pitch": 0.004, "relief": 0.0003, "persistence": 0.6, "speckle": 0.06, "mottle": 0.1, "patch": 0.2, "moisture": 0.6, "porosity": 0.45, "marbling": 0.707, "seed": 8 },
+            "fines": { "body": { "color": [0.1, 0.064, 0.042], "roughness": 0.94, "ior": 1.5 }, "pitch": 0.004, "relief": 0.0003, "hurst": 0.74, "speckle": 0.06, "mottle": 0.1, "patch": 0.2, "moisture": 0.6, "porosity": 0.45, "mottle_hurst": 0.5, "seed": 8 },
             "terrain": { "swell": { "amplitude": 0.002, "wavelength": 0.35, "hurst": 0.75, "ductility": 1.0 }, "strength": "clay" },
             "crust": { "tint": [4.2, 4.8, 5.2], "thickness": 0.0012, "loss": { "share": 0.95, "size": [0.07, 0.07], "raggedness": 0.45, "seed": 9 } },
             "layer": { "base": "mud", "pattern": { "network": { "seed": 10 }, "motion": { "rise": 0.000897, "tilt": 0.00558 }, "filling": { "body": { "color": [0.018, 0.012, 0.008] }, "open": 0.6 } }, "depth": 0.013, "loss": 0.028, "curl": 0.75, "cycles": 10.0 },
@@ -587,7 +587,7 @@
             "dried": 0.75
         },
         "laterite": {
-            "fines": { "body": { "color": [0.2, 0.088, 0.048], "roughness": 0.94, "ior": 1.5 }, "pitch": 0.012, "relief": 0.0016, "persistence": 0.62, "speckle": 0.08, "mottle": 0.1, "patch": 0.4, "porosity": 0.42, "marbling": 0.707, "seed": 12 },
+            "fines": { "body": { "color": [0.2, 0.088, 0.048], "roughness": 0.94, "ior": 1.5 }, "pitch": 0.012, "relief": 0.0016, "hurst": 0.69, "speckle": 0.08, "mottle": 0.1, "patch": 0.4, "porosity": 0.42, "mottle_hurst": 0.5, "seed": 12 },
             "terrain": { "swell": { "amplitude": 0.011, "wavelength": 0.6, "hurst": 0.75, "ductility": 1.0 }, "strength": "loam" },
             "stones": {
                 "aggregate": {
@@ -623,7 +623,7 @@
             "source": "studies/evidence/masonry/ground.md [02]: laterite at 2.5YR 4/6 is 0.262 0.082 0.037"
         },
         "loose_earth": {
-            "fines": { "body": { "color": [0.13, 0.078, 0.04], "roughness": 0.94, "ior": 1.5 }, "pitch": 0.014, "relief": 0.0024, "persistence": 0.68, "speckle": 0.14, "mottle": 0.08, "patch": 0.3, "porosity": 0.55, "marbling": 0.707, "seed": 14 },
+            "fines": { "body": { "color": [0.13, 0.078, 0.04], "roughness": 0.94, "ior": 1.5 }, "pitch": 0.014, "relief": 0.0024, "hurst": 0.56, "speckle": 0.14, "mottle": 0.08, "patch": 0.3, "porosity": 0.55, "mottle_hurst": 0.5, "seed": 14 },
             "terrain": { "swell": { "amplitude": 0.006, "wavelength": 0.4, "hurst": 0.75, "ductility": 1.0 }, "strength": "tilled_loam" },
             "stones": {
                 "aggregate": {
@@ -658,7 +658,7 @@
             }
         },
         "trodden_clay": {
-            "fines": { "body": { "color": [0.4, 0.32, 0.17], "roughness": 0.94, "ior": 1.5 }, "pitch": 0.02, "relief": 0.0022, "persistence": 0.6, "speckle": 0.05, "mottle": 0.12, "patch": 0.25, "porosity": 0.45, "marbling": 0.707, "seed": 17 },
+            "fines": { "body": { "color": [0.4, 0.32, 0.17], "roughness": 0.94, "ior": 1.5 }, "pitch": 0.02, "relief": 0.0022, "hurst": 0.74, "speckle": 0.05, "mottle": 0.12, "patch": 0.25, "porosity": 0.45, "mottle_hurst": 0.5, "seed": 17 },
             "terrain": {
                 "swell": { "amplitude": 0.01, "wavelength": 0.4, "hurst": 0.75, "ductility": 1.0 },
                 "strength": { "base": "clay", "pressure": 1500000.0 },
@@ -704,7 +704,7 @@
         },
         "rewetted_mud": { "base": "dried_mud", "fines": { "moisture": 0.75, "seed": 82 }, "dried": 1.0, "source": "studies/evidence/masonry/ground.md [01]: saturated sand keeps 0.4 of its dry color, most of it lost at the first film and as the pores fill" },
         "salt_flat": {
-            "fines": { "body": { "color": [0.72, 0.69, 0.62], "roughness": 0.7, "ior": 1.54 }, "pitch": 0.004, "relief": 0.0007, "persistence": 0.62, "speckle": 0.05, "mottle": 0.1, "patch": 0.5, "porosity": 0.35, "marbling": 0.707, "seed": 83 },
+            "fines": { "body": { "color": [0.72, 0.69, 0.62], "roughness": 0.7, "ior": 1.54 }, "pitch": 0.004, "relief": 0.0007, "hurst": 0.69, "speckle": 0.05, "mottle": 0.1, "patch": 0.5, "porosity": 0.35, "mottle_hurst": 0.5, "seed": 83 },
             "terrain": { "swell": { "amplitude": 0.003, "wavelength": 0.5, "hurst": 0.7, "ductility": 1.0 }, "strength": "dry_clay" },
             "cracks": {
                 "network": {
@@ -733,13 +733,13 @@
             "source": "studies/evidence/masonry/ground.md [02]: Badwater P4, polygons 0.58 m wide with ridges 28 mm high"
         },
         "poached_pasture": {
-            "fines": { "body": { "color": [0.102, 0.063, 0.025], "roughness": 0.94, "ior": 1.5 }, "pitch": 0.012, "relief": 0.0018, "persistence": 0.6, "speckle": 0.08, "mottle": 0.12, "patch": 0.3, "moisture": 0.55, "porosity": 0.5, "marbling": 0.707, "seed": 85 },
+            "fines": { "body": { "color": [0.102, 0.063, 0.025], "roughness": 0.94, "ior": 1.5 }, "pitch": 0.012, "relief": 0.0018, "hurst": 0.74, "speckle": 0.08, "mottle": 0.12, "patch": 0.3, "moisture": 0.55, "porosity": 0.5, "mottle_hurst": 0.5, "seed": 85 },
             "terrain": { "swell": { "amplitude": 0.0075, "wavelength": 0.5, "hurst": 0.75, "ductility": 1.0 }, "tracks": ["cattle"], "strength": "clay" },
             "evaporation": 0.3,
             "source": "studies/evidence/masonry/ground.md [02]: cows at 220 kPa sink 38 mm into wet clay loam. Color of dark loess topsoil 85P5339"
         },
         "tilled_field": {
-            "fines": { "body": { "color": [0.107, 0.058, 0.019], "roughness": 0.95, "ior": 1.5 }, "pitch": 0.06, "relief": 0.012, "persistence": 0.62, "speckle": 0.1, "mottle": 0.08, "patch": 0.6, "porosity": 0.58, "marbling": 0.707, "seed": 86 },
+            "fines": { "body": { "color": [0.107, 0.058, 0.019], "roughness": 0.95, "ior": 1.5 }, "pitch": 0.06, "relief": 0.012, "hurst": 0.69, "speckle": 0.1, "mottle": 0.08, "patch": 0.6, "porosity": 0.58, "mottle_hurst": 0.5, "seed": 86 },
             "terrain": { "swell": { "amplitude": 0.0058, "wavelength": 0.6, "hurst": 0.7, "ductility": 0.8 }, "crests": [{ "wavelength": 0.75, "steepness": 0.143, "direction": 1.5708, "seed": 87 }], "strength": "tilled_loam" },
             "stones": {
                 "aggregate": {
@@ -797,19 +797,19 @@
             "source": "studies/evidence/masonry/ground.md [02]: dusty road corrugation 0.5 to 1 m apart at 36 to 48 km/h"
         },
         "new_asphalt": {
-            "fines": { "body": { "color": [0.066, 0.061, 0.058], "roughness": 0.62, "ior": 1.58 }, "pitch": 0.0016, "relief": 0.00014, "persistence": 0.7, "speckle": 0.16, "mottle": 0.07, "patch": 0.4, "porosity": 0.06, "marbling": 0.707, "seed": 1 },
+            "fines": { "body": { "color": [0.066, 0.061, 0.058], "roughness": 0.62, "ior": 1.58 }, "pitch": 0.0016, "relief": 0.00014, "hurst": 0.51, "speckle": 0.16, "mottle": 0.07, "patch": 0.4, "porosity": 0.06, "mottle_hurst": 0.5, "seed": 1 },
             "stones": { "aggregate": "roadstone", "exposure": { "cut": 0.004, "recess": 0.0006, "fillet": 0.0004 }, "face": "crushed_face", "roughness": 0.6 },
             "binder": "bitumen",
             "terrain": { "swell": { "amplitude": 0.00043, "wavelength": 0.8, "hurst": 0.6, "ductility": 1.0 }, "strength": "asphalt" }
         },
         "worn_asphalt": {
-            "fines": { "body": { "color": [0.074, 0.072, 0.063], "roughness": 0.85, "ior": 1.58 }, "pitch": 0.0016, "relief": 0.00014, "persistence": 0.7, "speckle": 0.16, "mottle": 0.07, "patch": 0.4, "porosity": 0.06, "marbling": 0.707, "seed": 1 },
+            "fines": { "body": { "color": [0.074, 0.072, 0.063], "roughness": 0.85, "ior": 1.58 }, "pitch": 0.0016, "relief": 0.00014, "hurst": 0.51, "speckle": 0.16, "mottle": 0.07, "patch": 0.4, "porosity": 0.06, "mottle_hurst": 0.5, "seed": 1 },
             "stones": "worn_road",
             "binder": "aged_bitumen",
             "terrain": { "swell": { "amplitude": 0.0016, "wavelength": 0.8, "hurst": 0.6, "ductility": 1.0 }, "strength": "asphalt" }
         },
         "cracked_asphalt": {
-            "fines": { "body": { "color": [0.08, 0.057, 0.043], "roughness": 0.88, "ior": 1.58 }, "pitch": 0.0016, "relief": 0.00014, "persistence": 0.7, "speckle": 0.16, "mottle": 0.07, "patch": 0.4, "porosity": 0.06, "marbling": 0.707, "seed": 1 },
+            "fines": { "body": { "color": [0.08, 0.057, 0.043], "roughness": 0.88, "ior": 1.58 }, "pitch": 0.0016, "relief": 0.00014, "hurst": 0.51, "speckle": 0.16, "mottle": 0.07, "patch": 0.4, "porosity": 0.06, "mottle_hurst": 0.5, "seed": 1 },
             "stones": "worn_road",
             "binder": "aged_bitumen",
             "terrain": { "swell": { "amplitude": 0.0011, "wavelength": 0.8, "hurst": 0.6, "ductility": 1.0 }, "strength": "asphalt" },
@@ -845,7 +845,7 @@
             "raveling": 0.002
         },
         "surface_dressing": {
-            "fines": { "body": { "color": [0.066, 0.054, 0.046], "roughness": 0.85, "ior": 1.58 }, "pitch": 0.0016, "relief": 0.00014, "persistence": 0.7, "speckle": 0.16, "mottle": 0.07, "patch": 0.4, "porosity": 0.06, "marbling": 0.707, "seed": 1 },
+            "fines": { "body": { "color": [0.066, 0.054, 0.046], "roughness": 0.85, "ior": 1.58 }, "pitch": 0.0016, "relief": 0.00014, "hurst": 0.51, "speckle": 0.16, "mottle": 0.07, "patch": 0.4, "porosity": 0.06, "mottle_hurst": 0.5, "seed": 1 },
             "stones": {
                 "aggregate": {
                     "packing": {

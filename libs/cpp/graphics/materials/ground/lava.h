@@ -108,7 +108,7 @@ inline auto material_lava::operator()(const Surface_state substrate) const -> Su
         const material_fractures network = shrunk.cracks();
         const Fractured found = cracked ? fractures(network, flow, 1.0F) : Fractured{.edge = INFINITY, .stock = flow};
         const auto skinned = [&](const Surface_state plate) {
-            const Surface_state chilled = made.formed(plate, {.bend = found.bend}).surface();
+            const Surface_state chilled = made(plate.with<&Surface_state::stock>(with<&Surface_location::curvature>(plate.stock, flow.curvature + found.bend)));
             return glass.thickness > 0.0F ? filmed(chilled) : chilled;
         };
         const Surface_state cooled = cracked ? fractured(network, found, bare, skinned) : skinned(bare);
