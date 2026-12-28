@@ -65,16 +65,20 @@
         "reference": "Grey Reindeer Lichen_Textures",
         "width": 1,
         "formed": [
-            { "stage": "material_bed", "base": "silt", "fines": { "body": { "color": [0.067, 0.041, 0.017] }, "pitch": 0.006, "relief": 0.00027, "mottle": 0.25, "patch": 0.13, "speckle": 0.18 }, "swell": { "amplitude": 0.0033, "wavelength": 0.19, "finest": 0.018 } },
-            { "stage": "material_litter", "base": "bark_mulch", "debris": { "bark": { "piece": { "length": 0.036, "thickness": 0.0013, "tilt": 0.075 }, "heap": { "share": 0.22, "depth": 0.001 }, "color": [[0, [0.156, 0.046, 0.024]]] }, "chip": { "heap": { "share": 0.022, "depth": 0.001 } } } },
+            { "stage": "material_bed", "base": "silt", "fines": { "body": { "color": [0.067, 0.041, 0.017] }, "pitch": 0.006, "relief": 0.00027, "mottle": 0.25, "patch": 0.13, "speckle": 0.18 }, "swell": { "amplitude": 0.0019, "wavelength": 0.19, "finest": 0.018 } },
+            {
+                "stage": "material_litter",
+                "base": "bark_mulch",
+                "debris": { "bark": { "piece": { "length": 0.036, "thickness": 0.0013, "tilt": 0.075 }, "heap": { "share": 0.31, "depth": 0.001 }, "color": [[0, [0.116, 0.049, 0.029]]] }, "chip": { "heap": { "share": 0.022, "depth": 0.001 } } }
+            },
             {
                 "stage": "material_litter",
                 "base": "reindeer_lichen",
                 "debris": {
                     "branch": {
-                        "heap": { "share": 2.07, "depth": 0.00032, "draping": 0.84, "clustering": { "contrast": 0.49, "reach": [0.052, 0.052, 0] }, "blades": 6 },
-                        "piece": { "length": 0.014, "tilt": 0.018, "thickness": 0.00022, "raggedness": 0.25 },
-                        "matrix": { "body": { "color": [0.189, 0.185, 0.122] }, "mottle": 0.27, "patch": 0.048, "relief": 0.00004 },
+                        "heap": { "share": 1.83, "depth": 0.00071, "draping": 0.64, "clustering": { "contrast": 0.8, "reach": [0.052, 0.052, 0] }, "blades": 8 },
+                        "piece": { "length": 0.0097, "tilt": 0.039, "thickness": 0.00029, "raggedness": 0.41 },
+                        "matrix": { "body": { "color": [0.204, 0.199, 0.149] }, "mottle": 0.27, "patch": 0.048, "relief": 0.000089 },
                         "variety": 0.23
                     }
                 }
@@ -194,7 +198,12 @@
         "reference": "Mossy Grassy Field Ground_12588_Poliigon",
         "width": 24,
         "formed": [
-            { "stage": "material_bed", "base": "silt", "fines": { "body": { "color": [0.152, 0.131, 0.098], "roughness": 0.97 }, "pitch": 0.078, "relief": 0.0062, "mottle": 0.34, "patch": 0.297, "speckle": 0.54 }, "swell": { "amplitude": 0.013, "wavelength": 0.62, "finest": 0.036 } },
+            {
+                "stage": "material_bed",
+                "base": "silt",
+                "fines": { "body": { "color": [0.152, 0.131, 0.098], "roughness": 0.97 }, "pitch": 0.078, "relief": 0.0087, "mottle": 0.22, "patch": 0.297, "speckle": 0.28 },
+                "swell": { "amplitude": 0.013, "wavelength": 0.62, "finest": 0.036, "stretch": 1.8, "direction": 1.3 }
+            },
             {
                 "stage": "material_litter",
                 "base": "straw",
@@ -205,7 +214,7 @@
                 "base": "grass",
                 "leaves": {
                     "blade": {
-                        "heap": { "share": 0.25, "depth": 0.002, "blades": 10, "seed": 61, "clustering": { "reach": [0.29, 0.29, 0], "contrast": 0.74 }, "draping": 0.92 },
+                        "heap": { "share": 0.25, "depth": 0.005, "blades": 10, "seed": 61, "clustering": { "reach": [0.71, 0.71, 0], "contrast": 1.24 }, "draping": 0.92 },
                         "leaf": {
                             "form": { "length": 0.072, "width": 0.0039, "bow": 0.007344, "cup": 0.0001248 },
                             "living": { "air": 0.29, "chlorophyll": 0.0005, "browning": 0.57, "carotenoid": 0.000042 },
@@ -223,7 +232,14 @@
                 "base": "haircap",
                 "leaves": {
                     "frond": {
-                        "leaf": { "form": { "length": 0.011, "width": 0.0018, "bow": 0.0011 }, "upper": { "roughness": 0.91 }, "lower": { "roughness": 0.91 }, "living": { "air": 0.28, "chlorophyll": 0.00027 }, "young": { "air": 0.364, "chlorophyll": 0.0000891 }, "wood": { "air": 0.28, "chlorophyll": 0.000162 } },
+                        "leaf": {
+                            "form": { "length": 0.011, "width": 0.0018, "bow": 0.0011 },
+                            "upper": { "roughness": 0.91 },
+                            "lower": { "roughness": 0.91 },
+                            "living": { "air": 0.28, "chlorophyll": 0.00027 },
+                            "young": { "air": 0.364, "chlorophyll": 0.0000891 },
+                            "wood": { "air": 0.28, "chlorophyll": 0.000162 }
+                        },
                         "heap": { "share": 0.16, "depth": 0.003, "blades": 15, "clustering": { "contrast": 0.75, "reach": [0.1, 0.1, 0] } },
                         "lift": 0.13
                     }
@@ -232,7 +248,13 @@
             {
                 "stage": "material_litter",
                 "base": "stray_gravel",
-                "debris": { "stone": { "piece": { "length": 0.325, "thickness": 0.115, "tilt": 0.23, "fullness": 1.8 }, "heap": { "share": 0.016, "clustering": { "reach": [2, 2, 0], "contrast": 1.22 }, "depth": 0.042, "draping": 0.32 }, "matrix": { "body": { "color": [0.136, 0.118, 0.096] } } } }
+                "debris": {
+                    "stone": {
+                        "piece": { "length": 0.392, "thickness": 0.082, "tilt": 0.16, "fullness": 1.8, "raggedness": 0.27 },
+                        "heap": { "share": 0.016, "clustering": { "reach": [2, 2, 0], "contrast": 1.8 }, "depth": 0.042, "draping": 0.58 },
+                        "matrix": { "body": { "color": [0.181, 0.15, 0.122] }, "pitch": 0.021, "relief": 0.0044, "speckle": 0.39, "mottle": 0.23, "patch": 0.076 }
+                    }
+                }
             }
         ]
     }
