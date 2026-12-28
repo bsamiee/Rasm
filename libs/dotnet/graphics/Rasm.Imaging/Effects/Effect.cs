@@ -141,6 +141,7 @@ public sealed partial class EffectFamily {
 
 public abstract record EffectKind([property: Description("Name of the kind in a saved chain, which also sets its random patterns")] string Key, EffectStage Stage, EffectFamily Family) {
     private const string Discriminator = "$type";
+    private static readonly Property<Effect> s_mix = Property.Of(static (Effect held) => held.Mix.Value);
 
     [Description("Works on single pixels, so only a picture at its full size shows it")] public bool Fine { get; init; }
     public Seq<string> Synonyms { get; init; }
@@ -167,8 +168,10 @@ public abstract record EffectKind([property: Description("Name of the kind in a 
 
     private protected Guid FirstId => new(XxHash128.Hash(Encoding.UTF8.GetBytes(Key)), bigEndian: true);
 
-    public virtual Seq<Effect> Around(Effect effect, int count)
-        => Main.IfNone(static () => Property.Of(static (Effect held) => held.Mix.Value)).Across(effect, count);
+    [Description("Setting that says how strong the effect is, its own main one or how far it mixes in. None for a kind that has neither")]
+    public Option<Property<Effect>> Strength => Main || Some(s_mix).Filter(_ => Mixes);
+
+    public virtual Seq<Effect> Around(Effect effect, int count) => Main.IfNone(s_mix).Across(effect, count);
 
     public static EffectKind<T> Of<T>(string key, EffectStage stage, EffectFamily family, Option<Property<Effect>> main = default) where T : class, IEffect<T>
         => new(key, stage, family, T.Default) { Main = main };

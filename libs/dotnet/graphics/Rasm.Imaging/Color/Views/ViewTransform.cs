@@ -64,7 +64,14 @@ public sealed record DisplayDevice(ColorEncoding Encoding, Luminance Peak, Gamut
     public static DisplayDevice Rec2100HlgHdr { get; } = Of(new(Gamut.Rec2020, Transfer.Hlg.High));
     public static DisplayDevice Rec2100HlgSdr { get; } = Of(new(Gamut.Rec2020, Transfer.Hlg.Standard), Gamut.StandardRgb);
 
-    public static Seq<DisplayDevice> Items { get; } = [Srgb, DisplayP3, Rec1886, Rec2020, Rec2100PqHdr, Rec2100PqSdr, Rec2100HlgHdr, Rec2100HlgSdr];
+    private static readonly Seq<(DisplayDevice Device, string Name)> s_named = [
+        (Srgb, "sRGB"), (DisplayP3, "Display P3"), (Rec1886, "Rec. 1886"), (Rec2020, "Rec. 2020"),
+        (Rec2100PqHdr, "Rec. 2100 PQ"), (Rec2100PqSdr, "Rec. 2100 PQ, SDR"), (Rec2100HlgHdr, "Rec. 2100 HLG"), (Rec2100HlgSdr, "Rec. 2100 HLG, SDR"),
+    ];
+
+    public static Seq<DisplayDevice> Items { get; } = s_named.Map(static row => row.Device).Strict();
+
+    public override string ToString() => s_named.Find(row => row.Device == this).Map(static row => row.Name).IfNone(() => Encoding.Gamut.Configuration.Rgb.Name);
 
     public static DisplayDevice Of(ColorEncoding encoding, Option<Gamut> limitingGamut = default)
         => new(encoding, Luminance.FromNits(encoding.Transfer.Range.MaxLuminance), limitingGamut.IfNone(encoding.Gamut));

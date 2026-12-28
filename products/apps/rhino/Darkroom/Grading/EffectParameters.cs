@@ -73,7 +73,7 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
             .. hue,
             .. groups,
             new([
-                Row.Of(EffectRows.Mix),
+                Row.Of(static (Effect held) => held.Mix.Value),
                 new Group<Effect>([
                     .. Room.Filter(static workspace => workspace.Picture.Frame.IsSome).ToSeq().Map(workspace => (Row<Effect>)Row.Run<Effect>(Wording.Write(LocalText.Culture,
                         "Picture.Placement", ("place", MaskTool.Title(workspace, effect.Where))),

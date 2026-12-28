@@ -132,8 +132,6 @@
     "Picture.StageFormation": "Forming the image",
     "Picture.FormationSummary": "{transform} · {device}",
     "Picture.FormationHint": "The view transform maps rendered scene light for display. Rhino shows an sRGB proof. View styles change how Rhino draws the model.",
-    "Picture.AgXFalseColor": "AgX false color",
-    "Picture.FilmPrint": "Film print",
     "Picture.RenderEmpty": "Render this view",
     "Picture.ClaySpan": "clay, {span}",
     "Picture.ChangesCount": "{count, plural, one {# change} other {# changes}}",
