@@ -118,7 +118,7 @@ type Ground = Unit | Name | Footage
 
 
 class Camera(Stated, frozen=True, kw_only=True):
-    """Where a clip is taken from: the point its middle looks at, the meters it spans there, the degrees it looks up and to the right and the focal length in its own pixels.
+    """Where a clip is taken from: the point its middle looks at, the meters it spans there, the degrees it looks up and to the right and the focal length in widths of its pixels.
 
     What fills its frame, as a page or a strip of film, states no focal length. `grounds` stand behind this camera
     alone, in place of those of the take with the same key.
@@ -135,7 +135,7 @@ class Camera(Stated, frozen=True, kw_only=True):
         """Meters to the point it looks at, None where the picture is the thing itself."""
         return None if self.focal is None or self.width is None else self.focal * self.width / columns
 
-    def view(self, size: tuple[int, int], /) -> Outcome[Mapping[str, object]]:
+    def view(self, size: tuple[int, int], pixel_shape: float, /) -> Outcome[Mapping[str, object]]:
         """The camera as the library takes it, its pose by its right, up and back and the place it stands."""
         (columns, rows), distance = size, self.distance(size[0])
         if self.focal is None or distance is None:
@@ -144,7 +144,7 @@ class Camera(Stated, frozen=True, kw_only=True):
         back = -cosine * left, -sine, cosine * ahead
         eye = tuple(place + distance * axis for place, axis in zip(self.aim, back, strict=True))
         pose = (ahead, 0.0, left, 0.0), (-sine * left, cosine, sine * ahead, 0.0), (*back, 0.0), (*eye, 1.0)
-        lens = {"kind": "rectilinear", "width": columns, "height": rows, "size": (columns / self.focal, rows / self.focal)}
+        lens = {"kind": "rectilinear", "width": columns, "height": rows, "size": (columns / self.focal, rows / self.focal / pixel_shape)}
         return Ok({"camera": {"view_to_world": {"rows": pose}, "lens": lens}, "depth": {"scale": 1.0}})
 
 
@@ -177,18 +177,20 @@ class Transfer(StrEnum):
 class Take(Stated, frozen=True, kw_only=True):
     """Clips of a scene by each camera over each ground, all of one run and named by their keys.
 
-    `size` is columns and rows, and `white` the luminance shown as 1. A ground is a level of light with white at 1, the
-    path of a picture or footage, and covers the frame around its middle. `pieces` counts the runs, every one with a
-    number of its own and with the next of the grounds where one key lists several. `changes` states values of the scene
-    otherwise by their places, as `layers[0].record.process.camera.stock.base`. The clip begins at a moment of the scene,
-    in seconds or once a quantity has reached a height, and `slowdown` is how many times slower than life it plays.
-    `grade` is the correction light is stored with. A picture smaller than the clip lies `inset` columns and rows in from
-    its first corner, and `foot` counts rows at the lower edge left black, as where a reference was cut. Moments in
-    `stills` are kept beside the clip as the scene draws them, before either.
+    `size` is columns and rows, `pixel_shape` the width of a pixel over its height, and `white` the luminance shown as 1.
+    A ground is a level of light with white at 1, the path of a picture or footage, and covers the frame around its
+    middle. `pieces` counts the runs, every one with a number of its own and with the next of the grounds where one key
+    lists several. `changes` states values of the scene otherwise by their places, as
+    `layers[0].record.process.camera.stock.base`. The clip begins at a moment of the scene, in seconds or once a
+    quantity has reached a height, and `slowdown` is how many times slower than life it plays. `grade` is the correction
+    light is stored with. A picture smaller than the clip lies `inset` columns and rows in from its first corner, and
+    `foot` counts rows at the lower edge left black, as where a reference was cut. Moments in `stills` are kept beside
+    the clip as the scene draws them, before either.
     """
 
     view: View
     size: tuple[Count, Count]
+    pixel_shape: Positive = 1.0
     rate: Positive = msgspec.field(name="fps")
     seconds: Positive
     white: Positive = msgspec.field(name="white_cd_m2", default=1.0)
