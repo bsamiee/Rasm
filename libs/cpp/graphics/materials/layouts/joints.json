@@ -27,6 +27,7 @@
     },
     "material_joint_filler": { "flush": { "share": 1.0, "section": "flush" }, "concave": { "share": 1.0, "section": "concave" }, "raked": { "share": 1.0, "section": "raked" }, "beaded": { "share": 1.0, "section": "beaded" } },
     "material_pointing": {
+        "worn_lime": {"base": "by_hand", "source": "National Park Service, Preservation Brief 2, p. 6, https://www.nps.gov/orgs/1739/upload/preservation-brief-02-repointing.pdf#page=6. Lime inclusions, shell and mixed sand. Shares, exposure and wear are estimates.", "joint": {"recess": 0.006, "hollow": 0.0015, "splay": 0.001}, "missing": 0.065, "cavity": 0.016, "parting": 0.001, "smear": 0.22, "reach": 0.025},
         "cement": {
             "mortar": {
                 "base": "pointing",
@@ -53,18 +54,7 @@
             "adhesion": 1.5,
             "seed": 9
         },
-        "lime": {
-            "base": "cement",
-            "mortar": { "matrix": { "body": { "color": [0.225, 0.188, 0.132] }, "relief": 0.0006 }, "aggregate": { "packing": { "grading": { "sieves": { "[0]": { "opening": 0.0022 }, "[1]": { "opening": 0.000275 } } } } }, "exposure": { "recess": 0.000165 } },
-            "joint": { "recess": 0.002, "splay": 0.002, "feather": 0.8 },
-            "missing": 0.02,
-            "cavity": 0.01,
-            "crumble": 0.04,
-            "smear": 0.07,
-            "reach": 0.014,
-            "tooling": 0,
-            "adhesion": 0.2
-        },
+        "lime": {"base": "cement", "mortar": {"base": "wintered_lime_mortar", "matrix": {"body": {"color": [0.52, 0.45, 0.35]}, "mottle": 0.16, "speckle": 0.09, "pitch": 0.012, "relief": 0.00055}, "aggregate": {"parts": [{"name": "sand", "kind": "lime_grain", "share": 0.55}, {"name": "stone", "kind": "sandstone", "share": 0.23, "fining": -0.5}, {"name": "lime", "kind": {"base": "limestone", "body": {"color": [0.75, 0.7, 0.58], "roughness": 0.87}}, "share": 0.15, "fining": -1}, {"name": "shell", "kind": "mother_of_pearl", "share": 0.07, "fining": -1.5}]}}, "joint": {"recess": 0.002, "splay": 0.002, "feather": 0.8}, "missing": 0.02, "cavity": 0.01, "crumble": 0.04, "smear": 0.07, "reach": 0.014, "tooling": 0, "adhesion": 0.2, "source": "National Park Service, Preservation Brief 2, p. 6, https://www.nps.gov/orgs/1739/upload/preservation-brief-02-repointing.pdf#page=6. Lime inclusions, shell and mixed sand. Shares, exposure and wear are estimates."},
         "by_hand": {
             "synonyms": ["old lime mortar", "uneven joints"],
             "source": "Lime mortar whose joints lie deeper here than there, shrank from the bricks above them and changed color with each batch. Every size is an estimate",
