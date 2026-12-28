@@ -37,6 +37,7 @@ using shading::Environment;
 using shading::Fiber;
 using shading::Flakes;
 using shading::Glints;
+using shading::Interior;
 using shading::Lamps;
 using shading::Light_sample;
 using shading::Lit_surface;
@@ -148,18 +149,11 @@ struct Shading_point {
     }
 
     auto surrounded(const material_path path, const float3 direction, const bool enters = false) const -> material_path {
-        const bool passes = is_back_side(direction) && !texel.is_pane();
-        const bool open = !enters && (has_state(path, material_path_state_buried) || (passes && !texel.front));
-        const auto crossed = [&] {
-            const Base base{texel.surface, texel.frame};
-            return enters ? base.flesh() : base.glass();
+        const bool passes = !is_strand() && texel.crosses(direction);
+        const auto entered = [&](const Interior inside) {
+            return with<&material_path::absorption, &material_path::scattering, &material_path::asymmetry>(path, inside.medium.absorption, inside.medium.scattering, inside.asymmetry);
         };
-        const auto within = [&] {
-            const Medium medium = open ? Medium<>{} : crossed();
-            const float asymmetry = open ? 0.0F : enters ? texel.surface.subsurface_radius.a : texel.surface.scattering.a;
-            return with<&material_path::absorption, &material_path::scattering, &material_path::asymmetry>(path, medium.absorption, medium.scattering, asymmetry);
-        };
-        return open || enters || passes ? within() : path;
+        return !enters && has_state(path, material_path_state_buried) ? entered(Interior{}) : enters || passes ? entered(texel.interior(enters)) : path;
     }
 };
 
