@@ -56,6 +56,9 @@ public sealed class FormedMaterial : BakedMaterial<FormedMaterial, FormedSurface
 
     // --- [DESIGN]
 
+    [Description("What forms a design on an object on this machine, else the refusal to show. What stands around an object is measured by a library a Mac alone has, so a machine that forms designs may still show objects as they were saved")]
+    public static Fin<IDesignForming> Forming => OperatingSystem.IsMacOS() ? DesignMaterial.Forming : Fault.Of(RhinoReason.Unavailable, nameof(SurfaceMeasurement));
+
     [Description("The design it takes its look from, or none where the model no longer holds it")]
     public Option<DesignMaterial> Source => Optional(DocumentOwner ?? DocumentAssoc).Bind(doc => Binding.Read().ToOption().Bind(surface => Contents.Live<DesignMaterial>(doc, surface.Design)));
 
