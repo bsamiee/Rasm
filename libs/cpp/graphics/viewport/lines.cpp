@@ -301,16 +301,16 @@ auto planned(const viewport_drawing& drawing, const scheduling_request& request)
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto viewport_edges_write(const viewport_mesh* mesh, viewport_edge* edges, std::uint32_t* sides, std::uint32_t* marks) noexcept -> std::uint32_t try {
-    return graphics::viewport::edged(*mesh, edges, sides, marks);
+    return edged(*mesh, edges, sides, marks);
 } catch (const std::bad_alloc&) {
     return 0U;
 }
 
 extern "C" auto viewport_drawing_plan(const viewport_drawing* drawing, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::viewport::planned(*drawing, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*drawing, *request); }, storage, size, refusal);
+}
+
 }

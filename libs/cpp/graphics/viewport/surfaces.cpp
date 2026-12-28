@@ -447,51 +447,51 @@ auto planned(const viewport_reflection& reflection, const scheduling_request& re
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto viewport_measure_plan(const viewport_measuring* measuring, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::viewport::planned(*measuring, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*measuring, *request); }, storage, size, refusal);
 }
 
 extern "C" auto viewport_normal_plan(const viewport_normal_fit* fit, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::viewport::planned(*fit, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*fit, *request); }, storage, size, refusal);
 }
 
 extern "C" auto viewport_tone_plan(const viewport_toning* toning, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::viewport::planned(*toning, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*toning, *request); }, storage, size, refusal);
 }
 
 extern "C" auto viewport_lit_plan(const viewport_lighting* lighting, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::viewport::planned(*lighting, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*lighting, *request); }, storage, size, refusal);
 }
 
 extern "C" auto viewport_texture_plan(const viewport_texturing* texturing, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::viewport::planned(*texturing, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*texturing, *request); }, storage, size, refusal);
 }
 
 extern "C" auto viewport_board_plan(const viewport_board* board, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::viewport::planned(*board, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*board, *request); }, storage, size, refusal);
 }
 
 extern "C" auto viewport_relief_plan(const viewport_relief* relief, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::viewport::planned(*relief, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*relief, *request); }, storage, size, refusal);
 }
 
 extern "C" auto viewport_mark_plan(const viewport_marking* marking, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::viewport::planned(*marking, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*marking, *request); }, storage, size, refusal);
 }
 
 extern "C" auto viewport_occlusion_plan(const viewport_occlusion* occlusion, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::viewport::planned(*occlusion, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*occlusion, *request); }, storage, size, refusal);
 }
 
 extern "C" auto viewport_shadow_plan(const viewport_shadow* shadow, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::viewport::planned(*shadow, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*shadow, *request); }, storage, size, refusal);
 }
 
 extern "C" auto viewport_reflection_plan(const viewport_reflection* reflection, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
     -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::viewport::planned(*reflection, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*reflection, *request); }, storage, size, refusal);
+}
+
 }

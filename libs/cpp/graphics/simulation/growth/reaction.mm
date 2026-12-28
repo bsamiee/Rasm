@@ -173,22 +173,22 @@ auto Reaction::field(const State& state, simulation_reaction_quantity quantity, 
         });
 }
 
-}
-
 // --- [INTERFACE]
 
-auto simulation_reaction_create(simulation_world* world, const simulation_domain* domain, float cell, const simulation_reaction_scene* scene, simulation_reaction** reaction, void** error) noexcept
-    -> scheduling_status {
+extern "C" auto simulation_reaction_create(
+    simulation_world* world, const simulation_domain* domain, float cell, const simulation_reaction_scene* scene, simulation_reaction** reaction, void** error) noexcept -> scheduling_status {
     return reported(error, [&] { return Reaction::open(*domain, cell).and_then([&](Reaction solver) { return created(*world, std::move(solver), *scene, reaction); }); });
 }
 
-auto simulation_reaction_edit(simulation_reaction* reaction, const simulation_reaction_scene* scene, void** error) noexcept -> scheduling_status {
+extern "C" auto simulation_reaction_edit(simulation_reaction* reaction, const simulation_reaction_scene* scene, void** error) noexcept -> scheduling_status {
     return reported(error, [&] { return reaction->held.edit(*scene); });
 }
 
-auto simulation_reaction_field_read(const simulation_reaction* reaction, const simulation_frame* frame, simulation_reaction_quantity quantity, field_picture* volume, void** error) noexcept
+extern "C" auto simulation_reaction_field_read(const simulation_reaction* reaction, const simulation_frame* frame, simulation_reaction_quantity quantity, field_picture* volume, void** error) noexcept
     -> scheduling_status {
     return reported(error, [&] { return reaction->held.read(*frame, quantity, *volume); });
 }
 
-auto simulation_reaction_destroy(simulation_reaction* _Nullable reaction) noexcept -> void { std::default_delete<simulation_reaction>{}(reaction); }
+extern "C" auto simulation_reaction_destroy(simulation_reaction* _Nullable reaction) noexcept -> void { std::default_delete<simulation_reaction>{}(reaction); }
+
+}

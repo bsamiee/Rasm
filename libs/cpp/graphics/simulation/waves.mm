@@ -187,21 +187,22 @@ auto Waves::field(const State& state, simulation_wave_quantity quantity, double 
     return scheduling::valid({{.holds = quantity < simulation_wave_quantities, .reason = "a quantity is one simulation_wave_quantity lists"}}).and_then(read);
 }
 
-}
-
 // --- [INTERFACE]
 
-auto simulation_waves_create(simulation_world* world, const simulation_domain* domain, float cell, const simulation_wave_scene* scene, simulation_waves** waves, void** error) noexcept
+extern "C" auto simulation_waves_create(simulation_world* world, const simulation_domain* domain, float cell, const simulation_wave_scene* scene, simulation_waves** waves, void** error) noexcept
     -> scheduling_status {
     return reported(error, [&] { return Waves::open(*domain, cell).and_then([&](Waves solver) { return created(*world, std::move(solver), *scene, waves); }); });
 }
 
-auto simulation_waves_edit(simulation_waves* waves, const simulation_wave_scene* scene, void** error) noexcept -> scheduling_status {
+extern "C" auto simulation_waves_edit(simulation_waves* waves, const simulation_wave_scene* scene, void** error) noexcept -> scheduling_status {
     return reported(error, [&] { return waves->held.edit(*scene); });
 }
 
-auto simulation_waves_field_read(const simulation_waves* waves, const simulation_frame* frame, simulation_wave_quantity quantity, field_picture* volume, void** error) noexcept -> scheduling_status {
+extern "C" auto simulation_waves_field_read(const simulation_waves* waves, const simulation_frame* frame, simulation_wave_quantity quantity, field_picture* volume, void** error) noexcept
+    -> scheduling_status {
     return reported(error, [&] { return waves->held.read(*frame, quantity, *volume); });
 }
 
-auto simulation_waves_destroy(simulation_waves* _Nullable waves) noexcept -> void { std::default_delete<simulation_waves>{}(waves); }
+extern "C" auto simulation_waves_destroy(simulation_waves* _Nullable waves) noexcept -> void { std::default_delete<simulation_waves>{}(waves); }
+
+}

@@ -668,25 +668,24 @@ auto Fluid::open(const simulation_library& library, const simulation_domain& dom
         .and_then(make);
 }
 
-}
-
 // --- [INTERFACE]
 
-auto simulation_fluid_create(
+extern "C" auto simulation_fluid_create(
     simulation_world* world, const simulation_domain* domain, const simulation_resolution* resolution, const simulation_fluid_scene* scene, simulation_fluid** fluid, void** error) noexcept
     -> scheduling_status {
     return reported(error, [&] { return Fluid::open(world->held->library(), *domain, *resolution).and_then([&](Fluid solver) { return created(*world, std::move(solver), *scene, fluid); }); });
 }
 
-auto simulation_fluid_edit(simulation_fluid* fluid, const simulation_fluid_scene* scene, void** error) noexcept -> scheduling_status {
+extern "C" auto simulation_fluid_edit(simulation_fluid* fluid, const simulation_fluid_scene* scene, void** error) noexcept -> scheduling_status {
     return reported(error, [&] { return fluid->held.edit(*scene); });
 }
 
-auto simulation_fluid_field_read(const simulation_fluid* fluid, const simulation_frame* frame, simulation_quantity quantity, field_picture* volume, void** error) noexcept -> scheduling_status {
+extern "C" auto simulation_fluid_field_read(const simulation_fluid* fluid, const simulation_frame* frame, simulation_quantity quantity, field_picture* volume, void** error) noexcept
+    -> scheduling_status {
     return reported(error, [&] { return fluid->held.read(*frame, quantity, *volume); });
 }
 
-auto simulation_fluid_motion_read(const simulation_fluid* fluid, const simulation_frame* frame, motion_field* motion, METAL_OBJECT(MTLTexture) _Nullable* picture, void** error) noexcept
+extern "C" auto simulation_fluid_motion_read(const simulation_fluid* fluid, const simulation_frame* frame, motion_field* motion, METAL_OBJECT(MTLTexture) _Nullable* picture, void** error) noexcept
     -> scheduling_status {
     return reported(error, [&] {
         return fluid->held.state(*frame).and_then([&](const Fluid::State& state) {
@@ -698,4 +697,6 @@ auto simulation_fluid_motion_read(const simulation_fluid* fluid, const simulatio
     });
 }
 
-auto simulation_fluid_destroy(simulation_fluid* _Nullable fluid) noexcept -> void { std::default_delete<simulation_fluid>{}(fluid); }
+extern "C" auto simulation_fluid_destroy(simulation_fluid* _Nullable fluid) noexcept -> void { std::default_delete<simulation_fluid>{}(fluid); }
+
+}
