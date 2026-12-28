@@ -1,6 +1,8 @@
 #include "pipelines.hxx"
 
 #include <dispatch/dispatch.h>
+#include <dlfcn.h>
+#include <mach-o/fat.h>
 #include <os/log.h>
 #include <uuid/uuid.h>
 
@@ -52,6 +54,25 @@ auto file_url(const std::filesystem::path& path) -> NSURL* { return [NSURL fileU
 auto string_of(const std::string& words) -> NSString* {
     NSString* const made = @(words.c_str());
     return made;
+}
+
+auto embedded_archive() -> std::filesystem::path {
+    Dl_info image{};
+    const auto beside = [&] {
+        const std::filesystem::path library{image.dli_fname};
+        const auto stem = library.stem().string();
+        constexpr std::string_view prefix = "lib";
+        return library.parent_path() / (stem.substr(stem.starts_with(prefix) ? prefix.size() : 0UZ) + std::string{archive_suffix});
+    };
+    return dladdr(&archive_limit, &image) != 0 ? beside() : std::filesystem::path{};
+}
+
+auto readable(NSURL* url) -> bool {
+    NSData* const file = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedAlways error:nil];
+    fat_header header{};
+    [file getBytes:&header length:std::min<NSUInteger>(file.length, sizeof header)];
+    constexpr auto metal_magic = 0xCBFE'BABEU;
+    return std::byteswap(header.magic) == metal_magic && file.length >= sizeof header + sizeof(fat_arch) * std::byteswap(header.nfat_arch);
 }
 
 auto archive_files(const std::filesystem::path& folder) -> std::vector<Archive_file> {
@@ -265,15 +286,22 @@ Pipelines::Pipelines(id<MTL4Compiler> compiler, const Opening& opening, std::vec
 
 auto Pipelines::open(id<MTLDevice> device, const Opening& opening) -> std::expected<std::unique_ptr<Pipelines>, Failure> {
     const auto load = [device](const std::filesystem::path& path, bool owned) {
-        return filled([device newArchiveWithURL:file_url(path) error:nil]).transform([&](id<MTL4Archive> stored) {
+        NSURL* const url = file_url(path);
+        return filled(readable(url) ? [device newArchiveWithURL:url error:nil] : nil).transform([&](id<MTL4Archive> stored) {
             return Archive{.stored = stored, .owned = owned ? std::optional{path} : std::nullopt};
         });
     };
     const auto stored = [&] {
-        const auto shipped = opening.shipped.empty() ? std::optional<Archive>{} : load(opening.shipped, false);
-        auto archives = std::ranges::to<std::vector>(shipped);
-        archives.append_range(
-            archive_files(opening.archives) | std::views::transform([&](const Archive_file& file) { return load(file.path, true); }) | std::views::join | std::views::take(archive_limit));
+        const auto file = [](const scheduling_shaders& shaders) static { return std::filesystem::path{shaders.path != nullptr ? shaders.path : ""}; };
+        const auto beside = [](std::filesystem::path path) static { return path.empty() ? embedded_archive() : path.replace_extension(archive_suffix); };
+        auto paths = std::views::concat(opening.shaders | std::views::transform(file), opening.library_paths) | std::views::transform(beside);
+        std::vector<Archive> archives{};
+        std::set<std::filesystem::path> seen{};
+        std::ranges::for_each(std::views::concat(std::views::single(opening.shipped), paths),
+            [&](const std::filesystem::path& path) { archives.append_range(!path.empty() && seen.insert(path).second ? load(path, false) : std::nullopt); });
+        archives.append_range(archive_files(opening.archives) | std::views::transform([&](const Archive_file& entry) {
+            return seen.contains(entry.path) ? std::nullopt : load(entry.path, true);
+        }) | std::views::join | std::views::take(archive_limit));
         return archives;
     };
     const auto opened = [&] {

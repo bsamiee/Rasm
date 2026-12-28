@@ -2,6 +2,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <filesystem>
 #include <memory>
 #include <ranges>
 #include <span>
@@ -60,7 +61,11 @@ auto opened(id<MTL4CommandQueue> _Nullable queue, std::span<const material_shade
             });
         };
         const auto open = [&] {
+            const auto paths = sources
+                               | std::views::transform([](const material_shaders& source) static { return std::filesystem::path{source.path != nullptr ? source.path : ""}; })
+                               | std::ranges::to<std::vector>();
             opening.libraries = holders;
+            opening.library_paths = paths;
             return scheduling::Queue::open(through, opening);
         };
         return each(sources, add).and_then(described).and_then(open).transform([&](std::shared_ptr<scheduling::Queue> held) {

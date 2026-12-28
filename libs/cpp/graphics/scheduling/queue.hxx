@@ -275,6 +275,7 @@ struct Portion {
 struct Opening {
     std::span<const scheduling_shaders> shaders{};
     std::span<const id<MTLLibrary>> libraries{};
+    std::span<const std::filesystem::path> library_paths{};
     std::filesystem::path archives{};
     std::filesystem::path shipped{};
     std::filesystem::path script{};
