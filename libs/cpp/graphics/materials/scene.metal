@@ -377,16 +377,23 @@ struct Shell {
 
 auto relief_pitch(const device material_part& part) -> float2 { return float2(texture_extent(part.rows)) / float2(part.extent); }
 
-MEANING("Height between four texels, then its rise per texel right and down") auto relief_at(const device material_part& part, const float2 at, const uint layer) -> float3 {
+auto relief_cell(const device material_part& part, const float2 cell, const uint layer) -> float4 {
     constexpr metal::sampler tiled(metal::filter::linear, metal::address::repeat);
-    const float2 middle = (metal::floor(at) + 1.0F) / float2(texture_extent(part.rows));
-    const uint slice = material_row_slice(part.varying, layer == support ? relief_row : sheet_row);
-    const auto front = [&] { return part.rows.gather(tiled, middle, slice, int2(0), metal::component::x); };
-    const float2 share = at - metal::floor(at);
-    const auto sampled = [&](const float4 values) {
-        const float2 rows = metal::mix(values.wx, values.zy, share.x);
-        return float3(metal::mix(rows.x, rows.y, share.y), metal::mix(values.z - values.w, values.y - values.x, share.y), rows.y - rows.x);
-    };
+    return part.rows.gather(tiled, (cell + 1.0F) / float2(texture_extent(part.rows)), material_row_slice(part.varying, layer == support ? relief_row : sheet_row), int2(0), metal::component::x);
+}
+
+MEANING("Height between four texels, then its rise per texel right and down") auto relief_sample(const float4 values, const float2 share) -> float3 {
+    const float2 rows = metal::mix(values.wx, values.zy, share.x);
+    return float3(metal::mix(rows.x, rows.y, share.y), metal::mix(values.z - values.w, values.y - values.x, share.y), rows.y - rows.x);
+}
+
+auto relief_at(const device material_part& part, const float2 at, const uint layer) -> float3 {
+    constexpr metal::sampler tiled(metal::filter::linear, metal::address::repeat);
+    const float2 cell = metal::floor(at);
+    const float2 middle = (cell + 1.0F) / float2(texture_extent(part.rows));
+    const uint slice = material_row_slice(part.varying, sheet_row);
+    const auto front = [&] { return relief_cell(part, cell, layer); };
+    const auto sampled = [&](const float4 values) { return relief_sample(values, at - cell); };
     const auto covered = [&] {
         const float4 areas = part.rows.gather(tiled, middle, slice, int2(0), metal::component::z);
         const float3 total = sampled(areas);
@@ -453,7 +460,8 @@ auto level_crossing(const float4 start, const float4 way, const float from, cons
     return {distance, distance, {}, distance >= from && distance <= length && sense * way.z < 0.0F};
 }
 
-auto relief_crossing(const device material_part& part, const uint layer, const float4 start, const float4 way, const float from, const float length, const float sense) -> Crossing<Relief_read> {
+auto relief_crossing(const device material_part& part, const uint layer, const float4 start, const float4 way, const float from, const float length, const float sense, const bool shadow)
+    -> Crossing<Relief_read> {
     const uint2 size = texture_extent(part.rows);
     const float2 nudge = metal::copysign(metal::max(float2(0x1p-9F), 0x1p-21F * metal::max(metal::abs(start.xy), metal::abs(start.xy + length * way.xy))), way.xy);
     const uint coarsest = part.ranges.get_num_mip_levels();
@@ -465,7 +473,7 @@ auto relief_crossing(const device material_part& part, const uint layer, const f
         const uint coarser = metal::min(held.level + 1U, coarsest);
         const float share = metal::ldexp(1.0F, -int(coarser));
         const bool leaves = metal::any(metal::floor(share * ahead(distance)) != metal::floor(share * ahead(held.at)));
-        return Relief_read{sense * relief_gap(part, point, layer), distance, leaves ? coarser : held.level};
+        return Relief_read{held.level > 0U ? 1.0F : sense * relief_gap(part, point, layer), distance, leaves ? coarser : held.level};
     };
     const auto next = [&](const uint, const Crossing<Relief_read> held) {
         const uint level = held.read.level;
@@ -485,13 +493,28 @@ auto relief_crossing(const device material_part& part, const uint layer, const f
         };
         return level == 0U || clears() ? leaves : held.at;
     };
-    const auto found = relief_contact(Steps<relief_most_steps>(), from, length, opening, next, gap);
-    return layer == support && !found.met && found.at < length ? Crossing<Relief_read>{found.at, found.at, found.read, true} : found;
+    const auto found = relief_contact<0U>(Steps<relief_most_steps>(), from, length, opening, next, gap);
+    const auto refined = [&] {
+        const float2 first = start.xy + found.before * way.xy;
+        const float2 last = start.xy + found.at * way.xy;
+        const float2 cell = metal::floor(metal::min(first, last));
+        const bool local = layer == support && metal::all(metal::max(first, last) <= cell + 1.0F);
+        const float4 heights = local ? relief_cell(part, cell, support) : float4(0.0F);
+        const auto before = [&](const float distance) {
+            const float4 point = start + distance * way;
+            const float left = local ? point.z - point.w * relief_sample(heights, point.xy - cell).x : relief_gap(part, point, layer);
+            return sense * left >= 0.0F;
+        };
+        const auto contact = bisected<12U>(Bisection<float>{found.before, found.at}, before);
+        return Crossing<Relief_read>{contact.before, contact.after, found.read, true};
+    };
+    const bool blocked = layer == support && !found.met && found.at < length;
+    return blocked ? Crossing<Relief_read>{found.at, found.at, found.read, true} : found.met && !(shadow && layer == support) ? refined() : found;
 }
 
 template <typename Stops>
 [[gnu::always_inline]] auto relief_met(
-    const device material_part& part, const uint primitive, const float3 origin, const float3 direction, const Ray_interval reach, const bool beneath, const Stops stops) -> Hit {
+    const device material_part& part, const uint primitive, const float3 origin, const float3 direction, const Ray_interval reach, const bool beneath, const bool shadow, const Stops stops) -> Hit {
     struct Walk {
         uint piece;
         float from;
@@ -526,7 +549,7 @@ template <typename Stops>
             const float4 start = mapped(located(path.span.first + before));
             const float4 way = (mapped(located(path.span.first + before + run)) - start) / run;
             const float from = metal::max(held.from - before, 0.0F);
-            const Crossing<Relief_read> crossing = level ? level_crossing(start, way, from, run, held.sense) : relief_crossing(part, layer, start, way, from, run, held.sense);
+            const Crossing<Relief_read> crossing = level ? level_crossing(start, way, from, run, held.sense) : relief_crossing(part, layer, start, way, from, run, held.sense, shadow);
             const auto reached = [&] {
                 const float distance = path.span.first + before + crossing.before;
                 const Hit found{.distance = distance, .primitive = primitive, .at = located(distance), .side = layer, .raised = true};
@@ -927,15 +950,19 @@ struct Scene {
         return met.type == metal::raytracing::intersection_type::none ? Hit{} : found();
     }
 
-    [[gnu::noinline]] auto face_met(const float3 origin, const float3 direction, const float reach, const bool beneath) const -> Hit {
+    [[gnu::noinline]] auto face_met(const float3 origin, const float3 direction, const float reach, const bool beneath, const bool shadow) const -> Hit {
         const device material_shape_instance& shape = *tables->instances;
         const metal::float3x3 axes = transform(shape.frame.axes);
         const float3 from = (origin - float3(shape.frame.origin)) * axes;
         const float3 way = direction * axes;
-        return fold(Steps<plane_most_faces>(*faces), Hit{}, [&](const uint primitive, const thread Hit& held) {
-            const Hit found = relief_met(tables->parts[shape.first], primitive, from, way, {0.0F, metal::min(held.distance, reach)}, beneath, [](const thread Hit&) { return true; });
-            return found.missed() ? held : with<&Hit::part>(found, shape.first);
-        });
+        return fold(
+            Steps<plane_most_faces>(*faces),
+            Hit{},
+            [&](const uint primitive, const thread Hit& held) {
+                const Hit found = relief_met(tables->parts[shape.first], primitive, from, way, {0.0F, metal::min(held.distance, reach)}, beneath, shadow, [](const thread Hit&) { return true; });
+                return found.missed() ? held : with<&Hit::part>(found, shape.first);
+            },
+            [&](const thread Hit& held) { return !shadow || held.missed(); });
     }
 
     auto met(const float3 origin, const float3 direction, const float reach, const uint key, const bool beneath = false) const -> Hit {
@@ -943,14 +970,18 @@ struct Scene {
             Ray_payload sight{float3(1.0F), float4(0.0F), view->exterior_ior, key, false, beneath};
             return intersected(origin, direction, reach, sight);
         } else {
-            return face_met(origin, direction, reach, beneath);
+            return face_met(origin, direction, reach, beneath, false);
         }
     }
 
     auto visible(const float3 origin, const float3 direction, const float reach, const bool beneath) const -> float3 {
-        Ray_payload shadow{float3(1.0F), float4(0.0F), view->exterior_ior, 0U, true, beneath};
-        const bool open = intersected(origin, direction, reach, shadow).missed();
-        return open ? shadow.passed : float3(0.0F);
+        if constexpr (Traces) {
+            Ray_payload shadow{float3(1.0F), float4(0.0F), view->exterior_ior, 0U, true, beneath};
+            const bool open = intersected(origin, direction, reach, shadow).missed();
+            return open ? shadow.passed : float3(0.0F);
+        } else {
+            return float3(float(face_met(origin, direction, reach, beneath, true).missed()));
+        }
     }
 
     auto mirrored(const thread Shading_point& at, const float3 toward, const uint key) const -> float {
@@ -1217,7 +1248,7 @@ struct Scene {
             const Scattering_response lit{seen.viewed_along(with<&Shading_context::spectrum, &Shading_context::lane>(context, spectrum, spectral ? lane : wavelength_lanes))};
             return left(lit, splits && !dispersed ? entered() : path, at, hit.distance, random);
         };
-        return at.is_strand() ? strand() : layers();
+        return Traces && at.is_strand() ? strand() : layers();
     }
 
     // --- [TRACING]
@@ -1614,26 +1645,29 @@ material_relief_opening(const uint instance [[instance_id]],
         ray.passed = met.passed;
         return met.stops;
     };
-    const Hit hit = relief_met(tables->parts[index], primitive, origin, direction, {nearest, farthest}, ray.beneath, [&](const thread Hit& found) { return closed || passes(found); });
+    const Hit hit =
+        relief_met(tables->parts[index], primitive, origin, direction, {nearest, farthest}, ray.beneath, closed && ray.shadows, [&](const thread Hit& found) { return closed || passes(found); });
     hit.missed() ? void() : void(ray.met = float4(hit.at, float(hit.side)));
     return {!hit.missed(), hit.distance};
 }
 
 // --- [PICTURES]
 
-[[kernel]] void material_traced(metal::texture2d<float, metal::access::read_write> picture [[texture(0)]],
+template <bool Traces>
+[[kernel]] void traced(metal::texture2d<float, metal::access::read_write> picture [[texture(0)]],
     metal::texture2d<float, metal::access::read_write> reflected [[texture(1)]],
     const metal::raytracing::instance_acceleration_structure shapes [[buffer(0)]],
     const device material_tables& tables [[buffer(1)]],
     constant material_path_view& view [[buffer(2)]],
     constant shading_light* lights [[buffer(3)]],
     constant metal::raytracing::intersection_function_buffer_arguments& openings [[buffer(4)]],
-    device material_path* paths [[buffer(5)]]) {
+    device material_path* paths [[buffer(5)]],
+    constant uint& faces [[buffer(6)]]) {
     const uint2 pixel = grid_position();
     const uint2 target = pixel + uint2(view.corner.x, view.corner.y);
     const uint slot = view.rounds > 1U ? (pixel.y - view.row) * view.view.camera.lens.width + pixel.x : 0U;
     const bool lasts = view.round + 1U < view.rounds;
-    const Scene<true> scene{&view, &tables, lights, shapes, &openings, nullptr};
+    const Scene<Traces> scene{&view, &tables, lights, shapes, &openings, &faces};
     const auto advanced = [&](const material_path& start) {
         const material_path path = scene.traced(pixel, start);
         const bool ended = !lasts || !has_state(path, material_path_state_alive);
@@ -1719,5 +1753,7 @@ template <bool Traces>
     !metal::is_null_texture(places) ? pointed() : metal::is_null_texture(picture) ? guided() : view.surfaces != 0U ? surfaced() : lit();
 }
 
+INSTANTIATE("material_traced", kernel, traced, true);
+INSTANTIATE("material_traced_plane", kernel, traced, false);
 INSTANTIATE("material_shaded", kernel, shaded, true);
 INSTANTIATE("material_shaded_plane", kernel, shaded, false);

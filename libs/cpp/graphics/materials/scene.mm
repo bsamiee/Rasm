@@ -633,7 +633,9 @@ auto surface_key(const material_shape& shape, const material_surface& surface, s
     };
     const auto given = [&] {
         const bool named = shape.contents != 0U;
-        return Surface_key{.whole = digest_of(surface.texel, named ? nullptr : (__bridge const void*)surface.rows, shape.contents, named ? slot : 0UZ, surface.row_mask, extent, relief_depth(surface)).value()};
+        return Surface_key{
+            .whole = digest_of(surface.texel, named ? nullptr : (__bridge const void*)surface.rows, shape.contents, named ? slot : 0UZ, surface.row_mask, extent, relief_depth(surface)).value()
+        };
     };
     return surface.program != nullptr ? baked() : given();
 }
@@ -895,8 +897,12 @@ auto form_key(const material_shape& shape, const Placed_shape& placed) -> Form_k
     const bool raised = placed.is_raised();
     const auto gridded = [&] {
         const bool walled = raised && !is_sheet(placed.grid) && shape.form == material_form_plane;
-        return digest_of(
-            placed.grid, named ? nullptr : (__bridge const void*)shape.positions, shape.contents, raised, placed.surfaces.front()->is_opaque(is_sheet(placed.grid)), walled ? placed.surfaces.front()->heights.x : 0.0F)
+        return digest_of(placed.grid,
+            named ? nullptr : (__bridge const void*)shape.positions,
+            shape.contents,
+            raised,
+            placed.surfaces.front()->is_opaque(is_sheet(placed.grid)),
+            walled ? placed.surfaces.front()->heights.x : 0.0F)
             .value();
     };
     const auto triangles = [&] {
@@ -2101,32 +2107,38 @@ auto trace(Drawing& drawing, Schedule& schedule, const material_path_view& first
     const auto rounds = pieces(steps, material_path_steps);
     const auto height = std::size_t{lens.height};
     const auto rows = rounds == 1U ? height : std::min(height, full >= traced_side ? full / traced_side * traced_side : std::max(full, 1UZ));
-    const auto strips = pieces(height, rows);
+    const bool raised = std::ranges::any_of(drawing.shapes->placed | std::views::transform(&Placed_shape::surfaces) | std::views::join, &Surface_rows::is_raised);
     const auto length = sizeof(material_path) * (rounds > 1U ? lens.width * rows : 1U);
-    const auto traced = [&](std::uint32_t sample, std::size_t index) {
-        const auto row = index / rounds * rows;
+    const auto traced = [&](std::uint32_t sample, std::size_t opening, std::size_t index) {
+        const auto strip = index / rounds;
+        const auto row = strip == 0U ? 0UZ : opening + (strip - 1U) * rows;
         auto view = first;
         view.frame += sample;
         view.row = static_cast<std::uint32_t>(row);
         view.round = static_cast<std::uint32_t>(index % rounds);
         view.rounds = static_cast<std::uint32_t>(rounds);
         return schedule.run(Pass{
-            .kernel = tracing("material_traced"),
-            .grid = MTLSizeMake(lens.width, std::min(rows, height - row), 1U),
+            .kernel = drawing.traced_openings != nil ? tracing("material_traced") : Kernel{.name = "material_traced_plane"},
+            .grid = MTLSizeMake(lens.width, strip == 0U ? opening : std::min(rows, height - row), 1U),
             .origin = MTLSizeMake(0U, row, 0U),
             .textures = planes,
             .arguments = arguments_of(drawing, view, drawing.traced_openings, drawing.paths),
             .reached = drawing.reached,
             .group = square(traced_side),
-            .weight = static_cast<double>(rays_at_surface * std::min(steps, std::size_t{material_path_steps}))
+            .weight = static_cast<double>(rays_at_surface * std::min(steps, std::size_t{material_path_steps})),
+            .workload = raised
         });
     };
     const auto stored = [&]() -> std::expected<void, Failure> {
         const auto keep = [&](id<MTLBuffer> made) { drawing.paths = made; };
         return drawing.paths.length >= length ? std::expected<void, Failure>{} : buffer(library.queue->memory(), length).transform(keep);
     };
-    return stored().and_then(
-        [&] { return gathered(samples, progress, [&](std::uint32_t sample) { return each(std::views::indices(strips * rounds), [&](std::size_t index) { return traced(sample, index); }); }); });
+    const auto drawn = [&](std::uint32_t sample) {
+        const auto opening = first.frame == 0U && sample == 0U ? std::min(traced_side, rows) : rows;
+        const auto strips = 1UZ + pieces(height - opening, rows);
+        return each(std::views::indices(strips * rounds), [&](std::size_t index) { return traced(sample, opening, index); });
+    };
+    return stored().and_then([&] { return gathered(samples, progress, drawn); });
 }
 
 // --- [FORMING_PIXELS]
@@ -2544,7 +2556,7 @@ auto render(material_scene& scene,
     const bool traced = takes(shots, material_method_traced);
     const bool guided = std::ranges::any_of(planes | std::views::drop(first_guide), [](id<MTLTexture> plane) static { return plane != nil; });
     const auto shades = [&](const material_shot& shot) { return (takes_rays(shot) || !shapes->plane) && (guided || shot.sampling.method != material_method_traced); };
-    const auto lined = [&](const Kernel& kernel, bool needed) { return needed ? openings_of(library, kernel, progress) : std::expected<id<MTLBuffer>, Failure>{nil}; };
+    const auto lined = [&](const Kernel& kernel, bool needed) { return needed && shapes->rays ? openings_of(library, kernel, progress) : std::expected<id<MTLBuffer>, Failure>{nil}; };
     const auto drawn = [&](Lamps lamps, id<MTLBuffer> _Nullable traced_openings, id<MTLBuffer> _Nullable shaded_openings) -> std::expected<void, Failure> {
         const auto stream = scene.picture(radiance, follows);
         const std::unique_lock turn{stream->turn};
@@ -2708,7 +2720,8 @@ auto material_scene_render(material_scene* scene,
         };
         const auto standing = [&] {
             const auto shapes = scene->standing();
-            return shapes->rays || std::ranges::none_of(stated, takes_rays) ? std::expected<std::shared_ptr<const Shapes>, Failure>{shapes} : formed();
+            const bool opaque = shapes->plane && shapes->placed.front().surfaces.front()->is_opaque(is_sheet(shapes->placed.front().grid));
+            return shapes->rays || opaque || std::ranges::none_of(stated, takes_rays) ? std::expected<std::shared_ptr<const Shapes>, Failure>{shapes} : formed();
         };
         return accepted(library, stated, planes_of(*picture)).and_then(lit).and_then([&](const std::shared_ptr<const Lighting>& used) {
             return standing().and_then([&](const std::shared_ptr<const Shapes>& shapes) { return render(*scene, shapes, used, stated, *picture, pace, {.cancelled = cancelled}); });

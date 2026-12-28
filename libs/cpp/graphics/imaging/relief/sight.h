@@ -15,12 +15,12 @@ struct Relief_read {
 
 static inline auto gap_left(const Relief_read read) -> float { return read.gap; }
 
-MEANING("First crossing of a height field. A step can stay in place to descend a range pyramid before walking on") template <uint Most, typename Next, typename Gap>
+MEANING("First crossing of a height field. A step can stay in place to descend a range pyramid before walking on") template <uint Halvings = 12U, uint Most, typename Next, typename Gap>
 static inline auto relief_contact(const Steps<Most> steps, const float from, const float end, const uint level, const Next next, const Gap gap) -> Crossing<Relief_read> {
     const auto measured = [&](const float distance, const Relief_read held) {
         return metal::abs(distance - held.at) > 0.0F ? gap(distance, held) : Relief_read{held.gap, distance, metal::subsat(held.level, 1U)};
     };
-    return first_crossing<12U>(steps, Crossing<Relief_read>{from, from, {0.0F, from, level}}, next, measured, [&](const Crossing<Relief_read> held) { return held.at < end; });
+    return first_crossing<Halvings>(steps, Crossing<Relief_read>{from, from, {0.0F, from, level}}, next, measured, [&](const Crossing<Relief_read> held) { return held.at < end; });
 }
 
 template <typename Height>
