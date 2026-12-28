@@ -110,7 +110,7 @@ class LightList(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def picked(chosen_items: frozenset[bpy.types.Object], view_layer: bpy.types.ViewLayer) -> Outcome[None]:
+def select_only(chosen_items: frozenset[bpy.types.Object], view_layer: bpy.types.ViewLayer) -> Outcome[None]:
     """Selects chosen objects of view layer alone."""
     return accumulated(
         bpy_call(item, item.select_set, selected, view_layer=view_layer) for item in view_layer.objects if (selected := item in chosen_items) != item.select_get(view_layer=view_layer)
@@ -171,7 +171,7 @@ def emissives_select(call: Call[Emissives]) -> Outcome[OperatorResult]:
         combined(context_member(call.context, bpy.types.ViewLayer), ScopeForm.chosen(call.properties))
         .bind(
             lambda view_layer, choice: choice.owners(call.context).bind(
-                lambda reached_owners: picked(frozenset(item for item in objects_in(reached_owners) if not isinstance(item.data, bpy.types.Light) and emitting(item)), view_layer)
+                lambda reached_owners: select_only(frozenset(item for item in objects_in(reached_owners) if not isinstance(item.data, bpy.types.Light) and emitting(item)), view_layer)
             )
         )
         .map(lambda _: Finished())
@@ -180,4 +180,4 @@ def emissives_select(call: Call[Emissives]) -> Outcome[OperatorResult]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Bulk", "LightList", "light_bulk", "light_solo", "light_unsolo"]
+__all__ = ["LightList", "light_bulk", "light_solo", "light_unsolo"]

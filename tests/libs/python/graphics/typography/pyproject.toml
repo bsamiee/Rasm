@@ -5,9 +5,7 @@ name    = "rasm-typography-tests"
 version = "0.1.0"
 
 dependencies = [
-    "expression",
     "fonttools",                 # Statistics pen measuring a piece's elongation and binary table checks
-    "httpx2",                    # Transport error type for offline Unicode table fetch tests
     "hypothesis",
     "msgspec",
     "pytest",
@@ -15,5 +13,4 @@ dependencies = [
     "rasm-testing[bench,fonts]", # Outcome assertions, shared probe font builder, and memray memory budgets
     "rasm-typography",
     "skia-pathops",              # Outer contours of a rebuilt glyph, read apart from the library under test
-    "ufolib2",                   # UFO objects inspected after FeatureWriter and construction passes
 ]

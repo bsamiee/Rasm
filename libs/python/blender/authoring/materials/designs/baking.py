@@ -20,21 +20,23 @@ from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.settings.attachments import Attachment
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.blocks import build_id
+from rasm.datablocks.rna.conditions import ACTIVE_OBJECT
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.units import length_scale
 from rasm.materials.baking.positions import SurfaceSpace
 from rasm.materials.baking.surfaces import BakeSettings, install_maps
 from rasm.materials.designs.trees import DesignTree
-from rasm.materials.slots import ACTIVE_OBJECT, assign_material
+from rasm.materials.slots import assign_material
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.names import label
+from rasm.records.progress import run_steps
 from rasm.records.transactions import commit
 from rasm.textures.materials.designs import Design
 from rasm.textures.materials.library import MaterialLibrary
 from rasm.textures.materials.listing import Role
 from rasm.textures.materials.maps import MaterialMaps
+from rasm.textures.materials.profiles import Delivery, TextureProfile
 from rasm.textures.materials.programs import RasterOptions, Tile
-from rasm.textures.materials.sets import Delivery, profiles
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -156,7 +158,7 @@ class ReceivingMap(bpy.types.PropertyGroup):
 class SetChoices(bpy.types.PropertyGroup):
     """Program and size of an exported texture set."""
 
-    profile: Annotated[str, bpy.props.EnumProperty(name="Files for", items=enum_items((name, label(name), "") for name in profiles()))]
+    profile: Annotated[str, bpy.props.EnumProperty(name="Files for", items=enum_items((name, label(name), "") for name in TextureProfile.named()))]
     texels: Annotated[int, bpy.props.IntProperty(name="Texels", description="Side of the images", min=16, soft_min=256, soft_max=8192, max=16384, default=Tile().shape[1])]
     use_object: Annotated[bool, bpy.props.BoolProperty(name="Object", description="Use the active object and the bake settings of its material")]
 
@@ -246,11 +248,11 @@ def _set_controls(layout: bpy.types.UILayout, _context: bpy.types.Context, form:
 def export_material_textures(call: Call[SetChoices]) -> Outcome[OperatorResult]:
     """Writes the requested packed files and their MaterialX network."""
     form = call.properties
-    profile = profiles()[form.profile]
+    profile = TextureProfile.named()[form.profile]
 
     def written(library: MaterialLibrary, material: bpy.types.Material, held: MaterialDesign, /) -> Outcome[Delivery]:
         maps = _receiver(call.context).bind(partial(held.bake, call.context, library)) if form.use_object else held.tile(call.context, library, texels=form.texels)
-        return maps.bind(lambda baked: profile.written(baked, call.paths[0], bpy.path.clean_name(material.name)))
+        return maps.bind(lambda baked: run_steps(profile.write(baked, call.paths[0], bpy.path.clean_name(material.name))))
 
     def reported(design: MaterialDesign, delivery: Delivery, /) -> Finished:
         painted = frozenset[str]() if form.use_object or design.design_tree is None else design.design_tree.attributes
@@ -267,7 +269,7 @@ def export_material_atlas(call: Call) -> Outcome[OperatorResult]:
     """Writes the active slot of the active object's UV map as full-precision material properties."""
 
     def written(library: MaterialLibrary, held: MaterialDesign, receiver: bpy.types.Object, /) -> Outcome[Path]:
-        return held.bake(call.context, library, receiver).bind(lambda baked: baked.written(call.paths[0]))
+        return held.bake(call.context, library, receiver).bind(lambda baked: baked.write(call.paths[0]))
 
     found = active_design(call.addon, call.context).bind(lambda pair: _receiver(call.context).map(lambda receiver: (pair[1], receiver)))
     return LIBRARY[call.addon].library().bind(lambda library: found.bind(lambda pair: written(library, *pair))).map(lambda path: Finished.wrote((path,)))

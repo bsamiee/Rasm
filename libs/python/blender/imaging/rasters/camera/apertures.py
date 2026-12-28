@@ -9,17 +9,17 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.rasters.arithmetic import ARRAYS, Elementwise, Namespace, smoothstep
-from rasm.rasters.camera.lenses import fringed
-from rasm.rasters.frames import Raster
 from scipy.fft import next_fast_len
 from scipy.integrate import newton_cotes, quad_vec
 from scipy.linalg.blas import dger
 from scipy.signal import ZoomFFT
 from scipy.special import roots_sh_legendre
 
+from rasm.rasters.arithmetic import ARRAYS, Elementwise, Namespace, smoothstep
+from rasm.rasters.camera.lenses import fringed
 from rasm.rasters.color.colorimetry import spectral_samples
 from rasm.rasters.color.processors import matching, WorkingSpace
+from rasm.rasters.frames import Raster
 from rasm.records.faults import Outcome
 from rasm.records.fields import Bearing, NonNegative, Unit
 

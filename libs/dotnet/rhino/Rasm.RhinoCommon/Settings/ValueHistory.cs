@@ -12,23 +12,29 @@ namespace Rasm.RhinoCommon.Settings;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record HistoryLimits(int Capacity, NodaTime.Duration Window) {
-    public static HistoryLimits Default { get; } = new(10, NodaTime.Duration.FromSeconds(5));
-}
-
 public sealed record HistoryEntry(long Serial, ValueDiff Diff, Instant At);
 
 public sealed record ValueHistory(Seq<HistoryEntry> Done, Seq<HistoryEntry> Undone) {
     public static ValueHistory Initial { get; } = new([], []);
 
+    public static DocumentData<HashMap<Guid, ValueHistory>> Archive { get; } = new(
+        DictionaryCodec.Json<HashMap<Guid, ValueHistory>>(nameof(ValueHistory), 3), HashMap<Guid, ValueHistory>(),
+        static (doc, options) => options.WriteAsTemplate
+            ? IO.pure(HashMap<Guid, ValueHistory>())
+            : In(doc).Bind(static registry => registry.ValueIO),
+        static (doc, histories) => In(doc).Bind(registry => registry.SwapIO(held => histories + held)).Map(unit));
+
+    internal static IO<Atom<HashMap<Guid, ValueHistory>>> In(RhinoDoc doc)
+        => IO.lift(() => doc.RuntimeData.GetValue(typeof(ValueHistory), static _ => Atom(HashMap<Guid, ValueHistory>())));
+
     internal ValueHistory Swapped => new(Undone, Done);
 
-    public ValueHistory Committed(ValueDiff diff, Instant at, HistoryLimits limits) {
+    public ValueHistory Committed(ValueDiff diff, Instant at, int capacity, NodaTime.Duration window) {
         return diff.Changes.IsEmpty ? this : new ValueHistory(Done.Head.Filter(Continues)
-            .Match(Some: Merge, None: Append).Take(limits.Capacity), []);
+            .Match(Some: Merge, None: Append).Take(capacity), []);
 
         bool Continues(HistoryEntry head)
-            => Undone.IsEmpty && at >= head.At && at - head.At < limits.Window
+            => Undone.IsEmpty && at >= head.At && at - head.At < window
                 && head.Diff.Changes.EqualsKeys(diff.Changes) && head.Diff.After() == diff.Before();
 
         Seq<HistoryEntry> Merge(HistoryEntry head)
@@ -55,40 +61,19 @@ public sealed record ValueHistory(Seq<HistoryEntry> Done, Seq<HistoryEntry> Undo
     }
 }
 
-public closed record HistoryScope {
-    public sealed record ApplicationScope(Atom<HashMap<Guid, ValueHistory>> Registry) : HistoryScope;
+public sealed record HistoryBinding(Guid Id, string Caption, ValueBinding Values, IO<Instant> Now) {
+    public Option<RhinoDoc> Document { get; init; }
+    public Option<Redraw> Redraw { get; init; }
+    public Atom<HashMap<Guid, ValueHistory>> Registry { get; init; } = Atom(HashMap<Guid, ValueHistory>());
+    public int Capacity { get; init; } = 10;
+    public NodaTime.Duration Window { get; init; } = NodaTime.Duration.FromSeconds(5);
 
-    public sealed record DocumentScope(RhinoDoc Doc, Option<Redraw> Redraw = default) : HistoryScope;
+    private IO<Atom<HashMap<Guid, ValueHistory>>> Histories => Document.Match(Some: static doc => ValueHistory.In(doc).OnMainThread, None: () => IO.pure(Registry));
 
-    public IO<Atom<HashMap<Guid, ValueHistory>>> Histories
-        => this switch {
-            ApplicationScope { Registry: var registry } => IO.pure(registry),
-            DocumentScope { Doc: var doc } => Of(doc),
-        };
-
-    internal static IO<Atom<HashMap<Guid, ValueHistory>>> Of(RhinoDoc doc) => Saved(doc).OnMainThread;
-
-    internal static IO<Atom<HashMap<Guid, ValueHistory>>> Saved(RhinoDoc doc)
-        => IO.lift(() => doc.RuntimeData.GetValue(typeof(ValueHistory), static _ => Atom(HashMap<Guid, ValueHistory>())));
-}
-
-public sealed record HistoryFrame(HistoryLimits Limits, IO<Instant> Now) {
-    public DocumentData<HashMap<Guid, ValueHistory>> Archive { get; } = new(
-        DictionaryCodec.Json<HashMap<Guid, ValueHistory>>(nameof(ValueHistory), 3), HashMap<Guid, ValueHistory>(),
-        static (doc, options) => options.WriteAsTemplate
-            ? IO.pure(HashMap<Guid, ValueHistory>())
-            : HistoryScope.Saved(doc).Bind(static registry => registry.ValueIO),
-        static (doc, histories) => HistoryScope.Saved(doc).Bind(registry => registry.SwapIO(held => histories + held)).Map(unit));
-
-    public HistoryBinding Bind(RhinoDoc doc, Guid id, string caption, BindingGroup group, Option<Redraw> redraw = default)
-        => new(id, caption, group, new HistoryScope.DocumentScope(doc, redraw), Limits, Now);
-}
-
-public sealed record HistoryBinding(Guid Id, string Caption, BindingGroup Group, HistoryScope Scope, HistoryLimits Limits, IO<Instant> Now) {
     private static readonly ConditionalWeakTable<Atom<HashMap<Guid, ValueHistory>>, AsyncSemaphore> s_gates = [];
 
     private IO<T> Serialized<T>(Func<ValueHistory, IO<T>> step)
-        => (from histories in Scope.Histories
+        => (from histories in Histories
             from entered in use(IO.liftAsync(environment => s_gates.GetValue(histories, static _ => new AsyncSemaphore(1)).EnterAsync(environment.Token)))
             from history in Read(histories)
             from result in step(history)
@@ -96,7 +81,7 @@ public sealed record HistoryBinding(Guid Id, string Caption, BindingGroup Group,
 
     // --- [READS]
 
-    public IO<ValueHistory> History => Scope.Histories.Bind(Read);
+    public IO<ValueHistory> History => Histories.Bind(Read);
 
     private IO<ValueHistory> Read(Atom<HashMap<Guid, ValueHistory>> histories) => histories.ValueIO.Map(held => held.Find(Id).IfNone(ValueHistory.Initial));
 
@@ -104,11 +89,11 @@ public sealed record HistoryBinding(Guid Id, string Caption, BindingGroup Group,
 
     public IO<ValueDiff> Commit(ValueSet incoming, HashSet<EntryKey> locks) => Serialized(history => Commit(history, incoming, locks));
 
-    private IO<ValueDiff> Commit(ValueHistory history, ValueSet incoming, HashSet<EntryKey> locks) => Now.Bind(at => Write(history, incoming, locks, diff => history.Committed(diff, at, Limits)));
+    private IO<ValueDiff> Commit(ValueHistory history, ValueSet incoming, HashSet<EntryKey> locks) => Now.Bind(at => Write(history, incoming, locks, diff => history.Committed(diff, at, Capacity, Window)));
 
     public IO<ValueDiff> Commit(ValueDiff diff)
         => Serialized(prior =>
-            from bindings in Group.Targets
+            from bindings in Values.Targets
             let targets = bindings.ToLookup(static binding => binding.Owner, static binding => binding.Target, StringComparer.Ordinal)
             from rows in IO.lift(toSeq(diff.Changes.AsIterable()).Traverse(entry =>
                 (entry.Key.Target.ToNullable(), toSeq(targets[entry.Key.Owner]).Strict()) switch {
@@ -120,31 +105,25 @@ public sealed record HistoryBinding(Guid Id, string Caption, BindingGroup Group,
             from unique in IO.lift(Conversions.Unique(rows, static row => row.Key))
             let addressed = new ValueDiff(toHashMap(unique))
             from at in Now
-            from moved in Move(prior, prior.Committed(addressed, at, Limits))
+            from moved in Move(prior, prior.Committed(addressed, at, Capacity, Window))
             select addressed);
 
     public IO<Unit> Clear => Serialized(prior => Move(prior, ValueHistory.Initial));
 
     private IO<ValueDiff> Write(ValueHistory prior, ValueSet target, HashSet<EntryKey> locks, Func<ValueDiff, ValueHistory> advance) {
         IO<ValueDiff> edit =
-            from change in Group.Swap(target, locks)
+            from change in Values.Swap(target, locks)
             from recorded in Preference.Exchange(IO.lift(() => advance(change.Diff)).Bind(next => Record(prior, next, change.Diff)), change.Restore)
             select change.Diff;
-        return Scope switch {
-            HistoryScope.ApplicationScope => edit.Uninterrupted,
-            HistoryScope.DocumentScope { Doc: var doc, Redraw: var redraw } => Commits.Commit(doc, Caption, edit.Uninterrupted, redraw),
-        };
+        return Document.Match(Some: doc => Commits.Commit(doc, Caption, edit.Uninterrupted, Redraw), None: () => edit.Uninterrupted);
     }
 
     private IO<Unit> Record(ValueHistory prior, ValueHistory next, ValueDiff diff)
-        => Scope switch {
-            HistoryScope.DocumentScope { Doc: var doc } when !diff.Changes.IsEmpty && doc.UndoRecordingIsActive =>
-                UndoRecords.Register(doc, Caption, Move(next, prior), Move(prior, next)) >> Move(prior, next),
-            HistoryScope.DocumentScope or HistoryScope.ApplicationScope => Move(prior, next),
-        };
+        => Document.Filter(doc => !diff.Changes.IsEmpty && doc.UndoRecordingIsActive)
+            .Traverse(doc => UndoRecords.Register(doc, Caption, Move(next, prior), Move(prior, next))).As().Bind(_ => Move(prior, next));
 
     private IO<Unit> Move(ValueHistory prior, ValueHistory next)
-        => from registry in Scope.Histories
+        => from registry in Histories
            from result in registry.SwapIO(held => held.Find(Id).IfNone(ValueHistory.Initial) == prior
                ? next == ValueHistory.Initial ? held.Remove(Id) : held.AddOrUpdate(Id, next)
                : held)

@@ -1,3 +1,4 @@
+using System.Drawing;
 using Foundation;
 using MathNet.Numerics;
 using Metal;
@@ -57,11 +58,9 @@ internal static class Resampling {
         MTLSize Halved(int halvings) => new(int.Max(1, extent.Width >> halvings), int.Max(1, extent.Height >> halvings), 1);
     }
 
-    internal static Fin<Picture> Summed(Picture picture, PixelExtent extent)
-        => from row in PixelExtent.Validated(extent.Width, 1)
-           from texel in PixelExtent.Validated(1, 1)
-           let sum = KernelRecord.Kernel(ShaderFunction.ImageSum)
-           select sum.Drawn(texel, sum.Drawn(row, picture));
+    internal static Picture Summed(Picture picture, PixelExtent extent)
+        => Seq((Axis: 0, Last: new Rectangle(extent.Width - 1, 0, 1, extent.Height)), (Axis: 1, Last: new Rectangle(0, extent.Height - 1, 1, 1)))
+            .Fold(picture, static (held, line) => new Picture.Filtered(new Picture.Filtered(held, new ImageFilter.CumulativeSum(line.Axis, Exclusive: false)), new ImageFilter.Crop(line.Last)));
 
     internal static Fin<(Picture Picture, PixelExtent Extent)> Halved(Picture picture, PixelExtent extent)
         => PixelExtent.Validated(int.Max(1, extent.Width / 2), int.Max(1, extent.Height / 2))

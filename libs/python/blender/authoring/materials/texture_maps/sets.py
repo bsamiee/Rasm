@@ -1,4 +1,4 @@
-"""Project a set of textures into an OpenPBR or Principled surface."""
+"""Texture files shaded as an OpenPBR or Principled surface."""
 
 from collections.abc import Callable, Iterable, Mapping
 from functools import reduce
@@ -20,21 +20,23 @@ from rasm.materials.texture_maps.sampling import DATA_SETTINGS, image_texture, I
 from rasm.nodes.expressions.values import combine_xyz, Component, Expr, Input, math, mix, vector_math
 from rasm.records.faults import accumulated, Outcome
 from rasm.records.fields import Finite, Unit
-from rasm.records.structs import Case
-from rasm.textures.materials.channels import map_kinds, MapKind
+from rasm.textures.materials.channels import MapKind
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class DisplacementMap(msgspec.Struct, frozen=True, kw_only=True):
-    """Height map scale and map value at undisplaced surface."""
+class Textured(msgspec.Struct, frozen=True, kw_only=True):
+    """Texture files by the map each holds, and how they lie on a surface.
 
-    scale: Finite = 1.0
-    midlevel: Finite = 0.5
-
-
-class Textured(Case, frozen=True, kw_only=True):
-    """An OpenPBR or Principled texture set in native shader units."""
+    - `maps`: Path of each map, a `<UDIM>` path where it has tiles
+    - `openpbr`: Shade with OpenPBR, else with Principled
+    - `projection`: `FLAT` along the UV map, or `BOX` from the six sides of the object, which `projection_blend` fades into each other
+    - `repeat`: Repetitions along U and V, a negative one mirrored
+    - `opacity_channel`: Channel that holds the opacity, `Alpha` of the color where no file holds opacity alone
+    - `displacement_scale`: Scene units the full range of the height map raises the mesh by, `None` to leave the mesh as it is
+    - `midlevel`: Value of the height map that stays in place
+    - `normal_base`: Surface the normal map tilts. Left out, the one before displacement where a height map displaces the mesh
+    """
 
     ownership: ClassVar[Ownership[bpy.types.Material]] = Ownership(kind=bpy.types.Material, key="textured", persistence=Persistence.USED, single=False)
     maps: Mapping[MapKind, str] = msgspec.field(default_factory=dict)
@@ -44,23 +46,27 @@ class Textured(Case, frozen=True, kw_only=True):
     uv_map: str = ""
     repeat: tuple[Finite, Finite] = (1.0, 1.0)
     opacity_channel: Literal["Color", "Alpha"] = "Color"
-    displacement: DisplacementMap | None = None
+    displacement_scale: Finite | None = None
+    midlevel: Finite = 0.5
     normal_base: Literal["ORIGINAL", "DISPLACED"] | None = None
 
     @classmethod
-    def from_paths(cls, paths: Iterable[Path], /, *, aliases: Mapping[MapKind, tuple[str, ...]] = MappingProxyType({})) -> Outcome[tuple[Self, tuple[Path, ...]]]:
-        """Bind single files as selected. Multiple tiles for one role open the entire matching UDIM set."""
-        classified = map_kinds(paths, aliases=aliases)
+    def from_paths(cls, paths: Iterable[Path], /, *, names: Mapping[MapKind, tuple[str, ...]] = MappingProxyType({})) -> Outcome[tuple[Self, tuple[Path, ...]]]:
+        """Sorts files by the map their names tell, `names` adding words to it. Two tiles of one map stand for its whole UDIM set.
+
+        Returns:
+            The set, and files whose names tell no map.
+        """
+        classified = MapKind.of_files(paths, names=names)
         unmatched = tuple(path for path, kind in classified.items() if kind is None)
         ordered = sorted((kind, path) for path, kind in classified.items() if kind is not None)
         bindings = (udim_path(*(path for _, path in rows)).map(lambda source: (kind, source)) for kind, rows in groupby(ordered, key=lambda pair: pair[0]))
         return accumulated(bindings).map(lambda pairs: (cls(maps=dict(pairs)), unmatched))
 
     def shader(self, *, sources: Mapping[MapKind, ImageSource] = MappingProxyType({})) -> tuple[Expr, Expr | None]:
-        """Places the saved texture set with optional live sources. Select DISPLACED for a normal that adds detail to the mapped relief."""
+        """Builds the shader and what displaces the mesh, as `install_surface` takes them, `sources` showing an image in place of a file."""
         bindings: dict[MapKind, ImageSource] = {**{member: Path(path) for member, path in self.maps.items()}, **sources}
-        relief = self.displacement
-        deforms = relief is not None and MapKind.DISPLACEMENT in bindings
+        deforms = self.displacement_scale is not None and MapKind.DISPLACEMENT in bindings
         placed = _placed(self, self.normal_base or ("ORIGINAL" if deforms else "DISPLACED"))
         rgba: tuple[Component, ...] = ("Red", "Green", "Blue", "Alpha")
         packed = {role: placed(member, source, rgba[lane]) for member, source in bindings.items() for lane, role in member.lanes.items()}
@@ -76,7 +82,7 @@ class Textured(Case, frozen=True, kw_only=True):
             ("Geometry Normal", bump(height, normal=normal) if height is not None else normal),
         )
         inputs = bsdf_inputs(kind, (*defaults, *((openpbr_role(member.input), value) for member, value in maps.items() if member.input)))
-        return bsdf(inputs, kind=kind), displacement(displaced, scale=relief.scale, midlevel=relief.midlevel) if displaced is not None and relief is not None else None
+        return bsdf(inputs, kind=kind), displacement(displaced, scale=self.displacement_scale, midlevel=self.midlevel) if displaced is not None and deforms else None
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -149,4 +155,4 @@ def _placed(setup: Textured, base: Literal["ORIGINAL", "DISPLACED"], /) -> Calla
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["DisplacementMap", "Textured"]
+__all__ = ["Textured"]

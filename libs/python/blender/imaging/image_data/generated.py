@@ -5,7 +5,7 @@ from contextlib import ExitStack
 from functools import partial
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some
+from expression import NOTHING, Ok, Option, Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -52,16 +52,13 @@ class GeneratedImage(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     def matches(self, image: bpy.types.Image, namespace: str, /, *, source: bpy.types.ID | None = None) -> Outcome[bool]:
         """Whether `acquire` would return this image as it is, its pixels still held."""
         ready = image.packed_file is not None or (image.is_dirty and not self.packed)
-        return self.identity.map(
-            lambda identity: ready and self.ownership.tag(namespace, image) == Some(OwnershipTag(key=self.ownership.key, source=option.of_optional(source), content=Some(identity)))
-        )
+        return self.identity.map(lambda identity: ready and self.ownership.tag(namespace, image) == Some(OwnershipTag(key=self.ownership.key, source=source, content=identity)))
 
     def acquire(self, namespace: str, /, *, source: bpy.types.ID | None = None, scope: ExitStack | None = None) -> Outcome[Option[bpy.types.Image]]:
         """Returns the image held for this content, its pixels computed where it is new or lost them, `NOTHING` when there are none.
 
         `source` is the data-block the image serves, and `scope` removes a new image when it unwinds.
         """
-        served = option.of_optional(source)
 
         def stored(image: bpy.types.Image) -> Outcome[bpy.types.Image]:
             return bpy_call(image, image.pack).map(lambda _: image) if self.packed and image.packed_file is None else Ok(image)
@@ -73,10 +70,10 @@ class GeneratedImage(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         def made(identity: ContentHash, values: NDArray[numpy.float32]) -> Outcome[bpy.types.Image]:
             height, width, channels = values.shape
             image = bpy_call(self.name, bpy.data.images.new, self.name, width, height, alpha=channels == 4, float_buffer=True)
-            return image.bind(lambda new: self.ownership.adopt(namespace, new, filled=partial(filled, values), scope=option.of_optional(scope), source=served, content=Some(identity)))
+            return image.bind(lambda new: self.ownership.adopt(namespace, new, fill=partial(filled, values), scope=scope, source=source, content=identity))
 
         def acquired(identity: ContentHash) -> Outcome[Option[bpy.types.Image]]:
-            held = self.ownership.reuse(namespace, source=served, content=Some(identity)).to_optional()
+            held = self.ownership.find(namespace, source=source, content=identity).to_optional()
             if held is not None and (held.packed_file is not None or held.is_dirty):
                 return stored(held).map(Some)
             fill = partial(made, identity) if held is None else partial(filled, image=held)

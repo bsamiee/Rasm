@@ -39,7 +39,7 @@ def test_machines_that_come_and_go_finish_every_task_and_never_hold_one_twice(ma
             make_job(scene="After", prerequisites=(0,)),
         )
     )
-    progress, running, dead = Progress(), dict[str, tuple[Task, ...]].fromkeys("ABC", ()), set[str]()
+    progress, running, dead = Progress(), {name: tuple[Task, ...]() for name in "ABC"}, set[str]()
     rendered, lost = Counter[Task](), Counter[Task]()
     while progress.ending is None:
         alive = sorted(running.keys() - dead)

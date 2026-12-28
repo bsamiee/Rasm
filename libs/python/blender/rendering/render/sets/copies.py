@@ -5,7 +5,7 @@ from contextlib import ExitStack
 from functools import partial
 
 import bpy
-from expression import Error, Ok, option, Some
+from expression import Error, Ok, option
 from expression.collections import seq
 from expression.extra.result import catch
 
@@ -48,7 +48,7 @@ def added(members: Members, source: bpy.types.Scene, name: str, scope: ExitStack
         refused = partial(Fault.of, BlenderReason.REFUSED, source, member="copy")
         return catch(source.copy, exception=RuntimeError)().map_error(refused).bind(lambda scene: option.of_optional(scene).to_result_with(refused))
 
-    return OWNERSHIP.acquire(members.addon.manifest.id, copied, filled=lambda scene: write(scene, {"name": name}).map(lambda _: scene), scope=scope, source=Some(source))
+    return OWNERSHIP.acquire(members.addon.manifest.id, copied, fill=lambda scene: write(scene, {"name": name}).map(lambda _: scene), scope=scope, source=source)
 
 
 def dropped(source: bpy.types.Scene, scenes: tuple[bpy.types.Scene, ...]) -> Outcome[OperatorResult]:
@@ -70,11 +70,10 @@ def render_set_adopt(members: Members, call: Call) -> Outcome[OperatorResult]:
     """Adds unmarked scenes to the source render sets."""
 
     def joined_scenes(source: bpy.types.Scene) -> Outcome[OperatorResult]:
-        sources = frozenset(scene for _, mark in OWNERSHIP.blocks(members.addon.manifest.id) for scene in mark.source.to_list())
+        sources = frozenset(scene for _, mark in OWNERSHIP.blocks(members.addon.manifest.id) if (scene := mark.source) is not None)
         unmarked = tuple(scene for scene in bpy.data.scenes if scene != source and scene not in sources and not scene.is_runtime_data and OwnershipTag.read(members.addon.manifest.id, scene).is_none())
         edits = tuple(
-            OwnershipTag(key=OWNERSHIP.key, source=Some(source)).write(members.addon.manifest.id, scene).bind(lambda _: write(scene, {"use_fake_user": True})).map(lambda _: scene)
-            for scene in unmarked
+            OwnershipTag(key=OWNERSHIP.key, source=source).write(members.addon.manifest.id, scene).bind(lambda _: write(scene, {"use_fake_user": True})).map(lambda _: scene) for scene in unmarked
         )
         return Finished.of(edits, unchanged="No unmarked scene to adopt", reports=tuple(("INFO", f"Adopted {scene.name}") for edit in edits for scene in edit.to_option().to_list()))
 

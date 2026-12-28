@@ -1,6 +1,6 @@
-"""ID references by session UID or name, `BlendData` collections, and IDs embedded in others."""
+"""Data-blocks named past the moment they are read: by session identity, by name and library, and through the data-block that embeds them."""
 
-from collections.abc import Iterable, Iterator, Mapping, MutableMapping
+from collections.abc import Iterable, Iterator, Mapping
 from functools import cache, partial
 from itertools import chain
 from types import MappingProxyType
@@ -8,7 +8,6 @@ from typing import Final, Self
 
 import bpy
 from expression import NOTHING, Option, option, Some
-from expression.collections import seq
 import msgspec
 
 from rasm.records.faults import Fault, Outcome, Reason
@@ -23,7 +22,7 @@ ID_COLLECTIONS: Final[Mapping[type, str]] = MappingProxyType({
 
 
 class IdName(msgspec.Struct, frozen=True, kw_only=True):
-    """ID name in local data or linked library."""
+    """Name of a data-block and the file of the library it is linked from, the text a stored record keeps."""
 
     name: str
     library: str | None = None
@@ -35,41 +34,46 @@ class IdName(msgspec.Struct, frozen=True, kw_only=True):
         return cls(name=block.name, library=library.filepath if library is not None else None)
 
     def resolve[T: bpy.types.ID](self, kind: type[T], *, data: bpy.types.BlendData | None = None) -> Option[T]:
-        """Find the named data-block by its type and library."""
-        database = bpy.data if data is None else data
-        return Some(found) if isinstance(found := getattr(database, collection_name(kind)).get((self.name, self.library)), kind) else NOTHING
+        """Finds the named data-block by its type and library, one packed into this file included."""
+        collection = getattr(bpy.data if data is None else data, collection_name(kind))
+        held = collection.get((self.name, self.library))
+        packed = (block for block in collection if self.library is not None and block.is_linked_packed and self == IdName.of(block))
+        return Some(found) if isinstance(found := held if held is not None else next(packed, None), kind) else NOTHING
 
 
 class IdReference[T: bpy.types.ID](msgspec.Struct, frozen=True, kw_only=True):
-    """Original Blender ID addressed by its session UID or by the UID of its embedded tree's owner."""
+    """Original data-block held through undo, renames and library reloads until another file opens.
+
+    A local data-block is held by its session UID. A linked one is held by its library's session UID and its own name, as each load of a library gives its data-blocks new session UIDs.
+    An override that Blender rebuilds while it resyncs is a new data-block, which `Ownership.blocks` still finds.
+    """
 
     kind: type[T]
     uid: int
+    name: str | None = None
     owner: tuple[type[bpy.types.ID], bpy.types.PointerProperty] | None = None
 
     @classmethod
     def of(cls, block: T, *, data: bpy.types.BlendData | None = None) -> Self:
-        """Captures the original ID identity. An embedded tree retains the type of its owner."""
+        """Captures the original of a data-block. An embedded tree is held through the data-block it belongs to."""
         original = block.original or block
-        database = bpy.data if data is None else data
-        root, member = location(original, database) or (original, None)
-        return cls(kind=type(block), uid=root.session_uid, owner=(type(root), member) if member is not None else None)
+        root, member = _location(original, bpy.data if data is None else data) or (original, None)
+        uid, name = _address(root)
+        return cls(kind=type(block), uid=uid, name=name, owner=(type(root), member) if member is not None else None)
 
     def resolve(self, *, data: bpy.types.BlendData | None = None) -> Outcome[T]:
-        """Resolves the original in the selected database without retaining the native object."""
-        collection = collection_name(self.owner[0] if self.owner is not None else self.kind)
-        database = bpy.data if data is None else data
-        return option.of_optional(next((projected(self, block) for block in getattr(database, collection) if block.session_uid == self.uid), None)).to_result_with(
-            partial(Fault.of, Reason.ABSENT, self.kind, member=self.uid)
-        )
+        """Returns the data-block this names now, an absent fault once it is removed."""
+        roots = getattr(bpy.data if data is None else data, _collection(self))
+        named = (root for root in roots if (root.session_uid == self.uid if self.name is None else _address(root) == (self.uid, self.name)))
+        return option.of_optional(next(filter(None, map(partial(_projected, self), named)), None)).to_result_with(partial(Fault.of, Reason.ABSENT, self.kind, member=self.name or self.uid))
 
     @staticmethod
-    def live[B: bpy.types.ID, V](values: "MutableMapping[IdReference[B], V]", ids: Iterable[bpy.types.ID], /) -> "dict[IdReference[B], B]":
-        """Removes entries of deleted IDs from a mapping and returns the ID each remaining key names, reading `ids` once."""
-        indexed = {block.session_uid: block for block in ids} if values else {}
-        held = {reference: block for reference in values if (root := indexed.get(reference.uid)) is not None and (block := projected(reference, root)) is not None}
-        seq.iter(values.__delitem__)(values.keys() - held.keys())
-        return held
+    def live[B: bpy.types.ID](references: "Iterable[IdReference[B]]", *, data: bpy.types.BlendData | None = None) -> "dict[IdReference[B], B]":
+        """Returns the data-block each reference names now, removed ones left out, reading every collection once."""
+        database, held = bpy.data if data is None else data, tuple(references)
+        roots = {(name, *_address(root)): root for name in dict.fromkeys(map(_collection, held)) for root in getattr(database, name)}
+        found = ((reference, roots.get((_collection(reference), reference.uid, reference.name))) for reference in held)
+        return {reference: block for reference, root in found if root is not None and (block := _projected(reference, root)) is not None}
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -81,9 +85,21 @@ def collection_name(kind: type[bpy.types.ID]) -> str:
     return next(ID_COLLECTIONS[parent] for parent in kind.__mro__ if parent in ID_COLLECTIONS)
 
 
-def projected[T: bpy.types.ID](reference: IdReference[T], root: bpy.types.ID, /) -> T | None:
+def _collection[T: bpy.types.ID](reference: IdReference[T], /) -> str:
+    return collection_name(reference.owner[0] if reference.owner is not None else reference.kind)
+
+
+def _projected[T: bpy.types.ID](reference: IdReference[T], root: bpy.types.ID, /) -> T | None:
     value = getattr(root, reference.owner[1].identifier) if reference.owner is not None else root
     return value if isinstance(value, reference.kind) else None
+
+
+def _address(root: bpy.types.ID, /) -> tuple[int, str | None]:
+    library = root.library
+    return (root.session_uid, None) if library is None else (library.session_uid, root.name)
+
+
+# --- [EMBEDDED]
 
 
 def embedded_ids[T: bpy.types.ID](block: bpy.types.ID, kind: type[T], /) -> Iterator[T]:
@@ -102,24 +118,24 @@ def _embedded_properties(kind: type[bpy.types.ID], /) -> tuple[bpy.types.Pointer
 
 def embedding_id(block: bpy.types.ID, /, *, data: bpy.types.BlendData | None = None) -> Option[bpy.types.ID]:
     """Returns the owning block of an embedded ID, or the original block for ordinary IDs."""
-    return option.of_optional(location(block.original or block, bpy.data if data is None else data)).map(lambda address: address[0])
+    return option.of_optional(_location(block.original or block, bpy.data if data is None else data)).map(lambda address: address[0])
 
 
-def location(block: bpy.types.ID, data: bpy.types.BlendData, /) -> tuple[bpy.types.ID, bpy.types.PointerProperty | None] | None:
-    if block.is_embedded_data:
-        return next(
-            (
-                (root, prop)
-                for kind, collection in ID_COLLECTIONS.items()
-                if issubclass(kind, bpy.types.ID)
-                for prop in _embedded_properties(kind)
-                if isinstance(block, type(prop.fixed_type))
-                for root in getattr(data, collection)
-                if getattr(root, prop.identifier) == block
-            ),
-            None,
-        )
-    return block, None
+def _location(block: bpy.types.ID, data: bpy.types.BlendData, /) -> tuple[bpy.types.ID, bpy.types.PointerProperty | None] | None:
+    if not block.is_embedded_data:
+        return block, None
+    return next(
+        (
+            (root, prop)
+            for kind, collection in ID_COLLECTIONS.items()
+            if issubclass(kind, bpy.types.ID)
+            for prop in _embedded_properties(kind)
+            if isinstance(block, type(prop.fixed_type))
+            for root in getattr(data, collection)
+            if getattr(root, prop.identifier) == block
+        ),
+        None,
+    )
 
 
 def node_trees(data: bpy.types.BlendData, /) -> tuple[bpy.types.NodeTree, ...]:

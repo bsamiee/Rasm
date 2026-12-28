@@ -18,7 +18,7 @@ from rasm.addons.drawing.canvas import Canvas
 from rasm.addons.drawing.geometry import Geometry
 from rasm.addons.drawing.overlays import Overlay, RedrawTrigger
 from rasm.addons.gizmos import Gizmo, GizmoGroup, point_handle, TargetHandler
-from rasm.addons.image_editor.viewers import image_editors, image_rect, RENDER_SHOWN
+from rasm.addons.image_editor.viewers import image_editors, image_rect, image_shown
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import OperatorResult
 from rasm.addons.rectangles import Rect
@@ -70,7 +70,7 @@ class QuadHandles(msgspec.Struct, frozen=True, kw_only=True):
     transform: frozenset[Literal["TRANSLATE", "ROTATE", "SCALE", "SCALE_UNIFORM"]] = frozenset({"TRANSLATE", "SCALE"})
     corners: bool = False
     bounds: Rect | None = None
-    shown: Condition = msgspec.field(default_factory=lambda: RENDER_SHOWN)
+    shown: Condition = msgspec.field(default_factory=lambda: image_shown("RENDER_RESULT"))
     triggers: tuple[RedrawTrigger, ...] = ()
 
     def declarations(self, _addon: Addon) -> Declarations:
@@ -144,7 +144,7 @@ def rectangle_picker[P: PickPoint](cursor: "rna_enums.WindowCursorItems", form: 
     @wraps(pick)
     def ran(call: Call[P]) -> Outcome[OperatorResult]:
         return (
-            ((RENDER_SHOWN if shown is None else shown) & _IN_WINDOW)
+            ((image_shown("RENDER_RESULT") if shown is None else shown) & _IN_WINDOW)
             .check(call.context)
             .bind(lambda _: combined(context_member(call.context, bpy.types.SpaceImageEditor), context_member(call.context, bpy.types.Region)).bind(partial(_picked, call.properties)))
             .bind(lambda rect: pick(call, rect))

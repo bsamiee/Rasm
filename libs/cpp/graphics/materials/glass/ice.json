@@ -220,9 +220,9 @@
         }
     },
     "material_ice_bubbles": {
-        "scattered": { "spacing": 0.42, "diameter": 0.0012, "spread": 1.0, "layers": 5, "shallowest": 0.064, "deepest": 0.28, "drift": 0.004, "frosting": 0.25, "seed": 3, "source": "Round bubbles up to 1 mm in congelation ice, Paajarvi, The Cryosphere 17, 2045 (2023)" },
+        "scattered": { "growth": "along_face", "spacing": 0.42, "diameter": 0.0012, "spread": 1.0, "layers": 5, "shallowest": 0.064, "deepest": 0.28, "drift": 0.004, "frosting": 0.25, "seed": 3, "source": "Round bubbles up to 1 mm in congelation ice, Paajarvi, The Cryosphere 17, 2045 (2023)" },
         "methane": {
-            "spacing": 0.62,
+            "growth": "along_face", "spacing": 0.62,
             "diameter": 0.13,
             "spread": 1.1,
             "stretch": -0.93,
@@ -235,9 +235,9 @@
             "seed": 8,
             "source": "Stacks of single and joined bubbles in clusters under 0.4 m across, types A and B of Walter Anthony et al., Limnol. Oceanogr. Methods 8, 592 (2010). Spacing and frost are chosen"
         },
-        "methane_beads": { "spacing": 0.16, "diameter": 0.012, "spread": 1.4, "stretch": -0.7, "layers": 5, "shallowest": 0.02, "deepest": 0.19, "drift": 0.02, "raggedness": 0.2, "frosting": 0.55, "seed": 9, "source": "Chosen for the small discs between the stacks of a methane seep" },
+        "methane_beads": { "growth": "along_face", "spacing": 0.16, "diameter": 0.012, "spread": 1.4, "stretch": -0.7, "layers": 5, "shallowest": 0.02, "deepest": 0.19, "drift": 0.02, "raggedness": 0.2, "frosting": 0.55, "seed": 9, "source": "Chosen for the small discs between the stacks of a methane seep" },
         "trains": {
-            "growth": { "lean": 1.5708, "heading": 1.5708 },
+            
             "spacing": 0.055,
             "diameter": 0.002,
             "spread": 0.6,
@@ -250,7 +250,7 @@
             "seed": 5,
             "source": "Tubes 10 to 60 mm long and 1 to 3 mm wide reported for Canadian Arctic lake ice, the report itself not read"
         },
-        "top_grains": { "growth": { "lean": 1.5708, "heading": 1.5708 }, "spacing": 0.012, "diameter": 0.0014, "spread": 1.2, "layers": 2, "shallowest": 0.0, "deepest": 0.084, "drift": 0.004, "frosting": 0.6, "seed": 6, "source": "Chosen for the white ice at the top of a sawn block" }
+        "top_grains": { "spacing": 0.012, "diameter": 0.0014, "spread": 1.2, "layers": 2, "shallowest": 0.0, "deepest": 0.084, "drift": 0.004, "frosting": 0.6, "seed": 6, "source": "Chosen for the white ice at the top of a sawn block" }
     },
     "material_ice_tubes": {
         "cube": {
@@ -263,7 +263,7 @@
     },
     "material_ice_candling": {
         "lake": {
-            "growth": { "lean": 0.12 },
+            "growth": { "strike": -1.5708, "lean": 1.4508 },
             "breadth": 0.019,
             "disorder": 0.95,
             "parting": 0.0014,
@@ -273,8 +273,8 @@
             "seed": 14,
             "source": "Melt starts along the crystal boundaries and frees single crystals, Peters Lake, J. Glaciol. S2 crystals average 1 to 25 mm, lakeice.squarespace.com. Width of the openings is chosen"
         },
-        "river": { "breadth": 0.006, "disorder": 1.0, "parting": 0.0003, "groove": 0.0004, "standing": 0.0003, "whitening": 0.35, "seed": 11, "source": "Chosen for the fine crystals of frazil ice" },
-        "sawn_edge": { "growth": { "lean": 1.5708, "heading": 1.5708 }, "breadth": 0.013, "disorder": 0.8, "parting": 0.0002, "groove": 0.0004, "standing": 0.0004, "whitening": 0.5, "seed": 7, "source": "Columns 5 to 20 mm wide read from a photograph of a sawn block" }
+        "river": { "growth": "along_face", "breadth": 0.006, "disorder": 1.0, "parting": 0.0003, "groove": 0.0004, "standing": 0.0003, "whitening": 0.35, "seed": 11, "source": "Chosen for the fine crystals of frazil ice" },
+        "sawn_edge": { "breadth": 0.013, "disorder": 0.8, "parting": 0.0002, "groove": 0.0004, "standing": 0.0004, "whitening": 0.5, "seed": 7, "source": "Columns 5 to 20 mm wide read from a photograph of a sawn block" }
     },
     "material_scratches": {
         "skates": {

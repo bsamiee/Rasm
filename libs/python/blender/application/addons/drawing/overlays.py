@@ -171,7 +171,7 @@ def triggered(addon: Addon, triggers: tuple[RedrawTrigger, ...], refresh: Callab
                     case HandlerTrigger(handlers=handlers, ids=()):
                         return Ok(Handler(handlers, deferring).held(addon))
                     case HandlerTrigger(handlers=handlers, ids=ids, changes=changes):
-                        return Ok(Handler(handlers, when_updated(ids, deferring, changes=option.of_optional(changes))).held(addon))
+                        return Ok(Handler(handlers, when_updated(ids, deferring, changes=changes)).held(addon))
                     case RedrawSignal() as signal:
                         return Ok(signal.followed(refresh))
                     case (owner, member):

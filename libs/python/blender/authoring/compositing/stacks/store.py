@@ -268,7 +268,7 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
                         .of_optional(scene.view_layers.get(name))
                         .to_result_with(partial(Fault.of, Reason.ABSENT, scene.view_layers, member=name))
                         .bind(
-                            lambda held: call_operator(bpy.ops.scene.view_layer_add_used_lightgroups, {}, override=Some(context.temp_override(scene=scene, view_layer=held))).map(
+                            lambda held: call_operator(bpy.ops.scene.view_layer_add_used_lightgroups, {}, override=context.temp_override(scene=scene, view_layer=held)).map(
                                 lambda _: msgspec.structs.replace(layer, source=source.synced(tuple(held.lightgroups.keys())))
                             )
                         )
@@ -316,7 +316,7 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
 
     def values(self, tree: bpy.types.NodeTree, /) -> Outcome[Option[Snapshot]]:
         """Reads an attached stack's live inputs, or the inputs retained by a detached stack."""
-        origin = OWNERSHIP.tag(self.addon.manifest.id, tree).bind(lambda mark: mark.source).bind(lambda owner: option.of_optional(try_downcast(bpy.types.Scene, owner)))
+        origin = OWNERSHIP.tag(self.addon.manifest.id, tree).bind(lambda mark: option.of_optional(try_downcast(bpy.types.Scene, mark.source)))
         attached = (entry for scene in origin.to_list() for entry in scene.compositor_effects if entry.node_group == tree)
         return option.of_optional(next(attached, None)).map(lambda entry: captured(self.addon, entry).map(Some)).default_with(lambda: self.input_store.read(tree))
 
@@ -355,7 +355,7 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
                     )
                 )
 
-            group = Ok(tree) if OWNERSHIP.tag(self.addon.manifest.id, tree).bind(lambda mark: mark.source) == Some(scene) else self.copied(rollback, scene, tree)
+            group = Ok(tree) if OWNERSHIP.tag(self.addon.manifest.id, tree).map(lambda mark: mark.source) == Some(scene) else self.copied(rollback, scene, tree)
             return commit(group.bind(placed), rollback)
 
     def copied(self, scope: ExitStack, scene: bpy.types.Scene, tree: bpy.types.NodeTree, /) -> Outcome[bpy.types.CompositorNodeTree]:
@@ -365,7 +365,7 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
             def stored(copy: bpy.types.CompositorNodeTree) -> Outcome[bpy.types.CompositorNodeTree]:
                 return values.map(partial(self.input_store.write, copy)).default_value(Ok(None)).map(lambda _: copy)
 
-            return typed(bpy.types.CompositorNodeTree, tree, tree.copy()).bind(lambda copy: OWNERSHIP.adopt(self.addon.manifest.id, copy, source=Some(scene), scope=scope, filled=stored))
+            return typed(bpy.types.CompositorNodeTree, tree, tree.copy()).bind(lambda copy: OWNERSHIP.adopt(self.addon.manifest.id, copy, source=scene, scope=scope, fill=stored))
 
         return self.values(tree).bind(owned_copy)
 
@@ -374,8 +374,8 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
         return OWNERSHIP.acquire(
             self.addon.manifest.id,
             partial(new_group, bpy.types.CompositorNodeTree, TITLE),
-            filled=lambda group: self.store.write(group, {}).bind(lambda _: self.switched(scene, group, context)).map(lambda _: group),
-            source=Some(scene),
+            fill=lambda group: self.store.write(group, {}).bind(lambda _: self.switched(scene, group, context)).map(lambda _: group),
+            source=scene,
         )
 
 

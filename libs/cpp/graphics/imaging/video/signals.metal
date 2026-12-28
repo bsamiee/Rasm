@@ -55,7 +55,7 @@
     signal.write(clock.seen(column, at.y) ? float4(raised(), 1.0F) : clock.blank(column, at.y), at);
 }
 
-// --- [ENCODING]
+// --- [PHASE]
 
 [[kernel, required_threads_per_threadgroup(video_phase_lanes, 1, 1)]] void imaging_video_phase(metal::texture2d<float, metal::access::write> modulated [[texture(0)]],
     metal::texture2d<float, metal::access::read> signal [[texture(1)]],
@@ -75,80 +75,31 @@
     });
 }
 
-[[kernel, required_threads_per_threadgroup(video_lanes, 1, 1)]] void imaging_video_encode(metal::texture2d<float, metal::access::write> wires [[texture(0)]],
-    metal::texture2d<float, metal::access::read> component [[texture(1)]],
-    constant Video_signal& sent [[buffer(0)]],
-    const uint own [[thread_index_in_threadgroup]],
-    const uint2 group [[threads_per_threadgroup]]) {
-    threadgroup float4 weights[video_tap_limit];
-    threadgroup float4 samples[video_window_limit];
-    const uint2 at = grid_position();
-    const video::Line_group stretch{weights, samples, own, group.x, int(at.x)};
-    const float4 value = video::encoded(video::Raster_clock::of(sent, component.get_width()), stretch, at.y, video::Scanlines{component});
-    metal::all(at < texture_extent(wires)) ? wires.write(value, at) : void();
-}
+// --- [LINES]
 
-// --- [WIRES]
-
-[[kernel, required_threads_per_threadgroup(video_lanes, 1, 1)]] void imaging_video_patch(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> wires [[texture(1)]],
+template <typename Stage, auto& Passed>
+[[kernel, required_threads_per_threadgroup(video_lanes, 1, 1)]] void line_stage(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> input [[texture(1)]],
     metal::texture2d<float, metal::access::read> drive [[texture(2)]],
     constant Video_signal& sent [[buffer(0)]],
-    constant Video_patch& patch [[buffer(1)]],
+    constant Stage& stage [[buffer(1)]],
     const uint own [[thread_index_in_threadgroup]],
     const uint2 group [[threads_per_threadgroup]]) {
     threadgroup float4 weights[video_tap_limit];
     threadgroup float4 samples[video_window_limit];
     const uint2 at = grid_position();
-    const auto driving = [&](const int column, const int line) { return metal::is_null_texture(drive) ? float4(0.0F) : video::Scanlines{drive}(column, line); };
-    const video::Line_group stretch{weights, samples, own, group.x, int(at.x)};
-    const float4 value = video::patched(video::Raster_clock::of(sent, wires.get_width()), patch, stretch, at.y, video::Scanlines{wires}, driving);
+    const video::Signal_line line{video::Raster_clock::of(sent, input.get_width()), {input}, {drive}, weights, samples, own, group.x, int(at.x), at.y};
+    const float4 value = Passed(stage, line);
     metal::all(at < texture_extent(output)) ? output.write(value, at) : void();
 }
 
-[[kernel, required_threads_per_threadgroup(video_lanes, 1, 1)]] void imaging_video_transmit(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> wires [[texture(1)]],
-    constant Video_signal& sent [[buffer(0)]],
-    constant Video_channel& channel [[buffer(1)]],
-    const uint own [[thread_index_in_threadgroup]],
-    const uint2 group [[threads_per_threadgroup]]) {
-    threadgroup float4 weights[video_tap_limit];
-    threadgroup float4 samples[video_window_limit];
-    const uint2 at = grid_position();
-    const video::Line_group stretch{weights, samples, own, group.x, int(at.x)};
-    const float4 value = video::transmitted(video::Raster_clock::of(sent, wires.get_width()), channel, stretch, at.y, video::Scanlines{wires});
-    metal::all(at < texture_extent(output)) ? output.write(value, at) : void();
-}
-
-// --- [DECODING]
-
-[[kernel, required_threads_per_threadgroup(video_lanes, 1, 1)]] void imaging_video_demodulate(metal::texture2d<float, metal::access::write> colors [[texture(0)]],
-    metal::texture2d<float, metal::access::read> wires [[texture(1)]],
-    constant Video_signal& sent [[buffer(0)]],
-    constant Video_decoder& decoder [[buffer(1)]],
-    const uint own [[thread_index_in_threadgroup]],
-    const uint2 group [[threads_per_threadgroup]]) {
-    threadgroup float4 weights[video_tap_limit];
-    threadgroup float4 samples[video_window_limit];
-    const uint2 at = grid_position();
-    const video::Line_group stretch{weights, samples, own, group.x, int(at.x)};
-    const float4 value = video::demodulated(video::Raster_clock::of(sent, wires.get_width()), decoder, stretch, at.y, video::Scanlines{wires});
-    metal::all(at < texture_extent(colors)) ? colors.write(value, at) : void();
-}
-
-[[kernel, required_threads_per_threadgroup(video_lanes, 1, 1)]] void imaging_video_decode(metal::texture2d<float, metal::access::write> component [[texture(0)]],
-    metal::texture2d<float, metal::access::read> colors [[texture(1)]],
-    constant Video_signal& sent [[buffer(0)]],
-    constant Video_decoder& decoder [[buffer(1)]],
-    const uint own [[thread_index_in_threadgroup]],
-    const uint2 group [[threads_per_threadgroup]]) {
-    threadgroup float4 weights[video_tap_limit];
-    threadgroup float4 samples[video_window_limit];
-    const uint2 at = grid_position();
-    const video::Line_group stretch{weights, samples, own, group.x, int(at.x)};
-    const float4 value = video::decoded(video::Raster_clock::of(sent, colors.get_width()), decoder, stretch, at.y, video::Scanlines{colors});
-    metal::all(at < texture_extent(component)) ? component.write(value, at) : void();
-}
+INSTANTIATE("imaging_video_encode", kernel, line_stage, Video_band, video::encoded);
+INSTANTIATE("imaging_video_patch", kernel, line_stage, Video_patch, video::patched);
+INSTANTIATE("imaging_video_transmit", kernel, line_stage, Video_channel, video::transmitted);
+INSTANTIATE("imaging_video_demodulate", kernel, line_stage, Video_decoder, video::demodulated);
+INSTANTIATE("imaging_video_decode", kernel, line_stage, Video_decoder, video::decoded);
+INSTANTIATE("imaging_tape_record", kernel, line_stage, Video_tape, video::recorded);
+INSTANTIATE("imaging_tape_play", kernel, line_stage, Video_tape, video::played);
 
 // --- [SYNCHRONIZING]
 

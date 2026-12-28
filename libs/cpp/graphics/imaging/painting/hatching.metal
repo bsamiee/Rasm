@@ -37,7 +37,7 @@ constexpr metal::sampler relief_uv(metal::coord::normalized, metal::address::cla
             return Hatched_rows<Stripe_numbers>{found, {stripes[index], waves[index], found.place, moved, point * pixel, pixel, layer.stagger}};
         };
         const auto ground = [&](const uint index, const Hatch_layer layer) {
-            const float2 area = metal::is_null_texture(areas[index]) ? float2(1.0F) : metal::saturate(clamped_bilinear(areas[index], point * pixel * float2(texture_extent(areas[index]))).xy);
+            const float2 area = metal::is_null_texture(areas[index]) ? float2(1.0F) : metal::saturate(bilinear(areas[index], point * pixel * float2(texture_extent(areas[index]))).xy);
             const float swell = layer.spacing * layer.tremor_length;
             const auto trembled = [&] {
                 return layer.tremor * area.y * frequency_clamp(1.0F / swell) * gradient_noise(float2(point / swell), branch(record.seed, hatch_most_layers + index)) / noise_deviation;

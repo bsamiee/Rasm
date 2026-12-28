@@ -7,7 +7,6 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 import bpy
-from expression import NOTHING, Option
 from expression.extra.result import catch
 
 from rasm.datablocks.errors import BlenderReason
@@ -59,7 +58,7 @@ def attach_modifier(
 
 
 def run_node_tool(
-    tree: bpy.types.GeometryNodeTree, namespace: str, inputs: Mapping[Identifier, Scalar | tuple[Scalar, ...] | bpy.types.ID], /, *, override: Option[bpy.types.ContextTempOverride] = NOTHING
+    tree: bpy.types.GeometryNodeTree, namespace: str, inputs: Mapping[Identifier, Scalar | tuple[Scalar, ...] | bpy.types.ID], /, *, override: bpy.types.ContextTempOverride | None = None
 ) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
     """Executes a native Geometry Nodes tool using its declared or native input identifiers."""
     identifier = tree.node_tool_idname

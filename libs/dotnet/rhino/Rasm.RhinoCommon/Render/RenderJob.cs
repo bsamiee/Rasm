@@ -39,8 +39,7 @@ public closed record Renderer {
     public static Preference<Guid> Chosen { get; } = Preference.Of(
         IO.lift(static () => Utilities.DefaultRenderPlugInId),
         static id => Calls.Accepted(() => Utilities.SetDefaultRenderPlugIn(id)),
-        Some(HostEvent.Of<EventHandler, EventArgs>(static handler => RhinoApp.RendererChanged += handler, static handler => RhinoApp.RendererChanged -= handler,
-            static deliver => (_, args) => deliver(args)).Signal()));
+        Some(ApplicationEvents.RendererChanged));
 
     public IO<Guid> Id
         => this switch {

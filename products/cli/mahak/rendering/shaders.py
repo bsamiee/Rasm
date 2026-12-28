@@ -60,6 +60,11 @@ class Shaders(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Folder of the material library."""
         return self.folder / "graphics/materials"
 
+    @property
+    def surfaces(self) -> Path:
+        """Folder of the pigments, metals and conversions that materials and their texels name."""
+        return self.folder / "graphics/shading/surfaces"
+
     @cached_property
     def lister(self) -> Path:
         """Script that lists the records of a package."""
@@ -84,7 +89,7 @@ class Shaders(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def channels(self) -> Outcome[bytes]:
         """Listing of the properties a texel holds."""
-        return self.run("bash", self.lister, "/dev/stdout", ".", self.materials / "texel.h")
+        return self.run("bash", self.lister, "/dev/stdout", ".", self.materials / "texel.h", self.surfaces)
 
     @cached_property
     def kernels(self) -> Mapping[str, Path]:
@@ -154,13 +159,14 @@ def designed(design: Design, source: Shaders, subject: str, /) -> Outcome[Drawin
         case _ if strangers:
             return Error(Fault.of(Reason.ABSENT, "the material library", member=f"stage {', '.join(sorted(strangers))}"))
         case _:
-            units = tuple(unit for unit, held in listed.items() if held & records.keys())
+            folders = sorted({unit.parent for unit, held in listed.items() if held & records.keys()})
     with tempfile.TemporaryDirectory(dir=source.folder) as scratch:
         own = Path(scratch)
         shutil.copy(HERE / "plate.cpp", own)
         own.joinpath("chain.h").write_text(text)
-        own.joinpath("design.h").touch()
-        own.joinpath("design.json").write_bytes(msgspec.json.encode(records))
+        own.joinpath("design").mkdir()
+        own.joinpath("design/design.h").touch()
+        own.joinpath("design/design.json").write_bytes(msgspec.json.encode(records))
 
         def lowered(_: bytes, /) -> Outcome[bytes]:
             lines = own.joinpath("presets.h").read_text().replace(f"{source.folder}/", "").splitlines()
@@ -174,7 +180,7 @@ def designed(design: Design, source: Shaders, subject: str, /) -> Outcome[Drawin
             provenance = Provenance(route=Route.CPU, producer="plate.cpp", revision=source.revision or name, specimen=subject, input=msgspec.json.encode(design.document).decode())
             return Drawing(name=name, provenance=provenance, files=files)
 
-        return source.run("bash", source.lister, own / "presets.h", ".", *units, own / "design.h").bind(lowered).bind(lambda held: source.channels.map(partial(drawing, held)))
+        return source.run("bash", source.lister, own / "presets.h", ".", own / "design", *folders, source.surfaces).bind(lowered).bind(lambda held: source.channels.map(partial(drawing, held)))
 
 
 def chained(stages: Sequence[Mapping[str, object]], finished: Mapping[str, Finished], losses: Container[str], /) -> tuple[Mapping[str, Mapping[str, object]], str]:

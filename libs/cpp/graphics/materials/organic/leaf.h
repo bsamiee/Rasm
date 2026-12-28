@@ -12,12 +12,12 @@
 #include "graphics/shading/fields/cellular.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/light/media.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
-#include "graphics/shading/surfaces/diffuse.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/sheets.h"
 #endif

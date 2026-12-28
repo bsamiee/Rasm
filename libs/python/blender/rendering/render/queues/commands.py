@@ -38,7 +38,7 @@ from rasm.records.hashes import content_hash
 from rasm.records.names import label
 from rasm.records.transactions import commit
 from rasm.render.execution.preflight import file_audit, Preflight, preflight_scene, templated
-from rasm.render.execution.render import NativeRenderer, Renderer
+from rasm.render.execution.renderers import NativeRenderer, Renderer
 from rasm.render.files.routing import RoutingRow
 from rasm.render.queues.controls import cancel_shutdown, open_log, pack_blend, post_test_notice, resume, stop
 from rasm.render.queues.plans import Dispatch, JobScope, Plan, PLAN_DECODER, ranged, scene_of
@@ -57,7 +57,7 @@ from rasm.render_jobs.queues.files import RunFile, Watched
 from rasm.render_jobs.queues.inventory import FixedCamera, MarkedCamera, RenderFrames
 from rasm.render_jobs.workers.commands import Program, RunCommand
 from rasm.render_jobs.workers.supervision import Run
-from rasm.render_jobs.workers.targets import JobFile, Machines, Renderon, Submission
+from rasm.render_jobs.workers.targets import JobFile, MachinePool, Renderon, Submission
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -157,7 +157,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
                 case Some(sent), _:
                     return (
                         held.run
-                        .filter(lambda run: bool(run.progress.machines or run.progress.finished or isinstance(sent.target, Machines)))
+                        .filter(lambda run: bool(run.progress.machines or run.progress.finished or isinstance(sent.target, MachinePool)))
                         .map(partial(rendered, stale=stale))
                         .default_with(partial(issued, sent))
                     )

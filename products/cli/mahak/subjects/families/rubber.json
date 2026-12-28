@@ -37,7 +37,7 @@
     {
         "name": "ambientcg-rubber-004",
         "reference": "Rubber 004_ambientCG",
-        "width": 0.3,
+        "width": 0.75,
         "formed": [
             { "stage": "material_compound", "base": "epdm_red", "body": { "color": [0.022, 0.024, 0.031], "roughness": 0.45 } },
             {
@@ -60,7 +60,9 @@
         "formed": [
             { "stage": "material_compound", "base": "styrene_butadiene", "body": { "color": [0.0105, 0.012, 0.013] } },
             { "stage": "material_marks", "base": "vdi_30" },
-            { "stage": "material_tire_face", "base": "road" },
+            { "stage": "material_stamping", "base": "vent_hairs" },
+            { "stage": "material_tread_face", "base": "road" },
+            { "stage": "material_tread_face", "base": "sipes", "name": "sipes" },
             { "stage": "material_bloom", "base": "wax", "name": "wax" }
         ]
     }

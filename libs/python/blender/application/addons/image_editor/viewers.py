@@ -7,13 +7,10 @@ import bpy
 from expression import NOTHING, Ok, Option, Some
 import gpu
 import msgspec
-import numpy
-from numpy.typing import NDArray
 
 from rasm.addons.addon import Addon
 from rasm.addons.drawing.canvas import Canvas
 from rasm.addons.drawing.shaders import Shader
-from rasm.addons.drawing.textures import uploaded
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.panels import EditorRegion
@@ -36,7 +33,7 @@ if TYPE_CHECKING:
 
 _MASK: Final = Shader(fragment="void main() { fragColor = vec4(to_framebuffer(ink.rgb), 1.0) * (ink.a * texture(image, uv).r); }", uniforms={"ink": "VEC4"}, textures=("image",))
 _IMAGE_SURFACE: Final = Equals(descriptor=Descriptor.of(bpy.types.Area, "ui_type", bpy.types.EnumProperty), accepted=("IMAGE_EDITOR", "RENDER_VIEWER"))
-RENDER_VIEWER: Final[Condition] = Equals(descriptor=Descriptor(root=bpy.types.SpaceImageEditor, prop=rna_definition(bpy.types.SpaceImageEditor).properties["is_render_viewer"]), accepted=(True,))
+_RENDER_VIEWER: Final = Equals(descriptor=Descriptor(root=bpy.types.SpaceImageEditor, prop=rna_definition(bpy.types.SpaceImageEditor).properties["is_render_viewer"]), accepted=(True,))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -79,7 +76,7 @@ class RenderView(msgspec.Struct, frozen=True, kw_only=True):
 def image_shown(*kinds: str) -> Condition:
     """Holds while an Image Editor shows an image of one of these types. A Render Viewer counts as showing a render."""
     matching = Equals(descriptor=Descriptor(root=bpy.types.SpaceImageEditor, owner="image", prop=rna_definition(bpy.types.Image).properties["type"]), accepted=kinds)
-    return RENDER_VIEWER | matching if "RENDER_RESULT" in kinds else matching
+    return _RENDER_VIEWER | matching if "RENDER_RESULT" in kinds else matching
 
 
 def image_editors(shows: Condition | None = None, /) -> AreaQuery:
@@ -99,7 +96,7 @@ def reveal_render(context: bpy.types.Context) -> Outcome[EditorArea]:
                 return at.window.scene == scene
 
     def found() -> Outcome[EditorArea]:
-        return image_editors(RENDER_SHOWN).largest(where=follows).map_error(lambda _: Fault.of(Reason.ABSENT, scene, member="render viewer"))
+        return image_editors(image_shown("RENDER_RESULT")).largest(where=follows).map_error(lambda _: Fault.of(Reason.ABSENT, scene, member="render viewer"))
 
     return found().or_else_with(
         lambda missed: (
@@ -144,13 +141,8 @@ def image_aspect(context: bpy.types.Context) -> Outcome[float]:
 # --- [MASKS]
 
 
-def mask_texture(plane: NDArray[numpy.float32]) -> Outcome[gpu.types.GPUTexture]:
-    """Uploads rows of coverage from 0 to 1, top row first, for `draw_masks` to tint."""
-    return uploaded(plane[..., None])
-
-
 def draw_masks(masks: tuple[tuple[gpu.types.GPUTexture, Color], ...], canvas: Canvas, /) -> None:
-    """Draws each mask in its color over the shown image, in an overlay with draw type `POST_VIEW`."""
+    """Draws each mask, uploaded from rows of coverage from 0 to 1, in its color over the shown image. The overlay takes draw type `POST_VIEW`."""
     match canvas.space:
         case bpy.types.SpaceImageEditor(zoom=zoom):
             for texture, color in masks:
@@ -160,10 +152,6 @@ def draw_masks(masks: tuple[tuple[gpu.types.GPUTexture, Color], ...], canvas: Ca
             return
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-RENDER_SHOWN: Final[Condition] = image_shown("RENDER_RESULT")
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["RENDER_SHOWN", "RENDER_VIEWER", "RenderView", "draw_masks", "image_aspect", "image_editors", "image_rect", "image_shown", "mask_texture", "reveal_render", "shown_image"]
+__all__ = ["RenderView", "draw_masks", "image_aspect", "image_editors", "image_rect", "image_shown", "reveal_render", "shown_image"]

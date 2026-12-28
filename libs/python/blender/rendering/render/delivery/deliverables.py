@@ -263,8 +263,7 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             """Start the list with deliverables to change."""
 
             def added(settings: DeliverySettings) -> Outcome[OperatorResult]:
-                rows = tuple((settings.deliverables.add(), {"name": name, **values}) for name, values in self.offered.items())
-                return accumulated(write(row, {member: value for member, value in values.items()}) for row, values in rows).map(lambda _: Finished())
+                return accumulated(write(settings.deliverables.add(), {"name": name, **values}) for name, values in self.offered.items()).map(lambda _: Finished())
 
             return self.settings(call.addon).bind(added)
 

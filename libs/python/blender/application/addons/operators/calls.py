@@ -15,6 +15,7 @@ from rasm.addons.addon import Addon
 from rasm.addons.operators.operator import OperatorType
 from rasm.addons.registration.classes import Interface
 from rasm.addons.registration.declarations import Declarations, declared_by
+from rasm.addons.registration.lifetimes import class_name
 from rasm.datablocks.operators import operator_idname, OperatorFunction, OperatorValue
 from rasm.datablocks.rna.paths import joined
 from rasm.datablocks.rna.structs import BpyStruct, rna_definition
@@ -72,7 +73,7 @@ class PopupTarget(msgspec.Struct, frozen=True):
             case str(key):
                 return addon.name(self.kind.base, key)
             case native:
-                return rna_definition(native).identifier
+                return class_name(native)
 
 
 class ResolvedCall(msgspec.Struct, frozen=True):
@@ -104,10 +105,10 @@ class OperatorCall(msgspec.Struct, frozen=True):
         """The operator, where the add-on declares it."""
         return declared_by((self.operator,))
 
-    @classmethod
-    def of(cls, target: Self | OperatorType | OperatorFunction | PopupTarget, /) -> Self:
+    @staticmethod
+    def of(target: "OperatorCall | OperatorType | OperatorFunction | PopupTarget", /) -> "OperatorCall":
         """Return a call as it is, and an operator or popup as a call without settings."""
-        return target if isinstance(target, cls) else cls(target)
+        return target if isinstance(target, OperatorCall) else OperatorCall(target)
 
     @classmethod
     def context(cls, operator: OperatorFunction, path: str, /, **values: OperatorValue) -> Self:

@@ -392,7 +392,7 @@ auto set_by_head(Plan& plan, const Shop& shop, const Print_head& head, const sch
     const auto dots = [](float length, float resolution) static { return std::max(static_cast<std::uint32_t>(std::ceil(length / inch * resolution)), 1U); };
     const auto raster = plane(scheduling_format_rgba16_float, dots(size.x, head.marks.resolution.x), dots(size.y, head.marks.resolution.y));
     const auto edges = plan.result(print_role_edges, content);
-    const auto along = [&](std::uint32_t axis, float center, float length) { return center + (0.5F * (length - (static_cast<float>(content.extent[axis]) * shop.process.texel_size))); };
+    const auto along = [&](std::uint32_t shown, float center, float length) { return center + (0.5F * (length - (static_cast<float>(shown) * shop.process.texel_size))); };
     std::ranges::for_each(std::views::indices(shop.groups), [&](std::uint32_t group) {
         const auto raised = plan.scratch(raster);
         auto diffusion = head.diffusion;
@@ -406,7 +406,7 @@ auto set_by_head(Plan& plan, const Shop& shop, const Print_head& head, const sch
             {.records = {Record{diffusion}}});
         auto marks = head.marks;
         marks.texel_size = shop.process.texel_size;
-        marks.corner = {along(0U, shop.process.center.x - shop.process.place.x, size.x), along(1U, shop.process.center.y - shop.process.place.y, size.y)};
+        marks.corner = {along(content.extent[0], shop.process.center.x - shop.process.place.x, size.x), along(content.extent[1], shop.process.center.y - shop.process.place.y, size.y)};
         marks.first_column = 0;
         marks.first_row = 0;
         plan.add({.function = "imaging_raster_marks", .grid = {content.extent[0], content.extent[1], 1U}, .cut = scheduling_axis_flags_all},

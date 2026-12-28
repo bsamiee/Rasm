@@ -11,7 +11,7 @@
 #include <span>
 #include <vector>
 
-#include "graphics/imaging/video/paths.h"
+#include "graphics/imaging/video/playback.h"
 #include "graphics/scheduling/plan.hpp"
 #include "metal/operation.hpp"
 #include "testing/tolerance.hpp"
@@ -31,12 +31,14 @@ struct Shown {
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 auto size_shown(const Video_path& path) -> Picture_size {
-    const scheduling_request request{.held = 1ULL << video_role_picture};
-    std::vector<std::max_align_t> storage((imaging_video_plan(&path, &request, nullptr, 0U, nullptr) / sizeof(std::max_align_t)) + 1U);
-    REQUIRE(imaging_video_plan(&path, &request, storage.data(), storage.size() * sizeof(std::max_align_t), nullptr) > 0U);
+    const imaging_video video{.path = path};
+    const scheduling_request request{.held = 1ULL << imaging_video_role_picture, .wanted = 1ULL << imaging_video_role_shown};
+    std::vector<std::max_align_t> storage((imaging_video_plan(&video, &request, nullptr, 0U, nullptr) / sizeof(std::max_align_t)) + 1U);
+    REQUIRE(imaging_video_plan(&video, &request, storage.data(), storage.size() * sizeof(std::max_align_t), nullptr) > 0U);
     const auto& plan = *static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan)));
     const auto resources = graphics::scheduling::listed(plan.resources, plan.resource_count);
-    const auto drawn = std::ranges::find_if(resources, [](const scheduling_resource& resource) static { return resource.source == scheduling_source_caller && resource.role == video_role_shown; });
+    const auto drawn =
+        std::ranges::find_if(resources, [](const scheduling_resource& resource) static { return resource.source == scheduling_source_caller && resource.role == imaging_video_role_shown; });
     REQUIRE(drawn != resources.end());
     return {.width = drawn->extent[0], .height = drawn->extent[1]};
 }
@@ -44,7 +46,7 @@ auto size_shown(const Video_path& path) -> Picture_size {
 auto shown(const Video_path& path, auto light) -> Shown {
     const Operation_stage stage{64U, 48U};
     const auto size = size_shown(path);
-    return {.width = size.width, .pixels = stage.picture(imaging_video_plan, path, video_role_shown, {{video_role_picture, stage.plane(light)}}, size)};
+    return {.width = size.width, .pixels = stage.picture(imaging_video_plan, imaging_video{.path = path}, imaging_video_role_shown, {{imaging_video_role_picture, stage.plane(light)}}, size)};
 }
 
 auto through(const Video_standard& standard, Video_wiring wiring) -> Video_path {

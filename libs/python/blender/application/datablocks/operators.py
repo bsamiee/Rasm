@@ -5,7 +5,7 @@ from contextlib import nullcontext
 from typing import Protocol, runtime_checkable, TYPE_CHECKING
 
 import bpy
-from expression import Error, NOTHING, Nothing, Ok, Option, Some
+from expression import Error, Ok
 
 from rasm.datablocks.rna.values import Scalar
 from rasm.records.faults import Fault, Outcome, Reason
@@ -31,23 +31,23 @@ class _Handle(Protocol):
 
 def call_operator(
     operator: OperatorFunction | str,
-    properties: Mapping[str, OperatorValue | set[str] | Option[OperatorValue]],
+    properties: Mapping[str, OperatorValue | set[str] | None],
     /,
     *,
     context: "rna_enums.OperatorContextItems" = "EXEC_DEFAULT",
     undo: bool = False,
-    override: Option[bpy.types.ContextTempOverride] = NOTHING,
+    override: bpy.types.ContextTempOverride | None = None,
     accept: frozenset["rna_enums.OperatorReturnItems"] = frozenset({"FINISHED", "RUNNING_MODAL", "INTERFACE", "PASS_THROUGH"}),
 ) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
-    """Returns the full native result when any accepted flag is present. An empty set accepts every result."""
-    keywords = {key: value for key, held in properties.items() for value in (held.to_list() if isinstance(held, Some | Nothing) else (held,))}
+    """Runs an operator and returns its whole result when that has an accepted flag, any result for an empty set. A property at `None` is left to Blender."""
+    keywords = {key: value for key, value in properties.items() if value is not None}
 
     def invoked(target: _Handle) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
         def request() -> str:
             return f"bpy.ops.{target.idname_py()}({', '.join(f'{key}={value!r}' for key, value in keywords.items())})"
 
         try:
-            with override.default_with(nullcontext):
+            with nullcontext() if override is None else override:
                 answer: frozenset[rna_enums.OperatorReturnItems] = frozenset(target(context, undo, **keywords))
         except AttributeError as error:
             return Error(Fault.of(Reason.ABSENT, "bpy.ops", error, member=target.idname_py()))

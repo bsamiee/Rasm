@@ -93,23 +93,23 @@ def exposed(color: Input, stops: Input) -> Expr:
 
 
 def _products(
-    addon: Addon, entries: Iterable[bpy.types.SceneCompositorEffect], count: int, enabled: Enabled, read: Callable[[BpyStruct, str], Outcome[tuple[float, ...]]], /
+    addon: Addon, entries: Iterable[bpy.types.SceneCompositorEffect], count: int, enabled: Enabled, read: Callable[[BpyStruct, str], Outcome[NDArray[numpy.float64]]], /
 ) -> Outcome[NDArray[numpy.float64]]:
     keys = (item_key(Exposure.stops), path_key(BLEND, OPACITY))
 
-    def samples(entry: bpy.types.SceneCompositorEffect) -> Outcome[tuple[tuple[float, ...], ...]]:
+    def samples(entry: bpy.types.SceneCompositorEffect) -> Outcome[tuple[NDArray[numpy.float64], ...]]:
         return KeyedTree.used_by(entry, addon.manifest.id).bind(
             lambda interface: accumulated((*(interface.bound(entry, key).bind(lambda owner: read(owner, "value")) for key in keys), read(entry, enabled.value)))
         )
 
-    def product(found: tuple[tuple[tuple[float, ...], ...], ...]) -> NDArray[numpy.float64]:
+    def product(found: tuple[tuple[NDArray[numpy.float64], ...], ...]) -> NDArray[numpy.float64]:
         values, weights, flags = numpy.asarray(found, dtype=numpy.float64).reshape(len(found), 3, count).transpose(1, 0, 2)
         return numpy.asarray(numpy.prod(1.0 + weights * flags * numpy.expm1(values * numpy.log(2.0)), axis=0), dtype=numpy.float64)
 
     return accumulated(map(samples, entries)).map(product)
 
 
-def later(addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect) -> Outcome[tuple[Animation[Keyframes], ...]]:
+def later(addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect) -> Outcome[tuple[Animation, ...]]:
     """Keys the entry's later gain input to the product of the Exposure entries after it over the scene frame range."""
     frames = tuple(map(float, range(scene.frame_start, scene.frame_end + 1)))
     ordered = tuple(scene.compositor_effects)
@@ -117,7 +117,7 @@ def later(addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneCompositor
     return combined(
         entry_input(addon, entry, LATER).bind(lambda held: path_from_id(held).to_result_with(lambda: Fault.of(Reason.ABSENT, held, member="value"))),
         _products(addon, (held for held in exposure.entries(addon, scene) if held.name in following), len(frames), Enabled.RENDER, lambda owner, path: sample(owner, path, frames)),
-    ).map(lambda path, source: (Animation(path=f"{path}.value", source=Keyframes(points=tuple(zip(frames, map(float, source), strict=True)))),))
+    ).map(lambda path, source: (Animation(path=f"{path}.value", source=Keyframes(frames=frames, values=source)),))
 
 
 def gain(addon: Addon, scene: bpy.types.Scene, *, enabled: Enabled = Enabled.RENDER) -> Outcome[float]:
@@ -131,7 +131,9 @@ def gain(addon: Addon, scene: bpy.types.Scene, *, enabled: Enabled = Enabled.REN
             return Error(Fault.of(Reason.ABSENT, graph, member=bpy.types.Scene))
         entries = evaluated.compositor_effects
         return accumulated(option.of_optional(entries.get(name)).to_result_with(lambda: Fault.of(Reason.ABSENT, scene, member=name)) for name in names).bind(
-            lambda found: _products(addon, found, 1, enabled, lambda owner, path: numeric_value(owner, path).map(lambda value: (value,))).map(lambda result: float(numpy.log2(result[0])))
+            lambda found: _products(addon, found, 1, enabled, lambda owner, path: numeric_value(owner, path).map(lambda value: numpy.asarray((value,)))).map(
+                lambda result: float(numpy.log2(result[0]))
+            )
         )
 
     with bpy.context.temp_override(scene=scene):

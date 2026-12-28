@@ -280,8 +280,8 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 return (
                     scene_linear(frame)
                     .bind(lambda file: self.measured(addon, context, baseline, (image, file, frame)))
-                    .map(lambda comparison: comparison.perceptual[..., :1])
-                    .bind(lambda plane: textures.stored(key, numpy.broadcast_to(plane, (*plane.shape[:2], 4)), 4, frozenset(), metadata=None))
+                    .map(lambda comparison: comparison.perceptual[..., 0])
+                    .bind(lambda plane: textures.stored(key, plane, 4, frozenset(), metadata=None))
                 )
 
             return (

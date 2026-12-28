@@ -1,8 +1,9 @@
-"""Files Darkroom writes from a finished render, and what it adds to Blender's output settings."""
+"""Deliverables and single exports of a finished render, and what Darkroom adds to Blender's output settings."""
 
 from collections.abc import Iterable
 from functools import lru_cache
 from pathlib import Path
+from types import MappingProxyType
 from typing import Final
 
 from bl_ui.properties_freestyle import VIEWLAYER_PT_freestyle
@@ -16,22 +17,25 @@ from cycles.ui import CYCLES_RENDER_PT_bake, CYCLES_RENDER_PT_passes
 from expression import snd
 
 from rasm.addons.addon import Addon
-from rasm.addons.image_editor.viewers import RENDER_SHOWN
+from rasm.addons.image_editor.viewers import image_shown
 from rasm.addons.layout.buttons import Button
 from rasm.addons.layout.items import Layout
 from rasm.addons.layout.text import Label, Line
 from rasm.addons.menus import Append
 from rasm.addons.operators.calls import OperatorCall
-from rasm.addons.panels import Subpanel
+from rasm.addons.panels import Panel, Subpanel
 from rasm.datablocks.rna.structs import BpyStruct
+from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.documents import Document
+from rasm.rasters.files.formats import Quality
 from rasm.records.faults import Outcome
 from rasm.render.capture.results import Finishing, rewrite
+from rasm.render.delivery.deliverables import Delivery
 from rasm.render.delivery.exports import Export
 from rasm.render.delivery.mattes import ids_export, matte_layering
 from rasm.render.execution.slots import RenderSlots
 from rasm.render.files.routing import RoutingRow
-from rasm.render.formats.images import format_listing
+from rasm.render.formats.presets import FORMATS
 from rasm.render.paths.edits import output_replace, output_version
 from rasm.render.paths.templates import ScenePaths
 from rasm.render.resolution.overscan import camera_border, FrameSize, selection_border
@@ -41,6 +45,7 @@ from rasm.review.history import HISTORY
 from ..catalog import effect_chain
 from ..effects.finish.dither import diffuse
 from ..review.proof import destined
+from ..views import of_views, on_screen
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -78,20 +83,37 @@ passes: Final = RoutingRow()
 layers: Final = LayerControls()
 exports: Final = Export(selected=lambda addon, context: HISTORY[addon].selected(context).map(snd), layering=(effect_chain.stack_editor.layering, matte_layering))
 slots: Final = RenderSlots(render=effect_chain.render)
-still: Final = Layout(_still, prerequisites=(exports,))
+delivery: Final = Delivery(
+    shown=on_screen,
+    latest=of_views,
+    offered=MappingProxyType({
+        "Print": {"format": "tiff", "depth": Depth.UINT16.name},
+        "Web": {"format": "jpeg", "depth": Depth.UINT8.name, "display": "sRGB", "longest_side": 2560, "use_compression": True, "compression": Quality.__name__},
+    }),
+)
 layered: Final = tuple(
     Button(command, text=text) for command, text in zip((*exports.layered, exports.linear), ("Export Layers as TIFF...", "Export Cryptomattes as TIFF...", "Export DNG..."), strict=True)
 )
-copied: Final = Layout(Button(OperatorCall(bpy.ops.image.save_as, {"copy": True, "save_as_render": True}), text="Save a Copy...", icon="DUPLICATE"), active=RENDER_SHOWN)
-tiff_layers: Final = Label(_tiff_layers)
+single: Final = Panel(
+    key="export",
+    items=(
+        Layout(_still, prerequisites=(exports,)),
+        *layered,
+        Layout(Button(OperatorCall(bpy.ops.image.save_as, {"copy": True, "save_as_render": True}), text="Save a Copy...", icon="DUPLICATE"), active=image_shown("RENDER_RESULT")),
+        Label(_tiff_layers),
+    ),
+    use_property_split=False,
+    default_closed=True,
+)
 declarations: Final = (
     FrameSize(),
     ScenePaths(),
     passes,
-    Finishing(rows=(rewrite, diffuse, ids_export), files=passes.written),
+    Finishing(rows=(rewrite, diffuse, ids_export)),
     exports,
+    delivery,
     slots,
-    Append(target=RENDER_PT_output, items=(Button(format_listing.menu()),)),
+    Append(target=RENDER_PT_output, items=(Button(FORMATS.menu()),)),
     Append(target=IMAGE_MT_image, items=(Button(exports.still, text="Export Still..."), *layered)),
     Append(target=NODE_MT_node, items=(Button(output_replace), Button(output_version))),
     Append(target=VIEW3D_MT_object_context_menu, items=(Button(camera_border), Button(selection_border))),

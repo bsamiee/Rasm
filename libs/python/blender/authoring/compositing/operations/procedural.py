@@ -18,7 +18,7 @@ from rasm.records.structs import Case
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Basis = Perlin | Voronoi | Wave | Gabor | Magic | White
+type Basis = Perlin | Voronoi | Pattern | White
 
 
 class Perlin(Case, frozen=True, kw_only=True):
@@ -42,24 +42,10 @@ class Voronoi(Case, frozen=True, kw_only=True):
         return msgspec.structs.replace(self.texture, feature="F1", distance="EUCLIDEAN") if self.texture.feature in {"DISTANCE_TO_EDGE", "N_SPHERE_RADIUS"} else self.texture
 
 
-class Wave(Case, frozen=True, kw_only=True):
-    """Bands or rings of a periodic profile over greater frame sides cut to a density."""
+class Pattern(Case, frozen=True, kw_only=True):
+    """Bands, streaks or interlaced curves over greater frame sides cut to a density."""
 
-    texture: textures.Wave = textures.Wave(rings_direction="Z", scale=pi)
-    cut: textures.MapRange = textures.MapRange(interpolation_type="SMOOTHSTEP")
-
-
-class Gabor(Case, frozen=True, kw_only=True):
-    """Sparse windowed oscillations over greater frame sides cut to a density."""
-
-    texture: textures.Gabor = textures.Gabor(gabor_type="3D", scale=10.0)
-    cut: textures.MapRange = textures.MapRange(interpolation_type="SMOOTHSTEP")
-
-
-class Magic(Case, frozen=True, kw_only=True):
-    """Nested trigonometric turbulence over greater frame sides cut to a density."""
-
-    texture: textures.Magic = textures.Magic(scale=10.0)
+    texture: textures.Wave | textures.Gabor | textures.Magic
     cut: textures.MapRange = textures.MapRange(interpolation_type="SMOOTHSTEP")
 
 
@@ -88,9 +74,9 @@ class TextureBasis(msgspec.Struct, frozen=True, kw_only=True):
     kind: Annotated[Input[TextureKind], msgspec.Meta(description="Texture the pattern is drawn from")] = TextureKind.PERLIN
     perlin: Perlin = Perlin()
     voronoi: Voronoi = Voronoi()
-    wave: Wave = Wave()
-    gabor: Gabor = Gabor()
-    magic: Magic = Magic()
+    wave: Pattern = Pattern(texture=textures.Wave(rings_direction="Z", scale=pi))
+    gabor: Pattern = Pattern(texture=textures.Gabor(gabor_type="3D", scale=10.0))
+    magic: Pattern = Pattern(texture=textures.Magic(scale=10.0))
     white: White = White()
 
     @property
@@ -140,13 +126,13 @@ def drawn(case: Basis, point: Expr, time: Input[float], offset: Expr, loss: Inpu
         match case:
             case Perlin(texture=noise, stretch=stretch):
                 return noise.evolving((point + offset) / combine_xyz(1.0, stretch, 1.0), time)
-            case Voronoi(texture=texture) | Gabor(texture=texture) | Magic(texture=texture):
-                return texture.evolving(point + offset, time)
-            case Wave(texture=wave):
+            case Pattern(texture=textures.Wave() as wave):
                 travel = math("MULTIPLY_ADD", time, -tau, 0.0 if wave.phase_offset is None else wave.phase_offset)
                 return msgspec.structs.replace(wave, phase_offset=travel).node(point + vector_math("MULTIPLY", offset, (0.0, 0.0, 1.0)))
             case White(texture=noise, spacing=spacing):
                 return noise.evolving(vector_math("FLOOR", (point + offset) / combine_xyz(spacing, spacing, 1.0)), math("FLOOR", time))
+            case Voronoi(texture=texture) | Pattern(texture=texture):
+                return texture.evolving(point + offset, time)
 
     density = case.cut.node(sampled() - loss)
     match case:
@@ -159,4 +145,4 @@ def drawn(case: Basis, point: Expr, time: Input[float], offset: Expr, loss: Inpu
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Basis", "Gabor", "Magic", "Perlin", "TextureBasis", "TextureKind", "Voronoi", "Wave", "White", "drawn"]
+__all__ = ["Perlin", "TextureBasis", "TextureKind", "Voronoi", "drawn"]

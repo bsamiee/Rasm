@@ -7,7 +7,7 @@ description       = "pytest inside isolated Blenders, with fixtures for scenes, 
 classifiers       = ["Private :: Do Not Upload"]
 import-names      = ["rasm.blender_host"]
 import-namespaces = ["rasm"]
-requires-python   = ">=3.13"
+requires-python   = "==3.13.*"                                                                                   # Its compiled dependencies load inside the interpreter Blender embeds
 
 dependencies = [
     "expression",

@@ -24,7 +24,7 @@ class Body(msgspec.Struct, frozen=True, kw_only=True):
 
     def draw(self, stream: float, /) -> Expr:
         """Three more uniform numbers of the body, apart for every stream."""
-        return _redrawn(combine_xyz(self.shade), stream)
+        return draws(combine_xyz(self.shade), stream)
 
     def cover(self, width: Input[float], /) -> Expr:
         """Share of a sample of a width in meters the body takes."""
@@ -200,7 +200,8 @@ def gathered(held: Iterable[Body], width: Input[float], /) -> tuple[Expr, Expr, 
     return reduce(under, held, (none, none, none + 0.5))
 
 
-def _redrawn(address: Expr, stream: Input[float], /) -> Expr:
+def draws(address: Expr, stream: Input[float], /) -> Expr:
+    """Three uniform numbers of whatever an address names, apart for every stream."""
     return WhiteNoise(noise_dimensions="4D").node(address, stream, socket="Color", socket_type=bpy.types.NodeSocketColor)
 
 
@@ -253,11 +254,11 @@ def strands(position: Expr, length: Input[float], width: Input[float], share: In
         row = math("FLOOR", wandered["Y"] / lane)
         shifted = wandered["X"] / math("MULTIPLY", length, 1.5) + WhiteNoise().node(combine_xyz(row, stream))
         cell = math("FLOOR", shifted)
-        marks = _redrawn(combine_xyz(cell, row), stream)
+        marks = draws(combine_xyz(cell, row), stream)
         reach, breadth = mix(marks["Red"], 0.14, 0.46), mix(marks["Green"], 0.08, 0.17)
         along = (math("FRACT", shifted) - 0.5) / reach
         across = (math("FRACT", wandered["Y"] / lane) - mix(marks["Blue"], 0.2, 0.8)) / breadth
-        present = _redrawn(combine_xyz(cell, row), stream + 1.0)["Red"] < math("MULTIPLY", share, 3.0)
+        present = draws(combine_xyz(cell, row), stream + 1.0)["Red"] < math("MULTIPLY", share, 3.0)
         pressure = positive(1.0 - across * across) * positive(1.0 - along * along) * present
         yield Strand(marks=marks, pressure=pressure, across=clamp(across, -1.0, 1.0))
 
@@ -280,7 +281,7 @@ def cracked(
 
     def between(before: Expr, after: Expr, line: Expr, other: Input[float], stream: float, /) -> Crack:
         """Nearer of the two lines a piece lies between, each line opened or not along its whole length."""
-        marks = _redrawn(combine_xyz(line + (before > after), other), math("ADD", seed, stream))
+        marks = draws(combine_xyz(line + (before > after), other), math("ADD", seed, stream))
         return Crack(distance=math("MINIMUM", before, after), opened=marks["Green"] < share)
 
     before, after = point - low, high - point
@@ -288,7 +289,7 @@ def cracked(
 
     def divided(held: tuple[tuple[Crack, ...], Fragment], index: int, /) -> tuple[tuple[Crack, ...], Fragment]:
         cracks, piece = held
-        marks = _redrawn(piece.address, math("ADD", seed, 7.0 + index))
+        marks = draws(piece.address, math("ADD", seed, 7.0 + index))
         extent = piece.high - piece.low
         upright = extent["X"] > extent["Y"]
         cut = piece.low + extent * mix(marks["Red"], math("SUBTRACT", 0.5, math("MULTIPLY", spread, 0.35)), math("MULTIPLY_ADD", spread, 0.35, 0.5))

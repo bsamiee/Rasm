@@ -105,8 +105,7 @@ public static class DocumentSolutions {
     private static readonly ConcurrentDictionary<CancellationToken, (RhinoDoc? Model, AnimationFrame? Frame)> s_context = new();
 
     public static HostEvent<bool> EnabledChanged { get; } = HostEvent
-        .Of<EventHandler, EventArgs>(static handler => SolutionServer.EnabledChanged += handler, static handler => SolutionServer.EnabledChanged -= handler,
-            static deliver => (_, args) => deliver(args))
+        .Of(static handler => SolutionServer.EnabledChanged += handler, static handler => SolutionServer.EnabledChanged -= handler)
         .Choose(static _ => Some(SolutionServer.EnableSolutions));
 
     // --- [SCHEDULING]
@@ -180,7 +179,7 @@ public static class DocumentSolutions {
                     .Strict(), static port => port.Name, StringComparer.Ordinal);
 
             return (from inner in Snapshot(document)
-                    from host in Scopes.Acquired(IO.lift(static () => Document.NewInertDocument()).OnMainThread, DocumentOpening.Close)
+                    from host in Scopes.Acquired(IO.lift(static () => Document.NewInertDocument()).OnMainThread, DocumentFiles.Close)
                     from cluster in IO.lift(() => new Cluster { InnerDocument = inner, RelayMessages = false })
                         .Bind(placed => DocumentEdit.Added(host, placed)).OnMainThread
                     from evaluation in IO.lift(() => {
@@ -287,7 +286,7 @@ public static class DocumentSolutions {
     // --- [SOLVING]
 
     public static IO<SolvedComponent> Solve<TMarker>(Seq<ITree> inputs, RhinoDoc? model = null) where TMarker : IDefined<ObjectDefinition>
-        => from document in Scopes.Acquired(IO.lift(static () => Document.NewInertDocument()).OnMainThread, DocumentOpening.Close)
+        => from document in Scopes.Acquired(IO.lift(static () => Document.NewInertDocument()).OnMainThread, DocumentFiles.Close)
            from component in IO.lift(static () => Hosting.Create<TMarker, Component>()).OnMainThread
            from placed in IO.lift(() =>
                from added in Fault.Unless(document.Objects.Add(component), RhinoReason.Declined, typeof(TMarker))
@@ -381,7 +380,7 @@ public static class DocumentSolutions {
             copy.Display.Enabled = false;
             return copy;
         }).OnMainThread,
-            DocumentOpening.Close);
+            DocumentFiles.Close);
 
     private static IO<T> OpenEvaluation<T>(Document graph, Animation authored, SolutionMode mode, Func<AnimationEvaluation, IO<T>> use, RhinoDoc? model, Seq<AnimationKey> keys)
         => (from needsSolve in IO.lift(() => authored.Bindings.Any(binding => binding.Enabled

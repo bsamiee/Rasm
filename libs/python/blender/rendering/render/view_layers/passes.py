@@ -310,7 +310,7 @@ def add_used_passes(scene: bpy.types.Scene, /, *, layers: Iterable[bpy.types.Vie
         def update(layer: bpy.types.ViewLayer) -> Outcome[None]:
             def lightgroups(_: object) -> Outcome[None]:
                 prior = frozenset(group.name for group in layer.lightgroups)
-                result = call_operator(bpy.ops.scene.view_layer_add_used_lightgroups, {}, override=Some(bpy.context.temp_override(scene=scene, view_layer=layer)))
+                result = call_operator(bpy.ops.scene.view_layer_add_used_lightgroups, {}, override=bpy.context.temp_override(scene=scene, view_layer=layer))
                 for group in layer.lightgroups:
                     if group.name not in prior:
                         rollback.callback(layer.lightgroups.remove, group)

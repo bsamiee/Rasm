@@ -99,4 +99,4 @@ def light_group(name: str, /) -> str:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Lobe", "effective_worlds", "emitters", "emitting", "light_group", "objects_in", "strengths"]
+__all__ = ["emitters"]

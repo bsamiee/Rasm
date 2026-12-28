@@ -108,12 +108,12 @@ typedef struct rhino_surface_intersection {
 } rhino_surface_intersection;
 
 typedef enum rhino_surface_crossing_kind : uint32_t {
+    rhino_surface_crossing_kind_unknown,
     rhino_surface_crossing_kind_transverse,
     rhino_surface_crossing_kind_tangent,
     rhino_surface_crossing_kind_overlap,
     rhino_surface_crossing_kind_transverse_point,
-    rhino_surface_crossing_kind_tangent_point,
-    rhino_surface_crossing_kind_unknown
+    rhino_surface_crossing_kind_tangent_point
 } rhino_surface_crossing_kind;
 
 typedef struct rhino_surface_crossing {

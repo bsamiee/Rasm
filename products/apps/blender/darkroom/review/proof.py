@@ -19,7 +19,7 @@ from rasm.addons.addon import Addon
 from rasm.addons.drawing.canvas import Canvas
 from rasm.addons.drawing.overlays import Overlay
 from rasm.addons.drawing.textures import uploaded
-from rasm.addons.image_editor.viewers import draw_masks, image_editors, mask_texture
+from rasm.addons.image_editor.viewers import draw_masks, image_editors
 from rasm.addons.layout.items import Layout
 from rasm.addons.layout.properties import properties
 from rasm.addons.layout.text import Label, Line
@@ -112,7 +112,7 @@ class Proof(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     @cached_property
     def mask(self) -> Outcome[gpu.types.GPUTexture]:
         """Uploads the changed pixels at the first draw of the warning."""
-        return mask_texture(self.changed.astype(numpy.float32))
+        return uploaded(self.changed.astype(numpy.float32))
 
 
 PROOFS: Final = Resource[PreviewCache[tuple[int, int], tuple[Frame, str, str], Outcome[Proof]]](made=lambda _addon: nullcontext(PreviewCache()), renewed=lambda _held: PreviewCache())

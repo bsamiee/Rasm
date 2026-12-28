@@ -51,7 +51,15 @@ public closed record ProceduralField {
 
     public sealed record Tiled(Picture Tile, Matrix3x2 Frame, Option<HashSeed> Seed) : ProceduralField;
 
-    public sealed record Spectral(double Exponent, double Scale, double Density, HashSeed Seed) : ProceduralField;
+    [Description("Patches of every size up to their reach, which share an area as soil, wear and thin cover do. Lengths count in short sides of the picture")]
+    public sealed record Patches(
+        [property: Description("Distance across the largest patches")] float Reach,
+        [property: Description("Share of the area they cover")] float Share, HashSeed Seed) : ProceduralField {
+        [Description("Distance across the smallest specks")] public float Finest { get; init; } = 0.0005f;
+        [Description("Power of frequency by which their energy falls. 2 gives every size an equal part, more leaves smoother borders")] public float Exponent { get; init; } = 2f;
+        [Description("0 for patches as dense at their border as inside, 1 for patches that begin at nothing")] public float Rise { get; init; } = 1f;
+        [Description("Length of a patch over its width")] public float Stretch { get; init; } = 1f;
+    }
 
     public sealed record NoiseMask(int Frames = 1, Noise_mask_domain_code Domain = Noise_mask_domain_code.uniform, uint Seed = 0u) : ProceduralField {
         public float Deviation { get; init; } = 1.9f;

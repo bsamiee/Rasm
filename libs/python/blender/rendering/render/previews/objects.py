@@ -15,7 +15,7 @@ import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.datablocks.ids.ownership import Ownership, Persistence
-from rasm.datablocks.objects.creation import owned_object
+from rasm.datablocks.objects.creation import acquire_object
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.records.faults import Outcome
@@ -97,7 +97,7 @@ class PreviewObject[D: bpy.types.Mesh | bpy.types.Camera | bpy.types.Light](msgs
     def placed(self, addon: Addon, scene: bpy.types.Scene) -> Outcome[tuple[bpy.types.Object, D]]:
         """Returns the owned object and data, the object linked into the scene once and placed at rest."""
         name = label(self.data.key)
-        return owned_object((self.objects, self.data), name, partial(self.created, bpy.data, name), scene.collection, addon.manifest.id, seeded=self.seeded).bind(
+        return acquire_object((self.objects, self.data), name, partial(self.created, bpy.data, name), scene.collection, addon.manifest.id, fill=self.seeded).bind(
             lambda pair: write(pair[0], self.rest).map(lambda _: pair)
         )
 

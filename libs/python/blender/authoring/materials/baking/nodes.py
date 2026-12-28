@@ -1,6 +1,6 @@
 """Live shader nodes of an object baked to the surface properties every design, tile and texture set states."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from contextlib import ExitStack
 from functools import partial
 from itertools import batched, chain
@@ -19,7 +19,7 @@ from rasm.datablocks.rna.units import length_scale
 from rasm.datablocks.rna.writes import write
 from rasm.image_data.pixels import read_pixels
 from rasm.materials.baking.cycles import bake_maps
-from rasm.materials.baking.passes import Bake, Closures, Displacement, ShaderField
+from rasm.materials.baking.passes import Bake, Closures, Displacement
 from rasm.materials.baking.positions import SurfaceDomain
 from rasm.materials.baking.routing import closure_inputs, closure_nodes, displacement_sources
 from rasm.materials.surfaces.anisotropy import geometry_normal
@@ -28,9 +28,10 @@ from rasm.materials.surfaces.inputs import arithmetic, product
 from rasm.materials.surfaces.normals import tangent_normal
 from rasm.nodes.expressions.values import Expr, Input, vector_math, vector_rotate
 from rasm.nodes.trees.traversal import nested
+from rasm.rasters.analysis.texture import height_slope
 from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
+from rasm.records.progress import run_steps
 from rasm.records.transactions import unwrap
-from rasm.textures.materials.derived import height_slope
 from rasm.textures.materials.listing import Listing, packaged_listing, Plane
 from rasm.textures.materials.maps import COVERAGE, MaterialMaps
 
@@ -108,8 +109,10 @@ def bake_nodes(context: bpy.types.Context, domain: SurfaceDomain, /, *, white_lu
             first, second, third = (*(_weighed(stated, lane) for lane in pack), 0.0, 0.0)[:3]
             return first, second, third
 
-        raised = (Displacement(), ShaderField(value=geometry_normal())) if any(map(displacement_sources, shaders)) else ()
-        passes = tuple(msgspec.structs.replace(target, source=source) for source in (*raised, *(Closures(lanes=partial(shown, pack)) for pack in packs)))
+        raised = (Displacement(), geometry_normal()) if any(map(displacement_sources, shaders)) else ()
+        passes = {
+            f"{domain.receiver.name} {index}": msgspec.structs.replace(target, source=source) for index, source in enumerate((*raised, *(Closures(lanes=partial(shown, pack)) for pack in packs)))
+        }
 
         def assembled(images: tuple[Plane, ...], /) -> MaterialMaps:
             relief, planes = (tuple(image[..., :3] for image in part) for part in (images[: len(raised)], images[len(raised) :]))
@@ -125,17 +128,17 @@ def bake_nodes(context: bpy.types.Context, domain: SurfaceDomain, /, *, white_lu
     return listed.bind(lambda held: accumulated(surveyed(closure) for tree in shaders for closure in closure_nodes(tree)).bind(partial(baked, held)))
 
 
-def _baked(context: bpy.types.Context, domain: SurfaceDomain, passes: Iterable[Bake], /) -> Outcome[tuple[Plane, ...]]:
+def _baked(context: bpy.types.Context, domain: SurfaceDomain, passes: Mapping[str, Bake], /) -> Outcome[tuple[Plane, ...]]:
     """Bakes on the object itself, or on a copy of its evaluated mesh where a modifier makes the UV layer."""
     receiver, (across, up) = domain.receiver, domain.corner
     tiles = () if domain.corner == (0, 0) else (1001 + across + 10 * up,)
 
     def run(scope: ExitStack, target: bpy.types.Object, /) -> Outcome[tuple[Plane, ...]]:
-        def read(images: tuple[bpy.types.Image, ...], /) -> Outcome[tuple[Plane, ...]]:
-            scope.callback(bpy.data.batch_remove, ids=images)
-            return completed(map(read_pixels, images))
+        def read(images: dict[str, bpy.types.Image], /) -> Outcome[tuple[Plane, ...]]:
+            scope.callback(bpy.data.batch_remove, ids=tuple(images.values()))
+            return completed(map(read_pixels, images.values()))
 
-        return bake_maps(context, target, passes, uv_map=domain.uv_map, tiles=tiles).bind(read)
+        return run_steps(bake_maps(context, target, passes, uv_map=domain.uv_map, tiles=tiles)).bind(read)
 
     with ExitStack() as scope:
         if isinstance(receiver.data, bpy.types.Mesh) and domain.uv_map in receiver.data.uv_layers:
@@ -497,11 +500,11 @@ def _faced(name: str, normal: Plane, height: Plane, covered: NDArray[numpy.bool_
     if name == _NORMAL and not _is_tilted(normal):
         return {}
     tilt = normal[..., :2] * numpy.array((-1.0, 1.0), numpy.float32) / numpy.maximum(normal[..., 2:], 0.05)
-    slope = tilt + height_slope(height, covered, pitch) if pitch > 0.0 and height.shape[:2] == covered.shape else tilt
+    slope = tilt + height_slope(height[..., 0], covered, pitch) if pitch > 0.0 and height.shape[:2] == covered.shape else tilt
     facing = numpy.concatenate((slope * numpy.array((-1.0, 1.0), numpy.float32), numpy.ones_like(slope[..., :1])), axis=-1)
     return {name: facing / numpy.linalg.norm(facing, axis=-1, keepdims=True), "slope" if name == _NORMAL else "coat_slope": slope}
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["bake_nodes"]
+__all__ = ()

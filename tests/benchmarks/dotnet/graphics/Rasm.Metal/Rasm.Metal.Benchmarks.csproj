@@ -3,7 +3,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup>
-        <Description>Metal pass encoding, pass graphs, filter, Fourier, sorting, statistics, and quantization passes on an Apple silicon GPU</Description>
+        <Description>Metal pass encoding, pass graphs, filter, convolution, sorting, statistics, and quantization passes on an Apple silicon GPU</Description>
 
         <BenchHost>metal</BenchHost>
     </PropertyGroup>

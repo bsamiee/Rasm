@@ -16,7 +16,6 @@
 using data::outcomes::each;
 using graphics::materials::answered;
 using graphics::materials::Built;
-using graphics::materials::kernels_of;
 using graphics::materials::Library;
 using graphics::materials::Node;
 using graphics::materials::Program;
@@ -41,8 +40,7 @@ auto graphics::materials::compile_program(const Library& library, Built made, id
                    ? failure(Cause::unsupported, node.place + " measures the whole surface with one set of process controls. Only burnish follows a field")
                    : shows(library, node);
     };
-    const auto prepare = [&] { return library.queue->prepare(kernels_of(library, made.nodes)); };
-    return each(std::views::concat(made.nodes, made.fields), supported).and_then(prepare).transform([&] {
+    return each(std::views::concat(made.nodes, made.fields), supported).and_then([&] { return prepare(library, made.nodes); }).transform([&] {
         return std::unique_ptr<material_program, std::constant_wrapper<material_program_destroy>>{new material_program{std::make_shared<const Program>(library, std::move(made), backing)}};
     });
 }

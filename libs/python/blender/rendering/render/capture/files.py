@@ -10,7 +10,6 @@ from shutil import copyfile
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
-import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.datablocks.errors import BlenderReason
@@ -21,7 +20,7 @@ from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.hashes import ContentHash
 from rasm.render.capture.frames import Consume, FrameCapture, picture_hash
 from rasm.render.files.written import Written
-from rasm.render.formats.images import Colorspace, OutputFormat
+from rasm.render.formats.images import OutputFormat
 from rasm.render.paths.templates import Pathed
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -29,18 +28,18 @@ from rasm.render.paths.templates import Pathed
 
 def exr_format(space: str | None = None, *, layered: bool = False) -> OutputFormat:
     """Lossless RGBA capture, in native working space or an explicit linear encoding."""
-    return OutputFormat(
-        media_type="MULTI_LAYER_IMAGE" if layered else "IMAGE",
-        file_format="OPEN_EXR_MULTILAYER" if layered else "OPEN_EXR",
-        color_mode="RGBA",
-        color_depth="32",
-        exr_codec="ZIP",
-        use_exr_interleave=False,
-        use_preview=False,
-        views_format="MULTIVIEW",
-        color_management="FOLLOW_SCENE" if space is None else "OVERRIDE",
-        linear_colorspace_settings=msgspec.UNSET if space is None else Colorspace(name=space),
-    )
+    return OutputFormat({
+        "media_type": "MULTI_LAYER_IMAGE" if layered else "IMAGE",
+        "file_format": "OPEN_EXR_MULTILAYER" if layered else "OPEN_EXR",
+        "color_mode": "RGBA",
+        "color_depth": "32",
+        "exr_codec": "ZIP",
+        "use_exr_interleave": False,
+        "use_preview": False,
+        "views_format": "MULTIVIEW",
+        "color_management": "FOLLOW_SCENE" if space is None else "OVERRIDE",
+        **({} if space is None else {"linear_colorspace_settings.name": space}),
+    })
 
 
 def file_output(directory: Path, name: str, format_: OutputFormat) -> Mapping[str, Value]:
@@ -86,9 +85,7 @@ def save_canonical(settings: bpy.types.ImageFormatSettings, save: Callable[[Path
         case (file,) if (
             file.format.layered
             and file.depth is Depth.FLOAT
-            and file.format.exr_codec == "ZIP"
-            and file.format.use_exr_interleave is False
-            and file.format.color_management == "FOLLOW_SCENE"
+            and file.format.values.items() >= {"exr_codec": "ZIP", "use_exr_interleave": False, "color_management": "FOLLOW_SCENE"}.items()
             and file.view.is_none()
             and Path(file.path).is_file()
         ):

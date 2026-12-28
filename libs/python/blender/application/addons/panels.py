@@ -17,6 +17,7 @@ from rasm.addons.operators.calls import OperatorCall, PopupTarget
 from rasm.addons.operators.operator import Draw
 from rasm.addons.registration.classes import Interface
 from rasm.addons.registration.declarations import Declarations, declared_by
+from rasm.addons.registration.lifetimes import class_name
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import BpyStruct, is_collection, rna_definition, struct_at
 from rasm.records.faults import accumulated, combined, Outcome
@@ -110,7 +111,7 @@ class Subpanel(msgspec.Struct, frozen=True):
 
     def members(self) -> dict[str, object]:
         """Returns the class members placing a panel here."""
-        return {"bl_space_type": self.parent.bl_space_type, "bl_region_type": self.parent.bl_region_type, "bl_parent_id": rna_definition(self.parent).identifier}
+        return {"bl_space_type": self.parent.bl_space_type, "bl_region_type": self.parent.bl_region_type, "bl_parent_id": class_name(self.parent)}
 
 
 class Popover(msgspec.Struct, frozen=True):

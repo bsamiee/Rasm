@@ -1,13 +1,13 @@
 """Declared faces: names, weight, coverage, and the proportions every drawing step works to and every check measures against."""
 
-from enum import StrEnum
-from typing import Annotated, Self
+from typing import Annotated
 lazy import math
 
 import msgspec
 from ufoLib2.objects.info import WidthClass
 lazy from ufo2ft.fontInfoData import normalizeNameForPostscript, normalizeStringForPostscript
 
+from rasm.records.enums import FieldEnum
 from rasm.records.fields import Name
 from rasm.typography.scripts.coverage import Coverage
 from rasm.typography.scripts.languages import Script
@@ -130,7 +130,7 @@ class Proportions(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fiel
         return (1 - 2 * math.sqrt(1 - self.join_density[0])) / (2 * min(self.join_sizes))
 
 
-class Genre(StrEnum):
+class Genre(FieldEnum):
     """Traditions of Arabic letters with the proportions each starts from."""
 
     TEXT_NASKH = "text-naskh", Proportions()
@@ -142,14 +142,8 @@ class Genre(StrEnum):
 
     proportions: Proportions
 
-    def __new__(cls, token: str, proportions: Proportions) -> Self:
-        """Keeps a genre's proportions on its member."""
-        genre = str.__new__(cls, token)
-        genre._value_, genre.proportions = token, proportions
-        return genre
 
-
-class Effect(StrEnum):
+class Effect(FieldEnum):
     """Treatment of the letters, each with whether it leaves them solid and whether it draws them in pieces no dot stands apart from."""
 
     OUTLINE = "outline", False, False
@@ -160,12 +154,6 @@ class Effect(StrEnum):
 
     solid: bool
     pieced: bool
-
-    def __new__(cls, token: str, solid: bool, pieced: bool) -> Self:  # ruff: ignore[boolean-annotated-positional-parameter]
-        """Keeps what an effect does to the letters on its member."""
-        effect = str.__new__(cls, token)
-        effect._value_, effect.solid, effect.pieced = token, solid, pieced
-        return effect
 
 
 # --- [FACES]

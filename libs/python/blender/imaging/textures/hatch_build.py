@@ -57,9 +57,8 @@ class MaterialLibraryHook(BuildHookInterface[BuilderConfig]):
     def _listed(self, include: Path, /) -> Path:
         """Lists the stages from their declarations, compiling no shader, into a folder that lasts until the build ends."""
         self._scratch = TemporaryDirectory()
-        listing, materials = Path(self._scratch.name, "materials.json"), include / "graphics/materials"
-        declarations = (materials / "materials.h", materials / "preview.h", materials / "composition.metal", *sorted(materials.glob("*/*.metal")))
-        subprocess.run((materials / "listing.sh", listing, include, *declarations), check=True)
+        listing = Path(self._scratch.name, "materials.json")
+        subprocess.run((include / "graphics/shading/listing/listing.sh", listing, include, "graphics/materials", "graphics/shading"), check=True)
         return listing
 
 

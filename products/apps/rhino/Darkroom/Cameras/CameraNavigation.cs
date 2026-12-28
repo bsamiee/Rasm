@@ -10,10 +10,13 @@ using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Skia;
+using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Timelines;
 using Rasm.Skia.Figures;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
 using Rasm.Traversals;
@@ -59,13 +62,13 @@ internal static class CameraNavigation {
             speed => Workspace.Write(workspace.Document, view => view with { CameraSpeed = speed })
                 >> preview.Map(lease => lease.Pace(speed)).IfNone(unitIO))) + preview.Match(
             Some: lease => Seq<View>(new View.Flex(PhysicalAxis.Horizontal,
-                PanelLayout.Button(Wording.Write(LocalText.Culture, "Camera.Pause"), Some(Navigate(workspace.Document,
-                    lease.Presented.ValueIO.Bind(frame => when(frame >= 0, Sought(workspace.Document, entry, frame)).As())))),
-                PanelLayout.Button(Wording.Write(LocalText.Culture, "Camera.Stop"), Some(Stop(workspace.Document)))) { Gap = Gap.Inner }),
+                PanelLayout.Button(Wording.Write(LocalText.Culture, "Camera.Pause"), Navigate(workspace.Document,
+                    lease.Presented.ValueIO.Bind(frame => when(frame >= 0, Sought(workspace.Document, entry, frame)).As()))),
+                PanelLayout.Button(Wording.Write(LocalText.Culture, "Camera.Stop"), Stop(workspace.Document))) { Gap = Gap.Inner }),
             None: () => Seq(
                 PanelLayout.Setting(Wording.Write(LocalText.Culture, "Camera.Playback"), workspace.View.CameraLoop, toSeq(Enum.GetValues<CameraLoop>()), LoopName,
                     loop => Workspace.Write(workspace.Document, view => view with { CameraLoop = loop })),
-                PanelLayout.Button(Wording.Write(LocalText.Culture, "Camera.Play"), Some(Play(workspace, entry, series)))));
+                PanelLayout.Button(Wording.Write(LocalText.Culture, "Camera.Play"), Play(workspace, entry, series))));
 
     private static View.Flex Frame(Workspace workspace, QueuedRender entry, AnimationSeries series, Option<CameraPlayback> preview) {
         bool playing = preview.IsSome;
@@ -87,8 +90,14 @@ internal static class CameraNavigation {
         return new View.Flex(PhysicalAxis.Vertical,
             head,
             new View.Flex(PhysicalAxis.Horizontal,
-                PanelLayout.Button(Wording.Write(LocalText.Culture, "Camera.PreviousFrame"), Conversions.Present(!playing && at > 1, Seek(workspace.Document, entry, at - 2))),
-                PanelLayout.Button(Wording.Write(LocalText.Culture, "Camera.NextFrame"), Conversions.Present(!playing && at < frames, Seek(workspace.Document, entry, at)))) { Gap = Gap.Inner }) { Gap = Gap.Inner };
+                Step("Camera.PreviousFrame", Conversions.Present(at > 1, at - 2), "Refusal.First"),
+                Step("Camera.NextFrame", Conversions.Present(at < frames, at), "Refusal.Last")) { Gap = Gap.Inner }) { Gap = Gap.Inner };
+
+        View Step(string key, Option<int> frame, string end)
+            => PanelLayout.Button(Wording.Write(LocalText.Culture, key),
+                from still in guard<Error>(!playing, static () => Wording.Reason(LocalText.Culture, "Refusal.Camera.Playing")).ToFin()
+                from next in frame.ToFin(Wording.Reason(LocalText.Culture, end))
+                select Seek(workspace.Document, entry, next));
     }
 
     private static Timeline<(CameraCue Cue, int Frame)> KeyTimeline(Workspace workspace, QueuedRender entry, AnimationKind.Keyframes keys,
@@ -119,12 +128,11 @@ internal static class CameraNavigation {
             Playhead = numbers.Playhead(playhead),
             SnapToCues = true,
             Face = Some<Func<(CameraCue Cue, int Frame), View>>(cue => {
-                string name = label(cue.Cue.View, cue.Frame);
-                return PanelLayout.Button(name, Conversions.Present(!playing, Seek(workspace.Document, entry, cue.Cue.Occurrence)), Some(name)) with {
+                IO<Unit> visit = Seek(workspace.Document, entry, cue.Cue.Occurrence);
+                return Buttons.Pressable([], Conversions.Present<Interaction>(!playing, new Interaction.Press(_ => visit)),
+                    Accessible.Derived with { Label = label(cue.Cue.View, cue.Frame) }, role: StyleRole.Flex) with {
                     Key = Identity(cue),
-                    Views = [],
                     BoxSizing = new BoxSizing(new Sizing.Fixed(new StyleLength(8f)), new Sizing.Fixed(new StyleLength(12f))),
-                    Style = StyleRole.Flex,
                 };
             }),
             TrackHeight = Some(new StyleLength(18f)),

@@ -1,14 +1,14 @@
-"""Create native objects and manage the datablocks they own."""
+"""Objects made with their data, linked where they belong, and found again by what a namespace tagged."""
 
 from collections.abc import Callable
 from contextlib import ExitStack
 from functools import partial
 
 import bpy
-from expression import NOTHING, Ok, Option
+from expression import Ok
 from expression.extra.result import catch
 
-from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.datablocks.ids.blocks import build_id
 from rasm.datablocks.ids.ownership import Ownership
 from rasm.records.faults import Fault, Outcome, typed
@@ -17,48 +17,58 @@ from rasm.records.transactions import commit
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def spawned(name: str, data: bpy.types.ID | None, collection: bpy.types.Collection, *, configure: Callable[[bpy.types.Object], Outcome[object]] = Ok) -> Outcome[bpy.types.Object]:
-    """Creates and configures an object before linking it into the collection."""
+def create_object(
+    name: str, data: bpy.types.ID | None, collection: bpy.types.Collection, *, configure: Callable[[bpy.types.Object], Outcome[object]] = Ok, scope: ExitStack | None = None
+) -> Outcome[bpy.types.Object]:
+    """Makes an object, configures it, then links it into the collection. A fault or the scope removes it."""
 
-    def linked(item: bpy.types.Object) -> Outcome[bpy.types.Object]:
-        return catch(collection.objects.link, exception=RuntimeError)(item).map_error(partial(Fault.of, BlenderReason.REFUSED, collection)).map(lambda _: item)
+    def placed(item: bpy.types.Object) -> Outcome[bpy.types.Object]:
+        return configure(item).bind(lambda _: bpy_call(collection, collection.objects.link, item)).map(lambda _: item)
 
-    return build_id(
-        catch(bpy.data.objects.new, exception=RuntimeError)(name, data).map_error(partial(Fault.of, BlenderReason.REFUSED, name)), lambda item: configure(item).bind(lambda _: linked(item))
-    )
+    return build_id(catch(bpy.data.objects.new, exception=RuntimeError)(name, data).map_error(partial(Fault.of, BlenderReason.REFUSED, name)), placed, scope)
 
 
-def owned_object[D: bpy.types.ID](
-    rows: tuple[Ownership[bpy.types.Object], Ownership[D]],
+def acquire_object[D: bpy.types.ID](
+    owners: tuple[Ownership[bpy.types.Object], Ownership[D]],
     name: str,
-    created: Callable[[], D],
+    new: Callable[[], D],
     collection: bpy.types.Collection,
     namespace: str,
     /,
     *,
-    of: Option[bpy.types.ID] = NOTHING,
-    slot: Option[int] = NOTHING,
+    source: bpy.types.ID | None = None,
+    slot: int | None = None,
+    fill: Callable[[D], Outcome[D]] = Ok,
     scope: ExitStack | None = None,
-    seeded: Callable[[D], Outcome[D]] = Ok,
 ) -> Outcome[tuple[bpy.types.Object, D]]:
-    """Reuses or builds the object a namespace owns under the first row, a built one holding new data owned under the second."""
-    held, owner = rows
+    """Returns the object held under the first ownership with its data, or makes both and tags the data under the second.
+
+    A held object that was unlinked everywhere goes back into the collection, and one that was moved to another stays there. `fill` writes new data alone.
+
+    Returns:
+        The object and its data, a fault where someone gave the object data of another type.
+    """
+    objects, blocks = owners
 
     with ExitStack() as rollback:
 
+        def linked(item: bpy.types.Object) -> Outcome[bpy.types.Object]:
+            if item.users_collection:
+                return Ok(item)
+            return bpy_call(collection, collection.objects.link, item).map(lambda _: rollback.callback(collection.objects.unlink, item)).map(lambda _: item)
+
         def built() -> Outcome[bpy.types.Object]:
             return (
-                catch(created, exception=RuntimeError)()
+                catch(new, exception=RuntimeError)()
                 .map_error(partial(Fault.of, BlenderReason.REFUSED, name))
-                .bind(lambda block: owner.adopt(namespace, block, source=of, filled=seeded, scope=rollback))
-                .bind(lambda block: spawned(name, block, collection))
+                .bind(lambda block: blocks.adopt(namespace, block, source=source, fill=fill, scope=rollback))
+                .bind(lambda block: create_object(name, block, collection))
             )
 
-        return commit(
-            held.acquire(namespace, built, source=of, slot=slot, scope=rollback).bind(lambda item: typed(owner.kind, f"{item!r}.data", item.data).map(lambda block: (item, block))), rollback, scope
-        )
+        found = objects.acquire(namespace, built, source=source, slot=slot, fill=linked, scope=rollback)
+        return commit(found.bind(lambda item: typed(blocks.kind, f"{item!r}.data", item.data).map(lambda block: (item, block))), rollback, scope)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["owned_object", "spawned"]
+__all__ = ["acquire_object", "create_object"]

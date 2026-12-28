@@ -11,6 +11,7 @@ using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Reconstruction;
 using Rasm.Imaging.Warping;
 using Wacton.Unicolour;
 
@@ -53,6 +54,9 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     public int Samples { get; init; } = 32;
     public bool Rendering { get; init; }
+
+    [Description("How far the denoiser that draws this reads around a pixel, unset where a window cannot be cleaned on its own")]
+    public Option<Func<GuidePrefilter, Fin<EffectReach>>> Denoiser { get; init; }
 
     [Description("Stream every seed of this drawing takes, which each kind of effect has for itself")]
     public uint Stream { get; init; }

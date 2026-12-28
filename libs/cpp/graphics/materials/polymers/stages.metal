@@ -8,7 +8,6 @@
 #include "pressing.h"
 #include "printing.h"
 #include "sheeting.h"
-#include "tires.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -25,6 +24,5 @@ MATERIAL_STAGE(material_granules);
 MATERIAL_STAGE(material_printing);
 MATERIAL_STAGE(material_sheeting);
 MATERIAL_STAGE(material_register);
-MATERIAL_STAGE(material_tire_face);
 MATERIAL_SPACINGS(material_composite);
 MATERIAL_SPACINGS(material_sheeting);

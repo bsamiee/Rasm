@@ -217,7 +217,7 @@ internal static class TextRuns {
             Clusters = clusters,
             Carets = carets,
             Unsafe = unsafeClusters.ToArray(),
-            Joins = joins.ToArray(),
+            Joins = sized.GetGlyph(Justification.Kashida) is 0 ? [] : joins.ToArray(),
             Metrics = sized.Metrics,
             Em = em,
             Rise = raised,

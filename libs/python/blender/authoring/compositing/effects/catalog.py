@@ -260,7 +260,7 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             with keeping_active(scene), ExitStack() as rollback:
                 released = Ok(None) if any(entry != held.entry for entry in row.entries(addon, scene)) else self.release(addon, scene, row, scope=rollback)
                 removed = commit(released.bind(lambda _: remove_effect(scene, held.entry)), rollback)
-                return removed.bind(lambda _: accumulated(owner.purge(addon.manifest.id) for owner in row.ownerships)).map(lambda _: None)
+                return removed.bind(lambda _: accumulated(owner.remove(addon.manifest.id, unused=True) for owner in row.ownerships)).map(lambda _: None)
 
         return self.found(addon, scene, name).bind(removed_entry)
 
@@ -295,9 +295,9 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     return write(entry, {"node_group": copy}).bind(lambda _: restored(addon, entry, values)).map(lambda _: True)
 
                 return commit(
-                    combined(
-                        typed(bpy.types.NodeTree, group, group.copy()).bind(lambda copied: owner.adopt(addon.manifest.id, copied, source=Some(scene), scope=rollback)), captured(addon, entry)
-                    ).bind(placed),
+                    combined(typed(bpy.types.NodeTree, group, group.copy()).bind(lambda copied: owner.adopt(addon.manifest.id, copied, source=scene, scope=rollback)), captured(addon, entry)).bind(
+                        placed
+                    ),
                     rollback,
                 )
 
@@ -312,7 +312,7 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         absent = (
             (pinned, groups[0])
             for pinned in self.pinned
-            for groups in (tuple(group for group, mark in pinned.ownership.blocks(addon.manifest.id) if mark.source == Some(scene)),)
+            for groups in (tuple(group for group, mark in pinned.ownership.blocks(addon.manifest.id) if mark.source == scene),)
             if groups and not any(entry.node_group in groups for entry in scene.compositor_effects)
         )
         steps = chain((partial(separated, entry, owner, group) for entry, owner, group in personal if keeper[group.session_uid] != entry), (partial(placed_pinned, *row) for row in absent))

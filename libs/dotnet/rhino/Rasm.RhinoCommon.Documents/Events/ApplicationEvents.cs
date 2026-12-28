@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.ApplicationSettings;
@@ -44,19 +43,16 @@ public closed record ApplicationEvent {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class ApplicationEvents {
-    public static HostEvent<Unit> Initialized { get; } = Notified(static h => RhinoApp.Initialized += h, static h => RhinoApp.Initialized -= h);
+    public static HostEvent<Unit> Initialized { get; } = HostEvent.Of(static h => RhinoApp.Initialized += h, static h => RhinoApp.Initialized -= h);
 
-    public static HostEvent<Unit> Closing { get; } = Notified(static h => RhinoApp.Closing += h, static h => RhinoApp.Closing -= h);
+    public static HostEvent<Unit> Closing { get; } = HostEvent.Of(static h => RhinoApp.Closing += h, static h => RhinoApp.Closing -= h);
 
-    public static HostEvent<Unit> EscapeKeyPressed { get; } = Notified(static h => RhinoApp.EscapeKeyPressed += h, static h => RhinoApp.EscapeKeyPressed -= h);
+    public static HostEvent<Unit> EscapeKeyPressed { get; } = HostEvent.Of(static h => RhinoApp.EscapeKeyPressed += h, static h => RhinoApp.EscapeKeyPressed -= h);
 
-    public static HostEvent<Unit> MainLoop { get; } = Notified(static h => RhinoApp.MainLoop += h, static h => RhinoApp.MainLoop -= h);
+    public static HostEvent<Unit> MainLoop { get; } = HostEvent.Of(static h => RhinoApp.MainLoop += h, static h => RhinoApp.MainLoop -= h);
 
-    public static HostEvent<Unit> RendererChanged { get; } = Notified(static h => RhinoApp.RendererChanged += h, static h => RhinoApp.RendererChanged -= h);
+    public static HostEvent<Unit> RendererChanged { get; } = HostEvent.Of(static h => RhinoApp.RendererChanged += h, static h => RhinoApp.RendererChanged -= h);
 
     public static HostEvent<LicenseStateChangedEventArgs> LicenseStateChanged { get; } =
         HostEvent.Of<LicenseStateChangedEventArgs>(static h => RhinoApp.LicenseStateChanged += h, static h => RhinoApp.LicenseStateChanged -= h);
-
-    private static HostEvent<Unit> Notified(Action<EventHandler> add, Action<EventHandler> remove, [CallerMemberName] string label = "")
-        => HostEvent.Of<EventHandler, EventArgs>(add, remove, static deliver => (_, args) => deliver(args), label).Signal();
 }

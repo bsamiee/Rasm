@@ -39,8 +39,8 @@ inline constexpr std::array<std::uint16_t, 3> nul_split_units{u'a', 0U, u'b'};
 
 struct Library_session {
     rhino_uuid product = new_uuid();
-    std::unique_ptr<rhino_session, std::constant_wrapper<rhino_close>> ownership{};
-    rhino_status opened = rhino_open(product, std::out_ptr(ownership));
+    std::unique_ptr<rhino_session, std::constant_wrapper<rhino_session_close>> ownership{};
+    rhino_status opened = rhino_session_open(product, std::out_ptr(ownership));
 };
 
 class Display_list_registration {
@@ -50,7 +50,8 @@ class Display_list_registration {
     };
 
 public:
-    static auto add(const std::unique_ptr<rhino_session, std::constant_wrapper<rhino_close>>& session, const rhino_display_list& list) -> std::expected<Display_list_registration, rhino_status> {
+    static auto add(const std::unique_ptr<rhino_session, std::constant_wrapper<rhino_session_close>>& session, const rhino_display_list& list)
+        -> std::expected<Display_list_registration, rhino_status> {
         auto receipt = std::make_shared<Receipt>();
         receipt->native_owner = receipt;
         const rhino_display_callbacks callbacks{

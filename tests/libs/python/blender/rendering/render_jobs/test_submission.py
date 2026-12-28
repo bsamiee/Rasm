@@ -19,7 +19,7 @@ from rasm.render_jobs.queues.progress import Progress
 from rasm.render_jobs.workers.commands import HostCommands, Program, RunCommand
 from rasm.render_jobs.workers.processes import spawn
 from rasm.render_jobs.workers.supervision import Run, RunSettings
-from rasm.render_jobs.workers.targets import JobFile, Machine, Machines, Renderon, Submission
+from rasm.render_jobs.workers.targets import JobFile, Machine, MachinePool, Renderon, Submission
 from rasm.testing.outcomes import refused, settled
 
 # --- [FIXTURES] -------------------------------------------------------------------------
@@ -51,7 +51,7 @@ def _printed(file: QueueFile, count: int) -> list[list[str]]:
 def test_a_queue_starts_on_every_machine_that_can_be_reached(supervisor: HostCommands, make_job: partial[Job], make_queue: partial[RenderQueue], tmp_path: Path) -> None:
     """Each gets the same run over paths with spaces, in the trace and environment of the sender, and one that is away is named with what it said."""
     queue, folder = make_queue(jobs=(make_job(),)), tmp_path / "shared drive"
-    target = Machines(
+    target = MachinePool(
         machines=(Machine(), Machine(command=("env", "NAME=render 02", "sh", "-c")), Machine(command=("sh", "-c", "echo no route to host >&2; exit 255"))),
         folder=str(folder),
         settings=RunSettings(retries=1),
@@ -73,7 +73,7 @@ def test_a_queue_starts_on_every_machine_that_can_be_reached(supervisor: HostCom
 def test_a_queue_no_machine_can_start_is_refused(supervisor: HostCommands, make_job: partial[Job], make_queue: partial[RenderQueue], tmp_path: Path) -> None:
     """A machine that does not see the queue's folder says so in place of rendering elsewhere."""
     blind = Machine(command=("sh", "-c", 'cd() { echo "$1 is not mounted"; return 2; }; eval "$0"'))
-    fault, *extra = refused(Machines(machines=(blind,), folder=str(tmp_path)).submit(make_queue(jobs=(make_job(),)), supervisor), Reason.FAILED, cause=subprocess.CalledProcessError)
+    fault, *extra = refused(MachinePool(machines=(blind,), folder=str(tmp_path)).submit(make_queue(jobs=(make_job(),)), supervisor), Reason.FAILED, cause=subprocess.CalledProcessError)
     assert not extra
     assert isinstance(fault.cause, subprocess.CalledProcessError)
     assert (fault.cause.returncode, fault.cause.output.endswith("is not mounted")) == (2, True)

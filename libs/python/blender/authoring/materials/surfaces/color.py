@@ -23,4 +23,4 @@ def color_matrix(color: ColorExpr, red: VectorExpr, green: VectorExpr, blue: Vec
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ColorExpr", "VectorExpr", "color_matrix"]
+__all__ = ["color_matrix"]

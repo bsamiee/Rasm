@@ -16,7 +16,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { effect_aurora_curtain_limit = 16, effect_aurora_sample_limit = 512, effect_aurora_lowest = 80000, effect_aurora_highest = 600000 };
+enum { effect_aurora_curtain_limit = 16, effect_aurora_sample_limit = 512, effect_aurora_reading_limit = 8, effect_aurora_lowest = 80000, effect_aurora_highest = 600000 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -70,9 +70,9 @@ static_assert(sizeof(effect_aurora_drawing) == 336U && alignof(effect_aurora_dra
 #ifndef __METAL_VERSION__
 
 typedef struct effect_aurora {
-    const field_waypoint* _Nullable way MEANING(
-        "Places a curtain hangs over, in meters along x and z of the scene, as seen from above. The pressure is the share of the light there. Several ways hang "
-        "several curtains, and none leaves it to the painted current");
+    const field_waypoint* _Nullable way
+        MEANING("Places a curtain hangs over, in meters along x and z of the scene, as seen from above. The pressure is the share of the light there. Several ways hang "
+                "several curtains, and none leaves it to the painted current");
     uint32_t way_count;
     effect_aurora_curtains curtains;
     packed_float3 green TINT("Factor on the green light of oxygen, brightest from 100 to 150 km");
@@ -97,9 +97,9 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_aurora_role : ui
     effect_aurora_role_current MEANING("Share of the electrons over the area, in red, which a brush or a field fills"),
     effect_aurora_role_energy MEANING("Share of their energy over the area, in red"),
     effect_aurora_role_heights MEANING("Light below a height for each energy: green, red and nitrogen in kilorayleighs for each mW/m2"),
-    effect_aurora_role_footprint MEANING(
-        "The curtains 100 km up as the eye sees them there, every texel an equal part of the sky: share of the electrons, share of their energy, kilometers to the nearest one, and its breadth in "
-        "kilometers"),
+    effect_aurora_role_footprint
+    MEANING("The curtains 100 km up as the eye sees them there, every texel an equal part of the sky: share of the electrons, share of their energy, kilometers to the nearest one, and its breadth in "
+            "kilometers"),
     effect_aurora_role_light MEANING("Light of the curtains at 0.45, 0.51, 0.57 and 0.63 um as the exposure states, before the air takes any"),
     effect_aurora_role_picture MEANING("The picture in that light")
 } effect_aurora_role;
@@ -286,9 +286,12 @@ struct Aurora {
             const float4 here = ground(held.at);
             const float clear = 1e+3F * here.z;
             const float even = 4U * index > 3U * steps.count ? left / float(steps.count - index) : 0.0F;
-            const float run = metal::min(metal::max(metal::max(clear, 500.0F * here.w) / rate, even), left);
+            const float half_breadth = 500.0F * here.w;
+            const float run = metal::min(metal::max(metal::max(clear, half_breadth) / rate, even), left);
             const auto lit = [&] {
-                const float4 middle = ground(held.at + 0.5F * run);
+                const Steps<effect_aurora_reading_limit> readings(metal::max(metal::ceil(run * rate / half_breadth - 0.01F), 1.0F));
+                const float4 middle = fold(readings, float4(0.0F), [&](const uint reading, const float4 sum) { return sum + ground(held.at + run * (float(reading) + 0.5F) / float(readings.count)); })
+                                      / float(readings.count);
                 const float2 ends(seen.altitude(held.at), seen.altitude(held.at + run));
                 const float low = metal::min(ends.x, 0.5F * (ends.x + ends.y) - finest);
                 const float high = metal::max(ends.y, low + 2.0F * finest);

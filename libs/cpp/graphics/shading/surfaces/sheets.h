@@ -2,9 +2,9 @@
 
 #ifdef __METAL_VERSION__
 
-#include "diffuse.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/light/media.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/primitives.h"
 #include "properties.h"
@@ -53,7 +53,7 @@ static inline auto layer_of(const Sheet light, const float4 metamerism = 0.0F) -
 
 static inline auto sheet_light(const thread metal_surface_properties& surface) -> Sheet {
     const float3 beneath = surface.subsurface.rgb * surface.subsurface.a;
-    const float3 passed = surface.thin_wall * Scattering_body{float3(0.0F), float3(1.0F), surface.subsurface_radius.a}.leaf().transmitted;
+    const float3 passed = surface.thin_wall * Sheet::leaf(surface.subsurface_radius.a).transmitted;
     return {surface.base.rgb * (surface.base.a * (1.0F - surface.subsurface.a)) + beneath * (1.0F - passed), beneath * passed};
 }
 

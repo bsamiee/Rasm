@@ -5,7 +5,7 @@ from functools import partial
 from typing import Annotated, Literal, Self, TYPE_CHECKING
 
 import bpy
-from expression import Ok, Option
+from expression import Ok, Option, option
 from expression.collections import seq
 import msgspec
 
@@ -120,12 +120,19 @@ class Popup[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Struct
         """Return the preference that says whether the dialog of an operator still opens."""
         return f"ask_{key}"
 
-    def classed(self, body: Body[T], base: type[bpy.types.Operator], /) -> Declarations:
+    def classed[F: bpy.types.PropertyGroup](self, body: Body[F], base: type[bpy.types.Operator], /) -> Declarations:
         """Derive the operator class that opens the popup."""
+
+        def draw(operator: bpy.types.Operator, context: bpy.types.Context) -> None:
+            seq.iter(lambda layout: self._drawn(body, layout, operator, context))(option.of_optional(operator.layout).to_list())
+
+        def opened(operator: bpy.types.Operator, context: bpy.types.Context, event: bpy.types.Event) -> Outcome[set["rna_enums.OperatorReturnItems"] | None]:
+            return self.opening(self._call(body.addon, operator, context), operator, event)
+
         options = (base.bl_options - {"UNDO_GROUPED"}) | {"UNDO"} if self.undo else base.bl_options
-        members = {"bl_options": options, **({"draw": body.drawing(partial(self._drawn, body))} if self.message or self.fields is not None or self.suppressible else {})}
+        members = {"bl_options": options, **({"draw": draw} if self.message or self.fields is not None or self.suppressible else {})}
         if not self.suppressible:
-            return (body.derived(base, {**members, "invoke": body.invoking(lambda operator, context, event: self.opening(body.call(operator, context), operator, event))}),)
+            return (body.derived(base, {**members, "invoke": body.invoking(opened)}),)
 
         flag = self.flag(body.definition.key)
 
@@ -148,13 +155,18 @@ class Popup[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Struct
 
         def asked(operator: _Suppressing, context: bpy.types.Context, event: bpy.types.Event) -> Outcome[set["rna_enums.OperatorReturnItems"] | None]:
             asking = _declared(body.addon, flag).map(lambda held: bool(getattr(held, flag))).default_value(value=True)
-            return self.opening(body.call(operator, context), operator, event) if asking else Ok(execute(operator, context))
+            return opened(operator, context, event) if asking else Ok(execute(operator, context))
 
         return (body.derived(base, {**members, "execute": execute, "invoke": body.invoking(asked)}, _Suppressing),)
 
-    def _drawn(self, body: Body[T], layout: bpy.types.UILayout, context: bpy.types.Context, properties: T, addon: Addon, /) -> None:
+    @staticmethod
+    def _call(addon: Addon, operator: bpy.types.Operator, context: bpy.types.Context, /) -> Call[T]:
+        return Call(addon=addon, context=context, properties=Body[T].properties(operator), options=operator.options)
+
+    def _drawn[F: bpy.types.PropertyGroup](self, body: Body[F], layout: bpy.types.UILayout, operator: bpy.types.Operator, context: bpy.types.Context, /) -> None:
+        addon, properties = body.addon, body.properties(operator)
         layout.use_property_split = True
-        text = addon.log.to_option(stated(self.message, Call(addon=addon, context=context, properties=properties))).default_value("")
+        text = addon.log.to_option(stated(self.message, self._call(addon, operator, context))).default_value("")
         seq.iter(lambda line: layout.label_multiline(text=line, icon=self.icon))(text.splitlines())
         if (draw := body.definition.draw) is not None:
             draw(layout, context, properties, addon)

@@ -85,24 +85,25 @@ struct Run {
 }
 
 __attribute__((objc_subclassing_restricted, visibility("hidden")))
-@interface DenoisingQueue : NSObject
+@interface DNOWatchedQueue : NSObject
 @property (nonatomic, readonly) id<MTLCommandQueue> queue;
 @property (nonatomic) std::shared_ptr<Run> run;
 - (instancetype)initWithQueue:(id<MTLCommandQueue>)queue;
 - (id<MTLCommandBuffer> _Nullable)commandBuffer;
 @end
 
-@implementation DenoisingQueue
+@implementation DNOWatchedQueue
 
 - (instancetype)initWithQueue:(id<MTLCommandQueue>)queue {
     self = [super init];
     _queue = queue;
+    _run = std::make_shared<Run>();
     return self;
 }
 
 - (id<MTLCommandBuffer> _Nullable)watched:(id<MTLCommandBuffer> _Nullable)commands {
     const auto run = self.run;
-    std::ranges::for_each(run != nullptr ? filled(commands) : std::nullopt, [run](id<MTLCommandBuffer> made) {
+    std::ranges::for_each(filled(commands), [run](id<MTLCommandBuffer> made) {
         run->enter();
         [made addCompletedHandler:^(id<MTLCommandBuffer> done) {
             run->leave(done.status == MTLCommandBufferStatusError ? failure(done.error, "the GPU could not finish the denoising") : std::expected<void, Failure>{});
@@ -280,19 +281,6 @@ constexpr auto quality_of(denoising_quality quality) -> oidn::Quality {
     }
 }
 
-constexpr auto input_of(denoising_kind kind) -> const char* {
-    switch (kind) {
-    case denoising_kind_beauty:
-    case denoising_kind_lightmap:
-    case denoising_kind_directional_lightmap:
-        return "color";
-    case denoising_kind_albedo:
-        return "albedo";
-    case denoising_kind_normal:
-        return "normal";
-    }
-}
-
 constexpr auto lightmap(denoising_kind kind) -> bool { return kind == denoising_kind_lightmap || kind == denoising_kind_directional_lightmap; }
 
 auto answered(oidn::DeviceRef& device) -> std::expected<void, Failure> {
@@ -316,7 +304,7 @@ auto answered(oidn::DeviceRef& device) -> std::expected<void, Failure> {
     return refused(Cause::failed);
 }
 
-constexpr auto advanced = [](void* _Nullable context, double done) static noexcept -> bool {
+constexpr auto advanced = [](void* context, double done) static noexcept -> bool {
     const auto& progress = *static_cast<const Progress*>(context);
     std::ranges::for_each(borrowed(progress.share), [&](double& share) { std::atomic_ref<double>{share}.store(progress.done + progress.span * done, std::memory_order_relaxed); });
     return !stopped(borrowed(progress.cancelled));
@@ -379,7 +367,7 @@ auto accepted(const denoising_request& request, id<MTLDevice> device) -> std::ex
 // --- [FILTER] --------------------------------------------------------------------------
 
 struct denoising_filter {
-    denoising_filter(DenoisingQueue* queue, oidn::DeviceRef device)
+    denoising_filter(DNOWatchedQueue* queue, oidn::DeviceRef device)
         : queue_{queue},
           device_{std::move(device)},
           conversion_{[[MPSImageConversion alloc] initWithDevice:queue.queue.device
@@ -399,7 +387,10 @@ struct denoising_filter {
                 return drained(recorded, ended.get());
             };
             const auto tell = [&] -> std::expected<void, Failure> {
-                run->seal([reports = reports_, finished = request.finished, context = request.context](const std::expected<void, Failure>& outcome) {
+                const dispatch_queue_t reports = reports_;
+                const auto finished = request.finished;
+                void* const _Nullable context = request.context;
+                run->seal([reports, finished, context](const std::expected<void, Failure>& outcome) {
                     const auto held = outcome;
                     dispatch_async(reports, ^{
                         void* _Nullable error = nullptr;
@@ -420,7 +411,7 @@ struct denoising_filter {
             const auto pixel = device_.newBuffer(3U * sizeof(float));
             auto widest = device_.newFilter("RT");
             widest.set("quality", quality_of(denoising_quality_high));
-            std::ranges::for_each(std::array{input_of(denoising_kind_albedo), "output"}, [&](const char* name) { widest.setImage(name, pixel, oidn::Format::Float3, 1U, 1U); });
+            std::ranges::for_each(std::array{"albedo", "output"}, [&](const char* name) { widest.setImage(name, pixel, oidn::Format::Float3, 1U, 1U); });
             widest.commit();
             return answered(device_).transform([&] {
                 return denoising_reach{
@@ -445,7 +436,7 @@ private:
                 })
                 .and_then([&](const Layout& layout) { return encode(request, layout); });
         });
-        queue_.run = nullptr;
+        queue_.run = std::make_shared<Run>();
         std::ranges::for_each(when(!outcome), &denoising_filter::settle);
         std::ranges::for_each(when(!outcome && outcome.error().cause != Cause::cancelled), [](denoising_filter& filter) static { filter.networks_ = {}; });
         return outcome;
@@ -597,20 +588,29 @@ private:
         };
         const bool followed = progress.cancelled != nullptr || progress.share != nullptr;
         return network(setup).and_then([&](oidn::FilterRef filter) {
-            const auto bind = [&](const char* name) {
-                return [&, name](const Plane& plane) {
-                    filter.setImage(name, device_.newBuffer(plane.buffer), plane.channels(), setup.width, setup.height, plane.offset, pixel_bytes(plane.format), plane.row);
-                };
+            const auto bind = [&](const char* name, const Plane& plane) {
+                filter.setImage(name, device_.newBuffer(plane.buffer), plane.channels(), setup.width, setup.height, plane.offset, pixel_bytes(plane.format), plane.row);
             };
-            bind(input_of(pass.kind))(pass.image);
-            std::ranges::for_each(pass.albedo, bind("albedo"));
-            std::ranges::for_each(pass.normal, bind("normal"));
-            bind("output")(pass.output);
+            const auto bind_image = [&] {
+                switch (pass.kind) {
+                case denoising_kind_beauty:
+                case denoising_kind_lightmap:
+                case denoising_kind_directional_lightmap:
+                    return bind("color", pass.image);
+                case denoising_kind_albedo:
+                    return bind("albedo", pass.image);
+                case denoising_kind_normal:
+                    return bind("normal", pass.image);
+                }
+            };
+            bind_image();
+            std::ranges::for_each(pass.albedo, std::bind_front(bind, "albedo"));
+            std::ranges::for_each(pass.normal, std::bind_front(bind, "normal"));
+            bind("output", pass.output);
             filter.set("inputScale", pass.scale > 0.0F ? pass.scale : std::numeric_limits<float>::quiet_NaN());
             filter.setProgressMonitorFunction(followed ? static_cast<oidn::ProgressMonitorFunction>(advanced) : nullptr, &progress);
             filter.commit();
-            filter.executeAsync();
-            std::ranges::for_each(followed ? std::optional<oidn::DeviceRef&>{device_} : std::nullopt, &oidn::DeviceRef::sync);
+            followed ? filter.execute() : filter.executeAsync();
             return answered(device_);
         });
     }
@@ -635,7 +635,7 @@ private:
         return held && held->setup == setup ? std::expected<oidn::FilterRef, Failure>{held->filter} : make();
     }
 
-    DenoisingQueue* queue_;
+    DNOWatchedQueue* queue_;
     oidn::DeviceRef device_;
     MPSImageConversion* conversion_;
     dispatch_queue_t reports_{dispatch_queue_create("denoising.reports", DISPATCH_QUEUE_SERIAL)};
@@ -649,7 +649,7 @@ private:
 auto denoising_filter_create(METAL_OBJECT(MTLCommandQueue) queue, denoising_filter* _Nullable* _Nonnull filter, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return reported(error, [&] {
         return valid({{.holds = queue != nil, .reason = "a denoiser needs a command queue"}}).and_then([&] {
-            DenoisingQueue* const watched = [[DenoisingQueue alloc] initWithQueue:queue];
+            DNOWatchedQueue* const watched = [[DNOWatchedQueue alloc] initWithQueue:queue];
             std::ignore = oidn::getError();
             auto device = oidn::newMetalDevice(static_cast<id>(watched));
             device.commit();

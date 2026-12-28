@@ -16,7 +16,7 @@ from rasm.render.paths.templates import OutputPath
 from rasm.render.queues.queue import Dispatcher
 from rasm.render_jobs.queues.files import QueueFile, Watched
 from rasm.render_jobs.queues.notices import Test
-from rasm.render_jobs.workers.targets import Machines, Submission
+from rasm.render_jobs.workers.targets import MachinePool, Submission
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -28,7 +28,7 @@ def resume(dispatcher: Dispatcher, call: Call) -> Outcome[Finished]:
         sent, file, run = held
         if not run.progress.remaining(run.queue):
             return Error(Fault.of(Reason.ABSENT, file.path, member="frames left to render"))
-        started = sent.target.resume(file, dispatcher.state.host) if isinstance(sent.target, Machines) else file.resume().map(lambda _: sent)
+        started = sent.target.resume(file, dispatcher.state.host) if isinstance(sent.target, MachinePool) else file.resume().map(lambda _: sent)
         return started.map(lambda submission: Finished(reports=(("INFO", submission.file), *(("WARNING", message) for message in submission.away))))
 
     return dispatcher.current(call.context).bind(resumed).bind(lambda done: dispatcher.watched().map(lambda _: done))

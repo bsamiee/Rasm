@@ -21,7 +21,7 @@ type OperatorResult = Finished | Cancelled
 
 
 class Finished(msgspec.Struct, frozen=True, kw_only=True):
-    """The operator changed something. `reports` show in the status bar, and each skipped fault as a warning."""
+    """The operator did its work. `reports` show in the status bar, and each skipped fault as a warning."""
 
     reports: tuple[Report, ...] = ()
     skipped: tuple[Fault, ...] = ()

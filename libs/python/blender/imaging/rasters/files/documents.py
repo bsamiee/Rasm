@@ -21,6 +21,7 @@ import tifffile
 from rasm.rasters.camera.lenses import Optics
 from rasm.rasters.errors import RasterReason
 from rasm.rasters.files.buffers import Coded
+from rasm.rasters.files.exif import Camera
 from rasm.rasters.files.images import profile, written
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Finite
@@ -180,8 +181,7 @@ class Document(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 class LinearRaw(msgspec.Struct, frozen=True, kw_only=True):
     """Camera and exposure tags of Linear Raw DNG."""
 
-    make: str
-    model: str
+    camera: Camera
     exposure: Finite = 0.0
     optics: Option[Optics] = NOTHING
 
@@ -198,9 +198,9 @@ class LinearRaw(msgspec.Struct, frozen=True, kw_only=True):
 
         def tags(matrix: NDArray[numpy.float64]) -> list[tuple[str, int, int, object, bool]]:
             rows = (
-                ("Make", tifffile.DATATYPE.ASCII, 0, self.make),
-                ("Model", tifffile.DATATYPE.ASCII, 0, self.model),
-                ("UniqueCameraModel", tifffile.DATATYPE.ASCII, 0, f"{self.make} {self.model}"),
+                ("Make", tifffile.DATATYPE.ASCII, 0, self.camera.make),
+                ("Model", tifffile.DATATYPE.ASCII, 0, self.camera.model),
+                ("UniqueCameraModel", tifffile.DATATYPE.ASCII, 0, self.camera.name),
                 ("DNGVersion", tifffile.DATATYPE.BYTE, 4, (1, 4, 0, 0)),
                 ("DNGBackwardVersion", tifffile.DATATYPE.BYTE, 4, (1, 4, 0, 0)),
                 ("ColorMatrix1", tifffile.DATATYPE.SRATIONAL, 9, signed(*matrix.reshape(-1).tolist())),

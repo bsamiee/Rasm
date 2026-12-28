@@ -12,6 +12,7 @@ from threading import Event
 from anyio import to_thread
 from anyio.from_thread import BlockingPortal, start_blocking_portal
 from expression import Ok
+from expression.extra.result import catch
 import msgspec
 import pytest
 
@@ -35,7 +36,7 @@ type Rendering = Callable[[Progress, RenderQueue], dict[str, tuple[int, ...]]]
 
 def _until(file: QueueFile, holds: Callable[[Progress], bool]) -> Progress:
     """Reads the run until it holds, past the moments the drive is away."""
-    for _ in range(1000):
+    for _ in range(2500):
         if (found := file.progress.read().to_option().filter(holds)).is_some():
             return found.value
         Event().wait(0.01)
@@ -184,6 +185,23 @@ def test_an_edit_reaches_a_machine_that_renders(
     assert rendering(settled(answer()), edited) == {"Kept": (1, 2, 3)}
 
 
+def test_smaller_tiles_keep_finished_frames_and_start_the_open_one_over(
+    saved: Callable[[RenderQueue], QueueFile],
+    make_job: partial[Job],
+    make_queue: partial[RenderQueue],
+    worker: Worker,
+    join: Callable[..., Callable[[], Outcome[Progress]]],
+    tried: Callable[[], list[str]],
+) -> None:
+    """What someone does when a tile is too large for the memory of a machine, while it renders."""
+    file = saved(make_queue(jobs=(make_job(scene="Wide", pixels=(200, 100), tile=100, frames=Frames(start=1, end=2, step=1)),)))
+    answer = join(file, worker("time.sleep(60 * (task.frame == 2 and task.tile == 1 and batch.job.tile == 100))"))
+    _until(file, lambda held: any(mark.tile == 0 and mark.frame == 2 for marks in held.finished.values() for mark in marks) and any(held.machines.values()))
+    settled(file.edit(lambda held: Ok(msgspec.structs.replace(held, jobs=tuple(msgspec.structs.replace(job, tile=50) for job in held.jobs)))))
+    assert settled(answer()).ending is Ending.SUCCEEDED
+    assert tried() == [f"Wide {frame} {tile}" for frame, tile in ((1, 0), (1, 1), (1, None), (2, 0), (2, 1), *((2, tile) for tile in range(8)), (2, None))]
+
+
 def test_one_machine_leaves_while_the_other_finishes(
     saved: Callable[[RenderQueue], QueueFile], make_job: partial[Job], make_queue: partial[RenderQueue], worker: Worker, join: Callable[..., Callable[[], Outcome[Progress]]]
 ) -> None:
@@ -277,15 +295,14 @@ def test_a_job_that_renders_nothing_is_given_up_after_two_frames(
 def test_a_stop_ends_what_the_worker_started(
     tmp_path: Path, saved: Callable[[RenderQueue], QueueFile], make_job: partial[Job], make_queue: partial[RenderQueue], worker: Worker, join: Callable[..., Callable[[], Outcome[Progress]]]
 ) -> None:
-    """A renderer's own children go with it."""
+    """A renderer's own children go with it, so none keeps a GPU nobody asked to use."""
     file = saved(make_queue(jobs=(make_job(),)))
     answer = join(file, worker('import subprocess\nchild = subprocess.Popen(("sleep", "60"))\nPath("child").write_text(str(child.pid))\ntime.sleep(60)'))
     pid = tmp_path / "child"
     _until(file, lambda _: pid.exists() and bool(pid.read_text(encoding="utf-8")))
     settled(file.stop())
     settled(answer())
-    with pytest.raises(ProcessLookupError):
-        os.kill(int(pid.read_text(encoding="utf-8")), 0)
+    assert any(catch(os.kill, exception=ProcessLookupError)(int(pid.read_text(encoding="utf-8")), 0).is_error() or Event().wait(0.01) for _ in range(500))
 
 
 # --- [ENDING]

@@ -1,12 +1,12 @@
 """Own, reconcile, and restore scene worlds from environment settings."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from contextlib import ExitStack
 from functools import cached_property, partial
 from typing import ClassVar
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some
+from expression import NOTHING, Ok, Option, option
 from expression.extra.result import catch
 import msgspec
 
@@ -38,7 +38,7 @@ from rasm.lights.worlds.solar import SunFollower
 from rasm.nodes.trees.editing import emptied, tree_of
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.reconciliation import reconcile_tree
-from rasm.records.faults import accumulated, Fault, Outcome
+from rasm.records.faults import accumulated, combined, Fault, Outcome
 from rasm.records.history import Retention
 from rasm.records.names import label
 from rasm.records.transactions import commit
@@ -120,55 +120,48 @@ def _authored_environment(tree: bpy.types.NodeTree | None, addon: Addon, /) -> O
 
 def _configured_world(world: bpy.types.World, tree: bpy.types.ShaderNodeTree, addon: Addon, environment: Environment, *, scope: ExitStack | None = None) -> Outcome[bool]:
     primary = environment.lighting
-    diameter = Some(primary.sky.sun_size).filter(lambda _: angular_sky(primary.source) and primary.sky.sun_disc)
+    angle: dict[str, Value] = {"sun_angle": primary.sky.sun_size} if angular_sky(primary.source) and primary.sky.sun_disc else {}
 
     with ExitStack() as rollback:
         return commit(
             world_graph(environment)
             .bind(lambda graph: reconcile_tree(graph, tree, addon.manifest.id, scope=rollback))
-            .bind(lambda changed: diameter.map(lambda angle: write(world, {"sun_angle": angle}, scope=rollback).map(bool)).default_value(Ok(value=False)).map(lambda moved: moved or changed)),
+            .bind(lambda changed: write(world, angle, scope=rollback).map(lambda moved: bool(moved) or changed)),
             rollback,
             scope,
         )
 
 
-def swapped(row: Ownership[bpy.types.World], values: Mapping[str, Value], scene: bpy.types.Scene, addon: Addon, scope: ExitStack | None = None) -> Outcome[bpy.types.World]:
-    """Apply the environment settings to the owned world and assign it to the scene."""
-    predecessor = option.of_optional(scene.world)
+def show_environment(scene: bpy.types.Scene, addon: Addon, scope: ExitStack | None = None) -> Outcome[bpy.types.World]:
+    """Shows the environment world on a scene, built from its stored settings, in place of the world the scene has."""
+    ownership, namespace = WorldEnvironment.ownership, addon.manifest.id
+    shown, name = scene.world, f"{scene.name} {label(ownership.key)}"
 
-    def built() -> Outcome[bpy.types.World]:
-        name = f"{scene.name} {label(row.key)}"
+    def new_world() -> Outcome[bpy.types.World]:
         return build_id(catch(bpy.data.worlds.new, exception=RuntimeError)(name).map_error(partial(Fault.of, BlenderReason.REFUSED, name)), emptied)
 
+    def show(attached: Attached[Environment], world: bpy.types.World) -> Outcome[bpy.types.World]:
+        return (
+            tree_of(world)
+            .bind(lambda tree: _configured_world(world, tree, addon, attached.struct(tree), scope=rollback))
+            .bind(lambda _: write(scene, {"world": world}, scope=rollback))
+            .map(lambda _: world)
+        )
+
     with ExitStack() as rollback:
-
-        def displayed(attached: Attached[Environment], world: bpy.types.World) -> Outcome[bpy.types.World]:
-            def configured(tree: bpy.types.ShaderNodeTree) -> Outcome[bool]:
-                environment = attached.struct(tree)
-                return write(environment, values, scope=rollback).bind(lambda _: _configured_world(world, tree, addon, environment, scope=rollback))
-
-            return tree_of(world).bind(configured).bind(lambda _: write(scene, {"world": world}, scope=rollback)).map(lambda _: world)
-
-        def acquired(attached: Attached[Environment]) -> Outcome[bpy.types.World]:
-            return (
-                predecessor
-                .filter(lambda world: row.tag(addon.manifest.id, world).is_some())
-                .map(Ok)
-                .default_with(lambda: row.acquire(addon.manifest.id, built, source=predecessor, scope=rollback))
-                .bind(partial(displayed, attached))
-            )
-
-        return commit(WorldEnvironment.attachment.bound(addon).bind(acquired), rollback, scope)
+        held: Outcome[bpy.types.World] = Ok(shown) if shown is not None and ownership.tag(namespace, shown).is_some() else ownership.acquire(namespace, new_world, source=shown, scope=rollback)
+        return commit(combined(WorldEnvironment.attachment.bound(addon), held).bind(show), rollback, scope)
 
 
-def reverted(row: Ownership[bpy.types.World], scene: bpy.types.Scene, addon: Addon) -> Outcome[Option[int]]:
-    """Restores replaced world, returning count of removed unused owned worlds, `Nothing` without shown owned world."""
+def restore_world(scene: bpy.types.Scene, addon: Addon) -> Outcome[bool]:
+    """Shows the world the environment replaced again, and returns whether the scene showed the environment."""
+    ownership, namespace = WorldEnvironment.ownership, addon.manifest.id
     return (
         option
         .of_optional(scene.world)
-        .bind(lambda world: row.tag(addon.manifest.id, world))
-        .map(lambda mark: write(scene, {"world": mark.source.to_optional()}).bind(lambda _: row.purge(addon.manifest.id)).map(Some))
-        .default_value(Ok(NOTHING))
+        .bind(lambda world: ownership.tag(namespace, world))
+        .map(lambda tag: write(scene, {"world": tag.source}).bind(lambda _: ownership.remove(namespace, unused=True)).map(lambda _: True))
+        .default_value(Ok(False))
     )
 
 
@@ -203,7 +196,7 @@ def _world_commands(synchronize: Option[WorldUpdate], /) -> tuple[Operator, Oper
 
         def placed(scene: bpy.types.Scene) -> Outcome[Finished]:
             with ExitStack() as rollback:
-                return commit(swapped(WorldEnvironment.ownership, {}, scene, call.addon, rollback).bind(lambda _: refreshed(scene, call.addon)).map(lambda _: Finished()), rollback)
+                return commit(show_environment(scene, call.addon, rollback).bind(lambda _: refreshed(scene, call.addon)).map(lambda _: Finished()), rollback)
 
         return context_member(call.context, bpy.types.Scene).bind(placed)
 
@@ -212,21 +205,13 @@ def _world_commands(synchronize: Option[WorldUpdate], /) -> tuple[Operator, Oper
         """Shows the world the owned environment replaced."""
         return (
             context_member(call.context, bpy.types.Scene)
-            .bind(
-                lambda scene: reverted(WorldEnvironment.ownership, scene, call.addon).bind(
-                    lambda changed: changed.map(lambda _: refreshed(scene, call.addon)).default_value(Ok(None)).map(lambda _: changed)
-                )
-            )
-            .map(lambda change: change.map(lambda _: Finished()).default_value(Cancelled(reason="Scene shows no owned environment")))
+            .bind(lambda scene: restore_world(scene, call.addon).bind(lambda shown: (refreshed(scene, call.addon) if shown else Ok(None)).map(lambda _: shown)))
+            .map(lambda shown: Finished() if shown else Cancelled(reason="Scene shows no owned environment"))
         )
 
     return environment_place, environment_restore
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-environment_place, environment_restore = _world_commands(NOTHING)
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["WorldEnvironment", "WorldUpdate", "followers"]
+__all__ = ["WorldEnvironment"]

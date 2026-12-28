@@ -25,9 +25,7 @@ public static class AppSettings {
     private static readonly SettingsNode s_runtime = SettingsNode.Application.Child("UI").Child("Settings");
 
     public static HostEvent<Unit> Changed { get; } =
-        HostEvent.Of<EventHandler, EventArgs>(
-            static handler => RhinoApp.AppSettingsChanged += handler, static handler => RhinoApp.AppSettingsChanged -= handler, static react => (_, args) => react(args))
-            .Signal();
+        HostEvent.Of(static handler => RhinoApp.AppSettingsChanged += handler, static handler => RhinoApp.AppSettingsChanged -= handler);
 
     // --- [COMMANDS]
 

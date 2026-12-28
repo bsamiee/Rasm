@@ -177,7 +177,7 @@ internal static class CameraMotion {
         return [
             .. toSeq(stops).Map(CueRow),
             PanelLayout.Button(Wording.Write(LocalText.Culture, "Camera.AddView"), choices.Head.Map(_ => CameraNavigation.Start(doc, "Camera.AddView",
-                Insertion(stops.Count, "Camera.AddView")))),
+                Insertion(stops.Count, "Camera.AddView"))).ToFin(Wording.Reason(LocalText.Culture, "Refusal.Camera.NoView"))),
         ];
 
         static string Pace(Option<Easing> pacing) => Wording.Write(LocalText.Culture, pacing.Match(
@@ -201,7 +201,7 @@ internal static class CameraMotion {
             IO<Unit> Removed() => Changed(stops.RemoveAt(index));
             return new View.Opening(new View.Text(caption) { Role = TypeRole.Label, MaxLines = 1 },
                 new Lazy<View>(() => new View.Flex(PhysicalAxis.Vertical, [
-                    PanelLayout.Button(Wording.Write(LocalText.Culture, "Views.Stand"), frame.Map(_ => CameraNavigation.Seek(doc, entry, cue.Occurrence)),
+                    PanelLayout.Button(Wording.Write(LocalText.Culture, "Views.Stand"), frame.Map(_ => CameraNavigation.Seek(doc, entry, cue.Occurrence)).ToFin(Wording.Reason(LocalText.Culture, "Refusal.Camera.NoFrame")),
                         frame.Map(at => CueCaption(name, at, series.Rate, "Camera.VisitCue"))),
                     .. frame.Filter(at => cuts.Exists(cut => cut == at)).Map(at => CameraRows.Button("Camera.BeforeCut",
                         CameraNavigation.Seek(doc, entry, at - 1))).ToSeq(),
@@ -220,7 +220,7 @@ internal static class CameraMotion {
                     new View.Flex(PhysicalAxis.Horizontal, [
                         .. index > 0 ? Seq(CameraRows.Button("Camera.MoveEarlier", Move(index - 1))) : [],
                         .. index < last ? Seq(CameraRows.Button("Camera.MoveLater", Move(index + 1))) : [],
-                        PanelLayout.Button(Wording.Write(LocalText.Culture, "Camera.AddCueAfter"), choices.Head.Map(_ => CameraNavigation.Start(doc, "Camera.AddCueAfter", Insertion(index + 1, "Camera.AddCueAfter")))),
+                        PanelLayout.Button(Wording.Write(LocalText.Culture, "Camera.AddCueAfter"), choices.Head.Map(_ => CameraNavigation.Start(doc, "Camera.AddCueAfter", Insertion(index + 1, "Camera.AddCueAfter"))).ToFin(Wording.Reason(LocalText.Culture, "Refusal.Camera.NoView"))),
                         .. stops.Count > 2 ? Seq(CameraRows.Button("Camera.RemovePoint", Removed())) : [],
                     ]) { Gap = Gap.Inner },
                 ]) { Gap = Gap.Inner })) {
@@ -334,6 +334,7 @@ internal static class CameraMotion {
                 ]) { Gap = Gap.Inner };
             })) { Gap = Gap.Inner })) {
             Key = new Key.Named(nameof(Points)).Under(new Key.Named(rail).Under(PanelInterface.KeyOf(entry.Id))),
+            Style = StyleRole.Button,
         };
     }
 

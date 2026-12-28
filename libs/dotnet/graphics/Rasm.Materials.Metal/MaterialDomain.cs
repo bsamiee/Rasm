@@ -58,7 +58,8 @@ public sealed record MaterialInstance(SurfaceIdentity Identity = default) {
 
 [Description("Texels of an object unwrapped onto a plane")]
 public sealed record MaterialAtlas(
-    [property: Description("Points in meters, with coverage in alpha")] IMTLTexture Positions,
+    [property: Description("Points in meters, with coverage in alpha. An alpha below 0 past the border of a chart gives the point the surface goes on at, so both sides of a seam agree")]
+    IMTLTexture Positions,
     [property: Description("Width of one texel on the object")] UnitsNet.Length Pitch) {
     [Description("Integer texture naming the chart of each texel. Omit where all texels join")]
     public Option<IMTLTexture> Charts { get; init; }

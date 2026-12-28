@@ -1,5 +1,6 @@
 using Metal;
 using Rasm.ClangSharp;
+using Rasm.Imaging.Effects;
 using Rasm.Imaging.Reconstruction;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Reconstruction;
@@ -35,26 +36,33 @@ public sealed unsafe class OpenImageDenoise : IDenoiser {
 
     // --- [EXECUTION]
 
-    public IO<Unit> Denoise(DenoiseRequest request)
-        => IO.liftAsync(environment => Task.Run(() => Executed(request, environment.Token), CancellationToken.None)).Bind(static outcome => IO.lift(outcome));
+    public IO<Unit> Denoise(IMTLTexture picture, DenoiseFilter<IMTLTexture> filter, DenoiseQuality quality, Option<IMTLTexture> output = default, Option<uint> memoryBudgetMiB = default)
+        => IO.liftAsync(environment => Task.Run(() => Executed(Described(filter) with {
+            image = (void*)(nint)picture.Handle,
+            output = (void*)output.Map(static texture => (nint)texture.Handle).IfNone(0),
+            memory = memoryBudgetMiB.Map(static mebibytes => (ulong)mebibytes << 20).IfNone(0UL),
+            quality = quality switch {
+                DenoiseQuality.Fast => denoising_quality.fast,
+                DenoiseQuality.Balanced => denoising_quality.balanced,
+                DenoiseQuality.High => denoising_quality.high,
+            },
+        }, filter.GetType().Name, environment.Token), CancellationToken.None)).Bind(static outcome => IO.lift(outcome));
 
-    private Fin<Unit> Executed(DenoiseRequest request, CancellationToken cancellation)
+    private Fin<Unit> Executed(denoising_request request, string subject, CancellationToken cancellation)
         => _filter.Retained(filter => NativeCall.Watched(cancellation, progress: null, (cancelled, share) => {
-            denoising_request stated = Described(request.Filter) with {
-                image = (void*)(nint)request.Picture.Handle,
-                output = (void*)request.Output.Map(static texture => (nint)texture.Handle).IfNone(0),
-                cancelled = cancelled,
-                share = share,
-                memory = request.MemoryBudgetMiB.Map(static mebibytes => (ulong)mebibytes << 20).IfNone(0UL),
-                quality = request.Quality switch {
-                    DenoiseQuality.Fast => denoising_quality.fast,
-                    DenoiseQuality.Balanced => denoising_quality.balanced,
-                    DenoiseQuality.High => denoising_quality.high,
-                },
-            };
+            denoising_request stated = request with { cancelled = cancelled, share = share };
             void* error = null;
-            return Functions->filter_execute((denoising_filter*)filter, &stated, &error).Answered(error, request.Filter.GetType().Name);
+            return Functions->filter_execute((denoising_filter*)filter, &stated, &error).Answered(error, subject);
         }));
+
+    public Fin<EffectReach> Reach(GuidePrefilter prefilter)
+        => _filter.Retained(filter => {
+            denoising_reach reach = default;
+            void* error = null;
+            Fin<Unit> read = Functions->filter_reach_read((denoising_filter*)filter, Taken(prefilter), &reach, &error).Answered(error, nameof(Reach));
+            EffectReach stated = new((int)reach.pixels, (int)reach.grid);
+            return read.Map(_ => stated);
+        });
 
     private static denoising_request Described(DenoiseFilter<IMTLTexture> filter)
         => filter switch {
@@ -68,16 +76,19 @@ public sealed unsafe class OpenImageDenoise : IDenoiser {
                 },
                 albedo = (void*)guides.Map(static held => (nint)held.Albedo.Handle).IfNone(0),
                 normal = (void*)guides.Bind(static held => held.Normal).Map(static normal => (nint)normal.Handle).IfNone(0),
-                guides = guides.Map(static held => held.Prefilter switch {
-                    GuidePrefilter.None => denoising_guides.clean,
-                    GuidePrefilter.Fast => denoising_guides.noisy,
-                    GuidePrefilter.Accurate => denoising_guides.filtered,
-                }).IfNone(denoising_guides.noisy),
+                guides = guides.Map(static held => Taken(held.Prefilter)).IfNone(denoising_guides.noisy),
             },
             DenoiseFilter<IMTLTexture>.Lightmap { Directional: var directional, InputScale: var scale }
                 => new() { kind = directional ? denoising_kind.directional_lightmap : denoising_kind.lightmap, input_scale = scale },
             DenoiseFilter<IMTLTexture>.Albedo => new() { kind = denoising_kind.albedo },
             DenoiseFilter<IMTLTexture>.Normal => new() { kind = denoising_kind.normal },
+        };
+
+    private static denoising_guides Taken(GuidePrefilter prefilter)
+        => prefilter switch {
+            GuidePrefilter.None => denoising_guides.clean,
+            GuidePrefilter.Fast => denoising_guides.noisy,
+            GuidePrefilter.Accurate => denoising_guides.filtered,
         };
 
     // --- [CLEANUP]

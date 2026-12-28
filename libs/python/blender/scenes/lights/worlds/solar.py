@@ -39,7 +39,7 @@ def editable_world_trees(scene: bpy.types.Scene) -> tuple[bpy.types.NodeTree, ..
 def clear_solar_keys(nodes: Iterable[bpy.types.Node], /) -> Outcome[None]:
     """Clears the keys a sun gave to skies and images."""
     held = tuple((tree, node) for node in nodes for tree in (node.id_data,) if isinstance(tree, bpy.types.NodeTree))
-    return accumulated(curves.clear_keyframes(tree, (path for path, _ in channels(SunFollower(node=node), all_models=True))) for tree, node in held).map(lambda _: None)
+    return accumulated(curves.clear_animation(tree, (path for path, _ in channels(SunFollower(node=node), all_models=True)), drivers=False) for tree, node in held).map(lambda _: None)
 
 
 def channels(follower: SunFollower, /, *, all_models: bool = False) -> tuple[tuple[str, Callable[[SunPosition], NDArray[numpy.float64]]], ...]:
@@ -64,4 +64,4 @@ def channels(follower: SunFollower, /, *, all_models: bool = False) -> tuple[tup
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["SunFollower", "channels", "clear_solar_keys", "editable_world_trees"]
+__all__ = ["SunFollower"]

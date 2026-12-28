@@ -136,7 +136,7 @@ class QueueFile(msgspec.Struct, frozen=True, kw_only=True):
         """Changes the jobs whether or not machines are rendering them.
 
         Each machine drops what the change takes away at its next look and goes on with the rest. Finished tasks stay finished as long as their job shows the same.
-        A succeeded run with work left counts as stopped until it is resumed. Frames stored for a job that goes are removed.
+        A job in tiles of another size starts its unfinished frames over. A succeeded run with work left counts as stopped until it is resumed. Frames stored for a job that goes are removed.
 
         Args:
             change: Returns the queue to save, and can run twice. A fault leaves the queue as it is.
@@ -146,16 +146,23 @@ class QueueFile(msgspec.Struct, frozen=True, kw_only=True):
             The changed queue, the faults of `change`, or those of a file nobody could write.
         """
 
-        def followed(update: Update[RenderQueue]) -> Outcome[RenderQueue]:
+        def saved(update: Update[RenderQueue]) -> Outcome[RenderQueue]:
             queue = update.after
+            resized = {key for key, job in queue.keyed.items() if key in update.before.keyed and update.before.keyed[key].tile != job.tile}
+
+            def followed(progress: Progress) -> Progress:
+                tiles = (Task(job=key, frame=mark.frame, tile=mark.tile) for key in resized for mark in progress.finished.get(key, ()) if mark.tile is not None)
+                kept = progress.requeued(tiles)
+                return kept.resumed() if kept.ending is Ending.SUCCEEDED and kept.remaining(queue) else kept
+
             return (
                 self
-                ._directed(lambda held: held.resumed() if held.ending is Ending.SUCCEEDED and held.remaining(queue) else held, timeout)
+                ._directed(followed, timeout)
                 .bind(lambda _: QueueFiles(folder=self.path.parent).release(self.key, frozenset(update.before.raw_paths).difference(queue.raw_paths)))
                 .map(lambda _: queue)
             )
 
-        return self.inventory.update(change, timeout=timeout).bind(followed)
+        return self.inventory.update(change, timeout=timeout).bind(saved)
 
     def _directed(self, change: Callable[[Progress], Progress], timeout: datetime.timedelta, /) -> Outcome[Update[Progress]]:
         return self.progress.update(lambda held: Ok(change(held)), initial=Progress(), timeout=timeout)

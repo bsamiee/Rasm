@@ -192,7 +192,11 @@ class BindingSignatures(FixMissingImports, RewritePybind11EnumValueRepr, Extract
             positional = takewhile(lambda arg: not (arg.kw_only or arg.variadic or arg.kw_variadic), signature.args)
             required = max((index for index, arg in enumerate(positional) if arg.default is None), default=0)
             args = [
-                replace(arg, annotation=optional(arg.annotation) if arg.annotation is not None and str(arg.default) == "None" else arg.annotation, default=arg.default if index >= required else None)
+                replace(
+                    arg,
+                    annotation=optional(arg.annotation) if arg.annotation is not None and arg.default is not None and str(arg.default) == "None" else arg.annotation,
+                    default=arg.default if index >= required else None,
+                )
                 for index, arg in enumerate(signature.args)
             ]
             match signature.returns:

@@ -59,7 +59,9 @@ public sealed record SolidBooleanShapes : Shapes<Brep> {
 
     // --- [REVISIONS]
 
-    public IO<SolidBooleanShapes> Updated(Conditions conditions, Operands<Brep> operands) => _operation.Revised(conditions, operands, Some(this));
+    public IO<SolidBooleanShapes> Updated(Conditions conditions, Operands<Brep> operands) => _operation.Revised(conditions, operands, Some(this), attempt: false);
+
+    public IO<SolidBooleanShapes> AttemptUpdated(Conditions conditions, Operands<Brep> operands) => _operation.Revised(conditions, operands, Some(this), attempt: true);
 
     internal Fin<Unit> Released(SolidBooleanShapes into)
         => Claim().ToFin(Fault.Of(RhinoReason.Unavailable, nameof(Updated)))
@@ -75,11 +77,11 @@ public sealed record SolidBoolean(SetOperation Operation) : IOperation<Operands<
 
     public Option<Plane> Planar { get; init; }
 
-    public IO<SolidBooleanShapes> Run(Conditions conditions, Operands<Brep> operands) => Attempt(conditions, operands).Bind(static made => made.Whole);
+    public IO<SolidBooleanShapes> Run(Conditions conditions, Operands<Brep> operands) => Revised(conditions, operands, None, attempt: false);
 
-    public IO<SolidBooleanShapes> Attempt(Conditions conditions, Operands<Brep> operands) => Revised(conditions, operands, None);
+    public IO<SolidBooleanShapes> Attempt(Conditions conditions, Operands<Brep> operands) => Revised(conditions, operands, None, attempt: true);
 
-    internal IO<SolidBooleanShapes> Revised(Conditions conditions, Operands<Brep> operands, Option<SolidBooleanShapes> prior)
+    internal IO<SolidBooleanShapes> Revised(Conditions conditions, Operands<Brep> operands, Option<SolidBooleanShapes> prior, bool attempt)
         => (from supported in IO.lift(Fault.Unless(Planar.IsNone || ManifoldOnly, RhinoReason.Unsupported, (Planar, ManifoldOnly)))
             from looser in IO.lift(Fault.Unless(LooserTolerance.ForAll(value => value > conditions.Tolerances.Absolute && value < double.PositiveInfinity),
                 RhinoReason.OutOfRange, (conditions.Tolerances.Absolute, LooserTolerance)))
@@ -92,6 +94,7 @@ public sealed record SolidBoolean(SetOperation Operation) : IOperation<Operands<
             let whole = new SolidBooleanShapes(this, groups.Zip(standing).Map(row => row.Second.Match(
                 Some: at => held[at] with { Inputs = row.First.Inputs, Cutters = row.First.Cutters },
                 None: () => made[row.First.Inputs[0]])).Strict())
+            from complete in IO.lift(attempt ? unit : whole.Complete)
             from replaced in IO.lift(() => prior.Match(Some: old => old.Released(whole), None: static () => Fin.Succ(unit)).Bind(_ => fresh.Released(whole)))
             select whole).BracketFail();
 

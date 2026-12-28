@@ -3,7 +3,6 @@
 from contextlib import ExitStack
 
 import bpy
-from expression import Some
 
 from rasm.lights.linking import link_light, RECEIVERS
 from rasm.testing.outcomes import settled
@@ -23,7 +22,7 @@ def test_receiver_states_preserve_mixed_members_and_restore_on_scope_exit(scene:
 
     receivers = settled(link_light(emitter, RECEIVERS, (subject,), emitter, "studio"))
     with ExitStack() as restore:
-        settled(link_light(emitter, RECEIVERS, {subject: "EXCLUDE", bounce: "INCLUDE", flag: "INCLUDE"}, emitter, "studio", scope=Some(restore)))
+        settled(link_light(emitter, RECEIVERS, {subject: "EXCLUDE", bounce: "INCLUDE", flag: "INCLUDE"}, emitter, "studio", scope=restore))
         assert emitter.light_linking.receiver_collection == receivers
         assert {member: entry.light_linking.link_state for member, entry in zip(receivers.objects, receivers.collection_objects, strict=True)} == {subject: "EXCLUDE", bounce: "INCLUDE"}
         assert {member: entry.light_linking.link_state for member, entry in zip(receivers.children, receivers.collection_children, strict=True)} == {flag: "INCLUDE"}

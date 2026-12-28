@@ -255,4 +255,4 @@ def hable(level: Expr, curve: Hable = Hable()) -> Expr:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Hable", "Logarithmic", "Neutral", "PiecewisePower", "Reinhard", "Rendering", "RenderingPrimary", "Sigmoid", "ToneCurve"]
+__all__ = ["Hable", "Logarithmic", "Neutral", "PiecewisePower", "Reinhard", "Rendering", "Sigmoid", "ToneCurve"]

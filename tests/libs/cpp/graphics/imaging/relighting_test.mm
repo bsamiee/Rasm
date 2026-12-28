@@ -12,8 +12,8 @@
 #include <string_view>
 #include <vector>
 
-#include "depth/surface.hpp"
 #include "metal/image.hpp"
+#include "surface.hpp"
 #include "testing/tolerance.hpp"
 
 extern "C" {
@@ -75,6 +75,31 @@ TEST_CASE("An old shadow leaves the picture before a new lamp is lit", "[gpu][de
             CAPTURE(x, y);
             CHECK_THAT(texel, Catch::Matchers::RangeEquals(lit, test::Tolerance{.absolute = 1e-4}));
         });
+    });
+}
+
+TEST_CASE("A full table of lamps adds its first, last and only light as one lamp does", "[gpu][depth]") {
+    constexpr NSUInteger side = 8;
+    with_image(side, side, [](const Image& image) static {
+        const auto relit = [&](std::uint32_t lamps, auto share) {
+            const auto lamp = [&](std::uint32_t row) {
+                return Relighting_lamp{.place = {.x = 0.3F, .y = 0.2F, .z = 1}, .range = 0, .radiance = {.x = 0.8F * share(row), .y = 0.6F * share(row), .z = 0.4F * share(row)}};
+            };
+            const auto rows = checked(image.gpu.upload(std::views::indices(lamps) | std::views::transform(lamp) | std::ranges::to<std::vector>()));
+            return image.pass(
+                {.entry = "imaging_relight",
+                    .buffers = {{.index = 0, .buffer = image.uniform(relighting(image, metered, 1.0F, lamps))}, {.index = 1, .buffer = rows}},
+                    .textures = {
+                        {.index = 1, .texture = image.solid({0.2F, 0.2F, 0.2F, 1}, side, side)},
+                        {.index = 2, .texture = image.solid({10, 0, 0, 1}, side, side)},
+                        {.index = 3, .texture = image.solid({0, 0, 1, 0}, side, side)}
+                    }});
+        };
+        constexpr std::uint32_t most = relighting_most_lamps;
+        const auto single = relit(1U, [](std::uint32_t) static { return 1.0F; });
+        CHECK(single.front()[0] > 0.2F);
+        CHECK(relit(most, [](std::uint32_t row) static { return row == 0U || row + 1U == most ? 0.5F : 0.0F; }) == single);
+        CHECK(relit(most, [](std::uint32_t row) static { return row == most / 2U ? 1.0F : 0.0F; }) == single);
     });
 }
 

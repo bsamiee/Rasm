@@ -26,7 +26,7 @@ public sealed unsafe class MaterialLibrary : IDisposable {
 
     private static readonly Lazy<Fin<MaterialLibrary>> s_default = new(static () => Open(Optional(MTLDevice.SystemDefault)).RunSafe());
 
-    private readonly Lazy<Fin<MetalRenderer>> _renderer;
+    private readonly Option<MetalRenderer> _renderer;
 
     internal NativeResource Native { get; }
     public Option<IMTLDevice> Device { get; }
@@ -41,16 +41,17 @@ public sealed unsafe class MaterialLibrary : IDisposable {
 
     public bool IsClosed => Native.IsClosed;
 
-    private MaterialLibrary(nint library, Option<IMTLDevice> device, UInt128 shaderDigest, Seq<string> shaderLibraries, MaterialListing listing) {
-        Native = new NativeResource(library, static address => Table->library_destroy((material_library*)address));
-        _renderer = new(() => Device.ToFin(Fault.Of(MetalReason.Unsupported, nameof(Device))).Bind(static held => MetalRenderer.For(held).RunSafe()));
-        (Device, ShaderDigest, ShaderLibraries, Listing, Scenes) = (device, shaderDigest, shaderLibraries, listing, new SceneRenderer(this));
+    private MaterialLibrary(NativeResource native, Option<MetalRenderer> renderer, UInt128 shaderDigest, Seq<string> shaderLibraries, MaterialListing listing) {
+        Native = new NativeResource(native.DangerousGetHandle(), static _ => { }, native);
+        ignore(renderer.IsNone ? fun(native.Dispose)() : unit);
+        (_renderer, Device) = (renderer, renderer.Map(static held => held.Device));
+        (ShaderDigest, ShaderLibraries, Listing, Scenes) = (shaderDigest, shaderLibraries, listing, new SceneRenderer(this));
     }
 
     public void Dispose() {
         Scenes.Dispose();
-        _ = Some(_renderer).Filter(static held => held.IsValueCreated).Iter(static held => held.Value.Iter(static renderer => renderer.Dispose()));
         Native.Dispose();
+        _ = _renderer.Iter(static held => held.Dispose());
     }
 
     // --- [OPENING]
@@ -78,16 +79,22 @@ public sealed unsafe class MaterialLibrary : IDisposable {
             let listing = metadata switch { [] => "{}"u8.ToArray(), _ => metadata }
             select (Paths: held.Paths.Add(path), Listing: held.Listing + MaterialListing.Read(listing),
                 Sources: held.Sources.Add(Source(pins.Of<byte>(code), code.Length, listing))))
-            .Bind(loaded => Apart(_ => {
-                material_shaders* first = pins.Of<material_shaders>(loaded.Sources.ToArray());
-                sbyte* folder = (sbyte*)archives.Map(path => (nint)pins.Text(path)).IfNone(0);
-                return Answered((_, error) => {
-                    material_library* made = null;
-                    material_status status = Table->library_open(NativeMethods.InterfaceDigest, (void*)device.Map(static held => (nint)held.Handle).IfNone(0),
-                        first, (nuint)loaded.Sources.Count, folder, &made, error);
-                    return (status, (nint)made);
-                }, library: null, device).Map(made => new MaterialLibrary(made, device, digest.GetCurrentHashAsUInt128(), loaded.Paths, loaded.Listing));
-            }));
+            .Bind(loaded => (
+                from renderer in device.Match(Some: held => use(MetalRenderer.For(held)).Map(Some), None: static () => IO.pure(Option<MetalRenderer>.None))
+                let key = (Shaders: digest.GetCurrentHashAsUInt128(), Archives: archives)
+                from native in Apart(_ => renderer.Match(Some: held => held.Opened(key, queue => Compiler(loaded.Sources, queue)), None: () => Compiler(loaded.Sources, null)))
+                select new MaterialLibrary(native, renderer, key.Shaders, loaded.Paths, loaded.Listing)).BracketFail());
+
+        Fin<NativeResource> Compiler(Seq<material_shaders> sources, IMTL4CommandQueue? queue) {
+            material_shaders* first = pins.Of<material_shaders>(sources.ToArray());
+            sbyte* folder = (sbyte*)archives.Map(path => (nint)pins.Text(path)).IfNone(0);
+            return Answered((_, error) => {
+                material_library* made = null;
+                material_status status = Table->library_open(
+                    NativeMethods.InterfaceDigest, queue is null ? null : (void*)(nint)queue.Handle, first, (nuint)sources.Count, folder, &made, error);
+                return (status, (nint)made);
+            }, library: null, nameof(MaterialLibrary)).Map(static made => new NativeResource(made, static address => Table->library_destroy((material_library*)address)));
+        }
 
         material_shaders Source(byte* code, int size, ReadOnlyMemory<byte> listing) {
             _ = digest.Bytes(new ReadOnlySpan<byte>(code, size)).Bytes(listing.Span);
@@ -97,7 +104,7 @@ public sealed unsafe class MaterialLibrary : IDisposable {
 
     // --- [CALLS]
 
-    internal IO<MetalRenderer> Renderer => IO.lift(() => _renderer.Value);
+    internal IO<MetalRenderer> Renderer => IO.lift(_renderer.ToFin(Fault.Of(MetalReason.Unsupported, nameof(Device))));
 
     internal Fin<Unit> Compatible(IMTLDevice device) => Fault.Unless(Device.Exists(held => held.Handle == device.Handle), MetalReason.Invalid, nameof(IMTLDevice));
 

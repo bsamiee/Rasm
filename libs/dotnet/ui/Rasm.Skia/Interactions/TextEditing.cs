@@ -36,90 +36,90 @@ internal sealed record TextPress(Gesture.Press Press, Seq<TextGeometry> Texts, T
 }
 
 internal sealed record FlowSelection(Interaction.Select Select, HitTarget Aim, LayoutNode.Text Text, TextSelection Flow, int At, Seq<TextGeometry> Slices) {
-    internal static Option<FlowSelection> Of(Interaction.Select select, HitTarget aim)
+    internal static Option<FlowSelection> Of(Interaction.Select chosen, HitTarget aim)
         => aim.Owner.Layout.TextNode.Map(text => {
-        string content = text.Written.Content;
-        Seq<TextGeometry> own = TextGeometry.Of(aim.Tree, text, text.Typeset).ToSeq();
-        return (from flow in select.Selection.Value
-                    from at in select.Located(flow.Text, content)
-                    select new FlowSelection(select, aim, text, flow, at, select.Start.IsNone ? own : select.Slices(aim.Tree, flow.Text)))
-                .IfNone(() => new FlowSelection(select, aim, text, new TextSelection(content, 0, 0), 0, own));
-});
+            string content = text.Written.Content;
+            Seq<TextGeometry> own = TextGeometry.Of(aim.Tree, text, text.Typeset).ToSeq();
+            return (from flow in chosen.Selection.Value
+                    from at in chosen.Located(flow.Text, content)
+                    select new FlowSelection(chosen, aim, text, flow, at, chosen.Start.IsNone ? own : chosen.Slices(aim.Tree, flow.Text)))
+                    .IfNone(() => new FlowSelection(chosen, aim, text, new TextSelection(content, 0, 0), 0, own));
+        });
 
     private Tracking<TextSelection> Spanning => new(Flow, [Tracking<TextSelection>.Observe(identity, Select.Selection.Write)], CursorShape.Text);
 
-// --- [ANSWERS]
+    // --- [ANSWERS]
 
-internal Option<Reply> Began(Gesture.Press press) {
-    TextPress pressed = new(press, Slices, Flow);
-    bool shared = Select.Includes(Text.Written.Content);
-    return (Spanning with {
-        Step = (_, _, next) => next is Gesture.Press moved ? pressed.To(moved.Tree.Map(Visible).IfNone(Slices), moved.Pointer) : None,
-    }).Began(press);
+    internal Option<Reply> Began(Gesture.Press press) {
+        TextPress pressed = new(press, Slices, Flow);
+        bool shared = Select.Includes(Text.Written.Content);
+        return (Spanning with {
+            Step = (_, _, next) => next is Gesture.Press moved ? pressed.To(moved.Tree.Map(Visible).IfNone(Slices), moved.Pointer) : None,
+        }).Began(press);
 
-    Seq<TextGeometry> Visible(PaneTree tree)
-        => shared ? Select.Slices(tree, Flow.Text)
-            : tree.Index.Find(Aim.Owner.Path).Bind(static node => node.TextNode)
-                .Filter(written => string.Equals(written.Written.Content, Flow.Text, StringComparison.Ordinal))
-                .Bind(written => TextGeometry.Of(tree, written, written.Typeset)).ToSeq();
-}
-
-internal Option<Reply> Performed(Gesture gesture)
-    => gesture switch {
-        Gesture.Perform perform => perform.Action.SwitchPartially(
-            (This: this, Perform: perform),
-            @default: static (held, act) => held.Perform.Convention.TextMoveFor(act, held.Perform.Modifiers)
-                .Bind(move => held.This.Moved(move.Direction, move.By, move.Extend)),
-            copy: static held => held.This.Select.Secret ? Some(new Reply([], None))
-                : Some(held.This.Flow.Selected).Filter(static copied => copied.Length > 0).Map(static copied => Interaction.Carried(IO.pure<DataTransfer>(new DataTransfer.Text(copied)))),
-            selectAll: static held => held.This.Spanning.Stepped(static current => Some(TextPress.Whole(current.Text)))),
-        Gesture.EditText { Command: TextEditCommand.Move move } => Moved(move.Direction, move.By, move.Extend),
-        Gesture.EditText { Command: TextEditCommand.Selection selection } when !Select.Secret && selection.Matches(0)
-            => Some(selection.Within(new TextSelection(Text.Written.Content), Some(Text.Typeset)))
-                .Bind(local => Spanning.Stepped(current => Some(current.WithRange(At + local.Anchor, At + local.Focus, local.Affinity)))),
-        Gesture.Press or Gesture.Scroll or Gesture.Magnify or Gesture.Rotate or Gesture.Text or Gesture.EditText => None,
-    };
-
-// --- [MOVES]
-
-private Option<Reply> Moved(CaretDirection direction, TextGranularity by, bool extend) {
-    (int start, int end) = Flow.Range;
-    int focus = TextSelection.Clamp(Flow.Text, Flow.Focus);
-    Option<TextGeometry> slice = Slices.Find(held => focus >= held.Start && focus <= held.End);
-    (int low, int high) = slice.Map(static held => (held.Start, held.End)).IfNone(() => TextBoundaries.ParagraphAt(Flow.Text, focus));
-    Option<(TextGeometry Text, TextCaret Caret)> caret = slice.Map(held => (held, held.CaretAt(focus, Flow.Affinity)));
-    bool sideways = direction is not (CaretDirection.Up or CaretDirection.Down);
-    bool forward = direction is CaretDirection.Forward or CaretDirection.Down
-        || (direction is CaretDirection.Left or CaretDirection.Right && (direction is CaretDirection.Right) != caret.Exists(static held => held.Caret.IsRtl));
-    (int offset, CaretAffinity affinity) = (by, sideways) switch {
-        (TextGranularity.Character, true) when !extend && start < end => forward ? (end, CaretAffinity.Trailing) : (start, CaretAffinity.Leading),
-        (TextGranularity.Paragraph or TextGranularity.Document, _) => Reached(0, Flow.Length, None),
-        (TextGranularity.Page, _) => Facing(Slices, (forward ? 1f : -1f) * Aim.Owner.Path.Inits.Rev().Choose(Aim.Tree.ScrollerAt)
-            .Find(static scroller => scroller.Axis == PhysicalAxis.Vertical).Bind(scroller => Aim.Tree.Visible(scroller.Owner)).IfNone(Aim.Owner.Bounds).Height),
-        (TextGranularity.Character, false) when !caret.Exists(held => forward ? held.Caret.Line < held.Text.Set.Lines.Count - 1 : held.Caret.Line > 0)
-            => Facing(Slices.Filter(held => forward ? held.Start > high : held.End < low), 0f),
-        (TextGranularity.Character or TextGranularity.Word, true) when focus == (forward ? high : low) => Crossed(),
-        (TextGranularity.Character or TextGranularity.Word or TextGranularity.Line, _) => Reached(low, high, slice.Map(static held => held.Set)),
-    };
-    return Spanning.Stepped(held => Some(held.WithRange(extend ? held.Anchor : offset, offset, affinity)));
-
-    (int, CaretAffinity) Reached(int from, int to, Option<TextLayout> layout) {
-        TextSelection moved = new TextEditorState(new TextSelection(Flow.Text[from..to], focus - from, focus - from) { Affinity = Flow.Affinity })
-            .Move(direction, by, extend: true, layout).Selection;
-        return (from + moved.Focus, moved.Affinity);
+        Seq<TextGeometry> Visible(PaneTree tree)
+            => shared ? Select.Slices(tree, Flow.Text)
+                : tree.Index.Find(Aim.Owner.Path).Bind(static node => node.TextNode)
+                    .Filter(written => string.Equals(written.Written.Content, Flow.Text, StringComparison.Ordinal))
+                    .Bind(written => TextGeometry.Of(tree, written, written.Typeset)).ToSeq();
     }
 
-    (int, CaretAffinity) Facing(Seq<TextGeometry> candidates, float distance)
-        => (from held in caret
-            from next in TextGeometry.Nearest(candidates, new SKPoint(held.Caret.Primary.MidX, held.Caret.Primary.MidY + distance))
-            where next.Caret.Offset != focus
-            select (next.Caret.Offset, next.Caret.Affinity)).IfNone(Crossed);
+    internal Option<Reply> Performed(Gesture gesture)
+        => gesture switch {
+            Gesture.Perform perform => perform.Action.SwitchPartially(
+                (This: this, Perform: perform),
+                @default: static (held, act) => held.Perform.Convention.TextMoveFor(act, held.Perform.Modifiers)
+                    .Bind(move => held.This.Moved(move.Direction, move.By, move.Extend)),
+                copy: static held => held.This.Select.Secret ? Some(new Reply([], None))
+                    : Some(held.This.Flow.Selected).Filter(static copied => copied.Length > 0).Map(static copied => Interaction.Carried(IO.pure<DataTransfer>(new DataTransfer.Text(copied)))),
+                selectAll: static held => held.This.Spanning.Stepped(static current => Some(TextPress.Whole(current.Text)))),
+            Gesture.EditText { Command: TextEditCommand.Move move } => Moved(move.Direction, move.By, move.Extend),
+            Gesture.EditText { Command: TextEditCommand.Selection selection } when !Select.Secret && selection.Matches(0)
+                => Some(selection.Within(new TextSelection(Text.Written.Content), Some(Text.Typeset)))
+                    .Bind(local => Spanning.Stepped(current => Some(current.WithRange(At + local.Anchor, At + local.Focus, local.Affinity)))),
+            Gesture.Press or Gesture.Scroll or Gesture.Magnify or Gesture.Rotate or Gesture.Text or Gesture.EditText => None,
+        };
 
-    (int, CaretAffinity) Crossed()
-        => forward
-            ? high < Flow.Length ? (high + 1, CaretAffinity.Leading) : (high, CaretAffinity.Trailing)
-            : (int.Max(0, low - 1), CaretAffinity.Leading);
-}
+    // --- [MOVES]
+
+    private Option<Reply> Moved(CaretDirection direction, TextGranularity by, bool extend) {
+        (int start, int end) = Flow.Range;
+        int focus = TextSelection.Clamp(Flow.Text, Flow.Focus);
+        Option<TextGeometry> slice = Slices.Find(held => focus >= held.Start && focus <= held.End);
+        (int low, int high) = slice.Map(static held => (held.Start, held.End)).IfNone(() => TextBoundaries.ParagraphAt(Flow.Text, focus));
+        Option<(TextGeometry Text, TextCaret Caret)> caret = slice.Map(held => (held, held.CaretAt(focus, Flow.Affinity)));
+        bool sideways = direction is not (CaretDirection.Up or CaretDirection.Down);
+        bool forward = direction is CaretDirection.Forward or CaretDirection.Down
+            || (direction is CaretDirection.Left or CaretDirection.Right && (direction is CaretDirection.Right) != caret.Exists(static held => held.Caret.IsRtl));
+        (int offset, CaretAffinity affinity) = (by, sideways) switch {
+            (TextGranularity.Character, true) when !extend && start < end => forward ? (end, CaretAffinity.Trailing) : (start, CaretAffinity.Leading),
+            (TextGranularity.Paragraph or TextGranularity.Document, _) => Reached(0, Flow.Length, None),
+            (TextGranularity.Page, _) => Facing(Slices, (forward ? 1f : -1f) * Aim.Owner.Path.Inits.Rev().Choose(Aim.Tree.ScrollerAt)
+                .Find(static scroller => scroller.Axis == PhysicalAxis.Vertical).Bind(scroller => Aim.Tree.Visible(scroller.Owner)).IfNone(Aim.Owner.Bounds).Height),
+            (TextGranularity.Character, false) when !caret.Exists(held => forward ? held.Caret.Line < held.Text.Set.Lines.Count - 1 : held.Caret.Line > 0)
+                => Facing(Slices.Filter(held => forward ? held.Start > high : held.End < low), 0f),
+            (TextGranularity.Character or TextGranularity.Word, true) when focus == (forward ? high : low) => Crossed(),
+            (TextGranularity.Character or TextGranularity.Word or TextGranularity.Line, _) => Reached(low, high, slice.Map(static held => held.Set)),
+        };
+        return Spanning.Stepped(held => Some(held.WithRange(extend ? held.Anchor : offset, offset, affinity)));
+
+        (int, CaretAffinity) Reached(int from, int to, Option<TextLayout> layout) {
+            TextSelection moved = new TextEditorState(new TextSelection(Flow.Text[from..to], focus - from, focus - from) { Affinity = Flow.Affinity })
+                .Move(direction, by, extend: true, layout).Selection;
+            return (from + moved.Focus, moved.Affinity);
+        }
+
+        (int, CaretAffinity) Facing(Seq<TextGeometry> candidates, float distance)
+            => (from held in caret
+                from next in TextGeometry.Nearest(candidates, new SKPoint(held.Caret.Primary.MidX, held.Caret.Primary.MidY + distance))
+                where next.Caret.Offset != focus
+                select (next.Caret.Offset, next.Caret.Affinity)).IfNone(Crossed);
+
+        (int, CaretAffinity) Crossed()
+            => forward
+                ? high < Flow.Length ? (high + 1, CaretAffinity.Leading) : (high, CaretAffinity.Trailing)
+                : (int.Max(0, low - 1), CaretAffinity.Leading);
+    }
 }
 
 internal sealed record TextEntry(Interaction.Enter Enter, HitTarget Aim) {

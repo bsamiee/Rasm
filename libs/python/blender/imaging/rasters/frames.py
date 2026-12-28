@@ -32,7 +32,8 @@ class Rectangle(msgspec.Struct, frozen=True, kw_only=True):
         """Refuses sides out of order."""
         match self:
             case Rectangle(left=left, right=right, bottom=bottom, top=top) if left > right or bottom > top:
-                raise ValueError(self)
+                message = f"sides out of order, left {left:g} and right {right:g}, bottom {bottom:g} and top {top:g}"
+                raise ValueError(message)
             case _:
                 return
 
@@ -70,7 +71,8 @@ class Raster(msgspec.Struct, frozen=True, kw_only=True):
         """Refuses a rectangle with no width or height."""
         match self.bounds:
             case Rectangle(left=left, right=right, bottom=bottom, top=top) if left == right or bottom == top:
-                raise ValueError(self.bounds)
+                message = f"bounds without an area, left {left:g} and right {right:g}, bottom {bottom:g} and top {top:g}"
+                raise ValueError(message)
             case _:
                 return
 

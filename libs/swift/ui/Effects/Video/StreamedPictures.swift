@@ -28,14 +28,18 @@ extension SimulationStep { internal static let first = Self(index: 0, time: 0, s
 
 extension EffectTextures {
     internal func working(_ transfer: shading_color_transfer, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> (picture: any MTLTexture, encoding: metal_pixel_encoding) {
+        let input = try frame.context.destination.stored(in: content().pixelFormat).displayEncoding
+        return try working(in: shading_color_encoding(primaries: input.primaries, transfer: transfer), of: frame, into: &graph)
+    }
+
+    internal func working(in wanted: shading_color_encoding, of frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> (picture: any MTLTexture, encoding: metal_pixel_encoding) {
         let source = try content()
         try destination.requireExtent(of: [source])
-        let input = frame.context.destination.stored(in: source.pixelFormat).displayEncoding
-        let wanted = shading_color_encoding(primaries: input.primaries, transfer: transfer)
+        let isWorking = frame.context.destination.stored(in: source.pixelFormat).displayEncoding == wanted
         let encoding = metal_pixel_encoding(encoding: wanted, alpha: .premultiplied)
-        let picture = try input == wanted ? source : graph.effectTexture(like: source, format: .rgba16Float, label: "Effects.Working")
+        let picture = try isWorking ? source : graph.effectTexture(like: source, format: .rgba16Float, label: "Effects.Working")
         let authored = metal_pixel_encoding(space: frame.context.destination)
-        try graph.encode(input == wanted ? [] : ImagePresentation.copy(source, into: picture, color: .init(from: authored, to: encoding)))
+        try graph.encode(isWorking ? [] : ImagePresentation.copy(source, into: picture, color: .init(from: authored, to: encoding)))
         return (picture, encoding)
     }
 

@@ -20,7 +20,7 @@ namespace Rasm.Imaging.Cameras;
 public sealed record LensDirt(float Coverage = 0.2f, int Seed = 0) {
     public ShortSideLength Scale { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Across(0.05f));
 
-    public Picture Soil(PixelExtent extent, HashSeed seed) => new Picture.Generated(extent, new ProceduralField.Spectral(2d, Scale.Pixels(extent), Coverage, seed));
+    public Picture Soil(PixelExtent extent, HashSeed seed) => new Picture.Generated(extent, new ProceduralField.Patches(Scale, Coverage, seed));
 }
 
 public sealed record Bloom([property: Range(0d, double.PositiveInfinity)] float DirtGain = 1f) : IEffect<Bloom>, IDomains<Bloom> {
