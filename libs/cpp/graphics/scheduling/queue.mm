@@ -610,8 +610,6 @@ auto Queue::open(id<MTL4CommandQueue> queue, const Opening& opening) -> std::exp
 
 auto Queue::device() const -> id<MTLDevice> { return state_->queue.device; }
 
-auto Queue::compiler() const -> id<MTL4Compiler> { return state_->pipelines->compiler(); }
-
 auto Queue::memory() const -> Memory { return {device(), state_->memory}; }
 
 auto Queue::usage() const -> scheduling_usage {

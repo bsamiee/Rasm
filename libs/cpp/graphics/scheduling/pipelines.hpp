@@ -82,8 +82,6 @@ public:
 
     auto device() const -> id<MTLDevice>;
 
-    auto compiler() const -> id<MTL4Compiler> { return compiler_; }
-
     auto add(id<MTLLibrary> library) -> std::expected<void, Failure>;
     auto library(const std::string& name) const -> id<MTLLibrary> _Nullable;
     auto known(const Kernel& kernel) const -> std::optional<const Pipeline&>;

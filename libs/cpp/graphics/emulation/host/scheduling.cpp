@@ -181,7 +181,6 @@ struct Queue::State {
     scheduling_memory memory;
     std::chrono::steady_clock::time_point (*now)() noexcept {std::chrono::steady_clock::now};
     id<MTLDevice> device{shared_device()};
-    id<MTL4Compiler> _Nullable compiler{};
     id<MTLLibrary> library{std::make_shared<MTLLibrary>()};
     id<MTLComputePipelineState> pipeline{std::make_shared<MTLComputePipelineState>()};
     mutable std::mutex lock{};
@@ -214,8 +213,6 @@ struct Queue::State {
 auto Queue::open(id<MTL4CommandQueue>, const Opening& opening) -> std::expected<std::shared_ptr<Queue>, Failure> { return std::make_shared<Queue>(std::make_shared<State>(opening.memory)); }
 
 auto Queue::device() const -> id<MTLDevice> { return state_->device; }
-
-auto Queue::compiler() const -> id<MTL4Compiler> { return state_->compiler; }
 
 auto Queue::memory() const -> Memory { return {device(), state_->memory}; }
 
