@@ -98,6 +98,7 @@ file sealed class ProgressUntil(IProgress<double> target, CancellationToken toke
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Operations {
+    private static readonly AtomHashMap<Task, long> s_left = AtomHashMap<Task, long>();
 
     // --- [THREADS]
 
@@ -109,20 +110,37 @@ public static class Operations {
     internal static IO<TOut> Abandonable<T, TOut>(Seq<T> sources, Func<Seq<T>, IO<TOut>> work) where T : GeometryBase where TOut : IDisposable
         => IO.env.Bind(scope => RhinoApp.IsOnMainThread || !scope.Token.CanBeCanceled
             ? Detached(sources, work)
-            : (from copies in Scopes.Transfer(sources.Map(static source => Calls.Copied(source))).Scoped(Some(scope))
+            : (from size in Calls.OnGeometry([.. sources], IO.lift(() => sources.Sum(static source => (long)source.MemoryEstimate())))
+               from room in IO.liftAsync(() => Room(size, scope.Token))
+               from copies in Scopes.Transfer(sources.Map(static source => Calls.Copied(source))).Scoped(Some(scope))
                from running in Session.Detached(Scopes.Acquired(IO.pure(copies)).Bind(work).Bracket()).Scoped(Some(scope))
-               from outcome in IO.liftAsync(() => Awaited(running, scope.Token))
+               from outcome in IO.liftAsync(() => Awaited(running, size, scope.Token))
                from made in IO.lift(outcome)
                select made).Uninterrupted);
 
-    private static Task<Fin<T>> Awaited<T>(Task<Fin<T>> running, CancellationToken token) where T : IDisposable
+    private static async Task<Unit> Room(long size, CancellationToken token) {
+        long memory = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
+        for (HashMap<Task, long> left = s_left.ToHashMap(); size > memory / 100 && !left.IsEmpty && size + left.Values.Sum(static held => held) > memory / 2; left = s_left.ToHashMap())
+            _ = await Task.WhenAny(left.Keys).WaitAsync(token).ConfigureAwait(false);
+        return unit;
+    }
+
+    private static Task<Fin<T>> Awaited<T>(Task<Fin<T>> running, long size, CancellationToken token) where T : IDisposable
         => running.WaitAsync(token).ContinueWith(Fin<T> (waited) => waited switch {
             { IsCompletedSuccessfully: true } => waited.Result,
             { Exception: { } cause } => Error.New(cause),
-            _ => ignore(running.ContinueWith(static ended => ended.Result.Iter(static made => made.Dispose()),
-                CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default))
-                .Return(Errors.Cancelled),
+            _ => Abandoned(running, size).Return(Errors.Cancelled),
         }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+
+    private static Unit Abandoned<T>(Task<Fin<T>> running, long size) where T : IDisposable {
+        TaskCompletionSource released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        s_left.Add(released.Task, size);
+        return ignore(running.ContinueWith(ended => {
+            _ = Try.lift(() => ended.IsCompletedSuccessfully ? ended.Result.Iter(static made => made.Dispose()) : unit).Run();
+            s_left.Remove(released.Task);
+            released.SetResult();
+        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default));
+    }
 
     // --- [PROGRESS]
 

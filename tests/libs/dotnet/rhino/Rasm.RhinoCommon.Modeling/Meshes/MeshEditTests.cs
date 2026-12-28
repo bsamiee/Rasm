@@ -65,7 +65,8 @@ public sealed class MeshEditTests {
         input.Vertices.AddVertices(corners);
         input.Faces.AddFace(0, 1, 2);
         Assert.Equal(corners, input.Vertices.ToPoint3dArray());
-        (Mesh made, Seq<int> vertices) = await RhinoHost.RunAsync(new MeshEdit.Refine(loop ? LoopFormula.Loop : new Refinement.CatmullClark(), level) {
+        (Mesh made, Seq<int> vertices) = await RhinoHost.RunAsync(new MeshEdit.Refine(level) {
+            Loop = Conversions.Present(loop, LoopFormula.Loop),
             NakedEdges = CreaseEdges.NakedFixed,
         }.Tracked(input));
         using Mesh refined = made;

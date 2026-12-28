@@ -80,8 +80,7 @@ typedef enum rhino_mesh_boolean_kind : uint32_t {
     rhino_mesh_boolean_kind_union,
     rhino_mesh_boolean_kind_intersection,
     rhino_mesh_boolean_kind_difference,
-    rhino_mesh_boolean_kind_split,
-    rhino_mesh_boolean_kind_self_union
+    rhino_mesh_boolean_kind_split
 } rhino_mesh_boolean_kind;
 
 typedef struct rhino_progress {
@@ -127,18 +126,6 @@ typedef struct rhino_mesh_boolean_fact {
     uint32_t reserved;
 } rhino_mesh_boolean_fact;
 
-// --- [FIELDS]
-
-typedef enum rhino_mesh_field : uint32_t {
-    rhino_mesh_field_voronoi,
-    rhino_mesh_field_topology_voronoi,
-    rhino_mesh_field_gaussian,
-    rhino_mesh_field_gaussian_boundary,
-    rhino_mesh_field_dihedral_mean,
-    rhino_mesh_field_dihedral_mean_boundary,
-    rhino_mesh_field_laplacian_mean
-} rhino_mesh_field;
-
 // --- [PROXIMITY]
 
 typedef struct rhino_mesh_location {
@@ -179,8 +166,6 @@ typedef struct rhino_edge_slide_result {
     const ON_Geometry* _Nonnull const* _Nullable meshes, size_t count, const rhino_color* _Nullable missing_colors, size_t color_count, ON_Geometry* _Nullable* _Nonnull result);
 
 [[gnu::nothrow]] rhino_status rhino_mesh_boolean_create(const rhino_mesh_boolean* boolean, rhino_mesh_boolean_outcome* outcome, rhino_rows meshes, rhino_rows facts, rhino_rows log);
-
-[[gnu::nothrow]] rhino_status rhino_mesh_field_read(const ON_Geometry* mesh, rhino_mesh_field field, rhino_rows samples);
 
 [[gnu::nothrow]] rhino_status rhino_mesh_laplacian_read(const ON_Geometry* mesh, const double* _Nullable input, size_t count, rhino_rows samples);
 

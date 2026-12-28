@@ -19,7 +19,10 @@ public sealed record MeshCutting {
 
     public bool CompleteOpenCuts { get; init; }
 
-    internal static Seq<Finding> Diagnostics(Seq<Point3d> openCutEnds, Option<string> log = default)
+    internal static Seq<Finding> Diagnostics(MeshSplitOptions options)
+        => Diagnostics(Conversions.Rows(options.OpenCutEnds), Conversions.Present(options.TextLog.ToString()));
+
+    internal static Seq<Finding> Diagnostics(Seq<Point3d> openCutEnds, Option<string> log)
         => log.Map(static Finding (text) => new Finding.Log(text)).ToSeq() + Finding.Locations((DefectKind.BadIntersections, openCutEnds));
 
     internal IO<T> Options<T>(Conditions conditions, Func<T> fresh) where T : MeshSplitOptions
@@ -44,8 +47,6 @@ public sealed record MeshCutting {
 public sealed record MeshPieces(params Seq<Mesh> Values) : Shapes<Mesh>(Values) {
     public Option<Mesh> Remaining { get; init; }
 
-    public Seq<Point3d> OpenCutEnds { get; init; }
-
     public override Seq<GeometryBase> Geometry => [.. Values, .. Remaining.ToSeq()];
 }
 
@@ -57,6 +58,7 @@ public closed record MeshCut : IOperation<Mesh, MeshPieces> {
     public sealed record ByPlane(Plane Plane) : MeshCut;
 
     public sealed record ByPolylines(Seq<PolylineCurve> Curves) : MeshCut;
+
     public static MeshCut NonManifoldEdges { get; } = new Plain(nameof(NonManifoldEdges), static (mesh, options) =>
         mesh.SplitNon2Manifolds(options.TextLog, options.CancellationToken, options.ProgressReporter));
     public static MeshCut UnweldedEdges { get; } = new Plain(nameof(UnweldedEdges), static (mesh, _) => mesh.ExplodeAtUnweldedEdges());
@@ -98,8 +100,7 @@ public closed record MeshCut : IOperation<Mesh, MeshPieces> {
                 (from answer in Scopes.Captured(() => cut(options) ?? [], static rows => rows)
                  from complete in options.CancellationToken.Active
                  from pieces in Calls.Many(() => answer, minimum: 0)
-                 let ends = Conversions.Rows(options.OpenCutEnds)
-                 select new MeshPieces(pieces) { OpenCutEnds = ends, Findings = MeshCutting.Diagnostics(ends, Conversions.Present(options.TextLog.ToString())) }).BracketFail()).Bracket();
+                 select new MeshPieces(pieces) { Findings = MeshCutting.Diagnostics(options) }).BracketFail()).Bracket();
 
         static IO<MeshPieces> Pieces(Func<Mesh[]?> cut, [CallerArgumentExpression(nameof(cut))] string expression = "")
             => Calls.Many(() => cut() ?? [], minimum: 0, expression).Map(static pieces => new MeshPieces(pieces));

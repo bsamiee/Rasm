@@ -1,6 +1,5 @@
 using CsCheck;
 using Rasm.RhinoCommon.Modeling.Deformation;
-using Rasm.RhinoCommon.Modeling.Meshes;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Deformation;
@@ -44,7 +43,7 @@ public sealed class DeformedTests {
             using Brep body = bounds.ToBrep();
             using Mesh reflectedFacets = await RhinoHost.RunAsync(new Transformed<Mesh>(mirror).Run(ModelGrid.Model, facets));
             using Brep reflectedBody = await RhinoHost.RunAsync(new Transformed<Brep>(mirror).Run(ModelGrid.Model, body));
-            Assert.Equal(new MeshManifold.Solid(Outward: true), await RhinoHost.RunAsync(MeshManifold.Of(reflectedFacets)));
+            Assert.Equal(1, reflectedFacets.SolidOrientation());
             Assert.Equal(BrepSolidOrientation.Outward, reflectedBody.SolidOrientation);
         }, iter: 24);
 }

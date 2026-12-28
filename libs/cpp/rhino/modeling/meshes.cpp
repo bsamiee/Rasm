@@ -227,29 +227,28 @@ auto combine(const ON_SimpleArray<const ON_Mesh*>& first,
                 &output.sources,
                 &options);
         };
+        const auto resolve = [&](const ON_Mesh& alone) {
+            return values::require(alone.IsClosed() && alone.IsValid(), values::Rhino_error::invalid)
+                .and_then([&] { return values::assign_range(output.sources.AppendNew(), std::array{0}); })
+                .transform([&] {
+                    const auto resolved = borrowed(MX_MeshBooleanSelfUnion(alone, request.tolerance, stop, &output.changed));
+                    const bool accepted = resolved || !output.changed;
+                    output.changed = output.changed || resolved;
+                    std::ranges::for_each(resolved, [&output](ON_Mesh& mesh) { output.meshes.items.Append(&mesh); });
+                    return accepted;
+                });
+        };
         const auto pair = [&](auto operation) { return values::require(second.Count() > 0, values::Rhino_error::invalid).transform([&] { return run(operation); }); };
         return values::visit_enumerator(request.kind,
             Overloaded{
                 [&](magic_enum::enum_constant<rhino_mesh_boolean_kind_union>) {
-                    return values::simple_array_of(std::views::concat(first, second)).transform([&](const ON_SimpleArray<const ON_Mesh*>& all) {
-                        return run([&all](auto... arguments) { return MX_MeshMeshBooleanUnion(all, arguments...); });
+                    return values::simple_array_of(std::views::concat(first, second)).and_then([&](const ON_SimpleArray<const ON_Mesh*>& all) {
+                        return all.Count() == 1 ? resolve(*all[0]) : std::expected<bool, values::Rhino_error>{run([&all](auto... arguments) { return MX_MeshMeshBooleanUnion(all, arguments...); })};
                     });
                 },
                 [&](magic_enum::enum_constant<rhino_mesh_boolean_kind_intersection>) { return pair([&](auto... arguments) { return MX_MeshMeshBooleanIntersection(first, second, arguments...); }); },
                 [&](magic_enum::enum_constant<rhino_mesh_boolean_kind_difference>) { return pair([&](auto... arguments) { return MX_MeshMeshBooleanDifference(first, second, arguments...); }); },
-                [&](magic_enum::enum_constant<rhino_mesh_boolean_kind_split>) { return pair([&](auto... arguments) { return MX_MeshMeshBooleanSplit(first, second, arguments...); }); },
-                [&](magic_enum::enum_constant<rhino_mesh_boolean_kind_self_union>) {
-                    return values::require(first.Count() == 1 && second.Count() == 0, values::Rhino_error::mismatched)
-                        .and_then([&] { return values::require(first[0]->IsClosed() && first[0]->IsValid(), values::Rhino_error::invalid); })
-                        .and_then([&] { return values::assign_range(output.sources.AppendNew(), std::array{0}); })
-                        .transform([&] {
-                            const auto resolved = borrowed(MX_MeshBooleanSelfUnion(*first[0], request.tolerance, stop, &output.changed));
-                            const bool accepted = resolved || !output.changed;
-                            output.changed = output.changed || resolved;
-                            std::ranges::for_each(resolved, [&output](ON_Mesh& mesh) { output.meshes.items.Append(&mesh); });
-                            return accepted;
-                        });
-                }
+                [&](magic_enum::enum_constant<rhino_mesh_boolean_kind_split>) { return pair([&](auto... arguments) { return MX_MeshMeshBooleanSplit(first, second, arguments...); }); }
             });
     });
 }
@@ -332,48 +331,20 @@ extern "C" rhino_status rhino_mesh_boolean_create(const rhino_mesh_boolean* bool
 
 namespace {
 
-auto deliver_samples(ON_SimpleArray<double>& samples, int count, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
-    return values::require(samples.Count() == count, values::Rhino_error::mismatched).transform([&] {
-        std::ranges::replace_if(samples, [](double sample) static { return !ON_IsValid(sample); }, std::numeric_limits<double>::quiet_NaN());
-        values::deliver(receiver, samples);
-    });
-}
-
-auto read_field(const ON_Mesh& mesh, rhino_mesh_field field, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
-    ON_SimpleArray<double> samples;
-    const auto computed = [&](bool (*compute)(const ON_Mesh&, ON_SimpleArray<double>&)) { return values::require(compute(mesh, samples), values::Rhino_error::declined); };
-    const auto voronoi = [&](bool by_topology) {
-        return values::require(mesh.QuadCount() == 0, values::Rhino_error::mismatched).and_then([&] {
-            return values::require(MeshVoronoiAreas(mesh, samples, by_topology), values::Rhino_error::declined);
-        });
-    };
-    return values::visit_enumerator(field,
-        Overloaded{
-            [&](magic_enum::enum_constant<rhino_mesh_field_voronoi>) { return voronoi(false); },
-            [&](magic_enum::enum_constant<rhino_mesh_field_topology_voronoi>) { return voronoi(true); },
-            [&](magic_enum::enum_constant<rhino_mesh_field_gaussian>) { return computed(RhinoDiscreteGaussianMeshCurvature); },
-            [&](magic_enum::enum_constant<rhino_mesh_field_gaussian_boundary>) { return computed(RhinoDiscreteGaussianMeshCurvatureIncludingNaked); },
-            [&](magic_enum::enum_constant<rhino_mesh_field_dihedral_mean>) { return computed(RhinoDihedralMeanMeshCurvature); },
-            [&](magic_enum::enum_constant<rhino_mesh_field_dihedral_mean_boundary>) { return computed(RhinoDihedralMeanMeshCurvatureIncludingNaked); },
-            [&](magic_enum::enum_constant<rhino_mesh_field_laplacian_mean>) { return computed(RhinoLaplacianMeanMeshCurvature); }
-        })
-        .and_then([&] { return deliver_samples(samples, field == rhino_mesh_field_topology_voronoi ? mesh.Topology().TopVertexCount() : mesh.VertexCount(), receiver); });
-}
-
 auto read_laplacian(const ON_Mesh& mesh, std::span<const double> field, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
     const auto count = mesh.Topology().TopVertexCount();
     return values::require(std::cmp_equal(field.size(), count) && std::ranges::all_of(field, [](double value) static { return ON_IsValid(value); }), values::Rhino_error::mismatched)
         .and_then([field] { return values::simple_array_of(field); })
         .and_then([&](ON_SimpleArray<double> samples) {
-            return values::require(RhinoApplyTopologyLaplacianToScalar(mesh, samples), values::Rhino_error::declined).and_then([&] { return deliver_samples(samples, count, receiver); });
+            return values::require(RhinoApplyTopologyLaplacianToScalar(mesh, samples), values::Rhino_error::declined)
+                .and_then([&] { return values::require(samples.Count() == count, values::Rhino_error::mismatched); })
+                .transform([&] {
+                    std::ranges::replace_if(samples, [](double sample) static { return !ON_IsValid(sample); }, std::numeric_limits<double>::quiet_NaN());
+                    values::deliver(receiver, samples);
+                });
         });
 }
 
-}
-
-extern "C" rhino_status rhino_mesh_field_read(const ON_Geometry* mesh, rhino_mesh_field field, rhino_rows samples) noexcept {
-    return values::boundary(
-        [=](const rhino_rows& receiver) { return piece_of<ON_Mesh>(mesh).and_then([&](const ON_Mesh& source) { return read_field(source, field, receiver); }); }, values::receiver_of(samples));
 }
 
 extern "C" rhino_status rhino_mesh_laplacian_read(const ON_Geometry* mesh, const double* _Nullable input, size_t count, rhino_rows samples) noexcept {

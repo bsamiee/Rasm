@@ -54,15 +54,17 @@ public static class Diagnosis {
     public static IO<Diagnosis<Mesh>> Of(Conditions conditions, Mesh mesh)
         => Repaired(conditions, mesh, kind => kind.SwitchPartially<double, Seq<GeometryEdit<Mesh>>>(conditions.Tolerances.Absolute,
             @default: static (_, _) => [],
+            invalid: static _ => [new MeshEdit.Rebuild()],
             zeroAreaFaces: static _ => [MeshEdit.CullZeroAreaFaces],
-            nakedEdges: static _ => [new MeshEdit.FillHoles()],
-            shortEdges: static tolerance => [new MeshEdit.CollapseByEdgeLength(tolerance)],
-            badNormals: static _ => [MeshEdit.ComputeNormals],
             duplicateFaces: static _ => [MeshEdit.CullDuplicateFaces],
-            randomNormals: static _ => [MeshEdit.UnifyNormals],
-            unusedVertices: static _ => [MeshEdit.CullUnusedVertices],
+            nonManifoldEdges: static _ => [MeshEdit.CullHangingFaces],
+            shortEdges: static tolerance => [new MeshEdit.CollapseFaces { EdgesBelow = tolerance }],
+            nakedEdges: static tolerance => [new MeshEdit.Align(tolerance) { OnlyNaked = true }, new MeshEdit.FillHoles()],
             invalidNgons: static _ => [new MeshEdit.RemoveNgons { InvalidOnly = true }],
-            inwardSolid: static _ => [new MeshEdit.Flip()]));
+            unusedVertices: static _ => [MeshEdit.CullUnusedVertices],
+            randomNormals: static _ => [MeshEdit.UnifyNormals, MeshEdit.FaceOutward],
+            inwardSolid: static _ => [MeshEdit.FaceOutward],
+            badNormals: static _ => [MeshEdit.ComputeNormals]));
 
     public static IO<Diagnosis<Brep>> Of(Conditions conditions, Brep brep)
         => Repaired(conditions, brep, static kind => kind.SwitchPartially<Seq<GeometryEdit<Brep>>>(
@@ -82,7 +84,7 @@ public static class Diagnosis {
         => Operations.Detached(Seq(geometry), held =>
             from validity in IO.lift(() => (Valid: held[0].IsValidWithLog(out string log), Log: Conversions.Present(log)))
             from family in held[0] switch {
-                Mesh mesh => MeshManifold.Of(mesh).Bind(manifold => IO.lift(() => Meshed(mesh, manifold))),
+                Mesh mesh => IO.lift(() => Meshed(mesh)),
                 Brep brep when validity.Valid => IO.lift(() => (Logs: Seq<string>(), Rows: s_edges
                     .Map(kind => (Kind: kind, At: Components(ComponentIndexType.BrepEdge, Edges(conditions.Tolerances.Absolute, brep, kind).Map(static edge => edge.EdgeIndex))))
                     .Map(static row => (row.Kind, row.At.Count, row.At))
@@ -99,7 +101,7 @@ public static class Diagnosis {
 
     // --- [DEFECTS]
 
-    private static (Seq<string> Logs, Seq<(DefectKind Kind, int Count, Seq<ComponentIndex> At)> Rows) Meshed(Mesh mesh, MeshManifold manifold) {
+    private static (Seq<string> Logs, Seq<(DefectKind Kind, int Count, Seq<ComponentIndex> At)> Rows) Meshed(Mesh mesh) {
         using TextLog log = new();
         MeshCheckParameters counts = MeshCheckParameters.Defaults();
         _ = mesh.Check(log, ref counts);
@@ -110,24 +112,24 @@ public static class Diagnosis {
         return (Conversions.Present(log.ToString()).ToSeq(), [
             (DefectKind.ZeroAreaFaces, counts.DegenerateFaceCount, counts.DegenerateFaceCount > 0 && mesh.Faces.GetZeroAreaFaces(out int[] whole, out int[] partial)
                 ? Components(ComponentIndexType.MeshFace, Conversions.Rows(whole) + Conversions.Rows(partial)) : []),
-            (DefectKind.NakedEdges, counts.NakedEdgeCount,
-                Components(ComponentIndexType.MeshTopologyEdge, edges.Filter(static edge => edge.Faces is 1).Map(static edge => edge.Edge))),
+            (DefectKind.DuplicateFaces, counts.DuplicateFaceCount,
+                counts.DuplicateFaceCount > 0 ? Components(ComponentIndexType.MeshFace, Conversions.Rows(mesh.Faces.GetDuplicateFaces())) : []),
             (DefectKind.NonManifoldEdges, counts.NonManifoldEdgeCount,
                 Components(ComponentIndexType.MeshTopologyEdge, edges.Filter(static edge => edge.Faces >= 3).Map(static edge => edge.Edge))),
             (DefectKind.ShortEdges, counts.ExtremelyShortEdgeCount, []),
-            (DefectKind.BadNormals, counts.NonUnitVectorNormalCount + counts.ZeroLengthNormalCount + counts.VertexFaceNormalsDifferCount, []),
-            (DefectKind.DuplicateFaces, counts.DuplicateFaceCount,
-                counts.DuplicateFaceCount > 0 ? Components(ComponentIndexType.MeshFace, Conversions.Rows(mesh.Faces.GetDuplicateFaces())) : []),
-            (DefectKind.RandomNormals, counts.RandomFaceNormalCount, []),
+            (DefectKind.NakedEdges, counts.NakedEdgeCount,
+                Components(ComponentIndexType.MeshTopologyEdge, edges.Filter(static edge => edge.Faces is 1).Map(static edge => edge.Edge))),
             (DefectKind.DisjointPieces, counts.DisjointMeshCount > 1 ? counts.DisjointMeshCount : 0, []),
-            (DefectKind.UnusedVertices, counts.UnusedVertexCount, counts.UnusedVertexCount > 0
-                ? Components(ComponentIndexType.MeshVertex, toSeq(Range(0, mesh.Vertices.Count)).Filter(index => mesh.Vertices.GetVertexFaces(index) is null or [])) : []),
             (DefectKind.SelfIntersections, counts.SelfIntersectingPairsCount, counts.SelfIntersectingPairsCount > 0
                 ? Components(ComponentIndexType.MeshFace, Conversions.Rows(mesh.Faces.GetClashingFacePairs(counts.SelfIntersectingPairsCount))
                     .Bind(static pair => Seq(pair.I, pair.J)).Distinct()) : []),
             (DefectKind.InvalidNgons, counts.InvalidNgonCount, counts.InvalidNgonCount > 0
                 ? Components(ComponentIndexType.MeshNgon, toSeq(Range(0, mesh.Ngons.Count)).Filter(ngon => mesh.Ngons.IsValid(ngon) is 0u)) : []),
-            (DefectKind.InwardSolid, manifold is MeshManifold.Solid { Outward: false } ? 1 : 0, []),
+            (DefectKind.UnusedVertices, counts.UnusedVertexCount, counts.UnusedVertexCount > 0
+                ? Components(ComponentIndexType.MeshVertex, toSeq(Range(0, mesh.Vertices.Count)).Filter(index => mesh.Vertices.GetVertexFaces(index) is null or [])) : []),
+            (DefectKind.RandomNormals, counts.RandomFaceNormalCount, []),
+            (DefectKind.InwardSolid, mesh.SolidOrientation() < 0 ? 1 : 0, []),
+            (DefectKind.BadNormals, counts.NonUnitVectorNormalCount + counts.ZeroLengthNormalCount + counts.VertexFaceNormalsDifferCount, []),
         ]);
     }
 

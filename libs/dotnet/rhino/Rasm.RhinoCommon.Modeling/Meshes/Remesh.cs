@@ -53,24 +53,17 @@ public closed record Remesh : IOperation<Seq<GeometryBase>, Shapes<Mesh>> {
     }
 }
 
-public readonly union Refinement(Refinement.CatmullClark, LoopFormula) {
-    public sealed record CatmullClark;
+internal static class MeshRefinement {
+    internal static IO<(Mesh Mesh, Seq<int> Vertices)> Refined(Mesh mesh, MeshEdit.Refine refine, bool track)
+        => from valid in IO.lift(Fault.Unless(refine.Level >= 0, RhinoReason.OutOfRange, refine.Level))
+           from mode in IO.lift(Conversions.Known(refine.NakedEdges))
+           from made in refine.Loop.Match(
+               Some: loop => IO.lift(Conversions.Known(loop))
+                   .Bind(formula => Applied(mesh, refine.Level, mode, loop: true, track, (prior, pass) => Mesh.CreateRefinedLoopMesh(prior, formula, pass))),
+               None: () => Applied(mesh, refine.Level, mode, loop: false, track, Mesh.CreateRefinedCatmullClarkMesh))
+           select made;
 
-    internal IO<(Mesh Mesh, Seq<int> Vertices)> Refined(Mesh mesh, int levels, CreaseEdges nakedEdges, bool track) {
-        Refinement scheme = this;
-        return from valid in IO.lift(Fault.Unless(levels >= 0, RhinoReason.OutOfRange, levels))
-               from mode in IO.lift(Conversions.Known(nakedEdges))
-               from made in scheme switch {
-                   CatmullClark => scheme.Applied(mesh, levels, mode, track, Mesh.CreateRefinedCatmullClarkMesh),
-                   LoopFormula loop => IO.lift(Conversions.Known(loop))
-                       .Bind(formula => scheme.Applied(mesh, levels, mode, track, (prior, pass) => Mesh.CreateRefinedLoopMesh(prior, formula, pass))),
-                   null => IO.fail<(Mesh Mesh, Seq<int> Vertices)>(Fault.Of(RhinoReason.Missing, nameof(Refinement))),
-               }
-               select made;
-    }
-
-    private IO<(Mesh Mesh, Seq<int> Vertices)> Applied(Mesh mesh, int levels, CreaseEdges mode, bool track, Func<Mesh, RefinementSettings, Mesh> refine) {
-        bool loop = this is LoopFormula;
+    private static IO<(Mesh Mesh, Seq<int> Vertices)> Applied(Mesh mesh, int levels, CreaseEdges mode, bool loop, bool track, Func<Mesh, RefinementSettings, Mesh> refine) {
         bool precise = mesh.Vertices.UseDoublePrecisionVertices;
         bool restore = loop || (precise && mode is CreaseEdges.NakedFixed);
         (Mesh Mesh, Seq<int> Vertices) seed = (mesh, track ? toSeq(Enumerable.Range(0, mesh.Vertices.Count)) : []);
@@ -215,8 +208,6 @@ public closed record Tessellation : IOperation<GeometryBase, Shapes<Mesh>> {
                  select Seq(whole)).Bracket();
     }
 
-    public sealed record Density(int Level) : Tessellation;
-
     public sealed record ControlNet : Tessellation { public bool TextureCoordinates { get; init; } }
 
     public sealed record Curvature(CurvatureAnalysisSettingsState Settings) : Tessellation { public Option<MeshingParameters> Meshing { get; init; } }
@@ -238,12 +229,10 @@ public closed record Tessellation : IOperation<GeometryBase, Shapes<Mesh>> {
                  from meshing in curvature.Meshing.Match(Some: static parameters => IO.pure(parameters), None: static () => use(static () => MeshingParameters.DefaultAnalysisMesh))
                  from meshes in Calls.Many(() => Brep.CreateCurvatureAnalysisMesh(brep, curvature.Settings, meshing))
                  select meshes).Bracket(),
-            (Density density, SubD subd) => IO.lift(Fault.Unless(density.Level >= 0, RhinoReason.OutOfRange, density.Level))
-                .Bind(_ => Calls.Of(() => Mesh.CreateFromSubD(subd, density.Level))).Map(static mesh => Seq(mesh)),
             (ControlNet { TextureCoordinates: true }, SubD subd) => Calls.Of(() => Mesh.CreateFromSubDControlNetWithTextureCoordinates(subd)).Map(static mesh => Seq(mesh)),
             (ControlNet, SubD subd) => Calls.Of(() => Mesh.CreateFromSubDControlNet(subd)).Map(static mesh => Seq(mesh)),
             (ControlNet, Surface surface) => Calls.Of(() => Mesh.CreateFromSurfaceControlNet(surface)).Map(static mesh => Seq(mesh)),
-            (Density or ControlNet, _) => IO.fail<Seq<Mesh>>(Fault.Of(RhinoReason.Mismatched, source.ObjectType)),
+            (ControlNet, _) => IO.fail<Seq<Mesh>>(Fault.Of(RhinoReason.Mismatched, source.ObjectType)),
         }).Map(static meshes => new Shapes<Mesh>(meshes)));
 }
 
