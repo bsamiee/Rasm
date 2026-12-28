@@ -2,6 +2,7 @@
 
 from collections.abc import Iterable, Mapping
 from functools import cache
+from itertools import starmap
 from types import MappingProxyType
 from typing import Annotated, Final, Self
 
@@ -11,8 +12,7 @@ import msgspec
 
 from rasm.datablocks.rna.values import Value
 from rasm.materials.surfaces.inputs import arithmetic, product, unit_factor
-from rasm.nodes.expressions.simplification import simplified
-from rasm.nodes.expressions.values import broadcast, Expr, Input, mix, vector_math
+from rasm.nodes.expressions.values import broadcast, combine_color, Expr, Input, mix
 from rasm.nodes.interfaces.sockets import NodeInput
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -154,7 +154,7 @@ def principled_openpbr(native: Mapping[str, Input], /) -> dict[str, Input]:
         **_reflectance(level, index, plain=metallic == 0.0 or clear != 0.0),
         "specular_roughness": product(read("Roughness"), stretch_gain(stretch)),
         "specular_roughness_anisotropy": stretch,
-        "transmission_color": read("Base Color") if native.get("Thin Wall") is True else simplified(vector_math("SQRT", read("Base Color"))),
+        "transmission_color": read("Base Color") if native.get("Thin Wall") is True else _root(read("Base Color")),
         "subsurface_color": read("Base Color"),
         **_reach(radius, read("Subsurface Scale")),
         "coat_darkening": 0.0,
@@ -172,6 +172,13 @@ def _reach(radius: Input, scale: Input, /) -> dict[str, Input]:
             return {"subsurface_radius": product(scale, longest), "subsurface_radius_scale": (red / longest, green / longest, blue / longest)}
         case _:
             return {}
+
+
+def _root(color: Input, /) -> Input:
+    """Square root of a color, its alpha at 1."""
+    lanes = (color[name] for name in ("Red", "Green", "Blue")) if isinstance(color, Expr) else color[:3]
+    red, green, blue = (arithmetic("POWER", lane, 0.5) for lane in lanes)
+    return combine_color(red, green, blue) if isinstance(color, Expr) else (red, green, blue, 1.0)
 
 
 def _reflectance(level: Input, index: Input, /, *, plain: bool) -> dict[str, Input]:
@@ -218,7 +225,9 @@ def closure_openpbr(kind: type[bpy.types.Node], native: Mapping[str, Input], /, 
         case bpy.types.ShaderNodeBsdfAnisotropic:
             return {"base_metalness": 1.0, "base_color": color, **_widths(native, crossed=True), **facing}, ""
         case bpy.types.ShaderNodeBsdfMetallic:
-            tint = {"base_color": read("Base Color"), "specular_color": read("Edge Tint")} if members.get("fresnel_type") == "F82" else {"base_color": _conductor_color(read("IOR"), read("Extinction"))}
+            tint = (
+                {"base_color": read("Base Color"), "specular_color": read("Edge Tint")} if members.get("fresnel_type") == "F82" else {"base_color": _conductor_color(read("IOR"), read("Extinction"))}
+            )
             return {"base_metalness": 1.0, **tint, **_widths(native), **_filmed(native), **facing}, ""
         case bpy.types.ShaderNodeBsdfGlass:
             body = {"transmission_weight": 1.0, "transmission_color": color, "specular_color": color, "specular_ior": read("IOR")}
@@ -248,7 +257,7 @@ def closure_openpbr(kind: type[bpy.types.Node], native: Mapping[str, Input], /, 
 
 def _widths(native: Mapping[str, Input], /, *, crossed: bool = False) -> dict[str, Input]:
     """States the two widths of a highlight. A `crossed` closure stretches it across the tangent, by the square of what its anisotropy leaves."""
-    roughness, amount, turns = (native.get(name, default) for name, default in (("Roughness", 0.0), ("Anisotropy", 0.0), ("Rotation", 0.0)))
+    roughness, amount, turns = starmap(native.get, (("Roughness", 0.0), ("Anisotropy", 0.0), ("Rotation", 0.0)))
     if amount == 0.0:
         return {"specular_roughness": roughness}
     if crossed:
@@ -262,14 +271,18 @@ def _widths(native: Mapping[str, Input], /, *, crossed: bool = False) -> dict[st
 def _filmed(native: Mapping[str, Input], /) -> dict[str, Input]:
     """States a film that is there wherever its thickness in nanometers is above 0."""
     thickness = product(native.get(FILM_THICKNESS, 0.0), 0.001)
-    return {"thin_film_weight": float(thickness > 0.0) if isinstance(thickness, int | float) else arithmetic("GREATER_THAN", thickness, 0.0), "thin_film_thickness": thickness, "thin_film_ior": native.get("Thin Film IOR")}
+    return {
+        "thin_film_weight": float(thickness > 0.0) if isinstance(thickness, int | float) else arithmetic("GREATER_THAN", thickness, 0.0),
+        "thin_film_thickness": thickness,
+        "thin_film_ior": native.get("Thin Film IOR"),
+    }
 
 
 def _conductor_color(ior: Input, extinction: Input, /) -> Input:
     """Color of a metal seen head-on, from its complex index of refraction in each band."""
-    absorbed = vector_math("MULTIPLY", extinction, extinction)
-    away, toward = (vector_math("ADD", vector_math("MULTIPLY", step, step), absorbed) for step in (vector_math("SUBTRACT", ior, 1.0), vector_math("ADD", ior, 1.0)))
-    return simplified(vector_math("DIVIDE", away, toward))
+    absorbed = product(extinction, extinction)
+    away, toward = (arithmetic("ADD", product(step, step), absorbed) for step in (arithmetic("SUBTRACT", ior, 1.0), arithmetic("ADD", ior, 1.0)))
+    return arithmetic("DIVIDE", away, toward)
 
 
 @cache

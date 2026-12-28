@@ -1,508 +1,539 @@
-"""Live shader nodes of an object baked to the surface properties every design, tile and texture set states."""
+"""What live shader nodes state over the texels of an object, baked by Cycles window by window on any machine."""
 
-from collections.abc import Mapping
+from collections.abc import Generator, Iterable, Iterator, Mapping
 from contextlib import ExitStack
-from functools import partial
-from itertools import batched, chain
+from functools import cache, partial
+from itertools import batched, chain, starmap
 from math import tau
-from typing import Final
+from typing import Annotated, Final, TypeIs
 
 import bpy
-from expression import Error, Ok
+from expression import Error, identity, Ok
 from mathutils import Color
 import msgspec
 import numpy
 from numpy.typing import NDArray
 
 from rasm.datablocks.errors import bpy_call
-from rasm.datablocks.rna.units import length_scale
+from rasm.datablocks.ids.blocks import build_id, copy_id
+from rasm.datablocks.operators import call_operator
+from rasm.datablocks.rna.structs import struct_at
+from rasm.datablocks.rna.values import length_scale
 from rasm.datablocks.rna.writes import write
 from rasm.image_data.pixels import read_pixels
-from rasm.materials.baking.cycles import bake_maps
-from rasm.materials.baking.passes import Bake, Closures, Displacement
-from rasm.materials.baking.positions import SurfaceDomain
-from rasm.materials.baking.routing import closure_inputs, closure_nodes, displacement_sources
+from rasm.materials.baking.positions import evaluate_as_rendered, SurfaceDomain
+from rasm.materials.baking.routing import closure_inputs, field_tree
 from rasm.materials.surfaces.anisotropy import geometry_normal
-from rasm.materials.surfaces.closures import openpbr_role, openpbr_term, PRINCIPLED_INPUTS, stock_default
+from rasm.materials.surfaces.closures import closure_openpbr
 from rasm.materials.surfaces.inputs import arithmetic, product
 from rasm.materials.surfaces.normals import tangent_normal
-from rasm.nodes.expressions.values import Expr, Input, vector_math, vector_rotate
-from rasm.nodes.trees.traversal import nested
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, vector_math, vector_rotate
+from rasm.nodes.geometry.attributes import named_attribute
+from rasm.nodes.geometry.modifiers import attach_modifier
+from rasm.nodes.groups.definitions import group_input
+from rasm.nodes.groups.functions import node_group
+from rasm.nodes.interfaces.socket_types import base_socket
+from rasm.nodes.interfaces.sockets import Socket
+from rasm.nodes.trees.editing import new_group_node, new_node, tree_of
+from rasm.nodes.trees.links import links_of, new_link
 from rasm.rasters.analysis.texture import height_slope
-from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
-from rasm.records.progress import run_steps
+from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
 from rasm.records.transactions import unwrap
-from rasm.textures.materials.listing import Listing, packaged_listing, Plane
-from rasm.textures.materials.maps import COVERAGE, MaterialMaps
+from rasm.textures.errors import TextureReason
+from rasm.textures.materials.listing import Channel, Listing, packaged_listing, Plane
+from rasm.textures.materials.maps import COVERAGE, MaterialMaps, Window
+from rasm.textures.materials.mixtures import joined, LIGHT, Part, TERMS
+from rasm.textures.materials.programs import Raster
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_ROLES: Final[Mapping[str, str]] = {native: role for role, native in PRINCIPLED_INPUTS.items() if native is not None}
-_BODY: Final = "body"
-_CLEAR: Final = "clear"
-_NORMAL: Final = "geometry_normal"
-_COAT_NORMAL: Final = "geometry_coat_normal"
-_STRETCH: Final = "stretch"
-_LOBES: Final[Mapping[str, tuple[tuple[str, int], ...]]] = {
-    _BODY: (
-        ("base_color", 3),
-        ("base_weight", 1),
-        ("base_metalness", 1),
-        ("base_diffuse_roughness", 1),
-        ("specular_color", 3),
-        ("specular_weight", 1),
-        ("specular_roughness", 1),
-        ("specular_ior", 1),
-        ("geometry_thin_walled", 1),
-        (_STRETCH, 2),
-        (_NORMAL, 3),
-    ),
-    "transmission_weight": (("transmission_color", 3), ("transmission_depth", 1), ("transmission_scatter", 3), ("transmission_scatter_anisotropy", 1), ("dispersion", 1)),
-    "subsurface_weight": (("subsurface_color", 3), ("subsurface_reach", 3), ("subsurface_scatter_anisotropy", 1)),
-    "coat_weight": (("coat_color", 3), ("coat_roughness", 1), ("coat_ior", 1), ("coat_darkening", 1), (_COAT_NORMAL, 3)),
-    "fuzz_weight": (("fuzz_color", 3), ("fuzz_roughness", 1)),
-    "thin_film_weight": (("thin_film_thickness", 1), ("thin_film_ior", 1)),
-    "emission_luminance": (("emission_color", 3),),
-}
-_POWERS: Final[Mapping[str, float]] = {"specular_roughness": 4.0, "coat_roughness": 4.0}
+_WINDOW: Final = "bake_window"
+_RAISED: Final = "raised"
+_FAINT: Final = 1e-5
+_CHUNK: Final = 2**18
+_COLORS: Final = ("base_color", "conductor", "edge_tint", "specular_color", "transmission_color", "subsurface_color", "coat_color", "fuzz_color", "emission_color")
+_TRACING: Final = (bpy.types.ShaderNodeAmbientOcclusion, bpy.types.ShaderNodeRaycast, bpy.types.ShaderNodeScript)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type _Lane = tuple[str, str | None, int]
+type _Lit = tuple[bpy.types.ShaderNodeEmission, Mapping[int, bpy.types.NodeSocket]]
+
+
+class _Sample(msgspec.Struct, frozen=True):
+    """A number that differs between texels, by its place among the lanes a material gives off."""
+
+    index: int
+
+
+class _Closure(msgspec.Struct, frozen=True, eq=False):
+    """A closure by the share of the surface it covers and what it states, lane by lane."""
+
+    area: float | _Sample
+    terms: Mapping[str, tuple[float | _Sample, ...]]
+
+
+class _Worn(msgspec.Struct, frozen=True, eq=False):
+    """A private copy of a material that gives off its numbers in place of shading, three lanes a pass.
+
+    - `lit`: Emission standing for each closure, with the output it shows in each pass
+    - `raised`: Height the material displaces the mesh by, in scene units along the normal
+    - `traces`: Whether it sends rays, which find the rest of the scene
+    """
+
+    material: bpy.types.Material
+    target: bpy.types.ShaderNodeTexImage
+    lit: tuple[_Lit, ...]
+    lanes: int
+    closures: tuple[_Closure, ...]
+    raised: float | _Sample
+    traces: bool
+
+    def show(self, index: int, image: bpy.types.Image, /) -> Outcome[None]:
+        """Wires what one pass samples, without a target once the material has no lanes left."""
+        self.target.image = image if 3 * index < self.lanes else None
+
+        def wired(light: bpy.types.ShaderNodeEmission, outputs: Mapping[int, bpy.types.NodeSocket], /) -> Outcome[object]:
+            tree, inlet = light.id_data, light.inputs["Color"]
+            for link in links_of(inlet):
+                tree.links.remove(link)
+            return new_link(tree, outputs[index], inlet) if index in outputs else Ok(None)
+
+        return completed(starmap(wired, self.lit)).map(lambda _: None)
+
+
+class _Bake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+    """The slots of one tile and what each wears while Cycles samples it.
+
+    - `blank`: What slots left out wear, so nothing bakes into an image of theirs
+    - `added`: Material of each slot that a modifier adds to those of the object
+    """
+
+    context: bpy.types.Context
+    domain: SurfaceDomain
+    worn: Mapping[int, _Worn]
+    blank: bpy.types.Material
+    added: Mapping[int, bpy.types.Material]
+    white_luminance: float
+    listing: Listing
+
+    def read(self, properties: Mapping[str, Channel], window: Window, reduction: int, /) -> Generator[float, None, Outcome[Mapping[str, Plane]]]:
+        """Bakes a window with one texel more on each side, as the slopes at its edge read the heights there."""
+        rows, columns = self.domain.shape
+        rooms = (window.left, window.top, columns - window.left - window.width, rows - window.top - window.height)
+        left, top, right, below = (reduction * (room >= reduction) for room in rooms)
+        grown = Window(window.left - left, window.top - top, left + window.width + right, top + window.height + below)
+        middles = tuple(slice(start + reduction // 2, start + extent, reduction) for start, extent in ((grown.top, grown.height), (grown.left, grown.width)))
+        slots = numpy.where(self.domain.positions[middles][..., 3] > 0.0, self.domain.slots[middles], 0)
+        masks = {worn: numpy.isin(slots, [slot + 1 for slot, held in self.worn.items() if held is worn]) for worn in dict.fromkeys(self.worn.values())}
+        texels = {worn: numpy.nonzero(mask) for worn, mask in masks.items() if mask.any()}
+        samples = {worn: numpy.empty((len(across), worn.lanes), numpy.float32) for worn, (_, across) in texels.items()}
+        covered = numpy.logical_or.reduce(tuple(masks.values()))
+        passes = max((-(-worn.lanes // 3) for worn in texels), default=0)
+        with ExitStack() as scope:
+            image = _private(scope, bpy_call(self.domain.receiver, bpy.data.images.new, _WINDOW, slots.shape[1], slots.shape[0], float_buffer=True, is_data=True)) if passes else None
+            for index in range(passes):
+                match image.bind(partial(self._sampled, index, grown, reduction)):
+                    case Error(faults):
+                        return Error(faults)
+                    case Ok(pixels):
+                        for worn, at in texels.items():
+                            lanes, found = samples[worn][:, 3 * index : 3 * index + 3], pixels[at]
+                            lanes[:] = found[:, : lanes.shape[1]]
+                            covered[at] &= (found[:, 3] > 0.0) | (lanes.shape[1] == 0)
+                yield (index + 1) / (passes + 1)
+        pitch = self.domain.pitch * reduction
+        inner = numpy.s_[top // reduction : (top + window.height) // reduction, left // reduction : (left + window.width) // reduction]
+        planes = ((name, plane[inner]) for name, plane in self._joined(texels, samples, covered, pitch).items())
+        maps = MaterialMaps.of(self.listing, planes, pitch=pitch, uv_map=self.domain.uv_map)
+        yield 1.0
+        return Ok({name: maps[name] for name in properties})
+
+    # --- [CYCLES]
+
+    def _sampled(self, index: int, window: Window, reduction: int, image: bpy.types.Image, /) -> Outcome[Plane]:
+        """Runs one pass and leaves the object, its slots and the scene as they were."""
+        wired = completed(worn.show(index, image) for worn in dict.fromkeys(self.worn.values()))
+        return wired.bind(lambda _: bpy_call(self.domain.receiver, self._rendered, window, reduction)).bind(identity).bind(lambda _: read_pixels(image))
+
+    def _shown(self, slot: int, /) -> bpy.types.Material:
+        return self.worn[slot].material if slot in self.worn else self.blank
+
+    def _rendered(self, window: Window, reduction: int, /) -> Outcome[object]:
+        context, (rows, columns), (across, up) = self.context, self.domain.shape, self.domain.corner
+        if (scene := context.scene) is None or context.view_layer is None or self.domain.receiver.mode != "OBJECT":
+            return Error(Fault.of(Reason.UNMET, self.domain.receiver, member="Object Mode in a scene view layer"))
+        with ExitStack() as state:
+            receiver = _mesh_object(state, context, scene, self.domain.receiver)
+            mesh = unwrap(_private(state, copy_id(receiver.data)))
+            if mesh.uv_layers.new(name=_WINDOW, do_init=False) is None:
+                return Error(Fault.of(Reason.OUTSIDE, receiver, len(mesh.uv_layers), member="at most 7 UV maps, as the bake adds one of its own"))
+            unwrap(write(receiver, {"data": mesh, "hide_render": False}, scope=state))
+            for index, slot in enumerate(receiver.material_slots):
+                unwrap(write(slot, {"link": "OBJECT", "material": self._shown(index)}, scope=state))
+            for index, material in self.added.items():
+                unwrap(attach_modifier(_dressed.group, receiver, _WINDOW, {"old": material, "new": self._shown(index)}, scope=state))
+            scale = (columns / window.width, rows / window.height, 0.0)
+            offset = (-(across + window.left / columns) * scale[0], -(up + 1.0 - (window.top + window.height) / rows) * scale[1], 0.0)
+            unwrap(attach_modifier(_windowed.group, receiver, _WINDOW, {"uv_map": self.domain.uv_map, "scale": scale, "offset": offset}, scope=state))
+            unwrap(write(scene.render, {"engine": "CYCLES"}, scope=state))
+            for cycles in struct_at(scene, "cycles", bpy.types.PropertyGroup).to_list():
+                sampling = {"samples": min(reduction**2, 16), "use_adaptive_sampling": False, "film_exposure": 1.0, "sample_clamp_direct": 0.0, "sample_clamp_indirect": 0.0}
+                unwrap(write(cycles, sampling, scope=state))
+            layer = context.view_layer if any(worn.traces for worn in self.worn.values()) else _layer_of(state, scene, receiver)
+            unwrap(write(layer, {"material_override": None}, scope=state))
+            state.enter_context(context.temp_override(screen=None, view_layer=layer, active_object=receiver, object=receiver, selected_objects=[receiver]))
+            settings = {"type": "EMIT", "target": "IMAGE_TEXTURES", "save_mode": "INTERNAL", "margin": 0, "use_clear": True, "use_selected_to_active": False, "uv_layer": _WINDOW}
+            return call_operator(bpy.ops.object.bake, settings, accept=frozenset({"FINISHED"}))
+
+    # --- [TEXELS]
+
+    def _joined(self, texels: Mapping[_Worn, tuple[NDArray[numpy.intp], ...]], samples: Mapping[_Worn, Plane], covered: NDArray[numpy.bool_], pitch: float, /) -> dict[str, Plane]:
+        """Joins the closures of every texel into listed properties, and leaves out those of an untouched surface."""
+        channels, unit = self.listing.channels, 1.0 if self.context.scene is None else length_scale(self.context.scene.unit_settings)
+        planes = {COVERAGE: covered[..., None].astype(numpy.float32)}
+        for worn, (down, across) in texels.items():
+            for part in (slice(start, start + _CHUNK) for start in range(0, len(across), _CHUNK)):
+                for name, lanes in _properties(worn, samples[worn][part], unit, self.white_luminance).items():
+                    if name not in planes:
+                        usual = numpy.array(channels[name].unformed, numpy.float32) if name in channels else None
+                        if usual is None or (lanes == usual).all():
+                            continue
+                        planes[name] = numpy.full((*covered.shape, len(usual)), usual)
+                    planes[name][down[part], across[part]] = lanes
+        rise = height_slope(planes["height"][..., 0], covered, pitch) if "height" in planes and pitch > 0.0 else 0.0
+        relief = {name: planes.get(name, 0.0) + rise for name in ("slope", "coat_slope") if name in planes or "height" in planes}
+        return planes | relief | ({"coat_height": planes["height"]} if "height" in planes else {})
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def bake_nodes(context: bpy.types.Context, domain: SurfaceDomain, /, *, white_luminance: float = 203.0, padding: int = 8, listing: Listing | None = None) -> Outcome[MaterialMaps]:
-    """Bakes the materials an object wears, as they stand in the shader editor, on the texels of a domain.
+def node_surface(
+    scope: ExitStack, context: bpy.types.Context, domain: SurfaceDomain, materials: Mapping[int, bpy.types.Material], /, *, white_luminance: float = 203.0, listing: Listing | None = None
+) -> Outcome[Raster]:
+    """Reads the materials of some slots, as they stand in the shader editor, as one surface over the texels of a tile.
 
-    Every closure gives its own values and the shaders that mix them weigh those by area, inside node
-    groups too. A value counts by the share of the lobe that carries it. Relief is what displaces the
-    mesh, in meters, and the normal adds what bump and normal maps tilt beyond it. Runs in Cycles on
-    any system, and leaves every material as it was.
+    Cycles bakes the closures apart, and their areas and numbers are joined at every texel. Relief is what
+    displaces the mesh, and slopes add what bump and normal maps tilt beyond it. A window costs one bake
+    for every three lanes of the material that varies most. The materials are copied now, so an edit made
+    while the surface is read shows in the next bake. Between two steps the scene is as it was.
+
+    Args:
+        scope: Holds the copies for as long as the surface is read.
+        context: Scene and view layer the object is in.
+        domain: Texels of the object.
+        materials: Material to bake for each slot.
+        white_luminance: Luminance in cd/m² that Blender renders as 1.
+        listing: Properties to state, those of this package where unstated.
 
     Returns:
-        The properties a design bake gives, or a fault naming a closure that has no such properties.
+        The surface, uncovered on every other slot, or the fault of a material without an output.
     """
-    if (scene := context.scene) is None:
-        return Error(Fault.of(Reason.ABSENT, context, member="scene"))
-    unit = length_scale(scene.unit_settings)
-    trees = nested((slot.material.node_tree for slot in domain.receiver.material_slots if slot.material is not None and slot.material.node_tree is not None), muted=False)
-    shaders = tuple(tree for tree in trees if isinstance(tree, bpy.types.ShaderNodeTree))
-    values = partial(_values, domain.uv_map)
 
-    def surveyed(closure: bpy.types.Node, /) -> Outcome[dict[str, Input]]:
-        inputs, _ = closure_inputs(closure)
-        stated = values(closure, inputs)
-        return Error(Fault.of(Reason.OUTSIDE, closure.id_data, closure.bl_idname, member="closures that state a surface")) if stated is None else Ok(stated)
+    def laid(held: Listing, copies: tuple[tuple[bpy.types.Material, _Worn], ...], blank: bpy.types.Material, evaluated: bpy.types.Object, /) -> Raster:
+        worn, own = dict(copies), len(domain.receiver.material_slots)
+        shown = evaluated.data.materials if isinstance(evaluated.data, bpy.types.Mesh) else ()
+        bake = _Bake(
+            context=context,
+            domain=domain,
+            worn={slot: worn[material] for slot, material in materials.items()},
+            blank=blank,
+            added={slot: material.original for slot, material in enumerate(shown) if slot >= own and material is not None},
+            white_luminance=white_luminance,
+            listing=held,
+        )
+        return Raster(listing=held, shape=domain.shape, texel=domain.pitch, uv_map=domain.uv_map, read=bake.read)
 
-    def baked(held: Listing, closures: tuple[dict[str, Input], ...], /) -> Outcome[MaterialMaps]:
-        slots = domain.receiver.material_slots
-        unknown = not slots or any(slot.material is None for slot in slots) or any(isinstance(node, bpy.types.ShaderNodeAddShader) for tree in shaders for node in tree.nodes)
-        uniform, lanes = _planned(closures, unknown=unknown)
-        rows, columns = domain.shape
-        target = Bake(image=(columns, rows), clear=True, margin=0, displaced=False)
-        packs = tuple(batched(lanes, 3))
-
-        def shown(pack: tuple[_Lane, ...], closure: bpy.types.Node, inputs: Mapping[str, Input], /) -> tuple[Input[float], Input[float], Input[float]]:
-            stated = values(closure, inputs) or {}
-            first, second, third = (*(_weighed(stated, lane) for lane in pack), 0.0, 0.0)[:3]
-            return first, second, third
-
-        raised = (Displacement(), geometry_normal()) if any(map(displacement_sources, shaders)) else ()
-        passes = {
-            f"{domain.receiver.name} {index}": msgspec.structs.replace(target, source=source) for index, source in enumerate((*raised, *(Closures(lanes=partial(shown, pack)) for pack in packs)))
-        }
-
-        def assembled(images: tuple[Plane, ...], /) -> MaterialMaps:
-            relief, planes = (tuple(image[..., :3] for image in part) for part in (images[: len(raised)], images[len(raised) :]))
-            covered = domain.charts > 0
-            sums: dict[_Lane, Plane | float] = uniform | {lane: plane[..., index] for pack, plane in zip(packs, planes, strict=True) for index, lane in enumerate(pack)}
-            height = numpy.prod(relief, axis=0).sum(axis=-1, keepdims=True) * unit if relief else numpy.zeros((*domain.shape, 1), numpy.float32)
-            maps = MaterialMaps.of(held, _properties(sums, height, covered, domain.pitch, unit, white_luminance), pitch=domain.pitch, uv_map=domain.uv_map)
-            return maps.extended(padding)
-
-        return _baked(context, domain, passes).map(assembled)
-
-    listed = packaged_listing() if listing is None else Ok(listing)
-    return listed.bind(lambda held: accumulated(surveyed(closure) for tree in shaders for closure in closure_nodes(tree)).bind(partial(baked, held)))
+    copies = accumulated(_flat(scope, material).bind(partial(_lit, scope, domain.uv_map)).map(lambda worn, material=material: (material, worn)) for material in dict.fromkeys(materials.values()))
+    evaluated = bpy_call(domain.receiver, lambda: domain.receiver.evaluated_get(context.evaluated_depsgraph_get()))
+    return combined(packaged_listing() if listing is None else Ok(listing), copies, _emptied(scope, _WINDOW), evaluated).map(laid)
 
 
-def _baked(context: bpy.types.Context, domain: SurfaceDomain, passes: Mapping[str, Bake], /) -> Outcome[tuple[Plane, ...]]:
-    """Bakes on the object itself, or on a copy of its evaluated mesh where a modifier makes the UV layer."""
-    receiver, (across, up) = domain.receiver, domain.corner
-    tiles = () if domain.corner == (0, 0) else (1001 + across + 10 * up,)
+def node_losses(materials: Iterable[bpy.types.Material], /) -> tuple[Fault, ...]:
+    """Names the closures of some materials that no listed property describes, with what a bake puts in their place."""
 
-    def run(scope: ExitStack, target: bpy.types.Object, /) -> Outcome[tuple[Plane, ...]]:
-        def read(images: dict[str, bpy.types.Image], /) -> Outcome[tuple[Plane, ...]]:
-            scope.callback(bpy.data.batch_remove, ids=tuple(images.values()))
-            return completed(map(read_pixels, images.values()))
+    def causes(material: bpy.types.Material, /) -> tuple[str, ...]:
+        with ExitStack() as scope:
+            found = _flat(scope, material).map(lambda flat: tuple(closure_terms(outlet)[1] for output in _outputs(flat) for outlet, _, area in _covering(output.inputs["Surface"], 1.0) if area != 0.0))
+            return found.default_value(())
 
-        return run_steps(bake_maps(context, target, passes, uv_map=domain.uv_map, tiles=tiles)).bind(read)
-
-    with ExitStack() as scope:
-        if isinstance(receiver.data, bpy.types.Mesh) and domain.uv_map in receiver.data.uv_layers:
-            return run(scope, receiver)
-        return bpy_call(receiver, _evaluated, scope, context, receiver).bind(partial(run, scope))
+    return tuple(
+        fault for material in dict.fromkeys(materials) for cause in dict.fromkeys(causes(material)) if cause for fault in Fault.of(TextureReason.APPROXIMATED, material, cause, member="its shading")
+    )
 
 
-def _evaluated(scope: ExitStack, context: bpy.types.Context, receiver: bpy.types.Object, /) -> bpy.types.Object:
-    graph = context.evaluated_depsgraph_get()
-    mesh = bpy.data.meshes.new_from_object(receiver.evaluated_get(graph), preserve_all_data_layers=True, depsgraph=graph)
-    scope.callback(bpy.data.meshes.remove, mesh)
-    copied = bpy.data.objects.new(receiver.name, mesh)
-    scope.callback(bpy.data.objects.remove, copied)
-    copied.matrix_world = receiver.matrix_world
-    if context.scene is not None:
-        context.scene.collection.objects.link(copied)
-    unwrap(write(receiver, {"hide_render": True}, scope=scope))
-    return copied
+# --- [MATERIALS]
+
+
+def _private[B: bpy.types.ID](scope: ExitStack, made: Outcome[B], /) -> Outcome[B]:
+    """Keeps a new data-block until the scope closes and out of any file saved meanwhile."""
+    return build_id(made, lambda block: write(block, {"is_runtime_data": True}).map(lambda _: block), scope)
+
+
+def _emptied(scope: ExitStack, name: str, /) -> Outcome[bpy.types.Material]:
+    made = _private(scope, bpy_call(name, bpy.data.materials.new, name))
+    return made.bind(lambda material: tree_of(material).map(lambda tree: tree.nodes.clear()).map(lambda _: material))
+
+
+def _outputs(tree: bpy.types.NodeTree, /) -> tuple[bpy.types.ShaderNodeOutputMaterial, ...]:
+    return tuple(node for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeOutputMaterial))
+
+
+def _flat(scope: ExitStack, material: bpy.types.Material, /) -> Outcome[bpy.types.ShaderNodeTree]:
+    """Copies what Cycles renders of a material into a group of its own, with groups, zones and menus opened as Cycles opens them."""
+
+    def opened(copied: bpy.types.Material, /) -> Outcome[bpy.types.ShaderNodeTree]:
+        tree = unwrap(tree_of(copied))
+        output = tree.get_output_node("CYCLES")
+        if output is None or output.id_data != tree:
+            return Error(Fault.of(Reason.ABSENT, material, member="Material Output"))
+        for node in tuple(tree.nodes):
+            if isinstance(node, bpy.types.ShaderNodeOutputMaterial | bpy.types.ShaderNodeOutputAOV) and node != output:
+                tree.nodes.remove(node)
+        output.target = "ALL"
+        return _private(scope, copy_id(copied.inline_shader_nodes().node_tree))
+
+    with ExitStack() as working:
+        return bpy_call(material, lambda: build_id(copy_id(material), opened, working)).bind(identity)
+
+
+def _lit(scope: ExitStack, uv_map: str, flat: bpy.types.ShaderNodeTree, /) -> Outcome[_Worn]:
+    """Puts an emission where each closure of a flat tree stood, over a group that gives its lanes of each pass, and wears the tree through a material of its own."""
+
+    def placed() -> Outcome[_Worn]:
+        (output,) = _outputs(flat)
+        flat.interface.new_socket("Surface", in_out="OUTPUT", socket_type="NodeSocketShader")
+        whole, leaving = (unwrap(new_node(flat, kind)) for kind in (bpy.types.ShaderNodeAddShader, bpy.types.NodeGroupOutput))
+        shading, beside = whole.inputs
+        for link in links_of(output.inputs["Surface"]):
+            unwrap(new_link(flat, link.from_socket, shading))
+        unwrap(new_link(flat, whole.outputs[0], leaving.inputs[0]))
+
+        found = dict[bpy.types.NodeSocket, tuple[float | None, tuple[bpy.types.NodeSocket, ...]]]()
+        for outlet, target, area in _covering(shading, 1.0):
+            held, targets = found.get(outlet, (0.0, ()))
+            found[outlet] = (None if held is None or area is None else held + area, (*targets, target))
+        rows = [(area, targets, *_stated(uv_map, outlet)) for outlet, (area, targets) in found.items() if area != 0.0]
+        for link in links_of(output.inputs["Displacement"]):
+            offset = Socket(key="Offset", kind=bpy.types.NodeSocketVector)
+            rows.append((1.0, (beside,), {_RAISED: (vector_math("DOT_PRODUCT", group_input(offset), geometry_normal()),)}, {"Offset": (offset, link.from_socket)}))
+
+        drawn = tuple(
+            (index, lane) for index, (area, _, terms, _) in enumerate(rows) for lane in (*((None,) if area is None else ()), *dict.fromkeys(filter(_is_drawn, chain.from_iterable(terms.values()))))
+        )
+        places = {key: _Sample(place) for place, key in enumerate(drawn)}
+        closures = tuple(
+            _Closure(places[index, None] if area is None else area, {name: tuple(places[index, lane] if _is_drawn(lane) else lane for lane in lanes) for name, lanes in terms.items()})
+            for index, (area, _, terms, _) in enumerate(rows)
+        )
+        lit = tuple(_light(scope, flat, targets, linked, _shown(drawn, index)) for index, (_, targets, _, linked) in enumerate(rows))
+        flat.nodes.remove(output)
+
+        def worn(material: bpy.types.Material, /) -> Outcome[_Worn]:
+            tree = unwrap(tree_of(material))
+            ending, target = (unwrap(new_node(tree, kind)) for kind in (bpy.types.ShaderNodeOutputMaterial, bpy.types.ShaderNodeTexImage))
+            target.select, tree.nodes.active = True, target
+            wired = new_group_node(tree, flat).bind(lambda node: new_link(tree, node.outputs[0], ending.inputs["Surface"]))
+            return wired.map(
+                lambda _: _Worn(
+                    material=material,
+                    target=target,
+                    lit=lit,
+                    lanes=len(drawn),
+                    closures=tuple(held for held in closures if _RAISED not in held.terms),
+                    raised=next((held.terms[_RAISED][0] for held in closures if _RAISED in held.terms), 0.0),
+                    traces=any(isinstance(node, _TRACING) for node in flat.nodes),
+                )
+            )
+
+        return _emptied(scope, flat.name).bind(worn)
+
+    return bpy_call(flat, placed).bind(identity)
+
+
+def _is_drawn(lane: Input | None, /) -> TypeIs[Expr]:
+    return isinstance(lane, Expr)
+
+
+def _shown(drawn: tuple[tuple[int, Input[float] | None], ...], owner: int, /) -> dict[int, Expr]:
+    """Lanes one closure gives off in each pass, 1 where a lane is the area it covers and 0 where it belongs to another."""
+    packs = ((order, pack) for order, pack in enumerate(batched(drawn, 3)) if any(index == owner for index, _ in pack))
+    return {order: combine_xyz(*((1.0 if lane is None else lane) if index == owner else 0.0 for index, lane in pack)) for order, pack in packs}
+
+
+def _light(
+    scope: ExitStack, flat: bpy.types.ShaderNodeTree, targets: tuple[bpy.types.NodeSocket, ...], linked: Mapping[str, tuple[Socket, bpy.types.NodeSocket]], shown: Mapping[int, Expr], /
+) -> _Lit:
+    light = unwrap(new_node(flat, bpy.types.ShaderNodeEmission))
+    light.inputs["Color"].default_value = (0.0, 0.0, 0.0, 1.0)
+    for target in targets:
+        unwrap(new_link(flat, light.outputs[0], target))
+    if not shown:
+        return light, {}
+    group = field_tree(scope, {f"pass{order}": lanes for order, lanes in shown.items()}, tuple(socket for socket, _ in linked.values()))
+    node = unwrap(group.bind(partial(new_group_node, flat)))
+    for name, (_, wire) in linked.items():
+        unwrap(new_link(flat, wire, node.inputs[name]))
+    return light, dict(zip(shown, node.outputs, strict=False))
 
 
 # --- [CLOSURES]
 
 
-def _values(uv_map: str, closure: bpy.types.Node, inputs: Mapping[str, Input], /) -> dict[str, Input] | None:
-    """States a closure in OpenPBR terms, those it leaves alone missing, or `None` for one no surface property describes.
-
-    `body` is 1 for a closure that covers what lies behind it, and `clear` the share it lets through.
-
-    Returns:
-        Terms by OpenPBR input, over numbers and the expressions that stand for linked inputs.
-    """
-    read = inputs.get
-    color, rough, bent = read("Color"), read("Roughness"), {"Normal": read("Normal")}
-    matte: dict[str, Input] = {_BODY: 1.0, "specular_weight": 0.0}
-    match closure:
-        case bpy.types.ShaderNodeBsdfOpenPBR():
-            stated = {openpbr_term(name): term for name, term in inputs.items()}
-            stretch = _stretched(uv_map, stated.get("specular_roughness_anisotropy"), stated.get("geometry_tangent"), None)
-            normals = {"Normal": stated.get("geometry_normal"), "Coat Normal": stated.get("geometry_coat_normal")}
-            clear = arithmetic("SUBTRACT", 1.0, _scalar(stated.get("geometry_opacity", 1.0)))
-            reach = _scaled(stated.get("subsurface_radius_scale"), stated.get("subsurface_radius"))
-            return {**stated, _BODY: 1.0, _CLEAR: clear, "subsurface_reach": reach, "dispersion": _dispersed(stated), **stretch, **_tilted(uv_map, normals)}
-        case bpy.types.ShaderNodeBsdfPrincipled():
-            stated = {openpbr_term(_ROLES.get(name, name)): term for name, term in inputs.items()}
-            stretch = _stretched(uv_map, _scaled(read("Anisotropic"), 0.9), read("Tangent"), read("Anisotropic Rotation"))
-            return {
-                **stated,
-                **_filmed(inputs),
-                _BODY: 1.0,
-                _CLEAR: arithmetic("SUBTRACT", 1.0, _scalar(read("Alpha", 1.0))),
-                "base_weight": 1.0,
-                "specular_weight": arithmetic("MINIMUM", 1.0, _scalar(_scaled(read("Specular IOR Level", 0.5), 2.0))),
-                "specular_roughness": _widened(_scalar(rough), _scaled(read("Anisotropic"), 0.9)),
-                "transmission_color": read("Base Color"),
-                "transmission_depth": 0.0,
-                "dispersion": _dispersed(stated),
-                "subsurface_color": read("Base Color"),
-                "subsurface_reach": _scaled(read("Subsurface Radius"), read("Subsurface Scale")),
-                "coat_darkening": 0.0,
-                **stretch,
-                **_tilted(uv_map, {"Normal": read("Normal"), "Coat Normal": read("Coat Normal")}),
-            }
-        case bpy.types.ShaderNodeBsdfDiffuse():
-            return {**matte, "base_color": color, "base_diffuse_roughness": rough, **_tilted(uv_map, bent)}
-        case bpy.types.ShaderNodeBsdfAnisotropic():
-            return {_BODY: 1.0, "base_metalness": 1.0, "base_color": color, **_brushed(uv_map, inputs), **_tilted(uv_map, bent)}
-        case bpy.types.ShaderNodeBsdfMetallic(fresnel_type=fresnel):
-            tint = {"base_color": read("Base Color"), "specular_color": read("Edge Tint")} if fresnel == "F82" else {"base_color": _reflectance(read("IOR"), read("Extinction"))}
-            return {_BODY: 1.0, "base_metalness": 1.0, **tint, **_brushed(uv_map, inputs), **_filmed(inputs), **_tilted(uv_map, bent)}
-        case bpy.types.ShaderNodeBsdfGlass() | bpy.types.ShaderNodeBsdfRefraction():
-            shine = {} if isinstance(closure, bpy.types.ShaderNodeBsdfGlass) else {"specular_weight": 0.0}
-            through = {"transmission_weight": 1.0, "transmission_color": color, "specular_ior": read("IOR")}
-            return {_BODY: 1.0, **through, **shine, **_brushed(uv_map, inputs), **_filmed(inputs), **_tilted(uv_map, bent)}
-        case bpy.types.ShaderNodeBsdfTranslucent():
-            return {**matte, "geometry_thin_walled": 1.0, "subsurface_weight": 1.0, "subsurface_color": color, **_tilted(uv_map, bent)}
-        case bpy.types.ShaderNodeSubsurfaceScattering():
-            depth = {"subsurface_weight": 1.0, "subsurface_color": color, "subsurface_reach": _scaled(read("Radius"), read("Scale")), "subsurface_scatter_anisotropy": read("Anisotropy")}
-            return {**matte, "base_color": color, **depth, **_tilted(uv_map, bent)}
-        case bpy.types.ShaderNodeBsdfSheen():
-            return {**matte, "base_weight": 0.0, "fuzz_weight": 1.0, "fuzz_color": color, "fuzz_roughness": rough, **_tilted(uv_map, bent)}
-        case bpy.types.ShaderNodeEmission():
-            return {**matte, "base_weight": 0.0, "emission_luminance": read("Strength"), "emission_color": color}
-        case bpy.types.ShaderNodeBsdfTransparent():
-            return {_BODY: 0.0, _CLEAR: 1.0}
-        case _:
-            return None
+def _covering(inlet: bpy.types.NodeSocket, area: float | None, /) -> Iterator[tuple[bpy.types.NodeSocket, bpy.types.NodeSocket, float | None]]:
+    """Follows the shaders a socket mixes and adds down to their closures, with the input each one feeds and the share it covers there, `None` where that differs between texels."""
+    for link in links_of(inlet):
+        match link.from_node:
+            case bpy.types.ShaderNodeMixShader() as node:
+                factor, *shaders = node.inputs
+                share = None if links_of(factor) else min(max(factor.default_value, 0.0), 1.0)
+                for held, part in zip(shaders, (None, None) if share is None else (1.0 - share, share), strict=True):
+                    yield from _covering(held, None if area is None or part is None else area * part)
+            case bpy.types.ShaderNodeAddShader() as node:
+                for held in node.inputs:
+                    yield from _covering(held, area)
+            case _ if link.from_socket is not None:
+                yield link.from_socket, inlet, area
 
 
-def _brushed(uv_map: str, inputs: Mapping[str, Input], /) -> dict[str, Input]:
-    """Roughness and stretch of a closure that states its anisotropy as Blender's glossy ones do."""
-    amount = _scaled(inputs.get("Anisotropy"), 0.9)
-    return {"specular_roughness": _widened(_scalar(inputs.get("Roughness")), amount), **_stretched(uv_map, amount, inputs.get("Tangent"), inputs.get("Rotation"))}
-
-
-def _filmed(inputs: Mapping[str, Input], /) -> dict[str, Input]:
-    """Film of a closure that states its thickness in nanometers and has one wherever that is above 0."""
-    thickness = _scaled(inputs.get("Thin Film Thickness", 0.0), 0.001)
-    present = float(thickness > 0.0) if isinstance(thickness, int | float) else arithmetic("GREATER_THAN", _scalar(thickness), 0.0)
-    return {"thin_film_weight": present, "thin_film_thickness": thickness, "thin_film_ior": inputs.get("Thin Film IOR")}
-
-
-def _dispersed(stated: Mapping[str, Input], /) -> Input[float]:
-    """Reciprocal of the Abbe number."""
-    return arithmetic("DIVIDE", _scalar(stated.get("transmission_dispersion_scale", 0.0)), _scalar(stated.get("transmission_dispersion_abbe_number", 20.0)))
-
-
-def _scalar(term: Input, /) -> Input[float]:
-    """One number of a term, that of its first lane where it holds several."""
-    match term:
-        case tuple() | Expr(socket_type=bpy.types.NodeSocketColor | bpy.types.NodeSocketVector):
-            return _lane(term, 0)
-        case Expr():
-            return term
-        case bool() | int() | float():
-            return float(term)
-        case _:
-            return 0.0
-
-
-def _lane(term: Input, index: int, /) -> Input[float]:
-    match term:
-        case tuple():
-            return float(term[index])
-        case Expr() if term.socket_type is bpy.types.NodeSocketColor:
-            return term[("Red", "Green", "Blue")[index]]
-        case Expr() if term.socket_type is bpy.types.NodeSocketVector:
-            return term[("X", "Y", "Z")[index]]
-        case _:
-            return _scalar(term)
-
-
-def _scaled(term: Input, factor: Input, /) -> Input:
-    """Scales a number or three lanes by one factor, `None` for a missing term."""
-    if term is None:
-        return None
-    scale = _scalar(factor)
-    match term:
-        case tuple() if isinstance(scale, int | float):
-            return tuple(float(lane) * scale for lane in term[:3])
-        case tuple():
-            return vector_math("SCALE", tuple(term[:3]), scale)
-        case Expr(socket_type=kind) if kind in {bpy.types.NodeSocketColor, bpy.types.NodeSocketVector}:
-            return vector_math("SCALE", term, scale)
-        case _:
-            return product(_scalar(term), scale)
-
-
-def _reflectance(ior: Input, extinction: Input, /) -> Input:
-    """Color of a conductor head-on from its complex index of refraction in each band."""
-
-    def band(index: int, /) -> Input[float]:
-        n, k = _lane(ior, index), _lane(extinction, index)
-        absorbed = arithmetic("MULTIPLY", k, k)
-        away, toward = (arithmetic("ADD", arithmetic("POWER", arithmetic(step, n, 1.0), 2.0), absorbed) for step in ("SUBTRACT", "ADD"))
-        return arithmetic("DIVIDE", away, toward)
-
-    red, green, blue = map(band, range(3))
-    return (
-        (red, green, blue)
-        if isinstance(red, int | float) and isinstance(green, int | float) and isinstance(blue, int | float)
-        else Expr(kind=bpy.types.ShaderNodeCombineColor, inputs=(("Red", red), ("Green", green), ("Blue", blue)), members={"mode": "RGB"}, socket=0, socket_type=bpy.types.NodeSocketColor)
-    )
-
-
-def _widened(roughness: Input[float], anisotropy: Input, /) -> Input[float]:
-    """Roughness by the mean of both squared widths, from one that states their product."""
-    amount = _scalar(anisotropy)
-    if amount == 0.0:
-        return roughness
-    ratio = arithmetic("SUBTRACT", 1.0, amount)
-    spread = arithmetic("MULTIPLY", 0.5, arithmetic("ADD", ratio, arithmetic("DIVIDE", 1.0, ratio)))
-    return arithmetic("MULTIPLY", roughness, arithmetic("POWER", spread, 0.25))
-
-
-def _stretched(uv_map: str, anisotropy: Input, tangent: Input, turns: Input, /) -> dict[str, Input]:
-    """Stretch of a highlight as a vector at twice its angle in the UV frame, along U where nothing states a tangent."""
-    amount = _scalar(anisotropy)
-    if amount == 0.0:
-        return {_STRETCH: (0.0, 0.0)}
-    turned = _scalar(turns)
-    if tangent is None and isinstance(turned, int | float):
-        angle = 2.0 * tau * turned
-        return {_STRETCH: _paired(product(amount, float(numpy.cos(angle))), product(amount, float(numpy.sin(angle))))}
-    u, v, _ = _frame(uv_map)
-    axis = vector_rotate(u if tangent is None else tangent, arithmetic("MULTIPLY", turned, tau), geometry_normal())
-    along, up = vector_math("DOT_PRODUCT", axis, u), vector_math("DOT_PRODUCT", axis, v)
-    angle = arithmetic("MULTIPLY", 2.0, arithmetic("ARCTAN2", up, along))
-    return {_STRETCH: _paired(product(amount, arithmetic("COSINE", angle)), product(amount, arithmetic("SINE", angle)))}
-
-
-def _paired(first: Input[float], second: Input[float], /) -> Input:
-    if isinstance(first, int | float) and isinstance(second, int | float):
-        return float(first), float(second)
-    return Expr(kind=bpy.types.ShaderNodeCombineXYZ, inputs=(("X", first), ("Y", second)), socket=0, socket_type=bpy.types.NodeSocketVector)
-
-
-def _frame(uv_map: str, /) -> tuple[Expr, Expr, Expr]:
-    """U, V and outward directions of the surface in the world."""
-    return tangent_normal((1.0, 0.0, 0.0), uv_map=uv_map, signed=True), tangent_normal((0.0, 1.0, 0.0), uv_map=uv_map, signed=True), geometry_normal()
-
-
-def _tilted(uv_map: str, normals: Mapping[str, Input], /) -> dict[str, Input]:
-    """States shading normals in the UV frame, straight out where nothing tilts them."""
-    names = {"Normal": _NORMAL, "Coat Normal": _COAT_NORMAL}
-
-    def local(normal: Input, /) -> Input:
-        if normal is None:
-            return 0.0, 0.0, 1.0
-        x, y, z = (vector_math("DOT_PRODUCT", normal, axis) for axis in _frame(uv_map))
-        return Expr(kind=bpy.types.ShaderNodeCombineXYZ, inputs=(("X", x), ("Y", y), ("Z", z)), socket=0, socket_type=bpy.types.NodeSocketVector)
-
-    return {names[name]: local(normal) for name, normal in normals.items()}
-
-
-# --- [LANES]
-
-
-def _weighed(stated: Mapping[str, Input], lane: _Lane, /) -> Input[float]:
-    """Value of one lane times the area its lobe covers, or that area alone for a lane without a value."""
-    lobe, name, index = lane
-    if lobe == _CLEAR:
-        return _scalar(stated.get(_CLEAR, 0.0))
-    solid = product(_scalar(stated[_BODY]), arithmetic("SUBTRACT", 1.0, _scalar(stated.get(_CLEAR, 0.0)))) if _BODY in stated else 0.0
-    area = solid if lobe == _BODY else product(solid, _scalar(stated.get(lobe, 0.0)))
-    return area if name is None else product(area, _value(stated, name, index))
-
-
-def _value(stated: Mapping[str, Input], name: str, index: int, /) -> Input[float]:
-    term = stated.get(name)
-    if term is None:
-        term = {_NORMAL: (0.0, 0.0, 1.0), _COAT_NORMAL: (0.0, 0.0, 1.0), _STRETCH: (0.0, 0.0), "subsurface_reach": (0.0, 0.0, 0.0), "dispersion": 0.0}.get(name)
-    value = _lane(stock_default(bpy.types.ShaderNodeBsdfOpenPBR, openpbr_role(name)) if term is None else term, index)
-    return value if name not in _POWERS else arithmetic("POWER", value, _POWERS[name])
-
-
-def _planned(closures: tuple[dict[str, Input], ...], /, *, unknown: bool) -> tuple[dict[_Lane, Plane | float], tuple[_Lane, ...]]:
-    """Tells the lanes every closure agrees on from those that need a bake, leaving out lobes no closure has. `unknown` says closures add up or are not all here, so agreement proves nothing.
+def closure_terms(outlet: bpy.types.NodeSocket, /) -> tuple[dict[str, Input], str, Mapping[str, tuple[Socket, bpy.types.NodeSocket]]]:
+    """States a live closure in OpenPBR's terms, and a color wired in its place as the light it gives off.
 
     Returns:
-        Uniform lanes by their weighed value, and lanes to bake.
+        Terms over the sockets of a group, what they leave out, and the socket behind each of them with what is wired to it.
     """
-
-    def alike(lane: _Lane, /) -> float | None:
-        found = {_weighed(stated, lane) for stated in closures}
-        first = next(iter(found), 0.0)
-        return float(first) if len(found) == 1 and isinstance(first, int | float) and (not unknown or first == 0.0) else None
-
-    lobes = tuple(lobe for lobe in _LOBES if alike((lobe, None, 0)) != 0.0)
-    lanes: tuple[_Lane, ...] = ((_CLEAR, None, 0), *chain.from_iterable(((lobe, None, 0), *((lobe, name, index) for name, count in _LOBES[lobe] for index in range(count))) for lobe in lobes))
-    known = {lane: value for lane in lanes if (value := alike(lane)) is not None}
-    return dict(known), tuple(lane for lane in lanes if lane not in known)
+    if isinstance(outlet, bpy.types.NodeSocketShader) and outlet.node is not None:
+        inputs, linked = closure_inputs(outlet.node)
+        return *closure_openpbr(type(outlet.node), inputs, members={"fresnel_type": getattr(outlet.node, "fresnel_type", "")}), linked
+    color = Socket(key="Color", kind=base_socket(type(outlet)))
+    return {"emission_color": group_input(color), "emission_luminance": 1.0}, "", {"Color": (color, outlet)}
 
 
-# --- [MAPS]
+def _stated(uv_map: str, outlet: bpy.types.NodeSocket, /) -> tuple[dict[str, tuple[Input[float], ...]], Mapping[str, tuple[Socket, bpy.types.NodeSocket]]]:
+    """States a closure lane by lane, its directions in the frame of the UV map. Terms of one value share their lanes, so a bake samples them once."""
+    terms, _, linked = closure_terms(outlet)
+    outward = geometry_normal()
+    u, v = (tangent_normal(axis, uv_map=uv_map, signed=True) for axis in ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0)))
+
+    @cache
+    def lanes(term: Input, count: int, /) -> tuple[Input[float], ...]:
+        match term:
+            case Expr(socket_type=bpy.types.NodeSocketColor):
+                return tuple(term[name] for name in ("Red", "Green", "Blue")[:count])
+            case Expr(socket_type=bpy.types.NodeSocketVector):
+                return tuple(term[name] for name in ("X", "Y", "Z")[:count])
+            case tuple():
+                return tuple(map(float, term[:count]))
+            case _:
+                return (term if isinstance(term, Expr) else float(term),) * count
+
+    def stretched(lobe: str, tangent: Input, turns: Input[float], /) -> tuple[Input[float], ...]:
+        """Turns the stretch of a highlight into a vector at twice its angle from U. Without a tangent it runs around the object's own Z."""
+        amount = terms.get(f"{lobe}_roughness_anisotropy", 0.0)
+        if amount == 0.0:
+            return 0.0, 0.0
+        axis = Expr.of(bpy.types.ShaderNodeTangent, socket_type=bpy.types.NodeSocketVector, members={"direction_type": "RADIAL", "axis": "Z"}) if tangent is None else tangent
+        turned = axis if turns == 0.0 else vector_rotate(axis, product(turns, tau), outward)
+        angle = arithmetic("MULTIPLY", 2.0, arithmetic("ARCTAN2", vector_math("DOT_PRODUCT", turned, v), vector_math("DOT_PRODUCT", turned, u)))
+        return tuple(product(amount, arithmetic(part, angle)) for part in ("COSINE", "SINE"))
+
+    stated = {name: lanes(terms[name], len(usual)) for name, usual in TERMS.items() if terms.get(name) is not None}
+    if not stated.keys() - LIGHT:
+        return stated, linked
+    radius, spread = terms.get("subsurface_radius"), terms.get("subsurface_radius_scale")
+    return {
+        **stated,
+        **{name: tuple(vector_math("DOT_PRODUCT", normal, axis) for axis in (u, v, outward)) for name in ("geometry_normal", "geometry_coat_normal") if (normal := terms.get(name)) is not None},
+        "stretch": stretched("specular", terms.get("geometry_tangent"), terms.get("tangent_turns", 0.0)),
+        "coat_stretch": stretched("coat", terms.get("geometry_coat_tangent"), 0.0),
+        **({"subsurface_reach": tuple(product(lane, radius) for lane in lanes(spread, 3))} if radius is not None and spread is not None else {}),
+        "dispersion": (arithmetic("DIVIDE", terms.get("transmission_dispersion_scale", 0.0), terms.get("transmission_dispersion_abbe_number", 20.0)),),
+    }, linked
 
 
-def _properties(sums: Mapping[_Lane, Plane | float], height: Plane, covered: NDArray[numpy.bool_], pitch: float, unit: float, white_luminance: float, /) -> tuple[tuple[str, Plane], ...]:
-    """Divides the weighed lanes by the area behind them and states them as listed properties."""
-    tiny = float(numpy.finfo(numpy.float32).eps)
-    mask = covered[..., None]
-    solid = 1.0 - numpy.clip(_plane(sums, (_CLEAR, None, 0)), 0.0, 1.0)
+# --- [TEXELS]
 
-    def share(lobe: str, /) -> Plane:
-        held = _plane(sums, (lobe, None, 0)) / numpy.maximum(solid, tiny)
-        return numpy.where(mask, held if lobe == "emission_luminance" else numpy.clip(held, 0.0, 1.0), 0.0)
 
-    def value(lobe: str, name: str, /) -> Plane:
-        """Mean of a value over the lobe that carries it, the usual one where the lobe is absent so samples between texels keep their color."""
-        area = _plane(sums, (lobe, None, 0))
-        lanes = numpy.concatenate(numpy.broadcast_arrays(*(_plane(sums, (lobe, name, index)) for index in range(dict(_LOBES[lobe])[name]))), axis=-1)
-        whole = numpy.broadcast_to(area, (*numpy.broadcast_shapes(lanes.shape[:2], area.shape[:2]), 1))
-        usual = lanes.mean(axis=(0, 1), dtype=numpy.float64) / max(float(area.mean(dtype=numpy.float64)), tiny)
-        mean = numpy.where(whole > tiny, lanes / numpy.maximum(whole, tiny), usual).astype(numpy.float32)
-        return numpy.maximum(mean, 0.0) ** (1.0 / _POWERS[name]) if name in _POWERS else mean
+def _properties(worn: _Worn, lanes: Plane, unit: float, white_luminance: float, /) -> dict[str, Plane]:
+    """States some texels of one material as listed properties, lengths in meters and colors in linear Rec.709."""
+    one = numpy.ones((1, 1), numpy.float32)
 
-    def held(lobe: str, /) -> bool:
-        return (lobe, None, 0) in sums
+    def drawn(value: float | _Sample, area: Plane, /) -> Plane:
+        """Reads a lane, one that was sampled freed of the area it was weighed by."""
+        if not isinstance(value, _Sample):
+            return numpy.array([[value]], numpy.float32)
+        lane = lanes[:, value.index, None]
+        return numpy.where(area > _FAINT, lane / numpy.maximum(area, _FAINT), lane.mean() / max(float(area.mean()), _FAINT))
+
+    def part(closure: _Closure, /) -> Part:
+        area = numpy.maximum(drawn(closure.area, one), 0.0)
+        return Part(area, {name: numpy.concatenate(numpy.broadcast_arrays(*(drawn(value, area) for value in values)), axis=-1) for name, values in closure.terms.items()})
 
     linear = numpy.array([Color(axis).from_scene_linear_to_rec709_linear()[:] for axis in numpy.eye(3).tolist()], numpy.float32)
-    body = partial(value, _BODY)
-
-    planes: dict[str, Plane] = {"geometry_opacity": numpy.where(mask, solid, 1.0), COVERAGE: mask.astype(numpy.float32), "height": numpy.where(mask, height, 0.0)}
-    if held(_BODY):
-        color, metalness, tint, shine = body("base_color"), body("base_metalness"), body("specular_color"), body("specular_weight")
-        roughness, moment = _slopes(body("specular_roughness"), body(_STRETCH))
-        planes |= {
-            "base_color": _joined(color @ linear, body("base_weight")),
-            "conductor": _joined(color @ linear, metalness),
-            "edge_tint": tint @ linear,
-            "conductor_weight": shine,
-            "base_diffuse_roughness": body("base_diffuse_roughness"),
-            "specular_color": _joined(tint @ linear, shine),
-            "specular_roughness": roughness,
-            "specular_ior": body("specular_ior"),
-            "anisotropy": moment,
-            "geometry_thin_walled": body("geometry_thin_walled"),
-            **_faced(_NORMAL, body(_NORMAL), planes["height"], covered, pitch),
-        }
-    if held("transmission_weight"):
-        through = partial(value, "transmission_weight")
-        clear = numpy.clip(through("transmission_color"), tiny, 1.0)
-        optical = -numpy.log(clear)
-        planes |= {
-            "transmission_color": _joined(clear @ linear, share("transmission_weight")),
-            "transmission_depth": through("transmission_depth") * unit,
-            "scattering": numpy.clip(through("transmission_scatter") / numpy.maximum(optical, tiny), 0.0, 1.0) @ linear,
-            **{name: through(name) for name in ("transmission_scatter_anisotropy", "dispersion")},
-        }
-    if held("subsurface_weight"):
-        below = partial(value, "subsurface_weight")
-        planes |= {
-            "subsurface_color": _joined(below("subsurface_color") @ linear, share("subsurface_weight")),
-            "subsurface_radius_scale": below("subsurface_reach") * unit,
-            "subsurface_scatter_anisotropy": below("subsurface_scatter_anisotropy"),
-        }
-    if held("coat_weight"):
-        coat = partial(value, "coat_weight")
-        planes |= {
-            "coat_color": _joined(coat("coat_color") @ linear, share("coat_weight")),
-            **{name: coat(name) for name in ("coat_roughness", "coat_ior", "coat_darkening")},
-            **(_faced(_COAT_NORMAL, coat(_COAT_NORMAL), planes["height"], covered, pitch) if _NORMAL in planes or _is_tilted(coat(_COAT_NORMAL)) else {}),
-        }
-    if held("fuzz_weight"):
-        fuzz = partial(value, "fuzz_weight")
-        planes |= {"fuzz_color": _joined(fuzz("fuzz_color") @ linear, share("fuzz_weight")), "fuzz_roughness": fuzz("fuzz_roughness")}
-    if held("thin_film_weight"):
-        film = partial(value, "thin_film_weight")
-        planes |= {"thin_film_weight": share("thin_film_weight"), "thin_film_thickness": film("thin_film_thickness"), "thin_film_ior": film("thin_film_ior")}
-    if held("emission_luminance"):
-        planes |= {"emission_color": _joined(value("emission_luminance", "emission_color") @ linear, share("emission_luminance") * white_luminance)}
-    return tuple((name, plane.astype(numpy.float32)) for name, plane in planes.items())
+    stated = joined(tuple(map(part, worn.closures)))
+    optical = -numpy.log(numpy.clip(stated["transmission_color"][:, :3], numpy.finfo(numpy.float32).tiny, 1.0))
+    colors = {name: numpy.concatenate((stated[name][:, :3] @ linear, stated[name][:, 3:]), axis=-1) for name in _COLORS}
+    colors["emission_color"][:, 3] *= white_luminance
+    lengths = {"height": drawn(worn.raised, one), "transmission_depth": stated["transmission_depth"], "subsurface_radius_scale": stated["subsurface_reach"]}
+    facings = {"slope": stated["geometry_normal"], "coat_slope": stated["geometry_coat_normal"]}
+    return {
+        **{name: plane for name, plane in stated.items() if name not in {"transmission_scatter", "subsurface_reach", "geometry_normal", "geometry_coat_normal"}},
+        **colors,
+        "scattering": numpy.clip(stated["transmission_scatter"] / numpy.maximum(optical, _FAINT), 0.0, 1.0) @ linear,
+        **{name: length * unit for name, length in lengths.items()},
+        **{name: facing[:, :2] * numpy.array((-1.0, 1.0), numpy.float32) / numpy.maximum(facing[:, 2:], 0.05) for name, facing in facings.items()},
+    }
 
 
-def _plane(sums: Mapping[_Lane, Plane | float], lane: _Lane, /) -> Plane:
-    held = sums.get(lane, 0.0)
-    return numpy.full((1, 1, 1), held, numpy.float32) if isinstance(held, int | float) else held[..., None]
+# --- [SCENE]
 
 
-def _joined(color: Plane, weight: Plane, /) -> Plane:
-    shape = numpy.broadcast_shapes(color.shape[:2], weight.shape[:2])
-    return numpy.concatenate((numpy.broadcast_to(color, (*shape, 3)), numpy.broadcast_to(weight, (*shape, 1))), axis=-1)
+@node_group(bpy.types.GeometryNodeTree, members={"is_modifier": True})
+def _windowed(
+    geometry: Annotated[Expr, bpy.types.NodeSocketGeometry],
+    uv_map: Annotated[Expr, bpy.types.NodeSocketString],
+    scale: Annotated[Expr, bpy.types.NodeSocketVector],
+    offset: Annotated[Expr, bpy.types.NodeSocketVector],
+) -> Annotated[Expr, bpy.types.NodeSocketGeometry]:
+    """Lays a window of a UV map over the unit square of the layer a bake follows, after every other modifier."""
+    chart = vector_math("MULTIPLY_ADD", named_attribute(uv_map, bpy.types.NodeSocketVector), scale, offset)
+    inputs = (("Geometry", geometry), ("Name", _WINDOW), ("Value", chart))
+    return Expr(kind=bpy.types.GeometryNodeStoreNamedAttribute, inputs=inputs, members={"data_type": "FLOAT2", "domain": "CORNER"}, socket="Geometry", socket_type=bpy.types.NodeSocketGeometry)
 
 
-def _slopes(roughness: Plane, stretch: Plane, /) -> tuple[Plane, Plane]:
-    """States a stretched highlight as the listing does, by the moment of its slopes with y down and the roughness of a round one."""
-    anisotropy = numpy.clip(numpy.linalg.norm(stretch, axis=-1, keepdims=True), 0.0, 0.999)
-    narrow = (1.0 - anisotropy) ** 2
-    strength = (1.0 - narrow) / (1.0 + narrow)
-    direction = numpy.divide(stretch, anisotropy, out=numpy.zeros_like(stretch), where=numpy.broadcast_to(anisotropy > 0.0, stretch.shape))
-    return roughness / (1.0 - strength**2) ** 0.125, direction * strength * numpy.array((1.0, -1.0), numpy.float32)
+@node_group(bpy.types.GeometryNodeTree, members={"is_modifier": True})
+def _dressed(
+    geometry: Annotated[Expr, bpy.types.NodeSocketGeometry], old: Annotated[Expr, bpy.types.NodeSocketMaterial], new: Annotated[Expr, bpy.types.NodeSocketMaterial]
+) -> Annotated[Expr, bpy.types.NodeSocketGeometry]:
+    """Gives faces another material than a modifier gave them."""
+    return Expr.of(bpy.types.GeometryNodeReplaceMaterial, geometry, old, new, socket_type=bpy.types.NodeSocketGeometry)
 
 
-def _is_tilted(normal: Plane, /) -> bool:
-    return not numpy.allclose(normal[..., :2], 0.0, atol=1e-4)
+def _mesh_object(state: ExitStack, context: bpy.types.Context, scene: bpy.types.Scene, receiver: bpy.types.Object, /) -> bpy.types.Object:
+    """Returns the object, or for a curve, a text or a metaball its mesh standing in its place until the scope closes."""
+    if isinstance(receiver.data, bpy.types.Mesh):
+        return receiver
+    with ExitStack() as rendered:
+        evaluate_as_rendered(rendered, scene, receiver)
+        graph = context.evaluated_depsgraph_get()
+        mesh = unwrap(_private(state, Ok(bpy.data.meshes.new_from_object(receiver.evaluated_get(graph), preserve_all_data_layers=True, depsgraph=graph))))
+    copied = unwrap(_private(state, Ok(bpy.data.objects.new(receiver.name, mesh))))
+    copied.matrix_world = receiver.matrix_world
+    scene.collection.objects.link(copied)
+    unwrap(write(receiver, {"hide_render": True}, scope=state))
+    return copied
 
 
-def _faced(name: str, normal: Plane, height: Plane, covered: NDArray[numpy.bool_], pitch: float, /) -> dict[str, Plane]:
-    """Adds the slope of the displacement to what bump and normal maps tilt, nothing for a body whose relief is all height."""
-    if name == _NORMAL and not _is_tilted(normal):
-        return {}
-    tilt = normal[..., :2] * numpy.array((-1.0, 1.0), numpy.float32) / numpy.maximum(normal[..., 2:], 0.05)
-    slope = tilt + height_slope(height[..., 0], covered, pitch) if pitch > 0.0 and height.shape[:2] == covered.shape else tilt
-    facing = numpy.concatenate((slope * numpy.array((-1.0, 1.0), numpy.float32), numpy.ones_like(slope[..., :1])), axis=-1)
-    return {name: facing / numpy.linalg.norm(facing, axis=-1, keepdims=True), "slope" if name == _NORMAL else "coat_slope": slope}
+def _layer_of(state: ExitStack, scene: bpy.types.Scene, receiver: bpy.types.Object, /) -> bpy.types.ViewLayer:
+    """Makes a view layer that leaves out the other collections of the scene, whose meshes every pass would load again."""
+    held = unwrap(_private(state, Ok(bpy.data.collections.new(_WINDOW))))
+    held.objects.link(receiver)
+    scene.collection.children.link(held)
+    layer = scene.view_layers.new(_WINDOW)
+    state.callback(scene.view_layers.remove, layer)
+    for child in layer.layer_collection.children:
+        child.exclude = child.collection != held
+    return layer
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

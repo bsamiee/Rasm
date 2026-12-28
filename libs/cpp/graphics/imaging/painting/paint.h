@@ -148,7 +148,7 @@ typedef struct imaging_paint_view {
     float roughness;
 } imaging_paint_view;
 
-typedef enum __attribute__((enum_extensibility(closed))) imaging_paint_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(open))) imaging_paint_role : uint32_t {
     imaging_paint_role_shown MEANING("The finished picture, premultiplied linear Rec.709"),
     imaging_paint_role_surface MEANING("Height of the paint in meters, its slope to the right and down, and roughness"),
     imaging_paint_role_painting

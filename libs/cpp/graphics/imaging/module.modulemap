@@ -11,10 +11,8 @@ module ImagingLayout {
     exclude header "color/blue_noise.hpp"
     exclude header "film/burn.hpp"
     exclude header "filters/blur.hpp"
-    exclude header "filters/convolution.hpp"
     exclude header "filters/distance_transform.hpp"
     exclude header "filters/downsampling.hpp"
     exclude header "filters/morphology.hpp"
-    exclude header "painting/hatching.hpp"
     export *
 }

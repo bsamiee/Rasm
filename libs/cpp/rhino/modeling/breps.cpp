@@ -185,7 +185,7 @@ auto evaluate_chain(const ON_Brep& brep, std::span<const rhino_edge_chain_link> 
 
 }
 
-extern "C" rhino_status rhino_edge_chain_evaluate(const void* brep,
+extern "C" rhino_status rhino_edge_chain_evaluate(const ON_Geometry* brep,
     const rhino_edge_chain_link* _Nullable chain,
     size_t link_count,
     rhino_tangent_direction direction,
@@ -283,7 +283,7 @@ auto perform_edit(const ON_Brep& brep, const rhino_brep_edit& edit, bool& comple
 
 }
 
-extern "C" rhino_status rhino_brep_edit_apply(const void* brep, const rhino_brep_edit* edit, void* _Nullable* _Nonnull result, bool* _Nullable complete) noexcept {
+extern "C" rhino_status rhino_brep_edit_apply(const ON_Geometry* brep, const rhino_brep_edit* edit, ON_Geometry* _Nullable* _Nonnull result, bool* _Nullable complete) noexcept {
     const auto answered = cleared(complete);
     return values::boundary(
         borrowed(result),
@@ -390,7 +390,7 @@ auto bend_face(const ON_BrepFace& face, std::span<const rhino_bend_constraint> r
 
 }
 
-extern "C" rhino_status rhino_brep_face_bend(const void* brep, const rhino_face_bend* bend, void* _Nullable* _Nonnull surface, int32_t* refused) noexcept {
+extern "C" rhino_status rhino_brep_face_bend(const ON_Geometry* brep, const rhino_face_bend* bend, ON_Geometry* _Nullable* _Nonnull surface, int32_t* refused) noexcept {
     return values::boundary(
         borrowed(surface),
         [brep](const rhino_face_bend& stated, std::int32_t& named) {

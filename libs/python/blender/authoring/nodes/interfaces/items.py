@@ -24,7 +24,7 @@ from rasm.nodes.settings.contents import ItemSettings, SocketMap
 from rasm.nodes.trees.writes import recalled, remembered, writable_members
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
-from rasm.records.mappings import grouped
+from rasm.records.iterables import grouped
 from rasm.records.transactions import unwrap
 
 if TYPE_CHECKING:

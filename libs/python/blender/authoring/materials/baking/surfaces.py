@@ -18,9 +18,9 @@ from scipy.ndimage import gaussian_filter
 from typing_extensions import TypedDict
 
 from rasm.datablocks.errors import bpy_call
-from rasm.datablocks.evaluation.meshes import evaluated_mesh
+from rasm.datablocks.evaluation.geometry import evaluated_mesh
 from rasm.datablocks.ids.blocks import build_id, copy_id
-from rasm.datablocks.rna.units import length_scale
+from rasm.datablocks.rna.values import length_scale
 from rasm.datablocks.rna.writes import write
 from rasm.image_data.pixels import write_pixels
 from rasm.image_data.settings import ImageSettings

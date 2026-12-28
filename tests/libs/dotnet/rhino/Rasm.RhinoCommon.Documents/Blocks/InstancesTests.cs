@@ -94,7 +94,7 @@ public sealed class InstancesTests {
             from before in panes.Placed(doc)
             let north = before.Filter(piece => piece.Owner.Id == model.North.Id).Strict()
             from again in new ObjectTarget.At(north.Map(static piece => piece.Path).Strict()).Placed(doc)
-            from edited in Instances.Edit(doc, north, static _ => [Step.Set<ObjectAttributes, string>(static held => held.Name, static (held, name) => held.Name = name, "north")])
+            from edited in Instances.Edit(doc, north, static _ => [Step.Set(static (ObjectAttributes held) => held.Name, "north")])
             from after in new ObjectTarget.Ids([model.North.Id, model.South.Id]).In(doc).Bind(static walls => Instances.Placed(walls))
             from compared in IO.lift(() => {
                 Assert.Equal((4, 2), (before.Count, north.Count));
@@ -117,7 +117,7 @@ public sealed class InstancesTests {
                    from before in Inside(model.North.Id)
                    let first = before.Map(static piece => piece.Object.Id).Strict()
                    from edited in Instances.Edit(doc, before.Filter(piece => piece.Object.Id == model.Pane).Strict(),
-                       static _ => [Step.Set<ObjectAttributes, string>(static held => held.Name, static (held, name) => held.Name = name, "north")])
+                       static _ => [Step.Set(static (ObjectAttributes held) => held.Name, "north")])
                    from after in Inside(model.North.Id)
                    from known in after.MapM(static piece => IO.lift(() => PlacedRecord.Names(piece.Within[piece.Within.Count - 1].InstanceDefinition)).Map(names => names[piece.Object.Id]))
                    from compared in IO.lift(() => {

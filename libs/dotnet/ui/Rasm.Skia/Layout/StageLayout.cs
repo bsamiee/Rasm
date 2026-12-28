@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
@@ -341,7 +342,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollectio
             Closing = reduced ? [] : Closing.Filter((pane, _) => !trees.ContainsKey(pane))
                 .AddOrUpdateRange(exits.Map(static exit => (exit.Frame.Pane, (exit.Frame, exit.Tree, exit.Content.Captured, Option<Seq<Key>>.None))))
                 .AddOrUpdateRange(flights.Map(static flight => (flight.Pane,
-                    (new PaneFrame(flight.Pane, flight.From, PanePlane.Above, Side.Near), flight.Tree, false, Some(flight.Lands))))),
+                    (new PaneFrame(flight.Pane, flight.From, PanePlane.Above), flight.Tree, false, Some(flight.Lands))))),
             Tweens = tweens,
         }).Indexed(), Dispatch.Empty with { Damaged = toHashMap(laid.Map(static held => (held.Frame.Pane, held.Laid.Damage))) });
     }
@@ -380,30 +381,34 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollectio
 
     private Tween Entered(PaneFrame frame, PaneContent content, LayoutNode root) {
         Tween final = new(frame.Frame, Fraction.MaxValue);
-        float middle = VisibleBounds(frame).MidX;
-        return (root.Style.Motion == MotionLevel.Full, Arrival(content, frame)) switch {
+        return (root.Style.Motion == MotionLevel.Full, Arrival(content)) switch {
             (_, Entrance.Cut) => final,
             (false, Entrance) or (true, Entrance.Fade) => final with { Alpha = Fraction.MinValue },
             (true, Entrance.Slide slide) => final with {
-                Frame = NodePlace.Absolute(frame.Frame, slide.From.Map(
-                    near: new SKPoint(frame.Frame.MidX < middle ? -frame.Frame.Width : frame.Frame.Width, 0f),
-                    far: new SKPoint(frame.Frame.MidX < middle ? frame.Frame.Width : -frame.Frame.Width, 0f),
-                    top: new SKPoint(0f, -frame.Frame.Height),
-                    bottom: new SKPoint(0f, frame.Frame.Height))),
+                Frame = NodePlace.Absolute(frame.Frame, (SKPoint)(2f * new Vector2(frame.Frame.Width, frame.Frame.Height)
+                    * (slide.From.IfNone(() => Nearest(frame.Frame, Stage.Detached(frame.Region).IfNone(Stage.Bounds))).Vector - UnitPoint.Center.Vector))),
             },
             (true, Entrance.Grow grow) => new Tween(Located(grow.Out).Map(static held => held.At).IfNone(frame.Frame), Fraction.MinValue),
         };
     }
 
-    private static Entrance Arrival(PaneContent content, PaneFrame frame)
+    private static UnitPoint Nearest(SKRect frame, SKRect bounds)
+        => Seq(
+                (Edge: UnitPoint.Trailing, Way: bounds.Right - frame.Left),
+                (Edge: UnitPoint.Leading, Way: frame.Right - bounds.Left),
+                (Edge: UnitPoint.Bottom, Way: bounds.Bottom - frame.Top),
+                (Edge: UnitPoint.Top, Way: frame.Bottom - bounds.Top))
+            .MinBy(static edge => edge.Way).Edge;
+
+    private static Entrance Arrival(PaneContent content)
         => content.Entrance.IfNone(() => content.Place switch {
-            Place.Panel => new Entrance.Slide(frame.Nearest),
-            Place.Beside beside => beside.Source.Match(Some: static key => (Entrance)new Entrance.Grow(key), None: () => new Entrance.Slide(frame.Nearest)),
+            Place.Panel => new Entrance.Slide(),
+            Place.Beside beside => beside.Source.Match(Some: static key => (Entrance)new Entrance.Grow(key), None: static () => new Entrance.Slide()),
             Place.Pointer or Place.Floating or Place.Modal => new Entrance.Fade(),
         });
 
     private static TimingCurve Curve(PaneContent content, PaneFrame frame, LayoutNode root)
-        => (root.Style.Motion == MotionLevel.Full, Arrival(content, frame)) switch {
+        => (root.Style.Motion == MotionLevel.Full, Arrival(content)) switch {
             (_, Entrance.Cut) => TimingCurve.Instant,
             (false, Entrance) or (true, Entrance.Fade) => Tweens.Timed(root).Fade,
             (true, Entrance.Slide or Entrance.Grow) => Tweens.Timed(root).Move,

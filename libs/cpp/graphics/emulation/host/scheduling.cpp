@@ -66,9 +66,8 @@ struct Rows {
 // --- [PACING]
 
 auto workers_of(const scheduling_pace& pace) -> std::uint32_t {
-    const auto share = pace.share > 0.0F ? std::min(pace.share, 1.0F) : scheduling_pace_shared.share;
     const auto threads = std::max(std::thread::hardware_concurrency(), 1U);
-    return std::clamp(static_cast<std::uint32_t>(std::lround(share * static_cast<float>(threads))), 1U, threads);
+    return std::clamp(static_cast<std::uint32_t>(std::lround(scheduling_pace_resolve(pace).share * static_cast<float>(threads))), 1U, threads);
 }
 
 auto proceeds(std::optional<const std::uint32_t&> cancelled) -> std::expected<void, Failure> {

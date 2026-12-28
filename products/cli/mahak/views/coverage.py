@@ -12,7 +12,7 @@ from rasm.mahak.views.frames import Frame, Scale, Side
 from rasm.mahak.views.lights import Light
 from rasm.mahak.views.matching import Matching
 from rasm.mahak.views.shots import Channel, CROP, Form, STILL
-from rasm.records.mappings import grouped
+from rasm.records.iterables import grouped
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

@@ -12,7 +12,6 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
 from expression.collections import seq
 import msgspec
-from typing_extensions import TypeForm
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
@@ -30,7 +29,7 @@ from rasm.addons.registration.declarations import Declarations, declared_by
 from rasm.addons.registration.registries import PresetPath
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.forms import PropertyCallbacks
-from rasm.addons.settings.presets import Preset
+from rasm.addons.settings.presets import file_label, Preset
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.scopes import Scoped
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -54,7 +53,7 @@ NAME: Final = AddPresetBase.__annotations__["name"]
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Entries[T] = tuple[tuple[EnumItem, Outcome[T], bool], ...]
-type Listed[T] = tuple[TypeForm[T], Callable[[], Entries[T]], Entries[T]]
+type Listed[T] = tuple[object, Callable[[], Entries[T]], Entries[T]]
 
 
 class StepForm(bpy.types.PropertyGroup):
@@ -66,7 +65,7 @@ class StepForm(bpy.types.PropertyGroup):
 class PresetForm(bpy.types.PropertyGroup):
     """Preset a button names."""
 
-    preset: Annotated[str, bpy.props.StringProperty(name="Preset", description="Preset file stem", options={"HIDDEN"})]
+    preset: Annotated[str, bpy.props.StringProperty(name="Preset", description="Name or file stem of the preset", options={"HIDDEN"})]
 
 
 class NamedPresetForm(PresetForm):
@@ -147,12 +146,12 @@ class PresetList[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, d
 
     @property
     def _slot(self) -> tuple[Identifier, object]:
-        return self.preset.key, self.preset.decoder.type
+        return self.preset.key, _kind(self.preset)
 
     def entries(self, addon: Addon, /) -> Entries[T]:
         """Returns the decoded presets without reading a file."""
         held = _LISTED.get(addon).bind(lambda lists: option.of_optional(lists.get(self._slot)))
-        return next((listed[2] for listed in held.to_list() if _lists(listed, self.preset.decoder.type)), ())
+        return next((listed[2] for listed in held.to_list() if _lists(listed, self.preset)), ())
 
     def _reload(self, addon: Addon, /) -> Entries[T]:
         def read() -> Entries[T]:
@@ -160,7 +159,7 @@ class PresetList[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, d
             return tuple((entry, self.preset.read(source), self.preset.owned(addon, source)) for entry in self.preset.entries(sources) if (source := sources.get(entry[0])) is not None)
 
         entries = read()
-        seq.iter(lambda lists: lists.update({self._slot: (self.preset.decoder.type, read, entries)}))(_LISTED.get(addon).to_list())
+        seq.iter(lambda lists: lists.update({self._slot: (_kind(self.preset), read, entries)}))(_LISTED.get(addon).to_list())
         return entries
 
     def _matched(self, addon: Addon, context: bpy.types.Context, values: tuple[T, ...], /) -> Outcome[tuple[bool, ...]]:
@@ -177,10 +176,10 @@ class PresetList[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, d
             return (".json",)
 
         def asked(template: str, call: Call[PresetForm]) -> Outcome[str]:
-            return Ok(bpy.app.translations.pgettext_iface(template).format(_shown(call.properties.preset)))
+            return Ok(bpy.app.translations.pgettext_iface(template).format(file_label(call.properties.preset)))
 
         def named(properties: NamedPresetForm, _event: bpy.types.Event, _addon: Addon) -> Mapping[str, Value]:
-            return {"name": _shown(properties.preset)}
+            return {"name": file_label(properties.preset)}
 
         return _PresetCommands(
             apply=settings_command(f"apply_{key}", PresetForm, self._apply, icon="PRESET", undo=True),
@@ -387,15 +386,16 @@ def step_buttons(command: Operator[StepForm], back: int, /, *, text: str | None 
 
 
 def _noted(template: str, path: Path, /) -> Finished:
-    return Finished(reports=(("INFO", bpy.app.translations.pgettext_rpt(template).format(_shown(path.stem))),))
+    return Finished(reports=(("INFO", bpy.app.translations.pgettext_rpt(template).format(file_label(path.stem))),))
 
 
-def _shown(stem: str, /) -> str:
-    return stem.replace("_", " ")
+def _kind(preset: Preset[msgspec.Struct], /) -> object:
+    """Record type of the presets, or the function reading them."""
+    return preset.decoder.type if isinstance(preset.decoder, msgspec.json.Decoder) else getattr(preset.decoder, "__code__", preset.decoder)
 
 
-def _lists[T: msgspec.Struct](listed: Listed[msgspec.Struct], kind: TypeForm[T], /) -> TypeIs[Listed[T]]:
-    return listed[0] == kind
+def _lists[T: msgspec.Struct](listed: Listed[msgspec.Struct], preset: Preset[T], /) -> TypeIs[Listed[T]]:
+    return listed[0] == _kind(preset)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

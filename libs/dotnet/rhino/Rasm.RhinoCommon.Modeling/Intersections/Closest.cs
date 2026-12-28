@@ -57,7 +57,7 @@ public sealed record Closest(ClosestTarget To) {
     [SupportedOSPlatform("macos")]
     private unsafe Fin<Option<ClosestPair>> Measured(Mesh first, Mesh second)
         => Reach(Within).Bind(_ => Native.Value<rhino_mesh_proximity>((first.ObjectType, second.ObjectType), pair => ModelingNative.rhino_meshes_closest_points_read(
-                (void*)Interop.NativeGeometryConstPointer(first), (void*)Interop.NativeGeometryConstPointer(second),
+                (ON_Geometry*)Interop.NativeGeometryConstPointer(first), (ON_Geometry*)Interop.NativeGeometryConstPointer(second),
                 Conversions.Unset(Within.Filter(double.IsFinite)), Threaded, pair), first, second).Found)
             .Map(found => found.Map(pair => new ClosestPair(Located(first, pair.a), Located(second, pair.b), pair.a.point.DistanceTo(pair.b.point))));
 

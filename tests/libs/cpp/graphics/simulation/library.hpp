@@ -73,7 +73,7 @@ struct Library {
 
     auto read(id<MTLTexture> source, NSUInteger slice = 0U) const -> std::vector<std::array<float, 4>> {
         const MTLSize size{.width = source.width, .height = source.height, .depth = source.depth};
-        const auto lanes = source.pixelFormat == MTLPixelFormatRGBA16Float ? 4UZ : source.pixelFormat == MTLPixelFormatRG16Float ? 2UZ : 0UZ;
+        const auto lanes = source.pixelFormat == MTLPixelFormatRGBA16Float ? 4UZ : source.pixelFormat == MTLPixelFormatRG16Float ? 2UZ : source.pixelFormat == MTLPixelFormatR16Float ? 1UZ : 0UZ;
         REQUIRE(lanes > 0U);
         const auto row = size.width * lanes * sizeof(_Float16);
         const auto buffer = checked(gpu.buffer(row * size.height * size.depth));
@@ -155,9 +155,7 @@ struct Fluid {
     }
 };
 
-inline auto ball(packed_float3 center, float radius) -> simulation_shape {
-    return {.kind = simulation_shape_kind_solid, .radius = radius, .center = center, .extent = {.x = radius, .y = radius, .z = radius}};
-}
+inline auto ball(packed_float3 center, float radius) -> simulation_shape { return {.radius = radius, .center = center, .extent = {.x = radius, .y = radius, .z = radius}}; }
 
 struct Plume {
     static constexpr auto cells = 32UZ;

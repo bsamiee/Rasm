@@ -1,3 +1,4 @@
+#include "graphics/effects/imaging/camera.h"
 #include "graphics/effects/imaging/film.h"
 #include "graphics/effects/imaging/pictures.h"
 #include "graphics/effects/imaging/warping.h"
@@ -17,11 +18,17 @@ INSTANTIATE_NAMED_VIEW("effect_deband_view", Deband);
 INSTANTIATE_NAMED_VIEW("effect_antialias_view", Antialias);
 INSTANTIATE_NAMED_VIEW("nearby_guided", Imaging_guided);
 INSTANTIATE_NAMED_VIEW("nearby_tone", Nearby_tone);
-INSTANTIATE_NAMED_VIEW("engraving", Engraving);
+INSTANTIATE_NAMED_VIEW("effect_hatching_view", Hatching);
 INSTANTIATE_VIEW(imaging_blur);
 INSTANTIATE_VIEW(imaging_path_blur);
+
+// --- [CAMERA]
+
 INSTANTIATE_VIEW(imaging_defocus_view);
 INSTANTIATE_VIEW(imaging_diffraction_view);
+INSTANTIATE_VIEW(effect_glare);
+INSTANTIATE_VIEW(effect_shafts);
+INSTANTIATE_VIEW(effect_flare);
 
 // --- [FILM]
 

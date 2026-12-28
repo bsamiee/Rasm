@@ -109,7 +109,7 @@ internal sealed class SessionPanes<TState>(
         PanelState state = layout.Panel;
         Seq<Tool<TState>> tools = declared.Shown(snapshot).Strict();
         Option<Tool<TState>> current = Interface<TState>.Current(tools, layout.Tool);
-        UnitPoint edge = (mount.Stage.Panel.Map(static panel => panel.Edge) || dockEdge)
+        UnitPoint edge = (mount.Stage.DockEdge || dockEdge)
             .IfNone(() => snapshot.Format.Culture.TextInfo.IsRightToLeft ? UnitPoint.Leading : UnitPoint.Trailing);
         Seq<Row<TState>> switches = visible.Choose(static pane => pane.Open.Map(Row<TState> (open) => (open with { Name = pane.Name }).Styled(keys: pane.Keys)));
         Seq<PaneContent> panel = declared.Tools.IsEmpty ? [] : Shown().ToSeq() + Collapsed().ToSeq();
@@ -146,8 +146,7 @@ internal sealed class SessionPanes<TState>(
 
         PaneContent Handle()
             => new(Slots.Edge, new Place.Floating(edge) { Region = Region.Active }, Tier.Strip, new EdgeHandle(
-                Bounded(new Key.Named(nameof(SessionLayout.Panel)), Some(state), static (next, panel) => next with { Panel = panel }),
-                edge == UnitPoint.Top ? Side.Top : edge == UnitPoint.Bottom ? Side.Bottom : edge == UnitPoint.Leading ? Side.Near : Side.Far)) {
+                Bounded(new Key.Named(nameof(SessionLayout.Panel)), Some(state), static (next, panel) => next with { Panel = panel }), edge)) {
                 WhileHeld = declared.WhileHeld,
             };
 

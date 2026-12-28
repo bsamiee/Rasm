@@ -1,6 +1,5 @@
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -36,6 +35,9 @@ public sealed class PageViewGroups : Table<PageViewGroup> {
 
     protected override bool Write(RhinoDoc doc, PageViewGroup row, int index) => doc.PageViewGroups.Modify(row, index, quiet: true);
 
+    protected override Seq<(Func<PageViewGroup, object?> Read, Func<PageViewGroup, Step<PageViewGroup>> Take)> Contents
+        => [Texts(static row => row.GetUserStrings(), static row => row)];
+
     protected override Option<Func<RhinoDoc, int, bool>> Restore => Some<Func<RhinoDoc, int, bool>>(static (doc, index) => doc.PageViewGroups.Undelete(index));
 
     protected override Option<Func<RhinoDoc, Seq<int>, Fin<Unit>>> Sort
@@ -44,9 +46,6 @@ public sealed class PageViewGroups : Table<PageViewGroup> {
     private static unsafe Fin<Unit> Reordered(RhinoDoc doc, Seq<int> indices)
         => Native.Pinned(indices, order => Native.Value<byte>(
             nameof(Reorder), _ => DocumentNative.rhino_page_view_groups_sort(doc.RuntimeSerialNumber, order, (nuint)indices.Count))).Map(static _ => unit);
-
-    protected override Option<Func<RhinoDoc, int>> Unused
-        => Some<Func<RhinoDoc, int>>(static doc => doc.Purge(PurgeFilter.LayoutGroups).PurgedCount(PurgeFilter.LayoutGroups));
 
     // --- [PAGES]
 

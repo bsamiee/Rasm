@@ -1,14 +1,13 @@
 """Operators with their settings, as buttons, shortcuts, gizmos and macros call them."""
 
-from collections.abc import Generator, Iterable, Iterator, Mapping
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from enum import Enum
-from itertools import chain
 from types import MappingProxyType
 from typing import override, Self, TypeIs
 
 import bpy
-from expression import Ok, Option, option, try_downcast
+from expression import Error, Ok, Option, option, try_downcast
 import msgspec
 
 from rasm.addons.addon import Addon
@@ -16,11 +15,9 @@ from rasm.addons.operators.operator import OperatorType
 from rasm.addons.registration.classes import Interface
 from rasm.addons.registration.declarations import Declarations, declared_by
 from rasm.addons.registration.lifetimes import class_name
+from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.operators import operator_idname, OperatorFunction, OperatorValue
-from rasm.datablocks.rna.paths import joined
 from rasm.datablocks.rna.structs import BpyStruct, rna_definition
-from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import write
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 
@@ -83,15 +80,17 @@ class ResolvedCall(msgspec.Struct, frozen=True):
     pairs: tuple[tuple[str, OperatorValue], ...] = ()
 
     def written(self, properties: object, /) -> Outcome[None]:
-        """Write the settings onto the properties Blender returned for a button, shortcut, gizmo or macro step."""
-        return (
-            option
-            .of_optional(try_downcast(bpy.types.OperatorProperties, properties))
-            .to_result_with(lambda: Fault.of(Reason.ABSENT, self.idname, member="properties"))
-            .bind(lambda held: write(held, dict(expanded(self.pairs))))
-            if self.pairs
-            else Ok(None)
-        )
+        """Set the settings on the properties Blender returned for a button, shortcut, gizmo or macro step, whose values are all unset."""
+        if not self.pairs:
+            return Ok(None)
+        if (held := try_downcast(bpy.types.OperatorProperties, properties)) is None:
+            return Error(Fault.of(Reason.ABSENT, self.idname, member="properties"))
+        for name, value in self.pairs:
+            try:
+                _assign(held, name, value)
+            except (AttributeError, TypeError, ValueError) as error:
+                return Error(Fault.of(BlenderReason.REFUSED, self.idname, error, member=name))
+        return Ok(None)
 
 
 class OperatorCall(msgspec.Struct, frozen=True):
@@ -161,9 +160,14 @@ def _is_group(value: OperatorValue, /) -> TypeIs[Mapping[str, OperatorValue]]:
     return isinstance(value, Mapping)
 
 
-def expanded(pairs: Iterable[tuple[str, OperatorValue]], prefix: str = "", /) -> Iterator[tuple[str, Value]]:
-    """Return each setting under its full path, one per member of a nested group."""
-    return chain.from_iterable(expanded(value.items(), path) if _is_group(value) else ((path, value),) for name, value in pairs for path in (joined(prefix, name),))
+def _assign(struct: BpyStruct, name: str, value: OperatorValue, /) -> None:
+    """Set one member, each member of a nested group by itself and the names of an enum flag as the set Blender takes."""
+    if _is_group(value):
+        group = getattr(struct, name)
+        for member, held in value.items():
+            _assign(group, member, held)
+    else:
+        setattr(struct, name, set(value) if isinstance(value, tuple) and all(isinstance(part, str) for part in value) else value)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

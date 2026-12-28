@@ -7,6 +7,10 @@
 #include "graphics/simulation/domain.h"
 #include "matter.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constant uint matter_followed [[function_constant(simulation_constant_followed)]];
+
 namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -89,7 +93,7 @@ struct Transport {
         -> Transport {
         const Moment moment = Moment::of(step, velocity, velocity, faces);
         const float interval = step.interval / float(step.parts);
-        return {fine, moment.flow, moment.heaviness(loads), provisional, pressure, interval, interval * fine.diffusing(step.fluid.diffusivity, interval)};
+        return {fine, moment.flow, moment.heaviness(loads), provisional, pressure, interval, interval * fine.diffusing(step.numbers.fluid.diffusivity, interval)};
     }
 
     auto position(const float3 place) const -> float3 { return place * float3(flow.grid.cells) / float3(fine.cells); }
@@ -125,11 +129,11 @@ struct Transport {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::always_inline]] inline auto fed(const simulation_fluid_source source, const Stained held, const Gas gas, const float3 point, const float share, const float active) -> Stained {
+[[gnu::always_inline]] inline auto fed(const simulation_fluid_source source, const Stained held, const Gas gas, const float share, const float active) -> Stained {
     const bool toward = source.supply == simulation_supply_toward;
     const simulation_matter given = source.matter;
     const simulation_matter_rates rates = source.rates;
-    const float3 color = float3(given.color) * tinted(source.shape, point);
+    const float3 color(given.color);
     const float4 speed(rates.temperature, rates.fuel, rates.smoke, rates.products);
     const float4 values(given.temperature - (toward ? gas.air.temperature : 0.0F), given.fuel, given.smoke, given.products);
     const float thin = gas.volume(held.matter);
@@ -182,7 +186,7 @@ struct Standing {
         return metal::is_null_texture(earlier) ? own : displaced();
     }
 
-    auto delayed(constant simulation_fluid_step& step, const Flow flow, const int3 cell, const Matter held) const -> float {
+    auto delayed(const simulation_fluid_numbers numbers, const Flow flow, const int3 cell, const Matter held) const -> float {
         constexpr float strained_turn = 0.8F;
         constexpr float stillest = 1e-6F;
         constexpr float apart = 4.0F;
@@ -198,10 +202,10 @@ struct Standing {
         const float3 change = 0.5F * along_axes([&](const uint axis) { return blend(axis_unit(axis)) - blend(-axis_unit(axis)); });
         const float uneven = metal::saturate(apart * metal::length(change) / metal::max(own, FLT_MIN));
         const float width = fine.narrowest();
-        const float fall = metal::abs(step.fluid.buoyancy) * metal::length(float3(step.fluid.gravity));
+        const float fall = metal::abs(numbers.fluid.buoyancy) * metal::length(float3(numbers.fluid.gravity));
         const float3 place = (float3(cell) + 0.5F) * float3(flow.grid.cells) / float3(fine.cells);
-        const float turning = metal::max3(step.fluid.diffusivity / (width * width), strained_turn * flow.strain(place), metal::sqrt(0.5F * fall / width));
-        return step.fuel.mixing * uneven / metal::max(turning, stillest);
+        const float turning = metal::max3(numbers.fluid.diffusivity / (width * width), strained_turn * flow.strain(place), metal::sqrt(0.5F * fall / width));
+        return numbers.fuel.mixing * uneven / metal::max(turning, stillest);
     }
 };
 
@@ -223,7 +227,7 @@ struct Standing {
     const Grid_field earlier [[texture(9)]],
     const Grid_field velocity [[texture(10)]],
     constant simulation_fluid_step& step [[buffer(0)]],
-    const device simulation_fluid_source* sources [[buffer(1)]]) {
+    const device uchar* const rows [[buffer(1)]]) {
     const uint3 index = grid_index();
     const Grid fine = Grid::of(step.domain, matter);
     const Gas gas = gas_of(step);
@@ -234,23 +238,20 @@ struct Standing {
     const Standing standing{fine, gas, matter, {color, age}, faces, earlier, step.rebased};
     const Stained stood = standing(cell);
     const Matter before = stood.matter;
-    const simulation_matter_rates fading = step.fluid.fading;
+    const simulation_fluid_numbers numbers = numbers_at(step, rows, fine, point, matter_followed != 0U);
+    const simulation_matter_rates fading = numbers.fluid.fading;
     const Matter faded = Matter::of(before.lanes() * metal::exp(-interval * float4(fading.temperature, fading.fuel, fading.smoke, fading.products)));
     const float4 worn = metal::exp(-interval * fading.smoke) * stood.stain;
-    const Stained given = fold(Steps<simulation_most_sources>(step.sources),
-        Stained{faded, float4(metal::mix(worn.rgb, float3(faded.smoke), -expm1(-interval * fading.color)), worn.a)},
-        [&](const uint at, const Stained held) {
-            const simulation_fluid_source source = sources[at];
-            const float active = active_time(source, step.time, interval);
-            const float share = supplied(source, fine, point, step.time, active);
-            return share > 0.0F ? fed(source, held, gas, point, share, active) : held;
-        });
+    const Stained left{faded, float4(metal::mix(worn.rgb, float3(faded.smoke), -expm1(-interval * fading.color)), worn.a)};
+    const Stained given = fold_feeds(
+        step, rows, fine, point, matter_followed != 0U, left, [&](const simulation_fluid_feed feed, const float share, const Stained held) { return fed(feed.source, held, gas, share, feed.active); });
     const float3 skin = metal::is_null_texture(skins) ? float3(0.0F) : skins.sample(grid_linear, across).xyz;
     const float touched = -expm1(-skin.z * interval);
-    const Matter warmed = with<&Matter::excess>(given.matter, metal::mix(given.matter.excess, safe_div(skin.x, skin.y), touched));
-    const bool feeds = step.fuel.rate > 0.0F && warmed.fuel > 0.0F;
-    const float delay = feeds && step.fuel.mixing > 0.0F ? standing.delayed(step, Moment::of(step, velocity, velocity, faces).flow, cell, warmed) : 0.0F;
-    const Burning fire = step.fuel.rate > 0.0F ? burned(step.fuel, gas, warmed, interval, delay) : Burning{warmed, 0.0F, 0.0F};
+    const Matter warmed = with<&Matter::excess>(given.matter, metal::mix(given.matter.excess, safe_div(skin.x, skin.y) - step.air.temperature, touched));
+    const simulation_fuel fuel = numbers.fuel;
+    const bool waits = fuel.rate > 0.0F && fuel.mixing > 0.0F && warmed.fuel > 0.0F;
+    const float delay = waits ? standing.delayed(numbers, Moment::of(step, velocity, velocity, faces).flow, cell, warmed) : 0.0F;
+    const Burning fire = fuel.rate > 0.0F ? burned(fuel, gas, warmed, interval, delay) : Burning{warmed, 0.0F, 0.0F};
     const float swelling = float(half(gas.volume(fire.matter) / gas.volume(before) - 1.0F));
     const float thinned = 1.0F / (1.0F + swelling);
     const float smoke = fire.matter.smoke * thinned;
@@ -314,9 +315,9 @@ struct Standing {
                     const int3 near = fine.around(donor + offset);
                     return fine.holds(near) && transport.opened(near) ? loaded(uint3(near)) : held;
                 };
-                return held.bent(beside(-axis_unit(axis)), beside(axis_unit(axis)), direction * 0.5F * step.fluid.sharpness * (1.0F - share));
+                return held.bent(beside(-axis_unit(axis)), beside(axis_unit(axis)), direction * 0.5F * step.numbers.fluid.sharpness * (1.0F - share));
             };
-            const bool sharp = advection > 0.0F && step.fluid.sharpness > 0.0F && share < 1.0F;
+            const bool sharp = advection > 0.0F && step.numbers.fluid.sharpness > 0.0F && share < 1.0F;
             return (sharp ? sharpened() : held).scaled(advection).joined(held.scaled(spread)).scaled(1.0F / metal::max(1.0F, share));
         };
         return advection + spread > 0.0F && fine.holds(donor) ? outgoing() : Load{float4(0.0F), float4(0.0F), advection + spread};

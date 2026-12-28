@@ -219,7 +219,7 @@ inline auto material_heap::model(const Heap_reach reach) const -> Boolean_model 
 inline auto material_heap::unseen(const Surface_location at, const Heap_reach reach) const -> float {
     const Boolean_model wanted = model(reach);
     const Boolean_model drawn = wanted.within(blades > 1U ? boolean_layer_visits : boolean_visits, at);
-    return share > 0.0F ? share * clustering.content(at, branch(seed, 1U)).value * (1.0F - reach.seen(at) * safe_div(drawn.share, wanted.share)) : 0.0F;
+    return share > 0.0F ? share * clustering.crowd(at, branch(seed, 1U)).content.value * (1.0F - reach.seen(at) * safe_div(drawn.share, wanted.share)) : 0.0F;
 }
 
 inline auto material_heap::typical(const Heap_reach reach, const uint kind) const -> Heaped {
@@ -293,7 +293,7 @@ inline auto material_heap::laid(const Heap heap, const Surface_location at, cons
                 const float kept = metal::saturate(guided(stature, middle, breadth, 1.0F));
                 return kept <= 0.0F ? held : sprung ? rooted(held, offset, way, kept, words) : loose(held, offset, way, kept * breadth / reach.length, words);
             };
-            return plant.draw.y < clustering.accepted(float3(middle, 0.0F), breadth, branch(seed, 1U)) ? standing() : held;
+            return plant.draw.y < clustering.accepted(at.shifted(float3(middle - at.point.xy, 0.0F)).widened(0.0F), breadth, branch(seed, 1U)) ? standing() : held;
         };
         return heap.joined(boolean_fold<2>(law, at, seed, Heap{}, placed, [](const Heap held, const Heap drawn, const Boolean_level) { return held.joined(drawn); }));
     };

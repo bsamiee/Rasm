@@ -53,12 +53,27 @@ public sealed class Linetypes : CurrentTable<Linetype> {
 
     protected override bool Activate(RhinoDoc doc, int index) => doc.Linetypes.SetCurrentLinetypeIndex(index, quiet: true);
 
-    protected override Option<Func<RhinoDoc, int>> Unused => Some<Func<RhinoDoc, int>>(static doc => doc.Linetypes.PurgeUnused());
-
     protected internal override Func<Linetype, bool> InUse(RhinoDoc doc) {
-        Func<Linetype, bool> styled = SectionStyles.Uses<Linetype>(doc, static style => style.BoundaryLinetypeIndex);
-        return row => row.InUse || row.Index == doc.Linetypes.CurrentLinetypeIndex || styled(row);
+        Lazy<HashSet<int>> used = new(() => UnusedRows.Used(doc, ModelComponentType.LinePattern));
+        return row => row.InUse || row.Index == doc.Linetypes.CurrentLinetypeIndex || used.Value.Contains(row.Index);
     }
+
+    // --- [CONTENT]
+
+    protected override Seq<(Func<Linetype, object?> Read, Func<Linetype, Step<Linetype>> Take)> Contents => [
+        (static row => Segments(row), static prior => SetPattern(Pattern(prior))),
+        (static row => Taper(row), static prior => SetTaper(Taper(prior))),
+        (static row => row.HasShapes ? WithShapes(row, static rows => rows.Map(static shape => (shape.LocalOffset, ComponentContent.Hash(shape.Geometry))).Strict(), static _ => []) : [],
+            static prior => Step.Write<Linetype>(row => (prior.HasShapes ? Shapes(prior) : IO.pure(Seq<LinetypeShape>())).Bind(shapes => IO.lift(() => {
+                row.RemoveAllShapes();
+                return Calls.Each(shapes, (shape, at) => Fault.Unless(shape.Geometry switch {
+                    Curve curve => row.AddShape(curve, shape.LocalOffset),
+                    TextEntity text => row.AddShape(text, shape.LocalOffset),
+                    _ => false,
+                }, RhinoReason.Declined, shape.Geometry.ObjectType, at));
+            })).Map(unit).Bracket())),
+        Texts(static row => row.GetUserStrings(), static row => row),
+    ];
 
     // --- [PATTERN]
 
@@ -66,26 +81,8 @@ public sealed class Linetypes : CurrentTable<Linetype> {
 
     public static Step<Linetype> SetPattern(Seq<UnitsNet.Length> pattern) {
         Seq<double> segments = pattern.Map(static length => length.Millimeters.ToDouble()).Strict();
-        return Step.Of<Linetype>(row => !segments.IsEmpty && row.SetSegments(segments)) with { Holds = Some<Func<Linetype, bool>>(row => Segments(row) == segments) };
+        return Step.Of<Linetype>(row => segments.IsEmpty ? row.ClearPattern() : row.SetSegments(segments)) with { Holds = Some<Func<Linetype, bool>>(row => Segments(row) == segments) };
     }
-
-    public static Step<Linetype> ClearPattern()
-        => Step.Of<Linetype>(static row => row.ClearPattern()) with { Holds = Some<Func<Linetype, bool>>(static row => row.SegmentCount is 0) };
-
-    public static Step<Linetype> SetAlwaysModelDistances(bool value)
-        => Step.Set<Linetype, bool>(static row => row.AlwaysModelDistances, static (row, held) => row.AlwaysModelDistances = held, value);
-
-    public static Step<Linetype> SetLineJoinStyle(LineJoinStyle join)
-        => Step.Write<Linetype>(row => IO.lift(() => Conversions.Known(join).Map(valid => {
-            row.LineJoinStyle = valid;
-            return unit;
-        }))) with { Holds = Some<Func<Linetype, bool>>(row => row.LineJoinStyle == join) };
-
-    public static Step<Linetype> SetWidthUnits(UnitSystem units)
-        => Step.Write<Linetype>(row => IO.lift(() => Conversions.Known(units).Map(valid => {
-            row.WidthUnits = valid;
-            return unit;
-        }))) with { Holds = Some<Func<Linetype, bool>>(row => row.WidthUnits == units) };
 
     public static IO<Seq<UnitsNet.Length>> Parse(string text, LengthUnit unit)
         => IO.lift(Millimeters(unit)).Bind(metric => use(Calls.Of(() => Linetype.CreateFromPatternString(text, metric)))).Map(Pattern).Bracket();
@@ -106,37 +103,25 @@ public sealed class Linetypes : CurrentTable<Linetype> {
 
     // --- [TAPER]
 
-    public static Step<Linetype> SetTaper(double startWidth, Option<Point2d> waist, double endWidth) {
-        Seq<Point2d> points = [new Point2d(0d, startWidth), .. waist.ToSeq(), new Point2d(1d, endWidth)];
-        return Step.Of<Linetype>(row => {
-            row.SetTaper(startWidth, waist.IfNone(Point2d.Unset), endWidth);
-            return Held(row);
-        }) with { Holds = Some(Held) };
-
-        bool Held(Linetype row) => toSeq(row.GetTaperPoints()) == points;
-    }
-
     public static unsafe Step<Linetype> SetTaper(Seq<Point2d> points) {
         Seq<Point2d> ordered = points.Strict();
-        return Step.Write<Linetype>(row => Native.Available
-            ? IO.lift(() => Native.Pinned(ordered.Map(static pt => new rhino_point2d { x = pt.X, y = pt.Y }), pinned =>
-                Native.Value<byte>(ordered.Count, _ => DocumentNative.rhino_linetype_taper_set((void*)Native.NonConstPointer(row), pinned, (nuint)ordered.Count), row))).Map(unit)
-            : ordered.Count switch {
-                0 => IO.lift(row.RemoveTaper),
-                2 when ordered[0].X is 0d && ordered[1].X is 1d => IO.lift(() => {
-                    row.SetTaper(ordered[0].Y, ordered[1].Y);
-                    return Fault.Unless(toSeq(row.GetTaperPoints()) == ordered, RhinoReason.Declined, ordered);
-                }),
-                3 when ordered[0].X is 0d && ordered[2].X is 1d => IO.lift(() => {
-                    row.SetTaper(ordered[0].Y, ordered[1], ordered[2].Y);
-                    return Fault.Unless(toSeq(row.GetTaperPoints()) == ordered, RhinoReason.Declined, ordered);
-                }),
-                _ => IO.fail<Unit>(Native.Unavailable),
-            }) with { Holds = Some<Func<Linetype, bool>>(row => toSeq(row.GetTaperPoints()) == ordered) };
+        return Step.Write<Linetype>(row => (ordered.Count, Native.Available) switch {
+            (0, _) => IO.lift(row.RemoveTaper),
+            (_, true) => IO.lift(() => Native.Pinned(ordered.Map(static pt => new rhino_point2d { x = pt.X, y = pt.Y }), pinned =>
+                Native.Value<byte>(ordered.Count, _ => DocumentNative.rhino_linetype_taper_set((void*)Native.NonConstPointer(row), pinned, (nuint)ordered.Count), row))).Map(unit),
+            (2, false) when ordered[0].X is 0d && ordered[1].X is 1d => Managed(row, () => row.SetTaper(ordered[0].Y, ordered[1].Y)),
+            (3, false) when ordered[0].X is 0d && ordered[2].X is 1d => Managed(row, () => row.SetTaper(ordered[0].Y, ordered[1], ordered[2].Y)),
+            (_, false) => IO.fail<Unit>(Native.Unavailable),
+        }) with { Holds = Some<Func<Linetype, bool>>(row => Taper(row) == ordered) };
+
+        IO<Unit> Managed(Linetype row, Action write)
+            => IO.lift(() => {
+                write();
+                return Fault.Unless(Taper(row) == ordered, RhinoReason.Declined, ordered);
+            });
     }
 
-    public static Step<Linetype> RemoveTaper()
-        => Step.Write<Linetype>(static row => IO.lift(row.RemoveTaper)) with { Holds = Some<Func<Linetype, bool>>(static row => row.GetTaperPoints().Length is 0) };
+    private static Seq<Point2d> Taper(Linetype linetype) => toSeq(linetype.GetTaperPoints()).Strict();
 
     // --- [SHAPES]
 
@@ -148,7 +133,7 @@ public sealed class Linetypes : CurrentTable<Linetype> {
             ? Native.GeometryRows<rhino_linetype_shape, LinetypeShape>(
                     linetype.Name,
                     (row, geometry) => Conversions.Required(geometry, subject: linetype.Name).Map(held => new LinetypeShape(held, row.local_offset)),
-                    rows => DocumentNative.rhino_linetype_shapes_read_owned((void*)Native.ConstPointer(linetype), *rows),
+                    rows => DocumentNative.rhino_linetype_shapes_read((void*)Native.ConstPointer(linetype), *rows),
                     linetype)
             : Native.Unavailable;
 
@@ -163,13 +148,17 @@ public sealed class Linetypes : CurrentTable<Linetype> {
         => StyleSets.Sized(style.Cap.Map(butt: $"ISO 128 {style.Type.Key}", round: $"ISO 128 {style.Type.Key} Round"), style.Width);
 
     public static RowSpec<Linetype> Standard(StrokeStyle style)
-        => new(Name(style), [SetPattern(toSeq(style.Pattern)), Step.Write<Linetype>(row => IO.lift(() => {
-            (row.Width, row.WidthUnits, row.LineCapStyle) =
-                (style.Width.Width.Millimeters.ToDouble(), UnitSystem.Millimeters, style.Cap.Map(butt: LineCapStyle.Flat, round: LineCapStyle.Round));
-            row.RemoveTaper();
-            row.RemoveAllShapes();
-            row.DeleteAllUserStrings();
-        }))]);
+        => new(Name(style), [
+            SetPattern(toSeq(style.Pattern)),
+            Step.Set(static (Linetype row) => row.Width, style.Width.Width.Millimeters.ToDouble()),
+            Step.Set(static (Linetype row) => row.WidthUnits, UnitSystem.Millimeters),
+            Step.Set(static (Linetype row) => row.LineCapStyle, style.Cap.Map(butt: LineCapStyle.Flat, round: LineCapStyle.Round)),
+            SetTaper([]),
+            Step.Write<Linetype>(static row => IO.lift(() => {
+                row.RemoveAllShapes();
+                row.DeleteAllUserStrings();
+            })),
+        ]);
 
     // --- [TABLES]
 
@@ -190,18 +179,25 @@ public sealed class Linetypes : CurrentTable<Linetype> {
             return Conversions.Required(current).Map(held => new LinetypeTableState(held, source, doc.Linetypes.LinetypeScale));
         }).OnMainThread;
 
-    public static IO<Unit> WriteTable(RhinoDoc doc, LinetypeTableState state)
-        => Commits.Write(doc,
+    public static IO<Unit> WriteTable(RhinoDoc doc, LinetypeTableState state) {
+        IO<(ObjectLinetypeSource Source, double Scale)> held = IO.lift(() => (doc.Linetypes.CurrentLinetypeSource, doc.Linetypes.LinetypeScale));
+        return Commits.Write(doc,
             from source in IO.lift(Conversions.Known(state.CurrentLinetypeSource))
             from scale in IO.lift(Fault.Unless(state.LinetypeScale is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, state.LinetypeScale))
+            from prior in held
             from current in state.Current switch {
                 BuiltInLinetype pattern when pattern == BuiltInLinetype.ByLayer => IO.lift(Fault.Unless(source is ObjectLinetypeSource.LinetypeFromLayer, RhinoReason.Declined, state)),
                 BuiltInLinetype pattern when pattern == BuiltInLinetype.ByParent => IO.lift(Fault.Unless(source is ObjectLinetypeSource.LinetypeFromParent, RhinoReason.Declined, state)),
                 Linetype custom => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, custom.Name)),
                 BuiltInLinetype or ComponentRef<Linetype> => state.Current.Resolve(doc).Bind(index => Table.MakeCurrent(doc, index)),
             }
-            from written in IO.lift(() => { (doc.Linetypes.CurrentLinetypeSource, doc.Linetypes.LinetypeScale) = (source, state.LinetypeScale); })
+            from written in EditTransaction.Run(edit => edit.Apply(
+                Set((source, state.LinetypeScale)), _ => when(held.Map(settings => settings == (source, state.LinetypeScale)), Set(prior)).As()))
             select written);
+
+        IO<Unit> Set((ObjectLinetypeSource Source, double Scale) settings)
+            => IO.lift(() => { (doc.Linetypes.CurrentLinetypeSource, doc.Linetypes.LinetypeScale) = settings; });
+    }
 
     // --- [PREVIEW]
 

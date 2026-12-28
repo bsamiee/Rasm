@@ -54,6 +54,7 @@ struct Color_reading {
         case imaging_reading_measures:
         case imaging_reading_difference:
         case imaging_reading_slope:
+        case imaging_reading_errors:
             return scaled(held);
         case imaging_reading_turns:
             return scaled(float4(metal::cospi(2.0F * held.x), metal::sinpi(2.0F * held.x), held.zw));
@@ -93,7 +94,9 @@ struct Measured_picture {
     auto difference(const float3 color, const uint2 at) const -> float4 {
         const float4 reference = metal::all(at < texture_extent(other)) ? straight(other.read(at)) : float4(0.0F);
         const float3 error = metal::abs(color - reference.rgb);
-        return present(float4(channel_range(error).y, error.r + error.g + error.b, metal::length_squared(error), metal::length_squared(reference.rgb)), reference.a > 0.0F);
+        const float amount = channel_range(metal::max(metal::abs(color), metal::abs(reference.rgb))).y;
+        const float4 joined(channel_range(error).y, error.r + error.g + error.b, metal::length_squared(error), metal::length_squared(reference.rgb));
+        return present(settings.reading == imaging_reading_errors ? float4(error, amount) : joined, reference.a > 0.0F);
     }
 
     auto slope(const uint2 at) const -> float4 {
@@ -114,6 +117,7 @@ struct Measured_picture {
         case imaging_reading_clipping:
             return reading(color);
         case imaging_reading_difference:
+        case imaging_reading_errors:
             return reading.scaled(difference(color.rgb, at));
         case imaging_reading_slope:
             return reading.scaled(slope(at));

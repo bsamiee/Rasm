@@ -21,7 +21,9 @@ public sealed class GroupsTests {
                 from locked in Calls.Accepted(() => doc.Objects.Lock(shared, ignoreLayerMode: true))
                 let spec = new GroupSpec("Frame", new ObjectTarget.Ids([added, first]))
                 from changes in Groups.Reconcile(doc, [spec])
+                from repeated in Groups.Plan(doc, [spec])
                 from observed in IO.lift(() => {
+                    Assert.Empty(repeated);
                     Assert.Equal(toHashSet(Seq(first, added)), toHashSet(doc.Groups.GroupMembers(frame).Select(static obj => obj.Id)));
                     Assert.Equal(shared, Assert.Single(doc.Groups.GroupMembers(survey)).Id);
                     Assert.True(Assert.IsType<PointObject>(doc.Objects.FindId(shared)).IsLocked);

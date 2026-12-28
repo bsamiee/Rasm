@@ -9,6 +9,7 @@
 #include "liquids.h"
 #include "soiling.h"
 #include "stains.h"
+#include "vines.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -33,3 +34,4 @@ MATERIAL_STAGE(material_leaks);
 MATERIAL_STAGE(material_liquid);
 MATERIAL_STAGE(material_condensation);
 MATERIAL_STAGE(material_stain);
+MATERIAL_STAGE(material_vines);

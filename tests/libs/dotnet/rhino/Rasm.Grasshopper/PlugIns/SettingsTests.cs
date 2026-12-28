@@ -1,6 +1,5 @@
 using Grasshopper2;
 using Rasm.Grasshopper.Documents;
-using Rasm.Grasshopper.PlugIns;
 using Rasm.RhinoCommon.Documents;
 using Xunit;
 

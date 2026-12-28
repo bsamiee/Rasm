@@ -72,7 +72,7 @@ public sealed class FieldTextTests(Fixtures fixtures) {
             from note in FieldText.Follow(doc, "wall-material", held => Optional(held.Layers.FindId(wall)).Map(static layer => layer.Name))
             let read = MainLoop.Turn >> FieldText.Format(doc, note)
             from first in read
-            from renamed in Layers.Table.Put(doc, wall, [Step.Set<Layer, string>(static layer => layer.Name, static (layer, name) => layer.Name = name, "Stone")])
+            from renamed in Layers.Table.Put(doc, wall, [Step.Set(static (Layer layer) => layer.Name, "Stone")])
             from second in read
             from undone in IO.lift(() => Assert.True(doc.Undo()))
             from third in read

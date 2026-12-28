@@ -20,7 +20,6 @@
         },
         "cellulose_sponge": { "size": 0.0045, "least": 0.3, "share": 0.6, "generations": 3, "ratio": 0.2, "falloff": 1.5, "depth": 2.2, "cut": 0.6, "opening": 0.35, "window": 0.3, "film": 0.2, "stretch": 4.0, "irregularity": 0.2, "turn": 1.3, "swirl": 0.04, "glow": 1.6, "seed": 2 },
         "closed_cell_rubber": { "size": 0.0006, "least": 0.4, "share": 2.0, "generations": 2, "ratio": 0.5, "falloff": 1.0, "depth": 0.9, "cut": 0.5, "stretch": 1.3, "irregularity": 0.08, "skin": 0.35, "glow": 0.6, "seed": 6 },
-        "closed_cell_metal": { "size": 0.006, "least": 0.5, "share": 4.0, "generations": 4, "ratio": 0.6, "falloff": 1.0, "depth": 0.8, "cut": 0.35, "stretch": 1.3, "irregularity": 0.2, "swirl": 0.03, "glow": 1.4, "seed": 4 },
-        "bead_voids": { "source": "Gaps between pressed beads 0.84 mm on average, Materials 12(12) 1944", "size": 0.0014, "least": 0.3, "share": 0.03, "generations": 1, "ratio": 0.5, "falloff": 1.0, "depth": 1.4, "cut": 0.7, "stretch": 2.0, "irregularity": 0.2, "swirl": 0.01, "seed": 3 }
+        "closed_cell_metal": { "size": 0.006, "least": 0.5, "share": 4.0, "generations": 4, "ratio": 0.6, "falloff": 1.0, "depth": 0.8, "cut": 0.35, "stretch": 1.3, "irregularity": 0.2, "swirl": 0.03, "glow": 1.4, "seed": 4 }
     }
 }

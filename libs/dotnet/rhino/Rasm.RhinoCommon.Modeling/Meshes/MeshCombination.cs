@@ -37,7 +37,7 @@ public closed record MeshCombination : IOperation<Seq<Mesh>, Shapes<Mesh>> {
                     rhino_color[] colors = [.. missing.IfNone([]).Map(Native.Argb)];
                     fixed (nint* first = inputs)
                     fixed (rhino_color* defaults = colors)
-                        return ModelingNative.rhino_meshes_join((void**)first, (nuint)inputs.Length, defaults, (nuint)colors.Length, (void**)made);
+                        return ModelingNative.rhino_meshes_join((ON_Geometry**)first, (nuint)inputs.Length, defaults, (nuint)colors.Length, (ON_Geometry**)made);
                 }, meshes))
                 : Scopes.Transfer(static () => new Mesh(), joined => IO.lift(() => joined.Append(meshes)).Bind(_ => Calls.Of(() => joined))))
                 .Map(joined => new Shapes<Mesh>(joined) { Sources = [indices] }),

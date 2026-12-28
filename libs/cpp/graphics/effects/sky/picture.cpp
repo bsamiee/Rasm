@@ -24,6 +24,7 @@
 #include "graphics/effects/particles/sprites.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/light/sources.h"
@@ -128,8 +129,7 @@ auto source_of(const effect_sky_body& body) -> effect_sky_source {
         .irradiance = each_wavelength(std::multiplies{}, daylit_air.irradiance, shading_air_shares(body.light)),
         .limb = body.limb,
         .lit = body.lit,
-        .north = body.north,
-        .face = body.face
+        .north = body.north
     };
 }
 
@@ -176,8 +176,9 @@ auto altitude_of(const effect_sky_scene& scene) -> float { return std::max(eye(s
 
 auto sight_of(const effect_sky_scene& scene, const effect_sky_medium& medium) -> effect_sky_sight {
     effect_sky_sight sight{.count = scene.count, .glow_count = scene.town_count, .samples = scene.samples, .altitude = altitude_of(scene), .exposure = scene.exposure};
-    auto sources = bodies(scene) | std::views::transform([&](const effect_sky_body& body) {
-        auto source = source_of(body);
+    auto sources = std::views::indices(scene.count) | std::views::transform([&](std::uint32_t index) {
+        auto source = source_of(bodies(scene)[index]);
+        source.body = index;
         source.share = summed(arriving(medium, source, double{sight.altitude}));
         return source;
     }) | std::ranges::to<std::vector>();
@@ -194,17 +195,7 @@ auto sight_of(const effect_sky_scene& scene, const effect_sky_medium& medium) ->
 }
 
 auto lens_of(const effect_sky_scene& scene, const scheduling_request& request) -> effect_sky_lens {
-    const auto& lens = scene.view.camera.lens;
-    const bool whole = scene.part.z <= 0.0F || scene.part.w <= 0.0F;
-    const packed_float2 size{whole ? static_cast<float>(lens.width) : scene.part.z, whole ? static_cast<float>(lens.height) : scene.part.w};
-    effect_sky_lens placed{
-        .view = scene.view,
-        .corner = {whole ? 0.0F : scene.part.x, whole ? 0.0F : scene.part.y},
-        .pitch = {size.x / static_cast<float>(request.width), size.y / static_cast<float>(request.height)},
-        .encoding = scene.encoding,
-        .most = scene.most,
-        .discs = scene.discs
-    };
+    effect_sky_lens placed{.view = shading_camera_part(scene.view, {}, request.width, request.height), .encoding = scene.encoding, .most = scene.most, .discs = scene.discs};
     placed.view.camera.view_to_world.rows[3] = {0.0F, eye(scene).y, 0.0F, 1.0F};
     return placed;
 }
@@ -212,12 +203,7 @@ auto lens_of(const effect_sky_scene& scene, const scheduling_request& request) -
 // --- [CLOUDS]
 
 auto clouds_of(const effect_sky_scene& scene, const effect_sky_medium& medium, const effect_sky_sight& sight, const effect_sky_lens& lens) -> Cloud_sky {
-    return {
-        .clouds = scene.clouds != nullptr ? *scene.clouds : effect_cloud_drawing{},
-        .frame = {.view = lens.view, .corner = lens.corner, .pitch = lens.pitch, .time = scene.time, .ground = medium.radius},
-        .medium = medium,
-        .sight = sight
-    };
+    return {.clouds = scene.clouds != nullptr ? *scene.clouds : effect_cloud_drawing{}, .lens = lens, .eye = {eye(scene).x, eye(scene).z}, .time = scene.time, .medium = medium, .sight = sight};
 }
 
 // --- [NIGHT]
@@ -375,7 +361,9 @@ auto planned(const effect_sky_scene& scene, const Cloud_sky& above, const schedu
     const auto night = dark ? *scene.night : effect_sky_night{};
     const bool starred = dark && star_count(plan, night) > 0U;
     const bool bare = scene.air.count == 0U && scene.count == 0U && scene.town_count == 0U && !dark && !plan.holds(effect_sky_role_aurora);
-    const Stage open{.function = "effect_sky", .reads = {.resources = {depths, cover, light_of(plan, medium, sight), plan.supplied(effect_sky_role_aurora)}, .records = {matter, seen, Record{night}}}};
+    std::vector shining{depths, cover, light_of(plan, medium, sight), plan.supplied(effect_sky_role_aurora), plan.supplied(effect_sky_role_galaxy)};
+    shining.append_range(std::views::indices(std::uint32_t{effect_sky_most_bodies}) | std::views::transform([&](std::uint32_t body) { return plan.supplied(effect_sky_role_faces + body); }));
+    const Stage open{.function = "effect_sky", .reads = {.resources = shining, .records = {matter, seen, Record{night}}}};
     const auto clear = [&] {
         const auto target = starred ? plan.picture(read ? scheduling_format_rgba32_float : scheduling_format_rgba16_float)
                                     : as_role(effect_sky_role_sky, plan.picture(read ? scheduling_format_any : scheduling_format_rgba16_float));
@@ -385,10 +373,12 @@ auto planned(const effect_sky_scene& scene, const Cloud_sky& above, const schedu
     const auto sky = given ? plan.supplied(effect_sky_role_sky) : bare ? Resource::none : behind();
 
     const auto roles = Cloud_roles::from(effect_sky_role_clouds);
-    const auto clouds = drawn(plan, above, roles, 0U, {.depths = depths, .scattering = scattering, .surfaces = depth}, request);
+    const auto shadows = shaded(plan, above, roles);
+    const auto clouds = drawn(plan, above, roles, shadows, 0U, {.depths = depths, .scattering = scattering, .surfaces = depth}, request);
     std::vector lighting{depth, depths, scattering};
-    lighting.append_range(shaded(plan, above, roles));
-    lighting.resize(3U + effect_cloud_most_shades, Resource::none);
+    lighting.append_range(shadows.volumes);
+    std::vector stated{matter, seen, Record{layer}};
+    stated.append_range(shadows.records);
     const bool airy = !bare && standing != Resource::none && depth != Resource::none && plan.wants(effect_sky_role_picture);
     const auto output = [&](effect_sky_role role, scheduling_format format, bool joins) { return joins || plan.wants(role) ? as_role(role, plan.picture(format)) : scheduling_resource{}; };
     const auto air = plan.run(whole("effect_air", scene.samples * std::max(scene.count, 1U)),
@@ -398,7 +388,7 @@ auto planned(const effect_sky_scene& scene, const Cloud_sky& above, const schedu
             output(effect_sky_role_distances, scheduling_format_rg32_float, false),
             output(effect_sky_role_sunlight, scheduling_format_rgba16_float, false)
         },
-        {.resources = lighting, .records = {matter, seen, Record{layer}, Record{above.clouds.march}, Record{above.decks()}}});
+        {.resources = lighting, .records = stated});
 
     const auto painted = fogs(scene);
     const bool layered = clouds != Resource::none || (standing != Resource::none && sky != Resource::none);
@@ -422,7 +412,7 @@ auto planned(const effect_sky_scene& scene, const scheduling_request& request) -
             return clouds_of(scene, medium, sight_of(scene, medium), lens_of(scene, request));
         })
         .and_then([&](const Cloud_sky& above) {
-            const auto accepted = scene.clouds != nullptr ? drawable(above) : std::expected<void, scheduling_refusal>{};
+            const auto accepted = scene.clouds != nullptr ? drawable(above, Cloud_roles::from(effect_sky_role_clouds), request) : std::expected<void, scheduling_refusal>{};
             return accepted.transform([&] { return planned(scene, above, request); });
         });
 }

@@ -7,8 +7,7 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
-#include "inset_uniforms.hpp"
-#include "rhino/widgets/primitives/surface_vertices.hpp"
+#include "rhino/widgets/drawing/uniforms.hpp"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

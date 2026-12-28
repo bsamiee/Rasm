@@ -38,7 +38,7 @@ from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.render.capture.frames import CompletedRender, Consume, picture_hash
-from rasm.render.capture.results import RENDER_ORIGINS, ResultRead
+from rasm.render.capture.results import Queued, RENDER_ORIGINS, ResultRead
 from rasm.render.capture.slots import held_renders, holds_picture, RENDER_SLOTS, shown_render, shown_slot
 from rasm.render.execution.slots import RENDER_HISTORY
 from rasm.render.previews.pending import PreviewJob, PreviewPriority
@@ -72,7 +72,7 @@ class RenderHistory:
         return self._items.setdefault(key, len(self._items) + 1)
 
     def origin(self, scene: bpy.types.Scene, /) -> RenderOrigin:
-        """Returns what a render finishing now would state, which also names the scene to `StoredRenders.latest`."""
+        """Returns the scene, camera and moment of a render finishing now, which also names the scene to `StoredRenders.latest`."""
         camera = scene.camera
         return RenderOrigin(
             moment=datetime.datetime.now(datetime.UTC),
@@ -95,6 +95,7 @@ class RenderHistory:
                 scene_name=render.origin.scene_name,
                 camera_name=render.origin.camera_name,
                 engine=render.origin.engine,
+                version=render.origin.version,
                 codes=Ok(files.codes.to_optional()),
             )
             self._opened[render.key] = current, render, frame
@@ -191,6 +192,7 @@ class RenderHistory:
                 scene_name=completed.scene_name,
                 camera_name=completed.camera_name,
                 engine=completed.engine,
+                version=completed.version,
             )
             raw, spec = completed.raw.to_optional(), next(iter(file.parts.values()))
             made = origin.blend_file or origin.session, origin.scene_name, origin.camera_name, tuple(layer.name for layer in file.layers)
@@ -274,7 +276,7 @@ def _history(addon: Addon, /) -> Generator[RenderHistory]:
     with ExitStack() as scope:
         changed = scope.enter_context(addon.scheduler.deferred(released, captured=lambda _gone: None))
         history = RenderHistory(addon=addon, stored=StoredRenders(folder=addon.folder / "history", log=addon.log, changed=changed))
-        scope.enter_context(ResultRead(capture=history.prepare, codes=True).declarations(addon))
+        scope.enter_context(ResultRead(capture=history.prepare, codes=True, queued=Queued.STILLS).declarations(addon))
         scope.enter_context(PreviewFeed(feed=history.pictures).declarations(addon))
         yield history
 

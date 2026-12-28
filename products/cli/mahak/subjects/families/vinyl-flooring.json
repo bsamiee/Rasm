@@ -6,15 +6,16 @@
         "formed": [
             { "stage": "material_compound", "base": "epdm_red", "body": { "color": [0.319, 0.195, 0.099], "roughness": 0.5 }, "haze": 0.5, "haze_spread": 0.35 },
             {
-                "stage": "material_granules",
-                "base": "sports_floor",
-                "bed": { "steepness": 0.02, "lines": { "aperture": 0.0002 } },
-                "kinds": [
-                    { "color": [0.36, 0.23, 0.12], "share": 0.3 },
-                    { "color": [0.27, 0.16, 0.08], "share": 0.3 },
-                    { "color": [0.2, 0.115, 0.055], "share": 0.06 }
-                ],
-                "shade": 0.06
+                "stage": "material_mix",
+                "base": "shredded_bottles",
+                "aggregate": {
+                    "parts": [
+                        { "kind": { "variety": 0.06 }, "share": 0.34 },
+                        { "name": "tan", "kind": { "body": { "color": [0.36, 0.23, 0.12] }, "variety": 0.06 }, "share": 0.3 },
+                        { "name": "brown", "kind": { "body": { "color": [0.27, 0.16, 0.08] }, "variety": 0.06 }, "share": 0.3 },
+                        { "name": "dark", "kind": { "body": { "color": [0.2, 0.115, 0.055] }, "variety": 0.06 }, "share": 0.06 }
+                    ]
+                }
             },
             { "stage": "material_marks", "base": "vdi_24" },
             { "stage": "material_dust", "base": "household", "years": 0.031, "up": [0.0, 0.0, 1.0] }

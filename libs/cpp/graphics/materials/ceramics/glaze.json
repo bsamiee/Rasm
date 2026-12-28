@@ -25,9 +25,9 @@
             "share": 0.02
         },
         "manganese": {
-            "source": "Molar extinction in soda-lime glass, Thiemsorn et al. 2007, Bulletin of Materials Science 30:487. A twenty-fifth of the manganese taken as Mn3+, as XANES found in a purple glass of late antiquity, https://eprints.gla.ac.uk/318035/, the rest as Mn2+, which hardly absorbs",
-            "oxidized": [25220.0, 38300.0, 43492.0, 41548.0, 35704.0, 27916.0, 22072.0, 17852.0],
-            "share": 0.04
+            "source": "Molar extinction in soda-lime glass, Thiemsorn et al. 2007, Bulletin of Materials Science 30:487. Three twentieths of the manganese taken as Mn3+, which gives 2.8 percent in 0.2 mm the lightness of 14 violet haft rang tiles, https://sfera.unife.it/bitstream/11392/2389473/1/780.pdf. The rest is Mn2+, which hardly absorbs",
+            "oxidized": [94575.0, 143625.0, 163095.0, 155805.0, 133890.0, 104685.0, 82770.0, 66945.0],
+            "share": 0.028
         },
         "chromium": { "source": "Villain et al. 2007, https://arxiv.org/pdf/0705.3355", "oxidized": [182500.0, 179500.0, 125000.0, 66700.0, 54500.0, 81000.0, 113600.0, 132600.0], "reduced": [182500.0, 179500.0, 125000.0, 66700.0, 54500.0, 81000.0, 113600.0, 132600.0], "share": 0.01 },
         "nickel": {
@@ -38,16 +38,17 @@
         },
         "iron_in_lead": {
             "base": "iron",
-            "source": "Half to 4 percent of iron oxide is yellow in a lead glaze and 4 to 10 percent brown, and a honey glaze of 61 percent lead held 3.2 percent, https://www.mdpi.com/2571-9408/8/1/24. The bands are fitted to those colors, as no spectrum of iron in a lead glaze was found",
+            "source": "Bands fitted to the word honey for 4.7 percent of iron oxide in 0.2 to 0.5 mm of glaze with 46 percent lead, http://dspace.uevora.pt/rdpc/bitstream/10174/13806/1/3Hispano-Moresque%20ceramic%20tiles%20from%20the%20Monastery%20of%20Santa%20Clara-a-Velha.pdf. No spectrum of iron in a lead glaze was open",
             "oxidized": [220000.0, 160000.0, 100000.0, 62000.0, 40000.0, 27000.0, 20000.0, 14000.0],
-            "share": 0.032
+            "share": 0.047
         }
     },
     "metal_pigment": {
         "tin_oxide": { "source": "Mie scattering of spheres of 0.4 µm and index 2.03 in glass, fitted to 1 percent by weight", "color": [0.97, 0.97, 0.95], "scattering": 1297000.0, "index": 2.03, "grain": 0.4 },
         "zircon": { "source": "Mie scattering of spheres of 0.4 µm and index 1.95 in glass, fitted to 1 percent by weight", "color": [0.96, 0.96, 0.94], "scattering": 900000.0, "index": 1.95, "grain": 0.4 },
         "glaze_bubbles": { "source": "Mie scattering of bubbles of 50 µm in glass", "color": [1.0, 1.0, 1.0], "scattering": 6800.0, "index": 1.0, "grain": 50.0 },
-        "glaze_iron": { "color": [0.022, 0.0065, 0.004], "scattering": 1500.0 }
+        "glaze_iron": { "color": [0.022, 0.0065, 0.004], "scattering": 1500.0 },
+        "lead_tin_yellow": { "source": "Fitted to the median of 49 yellow haft rang tiles, https://sfera.unife.it/bitstream/11392/2389473/1/780.pdf", "color": [0.8, 0.58, 0.16], "scattering": 1000000.0 }
     },
     "material_spots": {
         "oil": { "color": [0.36, 0.33, 0.3], "dark": [0.36, 0.33, 0.3], "metalness": 0.55, "opacity": 0.85, "size": 0.0055, "share": 0.63, "relief": -0.015, "raggedness": 0.12, "grading": 0.25, "depth": 0.0009, "roughness": 0.28, "halvings": 3, "seed": 47 },
@@ -71,13 +72,13 @@
         },
         "celadon": {
             "base": "clear",
-            "source": "Plum-green Longquan glazes 1.04 to 1.10 mm thick, https://www.nature.com/articles/s40494-025-01630-0",
+            "source": "Yuan celadon of Longquan DYMLY-5, 989 µm of glaze with 1.51 percent iron, fitted to its color over a gray body, https://doi.org/10.3390/inorganics14060151",
             "melt": {
-                "pigments": { "dyes": [{ "base": "iron", "name": "iron", "share": 0.02 }], "colorants": [{ "name": "bubbles", "pigment": "glaze_bubbles", "share": 0.004 }] },
-                "film": { "thickness": 0.00104, "leveling": 0.012, "cling": 0.2, "batch": 0.1, "drainage": 0.0045, "gathering": 0.35, "roughness": 0.07 },
+                "pigments": { "dyes": [{ "base": "iron", "name": "iron", "share": 0.0151 }], "colorants": [{ "name": "bubbles", "pigment": "glaze_bubbles", "share": 0.004 }] },
+                "film": { "thickness": 0.00099, "leveling": 0.012, "cling": 0.2, "batch": 0.1, "drainage": 0.0045, "gathering": 0.35, "roughness": 0.07 },
                 "seed": 43
             },
-            "reduction": 0.55,
+            "reduction": 0.3,
             "stray": 0.1,
             "maturity": 1513.0,
             "pour": { "amplitude": 0.0001, "wavelength": 0.045 }
@@ -88,11 +89,11 @@
                 "pigments": { "dyes": { "iron": { "share": 0.009 } }, "colorants": { "bubbles": { "share": 0.03 } } },
                 "film": { "thickness": 0.0009, "cling": 0.3, "drainage": 0.003, "gathering": 0.25, "roughness": 0.09 },
                 "seed": 51,
-                "cracks": { "base": "crazed_glaze", "pattern": { "network": { "shortest": 0.7, "coarsening": 1.0 }, "filling": "crackle_stain" }, "depth": 0.0007, "loss": 0.0006 }
+                "cracks": { "base": "crazed_glaze", "pattern": { "network": { "shortest": 0.7, "coarsening": 1.0 }, "filling": "crackle_stain" }, "depth": 0.0007, "loss": 0.003, "spacing": 0.07 }
             },
-            "reduction": 0.4,
+            "reduction": 0.3,
             "pour": { "amplitude": 6e-5, "wavelength": 0.045 },
-            "source": "The thinner the glaze the closer the net, and a body that shrinks 36 to 65 parts in ten million a kelvin less than its glaze gives an even one, https://www.irsm.cas.cz/materialy/cs_content/2003/Plesingerova_CS_2003_0000.pdf. The years a stain takes are assumed",
+            "source": "Crazes 3 to 8 films apart, the brown ones 63 µm wide and the black ones, opened by dipping the hot pot, over 400 µm, https://ora.ox.ac.uk/objects/uuid:4147a86e-94d-44e3-9d39-03c89b300e47. The years a stain takes are assumed",
             "staining": [
                 [0.0, 0.0],
                 [2.0, 0.1],
@@ -154,9 +155,9 @@
         },
         "turquoise": {
             "base": "clear",
-            "source": "Persian and Central Asian tile glazes 0.1 to 0.5 mm thick with about 12 percent soda, https://www.mdpi.com/2075-163X/13/7/977",
+            "source": "Haft rang and Mughal tiles with 2.2 to 2.4 percent copper oxide in 0.1 to 0.55 mm of alkaline glaze, https://discovery.ucl.ac.uk/1436575/1/1-s2.0-S0305440314002283-main.pdf",
             "melt": {
-                "pigments": { "dyes": [{ "base": "copper_in_alkali", "name": "copper", "share": 0.025 }], "colorants": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.004 }] },
+                "pigments": { "dyes": [{ "base": "copper_in_alkali", "name": "copper", "share": 0.0225 }], "colorants": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.002 }] },
                 "film": { "thickness": 0.0003, "cling": 0.3, "batch": 0.12, "drainage": 0.003, "gathering": 0.3, "roughness": 0.08, "ior": 1.55 },
                 "seed": 45
             },
@@ -171,14 +172,29 @@
             "melt": {
                 "pigments": {
                     "dyes": [
-                        { "base": "cobalt", "name": "cobalt", "share": 0.005 },
-                        { "base": "iron", "name": "iron", "share": 0.01 }
-                    ]
+                        { "base": "cobalt", "name": "cobalt", "share": 0.002 },
+                        { "base": "iron", "name": "iron", "share": 0.018 }
+                    ],
+                    "colorants": []
                 },
                 "seed": 58
+            },
+            "source": "Fitted to the median of 27 blue haft rang tiles, https://sfera.unife.it/bitstream/11392/2389473/1/780.pdf"
+        },
+        "aubergine": {
+            "base": "turquoise",
+            "melt": {
+                "pigments": {
+                    "dyes": [
+                        { "base": "manganese", "name": "manganese" },
+                        { "base": "iron", "name": "iron", "share": 0.015 }
+                    ],
+                    "colorants": []
+                },
+                "seed": 59,
+                "film": { "thickness": 0.0002 }
             }
         },
-        "aubergine": { "base": "turquoise", "melt": { "pigments": { "dyes": [{ "base": "manganese", "name": "manganese", "share": 0.03 }] }, "seed": 59 } },
         "brushed_turquoise": { "base": "turquoise", "melt": { "film": { "leveling": 0.0012 }, "strokes": { "base": "brush", "stipple": [0.004, 0.005], "relief": 3.5e-5, "hurst": 0.8, "peaking": 0.3 }, "seed": 60 }, "temperature": 1187.0 },
         "zellige_green": {
             "base": "clear",
@@ -186,7 +202,6 @@
             "melt": {
                 "pigments": { "dyes": [{ "base": "copper_in_lime", "name": "copper", "share": 0.018 }], "colorants": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.004 }] },
                 "film": { "thickness": 0.00022, "leveling": 0.008, "cling": 0.2, "batch": 0.4, "drainage": 0.0025, "gathering": 0.4, "roughness": 0.07, "ior": 1.65 },
-                "loss": { "chipping": 1.0 },
                 "seed": 54
             },
             "pinholes": "pinholes",
@@ -199,12 +214,12 @@
         "tin_white": {
             "base": "clear",
             "source": "Tin glazes 0.35 to 0.4 mm thick on Italian maiolica tiles, https://www.researchgate.net/publication/222914910_The_production_technology_of_Italian_maiolica_a_reassessment",
-            "melt": { "pigments": { "dyes": [{ "base": "iron", "name": "iron", "share": 0.005 }], "colorants": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.035 }] }, "film": { "thickness": 0.00035, "leveling": 0.008, "cling": 0.3, "batch": 0.08, "gathering": 0.2, "roughness": 0.08, "ior": 1.6 }, "seed": 61 },
+            "melt": { "pigments": { "dyes": [{ "base": "iron", "name": "iron", "share": 0.007 }], "colorants": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.035 }] }, "film": { "thickness": 0.00035, "leveling": 0.008, "cling": 0.3, "batch": 0.08, "gathering": 0.2, "roughness": 0.08, "ior": 1.6 }, "seed": 61 },
             "temperature": 1223.0,
             "spread": 12.0,
             "stray": 0.1,
             "maturity": 1223.0,
-            "pour": { "amplitude": 2.7e-5, "wavelength": 0.045 }
+            "pour": { "amplitude": 5e-5, "wavelength": 0.045 }
         },
         "crawled": {
             "base": "tin_white",
@@ -214,13 +229,13 @@
         },
         "honey": {
             "base": "clear",
-            "source": "Honey glazes of northern Spain with 61 percent lead oxide and 3.2 percent iron, https://www.mdpi.com/2571-9408/8/1/24",
-            "melt": { "pigments": { "dyes": [{ "base": "iron_in_lead", "name": "iron" }] }, "film": { "thickness": 0.00018, "leveling": 0.01, "cling": 0.2, "batch": 0.15, "drainage": 0.003, "gathering": 0.35, "hardness": 0.5, "ior": 1.75 }, "seed": 62 },
+            "source": "Honey tiles of Coimbra with 46 percent lead oxide and 4.7 percent iron, 0.2 to 0.5 mm thick, fired at 950 to 1000 °C, http://dspace.uevora.pt/rdpc/bitstream/10174/13806/1/3Hispano-Moresque%20ceramic%20tiles%20from%20the%20Monastery%20of%20Santa%20Clara-a-Velha.pdf",
+            "melt": { "pigments": { "dyes": [{ "base": "iron_in_lead", "name": "iron" }] }, "film": { "thickness": 0.0002, "leveling": 0.01, "cling": 0.2, "batch": 0.15, "drainage": 0.003, "gathering": 0.35, "hardness": 0.5, "ior": 1.75 }, "seed": 62 },
             "pour": { "amplitude": 3.5e-5 },
-            "temperature": 1173.0,
+            "temperature": 1248.0,
             "spread": 20.0,
             "stray": 0.2,
-            "maturity": 1173.0
+            "maturity": 1248.0
         }
     }
 }

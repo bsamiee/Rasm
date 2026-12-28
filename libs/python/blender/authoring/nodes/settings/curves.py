@@ -9,8 +9,7 @@ import bpy
 from expression import Some
 import msgspec
 
-from rasm.datablocks.rna.availability import find_struct
-from rasm.datablocks.rna.structs import BpyStruct
+from rasm.datablocks.rna.structs import BpyStruct, find_struct
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.settings.contents import EditorSettings

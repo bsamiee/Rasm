@@ -7,7 +7,6 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "hairs.h"
-#include "motif.h"
 #include "yarn.h"
 #include "yarn_order.h"
 
@@ -23,7 +22,7 @@ typedef struct material_swaths {
 } material_swaths;
 
 typedef struct material_carving {
-    material_weave_figure figure MEANING("Drawing worked into the pile");
+    material_guide figure PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Distance from the edge of the drawing worked into the pile, below 0 inside. None where it follows no field");
     float length PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Length of the pile inside the drawing over the length around it") USUAL(0.2F, 1.0F);
     float looped PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of closed loops inside the drawing");
     float inlaid PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the tufts inside the drawing made of the second yarn");
@@ -89,8 +88,7 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
     const Lattice_repeat grid = Lattice_repeat::fitted(held.period, tufts.pitch, float2(abreast, float(yarn_repeat(2U, row_yarns))));
     const field_pressing ridge = with<&field_pressing::pitch>(wale, packed_float2(abreast * grid.pitch.x, 0.0F));
     const float narrow = metal::min(grid.pitch.x, grid.pitch.y);
-    const bool drawn = carving.figure.drawn();
-    const material_weave_figure figure = drawn ? with<&material_weave_figure::extent>(carving.figure, Lattice_repeat::fitted(held.period, carving.figure.extent).pitch) : carving.figure;
+    const bool drawn = carving.figure.field != 0U;
     const material_tufts trod = with<&material_tufts::bunched, &material_tufts::disorder, &material_tufts::droop, &material_tufts::crimp>(
         tufts, metal::max(tufts.bunched, wet), tufts.disorder + matted, metal::mix(tufts.droop, 1.0F, matted), metal::length(float2(tufts.crimp * (1.0F + matted), yarn.wander)));
     const float longest = nap.length * metal::mix(1.0F, tufts.trodden, matted);
@@ -107,11 +105,12 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
 
     const auto cut_at = [&](const float2 at, const float width) -> Cut {
         const auto carved = [&]() -> Cut {
-            const Dual<2> ink = figure.share(at);
-            const Dual<2> inside = figure.inside(ink, width);
+            const Surface_location there = held.stock.shifted(float3(at - center, 0.0F)).widened(width / held.stock.footprint());
+            const Dual<2> edge = carving.figure(there);
+            const Dual<2> inside = plane_field(there, shape_coverage(edge));
             const auto grooved = [&] {
                 const float reach = 0.5F * metal::max(carving.groove, width);
-                const Dual<2> away = abs(ink - 0.5F) / (reach * metal::max(metal::length(ink.slope), FLT_MIN));
+                const Dual<2> away = abs(plane_field(there, edge)) * (1.0F / reach);
                 return 1.0F - (carving.depth * carving.groove / (2.0F * reach)) * (1.0F - smoothstep(0.0F, 1.0F, away));
             };
             const Dual<2> shorn = mix(Dual<2>(1.0F), carving.length, inside);

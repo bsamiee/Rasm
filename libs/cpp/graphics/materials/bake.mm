@@ -51,7 +51,6 @@ using graphics::materials::tiles_in;
 using graphics::materials::unchanged_stages;
 using graphics::materials::validate_domain;
 using graphics::materials::validate_program;
-using graphics::materials::weathering_stage;
 using graphics::materials::Window;
 using graphics::scheduling::Argument;
 using graphics::scheduling::Cause;
@@ -377,11 +376,14 @@ auto material_bake::entire_steps() -> std::vector<Forming_task> {
            | std::ranges::to<std::vector>();
 }
 
-auto material_bake::preparing_steps() -> std::vector<Forming_task> {
+auto material_bake::preparing_steps(bool returns) -> std::vector<Forming_task> {
     std::vector<Forming_task> made{};
     const auto added = [&](bool due, Forming_task step) { made.insert(made.end(), due ? 1U : 0U, std::move(step)); };
     added(!stages.evaluations.prepared(), stages.evaluations.preparing(steps_));
     added(!stages.placement, {.run = [this] { stages.placement = graphics::materials::place(recorder, environment); }, .work = domain.all().texels(), .lasts = true});
+    const bool sampled = returns && stages.samples();
+    added(sampled, {.run = [this] { stages.sample(); }});
+    added(sampled, {.run = [this] { stages.learn(); }, .waits = true});
     const auto cuts = seams.found ? std::array<metal_grid_origin, 2U>{} : seams.extents();
     std::ranges::for_each(std::views::indices(std::uint32_t{cuts.size()}), [&](std::uint32_t axis) {
         const auto cut = cuts[axis];
@@ -445,12 +447,12 @@ auto material_bake::cost() const -> material_cost {
 
 // --- [WINDOWS]
 
-auto material_bake::begin_writing(const material_window& window) -> std::expected<void, Failure> {
+auto material_bake::begin_writing(const material_window& window, bool returns) -> std::expected<void, Failure> {
     auto wanted = Output::over(*stages.program->library, window);
     const auto queued = [&] -> std::expected<void, Failure> {
         stages.keep(wanted.window, wanted.reduction, room());
         const auto padded = delivery.padded(wanted);
-        auto made = preparing_steps();
+        auto made = preparing_steps(returns);
         made.append_range(part_steps(wanted.window, count(), false, [this, formed = padded ? padded->formed : wanted](const Window& piece) {
             stages.keeping = true;
             delivery.form(formed, piece, count());

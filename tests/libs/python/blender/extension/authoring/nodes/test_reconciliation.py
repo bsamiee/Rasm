@@ -11,7 +11,7 @@ from numpy.typing import NDArray
 import pytest
 
 from rasm.addons.addon import Addon
-from rasm.datablocks.evaluation.meshes import evaluated_mesh
+from rasm.datablocks.evaluation.geometry import evaluated_mesh
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.writes import write
 from rasm.image_data.generated import GeneratedImage

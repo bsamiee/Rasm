@@ -29,12 +29,18 @@ public interface IEffect {
 public interface IEffect<TSelf> : IEffect where TSelf : class, IEffect<TSelf> {
     public static abstract TSelf Default { get; }
 
-    public static virtual Seq<EffectLook<TSelf>> Looks
-        => toSeq(typeof(TSelf).GetProperties(BindingFlags.Public | BindingFlags.Static)).Choose(static property => property.GetValue(null) switch {
-            EffectLook<TSelf> look => Some(look),
-            TSelf state when state != TSelf.Default => new EffectLook<TSelf>(property.Name, state),
-            _ => None,
-        });
+    public static virtual Seq<EffectLook<TSelf>> Looks {
+        get {
+            Seq<(string Name, object? Value)> stated = toSeq(typeof(TSelf).GetProperties(BindingFlags.Public | BindingFlags.Static)).Map(static property => (property.Name, property.GetValue(null))).Strict();
+            return stated.Choose(static row => row.Value is Seq<Preset<TSelf>> presets ? Some(presets) : None).Head.Match(
+                Some: static presets => presets.Map(static preset => new EffectLook<TSelf>(preset.Key, preset.Value) { Caption = preset.Title }),
+                None: () => stated.Choose(static row => row.Value switch {
+                    EffectLook<TSelf> look => Some(look),
+                    TSelf state when state != TSelf.Default => new EffectLook<TSelf>(row.Name, state),
+                    _ => None,
+                }));
+        }
+    }
 
     public bool Idle => false;
 
@@ -316,7 +322,8 @@ public sealed record Effect<T>(Guid Id, EffectKind<T> Of, T State) : Effect(Id) 
                Ahead = frame => ahead(frame).Bind(held => Motions.FoldM(State, (moved, motion) => motion.Moved(moved, held.Context)).As()
                    .Map(moved => (State: (IEffect)moved, held.Input, Context: held.Context with { Stream = Of.Stream }))),
            }
-           from found in state.Idle ? Option<EffectResult>.None : state.Pass(input, drawing)
+           from found in state.Idle ? Option<EffectResult>.None
+               : StateLimits.Admitted(state).MapFail(error => Fault.Of(ImagingReason.Range, Kind.Key, inner: error)).Bind(admitted => admitted.Pass(input, drawing))
            from step in found.Traverse(result => (result.Joined(input, this, drawing), result.Followed(input, this, drawing)).Apply((mixed, moved) => new EffectStep(
                this, input, result,
                ReferenceEquals(input, mixed) || (Kind.Stage == EffectStage.SceneLight && mixed is Picture.Point { Transform.Statistics.IsEmpty: true })

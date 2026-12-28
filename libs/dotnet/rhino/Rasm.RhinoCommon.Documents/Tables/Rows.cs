@@ -3,6 +3,7 @@ using QuikGraph;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
+using Rhino;
 using Rhino.DocObjects;
 using Rhino.DocObjects.Tables;
 using Rhino.FileIO;
@@ -45,14 +46,20 @@ public sealed record ComponentIdentity(Guid Id, ModelComponentType Type) {
     public static ComponentIdentity Of(ModelComponent row) => new(row.Id, row.ComponentType);
 }
 
-public sealed record RowSpec<T>(string Key, Seq<Step<T>> Edits) where T : class;
+public sealed record RowSpec<T>(string Key, Seq<Step<T>> Edits) where T : ModelComponent {
+    public Option<ComponentRef<T>> Row { get; init; }
+
+    public Option<ComponentRef<T>> Source { get; init; }
+}
 
 public closed record RowPlan<TRow, TSpec> {
     public sealed record Create(TSpec Spec) : RowPlan<TRow, TSpec>;
 
     public sealed record Change(TRow Row, TSpec Spec) : RowPlan<TRow, TSpec>;
 
-    public sealed record Remove(TRow Row, Prune Prune) : RowPlan<TRow, TSpec>;
+    public sealed record Remove(TRow Row, Prune Prune) : RowPlan<TRow, TSpec> {
+        public bool InUse { get; init; }
+    }
 
     public sealed record Order(Seq<string> Keys) : RowPlan<TRow, TSpec>;
 }
@@ -84,27 +91,50 @@ public static class ComponentRef {
 }
 
 public static class RowPlan {
+
+    // --- [PLANNING]
+
     public static Fin<Seq<RowPlan<TRow, TSpec>>> Of<TRow, TSpec>(
         Seq<TRow> rows, Seq<TSpec> specs, Func<TRow, string> rowKey, Func<TSpec, string> key, IEqualityComparer<string> names, Option<Prune> prune)
-        => Conversions.Unique(specs, key, names).Map(unique => Matched(rows, unique, rowKey, key, names, prune));
-
-    internal static Seq<RowPlan<TRow, TSpec>> Matched<TRow, TSpec>(
-        Seq<TRow> rows, Seq<TSpec> specs, Func<TRow, string> rowKey, Func<TSpec, string> key, IEqualityComparer<string> names, Option<Prune> prune) {
-        ILookup<string, TRow> held = rows.ToLookup(rowKey, names);
-        Seq<(string Key, TSpec Spec)> wanted = specs.Map(spec => (key(spec), spec)).Strict();
-        Seq<RowPlan<TRow, TSpec>> writes = wanted.Map(item => toSeq(held[item.Key]).Head.Match<RowPlan<TRow, TSpec>>(
-            Some: row => new RowPlan<TRow, TSpec>.Change(row, item.Spec),
-            None: () => new RowPlan<TRow, TSpec>.Create(item.Spec)));
-        return (writes + prune.ToSeq().Bind(removal => {
+        => Conversions.Unique(specs, key, names).Map(unique => {
+            ILookup<string, TRow> held = rows.ToLookup(rowKey, names);
+            Seq<(string Key, TSpec Spec)> wanted = unique.Map(spec => (key(spec), spec)).Strict();
             FrozenSet<string> keys = wanted.Map(static item => item.Key).ToFrozenSet(names);
-            return toSeq(held).Bind(group => toSeq(group.Skip(keys.Contains(group.Key) ? 1 : 0)))
-                .Map<RowPlan<TRow, TSpec>>(row => new RowPlan<TRow, TSpec>.Remove(row, removal));
-        })).Strict();
-    }
+            return (wanted.Map(item => toSeq(held[item.Key]).Head.Match<RowPlan<TRow, TSpec>>(
+                    Some: row => new RowPlan<TRow, TSpec>.Change(row, item.Spec),
+                    None: () => new RowPlan<TRow, TSpec>.Create(item.Spec)))
+                + prune.ToSeq().Bind(removal => toSeq(held).Bind(named => toSeq(named.Skip(keys.Contains(named.Key) ? 1 : 0)))
+                    .Map<RowPlan<TRow, TSpec>>(row => new RowPlan<TRow, TSpec>.Remove(row, removal)))).Strict();
+        });
+
+    public static IO<Seq<RowPlan<TRow, TSpec>>> Of<TRow, TSpec>(
+        Seq<TRow> rows, Seq<TSpec> specs, Func<TRow, string> rowKey, Func<TSpec, string> key, IEqualityComparer<string> names, Option<Prune> prune, Func<TRow, TSpec, IO<bool>> holds)
+        => IO.lift(() => Of(rows, specs, rowKey, key, names, prune)).Bind(plan => plan.FilterM(step => step switch {
+            RowPlan<TRow, TSpec>.Change change => holds(change.Row, change.Spec).Map(static held => !held),
+            RowPlan<TRow, TSpec>.Create or RowPlan<TRow, TSpec>.Remove or RowPlan<TRow, TSpec>.Order => IO.pure(value: true),
+        }));
 
     internal static Fin<Seq<T>> Ordered<T>(Seq<T> rows, Func<T, string> key, Func<T, Seq<string>> sources, IEqualityComparer<string> names) where T : notnull {
-        ILookup<string, T> dependents = rows.Bind(row => sources(row).Map(source => (Source: source, Row: row))).ToLookup(static pair => pair.Source, static pair => pair.Row, names);
-        return rows.ToBidirectionalGraph(row => dependents[key(row)].Select(child => new SEquatableEdge<T>(row, child)), allowParallelEdges: false)
-            .SourceFirst(cycle => Fault.Of(RhinoReason.Repeated, cycle.Map(key).Strict()));
+        ILookup<string, T> keyed = rows.ToLookup(key, names);
+        return rows.ToBidirectionalGraph(row => sources(row).Bind(source => toSeq(keyed[source])).Select(source => new SEquatableEdge<T>(row, source)), allowParallelEdges: false)
+            .SourceFirst(cycle => Fault.Of(RhinoReason.Repeated, cycle.Map(key).Strict())).Map(static ordered => ordered.Rev().Strict());
     }
+
+    // --- [WRITES]
+
+    public static IO<RowChanges> Apply<TRow, TSpec>(
+        RhinoDoc doc, Seq<RowPlan<TRow, TSpec>> plan,
+        Func<TSpec, IO<ComponentIdentity>> create,
+        Func<TRow, TSpec, IO<Option<ComponentIdentity>>> change,
+        Func<TRow, Prune, IO<Option<ComponentIdentity>>> remove,
+        Option<Func<Seq<string>, IO<Unit>>> sort = default)
+        => plan.IsEmpty
+            ? IO.pure(new RowChanges())
+            : Commits.Write(doc, plan.MapM(step => step switch {
+                RowPlan<TRow, TSpec>.Create added => create(added.Spec).Map(static row => new RowChanges { Created = [row] }),
+                RowPlan<TRow, TSpec>.Change changed => change(changed.Row, changed.Spec).Map(static row => new RowChanges { Changed = row.ToSeq() }),
+                RowPlan<TRow, TSpec>.Remove removed => remove(removed.Row, removed.Prune).Map(static row => new RowChanges { Removed = row.ToSeq() }),
+                RowPlan<TRow, TSpec>.Order order => sort.Match(Some: sorted => sorted(order.Keys), None: () => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, step)))
+                    .Map(static _ => new RowChanges()),
+            }).Map(RowChanges.All).Bracket());
 }

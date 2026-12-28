@@ -6,6 +6,7 @@ using Grasshopper2.Types.Assistant;
 using Rasm.Grasshopper.Parameters;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Materials;
 using Rhino.DocObjects;
 using Rhino.Render;
@@ -114,7 +115,7 @@ internal sealed record PlacedShape(GeometryBase Shape, Transform Motion) {
             => new(shape, motion) { Material = material, Faces = faces, Block = within, Placement = part.Placement.Filter(static at => at.Shape is not TextureMappingType.None) };
     }
 
-    internal GeometryBase Moved() => !Motion.IsIdentity && Shape.Duplicate() is { } copy && copy.Transform(Motion) ? copy : Shape;
+    internal GeometryBase Moved() => Motion.IsIdentity ? Shape : Calls.Copied(Shape, copy => copy.Transform(Motion)).RunSafe().IfFail(Shape);
 
     // --- [SURFACES]
 

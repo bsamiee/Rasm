@@ -17,7 +17,7 @@
         "width": 2.5,
         "formed": [
             { "stage": "material_compound", "base": "epdm_red", "body": { "color": [0.124, 0.041, 0.027] } },
-            { "stage": "material_granules", "base": "sports_floor" },
+            { "stage": "material_mix", "base": "sports_floor" },
             { "stage": "material_marks", "base": "vdi_36" }
         ]
     },
@@ -41,14 +41,13 @@
         "formed": [
             { "stage": "material_compound", "base": "epdm_red", "body": { "color": [0.022, 0.024, 0.031], "roughness": 0.45 } },
             {
-                "stage": "material_granules",
+                "stage": "material_mix",
                 "base": "sports_floor",
-                "bed": { "steepness": 0.45, "lines": { "spacing": 0.017, "length": 0.024, "finest": 0.0018, "aperture": 0.0006 } },
-                "kinds": [
-                    { "color": [0.012, 0.012, 0.014], "share": 0.35 },
-                    { "color": [0.034, 0.038, 0.055], "share": 0.2 },
-                    { "color": [0.05, 0.055, 0.07], "share": 0.05 }
-                ]
+                "aggregate": {
+                    "packing": { "grading": { "sieves": [{ "opening": 0.0018 }, { "opening": 0.0005 }] } },
+                    "parts": [{ "share": 0.4 }, { "name": "black", "kind": { "body": { "color": [0.012, 0.012, 0.014] } }, "share": 0.35 }, { "name": "slate", "kind": { "body": { "color": [0.034, 0.038, 0.055] } }, "share": 0.2 }, { "name": "gray", "kind": { "body": { "color": [0.05, 0.055, 0.07] } }, "share": 0.05 }]
+                },
+                "exposure": { "recess": 0.0003 }
             },
             { "stage": "material_marks", "base": "vdi_36" }
         ]

@@ -53,9 +53,9 @@ public sealed class Markups : Table<Markup> {
             select added);
 
     public static IO<Markup> Create(RhinoDoc doc, RhinoView view, Seq<GeometryPair> members)
-        => GeometryPair.WithAttributes(doc.CreateDefaultAttributes, members, (geometries, attributes) =>
+        => Commits.Write(doc, GeometryPair.WithAttributes(doc.CreateDefaultAttributes, members, (geometries, attributes) =>
             Table.Inserted(doc, IO.lift(() =>
-                Conversions.Present(doc.Markups.Create(view, geometries, attributes)).ToFin(Fault.Of(RhinoReason.Declined, view.MainViewport.Id))))).OnMainThread;
+                Conversions.Present(doc.Markups.Create(view, geometries, attributes)).ToFin(Fault.Of(RhinoReason.Declined, view.MainViewport.Id))))));
 
     public static IO<Unit> View(RhinoDoc doc, ComponentRef<Markup> address)
         => Table.Find(doc, address).Bind(markup => Calls.Accepted(() => doc.Markups.View(markup.Index))).OnMainThread;
@@ -90,10 +90,6 @@ public sealed class Markups : Table<Markup> {
 
     public static IO<Unit> CopyToClipboard(Markup markup) => IO.lift(markup.CopyToClipboard).OnMainThread;
 
-    public static bool IsPageView(Markup markup) => markup.IsPageView;
-
-    public static string Comments(Markup markup) => Conversions.Unset(Optional(markup.Comments));
-
     public static Option<NodaTime.LocalDateTime> Created(Markup markup) => Conversions.Present(markup.Created);
 
     public static Option<NodaTime.LocalDateTime> Modified(Markup markup) => Conversions.Present(markup.Modified);
@@ -107,8 +103,6 @@ public sealed class Markups : Table<Markup> {
                 Conversions.Present(created),
                 Conversions.Present(modified)))
             : None;
-
-    public static bool IsEraser(ObjectAttributes attributes) => Markup.IsEraser(attributes);
 
     public static Seq<MarkupEraser> ErasersHiding(ObjectAttributes ink, Seq<ObjectAttributes> objects) {
         int count = Markup.GetErasersHiding(ink, [.. objects], out int[] indices, out Transform[] transforms);

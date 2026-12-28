@@ -92,18 +92,10 @@
             "strand_density": 1.3
         },
         "carbonized": {
+            "base": "moso",
             "source": "Phyllostachys edulis, steamed until its sugars brown. Densities a tenth below those of moso by estimate",
-            "fibers": "bamboo",
             "ground": [0.42, 0.24, 0.105],
             "strand": [0.25, 0.12, 0.045],
-            "radius": 0.05,
-            "wall": 0.011,
-            "size": 0.0005,
-            "spread": 0.4,
-            "disorder": 0.22,
-            "crowding": 2.6,
-            "thinning": 0.72,
-            "hollow": 0.15,
             "seed": 2,
             "nodes": "planed_dark",
             "lining": [0.3, 0.17, 0.075],
@@ -111,8 +103,8 @@
             "strand_density": 1.2
         },
         "rattan": {
+            "base": "moso",
             "source": "Calamus manan, peeled, a solid stalk with even strands. Densities fitted to a mean of 0.45, J. Korean Wood Sci. Technol. 2025, 53(2)",
-            "fibers": "bamboo",
             "ground": [0.68, 0.5, 0.28],
             "strand": [0.45, 0.28, 0.13],
             "radius": 0.015,
@@ -129,8 +121,8 @@
             "strand_density": 1.2
         },
         "palm": {
+            "base": "moso",
             "source": "Cocos nucifera, outer wood, dark strands in pale ground. Densities estimated",
-            "fibers": "bamboo",
             "ground": [0.55, 0.36, 0.2],
             "strand": [0.12, 0.05, 0.022],
             "radius": 0.15,
@@ -143,12 +135,11 @@
             "hollow": 0.12,
             "seed": 4,
             "nodes": { "color": [0.55, 0.36, 0.2], "width": 0.004 },
-            "ground_density": 0.4,
-            "strand_density": 1.3
+            "ground_density": 0.4
         },
         "green": {
+            "base": "moso",
             "source": "Living stalk with its skin. Color: palest three fifths of ambientCG Bamboo001A",
-            "fibers": "bamboo",
             "skin": [0.365, 0.375, 0.048],
             "skin_depth": 0.0003,
             "skin_roughness": 0.28,
@@ -156,17 +147,8 @@
             "strand": [0.52, 0.36, 0.15],
             "radius": 0.026,
             "wall": 0.006,
-            "size": 0.0005,
-            "spread": 0.4,
-            "disorder": 0.22,
-            "crowding": 2.6,
-            "thinning": 0.72,
-            "hollow": 0.15,
             "seed": 5,
-            "nodes": "green",
-            "lining": [0.62, 0.5, 0.3],
-            "ground_density": 0.33,
-            "strand_density": 1.3
+            "nodes": "green"
         },
         "young": { "base": "green", "source": "First summer, dusted with wax. Color: fresh moso at L* 40.9, a* -6.7, b* 17.6, Polymer Degradation and Stability, S0141391001001926", "skin": [0.118, 0.124, 0.057], "skin_roughness": 0.42, "nodes": "young", "seed": 7 },
         "branching": { "base": "green", "source": "Upper stalk, where each node bears branches and the length above it is grooved", "nodes": "branching", "radius": 0.016, "wall": 0.004, "seed": 8 },
@@ -182,29 +164,20 @@
             "seed": 10
         },
         "dried": {
+            "base": "green",
             "source": "Dried stalk of a fence with its skin. Color: middle third of Poly Haven bamboo_wall",
-            "fibers": "bamboo",
             "skin": [0.291, 0.187, 0.112],
-            "skin_depth": 0.0003,
             "skin_roughness": 0.45,
             "ground": [0.55, 0.38, 0.21],
             "strand": [0.36, 0.21, 0.1],
             "radius": 0.019,
             "wall": 0.005,
-            "size": 0.0005,
-            "spread": 0.4,
-            "disorder": 0.22,
-            "crowding": 2.6,
-            "thinning": 0.72,
-            "hollow": 0.15,
             "seed": 6,
             "nodes": "dried",
             "lining": [0.44, 0.31, 0.17],
             "splitting": 0.12,
             "split": 0.0012,
-            "stains": "culm_mold",
-            "ground_density": 0.33,
-            "strand_density": 1.3
+            "stains": "culm_mold"
         },
         "mature": { "base": "green", "source": "Cut poles of three to four years, 91 mm at the butt. Color: moso at L* 59.6, a* -0.61, b* 16.6, J. Korean Wood Sci. Technol. 51(6), 447", "skin": [0.322, 0.274, 0.17], "skin_roughness": 0.36, "nodes": "mature", "radius": 0.0455, "wall": 0.0095, "seed": 15 },
         "steamed": {
@@ -224,16 +197,6 @@
         "raw_strips": { "base": "moso", "source": "Color: raw moso at L* 63.9, a* 5.0, b* 20.9, Forests 2022, f13071091. The strands are darker by estimate", "ground": [0.47, 0.332, 0.197], "strand": [0.31, 0.2, 0.105], "nodes": { "color": [0.29, 0.18, 0.09] }, "seed": 13 },
         "veneer": { "base": "moso", "source": "Color: Poly Haven bamboo_veneer, its paler third and darkest tenth", "ground": [0.661, 0.437, 0.231], "strand": [0.55, 0.33, 0.155], "nodes": { "color": [0.52, 0.31, 0.145] }, "seed": 14 }
     },
-    "material_poles": {
-        "green": { "radius": 0.026, "spread": 0.06, "heading": -1.5708, "bow": 0.04, "bow_length": 1.7, "seed": 1 },
-        "slender": { "base": "green", "radius": 0.016, "seed": 6 },
-        "timber": { "base": "green", "radius": 0.0455, "bow_length": 2.6, "seed": 7 },
-        "stout": { "base": "green", "radius": 0.055, "bow_length": 3.0, "seed": 8 },
-        "fence": { "radius": 0.019, "spread": 0.25, "gap": 0.0005, "heading": -1.5708, "bow": 0.1, "bow_length": 1.3, "seed": 2, "reversed": 0.35, "wall": 0.005 },
-        "split_fence": { "base": "fence", "split": 0.5, "wall": 0.005, "seed": 3 },
-        "gutters": { "source": "Split culms laid side by side as a roof", "radius": 0.0455, "spread": 0.08, "gap": 0.004, "heading": -1.5708, "bow": 0.03, "bow_length": 2.0, "split": 1.0, "wall": 0.0095, "seed": 4 },
-        "scaffold": { "radius": 0.0455, "spread": 0.12, "gap": 0.03, "heading": -1.5708, "bow": 0.12, "bow_length": 2.6, "reversed": 0.5, "seed": 5 }
-    },
     "material_lashing": {
         "fence_twine": { "cord": "palm_twine", "turns": 3, "spacing": 0.45, "heading": -1.5708, "lean": 0.12, "stray": 0.4, "seed": 1 },
         "crossed_twine": { "cord": "palm_twine", "turns": 3, "crossed": 1, "spacing": 0.6, "heading": -1.5708, "lean": 0.75, "stray": 0.3, "seed": 2 },
@@ -243,6 +206,23 @@
     },
     "material_sawing": {
         "strip": { "source": "Strip split from the wall of a stalk of 100 mm", "distance": 0.045, "stem_scatter": 5.0, "pith_scatter": 0.006, "turn_scatter": 6.2832, "seed": 5 },
-        "strip_edge": { "source": "Edge of such a strip", "distance": 0.045, "angle": 1.5708, "stem_scatter": 5.0, "pith_scatter": 0.004, "turn_scatter": 6.2832, "seed": 5 }
+        "strip_edge": { "source": "Edge of such a strip", "distance": 0.045, "angle": 1.5708, "stem_scatter": 5.0, "pith_scatter": 0.004, "turn_scatter": 6.2832, "seed": 5 },
+        "culm": { "source": "Stalk left round", "radius": 0.026, "wall": 0.006, "bow": 0.04, "bow_length": 1.7, "stem_scatter": 5.0, "seed": 5 },
+        "slender_culm": { "base": "culm", "radius": 0.016, "wall": 0.004 },
+        "timber_culm": { "base": "culm", "radius": 0.0455, "wall": 0.0095, "bow_length": 2.6 },
+        "stout_culm": { "base": "culm", "radius": 0.055, "wall": 0.015, "bow_length": 3.0 },
+        "fence_culm": { "base": "culm", "radius": 0.019, "wall": 0.005, "bow": 0.1, "bow_length": 1.3, "reversed": 0.35 },
+        "split_fence_culm": { "base": "fence_culm", "flipped": 0.5 },
+        "gutter": { "base": "timber_culm", "bow": 0.03, "bow_length": 2.0, "flipped": 1.0 },
+        "scaffold_culm": { "base": "timber_culm", "bow": 0.12, "reversed": 0.5 }
+    },
+    "material_units": {
+        "culms": { "source": "Round pieces side by side, upright, each the width of its unit", "cell": "stack", "edge": "square", "size": [2.6, 0.052], "tolerance": { "size": [0.0, 0.0009], "reach": 1.0, "span": 10.0 }, "angle": 1.5708, "turns": 1, "seed": 55 },
+        "slender_culms": { "base": "culms", "size": [2.6, 0.032] },
+        "timber_culms": { "base": "culms", "size": [2.6, 0.091] },
+        "stout_culms": { "base": "culms", "size": [3.0, 0.11] },
+        "culm_fence": { "base": "culms", "size": [2.6, 0.038], "joint": [0.0, 0.0005], "tolerance": { "size": [0.0, 0.0027] }, "seed": 56 },
+        "culm_roof": { "base": "timber_culms", "source": "Split culms side by side as gutters", "joint": [0.0, 0.004], "tolerance": { "size": [0.0, 0.0021] }, "seed": 57 },
+        "scaffold": { "base": "timber_culms", "joint": [0.0, 0.03], "tolerance": { "size": [0.0, 0.0032] }, "seed": 58 }
     }
 }

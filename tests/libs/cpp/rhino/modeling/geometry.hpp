@@ -51,11 +51,11 @@ inline auto box_corners(const ON_BoundingBox& box) -> std::array<ON_3dPoint, 8> 
     return {box.Corner(0, 0, 0), box.Corner(1, 0, 0), box.Corner(1, 1, 0), box.Corner(0, 1, 0), box.Corner(0, 0, 1), box.Corner(1, 0, 1), box.Corner(1, 1, 1), box.Corner(0, 1, 1)};
 }
 
-auto expect_geometry_refusal(rhino_status expected, std::invocable<void*&> auto create) -> void {
+auto expect_geometry_refusal(rhino_status expected, std::invocable<ON_Geometry*&> auto create) -> void {
     ON_Point sentinel;
-    void* output = &sentinel;
+    ON_Geometry* output = &sentinel;
     const auto status = std::invoke(create, output);
-    const std::unique_ptr<ON_Geometry> unexpected{output == &sentinel ? nullptr : static_cast<ON_Geometry*>(output)};
+    const std::unique_ptr<ON_Geometry> unexpected{output == &sentinel ? nullptr : output};
     CHECK(status == expected);
     CHECK(output == nullptr);
 }

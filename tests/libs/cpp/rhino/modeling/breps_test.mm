@@ -90,7 +90,7 @@ TEST_CASE("Combining coincident seam marks joins both faces along one shared sea
         CAPTURE(vertex_shortfall, edge_shortfall);
         const auto shortened = combine(vertices.size() - vertex_shortfall, edges.size() - edge_shortfall);
         bool complete = true;
-        test::expect_geometry_refusal(rhino_status_mismatched, [&](void*& output) { return rhino_brep_edit_apply(split.get(), &shortened, &output, &complete); });
+        test::expect_geometry_refusal(rhino_status_mismatched, [&](ON_Geometry*& output) { return rhino_brep_edit_apply(split.get(), &shortened, &output, &complete); });
         CHECK_FALSE(complete);
     }
 }
@@ -136,7 +136,7 @@ TEST_CASE("A refused brep edit names the row that caused it", "[modeling][brep]"
         const std::array constraints{through(ON_2dPoint{1.0, 1.0}, ON_3dPoint{1.0, 1.0, 0.5}), through(ON_2dPoint{-1.0, 1.0}, ON_3dPoint{-1.0, 1.0, 0.5})};
         const auto bend = bend_of(constraints);
         std::int32_t refused{};
-        test::expect_geometry_refusal(rhino_status_out_of_range, [&](void*& output) { return rhino_brep_face_bend(brep.get(), &bend, &output, &refused); });
+        test::expect_geometry_refusal(rhino_status_out_of_range, [&](ON_Geometry*& output) { return rhino_brep_face_bend(brep.get(), &bend, &output, &refused); });
         CHECK(refused == 1);
     }
     SECTION("An edge chain names the missing trim, and then the sample past its end") {
@@ -159,8 +159,8 @@ TEST_CASE("A refused brep edit names the row that caused it", "[modeling][brep]"
         const auto bend = bend_of(constraints);
         const rhino_brep_edit unnest{.kind = rhino_brep_edit_kind_unnest, .reserved = 0U, .data = {.unnest = {.curves = rhino_unnest_curves_both, .extract_single_segments = false, .reserved = {}}}};
         std::int32_t refused{};
-        test::expect_geometry_refusal(rhino_status_invalid, [&](void*& output) { return rhino_brep_face_bend(brep.get(), &bend, &output, &refused); });
-        test::expect_geometry_refusal(rhino_status_invalid, [&](void*& output) { return rhino_brep_edit_apply(brep.get(), &unnest, &output, nullptr); });
-        test::expect_geometry_refusal(rhino_status_invalid, [&](void*& output) { return rhino_fit_create(brep.get(), rhino_fit_kind_straighten, tolerance, &output); });
+        test::expect_geometry_refusal(rhino_status_invalid, [&](ON_Geometry*& output) { return rhino_brep_face_bend(brep.get(), &bend, &output, &refused); });
+        test::expect_geometry_refusal(rhino_status_invalid, [&](ON_Geometry*& output) { return rhino_brep_edit_apply(brep.get(), &unnest, &output, nullptr); });
+        test::expect_geometry_refusal(rhino_status_invalid, [&](ON_Geometry*& output) { return rhino_fit_create(brep.get(), rhino_fit_kind_straighten, tolerance, &output); });
     }
 }

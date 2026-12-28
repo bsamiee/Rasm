@@ -62,7 +62,7 @@ internal sealed record ComputeProgram(IMTLComputePipelineState State, string Nam
 }
 
 internal readonly record struct PresentKey(PassAttachments Pass, string Vertex, string Fragment, Option<metal_pixel_alpha> Alpha, bool Blends, bool Metal4) {
-    internal Seq<(int Index, uint Value)> Constants => Alpha.ToSeq().Map(static alpha => ((int)InternalMetalTypes.present_constant_alpha, (uint)alpha)).Strict();
+    internal Seq<(int Index, uint Value)> Constants => Alpha.ToSeq().Map(static alpha => (InternalMetalTypes.present_constant_alpha, (uint)alpha)).Strict();
 
     internal (MTLBlendFactor Source, MTLBlendFactor Destination) Factors
         => (Alpha == Some(metal_pixel_alpha.straight) ? MTLBlendFactor.SourceAlpha : MTLBlendFactor.One, MTLBlendFactor.OneMinusSourceAlpha);

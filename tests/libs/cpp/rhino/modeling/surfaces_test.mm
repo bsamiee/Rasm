@@ -128,7 +128,7 @@ TEST_CASE("Straightening a surface removes a tangent jump within tolerance at it
 
 TEST_CASE("Straightening a surface declines a crease beyond tolerance without a result", "[modeling][surface]") {
     const auto surface = creased(1.0e-2);
-    test::expect_geometry_refusal(rhino_status_declined, [&](void*& output) { return rhino_fit_create(&surface, rhino_fit_kind_straighten, straightening, &output); });
+    test::expect_geometry_refusal(rhino_status_declined, [&](ON_Geometry*& output) { return rhino_fit_create(&surface, rhino_fit_kind_straighten, straightening, &output); });
 }
 
 TEST_CASE("A solid straight loft between concentric circles encloses the volume of their frustum", "[modeling][loft]") {

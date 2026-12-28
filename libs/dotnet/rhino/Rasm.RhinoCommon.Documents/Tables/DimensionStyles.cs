@@ -6,7 +6,6 @@ using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
-using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.DocObjects.Tables;
@@ -14,10 +13,6 @@ using Rhino.DocObjects.Tables;
 namespace Rasm.RhinoCommon.Documents.Tables;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-public sealed record DimensionStyleSpec(string Name, Seq<Step<DimensionStyle>> Edits) {
-    public Option<ComponentRef<DimensionStyle>> Source { get; init; }
-}
 
 public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
     private DimensionStyles() { }
@@ -44,13 +39,10 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
 
     protected override bool Activate(RhinoDoc doc, int index) => doc.DimStyles.SetCurrent(index, quiet: true);
 
-    protected override Option<Guid> Parent(DimensionStyle row) => Conversions.Present(row.ParentId);
-
-    protected override Option<Func<RhinoDoc, int>> Unused => Some<Func<RhinoDoc, int>>(static doc => doc.DimStyles.PurgeUnused());
-
     protected internal override Func<DimensionStyle, bool> InUse(RhinoDoc doc) {
-        HashSet<Guid> used = toHashSet(ObjectTarget.All.Every(ObjectType.Annotation | ObjectType.ClipPlane).Settings
-            .Bind(settings => Conversions.Rows(doc.Objects.GetObjectList(settings)))
+        HashSet<Guid> used = toHashSet((ObjectTarget.All.InSpace(ActiveSpace.None, ObjectType.Annotation | ObjectType.ClipPlane).Settings
+                    .Bind(settings => Conversions.Rows(doc.Objects.GetObjectList(settings)))
+                + Conversions.Rows(doc.InstanceDefinitions.GetList(ignoreDeleted: true)).Bind(static definition => Conversions.Rows(definition.GetObjects())))
             .Choose(static user => user switch {
                 AnnotationObjectBase annotation => Some(annotation.AnnotationGeometry.DimensionStyleId),
                 ClippingPlaneObject plane => Some(plane.ClippingPlaneGeometry.DimensionStyleId),
@@ -60,51 +52,25 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
         return row => used.Contains(row.Id) || row.Index == doc.DimStyles.CurrentIndex || children[row.Id].Any(child => doc.DimStyles.Find(child, ignoreDeleted: true) is not null);
     }
 
-    // --- [HIERARCHY]
+    // --- [CONTENT]
 
-    public static IO<DimensionStyle> FindRoot(RhinoDoc doc, ComponentRef<DimensionStyle> address, bool ignoreDeleted = true)
-        => Table.Find(doc, address)
-            .Bind(row => Calls.Of(() => doc.DimStyles.FindRoot(row.Id, ignoreDeleted)))
-            .OnMainThread;
+    protected override Seq<(Func<DimensionStyle, object?> Read, Func<DimensionStyle, Step<DimensionStyle>> Take)> Contents => [
+        (static row => row.DimensionScale,
+            static prior => Step.Write<DimensionStyle>(row => use(() => prior.DimensionScaleValue).Bind(scale => IO.lift(() => { row.DimensionScaleValue = scale; })).Bracket())),
+        Texts(static row => row.GetUserStrings(), static row => row),
+    ];
 
-    public static bool IsChildOf(DimensionStyle style, Guid parentId) => style.IsChildOf(parentId);
+    protected override Unit Settle(RhinoDoc doc, Option<DimensionStyle> live, DimensionStyle staged, Func<Guid, Option<DimensionStyle>> rows) {
+        staged.ParentId = Conversions.Unset(live.Map(static row => row.ParentId));
+        return Conversions.Present(!staged.IsChild, staged).Iter(static row => row.ClearAllFieldOverrides());
+    }
 
-    public static IO<DimensionStyle> Duplicate(
-        RhinoDoc doc, ComponentRef<DimensionStyle> source, string newName, Option<ComponentRef<DimensionStyle>> parent = default, Seq<Step<DimensionStyle>> edits = default)
-        => Commits.Write(doc,
-            from valid in IO.lift(() => Fault.Unless(ModelComponent.IsValidComponentName(newName), RhinoReason.Unqualified, newName))
-            from template in Table.Find(doc, source)
-            from parentRow in parent.Traverse(address => Table.Find(doc, address)).As()
-            let parentId = parentRow.Map(static row => row.Id).IfNone(Guid.Empty)
-            from cloned in (from copy in use(() => template.Duplicate(newName, Guid.NewGuid(), parentId))
-                            from staged in Scopes.Retained(copy, EditStage.InPlace<DimensionStyle>().Apply(copy, edits))
-                            from added in Table.Inserted(doc, IO.lift(() =>
-                                Conversions.Present(doc.DimStyles.Add(staged, reference: false)).ToFin(Fault.Of(RhinoReason.Declined, newName))))
-                            select added).Bracket()
-            select cloned);
+    // --- [EFFECTIVE]
 
     public static IO<System.Drawing.Bitmap> Preview(DimensionStyle style, System.Drawing.Size pixels, bool transparent = false)
         => IO.lift(() => Fault.Unless(pixels is { Width: > 0, Height: > 0 }, RhinoReason.OutOfRange, pixels))
             .Bind(_ => Scopes.Acquired(Calls.Of(() => style.CreatePreviewBitmap(pixels.Width, pixels.Height, transparent))))
             .OnMainThread;
-
-    // --- [SOURCES]
-
-    internal static IO<Seq<RowSpec<DimensionStyle>>> Ordered(RhinoDoc doc, Seq<DimensionStyleSpec> specs)
-        => (from unique in IO.lift(() => Conversions.Unique(specs, static spec => spec.Name, Table.Names))
-            let declared = unique.Map(static spec => spec.Name).ToHashSet(Table.Names)
-            from rows in unique.MapM(spec => spec.Source.Traverse(source => source switch {
-                string name when declared.Contains(name) => IO.pure(name),
-                Guid or int or string =>
-                    Table.Find(doc, source).Map(static row => row.Name),
-            }).As().Map(name => (Spec: spec, Sources: name.ToSeq())))
-            from order in IO.lift(RowPlan.Ordered(rows, static row => row.Spec.Name, static row => row.Sources, Table.Names))
-            select order.Map(row => new RowSpec<DimensionStyle>(row.Spec.Name,
-                row.Spec.Source.Map(source => Copied(Table.Find(doc, source))).ToSeq() + row.Spec.Edits)).Strict()).OnMainThread;
-
-    private static Step<DimensionStyle> Copied(IO<DimensionStyle> source) => Step.Write<DimensionStyle>(style => source.Bind(found => IO.lift(() => style.CopyFrom(found))).Bracket());
-
-    // --- [EFFECTIVE]
 
     internal static IO<DimensionStyle> Parent(RhinoDoc doc, AnnotationBase annotation)
         => IO.lift(() => {
@@ -120,19 +86,11 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
 
     public static string Name(SheetSize size, DrawingScale scale) => $"{size.Name} {scale}";
 
-    public static DimensionStyleSpec Standard(RhinoDoc doc, StyleMetrics metrics)
+    public static RowSpec<DimensionStyle> Standard(RhinoDoc doc, StyleMetrics metrics)
         => new(Name(metrics.Size, metrics.Scale), [Step.Write<DimensionStyle>(static style => IO.lift(style.DeleteAllUserStrings)), SetLettering(doc, metrics)]);
 
-    public static Step<DimensionStyle> SetFont(Font font) {
-        static (string, string, string, Font.FontWeight, Font.FontStyle, Font.FontStretch, bool, bool, double) Face(Font face)
-            => (face.FamilyName, face.PostScriptName, face.RichTextFontName, face.Weight, face.Style, face.Stretch, face.Underlined, face.Strikeout, face.PointSize);
-        return Step.Write<DimensionStyle>(style => IO.lift(() => { style.Font = font; })) with {
-            Holds = Some<Func<DimensionStyle, bool>>(style => Face(style.Font) == Face(font)),
-        };
-    }
-
     public static Step<DimensionStyle> SetBuiltIn(RhinoDoc doc, string name)
-        => Copied(Scopes.Acquired(Calls.Many(() => doc.DimStyles.BuiltInStyles))
+        => Table.CopyFrom(Scopes.Acquired(Calls.Many(() => doc.DimStyles.BuiltInStyles))
             .Bind(styles => IO.lift(styles.Find(row => Table.Names.Equals(row.Name, name)).ToFin(Fault.Of(RhinoReason.Missing, name)))));
 
     public static Step<DimensionStyle> ScaleLengths(double scale)
@@ -141,56 +99,19 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
             return unit;
         })));
 
-    public static Step<DimensionStyle> SetFieldOverride(DimensionStyle.Field field)
-        => Step.Write<DimensionStyle>(style => IO.lift(() => ValidField(field).Map(valid => {
-            style.SetFieldOverride(valid);
-            return unit;
-        }))) with { Holds = Some<Func<DimensionStyle, bool>>(style => style.IsFieldOverriden(field)) };
-
-    public static Step<DimensionStyle> ClearFieldOverride(DimensionStyle.Field field)
-        => Step.Write<DimensionStyle>(style => IO.lift(() => ValidField(field).Map(valid => {
-            style.ClearFieldOverride(valid);
-            return unit;
-        }))) with { Holds = Some<Func<DimensionStyle, bool>>(style => !style.IsFieldOverriden(field)) };
+    public static Step<DimensionStyle> SetFieldOverride(DimensionStyle.Field field, bool overridden = true)
+        => Step.Write<DimensionStyle>(style => IO.lift(() => Conversions.Known(field)
+            .Bind(static known => Fault.Unless(known is not (DimensionStyle.Field.Unset or DimensionStyle.Field.Count), RhinoReason.Invalid, known).Map(_ => known))
+            .Map(known => {
+                Action write = overridden ? () => style.SetFieldOverride(known) : () => style.ClearFieldOverride(known);
+                write();
+                return unit;
+            }))) with {
+            Holds = Some<Func<DimensionStyle, bool>>(style => style.IsFieldOverriden(field) == overridden),
+        };
 
     public static Step<DimensionStyle> ClearAllFieldOverrides()
         => Step.Write<DimensionStyle>(static style => IO.lift(style.ClearAllFieldOverrides)) with { Holds = Some<Func<DimensionStyle, bool>>(static style => !style.HasFieldOverrides) };
-
-    public static Step<DimensionStyle> SetUseKerning(bool useKerning)
-        => Step.Set<DimensionStyle, bool>(static style => style.UseKerning, static (style, value) => style.UseKerning = value, useKerning);
-
-    public static Step<DimensionStyle> SetLineSpaceScale(double scale)
-        => Step.Set<DimensionStyle, double>(static style => style.LineSpaceScale, static (style, value) => style.LineSpaceScale = value,
-            Fault.Unless(scale is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, scale).Map(_ => scale));
-
-    public static Step<DimensionStyle> SetClippingArrows(DimensionStyle.ClippingArrowType first, DimensionStyle.ClippingArrowType second, double length)
-        => Step.Set<DimensionStyle, (DimensionStyle.ClippingArrowType, DimensionStyle.ClippingArrowType, double)>(
-            static style => (style.ClippingArrowType1, style.ClippingArrowType2, style.ClippingArrowLength),
-            static (style, value) => (style.ClippingArrowType1, style.ClippingArrowType2, style.ClippingArrowLength) = value,
-            (Conversions.Known(first), Conversions.Known(second), Length(length)).Apply(static (start, end, size) => (start, end, size)).As());
-
-    public static Step<DimensionStyle> SetScaleBarLengths(double leftMillimeters, double rightMillimeters)
-        => Step.Set<DimensionStyle, (double, double)>(
-            static style => (style.ScaleLeftLengthMillimeters, style.ScaleRightLengthMillimeters),
-            static (style, value) => (style.ScaleLeftLengthMillimeters, style.ScaleRightLengthMillimeters) = value,
-            (Length(leftMillimeters), Length(rightMillimeters)).Apply(static (left, right) => (left, right)).As());
-
-    public static Step<DimensionStyle> SetSuppressDimensionLines(bool first, bool second)
-        => Step.Set<DimensionStyle, (bool, bool)>(
-            static style => (style.SuppressDimensionLine1, style.SuppressDimensionLine2),
-            static (style, value) => (style.SuppressDimensionLine1, style.SuppressDimensionLine2) = value, (first, second));
-
-    public static Step<DimensionStyle> SetFit(DimensionStyle.ArrowFit arrowFit, DimensionStyle.TextFit textFit, bool forceLineBetweenExtensions)
-        => Step.Set<DimensionStyle, (DimensionStyle.ArrowFit, DimensionStyle.TextFit, bool)>(
-            static style => (style.FitArrow, style.FitText, style.ForceDimensionLineBetweenExtensionLines),
-            static (style, value) => (style.FitArrow, style.FitText, style.ForceDimensionLineBetweenExtensionLines) = value,
-            (Conversions.Known(arrowFit), Conversions.Known(textFit)).Apply((arrow, text) => (arrow, text, forceLineBetweenExtensions)).As());
-
-    private static Fin<double> Length(double millimeters)
-        => Fault.Unless(millimeters is >= 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, millimeters).Map(_ => millimeters);
-
-    private static Fin<DimensionStyle.Field> ValidField(DimensionStyle.Field field)
-        => Conversions.Known(field).Bind(static known => Fault.Unless(known is not (DimensionStyle.Field.Unset or DimensionStyle.Field.Count), RhinoReason.Invalid, known).Map(_ => known));
 
     public static Step<DimensionStyle> SetLettering(RhinoDoc doc, StyleMetrics metrics)
         => Step.Write<DimensionStyle>(staged =>
@@ -247,27 +168,21 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
 
     public static IO<Unit> ModifyAnnotation(RhinoDoc doc, DimensionStyle style, AnnotationBase annotation)
         => Commits.Write(doc,
-            Parent(doc, annotation).Bind(parent => Rewritten(doc, parent, Calls.Accepted(() => doc.DimStyles.Modify(style, annotation) is not ModifyType.NotSaved))));
-
-    private static IO<Unit> Rewritten(RhinoDoc doc, DimensionStyle row, IO<Unit> write) {
-        int index = row.Index;
-        return EditTransaction.Recorded(Scopes.Acquired(IO.lift(() => Table.Copy(row))), write, (prior, _) => Calls.Accepted(() => Table.Write(doc, prior, index)));
-    }
+            from parent in Parent(doc, annotation)
+            let index = parent.Index
+            from modified in EditTransaction.Recorded(
+                Scopes.Acquired(IO.lift(() => Table.Copy(parent))),
+                Calls.Accepted(() => doc.DimStyles.Modify(style, annotation) is not ModifyType.NotSaved),
+                (prior, _) => Calls.Accepted(() => Table.Write(doc, prior, index)))
+            select modified);
 
     public static IO<Unit> Saved(RhinoDoc doc, AnnotationBase annotation)
         => IO.lift(() => annotation.HasPropertyOverrides).Bind(overridden => when(overridden,
             Commits.Write(doc,
-                (from parent in Parent(doc, annotation)
-                 from rooted in IO.lift(Fault.Unless(!parent.IsChild, RhinoReason.Unsupported, (parent.Name, parent.ParentId)))
-                 from effective in Effective(doc, annotation, Some(parent))
-                 from staged in use(() => parent.Duplicate())
-                 from copied in IO.lift(() => {
-                     staged.CopyFrom(effective);
-                     staged.ParentId = parent.ParentId;
-                 })
-                 from saved in Rewritten(doc, parent, Calls.Accepted(() => doc.DimStyles.Modify(staged, parent.Index, quiet: true)))
-                 from cleared in Calls.Accepted(annotation.ClearPropertyOverrides)
-                 select cleared).Bracket())).As()).OnMainThread;
+                from parent in Parent(doc, annotation)
+                from saved in Table.Put(doc, parent.Id, [Table.CopyFrom(Effective(doc, annotation, Some(parent)))])
+                from cleared in Calls.Accepted(annotation.ClearPropertyOverrides)
+                select cleared)).As()).OnMainThread;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -1,4 +1,4 @@
-"""Scrambled Sobol integration, disc mass conservation, occlusion, diffraction pupils, specks, and noise noise."""
+"""Scrambled Sobol integration, disc mass conservation, occlusion, diffraction pupils, specks and noise."""
 
 import math
 
@@ -11,7 +11,7 @@ import pytest
 from rasm.rasters.camera.apertures import Aperture, Pupil
 from rasm.rasters.frames import Raster, Rectangle
 from rasm.rasters.sampling import noise
-from rasm.rasters.sampling.integration import footprint, integrated, Population, Precision, transmitted
+from rasm.rasters.sampling.integration import footprint, integrated, Population, Precision, Splats, transmitted
 from rasm.rasters.sampling.noise import blue_noise_tile, ranks, rng, SEED_BOUND, Specks, stream, uniforms
 from rasm.records.hashes import content_hash
 from rasm.testing.outcomes import settled
@@ -134,3 +134,30 @@ def test_specks_gaussian_tile_normal_scores_correlated_ranks_and_streams() -> No
     assert bn.shape == (256, 256, 3)
     assert bn.dtype == numpy.float32
     assert not bn.flags.writeable
+
+
+@pytest.mark.parametrize("travel", [0.0, 0.3])
+def test_a_nearer_shape_hides_what_lies_behind_it_for_as_long_as_the_shutter_is_open(travel: float) -> None:
+    """Hard discs keep their area while they move together, and a disc behind a larger one of the same center shows nothing."""
+    centers, radii = numpy.array([[0.3, 0.5], [0.3, 0.5], [0.6, 0.2]]), numpy.array([0.1, 0.05, 0.05])
+    splats = Splats(
+        keys=numpy.arange(3)[:, None],
+        centers=centers,
+        extents=radii + travel,
+        radii=radii,
+        gains=numpy.ones(3),
+        cover=numpy.array([[1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]]),
+        light=numpy.zeros((3, 3)),
+    )
+    raster = Raster(bounds=Rectangle(), shape=(40, 50))
+    planes = settled(
+        splats.sampled(
+            raster,
+            lambda shapes, times: Ok(centers[shapes] + numpy.stack((travel * times, numpy.zeros_like(times)), axis=-1)),
+            lambda offsets: numpy.repeat((numpy.linalg.vector_norm(offsets, axis=-1) <= 1.0)[:, None], 3, axis=1).astype(numpy.float64),
+            precision=Precision(power=8),
+            shutter=(0.0, 1.0),
+        )
+    )
+    areas = planes.mean(axis=0).sum(axis=(0, 1)) * numpy.prod(raster.step)
+    numpy.testing.assert_allclose(areas, math.pi * numpy.array([0.01, 0.0, 0.0025, 0.0125]), atol=1e-9)

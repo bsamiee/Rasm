@@ -16,7 +16,6 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/widgets/drawing/passes.hpp"
 #include "rhino/widgets/drawing/views.hpp"
 #include "rhino/widgets/lists.h"
 #include "rhino/widgets/motion/motions.hpp"

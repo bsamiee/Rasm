@@ -1,0 +1,28 @@
+{
+    "imaging_glyph_page": {
+        "terminal": {
+            "title": "Terminal",
+            "source": "Defaults of the C# and Swift glyph cells: a character for each step of ink, in the colors of the picture",
+            "text": [1.0, 1.0, 1.0, 1.0],
+            "paper": [0.0, 0.0, 0.0, 0.65],
+            "luminance": [0.2126, 0.7152, 0.0722],
+            "coloring": "input",
+            "saturation": 1.0,
+            "evenness": 1.0,
+            "cell": [0.0345, 0.0345],
+            "areas": 1
+        },
+        "typeset": {
+            "title": "Typeset",
+            "source": "Chosen. Cells three fifths as wide as high, as a monospaced face, and characters that keep the edges of the picture",
+            "base": "terminal",
+            "text": [0.0, 0.0, 0.0, 1.0],
+            "paper": [1.0, 1.0, 1.0, 1.0],
+            "coloring": "text",
+            "shaping": 2.0,
+            "evenness": 0.0,
+            "cell": [0.0072, 0.012],
+            "areas": 4
+        }
+    }
+}

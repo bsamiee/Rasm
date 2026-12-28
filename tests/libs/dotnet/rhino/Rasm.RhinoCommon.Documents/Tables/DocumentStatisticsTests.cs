@@ -33,4 +33,18 @@ public sealed class DocumentStatisticsTests {
             Assert.False(report.LayerUsage.ContainsKey(parent));
             Assert.Equal(modes.Length, report.LayerUsage[child]);
         });
+
+    [Fact]
+    public async Task MembersOfADeletedBlockAreNoLongerCounted() {
+        (DocumentStatistics live, DocumentStatistics left) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
+            from mark in use(static () => new Point(Point3d.Origin))
+            let standing = doc.Objects.AddPoint(Point3d.Origin)
+            let block = doc.InstanceDefinitions.Add("Anchor", "", Point3d.Origin, [mark])
+            from live in DocumentStatistics.Read(doc)
+            from deleted in Calls.Accepted(() => doc.InstanceDefinitions.Delete(block, deleteReferences: false, quiet: true))
+            from left in DocumentStatistics.Read(doc)
+            select (live, left)));
+
+        Assert.Equal((2, 1), (live.ObjectCount, left.ObjectCount));
+    }
 }

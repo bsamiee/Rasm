@@ -14,19 +14,16 @@
 #include <span>
 #include <utility>
 
-#include "captures.hpp"
-#include "inset_uniforms.hpp"
-#include "lenses.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/viewport/passes.hpp"
 #include "rhino/widgets/drawing/shaders.hpp"
+#include "rhino/widgets/drawing/uniforms.hpp"
 #include "rhino/widgets/drawing/views.hpp"
 #include "rhino/widgets/lists.h"
 #include "rhino/widgets/lists/readers.hpp"
 #include "rhino/widgets/lists/rows.hpp"
 #include "rhino/widgets/lists/scenes.hpp"
-#include "rhino/widgets/primitives/surface_vertices.hpp"
 #include "rhino/widgets/styles/styles.hpp"
 #include "rhino/widgets/text/candidates.hpp"
 #include "rhino/widgets/text/formats.hpp"

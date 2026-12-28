@@ -34,18 +34,7 @@
             "fuzz": 4e-5
         },
         "hard_dry": { "base": "hard", "source": "Pressed from dry fibers, most of it blond. Color estimated", "body": { "color": [0.34, 0.205, 0.11] } },
-        "hard": {
-            "source": "Wet-pressed board of 900 and more, EN 316, dark brown. Color estimated",
-            "body": { "color": [0.15, 0.074, 0.034], "roughness": 0.42, "ior": 1.5 },
-            "face_density": 1.05,
-            "core_density": 0.95,
-            "skin": 0.0005,
-            "bundle": 0.0022,
-            "flatness": 6.0,
-            "hurst": 0.42,
-            "contrast": 0.14,
-            "fuzz": 1.5e-5
-        }
+        "hard": { "source": "Wet-pressed board of 900 and more, EN 316, dark brown. Color estimated", "body": { "color": [0.15, 0.074, 0.034], "roughness": 0.42, "ior": 1.5 }, "face_density": 1.05, "core_density": 0.95, "skin": 0.0005, "bundle": 0.0022, "flatness": 6.0, "hurst": 0.42, "contrast": 0.14, "fuzz": 1.5e-5 }
     },
     "material_panel": {
         "birch": {

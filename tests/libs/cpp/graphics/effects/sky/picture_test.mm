@@ -63,11 +63,19 @@ auto clear_day(std::uint32_t across, std::uint32_t down) -> effect_sky_scene {
 
 auto luminance(const auto& color) -> double { return (0.2126 * double{color[0]}) + (0.7152 * double{color[1]}) + (0.0722 * double{color[2]}); }
 
-auto overcast() -> effect_cloud_deck { return {.sheet = {.cell = 2000}, .edge = {.interface = 10}, .matter = {.diameter = 14.0e-6F, .crystal = 60.0e-6F}, .body = effect_cloud_body_sheet}; }
-
-auto under(const effect_cloud_deck& deck) -> effect_cloud_drawing {
-    return {.decks = &deck, .march = {.march = {.samples = 8}, .reach = 1.0e5F, .decks = 1, .shadow_steps = 1, .near_steps = 1}, .cells = 8, .share = 1};
+auto overcast() -> effect_cloud_deck {
+    return {
+        .body = effect_cloud_body_sheet,
+        .base_height = 1000,
+        .depth = 1000,
+        .coverage = 1,
+        .sheet = {.cell = 2000, .roll = 1},
+        .edge = {.turbulence = 200, .interface = 10, .stretch = 1},
+        .matter = {.diameter = 14.0e-6F, .crystal = 60.0e-6F}
+    };
 }
+
+auto under(const effect_cloud_deck& deck) -> effect_cloud_drawing { return {.decks = &deck, .count = 1, .reach = 1.0e5F, .samples = 8, .shadow_steps = 1, .near_steps = 1, .cells = 8, .share = 1}; }
 
 auto with_plan(const effect_sky_scene& scene, std::uint64_t held, std::invocable<const scheduling_plan&> auto read) {
     const scheduling_request request{.width = width, .height = height, .held = held};
@@ -157,11 +165,13 @@ TEST_CASE("A sky is encoded once, alone and behind a scene", "[gpu][sky]") {
         const std::array encoded{
             stage.picture(effect_sky_plan, scene, effect_sky_role_picture), stage.picture(effect_sky_plan, scene, effect_sky_role_picture, {{.role = effect_sky_role_scene, .object = nothing}})
         };
-        std::ranges::for_each(std::views::cartesian_product(std::views::indices(encoded.size()), std::views::indices(linear.size())), [&](const auto& place) {
-            const auto [route, at] = place;
-            const auto light = double{linear[at][1]};
-            CAPTURE(route, at, light);
-            CHECK_THAT(double{encoded.at(route)[at][1]}, WithinAbs(light > 0.0031308 ? (1.055 * std::pow(light, 1 / 2.4)) - 0.055 : 12.92 * light, 2e-3));
+        std::ranges::for_each(std::views::zip(linear, encoded[0], encoded[1]), [](const auto& texel) static {
+            const auto& [before, alone, behind] = texel;
+            const auto light = double{before[1]};
+            const auto expected = light > 0.0031308 ? (1.055 * std::pow(light, 1 / 2.4)) - 0.055 : 12.92 * light;
+            CAPTURE(light);
+            CHECK_THAT(double{alone[1]}, WithinAbs(expected, 2e-3));
+            CHECK_THAT(double{behind[1]}, WithinAbs(expected, 2e-3));
         });
     }
 }
@@ -173,7 +183,7 @@ TEST_CASE("Pieces of a whole sky meet, with the sun across their edge", "[gpu][s
         const auto whole = test::metal::Operation_stage{width, height}.picture(effect_sky_plan, scene, effect_sky_role_picture);
         const auto half = GENERATE(0U, 1U);
         CAPTURE(half);
-        scene.part = {static_cast<float>(half * height), 0, height, height};
+        scene.view = shading_camera_part(scene.view, {static_cast<float>(half * height), 0, height, height}, height, height);
         const auto piece = test::metal::Operation_stage{height, height}.picture(effect_sky_plan, scene, effect_sky_role_picture);
         std::ranges::for_each(std::views::indices(height * height), [&](std::uint32_t at) {
             CAPTURE(at);

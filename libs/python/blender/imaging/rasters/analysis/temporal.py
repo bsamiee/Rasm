@@ -1,6 +1,6 @@
-"""Motion-compensated multi-frame temporal denoiser using pure float32 NumPy HSV, OpenImageIO `st_warp`, and straight-alpha unassociation."""
+"""Denoising of a frame from its neighbors in time, moved onto it by their motion vectors and refused where colors differ."""
 
-from functools import partial
+from functools import cache, partial
 from itertools import starmap
 from typing import Annotated
 
@@ -9,9 +9,10 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
+import PyOpenColorIO
 
 from rasm.rasters.errors import RasterReason
-from rasm.rasters.files.buffers import checked, pixels, unassociated
+from rasm.rasters.files.buffers import applied, checked, pixels, unassociated
 from rasm.records.faults import accumulated, Fault, Outcome
 from rasm.records.fields import NonNegative
 from rasm.records.structs import ArrayRecord
@@ -39,21 +40,6 @@ class TemporalFrame(ArrayRecord, frozen=True, kw_only=True, eq=False):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def rgb_to_hsv(rgb: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
-    """Converts `(..., 3)` float32 RGB to exact float32 HSV `(H, S, V)` with hue in `[0, 1)`."""
-    red, green, blue = rgb[..., 0], rgb[..., 1], rgb[..., 2]
-    maximum = numpy.maximum(numpy.maximum(red, green), blue)
-    minimum = numpy.minimum(numpy.minimum(red, green), blue)
-    delta = maximum - minimum
-    nonzero = delta > 0.0
-    safe_delta = numpy.where(nonzero, delta, numpy.float32(1.0))
-
-    raw_hue = numpy.select((maximum == red, maximum == green), (((green - blue) / safe_delta) % 6.0, (blue - red) / safe_delta + 2.0), default=(red - green) / safe_delta + 4.0)
-    hue = numpy.where(nonzero, (raw_hue / numpy.float32(6.0)) % numpy.float32(1.0), numpy.float32(0.0))
-    saturation = numpy.divide(delta, maximum, out=numpy.zeros_like(delta), where=maximum != 0.0)
-    return numpy.ascontiguousarray(numpy.stack((hue, saturation, maximum), axis=-1), dtype=numpy.float32)
-
-
 def reconstruct(settings: TemporalDenoise, center: TemporalFrame, previous: TemporalFrame | None = None, following: TemporalFrame | None = None) -> Outcome[NDArray[numpy.float32]]:
     """Motion-compensated temporal reconstruction of `center` from optional previous/following frames preserving center alpha."""
     match center.color.shape:
@@ -72,14 +58,14 @@ def reconstruct(settings: TemporalDenoise, center: TemporalFrame, previous: Temp
             pass
 
     current_straight = unassociated(center.color)[..., :3]
-    hue, saturation, value = numpy.moveaxis(rgb_to_hsv(current_straight), -1, 0)
+    hue, saturation, value = numpy.moveaxis(applied(_hsv(), current_straight), -1, 0)
     row, column = numpy.arange(height, dtype=numpy.float32)[:, None], numpy.arange(width, dtype=numpy.float32)
     thresholds = numpy.asarray((settings.hue, settings.saturation, settings.value), dtype=numpy.float32)
 
     def blended(inside: NDArray[numpy.bool], vectors: NDArray[numpy.float32], warped: NDArray[numpy.float32], returned: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
         agreed = inside & (warped[..., 3] > 0.0) & numpy.all(numpy.abs(returned - vectors) <= settings.tolerance, axis=-1)
         rgb = unassociated(warped)[..., :3]
-        other_hue, other_sat, other_value = numpy.moveaxis(rgb_to_hsv(rgb), -1, 0)
+        other_hue, other_sat, other_value = numpy.moveaxis(applied(_hsv(), rgb), -1, 0)
         spread = numpy.abs(hue - other_hue)
         distances = numpy.stack((numpy.minimum(spread, 1.0 - spread), numpy.abs(saturation * value - other_sat * other_value), numpy.abs(value - other_value)), axis=-1)
         numpy.subtract(thresholds, distances, out=distances)
@@ -113,6 +99,11 @@ def reconstruct(settings: TemporalDenoise, center: TemporalFrame, previous: Temp
     return accumulated(starmap(contribution, neighbors)).map(composited)
 
 
+@cache
+def _hsv() -> PyOpenColorIO.CPUProcessor:
+    return PyOpenColorIO.Config.CreateRaw().getProcessor(PyOpenColorIO.FixedFunctionTransform(PyOpenColorIO.FIXED_FUNCTION_RGB_TO_HSV)).getDefaultCPUProcessor()
+
+
 def _warped(mapping: OpenImageIO.ImageBuf, plane: NDArray[numpy.float32], filtername: str, width: float) -> Outcome[NDArray[numpy.float32]]:
     source = OpenImageIO.ImageBuf(numpy.ascontiguousarray(plane))
     return checked(OpenImageIO.ImageBufAlgo.st_warp(source, mapping, filtername, width, flip_t=False)).bind(pixels)
@@ -120,4 +111,4 @@ def _warped(mapping: OpenImageIO.ImageBuf, plane: NDArray[numpy.float32], filter
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["TemporalDenoise", "TemporalFrame", "reconstruct", "rgb_to_hsv"]
+__all__ = ["TemporalDenoise", "TemporalFrame", "reconstruct"]

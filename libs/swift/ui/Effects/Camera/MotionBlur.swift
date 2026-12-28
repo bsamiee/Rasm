@@ -14,10 +14,18 @@ internal enum CameraFunction: String, EffectFunction {
     case path = "imaging_path_blur"
     case defocus = "imaging_defocus_view"
     case star = "imaging_diffraction_view"
+    case glare = "effect_glare"
+    case shafts = "effect_shafts"
+    case flare = "effect_flare"
 
     var name: String { "\(rawValue)_view" }
-    var textureName: String? { nil }
-    var usage: Shader.UsageType { .layerEffect }
+    var textureName: String? {
+        switch self {
+        case .path, .defocus, .star, .glare: nil
+        case .shafts, .flare: rawValue
+        }
+    }
+    var usage: Shader.UsageType { self == .flare ? .colorEffect : .layerEffect }
     var dithersColor: Bool { true }
 }
 

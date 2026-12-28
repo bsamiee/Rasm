@@ -14,7 +14,7 @@ from rasm.addons.settings.attachments import Attached, Attachment
 from rasm.addons.settings.forms import reconciling
 from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph
 from rasm.datablocks.ids.references import IdReference
-from rasm.datablocks.objects.selection import active_object, descendants
+from rasm.datablocks.ids.scopes import active_object, descendants
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot

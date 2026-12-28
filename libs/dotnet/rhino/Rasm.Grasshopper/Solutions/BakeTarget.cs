@@ -228,12 +228,7 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
 
     internal IO<Unit> Recorded(Guid id, BakeEntry entry, Option<BakedContent> content) {
         return this switch {
-            RhinoDoc document => (
-                from found in IO.lift(() => Conversions.Required(document.Objects.FindId(id), subject: entry.Key))
-                from attributes in Scopes.Acquired(IO.lift(() => Conversions.Required(found.Attributes.Duplicate(), subject: entry.Key)))
-                from stamped in IO.lift(() => Stamped(attributes.UserDictionary, found.Geometry, content.IfNone(() => Current(BakedContent.Of(document.Manifest, found)))))
-                from committed in IO.lift(() => Fault.Unless(document.Objects.ModifyAttributes(found, attributes, quiet: true), RhinoReason.Declined, entry.Key))
-                select unit).Bracket(),
+            RhinoDoc document => Rewritten(document, id, (found, data) => Stamped(data, found.Geometry, content.IfNone(() => Current(BakedContent.Of(document.Manifest, found))))),
             File3dm file =>
                 from found in IO.lift(() => Conversions.Required(file.Objects.FindId(id), subject: entry.Key))
                 from stamped in IO.lift(() => Stamped(found.Attributes.UserDictionary, found.Geometry, content.IfNone(() => Current(BakedContent.Of(file.Manifest, found)))))
@@ -252,6 +247,13 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
                 RhinoReason.Declined, entry.Key);
         }
     }
+
+    private static IO<Unit> Rewritten(RhinoDoc document, Guid id, Func<RhinoObject, ArchivableDictionary, Fin<Unit>> change)
+        => (from found in IO.lift(() => Conversions.Required(document.Objects.FindId(id), subject: id))
+            from attributes in Scopes.Acquired(IO.lift(() => Conversions.Required(found.Attributes.Duplicate(), subject: id)))
+            from changed in IO.lift(() => change(found, attributes.UserDictionary))
+            from committed in IO.lift(() => Fault.Unless(document.Objects.ModifyAttributes(found, attributes, quiet: true), RhinoReason.Declined, id))
+            select unit).Bracket();
 
     internal IO<Unit> Deleted(Seq<Guid> ids, EditTransaction staging)
         => this switch {
@@ -275,12 +277,7 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
                 .Traverse(key => Fault.Unless(dictionary.Remove(key), RhinoReason.Declined, key)).As().Map(static _ => unit);
 
         return this switch {
-            RhinoDoc document => (
-                from found in IO.lift(() => Conversions.Required(document.Objects.FindId(id), subject: id))
-                from attributes in Scopes.Acquired(IO.lift(() => Conversions.Required(found.Attributes.Duplicate(), subject: id)))
-                from cleared in IO.lift(() => Clear(attributes.UserDictionary))
-                from committed in IO.lift(() => Fault.Unless(document.Objects.ModifyAttributes(found, attributes, quiet: true), RhinoReason.Declined, id))
-                select unit).Bracket(),
+            RhinoDoc document => Rewritten(document, id, static (_, data) => Clear(data)),
             File3dm file =>
                 from found in IO.lift(() => Conversions.Required(file.Objects.FindId(id), subject: id))
                 let dictionary = found.Attributes.UserDictionary

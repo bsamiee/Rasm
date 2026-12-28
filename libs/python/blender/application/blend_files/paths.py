@@ -33,9 +33,8 @@ class PathEdits(msgspec.Struct, frozen=True, kw_only=True):
 
     def undo(self, *, data: bpy.types.BlendData | None = None, reload: bool = False) -> "PathEdits":
         """Writes the original text back wherever the edited text still stands, returning the edits that redo it."""
-        database = bpy.data if data is None else data
-        identified = cache(partial(IdReference.of, data=database))
-        return _edited(lambda owner, path, place, _: self.originals.get((identified(owner), path, place)), database, reload=reload)
+        placed = _places(bpy.data if data is None else data)
+        return rewrite_paths(lambda owner, path, _: self.originals.get(placed(owner, path)), data=data, reload=reload)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -70,14 +69,14 @@ def relocate_paths(
     database = bpy.data if data is None else data
     before, after, start = Path(os.path.abspath(source)), Path(os.path.abspath(target)), str(Path(database.filepath).parent)
 
-    def relocated(owner: bpy.types.ID, path: str, _place: int, _meta: bpy.types.BlendDataPathMeta) -> str | None:
+    def relocated(owner: bpy.types.ID, path: str, _meta: bpy.types.BlendDataPathMeta) -> str | None:
         absolute = absolute_path(owner, path, data=database)
         if not absolute.is_relative_to(before):
             return None
         location = after / absolute.relative_to(before)
         return bpy.path.relpath(str(location), start=start) if path.startswith("//") and location.anchor == absolute.anchor else str(location)
 
-    return _edited(relocated, database, subset=subset, visit_types=visit_types, reload=reload)
+    return rewrite_paths(relocated, subset=subset, visit_types=visit_types, data=database, reload=reload)
 
 
 def rewrite_paths(
@@ -90,35 +89,35 @@ def rewrite_paths(
     reload: bool = False,
 ) -> PathEdits:
     """Writes the text `rewrite` returns for each local path, `None` keeping it. `reload` reads the edited files again."""
-    return _edited(lambda owner, path, _, meta: rewrite(owner, path, meta), bpy.data if data is None else data, subset=subset, visit_types=visit_types, reload=reload)
-
-
-def _edited(
-    rewrite: Callable[[bpy.types.ID, str, int, bpy.types.BlendDataPathMeta], str | None],
-    data: bpy.types.BlendData,
-    /,
-    *,
-    subset: set[bpy.types.ID] | None = None,
-    visit_types: set[str] | None = None,
-    reload: bool,
-) -> PathEdits:
+    database = bpy.data if data is None else data
     originals: dict[tuple[IdReference[bpy.types.ID], str, int], str] = {}
-    places: Counter[bpy.types.ID] = Counter()
-    identified = cache(partial(IdReference.of, data=data))
+    placed = _places(database)
 
     def visited(owner: bpy.types.ID, path: str, meta: bpy.types.BlendDataPathMeta) -> str | None:
-        place = places[owner]
-        places[owner] += 1
-        match None if meta.is_readonly else rewrite(owner, path, place, meta):
-            case str(text) if text != path:
-                originals[identified(owner), text, place] = path
-                return text
-            case _:
-                return None
+        if meta.is_readonly:
+            return None
+        text, (held, _, place) = rewrite(owner, path, meta), placed(owner, path)
+        if text is None or text == path:
+            return None
+        originals[held, text, place] = path
+        return text
 
     flags = {"SKIP_PACKED", "SKIP_WEAK_REFERENCES", "SKIP_LINKED"}
-    data.file_path_foreach(visited, subset=subset, visit_types=visit_types, flags=flags | ({"RELOAD_EDITED"} if reload else set()))
+    database.file_path_foreach(visited, subset=subset, visit_types=visit_types, flags=flags | ({"RELOAD_EDITED"} if reload else set()))
     return PathEdits(originals=originals)
+
+
+def _places(data: bpy.types.BlendData, /) -> Callable[[bpy.types.ID, str], tuple[IdReference[bpy.types.ID], str, int]]:
+    """Names each path of one visit by its data-block, its text and its place among that data-block's paths, as several can hold the same text."""
+    counts: Counter[IdReference[bpy.types.ID]] = Counter()
+    identified = cache(partial(IdReference.of, data=data))
+
+    def placed(owner: bpy.types.ID, path: str) -> tuple[IdReference[bpy.types.ID], str, int]:
+        held = identified(owner)
+        counts[held] += 1
+        return held, path, counts[held]
+
+    return placed
 
 
 def export_path(

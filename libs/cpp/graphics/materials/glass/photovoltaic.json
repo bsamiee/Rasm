@@ -167,8 +167,7 @@
             "wafer": { "seed": 11 },
             "wear": {
                 "cracked": 0.45,
-                "load": { "radials": 3, "length": 0.11 },
-                "cracks": { "unevenness": 0.7, "straying": 0.6, "forks": 2, "forking": 0.03, "fork_angle": 0.6, "first": 0.01, "growth": 2.0, "concentric": 0.0, "reach": 0.1 },
+                "cracks": { "radials": 3, "length": 0.11, "unevenness": 0.7, "straying": 0.6, "forks": 2, "forking": 0.03, "fork_angle": 0.6, "first": 0.01, "growth": 2.0, "concentric": 0.0, "reach": 0.1 },
                 "opening": 5e-5,
                 "stain": [0.2, 0.13, 0.08],
                 "trail": 0.0035,

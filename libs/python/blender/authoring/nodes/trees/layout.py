@@ -14,8 +14,7 @@ from rasm.datablocks.rna.structs import context_member
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.links import endpoints
 from rasm.records.faults import accumulated, Outcome
-from rasm.records.mappings import grouped
-from rasm.records.traversal import reachable
+from rasm.records.iterables import grouped, reachable
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

@@ -24,7 +24,7 @@ from rasm.addons.operators.results import OperatorResult
 from rasm.addons.rectangles import Rect
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.theme import display_color, Metrics
-from rasm.datablocks.evaluation.transforms import frame_delta
+from rasm.datablocks.evaluation.arrays import frame_delta
 from rasm.datablocks.rna.conditions import Condition, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member, rna_definition

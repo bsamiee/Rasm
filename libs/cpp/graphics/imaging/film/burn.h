@@ -31,13 +31,13 @@ enum { imaging_film_burn_cells = 128, imaging_film_burn_planes = 2 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum __attribute__((enum_extensibility(closed))) Imaging_film_burn_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_film_burn_role : uint32_t {
     imaging_film_burn_role_picture MEANING("Linear light of a picture that never was film, premultiplied. Its empty places are clear film"),
     imaging_film_burn_role_dyes MEANING("Dye density of the strip, neutral density in the fourth lane. With no table it is density in red, green and blue"),
     imaging_film_burn_role_table MEANING("Response, curves and dyes of the process"),
-    imaging_film_burn_role_transmitted MEANING(
-        "Light the film lets through, 1 for no film, with the share of film in alpha. Another picture shows through the hole where its light is laid under by that share")
-} Imaging_film_burn_role;
+    imaging_film_burn_role_transmitted
+    MEANING("Light the film lets through, 1 for no film, with the share of film in alpha. Another picture shows through the hole where its light is laid under by that share")
+} imaging_film_burn_role;
 
 typedef struct Imaging_film_burn_lamp {
     packed_float2 center PARAMETER(parameter_unit_micrometer, -1.0e+5F, 1.0e+5F, "Hottest place of the lamp from the middle of the frame");
@@ -296,8 +296,26 @@ PRESET Imaging_film_burn imaging_film_burn_cleared_emulsion = {
 
 #ifndef __METAL_VERSION__
 
-[[gnu::nothrow]] MEANING("Passes that burn a frame of film, or a picture as though it were one") size_t
-    imaging_film_burn_plan(const Imaging_film_burning* burning, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wold-style-cast"
+
+MEANING("Burn of a picture that fills a frame of the gauge, from its start. before goes on from a picture drawn earlier") static inline Imaging_film_burning imaging_film_burning_shown(
+    const Imaging_film_burn burn, const imaging_film_stop stop, const Film_gauge gauge, const uint32_t width, const uint32_t height, const double seconds) {
+    const Imaging_film_burning shown = {
+        .seconds = seconds,
+        .before = 0.0,
+        .burn = burn,
+        .stop = stop,
+        .frame = film_frame_shown(gauge, width, height, seconds - imaging_film_stood(stop, seconds)),
+        .stopped = film_frame_index(gauge, (double)stop.start)
+    };
+    return shown;
+}
+
+#pragma clang diagnostic pop
+
+[[gnu::nothrow]] MEANING("Passes that burn a frame of film, or a picture as though it were one") size_t imaging_film_burn_plan(
+    const Imaging_film_burning* burning, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 

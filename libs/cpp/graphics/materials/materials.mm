@@ -60,7 +60,7 @@ auto material_interface_resolve(uint64_t expected_digest) noexcept -> const mate
 
 auto material_library_open(uint64_t interface_digest,
     void* _Nullable queue,
-    const material_shaders* shaders,
+    const material_shaders* _Nullable shaders,
     size_t count,
     const char* _Nullable archives,
     material_library* _Nullable* _Nonnull library,

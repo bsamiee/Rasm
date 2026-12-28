@@ -37,29 +37,33 @@ public sealed class HatchPatterns : CurrentTable<HatchPattern> {
         return doc.HatchPatterns.CurrentHatchPatternIndex == index;
     }
 
-    protected override Option<Func<RhinoDoc, int>> Unused => Some<Func<RhinoDoc, int>>(static doc => doc.HatchPatterns.PurgeUnused());
-
     protected internal override Func<HatchPattern, bool> InUse(RhinoDoc doc) {
-        Func<HatchPattern, bool> styled = SectionStyles.Uses<HatchPattern>(doc, static style => style.HatchIndex);
-        return row => row.InUse || row.Index == doc.HatchPatterns.CurrentHatchPatternIndex || styled(row);
+        Lazy<HashSet<int>> used = new(() => UnusedRows.Used(doc, ModelComponentType.HatchPattern));
+        return row => BuiltIn(row) || row.Index == doc.HatchPatterns.CurrentHatchPatternIndex || used.Value.Contains(row.Index);
     }
 
-    public static IO<Unit> Rename(RhinoDoc doc, ComponentRef<HatchPattern> pattern, string name)
-        => Commits.Write(doc,
-            from valid in IO.lift(() => Fault.Unless(ModelComponent.IsValidComponentName(name), RhinoReason.Unqualified, name))
-            from row in Table.Find(doc, pattern)
-            let prior = row.Name
-            let address = new ComponentRef<HatchPattern>(row.Id)
-            from renamed in EditTransaction.Recorded(
-                Calls.Accepted(() => doc.HatchPatterns.Rename(row, name)),
-                _ => Table.Find(doc, address).Bind(live => Calls.Accepted(() => doc.HatchPatterns.Rename(live, prior))))
-            select renamed);
+    internal static bool BuiltIn(HatchPattern row) {
+        using HatchPattern solid = HatchPattern.Defaults.Solid;
+        return string.Equals(row.Name, solid.Name, StringComparison.Ordinal);
+    }
 
     public static IO<Unit> Export(string path, Seq<HatchPattern> patterns)
         => from validPath in IO.lift(() => Fault.Unless(!string.IsNullOrWhiteSpace(path), RhinoReason.Unqualified, path))
            from validRows in IO.lift(() => Fault.Unless(!patterns.IsEmpty, RhinoReason.Missing, path))
            from written in Calls.Accepted(() => HatchPattern.WriteToFile(path, patterns))
            select written;
+
+    // --- [CONTENT]
+
+    protected override Seq<(Func<HatchPattern, object?> Read, Func<HatchPattern, Step<HatchPattern>> Take)> Contents => [
+        (static row => toSeq(Range(0, row.HatchLineCount)).Map(index => {
+            using HatchLine line = row.HatchLineAt(index);
+            return (line.Angle, line.BasePoint, line.Offset, toSeq(Range(0, line.DashCount)).Map(dash => line.DashAt(dash)).Strict());
+        }).Strict(),
+            static prior => Step.Write<HatchPattern>(row => Scopes.Acquired(IO.lift(() => toSeq(prior.HatchLines).Strict()))
+                .Bind(lines => IO.lift(() => Fault.Unless(row.SetHatchLines(lines) == lines.Count, RhinoReason.Declined, lines.Count))).Bracket())),
+        Texts(static row => row.GetUserStrings(), static row => row),
+    ];
 
     // --- [STANDARD]
 

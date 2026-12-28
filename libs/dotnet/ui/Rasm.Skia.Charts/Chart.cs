@@ -174,7 +174,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
 
     internal bool Colors(Option<double> value) => Color.ForAll(color => value.ForAll(color.Shows));
 
-    internal string Caption(QuantityFormat format) => Title.IfNone(() => format.Culture.TextInfo.Listed(Series.Map(static held => held.Name)));
+    internal string Caption(QuantityFormat format) => Title.IfNone(() => format.Listed(Series.Map(static held => held.Name)));
 
     private Fin<(PlotPlane Plane, Seq<Series> Series)> Fit {
         get {

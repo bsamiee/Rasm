@@ -8,8 +8,6 @@
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/effects/effect.h"
-#include "graphics/imaging/camera/defocus.h"
-#include "graphics/imaging/camera/point_spread.h"
 #include "graphics/imaging/color/gain_maps.h"
 #include "graphics/imaging/filters/antialiasing.h"
 #include "graphics/imaging/filters/blur.h"
@@ -140,7 +138,8 @@ template <typename Layer>
 template <typename Layer>
 [[gnu::always_inline]] static inline auto drawn(const Antialias record, const Layer_site<Layer> at) -> float4 {
     const Site site = at;
-    const Antialias settings = with<&Antialias::encoded>(record, uint(site.encoding.transfer != shading_color_transfer_linear));
+    const Light_weights weights{packed_float3(luminance_weights(gamut_of(site.encoding)))};
+    const Antialias settings = with<&Antialias::light, &Antialias::encoded>(record, weights, uint(site.encoding.transfer != shading_color_transfer_linear));
     const auto color = [&](const float2 point) __attribute__((always_inline)) { return at.clamped(point); };
     const auto signal = [&](const float2 point) __attribute__((always_inline)) { return edge_signal(color(point), settings); };
     const auto kept = [&](const float2 point) { return site.image.sample(with<&Site::position>(site, point).uv()).r; };
@@ -176,33 +175,19 @@ template <typename Layer, typename Read>
     return site.shown(blurs::view(blur, site, edged(at, record.edge), blurs::flow_of(blur, site, still), mask.amount, gamut_of(site.encoding)));
 }
 
-template <typename Layer, typename Read>
-[[gnu::always_inline]] static inline auto drawn(const thread imaging_defocus_view& record, const Layer_site<Layer> at, const Effect_mask<Read> mask) -> float4 {
-    const Site site = at;
-    const auto radius_at = [&](const float2 place) { return record.radius * mask(site.within(place)); };
-    return site.shown(defocused(record, site.position, site.bounds, site.pixel, site.reads, at.clamped_linear(), radius_at));
-}
-
-template <typename Layer>
-[[gnu::always_inline]] static inline auto drawn(const thread imaging_diffraction_view& record, const Layer_site<Layer> at) -> float4 {
-    const Site site = at;
-    const auto tap = [&](const float2 place) { return site.linear(at.sample(place)); };
-    return site.shown(diffracted(record, site.position, site.items<float4>(), tap));
-}
-
 // --- [LINES]
 
-static inline auto drawn(const thread Engraving& record, const Site at) -> float4 {
-    const Hatching hatching = record.hatching;
+static inline auto drawn(const thread Hatching& record, const Site at) -> float4 {
     const float2 point = at.position - at.bounds.xy;
+    const float4 light = at.linear(at.color);
     const auto relief = [&](const float2 place) { return at.image.sample(with<&Site::position>(at, place).uv()); };
     const float ink = hatched(
-        hatching,
-        [&](const uint index) { return record.layers[index]; },
-        [&](const uint, const Hatch_layer layer) { return straight_hatching(hatching, layer, point, at.pixel); },
-        relief_shift(at.position, hatching, relief) / at.pixel,
-        1.0F - metal::saturate(luminance(at.color, float3(hatching.luminance))));
-    return float4(metal::mix(float4(at.colors[1]), float4(at.colors[0]), ink) * at.color.a);
+        record,
+        [&](const uint index) { return Hatch_layer(at.items<Hatch_layer>()[index]); },
+        [&](const uint, const Hatch_layer layer) { return straight_hatching(record, layer, point, at.pixel); },
+        at.image.held() ? relief_shift(at.position, record, relief) / at.pixel : float2(0.0F),
+        1.0F - metal::saturate(luminance(light)));
+    return at.shown(metal::mix(premultiply(at.ink(1U)), premultiply(at.ink(0U)), ink) * light.a);
 }
 
 // --- [AREAS]

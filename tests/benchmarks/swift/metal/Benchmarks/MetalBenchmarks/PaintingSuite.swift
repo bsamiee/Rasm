@@ -1,8 +1,10 @@
 internal import Effects
 internal import Fixtures
+internal import Imaging
 internal import ImagingLayout
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
+internal import ShadingLayout
 internal import SwiftUI
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -26,16 +28,28 @@ private func hatchLayers(_ count: Int) -> [Hatch_layer] {
 
 private let hatchings = [2, 6].map { count in
     EffectCase(
-        FinishingEffect.Hatching(layers: hatchLayers(count), fallbackAngle: .degrees(30), ink: .black, paper: .white), ["layers": "\(count)"],
+        HatchedLines(layers: hatchLayers(count), ink: .black, paper: .white, fallbackAngle: .degrees(30)), ["layers": "\(count)"],
         answer: changes(light: 0.4...2.03, detail: 0.2...8, touched: 0.95...1, balance: nil))
 }
 
+private func pigment(_ body: metal_pigment, grain: Float, density: Float) -> imaging_paint_pigment { imaging_paint_pigment(body: body, share: 0.5, grain: grain, density: density, staining: 0.3) }
+
 private let watercolor = EffectCase(answer: changes(light: 0.5...2.03, detail: 0.02...1.5, touched: 0.95...1, balance: 0.1...1.6)) { surfaces throws(RenderingError) in
-    try FinishingEffect.Watercolor(paperHeight: scalarR16Texture(device: surfaces.device, width: 256, height: 256, frame: 0), flattenRadius: 6, granulation: 0.35)
+    var palette = imaging_paint_palette()
+    (palette.pigments.0, palette.pigments.1) = (pigment(pigment_ultramarine, grain: 4, density: 2_350), pigment(pigment_yellow_ochre, grain: 4, density: 3_000))
+    (palette.count, palette.binder, palette.roughness) = (2, 1.4, 0.9)
+    var step = imaging_paint_step()
+    (step.kind, step.seconds) = (.wash, .infinity)
+    (step.wash.strength, step.wash.water, step.wash.unevenness, step.wash.pooling, step.wash.ending, step.wash.bare) = (1, 1.5e-4, 0.5, 0.03, 0.25, 0.05)
+    var water = imaging_paint_water()
+    (water.viscosity, water.drying, water.rim, water.rim_width, water.spreading, water.straying) = (1e-3, 600, 0.5, 2e-4, 1e-3, 0.5)
+    let sheet = imaging_paint_sheet(color: .init(x: 0.9, y: 0.9, z: 0.85), pixel: 1, relief_size: .init(x: 0.05, y: 0.05), relief_angle: 0, tooth: 1e-4, sizing: 1)
+    let relief = try scalarR16Texture(device: surfaces.device, width: 256, height: 256, frame: 0)
+    return Painting(painting: ImagePainting(palette: palette, sheet: sheet, water: water, steps: [step], relief: relief))
 }
 
 private let stipples = [1_024, 8_192].map { dots in
-    EffectCase(FinishingEffect.Stipple(dotCount: dots, radius: 1...4, rounds: 4, ink: .black, paper: .white, seed: 9), ["dots": "\(dots)"]) { _, output in
+    EffectCase(Stipple(dots: dots, least: 1, greatest: 4, rounds: 4, seed: 9), ["dots": "\(dots)"]) { _, output in
         let largest = Float(dots) * Float.pi * 16 / Float(output.texels.width * output.texels.height)
         return [Claim("share of paper under ink", 1 - output.light, in: (0.05 * largest)...(1.05 * largest))]
     }

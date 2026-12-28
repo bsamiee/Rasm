@@ -24,19 +24,21 @@ class Exposure(msgspec.Struct, frozen=True, kw_only=True):
 
 
 def test_user_preset_shadows_stock_and_rename_reveals_stock(addon: Addon) -> None:
-    """A rename must release the stock name without modifying the user values."""
+    """A file saved under the name of a stock preset takes its place, and a rename gives the place back without modifying the user values."""
     stock = Exposure(gain=1.25, offset=-0.125)
     user = Exposure(gain=2.5, offset=0.75)
-    stock_stem = str(AddPresetBase.as_filename("Warm"))
+    stock_stem = str(AddPresetBase.as_filename("Teal & Orange"))
     renamed_stem = str(AddPresetBase.as_filename("Studio Warm"))
-    preset = Preset(key="exposure", decoder=msgspec.json.Decoder(Exposure), stock={stock_stem: stock})
+    preset = Preset(key="exposure", decoder=msgspec.json.Decoder(Exposure), stock={"Teal & Orange": stock})
+    assert [label for _, label, *_ in preset.entries(preset.listed(addon))] == ["Teal & Orange"]
     assert settled(preset.loaded(addon, stock_stem)) == stock
 
     with ExitStack() as cleanup:
-        saved = settled(preset.saved(addon, "Warm", user))
+        saved = settled(preset.saved(addon, "Teal & Orange", user))
         cleanup.callback(saved.unlink, missing_ok=True)
-        refused(preset.saved(addon, " Warm ", stock), Reason.UNWRITABLE)
+        refused(preset.saved(addon, " Teal & Orange ", stock), Reason.UNWRITABLE)
         assert msgspec.json.decode(saved.read_bytes(), type=Exposure) == user
+        assert list(preset.listed(addon)) == [stock_stem]
         assert settled(preset.loaded(addon, stock_stem)) == user
 
         renamed = settled(preset.renamed(saved, "Studio Warm"))

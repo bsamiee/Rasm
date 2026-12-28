@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
@@ -49,14 +50,17 @@ typedef struct imaging_glyph_page {
         USUAL(0.0F, 4.0F);
     float evenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "0 matches the ink of a character to the tone. 1 spreads the tones evenly over the characters");
     float follow PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the angle of an edge by which characters turn");
-    packed_float2 cell MEANING("Width and height of a cell in pixels");
+    packed_float2 cell MEANING("Width and height of a cell in shares of the shorter side");
     uint32_t side MEANING("Texels along a side of the square tile each character has in the sheet");
     uint32_t count MEANING("Characters in the sheet, row by row");
     uint32_t areas PARAMETER(parameter_unit_one, 1.0F, 4.0F, "Parts along a side of a cell in which the ink of character and picture are compared");
     metal_seed_parameters seed;
+    metal_grid_origin origin MEANING("Pixel of the whole page at the first pixel of this one");
+    uint32_t width MEANING("Pixels of the whole page where this one is a part of it, 0 where it is all of it. A part takes the characters and inks that the whole was set in at any size");
+    uint32_t height;
 } imaging_glyph_page;
 
-typedef enum imaging_glyph_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_glyph_role : uint32_t {
     imaging_glyph_role_picture MEANING("Picture to redraw, premultiplied linear light"),
     imaging_glyph_role_sheet MEANING("Coverage of the characters in alpha, each in a square tile, row by row"),
     imaging_glyph_role_choices MEANING("Number of the character of each cell from 0, then the direction it is turned to"),
@@ -67,8 +71,8 @@ typedef enum imaging_glyph_role : uint32_t {
 static_assert(sizeof(Glyph_alignment) == 16U && alignof(Glyph_alignment) == 4U);
 static_assert(sizeof(Glyph_tiles) == 48U && alignof(Glyph_tiles) == 8U);
 static_assert(__builtin_offsetof(Glyph_tiles, seed) == 28U);
-static_assert(sizeof(imaging_glyph_page) == 100U && alignof(imaging_glyph_page) == 4U);
-static_assert(__builtin_offsetof(imaging_glyph_page, cell) == 68U && __builtin_offsetof(imaging_glyph_page, seed) == 88U);
+static_assert(sizeof(imaging_glyph_page) == 116U && alignof(imaging_glyph_page) == 4U);
+static_assert(__builtin_offsetof(imaging_glyph_page, cell) == 68U && __builtin_offsetof(imaging_glyph_page, origin) == 100U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

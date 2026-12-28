@@ -16,6 +16,10 @@
 
 namespace {
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant uint page_area = material_page_slot * material_page_slot;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [POINTS]
@@ -60,6 +64,8 @@ auto first_state(const Surface_location site,
 }
 
 // --- [PAGES]
+
+auto page_local(const uint entry) -> uint2 { return uint2(entry % page_area % material_page_slot, entry % page_area / material_page_slot); }
 
 auto page_key(constant Material_pages& table, const uint object, const Surface_location over) -> uint {
     const Prepared_pages pages{table, nullptr, nullptr, object};
@@ -123,25 +129,44 @@ auto note_key(device metal::atomic_uint* const keys, const uint key) -> void {
 
 // --- [STARTS]
 
-[[kernel]] void material_points_placed(const metal::texture2d<float, metal::access::read> places [[texture(0)]],
-    const metal::texture2d<float, metal::access::read> steps [[texture(1)]],
+[[kernel]] void material_points_listed(const metal::texture2d<float, metal::access::read> places [[texture(0)]],
     const metal::texture2d<uint, metal::access::read> slots [[texture(2)]],
-    const metal::texture2d<float, metal::access::sample> mesh [[texture(3)]],
-    const metal::texture2d<float, metal::access::sample> relief [[texture(4)]],
     constant Material_batch& batch [[buffer(0)]],
     const device uint* targets [[buffer(1)]],
     constant Material_region& region [[buffer(2)]],
     const device Material_object* objects [[buffer(3)]],
-    device Surface_state* after [[buffer(4)]],
-    const device Surface_location* moved [[buffer(7)]],
-    device Material_point* points [[buffer(material_points_buffer)]],
-    constant Material_pages& table [[buffer(material_pages_buffer)]]) {
+    device Material_point* points [[buffer(material_points_buffer)]]) {
     const uint index = Bake_pixel{region}.index;
     const uint target = targets[batch.first + index];
     const uint2 pixel = unpacked_texel(target);
-    const uint object = seen_object(places, slots, objects, batch.objects, pixel);
-    points[index] = {target, object, metal::saturate(places.read(pixel).w), 0U};
-    after[index] = first_state(moved != nullptr ? moved[index] : placed(seen_point(places, steps, table, pixel, batch.spacing), region), objects[object], region, table, mesh, relief);
+    points[index] = {target, seen_object(places, slots, objects, batch.objects, pixel), metal::saturate(places.read(pixel).w), 0U};
+}
+
+[[kernel]] void material_points_placed(const metal::texture2d<float, metal::access::read> places [[texture(0)]],
+    const metal::texture2d<float, metal::access::read> steps [[texture(1)]],
+    const metal::texture2d<float, metal::access::sample> mesh [[texture(3)]],
+    const metal::texture2d<float, metal::access::sample> relief [[texture(4)]],
+    constant Material_batch& batch [[buffer(0)]],
+    constant Material_region& region [[buffer(2)]],
+    const device Material_object* objects [[buffer(3)]],
+    device Surface_state* after [[buffer(4)]],
+    const device Surface_location* moved [[buffer(7)]],
+    const device Material_point* points [[buffer(material_points_buffer)]],
+    constant Material_pages& table [[buffer(material_pages_buffer)]]) {
+    const uint index = Bake_pixel{region}.index;
+    const Material_point point = points[index];
+    const auto seen = [&] { return placed(seen_point(places, steps, table, unpacked_texel(point.target), batch.spacing), region); };
+    after[index] = first_state(moved != nullptr ? moved[index] : seen(), objects[point.object], region, table, mesh, relief);
+}
+
+[[kernel]] void material_pages_listed(constant Material_batch& batch [[buffer(0)]],
+    const device Material_page* pages [[buffer(1)]],
+    constant Material_region& region [[buffer(2)]],
+    device Material_point* points [[buffer(material_points_buffer)]]) {
+    const uint index = Bake_pixel{region}.index;
+    const uint entry = batch.first + index;
+    const Material_page page = pages[entry / page_area];
+    points[index] = {packed_texel(unpacked_texel(page.corner) + page_local(entry)), page.object, 1.0F, 0U};
 }
 
 [[kernel]] void material_pages_placed(const metal::texture2d<float, metal::access::sample> mesh [[texture(3)]],
@@ -152,19 +177,15 @@ auto note_key(device metal::atomic_uint* const keys, const uint key) -> void {
     const device Material_object* objects [[buffer(3)]],
     device Surface_state* after [[buffer(4)]],
     const device Surface_location* moved [[buffer(7)]],
-    device Material_point* points [[buffer(material_points_buffer)]],
     constant Material_pages& table [[buffer(material_pages_buffer)]]) {
-    constexpr uint area = material_page_slot * material_page_slot;
     const uint index = Bake_pixel{region}.index;
     const uint entry = batch.first + index;
-    const Material_page page = pages[entry / area];
-    const uint2 local(entry % area % material_page_slot, entry % area / material_page_slot);
+    const Material_page page = pages[entry / page_area];
     const float2 texel(page.texel);
-    const float2 at = (float2(int2(page.x, page.y) + int2(local)) + 0.5F) * texel;
+    const float2 at = (float2(int2(page.x, page.y) + int2(page_local(entry))) + 0.5F) * texel;
     const bool2 repeats(table.across == metal_wrap_mode_code_periodic, table.down == metal_wrap_mode_code_periodic);
     const float2 inside = metal::select(metal::clamp(at, 0.5F * texel, float2(table.size) - 0.5F * texel), at, repeats);
     const Surface_location flat{float3(inside, 0.0F), float3(texel.x, 0.0F, 0.0F), float3(0.0F, texel.y, 0.0F)};
-    points[index] = {packed_texel(unpacked_texel(page.corner) + local), page.object, 1.0F, 0U};
     after[index] = first_state(moved != nullptr ? moved[index] : placed(flat, region), objects[page.object], region, table, mesh, relief);
 }
 

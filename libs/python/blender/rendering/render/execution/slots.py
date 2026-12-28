@@ -46,7 +46,8 @@ from rasm.render.execution.render import render_scope, RenderCall
 from rasm.render.execution.renderers import NativeRenderer, Renderer
 from rasm.render.files.routing import PassRouting, RoutingRow
 from rasm.render.paths.templates import OutputPath, today
-from rasm.render.resolution.overscan import Framed, FrameSize
+from rasm.render.resolution.controls import FrameSize
+from rasm.render.resolution.overscan import remove_overscan
 from rasm.render.view_layers.selection import layer_of
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -93,10 +94,9 @@ class RenderOverride(bpy.types.PropertyGroup):
 
 
 class RenderBinding(msgspec.Struct, frozen=True):
-    """Override store, frame size, pass routing, and recovery one render binds."""
+    """Override store, pass routing, and recovery one render binds."""
 
     held: Attached[RenderOverride]
-    framed: Framed
     routing: PassRouting
     recovery: RevertibleEdit
 
@@ -106,7 +106,7 @@ class RenderBinding(msgspec.Struct, frozen=True):
         def rerouted() -> Outcome[None]:
             return self.routing.reconciled(scene, self.routing.pathed.path(scene, day)).map(lambda _: None)
 
-        return combined(self.framed.recovery.revert(scene), self.recovery.revert(scene)).bind(lambda framed, set_up: rerouted() if framed or set_up else Ok(None))
+        return combined(remove_overscan(scene, self.routing.addon.manifest.id), self.recovery.revert(scene)).bind(lambda grown, set_up: rerouted() if grown or set_up else Ok(None))
 
 
 class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -140,9 +140,7 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def bound(self, addon: Addon) -> Outcome[RenderBinding]:
         """Binds override store, frame size, pass routing, and recovery."""
-        return combined(self.override.bound(addon), FrameSize().bound(addon), RoutingRow.bound(addon)).map(
-            lambda override, size, routing: RenderBinding(override, size, routing, RevertibleEdit.of(addon.manifest.id, "render_restore"))
-        )
+        return combined(self.override.bound(addon), RoutingRow.bound(addon)).map(lambda override, routing: RenderBinding(override, routing, RevertibleEdit.of(addon.manifest.id, "render_restore")))
 
     def render_slot(self, bound: RenderBinding, call: Call[Launch]) -> Outcome[Finished]:
         """Renders into the chosen slot under temporary scene overrides."""
@@ -189,7 +187,11 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     ),
                 )
                 return (
-                    presets.bind(lambda _: bound.recovery.apply(scene, writes)).bind(lambda _: bound.routing.reconciled(scene, Ok(path))).bind(lambda _: bound.framed.grown(scene)).map(lambda _: None)
+                    presets
+                    .bind(lambda _: bound.recovery.apply(scene, writes))
+                    .bind(lambda _: bound.routing.reconciled(scene, Ok(path)))
+                    .bind(lambda _: FrameSize.grow(addon, scene))
+                    .map(lambda _: None)
                 )
 
             def rendered_call(_: None) -> Outcome[None]:

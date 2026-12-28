@@ -416,5 +416,5 @@ internal static class Filmstrip {
     internal static Option<UnitRect> StrengthCrop(Workspace workspace, StripLayout layout, Effect effect)
         => from frame in workspace.Picture.Frame
            from size in layout.Rendered(workspace)
-           select RenderPicture.StrengthArea(frame.Extent, effect.Kind.Scale, EffectRows.Spot(workspace, effect), size);
+           select RenderPicture.PatchArea(frame.Extent, effect.Kind.Scale, EffectRows.Spot(workspace, effect), size, share: 0.62f);
 }

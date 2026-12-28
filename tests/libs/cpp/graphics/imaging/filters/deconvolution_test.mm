@@ -18,7 +18,7 @@
 #include "metal/operation.hpp"
 
 extern "C" {
-#include "graphics/imaging/filters/deconvolution.h"
+#include "graphics/imaging/filters/convolution.h"
 }
 
 namespace imaging {

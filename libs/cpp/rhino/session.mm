@@ -52,7 +52,7 @@
 #include "rhino/widgets/hosts/attachments.h"
 #include "rhino/widgets/hosts/attachments.hpp"
 #include "rhino/widgets/hosts/interactions.hpp"
-#include "rhino/widgets/interaction/drags.hpp"
+#include "rhino/widgets/interaction/holds.hpp"
 #include "rhino/widgets/lists.h"
 #include "rhino/widgets/lists/lists.hpp"
 #include "rhino/widgets/lists/scenes.hpp"
@@ -249,11 +249,9 @@ extern "C" rhino_status rhino_drawing_add(rhino_session* session, const rhino_dr
     return entry<&Session::viewport>(session, borrowed(handle), viewport::add_drawing, borrowed(drawing));
 }
 
-extern "C" rhino_status rhino_drawing_draw(rhino_session* session, void* pipeline, rhino_handle handle, rhino_region destination) noexcept {
+extern "C" rhino_status rhino_drawing_draw(rhino_session* session, CRhinoDisplayPipeline* pipeline, rhino_handle handle, rhino_region destination) noexcept {
     return entry<&Session::viewport>(
-        session,
-        [handle, destination](const viewport::Displays& held, CRhinoDisplayPipeline& target) { return viewport::draw(held, target, handle, destination); },
-        borrowed(static_cast<CRhinoDisplayPipeline*>(pipeline)));
+        session, [handle, destination](const viewport::Displays& held, CRhinoDisplayPipeline& target) { return viewport::draw(held, target, handle, destination); }, borrowed(pipeline));
 }
 
 // --- [PIPELINES]

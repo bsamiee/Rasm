@@ -117,21 +117,21 @@ internal static class Overlays {
 
     // --- [OVERLAYS]
 
-    public static Pane<Workspace> Tiles { get; } = Overlay(nameof(Tiles), new Place.Floating(UnitPoint.TopTrailing) { Region = Region.Active },
-        static (workspace, state, session, theme) => Some(Rail(workspace, state.Format.Culture, session, theme))) with {
+    public static Pane<Workspace> Tiles { get; } = new(nameof(Tiles), new Place.Floating(UnitPoint.TopTrailing) { Region = Region.Active },
+        static (workspace, state, session, theme) => Some(Rail(workspace, state.Format.Culture, session, theme))) {
         Style = StyleRole.Flex,
         Tier = Tier.Strip,
         WhileHidden = true,
         Shown = static (_, session) => session.Panel != PanelState.Closed,
     };
 
-    public static Pane<Workspace> Title { get; } = Overlay(nameof(Title), new Place.Floating(UnitPoint.Start) { Region = Region.Active },
-        static (workspace, state, session, _) => ViewportNote(workspace, session, state.Format.Culture).Map<View>(static note => new View.Text(note))) with {
+    public static Pane<Workspace> Title { get; } = new(nameof(Title), new Place.Floating(UnitPoint.Start) { Region = Region.Active },
+        static (workspace, state, session, _) => ViewportNote(workspace, session, state.Format.Culture).Map<View>(static note => new View.Text(note))) {
         Tier = Tier.Tag,
         Shown = static (workspace, session) => session.Panel != PanelState.Closed && !session.Hidden,
     };
 
-    public static Pane<Workspace> Focus { get; } = Overlay(nameof(Focus), new Place.Floating(UnitPoint.Center) { Overlaps = true },
+    public static Pane<Workspace> Focus { get; } = new(nameof(Focus), new Place.Floating(UnitPoint.Center) { Overlaps = true },
         static (workspace, _, session, theme) =>
             from proof in Proof(workspace, session)
             from target in session.Stage.Regions.Filter(static region => region.Window.IsNone).Choose(region =>
@@ -139,7 +139,7 @@ internal static class Overlays {
                     + point.Vector * new Vector2(region.Frame.Width, region.Frame.Height))).Head
             let bounds = SKRect.Inflate(session.Stage.Bounds, -theme.Points(Gap.Float), -theme.Points(Gap.Float))
             where bounds.Contains(target.X, target.Y)
-            select Lead(bounds, proof.Edge, proof.Frame, target, theme.Control / 2f)) with {
+            select Lead(bounds, proof.Edge, proof.Frame, target, theme.Control / 2f)) {
         Width = Sizing.Fill,
         Height = Sizing.Fill,
         Style = StyleRole.Flex,
@@ -177,14 +177,14 @@ internal static class Overlays {
     private static ViewStyle Traced(float width, ColorValue ink)
         => ViewStyle.Unpainted with { Shape = new Shape.Capsule(), Lengths = [(LengthProperty.Stroke, new StyleLength(width))], Strokes = Seq(new Stroke(ink)) };
 
-    public static Pane<Workspace> Words { get; } = Overlay(nameof(Words), new Place.Floating(UnitPoint.Bottom) { Region = Region.Active },
+    public static Pane<Workspace> Words { get; } = new(nameof(Words), new Place.Floating(UnitPoint.Bottom) { Region = Region.Active },
         static (workspace, state, session, theme) => Some<View>(new View.Flex(PhysicalAxis.Horizontal,
             Pill(workspace, state, session, theme).Filter(row => row.Shown(workspace)).Map(row => row is Display<Workspace>
                 ? new View.Layers(row.Button(state)) { Align = UnitPoint.Center, Style = s_caption }
                 : row.Button(state))) {
             Align = UnitPoint.Center, Wraps = true, Style = new(s_words) { Rules = s_buttons },
             Spoken = Accessible.Derived with { Role = AccessRole.Toolbar, Orientation = PhysicalAxis.Horizontal },
-        })) with {
+        })) {
         Style = StyleRole.Flex,
         Tier = Tier.Strip,
         Shown = static (workspace, session) => session.Panel != PanelState.Closed && !session.Hidden
@@ -193,10 +193,10 @@ internal static class Overlays {
                 || (session.Tool != PanelInterface.Picture && session.Tool != PanelInterface.Render)),
     };
 
-    public static Pane<Workspace> Corner { get; } = Overlay(nameof(Corner), new Place.Floating(UnitPoint.BottomTrailing) { Region = Region.Active },
+    public static Pane<Workspace> Corner { get; } = new(nameof(Corner), new Place.Floating(UnitPoint.BottomTrailing) { Region = Region.Active },
         static (workspace, state, session, _) => workspace.Picture.Frame.Map(_ => workspace.StackFor(session).Match<View>(
             Succ: stack => CornerPrint(workspace, stack, state.Format.Culture),
-            Fail: error => GradeRefusal(workspace, error, state.Format.Culture)))) with {
+            Fail: error => GradeRefusal(workspace, error, state.Format.Culture)))) {
         Width = s_cornerWidth,
         Height = s_cornerHeight,
         Tier = Tier.Card,
@@ -218,21 +218,18 @@ internal static class Overlays {
             Shown = (workspace, session) => session.Panel != PanelState.Closed && visible(workspace, session),
         };
 
-    public static Pane<Workspace> Loupe { get; } = Overlay(nameof(Loupe), new Place.Pointer { Offset = new StyleLength(18f) },
+    public static Pane<Workspace> Loupe { get; } = new(nameof(Loupe), new Place.Pointer { Offset = new StyleLength(18f) },
         static (workspace, state, session, _) => from frame in workspace.Picture.Frame
                                                  from center in session.Spot.Bind(workspace.Picture.Projected)
                                                  select workspace.StackFor(session).Match(
                                                      Succ: stack => Lens(workspace, session, frame, workspace.Shown(session, stack), center, state.Format.Culture),
-                                                     Fail: error => GradeRefusal(workspace, error, state.Format.Culture))) with {
+                                                     Fail: error => GradeRefusal(workspace, error, state.Format.Culture))) {
         Tier = Tier.Card,
         Width = s_lens,
         Height = s_lens,
         Shown = static (workspace, session) => workspace.View.Loupe && !workspace.ShowsSheet && !workspace.Walking && !session.Hidden && session.Panel != PanelState.Closed
             && session.Tool != PanelInterface.Files,
     };
-
-    private static Pane<Workspace> Overlay(string name, Place place, Func<Workspace, Snapshot<Workspace>, SessionView, SolvedTheme, Option<View>> draw)
-        => Rasm.Skia.Panels.Pane.Overlay(name, place, draw);
 
     // --- [PICTURES]
 

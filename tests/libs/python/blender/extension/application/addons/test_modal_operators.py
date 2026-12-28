@@ -147,6 +147,24 @@ def test_modal_track_commit_undo_and_redo(extension: Extension, window: Window, 
             assert held.target.location.z == pytest.approx(expected)
 
 
+def test_undo_ends_a_gesture_without_restoring_into_the_data_it_brings_back(extension: Extension, window: Window, scene: bpy.types.Scene) -> None:
+    """Undo during a gesture releases it at once. The object it moved is gone afterwards, so a restore or another preview would fail."""
+    initial = 3.0
+    with _tracking(extension, window, scene, initial, undo=True) as held:
+        dx = held.threshold + 13
+        held.send(dx, 11)
+        window.until(lambda: (dx, 11) in held.previewed, describe=lambda: held.previewed)
+        area, region = window.area()
+        with bpy.context.temp_override(window=window.native, area=area, region=region):
+            assert bpy.ops.ed.undo() == {"FINISHED"}
+        assert held.released == [pytest.approx(initial)]
+
+        held.send(dx + 9, 11)
+        window.until(lambda: not held.window.modal_operators, describe=lambda: list(held.window.modal_operators))
+        assert held.name not in bpy.data.objects
+        assert not held.applied
+
+
 def test_unregister_releases_the_active_modal_operator(extension: Extension, window: Window, scene: bpy.types.Scene) -> None:
     """Closing registration restores and releases a gesture in progress."""
     initial = 5.0

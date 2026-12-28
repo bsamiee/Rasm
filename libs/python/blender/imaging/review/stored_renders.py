@@ -32,6 +32,7 @@ class RenderOrigin(msgspec.Struct, frozen=True, kw_only=True):
     """When a render finished, and the scene, camera and engine that made it.
 
     `session` names the scene for as long as its file stays open, so a render from before the file was first saved stays with its scene. It is empty where no open scene is known.
+    `version` is the number of the output path it rendered under, `None` for a path without one.
     """
 
     moment: Annotated[datetime, msgspec.Meta(tz=True)]
@@ -40,6 +41,7 @@ class RenderOrigin(msgspec.Struct, frozen=True, kw_only=True):
     scene_name: str
     camera_name: str
     engine: str
+    version: int | None = None
 
     def shares_scene(self, other: "RenderOrigin", /) -> bool:
         """Whether the same open scene made both, or the scene of one name in one saved file."""

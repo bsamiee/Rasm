@@ -234,12 +234,12 @@ class RenderQueue(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     frames = frames[:lead_frames]
                 else:
                     graph.done(part)
-                for frame in frames[:1] if job.whole_output else frames:
-                    whole = Task(job=key, frame=frame)
-                    yield from self.tiles(whole)
-                    yield whole
+                tiles = range(len(job.tiles))
+                for joined in (frames,) if job.whole_output else ((frame,) for frame in frames):
+                    yield from (Task(job=key, frame=frame, tile=tile) for frame in joined for tile in tiles)
+                    yield Task(job=key, frame=joined[0])
 
-        return tuple(dict.fromkeys(ordered()))
+        return self._orders.get(lead_frames) or self._orders.setdefault(lead_frames, tuple(dict.fromkeys(ordered())))
 
     def tiles(self, task: Task) -> tuple[Task, ...]:
         """Returns the tiles a frame or movie is put together from, none for a tile."""
@@ -259,8 +259,18 @@ class RenderQueue(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def weight(self, task: Task) -> float:
         """Returns the share of a job's work in a task, a frame in tiles divided evenly between them and joining them."""
-        job = self.keyed[task.job]
-        return job.weight * max(self.frames(task), 1) / (len(job.tiles) + 1)
+        return self._weights[task.job, task.tile is None]
+
+    @cached_property
+    def _orders(self) -> dict[int, tuple[Task, ...]]:
+        """Orders asked for so far, by lead frames."""
+        return {}
+
+    @cached_property
+    def _weights(self) -> Mapping[tuple[str, bool], float]:
+        """Weight of a tile and of a whole task of each job."""
+        shares = {key: job.weight / (len(job.tiles) + 1) for key, job in self.keyed.items()}
+        return {(key, whole): share * (len(self.keyed[key].frames.numbers) if whole and self.keyed[key].whole_output else 1) for key, share in shares.items() for whole in (False, True)}
 
     # --- [EDITING]
 

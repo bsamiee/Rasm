@@ -42,7 +42,7 @@
 #include "rhino/widgets/lists/rows.hpp"
 #include "rhino/widgets/lists/scenes.hpp"
 #include "rhino/widgets/lists/states.hpp"
-#include "rhino/widgets/primitives/bounds.hpp"
+#include "rhino/widgets/primitives/primitives.hpp"
 #include "rhino/widgets/styles/transitions.hpp"
 #include "rhino/widgets/text/lettering.hpp"
 

@@ -2,6 +2,7 @@
 
 import os
 from typing import Final, Literal
+import warnings
 
 import bpy
 from expression import Ok
@@ -34,16 +35,15 @@ class ImageSettings(msgspec.Struct, frozen=True, kw_only=True):
     source: Literal["SEQUENCE"] | None = None
 
     def apply(self, image: bpy.types.Image, /) -> Outcome[None]:
-        """Writes the settings, the color space of an image not yet read last, as the others decide how it is read."""
+        """Writes the settings, the color space of an image nothing could read yet without asking for the one before."""
 
-        def written(members: dict[str, Value]) -> Outcome[None]:
-            space = members.get(_COLORSPACE)
-            if space is None or has_colorspace(image):
+        def written(members: dict[str, Value]) -> Outcome[object]:
+            if _COLORSPACE not in members or has_colorspace(image):
                 return write(image, members)
-            settings = image.colorspace_settings
-            return write(image, {path: value for path, value in members.items() if path != _COLORSPACE}).bind(lambda _: bpy_call(settings, setattr, settings, "name", space))
+            settings, space = image.colorspace_settings, members.pop(_COLORSPACE)
+            return write(image, members).bind(lambda _: bpy_call(settings, setattr, settings, "name", space))
 
-        return self._members().bind(written)
+        return self._members().bind(written).map(lambda _: None)
 
     def matches(self, image: bpy.types.Image, path: str, /) -> Outcome[bool]:
         """Whether an image reads the file at a path under these settings."""
@@ -81,8 +81,10 @@ def path_key(path: str, library: bpy.types.Library | None = None, /) -> str:
 
 
 def has_colorspace(image: bpy.types.Image, /) -> bool:
-    """Whether Blender knows the color space, reading the image where it must to find out."""
-    return image.colorspace_settings.interop_id != "NONE" or image.has_data or all(image.size)
+    """Whether Blender knows the color space, which it reads from the header as it loads a file. Pixels are decoded for a file that had none to read then."""
+    settings = image.colorspace_settings
+    with warnings.catch_warnings(action="ignore"):
+        return settings.interop_id != "NONE" or bool(str(settings.name)) or all(image.size)
 
 
 def is_data(settings: bpy.types.ColorManagedInputColorspaceSettings, /) -> bool:

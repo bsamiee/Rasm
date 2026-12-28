@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <ranges>
 #include <span>
 
@@ -36,8 +37,14 @@ constexpr auto last_drops = 235.15F;
 constexpr auto cirrus_air = 253.15F;
 constexpr auto crystal_fall = 0.8F;
 constexpr auto steepest_lean = 4.0F;
+constexpr auto steepest_bend = 200.0F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+struct Moisture {
+    float height;
+    float spread;
+};
 
 struct Sounding {
     std::span<const shading_weather_level> levels;
@@ -80,7 +87,10 @@ struct Sounding {
     }
 
     auto moistest(float least) const -> float {
-        return *std::ranges::min_element(heights(least), std::less{}, [this](float height) { return spread(height); });
+        return std::ranges::fold_left(heights(least), Moisture{.height = least, .spread = std::numeric_limits<float>::infinity()}, [this](const Moisture& held, float height) {
+            const auto next = spread(height);
+            return next < held.spread ? Moisture{.height = height, .spread = next} : held;
+        }).height;
     }
 
     auto moist_top(float base) const -> float {
@@ -94,6 +104,12 @@ struct Ascent {
     float top;
     float energy;
     bool rising;
+};
+
+struct Rise {
+    float base;
+    float depth;
+    float speed;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -137,73 +153,52 @@ auto sheared(const Sounding& air, float from, float to, float speed, float most)
 
 // --- [DECKS]
 
-auto middle_of(const effect_cloud_deck& deck) -> float {
+auto rise_of(const effect_cloud_deck& deck, const Sounding& air, bool based) -> Rise {
+    const auto risen_from = [&](float base) {
+        const auto parcel = risen(air, base);
+        return Rise{.base = base, .depth = parcel.top - base, .speed = updraft_speed(parcel)};
+    };
+    const auto layered = [&](float base) { return Rise{.base = base, .depth = air.moist_top(base) - base, .speed = updraft_speed({})}; };
+    const auto head = [&] { return std::max(air.moistest(air.falls_to(cirrus_air)) - deck.depth, 0.0F); };
     switch (deck.body) {
     case effect_cloud_body_updrafts:
-        return deck.updrafts.condensation + 0.5F * deck.updrafts.growth;
+        return risen_from(based ? rise_for_spread * air.spread(0.0F) : deck.base_height);
     case effect_cloud_body_sheet:
-        return deck.sheet.base + 0.5F * deck.sheet.depth;
-    case effect_cloud_body_streaks:
-        return deck.streaks.head;
-    case effect_cloud_body_volume:
-        return 0.5F * (deck.volume.lower.y + deck.volume.upper.y);
     case effect_cloud_body_noise:
-        return deck.noise.base + 0.5F * deck.noise.depth;
+        return layered(based ? air.moistest(surface_layer) : deck.base_height);
+    case effect_cloud_body_streaks:
+        return {.base = based ? head() : deck.base_height, .depth = deck.depth, .speed = updraft_speed({})};
+    case effect_cloud_body_volume:
+        return {.base = deck.base_height, .depth = deck.depth, .speed = updraft_speed({})};
     }
 }
 
-auto formed(const effect_cloud_deck& stated, const Sounding& air, effect_cloud_derived_flags derived) -> effect_cloud_deck {
-    const auto choose = [derived](effect_cloud_derived_flags part, const auto& found, const auto& given) { return (derived & part) != 0U ? found : given; };
-    const auto layered = [&](auto body) {
-        body.base = choose(effect_cloud_derived_flags_base, air.moistest(surface_layer), body.base);
-        body.depth = choose(effect_cloud_derived_flags_top, std::max(air.moist_top(body.base) - body.base, step), body.depth);
-        return body;
-    };
-    const auto grown = [&] {
-        auto deck = stated;
-        auto& body = deck.updrafts;
-        body.condensation = choose(effect_cloud_derived_flags_base, rise_for_spread * air.spread(0.0F), body.condensation);
-        const auto parcel = risen(air, body.condensation);
-        body.growth = choose(effect_cloud_derived_flags_top, std::max(parcel.top - body.condensation, step), body.growth);
-        deck.lean = choose(effect_cloud_derived_flags_lean, sheared(air, body.condensation, body.condensation + body.growth, updraft_speed(parcel), steepest_lean), deck.lean);
-        return deck;
-    };
-    const auto fallen = [&] {
-        auto deck = stated;
-        auto& body = deck.streaks;
-        body.head = choose(effect_cloud_derived_flags_base, air.moistest(air.falls_to(cirrus_air)), body.head);
-        body.bend = choose(effect_cloud_derived_flags_lean, sheared(air, body.head, body.head - body.fall, crystal_fall, 200.0F), body.bend);
-        return deck;
-    };
-    const auto shaped = [&] -> effect_cloud_deck {
-        auto deck = stated;
-        switch (stated.body) {
-        case effect_cloud_body_updrafts:
-            return grown();
-        case effect_cloud_body_sheet:
-            deck.sheet = layered(deck.sheet);
-            return deck;
-        case effect_cloud_body_streaks:
-            return fallen();
-        case effect_cloud_body_noise:
-            deck.noise = layered(deck.noise);
-            return deck;
-        case effect_cloud_body_volume:
-            return deck;
-        }
-    };
-    auto deck = shaped();
-    const auto level = middle_of(deck);
+auto formed(effect_cloud_deck deck, const Sounding& air, effect_cloud_derived_flags derived) -> effect_cloud_deck {
+    const auto wants = [derived](effect_cloud_derived_flags part) { return (derived & part) != 0U; };
+    const auto choose = [&](effect_cloud_derived_flags part, auto found, auto given) { return wants(part) ? found : given; };
+    const auto rise = rise_of(deck, air, wants(effect_cloud_derived_flags_base));
+    deck.base_height = rise.base;
+    deck.depth = choose(effect_cloud_derived_flags_depth, std::max(rise.depth, step), deck.depth);
+    const auto top = deck.base_height + deck.depth;
+    const auto level = deck.base_height + (0.5F * deck.depth);
     const auto beside = air.at(level);
     const auto density = pressure_at(level + air.elevation()) / (dry_air_constant * beside.temperature);
     const auto lacking = (saturation_pressure(beside.temperature) - saturation_pressure(beside.dew_point)) / (vapor_constant * beside.temperature);
+    const auto gained = density * dry_air_heat * (dry_cooling - moist_cooling(beside.temperature, level + air.elevation())) / condensation_heat;
     const auto freezing = air.falls_to(first_ice);
-    deck.matter.condensate =
-        choose(effect_cloud_derived_flags_water, density * dry_air_heat * (dry_cooling - moist_cooling(beside.temperature, level + air.elevation())) / condensation_heat, deck.matter.condensate);
+    const auto falling = shading_weather_mean_pace(shading_weather_form_rain, shading_weather_drops_of({.rate = deck.matter.rain}, shading_weather_form_rain)).speed;
+    deck.lean = choose(effect_cloud_derived_flags_lean, deck.body == effect_cloud_body_updrafts ? sheared(air, deck.base_height, top, rise.speed, steepest_lean) : deck.lean, deck.lean);
+    deck.wind = choose(effect_cloud_derived_flags_wind, packed_float2{beside.wind.x, beside.wind.z}, deck.wind);
+    deck.matter.rain_slant = choose(effect_cloud_derived_flags_lean, sheared(air, level, 0.5F * deck.base_height, falling, steepest_lean), deck.matter.rain_slant);
+    deck.matter.condensate = choose(effect_cloud_derived_flags_water, gained, deck.matter.condensate);
     deck.matter.deficit = choose(effect_cloud_derived_flags_water, std::max(lacking, 0.0F), deck.matter.deficit);
     deck.matter.freezing = choose(effect_cloud_derived_flags_ice, freezing, deck.matter.freezing);
     deck.matter.glaciation = choose(effect_cloud_derived_flags_ice, std::max(air.falls_to(last_drops) - freezing, step), deck.matter.glaciation);
-    return deck;
+    const auto bent = [&] {
+        deck.streaks.bend = choose(effect_cloud_derived_flags_lean, sheared(air, top, deck.base_height, crystal_fall, steepest_bend), deck.streaks.bend);
+        return deck;
+    };
+    return deck.body == effect_cloud_body_streaks ? bent() : deck;
 }
 
 }
@@ -217,12 +212,4 @@ extern "C" auto effect_cloud_formed(const effect_cloud_deck* deck, const shading
     const std::span rows{levels, count};
 #pragma clang unsafe_buffer_usage end
     return rows.empty() ? *deck : graphics::effects::formed(*deck, {rows}, derived);
-}
-
-extern "C" auto effect_cloud_drift(const effect_cloud_deck* deck, const shading_weather_level* levels, std::size_t count) noexcept -> packed_float2 {
-#pragma clang unsafe_buffer_usage begin
-    const std::span rows{levels, count};
-#pragma clang unsafe_buffer_usage end
-    const auto wind = rows.empty() ? packed_float3{} : graphics::effects::Sounding{rows}.at(graphics::effects::middle_of(*deck)).wind;
-    return {wind.x, wind.z};
 }

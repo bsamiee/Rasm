@@ -140,10 +140,10 @@ public closed record CurveOffset : IOperation<Curve, OffsetCurves> {
                         rhino_curve_offset_report measured = default;
                         fixed (rhino_height* first = stations.AsSpan()) {
                             rhino_curve_offset offset = new() {
-                                surface = (void*)Interop.NativeGeometryConstPointer(surface), heights = first, height_count = (nuint)stations.Count,
+                                surface = (ON_Geometry*)Interop.NativeGeometryConstPointer(surface), heights = first, height_count = (nuint)stations.Count,
                                 tolerance = tolerance, max_control_points = limit, max_refinements = refinements, cancellation = cancellation,
                             };
-                            rhino_status status = ModelingNative.rhino_curve_offset_normal((void*)Interop.NativeGeometryConstPointer(path), &offset, &measured, (void**)result);
+                            rhino_status status = ModelingNative.rhino_curve_offset_normal((ON_Geometry*)Interop.NativeGeometryConstPointer(path), &offset, &measured, (ON_Geometry**)result);
                             report = measured;
                             return status;
                         }

@@ -1,8 +1,8 @@
-"""Scrambled Sobol integration with streaming Welford replicate error, pixel footprint integrals, and soft disc populations splatted with occlusion into rasters."""
+"""Scrambled Sobol integration with streaming Welford replicate error, pixel footprint integrals, and soft discs and moving shapes drawn into rasters."""
 
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from functools import partial, reduce
-from itertools import chain, groupby
+from itertools import chain, groupby, pairwise
 import math
 import sys
 from typing import Annotated
@@ -13,14 +13,17 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 from optype import CanAdd
+from scipy.sparse import csr_array
+from scipy.spatial import cKDTree
 from scipy.stats import qmc
 
 from rasm.rasters.arithmetic import Arithmetic, smoothstep
 from rasm.rasters.frames import Raster, Rectangle
-from rasm.rasters.sampling.noise import rng, Seed, uniforms
+from rasm.rasters.sampling.noise import rng, Seed, stream, uniforms
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative, Positive, Unit
 from rasm.records.hashes import content_hash
+from rasm.records.structs import ArrayRecord
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -157,6 +160,116 @@ class Population(msgspec.Struct, frozen=True, kw_only=True):
         return numpy.column_stack((across, up)), radii, gains
 
 
+class Splats(ArrayRecord, frozen=True, kw_only=True, eq=False):
+    """Soft shapes in depth order, the nearest first, which hide and light what lies behind them while a shutter is open.
+
+    A row of every array belongs to one shape. `keys` are integers that stay with it from frame to frame and draw its
+    samples. It stays inside the circle at `centers` of radius `extents` all that time, and `radii` are those of its own
+    outline, in the coordinates of a raster. `gains` is the share of light it stops where it is densest, `cover` the
+    associated RGBA it shows there, and `light` the RGB it gives off.
+    """
+
+    keys: NDArray[numpy.int64]
+    centers: NDArray[numpy.float64]
+    extents: NDArray[numpy.float64]
+    radii: NDArray[numpy.float64]
+    gains: NDArray[numpy.float64]
+    cover: NDArray[numpy.float64]
+    light: NDArray[numpy.float64]
+
+    def sampled(
+        self,
+        raster: Raster,
+        moved: Callable[[NDArray[numpy.integer], NDArray[numpy.float64]], Outcome[NDArray[numpy.float64]]],
+        profile: Callable[[NDArray[numpy.float64]], NDArray[numpy.float64]],
+        /,
+        *,
+        precision: Precision,
+        shutter: tuple[float, float] = (0.0, 0.0),
+        fade: float = 0.0,
+        squeeze: float = 1.0,
+        flicker: Callable[[NDArray[numpy.integer], NDArray[numpy.float64]], Outcome[NDArray[numpy.float64]]] | None = None,
+    ) -> Outcome[NDArray[numpy.float64]]:
+        """Draws the shapes over a raster, each sample dimmed by what lies nearer at its place and instant.
+
+        Args:
+            raster: Pixels to draw into.
+            moved: Centers of numbered shapes at their times.
+            profile: Coverage of red, green and blue at offsets from a center, in radii.
+            precision: Samples of each shape and independent repeats.
+            shutter: Times the shutter opens and closes.
+            fade: How much a streak fades toward its tail.
+            squeeze: Height of a shape over its width.
+            flicker: Share of their light that numbered shapes give at their times, all of it without one.
+
+        Returns:
+            Associated RGBA of each repeat as `(replicates, rows, columns, 4)`, or the faults of `moved` and `flicker`.
+        """
+        (height, width), step = raster.shape, raster.step
+        corner, frame, stretch = numpy.array((raster.bounds.left, raster.bounds.bottom)), step * (width, height), (squeeze, 1.0)
+        start, stop = shutter
+        tail, nearer = fade * (start != stop), self._nearer()
+        weight = math.pi * self.radii**2 / squeeze / numpy.prod(step)
+
+        def placed(
+            observation: NDArray[numpy.float64], phases: NDArray[numpy.float64], times: NDArray[numpy.float64], offsets: NDArray[numpy.float64], centers: NDArray[numpy.float64]
+        ) -> Outcome[None]:
+            positions = centers.reshape(offsets.shape) + offsets - corner
+            owners, samples = numpy.nonzero(numpy.all((positions >= 0.0) & (positions < frame), axis=-1))
+            arrived, instants = positions[owners, samples], times[owners, samples]
+            batch = width * phases.shape[1]
+            edges = numpy.cumulative_sum(numpy.diff(nearer.indptr)[owners], dtype=numpy.intp, include_initial=True)
+            cuts = numpy.union1d(numpy.arange(0, len(owners), batch), numpy.searchsorted(edges[1:], numpy.arange(batch, edges[-1], batch), side="right"))
+
+            def spread(shares: NDArray[numpy.float64], bounds: tuple[int, int]) -> Outcome[None]:
+                span = slice(*bounds)
+                indices, sample = owners[span], samples[span]
+                point, near = nearer[indices, :].tocoo(copy=False).coords
+                paths = span.start + point
+
+                def deposited(occluding: NDArray[numpy.float64]) -> None:
+                    transmittance = numpy.ones(len(indices))
+                    opacity = self.gains[near] * profile((arrived[paths] + corner - occluding) * stretch / self.radii[near, None]).mean(axis=-1)
+                    numpy.multiply.at(transmittance, point, 1.0 - opacity)
+                    response = profile(offsets[indices, sample] * stretch / self.radii[indices, None])
+                    shown = response.mean(axis=-1, keepdims=True) * self.cover[indices]
+                    shown[:, :3] += response * self.light[indices] * shares[span, None]
+                    exposure = (1.0 - tail + tail * phases[indices, sample]) / (1.0 - tail / 2.0)
+                    mass = weight[indices] / phases.shape[1] * exposure * transmittance
+                    columns, rows = numpy.floor(arrived[span] / step).astype(numpy.intp).T
+                    numpy.add.at(observation, (height - 1 - rows, columns), shown * mass[:, None])
+
+                return moved(near, instants[paths]).map(deposited)
+
+            given = Ok(numpy.ones(len(owners))) if flicker is None or not len(owners) else flicker(owners, instants)
+            return given.bind(lambda shares: accumulated(map(partial(spread, shares), pairwise(chain(map(int, cuts), (len(owners),)))))).map(lambda _: None)
+
+        def replicate(observation: NDArray[numpy.float64], index: int) -> Outcome[None]:
+            net = (precision.points(3, index) + uniforms(self.keys, stream(Precision, index), 3, seed=precision.seed)[:, None]) % 1.0
+            phases = net[..., 2]
+            times = start + (stop - start) * phases
+            radius, angle = self.radii[:, None] * numpy.sqrt(net[..., 0]), math.tau * net[..., 1]
+            offsets = numpy.stack((radius * numpy.cos(angle) / squeeze, radius * numpy.sin(angle)), axis=-1)
+            owners = numpy.repeat(numpy.arange(len(self.keys), dtype=numpy.intp), net.shape[1])
+            return moved(owners, times.ravel()).bind(partial(placed, observation, phases, times, offsets))
+
+        planes = numpy.zeros((precision.replicates, height, width, 4))
+        return accumulated(map(replicate, planes, range(precision.replicates))).map(lambda _: planes)
+
+    def _nearer(self) -> "csr_array[numpy.bool_, tuple[int, int]]":
+        """Marks for each shape the nearer ones whose circle meets its own."""
+        count = len(self.centers)
+        candidates = cKDTree(self.centers).query_ball_point(self.centers, 2.0 * self.extents, return_sorted=False)
+        rows = numpy.repeat(numpy.arange(count), numpy.fromiter(map(len, candidates), dtype=numpy.intp, count=count))
+        columns = numpy.fromiter(chain.from_iterable(candidates), dtype=numpy.intp, count=len(rows))
+        difference = self.extents[rows] - self.extents[columns]
+        larger = (difference > 0.0) | ((difference == 0.0) & (rows > columns))
+        first, second = rows[larger], columns[larger]
+        touching = numpy.linalg.vector_norm(self.centers[first] - self.centers[second], axis=1) <= self.extents[first] + self.extents[second]
+        far, near = numpy.maximum(first[touching], second[touching]), numpy.minimum(first[touching], second[touching])
+        return csr_array((numpy.ones(len(far), dtype=numpy.bool_), (far, near)), shape=(count, count))
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -258,4 +371,4 @@ def transmitted(gains: NDArray[numpy.float64], coverage: NDArray[numpy.float64])
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Disc", "Estimate", "Population", "Precision", "footprint", "footprints", "integrated", "placement", "transmitted"]
+__all__ = ["Disc", "Estimate", "Population", "Precision", "Splats", "footprint", "footprints", "integrated", "placement", "transmitted"]

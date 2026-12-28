@@ -339,7 +339,7 @@ public static class Contents {
            from unlit in unless(lit.IsEmpty, RenderEnvironments.Write(doc, lit)).As()
            from grounded in RenderSettingsSource.Read(doc, static settings => settings.GroundPlane, ground => Fin.Succ(leaving.Contains(ground.MaterialInstanceId)))
            from cleared in when(grounded, RenderSettingsSource.Edit(doc, RenderSettingsSource.Part(static settings => settings.GroundPlane,
-               Step.Set<GroundPlane, Guid>(static ground => ground.MaterialInstanceId, static (ground, id) => ground.MaterialInstanceId = id, Guid.Empty)))).As()
+               Step.Set(static (GroundPlane ground) => ground.MaterialInstanceId, Guid.Empty)))).As()
            select unit;
 
     private static IO<Unit> Removed(RhinoDoc doc, RenderContent content)

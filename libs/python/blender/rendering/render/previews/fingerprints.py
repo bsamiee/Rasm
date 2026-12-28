@@ -19,14 +19,13 @@ from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import bpy_type, BpyStruct, definition_at, RnaOwner, struct_at
 from rasm.datablocks.rna.values import DTYPES, Value
-from rasm.datablocks.snapshots.capture import Capture
-from rasm.datablocks.snapshots.records import Snapshot
+from rasm.datablocks.snapshots.records import Capture, Snapshot
 from rasm.image_data.pixels import read_pixels
 from rasm.nodes.trees.links import endpoints
 from rasm.nodes.trees.traversal import predecessors
 from rasm.records.faults import accumulated, combined, Fault, Outcome
 from rasm.records.hashes import content_hash, ContentHash
-from rasm.records.traversal import reachable
+from rasm.records.iterables import reachable
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

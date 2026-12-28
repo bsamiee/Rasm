@@ -2,25 +2,22 @@
     "chains": {
         "abalone_shell": {
             "synonyms": ["mother of pearl", "paua"],
-            "width": 0.1,
             "stages": [
-                { "stage": "material_solid", "base": "mother_of_pearl" },
+                { "stage": "material_shell", "base": "abalone_lining" },
                 { "stage": "material_nacre", "base": "abalone" }
             ]
         },
         "black_lip_shell": {
             "synonyms": ["black mother of pearl"],
-            "width": 0.1,
             "stages": [
-                { "stage": "material_solid", "base": "mother_of_pearl" },
+                { "stage": "material_shell", "base": "black_lip_lining" },
                 { "stage": "material_nacre", "base": "black_lip" }
             ]
         },
         "winged_oyster_shell": {
             "synonyms": ["mabe shell"],
-            "width": 0.1,
             "stages": [
-                { "stage": "material_solid", "base": "mother_of_pearl" },
+                { "stage": "material_shell", "base": "winged_oyster_lining" },
                 { "stage": "material_nacre", "base": "winged_oyster" }
             ]
         },
@@ -46,6 +43,13 @@
             "stages": [
                 { "stage": "material_solid", "base": "pearl_dark" },
                 { "stage": "material_nacre", "base": "tahitian" }
+            ]
+        },
+        "baltic_amber": {
+            "synonyms": ["succinite", "amber that glows in the sun"],
+            "stages": [
+                { "stage": "material_solid", "base": "amber" },
+                { "stage": "material_fluorescence", "base": "amber" }
             ]
         },
         "aniline_leather": {

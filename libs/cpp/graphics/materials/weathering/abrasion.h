@@ -59,6 +59,7 @@ static_assert(sizeof(material_abrasion) == 32U && alignof(material_abrasion) == 
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/section.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -105,35 +106,6 @@ struct Splintered_border {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [BORDERS]
-
-static inline auto splintered(const Dual<2> edge, const Dual<2> depth) -> Dual<2> {
-    const Dual<2> distance = abs(edge);
-    const Dual<2> span = length(gradient(edge.without_unresolved_variance()));
-    const Dual<2> near = distance - 0.5F * span;
-    const Dual<2> far = distance + 0.5F * span;
-    const auto crossed = [&] {
-        const Dual<2> start = max(near, 0.0F);
-        const Dual<2> front = min(depth, far) - start;
-        const Dual<2> back = min(depth, max(-near, 0.0F));
-        const Dual<2> first = depth - start - 0.5F * front;
-        const Dual<2> second = depth - 0.5F * back;
-        const Dual<2> mean = (first * front + second * back) / span;
-        const float2 widths(front.value, back.value);
-        const float2 levels(first.value, second.value);
-        const float2 share = widths / span.value;
-        const float cut = metal::saturate(share.x + share.y);
-        const float power = metal::dot(share, levels * levels + widths * widths / 12.0F);
-        const float2 direction = metal::copysign(1.0F, edge.value) * edge.slope;
-        const auto moment = [](const float2 slope, const float weight) { return Dual<2>::outer(slope, slope * weight); };
-        const auto slopes = (depth.slope_covariance + edge.slope_covariance) * cut + moment(direction, 4.0F * share.x * share.y) + moment(depth.slope - direction, share.x * (1.0F - cut))
-                            + moment(depth.slope + direction, share.y * (1.0F - cut));
-        return Dual<2>{mean.value, mean.slope, mean.curvature, metal::fdim(power, mean.value * mean.value) + cut * (depth.variance + edge.variance), slopes};
-    };
-    const auto flank = [&] { return with<&Dual<2>::variance>(depth - distance, depth.variance + edge.variance + span.value * span.value / 12.0F); };
-    return near.value >= depth.value ? Dual<2>() : near.value >= 0.0F && far.value <= depth.value ? flank() : crossed();
-}
 
 // --- [PASSES]
 
@@ -187,7 +159,9 @@ static inline auto splintered(const Dual<2> edge, const Dual<2> depth) -> Dual<2
         const bool strewn = share < 1.0F;
         const Dual<2> field = strewn ? undulation(held.stock, run * width, branch(seed, passes.count)) + normal_quantile(share) : Dual<2>(1.0F);
         const Dual<2> opening = strewn ? ramp_form().averaged(field) : field;
-        const Dual<2> depth = opening.value <= 0.0F ? Dual<2>() : met.distinct ? splintered(met.edge / width, opening) : Profile<Splintered_border>{{0.5F * met.breadth / width}}.averaged(field);
+        const Dual<2> depth = opening.value <= 0.0F ? Dual<2>()
+                              : met.distinct        ? crowned(1.0F)(met.edge / (opening * width)) * opening
+                                                    : Profile<Splintered_border>{{0.5F * met.breadth / width}}.averaged(field);
         return with<&Abraded::relief, &Abraded::loss, &Abraded::renewed, &Abraded::scattered>(cut,
             with<&Worked_relief::height>(cut.relief, cut.relief.height - depth * width),
             cut.loss + depth * width,

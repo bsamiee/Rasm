@@ -1,3 +1,6 @@
+using System.Collections.Concurrent;
+using System.Linq.Expressions;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino.Runtime;
@@ -13,6 +16,42 @@ public sealed record Step<T>(Func<T, IO<T>> Run, object Subject) where T : class
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static unsafe class Step {
+    private static class Accessors<T, TValue> where T : class {
+        private static readonly ConcurrentDictionary<Seq<MemberInfo>, (Func<T, TValue> Read, Action<T, TValue> Write)> s_known = new();
+
+        internal static Option<(Func<T, TValue> Read, Action<T, TValue> Write)> Of(Expression<Func<T, TValue>> property) {
+            return Path(property.Body).Bind(path => s_known.TryGetValue(path, out (Func<T, TValue> Read, Action<T, TValue> Write) known) ? Some(known) : Compiled(path));
+
+            static Option<Seq<MemberInfo>> Path(Expression body)
+                => body switch {
+                    ParameterExpression => Seq<MemberInfo>(),
+                    MemberExpression { Expression: { } owner, Member: var member } => Path(owner).Map(path => path.Add(member)),
+                    UnaryExpression { NodeType: ExpressionType.Convert, Operand: var operand } => Path(operand),
+                    _ => None,
+                };
+
+            Option<(Func<T, TValue> Read, Action<T, TValue> Write)> Compiled(Seq<MemberInfo> path) {
+                ParameterExpression value = Expression.Parameter(typeof(TValue));
+                return Assigned(property.Body, value)
+                    .Map(body => s_known.GetOrAdd(path, (property.Compile(), Expression.Lambda<Action<T, TValue>>(body, property.Parameters[0], value).Compile())));
+            }
+
+            static Option<Expression> Assigned(Expression target, Expression value) {
+                return target switch {
+                    MemberExpression { Member: PropertyInfo { SetMethod.IsPublic: true } or FieldInfo { IsInitOnly: false, IsLiteral: false }, Expression: { } owner } member =>
+                        owner.Type.IsValueType ? Within(owner, member) : Some<Expression>(Expression.Assign(member, value)),
+                    _ => None,
+                };
+
+                Option<Expression> Within(Expression owner, MemberExpression member) {
+                    ParameterExpression held = Expression.Variable(owner.Type);
+                    return Assigned(owner, held).Map<Expression>(back => Expression.Block(
+                        [held], Expression.Assign(held, owner), Expression.Assign(member.Update(held), value), back));
+                }
+            }
+        }
+    }
+
     private static readonly Option<Func<int, bool>> s_nonNegative = Some<Func<int, bool>>(static index => index >= 0);
 
     // --- [CONSTRUCTION]
@@ -23,14 +62,29 @@ public static unsafe class Step {
     public static Step<T> Then<T>(Func<T, IO<T>> derive, [CallerArgumentExpression(nameof(derive))] string expression = "") where T : class => new(derive, new HostCall(expression));
 
     public static Step<T> Set<T, TValue>(
-        Func<T, TValue> read, Action<T, TValue> write, TValue value, [CallerArgumentExpression(nameof(write))] string expression = "") where T : class
-        => Write<T>(target => IO.lift(() => write(target, value)), expression) with { Holds = Some<Func<T, bool>>(target => Conversions.Same(read(target), value)) };
+        Expression<Func<T, TValue>> property, TValue value, [CallerArgumentExpression(nameof(property))] string expression = "") where T : class {
+        HostCall member = new(expression);
+        bool listed = !typeof(TValue).IsEnum || typeof(TValue).IsDefined(typeof(FlagsAttribute), inherit: false) || (value is { } named && Enum.IsDefined(typeof(TValue), named));
+        return Fault.Unless(listed, RhinoReason.Unsupported, (member, value))
+            .Bind(_ => Accessors<T, TValue>.Of(property).ToFin(Fault.Of(RhinoReason.Unwritable, member)))
+            .Match(
+                Succ: access => Write<T>(target => IO.lift(() => {
+                    access.Write(target, value);
+                    return Fault.Unless(Took(access.Read(target)), RhinoReason.Declined, (member, value));
+                }), expression) with { Holds = Some<Func<T, bool>>(target => Conversions.Same(access.Read(target), value)) },
+                Fail: error => Write<T>(_ => IO.fail<Unit>(error), expression));
+
+        bool Took(TValue held)
+            => Conversions.Same(held, value) || (held, value) switch {
+                (double left, double right) => double.Abs(left - right) <= (float.BitIncrement(1f) - 1f) * double.Abs(right),
+                (string left, string right) => left.AsSpan().Trim().SequenceEqual(right.AsSpan().Trim()),
+                _ => false,
+            };
+    }
 
     public static Step<T> Set<T, TValue>(
-        Func<T, TValue> read, Action<T, TValue> write, Fin<TValue> value, [CallerArgumentExpression(nameof(write))] string expression = "") where T : class
-        => value.Match(
-            Succ: valid => Set(read, write, valid, expression),
-            Fail: error => Write<T>(_ => IO.fail<Unit>(error), expression));
+        Func<T, TValue> read, Action<T, TValue> write, TValue value, [CallerArgumentExpression(nameof(write))] string expression = "") where T : class
+        => Write<T>(target => IO.lift(() => write(target, value)), expression) with { Holds = Some<Func<T, bool>>(target => Conversions.Same(read(target), value)) };
 
     public static Step<T> Write<T>(Func<T, IO<Unit>> write, [CallerArgumentExpression(nameof(write))] string expression = "") where T : class
         => Then<T>(target => write(target).Map(_ => target), expression);

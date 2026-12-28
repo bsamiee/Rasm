@@ -8,7 +8,7 @@ import numpy
 import pytest
 
 from rasm.datablocks.animation.curves import animate, Animation, Keyframes
-from rasm.datablocks.evaluation.overrides import dynamic_overrides
+from rasm.datablocks.evaluation.depsgraph import dynamic_overrides
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.objects.collections import change_members, collection_entries, create_collection, duplicate_collection, group_objects, order_members, remove_collection, ungroup_collection
 from rasm.datablocks.objects.creation import acquire_object

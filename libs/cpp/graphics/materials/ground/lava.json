@@ -50,15 +50,7 @@
             "synonyms": ["pahoehoe toes", "entrail pahoehoe"],
             "source": "studies/evidence/masonry/ground.md [06]: billowy pahoehoe toes, Hurst 0.48"
         },
-        "blue_glassy": {
-            "base": "billowy",
-            "crust": { "body": { "color": [0.02, 0.021, 0.026], "roughness": 0.2 }, "relief": 0.00015 },
-            "folds": { "steepness": 0.143 },
-            "sheen": 0.11,
-            "age": 0.0,
-            "seed": 18,
-            "source": "studies/evidence/masonry/ground.md [06]: blue glassy pahoehoe, a dense rind of up to 20 mm"
-        },
+        "blue_glassy": { "base": "billowy", "crust": { "body": { "color": [0.02, 0.021, 0.026], "roughness": 0.2 }, "relief": 0.00015 }, "folds": { "steepness": 0.143 }, "sheen": 0.11, "age": 0.0, "seed": 18, "source": "studies/evidence/masonry/ground.md [06]: blue glassy pahoehoe, a dense rind of up to 20 mm" },
         "slabby": {
             "base": "ropy",
             "swell": { "amplitude": 0.085, "hurst": 0.51, "ductility": 0.4 },
@@ -114,7 +106,17 @@
         },
         "crusting": { "base": "ropy", "folds": { "wavelength": 0.03, "steepness": 0.2, "run": 10.0, "direction": 1.5708 }, "drag": 0.05, "lobe": 0.4, "core": 1321.0, "cooling": 75.0, "age": 0.0, "seed": 34, "source": "studies/evidence/masonry/ground.md [06]: 733 C after one minute" },
         "molten": { "base": "crusting", "refolding": 0.0, "cooling": 6.0, "seed": 35, "source": "studies/evidence/masonry/ground.md [06]: the fall of skin temperature, carried back to six seconds" },
-        "breakouts": { "base": "billowy", "core": 1321.0, "cooling": 7200.0, "renewal": 7.0, "age": 0.0, "cracks": { "base": "cooled_lava", "pattern": { "network": { "seed": 38 } } }, "seed": 39, "synonyms": ["active pahoehoe"], "source": "studies/evidence/masonry/ground.md [06]: skin temperature and crack depth of toes from seconds to two hours old" },
+        "breakouts": {
+            "base": "billowy",
+            "core": 1321.0,
+            "cooling": 7200.0,
+            "renewal": 7.0,
+            "age": 0.0,
+            "cracks": { "base": "cooled_lava", "pattern": { "network": { "seed": 38 } } },
+            "seed": 39,
+            "synonyms": ["active pahoehoe"],
+            "source": "studies/evidence/masonry/ground.md [06]: skin temperature and crack depth of toes from seconds to two hours old"
+        },
         "day_old": {
             "base": "breakouts",
             "cooling": 86400.0,
@@ -153,7 +155,7 @@
             "source": "studies/evidence/masonry/ground.md [06]: a dense rind of up to 20 mm. How much of its film is gone is a choice",
             "stages": [
                 { "stage": "material_lava", "base": "blue_glassy" },
-                { "stage": "material_rind", "tint": [1.6, 1.7, 1.9], "thickness": 0.0015, "loss": { "share": 0.3, "size": [0.05, 0.03], "hurst": 0.74, "seed": 17 } }
+                { "stage": "material_rind", "tint": [1.6, 1.7, 1.9], "thickness": 0.0015, "loss": { "torn": { "share": 0.3, "size": 0.03, "hurst": 0.74, "stretch": 1.67, "seed": 17 } } }
             ]
         },
         "basalt_colonnade": {
@@ -164,7 +166,22 @@
                 { "stage": "material_lava", "base": "striated" },
                 {
                     "stage": "material_fractures",
-                    "network": { "walls": { "amplitude": 0.004, "wavelength": 0.5, "hurst": 0.7, "ductility": 0.4 }, "spacing": 0.45, "length": 7.0, "depth": 0.12, "closing": 0.5, "attitude": { "strike": 1.5708 }, "turn": 0.03, "spread": 0.32, "bend": 0.02, "share": 1.0, "aperture": 0.012, "aperture_spread": 0.4, "finest": 0.45, "seed": 44 },
+                    "network": {
+                        "walls": { "amplitude": 0.004, "wavelength": 0.5, "hurst": 0.7, "ductility": 0.4 },
+                        "spacing": 0.45,
+                        "length": 7.0,
+                        "depth": 0.12,
+                        "closing": 0.5,
+                        "attitude": { "strike": 1.5708 },
+                        "turn": 0.03,
+                        "spread": 0.32,
+                        "bend": 0.02,
+                        "share": 1.0,
+                        "aperture": 0.012,
+                        "aperture_spread": 0.4,
+                        "finest": 0.45,
+                        "seed": 44
+                    },
                     "motion": { "rise": 0.03, "tilt": 0.18 },
                     "filling": { "base": "open_joint", "open": 1.0 }
                 }

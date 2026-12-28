@@ -70,14 +70,14 @@ public sealed class CatalogTests(RasterFixture raster) {
         ];
         Seq<Arrangement> arrangements = [
             new Arrangement.List(), new Arrangement.Outline(), new Arrangement.Gallery(), new Arrangement.Icons(), new Arrangement.Line(), new Arrangement.Table(), new Arrangement.Tabs(),
-            new Arrangement.Frames(), new Arrangement.Sheets(SKMatrix.Identity, new StyleLength { Controls = 1f }, Factor.Unit, Limits.Open) { Callout = Side.Far },
+            new Arrangement.Frames(), new Arrangement.Sheets(SKMatrix.Identity, new StyleLength { Controls = 1f }, Factor.Unit, Limits.Open) { Callout = Side.Trailing },
         ];
         return [
             new("Form", new Form<Settings>(state)),
             new("Sentence", new Form<Settings>(state, new Group<Settings>(Row.Of(static (Settings held) => held.Text), Row.Of(static (Settings held) => held.Amount))
                 .Styled(arrangement: new Arrangement.Sentence()))),
             new("ToolPanel", new ToolPanel<Settings>(new Interface<Settings>(new Tool<Settings>("Timber", groups)), state, opened)),
-            new("EdgeHandle", new EdgeHandle(Held("Panel", PanelState.Docked), Side.Near)),
+            new("EdgeHandle", new EdgeHandle(Held("Panel", PanelState.Docked), UnitPoint.Leading)),
             new("Notices", new Notices(items.Map(static item => (Named(item), new Toast(item) { Action = ("Show", unitIO) }, NodaTime.Duration.FromSeconds(4))), static _ => unitIO)),
             new("Toolbar", new Toolbar<Settings>(rows, state)),
             new("Menu", new Menu<Settings>(rows, state)),

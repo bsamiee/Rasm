@@ -17,7 +17,7 @@ namespace Rasm.Skia.Panels;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TState> State, Bound<Key> Open) : View.Component where TState : notnull {
+internal sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TState> State, Bound<Key> Open) : View.Component where TState : notnull {
     public PanelArrangement Arranged { get => field ?? Declared.Docked; init; }
     public Option<Bound<string>> Query { get; init; }
 
@@ -50,7 +50,7 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
             };
 
             View Beside(Side side, View tools) {
-                Seq<View> parts = side == Side.Near || side == Side.Top ? [tools, page] : [page, tools];
+                Seq<View> parts = side == Side.Leading || side == Side.Top ? [tools, page] : [page, tools];
                 return new Flex(side.Axis, parts).Grown();
             }
         }
@@ -150,7 +150,7 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
                 Form<TState> form = Form;
                 return Tool.Drawn.Map(draw => draw(form)).IfNone(() => {
                     Seq<Group<TState>> groups = Tool.Groups.Filter(form.Shown).Strict();
-                    return new PanelPage(None, Filter.Terms.IsEmpty && PanelPage.Columns(Context, Arranged.Column, groups.Count) > 1
+                    return new PanelPage(Filter.Terms.IsEmpty && PanelPage.Columns(Context, Arranged.Column, groups.Count) > 1
                         ? groups.Map<View>(group => form with { Groups = [group], SharedColumns = Tool.Key }) : [form]) { ColumnWidth = Arranged.Column };
                 }) with { Key = Tool.Key };
             }

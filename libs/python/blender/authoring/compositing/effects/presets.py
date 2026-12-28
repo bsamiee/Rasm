@@ -18,8 +18,8 @@ from rasm.compositing.effects.registration import SceneEffects
 from rasm.compositing.effects.scene_settings import hold
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.limits import storable_text
 from rasm.datablocks.rna.paths import beneath
+from rasm.datablocks.rna.values import storable_text
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.records.faults import accumulated, combined, Fault, Outcome
 from rasm.records.fields import Identifier, Name

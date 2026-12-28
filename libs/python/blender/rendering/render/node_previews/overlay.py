@@ -11,7 +11,7 @@ from rasm.addons.drawing.text import TextStyle
 from rasm.addons.rectangles import Rect
 from rasm.addons.theme import display_color, Metrics, Spacing
 from rasm.records.faults import Outcome
-from rasm.records.mappings import grouped
+from rasm.records.iterables import grouped
 from rasm.render.node_previews.cache import Cell, THUMBNAILS
 from rasm.render.node_previews.settings import NODE_PREVIEWS, NodePreviews
 from rasm.render.node_previews.targets import Editor

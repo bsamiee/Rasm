@@ -167,8 +167,7 @@ inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, co
         const float beside = ink(other);
         return held + uint(beside < own || (beside == own && other < glyph));
     });
-    tones.write(float4(own, float3(0.0F)), uint2(rank, 0U));
-    tones.write(float4(own, float3(0.0F)), uint2(glyph, 1U));
+    tones.write(float4(own, float(glyph), 0.0F, 0.0F), uint2(rank, 0U));
 }
 
 // --- [PAGE]
@@ -179,7 +178,8 @@ inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, co
     metal::texture2d<float, metal::access::read> shapes [[texture(3)]],
     metal::texture2d<float, metal::access::read> tones [[texture(4)]],
     constant imaging_glyph_page& settings [[buffer(0)]]) {
-    struct Best {
+    struct Search {
+        uint2 left;
         float cost;
         uint glyph;
     };
@@ -240,13 +240,22 @@ inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, co
         });
         return (relief - safe_div(products.x, metal::sqrt(products.y))) / float(parts.side);
     };
-    const Best best = fold(Steps<grid_longest_side>(page.count), Best{INFINITY, 0U}, [&](const uint glyph, const Best held) {
-        const float ink = tones.read(uint2(glyph, 1U)).x;
-        const float missed = safe_div(ink - wanted, range);
+    const uint above = partition_point(0U, page.count, [&](const uint rank) { return tones.read(uint2(rank, 0U)).x < wanted; });
+    const auto compared = [&](const uint, const Search held) {
+        const float2 lighter = held.left.x > 0U ? tones.read(uint2(held.left.x - 1U, 0U)).xy : float2(-INFINITY, 0.0F);
+        const float2 heavier = held.left.y > 0U ? tones.read(uint2(page.count - held.left.y, 0U)).xy : float2(INFINITY, 0.0F);
+        const bool descends = wanted - lighter.x < heavier.x - wanted;
+        const float2 next = descends ? lighter : heavier;
+        const float missed = safe_div(next.x - wanted, range);
         const float toneless = missed * missed;
-        const float cost = page.shaping > 0.0F && toneless < held.cost ? toneless + page.shaping * unlike(glyph, ink) : toneless;
-        return cost < held.cost ? Best{cost, glyph} : held;
-    });
+        const auto tried = [&] {
+            const uint2 left = held.left - uint2(uint(descends), uint(!descends));
+            const float cost = page.shaping > 0.0F ? toneless + page.shaping * unlike(uint(next.y), next.x) : toneless;
+            return cost < held.cost ? Search{left, cost, uint(next.y)} : Search{left, held.cost, held.glyph};
+        };
+        return toneless < held.cost ? tried() : Search{uint2(0U), held.cost, held.glyph};
+    };
+    const Search best = fold(Steps<grid_longest_side>(page.count), Search{uint2(above, page.count - above), INFINITY, 0U}, compared, [](const Search held) { return metal::any(held.left > 0U); });
 
     // --- [INK]
 
@@ -271,11 +280,11 @@ inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, co
     metal::texture2d<float, metal::access::read> inks [[texture(4)]],
     constant imaging_glyph_page& page [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const uint2 pixels = texture_extent(output);
+    const uint2 pixels(page.width, page.height);
     const uint2 cells = texture_extent(choices);
     const float4 source = picture.read(position);
     const auto printed = [&] {
-        const uint2 center = (2U * position + 1U) * cells;
+        const uint2 center = (2U * (position + uint2(page.origin.x, page.origin.y)) + 1U) * cells;
         const uint2 cell = center / (2U * pixels);
         const float4 choice = choices.read(cell);
         const uint tiles = metal::max(sheet.get_width() / page.side, 1U);

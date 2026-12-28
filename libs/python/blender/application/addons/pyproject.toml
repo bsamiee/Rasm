@@ -19,7 +19,6 @@ dependencies = [
     "rasm-blender-datablocks",
     "rasm-records",
     "structlog",
-    "typing-extensions",
     "uniseg>=0.10.1",
 ]
 

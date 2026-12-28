@@ -98,22 +98,23 @@ public static class Grips {
             rect => rect.At(anchor).Vector, to => rect => rect.Moved(anchor, UnitPoint.Clamped(to), aspect)))) with { Placed = None };
 
     public static Grips<Response<double>> Curve(Scale along, Scale up)
-        => Listed(
-            static (Response<double> response) => response.Knots,
-            knot => new Vector2(along.Share(knot.At), up.Share(knot.Value)),
-            (_, to) => Some(new Knot<double>(along.Positioned(to.X, StepSize.Fine), up.Positioned(to.Y, StepSize.Fine))),
-            Reknotted,
-            (response, at) => Knotted(response, along.Positioned(at.X, StepSize.Fine)),
-            Some<Comparison<Knot<double>>>(static (left, right) => left.At.CompareTo(right.At)));
+        => Knotted<double>(PhysicalAxis.Horizontal, along,
+            knot => new Vector2(along.Share(knot.At), up.Share(knot.Value)), (knot, to) => knot with { Value = up.Positioned(to.Y, StepSize.Fine) });
 
     public static Grips<Response<T>> Knots<T>(PhysicalAxis axis, Scale along) where T : notnull
-        => Listed(
+        => Knotted<T>(axis, along, knot => axis.With(UnitPoint.Center.Vector, along.Share(knot.At)), static (knot, _) => knot);
+
+    private static Grips<Response<T>> Knotted<T>(PhysicalAxis axis, Scale along, Func<Knot<T>, Vector2> at, Func<Knot<T>, Vector2, Knot<T>> valued) where T : notnull {
+        return Listed(
             static (Response<T> response) => response.Knots,
-            knot => axis.With(UnitPoint.Center.Vector, along.Share(knot.At)),
-            (knot, to) => Some(knot with { At = along.Positioned(axis.Of(to), StepSize.Fine) }),
-            Reknotted,
-            (response, at) => Knotted(response, along.Positioned(axis.Of(at), StepSize.Fine)),
+            at,
+            (knot, to) => Some(valued(knot, to) with { At = Placed(to) }),
+            static (response, knots) => knots.Count < int.Min(2, response.Knots.Count) ? None : Some(response with { Knots = knots }),
+            (response, to) => response.At(Placed(to)).Map(value => new Knot<T>(Placed(to), value)),
             Some<Comparison<Knot<T>>>(static (left, right) => left.At.CompareTo(right.At)));
+
+        double Placed(Vector2 to) => along.Positioned(axis.Of(to), StepSize.Fine);
+    }
 
     public static Grips<Shares> Shares(PhysicalAxis along, double least = 0d) {
         return Of<Shares>(
@@ -202,11 +203,4 @@ public static class Grips {
     internal static Key Keyed(int index) => new Key.Ordinal((uint)index);
 
     internal static Option<int> Index(Key key) => key is Key.Ordinal { Index: <= int.MaxValue and var index } ? Some((int)index) : None;
-
-    // --- [RESPONSES]
-
-    private static Option<Response<T>> Reknotted<T>(Response<T> response, Seq<Knot<T>> knots) where T : notnull
-        => knots.Count < int.Min(2, response.Knots.Count) ? None : Some(response with { Knots = knots });
-
-    private static Option<Knot<T>> Knotted<T>(Response<T> response, double place) where T : notnull => response.At(place).Map(value => new Knot<T>(place, value));
 }

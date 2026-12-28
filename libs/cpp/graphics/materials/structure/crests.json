@@ -1,9 +1,13 @@
 {
     "material_crests": {
-        "wind_ripples": { "wavelength": 0.09, "steepness": 0.065, "run": 12.0, "spread": 0.12, "sharpness": 0.5, "repose": 0.42, "sorting": 0.2, "seed": 7 },
+        "wind_ripples": { "wavelength": 0.09, "steepness": 0.04, "run": 12.0, "spread": 0.12, "sharpness": 0.5, "repose": 0.42, "sorting": 0.2, "seed": 7, "source": "studies/evidence/masonry/ground.md [01]: ripples of 0.12 mm sand 60 to 135 mm apart. In a wind tunnel they stand 0.04 of that high" },
         "dunes": { "wavelength": 25.0, "steepness": 0.07, "run": 6.0, "spread": 0.2, "sharpness": 0.6, "repose": 0.58, "flows": 0.05, "tongue": 0.8, "seed": 8 },
         "current_ripples": { "wavelength": 0.14, "steepness": 0.1, "run": 4.0, "spread": 0.3, "sharpness": 0.4, "repose": 0.52, "flows": 0.06, "tongue": 0.02, "seed": 9 },
-        "raked_gravel": { "wavelength": 0.05, "steepness": 0.28, "sharpness": -0.2, "seed": 10 },
-        "lava_ropes": { "wavelength": 0.075, "steepness": 0.222, "compression": 1.0, "run": 8.0, "spread": 0.1, "sharpness": -1.0, "repose": 0.95, "seed": 13 }
+        "raked_gravel": { "wavelength": 0.063, "steepness": 0.28, "sharpness": -0.2, "seed": 67, "repose": 0.6458, "source": "studies/evidence/masonry/ground.md [01]: teeth 63 mm apart. A groove as steep as the 37 degrees crushed stone rests at would be 24 mm deep, and this one is 18" },
+        "lava_ropes": { "wavelength": 0.075, "steepness": 0.222, "compression": 1.0, "run": 8.0, "spread": 0.1, "sharpness": -1.0, "repose": 0.95, "seed": 13 },
+        "granule_ripples": { "base": "wind_ripples", "wavelength": 0.7, "steepness": 0.067, "run": 8.0, "sorting": 0.0, "seed": 113, "source": "studies/evidence/masonry/ground.md [01]: megaripples 0.7 m apart, an index of 15 for granule ripples" },
+        "wave_ripples": { "wavelength": 0.07, "steepness": 0.17, "run": 12.0, "spread": 0.12, "sharpness": 0.3, "seed": 65, "source": "studies/evidence/masonry/ground.md [01]: ripples under short waves, 0.17 of their wavelength high and alike on both flanks" },
+        "furrows": { "wavelength": 0.75, "steepness": 0.143, "seed": 87, "source": "Assumed: rows 0.75 m apart, ridged 107 mm high" },
+        "washboard": { "wavelength": 0.75, "steepness": 0.04, "run": 12.0, "spread": 0.06, "seed": 91, "source": "studies/evidence/masonry/ground.md [02]: dusty road corrugation 0.5 to 1 m apart at 36 to 48 km/h. The height is a choice" }
     }
 }

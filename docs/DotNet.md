@@ -18,7 +18,7 @@ Files of the .NET workspace and the change each owns:
 |  [08]   | `.config/dotnet/.globalconfig`                             | Analyzer severities of every C# file                                       |
 |  [09]   | `.editorconfig` `[*.{cs,csx}]` and path sections           | C# style options, line width, naming, severities of one path               |
 |  [10]   | `.editorconfig` `[*.{csproj,props,targets}]`               | BuildCheck severities (`build_check.*`)                                    |
-|  [11]   | `.config/dotnet/ClangSharp.targets`                        | C header bindings generated at build                                       |
+|  [11]   | `.config/dotnet/{ClangSharp,Records}.targets`              | Bindings of C headers, and typed records of their listing, made at build   |
 |  [12]   | `.config/dotnet/ClangSharp.Native{Library,Resource}.cs`    | Library resolver, handles and calls of projects binding a `LibraryPath`    |
 |  [13]   | `.config/dotnet/RoslynComponent.props`                     | Roslyn components: `netstandard2.0`, Roslyn references, no pinning         |
 |  [14]   | `.config/dotnet/Analyzers.targets`                         | Taraz packages with fixes, lists and member roles, banned symbols          |
@@ -195,6 +195,7 @@ Contracts the shared MSBuild files and `MsbuildAnalyzer` read:
 |  [19]   | `NxPlatforms`                                         | Systems that run the configuration it is set in (`macOS` for `xcode-asan`)  |
 |  [20]   | `NxWorkload` (`Sources`)                              | Workload a restore of the project installs from the feeds it names          |
 |  [21]   | `ConsumerItem`                                        | XML of an MSBuild item each project installing the package gets             |
+|  [22]   | `RecordHeader`, `RecordType`, `RecordForm`            | Typed records of listed headers by `Namespace`, or the code filling them    |
 
 Catalog rules (`Directory.Packages.props`):
 - Rows sit under `ItemGroup` labels named by field, each with one comment stating what the package supplies

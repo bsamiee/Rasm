@@ -19,7 +19,7 @@ from rasm.addons.settings.forms import hosted, scoped_group_name
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.operators import operator_type
 from rasm.records.faults import completed, Fault, Outcome
-from rasm.records.traversal import reachable
+from rasm.records.iterables import reachable
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

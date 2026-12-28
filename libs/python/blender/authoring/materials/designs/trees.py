@@ -28,9 +28,9 @@ from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.nodes.trees.traversal import feeds, SocketOccurrence, upstream
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
+from rasm.records.iterables import reachable
 from rasm.records.names import label, words
 from rasm.records.transactions import commit
-from rasm.records.traversal import reachable
 from rasm.textures.materials.designs import Design, Step
 from rasm.textures.materials.library import MaterialLibrary
 from rasm.textures.materials.listing import Listing, Plane, Role, Value

@@ -175,10 +175,6 @@ public static unsafe class AttributeSteps {
     public static Step<ObjectAttributes> Linetype(RhinoDoc doc, LinetypeRef linetype)
         => Step.Write<ObjectAttributes>(staged => linetype.Apply(doc, staged));
 
-    public static Step<ObjectAttributes> LinetypeScale(double scale)
-        => Step.Set<ObjectAttributes, double>(static row => row.LinetypePatternScale, static (staged, value) => staged.LinetypePatternScale = value,
-            Fault.Unless(scale is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, scale).Map(_ => scale));
-
     public static Step<ObjectAttributes> SectionStyle(RhinoDoc doc, ObjectSectionStyle style)
         => Step.Write<ObjectAttributes>(staged => style.Apply(doc, staged));
 
@@ -196,14 +192,6 @@ public static unsafe class AttributeSteps {
     public static Step<ObjectAttributes> ClearRendering()
         => Step.Write<ObjectAttributes>(static staged => IO.lift(staged.ClearRenderingAttributes));
 
-    public static Step<ObjectAttributes> Shadows(bool casts, bool receives)
-        => Step.Write<ObjectAttributes>(staged => IO.lift(() => {
-            staged.CastsShadows = casts;
-            staged.ReceivesShadows = receives;
-        })) with {
-            Holds = Some<Func<ObjectAttributes, bool>>(row => row.CastsShadows == casts && row.ReceivesShadows == receives),
-        };
-
     public static Step<ObjectAttributes> Material(MaterialRefCreateParams material)
         => Step.Write<ObjectAttributes>(staged => IO.lift(() => Fault.Unless(material.PlugInId != Guid.Empty, RhinoReason.Invalid, material.PlugInId))
             >> use(Calls.Of(() => staged.MaterialRefs.Create(material)))
@@ -218,20 +206,6 @@ public static unsafe class AttributeSteps {
     public static Step<ObjectAttributes> Decals(DecalEdit edit)
         => Step.Write<ObjectAttributes>(staged => Attributes.EditDecal(staged, edit).Map(unit));
 
-    public static Step<ObjectAttributes> WireDensity(int density)
-        => Step.Write<ObjectAttributes>(staged => IO.lift(() => Fault.Unless(density >= -1, RhinoReason.OutOfRange, density).Map(_ => {
-            staged.WireDensity = density;
-            return unit;
-        }))) with {
-            Holds = Some<Func<ObjectAttributes, bool>>(row => row.WireDensity == density),
-        };
-
-    public static Step<ObjectAttributes> DisplayOrder(int order)
-        => Step.Set<ObjectAttributes, int>(static row => row.DisplayOrder, static (row, value) => row.DisplayOrder = value, order);
-
-    public static Step<ObjectAttributes> DetailBackgroundVisible(bool visible)
-        => Step.Set<ObjectAttributes, bool>(static row => row.DetailBackgroundVisible, static (row, value) => row.DetailBackgroundVisible = value, visible);
-
     public static Step<ObjectAttributes> CustomMeshing(Option<MeshingParameters> parameters, bool enabled = true)
         => Step.Write<ObjectAttributes>(staged => IO.lift(() => parameters.Match(
             Some: value => {
@@ -243,40 +217,10 @@ public static unsafe class AttributeSteps {
                 staged.EnableCustomMeshingParameters = false;
             })));
 
-    public static Step<ObjectAttributes> ClippingPlaneLabelStyle(SectionLabelStyle style)
-        => Step.Write<ObjectAttributes>(staged => IO.lift(() => Conversions.Known(style).Map(valid => {
-            staged.ClippingPlaneLabelStyle = valid;
-            return unit;
-        }))) with {
-            Holds = Some<Func<ObjectAttributes, bool>>(row => row.ClippingPlaneLabelStyle == style),
-        };
-
     // --- [IDENTITY]
 
     public static Step<ObjectAttributes> Layer(RhinoDoc doc, ComponentRef<Layer> layer)
         => Step.Write<ObjectAttributes>(staged => Layers.Table.Find(doc, layer).Bind(found => IO.lift(() => { staged.LayerIndex = found.Index; })));
-
-    public static Step<ObjectAttributes> Layer(int index)
-        => Step.Set<ObjectAttributes, int>(static row => row.LayerIndex, static (row, value) => row.LayerIndex = value, index);
-
-    public static Step<ObjectAttributes> Name(string name)
-        => Step.Set<ObjectAttributes, string>(static row => Conversions.Unset(Optional(row.Name)), static (row, value) => row.Name = value, name);
-
-    public static Step<ObjectAttributes> Space(ActiveSpace space)
-        => Step.Write<ObjectAttributes>(staged => IO.lift(() => Conversions.Known(space).Map(valid => {
-            staged.Space = valid;
-            return unit;
-        }))) with {
-            Holds = Some<Func<ObjectAttributes, bool>>(row => row.Space == space),
-        };
-
-    public static Step<ObjectAttributes> Mode(ObjectMode mode)
-        => Step.Write<ObjectAttributes>(staged => IO.lift(() => Conversions.Known(mode).Map(valid => {
-            staged.Mode = valid;
-            return unit;
-        }))) with {
-            Holds = Some<Func<ObjectAttributes, bool>>(row => row.Mode == mode),
-        };
 
     public static Step<ObjectAttributes> MarkupId(Option<Guid> id) {
         Guid wanted = Conversions.Unset(id);

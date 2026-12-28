@@ -18,9 +18,8 @@ from rasm.addons.settings.attachments import Attachment
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.plugin import BlendFile
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.limits import storable_floats, storable_text
 from rasm.datablocks.rna.structs import path_from_id, PropertyCollection
-from rasm.datablocks.rna.values import is_stored, Value
+from rasm.datablocks.rna.values import is_stored, storable_floats, storable_text, Value
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.recovery import RevertibleEdit

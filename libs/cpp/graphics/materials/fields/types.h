@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/materials/ground/lanes.h"
+#include "graphics/materials/structure/lanes.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/weathering/vines.h"
 #include "identity.h"

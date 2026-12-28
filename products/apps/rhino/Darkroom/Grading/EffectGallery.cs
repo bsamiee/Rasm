@@ -135,7 +135,8 @@ internal static class EffectGallery {
                 Note = missing || summary,
             }.Styled(picture: state.Picture.Frame.Filter(_ => missing.IsNone).Map<ItemPicture>(frame =>
                 new ItemPicture.Live((frame, state.Picture.Revision, state.Stack, item, state.View.Spot), size =>
-                    RenderPicture.GalleryTile(PictureCache.Of(state.Document), state, state.Stack.TryInsert(effect), size))));
+                    IO.lift(state.Stack.TryInsert(effect)).Bind(trial => RenderPicture.Proof(PictureCache.Of(state.Document), state, trial.Stack, trial.Edit.Effect, size,
+                        PixelExtent.Validated(size.Width, size.Height).ToOption())))));
         }
 
         static Option<PicturePreview> TrialPreview(Workspace state, Effect effect)

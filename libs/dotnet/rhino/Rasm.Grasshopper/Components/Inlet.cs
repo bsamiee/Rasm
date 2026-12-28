@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using Grasshopper2.Components;
@@ -8,6 +9,7 @@ using Grasshopper2.Parameters;
 using Grasshopper2.Parameters.Standard;
 using Grasshopper2.Types.Linguistic;
 using GrasshopperIO;
+using PolyType.Abstractions;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Grasshopper.Parameters;
@@ -341,5 +343,77 @@ internal sealed record Inlet(Seq<Port> Ports, Func<Solving, Fin<object?>> Read) 
                     [] => slot.Fallback.ToFin(Fault.Of(RhinoReason.Missing, key)).Map(static object? (held) => held),
                     var many => Fault.Of(RhinoReason.Repeated, (key, many.Map(static row => row.Index))),
                 })) { Errors = payloads.Bind(static payload => payload.Errors).Strict() };
+    }
+}
+
+internal sealed class OptionPorts(Slot slot) : IShapeReader<Inlet> {
+    private delegate void Apply<TBuffer>(ref TBuffer buffer);
+
+    private sealed record OptionPort<TBuffer>(Inlet Inlet, Func<object, Fin<Apply<TBuffer>>> Assign);
+
+    public Inlet Read<T>() where T : notnull
+        => !slot.Holds(typeof(T)) && StateShape.Of<T>().Source is IObjectTypeShape<T> { Constructor.IsPublic: true } shape
+            && shape.Constructor.Accept(new OptionsConstructor<T>(slot.Within(typeof(T)), shape)) is Inlet inlet
+            ? inlet
+            : Inlet.Failed(slot.Missing(typeof(T)));
+
+    private sealed class OptionsConstructor<T>(Slot slot, IObjectTypeShape<T> shape) : TypeShapeVisitor where T : notnull {
+        public override object? VisitConstructor<TDeclaringType, TArgumentState>(IConstructorShape<TDeclaringType, TArgumentState> constructorShape, object? state = null)
+            => constructorShape switch {
+                IConstructorShape<T, TArgumentState> { Parameters.Count: 0 } simple => Listed(simple.GetDefaultConstructor(), static (ref value) => value),
+                IConstructorShape<T, TArgumentState> initialized when initialized.Parameters.All(static parameter =>
+                    parameter.Kind is ParameterKind.MemberInitializer || !parameter.IsRequired || parameter.HasDefaultValue)
+                    => Listed(initialized.GetArgumentStateConstructor(), initialized.GetParameterizedConstructor().Invoke, initialized.Parameters, static buffer => buffer.Return()),
+                _ => null,
+            };
+
+        private Inlet Listed<TBuffer>(Func<TBuffer> start, Getter<TBuffer, T> finish, IReadOnlyList<IParameterShape>? arguments = null, Action<TBuffer>? release = null) {
+            T Make(Seq<Apply<TBuffer>> initialize) {
+                TBuffer buffer = start();
+                try {
+                    foreach (Apply<TBuffer> apply in initialize)
+                        apply(ref buffer);
+                    return finish(ref buffer);
+                } finally {
+                    release?.Invoke(buffer);
+                }
+            }
+
+            OptionProperty<T, TBuffer> read = new(slot, Make([]), arguments);
+            Seq<OptionPort<TBuffer>> offered = toSeq(shape.Properties).Choose(property => Optional(property.Accept(read) as OptionPort<TBuffer>)).Strict();
+            return new Inlet(Slot.Placed(offered.Bind(static option => option.Inlet.Ports), new Placement.Optional(slot.Category(typeof(T)))),
+                at => offered.Traverse(option => option.Inlet.Read(at).Bind(value => Optional(value).Traverse(option.Assign).As())).As()
+                    .Map(object? (options) => {
+                        Seq<Apply<TBuffer>> initialize = options.Somes().Strict();
+                        return new Func<T>(() => Make(initialize));
+                    })) {
+                Errors = offered.Bind(static option => option.Inlet.Errors).Strict(),
+            };
+        }
+    }
+
+    private sealed class OptionProperty<T, TBuffer>(Slot slot, T sample, IReadOnlyList<IParameterShape>? arguments) : TypeShapeVisitor where T : notnull {
+        public override object? VisitProperty<TDeclaringType, TPropertyType>(IPropertyShape<TDeclaringType, TPropertyType> propertyShape, object? state = null)
+            => propertyShape is { IsField: false, HasGetter: true, IsGetterPublic: true } && sample is TDeclaringType example
+                ? (arguments is null
+                        ? propertyShape is IPropertyShape<TBuffer, TPropertyType> { HasSetter: true, IsSetterPublic: true } property
+                            ? Optional(property.GetSetter())
+                            : None
+                        : Optional(arguments.OfType<IParameterShape<TBuffer, TPropertyType>>().FirstOrDefault(parameter => parameter.IsPublic
+                            && ((parameter.MemberInfo is { } member && member == propertyShape.MemberInfo)
+                                || string.Equals(parameter.Name, propertyShape.Name, StringComparison.OrdinalIgnoreCase))))
+                            .Map(static parameter => parameter.GetSetter()))
+                    .Map(assign => {
+                        Slot field = slot.Under(typeof(T), propertyShape.Name) with {
+                            Fallback = Optional<object>(propertyShape.GetGetter()(ref example)),
+                            Range = Slot.RangeOf(propertyShape.AttributeProvider.GetCustomAttribute<RangeAttribute>(inherit: true)),
+                        };
+                        return (object)new OptionPort<TBuffer>(Inlet.Plain(propertyShape.PropertyType.Type, field),
+                            value => value is TPropertyType typed
+                                ? Fin.Succ<Apply<TBuffer>>((ref buffer) => assign(ref buffer, typed))
+                                : Fault.Of(RhinoReason.Mismatched, (field, value.GetType())));
+                    })
+                    .ValueUnsafe()
+                : null;
     }
 }
