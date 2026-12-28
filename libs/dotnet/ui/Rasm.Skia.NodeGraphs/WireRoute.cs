@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Numerics;
 using Microsoft.Msagl.Core.Geometry;
@@ -87,8 +88,7 @@ internal sealed class WireRouter(Seq<PlacedPort> ports, Seq<(Key Owner, SKRect B
     private readonly Lock _gate = new();
     private readonly HashMap<PortKey, PlacedPort> _byKey = toHashMap(ports.Map(static port => (port.Key, port)));
     private readonly SpatialIndex<Key> _obstacles = SpatialIndex.Of(obstacles.Map(static box => (box.Bounds, box.Owner)));
-    private readonly AtomHashMap<(bool Avoids, float Clearance), (RectilinearEdgeRouter Router, HashMap<PortKey, FloatingPort> Ends)> _routers =
-        AtomHashMap<(bool Avoids, float Clearance), (RectilinearEdgeRouter Router, HashMap<PortKey, FloatingPort> Ends)>();
+    private readonly Dictionary<(bool Avoids, float Clearance), (RectilinearEdgeRouter Router, HashMap<PortKey, FloatingPort> Ends)> _routers = [];
 
     // --- [ROUTES]
 
@@ -154,7 +154,12 @@ internal sealed class WireRouter(Seq<PlacedPort> ports, Seq<(Key Owner, SKRect B
 
     private Seq<(Course Course, Seq<Vector2> Points)> Cornered(bool avoids, float clearance, Seq<Course> courses, CancellationToken token) {
         lock (_gate) {
-            (RectilinearEdgeRouter router, HashMap<PortKey, FloatingPort> ends) = _routers.FindOrAdd((avoids, clearance), () => Built(avoids, clearance));
+            if (!_routers.TryGetValue((avoids, clearance), out var cached)) {
+                cached = Built(avoids, clearance);
+                _routers.Add((avoids, clearance), cached);
+            }
+
+            (RectilinearEdgeRouter router, HashMap<PortKey, FloatingPort> ends) = cached;
             Seq<(Course Course, Seq<(Vector2 To, EdgeGeometry Edge)> Legs)> plans = courses.Map(course => (course, Legs(course))).Strict();
             Seq<EdgeGeometry> edges = plans.Bind(static plan => plan.Legs.Map(static leg => leg.Edge)).Strict();
             router.EdgeSeparation = courses.Fold(0f, static (widest, course) => float.Max(widest, course.HitWidth));
