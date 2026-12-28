@@ -22,7 +22,7 @@ public import ShadingLayout
         public var down: metal_wrap_mode_code = .clamp
         public var overlap: Float = 0
         public var feather: Float = 0
-        public var stretch: Float = 0
+        public var stretch: Float = 1
         public var padding: Int = 0
         public var slot: UInt32 = 0
 
