@@ -58,7 +58,7 @@ public struct ColorTable: Equatable, Sendable {
 
 // --- [STEPS]
 
-public protocol ColorStepRecord: ColorRecord, BitwiseCopyable { static var code: imaging_color_step_code { get } }
+public protocol ColorStepRecord: ColorRecord, NativeRecord { static var code: imaging_color_step_code { get } }
 
 extension ColorStepRecord {
     public static var function: String { code.function }
@@ -90,10 +90,9 @@ public struct ColorStep: Equatable, Sendable {
         return step
     }
 
-    public var followsColorAlone: Bool {
-        let isStill = mask == nil && body.controls.isEmpty && body.members.isEmpty
-        return isStill && space != .stored && code != .quantized && imaging_color_step_alpha(code) == .straight
-    }
+    private var isStill: Bool { mask == nil && body.controls.isEmpty && body.members.isEmpty }
+
+    public var followsColorAlone: Bool { isStill && space != .stored && code != .quantized && imaging_color_step_alpha(code) == .straight }
 
     package var authored: AuthoredRecord {
         let stride = MemoryLayout<imaging_color_step>.stride + RecordArena.aligned(body.bytes.count)
@@ -348,6 +347,61 @@ extension ColorStep {
     ) -> Self { Self(Threshold_matte(at: threshold, softness: softness, foreground: foreground, background: background), members) }
 }
 
+// --- [DOCUMENTS] -----------------------------------------------------------------------
+
+extension ColorStep: Codable {
+    private enum CodingKeys: CodingKey { case function, record, tables, space, share }
+
+    private static let records = Dictionary(
+        uniqueKeysWithValues: ([
+            Affine_parameters.self, Range_parameters.self, Imaging_exposure.self, Primary_parameters.self, Cdl_parameters.self, Wheels_parameters.self, Tone_parameters.self,
+            Rgb_curve_parameters.self, Hue_curve_parameters.self, Imaging_selective_grade.self, Imaging_color_moves.self, Selective_color_parameters.self, Ramp_parameters.self,
+            Cube_parameters.self, Channel_curve_parameters.self, Night_sight.self, Gamut_compression_parameters.self, Imaging_gamut_fit.self, Eetf_parameters.self, Aces_parameters.self,
+            Imaging_transfer.self, Tone_curve_sigmoid_parameters.self, Tone_curve_rational_parameters.self, Tone_curve_segmented_parameters.self, Tone_curve_logarithmic_parameters.self,
+            Tone_curve_parameters.self, Color_fill.self, imaging_screen_key.self, Threshold_matte.self, Quantized.self, Channels_parameters.self, Film_parameters.self, Lens_vignette.self
+        ] as [any ColorStepRecord.Type]).map { record in (record.function, record) })
+
+    public init(from decoder: any Decoder) throws(any Error) {
+        let stated = try decoder.container(keyedBy: CodingKeys.self)
+        let function = try stated.decode(String.self, forKey: .function)
+        func body<Record: ColorStepRecord>(of _: Record.Type) throws(any Error) -> AuthoredRecord {
+            AuthoredRecord(try stated.decode(Record.self, forKey: .record)).followed(by: try stated.decode(Data.self, forKey: .tables))
+        }
+        let whole = [Self.gamutCheck, .withoutNegatives].first { step in step.code.function == function }
+        let step: (code: imaging_color_step_code, body: AuthoredRecord) =
+            switch (Self.records[function], whole) {
+            case (let record?, _): (record.code, try body(of: record))
+            case (nil, let whole?): (whole.code, whole.body)
+            case (nil, nil): throw DecodingError.dataCorruptedError(forKey: .function, in: stated, debugDescription: "No color step is named \(function)")
+            }
+        let number = try stated.decode(UInt32.self, forKey: .space)
+        let known = imaging_working_space.stored.rawValue...imaging_working_space.display.rawValue
+        let space =
+            switch known.contains(number) ? imaging_working_space(rawValue: number) : nil {
+            case let space?: space
+            case nil: throw DecodingError.dataCorruptedError(forKey: .space, in: stated, debugDescription: "No working space has the number \(number)")
+            }
+        self = Self(step.code, in: space, step.body).share(try stated.decode(Float.self, forKey: .share))
+    }
+
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        let record =
+            switch isStill {
+            case true: Self.records[code.function]
+            case false: throw EncodingError.invalidValue(self, .init(codingPath: encoder.codingPath, debugDescription: "\(code.function) follows a field, which no document holds"))
+            }
+        var stated = encoder.container(keyedBy: CodingKeys.self)
+        func keep<Record: ColorStepRecord>(_: Record.Type) throws(any Error) {
+            try stated.encode(body.bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Record.self) }, forKey: .record)
+            try stated.encode(Data(body.bytes.dropFirst(RecordArena.aligned(MemoryLayout<Record>.size))), forKey: .tables)
+        }
+        try stated.encode(code.function, forKey: .function)
+        try stated.encode(space.rawValue, forKey: .space)
+        try stated.encode(share, forKey: .share)
+        _ = try record.map { record throws(any Error) in try keep(record) }
+    }
+}
+
 // --- [RECORDS] -------------------------------------------------------------------------
 
 extension Affine_parameters: ColorStepRecord { public static let code = imaging_color_step_code.affine }
@@ -360,6 +414,7 @@ extension Tone_parameters: ColorStepRecord { public static let code = imaging_co
 extension Rgb_curve_parameters: ColorStepRecord { public static let code = imaging_color_step_code.rgb_curve }
 extension Hue_curve_parameters: ColorStepRecord { public static let code = imaging_color_step_code.hue_curve }
 extension Imaging_selective_grade: ColorStepRecord { public static let code = imaging_color_step_code.selective_grade }
+extension Imaging_color_moves: ColorStepRecord { public static let code = imaging_color_step_code.color_moves }
 extension Selective_color_parameters: ColorStepRecord { public static let code = imaging_color_step_code.selective_color }
 extension Ramp_parameters: ColorStepRecord { public static let code = imaging_color_step_code.ramp }
 extension Cube_parameters: ColorStepRecord { public static let code = imaging_color_step_code.cube }
