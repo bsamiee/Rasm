@@ -503,9 +503,31 @@
                         }
                     }
                 },
-                { "chain": "mild_day", "fields": { "today": "today", "day": { "stage": "field_value", "value": 0.6 }, "days": { "stage": "field_value", "value": 0.2 }, "warmth": { "stage": "field_value", "value": 2.0 }, "sun": "sun", "bend": { "stage": "material_curvature", "radius": 0.1, "surface": "leaves" }, "gathering": { "stage": "field_value", "value": 0.03, "unit": "meter" } } },
+                {
+                    "chain": "mild_day",
+                    "fields": {
+                        "today": "today",
+                        "day": { "stage": "field_value", "value": 0.6 },
+                        "days": { "stage": "field_value", "value": 0.2 },
+                        "warmth": { "stage": "field_value", "value": 2.0 },
+                        "sun": "sun",
+                        "bend": { "stage": "material_curvature", "radius": 0.1, "surface": "leaves" },
+                        "gathering": { "stage": "field_value", "value": 0.03, "unit": "meter" }
+                    }
+                },
                 { "chain": "frosty_night", "fields": { "today": "today", "day": { "stage": "field_value", "value": 0.8 }, "up": "up" } },
-                { "chain": "mild_day", "fields": { "today": "today", "day": { "stage": "field_value", "value": 1.1 }, "days": { "stage": "field_value", "value": 0.9 }, "sun": "sun", "eave": "eave", "bend": { "stage": "material_curvature", "radius": 0.1, "surface": "leaves" }, "gathering": { "stage": "field_value", "value": 0.03, "unit": "meter" } } },
+                {
+                    "chain": "mild_day",
+                    "fields": {
+                        "today": "today",
+                        "day": { "stage": "field_value", "value": 1.1 },
+                        "days": { "stage": "field_value", "value": 0.9 },
+                        "sun": "sun",
+                        "eave": "eave",
+                        "bend": { "stage": "material_curvature", "radius": 0.1, "surface": "leaves" },
+                        "gathering": { "stage": "field_value", "value": 0.03, "unit": "meter" }
+                    }
+                },
                 { "chain": "frosty_night", "fields": { "today": "today", "day": { "stage": "field_value", "value": 2.1 }, "up": "up" } }
             ]
         },
