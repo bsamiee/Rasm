@@ -76,7 +76,7 @@ public sealed class PixelFrameTests {
     public void AnEncodingChangeKeepsSoftEdgesAndLightThatCoversNothing() {
         PixelExtent size = PixelExtent.Validated(3, 1).ThrowIfFail();
         PixelContent.Colors light = new(AlphaConvention.Associated, ColorEncoding.LinearSrgb);
-        PixelFrame frame = new(default, size, size, light, PixelSamples.Fill([new(0.125f, 0.25f, 0.5f, 0.5f), new(0.5f, 0.5f, 0.5f, 1f), new(0.25f, 0f, 0f, 0f)]));
+        PixelFrame frame = new(default, size, size, light, PixelSamples.Fill(new Vector4[] { new(0.125f, 0.25f, 0.5f, 0.5f), new(0.5f, 0.5f, 0.5f, 1f), new(0.25f, 0f, 0f, 0f) }));
 
         PixelFrame signal = frame.Converted(ColorEncoding.Srgb).ThrowIfFail();
 
