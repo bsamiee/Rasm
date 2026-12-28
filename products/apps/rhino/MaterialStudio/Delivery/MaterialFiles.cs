@@ -143,18 +143,21 @@ internal static class MaterialFiles {
 
     // --- [MODEL]
 
-    private static IO<RenderMaterial> Physical(RhinoDoc doc, MaterialFinish finish, Option<string> name)
-        => MaterialBake.Of(finish, Some(doc)).Bind(bake => bake.Physical(doc, finish, name));
+    private static IO<RenderMaterial> Physical(StudioState state, MaterialFinish finish)
+        => IO.lift(() => state.Held.Entry.Filter(_ => (state.Appearance, state.Name) == (state.Held.Appearance, state.Held.Name))
+                .Bind(entry => Optional(state.Document.RenderMaterials.Find(entry.Id) as DesignMaterial))).OnMainThread
+            .Bind(stored => stored.Match(
+                Some: held => held.Physical(state.Document, RenderTexture.TextureGeneration.Allow),
+                None: () => MaterialBake.Of(finish, Some(state.Document)).Bind(bake => bake.Physical(state.Document, finish, state.Name))));
 
     internal static Fin<IO<Unit>> BakedCopy(StudioState state)
-        => OnTarget(state, static (held, finish, target) => Contents.Pending(Physical(held.Document, finish, held.Name))
+        => OnTarget(state, static (held, finish, target) => Contents.Pending(Physical(held, finish))
             .Bind(material => target.Assign(held.Document, new StoredMaterial(material)))
             .Bind(material => held.Bring(bench => bench.With(new Subject.Stored(material.Id)))).Bracket().OnMainThread);
 
     private static IO<Unit> Portable(RhinoDoc doc)
-        => from designs in IO.lift(() => toSeq(doc.RenderMaterials).Choose(static material => Optional(material as DesignMaterial))
-               .Choose(static material => material.Binding.Read().ToOption().Map(finish => (Material: material, Finish: finish))).Strict()).OnMainThread
-           from replaced in (from baked in designs.MapM(row => Contents.Pending(Physical(doc, row.Finish, Some(row.Material.Name))).Map(surface => (row.Material, Surface: surface)))
+        => from designs in IO.lift(() => toSeq(doc.RenderMaterials).Filter(static material => material is DesignMaterial { Finish.IsSucc: true } or FormedMaterial { Finish.IsSucc: true }).Strict()).OnMainThread
+           from replaced in (from baked in designs.MapM(material => Contents.Pending(Contents.Create(doc, new ContentSource.Physical(material))).Map(surface => (Material: material, Surface: surface)))
                              from committed in Commits.Commit(doc, "Make This Model Portable",
                                  baked.IterM(static row => Contents.Replace(row.Material, new ContentReplacement.With(row.Surface)).Map(static _ => unit)))
                              select unit).Bracket().OnMainThread
@@ -171,7 +174,7 @@ internal static class MaterialFiles {
 
     private static IO<Unit> Repeat(StudioState state, OfferedFile offered)
         => offered.Format.Match(
-            None: () => Library(state.Document, Physical(state.Document, offered.Finish, state.Name)),
+            None: () => Library(state.Document, Physical(state, offered.Finish)),
             Some: format => from file in Ask(state.Document, FileChoice.Save, $"Save {format.Name}", format.Written)
                             from saved in (format, offered.Finish.Width == offered.Finish.Formed && DesignMaterial.Forming.IsSucc) switch {
                                 (MaterialExr, true) => Streamed(state.Document, offered.Finish, state.Bench.Delivery.Texels, file),
@@ -273,7 +276,7 @@ internal static class MaterialFiles {
         new Group<StudioState>(
             Row.Run<StudioState>("Make This Model Portable", static state => Portable(state.Document)) with {
                 Shown = static state => state.Materials.Exists(static entry => entry.Finish.IsSome),
-                Help = "Bake every design to a Physically Based material, as one undo. Each keeps its source design.",
+                Help = "Bake every design to a Physically Based material with the maps it shows, as one undo. Walls with maps of their own keep those. Each keeps its source design.",
             },
             Row.Run<StudioState>("Light with an Image", static state => Environment(state.Document)) with {
                 Help = "Use an HDR or EXR as the environment for background, skylight and reflections.",
