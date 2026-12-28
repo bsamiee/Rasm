@@ -274,8 +274,9 @@ template <typename State, typename Host, typename Take, typename... Type>
         const Sited_host<Host> own = reach != field_reach_texel ? sited_once(host, at, reach) : Sited_host<Host>{host, at};
         const Field_reading<Host> read{held, record, own.host};
         const Field_sample found = read.template chosen_from<1U, Type...>(own.at);
+        const State next = take(state, read, found);
         held[read.step().place] = found;
-        return take(state, read, found);
+        return next;
     });
 }
 
