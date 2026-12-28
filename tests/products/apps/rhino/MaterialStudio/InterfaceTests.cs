@@ -119,4 +119,26 @@ public sealed class InterfaceTests(Fixtures fixtures) {
         Assert.Contains("Layer", caption, StringComparison.Ordinal);
         Assert.Equal(2, count);
     }
+
+    [Fact]
+    public async Task ABlockCountsItsPlacedWindowsAndNeverThePiecesInside() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        (int one, int every) = await RhinoHost.RunAsync((
+            from placed in IO.lift(() => {
+                using ObjectAttributes attributes = new() { MaterialSource = ObjectMaterialSource.MaterialFromParent };
+                using Brep left = new Box(Plane.WorldXY, new Interval(0d, 1d), new Interval(0d, 1d), new Interval(0d, 1d)).ToBrep();
+                using Brep right = new Box(Plane.WorldXY, new Interval(1d, 2d), new Interval(0d, 1d), new Interval(0d, 1d)).ToBrep();
+                int window = doc.InstanceDefinitions.Add("Window", "", Point3d.Origin, [left, right], [attributes, attributes]);
+                _ = doc.Objects.AddInstanceObject(window, Transform.Translation(6d, 0d, 0d));
+                return doc.Objects.AddInstanceObject(window, Transform.Identity);
+            })
+            from selected in Calls.Accepted(() => doc.Objects.Select(placed))
+            from drafted in Take(doc, "Hand")
+            from near in StudioState.Bring(doc, static bench => bench with { Reach = Some(Reach.Block) })
+            from first in StudioState.Read(doc)
+            from far in StudioState.Bring(doc, static bench => bench with { Reach = Some(Reach.EveryBlock) })
+            from second in StudioState.Read(doc)
+            select (first.Reach.Count(first), second.Reach.Count(second))).OnMainThread);
+        Assert.Equal((1, 2), (one, every));
+    }
 }
