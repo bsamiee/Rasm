@@ -4,8 +4,8 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/materials/fibers/strands.h"
 #include "graphics/materials/stage.h"
-#include "graphics/materials/structure/strands.h"
 #include "graphics/materials/texel.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
@@ -94,9 +94,10 @@ struct Cloth_sample {
     float cover;
     float height;
     float relief MEANING("Mean square of that height, which leaves the spread a texel hides once the mean is taken off");
+    float passing;
     float2 edge;
     float2 grade;
-    float passing;
+    float2 hung MEANING("Meters its face lies beside the place that shows it, where it turns under the thread");
     float ior;
     float flash;
     float open;
@@ -113,9 +114,10 @@ struct Cloth_sample {
             .cover = step(own.cover, others.cover...),
             .height = step(own.height, others.height...),
             .relief = step(own.relief, others.relief...),
+            .passing = step(own.passing, others.passing...),
             .edge = step(own.edge, others.edge...),
             .grade = step(own.grade, others.grade...),
-            .passing = step(own.passing, others.passing...),
+            .hung = step(own.hung, others.hung...),
             .ior = step(own.ior, others.ior...),
             .flash = step(own.flash, others.flash...),
             .open = step(own.open, others.open...),
@@ -155,9 +157,10 @@ struct Cloth_sample {
             .cover = 1.0F,
             .height = height.value,
             .relief = height.value * height.value + height.variance,
+            .passing = fiber.passing * spun,
             .edge = 0.0F,
             .grade = height.slope,
-            .passing = fiber.passing * spun,
+            .hung = 0.0F,
             .ior = fiber.ior * spun,
             .flash = fiber.flash * spun,
             .open = 1.0F,
@@ -175,8 +178,8 @@ struct Cloth_sample {
         const float scaled = safe_div(1.0F, metal::length(facing));
         const metal::float2x2 energy(power.x, power.z, power.z, power.y);
         const metal::float2x2 next = across * energy * deformation + Dual<2>::outer(lift, lift) - Dual<2>::outer(flat, lift) - Dual<2>::outer(lift, flat);
-        return with<&Cloth_sample::normal, &Cloth_sample::power, &Cloth_sample::edge, &Cloth_sample::grade>(
-            *this, facing * scaled, float3(next[0].x, next[1].y, next[0].y) * (scaled * scaled), across * edge, across * grade + cover * climb);
+        return with<&Cloth_sample::normal, &Cloth_sample::power, &Cloth_sample::edge, &Cloth_sample::grade, &Cloth_sample::hung>(
+            *this, facing * scaled, float3(next[0].x, next[1].y, next[0].y) * (scaled * scaled), across * edge, across * grade + cover * climb, across * hung);
     }
 
     auto area() const -> Dual<2> { return {cover, edge}; }
@@ -252,7 +255,8 @@ struct Cloth_sample {
         const Dual<2> rise = layer.raised(layer.height - depth * open_share, depth * depth * open_share, held.stock.differential(float3(layer.grade + depth * layer.edge, 0.0F)));
         const float visible = held.local_visibility * metal::saturate(safe_div(open, cover, 1.0F));
         const auto sheet = with<&metal_surface_properties::thickness>(surface, metal::max(surface.thickness, caliper));
-        return held.raised(rise).with<&Surface_state::surface, &Surface_state::element, &Surface_state::local_visibility, &Surface_state::bed>(sheet, element, visible, held.height);
+        return held.raised(rise).with<&Surface_state::surface, &Surface_state::element, &Surface_state::local_visibility, &Surface_state::bed, &Surface_state::displacement>(
+            sheet, element, visible, held.height, held.displacement + layer.hung * raster_plane(held.stock));
     }
 
     [[gnu::always_inline]] auto over(const Surface_state held, const float depth) const -> Surface_state { return over(held, depth, depth, warped(raster_plane(held.stock)).lit(held.surface)); }
@@ -441,8 +445,8 @@ static inline auto fiber_edge_radius(const Dual<2> width) -> Dual<2> { return sq
     const Cloth_sample layer = cover > 1.0F ? resolved() : *this;
     const auto surface = phase_mixed(ground.surface, with<&metal_surface_properties::opacity>(warped(raster_plane(ground.stock)).lit(ground.surface), 1.0F), share);
     const Dual<2> rise = layer.raised(layer.height, 0.0F, ground.stock.differential(float3(layer.grade, 0.0F)));
-    return ground.raised(rise).with<&Surface_state::surface, &Surface_state::element, &Surface_state::local_visibility>(
-        surface, share > 0.5F ? element : ground.element, ground.local_visibility * metal::saturate(1.0F - share + layer.open));
+    return ground.raised(rise).with<&Surface_state::surface, &Surface_state::element, &Surface_state::local_visibility, &Surface_state::displacement>(
+        surface, share > 0.5F ? element : ground.element, ground.local_visibility * metal::saturate(1.0F - share + layer.open), ground.displacement + layer.hung * raster_plane(ground.stock));
 }
 
 // --- [SHELTER]

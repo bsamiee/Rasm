@@ -1,4 +1,5 @@
 internal import Concurrency
+public import ImagingLayout
 public import MaterialsLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -68,6 +69,7 @@ public final class MaterialViewport: Sendable {
         let shapes: [MaterialScene.Shape]
         let programs: [MaterialProgram]
         let framing: Framing
+        let focus: Lens_focus
         let studio: Studio?
         let width: Int
         let height: Int
@@ -92,15 +94,16 @@ public final class MaterialViewport: Sendable {
     // --- [DRAWING]
 
     @concurrent public func draw(
-        _ shapes: @Sendable @autoclosure () async throws(RenderingError) -> [MaterialScene.Shape], _ framing: Framing = .views([.face]), by studio: Studio? = nil, width: Int, height: Int,
-        quality: Quality = Quality(), isIdentified: Bool = false, after previous: @Sendable @autoclosure () -> Picture? = nil, show: @Sendable (Picture) async -> Void
+        _ shapes: @Sendable @autoclosure () async throws(RenderingError) -> [MaterialScene.Shape], _ framing: Framing = .views([.face]), through focus: Lens_focus = Lens_focus(),
+        by studio: Studio? = nil, width: Int, height: Int, quality: Quality = Quality(), isIdentified: Bool = false, after previous: @Sendable @autoclosure () -> Picture? = nil, show: @Sendable (Picture) async -> Void
     ) async throws(RenderingError) {
         try await turns.withLock { () async throws(RenderingError) in
             let drawing = try await withTaskCancellationShield { () async throws(RenderingError) in
                 state.withLock { held in held.last = previous()?.texture ?? held.last }
                 let shapes = try await shapes()
                 let drawing = Drawing(
-                    shapes: shapes, programs: shapes.flatMap(\.surfaces).compactMap(\.source), framing: framing, studio: studio, width: width, height: height, quality: quality, isIdentified: isIdentified)
+                    shapes: shapes, programs: shapes.flatMap(\.surfaces).compactMap(\.source), framing: framing, focus: focus, studio: studio, width: width, height: height, quality: quality,
+                    isIdentified: isIdentified)
                 let isRested = state.withLock(\.rested).elementsEqual(drawing.programs, by: ===)
                 let scene = try await placed(shapes, texels: isRested ? quality.resting : quality.moving, in: studio?.library)
                 try await show(drawn(drawing, in: scene, isRested: isRested, pace: scheduling_pace_frame))
@@ -123,7 +126,7 @@ public final class MaterialViewport: Sendable {
         let shots = try drawing.framing.shots(of: scene, width: drawing.width, height: drawing.height).map { stated in
             var shot = stated
             (shot.sampling.method, shot.sampling.samples) = gathers ? (.denoised, 2) : (.formed, 1)
-            (shot.sampling.scale, shot.sampling.settled) = (drawing.quality.scale, drawing.quality.samples)
+            (shot.sampling.scale, shot.sampling.settled, shot.focus) = (drawing.quality.scale, drawing.quality.samples, drawing.focus)
             return shot
         }
         let picture = MaterialScene.Picture(radiance: live.texture, depths: depths?.texture, identities: identities?.texture, follows: state.withLock(\.last))

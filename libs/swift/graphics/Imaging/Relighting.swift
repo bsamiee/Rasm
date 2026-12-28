@@ -21,6 +21,24 @@ extension Relighting_lamp {
     }
 }
 
+extension light_rig {
+    public func picture(by daylight: light_daylight = .measured, into target: any MTLTexture) -> Pass.Plan {
+        let own = unsafe Array(UnsafeBufferPointer(start: lamps.first, count: Int(lamps.count)))
+        nonisolated(unsafe) let stated = unsafe self
+        return Pass.Plan(writing: [relighting_role.picture: .texture(target)], library: .imaging) { request, storage, size, refusal in
+            own.withUnsafeBufferPointer { rows in
+                var rig = unsafe stated
+                unsafe rig.lamps.first = rows.baseAddress
+                return withUnsafePointer(to: rig) { rig in
+                    withUnsafePointer(to: daylight) { daylight in
+                        unsafe withUnsafePointer(to: imaging_rig_picture(rig: rig, daylight: daylight)) { picture in unsafe imaging_rig_picture_plan(picture, request, storage, size, refusal) }
+                    }
+                }
+            }
+        }
+    }
+}
+
 extension Present_light {
     public static func compared(within reach: Float = 0.4, likeness: Float = 0.08, taps: UInt32 = 96) -> Self { Self(reach: reach, likeness: likeness, taps: taps) }
 }

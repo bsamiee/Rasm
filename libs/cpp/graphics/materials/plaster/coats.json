@@ -1,7 +1,21 @@
 {
+    "material_fracture_filling": {
+        "washed_in_dirt": {
+            "source": "studies/evidence/references/concrete-and-ground.md 14, from Poly Haven worn_cracked_plaster, CC0: tone over that of the middle of a plate 0.44 in the crack, then 0.70 at 0.5 to 2 mm, 0.83 at 2 to 4, 0.92 at 4 to 7 and 0.99 at 7 to 11. A fall to 1/e over 3.3 mm from 0.57 gives 0.71, 0.83, 0.92 and 0.97. Its hue is that of the plaster, and how far it varies along a crack is an estimate",
+            "body": { "color": [0.145, 0.136, 0.125], "roughness": 0.96, "ior": 1.5 },
+            "opacity": 1.0,
+            "alteration": [0.57, 0.57, 0.57],
+            "alteration_strength": 1.0,
+            "alteration_reach": 0.0033,
+            "alteration_spread": 0.3,
+            "batter": 0.2,
+            "rise": -0.0004
+        }
+    },
     "material_strands": {
         "floated_sand": { "length": 0.012, "length_spread": 1.2, "width": 0.0018, "width_spread": 1.0, "depth": -0.0004, "depth_spread": 1.0, "curvature_spread": 60.0, "orientation_spread": 1.2, "density": 0.28, "density_spread": 1.0, "taper": 0.8, "displaced": 0.4, "seed": 4 },
         "burnisher": { "length": 0.06, "length_spread": 1.5, "width": 0.0006, "width_spread": 1.0, "depth": -1e-5, "depth_spread": 1.0, "orientation_spread": 0.1, "density": 0.15, "density_spread": 1.0, "taper": 0.9, "displaced": 0.3, "seed": 6 },
+        "nail_board": { "source": "Points of a board set with nails, 9 mm apart. An estimate", "length": 0.14, "length_spread": 0.6, "width": 0.0014, "width_spread": 0.4, "depth": -0.0007, "depth_spread": 0.7, "density": 0.8, "pitch": 0.009, "wander": 0.3, "taper": 0.3, "displaced": 0.1, "seed": 9 },
         "comb": { "source": "Steel comb of a scratch coat, eight teeth 15 mm apart on a tool of 120 mm, drawn through the whole pass. An estimate", "length": 3.0, "width": 0.006, "depth": -0.004, "depth_spread": 0.4, "density": 1.0, "pitch": 0.015, "wander": 0.1, "taper": 0.01, "displaced": 0.4, "seed": 8 }
     },
     "material_application": { "sand_float": { "marks": "floated_sand", "pass": [0.18, 0.09], "overlap": 0.3, "swing": 3.1416, "bow": 8.0, "feather": 0.03, "load": 0.05, "burnish": 0.05, "seed": 22 }, "sponge_float": { "base": "sand_float", "stipple": [0.008, 0.006], "relief": 0.00012, "hurst": 0.69, "peaking": 0.3 } },
@@ -123,8 +137,32 @@
             "cracks": { "base": "gripped_coat", "depth": 0.003, "pattern": { "network": { "seed": 146 }, "filling": { "body": { "color": [0.28, 0.255, 0.225] } } }, "loss": 0.0025 },
             "thickness": 0.01
         },
+        "scraped": {
+            "source": "studies/evidence/references/concrete-and-ground.md 14: grain of 3 mm, of the 2, 3, 4 and 6 mm it is sold in, laid 13 mm thick and scraped back in circles to 10 with a nail board once the grain jumps out. The share that jumps, the circles and the color are estimates",
+            "mix": {
+                "base": "plaster",
+                "matrix": { "body": { "color": [0.52, 0.475, 0.4], "hardness": 0.35 }, "relief": 0.00035, "pitch": 0.012, "mottle": 0.03, "seed": 151 },
+                "aggregate": {
+                    "packing": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.003, "passing": 1.0 },
+                                { "opening": 0.0002, "passing": 0.0 }
+                            ]
+                        },
+                        "seed": 151
+                    }
+                },
+                "exposure": { "cut": 0.003, "recess": 0.0, "debonding": 0.85 }
+            },
+            "tool": { "marks": "nail_board", "pass": [0.16, 0.1], "overlap": 0.35, "swing": 3.1416, "bow": 14.0, "feather": 0.02, "seed": 152 },
+            "thickness": 0.01,
+            "leveling": 1.0,
+            "struck": 0.0,
+            "waves": "ruled_wall"
+        },
         "rough_cast": {
-            "source": "studies/evidence/masonry/cement.md, Roughcast, stone of 6 to 14 mm in the thrown mix. How far a lump stands out is an estimate",
+            "source": "studies/evidence/masonry/cement.md, Roughcast, stone of 6 to 14 mm in the thrown mix. How far a lump stands out and its color are estimates",
             "mix": {
                 "base": "thrown_plaster",
                 "matrix": { "body": { "color": [0.464, 0.438, 0.417] }, "relief": 0.0006, "pitch": 0.15, "hurst": 0.51, "mottle": 0.12, "patch": 0.02, "seed": 71 },
@@ -146,6 +184,7 @@
             "leveling": 0.6
         },
         "knockdown": {
+            "source": "Lumps thrown on a skim and laid flat with a wide knife as they stiffen. Every number is an estimate",
             "mix": { "base": "thrown_plaster", "matrix": { "body": { "color": [0.47, 0.464, 0.442] }, "relief": 0.0016, "pitch": 0.045, "hurst": 1.0, "mottle": 0.03, "seed": 51 }, "aggregate": { "packing": { "volume": 0.35 } } },
             "tool": { "marks": "trowel_edge", "pass": [0.45, 0.225], "overlap": 0.3, "swing": 0.3, "feather": 0.02, "burnish": 0.25, "darkening": -0.08, "seed": 52 },
             "thickness": 0.0003,
@@ -184,7 +223,7 @@
         },
         "beaten_gypsum": {
             "base": "skimmed",
-            "source": "Gach-e koshteh, gypsum beaten through its set, laid thin and rubbed to a gloss. Thickness and gloss are estimates",
+            "source": "Gach-e koshteh, gypsum beaten through its set, laid thin and rubbed to a gloss. A last coat of it is 1 to 3 mm thick (studies/evidence/masonry/cement.md, Lime, gypsum and cement coats, after Basiri 2024). Gloss is an estimate",
             "mix": { "base": "gypsum", "matrix": { "relief": 8e-5, "pitch": 0.2, "mottle": 0.02, "seed": 192 }, "aggregate": { "packing": { "volume": 0.05 } } },
             "tool": { "burnish": 0.7, "darkening": -0.06, "seed": 194 },
             "waves": { "amplitude": 0.0 }
@@ -290,6 +329,20 @@
             "coats": { "undercoat": { "cracks": { "loss": 0.0 } }, "finish": { "mix": { "matrix": { "body": { "color": [0.4, 0.375, 0.335] } } }, "cracks": { "loss": 0.0 } } },
             "dash": "thrown_pebbles"
         },
+        "cracked_render": {
+            "base": "cement_render",
+            "synonyms": ["worn cracked plaster", "map cracking", "old cracked wall", "dirty cracks in render"],
+            "source": "studies/evidence/references/concrete-and-ground.md 14: a net closed over the whole wall, cracks 68 to 72 mm apart along a line, which plates 96 mm wide give, as a line crosses a net of them every 0.73 of their width. Dirt washed into them and into the plaster beside them. How wide they stand is an estimate",
+            "coats": { "undercoat": { "cracks": { "loss": 0.0 } }, "finish": { "cracks": { "pattern": { "network": { "seed": 148 }, "filling": "washed_in_dirt" }, "depth": 0.0, "spacing": 0.12, "loss": 0.0044 } } }
+        },
+        "scraped_render": {
+            "synonyms": ["Kratzputz", "Edelkratzputz", "scratch render", "scraped stucco"],
+            "source": "A colored render on an undercoat, each as its preset. Scraping took its skin off, so it is matt, open and rough by the holes its grain left",
+            "coats": [
+                { "name": "undercoat", "base": "cement_render", "cracks": { "loss": 0.0 }, "thickness": 0.015 },
+                { "name": "finish", "base": "scraped" }
+            ]
+        },
         "rough_cast": {
             "source": "studies/evidence/masonry/cement.md, Cement render, undercoat of 9 to 13 mm, then a mix with stone of 6 to 14 mm thrown at it",
             "coats": [
@@ -298,7 +351,7 @@
             ]
         },
         "skip_trowel": {
-            "source": "A coat of 4 mm laid in short arcs of the trowel that skip what lies low. Load, arcs and skips are estimates",
+            "source": "A coat of 4 mm laid in short arcs of the trowel that skip what lies low. Load, arcs, skips and colors are estimates",
             "coats": [
                 { "name": "undercoat", "base": "floated", "mix": { "matrix": { "body": { "color": [0.46, 0.41, 0.34] } } } },
                 {
@@ -335,7 +388,7 @@
             ]
         },
         "stucco_coarse": {
-            "source": "studies/evidence/masonry/cement.md, Stucco on masonry of 9.5, 3.2 and 3.2 mm",
+            "source": "studies/evidence/masonry/cement.md, Stucco on masonry of 9.5, 3.2 and 3.2 mm. Its lumps and its colors are estimates",
             "coats": [
                 { "name": "undercoat", "base": "floated", "mix": { "matrix": { "body": { "color": [0.415, 0.392, 0.364] } } }, "thickness": 0.0095 },
                 { "name": "brown", "base": "cement_render", "mix": { "matrix": { "seed": 84 } }, "cracks": { "loss": 0.0 }, "thickness": 0.0032, "leveling": 1.0, "waves": { "amplitude": 0.0 } },

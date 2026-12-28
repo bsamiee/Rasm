@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/imaging/camera/aperture.h"
+#include "graphics/effects/exposure.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/fields/shapes.h"
@@ -96,14 +96,10 @@ typedef struct SUBJECT(motion) population_relaxation {
 } population_relaxation;
 
 typedef struct SUBJECT(light) population_lens {
-    metal_iris_parameters iris MEANING("Opening the light of an element spreads over. A circumradius of 0 leaves elements in focus");
+    effect_bokeh bokeh MEANING("What the light of an element spreads over. An opening with a circumradius of 0 leaves elements in focus");
     float defocus PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Radius an element gains for each unit its scale departs from the focal one");
     float focus PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Scale of elements in focus, 1 for the nearest layer");
     float spread PARAMETER(parameter_unit_one, 1.0F, __FLT_MAX__, "Distance of the farthest element of a layer over the nearest one");
-    float fringe PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Difference in radius between red and blue");
-    float clipping PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the opening the barrel hides at the edge of the frame");
-    float rim PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Light a bright rim adds");
-    float rim_width PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the radius that rim takes") USUAL(0.1F, 0.4F);
 } population_lens;
 
 typedef struct SUBJECT(motion) population_wind {
@@ -170,10 +166,11 @@ MEANING("Farthest an element shows from its place, by its size and the scale of 
     const float nearer = __builtin_fabsf(scale - sprite.lens.focus);
     const float farther = __builtin_fabsf(scale / __builtin_fmaxf(sprite.lens.spread, 1.0F) - sprite.lens.focus);
     const float radius = size + sprite.lens.defocus * __builtin_fmaxf(nearer, farther);
-    const float opened = (radius * sprite.lens.iris.circumradius + 0.5F * __builtin_fmaxf(pixel, radius * sprite.softness)) / __builtin_fminf(1.0F, sprite.lens.iris.squeeze);
+    const float opened = (radius * sprite.lens.bokeh.iris.circumradius * (1.0F + sprite.lens.bokeh.iris.play) + 0.5F * __builtin_fmaxf(pixel, radius * sprite.softness))
+                         / __builtin_fminf(1.0F, sprite.lens.bokeh.iris.squeeze);
     const float outer = sprite.style.inverted != 0U ? -sprite.style.outline_offset : sprite.style.outline_offset + sprite.style.outline_width;
     const float rim = __builtin_fmaxf(outer, 0.0F) + __builtin_fabsf(sprite.style.roughness) + 0.5F * sprite.style.band;
-    return pixel + sprite.wind.strength + (sprite.lens.iris.circumradius > 0.0F ? opened : size + (population_sprite_plain(sprite) ? 0.0F : rim));
+    return pixel + sprite.wind.strength + (sprite.lens.bokeh.iris.circumradius > 0.0F ? opened : size + (population_sprite_plain(sprite) ? 0.0F : rim));
 }
 
 #ifdef __METAL_VERSION__
@@ -448,7 +445,7 @@ struct Sprite {
     metal::float2x2 turn MEANING("From the axes of the field to those of the picture");
     metal::float3x2 within MEANING("Places of the field to shares of the whole picture");
 
-    auto lensed() const -> bool { return drawn.lens.iris.circumradius > 0.0F; }
+    auto lensed() const -> bool { return drawn.lens.bokeh.iris.circumradius > 0.0F; }
 
     auto plain() const -> bool { return population_sprite_plain(drawn); }
 
@@ -514,18 +511,8 @@ struct Sprite {
         const float nearer = metal::powr(metal::max(lens.spread, 1.0F), -stamp.element.draw.y);
         const float core = stamp.element.size * nearer;
         const float radius = core + lens.defocus * metal::abs(stamp.scale * nearer - lens.focus);
-        const float2 oblique = lens.clipping * radius * (2.0F * (within * float3(stamp.element.site, 1.0F)) - 1.0F);
-        const float2 seen = turn * stamp.offset;
-        const auto outlines = iris_outline(lens.iris);
-        const auto weights = iris_weights(lens.iris, lens.fringe);
-        const auto opening = [&](const float size) {
-            const float ramp = metal::max(size * drawn.softness, pixel);
-            const float4 front = weights(outlines(seen), size, ramp);
-            return lens.clipping > 0.0F ? metal::min(front, weights(outlines(seen - oblique), size, ramp)) : front;
-        };
-        const float4 disc = opening(radius);
-        const float4 bright = lens.rim > 0.0F ? disc + lens.rim * metal::max(disc - opening(radius * (1.0F - lens.rim_width)), 0.0F) : disc;
-        const float4 light = float4(bright.rgb, disc.a) * safe_div(core * core, radius * radius) * (stamp.element.share * fill.a);
+        const float4 disc = lens.bokeh(turn * stamp.offset, radius, metal::max(radius * drawn.softness, pixel), 2.0F * (within * float3(stamp.element.site, 1.0F)) - 1.0F);
+        const float4 light = disc * safe_div(core * core, radius * radius) * (stamp.element.share * fill.a);
         return float4(light.rgb * fill.rgb * stamp.element.gain, metal::saturate(light.a) * (1.0F - drawn.additivity));
     }
 

@@ -247,6 +247,7 @@
     },
     "material_matrix": {
         "bark_oak": {
+            "title": "Matter of oak bark",
             "source": "Color: palest tenth of 20 stems of Quercus robur, Juola 2022, 10.17632/pwfxgzz5fj",
             "body": { "color": [0.228, 0.187, 0.141], "roughness": 0.92, "ior": 1.5 },
             "skin": { "thickness": 0.0003 },
@@ -260,6 +261,7 @@
             "seed": 63
         },
         "bark_pine": {
+            "title": "Matter of pine bark",
             "source": "Color: palest tenth of 20 stems of Pinus sylvestris, Juola 2022",
             "body": { "color": [0.173, 0.137, 0.107], "roughness": 0.85, "ior": 1.5 },
             "skin": { "thickness": 0.0002 },
@@ -273,6 +275,7 @@
             "seed": 64
         },
         "bark_birch": {
+            "title": "Matter of birch bark",
             "source": "Color: mean of Betula pendula, Juola 2020, 10.17632/bzwd9fx45s",
             "body": { "color": [0.455, 0.38, 0.278], "roughness": 0.62, "ior": 1.5 },
             "skin": { "thickness": 0.0001 },
@@ -286,6 +289,7 @@
             "seed": 65
         },
         "bark_beech": {
+            "title": "Matter of beech bark",
             "source": "Lightness: 15 % of visible light from trunks of Fagus sylvatica, Polish Journal of Environmental Studies",
             "body": { "color": [0.168, 0.15, 0.126], "roughness": 0.78, "ior": 1.5 },
             "porosity": 0.25,
@@ -297,10 +301,10 @@
             "mottle_hurst": 0.51,
             "seed": 66
         },
-        "bark_cork": { "body": { "color": [0.21, 0.18, 0.145], "roughness": 0.94, "ior": 1.5 }, "skin": { "thickness": 0.0004 }, "porosity": 0.6, "relief": 0.0008, "pitch": 0.008, "hurst": 0.74, "mottle": 0.2, "patch": 0.04, "mottle_hurst": 0.51, "seed": 67 },
-        "bark_palm": { "source": "Median of the Poly Haven palm_bark diffuse map, CC0, 1K JPEG in linear RGB", "base": "bark_beech", "body": { "color": [0.0953, 0.0723, 0.0578] }, "relief": 0.0012, "seed": 68 },
-        "bark_fern": { "source": "Cyathea arborea, iNaturalist photo 354543542 (CC0). Median linear RGB on the shaded trunk, 4 by 35 pixels at (239, 315) in the 375 by 500 image", "base": "bark_cork", "body": { "color": [0.0513, 0.043, 0.0482] }, "relief": 0.0022, "seed": 69 },
-        "bark_tropical": { "source": "Median of the Poly Haven eucalyptus_bark diffuse map, CC0, 1K JPEG in linear RGB", "base": "bark_oak", "body": { "color": [0.0887, 0.0595, 0.0296] }, "seed": 70 },
+        "bark_cork": { "title": "Matter of cork bark", "body": { "color": [0.21, 0.18, 0.145], "roughness": 0.94, "ior": 1.5 }, "skin": { "thickness": 0.0004 }, "porosity": 0.6, "relief": 0.0008, "pitch": 0.008, "hurst": 0.74, "mottle": 0.2, "patch": 0.04, "mottle_hurst": 0.51, "seed": 67 },
+        "bark_palm": { "title": "Matter of palm bark", "source": "Median of the Poly Haven palm_bark diffuse map, CC0, 1K JPEG in linear RGB", "base": "bark_beech", "body": { "color": [0.0953, 0.0723, 0.0578] }, "relief": 0.0012, "seed": 68 },
+        "bark_fern": { "title": "Matter of fern bark", "source": "Cyathea arborea, iNaturalist photo 354543542 (CC0). Median linear RGB on the shaded trunk, 4 by 35 pixels at (239, 315) in the 375 by 500 image", "base": "bark_cork", "body": { "color": [0.0513, 0.043, 0.0482] }, "relief": 0.0022, "seed": 69 },
+        "bark_tropical": { "title": "Matter of tropical bark", "source": "Median of the Poly Haven eucalyptus_bark diffuse map, CC0, 1K JPEG in linear RGB", "base": "bark_oak", "body": { "color": [0.0887, 0.0595, 0.0296] }, "seed": 70 },
         "cork_oak": { "source": "Color: darkest tenth of 20 stems of Quercus robur, Juola 2022", "body": { "color": [0.164, 0.122, 0.078], "roughness": 0.95, "ior": 1.5 }, "porosity": 0.7, "relief": 0.001, "pitch": 0.008, "hurst": 0.62, "mottle": 0.18, "patch": 0.02, "mottle_hurst": 0.51, "seed": 81 },
         "cork_walnut": { "base": "cork_oak", "source": "Color estimated", "body": { "color": [0.075, 0.046, 0.03] }, "seed": 101 },
         "cork_pine": { "source": "Color: lowest tenth of Poly Haven pine_bark", "body": { "color": [0.125, 0.087, 0.051], "roughness": 0.95, "ior": 1.5 }, "porosity": 0.7, "relief": 0.0009, "pitch": 0.012, "hurst": 0.69, "mottle": 0.14, "patch": 0.03, "mottle_hurst": 0.42, "seed": 82 },
@@ -318,9 +322,10 @@
             "mottle_hurst": 0.51,
             "seed": 85
         },
-        "bark_ash": { "source": "Color: palest tenth of 20 stems of Fraxinus excelsior, Juola 2022", "base": "bark_oak", "body": { "color": [0.367, 0.303, 0.219] }, "relief": 0.0006, "seed": 91 },
-        "bark_spruce": { "source": "Color: mean of 20 stems of Picea abies, Juola 2022", "base": "bark_pine", "body": { "color": [0.161, 0.122, 0.075] }, "relief": 0.0002, "pitch": 0.006, "seed": 92 },
+        "bark_ash": { "title": "Matter of ash bark", "source": "Color: palest tenth of 20 stems of Fraxinus excelsior, Juola 2022", "base": "bark_oak", "body": { "color": [0.367, 0.303, 0.219] }, "relief": 0.0006, "seed": 91 },
+        "bark_spruce": { "title": "Matter of spruce bark", "source": "Color: mean of 20 stems of Picea abies, Juola 2022", "base": "bark_pine", "body": { "color": [0.161, 0.122, 0.075] }, "relief": 0.0002, "pitch": 0.006, "seed": 92 },
         "bark_pine_crown": {
+            "title": "Matter of pine crown bark",
             "source": "Color: mean over six view angles of Pinus sylvestris, Juola 2020",
             "body": { "color": [0.268, 0.155, 0.094], "roughness": 0.6, "ior": 1.5 },
             "skin": { "thickness": 5e-5 },
@@ -333,16 +338,65 @@
             "mottle_hurst": 0.62,
             "seed": 93
         },
-        "bark_cherry": { "base": "cork_oak", "source": "Color: grey ground of Poly Haven sakura_bark", "body": { "color": [0.178, 0.136, 0.1], "roughness": 0.6 }, "skin": { "thickness": 0.0001 }, "porosity": 0.2, "relief": 0.0002, "pitch": 0.012, "hurst": 0.86, "patch": 0.12, "seed": 94 },
-        "bark_plane": { "base": "cork_oak", "source": "Color: upper third of Poly Haven bark_platanus", "body": { "color": [0.129, 0.09, 0.064], "roughness": 0.8 }, "skin": { "thickness": 0.0002 }, "porosity": 0.3, "relief": 0.00018, "hurst": 0.86, "mottle": 0.15, "patch": 0.04, "mottle_hurst": 0.62, "seed": 95 },
-        "bark_redwood": { "base": "bark_oak", "source": "Color: weathered ridges of Poly Haven metasequoia_bark", "body": { "color": [0.09, 0.045, 0.021], "roughness": 0.95 }, "skin": { "thickness": 0.0004 }, "porosity": 0.6, "relief": 0.0005, "pitch": 0.01, "patch": 0.08, "seed": 96 },
-        "bark_gum": { "source": "Color: middle fifth of Poly Haven bark_bluegum", "body": { "color": [0.103, 0.074, 0.052], "roughness": 0.7, "ior": 1.5 }, "skin": { "thickness": 0.0001 }, "porosity": 0.2, "relief": 0.00012, "pitch": 0.015, "hurst": 1, "mottle": 0.22, "patch": 0.15, "mottle_hurst": 0.51, "seed": 97 },
+        "bark_cherry": {
+            "title": "Matter of cherry bark",
+            "base": "cork_oak",
+            "source": "Color: grey ground of Poly Haven sakura_bark",
+            "body": { "color": [0.178, 0.136, 0.1], "roughness": 0.6 },
+            "skin": { "thickness": 0.0001 },
+            "porosity": 0.2,
+            "relief": 0.0002,
+            "pitch": 0.012,
+            "hurst": 0.86,
+            "patch": 0.12,
+            "seed": 94
+        },
+        "bark_plane": {
+            "title": "Matter of plane bark",
+            "base": "cork_oak",
+            "source": "Color: upper third of Poly Haven bark_platanus",
+            "body": { "color": [0.129, 0.09, 0.064], "roughness": 0.8 },
+            "skin": { "thickness": 0.0002 },
+            "porosity": 0.3,
+            "relief": 0.00018,
+            "hurst": 0.86,
+            "mottle": 0.15,
+            "patch": 0.04,
+            "mottle_hurst": 0.62,
+            "seed": 95
+        },
+        "bark_redwood": {
+            "title": "Matter of redwood bark",
+            "base": "bark_oak",
+            "source": "Color: weathered ridges of Poly Haven metasequoia_bark",
+            "body": { "color": [0.09, 0.045, 0.021], "roughness": 0.95 },
+            "skin": { "thickness": 0.0004 },
+            "porosity": 0.6,
+            "relief": 0.0005,
+            "pitch": 0.01,
+            "patch": 0.08,
+            "seed": 96
+        },
+        "bark_gum": {
+            "title": "Matter of gum bark",
+            "source": "Color: middle fifth of Poly Haven bark_bluegum",
+            "body": { "color": [0.103, 0.074, 0.052], "roughness": 0.7, "ior": 1.5 },
+            "skin": { "thickness": 0.0001 },
+            "porosity": 0.2,
+            "relief": 0.00012,
+            "pitch": 0.015,
+            "hurst": 1,
+            "mottle": 0.22,
+            "patch": 0.15,
+            "mottle_hurst": 0.51,
+            "seed": 97
+        },
         "cork_ash": { "source": "Color: darkest tenth of 20 stems of Fraxinus excelsior, Juola 2022", "base": "cork_oak", "body": { "color": [0.226, 0.176, 0.123] }, "seed": 101 },
         "cork_spruce": { "source": "Color: darkest tenth of 20 stems of Picea abies, Juola 2022", "base": "cork_pine", "body": { "color": [0.12, 0.082, 0.053] }, "seed": 102 },
         "cork_cherry": { "source": "Color: reddest hundredth of Poly Haven sakura_bark", "body": { "color": [0.241, 0.125, 0.07], "roughness": 0.92, "ior": 1.5 }, "porosity": 0.6, "relief": 0.0006, "pitch": 0.004, "hurst": 0.74, "mottle": 0.25, "patch": 0.01, "mottle_hurst": 0.51, "seed": 103 },
         "cork_plane": { "source": "Color: darkest tenth of Poly Haven bark_platanus", "base": "cork_beech", "body": { "color": [0.039, 0.025, 0.017] }, "seed": 104 },
         "cork_redwood": { "source": "Color: reddest tenth of Poly Haven metasequoia_bark", "body": { "color": [0.083, 0.029, 0.012], "roughness": 0.95, "ior": 1.5 }, "porosity": 0.7, "relief": 0.0006, "pitch": 0.006, "hurst": 0.69, "mottle": 0.25, "patch": 0.02, "mottle_hurst": 0.51, "seed": 105 },
-        "bark_birch_plates": { "source": "Authored, no measurement found: the black of the plates at the foot", "base": "cork_birch", "body": { "color": [0.052, 0.044, 0.034] }, "skin": { "thickness": 0.0003 }, "relief": 0.0014, "pitch": 0.011, "mottle": 0.35, "seed": 86 },
+        "bark_birch_plates": { "title": "Matter of birch plates bark", "source": "Authored, no measurement found: the black of the plates at the foot", "base": "cork_birch", "body": { "color": [0.052, 0.044, 0.034] }, "skin": { "thickness": 0.0003 }, "relief": 0.0014, "pitch": 0.011, "mottle": 0.35, "seed": 86 },
         "cork_mother": { "source": "Authored, no measurement found", "body": { "color": [0.055, 0.032, 0.022], "roughness": 0.88, "ior": 1.5 }, "skin": { "thickness": 0.0002 }, "porosity": 0.35, "relief": 0.00035, "pitch": 0.014, "hurst": 0.86, "mottle": 0.3, "patch": 0.2, "mottle_hurst": 0.51, "seed": 106 },
         "dead_wood": { "source": "Authored, no measurement found", "body": { "color": [0.25, 0.225, 0.19], "roughness": 0.85, "ior": 1.5 }, "porosity": 0.6, "relief": 0.0004, "pitch": 0.0025, "hurst": 0.74, "mottle": 0.25, "patch": 0.02, "mottle_hurst": 0.51, "seed": 107 }
     },

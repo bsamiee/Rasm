@@ -505,6 +505,25 @@ struct Incidence {
     float density;
 };
 
+struct Directions_run {
+    float3 from;
+    float3 middle;
+    float3 to;
+    float rise MEANING("Change across the run of the sine toward the axis of the response");
+};
+
+template <typename Value>
+struct Axial_response {
+    float3 axis MEANING("Way it bends light around, as a fiber does");
+    float spread MEANING("Narrowest spread of the sine toward that axis");
+    float fineness MEANING("Runs a steradian of light is cut into");
+    Value value MEANING("Mean over a Directions_run");
+    float4 metamerism = float4(0.0F);
+};
+
+template <typename Value>
+Axial_response(float3, float, float, Value, float4 = float4(0.0F)) -> Axial_response<Value>;
+
 struct Steady {
     auto operator()(const float3, const float) const -> float { return 1.0F; }
 };

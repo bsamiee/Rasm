@@ -204,7 +204,7 @@ auto drawable(const effect_precipitation_scene& scene) -> std::expected<void, sc
     const auto& look = scene.look;
     return every(accepted(scene.storm),
         accepted(scene.view),
-        within_limits(scene, look.nearest, look.sheets, look.rimed, look.shutter, look.focus, look.streak.falloff, scene.time),
+        within_limits(scene, look.nearest, look.sheets, look.rimed, look.shutter, look.focus, look.streak.falloff, look.flash.share, look.flash.moment, look.flash.decay, scene.time),
         within("look.farthest", look.farthest, look.nearest, std::ldexp(double{look.nearest}, effect_precipitation_most_doublings)),
         within("lamp_count", scene.lamp_count, 0U, effect_precipitation_most_lamps));
 }

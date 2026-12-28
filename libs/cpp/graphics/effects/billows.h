@@ -1,10 +1,10 @@
 #pragma once
 
 #include "graphics/shading/parameter.h"
-#include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #endif
 
@@ -32,6 +32,11 @@ struct Lobe {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <typename T>
+static inline auto signed_draw(const T draw) -> T {
+    return 2.0F * draw - 1.0F;
+}
 
 static inline auto lobes(const float3 point, const uint field) -> Lobe {
     constexpr float narrowest = 0.45F;

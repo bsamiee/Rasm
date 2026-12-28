@@ -282,19 +282,23 @@ auto moves(const Film_gate& gate) -> bool {
     return std::ranges::max({held.shift.x, held.shift.y, held.reduction, laid.shift.x, laid.shift.y, laid.reduction}, {}, [](float way) static { return std::abs(way); }) != 0.0F;
 }
 
-auto seen_through(const Film_gate& gate) -> std::vector<Reach> {
+auto seen_through(const Film_gate& gate, bool drawn = false) -> std::vector<Reach> {
     const auto& frame = gate.marking.frame;
     const auto reach = imaging_film_gate_reach(gate);
-    return std::isfinite(reach.x) ? std::vector{Reach{.across = texels(reach.x / frame.pixel + 1.0F), .down = texels(reach.y / frame.pixel + 1.0F)}} : std::vector<Reach>{};
+    const auto beside = drawn ? static_cast<float>(imaging_film_gate_lobes) : 1.0F;
+    return std::isfinite(reach.x) ? std::vector{Reach{.across = texels(reach.x / frame.pixel + beside), .down = texels(reach.y / frame.pixel + beside)}} : std::vector<Reach>{};
 }
 
-auto passed_through(Plan& plan, const Fitted_gate& held, const Supplied_marks& marks, const scheduling_resource& output, Resource light) -> Resource {
-    const auto drawn = [&] {
+auto passed_through(Plan& plan, const Fitted_gate& held, const Supplied_marks& marks, const scheduling_resource& output, Resource light, bool drawn = false) -> Resource {
+    const auto moving = [&] {
         return plan.run({.function = "imaging_film_gate", .weight = 2.0F + static_cast<float>(held.wear.mark_count)},
             output,
-            {.resources = {light, marks.drawings, marks.guide}, .records = {marked(held.gate, held.wear, held.gate.marking.frame)}, .reach = seen_through(held.gate)});
+            {.resources = {light, marks.drawings, marks.guide},
+                .records = {marked(held.gate, held.wear, held.gate.marking.frame)},
+                .constants = {constant(imaging_film_gate_constant_drawn, drawn)},
+                .reach = seen_through(held.gate, drawn)});
     };
-    return light != Resource::none && (held.fitted || moves(held.gate)) ? drawn() : light;
+    return light != Resource::none && (held.fitted || moves(held.gate)) ? moving() : light;
 }
 
 // --- [EXPOSURE]
@@ -457,6 +461,14 @@ auto accepted(const Film_photograph& photograph, const scheduling_request& reque
         burns(photograph) ? accepted(burning_of(photograph, frame)) : std::expected<void, scheduling_refusal>{});
 }
 
+auto changed_speed(const Film_photograph& photograph, const Film_frame& frame) -> float {
+    const auto since = std::abs(static_cast<float>(frame.index - photograph.first));
+    const auto left = static_cast<float>(photograph.length) - 1.0F - since;
+    const auto settled = photograph.settling > 0.0F ? photograph.settling : 1.0F;
+    const auto climbed = photograph.length > 0U && left >= 0.0F ? std::max(1.0F - (left / std::max(photograph.slowing, 1.0F)), 0.0F) : 0.0F;
+    return (photograph.starting * std::exp2(-2.0F * since / settled)) + (photograph.ending * climbed);
+}
+
 auto photographed(const Film_photograph& photograph, const scheduling_request& request) -> Plan {
     Plan plan{request, imaging_film_role_picture};
     const auto image = plan.picture(scheduling_format_rgba16_float);
@@ -499,7 +511,7 @@ auto photographed(const Film_photograph& photograph, const scheduling_request& r
     const auto taking = over_moved_film(loaded, through_lens(camera.frame, imaging_film_gate_moved(loaded.gate)));
     const auto taken = passed_through(plan, taking, marks, image, scene);
     auto exposure = photograph.exposure;
-    exposure.flicker += photograph.starting * std::exp2(-2.0F * std::abs(static_cast<float>(negative_frame.index - photograph.first)));
+    exposure.flicker += changed_speed(photograph, negative_frame);
     const auto light =
         exposed(plan, exposure, taking.gate, {taken, spectrum, leaked(plan, photograph, camera.frame, taking.gate.marking.frame, image), table}, as_role(imaging_film_role_light, image));
     const auto negative = strip_image(plan, camera, imaging_film_role_negative, light);
@@ -522,8 +534,8 @@ auto photographed(const Film_photograph& photograph, const scheduling_request& r
     const auto passed = as_role(imaging_film_role_transmitted, image);
     const auto transmitted = burns(photograph) ? burned(plan, burning_of(photograph, last.frame), passed, {.film = dyes, .table = table, .heat = imaging_film_role_heat, .crept = !straight})
                                                : plan.run({.function = "imaging_film_transmission"}, passed, {.resources = {dyes, table}, .records = {Record{last.frame}}, .reach = {Reach{}}});
-    const auto shown = passed_through(plan, straight ? showing : over_moved_film(showing, last_frame), marks, image, transmitted);
-    const auto followed = straight ? passed_through(plan, {.gate = opened(showing.gate), .fitted = showing.fitted}, {.drawings = Resource::none, .guide = Resource::none}, image, taken) : taken;
+    const auto shown = passed_through(plan, straight ? showing : over_moved_film(showing, last_frame), marks, image, transmitted, straight);
+    const auto followed = straight ? passed_through(plan, {.gate = opened(showing.gate), .fitted = showing.fitted}, {.drawings = Resource::none, .guide = Resource::none}, image, taken, true) : taken;
     const auto projected =
         plan.run({.function = "imaging_film_projection"}, as_role(imaging_film_role_projected, image), {.resources = {shown, table}, .records = {Record{last_frame}}, .reach = {Reach{}}});
     constexpr float lens_halo = 0.25F;

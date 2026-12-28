@@ -60,6 +60,18 @@
             "tooling": 0,
             "adhesion": 0.2
         },
+        "by_hand": {
+            "synonyms": ["old lime mortar", "uneven joints"],
+            "source": "Lime mortar whose joints lie deeper here than there, shrank from the bricks above them and changed color with each batch. Every size is an estimate",
+            "base": "lime",
+            "stray": 0.001,
+            "run": 0.5,
+            "hairline": 0.0002,
+            "parted": 0.25,
+            "settled": 0.8,
+            "batch": [2.5, 0.9],
+            "batch_spread": 0.07
+        },
         "sanded": {
             "base": "cement",
             "mortar": { "matrix": { "body": { "color": [0.27, 0.225, 0.17] }, "relief": 0.00045 }, "aggregate": { "packing": { "grading": { "sieves": { "[0]": { "opening": 0.0017 }, "[1]": { "opening": 0.000212 } } } } }, "exposure": { "recess": 0.000127 } },

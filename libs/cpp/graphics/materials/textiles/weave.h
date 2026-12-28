@@ -7,8 +7,8 @@
 #include "yarn.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/materials/structure/interlacing.h"
-#include "graphics/materials/structure/strands.h"
+#include "graphics/materials/fibers/interlacing.h"
+#include "graphics/materials/fibers/strands.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"

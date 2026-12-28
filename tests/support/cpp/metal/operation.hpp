@@ -28,7 +28,7 @@ namespace test::metal {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Supplied {
-    std::uint32_t role;
+    std::uint32_t role{};
     id<MTLResource> _Nonnull object;
 };
 

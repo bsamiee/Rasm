@@ -2,7 +2,6 @@
 
 #include "forces.h"
 #include "graphics/shading/parameter.h"
-#include "graphics/shading/primitives.h"
 #include "graphics/simulation/domain.h"
 #include "neighbors.h"
 #include "sources.h"
@@ -12,6 +11,7 @@
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/fields/lowering.h"
+#include "graphics/shading/fields/pictures.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

@@ -77,23 +77,50 @@ typedef struct chart_column {
     uint32_t first MEANING("Place of row 0 in the memory. Rows run on from its end to its start");
     uint32_t capacity MEANING("Numbers the memory holds, 0 where rows never run on");
     chart_scalar scalar;
-    uint32_t count MEANING("Rows it states. Any past them is missing, so two states of a chart can differ in length. 0 for no limit");
+    uint32_t count MEANING("Rows it states. Any past them is missing. 0 for no limit");
 } chart_column;
 
 typedef struct chart_channel {
     chart_column column;
     metal_table_texture ranks MEANING("Values in rising order, for a ranked scale");
-    field_response response MEANING("What the drawing takes at each share of the scale: a size, a turn or a color");
     value_scale scale;
-    uint32_t reserved;
+    uint32_t first MEANING("Its first knot among those bound. They hold what the drawing takes at each share of the scale: a size, a turn or a color");
+    uint32_t knots MEANING("Knots it has. Without any the drawing takes the share itself, which a scale from 0 to 1 makes the number");
+    field_blend blend;
 } chart_channel;
+
+typedef struct chart_rows {
+    chart_column across MEANING("Place of a point, or where an interval begins. It rises from row to row along a line, and is the number of the row for even samples");
+    chart_column up MEANING("A missing number leaves a gap in a line");
+    chart_column across_end MEANING("Where an interval ends");
+    chart_column up_end;
+    chart_column shape MEANING("Place of the shape of each row in the list bound");
+    chart_channel radius MEANING("Radius on the page of the disk that covers as much as the mark, so all shapes of one value weigh the same");
+    chart_channel turn MEANING("Radians from upright toward the right, as a compass reads a heading");
+    chart_channel color MEANING("Straight linear color");
+    chart_channel opacity;
+    uint32_t count MEANING("Rows drawn, which can differ between two states of a chart");
+    uint32_t anchored PARAMETER(parameter_unit_one, 0U, 1U, "1 measures a line on from the picture before, 0 from where it enters the page, as a taper needs");
+} chart_rows;
+
+// --- [ROLES]
+
+typedef enum __attribute__((enum_extensibility(closed))) chart_ink_role : uint32_t {
+    chart_ink_role_picture MEANING("Target the marks, bars or band are laid over"),
+    chart_ink_role_knots MEANING("The field_knot rows of every channel, one after another. Not read where no channel has any"),
+    chart_ink_role_shapes MEANING("A chart_shape for each shape the marks name"),
+    chart_ink_role_bins MEANING("Bins of the lattice, by which marks thin out or give way. All marks keep their strength without them"),
+    chart_ink_role_cushions MEANING("A chart_cushion for each bar. Bars lie flat without them"),
+    chart_ink_role_buckets MEANING("A chart_bucket for each bucket of the series a band lies between, series after series")
+} chart_ink_role;
 
 static_assert(sizeof(chart_frame) == 100U && alignof(chart_frame) == 4U && __builtin_offsetof(chart_frame, origin) == 72U);
 static_assert(sizeof(chart_page) == 76U && alignof(chart_page) == 4U);
 static_assert(sizeof(chart_interval) == 16U && sizeof(chart_edge) == 32U);
 static_assert(sizeof(chart_column) == 48U && alignof(chart_column) == 8U);
 static_assert(__builtin_offsetof(chart_column, origin) == 16U && __builtin_offsetof(chart_column, stride) == 28U);
-static_assert(sizeof(chart_channel) == 120U && __builtin_offsetof(chart_channel, response) == 56U && __builtin_offsetof(chart_channel, scale) == 80U);
+static_assert(sizeof(chart_channel) == 104U && __builtin_offsetof(chart_channel, scale) == 56U && __builtin_offsetof(chart_channel, first) == 92U);
+static_assert(sizeof(chart_rows) == 664U && alignof(chart_rows) == 8U && __builtin_offsetof(chart_rows, radius) == 240U && __builtin_offsetof(chart_rows, count) == 656U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -283,13 +310,6 @@ static inline auto double_difference(const ulong bits, const float2 origin) -> f
     return exponent == -bias ? -origin.x - origin.y : exponent <= bias ? number : digits == implied ? side * INFINITY : NAN;
 }
 
-static inline auto ordered_bits(const float number) -> uint {
-    const uint bits = as_type<uint>(number);
-    return (bits >> 31U) != 0U ? ~bits : bits | (1U << 31U);
-}
-
-static inline auto ordered_number(const uint bits) -> float { return as_type<float>((bits >> 31U) != 0U ? bits & ~(1U << 31U) : ~bits); }
-
 // --- [ROWS]
 
 static inline auto column_value(const chart_column column, const uint row) -> float {
@@ -332,9 +352,13 @@ static inline auto column_value(const chart_column column, const uint row) -> fl
     return stated && held ? read() : NAN;
 }
 
-[[gnu::always_inline]] static inline auto channel_colors(const chart_channel channel) -> Value_colors { return {channel.scale, channel.ranks, channel.response}; }
+[[gnu::always_inline]] static inline auto channel_colors(const chart_channel channel, const device field_knot* const knots) -> Value_colors {
+    return {channel.scale, channel.ranks, {{knots + channel.first, channel.knots, 0U}, channel.blend, field_measure_value}};
+}
 
-[[gnu::always_inline]] static inline auto channel_answer(const chart_channel channel, const uint row) -> float4 { return channel_colors(channel).at(column_value(channel.column, row)); }
+[[gnu::always_inline]] static inline auto channel_answer(const chart_channel channel, const device field_knot* const knots, const uint row) -> float4 {
+    return channel_colors(channel, knots).at(column_value(channel.column, row));
+}
 
 }
 #endif

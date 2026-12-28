@@ -1,6 +1,7 @@
 internal import Effects
 internal import Foundation
 internal import Imaging
+public import ImagingLayout
 internal import Interface
 public import Materials
 public import MaterialsLayout
@@ -62,6 +63,7 @@ public struct MaterialPreview: View {
         let lighting: UInt64?
         let form: Form
         let framing: MaterialViewport.Framing
+        let focus: Lens_focus
         let meters: Float?
         let width: Int
         let height: Int
@@ -80,21 +82,24 @@ public struct MaterialPreview: View {
     private let form: Form
     private let views: [material_view]
     private let meters: Float?
+    private let focus: Lens_focus
     private let studio: Studio?
     private let quality: MaterialViewport.Quality
 
     public init(
-        _ program: MaterialProgram, as form: Form = .tile, spanning meters: Float? = nil, seen views: [material_view] = [.face], by studio: Studio? = nil,
-        quality: MaterialViewport.Quality = MaterialViewport.Quality()
-    ) { self.init(.program(program), as: form, spanning: meters, seen: views, by: studio, quality: quality) }
+        _ program: MaterialProgram, as form: Form = .tile, spanning meters: Float? = nil, seen views: [material_view] = [.face], through focus: Lens_focus = Lens_focus(),
+        by studio: Studio? = nil, quality: MaterialViewport.Quality = MaterialViewport.Quality()
+    ) { self.init(.program(program), as: form, spanning: meters, seen: views, through: focus, by: studio, quality: quality) }
 
     public init(
-        _ design: MaterialDesign, as form: Form = .tile, spanning meters: Float? = nil, seen views: [material_view] = [.face], by studio: Studio? = nil,
-        quality: MaterialViewport.Quality = MaterialViewport.Quality()
-    ) { self.init(.design(design), as: form, spanning: meters, seen: views, by: studio, quality: quality) }
+        _ design: MaterialDesign, as form: Form = .tile, spanning meters: Float? = nil, seen views: [material_view] = [.face], through focus: Lens_focus = Lens_focus(),
+        by studio: Studio? = nil, quality: MaterialViewport.Quality = MaterialViewport.Quality()
+    ) { self.init(.design(design), as: form, spanning: meters, seen: views, through: focus, by: studio, quality: quality) }
 
-    private init(_ subject: Subject, as form: Form, spanning meters: Float?, seen views: [material_view], by studio: Studio?, quality: MaterialViewport.Quality) {
-        (self.subject, self.form, self.views, self.meters, self.studio, self.quality) = (subject, form, views, meters, studio, quality)
+    private init(
+        _ subject: Subject, as form: Form, spanning meters: Float?, seen views: [material_view], through focus: Lens_focus, by studio: Studio?, quality: MaterialViewport.Quality
+    ) {
+        (self.subject, self.form, self.views, self.meters, self.focus, self.studio, self.quality) = (subject, form, views, meters, focus, studio, quality)
     }
 
     public var body: some View {
@@ -147,8 +152,8 @@ public struct MaterialPreview: View {
             case nil, .some: .views(views)
             }
         return Request(
-            subject: subject, studio: studio.map(ObjectIdentifier.init), lighting: studio?.revision, form: form, framing: framing, meters: meters, width: Int((size.width * scale).rounded()),
-            height: Int((size.height * scale).rounded()), quality: quality)
+            subject: subject, studio: studio.map(ObjectIdentifier.init), lighting: studio?.revision, form: form, framing: framing, focus: focus, meters: meters,
+            width: Int((size.width * scale).rounded()), height: Int((size.height * scale).rounded()), quality: quality)
     }
 
     // --- [DRAWING]
@@ -158,9 +163,9 @@ public struct MaterialPreview: View {
         case false: return
         case true:
             do {
-                try await viewport.draw([try await shape(for: request)], request.framing, by: studio, width: request.width, height: request.height, quality: request.quality) { @MainActor drawn in
-                    (picture, failure) = (drawn, nil)
-                }
+                try await viewport.draw(
+                    [try await shape(for: request)], request.framing, through: request.focus, by: studio, width: request.width, height: request.height, quality: request.quality
+                ) { @MainActor drawn in (picture, failure) = (drawn, nil) }
             } catch {
                 failure = error == .cancelled ? failure : (request, error)
             }

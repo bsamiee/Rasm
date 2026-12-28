@@ -27,11 +27,11 @@
         "ice_crystals": { "fresh": { "color": [0.9, 0.94, 0.97], "roughness": 0.4 }, "scattering": 6666.6667, "ior": 1.3098 },
         "house_dust": { "source": "100 m2 of shadow a kilogram and 500 kg in a cubic meter", "fresh": { "color": [0.33, 0.29, 0.25], "roughness": 1.0 }, "scattering": 50000.0, "porosity": 0.811321, "ior": 1.5 },
         "lampblack": {
-            "source": "Carbon of a smoky flame alone, where the soot of a street wall is a crust of grime and gypsum. 7.5 m2 of light absorbed by a gram, an index of 1.95 and 1800 kg in a cubic meter of carbon, Bond and Bergstrom 2006, Aerosol Sci. Technol. 40:27. Cake of 120 kg in a cubic meter, its color and its nap estimated",
+            "source": "Carbon of a smoky flame alone, where the soot of a street wall is a crust of grime and gypsum. 7.5 m2 of light absorbed by a gram, an index of 1.95 and 1800 kg in a cubic meter of carbon, Bond and Bergstrom 2006, Aerosol Sci. Technol. 40:27. Cake of 120 kg in a cubic meter, its color and its nap estimated. Its open share is that against the 2650 kg of mineral a fall of dust is weighed by, so a gram shades 7.5 m2",
             "synonyms": ["soot of a flame", "carbon black", "candle soot"],
             "fresh": { "color": [0.024, 0.022, 0.02], "roughness": 0.95 },
             "scattering": 900000.0,
-            "porosity": 0.93,
+            "porosity": 0.954717,
             "ior": 1.95,
             "fuzz": 0.1
         },

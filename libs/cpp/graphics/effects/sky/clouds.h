@@ -22,7 +22,8 @@ enum {
     effect_cloud_most_lamps = 16,
     effect_cloud_most_stations = 256,
     effect_cloud_most_textures = 8,
-    effect_cloud_most_cells = 512
+    effect_cloud_most_cells = 512,
+    effect_cloud_most_averaged = 64
 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -113,6 +114,8 @@ typedef struct SUBJECT(form) effect_cloud_volume {
     float threshold PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Density at the surface, for a grid of densities");
     float softness PARAMETER(parameter_unit_meter, 0.0F, 10000.0F, "Distance over which density rises from nothing to the threshold") USUAL(10.0F, 500.0F);
     effect_cloud_grid kind;
+    uint32_t lane PARAMETER(parameter_unit_one, 0, 3, "Lane of a cell that holds the distance or the density") SUPPLIED("Lane of the volume handed over, as solved cells hold several quantities");
+    float scale PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "The meters or the density for one stored, 0 for the numbers as they are stored") SUPPLIED("Scale of that volume");
 } effect_cloud_volume;
 
 typedef struct SUBJECT(pattern) effect_cloud_noise {
@@ -217,7 +220,7 @@ typedef struct __attribute__((swift_attr("BitwiseCopyable"))) SUBJECT(form) effe
 
 static_assert(
     sizeof(effect_cloud_station) == 16U && sizeof(effect_cloud_ink) == 16U && sizeof(effect_cloud_updrafts) == 56U && sizeof(effect_cloud_sheet) == 52U && sizeof(effect_cloud_streaks) == 64U);
-static_assert(sizeof(effect_cloud_volume) == 28U && sizeof(effect_cloud_noise) == sizeof(imaging_noise_density) + 12U && sizeof(effect_cloud_edge) == 52U && sizeof(effect_cloud_matter) == 80U
+static_assert(sizeof(effect_cloud_volume) == 36U && sizeof(effect_cloud_noise) == sizeof(imaging_noise_density) + 12U && sizeof(effect_cloud_edge) == 52U && sizeof(effect_cloud_matter) == 80U
               && sizeof(effect_cloud_life) == 20U);
 static_assert(
     sizeof(effect_cloud_paint) == 120U && alignof(effect_cloud_paint) == 8U && __builtin_offsetof(effect_cloud_paint, inks) == 72U && __builtin_offsetof(effect_cloud_paint, blended) == 104U);
@@ -273,9 +276,13 @@ typedef struct SUBJECT(form) effect_cloud_drawing {
     float interval SUPPLIED("Seconds since the picture before, 0 for a picture of its own");
     float half_life PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time in which half of an earlier picture is forgotten, 0 for a picture of its own") USUAL(0.0F, 0.2F) SUBJECT(quality);
     float deviations PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Deviations an earlier pixel may lie from its neighbors now") USUAL(1.0F, 2.0F) SUBJECT(quality);
+    uint32_t averaged PARAMETER(
+        parameter_unit_one, 0, effect_cloud_most_averaged, "Drawings with samples of their own whose mean a picture of its own shows, so a still holds no noise. 0 and 1 for one") USUAL(1, 16)
+        SUBJECT(quality);
+    uint32_t reserved;
 } effect_cloud_drawing;
 
-static_assert(sizeof(effect_cloud_drawing) == 80U && alignof(effect_cloud_drawing) == 8U && sizeof(effect_cloud_following) == 24U);
+static_assert(sizeof(effect_cloud_drawing) == 88U && alignof(effect_cloud_drawing) == 8U && sizeof(effect_cloud_following) == 24U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

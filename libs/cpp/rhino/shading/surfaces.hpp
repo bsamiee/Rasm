@@ -134,8 +134,8 @@ static_assert(sizeof(rhino_shading_projection) == 96U && alignof(rhino_shading_p
 static_assert(sizeof(rhino_shading_camera) == 112U + rhino_shading_most_planes * sizeof(rhino_shading_plane) && __builtin_offsetof(rhino_shading_camera, planes) == 112U);
 static_assert(sizeof(rhino_shading_grid) == 16U && sizeof(rhino_shading_bound) == 20U);
 static_assert(sizeof(rhino_shading_light) == 64U && alignof(rhino_shading_light) == 4U);
-static_assert(sizeof(rhino_shading_lighting) == 176U + rhino_shading_most_lights * sizeof(rhino_shading_light) && __builtin_offsetof(rhino_shading_lighting, environment) == 104U
-              && __builtin_offsetof(rhino_shading_lighting, lights) == 176U);
+static_assert(sizeof(rhino_shading_lighting) == 184U + rhino_shading_most_lights * sizeof(rhino_shading_light) && __builtin_offsetof(rhino_shading_lighting, environment) == 112U
+              && __builtin_offsetof(rhino_shading_lighting, lights) == 184U);
 static_assert(sizeof(rhino_shading_result) == sizeof(material_texel) + 20U && __builtin_offsetof(rhino_shading_result, grid) == sizeof(material_texel));
 
 #ifndef __METAL_VERSION__

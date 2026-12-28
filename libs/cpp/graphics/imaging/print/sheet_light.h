@@ -3,6 +3,7 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
+#include "graphics/imaging/relief/sky_view.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -89,11 +90,12 @@ inline auto Sheet_light::reaching(const Rise rise, const float highest, const fl
     const auto shadowed = [&] {
         const float reach = highest * level / (lamp.z * pixel);
         const float2 ray = lamp.xy / level;
-        const float steepest = fold(Steps<most>(metal::ceil(reach)), 0.0F, [&](const uint step, const float held) {
-            const float share = (float(step) + 1.0F) / float(most);
-            const float distance = metal::max(reach * share * share, float(step) + 1.0F);
-            return metal::max(held, rise(ray * distance) / (distance * pixel));
-        });
+        const auto way = [&](const float step) {
+            const float even = step + 1.0F;
+            const float widening = reach * even / float(most * most);
+            return float2(even * metal::max(widening, 1.0F), metal::log2(metal::max(2.0F * widening, 1.0F)));
+        };
+        const float steepest = steepest_rise(Steps<most>(metal::ceil(reach)), 0.0F, way, [&](const float distance, const float) { return rise(ray * distance) / (distance * pixel); });
         const float elevation = metal::precise::atan2(lamp.z, level);
         const float width = metal::max(0.5F * spread, sharpest);
         return normal_survival((metal::atan(steepest) - elevation) / width) / normal_survival(-elevation / width);

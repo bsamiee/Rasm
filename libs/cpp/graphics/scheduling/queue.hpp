@@ -283,7 +283,10 @@ struct Opening {
 
     auto limit(id<MTLDevice> device) const -> std::uint64_t {
         constexpr auto kept_share = 8U;
-        const auto shared = [&] { return (memory.room != nullptr ? memory.room(memory.context, 0U) : std::uint64_t{device.recommendedMaxWorkingSetSize}) / kept_share; };
+        const auto shared = [&] {
+            const std::uint64_t recommended = device.recommendedMaxWorkingSetSize;
+            return std::min(memory.room != nullptr ? memory.room(memory.context, 0U) : recommended, recommended) / kept_share;
+        };
         return kept ? *kept : shared();
     }
 

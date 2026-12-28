@@ -113,7 +113,7 @@ static inline auto bury(const Dual<2> ground, const Dual<2> bed, const Dual<2> l
         after.surroundings.loose = max(loose - rise, 0.0F);
         after.overburden = Differential(overburden.field() + rise);
     };
-    (after.surroundings.loose.value == loose.value && loose.value + overburden.value > 0.0F) ? lie() : void();
+    (after.surroundings.loose.value == loose.value && (lifted || loose.value + overburden.value > 0.0F)) ? lie() : void();
 }
 
 // --- [PLACES]

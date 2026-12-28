@@ -1,8 +1,8 @@
 #pragma once
 
 #include "constituents.h"
-#include "fractures.h"
 #include "graphics/materials/aggregates/packing.h"
+#include "graphics/materials/breakage/fractures.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/primitives.h"
@@ -317,8 +317,8 @@ template <typename Older>
     const auto face = dielectric_surface(float3(1.0F), mixed_roughness(faces[0].roughness, faces[1].roughness, rear));
     const Dual<2> seen = with<&Dual<2>::slope_covariance>(front, front.slope_covariance * (1.0F - rear) + back.slope_covariance * rear);
     return held.raised(relief + seen)
-               .with<&Surface_state::surface, &Surface_state::color_ior, &Surface_state::constituent>(
-                   medium.filling(face, whole), pigments.count > 0U ? medium.index() : 1.0F, uint(material_solid_constituent_matrix))
+               .with<&Surface_state::surface, &Surface_state::color_ior, &Surface_state::soaked, &Surface_state::constituent>(
+                   medium.filling(face, whole), pigments.count > 0U ? medium.index() : 1.0F, shading::Soaked_face{}, uint(material_solid_constituent_matrix))
            >> inclusions;
 }
 

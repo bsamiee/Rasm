@@ -3,9 +3,9 @@
 #include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/slots.h"
 #include "graphics/materials/stage.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "roughness.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -94,12 +94,8 @@ inline auto material_sheet_contact::kind(const uint index, const uint seed) cons
 [[gnu::always_inline]] inline auto material_mounting::operator()(const Surface_state held, const Surface_state second, const Dual<2> area) const -> Surface_state {
     const Sheet_rest rest = contact.met(held, held.site, seed);
     const float laid = thickness > 0.0F ? thickness : second.surface.thickness;
-    const auto cut = [&] {
-        const Dual<2> line = -outline.edge(held.site);
-        return raggedness > 0.0F ? line + rough(held.site, 2.0F * raggedness, brownian, branch(seed, 1U)) * raggedness : line;
-    };
     const bool shaped = outline.field != 0U;
-    const Dual<2> inside = shaped ? cut() : Dual<2>(INFINITY);
+    const Dual<2> inside = shaped ? ragged_edge(held.site, raggedness, branch(seed, 1U)) - outline.edge(held.site) : Dual<2>(INFINITY);
     const auto turned = [&] {
         const Dual<2> lip = saturate(inside / laid);
         return laid * (sqrt(max(lip * (2.0F - lip), 0x1p-12F)) - smoothstep(roll, roll + 2.0F * laid, inside));

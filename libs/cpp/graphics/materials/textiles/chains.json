@@ -291,6 +291,15 @@
                 { "stage": "material_mixture", "share": { "field": "rubbed" }, "with": [{ "stage": "material_hairs", "base": "matted", "on": "sleeve", "paling": 0.1, "fuzz": 0.0 }] }
             ]
         },
+        "boiled_wool": {
+            "synonyms": ["felted sweater", "fulled cable knit", "boiled cardigan"],
+            "source": "A cable knit fulled until its fibers close over the stitches, raised from the yarn itself, so the ropes still stand. Length and cover of the nap are estimates",
+            "width": 0.12,
+            "stages": [
+                { "stage": "material_knit", "base": "cable" },
+                { "stage": "material_pile", "base": "felt", "yarn": { "color": [0.68, 0.62, 0.5], "melange": [] }, "nap": { "length": 0.0009, "cover": 0.75 }, "hairs": { "color": { "sections": [{ "color": [0.75, 0.7, 0.58] }] } }, "following": 1.0 }
+            ]
+        },
         "wool_felt": {
             "synonyms": ["baize", "melton"],
             "source": "Wool cloth fulled until its fibers close over the weave",
@@ -325,6 +334,27 @@
                 { "stage": "material_weave", "base": "satin" },
                 { "stage": "material_laid_work", "base": "gold_ground" },
                 { "stage": "material_stitching", "base": "brick_ties" }
+            ]
+        },
+        "couched_stems": {
+            "synonyms": ["goldwork with broken ties", "worn couched gold"],
+            "width": 0.05,
+            "stages": [
+                { "stage": "material_weave", "base": "satin" },
+                { "stage": "material_laid_work", "base": "gaping_stem" },
+                { "stage": "material_stitching", "base": "stem_ties" }
+            ]
+        },
+        "needle_lace": {
+            "synonyms": ["Venetian lace", "point de Venise", "gros point"],
+            "source": "Sizes of Rijksmuseum BK-1958-130-A, public domain, by eye within 15%: holes of 0.4 to 0.5 mm in the filling, flat and padded outlines, bars with knots. The figures are drawn here",
+            "width": 0.04,
+            "stages": [
+                { "stage": "material_knit", "base": "net", "yarn": { "fiber": "cotton", "color": [0.76, 0.73, 0.66], "diameter": 0.0002 }, "loop": { "gauge": [0.0007, 0.0007] } },
+                { "stage": "material_laid_work", "base": "lace_bars" },
+                { "stage": "material_stitching", "base": "lace_picots" },
+                { "stage": "material_laid_work", "base": "lace_outlines" },
+                { "stage": "material_stitching", "base": "lace_padding" }
             ]
         },
         "crewel_work": {

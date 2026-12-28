@@ -11,7 +11,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { simulation_source_cells = 1 << 15 };
+enum { simulation_source_cells = 1U << 15U };
 
 #define SIMULATION_PARTICLE_SOURCES(APPLY) \
     APPLY(shape) \

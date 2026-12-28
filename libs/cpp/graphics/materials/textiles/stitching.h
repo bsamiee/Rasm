@@ -7,7 +7,7 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
-#include "graphics/materials/structure/strands.h"
+#include "graphics/materials/fibers/strands.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/shapes.h"
@@ -33,9 +33,13 @@ typedef struct SUBJECT(pattern) material_stitch_lines {
     simd_float2 stagger PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Start of each line after the one before, in stitches") USUAL(0.0F, 0.5F);
     simd_uint2 late MEANING("Lines of each direction that start half a stitch late, one bit each");
     simd_uint2 round PARAMETER(parameter_unit_one, 0, 32, "Lines after which that order comes back, 0 where every line starts alike");
-    field_stroke path MEANING("Drawn lines, each with a whole number of stitches from one corner to the next. A waypoint with a width gives the stitches that width");
+    field_stroke path MEANING("Drawn lines, each with a whole number of stitches from one corner to the next. A waypoint with a width gives the stitches that width. Where two lines cross, the one "
+                              "whose waypoints stand higher there lies on top, the later one where they stand alike, and both lie over the straight ones");
     material_guide figure PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Distance from the edge of the area worked, below 0 inside. The whole face where it follows no field");
     float stitch PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Length of a stitch along its line, or from one bead to the next") USUAL(0.0004F, 0.01F);
+    float echo PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between the rows that follow each drawn line on either side, 0 for the line alone") USUAL(0.0002F, 0.02F);
+    uint32_t echoes PARAMETER(parameter_unit_one, 0, 1024, "Rows on either side of it");
+    uint32_t returning PARAMETER(parameter_unit_one, 0, 1, "1 where one cord runs through those rows and turns back in a hairpin at the ends of the line");
 #ifdef __METAL_VERSION__
     auto drawn() const -> bool { return path.waypoints.count > 1U; }
 
@@ -95,6 +99,9 @@ typedef struct ROLE(finish, 0.05F) SUBJECT(pattern) material_stitching {
     float sinking PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Depth the thread draws the cloth down along itself") USUAL(0.0F, 0.0005F);
     float pucker PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Height of the gathers each stitch draws up beside its line") USUAL(0.0F, 0.0005F);
     float gather PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance from the stitches the cloth is disturbed over") USUAL(0.001F, 0.01F);
+    float gathering PARAMETER(
+        parameter_unit_meter, 0.0F, 0.1F, "Distance between the gathers of a full cloth drawn up on its thread, two running into one farther from the seam, 0 for one to each stitch")
+        USUAL(0.0008F, 0.002F);
     float pull PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Distance the thread draws the cloth in from either side, which material_drawn_cloth gives the yarns") USUAL(0.0F, 0.0005F);
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of a stitch from its place, in stitch lengths") USUAL(0.0F, 0.08F);
     uint32_t seed SEED("Draw of the stitches");
@@ -138,8 +145,12 @@ typedef struct SUBJECT(form) material_trimming {
     float clarity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light a clear body lets through") USUAL(0.0F, 0.9F);
     float film PARAMETER(parameter_unit_micrometer, 0.0F, 10.0F, "Thickness of a film that gives colors changing with the view, 0 for none") USUAL(0.0F, 0.6F);
     float film_ior PARAMETER(parameter_unit_one, 1.0F, 3.0F, "Refractive index of that film") USUAL(1.3F, 2.4F);
+    packed_float3 core COLOR("Color of the opaque glass, paint or metal that lines a clear body, linear Rec.709");
+    float lining PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Radius of that core over the radius of the body, 0 for none") USUAL(0.3F, 0.7F);
 #ifdef __METAL_VERSION__
-    auto surface(float tone) const -> metal_surface_properties;
+    MEANING("Radius the core seems to have from outside, over that of the body") auto magnified() const -> float { return metal::min(1.5F * lining, 1.0F); }
+
+    auto surface(float tone, float cored) const -> metal_surface_properties;
 #endif
 } material_trimming;
 
@@ -207,9 +218,11 @@ struct Stitch_line {
     float begun MEANING("Meters along the drawing to the first of them") = 0.0F;
     uint leaf MEANING("Piece of the drawing the place lies on") = 0U;
     float2 drawing MEANING("Place asked about, in the copy of the drawing it was found in") = 0.0F;
+    float beside MEANING("Meters its row lies to the left of the drawing, or to the right below 0") = 0.0F;
+    float2 turned MEANING("Meters it runs on past its start and its end, round a hairpin") = 0.0F;
     Dual<2> over MEANING("Share of its thickness it climbs, 1 where it crosses a line drawn before it") = 0.0F;
 
-    auto apart() const -> Dual<2> { return count > 0.0F ? min(along, step * count - along) : Dual<2>(0x1p20F); }
+    auto apart() const -> Dual<2> { return count > 0.0F ? min(along + turned.x, step * count + turned.y - along) : Dual<2>(0x1p20F); }
 
     auto within(const float fade) const -> Dual<2> { return smoothstep(-fade, 0.0F, apart()); }
 };
@@ -222,13 +235,18 @@ struct Stitch_pass {
     float2 beside MEANING("Meters from the line to the place asked about, along it past an end and then across it");
     float2 heading;
     float2 drawing;
+    float level MEANING("Height the drawing states there, by which one line passes over another");
+
+    MEANING("How far it climbs a line across this way that lies so far to its side here") auto over(const float2 aside, const float distance, const float climb) const -> Dual<2> {
+        const float slant = metal::dot(aside, heading);
+        const Dual<2> apart(distance - beside.y * metal::dot(aside, float2(-heading.y, heading.x)), slant * heading);
+        return climb > 0.0F ? slant * slant * (1.0F - smoothstep(0.0F, climb, abs(apart))) : Dual<2>();
+    }
 
     MEANING("How far it climbs another line it passes over within this distance") auto over(const Stitch_pass other, const float climb) const -> Dual<2> {
-        const float2 aside(-other.heading.y, other.heading.x);
-        const float slant = metal::dot(aside, heading);
         const bool later = contour != other.contour ? contour > other.contour : along - other.along > 4.0F * climb;
-        const Dual<2> apart(other.beside.y - beside.y * metal::dot(aside, float2(-heading.y, heading.x)), slant * heading);
-        return later && climb > 0.0F ? slant * slant * (1.0F - smoothstep(0.0F, climb, abs(apart))) : Dual<2>();
+        const bool above = level != other.level ? level > other.level : later;
+        return above ? over(float2(-other.heading.y, other.heading.x), other.beside.y, climb) : Dual<2>();
     }
 };
 
@@ -252,7 +270,10 @@ struct Stitch_rows {
     float width MEANING("Width of a stitch where no waypoint states one");
     float factor MEANING("On the widths of waypoints");
     float climb MEANING("Distance over which a drawn line climbs one it crosses, 0 where none does");
+    float echo MEANING("Meters between the rows beside a drawn line");
+    float echoes;
     uint seed;
+    bool returning;
     bool drawn;
 
     [[gnu::always_inline]] auto key(const Stitch_line line, const float at) const -> uint4 {
@@ -261,7 +282,7 @@ struct Stitch_rows {
     }
 
     [[gnu::always_inline]] auto covered(const Stitch_line line, const float band, const float pixel, const float lines = 1.0F) const -> Dual<2> {
-        const float blur = metal::max3(line.way < 2U ? metal::min(pixel, lines * line.pitch) : pixel, 0.01F * band, FLT_EPSILON);
+        const float blur = metal::max3(line.pitch > 0.0F ? metal::min(pixel, lines * line.pitch) : pixel, 0.01F * band, FLT_EPSILON);
         return smoothstep(-0.5F, 0.5F, (0.5F * band - abs(line.across)) / blur) * line.within(pixel) * metal::min(1.0F, band / blur);
     }
 
@@ -281,7 +302,8 @@ struct Stitch_rows {
 
 private:
     auto straight(const uint way, const float2 point, const float number, const float offset, const uint stream) const -> Stitch_line;
-    auto followed(const thread Stitch_passes& passes, const uint index) const -> Stitch_line;
+    auto followed(const thread Stitch_passes& passes, const uint index, const float2 point, const float offset) const -> Stitch_line;
+    auto echoed(const Stitch_line line, const Stitch_pass pass, const float row) const -> Stitch_line;
     auto passes(const float2 point, const float reach) const -> Stitch_passes;
     auto holes(const Stitch_line line, const float first) const -> metal::array<float4, 6>;
 };
@@ -298,6 +320,7 @@ struct Sewn_piece {
     Dual<2> thread_cover = 0.0F;
     uint4 key = 0U;
     bool turned = false;
+    float cored MEANING("Share of the pixel that sees the core of a clear bead") = 0.0F;
 };
 
 struct Sewn_pieces {
@@ -340,7 +363,23 @@ inline auto material_stitch_lines::spacings(const float step, const float cycle)
     };
     const float2 stated(path.period);
     const float2 tile = Lattice_repeat::fitted(period, stated).pitch;
-    return {{{rowed(0U), rowed(1U)}}, late, round, path.tree(), stated, metal::select(float2(1.0F), stated / tile, tile > 0.0F), length, width, path.width, climbing * thickness, seed, drawn()};
+    return {
+        {{rowed(0U), rowed(1U)}},
+        late,
+        round,
+        path.tree(),
+        stated,
+        metal::select(float2(1.0F), stated / tile, tile > 0.0F),
+        length,
+        width,
+        path.width,
+        climbing * thickness,
+        echo,
+        echo > 0.0F ? float(echoes) : 0.0F,
+        seed,
+        returning != 0U,
+        drawn()
+    };
 }
 
 [[gnu::always_inline]] inline auto Stitch_rows::straight(const uint way, const float2 point, const float number, const float offset, const uint stream) const -> Stitch_line {
@@ -351,7 +390,7 @@ inline auto material_stitch_lines::spacings(const float step, const float cycle)
     return {own.number, along, own.across, own.draw, laid.axes[0], laid.step, way, laid.pitch, laid.lap.round, width};
 }
 
-[[gnu::always_inline]] inline auto Stitch_rows::followed(const thread Stitch_passes& passes, const uint index) const -> Stitch_line {
+[[gnu::always_inline]] inline auto Stitch_rows::followed(const thread Stitch_passes& passes, const uint index, const float2 point, const float offset) const -> Stitch_line {
     const Stitch_pass pass = passes.found[index];
     const field_tree_leaf leaf = tree.leaves()[pass.leaf];
     const field_path_extent extent = tree.extents()[leaf.source];
@@ -360,6 +399,10 @@ inline auto material_stitch_lines::spacings(const float step, const float cycle)
     const float count = metal::max(metal::rint(run / step), 1.0F);
     const float wide = 2.0F * factor * metal::mix(leaf.widths.x, leaf.widths.y, pass.share);
     const metal::float2x2 axes = rotation(pass.heading);
+    const Dual<2> laid = fold(Steps<2U>(), Dual<2>(), [&](const uint way, const Dual<2> held) {
+        const float place = safe_div(metal::dot(point, rows[way].axes[1]), rows[way].pitch) - offset;
+        return rows[way].pitch > 0.0F ? max(held, pass.over(rows[way].axes[1], (place - metal::rint(place)) * rows[way].pitch, climb)) : held;
+    });
     return {
         .number = float(pass.contour),
         .along = {pass.along - start + pass.beside.x, axes[0]},
@@ -373,8 +416,36 @@ inline auto material_stitch_lines::spacings(const float step, const float cycle)
         .begun = start,
         .leaf = pass.leaf,
         .drawing = pass.drawing,
-        .over = fold(Steps<Stitch_passes::most>(passes.count), Dual<2>(), [&](const uint other, const Dual<2> held) { return max(held, pass.over(passes.found[other], climb)); })
+        .over = fold(Steps<Stitch_passes::most>(passes.count), laid, [&](const uint other, const Dual<2> held) { return max(held, pass.over(passes.found[other], climb)); })
     };
+}
+
+MEANING("A row beside a drawn line, which runs on round a hairpin into the next one where they are one cord") [[gnu::always_inline]] inline auto Stitch_rows::echoed(
+    const Stitch_line line, const Stitch_pass pass, const float row) const -> Stitch_line {
+    const float half_way = 0.5F * echo;
+    const float aside = line.across.value - row * echo;
+    const bool even = row == 2.0F * metal::floor(0.5F * row);
+    const float past = metal::sign(pass.beside.x);
+    const auto partner = [&](const float end) { return (even ? 1.0F : -1.0F) * end; };
+    const auto joined = [&](const float end) { return returning && metal::abs(row + partner(end)) <= echoes ? 0x1p20F : 0.0F; };
+    const float2 turned(joined(-1.0F), joined(1.0F));
+    const float side = partner(past);
+    const float2 spoke(metal::abs(pass.beside.x), half_way - side * aside);
+    const bool rounds = past != 0.0F && (past > 0.0F ? turned.y : turned.x) > 0.0F;
+    const metal::float2x2 axes = rotation(line.heading);
+    const auto bent = [&]() __attribute__((always_inline)) -> Stitch_line {
+        const float reach = metal::length(spoke);
+        const float2 turn = safe_div(spoke.yx, float2(reach), float2(1.0F, 0.0F));
+        const float2 heading = axes * float2(turn.x, past * side * turn.y);
+        const float angle = metal::precise::atan2(turn.y, turn.x);
+        const float start = line.along.value - pass.beside.x;
+        return with<&Stitch_line::along, &Stitch_line::across, &Stitch_line::heading>(
+            line, Dual<2>(start + past * angle * half_way, heading), Dual<2>(side * (half_way - reach), float2(-heading.y, heading.x)), heading);
+    };
+    const Stitch_line own = rounds ? bent() : with<&Stitch_line::across>(line, Dual<2>(aside, axes[1]));
+    const int cord = returning ? 0 : int(row);
+    return with<&Stitch_line::number, &Stitch_line::draw, &Stitch_line::pitch, &Stitch_line::beside, &Stitch_line::turned>(
+        own, returning ? line.number : row, pcg(uint4(line.draw.x, as_type<uint>(cord), seed, 4U)), echo, row * echo, rounds && spoke.y < 0.0F ? float2(0.0F) : turned);
 }
 
 inline auto Stitch_rows::passes(const float2 point, const float reach) const -> Stitch_passes {
@@ -400,8 +471,8 @@ inline auto Stitch_rows::passes(const float2 point, const float reach) const -> 
                 const bool own = (t > 0.0F || begins || metal::dot(nearest.position, nearest.tangent) <= 0.0F) && (t < 1.0F || ends);
                 const float2 heading = safe_normalize(arc.heading(nearest.tangent).xy);
                 const float share = arc.traveled(t);
-                const Stitch_pass pass{index, leaf.contour, metal::mix(leaf.start_along, leaf.end_along, share), share, -nearest.position.xy * rotation(heading), heading, seen};
-                const bool kept = own && metal::length(nearest.position) < reach && before.count < Stitch_passes::most;
+                const Stitch_pass pass{index, leaf.contour, metal::mix(leaf.start_along, leaf.end_along, share), share, -nearest.position.xy * rotation(heading), heading, seen, nearest.position.z};
+                const bool kept = own && metal::length(nearest.position.xy) < reach && before.count < Stitch_passes::most;
                 Stitch_passes after = before;
                 kept ? void(after.found[before.count] = pass) : void();
                 after.count = before.count + uint(kept);
@@ -421,7 +492,7 @@ inline auto Stitch_rows::passes(const float2 point, const float reach) const -> 
         const float run = line.count * line.step;
         const float seam = line.begun < 0.0F || line.begun + run > length * (1.0F + rounding) ? length : 0.0F;
         const float3 at(line.drawing, 0.0F);
-        const float reach = 4.0F * line.step + metal::abs(line.across.value);
+        const float reach = 4.0F * line.step + metal::abs(line.across.value) + metal::abs(line.beside);
         return tree.walked(
             even,
             [&](const device field_tree_node& node) { return tree.apart(node, at); },
@@ -444,7 +515,7 @@ inline auto Stitch_rows::passes(const float2 point, const float reach) const -> 
                         const float t = fold(Steps<3U>(), metal::saturate(share), [&](const uint, const float held_at) { return metal::saturate(held_at + share - arc.traveled(held_at)); });
                         const auto place = arc.at(t, at);
                         const float2 way = safe_normalize(arc.heading(place.tangent).xy);
-                        return float4(place.position.xy + way * ((number - ended) * line.step), way);
+                        return float4(place.position.xy + way * ((number - ended) * line.step) + float2(-way.y, way.x) * line.beside, way);
                     };
                     return metal::abs(share - 0.5F) <= 0.5F + rounding ? placed() : held[index];
                 };
@@ -468,13 +539,28 @@ template <typename State, typename Step>
         return laid.pitch > 0.0F && ((ways >> way) & 1U) != 0U ? among() : float2(0.0F);
     });
     const uint2 lines = uint2(float2(spans[0].y, spans[1].y));
-    const Stitch_passes paths = drawn && (ways & 4U) != 0U ? passes(point, reach + climb) : Stitch_passes{};
-    return fold(Steps<2U * most + Stitch_passes::most>(lines.x + lines.y + paths.count), start, [&](const uint index, const State held) {
-        const uint way = uint(index >= lines.x);
-        const uint row = index - way * lines.x;
-        const bool sown = index < lines.x + lines.y;
-        const auto line = [&] { return sown ? straight(way, point, spans[way].x + float(row), offset, stream) : followed(paths, row - lines.y); };
-        return sown || metal::length(paths.found[row - lines.y].beside) < reach ? visit(held, line()) : held;
+    const bool followed_too = drawn && (ways & 4U) != 0U;
+    const Stitch_passes paths = followed_too ? passes(point, reach + climb + echoes * echo) : Stitch_passes{};
+    const auto away = [&](const uint index) { return metal::length(paths.found[index].beside); };
+    const uint nearest = fold(Steps<Stitch_passes::most>(paths.count), 0U, [&](const uint index, const uint held) { return away(index) < away(held) ? index : held; });
+    const auto among_echoes = [&] {
+        const float place = paths.found[nearest].beside.y / echo;
+        const float side = metal::max(reach / echo, 0.5F * float(returning));
+        const float first = metal::max3(metal::ceil(place - side), metal::rint(place) - float(most / 2U), -echoes);
+        return float2(first, metal::clamp(metal::min(metal::floor(place + side), echoes) - first + 1.0F, 0.0F, float(most)));
+    };
+    const float2 beside = echoes > 0.0F && paths.count > 0U ? among_echoes() : float2(0.0F);
+    const uint sown_lines = lines.x + lines.y;
+    const State drawn_along =
+        fold(Steps<2U * most + Stitch_passes::most>(sown_lines + (echoes > 0.0F ? 0U : paths.count)), start, [&](const uint index, const State held) __attribute__((always_inline)) {
+            const uint way = uint(index >= lines.x);
+            const uint row = index - way * lines.x;
+            const bool sown = index < sown_lines;
+            const auto line = [&]() __attribute__((always_inline)) { return sown ? straight(way, point, spans[way].x + float(row), offset, stream) : followed(paths, row - lines.y, point, offset); };
+            return sown || away(row - lines.y) < reach ? visit(held, line()) : held;
+        });
+    return fold(Steps<most>(beside.y), drawn_along, [&](const uint index, const State held) __attribute__((always_inline)) {
+        return visit(held, echoed(followed(paths, nearest, point, offset), paths.found[nearest], beside.x + float(index)));
     });
 }
 
@@ -493,7 +579,7 @@ template <typename State, typename Step>
         const float round = Cordage::cycle(turns);
         const bool stitched = lines.stitch > 0.0F;
         const bool crossing = lines.pitch.y > 0.0F;
-        const float pitch = lines.pitch.x > 0.0F ? lines.pitch.x : 2.0F * breadth;
+        const float pitch = lines.pitch.x > 0.0F ? lines.pitch.x : lines.echo > 0.0F ? lines.echo : 2.0F * breadth;
         const float grooved = metal::sqrt(metal::max(thickness * thickness - 0.25F * pitch * pitch, 0.0F));
         const float below = (crossing ? thickness : grooved) * (1.0F - sinking);
         const Steps<material_laid_layers> stack(metal::max(layers, 1U));
@@ -524,24 +610,23 @@ template <typename State, typename Step>
                     const Dual<2> dive = saturate(1.0F - left / (diving * thickness));
                     const Dual<2> climbed = thickness * line.over;
                     const Strand_crown crown{middle + (stitched ? 0.0F : 0.5F * length * (draw.z - 0.5F)), loft + climbed.value - sunk + form.rise, length, rows.key(line, cell).x};
-                    return work.strung(beside,
-                        work.named(line.number),
-                        layer == 0U ? work.cut(stretches, along, line.across, 0.5F * pitch, point) : Cut_stretch{},
-                        {.along = along,
-                            .across = line.across,
-                            .heading = line.heading,
-                            .lift = loft * sqrt(1.0F - squared(hollow)) - thickness * squared(dive) - sunk + climbed,
-                            .left = left,
-                            .sunk = sunk,
-                            .number = line.number,
-                            .key = line.draw.y,
-                            .pitch = pitch,
-                            .round = line.round * scale,
-                            .crown = crown},
-                        point,
-                        footprint);
+                    const Cord_path path{
+                        .along = along,
+                        .across = line.across,
+                        .heading = line.heading,
+                        .lift = loft * sqrt(1.0F - squared(hollow)) - thickness * squared(dive) - sunk + climbed,
+                        .left = left,
+                        .sunk = sunk,
+                        .number = line.number,
+                        .key = line.draw.y,
+                        .pitch = pitch,
+                        .round = line.round * scale,
+                        .crown = crown
+                    };
+                    const Cut_stretch cut = layer == 0U ? work.cut(stretches, along, line.across, 0.5F * pitch, point) : Cut_stretch{};
+                    return work.strung(beside, work.named(line.number), cut, layer == 0U ? work.loosened(stretches, path, 0.5F * pitch, point) : path, point, footprint);
                 };
-                return above + rows.visited(point, loosest * breadth + pixel, Cloth_sample{}, wound, ways_of(layer), offset(layer), layer) * (1.0F - above.area());
+                return above + rows.visited(point, loosest * breadth + Cordage::gaping(stretches) + pixel, Cloth_sample{}, wound, ways_of(layer), offset(layer), layer) * (1.0F - above.area());
             };
             return fold(stack, Cloth_sample{}, covered, [](const Cloth_sample above) { return above.cover < 1.0F; });
         };
@@ -586,6 +671,23 @@ template <typename State, typename Step>
         const float side = edge * line.width;
         const Dual<2> across = line.across.pulled_back(steps);
         const Dual<2> outside = max(abs(across) - side, 0.0F);
+        const auto drawn_up = [&] {
+            constexpr uint merged = 3U;
+            constexpr float wandering = 0.12F;
+            const Dual<2> distance = outside / gather;
+            const Dual<2> level = log(1.0F + distance) * (2.0F * M_LOG2E_F);
+            const float run = line.round > 0.0F ? line.round : line.step * line.count;
+            const float whole = metal::exp2(float(merged - 1U));
+            const float pitched = run > 0.0F ? run / (whole * metal::max(metal::rint(run / (whole * gathering)), 1.0F)) : gathering;
+            const Dual<2> phase = line.along.pulled_back(steps) / pitched + undulation(at, float3(6.0F * gathering), branch(seed, 32U)) * wandering;
+            const Dual<2> folds = fold(Steps<merged>(), Dual<2>(), [&](const uint index, const Dual<2> sum) {
+                const Dual<2> waves = phase * metal::exp2(-float(index));
+                const float seen = frequency_clamp(metal::length(waves.slope));
+                const Dual<2> near = index + 1U < merged ? max(1.0F - abs(level - float(index)), 0.0F) : saturate(level - float(index - 1U));
+                return near.value > 0.0F ? sum + (cospi(waves * 2.0F) * seen + hidden(waves, 0.5F * math_tau * math_tau, seen)) * near : sum;
+            });
+            return folds * exp(-distance) * pucker;
+        };
         const auto gathered = [&] {
             const Dual<2> phase = line.along.pulled_back(steps) / line.step;
             const float seen = frequency_clamp(metal::length(phase.slope));
@@ -593,7 +695,7 @@ template <typename State, typename Step>
             const Dual<2> distance = outside / gather;
             return crest * distance * exp(1.0F - distance) * pucker;
         };
-        const Dual<2> puckered = pucker * gather > 0.0F ? gathered() : Dual<2>();
+        const Dual<2> puckered = pucker * gather > 0.0F ? (gathering > 0.0F ? drawn_up() : gathered()) : Dual<2>();
         const Dual<2> pressed = sinking > 0.0F ? exp(outside * (-1.0F / metal::max3(gather, thick, FLT_EPSILON))) * -sinking : Dual<2>();
         const Dual<2> raised = loft * side > 0.0F ? squared(saturate(1.0F - squared(across / side))) * loft : Dual<2>();
         const auto punctured = [&](const Dual<2> open, const Stitch_station own) {
@@ -707,15 +809,17 @@ template <typename State, typename Step>
 
 // --- [BEADS]
 
-[[gnu::always_inline]] inline auto material_trimming::surface(const float tone) const -> metal_surface_properties {
+[[gnu::always_inline]] inline auto material_trimming::surface(const float tone, const float cored) const -> metal_surface_properties {
     const float3 own = metal::saturate(float3(color) * tone);
-    return with<&metal_surface_properties::conductor,
+    const auto body = with<&metal_surface_properties::conductor,
         &metal_surface_properties::film_weight,
         &metal_surface_properties::film_thickness,
         &metal_surface_properties::film_ior,
         &metal_surface_properties::transmission,
         &metal_surface_properties::thin_wall>(
         dielectric_surface(own, roughness), float4(own, metallic), float(film > 0.0F), film, metal::max(film_ior, 1.0F), float4(own, clarity), float(clarity > 0.0F));
+    const auto lined = [&] { return with<&metal_surface_properties::base>(dielectric_surface(own, roughness), float4(float3(core) * metal::powr(own, 1.0F - lining), 1.0F)); };
+    return cored > 0.0F ? phase_mixed(body, lined(), cored) : body;
 }
 
 [[gnu::always_inline]] inline auto material_beadwork::operator()(const Surface_state held) const -> Surface_state {
@@ -737,7 +841,7 @@ template <typename State, typename Step>
     const auto sewn = [&](const Sewn_pieces pieces, const Stitch_line line) __attribute__((always_inline)) {
         const auto threaded = [&]() __attribute__((always_inline)) -> Sewn_piece {
             const Dual<2> cover = shape_coverage(abs(line.across.pulled_back(steps)) - 0.5F * thread_diameter) * line.within(pixel).pulled_back(steps);
-            return {0.5F * thread_diameter + body * tall, cover, 1.0F, line.draw, false};
+            return {.rise = 0.5F * thread_diameter + body * tall, .cover = cover, .thread_cover = 1.0F, .key = line.draw};
         };
         const auto hung = [&](const Sewn_pieces found, const Stitch_station own) __attribute__((always_inline)) {
             const auto placed_piece = [&]() __attribute__((always_inline)) -> Sewn_piece {
@@ -768,10 +872,10 @@ template <typename State, typename Step>
                 const Dual<2> outline = length(wide, max(abs(below) / elongation - corner, 0.0F)) + min(max(abs(u), abs(below) / elongation) - corner, 0.0F) - (half_width - corner);
                 const Dual<2> cover = shape_coverage(strung ? outline : max(outline, hole * half_width - length(u, v)));
                 const auto facing = [&](const float angle) { return sector * metal::rint(angle / sector); };
+                const float rounding = half_width - corner;
+                const float least = flattest * half_width;
+                const Dual<2> girth = elongation * (corner + sqrt(max(rounding * rounding - squared(wide), least * least)));
                 const auto rounded = [&] {
-                    const float rounding = half_width - corner;
-                    const float least = flattest * half_width;
-                    const Dual<2> girth = elongation * (corner + sqrt(max(rounding * rounding - squared(wide), least * least)));
                     const auto cut = [&] {
                         const float start = sector * (draw.z - 0.5F);
                         const float2 normal = bearing(start + facing(metal::asin(metal::clamp(v.value / girth.value, -1.0F, 1.0F)) - start));
@@ -785,12 +889,14 @@ template <typename State, typename Step>
                         return u * normal.x + below * (normal.y / elongation);
                     };
                     const Dual<2> wall = cup != 0.0F ? (facets > 0U ? walled() : length(u, below / elongation)) * metal::copysign(cup, cup * turned.x) : Dual<2>();
-                    return (v + half_length * (1.0F - seat)) * turned.y + (u * stray.x + v * stray.y) * lean + wall + thickness;
+                    const float shingled = 2.0F * half_width > line.step ? thickness / line.step : 0.0F;
+                    return (v + half_length * (1.0F - seat)) * turned.y + (u * stray.x + v * stray.y) * lean + u * shingled + wall + thickness;
                 };
                 const float sag = bends.x - bends.y;
                 const Dual<2> bridged(0.5F * (sag * metal::length_squared(offset) + bends.y * half_length * half_length), sag * offset, metal::float2x2(sag));
                 const Dual<2> laid = !strung && thread_diameter > 0.0F && u.value > 0.0F ? shape_coverage(abs(beside) - 0.5F * thread_diameter) : Dual<2>();
-                return {(strung ? rounded() : hanging() + laid * (0.5F * thread_diameter)) + bridged.pulled_back(steps), cover, laid, key, turned.x < 0.0F};
+                const float cored = strung && face.lining > 0.0F ? shape_coverage(abs(v) - girth * face.magnified()).value : 0.0F;
+                return {(strung ? rounded() : hanging() + laid * (0.5F * thread_diameter)) + bridged.pulled_back(steps), cover, laid, key, turned.x < 0.0F, cored};
             };
             return lines.holds(own, 2.0F * tall, point) ? found.joined(placed_piece()) : found;
         };
@@ -809,7 +915,7 @@ template <typename State, typename Step>
     };
     const auto pieced = [&](const Surface_state ground, const Sewn_piece piece) __attribute__((always_inline)) {
         const float tone = shade > 0.0F ? metal::exp(shade * normal_quantile(unit_draws(piece.key).y)) : 1.0F;
-        const auto own = piece.turned ? back.surface(tone) : face.surface(tone);
+        const auto own = piece.turned ? back.surface(tone, piece.cored) : face.surface(tone, piece.cored);
         const float laid = piece.thread_cover.value;
         return piece.cover.value > 0.0F ? shown(ground, laid > 0.0F ? phase_mixed(own, dielectric_surface(float3(thread_color), 0.5F), laid) : own, piece.cover, piece.key.z) : ground;
     };
@@ -820,7 +926,7 @@ template <typename State, typename Step>
         const auto distant = [&] {
             const Dual<2> cover = -expm1(-rows.visited(point, tall + pixel, Dual<2>(), filled)) * lines.covering(at);
             const float turned = strung ? 0.0F : metal::saturate(brushed.mean(point, steps));
-            const Surface_state far = shown(held, phase_mixed(face.surface(1.0F), back.surface(1.0F), turned), cover, held.element);
+            const Surface_state far = shown(held, phase_mixed(face.surface(1.0F, strung ? face.magnified() : 0.0F), back.surface(1.0F, 0.0F), turned), cover, held.element);
             const Surface_state met = seen > 0.0F ? close.with<&Surface_state::surface>(phase_mixed(far.surface, close.surface, seen)) : far;
             return met.raised(at.hidden((strung ? body * body : 2.0F * lean * lean + cup * cup) * cover.value, seen));
         };

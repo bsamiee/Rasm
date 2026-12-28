@@ -59,7 +59,7 @@ extension Frame_motion {
 
 extension imaging_motion_blur {
     public init(
-        through shutter: imaging_shutter = .cine, following motion: motion_field = .init(), depth: shading_camera_depth = .init(), light: SIMD2<Float> = SIMD2(0, 1), discontinuity: Float = 0.01,
+        through shutter: imaging_shutter, following motion: motion_field = .init(), depth: shading_camera_depth = .init(), light: SIMD2<Float> = SIMD2(0, 1), discontinuity: Float = 0.01,
         reach: Float = 0.06, taps: UInt32 = 24, seed: metal_seed_parameters = .init()
     ) { self.init(shutter: shutter, motion: motion, depth: depth, light: light, discontinuity: discontinuity, reach: reach, taps: taps, poses: 0, seed: seed) }
 

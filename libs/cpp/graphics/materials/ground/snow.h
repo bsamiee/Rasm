@@ -3,9 +3,9 @@
 #include "graphics/materials/aggregates/matrix.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
-#include "graphics/materials/structure/impressions.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/structure/solids.h"
+#include "graphics/materials/tooling/impressions.h"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -15,6 +15,7 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
@@ -61,6 +62,12 @@ typedef struct ROLE(wear, 1.0F) SUBJECT(age) material_thaw {
         "How far thaw needs the air in the snow, what feet and wheels packed outlasting the rest and clear ice never thawing at 1. A leaf or grit on it or in it comes down with it");
     float wetness PARAMETER(
         parameter_unit_one, 0.0F, 1.0F, "Share of its water still there: 1 while the pores of what it bared are full and the snow it left holds all it can, 0 once that dried or ran off");
+    float hollow PARAMETER(parameter_unit_meter, -10.0F, 10.0F, "Depth the ground lies here below the ground around it, above it under 0") USUAL(-0.1F, 0.1F);
+    float gathering PARAMETER(parameter_unit_meter,
+        0.0F,
+        10.0F,
+        "Depth of such a hollow in which water that ran there from higher ground fills the pores of all its snow, so that it lies bare before a crest whose snow is thinner. 0 where the ground drains")
+        USUAL(0.0F, 0.1F);
     uint32_t seed SEED("Draw of the bowls");
     WEAR
 } material_thaw;
@@ -80,6 +87,15 @@ struct Uneven_depth {
         const float deepest = metal::max(middle.value + 0.5F * span, 0.0F);
         const float share = safe_div(deepest, span, 1.0F);
         return deepest < span ? middle.mapped(0.5F * deepest * share, share, deepest > 0.0F ? 1.0F / span : 0.0F) : middle;
+    }
+
+    MEANING("Mean depth left where more goes from the deep places than from the shallow, told by the distance of a place from that mean") template <typename Gone>
+    [[gnu::always_inline]] auto unevenly(const uint parts, const Gone gone) const -> Dual<2> {
+        const float part = span / float(parts);
+        return fold(Steps<8U>(parts), Dual<2>(), [&](const uint index, const Dual<2> held) {
+            const float apart = part * (float(index) + 0.5F) - 0.5F * span;
+            return held + max(Uneven_depth{mean + apart, part}.after(gone(apart)), 0.0F) / float(parts);
+        });
     }
 
     MEANING("Share of the texel it still lies on where that mean depth is left") [[gnu::always_inline]] auto lying(const Dual<2> left) const -> Dual<2> {
@@ -191,8 +207,12 @@ inline auto material_thaw::lost(const Surface_state held) const -> Surface_loss 
     const Snowpack snow = Snowpack::of(held, held.coat);
     const auto melted = [&] {
         const Dual<2> bowls = metal::all(float2(cups.pitch) > 0.0F) ? max(-cups(held.site, seed), 0.0F) : Dual<2>();
-        const Dual<2> water = (1.0F + held.moisture.field() * ripening) * (1.0F - snow.ice * holding) * melt;
-        const Dual<2> left = Uneven_depth::of(snow.depth, snow.unevenness).after(water / (snow.ice * water_of_ice) + bowls);
+        const Dual<2> even = (1.0F - snow.ice * holding) * melt / (snow.ice * water_of_ice);
+        const auto thawed = [&](const float apart) {
+            const Dual<2> soaked = max(held.moisture.field(), gathering > 0.0F ? metal::saturate((hollow + apart) / gathering) : 0.0F);
+            return (1.0F + soaked * ripening) * even + bowls;
+        };
+        const Dual<2> left = Uneven_depth::of(snow.depth, snow.unevenness).unevenly(gathering > 0.0F ? 4U : 1U, thawed);
         const Dual<2> gone = snow.depth - max(left, finest_relief).without_unresolved_variance();
         return gone.value > 0.0F ? gone * (1.0F + snow.pressed / snow.depth) + held.overburden.field() : Dual<2>();
     };

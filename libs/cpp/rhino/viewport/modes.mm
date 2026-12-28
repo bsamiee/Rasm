@@ -537,8 +537,8 @@ auto effect_of(const rhino_mode_iso& iso, const std::shared_ptr<const CRhinoIsoD
         effect->SetFalloff(iso.falloff);
         effect->SetRotation(iso.rotation_radians);
         effect->SetDiscardGap(iso.discard_gap);
-        const auto placed =
-            each(std::views::indices(iso.used_band_count), [&](std::int32_t band) { return require(effect->SetBandColor(band, values::color_of(iso.bands[band])), values::Rhino_error::declined); });
+        const auto placed = each(std::views::indices(iso.used_band_count),
+            [&](std::int32_t band) { return require(effect->SetBandColor(band, values::color_of(std::span{iso.bands}[static_cast<std::size_t>(band)])), values::Rhino_error::declined); });
         return placed
             .and_then([&] {
                 effect->SetUsedBandCount(iso.used_band_count);

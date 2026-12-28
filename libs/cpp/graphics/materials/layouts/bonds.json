@@ -1,4 +1,29 @@
 {
+    "field_section": {
+        "bevel": { "synonyms": ["plinth bevel", "splayed brick", "chamfered brick"], "source": "Plinth stretcher PL.3.1 of BS 4729: 9 mm upright at the foot of a brick 65 mm high, then 45 degrees, as Marshalls and Wienerberger list it", "corners": [{ "place": -0.36154 }, { "place": 0.5, "height": -0.86154 }] },
+        "bullnose": {
+            "source": "BN.1.2 of BS 4729: a radius of 51 mm on a brick 65 mm high, as Ketley lists it",
+            "corners": [
+                { "place": 0.5, "radius": 0.78462 },
+                { "place": 0.5, "height": -0.78462 }
+            ]
+        },
+        "small_bullnose": {
+            "source": "BN.1.1 of BS 4729: a radius of 25 mm on a brick 65 mm high, as Ketley lists it",
+            "corners": [
+                { "place": 0.5, "radius": 0.38462 },
+                { "place": 0.5, "height": -0.38462 }
+            ]
+        },
+        "cut_ogee": {
+            "synonyms": ["cyma", "ogee molding"],
+            "source": "Hollow below and round above, set back 20 mm at the foot of a brick 65 mm high. Cut and rubbed bricks have no standard size, so its size is a choice",
+            "corners": [
+                { "place": -0.2, "height": -0.3, "radius": 0.512 },
+                { "place": 0.1, "radius": 0.512 }
+            ]
+        }
+    },
     "material_unit_size": {
         "standard": { "source": "BS 3921, 215 by 102.5 by 65 mm", "size": [0.215, 0.065, 0.1025] },
         "roman": { "size": [0.295, 0.041, 0.0925] },
@@ -30,7 +55,11 @@
         "proud": { "source": "Mitchell 1904, p. 90, and Rivington 1904, p. 36: a quarter brick", "name": "proud", "projection": 0.056 },
         "dentil": { "base": "proud", "name": "dentil" },
         "open_joint": { "synonyms": ["raked rising joint"], "name": "open_joint", "vacancy": "joint" },
-        "cavity": { "name": "cavity", "vacancy": "open" }
+        "cavity": { "name": "cavity", "vacancy": "open" },
+        "bevel": { "synonyms": ["plinth brick", "splay"], "name": "bevel", "section": "bevel" },
+        "bullnose": { "name": "bullnose", "section": "bullnose" },
+        "small_bullnose": { "base": "bullnose", "section": "small_bullnose" },
+        "cut_ogee": { "synonyms": ["ogee brick"], "name": "cut_ogee", "section": "cut_ogee" }
     },
     "material_joint_width": {
         "perpend": { "source": "Guide to Standards and Tolerances 2015, Victoria: beds of 10 mm within 3 mm, perpends of 5 mm or more", "name": "perpend", "least": 0.5, "most": 1.5 },
@@ -80,6 +109,7 @@
             "endings": [{ "name": "squint", "units": ["squint_header", "queen_closer"] }],
             "units": ["header"]
         },
+        "wild": { "base": "stretchers", "name": "wild", "stray": [0.5, 0, 0], "least": [0.5, 0, 0], "shuffled": 1, "endings": [], "units": ["stretcher", "stretcher", "header", "stretcher", "header"] },
         "leaves": { "name": "leaves", "axis": "through", "joint": "collar", "units": [{ "span": [0, 0, 1] }] },
         "hollow": { "base": "trap", "name": "hollow", "first": [{ "span": [0, 0, 1] }], "last": [{ "span": [0, 0, 1] }] },
         "trap": { "name": "trap", "axis": "through", "joint": "tight", "first": [{ "span": [0, 1, 0] }], "units": [{ "kind": "cavity" }], "last": [{ "span": [0, 1, 0] }] },
@@ -114,15 +144,9 @@
         "double_stretcher": {
             "base": "running",
             "synonyms": ["paired courses", "rag-chin-e do raj", "رگ‌چین دو رج"],
-            "source": "Shekofteh and others 2015, p. 92, fig. 5.3",
-            "divisions": {
-                "courses": {
-                    "units": [
-                        { "base": "stretching_course", "count": 2 },
-                        { "base": "lapped_course", "count": 2 }
-                    ]
-                }
-            }
+            "source": "Shekofteh and others 2015, p. 92, fig. 5.3. A corner follows from the pairs: both courses of a pair run to it, and both of the next one stop at them",
+            "kinds": { "[6]": "plain" },
+            "divisions": { "courses": { "units": ["stretching_course", { "base": "stretching_course", "kind": "plain" }, "lapped_course", { "base": "lapped_course", "kind": "plain" }] } }
         },
         "third": {
             "base": "running",
@@ -132,21 +156,68 @@
                 { "base": "stretchers", "cut": "last", "advance": [0.33333334, 0, 0], "endings": [] }
             ]
         },
-        "quarter_raking": { "base": "third", "divisions": { "stretchers": { "advance": [0.25, 0, 0] } } },
-        "zigzag": {
+        "quarter_raking": {
             "base": "running",
-            "source": "Bakirer 1980, METU JFA 6(2), p. 156",
+            "synonyms": ["raking quarter bond", "schleppender Läuferverband"],
+            "source": "Mauerwerksverband, https://de.wikipedia.org/wiki/Mauerwerksverband: courses a quarter on, their ends made out with bricks of 1/4, 1/2 and 3/4. Which of them stands at a corner follows from a lap of a quarter length",
             "divisions": [
+                { "base": "courses", "units": ["stretching_course", { "span": [0, 1, 0], "inside": "quarter_on" }, { "span": [0, 1, 0], "inside": "half_on" }, { "span": [0, 1, 0], "inside": "three_quarters_on" }] },
+                { "base": "stretchers", "cut": "last", "first": ["stretcher"], "last": ["stretcher"], "endings": [] },
                 {
-                    "base": "courses",
-                    "units": [
-                        { "span": [0, 1, 0], "count": 4, "inside": "rising" },
-                        { "span": [0, 1, 0], "count": 4, "inside": "falling" }
+                    "base": "stretchers",
+                    "name": "quarter_on",
+                    "cut": "last",
+                    "shift": [0.25, 0, 0],
+                    "first": ["quoin_header", "three_quarter_bat"],
+                    "last": ["quoin_header", "queen_closer"],
+                    "endings": [
+                        { "name": "stopped_left", "units": ["queen_closer"] },
+                        { "name": "stopped_right", "units": ["three_quarter_bat"] }
                     ]
                 },
-                { "base": "stretchers", "name": "rising", "cut": "last", "advance": [0.25, 0, 0], "endings": [] },
-                { "base": "stretchers", "name": "falling", "cut": "last", "advance": [-0.25, 0, 0], "endings": [] }
+                {
+                    "base": "stretchers",
+                    "name": "half_on",
+                    "cut": "last",
+                    "shift": [0.5, 0, 0],
+                    "first": ["stretcher", "half_bat"],
+                    "last": ["stretcher", "half_bat"],
+                    "endings": [
+                        { "name": "stopped_left", "units": ["half_bat"] },
+                        { "name": "stopped_right", "units": ["half_bat"] }
+                    ]
+                },
+                {
+                    "base": "stretchers",
+                    "name": "three_quarters_on",
+                    "cut": "last",
+                    "shift": [0.75, 0, 0],
+                    "first": ["quoin_header", "queen_closer"],
+                    "last": ["quoin_header", "three_quarter_bat"],
+                    "endings": [
+                        { "name": "stopped_left", "units": ["three_quarter_bat"] },
+                        { "name": "stopped_right", "units": ["queen_closer"] }
+                    ]
+                }
             ]
+        },
+        "zigzag": {
+            "base": "quarter_raking",
+            "source": "Bakirer 1980, METU JFA 6(2), p. 156. A corner follows from a lap of a quarter length",
+            "divisions": {
+                "courses": {
+                    "units": [
+                        "stretching_course",
+                        { "span": [0, 1, 0], "inside": "quarter_on" },
+                        { "span": [0, 1, 0], "inside": "half_on" },
+                        { "span": [0, 1, 0], "inside": "three_quarters_on" },
+                        "stretching_course",
+                        { "span": [0, 1, 0], "inside": "three_quarters_on" },
+                        { "span": [0, 1, 0], "inside": "half_on" },
+                        { "span": [0, 1, 0], "inside": "quarter_on" }
+                    ]
+                }
+            }
         },
         "stack": { "base": "third", "synonyms": ["stacked bond"], "divisions": { "stretchers": { "cut": "ends", "advance": [0, 0, 0] } } },
         "header": {
@@ -249,10 +320,14 @@
         },
         "wild": {
             "base": "running",
-            "synonyms": ["random bond", "wilder Verband"],
+            "synonyms": ["random bond", "wilder Verband", "wildverband"],
+            "source": "KNB info sheet 32, April 2013, https://www.knb-keramiek.nl/media/159185/knb_infoblad_32_wildverband_metselwerk.pdf: stretchers, three-quarter bats and headers with laps of a quarter or more, no joints in line nor steps over more than six courses, and corners begun with a stretcher, a three-quarter bat or a header",
             "divisions": [
-                { "base": "courses", "units": [{ "span": [0, 1, 0], "inside": "course" }] },
-                { "base": "stretchers", "name": "course", "stray": [0.5, 0, 0], "least": [0.5, 0, 0], "shuffled": 1, "endings": [], "units": ["stretcher", "stretcher", "header", "stretcher", "header"] }
+                { "base": "courses", "units": ["stretching_course", "lapped_course", { "span": [0, 1, 0], "inside": "paired" }, { "span": [0, 1, 0], "inside": "tripled" }] },
+                { "base": "wild", "name": "stretchers", "first": ["stretcher"] },
+                { "base": "wild", "name": "lapped", "first": ["quoin_header", "three_quarter_bat"] },
+                { "base": "wild", "name": "paired", "first": ["stretcher", "header"] },
+                { "base": "wild", "name": "tripled", "first": ["quoin_header", "three_quarter_bat", "header"] }
             ]
         },
         "soldier_band": {
@@ -390,7 +465,13 @@
             "kinds": ["shiner", "rowlock", "three_quarter_bat", "cavity"],
             "divisions": [
                 { "base": "courses", "units": ["edge_course", { "span": [0, 0, 1], "inside": "bat_first" }] },
-                { "base": "on_edge", "first": ["rowlock", { "base": "shiner", "inside": "solid" }] },
+                {
+                    "base": "on_edge",
+                    "first": [
+                        { "base": "rowlock", "around": [0.75, 0, 0] },
+                        { "base": "shiner", "inside": "solid" }
+                    ]
+                },
                 { "base": "on_edge", "name": "bat_first", "shift": [0.5, 0.5, 0], "first": [{ "base": "three_quarter_bat", "inside": "solid" }] },
                 "trap",
                 "solid"
@@ -400,9 +481,25 @@
             "base": "rat_trap",
             "title": "Silverlock's bond",
             "synonyms": ["Dearne's bond"],
-            "source": "McKay 1944, Building Construction 2, p. 50, fig. 18 E",
-            "kinds": { "[4]": "header" },
-            "divisions": [{ "base": "courses", "units": [{ "span": [0, 0, 1], "inside": "stretchers" }, "lapped_course"] }, { "base": "stretchers", "endings": [], "units": [{ "base": "shiner", "inside": "trap" }] }, { "base": "headers", "name": "lapped", "first": ["three_quarter_bat"], "endings": [] }, "trap"]
+            "source": "McKay 1944, Building Construction 2, p. 50, fig. 18 E, for the courses and the three-quarter bat at a jamb. The second pair of courses, which stops at a corner where the first runs to it, follows from the lap",
+            "kinds": { "[4]": "header", "[5]": "queen_closer" },
+            "divisions": [
+                { "base": "courses", "units": [{ "span": [0, 0, 1], "inside": "stretchers" }, "lapped_course", { "span": [0, 0, 1], "inside": "stopped" }, { "span": [0, 1, 0], "inside": "closed" }] },
+                { "base": "stretchers", "first": [{ "base": "shiner", "inside": "trap" }], "endings": [], "units": [{ "base": "shiner", "inside": "trap" }] },
+                { "base": "headers", "name": "lapped", "first": ["three_quarter_bat"], "endings": [] },
+                {
+                    "base": "stretchers",
+                    "name": "stopped",
+                    "first": [
+                        { "base": "rowlock", "around": [1, 0, 0] },
+                        { "base": "three_quarter_bat", "inside": "trap" }
+                    ],
+                    "endings": [],
+                    "units": [{ "base": "shiner", "inside": "trap" }]
+                },
+                { "base": "headers", "name": "closed", "first": ["bat_end", "queen_closer"], "endings": [] },
+                "trap"
+            ]
         },
         "chinese_hollow": {
             "base": "silverlock",
@@ -432,7 +529,7 @@
             "divisions": { "stretchers": { "endings": [], "units": ["stretcher", { "span": [0.5, 0, 0], "kind": "cavity" }] }, "lapped": { "shift": [0.75, 0, 0], "first": [], "endings": [], "units": ["stretcher", { "span": [0.5, 0, 0], "kind": "cavity" }] } }
         },
         "samanid_weave": {
-            "base": "double_stretcher",
+            "base": "running",
             "synonyms": ["ajor-kari-ye hasiri", "آجرکاری حصیری"],
             "source": "Tomb of the Samanids, Bukhara: Mohammadi and others 2015, p. 37, bricks of 240 by 35 mm in groups of three, in courses of 48. Those turned on their corner fill the gaps. A stack and a gap stand to two tiers as 1.36 to 1 in the public domain picture Samanid Mausoleum in August 2026.jpg",
             "kinds": { "[6]": "cornerwise" },

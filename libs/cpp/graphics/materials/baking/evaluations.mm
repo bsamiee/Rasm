@@ -50,8 +50,11 @@ auto Evaluations::measurements() const -> std::vector<field_measurement> {
     }) | std::ranges::to<std::vector>();
 }
 
-auto Evaluations::chain_of(std::span<const std::uint32_t> results, const std::map<std::uint32_t, id<MTLTexture>>& maps) const -> std::expected<Chain, field_lowered> {
-    static_assert(offsetof(material_shelter, map) == 0U && offsetof(material_curvature, map) == 0U);
+auto Evaluations::chain_of(std::span<const std::uint32_t> results, const std::map<std::uint32_t, Field_maps>& maps) const -> std::expected<Chain, field_lowered> {
+    static_assert(offsetof(material_shelter, map) == offsetof(material_curvature, map) && offsetof(material_shelter, pieces) == offsetof(material_curvature, pieces));
+    const auto handle = [](id<MTLTexture> _Nullable map) static {
+        return filled(map).transform([](id<MTLTexture> held) static { return std::bit_cast<std::uint64_t>(held.gpuResourceID); }).value_or(0U);
+    };
     const auto measured = measurements();
     auto fields = nodes_;
     std::vector<std::vector<std::byte>> supplied{};
@@ -59,7 +62,8 @@ auto Evaluations::chain_of(std::span<const std::uint32_t> results, const std::ma
     std::ranges::for_each(maps, [&](const auto& entry) {
         const auto& [field, map] = entry;
         auto& record = supplied.emplace_back(program_->surfaces.fields[field - 1U].made.record);
-        put(std::span{record}, std::bit_cast<std::uint64_t>(map.gpuResourceID));
+        put(std::span{record}.subspan(offsetof(material_shelter, map)), handle(map.relief));
+        put(std::span{record}.subspan(offsetof(material_shelter, pieces)), handle(map.pieces));
         fields[field - 1U].record = record.data();
     });
     auto asked = graph_of(fields, measured);
@@ -77,7 +81,7 @@ auto Evaluations::chain_of(std::span<const std::uint32_t> results, const std::ma
     return answer.refusal == field_refusal_none ? std::expected<Chain, field_lowered>{std::move(made)} : std::unexpected{answer};
 }
 
-auto Evaluations::chained(std::span<const std::uint32_t> results, const std::map<std::uint32_t, id<MTLTexture>>& maps) const -> Chain {
+auto Evaluations::chained(std::span<const std::uint32_t> results, const std::map<std::uint32_t, Field_maps>& maps) const -> Chain {
     auto chain = chain_of(results, maps);
     auto made = chain.value_or(Chain{});
     auto& outcome = recorder_.storing.outcome;
@@ -90,7 +94,8 @@ auto Evaluations::lower(std::size_t evaluation) -> void {
     auto& held = evaluations_[evaluation];
     const auto made = chained(plan_.evaluations[evaluation].results, held.maps);
     held.chain = recorder_.storing.copy(made.bytes);
-    held.textures.assign_range(std::views::concat(made.pictures, std::views::values(held.maps)));
+    held.textures.assign_range(made.pictures);
+    std::ranges::for_each(std::views::values(held.maps), [&](const Field_maps& maps) { held.textures.append_range(std::array{filled(maps.relief), filled(maps.pieces)} | std::views::join); });
 }
 
 // --- [PLANES]
@@ -305,7 +310,7 @@ auto Evaluations::resize(std::uint32_t across) -> void {
     follow();
 }
 
-auto Evaluations::supply(std::size_t evaluation, std::map<std::uint32_t, id<MTLTexture>> maps) -> void {
+auto Evaluations::supply(std::size_t evaluation, std::map<std::uint32_t, Field_maps> maps) -> void {
     auto& held = evaluations_[evaluation];
     const bool changed = maps != held.maps;
     held.maps = std::move(maps);

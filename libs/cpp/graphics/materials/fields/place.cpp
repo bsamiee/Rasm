@@ -41,7 +41,8 @@ auto storm_on(const material_standing& stood, float bearing) -> packed_float4 {
     const auto [fallen, way] = shading_climate_rain_on(climate, normal, height);
     const auto lasting = climate.rain_rate > 0.0F ? 1000.0F * climate.rain / climate.rain_rate : 0.0F;
     const auto share = climate.rain_days > 0.0F ? 1.0F / climate.rain_days : 0.0F;
-    return {way.x * normal.z - way.z * normal.x, -way.y, share * lasting / hours * shading_climate_drying_on(stood.year, normal), share * fallen * (1.0F - stood.place.shelter)};
+    const auto depth = share * fallen * (1.0F - stood.place.shelter);
+    return {depth * (way.x * normal.z - way.z * normal.x), -depth * way.y, share * lasting / hours * shading_climate_drying_on(stood.year, normal), depth};
 }
 
 auto sum_of(const packed_float4& one, const packed_float4& other, float share) -> packed_float4 {
@@ -55,25 +56,26 @@ auto brought(const material_standing& stood, material_setting_quantity quantity,
     const auto& [place, year] = stood;
     const auto& climate = place.climate;
     const auto on = [&](const packed_float4& sum, std::uint32_t side) { return sum_of(sum, storm_on(stood, static_cast<float>(side) * 0.5F * std::numbers::pi_v<float>), 1.0F / around); };
-    const auto open = [&](packed_float4 storm) {
-        storm.w = climate.rain_days > 0.0F ? climate.rain * (1.0F - place.shelter) / climate.rain_days : 0.0F;
-        return storm;
+    const auto opened = [](const packed_float4& storm) static -> packed_float4 {
+        constexpr auto coming = 4.0F * std::numbers::inv_pi_v<float> * std::numbers::inv_pi_v<float>;
+        const auto each = storm.w > 0.0F ? 1.0F / storm.w : 0.0F;
+        return {each * storm.x, each * storm.y, storm.z, storm.y / coming};
     };
     switch (quantity) {
     case material_setting_quantity_years:
         return {1.0F, 0.0F, climate.rain_days, 0.0F};
     case material_setting_quantity_light:
-        return material_standing_light(year.light, climate.filtered, upright(place.bearing));
+        return material_standing_light(year, climate.filtered, upright(place.bearing));
     case material_setting_quantity_drying:
         return material_standing_drying(year, upright(place.bearing), season);
     case material_setting_quantity_rain:
         return material_standing_rain(climate, place.shelter, upright(place.bearing));
     case material_setting_quantity_storm:
-        return stands(place) ? open(std::ranges::fold_left(std::views::indices(around), packed_float4{}, on)) : storm_on(stood, place.bearing);
+        return opened(stands(place) ? std::ranges::fold_left(std::views::indices(around), packed_float4{}, on) : storm_on(stood, place.bearing));
     case material_setting_quantity_frost:
         return {year.frosts_wet, year.frosts, 0.0F, 0.0F};
     case material_setting_quantity_air:
-        return {climate.temperature + season * climate.temperature_season, std::clamp(climate.humidity + season * climate.humidity_season, 0.0F, 1.0F), year.wet, 0.0F};
+        return {climate.temperature + season * climate.temperature_season, std::clamp(climate.humidity + season * climate.humidity_season, 0.0F, 1.0F), year.wet, year.wet_season};
     case material_setting_quantity_fallout:
         return {climate.sulfur, climate.chloride, climate.dust, climate.sulfide};
     }

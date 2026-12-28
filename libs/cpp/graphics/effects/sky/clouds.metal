@@ -160,6 +160,14 @@
     write_bound(moments, reached ? float4(distances.x, spread, float(nearest), 0.0F) : float4(0.0F), pixel);
 }
 
+[[kernel]] void effect_cloud_mean(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> before [[texture(1)]],
+    metal::texture2d<float, metal::access::read> last [[texture(2)]],
+    constant uint& drawn [[buffer(0)]]) {
+    const uint2 position = grid_position();
+    output.write(metal::mix(before.read(position), last.read(position), 1.0F / float(drawn)), position);
+}
+
 [[kernel]] void effect_cloud_history(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> current [[texture(1)]],
     metal::texture2d<float> history [[texture(2)]],

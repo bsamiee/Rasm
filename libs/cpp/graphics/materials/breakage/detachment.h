@@ -2,13 +2,13 @@
 
 #include "fractures.h"
 #include "graphics/materials/stage.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/weathering/fronts.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "roughness.h"
 
 #ifdef __METAL_VERSION__
-#include "constituents.h"
+#include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
@@ -209,7 +209,7 @@ struct Dried_layer {
 
     MEANING("Meters it stands off its ground beside a broken edge and a crack, but where that share of it rolled back") auto lifted(
         const thread Layer_remains& remains, const Dual<2> rolled = 0.0F) const -> Dual<2> {
-        return remains.gone.lift + max(remains.gone.beside(set.motion.curl_reach) * (1.0F - rolled) * set.motion.curl, crack.lift(set.motion, remains.crazed * shrunk));
+        return remains.gone.lift + max(crack.curled(set.motion, remains.gone.beside(set.motion.curl_reach) * (1.0F - rolled)), crack.lift(set.motion, remains.crazed * shrunk));
     }
 
     MEANING("What of the seam shows where that share of the layer stands, its depth already taken off the height") [[gnu::always_inline]] auto shown(const Dual<2> present) const -> Filled {

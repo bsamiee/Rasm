@@ -1,14 +1,11 @@
 #include "look.h"
 
-#include <algorithm>
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <ranges>
 #include <span>
 #include <utility>
-#include <vector>
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
@@ -18,7 +15,9 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/fields/lowering.h"
+#include "graphics/shading/fields/pictures.h"
 #include "graphics/simulation/fields.hpp"
+#include "solver.h"
 #include "solver.hpp"
 #include "state.h"
 

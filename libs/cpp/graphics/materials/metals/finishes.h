@@ -2,7 +2,7 @@
 
 #include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/stage.h"
-#include "graphics/materials/structure/tool_marks.h"
+#include "graphics/materials/tooling/tool_marks.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/primitives.h"
 

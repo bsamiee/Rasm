@@ -29,7 +29,9 @@ public import ShadingLayout
     public var exposure: Float = 20
     @Init(label: "in") public var scene: EffectScene = EffectScene()
 
-    public var drivers: EffectDriver { [current?.electrons, current?.energy].compactMap(\.self).drivers.union(scene.drivers).union(isMoving ? .clock : []) }
+    private var pictures: [FieldPicture] { [current?.electrons, current?.energy].compactMap(\.self) }
+
+    public var drivers: EffectDriver { pictures.drivers.union(scene.drivers).union(isMoving ? .clock : []) }
     private var isMoving: Bool { form.folds.life > 0 || form.curls.life > 0 || form.ray_depth > 0 && form.ray_speed != 0 }
 
     @unsafe private func record(seen view: shading_camera_view, at time: Double, encoding: shading_color_encoding) -> effect_aurora {
@@ -50,26 +52,35 @@ public import ShadingLayout
 
     // --- [PASSES]
 
+    public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
+        let given: [effect_aurora_role] = scene.depth == nil ? [.scene] : [.scene, .depth]
+        let view = try scene.views(of: frame.pixels, in: frame).seen
+        let isBounded = !scene.readsContent && !pictures.contains { picture in picture.source == .content }
+        return try isBounded ? plan(seen: view, at: frame.context.time, size: frame.pixels, reading: .expected(given)) { _, _ in .expected }.reach : .whole
+    }
+
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         try textures.lit(in: shading_color_encoding(), of: frame, label: "Effects.Aurora", into: &graph) { light, target, graph throws(RenderingError) in
             let seen = try scene.pictures(over: textures, in: frame, into: &graph)
             let given: [effect_aurora_role: Pass.Plan.Resource?] = [.scene: light.map { .texture($0) }, .depth: seen.depth.map { .texture($0) }]
-            let plan = try plan(seen: scene.views(of: target).seen, at: frame.context.time, reading: given, writing: [.picture: .texture(target)]) { picture, _ throws(RenderingError) in
-                try graph.opened(picture, over: textures, in: frame)
+            let view = try scene.views(of: SIMD2(target.width, target.height), in: frame).seen
+            let plan = try plan(seen: view, at: frame.context.time, reading: given, writing: [.picture: .texture(target)]) { picture, _ throws(RenderingError) in
+                .texture(try graph.opened(picture, over: textures, in: frame))
             }
             try graph.encode(plan)
         }
     }
 
     public func plan(
-        seen view: shading_camera_view, at time: Double = 0, size: SIMD2<Int>? = nil, reading given: [effect_aurora_role: Pass.Plan.Resource?] = [:], writing: [effect_aurora_role: Pass.Plan.Resource],
+        seen view: shading_camera_view, at time: Double = 0, size: SIMD2<Int>? = nil, reading given: [effect_aurora_role: Pass.Plan.Resource?] = [:],
+        writing: [effect_aurora_role: Pass.Plan.Resource] = [:],
         encoding: shading_color_encoding = shading_color_encoding(),
-        opening open: (FieldPicture, (any MTLDevice)?) throws(RenderingError) -> any MTLTexture = { picture, device throws(RenderingError) in try picture.texture(on: device) }
+        opening open: (FieldPicture, (any MTLDevice)?) throws(RenderingError) -> Pass.Plan.Resource = { picture, device throws(RenderingError) in .texture(try picture.texture(on: device)) }
     ) throws(RenderingError) -> Pass.Plan {
         let device = writing.values.lazy.compactMap(\.texture).first?.device
         let stated: [effect_aurora_role: FieldPicture?] = [.current: current?.electrons, .energy: current?.energy]
         let own = try stated.mapValues { picture throws(RenderingError) in
-            try picture.map { picture throws(RenderingError) in Pass.Plan.Resource.texture(try open(picture.holding(.data), device)) }
+            try picture.map { picture throws(RenderingError) in try open(picture.holding(.data), device) }
         }
         let reading = own.merging(given) { own, given in given ?? own }
         return Pass.Plan(size: size, reading: reading, writing: writing, library: .bundle(EffectLibrary.bundle)) { [self] request, storage, bytes, refusal in

@@ -24,7 +24,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { edge_search_limit = 255U };
+enum : uint32_t { edge_search_limit = 255U, noise_most_sizes = 12U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -60,13 +60,14 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_noise_role : ui
     imaging_noise_role_profile MEANING("The noise as it was measured, in one row that serves any other picture or part with the same noise. Its first texel holds shot in red and read in green where "
                                        "they were measured here, and one for each size after it, "
                                        "finest first, the power left there in light in red and in color in green"),
+    imaging_noise_role_strength MEANING("Times both strengths at each place, in red, at any size. 1 everywhere where nobody supplies it, and 0 leaves a place as it is"),
     imaging_noise_role_quiet
 } imaging_noise_role;
 
 typedef struct SUBJECT(quality) imaging_noise {
     Noise_reduction reduction;
     Noise_measurement measurement;
-    uint32_t levels PARAMETER(parameter_unit_one, 1, 12, "Sizes of grain treated, each twice as coarse as the one before") USUAL(3, 6);
+    uint32_t levels PARAMETER(parameter_unit_one, 1, noise_most_sizes, "Sizes of grain treated, each twice as coarse as the one before") USUAL(3, 6);
 } imaging_noise;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_defects_role : uint32_t {
@@ -76,6 +77,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_defects_role : 
     imaging_defects_role_before_motion MEANING("Pixels from each place to where the frame before shows it, with confidence in the third lane, as optical flow writes them. Where that is low the "
                                                "picture without its small spots stands in, and without them the frame lies as this one does"),
     imaging_defects_role_after_motion,
+    imaging_defects_role_kept MEANING("Share of each place kept out of the search, in red, at any size. No mark grows into it"),
     imaging_defects_role_marks MEANING("Dark defects in red, bright ones in green and either in alpha, as the holes of a repair")
 } imaging_defects_role;
 
@@ -84,6 +86,11 @@ typedef struct SUBJECT(quality) imaging_defects {
     float spots PARAMETER(parameter_unit_pixel, 0.0F, 16384.0F, "Radius of the widest spot found in a picture alone") USUAL(1.0F, 6.0F);
     float growth PARAMETER(parameter_unit_pixel, 0.0F, 16384.0F, "Width by which each mark is widened") USUAL(1.0F, 3.0F);
 } imaging_defects;
+
+typedef enum __attribute__((enum_extensibility(closed))) imaging_restoration_role : uint32_t {
+    imaging_restoration_role_picture MEANING("Picture in linear light, premultiplied"),
+    imaging_restoration_role_restored
+} imaging_restoration_role;
 
 typedef struct Fringe_removal {
     Light_weights light;
@@ -94,9 +101,18 @@ typedef struct Fringe_removal {
     float width PARAMETER(parameter_unit_one, 0x1p-126F, 0.5F, "Hues removed on each side in turns. 0.5 takes every hue") USUAL(0.05F, 0.5F);
 } Fringe_removal;
 
+typedef enum __attribute__((enum_extensibility(closed))) imaging_flicker_role : uint32_t {
+    imaging_flicker_role_picture MEANING("Picture in linear light, premultiplied"),
+    imaging_flicker_role_levels MEANING("Exposure of each area of the whole picture in stops, in red, at any size"),
+    imaging_flicker_role_steady MEANING("The exposure those areas hold over time, the same way"),
+    imaging_flicker_role_restored
+} imaging_flicker_role;
+
 typedef struct Flicker_removal {
     float amount PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the difference to the steady level removed");
     float limit PARAMETER(parameter_unit_stop, 0.0F, __FLT_MAX__, "Greatest correction in stops") USUAL(0.0F, 2.0F);
+    metal_grid_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of this one");
+    metal_grid_origin whole SUPPLIED("Pixels of the whole picture where this one is a part of it, 0 where it is all of it");
 } Flicker_removal;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_antialiasing_role : uint32_t {
@@ -135,7 +151,7 @@ static_assert(sizeof(Defect_search) == 36U && alignof(Defect_search) == 4U);
 static_assert(sizeof(imaging_noise) == 32U && alignof(imaging_noise) == 4U);
 static_assert(sizeof(imaging_defects) == 44U && alignof(imaging_defects) == 4U);
 static_assert(sizeof(Fringe_removal) == 32U && alignof(Fringe_removal) == 4U);
-static_assert(sizeof(Flicker_removal) == 8U && alignof(Flicker_removal) == 4U);
+static_assert(sizeof(Flicker_removal) == 24U && alignof(Flicker_removal) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -149,10 +165,31 @@ static_assert(sizeof(Flicker_removal) == 8U && alignof(Flicker_removal) == 4U);
 [[gnu::nothrow]] MEANING("Passes that blend the stairs along edges by the length of each step") size_t imaging_antialiasing_plan(
     const Antialias* _Nonnull edges, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
+[[gnu::nothrow]] MEANING("Pass that evens the steps a code leaves in smooth light") RECORD(imaging_restoration_role) size_t
+    imaging_debanding_plan(const imaging_debanding* _Nonnull debanding, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Pass that takes the colored fringe of a lens off the edges") RECORD(imaging_restoration_role) size_t
+    imaging_fringe_removal_plan(const Fringe_removal* _Nonnull fringes, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Pass that brings the areas of a picture to the exposure they hold over time") size_t imaging_flicker_plan(
+    const Flicker_removal* _Nonnull flicker, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
 #ifdef __cplusplus
 }
 #endif
 #else
+
+// --- [NOISE]
+
+constexpr constant metal::float3x3 rgb_to_opponent(float3(1.0F / 3.0F, 0.5F, 0.25F), float3(1.0F / 3.0F, 0.0F, -0.5F), float3(1.0F / 3.0F, -0.5F, 0.25F));
+constexpr constant metal::float3x3 opponent_to_rgb(float3(1.0F), float3(1.0F, 0.0F, -1.0F), float3(2.0F / 3.0F, -4.0F / 3.0F, 2.0F / 3.0F));
+constexpr constant float3 opponent_variance(1.0F / 3.0F, 1.0F / 2.0F, 3.0F / 8.0F);
+
+static inline auto noise_bounded(const float2 found) -> Noise_profile { return {metal::max(found.x, 0.0F), metal::max(found.y, FLT_EPSILON * FLT_EPSILON)}; }
+
+static inline auto stabilized(const float3 light, const Noise_profile noise) -> float3 { return 2.0F * light / (metal::sqrt(noise.shot * metal::abs(light) + noise.read) + metal::sqrt(noise.read)); }
+
+static inline auto unstabilized(const float3 level, const Noise_profile noise) -> float3 { return level * (0.25F * noise.shot * metal::abs(level) + metal::sqrt(noise.read)); }
 
 // --- [ALIASING]
 

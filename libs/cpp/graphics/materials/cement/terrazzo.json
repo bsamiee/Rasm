@@ -173,7 +173,17 @@
             "air": { "base": "pinholes", "volume": 0.003 },
             "exposure": { "hold_spread": 0.02 }
         },
-        "mosaic_mix": { "base": "palladiana_mix", "source": "Fines of 1 to 6 mm, measured on Poly Haven Marble Mosaic Tiles, CC0. Colors estimated", "chips": { "packing": { "grading": "chips_0_1", "seed": 14 } } },
+        "red_mosaic_mix": {
+            "source": "Poly Haven Marble Mosaic Tiles, CC0: the ground between the stones, their mean tone and 0.59 of the face as stone. A tenth of that are fines of 1 to 6 mm, the rest offcuts that show 35 to 100 mm. Kind of marble estimated",
+            "matrix": { "base": "white_terrazzo_paste", "body": { "color": [0.115, 0.067, 0.048] } },
+            "chips": {
+                "packing": { "grading": { "sieves": [{ "opening": 0.1, "passing": 1.0 }, { "opening": 0.035, "passing": 0.1 }, { "opening": 0.006, "passing": 0.1 }, { "opening": 0.001 }] }, "shape": "crushed", "volume": 0.59, "film": 0.004, "alignment": 0.35, "seed": 14 },
+                "parts": [{ "name": "marble", "kind": { "base": "botticino", "body": { "color": [0.32, 0.26, 0.215] }, "figure": { "color": [0.25, 0.195, 0.155] } }, "share": 1.0 }]
+            },
+            "air": { "base": "pinholes", "volume": 0.003 },
+            "exposure": { "cut": 0.06 }
+        },
+        "ochre_mosaic_mix": { "base": "red_mosaic_mix", "source": "The other ground of the same floor, 0.56 of its face stone", "matrix": { "body": { "color": [0.215, 0.13, 0.073] } }, "chips": { "packing": { "volume": 0.56, "seed": 15 } } },
         "rustic_mix": {
             "base": "cement_mix",
             "source": "NTMA, Terrazzo Specifications and Design Guide: crushed stone of 9.5 to 12.7 mm, 200 lb to a bag of cement, so 0.53 of the body. Rolled, with no more stone at the face stated. Colors and paste estimated",
@@ -308,10 +318,70 @@
         },
         "mixed_palladiana": { "base": "palladiana", "source": "The same floor in five marbles. Kinds and shares estimated", "mixes": [{ "name": "slabs", "base": "marble_slabs" }, { "name": "joints" }] },
         "marble_mosaic": {
-            "base": "mixed_palladiana",
-            "source": "Sawn offcuts of 35 to 100 mm set 5 to 30 mm apart, measured on Poly Haven Marble Mosaic Tiles, CC0. Colors estimated",
-            "panels": { "size": [0.067, 0.045], "joint": [0.017, 0.017], "edge": { "corner": 0.001 } },
-            "mixes": [{ "name": "slabs" }, { "name": "joints", "base": "mosaic_mix" }]
+            "base": "terrazzo_tile",
+            "synonyms": ["marble agglomerate tile", "checkered terrazzo tile"],
+            "source": "Poly Haven Marble Mosaic Tiles, CC0: tiles 0.25 m apart in two grounds that take turns, no stone running past its tile. Width of the joint, thickness and lippage estimated",
+            "panels": { "bond": "checker", "size": [0.249, 0.249], "joint": [0.001, 0.001] },
+            "mixes": [
+                { "name": "red", "base": "red_mosaic_mix", "kind": "dark" },
+                { "name": "ochre", "base": "ochre_mosaic_mix" }
+            ]
+        },
+        "stone_tesserae": {
+            "synonyms": ["opus tessellatum", "opus vermiculatum", "Roman mosaic"],
+            "source": "Cleveland Museum of Art 1969.113, CC0: cubes 11.6 mm apart in joints of about 1.1, rows that follow a dark outline and run on beside it. Fruits, their places and the number of rows in each color are a choice. No card stands in the picture, so the colors of the stones are estimates",
+            "panels": {
+                "base": "fan_tesserae",
+                "bond": { "base": "running", "divisions": { "stretchers": { "stray": [0.5, 0, 0], "scatter": [0.12, 0, 0] }, "lapped": { "stray": [0.5, 0, 0], "scatter": [0.12, 0, 0] } } },
+                "tolerance": { "size": [0.0012, 0.0008], "drift": 0.0015, "span": 0.15 },
+                "size": [0.0105, 0.0105],
+                "joint": [0.0011, 0.0011],
+                "depth": 0.001,
+                "zones": [
+                    {
+                        "name": "fruit",
+                        "curve": [
+                            { "place": [0.0, 0.5], "bulge": -1.0 },
+                            { "place": [0.0, -0.5], "bulge": -1.0 }
+                        ],
+                        "closed": 1,
+                        "rings": [{ "kind": "flesh" }, { "kind": "flesh" }, { "kind": "outline" }, { "kind": "stretcher" }, { "kind": "stretcher" }],
+                        "span": 0.035,
+                        "place": [0.15, -0.45],
+                        "step": [0.3, 0.3],
+                        "columns": 2,
+                        "rows": 2
+                    },
+                    {
+                        "name": "fruit_between",
+                        "curve": [
+                            { "place": [0.0, 0.5], "bulge": -1.0 },
+                            { "place": [0.0, -0.5], "bulge": -1.0 }
+                        ],
+                        "closed": 1,
+                        "rings": [{ "kind": "flesh" }, { "kind": "flesh" }, { "kind": "outline" }, { "kind": "stretcher" }, { "kind": "stretcher" }],
+                        "span": 0.035,
+                        "place": [0.3, -0.6],
+                        "step": [0.3, 0.3],
+                        "columns": 2,
+                        "rows": 2
+                    }
+                ],
+                "seed": 19
+            },
+            "mixes": [
+                { "name": "outline", "kind": "outline", "chips": { "parts": [{ "name": "black", "kind": { "base": "limestone", "body": { "color": [0.045, 0.043, 0.04] }, "figure": { "color": [0.09, 0.084, 0.075] } }, "share": 1.0 }] } },
+                { "name": "flesh", "kind": "flesh", "chips": { "parts": [{ "name": "red", "kind": { "base": "limestone", "body": { "color": [0.19, 0.1, 0.055] }, "figure": { "color": [0.25, 0.14, 0.08] } }, "share": 1.0 }] } },
+                {
+                    "name": "ground",
+                    "chips": {
+                        "parts": [
+                            { "name": "cream", "kind": { "base": "botticino", "body": { "color": [0.6, 0.46, 0.31] }, "figure": { "color": [0.48, 0.35, 0.225] } }, "share": 0.8 },
+                            { "name": "grey", "kind": { "base": "botticino", "body": { "color": [0.47, 0.39, 0.28] }, "figure": { "color": [0.36, 0.29, 0.2] } }, "share": 0.2 }
+                        ]
+                    }
+                }
+            ]
         },
         "rustic_terrazzo": { "base": "standard", "source": "NTMA, Terrazzo Specifications and Design Guide: rolled, then hosed or retarded and not ground", "panels": { "size": [1.7936, 1.7936], "joint": [0.0064, 0.0064] }, "mixes": [{ "name": "floor", "base": "rustic_mix" }] },
         "resin": { "base": "standard", "source": "NTMA, Terrazzo Specifications and Design Guide: heavy top brass strips of 3.2 mm. Panel size estimated", "panels": { "size": [0.6218, 0.6218], "joint": [0.0032, 0.0032] }, "mixes": [{ "name": "floor", "base": "black_resin_mix" }], "strips": ["brass"] },
@@ -403,10 +473,24 @@
         "basalt_breccia_floor": { "source": "NTMA, Terrazzo Specifications and Design Guide, honed to 400 grit", "stages": [{ "stage": "material_terrazzo", "base": "basalt_breccia" }, { "chain": "venetian_ground_and_grouted" }, { "stage": "material_abrasion", "base": "terrazzo_honed" }] },
         "palladiana_floor": { "source": "NTMA, Terrazzo Specifications and Design Guide, polished", "stages": [{ "stage": "material_terrazzo", "base": "palladiana" }, { "chain": "terrazzo_ground_and_grouted" }, { "stage": "material_abrasion", "base": "terrazzo_polished" }] },
         "marble_mosaic_floor": {
-            "source": "Honed at the works. Passes estimated",
+            "width": 1.0,
+            "source": "Honed at the works, then set and grouted. Passes estimated",
+            "synonyms": ["checkered marble floor", "floor of marble offcuts"],
             "stages": [
                 { "stage": "material_terrazzo", "base": "marble_mosaic" },
-                { "stage": "material_abrasion", "base": "terrazzo_honed" }
+                { "stage": "material_abrasion", "base": "terrazzo_honed" },
+                { "stage": "material_pointing", "base": "grey_grout" }
+            ]
+        },
+        "tessellated_floor": {
+            "width": 0.6,
+            "source": "Ground flat where it lay and walked on since. Passes, years and the tone of the lime are estimates",
+            "synonyms": ["Roman mosaic floor", "Byzantine mosaic floor", "opus tessellatum floor", "stone mosaic"],
+            "stages": [
+                { "stage": "material_terrazzo", "base": "stone_tesserae" },
+                { "stage": "material_abrasion", "base": "terrazzo_honed" },
+                { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.36, 0.27, 0.18] } } }, "joint": { "recess": 0.0006, "splay": 0.0 }, "missing": 0.06, "cavity": 0.002, "smear": 0.0 },
+                { "stage": "material_abrasion", "base": "trodden", "years": 200.0 }
             ]
         },
         "rustic_terrazzo_walk": {

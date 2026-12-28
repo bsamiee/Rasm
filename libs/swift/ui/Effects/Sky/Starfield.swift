@@ -1,10 +1,10 @@
 public import CoreGraphics
-internal import EffectsLayout
+public import EffectsLayout
 internal import Encoding
 public import Interface
 internal import MemberwiseInit
 public import Rendering
-public import ShadingLayout
+internal import ShadingLayout
 public import SwiftUI
 internal import simd
 

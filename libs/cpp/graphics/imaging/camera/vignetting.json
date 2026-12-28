@@ -1,0 +1,16 @@
+{
+    "imaging_vignette": {
+        "darkened": { "title": "Darkened corners", "source": "Chosen, the one a grade starts from", "synonyms": ["edge burn"], "opacity": 0.45, "strength": 2.2, "window": [1.0, 1.0] },
+        "wide_lens": { "title": "Lens of 24 mm", "source": "Computed. The fourth power of the cosine for 24 mm on a frame of 24 by 36 mm, which takes 1.7 stops at a corner", "opacity": 1.0, "strength": 1.0, "window": [0.901, 0.901] },
+        "normal_lens": { "title": "Lens of 50 mm", "source": "Computed. The same law for 50 mm, half a stop at a corner", "base": "wide_lens", "window": [0.433, 0.433] },
+        "view_camera": {
+            "title": "View camera with its front raised",
+            "source": "Computed. The same law for 150 mm over a sheet of 4 by 5 inches, the lens raised by a quarter of its height. The far corners lose a stop of light and the near ones half of one",
+            "synonyms": ["rising front", "shift"],
+            "base": "wide_lens",
+            "window": [0.543, 0.543],
+            "center": [0.0, 0.25]
+        },
+        "wide_open": { "title": "Fast lens wide open", "source": "Estimated. A lens of 85 mm whose barrel covers part of the opening toward the corners", "synonyms": ["cat eyes", "mechanical vignetting"], "base": "wide_lens", "window": [0.255, 0.255], "lens": { "pupil": { "barrel": 0.6, "barrel_radius": 1.1 } } }
+    }
+}

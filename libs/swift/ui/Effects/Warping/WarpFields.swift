@@ -52,13 +52,6 @@ extension Warp {
     }
 
     @DefaultedCodable @MemberwiseInit(.public) public struct Brush: WarpStep {
-        private struct Laid: UnkeptEffect, WarpStep {
-            let offsets: FieldPicture
-            let share: Varying
-
-            func maps(in frame: EffectFrame) -> [WarpMap] { [WarpMap(.picture(offsets), reading: .offsets, sampling: .cubic, in: frame)] }
-        }
-
         private static let mostTraced = 20
 
         public var strokes: [Warp_stroke] = []
@@ -66,16 +59,17 @@ extension Warp {
 
         public func maps(in frame: EffectFrame) -> [WarpMap] { strokes.isEmpty ? [] : [WarpMap(strokes)] }
 
-        public func laid(over source: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) -> any WarpStep {
+        public func laid(after _: Warp, over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> any WarpStep {
             switch strokes.count {
             case ...Self.mostTraced: return self
             default:
-                let picture = SIMD2(source.width, source.height)
+                let picture = frame.pixels
                 let shape = SIMD2<Float>(picture)
                 let detail = min(shape.min(), exp2(log2(strokes.detail(over: picture)).rounded(.up)))
                 let size = SIMD2<Int>((shape * detail / shape.min()).rounded(.up))
-                let planes = try session.resources(of: Self.self, for: (size.x, size.y), in: graph) { allocator throws(RenderingError) in try StrokePlanes(size, from: allocator) }
-                return Laid(offsets: .texture(try planes.laid(strokes, over: picture, into: &graph)), share: share)
+                let planes = try textures.session.resources(of: Self.self, for: (size.x, size.y), in: graph) { allocator throws(RenderingError) in try StrokePlanes(size, from: allocator) }
+                let offsets = FieldPicture.texture(try planes.laid(strokes, over: picture, into: &graph))
+                return Laid(map: WarpMap(.picture(offsets), reading: .offsets, farthest: strokes.farthest(over: picture), sampling: .cubic, in: frame), share: share)
             }
         }
     }
@@ -256,13 +250,12 @@ extension Warp {
             let amount = axes * Float(frame.points(strength))
             let rise = amount * Float(texel) / (side * side)
             let farthest = (simd_abs(amount) + 2 * Float(texel)) / side
-            func gain(_ ways: SIMD2<Float>) -> metal_packed_float4x4 { .init(rows: (SIMD4(ways.x, 0, 0, 0), SIMD4(0, ways.y, 0, 0), .zero, SIMD4(0, 0, 0, 1))) }
             return switch source {
             case .places(let plane, let isUpward): plane.isWhole ? [WarpMap(plane, reading: .places, gain: isUpward ? warp_gain_exchanged : .identity, in: frame)] : []
             case _ where !texel.isNormal || texel <= 0 || amount == .zero || !amount.x.isFinite || !amount.y.isFinite: []
-            case .light: [WarpMap(.light(texel: texel), reading: .slopes, gain: gain(rise), farthest: farthest, in: frame)]
-            case .field(let followed): [WarpMap(.field(followed, texel: texel), reading: .slopes, gain: gain(rise), farthest: farthest, in: frame)]
-            case .offsets(let plane): plane.isWhole ? [WarpMap(plane, reading: .offsets, gain: gain(amount / side), farthest: farthest, in: frame)] : []
+            case .light: [WarpMap(.light(texel: texel), reading: .slopes, gain: .moving(by: rise), farthest: farthest, in: frame)]
+            case .field(let followed): [WarpMap(.field(followed, texel: texel), reading: .slopes, gain: .moving(by: rise), farthest: farthest, in: frame)]
+            case .offsets(let plane): plane.isWhole ? [WarpMap(plane, reading: .offsets, gain: .moving(by: amount / side), farthest: farthest, in: frame)] : []
             }
         }
     }

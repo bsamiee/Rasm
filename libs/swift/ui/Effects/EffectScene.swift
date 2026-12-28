@@ -28,6 +28,8 @@ internal import simd
         public var gain: SIMD3<Float> = .one
     }
 
+    private enum Surveyed { case light }
+
     public var eye: Eye = .photograph()
     public var depth: FieldPicture? = nil
     public var whole: Whole? = nil
@@ -39,27 +41,51 @@ internal import simd
 extension EffectScene {
     internal var drivers: EffectDriver { [depth, whole?.light, whole?.depth, surroundings?.radiance].compactMap(\.self).drivers }
 
-    internal func views(of picture: any MTLTexture) throws(RenderingError) -> (seen: shading_camera_view, whole: shading_camera_view) {
-        let size = SIMD2(Double(picture.width), Double(picture.height))
-        switch whole?.part {
-        case nil: return (try eye.view(width: picture.width, height: picture.height), shading_camera_view())
-        case let part?:
-            let whole = size / SIMD2(Double(part.width), Double(part.height))
+    internal var readsContent: Bool { [depth, whole?.light, whole?.depth, surroundings?.radiance].contains { picture in picture?.source == .content } }
+
+    internal func reads(in frame: EffectFrame) -> (depth: Bool, whole: Bool, wholeDepth: Bool, surroundings: Bool) {
+        (depth: depth != nil, whole: whole != nil || frame.held != nil, wholeDepth: wholeDepth(in: frame) != nil, surroundings: surroundings != nil)
+    }
+
+    private func wholeDepth(in frame: EffectFrame) -> FieldPicture? { whole == nil && frame.held != nil ? depth : whole?.depth }
+
+    internal func views(of size: SIMD2<Int>, in frame: EffectFrame) throws(RenderingError) -> (seen: shading_camera_view, whole: shading_camera_view) {
+        let part = frame.part
+        switch (whole?.part, part) {
+        case (nil, nil): return (try eye.view(width: size.x, height: size.y), shading_camera_view())
+        case (let share, _):
+            let share = share ?? CGRect(x: 0, y: 0, width: 1, height: 1)
+            let tile = part.map { part in SIMD2(Double(part.whole.x), Double(part.whole.y)) } ?? SIMD2<Double>(size)
+            let first = part.map { part in SIMD2(Double(part.origin.x), Double(part.origin.y)) } ?? .zero
+            let whole = tile / SIMD2(Double(share.width), Double(share.height))
             try RenderingError.require(whole.min() > 0 && whole.max() <= Double(Int32.max), .parameters)
-            let corner = SIMD2(Double(part.minX), Double(part.minY)) * whole
+            let corner = SIMD2(Double(share.minX), Double(share.minY)) * whole + first
             let view = try eye.view(width: Int(whole.x.rounded()), height: Int(whole.y.rounded()))
-            let seen = shading_camera_part(view, SIMD4(lowHalf: SIMD2<Float>(corner), highHalf: SIMD2<Float>(size)), UInt32(picture.width), UInt32(picture.height))
+            let seen = shading_camera_part(view, SIMD4(lowHalf: SIMD2<Float>(corner), highHalf: SIMD2<Float>(size)), UInt32(clamping: size.x), UInt32(clamping: size.y))
             return (seen, view)
         }
     }
 
+    private func surveyed(
+        _ light: (any MTLTexture)?, of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph
+    ) throws(RenderingError) -> (any MTLTexture)? {
+        switch (whole, light, frame.survey) {
+        case (nil, let light?, let survey?):
+            let kept = try textures.standing(Self.self, [Surveyed.light: .rgba16Float], size: survey.small, in: graph)[.light]
+            try graph.encode(survey.isTaken ? kept.map { kept throws(RenderingError) in try ImagePresentation.copy(light, into: kept) } ?? [] : [])
+            return survey.isTaken ? nil : kept
+        case (.some, _, _), (_, nil, _), (_, _, nil): return nil
+        }
+    }
+
     internal func pictures(
-        over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph
+        beside light: (any MTLTexture)? = nil, over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph
     ) throws(RenderingError) -> (depth: (any MTLTexture)?, whole: (any MTLTexture)?, wholeDepth: (any MTLTexture)?, surroundings: (any MTLTexture)?) {
-        (
+        let kept = try surveyed(light, of: textures, in: frame, into: &graph)
+        return (
             depth: try graph.texture(laying: depth?.holding(.data), over: textures, in: frame),
-            whole: try textures.leveled(graph.texture(of: whole?.light, over: textures, in: frame), into: &graph),
-            wholeDepth: try graph.texture(of: whole?.depth?.holding(.data), over: textures, in: frame), surroundings: try graph.texture(of: surroundings?.radiance, over: textures, in: frame)
+            whole: try textures.leveled(graph.texture(of: whole?.light, over: textures, in: frame) ?? kept, into: &graph),
+            wholeDepth: try graph.texture(of: wholeDepth(in: frame)?.holding(.data), over: textures, in: frame), surroundings: try graph.texture(of: surroundings?.radiance, over: textures, in: frame)
         )
     }
 

@@ -437,7 +437,7 @@ auto draw_stroke(const Draw_pass& target, const Trace& trace, const Resolved_sty
                     const simd_float4 from = prior.color;
                     return before + 0.5F * (position - prior.position) * (from + color);
                 };
-                held.push_back(vector_ramp_stop{.color = color, .before = held.empty() ? simd_float4{} : since(held.back()), .position = position});
+                held.push_back(vector_ramp_stop{.color = color, .before = held.empty() ? simd_float4{} : since(held.back()), .slope = {}, .position = position, .power = 1.0F});
                 return held;
             });
         const auto bind_patterns = [&] {

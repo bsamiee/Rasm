@@ -139,7 +139,7 @@ auto draw(Plan& plan, const effect_sprites& drawing, const scheduling_request& r
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto drawable(const effect_sprites& drawing, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
-    return every(within_limits(drawing, drawing.tiles, drawing.rounds, drawing.support),
+    return every(within_limits(drawing, drawing.tiles, drawing.rounds, drawing.support, drawing.bokeh.clipping, drawing.flash.share, drawing.flash.moment, drawing.flash.decay),
         within("capacity", static_cast<double>(drawing.capacity) * drawing.tiles, 0.0, std::numeric_limits<std::uint32_t>::max()),
         sized(request));
 }

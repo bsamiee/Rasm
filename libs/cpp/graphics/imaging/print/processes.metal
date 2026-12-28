@@ -352,6 +352,9 @@ inline auto marks_edge(const Plate_marks marks, const float2 half_trim, const fl
     metal::texture2d_array<float, metal::access::sample> labels [[texture(5)]],
     metal::array<metal::texture2d<float, metal::access::read>, screen_tile_fields> stripes [[texture(6)]],
     metal::array<metal::texture2d<float, metal::access::read>, screen_tile_fields> waves [[texture(14)]],
+    metal::array<metal::texture2d<float, metal::access::read>, screen_tile_fields> swells [[texture(22)]],
+    metal::array<metal::texture2d<float, metal::access::read>, screen_tile_fields> swell_waves [[texture(30)]],
+    metal::texture2d<float, metal::access::read> mark [[texture(38)]],
     const device Print_process& process [[buffer(0)]],
     constant Plate_setter& setter [[buffer(2)]]) {
     constexpr metal::sampler nearest(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::nearest);
@@ -370,10 +373,8 @@ inline auto marks_edge(const Plate_marks marks, const float2 half_trim, const fl
 
     const auto screened = [&](const float2 point, const auto tone) {
         const float2 within = point - float2(process.place);
-        const Screen_bend bend = screen_bend(bends, size, within);
-        return exposed_edge(
-                   plate, thresholds, index, tone, point, pitch, chance, {bend.shift, bend.rates, screen_rows(plate.screen, stripes, waves, size, within)}, process.separation.gain_compensation)
-               < 0.0F;
+        const Screen_bend bend = followed_bend(plate.screen, screen_bend(bends, size, within), stripes, waves, swells, swell_waves, size, within);
+        return exposed_edge(plate, thresholds, mark, index, tone, point, pitch, chance, bend, process.separation.gain_compensation) < 0.0F;
     };
     const auto pictured = [&](const float2 point) {
         const float2 uv = picture_place(process, point);

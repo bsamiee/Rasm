@@ -1,7 +1,7 @@
 #pragma once
 
-#include "chipping.h"
 #include "embossing.h"
+#include "graphics/materials/breakage/chipping.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"

@@ -86,8 +86,8 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_bloom {
 
 [[gnu::always_inline]] inline auto material_compound::operator()(const Surface_state held) const -> Surface_state {
     const auto face = hazed(with<&metal_surface_properties::diffuse_roughness>(body.pigmented(pigments).surface(held.surface), diffuse_roughness), haze, haze_spread);
-    const Surface_state plain = held.with<&Surface_state::surface, &Surface_state::color_ior, &Surface_state::conductor, &Surface_state::hardness>(
-        face, pigments.count > 0U ? body.index() : 1.0F, Band_spectrum(), body.resistance(held.hardness));
+    const Surface_state plain = held.with<&Surface_state::surface, &Surface_state::color_ior, &Surface_state::soaked, &Surface_state::conductor, &Surface_state::hardness>(
+        face, pigments.count > 0U ? body.index() : 1.0F, shading::Soaked_face{}, Band_spectrum(), body.resistance(held.hardness));
     const auto flaked = [&] {
         const Surface_state laden = flakes.over(plain, held.stock, 1.0F);
         return laden.with<&Surface_state::surface>(

@@ -34,6 +34,7 @@ CONSTANT uint32_t volume_most_crossed = effect_volume_most_filled + 8U;
 CONSTANT uint32_t volume_stored_grids = effect_volume_most_grids + 2U * effect_volume_most_filled;
 CONSTANT uint32_t volume_levels = 4U;
 CONSTANT uint32_t volume_level_cells = 8U;
+CONSTANT uint32_t volume_steam_steps = 32U;
 
 struct Volume_box {
     packed_float3 corner;
@@ -84,6 +85,7 @@ struct Volume_matter {
     packed_float3 emission;
     metal_phase_parameters phase;
     Volume_places places;
+    float condensed MEANING("Drops in kg/m3 by the root of the share of moist gas, in even steps")[volume_steam_steps + 1U];
     effect_volume stated;
 #ifdef __METAL_VERSION__
     auto flaming() const -> bool { return stated.form == effect_volume_form_flame; }
@@ -110,6 +112,7 @@ struct Volume_fire {
 
 struct Volume_frame {
     effect_volume_view view;
+    shading_camera_view seen MEANING("Camera of the picture whose surfaces cut shafts, this one or the whole it is a tile of");
     uint32_t volumes;
     uint32_t lamps;
     uint32_t masks;
@@ -119,8 +122,8 @@ struct Volume_frame {
     packed_float3 sun;
 };
 
-static_assert(sizeof(Volume_box) == 48U && sizeof(Volume_matter) == sizeof(effect_volume) + 304U && alignof(Volume_matter) == 8U);
-static_assert(sizeof(Volume_emitter) == 32U && sizeof(Volume_fire) == 120U && sizeof(Volume_frame) == 344U);
+static_assert(sizeof(Volume_box) == 48U && sizeof(Volume_matter) == sizeof(effect_volume) + 440U && alignof(Volume_matter) == 8U);
+static_assert(sizeof(Volume_emitter) == 32U && sizeof(Volume_fire) == 120U && sizeof(Volume_frame) == 504U);
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
@@ -166,11 +169,11 @@ struct Volume_spans {
         };
 
         const Between around = over(Between{float2(-INFINITY, 0.0F), float2(INFINITY, 0.0F)}, [&](const shading::Ray_interval span, const Between before) {
-            return unrolled<0, 2>(before, [&](const int end, const Between held) {
+            return unrolled<0, 2>(before, [&](const int end, const Between bounds) {
                 const float edge = end == 0 ? span.first : span.last;
                 const float2 met(edge, reached(edge));
                 const bool passed = met.y <= shared;
-                return Between{passed && edge > held.below.x ? met : held.below, !passed && edge < held.above.x ? met : held.above};
+                return Between{passed && edge > bounds.below.x ? met : bounds.below, !passed && edge < bounds.above.x ? met : bounds.above};
             });
         });
         const float2 step = around.above - around.below;
@@ -297,7 +300,13 @@ struct Volumes {
     }
 
     auto given(const device Volume_matter& held, const float3 point) const -> float {
-        return held.stated.density.picture.slot != 0U ? metal::max(value(held.density, held.stated.density, point), 0.0F) : 1.0F;
+        const float level = held.stated.density.picture.slot != 0U ? metal::max(value(held.density, held.stated.density, point), 0.0F) : 1.0F;
+        const auto condensed = [&] {
+            const float place = metal::sqrt(metal::saturate(level / held.stated.vapor.undiluted)) * float(volume_steam_steps);
+            const uint step = metal::min(uint(place), volume_steam_steps - 1U);
+            return metal::mix(held.condensed[step], held.condensed[step + 1U], place - float(step));
+        };
+        return held.stated.vapor.temperature > 0.0F ? condensed() : level;
     }
 
     MEANING("Density with billows on the surface of what light does not pass, which rises within the depth of their edge to what stands behind it") auto billowing(

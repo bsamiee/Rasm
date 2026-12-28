@@ -42,6 +42,7 @@ using scheduling::buffer;
 using scheduling::constant;
 using scheduling::each_row;
 using scheduling::every;
+using scheduling::greatest_finite;
 using scheduling::includes;
 using scheduling::least_normal;
 using scheduling::Plan;
@@ -220,7 +221,10 @@ auto supplied(const simulation_fluid_scene& scene) -> std::expected<void, schedu
         within("scene.bodies", scene.bodies.count, 0U, +simulation_most_bodies))
         .and_then([&] {
             return each_row(sources_of(scene), [](const simulation_fluid_source& source, std::uint32_t row) static {
-                return within("scene.sources.supply", source.supply, +simulation_supply_toward, +simulation_supply_total, row);
+                return every(within("scene.sources.supply", source.supply, +simulation_supply_toward, +simulation_supply_total, row),
+                    within("scene.sources.mouth.rim", source.mouth.rim, 0.0, greatest_finite, row),
+                    within("scene.sources.mouth.unsteadiness", source.mouth.unsteadiness, 0.0, 1.0, row),
+                    within("scene.sources.mouth.eddy", source.mouth.eddy, 0.0, greatest_finite, row));
             });
         })
         .and_then([&] {

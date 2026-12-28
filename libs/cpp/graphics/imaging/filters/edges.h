@@ -120,6 +120,8 @@ typedef struct SUBJECT(pattern) imaging_coherent_lines {
     metal_grid_origin whole SUPPLIED("Pixels of the whole picture where this one is a part of it, 0 where it is all of it. A part takes the form of the whole, gathered from a copy of any size");
 } imaging_coherent_lines;
 
+typedef enum __attribute__((enum_extensibility(closed))) imaging_edge_matte_role : uint32_t { imaging_edge_matte_role_picture, imaging_edge_matte_role_matte } imaging_edge_matte_role;
+
 typedef struct Edge_matte {
     Threshold_matte matte MEANING("Slope of light at which a texel counts as an edge, where 1 is black to white within the reach, and its two colors");
     float reach PARAMETER(parameter_unit_pixel, 0.0F, __FLT_MAX__, "Width each way over which the slope is measured, 0 for none") USUAL(0.0F, 8.0F);
@@ -127,9 +129,11 @@ typedef struct Edge_matte {
 
 // --- [SHARPNESS]
 
+typedef enum __attribute__((enum_extensibility(closed))) imaging_sharpening_role : uint32_t { imaging_sharpening_role_picture, imaging_sharpening_role_sharp } imaging_sharpening_role;
+
 typedef struct Adaptive_sharpen_parameters {
     Light_weights light MEANING("Shares of the channels in the light whose contrast sets the gain");
-    float amount PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Contrast added where the neighbors differ little, 0 for none") USUAL(0.0F, 1.0F);
+    float amount PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Contrast added where the neighbors differ little, 0 for none") USUAL(0.0F, 2.0F);
     float radius PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Pixels to the neighbors compared") USUAL(0.5F, 3.0F);
     float onset PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Contrast at which the gain starts to fall") USUAL(0.0F, 1.0F);
     float ceiling PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Contrast that stays as it is") USUAL(0.0F, 1.0F);
@@ -182,6 +186,12 @@ typedef struct imaging_contours {
 
 [[gnu::nothrow]] MEANING("Passes that draw lines along the marks of pictures, over a picture or a paper") RECORD(imaging_contour_role) size_t
     imaging_contours_plan(const imaging_contours* _Nonnull contours, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Pass that marks where the light of a picture changes fast") size_t imaging_edge_matte_plan(
+    const Edge_matte* _Nonnull edge, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Pass that raises the contrast of fine detail, least where it is strong already") size_t imaging_sharpening_plan(
+    const Adaptive_sharpen_parameters* _Nonnull sharpening, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }

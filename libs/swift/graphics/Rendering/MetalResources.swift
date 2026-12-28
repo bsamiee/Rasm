@@ -1,3 +1,4 @@
+internal import Containers
 internal import Foundation
 package import IOSurface
 @unsafe @preconcurrency public import Metal
@@ -5,22 +6,15 @@ internal import Synchronization
 
 // --- [COMPILERS] -----------------------------------------------------------------------
 
-private let compilers = Mutex<[ObjectIdentifier: any MTL4Compiler]>([:])
+private let compilers = Mutex(BoundedCache<ObjectIdentifier, any MTL4Compiler>())
 
 extension MTLDevice {
     func sharedCompiler() throws(RenderingError) -> any MTL4Compiler {
-        try compilers.withLock { compilers throws(RenderingError) in
-            let key = ObjectIdentifier(self)
-            switch compilers[key] {
-            case let compiler?: return compiler
-            case nil:
-                let descriptor = MTL4CompilerDescriptor()
-                descriptor.label = "Rendering.Compiler"
-                let refusal: (NSError) -> RenderingError = { error in .creationFailed(.compiler, error) }
-                let compiler = try RenderingError.bridging(as: refusal) { try makeCompiler(descriptor: descriptor) }
-                compilers[key] = compiler
-                return compiler
-            }
+        try compilers.value(forKey: ObjectIdentifier(self)) { () throws(RenderingError) in
+            let descriptor = MTL4CompilerDescriptor()
+            descriptor.label = "Rendering.Compiler"
+            let refusal: (NSError) -> RenderingError = { error in .creationFailed(.compiler, error) }
+            return try RenderingError.bridging(as: refusal) { try makeCompiler(descriptor: descriptor) }
         }
     }
 }
@@ -33,23 +27,16 @@ private struct DepthKey: Hashable {
     let writes: Bool
 }
 
-private let depthStates = Mutex<[DepthKey: any MTLDepthStencilState]>([:])
+private let depthStates = Mutex(BoundedCache<DepthKey, any MTLDepthStencilState>())
 
 extension MTLDevice {
     package func depthStencilState(_ compare: MTLCompareFunction, writes: Bool = false) throws(RenderingError) -> any MTLDepthStencilState {
-        try depthStates.withLock { states throws(RenderingError) in
-            let key = DepthKey(device: ObjectIdentifier(self), compare: compare, writes: writes)
-            switch states[key] {
-            case let state?: return state
-            case nil:
-                let descriptor = MTLDepthStencilDescriptor()
-                (descriptor.depthCompareFunction, descriptor.isDepthWriteEnabled) = (compare, writes)
-                switch makeDepthStencilState(descriptor: descriptor) {
-                case let state?:
-                    states[key] = state
-                    return state
-                case nil: throw .unavailable(.depthStencilState)
-                }
+        try depthStates.value(forKey: DepthKey(device: ObjectIdentifier(self), compare: compare, writes: writes)) { () throws(RenderingError) in
+            let descriptor = MTLDepthStencilDescriptor()
+            (descriptor.depthCompareFunction, descriptor.isDepthWriteEnabled) = (compare, writes)
+            return switch makeDepthStencilState(descriptor: descriptor) {
+            case let state?: state
+            case nil: throw .unavailable(.depthStencilState)
             }
         }
     }

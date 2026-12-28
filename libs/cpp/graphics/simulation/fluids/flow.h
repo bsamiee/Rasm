@@ -26,6 +26,18 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_measure : ui
 
 enum { simulation_measure_count = simulation_measure_uneven + 1 };
 
+typedef struct SUBJECT(motion) simulation_mouth {
+    float rim PARAMETER(parameter_unit_meter,
+        0.0F,
+        __FLT_MAX__,
+        "Width in from its outline over which the velocity rises from nothing, as walls hold a stream back. Half the width of the mouth gives the parabola of a slow "
+        "stream through a pipe, and 0 one velocity all across") USUAL(0.0F, 0.1F);
+    float unsteadiness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of the velocity over its mean, in eddies the stream carries out. 0.05 for a pipe and 0.2 and more past a grille or a bend")
+        USUAL(0.0F, 0.3F);
+    float eddy PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Distance along the stream from one such eddy to the next. 0 for the width of the mouth") USUAL(0.0F, 0.5F);
+    uint32_t seed SEED("Draw of the eddies");
+} simulation_mouth;
+
 typedef struct SUBJECT(motion) simulation_fluid_source {
     simulation_shape shape;
     simulation_matter matter MEANING("What the source gives");
@@ -36,6 +48,7 @@ typedef struct SUBJECT(motion) simulation_fluid_source {
     packed_float3 force PARAMETER(parameter_unit_newton_per_cubic_meter, -__FLT_MAX__, __FLT_MAX__, "Force on what lies inside");
     float expansion PARAMETER(parameter_unit_per_second, 0.0F, __FLT_MAX__, "Volume the source adds per volume and second");
     packed_float2 active PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "When the source starts and ends") LANES("start", "end");
+    simulation_mouth mouth MEANING("How the velocity differs over the shape and in time. All zeros push all of it alike");
 } simulation_fluid_source;
 
 typedef struct SUBJECT(motion) simulation_fluid_parameters {
@@ -55,7 +68,7 @@ typedef struct simulation_fluid_numbers {
     simulation_fuel fuel;
 } simulation_fluid_numbers;
 
-static_assert(sizeof(simulation_fluid_source) == 148U && alignof(simulation_fluid_source) == 4U);
+static_assert(sizeof(simulation_mouth) == 16U && sizeof(simulation_fluid_source) == 164U && alignof(simulation_fluid_source) == 4U);
 static_assert(__builtin_offsetof(simulation_fluid_source, rates) == 84U && __builtin_offsetof(simulation_fluid_source, push) == 120U && __builtin_offsetof(simulation_fluid_source, active) == 140U);
 static_assert(sizeof(simulation_fluid_parameters) == 68U && alignof(simulation_fluid_parameters) == 4U && __builtin_offsetof(simulation_fluid_parameters, viscosity) == 52U);
 

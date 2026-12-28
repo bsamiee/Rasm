@@ -40,35 +40,42 @@ static inline auto sky_view(const float2 slope, const uint slices, const Horizon
     return present(sky) ? float4(safe_normalize(sky.xyz), metal::saturate(sky.w)) : float4(0.0F, 0.0F, 1.0F, 1.0F);
 }
 
-template <typename Sampled>
-static inline auto horizon_slope(const Sampled sampled, const float2 texel_size, const Relief_sky_view settings, const float height, const float2 along, const float tangent) -> float {
+MEANING("Steepest rise along a way, met at whole steps and then closer and closer around the steepest of them until a pixel parts two samples. The way gives the distance of a step in pixels, then "
+        "the octaves of pixels up to the next") template <uint Most, typename Way, typename Rise>
+static inline auto steepest_rise(const Steps<Most> steps, const float least, const Way way, const Rise rise) -> float {
     struct Horizon {
         float slope;
-        float octave;
+        float step;
+        float octaves;
     };
 
+    const float last = float(metal::max(steps.count, 1U) - 1U);
+    const auto steeper = [&](const Horizon held, const float step, const float halvings) {
+        const float2 place = way(step);
+        const float slope = rise(place.x, metal::max(0.0F, place.y - halvings));
+        return slope > held.slope ? Horizon{slope, step, place.y} : held;
+    };
+    const Horizon found = fold(steps, Horizon{least, 0.0F, -INFINITY}, [&](const uint step, const Horizon held) { return steeper(held, float(step), 0.0F); });
+    return fold(Steps<FLT_MANT_DIG>(metal::ceil(found.octaves)), found, [&](const uint index, const Horizon held) {
+        const float halvings = float(index + 1U);
+        const float aside = 0.5F * metal::fast::exp2(-halvings);
+        const Horizon nearer = steeper(held, metal::max(held.step - aside, 0.0F), halvings);
+        return steeper(nearer, metal::min(held.step + aside, last), halvings);
+    }).slope;
+}
+
+template <typename Sampled>
+static inline auto horizon_slope(const Sampled sampled, const float2 texel_size, const Relief_sky_view settings, const float height, const float2 along, const float tangent) -> float {
     const float2 direction = safe_div(along, texel_size);
     const float density = metal::length(direction);
     const float2 ray = safe_div(direction, float2(density));
     const float reach = metal::min(settings.radius * density, float(relief_side));
     const uint samples = settings.steps > 0U ? metal::max(settings.steps, 2U) : uint(relief_directions);
     const Steps<relief_steps> steps(reach >= 1.0F ? samples : 0U);
-    const float farthest = metal::log2(metal::max(reach, 1.0F));
-    const float pace = farthest / float(metal::max(steps.count, 2U) - 1U);
+    const float pace = metal::log2(metal::max(reach, 1.0F)) / float(metal::max(steps.count, 2U) - 1U);
     const float breadth = metal::log2(metal::max(M_LN2_F * pace, FLT_MIN));
-    const auto steeper = [&](const Horizon held, const float octave, const float halvings) {
-        const float distance = metal::fast::exp2(octave);
-        const float rise = sampled(distance * ray, metal::max(0.0F, octave + breadth - halvings)) - height;
-        const float slope = rise * density / distance;
-        return slope > held.slope ? Horizon{slope, octave} : held;
-    };
-    const Horizon found = fold(steps, Horizon{tangent, -INFINITY}, [&](const uint step, const Horizon held) { return steeper(held, float(step) * pace, 0.0F); });
-    return fold(Steps<FLT_MANT_DIG>(metal::ceil(found.octave + breadth)), found, [&](const uint step, const Horizon held) {
-        const float halvings = float(step + 1U);
-        const float aside = 0.5F * pace * metal::fast::exp2(-halvings);
-        const Horizon nearer = steeper(held, metal::max(held.octave - aside, 0.0F), halvings);
-        return steeper(nearer, metal::min(held.octave + aside, farthest), halvings);
-    }).slope;
+    const auto way = [&](const float step) { return float2(metal::fast::exp2(step * pace), metal::fma(step, pace, breadth)); };
+    return steepest_rise(steps, tangent, way, [&](const float distance, const float level) { return (sampled(distance * ray, level) - height) * density / distance; });
 }
 
 #endif

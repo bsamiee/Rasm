@@ -8,10 +8,12 @@
         "clean": { "source": "Settings chosen by eye", "motion": "picture", "drag": "clip", "partition": "quadtree", "correction": { "quality": 40, "color": "ratio420" }, "tolerance": 4.0, "smoothing": 0.04, "group": 48 },
         "packet_loss": {
             "base": "clean",
-            "source": "Settings chosen by eye",
+            "source": "MPEG-2, which smooths no edges, breaks along rows of macroblocks, 80 in one of 1,280 pixels, and sends a whole picture every 3 to 15 (NTIA, set-top boxes, its.ntia.gov/publications/download/ieee_10.pdf). Shares lost chosen by eye",
             "partition": "macroblock",
-            "damage": { "pictures": [0.004, 0.008], "blocks": [0.004, 0.008], "corrections": [0.002, 0.004], "vectors": 0.002, "heals": 0.02, "stray": 24.0, "drift": 0.05, "slice": 40 },
-            "correction": { "quality": 30, "color": "ratio420" }
+            "damage": { "pictures": [0.004, 0.008], "blocks": [0.004, 0.008], "corrections": [0.002, 0.004], "vectors": 0.002, "heals": 0.02, "stray": 24.0, "drift": 0.05, "slice": 80 },
+            "correction": { "quality": 30, "color": "ratio420" },
+            "smoothing": 0.0,
+            "group": 15
         },
         "stale_color": { "base": "clean", "source": "Settings chosen by eye", "damage": { "pictures": [0.0, 1.0], "blocks": [0.0, 1.0], "corrections": [0.0, 1.0] }, "smoothing": 0.0, "group": 0 },
         "datamosh": {

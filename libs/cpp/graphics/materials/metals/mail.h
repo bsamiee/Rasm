@@ -10,8 +10,8 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
-#include "graphics/materials/structure/interlacing.h"
-#include "graphics/materials/structure/tool_marks.h"
+#include "graphics/materials/fibers/interlacing.h"
+#include "graphics/materials/tooling/tool_marks.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
@@ -282,7 +282,7 @@ material_mail::taken_in(const Dual<2> down, const float2 spread) const -> Dual<2
 }
 
 inline auto material_mail::rows(const Dual<2> fallen, const float2 spread) const -> Dual<2> {
-    const Dual<2> down = closing > 0.0F ? taken_in(fallen, spread) : fallen;
+    const Dual<2> down = closing * float(links.count) > 0.0F ? taken_in(fallen, spread) : fallen;
     const float2 ends = metal::select(float2(opening), float2(1.0F), float2(opening) <= 0.0F);
     const float above = length - down.value;
     const float height = metal::max(above, 0.0F);

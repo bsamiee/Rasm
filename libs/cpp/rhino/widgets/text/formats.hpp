@@ -35,6 +35,8 @@ auto format_space(unsigned int viewport_serial) -> ON::active_space;
 
 auto formatting_of(std::optional<const CRhinoDoc&> document, ON::active_space space) -> Formatting;
 
+auto digit_of(wchar_t character) -> std::optional<int>;
+
 auto scale_of(const rhino_format& format) -> double;
 
 auto format(const Rows& rows, const rhino_format& format, double value, std::optional<const CRhinoDoc&> document, ON::active_space space = ON::model_space) -> ON_wString;

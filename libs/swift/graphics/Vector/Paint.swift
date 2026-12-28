@@ -10,7 +10,8 @@ public struct VectorPaint: Sendable {
     @MemberwiseInit(.public) public struct Gradient: Sendable {
         public var stops: [vector_stop]
         public var across: metal_wrap_mode_code = .clamp
-        public var interpolation: vector_interpolation = .oklab
+        public var mixing: shading_color_mixing = .oklab
+        public var smoothness: Float = 0
     }
 
     public enum Style: Sendable {
@@ -18,7 +19,7 @@ public struct VectorPaint: Sendable {
         case linear(Gradient)
         case radial(Gradient, focalPoint: SIMD2<Float> = .zero, focalRadius: Float = 0)
         case conic(Gradient, sweep: Float = 1)
-        case mesh(points: [vector_mesh_point], columns: Int, smoothness: Float = 0, interpolation: vector_interpolation = .oklab)
+        case mesh(points: [vector_mesh_point], columns: Int, smoothness: Float = 0, mixing: shading_color_mixing = .oklab)
         case image(any MTLTexture, across: metal_wrap_mode_code = .transparentBlack, down: metal_wrap_mode_code = .transparentBlack)
     }
 
@@ -65,7 +66,7 @@ public struct VectorPaint: Sendable {
         (record.frame, record.tint, record.sweep) = (frame, tint, 1)
         func ramp(_ gradient: Gradient, _ kind: vector_paint_kind) {
             (record.kind, record.first, record.count) = (kind, UInt32(tables.stops.count), UInt32(gradient.stops.count))
-            (record.across, record.interpolation) = (gradient.across, gradient.interpolation)
+            (record.across, record.mixing, record.smoothness) = (gradient.across, gradient.mixing, gradient.smoothness)
             tables.stops += gradient.stops
         }
         switch style {
@@ -77,9 +78,9 @@ public struct VectorPaint: Sendable {
         case .conic(let gradient, let sweep):
             ramp(gradient, .conic)
             record.sweep = min(max(sweep, 0x1p-20), 1)
-        case .mesh(let points, let columns, let smoothness, let interpolation):
-            (record.kind, record.first, record.count, record.columns) = (.mesh, UInt32(tables.meshPoints.count), UInt32(points.count), UInt32(clamping: columns))
-            (record.smoothness, record.interpolation) = (smoothness, interpolation)
+        case .mesh(let points, let columns, let smoothness, let mixing):
+            (record.kind, record.first, record.count, record.columns) = (.mesh, UInt32(tables.meshPoints.count), UInt32(points.count), UInt16(clamping: columns))
+            (record.smoothness, record.mixing) = (smoothness, mixing)
             tables.meshPoints += points
         case .image(_, let across, let down): (record.kind, record.across, record.down) = (.image, across, down)
         }

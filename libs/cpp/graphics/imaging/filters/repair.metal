@@ -16,6 +16,9 @@ constexpr constant float reduced_whole = reduced_axis * reduced_axis;
 constexpr constant float raised_share = 0.027F * reduced_whole;
 constexpr constant float kept_shares[]{0.7753F, 0.0312F};
 constexpr constant float whole = 0.99F;
+constexpr constant float grain_answers[]{0.012F, 0.30F, 0.75F, 0.365F};
+constexpr constant float grain_fall = 0.30F;
+constexpr constant float finest_drawn = 1.12F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -58,6 +61,44 @@ struct Place {
     float missed;
 };
 
+struct Grain {
+    metal::texture2d<float, metal::access::read> sizes;
+    Repair_grain_pass pass;
+
+    auto laid(const float3 light, const uint2 position, const float share) const -> float3 {
+        struct Sum {
+            float3 level;
+            float2 variance;
+        };
+
+        const Noise_profile noise = noise_bounded(sizes.read(uint2(0U)).xy);
+        const float2 at = shading::sample_position(position + uint2(pass.origin.x, pass.origin.y));
+        const Sum sum = fold(Steps<noise_most_sizes>(), Sum{float3(0.0F), float2(0.0F)}, [&](const uint size, const Sum held) {
+            const float2 variance = sizes.read(uint2(1U + size, 0U)).rg;
+            const auto added = [&] { return Sum{held.level + metal::sqrt(variance).xyy * drawn(at, size), held.variance + variance}; };
+            return metal::any(variance > 0.0F) ? added() : held;
+        });
+        const float strength = pass.amount * pass.amount * share * (2.0F - share);
+        const float3 grain = opponent_to_rgb * (metal::sqrt(strength * opponent_variance) * sum.level);
+        return unstabilized(stabilized(light, noise) + grain, noise) - 0.25F * noise.shot * strength * (sum.variance.x + 2.0F * sum.variance.y) / 3.0F;
+    }
+
+private:
+    auto drawn(const float2 at, const uint size) const -> float3 {
+        const float2 place = at / float(1U << size) - 0.5F;
+        const float2 cell = metal::floor(place);
+        const float2 beside = place - cell;
+        const metal::float2x2 shares(1.0F - beside, beside);
+        const float3 sum = fold(Steps<4U>(), float3(0.0F), [&](const uint corner, const float3 held) {
+            const uint2 step(corner % 2U, corner / 2U);
+            const float weight = shares[step.x].x * shares[step.y].y;
+            return weight > 0.0F ? held + weight * normal_draws(int2(cell) + int2(step), branch(pass.seed, size)).xyz : held;
+        });
+        const float2 power = shares[0] * shares[0] + shares[1] * shares[1];
+        return sum / metal::sqrt(power.x * power.y);
+    }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto known_texel(const metal::texture2d<float, metal::access::read> level, const int2 at) -> float4 { return texel(level, at, metal_wrap_mode_code_black, metal_wrap_mode_code_black); }
@@ -86,6 +127,12 @@ inline auto unstaged(const float3 level, const Imaging_repair repair) -> float3 
     case repair_stage_density:
         return metal::copysign(repair.black * (metal::exp2(amount) - 1.0F), level);
     }
+}
+
+inline auto grain_answer(const uint seen, const uint size) -> float {
+    const int coarser = int(seen) - int(size);
+    const float lattice = coarser < -2 ? 0.0F : coarser <= 1 ? grain_answers[coarser + 2] : grain_answers[3] * metal::powr(grain_fall, float(coarser - 1));
+    return size == 0U ? metal::exp2(-2.0F * float(seen)) : size == 1U ? finest_drawn * lattice : lattice;
 }
 
 template <int Reach, typename Share>
@@ -267,6 +314,21 @@ struct Patch {
     output.write(float4(own.a >= whole ? straight(own) : joined(), 1.0F), position);
 }
 
+// --- [GRAIN]
+
+[[kernel]] void imaging_grain_sizes(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> measured [[texture(1)]]) {
+    constexpr uint rounds = 4U;
+    float2 found[noise_most_sizes]{};
+    const Steps<noise_most_sizes> sizes(measured.get_width() - 1U);
+    each(Steps<rounds * noise_most_sizes>(rounds * sizes.count), [&](const uint step) {
+        const uint seen = step % sizes.count;
+        const float2 others = fold(sizes, float2(0.0F), [&](const uint size, const float2 held) { return size == seen ? held : held + grain_answer(seen, size) * found[size]; });
+        found[seen] = metal::max((measured.read(uint2(1U + seen, 0U)).rg - others) / grain_answer(seen, seen), 0.0F);
+    });
+    output.write(measured.read(uint2(0U)), uint2(0U));
+    each(Steps<noise_most_sizes>(), [&](const uint size) { output.write(float4(found[size], 0.0F, 1.0F), uint2(1U + size, 0U)); });
+}
+
 // --- [PICTURE]
 
 [[kernel]] void imaging_repaired(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -277,7 +339,9 @@ struct Patch {
     const metal::array<metal::texture2d<float>, repair_most_donors> motions [[texture(6)]],
     metal::texture2d<float, metal::access::read> spread [[texture(8)]],
     metal::texture2d<float, metal::access::read> before [[texture(9)]],
-    constant Imaging_repair& parameters [[buffer(0)]]) {
+    metal::texture2d<float, metal::access::read> grain [[texture(10)]],
+    constant Imaging_repair& parameters [[buffer(0)]],
+    constant Repair_grain_pass& pass [[buffer(1)]]) {
     const uint2 position = grid_position();
     const Imaging_repair repair = parameters;
     const float4 color = source.read(position);
@@ -297,7 +361,9 @@ struct Patch {
         const auto filled = [&] {
             const float3 level = given ? staged(unpremultiply(donor.color).rgb, repair) + carried : carried;
             const float4 seen = present(color) ? color : float4(0.0F, 0.0F, 0.0F, 1.0F);
-            return metal::mix(seen, float4(unstaged(level, repair) * seen.a, seen.a), share);
+            const float4 joined = metal::mix(seen, float4(unstaged(level, repair) * seen.a, seen.a), share);
+            const auto grained = [&] { return map_unpremultiplied(joined, [&](const float3 light) { return Grain{grain, pass}.laid(light, position, share); }); };
+            return given || metal::is_null_texture(grain) ? joined : grained();
         };
         const float2 kinds(float(donor.evidence == repair_evidence_recorded), float(donor.evidence == repair_evidence_copied));
         return Filling{given || (repair.donors == 0U && around.a > 0.0F) ? filled() : color, own + share * (given ? float4(0.0F, kinds, 0.0F) : float4(0.0F, 0.0F, 0.0F, 1.0F))};

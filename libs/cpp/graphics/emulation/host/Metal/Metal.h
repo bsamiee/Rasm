@@ -9,6 +9,7 @@
 #include <mutex>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -276,7 +277,16 @@ class MTLAccelerationStructure final : public MTLResource {};
 
 class MTLComputePipelineState final : public NSObject {};
 
-class MTLLibrary final : public NSObject {};
+class MTLLibrary final : public NSObject {
+public:
+    explicit MTLLibrary(std::optional<const graphics::emulation::Kernel&> kernels)
+        : kernels_{kernels} {}
+
+    auto kernel(std::string_view name) const -> std::optional<const graphics::emulation::Kernel&> { return graphics::emulation::kernel_named(name, kernels_); }
+
+private:
+    std::optional<const graphics::emulation::Kernel&> kernels_;
+};
 
 class MTLFence final : public NSObject {};
 

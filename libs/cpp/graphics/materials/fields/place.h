@@ -35,14 +35,18 @@ ROWS(material_standing);
 
 typedef enum __attribute__((enum_extensibility(closed))) material_setting_quantity : uint32_t {
     material_setting_quantity_years MEANING("Years of the span in x, years since it ended in y, 0 while it goes on, and its days of rain in z"),
-    material_setting_quantity_light MEANING("Light on the face over open daylight, 90 Mlx h a year, in x, and the share of the ultraviolet kept from it in y"),
+    material_setting_quantity_light
+    MEANING("Light on the face over open daylight, 90 Mlx h a year, in x, the share of the ultraviolet kept from it in y, and midsummer over its mean in z, as a share of it"),
     material_setting_quantity_drying
     MEANING("Meters of water a year the air takes from the wet face in x and from the one that looks the other way in y, and midsummer over that rate in z, as a share of it"),
-    material_setting_quantity_rain MEANING("Meters of rain a year on the face in x, days a year that bring it in y, and the share of the loose dust one of them takes in z, half with each millimeter"),
-    material_setting_quantity_storm MEANING("Rain of one such day on an upright face, on an object the mean of all around it: meters it moves to the right in x and down in y for each meter it comes "
-                                            "closer, meters of water the air takes meanwhile in z, and in w the depth it brings, on an object to open ground, whose rain each of its faces shares"),
+    material_setting_quantity_rain MEANING("Meters of rain a year on the face in x, days a year that bring it in y, the share of the loose dust one of them takes in z, half with each millimeter, and "
+                                           "midsummer over their mean in w, as a share of it"),
+    material_setting_quantity_storm
+    MEANING("Rain of one such day on an upright face, on an object the mean of all around it: meters it moves to the right in x and down in y for each meter it comes "
+            "closer, meters of water the air takes meanwhile in z, and in w the depth it brings to open ground, 0.405 of it over y landing on an upright face, as the rest come from behind it"),
     material_setting_quantity_frost MEANING("Days a year that freeze and thaw a face wet by the air or by rain in x, and all such days in y"),
-    material_setting_quantity_air MEANING("Kelvin in x, relative humidity in y, and in z the share of the year the air alone keeps a face wet and free of frost"),
+    material_setting_quantity_air
+    MEANING("Kelvin in x, relative humidity in y, in z the share of the year the air alone keeps a face wet and free of frost, and midsummer over its mean in w, as a share of it"),
     material_setting_quantity_fallout
     MEANING("What settles, in mg/m2 a day: sulfur dioxide in x, sea salt chloride in y and dust on a level face in z. Hydrogen sulfide in w, as a share of the volume of the air")
 } material_setting_quantity;
@@ -64,7 +68,7 @@ typedef struct ROLE(field, 1.0F) SUBJECT(age) material_setting {
 #endif
 } material_setting;
 
-static_assert(sizeof(material_place) == 128U && sizeof(material_standing) == 188U);
+static_assert(sizeof(material_place) == 128U && sizeof(material_standing) == 224U);
 static_assert(sizeof(material_setting) == 56U && alignof(material_setting) == 8U && __builtin_offsetof(material_setting, relief) == 48U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -75,9 +79,12 @@ static inline float material_place_years(const float since, const float until, c
     return end > start ? end - start : 0.0F;
 }
 
-static inline packed_float4 material_standing_light(const shading_climate_light light, const float filtered, const packed_float3 normal) {
+static inline packed_float4 material_standing_light(const shading_climate_year year, const float filtered, const packed_float3 normal) {
     const float daylight_year = 2.95e9F;
-    const packed_float4 lit = {shading_climate_light_on(light, normal) / daylight_year, filtered, 0.0F, 0.0F};
+    const float summer = shading_climate_light_on(shading_climate_light_in(year, 1.0F), normal);
+    const float winter = shading_climate_light_on(shading_climate_light_in(year, -1.0F), normal);
+    const float whole = summer + winter;
+    const packed_float4 lit = {shading_climate_light_on(year.light, normal) / daylight_year, filtered, whole > 0.0F ? (summer - winter) / whole : 0.0F, 0.0F};
     return lit;
 }
 
@@ -92,7 +99,7 @@ static inline packed_float4 material_standing_rain(const shading_climate climate
     const float height = 10.0F;
     const float days = climate.rain_days;
     const float fallen = shading_climate_rain_on(climate, normal, height).depth * (1.0F - shelter);
-    const packed_float4 rain = {fallen, days, days > 0.0F ? 1.0F - __builtin_expf(-693.1472F * fallen / days) : 0.0F, 0.0F};
+    const packed_float4 rain = {fallen, days, days > 0.0F ? 1.0F - __builtin_expf(-693.1472F * fallen / days) : 0.0F, climate.rain_season};
     return rain;
 }
 
@@ -150,7 +157,7 @@ template <typename Read>
             const packed_float3 face = Face_bearings::of(held, standing.place).looking(normal);
             switch (quantity) {
             case material_setting_quantity_light:
-                return float4(material_standing_light(standing.year.light, standing.place.climate.filtered, face));
+                return float4(material_standing_light(standing.year, standing.place.climate.filtered, face));
             case material_setting_quantity_drying:
                 return float4(material_standing_drying(standing.year, face, season));
             case material_setting_quantity_rain:

@@ -30,6 +30,25 @@
             "period": [0.045, 0.03]
         },
         "square": { "waypoints": "M-.03-.03H.03V.03H-.03Z", "corner": 0.4, "period": [0.09, 0.09] },
+        "interlace": {
+            "waypoints": [
+                { "position": [0.0, 0.0, 0.0003], "from": 4294967295, "smoothness": 1.0 },
+                { "position": [0.01, 0.004, 0.0], "from": 0, "smoothness": 1.0 },
+                { "position": [0.02, 0.0, -0.0003], "from": 1, "smoothness": 1.0 },
+                { "position": [0.03, -0.004, 0.0], "from": 2, "smoothness": 1.0 },
+                { "position": [0.04, 0.0, 0.0003], "from": 3, "smoothness": 1.0 },
+                { "position": [0.0, 0.0, -0.0003], "from": 4294967295, "smoothness": 1.0 },
+                { "position": [0.01, -0.004, 0.0], "from": 5, "smoothness": 1.0 },
+                { "position": [0.02, 0.0, 0.0003], "from": 6, "smoothness": 1.0 },
+                { "position": [0.03, 0.004, 0.0], "from": 7, "smoothness": 1.0 },
+                { "position": [0.04, 0.0, -0.0003], "from": 8, "smoothness": 1.0 }
+            ],
+            "period": [0.04, 0.02]
+        },
+        "feather": { "waypoints": "M.004 .026C.004 .012 .02 .004 .034 .012", "corner": 0.4, "period": [0.04, 0.032] },
+        "lace_rings": { "waypoints": "M.028 .02A.008 .008 0 0 1 .012 .02 .008 .008 0 0 1 .028 .02", "corner": 0.4, "period": [0.04, 0.04] },
+        "lace_eyes": { "waypoints": "M.0238 .02A.0038 .0038 0 0 1 .0162 .02 .0038 .0038 0 0 1 .0238 .02", "corner": 0.4, "period": [0.04, 0.04] },
+        "lace_bars": { "waypoints": "M.028 .02C.034 .0208 .046 .0208 .052 .02M.02 .028C.0208 .034 .0208 .046 .02 .052", "corner": 0.4, "period": [0.04, 0.04] },
         "dashes": { "waypoints": "M0 0H.007M.0105 .0058H.0175", "corner": 0.4, "period": [0.014, 0.0116] }
     },
     "field_figure": {
@@ -101,7 +120,22 @@
             "compression": 0.2
         },
         "couching_silk": { "source": "Flat silk without twist, 0.26 to 0.41 mm broad where it ties gold on clevelandart.org/art/1950.533, CC0", "base": "silk_thread", "strand": { "color": [0.55, 0.44, 0.28], "diameter": 0.0002, "plies": 1, "twist": 0.0 }, "compression": 0.64 },
-        "gold_skin": { "source": "0.222 mm, measured on an embroidery of the 1100s, clevelandart.org/art/1950.533. Its fibers are an estimate", "base": "gold_passing", "strand": { "color": [0.72, 0.44, 0.2], "diameter": 0.00022 }, "turn": 0.0019 }
+        "spaced_gold": {
+            "source": "Gilt strip 0.2 mm wide with a turn every 0.5 mm, its core in view between the turns, on a lampas of the 1200s, clevelandart.org/art/1932.137. Thickness of the strip within the 0.01 to 0.05 mm of 350 threads (Tronner 2002). Core is an estimate",
+            "strand": { "fiber": { "base": "silk", "diameter": 0.0002, "roughness": 0.3, "mottle": 0.05, "relief": 0.05, "tuft": 1.0 }, "color": [0.83, 0.55, 0.2], "diameter": 9.4e-5, "fullness": 8.0, "reach": 0.02, "drift": 5.3, "shade": 0.03 },
+            "strands": 1,
+            "turn": 0.0005,
+            "core": { "diameter": 0.00025, "color": [0.62, 0.42, 0.2], "fiber": "silk" },
+            "compression": 0.78
+        },
+        "lace_outline": { "source": "Outlines 0.86 mm wide, Rijksmuseum BK-1958-130-A, public domain, by eye within 15%", "base": "lace_thread", "strand": { "diameter": 0.0006, "plies": 5 }, "compression": 0.5 },
+        "lace_bar": { "source": "Bars 0.95 mm wide on the same lace", "base": "lace_outline", "strand": { "diameter": 0.0008 }, "compression": 0.3 },
+        "gold_skin": {
+            "source": "0.222 mm, measured on an embroidery of the 1100s, clevelandart.org/art/1950.533. Its fibers and the cracks of its skin are estimates",
+            "base": "gold_passing",
+            "strand": { "color": [0.72, 0.44, 0.2], "diameter": 0.00022, "core": [0.55, 0.42, 0.26], "skin": { "spacing": 0.0002, "gap": 1.2e-5, "tilt": 0.08 } },
+            "turn": 0.0019
+        }
     },
     "material_course": {
         "running": { "points": [-0.02, 0.0, -1.6, 0.0, 0.0, -1.2, 0.02, 0.0, 0.3, 0.12, 0.0, 0.5, 0.31, 0.0, 0.5, 0.5, 0.0, 0.5, 0.6, 0.0, 0.3, 0.62, 0.0, -1.2, 0.64, 0.0, -1.6] },
@@ -170,6 +204,26 @@
             "seed": 4
         },
         "passing_scroll": { "source": "Gold thread laid along a drawing for ties to hold. The drawing is an estimate", "lines": { "path": "scroll" }, "cords": [{ "name": "passing", "base": "gold_passing" }], "seed": 8 },
+        "interlaced_gold": { "source": "Two gold threads that pass over and under each other in turn, as in knotwork, by the heights of their waypoints. The drawing is an estimate", "lines": { "path": "interlace" }, "cords": [{ "name": "passing", "base": "gold_passing" }], "seed": 11 },
+        "couched_feather": {
+            "source": "Threads 0.222 mm apart that keep parallel to the outline they fill and turn back in hairpins, on clevelandart.org/art/1950.533, CC0. The outline is an estimate",
+            "lines": { "path": "feather", "echo": 0.000222, "echoes": 9, "returning": 1 },
+            "cords": [{ "name": "gold", "base": "gold_skin" }],
+            "seed": 12
+        },
+        "gaping_stem": {
+            "source": "Stems of 5 threads of 0.19 to 0.23 mm whose loops gape 1 to 2 mm where a tie broke, on a binding of 1675 to 1725, Walters 83.328. Where that is, is a choice",
+            "lines": { "path": "scroll", "echo": 0.00021, "echoes": 2 },
+            "cords": [{ "name": "gold", "base": "gold_skin", "strand": { "diameter": 0.00021 } }],
+            "stretches": [
+                { "at": [0.0225, 0.01242], "length": 0.009, "bow": 0.0016 },
+                { "at": [0.0225, 0.01221], "length": 0.008, "bow": 0.0011 }
+            ],
+            "seed": 13
+        },
+        "spaced_gold_ground": { "source": "The gilt thread of that lampas laid side by side. Its spacing is an estimate", "lines": { "pitch": [0.00033, 0.0] }, "cords": [{ "name": "gold", "base": "spaced_gold" }], "seed": 14 },
+        "lace_outlines": { "source": "Flat cords round each figure of needle lace. The figures are drawn here", "lines": { "path": "lace_rings" }, "cords": [{ "name": "outline", "base": "lace_outline" }], "seed": 15 },
+        "lace_bars": { "source": "Bars that join the figures in T junctions and bend under tension", "lines": { "path": "lace_bars" }, "cords": [{ "name": "bar", "base": "lace_bar" }], "seed": 16 },
         "gold_ground": { "source": "Gold laid side by side with no ground between, 0.222 mm apart on the same embroidery", "lines": { "pitch": [0.000222, 0.0] }, "cords": [{ "name": "gold", "base": "gold_skin" }], "seed": 10 }
     },
     "material_stitching": {
@@ -246,6 +300,29 @@
             "sinking": 0.0001,
             "seed": 8
         },
+        "stem_ties": { "source": "Ties 3 to 8 mm apart over stems of 4 to 6 threads, one of them broken, on the same binding", "base": "gold_ties", "lines": { "stitch": 0.0045 }, "width": 0.0013, "stretches": [{ "at": [0.0225, 0.012], "length": 0.0045 }], "seed": 15 },
+        "gathered_seam": {
+            "source": "Gathers 0.8 to 1.8 mm apart at the seam, two merging into one, that die out over 6 to 14 mm, Rijksmuseum BK-NM-5448-33, public domain. Their height is an estimate",
+            "lines": { "pitch": [0.12, 0.0], "stitch": 0.0025 },
+            "cords": ["seam_thread"],
+            "stitch": "lockstitch",
+            "pucker": 0.0004,
+            "gather": 0.0045,
+            "gathering": 0.0012,
+            "sinking": 0.0002,
+            "seed": 16
+        },
+        "lace_padding": {
+            "source": "Raised outlines of needle lace padded to 2.3 mm and wrapped in buttonhole stitch, Rijksmuseum BK-1958-130-A, public domain, by eye within 15%. Height of the padding is an estimate",
+            "lines": { "path": "lace_eyes", "stitch": 0.00033 },
+            "cords": ["lace_thread"],
+            "stitch": "satin",
+            "width": 0.0023,
+            "loft": 0.0009,
+            "unevenness": 0.15,
+            "seed": 17
+        },
+        "lace_picots": { "source": "Knots every 5 to 8 mm on the bars of the same lace", "lines": { "path": "lace_bars", "stitch": 0.0062 }, "cords": [{ "base": "lace_thread", "strand": { "diameter": 0.0004 } }], "stitch": "french_knot", "width": 0.0014, "unevenness": 0.08, "seed": 18 },
         "diamond": {
             "source": "Stitches as long as the longest of hand quilting on four Smithsonian quilts, 7 to 9 to the inch. Wadding between cotton of 1.6 to 3.2 mm and wool of 8.5 mm. Both from summaries, the lozenge is an estimate",
             "lines": { "pitch": [0.036, 0.036], "direction": [0.96, -0.96], "stitch": 0.0036 },
@@ -305,6 +382,16 @@
         "iridescent": { "color": [0.9, 0.9, 0.92], "metallic": 0.2, "roughness": 0.1, "clarity": 0.5, "film": 0.38, "film_ior": 1.6 },
         "opaque_white": { "color": [0.8, 0.79, 0.75], "roughness": 0.12, "film_ior": 1.5 },
         "amber_glass": { "color": [0.62, 0.25, 0.03], "roughness": 0.05, "clarity": 0.7, "film_ior": 1.5 },
+        "tarnished_silver": { "source": "Black that silver spangles of the 1600s took, estimated from Rijksmuseum BK-1978-442", "color": [0.05, 0.044, 0.042], "metallic": 1.0, "roughness": 0.28, "film_ior": 1.5 },
+        "red_over_white": {
+            "source": "Clear red glass over an opaque white core, pink where light enters and deep red at the rim, clevelandart.org/art/1939.210.1. Colors and size of the core are estimates",
+            "color": [0.55, 0.018, 0.022],
+            "roughness": 0.05,
+            "clarity": 0.75,
+            "film_ior": 1.5,
+            "core": [0.82, 0.8, 0.76],
+            "lining": 0.5
+        },
         "silver_lined": { "color": [0.86, 0.87, 0.88], "metallic": 0.6, "roughness": 0.06, "clarity": 0.2, "film_ior": 1.5 }
     },
     "material_beadwork": {
@@ -391,6 +478,24 @@
             "elongation": 1.59,
             "spread": 0.06,
             "seed": 4
+        },
+        "lined_beads": { "source": "Red beads of the same panel", "base": "panel_beads", "face": "red_over_white", "seed": 8 },
+        "spangles": {
+            "source": "Spangles of 1.9 to 2.4 mm that each cover a third of the next, held by one stitch over the rim, Rijksmuseum BK-1978-442, public domain, scale within 15%. Holes and rows are estimates",
+            "base": "gold_sequins",
+            "lines": { "pitch": [0.0032, 0.0], "stitch": 0.00143, "stagger": [0.3, 0.0] },
+            "face": "tarnished_silver",
+            "back": "tarnished_silver",
+            "radius": 0.00107,
+            "hole": 0.2,
+            "seat": 0.0,
+            "lean": 0.08,
+            "spread": 0.06,
+            "shade": 0.2,
+            "thickness": 0.0001,
+            "thread_color": [0.6, 0.52, 0.38],
+            "thread_diameter": 0.00025,
+            "seed": 9
         },
         "beaded_scroll": { "source": "The same beads strung along a drawing", "base": "seed_beads", "lines": { "pitch": [0.0, 0.0], "path": "scroll" }, "face": "amber_glass", "seed": 3 }
     },

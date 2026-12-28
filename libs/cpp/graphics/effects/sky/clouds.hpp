@@ -248,11 +248,6 @@ static inline auto listed(const device Cloud_row& row, const uint offset) -> con
     return reinterpret_cast<const device Item*>(reinterpret_cast<const device uchar*>(&row) + offset);
 }
 
-template <typename T>
-static inline auto signed_draw(const T draw) -> T {
-    return 2.0F * draw - 1.0F;
-}
-
 static inline auto stream_of(const device Cloud_row& row, const Cloud_stream stream) -> uint { return row.deck.seed + uint(stream); }
 
 static inline auto cloud_site(const int2 cell, const float2 draw) -> float2 { return float2(cell) + 0.25F + 0.5F * draw; }
@@ -505,7 +500,7 @@ static inline auto uneven_base(const device Cloud_row& row, const float2 place, 
     const float3 size(body.size[0], here.depth, body.size[1]);
     const float3 local(across.x, point.y - here.base - 0.5F * here.depth, across.y);
     const metal_table_texture_3d grid = row.grid;
-    const float held = grid.sample(bounded, local / size + 0.5F, metal::level(0.0F)).r;
+    const float held = (body.scale > 0.0F ? body.scale : 1.0F) * grid.sample(bounded, local / size + 0.5F, metal::level(0.0F))[body.lane];
     const float inside = body.kind == effect_cloud_grid_distance ? held : body.softness * (1.0F - held / body.threshold);
     const float outside = metal::length(metal::max(metal::abs(local) - 0.5F * size, 0.0F));
     const Cloud_traits traits = Cloud_traits::of(with<&Cloud_place::water>(here, here.coverage * here.share * here.water), age, here.base, point);
@@ -647,7 +642,7 @@ static inline auto disc_share(const float widths) -> float {
     return crowded < 1.0F ? apart() : whole();
 }
 
-static inline auto cloud_rain(const float3 point, const device Cloud_row& row) -> float {
+MEANING("Rain under a deck in millimeters an hour, less the lower it has fallen through dry air") static inline auto cloud_rain(const float3 point, const device Cloud_row& row) -> float {
     const effect_cloud_matter matter = row.deck.matter;
     const float drop = row.deck.base_height - point.y;
     const float fallen = drop / matter.rain_reach;
@@ -655,7 +650,7 @@ static inline auto cloud_rain(const float3 point, const device Cloud_row& row) -
         const float above = drop + 0.25F * row.deck.edge.billows.turbulence;
         const float2 across = above * float2(matter.rain_slant);
         const float inside = metal::saturate(-2.0F * cloud_surface(point + float3(-across.x, above, -across.y), 0.0F, row).distance / row.deck.edge.billows.turbulence);
-        return inside > 0.0F ? shading_weather_extinction({.rate = matter.rain * inside * (1.0F - fallen) * (1.0F - fallen)}) : 0.0F;
+        return matter.rain * inside * (1.0F - fallen) * (1.0F - fallen);
     };
     return drop > 0.0F && fallen < 1.0F ? falling() : 0.0F;
 }
@@ -768,7 +763,15 @@ struct Cloud_decks {
         const float3 point = placed(index, level);
         const Cloud_sample here = cloud_sample(point, width, row);
         const bool dry = row.deck.matter.rain <= 0.0F || row.deck.matter.rain_reach <= 0.0F || here.present();
-        return dry ? here : with<&Cloud_sample::rain>(here, cloud_rain(point, row));
+        return dry ? here : with<&Cloud_sample::rain>(here, shading_weather_extinction({.rate = cloud_rain(point, row)}));
+    }
+
+    auto raining(const float3 point) const -> float {
+        const float3 level = over_ground(point, ground);
+        return fold(Steps<effect_cloud_most_decks>(count), 0.0F, [&](const uint index, const float held) {
+            const effect_cloud_matter matter = rows[index].deck.matter;
+            return matter.rain > 0.0F && matter.rain_reach > 0.0F ? held + cloud_rain(placed(index, level), rows[index]) : held;
+        });
     }
 
     auto dusty(const uint index, const Cloud_sample here) const -> shading::Medium<> {

@@ -209,6 +209,15 @@ struct Solved_rows {
     auto evened(const float width) const -> float { return metal::saturate(width - 2.0F * M_1_PI_F * metal::sinpi(metal::min(width, 1.0F)) * strayed); }
 };
 
+struct Stripe_jump {
+    float sense MEANING("-1 where the rows are counted the other way there");
+    int2 added MEANING("Marks and rows the count there is ahead");
+};
+
+static inline auto ruled_offset(const float2 along, const float2 across, const float2 cells) -> float2 {
+    return safe_div(cells.x * float2(across.y, -across.x) + cells.y * float2(-along.y, along.x), float2(wedge(along, across)));
+}
+
 struct Stripe_numbers {
     metal::texture2d<float, metal::access::read> stripes;
     metal::texture2d<float, metal::access::read> waves;
@@ -218,18 +227,21 @@ struct Stripe_numbers {
     float2 pixel;
     float stagger;
 
+    auto beside(const float2 offset) const -> Stripe_jump {
+        const float2 extent = float2(texture_extent(stripes));
+        const float2 center = metal::clamp((uv + offset * pixel) * extent, float2(0.5F), extent - 0.5F);
+        const int2 texel = int2(metal::floor(center));
+        const Stripe_wave wave = Stripe_wave::of(clamped(waves, texel), stagger);
+        const float sense = metal::dot(wave.across, place.across) < 0.0F ? -1.0F : 1.0F;
+        const float2 phases = clamped(stripes, texel).xy + wave.rise(center - float2(texel) - 0.5F);
+        const float2 expected = place.cell + float2(metal::dot(place.along, offset), metal::dot(place.across, offset));
+        return {sense, int2(metal::rint(phases.yx - sense * expected))};
+    }
+
     auto operator()(const int2 mark, const bool ended) const -> int2 {
         const auto met = [&] {
-            const float2 extent = float2(texture_extent(stripes));
-            const float2 cell = float2(mark) - shift;
-            const float2 away = cell - place.cell;
-            const float2 offset = safe_div(away.x * float2(place.across.y, -place.across.x) + away.y * float2(-place.along.y, place.along.x), float2(wedge(place.along, place.across)));
-            const float2 center = metal::clamp((uv + offset * pixel) * extent, float2(0.5F), extent - 0.5F);
-            const int2 texel = int2(metal::floor(center));
-            const Stripe_wave wave = Stripe_wave::of(clamped(waves, texel), stagger);
-            const float sense = metal::dot(wave.across, place.across) < 0.0F ? -1.0F : 1.0F;
-            const float2 phases = clamped(stripes, texel).xy + wave.rise(center - float2(texel) - 0.5F);
-            return int(sense) * mark + int2(metal::rint(phases.yx - sense * cell));
+            const Stripe_jump jump = beside(ruled_offset(place.along, place.across, float2(mark) - shift - place.cell));
+            return int(jump.sense) * mark + jump.added;
         };
         return !ended || metal::is_null_texture(stripes) ? mark : met();
     }

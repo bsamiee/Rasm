@@ -54,7 +54,7 @@ extension RadialGauge: Ranged {
         let round = chart_edge(corners: SIMD4(repeating: 0x1p16), gap: .zero, least: .zero)
         func ring(_ lap: Int, to share: Double, _ color: ChartChannel, follow: chart_follow = .row) -> BarLayer {
             let outer = rim - Double(lap) * (band + gap)
-            let rows = BarLayer.Rows(across: (low: .number(0), high: .number(share * parts)), up: (low: .number(outer - band), high: .number(outer)), color: color)
+            let rows = ChartRows(across: .number(0), up: .number(outer - band), acrossEnd: .number(share * parts), upEnd: .number(outer), color: color)
             return BarLayer(rows, follow: follow, edge: share < 1 ? round : chart_edge())
         }
         let drawn = (0..<(done > 0 ? laps : 0)).map { lap in
@@ -65,8 +65,8 @@ extension RadialGauge: Ranged {
         let marks = ticks.map { ticks in
             let half = ticks.width * parts / 2
             return BarLayer(
-                BarLayer.Rows(
-                    across: (low: ChartColumn.rows.shifted(by: -half), high: ChartColumn.rows.shifted(by: half)), up: (low: .number(rim), high: .number(rim + ticks.length)), color: .color(ticks.color),
+                ChartRows(
+                    across: .rows.shifted(by: -half), up: .number(rim), acrossEnd: ChartColumn.rows.shifted(by: half), upEnd: .number(rim + ticks.length), color: .color(ticks.color),
                     count: ticks.count))
         }
         let bars: [BarLayer] = [ring(0, to: 1, .color(track))] + [marks].compactMap(\.self) + drawn
@@ -74,9 +74,7 @@ extension RadialGauge: Ranged {
     }
 
     private func colored(_ lap: Int, of done: Double, over parts: Double) -> ChartChannel {
-        let whole = max(done, 1)
-        let last = Float(max(ramp.count - 1, 1))
-        let stops = (ramp.isEmpty ? [.light(.zero)] : ramp).enumerated().map { index, color in ColorScale.Stop(share: Float(index) / last, color: color) }
-        return ChartChannel(.number(0), scale: value_scale(from: Float(-Double(lap) * parts), to: Float((whole - Double(lap)) * parts)), stops: stops)
+        let start = -Double(lap) * parts
+        return ChartChannel(.number(0), on: ColorScale(Float(start)...Float(start + max(done, 1) * parts), colors: ramp.isEmpty ? [.light(.zero)] : ramp, blend: .linear))
     }
 }

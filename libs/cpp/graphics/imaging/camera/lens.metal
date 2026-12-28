@@ -20,7 +20,7 @@
     threadgroup metal::float2x4 whole;
     const metal_iris_parameters iris = blades;
     const Lens_glass held = glass;
-    const Iris_boundary boundary = iris_radius(iris);
+    const imaging_iris_boundary boundary = imaging_iris_bounds(iris);
     const float width = 2.0F * iris.circumradius / float(lens_opening_side);
     const auto texel_of = [&](const uint part) { return position * across + uint2(part % across, part / across); };
     const auto passed = [&](const uint part) {

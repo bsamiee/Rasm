@@ -9,6 +9,7 @@
 #include "graphics/effects/seen_scene.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/light/sources.h"
 
 namespace graphics::effects {
 

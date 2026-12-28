@@ -10,6 +10,7 @@
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/textures.h"
 #endif
@@ -17,6 +18,8 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum { material_cut_columns = 1024, material_cut_rows = 64, material_reduction_texels = 1024 };
+
+enum { material_piece_lanes = 4, material_piece_probes = 32, material_pieces_side = 512, material_spanned_side = 8 };
 
 enum { material_supplies_buffer = 13, material_supplies_constant = 5, material_supplies_most = 128, material_supply_lanes = 5 };
 
@@ -55,8 +58,17 @@ typedef struct Material_region {
     uint32_t reserved;
 } Material_region;
 
+#ifdef __METAL_VERSION__
+typedef metal::texture2d<uint, metal::access::read> Name_texture;
+#else
+typedef struct Name_texture {
+    uint64_t handle;
+} Name_texture;
+#endif
+
 typedef struct Material_supply {
-    metal_table_texture map MEANING("A texture of whole numbers for an identity");
+    metal_table_texture map MEANING("Numbers of a property, none for an identity");
+    Name_texture names MEANING("Whole numbers of an identity, none for any other property");
     uint32_t property MEANING("Rows of one property follow each other, the smallest radius first and those of one radius as they were given");
     uint32_t finished MEANING("1 for the finished surface, 0 for the object alone");
     float radius MEANING("Meters it was measured within, 0 for no size");
@@ -65,8 +77,21 @@ typedef struct Material_supply {
     float bias[material_supply_lanes];
 } Material_supply;
 
+typedef struct Piece_measure {
+    uint32_t property;
+    float radius MEANING("Meters it was measured within");
+    uint32_t side MEANING("Entries of a table of pieces across and down");
+} Piece_measure;
+
+typedef struct Material_piece {
+    uint32_t key MEANING("Element of the piece, 0 for an open entry. The first entry stays open and holds the whole surface");
+    uint32_t area MEANING("Sum of the area of its texels, in 256ths of the square of a texel, low word first")[2];
+    uint32_t sums MEANING("Sums of that area times each lane, in steps of 1/4096")[material_piece_lanes][2];
+} Material_piece;
+
+static_assert(sizeof(Piece_measure) == 12U && sizeof(Material_piece) == 44U);
 static_assert(sizeof(Material_region) == 192U && __builtin_offsetof(Material_region, rows) == 96U);
-static_assert(sizeof(Material_supply) == 64U);
+static_assert(sizeof(Name_texture) == 8U && sizeof(Material_supply) == 72U);
 
 #ifdef __METAL_VERSION__
 
@@ -152,18 +177,22 @@ static inline auto spread(const Surface_location at, const constant Material_reg
 
 // --- [MAPS]
 
+MEANING("Mean of a map over a square of places in one texel, each named by its distance from the middle in shares of the steps") template <typename Read>
+[[gnu::always_inline]] static inline auto mean_over(const uint side, const Read read) -> metal::array<Dual<2>, 4> {
+    const float share = 1.0F / float(side * side);
+    return fold(
+        Steps<material_spanned_side * material_spanned_side>(side * side), metal::array<Dual<2>, 4>{}, [&](const uint index, const metal::array<Dual<2>, 4> held) __attribute__((always_inline)) {
+            const auto own = read((float2(uint2(index % side, index / side)) + 0.5F) / float(side) - 0.5F);
+            return collected<4>([&](const uint lane) { return held[lane] + own[lane] * share; });
+        });
+}
+
 template <typename Texture>
 [[gnu::always_inline]] static inline auto spanning_duals(const Texture map, const Raster_place seat, const constant Material_region& region) -> metal::array<Dual<2>, 4> {
-    constexpr uint most = 4U;
     const float2 scale = float2(texture_extent(map)) / float2(extent_of(region));
     const metal::float2x2 steps(seat.steps[0] * scale, seat.steps[1] * scale);
-    const uint side = uint(metal::clamp(metal::ceil(0.5F * metal::max(metal::length(steps[0]), metal::length(steps[1]))), 1.0F, float(most)));
-    const float share = 1.0F / float(side * side);
-    const auto lanes = fold(Steps<most * most>(side * side), metal::array<Dual<2>, 4>{}, [&](const uint index, const metal::array<Dual<2>, 4> held) {
-        const float2 apart = (float2(uint2(index % side, index / side)) + 0.5F) / float(side) - 0.5F;
-        const auto own = image_duals(map, region.domain, seat.at * scale + steps * apart);
-        return collected<4>([&](const uint lane) { return held[lane] + own[lane] * share; });
-    });
+    const uint side = uint(metal::clamp(metal::ceil(0.5F * metal::max(metal::length(steps[0]), metal::length(steps[1]))), 1.0F, float(material_spanned_side)));
+    const auto lanes = mean_over(side, [&](const float2 apart) { return image_duals(map, region.domain, seat.at * scale + steps * apart); });
     return collected<4>([&](const uint lane) { return lanes[lane].pulled_back(steps); });
 }
 
@@ -173,6 +202,10 @@ static inline auto values_of(const metal::array<Dual<2>, 4> lanes) -> float4 { r
 
 static inline auto held_lanes(const float4 lanes) -> metal::array<Dual<2>, 4> {
     return collected<4>([&](const uint lane) { return Dual<2>(lanes[lane]); });
+}
+
+MEANING("What a property measured on relief is where there is none") static inline auto flat_relief(const uint property) -> float4 {
+    return property == uint(material_property_sky) ? float4(0.0F, 0.0F, 1.0F, 1.0F) : float4(0.0F);
 }
 
 struct Supplied {
@@ -197,9 +230,8 @@ struct Supplies {
 
     auto name(const uint index) const -> uint {
         constant Material_supply& row = rows[index];
-        const auto names = *reinterpret_cast<constant metal::texture2d<uint, metal::access::read>*>(&row.map);
-        const uint2 extent = texture_extent(names);
-        return names.read(Raster_place{seat.at * float2(extent) / float2(extent_of(region))}.texel(region.domain, extent))[row.channels & 3U];
+        const uint2 extent = texture_extent(row.names);
+        return row.names.read(Raster_place{seat.at * float2(extent) / float2(extent_of(region))}.texel(region.domain, extent))[row.channels & 3U];
     }
 
     // --- [JOINS]
@@ -251,7 +283,45 @@ struct Supplies {
         return {{way[0] * scale, way[1] * scale, way[2] * scale, open[0]}};
     }
 
+    MEANING("A property measured on relief, the sky with the share open in its fourth lane") auto measured(const uint property, const float radius, const metal::array<Dual<2>, 4> relief) const
+        -> metal::array<Dual<2>, 4> {
+        return property == uint(material_property_sky) ? opened(relief, radius) : within(property, radius, relief);
+    }
+
     auto convexity(const float2 relief, const float radius) const -> float2 { return values_of(within(material_property_convexity, radius, held_lanes(float4(relief, 0.0F, 0.0F)))).xy; }
+};
+
+// --- [PIECES]
+
+MEANING("Entry of a table of pieces that is asked at each turn, past the first, which holds the whole surface") static inline auto piece_entry(const uint key, const uint probe, const uint entries)
+    -> uint {
+    const uint first = mixed_word(key);
+    return 1U + (first % (entries - 1U) + probe * (1U + mixed_word(~first) % (entries - 2U))) % (entries - 1U);
+}
+
+MEANING("Means of a measured property over each piece of a surface, a square of entries with the pieces at the left and their means at the right") struct Piece_means {
+    metal_table_texture table;
+
+    MEANING("Nothing for a piece past the room of the table, which a texel then reads for itself") auto of(const uint key) const -> Supplied {
+        const uint side = table.get_height();
+        const auto texel = [&](const uint entry) { return uint2(entry % side, entry / side); };
+        const auto holder = [&](const uint entry) {
+            const uint2 halves(table.read(texel(entry)).xy);
+            return halves.x | (halves.y << 16U);
+        };
+        const auto probed = [&] {
+            return fold(
+                Steps<material_piece_probes>(),
+                uint2(0U, ~key),
+                [&](const uint probe, const uint2) {
+                    const uint entry = piece_entry(key, probe, side * side);
+                    return uint2(entry, holder(entry));
+                },
+                [&](const uint2 held) { return held.y != key && held.y != 0U; });
+        };
+        const uint2 found = key != 0U ? probed() : uint2(0U);
+        return {held_lanes(table.read(texel(found.x) + uint2(side, 0U))), Dual<2>(float(found.y == key))};
+    }
 };
 
 #endif

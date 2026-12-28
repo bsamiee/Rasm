@@ -1,8 +1,8 @@
 #pragma once
 
+#include "graphics/materials/breakage/detachment.h"
 #include "graphics/materials/coatings/paint.h"
 #include "graphics/materials/stage.h"
-#include "graphics/materials/structure/detachment.h"
 #include "graphics/materials/weathering/fronts.h"
 #include "graphics/materials/weathering/growth.h"
 #include "graphics/materials/weathering/liquids.h"
@@ -31,10 +31,13 @@ typedef struct SUBJECT(age) material_corrodibility {
     material_pollutant_response sulfur MEANING("Answer to sulfur dioxide");
     material_pollutant_response chloride MEANING("Answer to sea salt");
     material_pollutant_response sulfide MEANING("Answer to hydrogen sulfide, by its share of the air");
-    float exponent PARAMETER(parameter_unit_one, 0.1F, 1.0F, "Exponent of the loss over years, low where the product protects the metal (ISO 9224)") USUAL(0.3F, 0.9F);
+    float exponent PARAMETER(parameter_unit_one, 0.1F, 1.0F, "Exponent of the loss over years, low where the product protects the metal (ISO 9224)") USUAL(0.1F, 0.9F);
     float steady PARAMETER(parameter_unit_year, 0.1F, 100.0F, "Time after which the loss grows at a constant rate, 20 in ISO 9224");
     float density PARAMETER(parameter_unit_kilogram_per_cubic_meter, 1000.0F, 23000.0F, "Density of the metal");
     float dissolving PARAMETER(parameter_unit_kilogram_per_cubic_meter, 0.0F, 0.1F, "Metal the rain that runs off carries dissolved, 0.0022 for copper") USUAL(0.0005F, 0.02F);
+    float restart PARAMETER(parameter_unit_year, 0.0F, 100.0F, "Time after which attack under its own rust starts the loss over, as steel by the sea shows, 0 for one that only slows")
+        USUAL(0.4F, 5.0F);
+    float restarted PARAMETER(parameter_unit_one, 0.0F, 50.0F, "Rate of that second loss over the first") USUAL(1.0F, 10.0F);
 } material_corrodibility;
 
 typedef struct SUBJECT(color) material_corrosion_product {
@@ -124,8 +127,8 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(color) material_protective_paint {
     STAGE
 } material_protective_paint;
 
-static_assert(sizeof(material_corrodibility) == 88U && sizeof(material_corrosion_product) == 144U && sizeof(material_pitting) == 52U);
-static_assert(sizeof(material_streaking) == 376U && sizeof(material_corrosion_system) == 2048U && __builtin_offsetof(material_corrosion_system, streaking) == 1672U);
+static_assert(sizeof(material_corrodibility) == 96U && sizeof(material_corrosion_product) == 144U && sizeof(material_pitting) == 52U);
+static_assert(sizeof(material_streaking) == 376U && sizeof(material_corrosion_system) == 2056U && __builtin_offsetof(material_corrosion_system, streaking) == 1680U);
 static_assert(sizeof(material_corrosion) == sizeof(material_corrosion_system) + sizeof(shading_climate) + 4U);
 
 #ifdef __METAL_VERSION__
@@ -182,11 +185,15 @@ static inline auto taken_up(const float settling, const float half_saturation) -
 
 [[gnu::always_inline]] static inline auto loss_after(const float first_year, const material_corrodibility metal, const Dual<2> years) -> Dual<2> {
     constexpr float day = 1.0F / 365.25F;
-    const float held = metal::clamp(years.value, day, metal::max(day, metal.steady));
-    const float lost = first_year * metal::powr(held, metal.exponent);
-    const bool initial = years.value < day;
-    const float rate = lost / held * metal::select(metal.exponent, 1.0F, initial);
-    return years.mapped(initial ? rate * years.value : lost + rate * (years.value - held), rate);
+    const auto slowing = [&](const Dual<2> passed, const float first) {
+        const float held = metal::clamp(passed.value, day, metal::max(day, metal.steady));
+        const float lost = first * metal::powr(held, metal.exponent);
+        const bool initial = passed.value < day;
+        const float rate = lost / held * metal::select(metal.exponent, 1.0F, initial);
+        return passed.mapped(initial ? rate * passed.value : lost + rate * (passed.value - held), rate);
+    };
+    const Dual<2> loss = slowing(years, first_year);
+    return metal.restart > 0.0F && years.value > metal.restart ? loss + slowing(years - metal.restart, first_year * metal.restarted) : loss;
 }
 
 [[gnu::always_inline]] inline auto material_corrosion_system::air(const Surface_state held, const shading_climate climate) const -> Local_air {
@@ -237,7 +244,7 @@ inline auto material_corrosion_product::expansion(const float metal_density) con
     -> Corrosion_layers {
     constexpr float heaped = 0.35F;
     const float vigor = taken_up(climate.chloride, system.pitting.chloride);
-    const auto dug = [&]() -> Corrosion_layers {
+    const auto dug = [&]() __attribute__((always_inline)) -> Corrosion_layers {
         const Front pit = system.attack.within(system.pitting.sites, 5U)(held, since * vigor);
         const auto [extent, inward] = material_crust::mound(pit, system.pitting.largest * (1.0F - (1.0F - vigor) * (1.0F - taken_up(climate.sulfur, system.pitting.sulfur))));
         const Dual<2> rim = saturate(1.0F - abs(inward - 0.5F * system.pitting.width) * (2.0F / system.pitting.width)) * pit.covered;
@@ -263,7 +270,7 @@ inline auto material_corrosion_product::expansion(const float metal_density) con
 [[gnu::always_inline]] static inline auto shed(
     const material_corrosion_system& system, const Surface_state held, const Corrosion_balance spent, const float years, const float first_year, const Corrosion_layers under) -> Corrosion_layers {
     const Dual<2> whole = under.outer.depth;
-    const auto fallen_from = [&]() -> Corrosion_layers {
+    const auto fallen_from = [&]() __attribute__((always_inline)) -> Corrosion_layers {
         const Layer_loss gone = with<&material_detachment::age>(system.shedding, metal::min(system.shedding.age, years)).lost(held);
         const Dual<2> fallen = system.shedding.removed(gone, whole);
         const float bared = metal::saturate(safe_div(fallen.value, whole.value));
@@ -305,13 +312,12 @@ inline auto material_corrosion_product::expansion(const float metal_density) con
             const float part = held.whole > 0.0F ? phase_progress(-metal::log(1.0F - metal::min(share / whole, certain)), 1.0F, draws[row], own.separation) : 1.0F;
             const auto mean = [&](const auto member) { return metal::mix(held.matter.*member, own.*member, part); };
             const material_tone tone = own.tone(layer);
-            const material_deposit shown{
-                .fresh = held.whole > 0.0F ? held.matter.fresh.turned(tone, part) : tone,
-                .scattering = mean(&material_deposit::scattering),
-                .porosity = mean(&material_deposit::porosity),
-                .ior = mean(&material_deposit::ior),
-                .fuzz = mean(&material_deposit::fuzz)
-            };
+            const auto shown = with<&material_deposit::fresh, &material_deposit::scattering, &material_deposit::porosity, &material_deposit::ior, &material_deposit::fuzz>(material_deposit{},
+                held.whole > 0.0F ? held.matter.fresh.turned(tone, part) : tone,
+                mean(&material_deposit::scattering),
+                mean(&material_deposit::porosity),
+                mean(&material_deposit::ior),
+                mean(&material_deposit::fuzz));
             return Shown{shown, whole};
         };
         return share > 0.0F ? joined() : held;

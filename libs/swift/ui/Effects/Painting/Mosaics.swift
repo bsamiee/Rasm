@@ -17,7 +17,7 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@DefaultedCodable @MemberwiseInit(.public) public struct Mosaic: RenderedEffect, Simulated {
+@DefaultedCodable @MemberwiseInit(.public) public struct Mosaic: RenderedEffect, LayerEffect, Simulated {
     public var work: imaging_mosaic = .regulatum
     public var block: EffectLength? = nil
     public var joint: EffectLength? = nil
@@ -72,7 +72,7 @@ internal import Synchronization
     }
 }
 
-@DefaultedCodable @MemberwiseInit(.public) public struct GlyphMosaic: RenderedEffect, Simulated {
+@DefaultedCodable @MemberwiseInit(.public) public struct GlyphMosaic: RenderedEffect, LayerEffect, Simulated {
     public enum Glyphs: Hashable, Sendable {
         case text([String], fonts: [String] = [], reading: [Int] = [])
         case shapes([Path])

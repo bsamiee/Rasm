@@ -50,13 +50,13 @@ internal import ShadingLayout
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let arena = RecordArena()
-        let lowered = unsafe lowered(in: frame, by: arena)
-        let (body, rows, reach) = unsafe withExtendedLifetime(arena) { unsafe lowered.layer.laid(in: frame.bounds.size) }
+        let (layer, colors, refusals) = unsafe lowered(in: frame, by: arena)
+        let (body, rows, reach) = unsafe withExtendedLifetime(arena) { unsafe layer.laid(in: frame.bounds.size) }
         let (beside, pixel) = (beside, Float(frame.context.pixelLength))
         func drawn<Record: BitwiseCopyable>(_ record: Record, _ members: [FieldMember<Record>] = [], refusal: RenderingError? = nil) -> EffectDraw {
             EffectDraw(
-                record, members: members, payload: RecordRows(bytes: rows), colors: lowered.colors, picture: beside.picture, reach: .square(max(reach.read, pixel)),
-                spread: .square(max(reach.thrown, pixel)), refusal: beside.refusal ?? refusal, refusals: lowered.refusals)
+                record, members: members, payload: RecordRows(bytes: rows), colors: colors, picture: beside.picture, reach: .square(max(reach.read, pixel)),
+                spread: .square(max(reach.thrown, pixel)), refusal: beside.refusal ?? refusal, refusals: refusals)
         }
         var draw =
             switch unsafe (finish(over: body, in: frame), surface) {
@@ -87,7 +87,7 @@ internal import ShadingLayout
             size: SIMD2(target.width, target.height), reading: [effect_layer_role.layer: source.map { source in .texture(source) }, .beside: picture.map { picture in .texture(picture) }],
             writing: [effect_layer_role.picture: .texture(target)], library: .bundle(EffectLibrary.bundle)
         ) { request, storage, bytes, refusal in
-            withExtendedLifetime(arena) { unsafe withUnsafePointer(to: drawing) { drawing in unsafe effect_layer_plan(drawing, request, storage, bytes, refusal) } }
+            unsafe withExtendedLifetime(arena) { unsafe withUnsafePointer(to: drawing) { drawing in unsafe effect_layer_plan(drawing, request, storage, bytes, refusal) } }
         }
     }
 
@@ -122,11 +122,11 @@ internal import ShadingLayout
 
 extension effect_layer {
     @unsafe internal func reach(in size: CGSize) -> effect_layer_reach {
-        unsafe withUnsafePointer(to: self) { layer in unsafe effect_layer_reach_of(layer, Float(size.width), Float(size.height)) }
+        withUnsafePointer(to: self) { layer in unsafe effect_layer_reach_of(layer, Float(size.width), Float(size.height)) }
     }
 
     @unsafe fileprivate func laid(in size: CGSize) -> (body: effect_layer_body, rows: Data, reach: effect_layer_reach) {
-        unsafe withUnsafePointer(to: self) { layer in
+        withUnsafePointer(to: self) { layer in
             var counted = unsafe effect_layer_body()
             var rows = unsafe Data(count: effect_layer_rows(layer, &counted, nil, 0))
             _ = unsafe rows.withUnsafeMutableBytes { rows in unsafe effect_layer_rows(layer, &counted, rows.baseAddress, rows.count) }

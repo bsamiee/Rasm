@@ -127,9 +127,8 @@ auto planned(const imaging_glyph_page& page, const scheduling_request& request) 
         const auto sheet = plan.supplied(imaging_glyph_role_sheet, any_table);
         const auto text = plan.supplied(imaging_glyph_role_text, any_table);
         const auto height = static_cast<float>(std::min(page.whole.x, page.whole.y)) * page.size;
-        const auto columns = fitted(page.whole.x, height * page.aspect);
-        const auto rows = fitted(page.whole.y, height);
         const bool lines = stands_on_rows(page) || plan.holds(imaging_glyph_role_cells);
+        const auto [columns, rows] = counted_cells(lines ? metal_grid_origin{} : page.texels, page.whole, height * page.aspect, height);
         const auto closer = lines ? std::pow(page.rows.finest, std::max(page.rows.crowding.x, page.rows.crowding.y)) : 1.0F;
         const auto divided = [&](std::uint32_t cells, std::uint32_t pixels) {
             const auto stated = cells * page.areas;

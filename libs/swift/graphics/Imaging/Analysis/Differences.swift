@@ -7,7 +7,7 @@ public import ShadingLayout
 
 extension imaging_difference {
     public init(
-        within reach: UInt32 = 0, over region: Sample_region = .init(), encoding: shading_color_encoding = .init(),
+        within reach: UInt32, over region: Sample_region = .init(), encoding: shading_color_encoding = .init(),
         alignment: metal_packed_float3x2 = .init(rows: (SIMD2(1, 0), SIMD2(0, 1), .zero))
     ) {
         self.init(alignment: alignment, encoding: encoding, reach: reach, region: region)

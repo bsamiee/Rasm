@@ -67,6 +67,14 @@ extension EffectFrame {
         return lies && shown != whole ? (metal_grid_origin(first), metal_grid_origin(whole)) : nil
     }
 
+    internal var layer: MTLRegion? {
+        let drawn = canvas ?? bounds
+        let (first, shown, whole) = (texels(bounds.minX - drawn.minX, bounds.minY - drawn.minY), texels(drawn.width, drawn.height), pixels)
+        let end: SIMD2<Int> = first &+ whole
+        let lies = first.min() >= 0 && whole.min() > 0 && all(end .<= shown)
+        return lies && shown != whole ? MTLRegionMake2D(first.x, first.y, whole.x, whole.y) : nil
+    }
+
     internal func part(_ window: PictureWindows.Window) -> Self {
         let pixel = context.pixelLength
         return with { frame in

@@ -167,7 +167,8 @@ typedef struct SUBJECT(motion) simulation_particle_attraction {
 
 typedef struct SUBJECT(motion) simulation_particle_flock {
     float reach PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance within which it heeds others. A field it follows can shorten it alone") USUAL(0.01F, 5.0F);
-    float heeded PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Nearest others it heeds, however far within that reach. The last counts by its share, as in 6.5. 0 for every one there")
+    float heeded PARAMETER(
+        parameter_unit_one, 0.0F, 20.0F, "Nearest others it heeds, however far within that reach. The last counts by its share, as in 6.5. 0 for every one there, or for none where a field fades it")
         USUAL(4.0F, 10.0F);
     float separation PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Push away from each, in m2/s2, stronger the nearer it is") USUAL(0.0F, 5.0F);
     float alignment PARAMETER(parameter_unit_per_second, 0.0F, INFINITY, "Pull toward their velocity") USUAL(0.0F, 10.0F);
@@ -459,7 +460,7 @@ inline auto simulation_particle_flock::operator()(const Particle_flight held, co
     const auto every = [&] {
         return cells.sampled(company.starts, here, draw, alone, [&](const uint index, const float share, const Heeded sum) { return metal::isfinite(apart(index)) ? heed(index, share, sum) : sum; });
     };
-    const Heeded total = heeded > 0.0F ? nearest() : every();
+    const Heeded total = heeded > 0.0F || cells.grid.reach < reach ? nearest() : every();
     return with<&Particle_flight::acceleration>(held, held.acceleration + total.push / metal::max(total.count, 1.0F));
 }
 

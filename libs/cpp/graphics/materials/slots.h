@@ -98,10 +98,10 @@ material_guide::edge(const Surface_location at) const -> Dual<2> {
     const float breadth = width / metal::min(pitch.x, pitch.y);
     const auto counted = [&] {
         const float level = metal::max(metal::log2(breadth) - 3.0F, 0.0F);
-        const float share = tapped_share([&](const float2 tap) {
+        const float share = tapped_pixel([&](const float2 tap) {
             const float2 place = at.point.xy + at.dx.xy * tap.x + at.dy.xy * tap.y - float2(map.origin);
             return response(domain_sample(map.texture, map.domain, place / pitch, level).x).x / width;
-        });
+        }).share;
         const float away = width * metal::sin(metal::asin(1.0F - 2.0F * share) / 3.0F);
         const float2 heading = metal::any(found.slope != 0.0F) ? safe_normalize(found.slope) : float2(1.0F, 0.0F);
         return Dual<2>(share <= 0.0F ? metal::max(away, found.value) : share >= 1.0F ? metal::min(away, found.value) : away, width * heading);

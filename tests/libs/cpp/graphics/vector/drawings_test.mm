@@ -121,7 +121,7 @@ auto check_colors(const Drawing& drawing, const auto& color, Tolerance tolerance
 
 auto painted(std::uint32_t width, std::uint32_t height, vector_paint ink) -> Drawing {
     ink.tint = {1, 1, 1, 1};
-    ink.interpolation = vector_interpolation_encoded;
+    ink.mixing = shading_color_mixing_encoded;
     Drawing drawing{width, height};
     drawing.draw(drawing.path(Outline::rectangle(0, 0, width, height)), drawing.paint(ink));
     return drawing;

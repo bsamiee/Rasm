@@ -44,7 +44,8 @@ typedef struct Region {
     uint32_t endless MEANING("Axes along which the region meets itself around the tile, 1 across and 2 down. Along these its center is that of its texels on the tile. 0 on a mesh");
 #ifdef __METAL_VERSION__
 
-    MEANING("A place of the surface rolled out flat about the center: meters along the axis and across it") auto laid(Surface_location at) const -> Surface_location;
+    MEANING("A place of the surface rolled out flat about the center: meters along the axis and across it. The chord to it says how far the surface turned, as a point runs on over the edges of a "
+            "coarse mesh where the normal of its faces jumps") auto laid(Surface_location at) const -> Surface_location;
 #endif
 } Region;
 
@@ -107,18 +108,31 @@ MEANING("Passes that find the connected regions of a picture and measure each. N
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto Region::laid(const Surface_location at) const -> Surface_location {
+    constexpr float faceted = 0.2F;
     const float3 along(axis);
     const float3 down(across);
     const float3 out = metal::cross(down, along);
-    const float3 between = safe_normalize(at.normal() + out);
-    const float4 turn(metal::cross(between, out), metal::dot(between, out));
+    const float3 normal = at.normal();
     const auto flat_out = [&](const float3 way) { return float3(metal::dot(way, along), metal::dot(way, down), 0.0F); };
-    const float3 met = rotated(metal::normalize(turn + float4(0.0F, 0.0F, 0.0F, 1.0F)), at.point - float3(centroid));
-    const float3 bend = metal::cross(turn.xyz, out);
-    const float squared = metal::length_squared(bend);
-    const float sine = metal::sqrt(squared);
-    const float arc = squared > 1.0e-6F ? (metal::asin(metal::min(sine, 1.0F)) / sine - 1.0F) / squared : 1.0F / 6.0F;
-    return {flat_out(met + bend * (metal::dot(met, bend) * arc)), flat_out(rotated(turn, at.dx)), flat_out(rotated(turn, at.dy)), -at.outward};
+    const auto rolled = [&] {
+        const float3 chord = at.point - float3(centroid);
+        const float3 crossed = metal::cross(normal, out);
+        const float3 axle = safe_normalize(metal::length_squared(crossed) > 1.0e-6F ? crossed : metal::cross(out, chord));
+        const float beside = metal::dot(chord, axle);
+        const float3 around = chord - axle * beside;
+        const float3 aside = metal::cross(out, axle);
+        const float width = metal::dot(around, aside);
+        const float reach = metal::length(around);
+        const float leaning = safe_div(metal::abs(metal::dot(around, out)), reach);
+        const float most = metal::min(0.5F * metal::length(normal - out) + faceted, 1.0F);
+        const float sine = metal::min(leaning, most);
+        const float arc = sine > 1.0e-3F ? metal::asin(sine) / sine : 1.0F;
+        const float run = leaning > most ? width * metal::rsqrt((1.0F - sine) * (1.0F + sine)) : metal::copysign(reach, width);
+        return axle * beside + aside * (run * arc);
+    };
+    const float3 between = safe_normalize(normal + out);
+    const float4 turn(metal::cross(between, out), metal::dot(between, out));
+    return {flat_out(rolled()), flat_out(rotated(turn, at.dx)), flat_out(rotated(turn, at.dy)), -at.outward};
 }
 
 #endif

@@ -25,6 +25,8 @@
 
 enum { effect_sky_most_stars = 1048576 };
 
+CONSTANT float effect_sky_star_support = 3.0F;
+
 enum { effect_star_most_visits = 2048, effect_star_most_cells = 4, effect_star_most_spikes = 64 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -144,6 +146,10 @@ PRESET effect_sky_star_counts effect_sky_counted_stars SOURCE(
     "Within 2% of Gaia DR3 to magnitude 10 and 7% above it at 11 (doi.org/10.1051/0004-6361/202243940)") = {.first = 0.865F, .rise = 0.545F, .bend = 0.00533F};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+MEANING("Angle of the trail a star draws on the equator of the sky while the shutter is open") static inline float effect_sky_star_trail(const effect_sky_night night) {
+    return 7.292115e-5F * night.shutter;
+}
 
 MEANING("Logarithm to base 10 of the stars over the whole sky that are brighter than a magnitude") static inline float effect_sky_star_count_log(const float magnitude) {
     const float past = magnitude - 0.5F;

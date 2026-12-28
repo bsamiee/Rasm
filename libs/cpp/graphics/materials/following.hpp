@@ -25,6 +25,7 @@ struct Surface_reads {
     bool following{};
     std::vector<std::uint32_t> named{};
     std::vector<std::uint32_t> measured{};
+    std::vector<std::uint32_t> once MEANING("Those of measured that some number of a whole piece takes"){};
 };
 
 struct Field_evaluation {
@@ -33,6 +34,7 @@ struct Field_evaluation {
     std::vector<std::uint32_t> surfaces{};
     std::vector<std::uint32_t> results{};
     std::vector<std::uint32_t> measured{};
+    std::vector<std::uint32_t> once{};
 
     auto samples(std::size_t texels) const -> std::size_t { return reach == field_reach_surface ? 1UZ : texels; }
 };

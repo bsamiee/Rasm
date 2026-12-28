@@ -298,7 +298,7 @@ struct Surface_state {
     Dual<2> bed MEANING("Height of the ground under the last layer, the lowest where none lies") = -INFINITY;
     Differential ice
         MEANING("Share of the matter lying loose on that ground that is ice, as it lay before feet pressed it, 0 for dust, sand and bare ground, and below 0 where a later thaw left none of it"){};
-    Differential overburden MEANING("Meters laid over or into loose matter since it came to lie, as leaves on snow and between two falls of it"){};
+    Differential overburden MEANING("Meters laid over ice, or over or into loose matter, since it came to lie, as grit on a frozen puddle and leaves on snow or between two falls of it"){};
     MATERIAL_PROPERTIES(HELD_MEMBER, NOTHING, NOTHING)
     float4 spread MEANING("Variance over the texel of oxide, deposit, wear and heat, where a mixture averaged them") = 0.0F;
     float gap_depth MEANING("Meters the joint lies below the faces, above 0 where it waits to be cut and below 0 once it was");
@@ -317,6 +317,8 @@ struct Surface_state {
     Surface_corner corner{};
     float body_hardness MEANING("Mohs over 10, mean over the face the grain in view lies in, 0 where it is all one matter") = 0.0F;
     uint lot MEANING("Name of the lot the piece came from") = 0U;
+    Differential rind MEANING("Meters of matter over the body whose hardness is stated in place of the body's, as charcoal over sound wood, 0 where all is one matter"){};
+    Differential core_hardness MEANING("Mohs over 10 of the body under it"){};
     Surface_pieces pieces{};
     Surface_unit unit{};
     Surface_object object{};
@@ -394,12 +396,13 @@ struct Surface_state {
             };
             const Band_spectrum beneath = Band_spectrum::reflecting(metal::saturate(wetted(ground, surface.ior, pores.value) * soaked.tint));
             const float shown = passed(wet);
+            const Band_spectrum crossed = wet.absorption.mapped([](const float4 depth) { return metal::exp(-2.0F * depth); });
             return {
                 safe_div(wet.over(beneath).color(), wetted(film.over(ground), index, open), float3(1.0F)),
                 soaked.view * shown + metal::max(surface.conductor.a, surface.transmission.a) * metal::max(shown - passed(film), 0.0F),
                 soaked.view > 0.0F ? soaked.roughness : surface.roughness,
-                soaked.view > 0.0F           ? soaked.mirror
-                : surface.conductor.a > 0.0F ? metal_bands().color()
+                soaked.view > 0.0F           ? soaked.mirror * metal::max(crossed.color(), 0x1p-20F)
+                : surface.conductor.a > 0.0F ? metal::max((metal_bands() * crossed).color(), 0x1p-20F)
                                              : float3(0.0F)
             };
         };
@@ -576,7 +579,9 @@ static inline auto number_of(const float held) -> float { return metal::min(held
     const auto& around = held.surroundings;
     const auto coat = metric_relief(held.site, held.coat);
     const auto directional = [](const metal::float2x2 covariance) { return float2(covariance[0].x - covariance[1].y, covariance[0].y + covariance[1].x); };
-    const auto surface = held.pores.value * held.moisture.value > 0.0F ? shading::wetted(held.surface, held.pores.value, held.moisture.value, held.moisture_ior, held.soaked) : held.surface;
+    const auto surface = held.pores.value * held.moisture.value > 0.0F
+                             ? shading::wetted(held.surface, held.pores.value, held.moisture.value, held.moisture_ior, held.soaked, metal::saturate(safe_div(held.cells.value, held.pores.value)))
+                             : held.surface;
     const auto base = around.loose.value > 0.0F && surface.coat.a <= 0.0F ? coat : metric_relief(held.site, held.height);
     const bool visible = coverage * surface.opacity > 0.0F;
     const auto named = [&](const uint key) { return visible ? float(key) : 0.0F; };

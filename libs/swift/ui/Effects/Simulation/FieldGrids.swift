@@ -111,6 +111,17 @@ internal import Synchronization
         }
     }
 
+    nonisolated func refresh(after waits: SubmissionWaits) {
+        switch waits.isEmpty {
+        case true: ()
+        case false:
+            Task {
+                _ = await Result { () async throws(RenderingError) in try await waits.arrive() }
+                await refresh()
+            }
+        }
+    }
+
     // --- [SOLVING]
 
     private func refresh() { revision += 1 }

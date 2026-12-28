@@ -66,6 +66,32 @@ extension ChartExport: Transferable {
     }
 }
 
+struct PaperContent<Content: View>: NSViewRepresentable {
+    final class Sheet: NSView {
+        var drawn: (@MainActor (CGContext) -> Void)?
+
+        override func draw(_: NSRect) {
+            switch NSGraphicsContext.current {
+            case let paper? where !paper.isDrawingToScreen: drawn?(paper.cgContext)
+            case .some, nil: ()
+            }
+        }
+    }
+
+    let content: Content
+
+    func makeNSView(context _: Context) -> Sheet {
+        let sheet = Sheet()
+        sheet.layerContentsRedrawPolicy = .never
+        return sheet
+    }
+
+    func updateNSView(_ sheet: Sheet, context: Context) {
+        let shown = content.environment(\.self, context.environment)
+        sheet.drawn = { paper in ImageRenderer(content: shown).render { _, draw in draw(paper) } }
+    }
+}
+
 private struct ChartExporting<Picture: View>: ViewModifier {
     @Environment(\.self) private var environment
     @State private var isExporting = false

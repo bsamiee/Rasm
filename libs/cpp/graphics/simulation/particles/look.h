@@ -9,7 +9,11 @@
 #include "graphics/simulation/domain.h"
 #include "state.h"
 #ifndef __METAL_VERSION__
+#include <stddef.h>
+
 #include "graphics/scheduling/plan.h"
+#include "graphics/shading/fields/lowering.h"
+#include "graphics/shading/fields/pictures.h"
 #include "solver.h"
 #endif
 

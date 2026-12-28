@@ -24,7 +24,8 @@ typedef struct SUBJECT(variation) material_piece_shade {
     uint32_t kind WORD("Kind of piece it is, every kind where none is stated");
     uint32_t lot WORD("Lot the pieces came from, every lot where none is stated");
     packed_float3 tint TINT("Color of these pieces over that of the body, black where they keep it");
-    packed_float3 spread PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Standard deviation between them of the natural logarithm of color, red, green and blue moving together") USUAL(0.0F, 0.3F);
+    packed_float3 spread PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Standard deviation between them of the natural logarithm of color, red, green and blue moving together")
+        USUAL(0.0F, 0.3F) COLOR_SPREAD;
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of roughness between them") USUAL(0.0F, 0.1F);
 } material_piece_shade;
 

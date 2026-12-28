@@ -30,6 +30,7 @@ using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::halved;
 using scheduling::includes;
+using scheduling::inside_whole;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Reach;
@@ -38,6 +39,7 @@ using scheduling::Resource;
 using scheduling::sized;
 using scheduling::standing_whole;
 using scheduling::supplies;
+using scheduling::whole_of;
 using scheduling::within;
 using scheduling::within_limits;
 
@@ -68,10 +70,6 @@ auto reference_count(const Local_tone& tone) -> std::uint32_t {
 
 auto is_part(const Tone_by_area& settings) -> bool { return settings.whole.x != 0U && settings.whole.y != 0U; }
 
-auto whole_of(const Tone_by_area& settings, const scheduling_request& request) -> metal_grid_origin {
-    return is_part(settings) ? settings.whole : metal_grid_origin{.x = request.width, .y = request.height};
-}
-
 // --- [REFUSALS]
 
 auto carried(const Tone_by_area& settings, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
@@ -85,8 +83,7 @@ auto carried(const Tone_by_area& settings, const scheduling_request& request) ->
         return within("gains.width", gain.width, row == 1U ? std::numeric_limits<float>::min() : gains[row - 2U].width, greatest_finite, row);
     };
     return every(sized(request),
-        within("origin.x", settings.origin.x, 0.0, static_cast<double>(whole.x) - request.width),
-        within("origin.y", settings.origin.y, 0.0, static_cast<double>(whole.y) - request.height),
+        inside_whole(settings, request),
         supplies(request, local_tone_role_scene, "scene", reads_scene),
         supplies(request, local_tone_role_curves, "curves", is_part(settings) && equalizes(tone)),
         supplies(request, local_tone_role_air, "air", is_part(settings) && clears(tone) && settings.measures_air != 0U),

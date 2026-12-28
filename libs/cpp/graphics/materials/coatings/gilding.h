@@ -1,12 +1,12 @@
 #pragma once
 
+#include "graphics/materials/breakage/detachment.h"
+#include "graphics/materials/breakage/fractures.h"
+#include "graphics/materials/fibers/strands.h"
 #include "graphics/materials/layouts/units.h"
 #include "graphics/materials/metals/alloys.h"
 #include "graphics/materials/stage.h"
-#include "graphics/materials/structure/application.h"
-#include "graphics/materials/structure/detachment.h"
-#include "graphics/materials/structure/fractures.h"
-#include "graphics/materials/structure/strands.h"
+#include "graphics/materials/tooling/application.h"
 #include "graphics/materials/weathering/fronts.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/primitives.h"

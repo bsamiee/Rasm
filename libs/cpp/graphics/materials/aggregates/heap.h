@@ -2,14 +2,14 @@
 
 #include "graphics/materials/slots.h"
 #include "graphics/materials/stage.h"
-#include "graphics/materials/structure/impressions.h"
+#include "graphics/materials/tooling/impressions.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "marks.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
-#include "graphics/materials/structure/blades.h"
+#include "graphics/materials/fibers/blades.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/noise.h"

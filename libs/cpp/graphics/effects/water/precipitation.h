@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/effects/exposure.h"
 #include "graphics/effects/storm.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
@@ -71,6 +72,7 @@ typedef struct SUBJECT(motion) effect_precipitation {
     float aperture PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Width of the opening of the lens, which spreads drops away from the focus into discs. 0 for a pinhole") USUAL(0.0F, 0.05F);
     float focus PARAMETER(parameter_unit_meter, 0x1p-126F, INFINITY, "Distance the lens is focused at") USUAL(1.0F, 100.0F);
     uint32_t sheets PARAMETER(parameter_unit_one, 1, effect_precipitation_most_sheets, "Sheets that hold the drops of each doubling of the distance") USUAL(2, 4);
+    effect_flash flash;
 } effect_precipitation;
 
 typedef struct effect_precipitation_population {
@@ -123,9 +125,9 @@ typedef struct effect_precipitation_frame {
 } effect_precipitation_frame;
 
 static_assert(sizeof(effect_precipitation_streak) == 24U && alignof(effect_precipitation_streak) == 4U);
-static_assert(sizeof(effect_precipitation) == 92U && alignof(effect_precipitation) == 4U && __builtin_offsetof(effect_precipitation, tint) == 52U);
+static_assert(sizeof(effect_precipitation) == 104U && alignof(effect_precipitation) == 4U && __builtin_offsetof(effect_precipitation, tint) == 52U);
 static_assert(sizeof(effect_precipitation_population) == 144U && alignof(effect_precipitation_population) == 4U && __builtin_offsetof(effect_precipitation_population, velocity) == 72U);
-static_assert(sizeof(effect_precipitation_scene) == 1240U && __builtin_offsetof(effect_precipitation_scene, view) == 748U && sizeof(effect_precipitation_frame) == 1504U);
+static_assert(sizeof(effect_precipitation_scene) == 1248U && __builtin_offsetof(effect_precipitation_scene, view) == 760U && sizeof(effect_precipitation_frame) == 1512U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

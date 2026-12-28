@@ -78,7 +78,7 @@ typedef struct effect_layer_styles {
     effect_layer_body body MEANING("A layer without a body, whose rows are its regions, styles, lines, lamps and knots");
 } effect_layer_styles;
 
-static_assert(sizeof(effect_layer_light) == 80U && alignof(effect_layer_light) == 4U);
+static_assert(sizeof(effect_layer_light) == 84U && alignof(effect_layer_light) == 4U);
 static_assert(sizeof(effect_layer_backing) == 40U && alignof(effect_layer_backing) == 4U);
 static_assert(alignof(effect_layer_body) == 16U && __builtin_offsetof(effect_layer_body, light) == sizeof(metal_surface_properties) + sizeof(effect_layer_backing));
 static_assert(__builtin_offsetof(effect_layer_body, paint) == __builtin_offsetof(effect_layer_body, front) + 2U * sizeof(effect_layer_face)

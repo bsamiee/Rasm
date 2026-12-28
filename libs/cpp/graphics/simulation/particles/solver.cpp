@@ -24,10 +24,12 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/fields/lowering.h"
+#include "graphics/shading/fields/pictures.h"
+#include "graphics/simulation/domain.h"
 #include "graphics/simulation/domain.hpp"
-#include "graphics/simulation/fields.h"
 #include "graphics/simulation/fields.hpp"
 #include "neighbors.h"
+#include "solver.h"
 #include "sources.h"
 #include "state.h"
 
@@ -36,6 +38,7 @@ namespace graphics::simulation {
 namespace {
 
 using scheduling::buffer;
+using scheduling::Control_name;
 using scheduling::counting;
 using scheduling::counts;
 using scheduling::every;
@@ -57,8 +60,8 @@ struct Kind {
 
 struct Tabled {
     Rows rows;
-    simulation_source_table table;
-    bool gridded;
+    simulation_source_table table{};
+    bool gridded{};
 };
 
 struct Lowered {
@@ -88,8 +91,8 @@ constexpr std::array source_kinds{
 
 // --- [ROWS]
 
-auto refused(const char* control, std::size_t row, double value) -> std::unexpected<scheduling_refusal> {
-    return std::unexpected{scheduling_refusal{.control = control, .value = value, .least = 0.0, .most = 0.0, .row = static_cast<std::uint32_t>(row) + 1U}};
+auto refused(Control_name control, std::size_t row, double value) -> std::unexpected<scheduling_refusal> {
+    return std::unexpected{scheduling_refusal{.control = control.text, .value = value, .least = 0.0, .most = 0.0, .row = static_cast<std::uint32_t>(row) + 1U}};
 }
 
 auto instant_of(double time) -> simulation_instant {
@@ -114,7 +117,7 @@ auto graph_of(const simulation_particle_step& step, const field_node& entry, std
     };
 }
 
-auto kind_of(std::span<const Kind> kinds, const field_node& entry, const char* control, std::size_t index) -> std::expected<std::size_t, scheduling_refusal> {
+auto kind_of(std::span<const Kind> kinds, const field_node& entry, Control_name control, std::size_t index) -> std::expected<std::size_t, scheduling_refusal> {
     const auto kind = std::ranges::find(kinds, entry.type, &Kind::type);
     return kind != kinds.end() ? std::expected<std::size_t, scheduling_refusal>{kind->bytes} : refused(control, index, entry.type);
 }
@@ -193,8 +196,8 @@ auto sides_of(const simulation_shape& shape, bool flat) -> std::array<double, 3>
 
 auto evenly_cut(const std::array<double, 3>& sides) -> std::array<double, 3> {
     return std::ranges::fold_left(std::views::indices(std::countr_zero(std::uint32_t{simulation_source_cells})), std::array{1.0, 1.0, 1.0}, [&](std::array<double, 3> cells, int) {
-        const auto widest = std::ranges::max_element(std::views::indices(sides.size()), {}, [&](std::size_t axis) { return sides.at(axis) / cells.at(axis); });
-        cells.at(*widest) *= 2.0;
+        const auto widest = std::ranges::max_element(std::views::indices(sides.size()), {}, [&](std::size_t axis) { return sides[axis] / cells[axis]; });
+        cells[*widest] *= 2.0;
         return cells;
     });
 }
@@ -446,7 +449,7 @@ auto planned(const simulation_particle_step& step, const scheduling_request& req
 
 // --- [ROWS]
 
-auto row_of(Rows& rows, const field_graph& graph, const field_node& entry, std::size_t bytes, const char* control, std::size_t index) -> std::expected<std::size_t, scheduling_refusal> {
+auto row_of(Rows& rows, const field_graph& graph, const field_node& entry, std::size_t bytes, Control_name control, std::size_t index) -> std::expected<std::size_t, scheduling_refusal> {
     std::array<std::byte, simulation_particle_record_bytes> record{};
     std::ranges::copy(data::outcomes::borrowed(static_cast<const std::byte*>(entry.record), bytes), record.begin());
     return rows.add(graph, record, entry.type).or_else([&](const field_lowered& lowered) -> std::expected<std::size_t, scheduling_refusal> { return refused(control, index, lowered.field); });

@@ -1,7 +1,7 @@
 #pragma once
 
+#include "graphics/materials/fibers/nap.h"
 #include "graphics/materials/stage.h"
-#include "graphics/materials/structure/nap.h"
 #include "graphics/materials/textiles/fibers.h"
 #include "graphics/materials/textiles/hairs.h"
 #include "graphics/shading/fields/field.h"
@@ -10,7 +10,7 @@
 #include "skin.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/materials/structure/strands.h"
+#include "graphics/materials/fibers/strands.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/numerics/dual.h"

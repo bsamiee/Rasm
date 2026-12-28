@@ -85,7 +85,7 @@ extension Population {
 extension SurfaceEffect where Self == Population {
     public static var bokeh: Self {
         let pupil = Lens_pupil(blades: 6, rotation: .degrees(60), roundness: 1).closed()
-        let lens = population_lens(iris: pupil.iris, defocus: 0.018, focus: 1, spread: 1, fringe: 0.05, clipping: 0.45, rim: 0.55, rim_width: 0.22)
+        let lens = population_lens(bokeh: effect_bokeh(iris: pupil.iris, fringe: 0.05, clipping: 0.45, rim: 0.55, rim_width: 0.22), defocus: 0.018, focus: 1, spread: 1)
         return Self(
             Scatter(spacing: 0.21, size: 0.033, density: 0.32, brightness: -1.05, evenness: 0.4, levels: 3, growth: 1.15, rise: 0.25),
             sprite: .disc.with { sprite in (sprite.lens, sprite.softness) = (lens, 0.25) }, speed: 0.007, direction: .degrees(-40),

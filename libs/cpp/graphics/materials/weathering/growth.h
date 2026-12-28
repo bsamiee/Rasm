@@ -2,8 +2,8 @@
 
 #include "deposits.h"
 #include "fronts.h"
+#include "graphics/materials/fibers/strands.h"
 #include "graphics/materials/stage.h"
-#include "graphics/materials/structure/strands.h"
 #include "graphics/shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -65,12 +65,17 @@ typedef struct SUBJECT(age) material_needs {
 typedef struct SUBJECT(age) material_growing_years {
     float age PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Time since the surface was clean, 0 for none");
     float damp PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of it in which the air alone kept the face wet and free of frost") USUAL(0.02F, 0.6F);
-    float rain PARAMETER(parameter_unit_meter, 0.0F, 12.0F, "Depth of rain a year brings to the face, before what the object keeps off") USUAL(0.0F, 1.0F);
+    float rain PARAMETER(parameter_unit_meter, 0.0F, 12.0F, "Depth of rain a year brings to the face as it stands, its lean counted, before what the object keeps off") USUAL(0.0F, 1.0F);
     float rains PARAMETER(parameter_unit_one, 0.0F, 366.0F, "Days a year that bring it") USUAL(10.0F, 200.0F);
     float drying PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Depth of water a year takes from the wet face") USUAL(0.1F, 1.6F);
     float light PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Light on the open face, over 90 Mlx h a year") USUAL(0.0F, 2.0F);
     float fallout PARAMETER(parameter_unit_milligram_per_square_meter_day, 0.0F, 100000.0F, "What settles in a day of the matter a cover is made of, as sulfur dioxide or soot");
-    uint32_t reserved;
+    float damp_season PARAMETER(
+        parameter_unit_one, -1.0F, 1.0F, "Midsummer over the mean of that damp, as a share of it, below 0 where winter is the damp half. A cover that lives in one half of the year needs this")
+        USUAL(-0.5F, 0.0F);
+    float rain_season PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Midsummer over the mean of the rain and of its days, as a share of them");
+    float drying_season PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Midsummer over the mean of the drying, as a share of it") USUAL(0.0F, 0.8F);
+    float light_season PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Midsummer over the mean of the light, as a share of it, the most on a face that looks away from the sun") USUAL(0.0F, 0.8F);
 #ifdef __METAL_VERSION__
     auto vigor(const material_needs needs, const Dual<2> soaked = 0.0F, const Dual<2> open = 1.0F, const float rained = 1.0F) const -> Dual<2>;
 #endif
@@ -93,7 +98,8 @@ typedef struct SUBJECT(age) material_cover {
     float banding PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its thickness missing between two of those rings") USUAL(0.1F, 0.7F);
     float lifetime PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Time after which the oldest part falls away and leaves a ring, 0 for never");
     float remains PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Depth of loose dead matter where it fell away, which later growth can feed on") USUAL(0.00002F, 0.002F);
-    float etching PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Depth it eats into the ground in a year of its life, seen once it falls away") USUAL(0.0F, 0.00001F);
+    float etching PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Depth it eats into the ground in a year of its life, through paint into what lies under it, seen once it falls away")
+        USUAL(0.0F, 0.00001F);
     float bleed PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance it soaks past the front");
     float stain PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Thickness of what it leaves at the front, thinning out over that distance");
     float soaking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pores behind the front that fill with liquid");
@@ -106,6 +112,7 @@ typedef struct SUBJECT(age) material_cover {
         Front front;
         Dual<2> vigor MEANING("Growth of its years here over that of good ones");
         bool seen MEANING("It covers the place or its stain reaches it");
+        bool fed MEANING("Matter it feeds on lies there, which it holds under it, so its hollow sinks that matter with the ground and takes none of it");
     };
 
     struct Territory {
@@ -114,6 +121,10 @@ typedef struct SUBJECT(age) material_cover {
     };
 
     auto arrived(const Surface_state held, const material_growing_years years) const -> Arrival;
+
+    MEANING("Years after which its oldest part has fallen, when it stops eating") auto fallen_by() const -> float { return lifetime > 0.0F ? lifetime * (1.0F + M_LN2_F) : INFINITY; }
+
+    MEANING("What it ate out of the ground it covers over that share, its lobes parted as they are drawn") auto eaten(const Arrival arrival, const Dual<2> share = 1.0F) const -> Surface_loss;
     auto living(const Surface_state held, const Dual<2> since) const -> Dual<2>;
     auto laid(const Surface_state held, const Arrival arrival, const uint name, const Territory territory) const -> Surface_state;
 #endif
@@ -124,17 +135,32 @@ ROWS(material_cover);
 typedef struct ROLE(wear, 0.5F) SUBJECT(age) material_growth {
     material_cover cover MEANING("What covers the surface and what it needs");
     material_growing_years years MEANING("How long it had and how good its years were, as the place of the surface says");
-    STAGE
+    WEAR
 } material_growth;
 
 typedef struct ROLE(wear, 0.5F) material_community {
     material_cover_rows covers MEANING("Covers that share the ground. A place belongs to the one that reached it first, and two that meet stop at a seam");
     material_growing_years years MEANING("How long they had and how good their years were");
-    STAGE
+#ifdef __METAL_VERSION__
+    struct Claim {
+        Dual<2> years = -0x1p40F;
+        Dual<2> living;
+        float slowness;
+        uint cover;
+
+        auto stands() const -> bool { return years.value > -0x1p39F; }
+    };
+
+    MEANING("The covers that reached a place, the first ahead") auto claimed(const Surface_state held) const -> metal::array<Claim, material_community_layers>;
+
+    MEANING("Ground each of them keeps against the others") static auto parted(const metal::array<Claim, material_community_layers> claims)
+        -> metal::array<material_cover::Territory, material_community_layers>;
+#endif
+    WEAR
 } material_community;
 
-static_assert(sizeof(material_crust) == 52U && sizeof(material_needs) == 20U && sizeof(material_growing_years) == 32U);
-static_assert(sizeof(material_cover) == 592U && sizeof(material_growth) == 624U && sizeof(material_community) == 48U && alignof(material_community) == 8U);
+static_assert(sizeof(material_crust) == 52U && sizeof(material_needs) == 20U && sizeof(material_growing_years) == 44U);
+static_assert(sizeof(material_cover) == 592U && sizeof(material_growth) == 640U && sizeof(material_community) == 64U && alignof(material_community) == 8U);
 
 typedef struct SUBJECT(pattern) material_vine_paths {
     float foot PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Distance of the line the stems start from, from the origin of the material along gravity, where no object states what it stands on");
@@ -182,7 +208,7 @@ typedef struct ROLE(wear, 2.0F) SUBJECT(pattern) material_vines {
     STAGE
 } material_vines;
 
-static_assert(sizeof(material_vine_paths) == 120U && sizeof(material_vine_reading) == 120U);
+static_assert(sizeof(material_vine_paths) == 132U && sizeof(material_vine_reading) == 132U);
 
 #ifdef __METAL_VERSION__
 
@@ -312,26 +338,40 @@ inline auto material_crust::place(const Surface_location at, const uint seed, co
 
 [[gnu::always_inline]] inline auto material_growing_years::vigor(const material_needs needs, const Dual<2> soaked, const Dual<2> open, const float rained) const -> Dual<2> {
     const auto fed = [](const Dual<2> lit) { return lit * exp(1.0F - lit); };
-    const Dual<2> lit = needs.light > 0.0F ? open * (light / needs.light) : Dual<2>(1.0F);
-    const float dried = metal::exp(-safe_div(metal::min(needs.store * rains, rain * rained), drying));
-    const Dual<2> wet = 1.0F - (1.0F - damp * fed(max(lit, 1.0F))) * (1.0F - soaked) * dried;
-    const Dual<2> grown = min(needs.wet > 0.0F ? wet * (1.0F / needs.wet) : Dual<2>(1.0F), 1.0F) * fed(min(lit, 1.0F)) * safe_div(fallout, needs.fallout, 1.0F);
-    return max(grown - needs.upkeep, 0.0F) * (1.0F / (1.0F - needs.upkeep));
+    const auto gained = [&](const float season) {
+        const auto then = [&](const float mean, const float swing) { return mean * metal::max(1.0F + season * swing, 0.0F); };
+        const Dual<2> lit = needs.light > 0.0F ? open * (then(light, light_season) / needs.light) : Dual<2>(1.0F);
+        const float dried = metal::exp(-safe_div(metal::min(needs.store * then(rains, rain_season), then(rain, rain_season) * rained), then(drying, drying_season)));
+        const Dual<2> wet = 1.0F - (1.0F - metal::min(then(damp, damp_season), 1.0F) * fed(max(lit, 1.0F))) * (1.0F - soaked) * dried;
+        const Dual<2> grown = min(needs.wet > 0.0F ? wet * (1.0F / needs.wet) : Dual<2>(1.0F), 1.0F) * fed(min(lit, 1.0F)) * safe_div(fallout, needs.fallout, 1.0F);
+        return max(grown - needs.upkeep, 0.0F);
+    };
+    return (gained(-M_SQRT1_2_F) + gained(M_SQRT1_2_F)) * (0.5F / (1.0F - needs.upkeep));
 }
 
 // --- [GROWTH]
 
-[[gnu::always_inline]] inline auto material_growth::operator()(const Surface_state held) const -> Surface_state {
-    const material_cover::Arrival arrival = cover.arrived(held, years);
+[[gnu::always_inline]] inline auto material_growth::lost(const Surface_state held) const -> Surface_loss { return cover.etching > 0.0F ? cover.eaten(cover.arrived(held, years)) : Surface_loss(0.0F); }
+
+[[gnu::always_inline]] inline auto material_growth::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
+    const material_cover::Arrival arrival = cover.arrived(held.raised(taken.without_unresolved_variance()), years);
     return arrival.seen ? cover.laid(held, arrival, held.constituent + 1U, {}) : held;
 }
 
 [[gnu::always_inline]] inline auto material_cover::arrived(const Surface_state held, const material_growing_years years) const -> Arrival {
     constexpr float faded = 8.0F;
     const auto& around = held.surroundings;
-    const Dual<2> vigor = years.vigor(needs, soaked_share(held, fronts.preference.reach), around.visibility.field() * held.local_visibility, around.rain);
+    const Dual<2> vigor = years.vigor(needs, soaked_share(held, fronts.preference.reach), around.visibility.field() * held.local_visibility, rain_left(held));
     const Front front = fronts(held, metal::min(years.age, held.age) - late, 0.0F, vigor);
-    return {front, vigor, front.covered.value > 0.0F || (bleed > 0.0F && front.depth.value > -faded * bleed)};
+    return {front, vigor, front.covered.value > 0.0F || (bleed > 0.0F && front.depth.value > -faded * bleed), fronts.preference.soil != 0.0F && metal::max(around.loose.value, held.deposit) > 0.0F};
+}
+
+[[gnu::always_inline]] inline auto material_cover::eaten(const Arrival arrival, const Dual<2> share) const -> Surface_loss {
+    const auto bitten = [&]() -> Surface_loss {
+        const Dual<2> covered = lobes(arrival.front, branch(fronts.seed, 7U)).covered * share;
+        return {min(max(arrival.front.age, 0.0F), fallen_by()) * covered * etching, covered.value};
+    };
+    return etching > 0.0F && !arrival.fed && arrival.front.covered.value > 0.0F ? bitten() : Surface_loss(0.0F);
 }
 
 [[gnu::always_inline]] inline auto material_cover::living(const Surface_state held, const Dual<2> since) const -> Dual<2> {
@@ -350,21 +390,20 @@ inline auto material_crust::place(const Surface_location at, const uint seed, co
     const Dual<2> since = max(front.age, 0.0F);
     const Dual<2> progress = building > 0.0F ? saturating_growth(since * arrival.vigor, building) * (1.0F / building) : Dual<2>(1.0F);
     const Dual<2> edge = width > 0.0F ? saturate(1.0F - max(front.depth, 0.0F) * (1.0F / width)) : Dual<2>();
-    const float fallen_by = lifetime > 0.0F ? lifetime * (1.0F + M_LN2_F) : INFINITY;
     const Dual<2> left = living(held, since);
     const auto ringed = [&] {
         const Dual<2> rings = since.without_unresolved_variance() * (1.0F / season);
         return 1.0F - (1.0F - cospi(rings * 2.0F) * frequency_clamp(metal::length(rings.slope))) * (0.5F * banding);
     };
     const Dual<2> zoned = season * banding > 0.0F ? ringed() : Dual<2>(1.0F);
-    const float years = regrowth > 0.0F ? metal::min(since.value, fallen_by) : since.value;
+    const float years = regrowth > 0.0F ? metal::min(since.value, fallen_by()) : since.value;
     const Deposit even{progress * left * zoned * body.section * (1.0F + edge * edge * rim) * thickness, years, {}, 0.0F};
     const Grown_crust skin = thickness > 0.0F ? crust(fronts, held, since, even, 1.0F) : Grown_crust{even, 0.0F};
     const material_deposit toned = (hem > 0.0F ? matter.hemmed(margin, shape_coverage(body.inside - hem).value) : matter).parted(skin.seen);
     const Deposit seen = skin.layer.worn(held.surroundings.worn);
-    const Surface_state eaten = etching > 0.0F ? held.raised(min(since, fallen_by) * covered * -etching) : held;
-    const Surface_state beside = stained(eaten, matter, front.beyond(bleed) * (1.0F - covered) * territory.share * stain);
-    const float opened = covered.value <= 0.5F ? INFINITY : left.value < 0.5F ? since.value - fallen_by : seen.hiding(matter) > 0.5F ? since.value : INFINITY;
+    const Surface_state etched = etching > 0.0F && arrival.fed ? held.raised(min(since, fallen_by()) * covered * -etching) : held;
+    const Surface_state beside = stained(etched, matter, front.beyond(bleed) * (1.0F - covered) * territory.share * stain);
+    const float opened = covered.value <= 0.5F ? INFINITY : left.value < 0.5F ? since.value - fallen_by() : seen.hiding(matter) > 0.5F ? since.value : INFINITY;
     const Surface_state grown =
         seen.laid(beside, toned, covered, name).with<&Surface_state::moisture, &Surface_state::age>(max(held.moisture.field(), soaking * progress * covered), metal::min(held.age, opened));
     const auto shed = [&] {
@@ -376,16 +415,9 @@ inline auto material_crust::place(const Surface_location at, const uint seed, co
 
 // --- [COMMUNITY]
 
-[[gnu::always_inline]] inline auto material_community::operator()(const Surface_state held) const -> Surface_state {
-    struct Claim {
-        Dual<2> years = -0x1p40F;
-        Dual<2> living;
-        float slowness;
-        uint cover;
-    };
-
+[[gnu::always_inline]] inline auto material_community::claimed(const Surface_state held) const -> metal::array<Claim, material_community_layers> {
     constexpr uint layers = material_community_layers;
-    const auto claims = fold(Steps<field_rows_limit>(covers.count), metal::array<Claim, layers>{}, [&](const uint index, const metal::array<Claim, layers> before) {
+    return fold(Steps<field_rows_limit>(covers.count), metal::array<Claim, layers>{}, [&](const uint index, const metal::array<Claim, layers> before) {
         const material_cover cover = covers.first[index];
         const material_cover::Arrival arrival = cover.arrived(held, years);
         const Dual<2> since = max(arrival.front.age, 0.0F);
@@ -393,26 +425,54 @@ inline auto material_crust::place(const Surface_location at, const uint seed, co
         const uint place = fold(Steps<layers>(), 0U, [&](const uint rank, const uint ahead) { return ahead + uint(before[rank].years.value >= next.years.value); });
         return arrival.seen ? collected<layers>([&](const uint rank) { return rank < place ? before[rank] : rank == place ? next : before[rank - 1U]; }) : before;
     });
-    const auto grounds = collected<layers>([&](const uint index) {
+}
+
+[[gnu::always_inline]] inline auto material_community::parted(const metal::array<Claim, material_community_layers> claims) -> metal::array<material_cover::Territory, material_community_layers> {
+    constexpr uint layers = material_community_layers;
+    return collected<layers>([&](const uint index) {
         const Claim own = claims[index];
         return fold(Steps<layers>(), material_cover::Territory{}, [&](const uint other, const material_cover::Territory left) {
             const Claim rival = claims[other];
-            const auto parted = [&]() -> material_cover::Territory {
+            const auto shared = [&]() -> material_cover::Territory {
                 const Dual<2> sooner = own.years - rival.years;
                 return {left.share * (1.0F - rival.living * positive_share(-sooner)), min(left.seam, sooner * safe_div(1.0F, own.slowness + rival.slowness, 1.0F / FLT_EPSILON))};
             };
-            return other != index && rival.living.value > 0.0F ? parted() : left;
+            return other != index && rival.living.value > 0.0F ? shared() : left;
         });
     });
+}
+
+[[gnu::always_inline]] inline auto material_community::lost(const Surface_state held) const -> Surface_loss {
+    const auto bitten = [&]() -> Surface_loss {
+        const auto claims = claimed(held);
+        const auto grounds = parted(claims);
+        return fold(Steps<material_community_layers>(covers.count), Surface_loss(0.0F, 0.0F), [&](const uint index, const Surface_loss before) {
+            const material_cover cover = covers.first[claims[index].cover];
+            const auto deeper = [&]() -> Surface_loss {
+                const Surface_loss next = cover.eaten(cover.arrived(held, years), grounds[index].share);
+                return {before.depth + next.depth, metal::min(before.struck + (next.depth.value > 0.0F ? next.struck : 0.0F), 1.0F)};
+            };
+            return cover.etching > 0.0F && claims[index].stands() && grounds[index].share.value > 0.0F ? deeper() : before;
+        });
+    };
+    const bool bites = fold(Steps<field_rows_limit>(covers.count), false, [&](const uint index, const bool before) { return before || covers.first[index].etching > 0.0F; });
+    return bites ? bitten() : Surface_loss(0.0F);
+}
+
+[[gnu::always_inline]] inline auto material_community::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
+    constexpr uint layers = material_community_layers;
+    const Surface_state whole = held.raised(taken.without_unresolved_variance());
+    const auto claims = claimed(whole);
+    const auto grounds = parted(claims);
     return fold(Steps<layers>(covers.count), held, [&](const uint index, const Surface_state ground) {
         const Claim own = claims[index];
         const auto grown = [&] {
             const material_cover cover = covers.first[own.cover];
             const Dual<2> above = fold(Steps<layers>(), Dual<2>(), [&](const uint other, const Dual<2> sum) { return other > index ? sum + grounds[other].share * claims[other].living : sum; });
             const Dual<2> share = min(grounds[index].share / max(1.0F - above, FLT_EPSILON), 1.0F);
-            return cover.laid(ground, cover.arrived(held, years), held.constituent + 1U + own.cover, {share, grounds[index].seam});
+            return cover.laid(ground, cover.arrived(whole, years), held.constituent + 1U + own.cover, {share, grounds[index].seam});
         };
-        return own.years.value > -0x1p39F && grounds[index].share.value > 0.0F ? grown() : ground;
+        return own.stands() && grounds[index].share.value > 0.0F ? grown() : ground;
     });
 }
 

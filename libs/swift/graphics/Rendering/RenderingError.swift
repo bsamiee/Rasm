@@ -20,7 +20,6 @@ public import Tagged
     case dependencyTimedOut(UInt64)
     case ringFaulted(GPUCommitMetrics.ID)
     case renderTimedOut(Duration)
-    case renderStalled(NSError)
     case suspended(for: Duration)
     case unmet(Requirement)
     case refused(Refusal)
@@ -108,6 +107,7 @@ public import Tagged
         case shaderLayout(host: String?, library: [String])
         case functionConstant(Int)
         case preparedPipeline(String)
+        case measuredField(String)
         case bindingReflection
         case rayTracing
         case deviceFamily(MTLGPUFamily)
@@ -137,19 +137,34 @@ extension RenderingError {
     public var refusesResubmission: Bool {
         switch (self, gpuFault) {
         case _ where refusal != nil: true
-        case (.renderStalled, _), (.operationFailed(.timed_out, _), _), (_, .internal?), (_, .timedOut?), (_, .invalidAccess?), (_, .refused?): true
+        case (.operationFailed(.timed_out, _), _), (_, .internal?), (_, .timedOut?), (_, .invalidAccess?), (_, .refused?): true
         case (_, .displaced?), (_, .outOfMemory?), (_, nil): false
         }
     }
 
-    @unsafe package static func settling(_ call: (UnsafeMutablePointer<UnsafeMutableRawPointer?>) -> scheduling_status) throws(Self) {
-        var reported: UnsafeMutableRawPointer?
-        let status = unsafe call(&reported)
-        let error = unsafe reported.map { error in unsafe Unmanaged<NSError>.fromOpaque(error).takeRetainedValue() }
+    @unsafe package static func settling<Report>(
+        _ call: (UnsafeMutablePointer<Report?>) -> scheduling_status, as failure: (scheduling_status, Report) -> Self
+    ) throws(Self) {
+        var report: Report?
+        let status = unsafe call(&report)
+        let reported = unsafe report.map { report in unsafe failure(status, report) }
         switch status {
         case .done: ()
         case .cancelled: throw .cancelled
-        default: throw .operationFailed(status, error)
+        default: throw reported ?? .operationFailed(status, nil)
+        }
+    }
+
+    @unsafe package static func settling(_ call: (UnsafeMutablePointer<UnsafeMutableRawPointer?>) -> scheduling_status) throws(Self) {
+        try unsafe settling(call) { status, error in unsafe .operationFailed(status, Unmanaged<NSError>.fromOpaque(error).takeRetainedValue()) }
+    }
+
+    @unsafe package static func made<Handle>(_ resource: Resource, _ call: (UnsafeMutablePointer<Handle?>) throws(Self) -> Void) throws(Self) -> Handle {
+        var made: Handle?
+        try unsafe call(&made)
+        switch unsafe made {
+        case let made?: return unsafe made
+        case nil: throw .unavailable(resource)
         }
     }
 
@@ -204,6 +219,17 @@ extension RenderingError {
     }
 }
 
+extension RenderingError.Refusal.Reason {
+    package init?(_ status: scheduling_status) {
+        switch status {
+        case .invalid: self = .invalid
+        case .missing: self = .missing
+        case .unsupported: self = .unsupported
+        default: return nil
+        }
+    }
+}
+
 extension RenderingError.Refusal {
     package init(_ number: Double, outside limits: ClosedRange<Double>, at place: String, titled title: String) {
         let text = { (number: Double) in Int64(exactly: number).map { whole in String(whole) } ?? number.description }
@@ -222,9 +248,7 @@ extension RenderingError.Refusal {
             switch (details[SCHEDULING_ERROR_LEAST_KEY] as? Double, details[SCHEDULING_ERROR_MOST_KEY] as? Double) {
             case (let least?, let most): .outside(least...max(least, most ?? .infinity))
             case (nil, let most?): .outside(-.infinity...most)
-            case (nil, nil) where status == .missing: .missing
-            case (nil, nil) where status == .unsupported: .unsupported
-            case (nil, nil): .invalid
+            case (nil, nil): Reason(status) ?? .invalid
             }
         switch (details[SCHEDULING_ERROR_CONTROL_KEY] as? String, details[SCHEDULING_ERROR_ROW_KEY] as? Int) {
         case (let control?, let row): self.init(reason, at: row.map { row in "\(control)[\(row)]" } ?? control, stating: error.localizedDescription)

@@ -29,15 +29,10 @@ typedef enum __attribute__((enum_extensibility(closed))) chart_series_role : uin
     chart_series_role_distances MEANING("Page from the start of a line to each joint, without its gaps"),
     chart_series_role_counts MEANING("Three numbers for each line, as the arguments of an indirect draw of its runs"),
     chart_series_role_runs MEANING("A vector_ribbon for each part of a line between two gaps, chart_series_runs of them for each line"),
-    chart_series_role_anchors MEANING("Distances along each line kept from picture to picture, so dashes and grain stay on the data while the chart pans")
+    chart_series_role_anchors MEANING("Distances along each line kept from picture to picture, so dashes and grain stay on the data while the chart pans"),
+    chart_series_role_rows MEANING("A chart_rows for each series"),
+    chart_series_role_lines MEANING("A vector_ribbon for each line, with its stroke, paint and identity. Its path and ends are filled in for each run")
 } chart_series_role;
-
-typedef struct chart_series {
-    chart_column across MEANING("Rises from row to row. The number of the row for even samples");
-    chart_column up MEANING("A missing number leaves a gap");
-    uint32_t rows;
-    uint32_t anchored PARAMETER(parameter_unit_one, 0U, 1U, "1 measures its line on from the picture before, 0 from where it enters the page, as a taper needs");
-} chart_series;
 
 typedef struct SUBJECT(form) chart_buckets {
     float size MEANING("Way across that one bucket covers where the scale is straight, a power of 2");
@@ -73,19 +68,15 @@ typedef struct SUBJECT(form) chart_band {
     chart_frame frame;
     chart_page page;
     chart_buckets buckets;
-    metal_table_texture ranks MEANING("Values in rising order, for a ranked scale");
-    field_response colors MEANING("Straight linear color at each share of the scale, by the value up under each pixel");
-    value_scale scale;
+    chart_channel color MEANING("Straight linear color by the value up under each pixel");
     uint32_t upper MEANING("Series on one side of the band");
     uint32_t lower MEANING("Series on the other side, chart_series_none for a level");
     float level MEANING("Value up the band reaches where no second series bounds it");
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Opacity of the band");
-    uint32_t reserved;
 } chart_band;
 
-static_assert(sizeof(chart_series) == 104U && alignof(chart_series) == 8U);
 static_assert(sizeof(chart_buckets) == 16U && sizeof(chart_sample) == 12U && sizeof(chart_bucket) == 64U && sizeof(chart_anchor) == 12U);
-static_assert(sizeof(chart_band) == 280U && alignof(chart_band) == 8U && __builtin_offsetof(chart_band, ranks) == 192U && __builtin_offsetof(chart_band, upper) == 260U);
+static_assert(sizeof(chart_band) == 312U && alignof(chart_band) == 8U && __builtin_offsetof(chart_band, color) == 192U && __builtin_offsetof(chart_band, upper) == 296U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -111,6 +102,29 @@ MEANING("Buckets over a frame, none wider than so many units of its page, unless
 
 MEANING("Most parts gaps cut one line into") static inline uint32_t chart_series_runs(const chart_buckets buckets) { return buckets.count / 2U + 2U; }
 
+MEANING("Bytes of a result for so many series") static inline size_t chart_series_size(const chart_buckets buckets, const uint32_t count, const chart_series_role role) {
+    const size_t held = STATIC_CAST(size_t, count) * buckets.count;
+    switch (role) {
+    case chart_series_role_buckets:
+        return held * sizeof(chart_bucket);
+    case chart_series_role_joints:
+        return held * chart_joints_per_bucket * sizeof(vector_joint);
+    case chart_series_role_distances:
+        return held * chart_joints_per_bucket * sizeof(float);
+    case chart_series_role_counts:
+        return STATIC_CAST(size_t, count) * 3U * sizeof(uint32_t);
+    case chart_series_role_runs:
+        return STATIC_CAST(size_t, count) * chart_series_runs(buckets) * sizeof(vector_ribbon);
+    case chart_series_role_anchors:
+        return STATIC_CAST(size_t, count) * chart_anchors_per_line * sizeof(chart_anchor);
+    case chart_series_role_rows:
+        return count * sizeof(chart_rows);
+    case chart_series_role_lines:
+        return count * sizeof(vector_ribbon);
+    }
+    return 0U;
+}
+
 MEANING("Joints of one line among those of all") static inline vector_ribbon_path chart_series_path(const chart_buckets buckets, const uint32_t line) {
     const uint32_t joints = buckets.count * chart_joints_per_bucket;
     const vector_ribbon_path path = {line * joints, joints, 0U};
@@ -130,15 +144,16 @@ typedef struct chart_series_drawing {
     chart_frame frame;
     chart_buckets buckets;
     uint32_t count MEANING("Series, and lines");
-    const chart_series* _Nullable series;
-    const vector_ribbon* _Nullable lines MEANING("Stroke, paint and identity of each line. Its path and ends are filled in for each run");
 } chart_series_drawing;
 
-static_assert(sizeof(chart_series_drawing) == 136U && alignof(chart_series_drawing) == 8U);
+static_assert(sizeof(chart_series_drawing) == 120U && alignof(chart_series_drawing) == 4U);
 
 [[gnu::nothrow]]
 MEANING("Passes that reduce series to a few samples for each bucket and draw the same pixels as all of them. The columns stay where they are, so the caller keeps their memory on the GPU") size_t
 chart_series_plan(const chart_series_drawing* _Nonnull drawing, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Fills a band between a series and another, or a level") RECORD(chart_ink_role) size_t
+    chart_band_plan(const chart_band* _Nonnull band, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }

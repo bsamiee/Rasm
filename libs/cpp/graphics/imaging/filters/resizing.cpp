@@ -130,7 +130,7 @@ auto resized(Plan& plan, Resource picture, const imaging_resizing& resizing, con
                     {constant(resizing_constant_filter, axis.shape.filter),
                         constant(resizing_constant_reads_color, colored && &axis == &steps.front()),
                         constant(resizing_constant_writes_color, colored && last)},
-                .reach = {axis.upright != 0U ? Reach{.down = pixels} : Reach{.across = pixels}}});
+                .reach = axis.mirrored + axis.transposed != 0U ? std::vector<Reach>{} : std::vector{axis.upright != 0U ? Reach{.down = pixels} : Reach{.across = pixels}}});
     });
 }
 

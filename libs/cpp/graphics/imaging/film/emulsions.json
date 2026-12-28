@@ -1,5 +1,21 @@
 {
-    "Film_development": { "published": { "title": "As published", "image": "published", "agitation": 1.0, "inhibition": 1.0, "tint": [1.0, 1.0, 1.0], "tone": [1.0, 1.0, 1.0] } },
+    "Film_development": {
+        "published": { "title": "As published", "image": "published", "agitation": 1.0, "inhibition": 1.0, "tint": [1.0, 1.0, 1.0], "tone": [1.0, 1.0, 1.0] },
+        "blue_tint": {
+            "base": "published",
+            "title": "Blue tint, for night",
+            "source": "Tinted 16 mm print of Below the Deadline, 1929, 200421_Below_The_Deadline_R1 on archive.org, public domain by its age. Light passed against the channel that passes the most, as a scan without clear film shows it",
+            "tint": [0.32, 0.87, 1.0]
+        },
+        "orange_tint": { "base": "published", "title": "Orange tint", "source": "Tinted 16 mm print of Wild Beauty, 1927, 200419_Wild_Beauty_R1 on archive.org, public domain by its age. Light passed against the channel that passes the most, as a scan without clear film shows it", "tint": [1.0, 0.56, 0.35] },
+        "yellow_tint": { "base": "published", "title": "Yellow tint", "source": "Tinted 16 mm print of Rambles Round Rio, 1921, 200626_Rambles_Round_Rio on archive.org, public domain by its age. Light passed against the channel that passes the most, as a scan without clear film shows it", "tint": [1.0, 0.89, 0.54] },
+        "rose_tint": {
+            "base": "published",
+            "title": "Rose tint",
+            "source": "Tinted 16 mm print of The Tales of a Thousand and One Nights, 1921, 200419_The_Tales_Of_A_Thousand_And_One_Nights_R1 on archive.org, public domain by its age. Light passed against the channel that passes the most, as a scan without clear film shows it",
+            "tint": [1.0, 0.65, 0.68]
+        }
+    },
     "Film_stage": { "metered": { "title": "Metered exposure, published development", "crystal_size": 1.0, "halation_size": 1.0, "backing": 1.0, "development": "published" } },
     "Film_printing": { "timed": { "title": "Timed print", "timing": 1.0, "tracking": 0.8, "grade": 1.0, "enlargement": 1.0 } },
     "Film_projection": { "xenon": { "title": "Xenon lamp", "lamp": { "temperature": 5400.0 }, "adaptation": 1.0, "flare": 0.002, "lens": 3.7 } },
@@ -22,8 +38,8 @@
         "silver_copy": {
             "base": "kodachrome",
             "title": "Kodachrome copied in black and white",
-            "source": "Estimated. The grade brings the slope of 0.6 Kodak F-4017 states for Tri-X to 1, and a stop more light keeps whites clear. The stock is a stand-in, Tri-X developed as a reversal with the crystals of a paper",
-            "print": { "base": "metered", "stock": { "base": "tri_x_400", "grain": "silver_paper" }, "stops": 1.0, "development": { "image": "unexposed" } },
+            "source": "Estimated. The grade brings the slope of 0.6 Kodak F-4017 states for Tri-X to 1, and a stop more light keeps whites clear. The stock is a stand-in, Tri-X developed as a reversal with the crystals of a black and white print",
+            "print": { "base": "metered", "stock": { "base": "tri_x_400", "grain": "silver_print" }, "stops": 1.0, "development": { "image": "unexposed" } },
             "printing": { "grade": 1.6 }
         },
         "television_copy": { "base": "silver_copy", "title": "Black and white copy for television", "source": "Estimated. As the copy for a projector, flatter by the contrast of about 1.2 a television adds", "printing": { "grade": 1.3 } }

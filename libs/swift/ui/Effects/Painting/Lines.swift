@@ -76,7 +76,7 @@ internal import simd
     }
 }
 
-@DefaultedCodable @MemberwiseInit(.public) public struct HatchedLines: RenderedEffect, Simulated {
+@DefaultedCodable @MemberwiseInit(.public) public struct HatchedLines: RenderedEffect, LayerEffect, Simulated {
     @DefaultedCodable @MemberwiseInit(.public) public struct Ground: Equatable, Sendable {
         public var form: FieldPicture? = nil
         public var area: FieldPicture? = nil

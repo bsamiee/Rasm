@@ -15,17 +15,29 @@
     const device vector_stop* const stops = block.rows<vector_stop>(held.stops);
     const device vector_mesh_point* const points = block.rows<vector_mesh_point>(held.mesh_points);
     const vector_paint paint = block.paints()[at.x];
-    const Paint_blend blend{held.encoding, paint.interpolation};
+    const Paint_blend blend{held.encoding, paint.mixing};
     const auto entered = [&](const packed_float4 color) { return packed_float4(blend.entered(float4(color))); };
     const uint first = at.y * uint(vector_ramp_window);
     const uint count = vector_paint_has_ramp(paint.kind) ? metal::min(metal::subsat(paint.count, first), uint(vector_ramp_window)) : 0U;
     const vector_ramp_stop previous = first > 0U && count > 0U ? mixed_stops[paint.first + first - 1U] : vector_ramp_stop{};
+    const auto entered_at = [&](const uint step) { return float4(entered(stops[paint.source + step].color)); };
     fold(Steps<vector_ramp_window>(count), previous, [&](const uint index, const vector_ramp_stop prior) {
         const uint step = first + index;
         const vector_stop stop = stops[paint.source + step];
-        const float4 color(entered(stop.color));
-        const float4 sum = step > 0U ? float4(prior.before) + (stop.position - prior.position) * blend.average(float4(prior.color), color, float2(0.0F, 1.0F)) : float4(0.0F);
-        const vector_ramp_stop mixed{packed_float4(color), packed_float4(sum), stop.position};
+        const float4 color = entered_at(step);
+        const auto through = [&] {
+            const float2 spans(step > 0U ? stop.position - stops[paint.source + step - 1U].position : 0.0F, step + 1U < paint.count ? stops[paint.source + step + 1U].position - stop.position : 0.0F);
+            const float4 before = spans.x > 0.0F ? (color - entered_at(step - 1U)) / spans.x : float4(0.0F);
+            const float4 after = spans.y > 0.0F ? (entered_at(step + 1U) - color) / spans.y : float4(0.0F);
+            const float2 share = float2(spans.x + 2.0F * spans.y, 2.0F * spans.x + spans.y) / (3.0F * (spans.x + spans.y));
+            const float4 joined = metal::select(float4(0.0F), before * after / (share.x * after + share.y * before), before * after > 0.0F);
+            return metal::all(spans > 0.0F) ? joined : before + after;
+        };
+        const float4 slope = paint.smoothness > 0.0F ? through() : float4(0.0F);
+        const float power = stop.midpoint > 0.0F ? -1.0F / metal::log2(stop.midpoint) : 1.0F;
+        const vector_ramp_stop own{packed_float4(color), packed_float4(0.0F), packed_float4(slope), stop.position, power};
+        const float4 sum = step > 0U ? float4(prior.before) + (stop.position - prior.position) * Ramp_piece{prior, own, paint.smoothness}.mean(blend, float2(0.0F, 1.0F)) : float4(0.0F);
+        const vector_ramp_stop mixed = with<&vector_ramp_stop::before>(own, packed_float4(sum));
         mixed_stops[paint.first + step] = mixed;
         return mixed;
     });

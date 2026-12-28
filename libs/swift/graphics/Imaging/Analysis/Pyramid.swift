@@ -46,9 +46,12 @@ public struct MipPyramid: Sendable {
     public static func levelCount(width: Int, height: Int) -> Int { max(1, Int.bitWidth - max(width, height).leadingZeroBitCount) }
 
     public func passes(reducing reduction: PyramidReduction = .average, from base: (any MTLTexture) throws(RenderingError) -> Pass) throws(RenderingError) -> [Pass] {
+        try [base(levels[0])] + reductions(by: reduction)
+    }
+
+    package func reductions(by reduction: PyramidReduction = .average) throws(RenderingError) -> [Pass] {
         let coarser: [(any MTLTexture)?] = [nil] + levels.dropFirst().map(Optional.some)
-        let reductions = levels.count > 1 ? try ImagePyramid.passes(of: levels[0], into: coarser, reduction: reduction) : []
-        return try [base(levels[0])] + reductions
+        return try levels.count > 1 ? ImagePyramid.passes(of: levels[0], into: coarser, reduction: reduction) : []
     }
 
     private static func descriptor(width: Int, height: Int, pixelFormat: MTLPixelFormat, levels: Int) -> MTLTextureDescriptor {

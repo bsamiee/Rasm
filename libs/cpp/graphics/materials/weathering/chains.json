@@ -27,7 +27,19 @@
                 {
                     "stage": "material_community",
                     "base": "town_wall",
-                    "years": { "age": { "field": "years" }, "damp": { "field": "air", "lane": "z" }, "rain": { "field": "rain" }, "rains": { "field": "rain", "lane": "y" }, "drying": { "field": "drying" }, "light": { "field": "growing_light" }, "fallout": { "field": "fallout", "lane": "z" } }
+                    "years": {
+                        "age": { "field": "years" },
+                        "damp": { "field": "air", "lane": "z" },
+                        "rain": { "field": "rain" },
+                        "rains": { "field": "rain", "lane": "y" },
+                        "drying": { "field": "drying" },
+                        "light": { "field": "growing_light" },
+                        "fallout": { "field": "fallout", "lane": "z" },
+                        "damp_season": { "field": "air", "lane": "w" },
+                        "rain_season": { "field": "rain", "lane": "w" },
+                        "drying_season": { "field": "drying", "lane": "z" },
+                        "light_season": { "field": "growing_light", "lane": "z" }
+                    }
                 }
             ]
         },
@@ -44,9 +56,21 @@
                 "storm": { "stage": "material_setting", "base": "storm", "span": { "field": "span" } }
             },
             "stages": [
-                { "stage": "material_weathering", "base": "wall_rain", "weather": { "storm": { "slant": { "field": "storm" }, "rain": { "field": "storm", "lane": "w" }, "storms": { "field": "years", "lane": "z" } }, "ground": { "drying": { "field": "storm", "lane": "z" } } } },
+                { "stage": "material_weathering", "base": "wall_rain", "weather": { "storm": { "slant": { "field": "storm" }, "rain": { "field": "storm", "lane": "w" }, "storms": { "field": "years", "lane": "z" }, "behind": 0.595 }, "ground": { "drying": { "field": "storm", "lane": "z" } } } },
                 { "chain": "aged_face", "fields": { "span": "span", "damp": "damp", "foot": "foot", "thickness": "thickness", "lightfastness": "lightfastness" } }
             ]
+        },
+        "brick_lichen": {
+            "synonyms": ["lichen on the bricks alone", "white crust that stops at the joint", "lichen on clay and none on lime"],
+            "source": "Colonies of 3 to 40 mm over 0.28 to 0.47 of the upper bricks of a wall in York and 0 to 0.03 of its bed joints, ending at the arris in a straight line, from a CC0 photograph. Waits and speed are fitted to that cover at 60 years, the color is an estimate",
+            "width": 0.6,
+            "fields": {
+                "years": { "stage": "material_setting", "base": "north_wall", "quantity": "years" },
+                "inward": { "stage": "material_edge", "base": "rim" },
+                "on_the_brick": { "stage": "field_combination", "operation": "above", "first": "inward", "other": 0.0, "share": 1.0 },
+                "standing": { "stage": "field_combination", "operation": "product", "first": "years", "second": "on_the_brick", "share": 1.0 }
+            },
+            "stages": [{ "stage": "material_growth", "base": "aspicilia", "cover": { "fronts": { "sites": { "spacing": 0.02, "delay": 140.0, "speed": 0.00034 }, "seed": 21 } }, "years": { "age": { "field": "standing" } } }]
         }
     }
 }

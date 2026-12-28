@@ -64,7 +64,10 @@ typedef enum __attribute__((enum_extensibility(open))) effect_volume_role : uint
         + effect_volume_most_grids,
     effect_volume_role_shade MEANING("Depth of the scene drawn from a lamp, one role for each shade from here on") = effect_volume_role_lamp + effect_volume_most_pictures,
     effect_volume_role_sprites MEANING("effect_sprite rows a volume of sprites takes its light from, placed by the camera of the view") = effect_volume_role_shade + effect_volume_most_shades,
-    effect_volume_role_sprite_count MEANING("How many there are, where the GPU counted them. Without it the buffer is full")
+    effect_volume_role_sprite_count MEANING("How many there are, where the GPU counted them. Without it the buffer is full"),
+    effect_volume_role_whole_depth
+    MEANING("Depth of the whole picture at any size, coded as its camera states, which the caller gives for a tile where surfaces cut shafts. Without it the tile's own depth cuts them"),
+    effect_volume_role_bent MEANING("The scene as hot air bends it, without the volumes over it, for a host that draws sprites among them, as embers, and lays the light over both")
 } effect_volume_role;
 
 // --- [MATTER]
@@ -75,6 +78,15 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_volume_form : ui
     effect_volume_form_sprites
     MEANING("Light of the sprites that stand in the box, which falls on the matter around them, as embers light the smoke they fly in. effect_sprites_plan draws them, and nothing of the box shows")
 } effect_volume_form;
+
+typedef struct SUBJECT(light) effect_steam {
+    float temperature PARAMETER(
+        parameter_unit_kelvin, 0.0F, 2000.0F, "Temperature of moist gas where it leaves its source. Hotter gas stays clear for longer. 0 for a density that is drawn as it is given")
+        USUAL(300.0F, 530.0F);
+    float water PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its mass that is water vapor, 1 for pure steam") USUAL(0.03F, 1.0F);
+    float humidity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Water in the air around it over what that air can hold. Drops last longer in damp air") USUAL(0.3F, 1.0F);
+    float undiluted PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Density given where no air has mixed in yet, over which any density is the share of that gas");
+} effect_steam;
 
 typedef struct SUBJECT(light) effect_volume {
     field_picture density SUPPLIED(
@@ -115,6 +127,7 @@ typedef struct SUBJECT(light) effect_volume {
     float air PARAMETER(parameter_unit_kelvin, 1.0F, 1000.0F, "Temperature of the air around it") USUAL(250.0F, 310.0F) SUBJECT(light);
     effect_fire fire SUBJECT(light);
     effect_flame flame;
+    effect_steam vapor MEANING("Moist gas that mixes with the air around it. The density given says how much of it is left, and what shows is the water that condenses, in kg/m3");
     uint32_t reserved;
 } effect_volume;
 
@@ -152,13 +165,29 @@ typedef struct SUBJECT(light) effect_volume_view {
     uint32_t frame SUPPLIED("Number that moves every sample, so frames average");
 } effect_volume_view;
 
-static_assert(sizeof(effect_volume_role) == 4U && sizeof(effect_volume_form) == 4U && effect_volume_role_sprite_count < 64);
-static_assert(sizeof(effect_volume) == sizeof(field_noise) + 900U && alignof(effect_volume) == 8U);
+static_assert(sizeof(effect_volume_role) == 4U && sizeof(effect_volume_form) == 4U && effect_volume_role_bent < 64);
+static_assert(sizeof(effect_volume) == sizeof(field_noise) + 916U && alignof(effect_volume) == 8U);
 static_assert(__builtin_offsetof(effect_volume, form) == 512U && __builtin_offsetof(effect_volume, noise) == 576U && __builtin_offsetof(effect_volume, medium) == sizeof(field_noise) + 652U
               && __builtin_offsetof(effect_volume, flame) == sizeof(field_noise) + 792U);
 static_assert(sizeof(effect_volume_shade) == 168U && alignof(effect_volume_shade) == 4U);
 static_assert(
     sizeof(effect_volume_view) == 308U && alignof(effect_volume_view) == 4U && __builtin_offsetof(effect_volume_view, contact) == 212U && __builtin_offsetof(effect_volume_view, seed) == 292U);
+
+// --- [HOT_AIR]
+
+MEANING("Greatest angle by which air of this refractivity turns a ray, twice the one below which it mirrors a ray that skims it") static inline float effect_volume_bend_limit(
+    const float refractivity) {
+    return 2.0F * PRECISE(sqrt)(2.0F * refractivity);
+}
+
+MEANING("Pixel whose light arrives along a ray that turned by these angles to the right and up. A parallel view sees it at the distance of its backdrop") static inline packed_float2
+effect_volume_bent(const shading_camera_lens lens, const float backdrop, const packed_float2 pixel, const packed_float2 turn) {
+    const bool parallel = lens.kind == shading_camera_projection_orthographic;
+    const packed_float2 plane = shading_camera_plane(lens, pixel);
+    const packed_float3 heading = shading_camera_direction(lens, pixel);
+    const packed_float3 strayed = {parallel ? plane.x + backdrop * turn.x : heading.x + turn.x, parallel ? plane.y + backdrop * turn.y : heading.y + turn.y, heading.z};
+    return shading_camera_image_point(lens, strayed);
+}
 
 #ifndef __METAL_VERSION__
 
@@ -166,6 +195,7 @@ static_assert(
 
 typedef struct SUBJECT(light) effect_volume_scene {
     effect_volume_view view;
+    shading_camera_view whole MEANING("Camera of the whole picture where this one is a tile of it, so shafts meet across a border. A lens without pixels for a picture by itself");
     uint32_t volume_count PARAMETER(
         parameter_unit_one, 0, effect_volume_most, "Volumes in the scene, which may overlap. Up to 8 hold matter and the rest are flames of up to 8 kinds, as candles of one kind are measured once");
     const effect_volume* _Nullable volumes;

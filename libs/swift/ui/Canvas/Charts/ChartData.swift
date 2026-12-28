@@ -2,6 +2,7 @@ internal import Algorithms
 public import Charts
 internal import Foundation
 internal import OrderedCollections
+internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -58,6 +59,24 @@ public struct ChartData<Position: Plottable & Sendable>: ExpressibleByArrayLiter
         fileprivate var currentRun: Int?
     }
 
+    struct Bar: Equatable, Sendable {
+        let observation: Observation
+        let across: ClosedRange<Double>
+        let along: ClosedRange<Double>
+        let slot: Int
+        fileprivate let origin: Double
+
+        var start: Double { origin + across.lowerBound }
+        var end: Double { origin + across.upperBound }
+        var startDate: Date { Date(timeIntervalSinceReferenceDate: start) }
+        var endDate: Date { Date(timeIntervalSinceReferenceDate: end) }
+        var center: Double { (start + end) / 2 }
+        var centerDate: Date { Date(timeIntervalSinceReferenceDate: center) }
+        var low: Double { along.lowerBound }
+        var high: Double { along.upperBound }
+        var middle: Double { (low + high) / 2 }
+    }
+
     struct LineMarks: Equatable {
         let lines: [Observation]
         let bridges: [Observation]
@@ -96,6 +115,18 @@ public struct ChartData<Position: Plottable & Sendable>: ExpressibleByArrayLiter
     public init(arrayLiteral series: ChartSeries<Position>...) { self.init(series) }
 
     static var isCategorical: Bool { Position.PrimitivePlottable.self == String.self }
+    static var isDated: Bool { Position.PrimitivePlottable.self == Date.self }
+
+    var isOrdered: Bool { series.allSatisfy { series in series.rises || series.falls } }
+
+    private var origin: Double {
+        switch supplied.first {
+        case let date as Date: date.timeIntervalSinceReferenceDate
+        case let number as any BinaryFloatingPoint: Double(number)
+        case let number as any BinaryInteger: Double(number)
+        default: 0
+        }
+    }
 
     var observations: [Observation] { series.flatMap(\.observations) }
 
@@ -217,6 +248,8 @@ extension ChartData: Equatable { public static func == (lhs: Self, rhs: Self) ->
 extension ChartData {
     var names: OrderedDictionary<Int, String> { OrderedDictionary(uniqueKeysWithValues: series.lazy.filter { series in !series.observations.isEmpty }.map { series in (series.id, series.name) }) }
 
+    var statedColors: [Int: Color] { Dictionary(uniqueKeysWithValues: series.compactMap { series in series.style.color.map { color in (series.id, color) } }) }
+
     func symbols(differentiatesWithoutColor: Bool) -> [Int: ChartSeriesStyle.Symbol] {
         Dictionary(
             uniqueKeysWithValues: zip(series, ChartSeriesStyle.Symbol.allCases.cycled()).compactMap { series, cue in
@@ -273,6 +306,51 @@ extension ChartData {
             return LineMarks(lines: lines, bridges: bridges, points: points.elements)
         }
         return LineMarks(lines: marks.flatMap(\.lines), bridges: marks.flatMap(\.bridges), points: marks.flatMap(\.points))
+    }
+}
+
+// --- [BARS] ----------------------------------------------------------------------------
+
+extension ChartData {
+    func place(of position: Position.PrimitivePlottable, inBands isBanded: Bool) -> Double? { isBanded ? supplied.firstIndex(of: position).map(Double.init) : offset(of: position) }
+
+    func bars(inBands isBanded: Bool, stacking: MarkStackingMethod?, filling share: Double) -> [Bar] {
+        let slots = names.keys
+        let width = (isBanded ? 1 : smallestStep ?? 1) * share
+        let slot = stacking == nil ? width / Double(max(1, slots.count)) : width
+        let part = stacking == nil && slots.count > 1 ? slot * share : slot
+        let spans = Dictionary(readings.values.flatMap { held in zip(held, Self.stacked(held.map(\.value), by: stacking)) }) { _, latest in latest }
+        return observations.compactMap { observation in
+            let index = stacking == nil ? slots.firstIndex(of: observation.series) ?? 0 : 0
+            return place(of: observation.position, inBands: isBanded).flatMap { place in
+                let center = place - width / 2 + (Double(index) + 0.5) * slot
+                let across = (center - part / 2)...(center + part / 2)
+                return spans[observation].map { along in
+                    Bar(observation: observation, across: across, along: along, slot: stacking == nil ? observation.series : 0, origin: isBanded ? 0 : origin)
+                }
+            }
+        }
+    }
+
+    var barEnds: ClosedRange<Double>? {
+        let reach = (smallestStep ?? 1) / 2
+        return offsetRange.map { ends in (origin + ends.lowerBound - reach)...(origin + ends.upperBound + reach) }
+    }
+
+    private static func stacked(_ values: [Double], by method: MarkStackingMethod?) -> [ClosedRange<Double>] {
+        switch method {
+        case nil, .some(.unstacked): return values.map { value in min(0, value)...max(0, value) }
+        case .some(let method):
+            let total = values.reduce(0) { total, value in total + abs(value) }
+            let scale = method == .normalized && total > 0 ? 1 / total : 1
+            let shift = method == .center ? -total / 2 : 0
+            let start: (below: Double, above: Double, last: ClosedRange<Double>) = (0, 0, 0...0)
+            let ends = values.map { value in value * scale }.reductions(start) { held, value -> (below: Double, above: Double, last: ClosedRange<Double>) in
+                let (below, above) = (held.below + min(value, 0), held.above + max(value, 0))
+                return (below, above, value < 0 ? below...held.below : held.above...above)
+            }
+            return ends.dropFirst().map { end in (end.last.lowerBound + shift)...(end.last.upperBound + shift) }
+        }
     }
 }
 

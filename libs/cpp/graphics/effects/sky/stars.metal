@@ -26,9 +26,7 @@ INSTANTIATE_EFFECT(effect_star_field);
     constant effect_sky_medium& medium [[buffer(3)]],
     constant effect_sky_sight& sight [[buffer(4)]],
     constant effect_sky_lens& lens [[buffer(5)]]) {
-    constexpr float reach = 3.0F;
     constexpr float farthest = 1.0e9F;
-    constexpr float earth_rate = 7.292115e-5F;
     const uint index = grid_index().x;
     const effect_sky_star star = stars[index];
     const metal::float3x3 turn = transform(night.turn);
@@ -37,13 +35,12 @@ INSTANTIATE_EFFECT(effect_star_field);
     const auto pixel = [&](const float3 toward) { return camera_pixel(lens.view, float4(toward, 0.0F)).point; };
     const float2 place = pixel(heading);
     const auto axis = [&](const float3 across) {
-        const float2 ahead = pixel(metal::normalize(heading + reach * night.spread * across)) - place;
-        const float2 behind = place - pixel(metal::normalize(heading - reach * night.spread * across));
+        const float2 ahead = pixel(metal::normalize(heading + effect_sky_star_support * night.spread * across)) - place;
+        const float2 behind = place - pixel(metal::normalize(heading - effect_sky_star_support * night.spread * across));
         return metal::length_squared(ahead) < metal::length_squared(behind) ? ahead : behind;
     };
     const float4 axes(axis(frame[0]), axis(frame[1]));
-    const float angle = earth_rate * night.shutter;
-    const float2 earlier = pixel(turn * float3(rotation(angle) * star.direction.xy, star.direction.z));
+    const float2 earlier = pixel(turn * float3(rotation(effect_sky_star_trail(night)) * star.direction.xy, star.direction.z));
     const float3 eye(0.0F, sight.altitude, 0.0F);
     const bool hidden = fold(Steps<effect_sky_most_bodies>(sight.count), false, [&](const uint body, const bool held) {
         return held || metal::length(heading - float3(sight.bodies[body].direction)) < sight.bodies[body].angular_radius;

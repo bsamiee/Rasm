@@ -39,7 +39,8 @@ public struct PathOutline: Equatable, Sendable {
             let bends = contour.flatMap { segment in segment.quadratics(within: tolerance) }
             let corners = bends.flatMap { bend in arcs(bend.p0, bend.p1, bend.p2) }
             let held = bends.reduce((least: SIMD2<Float>(repeating: .infinity), most: SIMD2<Float>(repeating: -.infinity))) { held, bend in
-                (simd_min(held.least, simd_min(bend.p0, bend.p1)), simd_max(held.most, simd_max(bend.p0, bend.p1)))
+                let (least, most): (SIMD2<Float>, SIMD2<Float>) = (simd_min(bend.p0, bend.p1), simd_max(bend.p0, bend.p1))
+                return (simd_min(held.least, least), simd_max(held.most, most))
             }
             let bounds = CGRect(x: CGFloat(held.least.x), y: CGFloat(held.least.y), width: CGFloat(held.most.x - held.least.x), height: CGFloat(held.most.y - held.least.y))
             return corners.first.map { first in
@@ -68,7 +69,8 @@ public struct PathOutline: Equatable, Sendable {
             let middle = (first + second) / 2
             return arcs(start, first, middle, depth: depth - 1) + arcs(middle, second, end, depth: depth - 1)
         default:
-            let joint = (far * start + span * control + near * end) / (near + far + span)
+            let weighed: SIMD2<Float> = far * start + span * control + near * end
+            let joint = weighed / (near + far + span)
             return [(start, turned(leaving, joint - start)), (joint, turned(chord, end - joint))]
         }
     }

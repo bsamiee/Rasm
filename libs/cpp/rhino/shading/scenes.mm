@@ -166,8 +166,8 @@ auto merged(std::vector<rhino_range> ranges) -> std::vector<rhino_range> {
 // --- [RECORDS]
 
 auto axes_of(const ON_Xform& xform, double scale = 1.0) -> metal_packed_float3x3 {
-    const auto axis = [&](int column) { return packed(scale * ON_3dVector{xform.m_xform[0][column], xform.m_xform[1][column], xform.m_xform[2][column]}); };
-    return {.c0 = axis(0), .c1 = axis(1), .c2 = axis(2)};
+    const auto axis = [&](const ON_3dVector& along) { return packed(scale * (xform * along)); };
+    return {.c0 = axis(ON_3dVector::XAxis), .c1 = axis(ON_3dVector::YAxis), .c2 = axis(ON_3dVector::ZAxis)};
 }
 
 auto rest_of(const ON_3dPoint& point) -> packed_float3 {
@@ -176,13 +176,11 @@ auto rest_of(const ON_3dPoint& point) -> packed_float3 {
 }
 
 auto metal_clip(const ON_Xform& to_clip) -> simd_float4x4 {
-    const auto& cells = to_clip.m_xform;
-    const auto column = [&cells](int index) {
-        return simd_float4{
-            static_cast<float>(cells[0][index]), static_cast<float>(cells[1][index]), static_cast<float>(0.5 * (cells[3][index] - cells[2][index])), static_cast<float>(cells[3][index])
-        };
+    const auto column = [&to_clip](double x, double y, double z, double w) {
+        const ON_4dPoint held = to_clip * ON_4dPoint{x, y, z, w};
+        return simd_float4{static_cast<float>(held.x), static_cast<float>(held.y), static_cast<float>(0.5 * (held.w - held.z)), static_cast<float>(held.w)};
     };
-    return {.columns = {column(0), column(1), column(2), column(3)}};
+    return {.columns = {column(1.0, 0.0, 0.0, 0.0), column(0.0, 1.0, 0.0, 0.0), column(0.0, 0.0, 1.0, 0.0), column(0.0, 0.0, 0.0, 1.0)}};
 }
 
 // --- [VISIBILITY]
@@ -221,7 +219,7 @@ auto shown_instances(const CRhinoDisplayPipeline& pipeline, const Scene& scene, 
         };
         const auto mask = std::ranges::fold_left(std::views::enumerate(cutters), 0U, [&](std::uint32_t held, const auto& entry) {
             const auto& [index, cutter] = entry;
-            return held | (cuts(cutter) ? 1U << index : 0U);
+            return held | (cuts(cutter) ? 1U << static_cast<unsigned int>(index) : 0U);
         });
         return rhino_shading_visible{.instance = instance, .planes = mask, .shown = 0U};
     };
@@ -534,11 +532,11 @@ auto View::of(const CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass,
                 .depth = plane.DepthEnabled() ? static_cast<float>(scene->meters * plane.Depth()) : std::numeric_limits<float>::infinity()
             };
         });
-        const auto side = [&](int index) {
-            const auto cell = [&](int column) { return world_to_clip.m_xform[3][column] + (index % 2 == 0 ? 1.0 : -1.0) * world_to_clip.m_xform[index / 2][column]; };
-            return ON_PlaneEquation{cell(0), cell(1), cell(2), cell(3)}.UnitizedPlaneEquation();
+        const auto side = [cells = std::span{world_to_clip.m_xform}](std::size_t index) {
+            const auto cell = [&](std::size_t column) { return std::span{cells[3U]}[column] + (index % 2U == 0U ? 1.0 : -1.0) * std::span{cells[index / 2U]}[column]; };
+            return ON_PlaneEquation{cell(0U), cell(1U), cell(2U), cell(3U)}.UnitizedPlaneEquation();
         };
-        const auto sides = std::views::indices(6) | std::views::transform(side) | std::ranges::to<std::vector>();
+        const auto sides = std::views::indices(6UZ) | std::views::transform(side) | std::ranges::to<std::vector>();
         const auto in_frustum = [&](const rhino_shading_visible& row) {
             const Scene::Instance& instance = scene->instances[row.instance];
             return std::ranges::none_of(sides, [&](const ON_PlaneEquation& plane) { return plane.ValueAt(instance.middle) < -instance.radius; });

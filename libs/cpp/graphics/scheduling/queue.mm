@@ -553,7 +553,7 @@ auto Queue::encode(std::span<const Step> steps, scheduling_commands& commands, s
     const bool drawn_into = earlier_pass || conforms(@protocol(MTL4RenderCommandEncoder));
     NSMutableArray<id<NSObject>>* const objects = [NSMutableArray new];
     const auto write = [&](std::span<const Step> stated, std::span<const Work> works, std::span<const Piece> pieces) {
-        const auto part = pieces.empty() ? std::span<const Step>{} : stated.subspan(pieces.front().index, pieces.back().index - pieces.front().index + 1U);
+        const auto remaining = pieces.empty() ? std::span<const Step>{} : stated.subspan(pieces.front().index);
         const auto recorded = [&](Commands into, const std::shared_ptr<Command_slot>& slot) {
             const bool clocked = into.visit<bool>(data::outcomes::Overloaded{
                 [&](Latest& model) {
@@ -602,10 +602,18 @@ auto Queue::encode(std::span<const Step> steps, scheduling_commands& commands, s
             slot->end(true);
             return outcome;
         };
-        return lent(commands.current, part).and_then([&](const Commands& into) { return slot_of(state_).and_then([&](const std::shared_ptr<Command_slot>& slot) { return recorded(into, slot); }); });
+        return lent(commands.current, remaining).and_then([&](const Commands& into) {
+            return slot_of(state_).and_then([&](const std::shared_ptr<Command_slot>& slot) { return recorded(into, slot); });
+        });
     };
     const auto renew = [&] -> std::expected<void, Failure> {
+        constexpr auto dispatches = [](id<NSObject> _Nullable held) static {
+            return [held conformsToProtocol:@protocol(MTLComputeCommandEncoder)] ? static_cast<id<MTLComputeCommandEncoder>>(held) : nil;
+        };
+        const auto fences = filled(state_->fence);
+        std::ranges::for_each(fences, [&](id<MTLFence> fence) { [dispatches(commands.current) updateFence:fence]; });
         const id<NSObject> next = (__bridge id<NSObject>)commands.next(commands.context, std::exchange(commands.seconds, 0.0));
+        std::ranges::for_each(fences, [&](id<MTLFence> fence) { [dispatches(next) waitForFence:fence]; });
         commands.current = next != nil ? next : commands.current;
         return next != nil ? std::expected<void, Failure>{} : failure(Cause::cancelled, "the caller lent no further command buffer");
     };

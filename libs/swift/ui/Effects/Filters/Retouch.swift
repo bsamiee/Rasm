@@ -26,6 +26,7 @@ internal import ShadingLayout
     private struct Shot {
         let picture: any MTLTexture
         let holes: any MTLTexture
+        var number = 0
     }
 
     @Init(label: "_") public var holes: Holes
@@ -41,7 +42,7 @@ internal import ShadingLayout
 
 extension Retouch {
     public static let dust = Self(.defects(), repair: .init(donors: [], matching: .init(within: 22)))
-    public static let film = Self(.defects(betweenFrames: true), donors: [.frame(-1), .frame(1)])
+    public static let film = Self(.defects(betweenFrames: true), donors: [.frame(-1), .frame(1)], repair: .init(donors: [], grain: .init(amount: 1)))
 
     public var drivers: EffectDriver {
         let masks = [source, marking].compactMap(\.self).map { mask in Varying(1, follows: mask).drivers }
@@ -156,7 +157,8 @@ extension Retouch {
         }.compactMap(\.self)
         let allowed = try source.map { mask throws(RenderingError) in try graph.picture(of: mask, over: textures.with { held in held.source = shown.picture }, in: working) }
         let repaired = try graph.effectTexture(like: light, format: .rgba16Float, label: "Effects.Retouched")
-        try graph.encode(filling.taking(given.map(\.record)).plan(of: shown.picture, marked: marks, from: given.map { donor in (donor.picture, donor.motion) }, within: allowed, into: repaired))
+        let seeded = filling.with { filling in filling.search.seed &+= UInt32(truncatingIfNeeded: shown.number) }
+        try graph.encode(seeded.taking(given.map(\.record)).plan(of: shown.picture, marked: marks, from: given.map { donor in (donor.picture, donor.motion) }, within: allowed, into: repaired))
         try showing(shown.picture, as: encoding, textures, in: frame, into: &graph).mixed(in: frame, into: &graph) { textures, frame, graph throws(RenderingError) in
             try textures.present(repaired, as: encoding, in: frame, into: &graph)
         }
@@ -205,7 +207,7 @@ extension Retouch {
             })
         let (kept, newest) = (run.state, run.last.index - (run.share > 0 ? 0 : 1))
         let index = max(newest - ahead, 0)
-        let shown = Shot(picture: kept[index % room].picture, holes: try holes(of: kept[index % room].picture, by: search, textures, in: frame, into: &graph))
+        let shown = Shot(picture: kept[index % room].picture, holes: try holes(of: kept[index % room].picture, by: search, textures, in: frame, into: &graph), number: index)
         try graph.encode(.copy(from: shown.holes, to: kept[index % room].holes))
         let beside = offsets.filter { offset in offset != 0 && 0...newest ~= index + offset }
         return (shown, Dictionary(uniqueKeysWithValues: beside.map { offset in (offset, kept[(index + offset) % room]) }))
@@ -225,7 +227,9 @@ extension imaging_defects {
 
 extension Picture_repair {
     fileprivate func taking(_ donors: [Repair_donor], matching isMatching: Bool = true) -> Self {
-        Self(
-            donors: donors, matching: isMatching && searches > 0 ? search : nil, widest: widest, rounds: rounds, stage: repair.stage, black: repair.black, sampling: repair.sampling, origin: origin)
+        with { taken in
+            (taken.repair.donors, taken.repair.donor) = (UInt32(clamping: donors.count), (donors.first ?? .init(), donors.dropFirst().first ?? .init()))
+            (taken.searches, taken.grain.amount) = isMatching ? (searches, grain.amount) : (0, 0)
+        }
     }
 }

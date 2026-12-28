@@ -63,7 +63,7 @@ auto drives(const simulation_fluid_scene& scene, float frame, auto content) -> s
         const auto spread = source.supply == simulation_supply_total ? 1.0F / content(source.shape) : 1.0F;
         const auto fuel = given(matter.fuel, rates.fuel) * (source.supply == simulation_supply_total ? spread / air.density : 1.0F);
         return weighed(source.active,
-            source.push > 0.0F ? length(source.velocity) : 0.0F,
+            source.push > 0.0F ? length(source.velocity) * (1.0F + (2.0F * source.mouth.unsteadiness)) : 0.0F,
             length(source.force),
             given(matter.temperature - (toward ? air.temperature : 0.0F), rates.temperature),
             given(matter.smoke, rates.smoke) * spread,

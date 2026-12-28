@@ -1,8 +1,10 @@
 internal import Algorithms
 public import Charts
+internal import Effects
 public import Foundation
 internal import Interface
 public import OrderedCollections
+internal import Rendering
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -96,6 +98,8 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
         var visible: ClosedRange<Double>?
     }
 
+    private enum Screen { case paper, drawing, drawn }
+
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiatesWithoutColor
     @Environment(\.chartDescription) private var description
     @Environment(\.chartStyle) private var chartStyle
@@ -107,6 +111,7 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
     @State private var pinned: Position.PrimitivePlottable?
     @State private var scrollPosition: Position.PrimitivePlottable?
     @State private var plot = Plot()
+    @State private var screen = Screen.paper
 
     private let data: ChartData<Position>
     private let positions: ChartDimension<Position>
@@ -143,30 +148,30 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
     public var body: some View {
         switch data.extremes {
         case nil: ContentUnavailableView(LocalizedStringResource("No Chart Data", bundle: .module), systemImage: "chart.xyaxis.line")
-        case let extremes?:
-            let range = valueRange(over: extremes)
-            chart(over: range).accessibilityChartDescriptor(speech(over: range, extremes: extremes))
+        case let extremes?: chart.accessibilityChartDescriptor(speech(over: valueRange(over: [extremes.min.value, extremes.max.value]), extremes: extremes)).task {
+                screen = screen == .paper ? .drawing : screen
+            }
         }
     }
 
-    private func chart(over range: ClosedRange<Double>) -> some View {
+    private var chart: some View {
         let columns = chartStyle.columns(for: data.series.count, across: plot.size.width / pixelLength)
-        let marks = marks(in: visibleLength == nil ? nil : plot.visible, columns: columns, size: plot.size, over: range)
+        let marks = marks(in: visibleLength == nil ? nil : plot.visible, columns: columns, size: plot.size)
         let readings = SeriesReadings(data, positions: positions, values: values, style: style, calendar: calendar)
-        return scrolled(marks).chartOverlay { proxy in
+        return shown(marks).chartOverlay { proxy in
             GeometryReader { geometry in
                 let measured = measure(proxy, in: geometry)
                 Color.clear.onChange(of: measured, initial: true) { plot = measured }
             }.allowsHitTesting(false).accessibilityHidden(true)
         }.chartInspection(readings, selection: selected).onChange(of: selected.wrappedValue) { _, position in reveal(position) }.chartAppearance(
             for: data, positions: positions, values: values, style: style
-        ).chartExport(description?.title ?? values.title, table: table) { picture(over: range) }
+        ).chartExport(description?.title ?? values.title, table: table) { picture }
     }
 
-    private func picture(over range: ClosedRange<Double>) -> some View {
+    private var picture: some View {
         let size = chartStyle.export.map { export in CGSize(width: export.width * export.scale, height: export.height * export.scale) } ?? .zero
-        let marks = marks(in: nil, columns: chartStyle.columns(for: data.series.count, across: size.width), size: size, over: range)
-        return domained(marks, padding: nil).chartAppearance(for: data, positions: positions, values: values, style: style)
+        let marks = marks(in: nil, columns: chartStyle.columns(for: data.series.count, across: size.width), size: size)
+        return domained(scaled(Chart { marks }, over: marks), padding: nil).chartAppearance(for: data, positions: positions, values: values, style: style)
     }
 
     private var table: @Sendable () -> [[String]] {
@@ -174,15 +179,18 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
         return { [data] in data.table(positions: titles.0, series: titles.1, values: titles.2) }
     }
 
-    private func marks(in visible: ClosedRange<Double>?, columns: Int, size: CGSize, over range: ClosedRange<Double>) -> some View {
-        Chart {
-            SeriesMarks(
-                data, titles: (Text(positions.title), Text(values.title), Text(series)), style: style, guides: guides, visible: visible, columns: columns, plotSize: size,
-                differentiatesWithoutColor: differentiatesWithoutColor, chartStyle: chartStyle, theme: theme)
-        }.modifier(SeriesValueScale(domain: valueDomain, range: style.isLine ? range : nil, isVertical: style.isVertical))
+    private func marks(in visible: ClosedRange<Double>?, columns: Int, size: CGSize) -> SeriesMarks<Position> {
+        SeriesMarks(
+            data, titles: (Text(positions.title), Text(values.title), Text(series)), style: style, guides: guides, visible: visible, columns: columns, plotSize: size,
+            differentiatesWithoutColor: differentiatesWithoutColor, chartStyle: chartStyle, theme: theme)
     }
 
-    private func valueRange(over extremes: (min: ChartData<Position>.Observation, max: ChartData<Position>.Observation)) -> ClosedRange<Double> {
+    private func scaled(_ chart: some View, over marks: SeriesMarks<Position>) -> some View {
+        let drawn = style.isLine ? data.extremes.map { ends in [ends.min.value, ends.max.value] } ?? [] : marks.bars.flatMap { bar in [bar.low, bar.high] }
+        return chart.modifier(SeriesValueScale(domain: valueDomain, range: valueRange(over: drawn), isVertical: style.isVertical))
+    }
+
+    private func valueRange(over drawn: [Double]) -> ClosedRange<Double> {
         let startsAtZero = style.lineOptions?.area ?? true
         let stated = guides.compactMap { guide -> Double? in
             switch guide.anchor {
@@ -190,8 +198,83 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
             case .at, .after, .value: nil
             }
         }
-        let ends = (stated + (startsAtZero ? [0] : []) + [extremes.min.value, extremes.max.value]).minAndMax()
+        let ends = (stated + (startsAtZero ? [0] : []) + drawn).minAndMax()
         return valueDomain ?? ends.map { ends in ends.min...ends.max } ?? 0...1
+    }
+
+    // --- [SCREEN]
+
+    @ContentBuilder private func shown(_ marks: SeriesMarks<Position>) -> some View {
+        switch screen != .paper && (data.isOrdered || !style.isLine) {
+        case true:
+            let chart = Chart {
+                switch screen {
+                case .paper, .drawing: marks
+                case .drawn: marks.captions
+                }
+            }
+            scrolled(scaled(chart, over: marks)).chartOverlay { proxy in GeometryReader { geometry in drawing(of: marks, on: proxy, in: geometry) }.allowsHitTesting(false) }
+                .accessibilityRepresentation { scrolled(scaled(Chart { marks.spoken }, over: marks)) }
+        case false: scrolled(scaled(Chart { marks }, over: marks))
+        }
+    }
+
+    @ContentBuilder private func drawing(of marks: SeriesMarks<Position>, on proxy: ChartProxy, in geometry: GeometryProxy) -> some View {
+        let frames = ChartPlotFrames(proxy, in: geometry)
+        let place = frames.flatMap { frames in frame(of: frames, on: proxy) }
+        let size = frames?.container.size ?? .zero
+        let layers = Result { () throws(RenderingError) in try place.map { place throws(RenderingError) in try marks.layers(on: place, over: size) } }
+        switch (frames, place, layers) {
+        case (let frames?, let place?, .success(let layers?)):
+            let container = frames.container
+            let margin = visibleLength == nil ? max(chartStyle.symbolSize, chartStyle.lineWidth) : 0
+            PlotArea(place.widened(by: margin, around: size), onPresentation: { frame in show(frame) }) { layers }.frame(
+                width: size.width + 2 * margin, height: size.height + 2 * margin
+            ).position(x: container.midX, y: container.midY)
+            switch screen {
+            case .paper, .drawing: EmptyView()
+            case .drawn: PaperContent(content: printed(marks, on: place, in: frames)).frame(width: size.width, height: size.height).position(x: container.midX, y: container.midY)
+            }
+        case (_, _, .failure): Color.clear.onAppear { screen = .paper }
+        case (_, _, .success): EmptyView()
+        }
+    }
+
+    private func printed(_ marks: SeriesMarks<Position>, on place: ChartFrame, in frames: ChartPlotFrames) -> some View {
+        let (names, axis) = (data.names.keys.elements, style.isVertical ? place.across : place.up)
+        let ends = min(axis.lowest, axis.highest)...max(axis.lowest, axis.highest)
+        let chart = Chart { marks }.modifier(SeriesValueScale(domain: ends, range: ends, isVertical: style.isVertical))
+        return domained(chart, padding: visibleLength == nil ? nil : 0).chartForegroundStyleScale(
+            domain: names, range: theme.chartColors(for: names, overrides: data.statedColors), type: .category
+        ).chartXAxis(.hidden).chartYAxis(.hidden).chartLegend(.hidden).frame(width: frames.plot.width, height: frames.plot.height).offset(
+            x: frames.plot.minX - frames.container.minX, y: frames.plot.minY - frames.container.minY
+        ).frame(width: frames.container.width, height: frames.container.height, alignment: .topLeading).clipped()
+    }
+
+    private func show(_ frame: Result<Void, RenderingError>) {
+        switch frame {
+        case .success: screen = .drawn
+        case .failure: screen = .paper
+        }
+    }
+
+    private func frame(of frames: ChartPlotFrames, on proxy: ChartProxy) -> ChartFrame? {
+        let start = frames.plotPoint(at: frames.container.origin)
+        let (across, up) = ([start.x, start.x + frames.container.width], [start.y + frames.container.height, start.y])
+        func axis(_ ends: [Double?]) -> ChartAxis? {
+            let ends = ends.compactMap(\.self)
+            return ends.count == 2 && ends[0] != ends[1] ? ChartAxis(from: ends[0], to: ends[1]) : nil
+        }
+        func offset(at x: CGFloat) -> Double? { data.offset(atX: x, in: proxy) ?? proxy.value(atX: x, as: Position.PrimitivePlottable.self).flatMap(data.offset(of:)) }
+        func band(at x: CGFloat) -> Double? { data.place(at: x, along: frames.plot.width) { position in proxy.position(forX: position) } }
+        func row(at y: CGFloat) -> Double? { data.place(at: y, along: frames.plot.height) { position in proxy.position(forY: position) } }
+        let axes: (across: ChartAxis?, up: ChartAxis?) =
+            switch (style.isVertical, ChartData<Position>.isCategorical) {
+            case (true, _): (axis(across.map { x in proxy.value(atX: x, as: Double.self) }), axis(up.map(row)))
+            case (false, true): (axis(across.map(band)), axis(up.map { y in proxy.value(atY: y, as: Double.self) }))
+            case (false, false): (axis(across.map(offset)), axis(up.map { y in proxy.value(atY: y, as: Double.self) }))
+            }
+        return frames.container.isEmpty ? nil : axes.across.flatMap { across in axes.up.map { up in ChartFrame(across: across, up: up) } }
     }
 
     // --- [SCROLLING]
@@ -217,7 +300,7 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
         case (true, _, _): chart.chartYScale(domain: Array(data.supplied.reversed()), type: .category)
         case (false, true, _): chart.chartXScale(domain: data.positions.elements, range: range)
         case (false, false, let extent?) where style.isLine: chart.chartXScale(domain: extent, range: range)
-        case (false, false, _): chart
+        case (false, false, _): chart.modifier(SeriesBarScale(ends: style.isLine ? nil : data.barEnds, isDated: ChartData<Position>.isDated))
         }
     }
 
@@ -260,17 +343,33 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
 
 private struct SeriesValueScale: ViewModifier {
     let domain: ClosedRange<Double>?
-    let range: ClosedRange<Double>?
+    let range: ClosedRange<Double>
     let isVertical: Bool
 
+    private var ends: [Double] {
+        let padding = range.lowerBound == range.upperBound ? max(0.5, abs(range.lowerBound) * 0.05) : 0
+        return [range.lowerBound - padding, range.upperBound + padding]
+    }
+
     func body(content: Content) -> some View {
-        switch (domain, range, isVertical) {
+        switch (domain, ends, isVertical) {
         case (let domain?, _, true): content.chartXScale(domain: domain)
         case (let domain?, _, false): content.chartYScale(domain: domain)
-        case (nil, let range?, _):
-            let padding = range.lowerBound == range.upperBound ? max(0.5, abs(range.lowerBound) * 0.05) : 0
-            content.chartYScale(domain: .automatic(dataType: Double.self) { (domain: inout [Double]) in domain = [range.lowerBound - padding, range.upperBound + padding] })
-        case (nil, nil, _): content
+        case (nil, _, true): content.chartXScale(domain: .automatic(dataType: Double.self) { (domain: inout [Double]) in domain = ends })
+        case (nil, _, false): content.chartYScale(domain: .automatic(dataType: Double.self) { (domain: inout [Double]) in domain = ends })
+        }
+    }
+}
+
+private struct SeriesBarScale: ViewModifier {
+    let ends: ClosedRange<Double>?
+    let isDated: Bool
+
+    func body(content: Content) -> some View {
+        switch (ends, isDated) {
+        case (let ends?, true): content.chartXScale(domain: Date(timeIntervalSinceReferenceDate: ends.lowerBound)...Date(timeIntervalSinceReferenceDate: ends.upperBound))
+        case (let ends?, false): content.chartXScale(domain: ends)
+        case (nil, _): content
         }
     }
 }
@@ -313,5 +412,22 @@ extension ChartData {
         case (let first?, let last?) where first.x != last.x: first.offset + Double((x - first.x) / (last.x - first.x)) * (last.offset - first.offset)
         default: nil
         }
+    }
+
+    fileprivate func place(at point: CGFloat, along length: CGFloat, _ coordinate: (Position.PrimitivePlottable) -> CGFloat?) -> Double {
+        switch (supplied.first.flatMap(coordinate), supplied.last.flatMap(coordinate)) {
+        case (let first?, let last?) where first != last: Double((point - first) / (last - first)) * Double(supplied.count - 1)
+        default: Double(point / length * CGFloat(max(1, supplied.count))) - 0.5
+        }
+    }
+}
+
+extension ChartFrame {
+    fileprivate func widened(by margin: CGFloat, around size: CGSize) -> Self {
+        func beyond(_ axis: ChartAxis, over length: CGFloat) -> ChartAxis {
+            let rest = (axis.highest - axis.lowest) * Double(margin / length)
+            return ChartAxis(from: axis.lowest - rest, to: axis.highest + rest)
+        }
+        return ChartFrame(across: beyond(across, over: size.width), up: beyond(up, over: size.height))
     }
 }

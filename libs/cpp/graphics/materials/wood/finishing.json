@@ -21,8 +21,8 @@
             "clean_angle": 0.12,
             "seed": 42
         },
-        "sanded": { "tools": ["sandpaper"], "seed": 32 },
-        "orbital_sanded": { "tools": ["random_orbit"], "seed": 33 },
+        "sanded": { "source": "Bare wood sanded to 180 to 320 shows 0.45 of the flash it has under a clear film, chatometry.com/supersurfacing, which is what this dust leaves of a cut fiber", "tools": ["sandpaper"], "dust": 0.015, "seed": 32 },
+        "orbital_sanded": { "base": "sanded", "tools": ["random_orbit"], "seed": 33 },
         "bandsawn": { "tools": [{ "cut": { "flank": 1.0, "feed": 0.0022, "nose": 0.0038, "runout": 8e-5, "proud": 0.0001, "interval": 14 }, "lay": { "direction": 1.53 }, "share": 1.0, "removal": 0.00034, "bridging": 0.2 }], "proud": 4e-5, "fuzz": 0.35, "seed": 34 },
         "circular_sawn": { "tools": [{ "cut": { "flank": 1.0, "feed": 0.0045, "nose": 0.0072, "runout": 0.0001, "proud": 0.00015, "interval": 9 }, "lay": { "sweep": 0.45 }, "share": 1.0, "removal": 0.0006, "bridging": 0.2 }], "proud": 5e-5, "fuzz": 0.35, "seed": 35 },
         "brushed": {
@@ -34,6 +34,19 @@
         "carved": { "base": "planed", "tools": [{ "cut": { "flank": 1.0, "feed": 0.024, "nose": 0.045, "stroke": 0.052, "lift": 0.0012, "stray": 0.3, "runout": 0.0004 }, "lay": { "direction": 0.12 }, "share": 1.0, "removal": 0.0034, "bridging": 0.2 }], "seed": 38 },
         "fluted": { "tools": [{ "cut": { "flank": 1.0, "feed": 0.045, "nose": 0.072, "stroke": 0.6, "lift": 0.0005, "stray": 0.3, "runout": 0.0006 }, "lay": { "direction": 0.04 }, "share": 1.0, "removal": 0.0048, "bridging": 0.2 }], "seed": 39 },
         "chiseled": { "base": "planed", "tools": [{ "cut": { "flank": 1.0, "feed": 0.032, "nose": 0.045, "stroke": 0.078, "lift": 0.0016, "stray": 0.35, "runout": 0.0006 }, "lay": { "direction": 0.08 }, "share": 1.0, "removal": 0.0052, "bridging": 0.2 }], "seed": 40 },
+        "adzed": {
+            "source": "Marks of adzes with edges of 41 to 104 mm, 19 to 42 mm wide and 0.8 to 2.0 mm deep, two of them on Bronze Age boards: ISPRS Annals II-5/W3 153, 2015, tables 1 and 2. Length and lift of a stroke are estimates",
+            "base": "planed",
+            "tools": [{ "cut": { "flank": 1.0, "feed": 0.036, "nose": 0.125, "stroke": 0.075, "lift": 0.0009, "stray": 0.3, "runout": 0.0005 }, "lay": { "direction": 0.06 }, "share": 1.0, "removal": 0.0027, "bridging": 0.2 }],
+            "seed": 43
+        },
+        "scooped": {
+            "synonyms": ["naguri", "turtle back"],
+            "source": "Boards of 100 to 150 mm take three rows of scoops, 35 to 50 mm wide: yoshino-sugi.jp. One deep scoop to a stroke of a curved edge, 1 to 2 mm: bigsandwoodworking.com. Length of a scoop is an estimate",
+            "base": "adzed",
+            "tools": [{ "cut": { "flank": 1.0, "feed": 0.042, "nose": 0.147, "stroke": 0.048, "lift": 0.0014, "stray": 0.08, "runout": 0.0002 }, "lay": { "direction": 0.0 }, "share": 1.0, "removal": 0.0031, "bridging": 0.2 }],
+            "seed": 44
+        },
         "hammered": { "tools": [{ "cut": { "flank": 1.0, "feed": 0.012, "nose": 0.082, "stroke": 0.012, "lift": 0.00022, "stray": 0.5, "runout": 0.0002 }, "share": 1.0, "removal": 0.0007, "bridging": 0.2 }], "seed": 41 },
         "damp_raised": { "proud": 4e-5, "fuzz": 0.3 }
     },
@@ -152,6 +165,18 @@
             "patch_length": 4.0,
             "unevenness": 0.35
         },
+        "oak": {
+            "source": "The rack in Prague by the sun and rain of each of its two months: Forests 9(9) 557 2018, tables 2 and 4 to 6. Fitted for five woods to 3, 6, 12 and 24 months, this one within 1.8 CIELAB units",
+            "base": "silver",
+            "browned": [0.264, 0.113, 0.052],
+            "lifetime": 0.54,
+            "washing": 0.014,
+            "settling": 0.3
+        },
+        "locust": { "synonyms": ["robinia"], "source": "The same rack, within 3.5 units. It reddens first", "base": "silver", "browned": [0.289, 0.119, 0.078], "lifetime": 0.78, "washing": 0.07, "settling": 0.25 },
+        "poplar": { "source": "The same rack, within 2.7 units", "base": "silver", "browned": [0.31, 0.14, 0.06], "lifetime": 1.44, "washing": 0.042, "settling": 0.2 },
+        "alder": { "source": "The same rack, within 1.7 units in its first year and 4.3 after two", "base": "silver", "browned": [0.211, 0.097, 0.037], "lifetime": 1.46, "washing": 0.029, "settling": 0.15 },
+        "maple": { "source": "The same rack, within 3.8 units after three months and 2.2 later. It stays pale for half a year", "base": "silver", "browned": [0.234, 0.092, 0.031], "lifetime": 0.7, "washing": 0.018, "settling": 0.32 },
         "south": { "source": "Wall in London by its climate, and pine after two years on the coast of Portugal, L* 49 to the south and 35 to the north: Buildings 16(13) 2620", "base": "silver", "years": 10.0, "brightness": 1.18, "rain": 0.38, "wet": 0.49, "mildew_share": 0.2 },
         "north": { "synonyms": ["shaded side"], "base": "south", "brightness": 0.48, "rain": 0.07, "mildew_share": 0.36 },
         "sheltered": { "synonyms": ["under an eave"], "base": "silver", "years": 10.0, "brightness": 0.32, "rain": 0.0 },
@@ -208,7 +233,15 @@
             "washing": 0.11
         },
         "seasoned": { "source": "Fresh color, split along the grain by drying and its ends broken into blocks", "checks": { "base": "drying_checks", "length": 0.6, "aperture": 0.003 }, "blocks": "end_blocks", "mildew": [0.05, 0.035, 0.025] },
-        "centuries": { "synonyms": ["old log cabin", "hewn log"], "source": "Checks and ends of the cabin of 1806. Its light, rain and damp are those of the south wall", "base": "south", "checks": "drying_checks", "blocks": "end_blocks", "years": 193.0 }
+        "centuries": {
+            "synonyms": ["old log cabin", "hewn log"],
+            "source": "Checks and ends of the cabin of 1806. Its light, rain and damp are those of the south wall. How many splinters fell, and their size, are estimates",
+            "base": "south",
+            "checks": "drying_checks",
+            "splinters": { "length": 0.18, "length_spread": 1.5, "width": 0.011, "width_spread": 1.2, "depth": -0.0025, "depth_spread": 1.0, "orientation_spread": 0.03, "density": 0.4, "taper": 0.5, "blunt": 0.6, "flat": 0.6, "effaced": 1.0, "seed": 64 },
+            "blocks": "end_blocks",
+            "years": 193.0
+        }
     },
     "material_fixings": { "stud_rows": { "spacing": [0.6, 0.0], "margin": [0.0, 0.025], "stray": 0.003, "supported": 1, "seed": 61 }, "joist_rows": { "base": "stud_rows", "spacing": [0.4, 0.0], "margin": [0.0, 0.02] } },
     "material_stamping": {

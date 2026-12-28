@@ -20,7 +20,6 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/camera.h"
-#include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 
@@ -39,6 +38,7 @@ using scheduling::entry_within_limits;
 using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::includes;
+using scheduling::inside_whole;
 using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::Reach;
@@ -48,6 +48,7 @@ using scheduling::sized;
 using scheduling::standing_whole;
 using scheduling::supplies;
 using scheduling::texels;
+using scheduling::whole_of;
 using scheduling::within;
 using scheduling::within_limits;
 
@@ -66,15 +67,26 @@ struct Drawn {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [PARTS]
+// --- [NEIGHBORHOODS]
 
-auto whole_of(const metal_grid_origin& stated, const scheduling_request& request) -> metal_grid_origin {
-    return stated.x != 0U && stated.y != 0U ? stated : metal_grid_origin{.x = request.width, .y = request.height};
+auto filtered(const scheduling_request& request, const char* function, std::uint32_t picture, std::uint32_t made, const auto& settings, float radius) -> Plan {
+    Plan plan{request, made};
+    plan.output({.function = function},
+        as_role(made, plan.picture(scheduling_format_any)),
+        {.resources = {plan.supplied(picture)}, .records = {Record{settings}}, .reach = {around(texels(radius > 0.0F ? radius + 1.0F : 0.0F))}});
+    return plan;
 }
 
-auto lies_within(scheduling::Control_name across, scheduling::Control_name down, const metal_grid_origin& origin, const metal_grid_origin& whole, const scheduling_request& request)
-    -> std::expected<void, scheduling_refusal> {
-    return every(within(across, origin.x, 0.0, static_cast<double>(whole.x) - request.width), within(down, origin.y, 0.0, static_cast<double>(whole.y) - request.height));
+auto planned(const Edge_matte& edge, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    return every(supplies(request, imaging_edge_matte_role_picture, "picture"), within_limits(edge)).transform([&] {
+        return filtered(request, "imaging_edge_matte", imaging_edge_matte_role_picture, imaging_edge_matte_role_matte, edge, edge.reach);
+    });
+}
+
+auto planned(const Adaptive_sharpen_parameters& sharpening, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    return every(supplies(request, imaging_sharpening_role_picture, "picture"), within_limits(sharpening)).transform([&] {
+        return filtered(request, "imaging_sharpen", imaging_sharpening_role_picture, imaging_sharpening_role_sharp, sharpening, sharpening.amount > 0.0F ? sharpening.radius : 0.0F);
+    });
 }
 
 // --- [EDGES]
@@ -115,9 +127,9 @@ auto planned(const imaging_edge_trace& trace, const scheduling_request& request)
 
 auto planned(const imaging_coherent_lines& stated, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     auto lines = stated;
-    lines.whole = whole_of(stated.whole, request);
+    lines.whole = whole_of(stated, request);
     const bool part = lines.whole.x != request.width || lines.whole.y != request.height;
-    return every(within_limits(stated), lies_within("origin.x", "origin.y", lines.origin, lines.whole, request), supplies(request, imaging_coherent_lines_role_form, "form", part)).transform([&] {
+    return every(within_limits(stated), inside_whole(stated, request), supplies(request, imaging_coherent_lines_role_form, "form", part)).transform([&] {
         Plan plan{request, imaging_coherent_lines_role_drawing};
         const auto content = plan.picture(scheduling_format_rgba16_float);
         const auto picture = plan.supplied(imaging_coherent_lines_role_picture);
@@ -159,7 +171,7 @@ auto carried(const imaging_contours& contours, const scheduling_request& request
         return every(supplies(request, imaging_contour_role_guide + row - 1U, "marks", true, row), within("marks.limit", mark.limit, least, most, row));
     };
     return every(sized(request, longest),
-        lies_within("sheet.origin.x", "sheet.origin.y", contours.sheet.origin, whole_of(contours.sheet.whole, request), request),
+        inside_whole(contours.sheet, request),
         within("stroke_count", contours.stroke_count, 1.0, guides),
         within("mark_count", contours.mark_count, marked, marked),
         within("marks", marked + followed, 1.0, guides),
@@ -231,7 +243,7 @@ auto drawn(const imaging_contours& contours, const scheduling_request& request) 
         auto sheet = contours.sheet;
         sheet.paper = last ? sheet.paper : packed_float4{};
         sheet.widest = stroke.fields != nullptr ? sheet.widest : 0.0F;
-        sheet.whole = whole_of(sheet.whole, request);
+        sheet.whole = whole_of(sheet, request);
         const auto read =
             reach.transform([](const Line_reach& texels) static { return std::vector{around(texels.stray), around(static_cast<std::uint16_t>(texels.stray + texels.site)), Reach{}, Reach{}}; });
         const auto layer = plan.run({.function = "imaging_contour_drawn", .cut = scheduling_axis_flags_all},
@@ -258,6 +270,15 @@ extern "C" auto imaging_edge_trace_plan(const imaging_edge_trace* trace, const s
 extern "C" auto imaging_coherent_lines_plan(const imaging_coherent_lines* lines, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
     -> std::size_t {
     return scheduling::stated([&] { return planned(*lines, *request); }, storage, size, refusal);
+}
+
+extern "C" auto imaging_edge_matte_plan(const Edge_matte* edge, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+    return scheduling::stated([&] { return planned(*edge, *request); }, storage, size, refusal);
+}
+
+extern "C" auto imaging_sharpening_plan(const Adaptive_sharpen_parameters* sharpening, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
+    -> std::size_t {
+    return scheduling::stated([&] { return planned(*sharpening, *request); }, storage, size, refusal);
 }
 
 extern "C" auto imaging_contours_plan(const imaging_contours* contours, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {

@@ -15,6 +15,7 @@
             ]
         },
         "knotty_oak_boards": {
+            "synonyms": ["knotty oak"],
             "width": 1.0,
             "stages": [
                 { "stage": "material_units", "base": "plank_floor" },
@@ -115,13 +116,32 @@
         "rift_oak_floor": { "synonyms": ["rift-sawn oak"], "width": 1.0, "stages": [{ "stage": "material_units", "base": "plank_floor" }, { "stage": "material_sawing", "base": "rift" }, { "stage": "material_log", "base": "oak", "drying": 0.04 }, { "chain": "hardwaxed_floor_finish" }] },
         "hand_scraped_oak_floor": { "synonyms": ["knotty scraped oak"], "width": 1.0, "stages": [{ "chain": "knotty_oak_boards" }, { "stage": "material_tooling", "base": "scraped" }, { "stage": "material_oiling", "base": "linseed" }, { "stage": "material_pointing", "base": "floor_dirt" }] },
         "carved_oak": {
-            "synonyms": ["adzed oak", "relief-carved oak"],
+            "synonyms": ["relief-carved oak"],
             "width": 0.5,
             "stages": [
                 { "stage": "material_sawing", "base": "plain" },
                 { "stage": "material_log", "base": "oak" },
                 { "stage": "material_tooling", "base": "carved" },
                 { "stage": "material_oiling", "base": "linseed" }
+            ]
+        },
+        "adzed_oak": {
+            "synonyms": ["hand-hewn oak", "adze-finished beam"],
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "oak" },
+                { "stage": "material_tooling", "base": "adzed" },
+                { "stage": "material_oiling", "base": "linseed" }
+            ]
+        },
+        "scooped_cedar": {
+            "synonyms": ["naguri board", "chouna finish"],
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "cedar" },
+                { "stage": "material_tooling", "base": "scooped" }
             ]
         },
         "limed_oak_floor": { "synonyms": ["cerused oak"], "width": 1.0, "stages": [{ "chain": "oak_boards" }, { "stage": "material_tooling", "base": "brushed" }, { "stage": "material_oiling", "base": "clear" }, { "stage": "material_filling", "base": "lime" }, { "stage": "material_pointing", "base": "floor_dirt" }] },
@@ -137,16 +157,25 @@
                 { "stage": "material_tooling", "base": "sanded" }
             ]
         },
+        "one_limb_oak": {
+            "synonyms": ["oak with one knot"],
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "oak", "stem": "one_limb" },
+                { "stage": "material_tooling", "base": "sanded" }
+            ]
+        },
         "oak_beam_end": { "synonyms": ["checked timber end"], "width": 0.5, "stages": [{ "stage": "material_sawing", "base": "end" }, { "stage": "material_log", "base": "oak" }, { "chain": "seasoned_sawn_end" }] },
         "ash_veneer": { "synonyms": ["crown-cut ash"], "width": 0.5, "stages": [{ "stage": "material_sawing", "base": "crown_book" }, { "stage": "material_log", "base": "ash" }, { "chain": "hardwax_finish" }] },
         "teak_floor": { "synonyms": ["teak boards"], "width": 1.0, "stages": [{ "stage": "material_units", "base": "plank_floor" }, { "stage": "material_sawing", "base": "plain" }, { "stage": "material_log", "base": "teak", "drying": 0.04 }, { "chain": "oiled_floor_finish" }] },
         "walnut_floor": { "synonyms": ["walnut boards"], "width": 1.0, "stages": [{ "stage": "material_units", "base": "plank_floor" }, { "stage": "material_sawing", "base": "plain" }, { "stage": "material_log", "base": "walnut", "drying": 0.04 }, { "chain": "oiled_floor_finish" }] },
         "bookmatched_walnut_veneer": { "synonyms": ["walnut veneer"], "width": 0.5, "stages": [{ "stage": "material_sawing", "base": "crown_book" }, { "stage": "material_log", "base": "walnut" }, { "chain": "oil_finish" }] },
-        "walnut_burl_veneer": { "synonyms": ["burr walnut"], "width": 0.5, "stages": [{ "stage": "material_sawing", "base": "burl" }, { "stage": "material_log", "base": "walnut", "stem": "burl", "grain": "burl" }, { "chain": "oil_finish" }] },
+        "walnut_burl_veneer": { "synonyms": ["burr walnut", "walnut burl", "burl"], "width": 0.5, "stages": [{ "stage": "material_sawing", "base": "burl" }, { "stage": "material_log", "base": "walnut", "stem": "burl", "grain": "burl" }, { "chain": "oil_finish" }] },
         "box_matched_walnut_burl": { "synonyms": ["diamond-matched burr walnut"], "width": 0.5, "stages": [{ "stage": "material_sawing", "base": "crown_box" }, { "stage": "material_log", "base": "walnut", "stem": "burl", "grain": "burl" }, { "chain": "oil_finish" }] },
         "walnut_crotch_veneer": { "synonyms": ["feather crotch", "flame walnut"], "width": 0.5, "stages": [{ "stage": "material_sawing", "base": "center", "height": -0.15, "across": 0.25 }, { "stage": "material_log", "base": "forked_walnut" }, { "chain": "oil_finish" }] },
         "walnut_crotch_slab": {
-            "synonyms": ["live edge walnut", "bookmatched crotch slab", "waney walnut table top"],
+            "synonyms": ["live edge walnut", "bookmatched crotch slab", "waney walnut table top", "walnut crotch"],
             "source": "Two slabs through a fork, opened like a book and sanded with their bark on. The board, the bowl and the sheet below come from the same log, each at its height up the stem",
             "width": 1.0,
             "stages": [
@@ -194,6 +223,7 @@
         "striped_sapele": { "synonyms": ["broken stripe sapele", "roey sapele"], "width": 0.5, "stages": [{ "stage": "material_sawing", "base": "quarter" }, { "stage": "material_log", "base": "sapele", "grain": "broken_stripe" }, { "chain": "oil_finish" }] },
         "pommele_sapele": { "synonyms": ["drapé sapele", "pillowed sapele"], "width": 0.5, "stages": [{ "stage": "material_sawing", "base": "plain" }, { "stage": "material_log", "base": "sapele", "grain": "pommele" }, { "chain": "oil_finish" }] },
         "mottled_mahogany": { "synonyms": ["bee's wing mahogany"], "width": 0.5, "stages": [{ "stage": "material_sawing", "base": "quarter" }, { "stage": "material_log", "base": "mahogany", "grain": "bees_wing" }, { "chain": "oil_finish" }] },
+        "curly_mahogany": { "synonyms": ["fiddleback mahogany"], "width": 0.5, "stages": [{ "stage": "material_sawing", "base": "quarter" }, { "stage": "material_log", "base": "mahogany", "grain": "curly" }, { "chain": "oil_finish" }] },
         "zebrawood_boards": {
             "synonyms": ["zebrano"],
             "width": 1.0,
@@ -216,6 +246,15 @@
             "stages": [
                 { "stage": "material_sawing", "base": "end" },
                 { "stage": "material_log", "base": "pine" },
+                { "stage": "material_tooling", "base": "sanded" }
+            ]
+        },
+        "leaning_larch": {
+            "synonyms": ["compression wood", "reaction wood"],
+            "width": 0.4,
+            "stages": [
+                { "stage": "material_sawing", "base": "end" },
+                { "stage": "material_log", "base": "larch", "stem": { "eccentricity": 0.35, "reaction": 0.4 }, "trees": 12 },
                 { "stage": "material_tooling", "base": "sanded" }
             ]
         },
@@ -376,7 +415,7 @@
             ]
         },
         "maple_burl_veneer": {
-            "synonyms": ["amber maple burl"],
+            "synonyms": ["amber maple burl", "maple burl"],
             "width": 0.5,
             "stages": [
                 { "stage": "material_sawing", "base": "burl" },
@@ -452,6 +491,43 @@
                 { "stage": "material_sawing", "base": "plain" },
                 { "stage": "material_log", "base": "larch" },
                 { "stage": "material_tooling", "base": "bandsawn" },
+                { "stage": "material_greying", "base": "silver" }
+            ]
+        },
+        "slatted_screen": {
+            "synonyms": ["louver screen", "slat wall", "batten screen"],
+            "width": 0.6,
+            "stages": [
+                { "stage": "material_units", "base": "slats" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "larch" },
+                { "stage": "material_tooling", "base": "planed" },
+                { "stage": "material_greying", "base": "fresh" }
+            ]
+        },
+        "garden_trellis": {
+            "synonyms": ["lattice fence", "wooden lattice"],
+            "source": "Upright laths nailed over level ones, air between them",
+            "width": 1.0,
+            "stages": [
+                {
+                    "stage": "material_layer",
+                    "share": 1.0,
+                    "thickness": 0.008,
+                    "leveling": 1.0,
+                    "on": [
+                        { "stage": "material_units", "base": "laths", "angle": 0.0, "seed": 64 },
+                        { "stage": "material_sawing", "base": "plain" },
+                        { "stage": "material_log", "base": "larch" },
+                        { "stage": "material_tooling", "base": "bandsawn" }
+                    ],
+                    "with": [
+                        { "stage": "material_units", "base": "laths" },
+                        { "stage": "material_sawing", "base": "plain" },
+                        { "stage": "material_log", "base": "larch" },
+                        { "stage": "material_tooling", "base": "bandsawn" }
+                    ]
+                },
                 { "stage": "material_greying", "base": "silver" }
             ]
         },
@@ -628,6 +704,10 @@
                 { "stage": "material_oiling", "base": "hardwax" }
             ]
         },
+        "swollen_chipboard": { "synonyms": ["swollen particle board"], "width": 1.0, "stages": [{ "stage": "material_panel", "base": "chipboard", "damp": "leak" }] },
+        "swollen_strand_board": { "synonyms": ["swollen OSB"], "width": 1.0, "stages": [{ "stage": "material_panel", "base": "oriented", "damp": "soaked", "substances": { "strands": { "flakes": { "raising": 6.0 } } } }] },
+        "swollen_fiberboard": { "synonyms": ["swollen MDF", "swollen skirting"], "width": 1.0, "stages": [{ "stage": "material_panel", "base": "medium_density", "damp": "wet_floor" }] },
+        "delaminated_plywood": { "synonyms": ["blistered plywood", "blown plywood"], "width": 1.0, "stages": [{ "stage": "material_panel", "base": "pine", "damp": "wet_seasons", "layup": { "gap": 0.002 } }] },
         "wire_brushed_charred_cedar": {
             "synonyms": ["brushed shou sugi ban"],
             "source": "Charred, then brushed. Char 2.3 mm after 30 min of contact: PMC9182028",
@@ -649,7 +729,7 @@
             ]
         },
         "worm_eaten_oak_beam": {
-            "synonyms": ["woodworm oak", "old beam"],
+            "synonyms": ["woodworm oak", "old beam", "wormy oak"],
             "source": "Tunnels of the furniture beetle, 1 to 2 mm, in the sapwood of a beam",
             "width": 0.5,
             "stages": [
@@ -661,7 +741,7 @@
             ]
         },
         "shaken_oak_beam_end": {
-            "synonyms": ["heart shake", "split beam end"],
+            "synonyms": ["heart shake", "split beam end", "shaken oak"],
             "source": "End of a beam split from its heart. Color of end grain: Wood Science and Technology 42 2008",
             "width": 0.5,
             "stages": [{ "stage": "material_sawing", "base": "end", "distance": 0.0, "face_scatter": 0.03, "pith_scatter": 0.03 }, { "stage": "material_log", "base": "oak", "defects": { "shakes": "heart" } }, { "chain": "seasoned_sawn_end" }]
@@ -673,7 +753,7 @@
             "stages": [{ "stage": "material_sawing", "base": "crown_book" }, { "stage": "material_log", "base": "beech", "defects": { "stain": "spalted" } }, { "chain": "hardwax_finish" }]
         },
         "blue_stained_pine_floor": {
-            "synonyms": ["beetle-kill pine", "denim pine"],
+            "synonyms": ["beetle-kill pine", "denim pine", "blue pine"],
             "source": "Sapwood stained after felling, heartwood clean. Color of sound wood: Color uniformity of Scots pine, table 2",
             "width": 1.0,
             "stages": [
@@ -710,7 +790,7 @@
         "lye_and_soap_floor": { "synonyms": ["Scandinavian soaped floor", "Dinesen floor"], "width": 1.0, "stages": [{ "chain": "pine_plank_floor" }, { "stage": "material_filling", "base": "white_lye" }, { "stage": "material_oiling", "base": "soap" }, { "stage": "material_abrasion", "base": "trodden" }] },
         "french_polished_walnut": { "synonyms": ["shellac-polished walnut", "piano finish walnut"], "width": 0.5, "stages": [{ "stage": "material_sawing", "base": "crown_book" }, { "stage": "material_log", "base": "walnut" }, { "chain": "french_polish" }] },
         "french_polished_figured_walnut": {
-            "synonyms": ["figured walnut under French polish", "curly walnut veneer", "fiddleback walnut"],
+            "synonyms": ["figured walnut under French polish", "curly walnut veneer", "fiddleback walnut", "figured walnut"],
             "source": "Four leaves of one flitch turned like the pages of a book",
             "width": 0.76,
             "stages": [{ "stage": "material_sawing", "base": "crown_book" }, { "stage": "material_log", "base": "walnut", "grain": "curly" }, { "chain": "french_polish" }]

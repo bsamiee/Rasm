@@ -18,6 +18,7 @@
 #include "graphics/imaging/analysis/pyramids.hpp"
 #include "graphics/imaging/analysis/structure_tensor.h"
 #include "graphics/imaging/analysis/structure_tensor.hpp"
+#include "graphics/imaging/filters/distance_transform.h"
 #include "graphics/imaging/filters/distance_transform.hpp"
 #include "graphics/imaging/filters/downsampling.hpp"
 #include "graphics/scheduling/plan.h"
@@ -222,6 +223,30 @@ auto brushed(Plan& plan, const Studio& studio, const imaging_paint_step& step, c
     return step.seconds > 0.0F ? washed(plan, studio, {.seconds = step.seconds, .wash = {.ending = 1.0F, .seed = brush.seed}}, {}, painted) : painted;
 }
 
+auto sprayed(Plan& plan, const Studio& studio, const imaging_paint_step& step, const Drawing& drawing, const Painting& held) -> Painting {
+    constexpr auto opacity = 3U;
+    const auto& spray = step.spray;
+    const auto share = plane(scheduling_format_r16_float, studio.flat.extent[0], studio.flat.extent[1]);
+    const auto thinned = [&](Resource before, Resource guide, const imaging_distance_transform& transform, float reach) {
+        const auto laid = [&] {
+            const auto sites = Nearest_sites::of(plan, transform, guide, share.extent[0], share.extent[1]);
+            const imaging_paint_mist mist{.reach = reach, .pixel = studio.work.sheet.pixel};
+            return plan.run({.function = "imaging_paint_mist_laid"}, share, {.resources = {before, sites.storage}, .records = {Record{sites.transform}, Record{mist}}});
+        };
+        return guide != Resource::none ? laid() : before;
+    };
+    auto stencil = texels_above(0U, 0.5F);
+    stencil.second = stencil.first;
+    stencil.complement = 1U;
+    const auto mist = thinned(thinned(Resource::none, drawing.deposit, texels_above(opacity, 0.5F), spray.mist), drawing.contact, stencil, spray.standoff);
+    const std::array outputs{studio.paint, studio.ground};
+    const auto landed = plan.run({.function = "imaging_paint_sprayed"},
+        outputs,
+        {.resources = {held.paint, held.ground, mist, studio.optics, studio.labels, studio.numbers}, .records = {Record{spray}, Record{studio.work.sheet}}});
+    const Painting painted{.paint = landed[0], .ground = landed[1], .depth = held.depth + std::max(spray.film, spray.flatness * spray.coarsest), .brushes = held.brushes, .medium = held.medium};
+    return step.seconds > 0.0F ? washed(plan, studio, {.seconds = step.seconds, .wash = {.ending = 1.0F, .seed = spray.seed}}, {}, painted) : painted;
+}
+
 auto glazed(Plan& plan, const Studio& below, const Studio& studio, const Painting& held) -> Painting {
     const std::array outputs{studio.paint, studio.ground};
     const auto dry = plan.run({.function = "imaging_paint_glaze"}, outputs, {.resources = {held.paint, held.ground, below.optics}});
@@ -242,11 +267,14 @@ auto carried(const imaging_paint_work& work, const scheduling_request& request) 
     };
     const auto done = [&](const imaging_paint_step& step, std::uint32_t row) {
         const bool paints = step.kind == imaging_paint_step_kind_brush;
+        const bool sprays = step.kind == imaging_paint_step_kind_spray;
         const auto role = imaging_paint_role_drawings + (2U * (std::clamp(step.drawing, 1U, std::uint32_t{imaging_paint_limit_drawings}) - 1U));
         const bool drawn = step.drawing == 0U || holds(role) || holds(role + 1U);
         return every(within("steps.drawing", step.drawing, paints && !holds(imaging_paint_role_picture) ? 1.0 : 0.0, drawn ? double{imaging_paint_limit_drawings} : 0.0, row),
             within("steps.medium", step.medium, 0.0, work.medium_count, row),
             entry_within_limits<&imaging_paint_work::steps>(step, row, step.seconds),
+            sprays ? every(entry_within_limits<&imaging_paint_work::steps>(step, row, step.spray), within("steps.spray.finest", step.spray.finest, 0.0, step.spray.coarsest, row))
+                   : std::expected<void, scheduling_refusal>{},
             within("steps.brush.width", paints ? step.brush.width : 1.0F, least_normal, greatest_finite, row),
             within("steps.brush.length", paints ? step.brush.length : 1.0F, 1.0, 16.0, row));
     };
@@ -331,9 +359,17 @@ auto planned(const imaging_paint_work& work, const scheduling_request& request) 
             const bool dry = step.kind == imaging_paint_step_kind_glaze || !workable(below.medium.palette, studio.medium.palette);
             auto under = dry ? glazed(plan, below, studio, held) : held;
             under.medium = medium;
-            return step.kind == imaging_paint_step_kind_wash    ? washed(plan, studio, step, drawing, under)
-                   : step.kind == imaging_paint_step_kind_brush ? brushed(plan, studio, step, drawing, under)
-                                                                : under;
+            switch (step.kind) {
+            case imaging_paint_step_kind_wash:
+                return washed(plan, studio, step, drawing, under);
+            case imaging_paint_step_kind_brush:
+                return brushed(plan, studio, step, drawing, under);
+            case imaging_paint_step_kind_spray:
+                return sprayed(plan, studio, step, drawing, under);
+            case imaging_paint_step_kind_glaze:
+                return under;
+            }
+            __builtin_verbose_trap("imaging", "A step of a painting has one of four kinds");
         };
         const auto finished = std::ranges::fold_left(borrowed(work.steps, work.step_count), plan.holds(imaging_paint_role_painted_before) ? before() : bare(), painted);
         const auto wanted = [&](imaging_paint_role role, scheduling_format format) { return plan.wants(role) ? as_role(role, plan.picture(format)) : scheduling_resource{}; };

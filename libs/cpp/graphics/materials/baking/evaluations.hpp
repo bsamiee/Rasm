@@ -29,6 +29,13 @@ namespace graphics::materials {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+struct Field_maps {
+    id<MTLTexture> _Nullable relief{};
+    id<MTLTexture> _Nullable pieces MEANING("Its means over the pieces of a surface"){};
+
+    auto operator==(const Field_maps&) const -> bool = default;
+};
+
 struct Evaluations {
     Evaluations(Recorder& into, const Domain& over)
         : recorder_{into}, domain_{over} {}
@@ -47,7 +54,7 @@ struct Evaluations {
 
     auto resize(std::uint32_t across) -> void;
 
-    auto supply(std::size_t evaluation, std::map<std::uint32_t, id<MTLTexture>> maps) -> void;
+    auto supply(std::size_t evaluation, std::map<std::uint32_t, Field_maps> maps) -> void;
 
     auto texel_bytes() const -> std::size_t {
         return std::ranges::fold_left(
@@ -72,7 +79,7 @@ private:
     };
 
     struct Evaluation {
-        std::map<std::uint32_t, id<MTLTexture>> maps{};
+        std::map<std::uint32_t, Field_maps> maps{};
         id<MTLBuffer> _Nullable chain{};
         id<MTLBuffer> _Nullable samples{};
         std::vector<id<MTLAllocation>> textures{};
@@ -99,9 +106,9 @@ private:
 
     auto measurements() const -> std::vector<field_measurement>;
 
-    auto chain_of(std::span<const std::uint32_t> results, const std::map<std::uint32_t, id<MTLTexture>>& maps) const -> std::expected<Chain, field_lowered>;
+    auto chain_of(std::span<const std::uint32_t> results, const std::map<std::uint32_t, Field_maps>& maps) const -> std::expected<Chain, field_lowered>;
 
-    auto chained(std::span<const std::uint32_t> results, const std::map<std::uint32_t, id<MTLTexture>>& maps) const -> Chain;
+    auto chained(std::span<const std::uint32_t> results, const std::map<std::uint32_t, Field_maps>& maps) const -> Chain;
 
     auto plane_over(std::optional<packed_float2> guided) -> std::expected<Plane, scheduling::Failure>;
 

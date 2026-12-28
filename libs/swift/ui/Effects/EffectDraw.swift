@@ -86,7 +86,7 @@ public struct EffectDraw: Sendable {
     private let reach: CGSize
     private let spread: CGSize
     private let reads: [any MTLTexture]
-    private let needsTextures: Bool
+    internal let needsTextures: Bool
     private let time: Double?
     private var limit: EffectLimit?
     private var refusal: RenderingError?
@@ -153,7 +153,7 @@ extension EffectDraw {
     }
 
     private func placed(
-        in frame: EffectFrame, passes: Int, on isTexture: Bool = false, encoding: shading_color_encoding = .init(), limit outer: EffectLimit? = nil,
+        in frame: EffectFrame, passes: Int, on isTexture: Bool = false, encoding: shading_color_encoding = .init(), limit outer: EffectLimit? = nil, isSketched: Bool = false,
         preparing prepare: (Field) throws(RenderingError) -> Field? = { _ throws(RenderingError) in nil }
     ) throws(RenderingError) -> Placed {
         let limit = limit?.within(outer) ?? outer ?? EffectLimit()
@@ -167,7 +167,7 @@ extension EffectDraw {
         case let refusal?: throw .refused(refusal)
         case nil: ()
         }
-        let lowered = try authored.lowered(behind: heading, under: FieldConditions(extent: frame.bounds.size.extent, time: now), types: .keys, preparing: prepare)
+        let lowered = try authored.lowered(behind: heading, under: FieldConditions(extent: frame.bounds.size.extent, time: now, isSketched: isSketched), types: .keys, preparing: prepare)
         let pictures = lowered.pictures + [picture].compactMap(\.self).filter { picture in isTexture || !lowered.pictures.contains(picture) }
         var settled = lowered.heading(as: effect_placement.self)
         settled.image = picture.flatMap { picture in pictures.lastIndex(of: picture) }.map { index in UInt32(index + 1) } ?? 0
@@ -210,8 +210,11 @@ extension EffectDraw {
     }
 
     public func inline(in frame: EffectFrame = EffectFrame(size: .zero), passes: Int = 1) -> InlinePass {
-        switch Result(catching: { () throws(RenderingError) in try shown(in: frame, passes: passes) }) {
+        let waits = SubmissionWaits(showsEarlier: true)
+        defer { frame.grids?.refresh(after: waits) }
+        return switch Result(catching: { () throws(RenderingError) in try waits.collecting { () throws(RenderingError) in try shown(in: frame, passes: passes) } }) {
         case .success(let pass): pass
+        case .failure(.unmet(.measuredField)) where frame.grids != nil: .disabled
         case .failure(let refusal): .unsupported(refusal)
         }
     }
@@ -229,7 +232,7 @@ extension EffectDraw {
 
     internal func reach(in frame: EffectFrame, passes: Int = 1) throws(RenderingError) -> PictureWindows.Reach {
         var isUnbounded = false
-        let placed = try placed(in: frame, passes: passes, on: true) { field throws(RenderingError) in
+        let placed = try placed(in: frame, passes: passes, on: true, isSketched: true) { field throws(RenderingError) in
             isUnbounded = isUnbounded || field.readsContent
             return Field.value(0)
         }

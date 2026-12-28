@@ -59,7 +59,7 @@ typedef struct ROLE(substance, 0.1F) SUBJECT(form) material_matrix {
     float mottle PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Standard deviation of the logarithm of tone between places") USUAL(0.0F, 0.3F);
     float patch PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between those places, 0 for one tone") USUAL(0.01F, 1.5F);
     float mottle_hurst PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Hurst exponent of that tone, 1 for soft clouds and 0.2 for a ragged marbling") USUAL(0.2F, 1.0F);
-    float speckle PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the logarithm of tone between grains") USUAL(0.0F, 0.25F);
+    float speckle PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the logarithm of tone between grains") USUAL(0.0F, 0.25F) COLOR_SPREAD;
     float pitch PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Distance between the coarsest grains, clods or rises of a broken face, 0 for a smooth one") USUAL(0.0002F, 0.03F);
     float relief PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of height over them where nothing smoothed it") USUAL(0.0F, 0.005F);
     float hurst PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Hurst exponent of that height down to 0.1 mm, where the roughness takes over, 1 for smooth swells and 0.5 for a crumbled break")
@@ -112,6 +112,7 @@ inline auto material_matrix::crest() const -> float { return farthest_deviation 
         const Dual<2> amplitude = face.standing * (relief * (1.0F - covered * skin.leveling));
         const Surface_state laid = held.with<&Surface_state::surface,
                                            &Surface_state::color_ior,
+                                           &Surface_state::soaked,
                                            &Surface_state::pores,
                                            &Surface_state::pore_depth,
                                            &Surface_state::moisture,
@@ -122,6 +123,7 @@ inline auto material_matrix::crest() const -> float { return farthest_deviation 
                                            &Surface_state::constituent_cleavage,
                                            &Surface_state::wear>(dry,
                                            1.0F,
+                                           shading::Soaked_face{},
                                            face.openness * porosity * (1.0F - covered * skin.burnish),
                                            Dual<2>(),
                                            max(held.moisture.field(), moisture),

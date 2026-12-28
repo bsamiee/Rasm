@@ -239,6 +239,10 @@ inline auto fitted(std::uint32_t pixels, float pitch) -> std::uint32_t {
     return static_cast<std::uint32_t>(std::clamp(std::nearbyint(static_cast<float>(pixels) / pitch), 1.0F, static_cast<float>(pixels)));
 }
 
+inline auto counted_cells(const metal_grid_origin& stated, const metal_grid_origin& whole, float width, float height) -> metal_grid_origin {
+    return stated.x != 0U && stated.y != 0U ? stated : metal_grid_origin{.x = fitted(whole.x, width), .y = fitted(whole.y, height)};
+}
+
 inline auto table_of(std::uint32_t width, std::uint32_t height) -> scheduling_resource { return scheduling::standing_whole(scheduling::plane(scheduling_format_rgba32_uint, width, height)); }
 
 // --- [SITES]

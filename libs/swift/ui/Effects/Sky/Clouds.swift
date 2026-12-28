@@ -24,26 +24,24 @@ internal struct SkyTextures: Sendable {
         let first: UInt32
     }
 
-    private(set) var bound: [any MTLTexture]
+    private(set) var bound: [FieldPicture]
 
-    mutating func number(of picture: FieldPicture, opening open: (FieldPicture) throws(RenderingError) -> any MTLTexture) throws(RenderingError) -> UInt32 {
-        let texture = try open(picture)
-        let place = bound.firstIndex { held in held === texture } ?? bound.count
-        bound += place == bound.count ? [texture] : []
+    mutating func number(of picture: FieldPicture) throws(RenderingError) -> UInt32 {
+        let place = bound.firstIndex(of: picture) ?? bound.count
+        bound += place == bound.count ? [picture] : []
         try RenderingError.require(bound.count <= Int(effect_cloud_most_textures), .capacity(bound.count, limit: Int(effect_cloud_most_textures)))
         return UInt32(place + 1)
     }
 
     mutating func followed<Record: BitwiseCopyable>(
-        _ form: Record, _ members: [FieldMember<Record>], at time: Double, opening open: (FieldPicture) throws(RenderingError) -> any MTLTexture
+        _ form: Record, _ members: [FieldMember<Record>], at time: Double
     ) throws(RenderingError) -> Followed? {
         switch members.isEmpty {
         case true: return nil
         case false:
             let record = try AuthoredRecord(form, members).lowered(under: FieldConditions(time: time))
-            let pictures = try record.pictures.map(open)
             let followed = Followed(record: record, first: UInt32(bound.count + 1))
-            bound += pictures
+            bound += record.pictures
             try RenderingError.require(bound.count <= Int(effect_cloud_most_textures), .capacity(bound.count, limit: Int(effect_cloud_most_textures)))
             return followed
         }
@@ -151,11 +149,9 @@ extension Clouds {
         return EffectDriver(decks.map(\.drivers) + [textures.drivers, settles ? .clock : []])
     }
 
-    internal func bound(
-        at time: Double, among textures: inout SkyTextures, opening open: (FieldPicture) throws(RenderingError) -> any MTLTexture
-    ) throws(RenderingError) -> [SkyTextures.Followed?] {
+    internal func bound(at time: Double, among textures: inout SkyTextures) throws(RenderingError) -> [SkyTextures.Followed?] {
         var held = textures
-        let rows = try decks.map { deck throws(RenderingError) in try unsafe held.followed(deck.form, deck.members, at: time, opening: open) }
+        let rows = try decks.map { deck throws(RenderingError) in try unsafe held.followed(deck.form, deck.members, at: time) }
         textures = held
         return rows
     }

@@ -631,7 +631,7 @@ auto layout_record(const material_design& design, std::span<const material_node>
                     .choices = places("material_unit_choice"),
                     .edges = edges_of(made, objects, object),
                     .names = entries | std::views::filter(&material_entry::name) | std::views::transform([](const material_entry& entry) static {
-                        return std::pair<const std::uint32_t, const char* _Nullable>{word_number(entry.name), entry.name};
+                        return std::pair<const std::uint32_t, const char* _Nullable>{word_number(text_of(entry.name)), entry.name};
                     }) | std::ranges::to<std::map<std::uint32_t, const char* _Nullable>>(),
                     .joints = places("material_joint_width") | std::views::transform(joint) | std::ranges::to<std::vector>(),
                 };
