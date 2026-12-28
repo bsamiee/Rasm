@@ -34,6 +34,12 @@ public closed record SimulationField {
     [Description("Quantity another solver gave, at its own place in the scene. Its frame is held until the frames that follow it are solved, which happens once")]
     public sealed record Solved(SolvedVolume Quantity) : SimulationField;
 
+    [Description("Quantity of the particle that follows it, as its age, its speed or a draw it keeps for life. Numbers of particles alone can follow it")]
+    public sealed record Particle(ParticleQuantity Quantity) : SimulationField {
+        [Description("Another draw of the same particle")]
+        public uint Seed { get; init; }
+    }
+
     internal bool Passing => this is Volume { Rewritten: true } or Solved;
 
     // --- [BINDING]
@@ -41,13 +47,14 @@ public closed record SimulationField {
     internal IO<BoundField> Bound(MetalRenderer renderer)
         => this switch {
             Picture { Image: var image } => Uploaded(renderer, image, MTLTextureType.k2D).Map(static texture =>
-                new BoundField(new field_picture { picture = Slot(texture, field_picture_form.single), sampling = field_sampling.linear, lanes = 3u, weight = 4u }, texture)),
-            Volume { Texture: var texture, Box: var box } => Deep(texture).Map(_ => new BoundField(new field_picture {
+                new BoundField(new BoundPicture(new field_picture { picture = Slot(texture, field_picture_form.single), sampling = field_sampling.linear, lanes = 3u, weight = 4u }, texture))),
+            Volume { Texture: var texture, Box: var box } => Deep(texture).Map(_ => new BoundField(new BoundPicture(new field_picture {
                 picture = Slot(texture, field_picture_form.volume), sampling = field_sampling.linear,
                 place = new field_placement { basis = field_basis.site, origin = box.Map(static held => held.Corner).IfNone(Vector3.Zero) },
                 extent = box.Map(static held => held.Size).IfNone(Vector3.Zero),
-            }, texture)),
-            Solved { Quantity: var quantity } => IO.pure(new BoundField(quantity.Reading, quantity.Texture)),
+            }, texture))),
+            Solved { Quantity: var quantity } => IO.pure(new BoundField(new BoundPicture(quantity.Reading, quantity.Texture))),
+            Particle { Quantity: var quantity, Seed: var seed } => IO.pure(new BoundField(new simulation_particle_reading { quantity = (simulation_particle_quantity)quantity, seed = seed })),
         };
 
     internal IO<IMTLTexture> Deepened(MetalRenderer renderer)
@@ -55,6 +62,7 @@ public closed record SimulationField {
             Picture { Image: var image } => Uploaded(renderer, image, MTLTextureType.k3D),
             Volume { Texture: var texture } => Deep(texture),
             Solved { Quantity.Texture: var texture } => IO.pure(texture),
+            Particle { Quantity: var quantity } => IO.fail<IMTLTexture>(Fault.Of(MetalReason.Unsupported, quantity)),
         };
 
     private static IO<IMTLTexture> Deep(IMTLTexture texture)
@@ -102,6 +110,19 @@ public closed record SimulationField {
     }
 }
 
+public enum ParticleQuantity {
+    [Description("Seconds since its birth")] Age = (int)simulation_particle_quantity.age,
+    [Description("Share of its life passed")] Lived = (int)simulation_particle_quantity.lived,
+    [Description("Meters a second")] Speed = (int)simulation_particle_quantity.speed,
+    [Description("Meters a second along each axis")] Velocity = (int)simulation_particle_quantity.velocity,
+    [Description("Meters")] Radius = (int)simulation_particle_quantity.radius,
+    [Description("Kilograms in a cubic meter")] Density = (int)simulation_particle_quantity.density,
+    [Description("Kelvins")] Temperature = (int)simulation_particle_quantity.temperature,
+    [Description("Four even draws from 0 to 1 it keeps for life")] Draw = (int)simulation_particle_quantity.draw,
+    [Description("Four even draws from 0 to 1 it shares with its parent and that one's other children")] Kin = (int)simulation_particle_quantity.kin,
+    [Description("Place of its source in the design, counted from 0")] Source = (int)simulation_particle_quantity.source,
+}
+
 public enum FieldChannel {
     First = (int)field_lane.x,
     Second = (int)field_lane.y,
@@ -134,10 +155,20 @@ internal readonly record struct FollowedRow(nint List, int Row, Seq<FollowedNumb
 
 // --- [SCENES]
 
-internal readonly record struct BoundField(field_picture Record, IMTLTexture Texture);
+internal readonly record struct BoundPicture(field_picture Record, IMTLTexture Texture);
+
+internal readonly union BoundField(BoundPicture, simulation_particle_reading);
+
+[Description("A record with the numbers of it that follow fields. It is written once the fields are bound, as a shape names the field that cuts it")]
+internal sealed record FollowingRecord(uint Type, Seq<FollowedNumber> Follows, Func<BoundFields, PinnedMemory, nint> Record) {
+    internal static unsafe FollowingRecord Of<T>(uint type, (T Record, Seq<FollowedNumber> Follows) stated) where T : unmanaged
+        => new(type, stated.Follows, (_, pins) => (nint)pins.Of<T>(new[] { stated.Record }));
+}
 
 internal sealed record BoundFields(Seq<SimulationField> Fields, Seq<BoundField> Bound, Seq<FollowedRow> Rows) {
     internal bool Passing => Fields.Exists(static field => field.Passing);
+
+    internal Seq<IMTLTexture> Textures => Bound.Choose(static field => field is BoundPicture picture ? Some(picture.Texture) : None);
 
     internal static IO<BoundFields> Of(MetalRenderer renderer, Seq<SimulationField> shapes, Seq<FollowedRow> rows) {
         Seq<SimulationField> fields = (shapes + rows.Bind(static row => row.Numbers.Map(static number => number.Field))).Distinct().Strict();
@@ -147,19 +178,33 @@ internal sealed record BoundFields(Seq<SimulationField> Fields, Seq<BoundField> 
     internal uint Number(SimulationField field) => (uint)(Fields.Map((held, index) => (held, index)).Find(entry => entry.held == field).Map(static entry => entry.index + 1).IfNone(0));
 
     internal unsafe simulation_fields Stated(PinnedMemory pins) {
-        field_picture* records = pins.Of<field_picture>(Bound.Map(static field => field.Record).ToArray());
-        field_node[] nodes = [.. Bound.Map((_, index) => new field_node { type = (uint)field_kind.picture, record = records + index })];
-        field_control[] controls = [.. Rows.Bind(row => row.Numbers.Map(number => new field_control {
-            field = Number(number.Field), lane = (field_lane)number.Channel, offset = (uint)number.Offset, lanes = number.Lanes, scalar = parameter_scalar.float32,
-            rows = (uint)row.List, row = (uint)row.Row,
-            response = new field_response {
-                blend = field_blend.linear, knots = new() { first = pins.Of<field_knot>(number.Knots.ToArray()), count = (uint)number.Knots.Count },
-            },
-        }))];
+        field_node[] nodes = Nodes(pins);
+        field_control[] controls = [.. Rows.Bind(row => row.Numbers.Map(number => Control(number, pins) with { rows = (uint)row.List, row = (uint)row.Row }))];
         return new simulation_fields {
             fields = pins.Of<field_node>(nodes), field_count = (nuint)nodes.Length, controls = pins.Of<field_control>(controls), control_count = (nuint)controls.Length,
         };
     }
+
+    [Description("The fields themselves, each at the number controls name it by")]
+    internal unsafe field_node[] Nodes(PinnedMemory pins)
+        => [.. Bound.Map(field => field switch {
+            BoundPicture picture => new field_node { type = (uint)field_kind.picture, record = pins.Of<field_picture>(new[] { picture.Record }) },
+            simulation_particle_reading reading => new field_node { type = NativeMethods.simulation_field_kind_particle, record = pins.Of<simulation_particle_reading>(new[] { reading }) },
+        })];
+
+    [Description("Records that each hold what they follow, in their order")]
+    internal unsafe field_node[] Nodes(Seq<FollowingRecord> records, PinnedMemory pins)
+        => [.. records.Map(record => new field_node {
+            type = record.Type, record = (void*)record.Record(this, pins), controls = pins.Of<field_control>(record.Follows.Map(number => Control(number, pins)).ToArray()), control_count = (uint)record.Follows.Count,
+        })];
+
+    private unsafe field_control Control(FollowedNumber number, PinnedMemory pins)
+        => new() {
+            field = Number(number.Field), lane = (field_lane)number.Channel, offset = (uint)number.Offset, lanes = number.Lanes, scalar = parameter_scalar.float32,
+            response = new field_response {
+                blend = field_blend.linear, knots = new() { first = pins.Of<field_knot>(number.Knots.ToArray()), count = (uint)number.Knots.Count },
+            },
+        };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

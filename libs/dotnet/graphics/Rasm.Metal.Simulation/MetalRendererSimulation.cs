@@ -12,18 +12,10 @@ public static class MetalRendererSimulation {
         public IO<SimulationWorld> World(Option<SimulationClock> clock = default, Option<SimulationSettings> settings = default)
             => SimulationWorld.Of(renderer, clock.IfNone(SimulationClock.Film), settings);
 
-        [Description("Sparks, dust, rain or snow, at most this many at a time")]
-        public IO<ParticleSimulation> Particles(SimulationDomain domain, uint capacity, Option<SimulationSettings> settings = default)
-            => SimulationLibrary.Owned(renderer, settings, (own, library) => ParticleSimulation.Of(own, library, domain, capacity));
-
         // --- [PICTURES]
 
         public IO<Unit> Solve(GradientPicture picture, Option<SimulationSettings> settings = default)
             => SimulationLibrary.Of(renderer, settings).Bind(library => library.Solved(picture));
-
-        [Description("Grains over a picture and inside the smoke around them")]
-        public IO<Unit> Draw(GrainPicture picture, Option<SimulationSettings> settings = default)
-            => SimulationLibrary.Of(renderer, settings).Bind(library => library.Drawn(picture));
 
         // --- [USAGE]
 

@@ -25,8 +25,6 @@ public sealed record SimulationSettings {
 internal sealed unsafe class SimulationLibrary : IDisposable {
     internal delegate scheduling_status LibraryCall(void** error);
 
-    private delegate scheduling_status PictureCall(simulation_library* library, void** error);
-
     internal delegate scheduling_status Factory<TState>(simulation_library* library, TState** made, void** error) where TState : unmanaged;
 
     internal NativeResource Native { get; }
@@ -83,26 +81,13 @@ internal sealed unsafe class SimulationLibrary : IDisposable {
     // --- [PICTURES]
 
     internal IO<Unit> Solved(GradientPicture picture)
-        => Drawn(picture, (library, error) => {
-            simulation_potential stated = picture.Record;
-            return NativeMethods.simulation_potential_solve(library, &stated, Pace, error);
-        });
-
-    internal IO<Unit> Drawn(GrainPicture picture)
-        => Drawn(picture, (library, error) => SimulationSolver.Read(Some(picture.Particles), particles => {
-            simulation_drawing stated = new() {
-                scene = picture.Scene, particles = (simulation_particles*)particles, target = Pointer(picture.Target), background = Pointer(picture.Background), depth = Pointer(picture.Depth),
-                light = Pointer(picture.Light), transmission = Pointer(picture.Transmission), froxel_light = Pointer(picture.FroxelLight),
-                froxel_transmission = Pointer(picture.FroxelTransmission), froxel_fluence = Pointer(picture.FroxelFluence),
-            };
-            return NativeMethods.simulation_draw(library, &stated, Pace, error);
-        }));
-
-    private IO<Unit> Drawn<TPicture>(TPicture picture, PictureCall call) where TPicture : class
         => IO.lift(() => Native.Retained(library => {
-            Fin<Unit> drawn = Called(error => call((simulation_library*)library, error), typeof(TPicture).Name);
+            Fin<Unit> solved = Called(error => {
+                simulation_potential stated = picture.Record;
+                return NativeMethods.simulation_potential_solve((simulation_library*)library, &stated, Pace, error);
+            }, nameof(GradientPicture));
             GC.KeepAlive(picture);
-            return drawn;
+            return solved;
         }));
 
     // --- [CALLS]

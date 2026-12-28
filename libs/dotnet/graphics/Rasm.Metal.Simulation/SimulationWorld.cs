@@ -33,14 +33,16 @@ public sealed unsafe class SimulationWorld : IDisposable {
 
     internal MetalRenderer Renderer { get; }
 
-    private SimulationWorld(MetalRenderer renderer, SimulationLibrary library, nint world)
-        => (Renderer, _library, _world) = (renderer, library, library.Held(renderer, world, static address => NativeMethods.simulation_world_destroy((simulation_world*)address)));
+    public SimulationClock Clock { get; }
+
+    private SimulationWorld(MetalRenderer renderer, SimulationLibrary library, nint world, SimulationClock clock)
+        => (Renderer, Clock, _library, _world) = (renderer, clock, library, library.Held(renderer, world, static address => NativeMethods.simulation_world_destroy((simulation_world*)address)));
 
     internal static IO<SimulationWorld> Of(MetalRenderer renderer, SimulationClock clock, Option<SimulationSettings> settings)
         => SimulationLibrary.Owned(renderer, settings, (own, library) => library.Made<simulation_world, SimulationWorld>(nameof(SimulationWorld), (native, world, error) => {
             simulation_clock stated = clock.Record;
             return NativeMethods.simulation_world_create(native, &stated, world, error);
-        }, world => new SimulationWorld(own, library, world)));
+        }, world => new SimulationWorld(own, library, world, clock)));
 
     // --- [SOLVERS]
 
@@ -55,6 +57,9 @@ public sealed unsafe class SimulationWorld : IDisposable {
 
     [Description("White water where the crests of a sea of this world break, kept on rings of this many cells a side")]
     public IO<FoamSimulation> Foam(OceanSimulation sea, OceanFoam foam, uint side = 512u) => FoamSimulation.Of(this, _library, sea, foam, side);
+
+    [Description("Sparks, dust, embers, confetti or a flock, at most so many at once, in a box of their own or in the air of a fluid of this world")]
+    public IO<ParticleSimulation> Particles(ParticleSpace space, uint capacity, ParticleDesign design) => ParticleSimulation.Of(this, _library, space, capacity, design);
 
     internal IO<TSolver> Made<TState, TSolver>(string solver, Factory<TState> create, Func<MetalRenderer, nint, TSolver> own) where TState : unmanaged
         => (from renderer in use(Renderer.With())
@@ -155,28 +160,4 @@ public sealed record GradientPicture([property: Description("Texture that receiv
             cycles = Cycles, source = SimulationLibrary.Pointer(Curvature), slopes = SimulationLibrary.Pointer(Slopes), guide = SimulationLibrary.Pointer(Guide),
             mask = SimulationLibrary.Pointer(Mask), held = SimulationLibrary.Pointer(Held), result = SimulationLibrary.Pointer(Result),
         };
-}
-
-[Description("Grains over a picture and inside the smoke around them, which a plan of volumes draws first")]
-public sealed record GrainPicture(picture_scene Scene, ParticleSimulation Particles, [property: Description("Texture that receives the finished picture")] IMTLTexture Target) {
-    [Description("Picture of what lies behind")]
-    public Option<IMTLTexture> Background { get; init; }
-
-    [Description("Depth of that picture, which hides what lies beyond it")]
-    public Option<IMTLTexture> Depth { get; init; }
-
-    [Description("Light of the volumes around the grains")]
-    public Option<IMTLTexture> Light { get; init; }
-
-    [Description("Share of light those volumes let pass")]
-    public Option<IMTLTexture> Transmission { get; init; }
-
-    [Description("Light of the volumes up to each slice of distance")]
-    public Option<IMTLTexture> FroxelLight { get; init; }
-
-    [Description("Share of light that passes up to each slice")]
-    public Option<IMTLTexture> FroxelTransmission { get; init; }
-
-    [Description("Light that arrives inside the volumes, in place of the sun and the sky")]
-    public Option<IMTLTexture> FroxelFluence { get; init; }
 }
