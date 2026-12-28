@@ -8,10 +8,10 @@ from typing import Annotated, Final, Self
 import bpy
 from expression import Ok, option
 import msgspec
-from rasm.nodes.expressions.values import broadcast, Expr, Input, mix
 
 from rasm.datablocks.rna.values import Value
-from rasm.materials.surfaces.inputs import product, unit_factor
+from rasm.materials.surfaces.inputs import arithmetic, product, unit_factor
+from rasm.nodes.expressions.values import broadcast, Expr, Input, mix
 from rasm.nodes.interfaces.sockets import NodeInput
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -127,6 +127,59 @@ def bsdf_inputs(kind: Bsdf, roles: Iterable[tuple[str | None, Input]], /) -> dic
     return ports((bsdf_socket(kind, role), product(term, scale.get(role, 1.0))) for role, term in supplied.items())
 
 
+def principled_openpbr(native: Mapping[str, Input], /) -> dict[str, Input]:
+    """States the inputs of a Principled BSDF as the OpenPBR terms that shade alike.
+
+    Lengths stay in scene units, the film turns to micrometers, and emission keeps the unit Blender renders it in.
+    What OpenPBR adds under a coat has no term here: it bends light at the coat and roughens what lies below.
+
+    Args:
+        native: Terms by socket name, an unlinked direction left out.
+
+    Returns:
+        Terms by the name OpenPBR gives them, those left at OpenPBR's own default missing.
+    """
+
+    def read(name: str, /) -> Input:
+        return option.of_optional(native.get(name)).default_with(lambda: stock_default(bpy.types.ShaderNodeBsdfPrincipled, name))
+
+    roles = {socket: role for role, socket in PRINCIPLED_INPUTS.items()}
+    shared = {openpbr_term(roles.get(name, name)): term for name, term in native.items() if term is not None and name not in {"Anisotropic Rotation", "Subsurface IOR"}}
+    level, index, metallic, clear = (read(name) for name in ("Specular IOR Level", "IOR", "Metallic", "Transmission Weight"))
+    stretch, thickness, radius = product(read("Anisotropic"), 0.9), product(read(FILM_THICKNESS), 0.001), read("Subsurface Radius")
+    reach = max(radius) if isinstance(radius, tuple) else 1.0
+    return {
+        **shared,
+        **_reflectance(level, index, plain=metallic == 0.0 or clear != 0.0),
+        "specular_roughness": product(read("Roughness"), stretch_gain(stretch)),
+        "specular_roughness_anisotropy": stretch,
+        "transmission_color": read("Base Color"),
+        "subsurface_color": read("Base Color"),
+        **({"subsurface_radius": product(read("Subsurface Scale"), reach), "subsurface_radius_scale": tuple(lane / reach for lane in radius)} if isinstance(radius, tuple) and reach > 0.0 else {}),
+        "coat_darkening": 0.0,
+        "geometry_coat_normal": option.of_optional(native.get("Coat Normal")).default_value(native.get("Normal")),
+        "thin_film_weight": float(thickness > 0.0) if isinstance(thickness, int | float) else 1.0,
+        "thin_film_thickness": thickness,
+        "thin_film_ior": read("Thin Film IOR"),
+    }
+
+
+def _reflectance(level: Input, index: Input, /, *, plain: bool) -> dict[str, Input]:
+    """States how much a dielectric reflects as a weight, or in its index beside a metal, which that weight would dim too."""
+    if level == 0.5 or plain:
+        return {"specular_weight": product(level, 2.0), "specular_ior": index}
+    step = arithmetic("MULTIPLY", arithmetic("SQRT", product(level, 2.0)), arithmetic("DIVIDE", arithmetic("SUBTRACT", index, 1.0), arithmetic("ADD", index, 1.0)))
+    return {"specular_weight": 1.0, "specular_ior": arithmetic("DIVIDE", arithmetic("ADD", 1.0, step), arithmetic("SUBTRACT", 1.0, step))}
+
+
+def stretch_gain(anisotropy: Input, /) -> Input:
+    """Factor from a roughness that is the geometric mean of both GGX widths to the one OpenPBR stretches."""
+    if anisotropy == 0.0:
+        return 1.0
+    ratio = arithmetic("SUBTRACT", 1.0, anisotropy)
+    return arithmetic("POWER", product(arithmetic("ADD", ratio, arithmetic("DIVIDE", 1.0, ratio)), 0.5), 0.25)
+
+
 @cache
 def stock_default(kind: Bsdf, name: str, /) -> Value:
     """Reads the default of a native shader input."""
@@ -208,4 +261,4 @@ def conductor_bsdf(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Bsdf", "ThinFilm", "bsdf", "bsdf_inputs", "bsdf_socket", "conductor_bsdf", "mix_shader", "stock_default"]
+__all__ = ["Bsdf", "ThinFilm", "bsdf", "bsdf_inputs", "bsdf_socket", "conductor_bsdf", "mix_shader", "principled_openpbr", "stock_default", "stretch_gain"]
