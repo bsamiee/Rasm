@@ -12703,6 +12703,7 @@ dependencies = [
  "linesweeper",
  "lopdf",
  "moxcms 0.9.3",
+ "nalgebra",
  "nonempty-collections",
  "parlance",
  "pdf-writer 0.16.0",
@@ -13411,6 +13412,7 @@ dependencies = [
 name = "rasm-workbooks-tests"
 version = "0.0.0"
 dependencies = [
+ "arrow",
  "arrow-array",
  "arrow-schema",
  "calamine",
