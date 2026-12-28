@@ -123,7 +123,7 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) : 
 
     internal IO<RenderJob> JobFor(RhinoDoc doc)
         => from source in Source(doc)
-           from environment in Environment.Traverse(id => Contents.Resolve(doc, RenderContentKind.Environment, new ContentSource.Existing(id))).As()
+           from environment in Environment.Traverse(id => Contents.Find<RenderEnvironment>(doc, id)).As()
            let resolved = this with { SourceId = None, View = source }
            from camera in Framing.IsSome ? resolved.Camera(doc).Map(Some) : IO.pure(Option<CameraView>.None)
            select resolved.Job with { Camera = camera };

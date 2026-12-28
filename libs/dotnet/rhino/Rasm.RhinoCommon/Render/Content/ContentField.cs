@@ -3,10 +3,8 @@ using LanguageExt.Traits.Domain;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino.Display;
-using Rhino.DocObjects;
 using Rhino.Render;
 using Rhino.Render.Fields;
-using Rhino.Render.PostEffects;
 
 namespace Rasm.RhinoCommon.Render.Content;
 
@@ -29,41 +27,6 @@ public sealed record ContentField<TState> where TState : notnull {
     internal ContentField(
         string key, Func<ContentField<TState>, RenderContent, string, TState, Fin<Field>> bind, Func<Field, TState, Fin<TState>> read, Func<TState, object> value, bool file)
         => (Key, Bind, Read, Value, File) = (key, bind, read, value, file);
-}
-
-public closed record ParameterOwner {
-    public sealed record Content(RenderContent Value, Option<string> Requirement = default) : ParameterOwner;
-    public sealed record Meshes(RhinoObject Value, Guid Provider) : ParameterOwner;
-    public sealed record Effect(PostEffectData Value) : ParameterOwner;
-
-    public IO<Option<T>> Read<T>(string name) where T : notnull
-        => IO.lift(() => {
-            object? held = this switch {
-                Content { Value: var content, Requirement: var requirement } => requirement.Match(
-                    Some: extra => content.GetExtraRequirementParameter(name, extra),
-                    None: () => content.GetParameter(name)),
-                Meshes { Value: var owner, Provider: var provider } => owner.GetCustomRenderMeshParameter(provider, name),
-                Effect { Value: var data } => data.GetParameter(name),
-            };
-            using Variant? variant = held as Variant;
-            return Optional(held switch {
-                Variant found => found.AsObject(),
-                Field field => field.ValueAsObject(),
-                _ => held,
-            }).Traverse(found => Conversions.Cast<T>(found, name)).As();
-        });
-
-    public IO<Unit> Write(string name, object value)
-        => this switch {
-            Content { Value: var content, Requirement: var requirement } => requirement.Match(
-                Some: extra => use(() => new Variant(value))
-                    .Bind(variant => Calls.Accepted(() => content.SetExtraRequirementParameter(name, extra, variant, RenderContent.ExtraRequirementsSetContexts.Program)))
-                    .Bracket()
-                    .OnMainThread,
-                None: () => Calls.Accepted(() => content.SetParameter(name, value))),
-            Meshes { Value: var owner, Provider: var provider } => IO.lift(() => owner.SetCustomRenderMeshParameter(provider, name, value)),
-            Effect { Value: var data } => Calls.Accepted(() => data.SetParameter(name, value)),
-        };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

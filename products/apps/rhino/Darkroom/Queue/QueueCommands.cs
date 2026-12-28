@@ -40,7 +40,7 @@ internal static class QueueCommands {
            from shown in Shown(menu.Queue)
            from looks in LookLibrary.Read(doc)
            from quality in RenderQuality.Of(doc)
-           from environments in Contents.Rows(doc, RenderContentKind.Environment)
+           from environments in Contents.Rows<RenderEnvironment>(doc)
            from act in new Stages<Menu, RunAct>(menu, static _ =>
                    Prompt.Choose(Wording.Write(LocalText.Culture, "Queue.Prompt"), IO.fail<StageStep<Menu, RunAct>>(Errors.Cancelled))) {
                Properties = [

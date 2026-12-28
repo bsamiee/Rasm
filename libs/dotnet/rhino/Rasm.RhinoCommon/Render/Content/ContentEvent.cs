@@ -14,60 +14,36 @@ public enum ContentText {
     Tags = (int)rhino_content_text.tags,
 }
 
-public closed record ContentEvent {
-    public closed record Associated(Option<RhinoDoc> Document) : ContentEvent;
-    public closed record DocumentChange(RhinoDoc Document) : ContentEvent;
-
-    // --- [NATIVE]
-
-    public sealed record TextChanged(Guid Content, Option<RhinoDoc> Document, ContentText Field, string Before, string After) : Associated(Document);
-    public sealed record Selected(Seq<Guid> Contents, Seq<Guid> Editable, Guid Editor) : ContentEvent;
-    public sealed record AutoDeletion(Guid Content, RhinoDoc Document, bool Entered) : DocumentChange(Document);
-    public sealed record AddedByUser(Seq<Guid> Contents, RhinoDoc Document, bool NameLoaded) : DocumentChange(Document);
-    public sealed record FilterChanged(RhinoDoc Document, Seq<Guid> ExcludedEngines) : DocumentChange(Document);
-    public sealed record BlossomBegan(Guid Content, Option<RhinoDoc> Document) : Associated(Document);
-    public sealed record BlossomEnded(Option<Guid> Content, Option<RhinoDoc> Document) : Associated(Document);
-    public sealed record GroupChanged(Guid Content, Option<RhinoDoc> Document, Guid Group, Guid Previous) : Associated(Document);
-    public sealed record FactoryAdded(Guid ContentType, RenderContentKind Kind) : ContentEvent;
-    public sealed record FactoriesAdded : ContentEvent;
-    public sealed record FactoryDeleting(Guid ContentType, RenderContentKind Kind) : ContentEvent;
-    public sealed record FactoryDeleted(RenderContentKind Kind) : ContentEvent;
-    public sealed record DisplayUpdateBegan : ContentEvent;
-    public sealed record DisplayUpdateEnded : ContentEvent;
-
-    // --- [MANAGED]
-
-    public sealed record Added(RenderContent Content, Option<RhinoDoc> Document, RenderContentChangeReason Reason) : Associated(Document);
-    public sealed record Removing(RenderContent Content, Option<RhinoDoc> Document, RenderContentChangeReason Reason) : Associated(Document);
-    public sealed record Removed(Guid Content, Option<RhinoDoc> Document, RenderContentChangeReason Reason) : Associated(Document);
-    public sealed record Renamed(RenderContent Content, Option<RhinoDoc> Document) : Associated(Document);
-    public sealed record Replacing(RenderContent Content, Option<RhinoDoc> Document) : Associated(Document);
-    public sealed record Replaced(RenderContent Content, Option<RhinoDoc> Document) : Associated(Document);
-    public sealed record Changed(
-        RenderContent Content, Option<RhinoDoc> Document, RenderContent.ChangeContexts Context, Option<RenderContent> Before, Option<string> Field) : Associated(Document);
-
-    public sealed record EnvironmentChosen(RenderSettings.EnvironmentUsage Usage, Option<Guid> Content, RhinoDoc Document) : DocumentChange(Document);
+public closed record ContentEvent(Option<RhinoDoc> Document) {
+    public sealed record TextChanged(Guid Content, Option<RhinoDoc> Document, ContentText Field, string Before, string After) : ContentEvent(Document);
+    public sealed record Selected(Seq<Guid> Contents, Seq<Guid> Editable, Guid Editor, Option<RhinoDoc> Document) : ContentEvent(Document);
+    public sealed record AutoDeletion(Guid Content, Option<RhinoDoc> Document, bool Entered) : ContentEvent(Document);
+    public sealed record AddedByUser(Seq<Guid> Contents, Option<RhinoDoc> Document, bool NameLoaded) : ContentEvent(Document);
+    public sealed record FilterChanged(Option<RhinoDoc> Document, Seq<Guid> ExcludedEngines) : ContentEvent(Document);
+    public sealed record BlossomBegan(Guid Content, Option<RhinoDoc> Document) : ContentEvent(Document);
+    public sealed record BlossomEnded(Option<Guid> Content, Option<RhinoDoc> Document) : ContentEvent(Document);
+    public sealed record GroupChanged(Guid Content, Option<RhinoDoc> Document, Guid Group, Guid Previous) : ContentEvent(Document);
+    public sealed record EnvironmentChosen(RenderSettings.EnvironmentUsage Usage, Option<Guid> Content, Option<RhinoDoc> Document) : ContentEvent(Document);
+    public sealed record FactoryAdded(Guid ContentType, RenderContentKind Kind) : ContentEvent(Option<RhinoDoc>.None);
+    public sealed record FactoriesAdded() : ContentEvent(Option<RhinoDoc>.None);
+    public sealed record FactoryDeleting(Guid ContentType, RenderContentKind Kind) : ContentEvent(Option<RhinoDoc>.None);
+    public sealed record FactoryDeleted(RenderContentKind Kind) : ContentEvent(Option<RhinoDoc>.None);
+    public sealed record DisplayUpdateBegan() : ContentEvent(Option<RhinoDoc>.None);
+    public sealed record DisplayUpdateEnded() : ContentEvent(Option<RhinoDoc>.None);
 
     // --- [REGISTRATION]
 
     public static EventFamily<ContentEvent> Family { get; } = new(nameof(ContentEvent),
-        static change => (change switch {
-            Associated { Document: var document } => document,
-            DocumentChange { Document: var document } => Some(document),
-            Selected or FactoryAdded or FactoriesAdded or FactoryDeleting or FactoryDeleted or DisplayUpdateBegan or DisplayUpdateEnded => Option<RhinoDoc>.None,
-        }).Map(static document => document.RuntimeSerialNumber),
+        static change => change.Document.Map(static document => document.RuntimeSerialNumber),
         EventRow.Of<ContentEvent, TextChanged>(rhino_event_kind.content_text_changed, static raised => {
             (string before, string after) = raised.Texts;
             return Some(new TextChanged(raised.Id, raised.Document, (ContentText)raised.Value, before, after));
         }),
         EventRow.Of<ContentEvent, Selected>(rhino_event_kind.content_selection,
-            static raised => Some(new Selected(raised.Ids.Take(raised.Split), raised.Ids.Skip(raised.Split), raised.Id))),
-        EventRow.Of<ContentEvent, AutoDeletion>(rhino_event_kind.content_auto_deletion,
-            static raised => from document in raised.Document select new AutoDeletion(raised.Id, document, raised.Flag)),
-        EventRow.Of<ContentEvent, AddedByUser>(rhino_event_kind.content_added_by_user,
-            static raised => from document in raised.Document select new AddedByUser(raised.Ids, document, raised.Flag)),
-        EventRow.Of<ContentEvent, FilterChanged>(rhino_event_kind.content_filter_changed,
-            static raised => from document in raised.Document select new FilterChanged(document, raised.Ids)),
+            static raised => Some(new Selected(raised.Ids.Take(raised.Split), raised.Ids.Skip(raised.Split), raised.Id, raised.Document))),
+        EventRow.Of<ContentEvent, AutoDeletion>(rhino_event_kind.content_auto_deletion, static raised => Some(new AutoDeletion(raised.Id, raised.Document, raised.Flag))),
+        EventRow.Of<ContentEvent, AddedByUser>(rhino_event_kind.content_added_by_user, static raised => Some(new AddedByUser(raised.Ids, raised.Document, raised.Flag))),
+        EventRow.Of<ContentEvent, FilterChanged>(rhino_event_kind.content_filter_changed, static raised => Some(new FilterChanged(raised.Document, raised.Ids))),
         EventRow.Of<ContentEvent, BlossomBegan>(rhino_event_kind.content_blossom_begin, static raised => Some(new BlossomBegan(raised.Id, raised.Document))),
         EventRow.Of<ContentEvent, BlossomEnded>(rhino_event_kind.content_blossom_end,
             static raised => Some(new BlossomEnded(Conversions.Present(raised.Id), raised.Document))),
@@ -82,25 +58,12 @@ public closed record ContentEvent {
         EventRow.Of<ContentEvent, FactoryDeleted>(rhino_event_kind.factory_deleted, static raised => Some(new FactoryDeleted((RenderContentKind)raised.Value))),
         EventRow.Of<ContentEvent, DisplayUpdateBegan>(rhino_event_kind.display_update_begin, static _ => Some(new DisplayUpdateBegan())),
         EventRow.Of<ContentEvent, DisplayUpdateEnded>(rhino_event_kind.display_update_ended, static _ => Some(new DisplayUpdateEnded())),
-        EventRow.Of<ContentEvent, Added>(HostEvent.Of<RenderContentEventArgs>(static h => RenderContent.ContentAdded += h, static h => RenderContent.ContentAdded -= h)
-            .Choose(static args => Optional(args.Content).Map(content => new Added(content, Optional(args.Document), args.Reason)))),
-        EventRow.Of<ContentEvent, Removing>(HostEvent.Of<RenderContentEventArgs>(static h => RenderContent.ContentDeleting += h, static h => RenderContent.ContentDeleting -= h)
-            .Choose(static args => Optional(args.Content).Map(content => new Removing(content, Optional(args.Document), args.Reason)))),
-        EventRow.Of<ContentEvent, Removed>(HostEvent.Of<RenderContentEventArgs>(static h => RenderContent.ContentDeleted += h, static h => RenderContent.ContentDeleted -= h)
-            .Choose(static args => Optional(args.Content).Map(content => new Removed(content.Id, Optional(args.Document), args.Reason)))),
-        EventRow.Of<ContentEvent, Renamed>(HostEvent.Of<RenderContentEventArgs>(static h => RenderContent.ContentRenamed += h, static h => RenderContent.ContentRenamed -= h)
-            .Choose(static args => Optional(args.Content).Map(content => new Renamed(content, Optional(args.Document))))),
-        EventRow.Of<ContentEvent, Replacing>(HostEvent.Of<RenderContentEventArgs>(static h => RenderContent.ContentReplacing += h, static h => RenderContent.ContentReplacing -= h)
-            .Choose(static args => Optional(args.Content).Map(content => new Replacing(content, Optional(args.Document))))),
-        EventRow.Of<ContentEvent, Replaced>(HostEvent.Of<RenderContentEventArgs>(static h => RenderContent.ContentReplaced += h, static h => RenderContent.ContentReplaced -= h)
-            .Choose(static args => Optional(args.Content).Map(content => new Replaced(content, Optional(args.Document))))),
-        EventRow.Of<ContentEvent, Changed>(HostEvent.Of<RenderContentChangedEventArgs>(static h => RenderContent.ContentChanged += h, static h => RenderContent.ContentChanged -= h)
-            .Choose(static args => Optional(args.Content).Map(content => new Changed(content, Optional(args.Document), args.ChangeContext, Optional(args.OldContent), None)))
-            + HostEvent.Of<RenderContentFieldChangedEventArgs>(static h => RenderContent.ContentFieldChanged += h, static h => RenderContent.ContentFieldChanged -= h)
-                .Choose(static args => Optional(args.Content)
-                    .Map(content => new Changed(content, Optional(args.Document), args.ChangeContext, Optional(args.OldContent), Some(args.FieldName))))),
         EventRow.Of<ContentEvent, EnvironmentChosen>(
             HostEvent.Of<RenderContentEventArgs>(static h => RenderContent.CurrentEnvironmentChanged += h, static h => RenderContent.CurrentEnvironmentChanged -= h)
-                .Choose(static args => Optional(args.Document)
-                    .Map(document => new EnvironmentChosen(args.EnvironmentUsageEx, Optional(args.Content).Map(static content => content.Id), document)))));
+                .Choose(static args => Optional(args.Document).Match(
+                    Some: static document => Seq(document),
+                    None: () => Conversions.Rows(RhinoDoc.OpenDocuments(includeHeadless: true)).Filter(document => {
+                        using RenderSettings settings = document.RenderSettings;
+                        return settings.RenderEnvironmentId(args.EnvironmentUsageEx, RenderSettings.EnvironmentPurpose.Standard) == Guid.Empty;
+                    })).Map(document => new EnvironmentChosen(args.EnvironmentUsageEx, Optional(args.Content).Map(static content => content.Id), Some(document))))));
 }

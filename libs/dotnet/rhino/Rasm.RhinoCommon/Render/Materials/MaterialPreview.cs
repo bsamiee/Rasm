@@ -30,7 +30,7 @@ public sealed class MaterialPreview {
            from followed in HostEvent.Of(preview._requested).Within(preview.Follow)
            from changed in (DocumentEvents.AttributesChanged.In(document).Signal() + DocumentEvents.LayersChanged.In(document).Signal()
                    + DocumentEvents.MappingChanged.In(document).Signal() + DocumentEvents.ObjectMappingChanged.In(document).Signal()
-                   + ContentEvent.Family.Of<ContentEvent.Changed>().In(document).Choose(change => preview.Shows((change.Content.TopLevelParent ?? change.Content).Id)))
+                   + Contents.Changes.In(document).Choose(preview.Shows))
                .PerTurn().Within(_ => preview._requested.ValueIO.Bind(preview.Follow))
            from left in (DocumentEvents.ObjectReplacing.In(document).Choose(args => preview.Covers(args.ObjectId))
                    + DocumentEvents.ObjectDeleted.In(document).Choose(args => preview.Covers(args.ObjectId)) + DocumentEvents.UnitsChanged.In(document).Signal()
@@ -49,9 +49,9 @@ public sealed class MaterialPreview {
 
     private Option<Unit> Covers(Guid owner) => Conversions.Present(_drawn.Value.Exists(held => held.Value.Contains(owner)), unit);
 
-    private Option<Unit> Shows(Guid content)
+    private Option<Unit> Shows(ContentChange change)
         => _requested.Value.Bind(request => request.Appearance switch {
-            StoredMaterial stored => Conversions.Present(stored.Content.Id == content, unit),
+            StoredMaterial stored => Conversions.Present(change.Covers(stored.Content.Id), unit),
             _ => None,
         });
 

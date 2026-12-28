@@ -133,7 +133,7 @@ public static class EffectList {
                 from selected in IO.lift(() => effects.SetSelectedPostEffect(ToneMappingStage, id))
                 select unit,
             ListEdit.Ordered { Effects: var ids } => Ordered(effects, ids),
-            ListEdit.Parameter { Effect: var id, Name: var name, Value: var value } => Data(effects, id).Bind(data => new ParameterOwner.Effect(data).Write(name, value)),
+            ListEdit.Parameter { Effect: var id, Name: var name, Value: var value } => Data(effects, id).Bind(data => data.WriteParameter(name, value)),
             ListEdit.StateParameter state => Stated(effects, state),
             ListEdit.CopiedFrom { Settings: var other } => Collected(other, copied => Copied(effects, copied)),
         });
@@ -209,7 +209,7 @@ public static class EffectList {
                     PostEffectType.Late => rhino_post_effect_stage.late,
                 }, state.Effect, name, new() { key = key, value = value }, state.Styles.HasFlag(PostEffectStyles.DefaultOn),
                     state.Styles.HasFlag(PostEffectStyles.DefaultShown))))), effects)).Map(unit),
-            Data(effects, state.Effect).Bind(data => new ParameterOwner.Effect(data).Write(StateParameter, state.Encoded))).As();
+            Data(effects, state.Effect).Bind(data => data.WriteParameter(StateParameter, state.Encoded))).As();
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_CppPointer")]
     private static extern nint CollectionPointer(DocumentOrFreeFloatingBase collection);
@@ -281,5 +281,5 @@ public static class EffectList {
     private static IO<PostEffectData> Data(PostEffectCollection effects, Guid id) => Found(effects, id).Bind(found => IO.lift(Conversions.Required(found, subject: id)));
 
     private static IO<Option<T>> Parameter<T>(PostEffectCollection effects, Guid id, string name) where T : notnull
-        => Found(effects, id).Bind(data => data.Traverse(held => new ParameterOwner.Effect(held).Read<T>(name)).As()).Map(static found => found.Flatten());
+        => Found(effects, id).Bind(data => data.Traverse(held => held.ReadParameter<T>(name)).As()).Map(static found => found.Flatten());
 }

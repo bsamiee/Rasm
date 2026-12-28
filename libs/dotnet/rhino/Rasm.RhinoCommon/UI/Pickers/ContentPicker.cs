@@ -29,11 +29,11 @@ public sealed record ContentPicker(Bound<Picked<Guid>> Value, ContentBrowser Bro
     private IO<Picked<Guid>> Chosen(RhinoDoc doc)
         => from picked in (Browser with { Instance = Value.Value.Map(static picked => picked.Value) | Browser.Instance }).Show(doc)
            from id in IO.lift(() => picked.Contents.Head.ToFin(Errors.Cancelled))
-           let existing = Contents.Resolve(doc, Browser.Kinds, new ContentSource.Existing(id))
+           let existing = Contents.Find<RenderContent>(doc, id)
            from content in picked.Choice switch {
-               Utilities.ContentNewExistingResults.New => Contents.Resolve(doc, Browser.Kinds, new ContentSource.Type(id)),
-               Utilities.ContentNewExistingResults.Copy => existing.Bind(found => Contents.Resolve(doc, Browser.Kinds, new ContentSource.Copy(found))),
-               Utilities.ContentNewExistingResults.Instance => existing.Bind(found => Contents.Resolve(doc, Browser.Kinds, new ContentSource.Instance(found))),
+               Utilities.ContentNewExistingResults.New => Contents.Add(doc, Contents.Create(doc, new ContentSource.Type(id))),
+               Utilities.ContentNewExistingResults.Copy => existing.Bind(found => Contents.Add(doc, Contents.Create(doc, new ContentSource.Copy(found)))),
+               Utilities.ContentNewExistingResults.Instance => existing.Bind(found => Contents.Add(doc, Contents.Create(doc, new ContentSource.Instance(found)))),
                Utilities.ContentNewExistingResults.Reference => existing,
                Utilities.ContentNewExistingResults.None => IO.fail<RenderContent>(Errors.Cancelled),
            }

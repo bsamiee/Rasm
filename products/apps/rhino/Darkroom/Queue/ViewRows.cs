@@ -177,7 +177,7 @@ internal static class ViewRows {
     }
 
     private static IO<Unit> EnvironmentFor(Workspace workspace, QueuedRender entry)
-        => from held in Contents.Rows(workspace.Document, RenderContentKind.Environment)
+        => from held in Contents.Rows<RenderEnvironment>(workspace.Document)
            let names = toHashMap(held.Map(static content => (content.Id, content.Name)))
            from chosen in Chosen(workspace, "Views.Environment", entry.Environment, [None, .. held.Map(static content => Some(content.Id))],
                id => new Item<Option<Guid>>(id.Match(

@@ -27,7 +27,7 @@ public sealed record TextureDisplacement(int Channel, UnitsNet.Length Black, Uni
                     ("on", Enabled),
                 ];
                 return parameters.IterM(parameter => Calls.Of(() => doc.Objects.FindId(owner)).Bind(found =>
-                    new ParameterOwner.Meshes(found, MeshProviderIds.Displacement).Write(parameter.Name, parameter.Value)));
+                    found.WriteParameter(MeshProviderIds.Displacement, parameter.Name, parameter.Value)));
             })).Map(static _ => unit).OnMainThread,
         };
 

@@ -136,15 +136,12 @@ public sealed class DesignMaterial : DefinedMaterial<DesignMaterial, MaterialFin
                 + Optional(content as DesignMaterial).Bind(static held => held.Shown).Map(static bake => bake.Files.Map(static file => file.To())).IfNone([])).Distinct().Strict())),
     };
 
-    public static Registration Registered(TimeProvider clock, Option<Func<MaterialFinish, IO<FinishMaps>>> forming = default) {
-        HostEvent<(uint Document, Guid Content)> changes = ContentEvent.Family.Of<ContentEvent.Added>().Choose(static change => Owner(change.Content))
-            + ContentEvent.Family.Of<ContentEvent.Replaced>().Choose(static change => Owner(change.Content))
-            + ContentEvent.Family.Of<ContentEvent.Changed>().Choose(static change => Owner(change.Content));
-        return Registrations.Content<DesignMaterial>(s_host.SwapIO(_ => Some((clock, forming))).Map(unit)
+    public static Registration Registered(TimeProvider clock, Option<Func<MaterialFinish, IO<FinishMaps>>> forming = default)
+        => Registrations.Content<DesignMaterial>(s_host.SwapIO(_ => Some((clock, forming))).Map(unit)
             >> Contents.BeforeRender<DesignMaterial>(static material => material.Prepare())
-            >> changes.PerTurn().Within(static rows => rows.Distinct().IterM(static row =>
-                RhinoDoc.Live(row.Document)
-                    .Bind(doc => Optional(FromId(doc, row.Content) as DesignMaterial))
+            >> Contents.Changes.Choose(static change => Conversions.Present(change.Kind is RenderContentKind.Material, change))
+                .PerTurn().Within(static changes => changes.Distinct().IterM(static change => RhinoDoc.Live(change.Document)
+                    .Bind(doc => change.Content.Bind(id => Optional(doc.RenderMaterials.Find(id) as DesignMaterial)))
                     .Filter(static material => material.UseCount() > 0)
                     .Match(Some: static material => IO.lift(material.Binding.Read).Bind(material.Follow), None: static () => unitIO))).Scoped()
             >> RenderingEvent.Events.Of<RenderingEvent.SettingsChanged>()
@@ -153,10 +150,6 @@ public sealed class DesignMaterial : DefinedMaterial<DesignMaterial, MaterialFin
                     .Bind(static doc => toSeq(doc.RenderMaterials).Choose(static material => Optional(material as DesignMaterial))).Strict()
                     .IterM(static material => material._settled.SwapIO(static _ => None)
                         >> when(material.UseCount() > 0, IO.lift(material.Binding.Read).Bind(material.Follow)).As())).Scoped());
-
-        static Option<(uint Document, Guid Content)> Owner(RenderContent content)
-            => content is DesignMaterial { DocumentOwner: { } owner } material ? Some((owner.RuntimeSerialNumber, material.Id)) : None;
-    }
 
     // --- [DESIGNS]
 

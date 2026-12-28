@@ -90,7 +90,7 @@ public sealed record PictureLighting(ColorWorkflow Workflow) {
     public static IO<PictureLighting> Of(RhinoDoc doc, Option<RenderSettingsSource> settings = default, Option<Renderer> renderer = default)
         => (from drawn in renderer.IfNone(static () => new Renderer.Current()).Id
             from cycles in CyclesSettings.PlugInId.Map(id => id == drawn) | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(false))
-            from procedural in Contents.Rows(doc, RenderContentKind.Material).Bind(static materials => IO.lift(() => materials.Exists(static material =>
+            from procedural in Contents.Rows<RenderMaterial>(doc).Bind(static materials => IO.lift(() => materials.Exists(static material =>
                 material.UseCount() > 0 && Contents.Tree(material).Exists(static content => content is RenderTexture texture && !texture.IsImageBased()))))
             let source = settings.IfNone(() => doc)
             from workflow in ColorWorkflow.Of(source)

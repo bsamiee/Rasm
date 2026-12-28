@@ -131,7 +131,7 @@ internal sealed record BakeResources(BakeTarget Target, StashOverwriteMode Edite
                   || Some(new BakeRecord.Resource(wanted.Name, content.Id, Guid.Empty, BakedContent.Of(content))))
               select indexed;
 
-        IO<RenderMaterial> Made() => Contents.Pending(wanted.Appearance.Create(doc, Some(wanted.Name))).Bind(made => Contents.Attach(doc, made).Map(_ => made));
+        IO<RenderMaterial> Made() => Contents.Add(doc, wanted.Appearance.Create(doc, Some(wanted.Name)));
 
         IO<Unit> Brought(RenderMaterial live) => wanted.Appearance switch {
             StoredMaterial { Content: var source } when BakedContent.Of(source) == BakedContent.Of(live) => unitIO,

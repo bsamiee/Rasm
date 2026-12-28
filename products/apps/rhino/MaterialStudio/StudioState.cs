@@ -22,11 +22,13 @@ namespace MaterialStudio;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record MaterialEntry(Guid Id, string Name, string Kind, string Tags, uint Hash, int Uses, bool Editable, Option<MaterialFinish> Finish) {
+internal sealed record MaterialEntry(Guid Id, string Name, string Kind, string Tags, uint Hash, bool Editable, Option<MaterialFinish> Finish) {
+    internal int Uses { get; init; }
+
     internal Key Key => Item.KeyOf(Id);
 
     internal static MaterialEntry Of(RenderMaterial material)
-        => new(material.Id, material.Name, material.TypeName, material.Tags, material.RenderHash, material.UseCount(),
+        => new(material.Id, material.Name, material.TypeName, material.Tags, material.RenderHash,
             material is DesignMaterial || material.TypeId == ContentUuids.PhysicallyBasedMaterialType,
             Optional(material as DesignMaterial).Bind(static design => design.Binding.Read().ToOption()));
 
@@ -91,7 +93,9 @@ internal sealed record StudioState {
     private sealed record ModelReading(DocumentUnits Units, Seq<SelectedSurface> Selected, Seq<MaterialEntry> Materials, Option<MaterialEntry> Worn);
 
     private sealed class Session(RhinoDoc doc) {
-        private sealed record Kept(bool Watched, Option<ModelReading> Model = default, HashMap<MaterialTarget, Seq<ReachedSurface>> Reached = default);
+        private sealed record Kept(bool Watched, Option<(DocumentUnits Units, Seq<SelectedSurface> Selected)> Scene = default, HashMap<MaterialTarget, Seq<ReachedSurface>> Reached = default);
+
+        private static readonly ReadModel<ContentRows<MaterialEntry>> s_materials = ContentRows.Of<RenderMaterial, MaterialEntry>(MaterialEntry.Of);
 
         private readonly Atom<Kept> _kept = Atom(new Kept(Watched: false));
 
@@ -100,7 +104,7 @@ internal sealed record StudioState {
         internal Atom<bool> Visible { get; } = Atom(value: false);
 
         internal HostEvent<Unit> Changes => HostEvent.Of(Bench).Signal() + Edited + MaterialGallery.Changed(doc)
-            + Viewports.ModeSwitched.In(doc).Signal()
+            + s_materials.Changed(doc).Signal() + Viewports.ModeSwitched.In(doc).Signal()
             + HostEvent.Of<ViewEventArgs>(static handler => RhinoView.SetActive += handler, static handler => RhinoView.SetActive -= handler).Signal();
 
         internal IO<Unit> Watched => Edited.Within(_ => _kept.SwapIO(static held => new Kept(held.Watched)).Map(unit))
@@ -111,16 +115,10 @@ internal sealed record StudioState {
             + DocumentEvents.MappingChanged.In(doc).Signal() + DocumentEvents.LayersChanged.In(doc).Signal() + DocumentEvents.ObjectMappingChanged.In(doc).Signal()
             + DocumentEvents.ObjectReplaced.In(doc).Signal() + DocumentEvents.ObjectDeleted.In(doc).Signal()
             + DocumentEvents.ContentsChanged.In(doc).Choose(static change => Conversions.Present(change.Kind is RenderContentKind.Material, unit))
-            + ContentEvent.Family.Of<ContentEvent.Associated>().In(doc).Choose(static change => change switch {
-                ContentEvent.Added { Content: var content } => Conversions.Present(content is RenderMaterial, unit),
-                ContentEvent.Changed { Content: var content } => Conversions.Present((content.TopLevelParent ?? content) is RenderMaterial { DocumentOwner: not null }, unit),
-                ContentEvent.Removed or ContentEvent.Renamed or ContentEvent.Replaced or ContentEvent.TextChanged => Some(unit),
-                ContentEvent.BlossomBegan or ContentEvent.BlossomEnded or ContentEvent.GroupChanged or ContentEvent.Removing or ContentEvent.Replacing => None,
-            })
             + DocumentEvents.UndoRedone.In(doc).Choose(static args => Conversions.Present(args.IsEndUndo || args.IsEndRedo, unit));
 
         internal IO<StudioState> Read
-            => (from model in _kept.ValueIO.Bind(held => held.Model.Match(Some: IO.pure, None: () => Fresh))
+            => (from model in Model
                 from bench in Bench.ValueIO
                 from held in Resolved(bench.Subject, model)
                 from rival in bench.Rival.Traverse(subject => Resolved(subject, model)).As()
@@ -141,15 +139,18 @@ internal sealed record StudioState {
                             from kept in _kept.SwapIO(now => now.Watched ? now with { Reached = now.Reached.AddOrUpdate(target, rows) } : now)
                             select rows));
 
-        private IO<ModelReading> Fresh
+        private IO<ModelReading> Model
+            => from scene in _kept.ValueIO.Bind(held => held.Scene.Match(Some: IO.pure, None: () => Fresh))
+               from stored in s_materials.State(doc).Read
+               let worn = scene.Selected.Head.Bind(static row => row.Material).Filter(id => scene.Selected.ForAll(row => row.Material == Some(id))).Bind(stored.Find)
+               select new ModelReading(scene.Units, scene.Selected, stored.Rows, worn);
+
+        private IO<(DocumentUnits Units, Seq<SelectedSurface> Selected)> Fresh
             => from targets in SurfaceTarget.Selected(doc)
                from selected in targets.MapM(target => SelectedSurface.Read(doc, target))
                from units in DocumentUnits.Read(doc)
-               let materials = toSeq(doc.RenderMaterials).Map(MaterialEntry.Of).Strict()
-               let worn = selected.Head.Bind(static row => row.Material).Filter(id => selected.ForAll(row => row.Material == Some(id)))
-                   .Bind(id => materials.Find(entry => entry.Id == id))
-               let read = new ModelReading(units, selected, materials, worn)
-               from kept in _kept.SwapIO(held => held.Watched ? held with { Model = Some(read) } : held)
+               let read = (Units: units, Selected: selected)
+               from kept in _kept.SwapIO(held => held.Watched ? held with { Scene = Some(read) } : held)
                select read;
 
         private IO<Candidate> Resolved(Subject subject, ModelReading model)
@@ -160,8 +161,11 @@ internal sealed record StudioState {
             };
 
         private IO<Candidate> Stored(Option<MaterialEntry> found)
-            => found.Traverse(entry => entry.Content(doc).Bind(MaterialAppearance.Read)).As()
-                .Map(appearance => new Candidate(found, appearance, found.Map(static entry => entry.Name)));
+            => found.Traverse(entry => from content in entry.Content(doc)
+                                       from uses in IO.lift(content.UseCount)
+                                       from appearance in MaterialAppearance.Read(content)
+                                       select (Entry: entry with { Uses = uses }, Appearance: appearance)).As()
+                .Map(static held => new Candidate(held.Map(static row => row.Entry), held.Map(static row => row.Appearance), held.Map(static row => row.Entry.Name)));
     }
 
     private StudioState(RhinoDoc document, Session session, ModelReading model, Candidate held)

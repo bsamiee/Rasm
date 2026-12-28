@@ -90,13 +90,9 @@ internal static class MaterialFiles {
 
     private static IO<Unit> Environment(RhinoDoc doc)
         => (from file in Ask(doc, FileChoice.Open, "Use Lighting Environment", ".hdr", Rasm.Imaging.Files.ImageFormat.Exr.Extension)
-            from environment in Contents.Pending((from image in use(() => new SimulatedTexture(doc) { Filename = file.To() })
-                                                  from simulation in use(() => new SimulatedEnvironment { BackgroundImage = image, BackgroundProjection = SimulatedEnvironment.BackgroundProjections.Spherical })
-                                                  from content in Contents.Create(doc, new ContentSource.Environment(simulation), Some(Path.GetFileNameWithoutExtension(file.To())))
-                                                  select content).Bracket())
-            from applied in Commits.Commit(doc, environment.Name,
-                Contents.Attach(doc, environment) >> RenderSettingsSource.Edit(doc, RenderEnvironments.Throughout(environment.Id)), new Redraw.AllViews())
-            select unit).Bracket().OnMainThread;
+            from applied in Commits.Commit(doc, "Use Lighting Environment", Contents.Add(doc, Contents.Create(doc, new ContentSource.Panorama(file)))
+                .Bind(environment => RenderSettingsSource.Edit(doc, RenderEnvironments.Throughout(environment.Id))), new Redraw.AllViews())
+            select unit).OnMainThread;
 
     // --- [MODEL]
 
