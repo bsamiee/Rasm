@@ -1,4 +1,5 @@
 #include "graphics/materials/program.h"
+#include "graphics/materials/stated_steps.h"
 #include "hairs.h"
 #include "knit.h"
 #include "weave.h"
@@ -7,4 +8,5 @@
 
 MATERIAL_STAGE(material_hairs);
 MATERIAL_STAGE(material_knit);
+MATERIAL_SPACINGS(material_knit);
 MATERIAL_STAGE(material_weave);

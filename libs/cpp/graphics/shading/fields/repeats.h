@@ -207,6 +207,13 @@ struct Lattice_repeat {
     auto key(const float2 index, const uint field, const uint stream) const -> uint4 { return pcg(uint4(as_type<uint2>(int2(wrapped(index))), field, stream)); }
 };
 
+MEANING("Number of a repeat of so many that stands for the one given, itself where nothing repeats")
+
+static inline auto wrapped_index(const int index, const int count) -> int {
+    const int left = count > 0 ? index % count : index;
+    return left < 0 && count > 0 ? left + count : left;
+}
+
 struct Repeating_lattice {
     metal::float2x2 cell MEANING("Its two steps on the tile");
     metal::float2x2 inverse MEANING("Takes a place on the tile to the times each step is taken");
@@ -215,20 +222,27 @@ struct Repeating_lattice {
     float2 period MEANING("Lengths of the sides it closes, 0 for an open one");
     metal::array<int2, 2> steps MEANING("Times each step is taken from edge to edge, across and down");
 
-    auto wrapped(const int2 site, const int halvings = 0) const -> int2 {
-        const auto crossed = [](const int2 a, const int2 b) { return long(a.x) * long(b.y) - long(a.y) * long(b.x); };
-        const int2 halved(1 << halvings);
-        const int2 across = steps[0] * halved;
-        const int2 down = steps[1] * halved;
+    template <typename Product>
+    static auto homeward(const int2 site, const int2 across, const int2 down) -> int2 {
+        const auto crossed = [](const int2 a, const int2 b) { return Product(a.x) * Product(b.y) - Product(a.y) * Product(b.x); };
         const int2 first = metal::any(across != 0) ? across : int2(down.y, -down.x);
         const int2 second = metal::any(down != 0) ? down : int2(-across.y, across.x);
-        const long area = crossed(first, second);
-        const auto turns = [&](const long share) {
-            const long whole = share / area;
+        const Product area = crossed(first, second);
+        const auto turns = [&](const Product share) {
+            const Product whole = share / area;
             const bool past = share != whole * area && (share < 0) != (area < 0);
             return int(whole) - int(past);
         };
         return area != 0 ? site - across * turns(crossed(site, second)) - down * turns(crossed(first, site)) : site;
+    }
+
+    auto wrapped(const int2 site, const int halvings = 0) const -> int2 {
+        constexpr int narrow = 1 << 15;
+        const int2 halved(1 << halvings);
+        const int2 across = steps[0] * halved;
+        const int2 down = steps[1] * halved;
+        const int2 widest = metal::max3(metal::abs(site), metal::abs(across), metal::abs(down));
+        return metal::max(widest.x, widest.y) < narrow ? homeward<int>(site, across, down) : homeward<long>(site, across, down);
     }
 
     auto rows() const -> int;
@@ -246,10 +260,7 @@ struct Repeating_lines {
     metal::float2x2 stated MEANING("Takes a place on the tile to its place in the frame of the lines, x across them and y along them");
     int count MEANING("Lines that differ before the tile comes round, 0 where they never do");
 
-    auto wrapped(const int line) const -> int {
-        const int left = count > 0 ? line % count : line;
-        return left < 0 && count > 0 ? left + count : left;
-    }
+    auto wrapped(const int line) const -> int { return wrapped_index(line, count); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
