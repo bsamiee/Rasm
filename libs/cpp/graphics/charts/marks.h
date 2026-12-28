@@ -27,6 +27,8 @@ typedef struct SUBJECT(form) chart_shape {
     float arm PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Half width of the arms of a cross over their length, 0 for no cross") USUAL(0.0F, 0.5F);
     float aspect PARAMETER(parameter_unit_one, 0x1p-6F, 0x1p6F, "Height over width") USUAL(0.5F, 3.0F);
     float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of the shape itself. A quarter turn over 2 stands four corners as a square");
+    packed_float4 tile MEANING("Left, top, width and height in texels of the distance atlas, zero for a geometric mark");
+    float ink MEANING("Area of the drawn mark in square texels, so equal values cover equal areas");
 } chart_shape;
 
 typedef struct SUBJECT(form) chart_marks {
@@ -77,7 +79,7 @@ typedef struct SUBJECT(form) chart_bars {
     chart_glow glow MEANING("Light around each bar in its own color");
 } chart_bars;
 
-static_assert(sizeof(chart_shape) == 24U && alignof(chart_shape) == 4U);
+static_assert(sizeof(chart_shape) == 44U && alignof(chart_shape) == 4U);
 static_assert(sizeof(chart_marks) == 1648U && __builtin_offsetof(chart_marks, rows) == 176U && __builtin_offsetof(chart_marks, lattice) == 1504U);
 static_assert(sizeof(chart_cushion) == 16U && sizeof(chart_glow) == 12U);
 static_assert(sizeof(chart_bars) == 1592U && __builtin_offsetof(chart_bars, rows) == 176U && __builtin_offsetof(chart_bars, edge) == 1504U && __builtin_offsetof(chart_bars, follow) == 1576U);
@@ -119,7 +121,8 @@ static inline auto shape_extent(const chart_shape shape) -> float2 {
     const float half_sector = M_PI_F / metal::max(shape.corners, 3.0F);
     const float polygon = shape.corners * metal::cos(half_sector) * (1.0F - shape.inset) * metal::sin(half_sector);
     const float area = shape.arm > 0.0F ? 4.0F * shape.arm * (2.0F - shape.arm) : shape.corners >= 3.0F ? metal::max(polygon, 0x1p-4F) : M_PI_F;
-    return metal::sqrt(M_PI_F / area) * float2(metal::rsqrt(shape.aspect), metal::sqrt(shape.aspect));
+    const float2 extent = shape.ink > 0.0F ? 0.5F * float4(shape.tile).zw * metal::sqrt(M_PI_F / shape.ink) : float2(metal::sqrt(M_PI_F / area));
+    return extent * float2(metal::rsqrt(shape.aspect), metal::sqrt(shape.aspect));
 }
 
 template <typename Draw>

@@ -37,7 +37,8 @@ public import VectorLayout
 @MemberwiseInit(.public) public struct ArrowLayer: ChartLayer {
     @Init(label: "_") public var field: FlowField
     public var spacing: Double = 24
-    public var shape: chart_shape = chart_shape(corners: 3, inset: 0, roundness: 0, arm: 0, aspect: 2, turn: 0)
+    public var shape: chart_shape = chart_shape(corners: 3, inset: 0, roundness: 0, arm: 0, aspect: 2, turn: 0, tile: .zero, ink: 0)
+    public var atlas: MarkAtlas? = nil
     public var lengths: ClosedRange<Float>
     public var radius: Float = 5
     public var colors: ColorScale
@@ -158,7 +159,7 @@ extension ArrowLayer {
             across: try column(\.at), up: try column(\.at, lane: 1), radius: .area(speed, over: lengths, radius: radius), turn: ChartChannel(try column(\.turn)), color: ChartChannel(speed, on: colors)
         )
         let sheet = ChartFrame(across: ChartAxis(from: 0, to: Double(page.area.width)), up: ChartAxis(from: Double(page.area.height), to: 0))
-        return try MarkLayer(rows, shapes: [shape]).passes(on: page.holding(sheet), graph: &graph)
+        return try MarkLayer(rows, shapes: [shape], atlas: atlas).passes(on: page.holding(sheet), graph: &graph)
     }
 }
 

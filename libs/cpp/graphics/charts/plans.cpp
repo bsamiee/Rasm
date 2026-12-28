@@ -58,7 +58,7 @@ auto ranked_by_tables(std::span<const chart_channel> channels) -> std::expected<
     });
 }
 
-auto inked(Plan& plan, scheduling_pass pass, scheduling_draw draw, const std::vector<Resource>& buffers, const Record& settings) -> void {
+auto inked(Plan& plan, scheduling_pass pass, scheduling_draw draw, const std::vector<Resource>& buffers, const Record& settings, std::vector<scheduling_argument> arguments = {}) -> void {
     const scheduling_target target{
         .resource = std::to_underlying(plan.result(chart_ink_role_picture, plan.picture(scheduling_format_any))), .access = scheduling_access_updated, .blend = scheduling_blend_over
     };
@@ -66,7 +66,6 @@ auto inked(Plan& plan, scheduling_pass pass, scheduling_draw draw, const std::ve
     draw.target_count = 1U;
     draw.primitive = scheduling_primitive_triangle_strip;
     pass.draw = &draw;
-    std::vector<scheduling_argument> arguments{};
     std::ranges::for_each(std::array{scheduling_stage_main, scheduling_stage_vertex}, [&](scheduling_stage stage) {
         std::ranges::for_each(std::views::indices(static_cast<std::uint32_t>(buffers.size())), [&](std::uint32_t slot) {
             arguments.push_back(scheduling::storage(slot, buffers[slot]));
@@ -160,7 +159,13 @@ auto planned(const chart_marks& marks, const scheduling_request& request) -> std
         const auto sums = summed(plan, seen, count);
         buffers.push_back(kept(plan, sums, count));
         const auto corners = plan.run({.function = "chart_marks_counted", .grid = {1U, 1U, 1U}}, scheduling::buffer(4U * sizeof(std::uint32_t)), {.resources = {sums}, .records = {Record{count}}});
-        inked(plan, {.function = "chart_marks_fragment", .grid = {4U, 1U, 1U}, .counted = std::to_underlying(corners)}, {.vertex = "chart_marks_vertex"}, buffers, settings);
+        const auto atlas = plan.supplied(chart_ink_role_atlas, scheduling::any_size(plan.picture(scheduling_format_rgba16_float)));
+        inked(plan,
+            {.function = "chart_marks_fragment", .grid = {4U, 1U, 1U}, .counted = std::to_underlying(corners)},
+            {.vertex = "chart_marks_vertex"},
+            buffers,
+            settings,
+            {scheduling::texture(0U, atlas)});
         return plan;
     });
 }

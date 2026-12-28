@@ -112,7 +112,8 @@ typedef enum __attribute__((enum_extensibility(closed))) chart_ink_role : uint32
     chart_ink_role_shapes MEANING("A chart_shape for each shape the marks name"),
     chart_ink_role_bins MEANING("Bins of the lattice, by which marks thin out or give way. All marks keep their strength without them"),
     chart_ink_role_cushions MEANING("A chart_cushion for each bar. Bars lie flat without them"),
-    chart_ink_role_buckets MEANING("A chart_bucket for each bucket of the series a band lies between, series after series")
+    chart_ink_role_buckets MEANING("A chart_bucket for each bucket of the series a band lies between, series after series"),
+    chart_ink_role_atlas MEANING("Signed distances in texels from vector_multichannel_distance. Each drawn shape names its tile")
 } chart_ink_role;
 
 static_assert(sizeof(chart_frame) == 100U && alignof(chart_frame) == 4U && __builtin_offsetof(chart_frame, origin) == 72U);

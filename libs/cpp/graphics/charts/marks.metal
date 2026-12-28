@@ -2,6 +2,7 @@
 
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/textures.h"
 #include "marks.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -83,7 +84,8 @@ struct Placed_mark {
             const chart_column figures = between.progress <= 0.0F ? settings.earlier.shape : settings.rows.shape;
             const uint figure = uint(metal::max(column_value(figures, row), 0.0F)) % settings.shapes;
             const float2 extent = size * shape_extent(shapes[figure]);
-            const float farthest = metal::max(extent.x, extent.y) * (shapes[figure].arm > 0.0F ? M_SQRT2_F : 1.0F) + 0.5F * settings.outline_width;
+            const bool boxed = shapes[figure].ink > 0.0F || shapes[figure].arm > 0.0F;
+            const float farthest = (boxed ? metal::length(extent) : metal::max(extent.x, extent.y)) + 0.5F * settings.outline_width;
             const float ink = between.shown * metal::saturate(answered<&chart_rows::opacity>(settings, knots, between, row).x);
             return Placed_mark{between, place, size, size > 0.0F && ink > 0.0F ? ink * (crowds ? thinned() : 1.0F) : 0.0F, farthest, figure};
         };
@@ -138,13 +140,31 @@ static inline auto outlined(const float area, const Contour contour, const metal
     return {page.at(at), page.ink(graphics::charts::answered<&chart_rows::color>(settings, knots, mark.passing, row)) * mark.strength, local, mark.radius, mark.strength, mark.shape};
 }
 
-[[fragment]] auto chart_marks_fragment(const Mark_vertex input [[stage_in]], const device chart_shape* const shapes [[buffer(1)]], const constant chart_marks& settings [[buffer(4)]]) -> float4 {
+[[fragment]] auto chart_marks_fragment(
+    const Mark_vertex input [[stage_in]], const metal::texture2d<float> atlas [[texture(0)]], const device chart_shape* const shapes [[buffer(1)]], const constant chart_marks& settings [[buffer(4)]])
+    -> float4 {
     const chart_shape shape = shapes[input.shape];
     const metal::float2x2 upright = metal::float2x2(1.0F, 0.0F, 0.0F, -1.0F) * rotation(-shape.turn);
     const metal::float2x2 step = upright * metal::float2x2(metal::dfdx(input.local), metal::dfdy(input.local));
     const float2 at = upright * input.local;
     const float4 outline = graphics::charts::Page(settings.page).ink(settings.outline) * input.strength;
-    return graphics::charts::shape_drawn(shape, input.radius, [&](const auto figure, const Shape_bounds bounds) {
+    const auto traced = [&] {
+        const float4 tile(shape.tile);
+        const float2 scale = 2.0F * input.radius * graphics::charts::shape_extent(shape) / tile.zw;
+        const float2 texel = 0.5F * tile.zw + at * float2(1.0F, -1.0F) / scale;
+        const auto distance = [&](const float2 location) {
+            const float2 within = metal::clamp(location, float2(0.5F), tile.zw - 0.5F);
+            const float3 levels = atlas.sample(edge_linear, tile.xy + within).rgb;
+            return metal::median3(levels.x, levels.y, levels.z) + metal::length(location - within);
+        };
+        const auto slope = [&](const float2 delta) { return distance(texel + delta) - distance(texel - delta); };
+        const float2 normal = safe_normalize(float2(slope(float2(0.5F, 0.0F)), -slope(float2(0.0F, 0.5F))));
+        const float2 gradient = normal / scale;
+        const float unit = safe_div(1.0F, metal::length(gradient), metal::min(scale.x, scale.y));
+        const Shape_contour edge{distance(texel) * unit, gradient * unit};
+        return graphics::charts::outlined(edge.turned(metal::transpose(step)).area(), [&] { return edge; }, step, input.fill, outline, settings.outline_width);
+    };
+    return shape.ink > 0.0F ? (metal::is_null_texture(atlas) ? float4(0.0F) : traced()) : graphics::charts::shape_drawn(shape, input.radius, [&](const auto figure, const Shape_bounds bounds) {
         const auto contour = [&] { return Shape_contour::of(figure, at); };
         return graphics::charts::outlined(shape_coverage(figure, at, bounds, step), contour, step, input.fill, outline, settings.outline_width);
     });
