@@ -1,0 +1,49 @@
+{
+    "Print_screen": {
+        "newsprint": {"source": "Rulings of daily papers run from 65 to 100", "ruling": 85, "least_dot": 0.04, "lattice": "square", "mark": "euclidean"},
+        "offset": {"source": "Usual for coated sheets", "ruling": 175, "least_dot": 0.02, "lattice": "square", "mark": "chain"},
+        "letterpress": {"source": "Usual for halftone blocks on smooth paper", "base": "newsprint", "ruling": 110, "least_dot": 0.05},
+        "screen_print": {"source": "Usual for textile and poster mesh", "ruling": 45, "least_dot": 0.05, "lattice": "square", "mark": "chain"},
+        "grain_touch": {"source": "Estimated", "ruling": 150, "lattice": {"columns": 52, "aspect": 1.0}, "grain": "stochastic"},
+        "thermal": {"source": "One mark for each dot of the head", "base": "grain_touch", "ruling": 203},
+        "dot_matrix": {"source": "One mark for each pin", "base": "grain_touch", "ruling": 72},
+        "mezzotint": {"source": "Estimated", "ruling": 115, "lattice": {"columns": 23, "aspect": 1.0}, "grain": "mezzotint"},
+        "engraving": {"source": "Estimated", "ruling": 60, "angle": 0.4363323, "least_dot": 0.04, "relief": 0.0022, "tool": 0.0006, "lattice": "square", "mark": "line"},
+        "dots_along_form": {"source": "Estimated", "base": "newsprint", "ruling": 65, "layout": "form"},
+        "lines_along_form": {"source": "Estimated", "base": "dots_along_form", "mark": "line"},
+        "engraved_along_form": {"source": "Goltzius and Mellan hold their spacing and let the width carry the tone", "base": "engraving", "angle": 0.0, "relief": 0.0, "layout": "form", "mark": "crossed_lines"},
+        "dots_sliding_along_form": {"source": "Dots of one size that crowd in the shadows, as in Halftones v6, 20 and 22", "base": "dots_along_form", "mark": "round", "crowding": [0.0, 1.0]}
+    },
+    "Screen_lattice": {
+        "square": {"columns": 8, "aspect": 1.0},
+        "hexagonal": {"columns": 8, "aspect": 0.8660254, "stagger": 0.5},
+        "matrix": {"columns": 16, "aspect": 1.0}
+    },
+    "Screen_mark": {
+        "round": {"outline": "ellipse", "size": [1.0, 1.0], "growth": [1.0, 1.0]},
+        "euclidean": {"outline": "ellipse", "size": [1.0, 1.0], "growth": [1.0, 1.0], "joining": 1.0},
+        "chain": {"source": "Estimated", "outline": "ellipse", "size": [1.0, 0.78], "growth": [1.0, 1.0], "joining": 1.0},
+        "square": {"outline": "box", "size": [1.0, 1.0], "growth": [1.0, 1.0]},
+        "diamond": {"outline": "star", "size": [1.4142135, 1.4142135], "growth": [1.0, 1.0], "sides": 4.0},
+        "triangle": {"outline": "star", "size": [1.3, 1.3], "growth": [1.0, 1.0], "sides": 3.0},
+        "star": {"outline": "star", "size": [1.4, 1.4], "growth": [1.0, 1.0], "sides": 5.0, "inset": 0.5},
+        "cross": {"outline": "cross", "size": [1.2, 1.2], "growth": [1.0, 1.0], "inset": 0.65},
+        "ring": {"outline": "ellipse", "size": [1.0, 1.0], "growth": [1.0, 1.0], "ring": 0.6},
+        "line": {"outline": "box", "size": [4.0, 1.0], "growth": [0.0, 1.0]},
+        "crossed_lines": {"outline": "box", "size": [4.0, 1.0], "growth": [0.0, 1.0], "crossing": 0.6},
+        "dash": {"outline": "box", "size": [1.0, 0.16], "growth": [1.0, 0.0], "roundness": 1.0}
+    },
+    "Screen_grain": {
+        "stochastic": {"source": "Chosen by eye", "dot": 1.6, "spacing": 1.8, "elongation": 1.0, "seed": 1},
+        "mezzotint": {"source": "Chosen by eye", "dot": 3.0, "spacing": 2.4, "elongation": 2.5, "angle": 0.7853982, "seed": 2},
+        "aquatint": {"source": "Chosen by eye", "dot": 5.0, "spacing": 1.5, "elongation": 1.0, "seed": 3},
+        "reticulation": {"source": "Chosen by eye", "dot": 8.0, "spacing": 1.3, "elongation": 1.0, "seed": 4},
+        "fibers": {"source": "Chosen by eye", "dot": 2.0, "spacing": 1.8, "elongation": 8.0, "seed": 5}
+    },
+    "Print_raster": {
+        "risograph": {"source": "300 dots an inch, the resolution of the older duplicators. Dot and spread estimated", "resolution": [300.0, 300.0], "dot": 0.0001, "roundness": 1.0, "coalescence": 2e-05, "seed": 3},
+        "thermal": {"source": "Heads of 8 dots a millimeter. Dot, edges and dead elements estimated", "resolution": [203.0, 203.0], "dot": 0.000125, "roundness": 0.35, "coalescence": 1e-05, "dropout": 0.004, "seed": 4},
+        "facsimile": {"source": "ITU-T T.4, standard resolution. Dot and dead elements estimated", "resolution": [204.0, 98.0], "dot": 0.00024, "roundness": 0.2, "dropout": 0.002, "seed": 5},
+        "dot_matrix": {"source": "Pins 1/72 of an inch apart, 120 strikes an inch. Dot, ribbon and advance estimated", "resolution": [120.0, 72.0], "dot": 0.00032, "roundness": 1.0, "coalescence": 2e-05, "wander": 1.2e-05, "band": 8, "banding": 5e-05, "seed": 6}
+    }
+}

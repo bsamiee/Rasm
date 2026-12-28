@@ -36,8 +36,8 @@ typedef enum __attribute__((enum_extensibility(closed))) Mark_outline : uint32_t
 
 typedef struct Screen_mark {
     Mark_outline outline MEANING("Shape every mark of the screen has, unless a picture gives it");
-    packed_float2 size MEANING("Width and height of a full mark in pitches");
-    packed_float2 growth MEANING("How width and height follow the tone, 0 for a fixed measure and 1 for even growth");
+    packed_float2 size PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Width and height of a full mark in pitches") USUAL(0.2F, 4.0F);
+    packed_float2 growth PARAMETER(parameter_unit_one, 0.0F, 4.0F, "How width and height follow the tone, 0 for a fixed measure and 1 for even growth") USUAL(0.0F, 1.0F);
     float turn PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Turn of a mark from the rows");
     float sides PARAMETER(parameter_unit_one, 3.0F, 24.0F, "Points of a star, whose inset 0 gives a triangle, diamond or polygon");
     float inset PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Depth of the notches of a star or cross as a share of its size");
@@ -58,7 +58,7 @@ typedef struct Screen_sequence {
     float dispersion PARAMETER(parameter_unit_one, 0.0F, 1.0F, "0 grows all marks together, 1 prints full marks that multiply. Between them both happen");
     float disorder PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Order in which marks start, 0 for the even order of a dither matrix and 1 for chance");
     float jitter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Farthest shift of a mark from its place, in pitches");
-    uint32_t seed;
+    uint32_t seed SEED("Order marks start in and the way each strays");
 } Screen_sequence;
 
 typedef struct Screen_grain {
@@ -66,8 +66,7 @@ typedef struct Screen_grain {
     float spacing PARAMETER(parameter_unit_one, 1.0F, 8.0F, "Reach over which grains repel, in grain diameters") USUAL(1.5F, 3.0F);
     float elongation PARAMETER(parameter_unit_one, 1.0F, 8.0F, "Length of a grain over its width");
     float angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction of long grains");
-    uint32_t rounds PARAMETER(parameter_unit_one, 1.0F, 32.0F, "Times the grains push each other apart, 1 for grains that clump by chance as those of a crayon do");
-    uint32_t seed;
+    uint32_t seed SEED("Set of grains");
 } Screen_grain;
 
 // --- [ROWS]
@@ -93,9 +92,9 @@ typedef struct Screen_wander {
 typedef struct Print_screen {
     float ruling PARAMETER(parameter_unit_one, 0.0F, 10000.0F, "Marks along an inch, 0 for a plate cut by hand") USUAL(30.0F, 200.0F);
     float angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction of the rows of marks, from the form where they follow it");
-    packed_float2 phase MEANING("Shift of the screen in marks");
+    packed_float2 phase PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Shift of the screen in marks") USUAL(-0.5F, 0.5F);
     Screen_layout layout MEANING("Straight rows, rings around the center, rays from it, or rows along the form");
-    packed_float2 center MEANING("Place on the sheet rings and rays start from, meters");
+    packed_float2 center PARAMETER(parameter_unit_meter, -10.0F, 10.0F, "Place on the sheet rings and rays start from") USUAL(-0.2F, 0.2F);
     uint32_t arms PARAMETER(parameter_unit_one, 0.0F, 720.0F, "Rays around the center, or arms of the spiral rings wind into, 0 for closed rings");
     float least_dot PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Smallest dot and hole the plate holds as a share of a cell. Lighter tones keep the size and drop whole dots");
     float relief PARAMETER(parameter_unit_meter, -0.01F, 0.01F, "Shift of a row from the darkest tone to the lightest, which engraves form into lines");
@@ -108,22 +107,24 @@ typedef struct Print_screen {
     Screen_sequence sequence;
     Screen_grain grain;
     uint32_t field PARAMETER(parameter_unit_one, 0.0F, 7.0F, "Solved field the rows follow. Plates with one number share its rows, their beginnings and their ends");
-    int32_t run MEANING("Whole marks and rows of that field one mark of this plate runs over, an exact rational angle. 0 and 0 for the field's own marks");
-    int32_t rise;
-    packed_float2 crowding MEANING("Share of the tone rows and marks along the form take by moving closer, 0 for an even ruling and 1 along a row for dots of one size that slide");
+    int32_t run PARAMETER(
+        parameter_unit_one, -16, 16, "Whole marks of that field one mark of this plate runs over, which with the rows it rises gives an exact rational angle. 0 and 0 for the field's own marks");
+    int32_t rise PARAMETER(parameter_unit_one, -16, 16, "Whole rows of that field it rises over");
+    packed_float2 crowding LANES("rows", "marks") PARAMETER(
+        parameter_unit_one, 0.0F, 1.0F, "Share of the tone that rows, and marks in a row along the form, take by moving closer. 0 for an even ruling, 1 along a row for dots of one size that slide");
 } Print_screen;
 
 typedef struct Plate_diffusion {
     float jitter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Random part of the threshold, which breaks up worms") USUAL(0.0F, 0.4F);
     float clustering PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Pull of a printed dot on its neighbors, which joins single dots into grains");
-    uint32_t seed;
-    int32_t first_column MEANING("Dot of the whole sheet the first texel holds. Whole tiles apart, two windows diffuse alike");
-    int32_t first_row;
+    uint32_t seed SEED("Random part of the thresholds");
+    int32_t first_column SUPPLIED("Dot of the whole sheet the first texel holds. Whole tiles apart, two windows diffuse alike");
+    int32_t first_row SUPPLIED("Row of that dot");
     uint32_t sizes PARAMETER(parameter_unit_one, 1.0F, 15.0F, "Sizes of dot the device lays down");
 } Plate_diffusion;
 
 typedef struct Print_raster {
-    packed_float2 resolution MEANING("Addressable dots along an inch, across and down the sheet");
+    packed_float2 resolution LANES("across", "down") PARAMETER(parameter_unit_one, 0.0F, 10000.0F, "Addressable dots along an inch, 0 without a print head") USUAL(72.0F, 1200.0F);
     float dot PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Width of the mark one dot leaves");
     float roundness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "0 for the square elements of a thermal head, 1 for pins, drops and beams");
     float coalescence PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Distance over which touching marks run together");
@@ -131,15 +132,15 @@ typedef struct Print_raster {
     float wander PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Standard deviation of a mark from its place");
     uint32_t band PARAMETER(parameter_unit_one, 0.0F, 512.0F, "Rows one pass of the head prints");
     float banding PARAMETER(parameter_unit_meter, -0.001F, 0.001F, "Error of the sheet's advance between passes");
-    float texel_size PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Width of sheet one pixel shows");
-    uint32_t seed;
-    packed_float2 corner MEANING("Place on the sheet of the picture's first corner, meters, for a print rendered in windows");
-    int32_t first_column MEANING("Dot of the whole sheet the raster's first texel holds");
-    int32_t first_row;
+    float texel_size SUPPLIED("Width of sheet one pixel shows, meters");
+    uint32_t seed SEED("Dead elements and the way each mark strays");
+    packed_float2 corner SUPPLIED("Place on the sheet of the picture's first corner, meters, for a print rendered in windows");
+    int32_t first_column SUPPLIED("Dot of the whole sheet the raster's first texel holds");
+    int32_t first_row SUPPLIED("Row of that dot");
 } Print_raster;
 
-static_assert(sizeof(Screen_mark) == 48U && sizeof(Screen_lattice) == 12U && sizeof(Screen_sequence) == 16U && sizeof(Screen_grain) == 24U);
-static_assert(sizeof(Print_screen) == 188U && alignof(Print_screen) == 4U && __builtin_offsetof(Print_screen, wave) == 48U && __builtin_offsetof(Print_screen, grain) == 144U);
+static_assert(sizeof(Screen_mark) == 48U && sizeof(Screen_lattice) == 12U && sizeof(Screen_sequence) == 16U && sizeof(Screen_grain) == 20U);
+static_assert(sizeof(Print_screen) == 184U && alignof(Print_screen) == 4U && __builtin_offsetof(Print_screen, wave) == 48U && __builtin_offsetof(Print_screen, grain) == 144U);
 static_assert(sizeof(Plate_diffusion) == 24U && alignof(Plate_diffusion) == 4U);
 static_assert(sizeof(Print_raster) == 60U && alignof(Print_raster) == 4U);
 static_assert(__builtin_offsetof(Print_raster, band) == 28U && __builtin_offsetof(Print_raster, seed) == 40U);
@@ -167,11 +168,11 @@ PRESET Screen_mark screen_mark_dash = {.outline = mark_outline_box, .size = {1.0
 
 // --- [GRAINS]
 
-PRESET Screen_grain screen_grain_stochastic = {.dot = 1.6F, .spacing = 1.8F, .elongation = 1.0F, .rounds = 6U, .seed = 1U};
-PRESET Screen_grain screen_grain_mezzotint = {.dot = 3.0F, .spacing = 2.4F, .elongation = 2.5F, .angle = 0.7853982F, .rounds = 6U, .seed = 2U};
-PRESET Screen_grain screen_grain_aquatint = {.dot = 5.0F, .spacing = 1.5F, .elongation = 1.0F, .rounds = 6U, .seed = 3U};
-PRESET Screen_grain screen_grain_reticulation = {.dot = 8.0F, .spacing = 1.3F, .elongation = 1.0F, .rounds = 6U, .seed = 4U};
-PRESET Screen_grain screen_grain_fibers = {.dot = 2.0F, .spacing = 1.8F, .elongation = 8.0F, .rounds = 6U, .seed = 5U};
+PRESET Screen_grain screen_grain_stochastic = {.dot = 1.6F, .spacing = 1.8F, .elongation = 1.0F, .seed = 1U};
+PRESET Screen_grain screen_grain_mezzotint = {.dot = 3.0F, .spacing = 2.4F, .elongation = 2.5F, .angle = 0.7853982F, .seed = 2U};
+PRESET Screen_grain screen_grain_aquatint = {.dot = 5.0F, .spacing = 1.5F, .elongation = 1.0F, .seed = 3U};
+PRESET Screen_grain screen_grain_reticulation = {.dot = 8.0F, .spacing = 1.3F, .elongation = 1.0F, .seed = 4U};
+PRESET Screen_grain screen_grain_fibers = {.dot = 2.0F, .spacing = 1.8F, .elongation = 8.0F, .seed = 5U};
 
 // --- [RASTERS]
 
