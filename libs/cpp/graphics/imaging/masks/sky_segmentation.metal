@@ -276,7 +276,7 @@ struct Sky_mode {
     const auto keyed = [&] {
         const Sky_mode second = Sky_mode::of(profile, 1);
         const float3 lab = rgb_to_oklab(rgb);
-        const auto distance_to = [&](const Sky_mode mode) { return mode.distance_squared(lab, (float(position.y) + 0.5F) / float(frame.get_height()), night); };
+        const auto distance_to = [&](const Sky_mode mode) { return mode.distance_squared(lab, shading::sample_position(position).y / float(frame.get_height()), night); };
         const float nearest = second.noted.x > 0.5F && second.known() ? metal::min(distance_to(first), distance_to(second)) : distance_to(first);
         const float foliage = risen(float2(1.03F, 1.16F), safe_div(rgb.g, metal::max(rgb.r, rgb.b))) * risen(float2(-0.010F, -0.032F), lab.y);
         return float4(decided(first.noted.x * risen(float2(3.2F, 1.15F), metal::sqrt(nearest)) * (1.0F - foliage), marking), float(!night && shows(blue_pocket, lab, 0.0F)), 1.0F);
@@ -442,7 +442,7 @@ struct Sky_mode {
             const guided::Moments sum = fold(Steps<9U>(), guided::Moments{}, [&](const uint tap, const guided::Moments held) {
                 const int2 at = center + int2(tap % 3U, tap / 3U) - 1;
                 const float4 value = samples[tap];
-                const float weight = 1.0F / (1.0F + 0.5F * metal::distance_squared(site, float2(at) + 0.5F));
+                const float weight = 1.0F / (1.0F + 0.5F * metal::distance_squared(site, shading::sample_position(uint2(at))));
                 return metal::all(at >= 0 && at < int2(extent)) && present(value) ? held + guided::Moments::of(float4(value.r), value.gba, weight) : held;
             });
             const float3 light = color_tolerance * sum.level.xyz / sum.level.w;

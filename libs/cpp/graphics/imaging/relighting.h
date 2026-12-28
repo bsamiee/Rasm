@@ -7,6 +7,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/textures.h"
 #else
 #include <stddef.h>
 
@@ -93,9 +94,7 @@ static inline auto substance(const float3 color) -> float3 {
     return float3(lab.x, lab.yz / metal::max(lab.x, 1e-3F));
 }
 
-static inline auto same_substance(const float3 first, const float3 second, const float likeness) -> float {
-    return metal::exp(-0.5F * metal::length_squared(first.yz - second.yz) / (likeness * likeness));
-}
+static inline auto same_substance(const float3 first, const float3 second, const float likeness) -> float { return gaussian_weight(metal::length_squared(first.yz - second.yz), likeness); }
 
 // --- [SURFACES]
 
