@@ -1,23 +1,190 @@
 [
-    { "name": "ambientcg-grate-002", "reference": "Grate 002_ambientCG#scan", "width": 0.5, "source": "The casting stands over a damp concrete channel. Its slot pitch and depth are set in cast_drain.", "formed": [{ "chain": "cast_drain" }] },
+    {
+        "name": "ambientcg-grate-002",
+        "reference": "Grate 002_ambientCG#scan",
+        "width": 0.5,
+        "source": "A cast iron cover with cross ribs across a recessed concrete channel. The damp bed is in shade under the grating.",
+        "formed": [
+            { "stage": "material_concrete", "base": "smooth_cast" },
+            { "stage": "material_adjustment", "base": "damp" },
+            {
+                "stage": "material_adjustment",
+                "property": "base",
+                "operation": "product",
+                "value": [0.048, 0.052, 0.052, 1],
+                "share": {
+                    "field": "frame",
+                    "knots": [
+                        [-0.013, 1],
+                        [-0.003, 0]
+                    ],
+                    "blend": "smooth"
+                }
+            },
+            {
+                "stage": "material_litter",
+                "leaves": [
+                    {
+                        "name": "ivy",
+                        "base": "ivy_cover",
+                        "heap": {
+                            "share": 0.22,
+                            "depth": 0.006,
+                            "standoff": 0.001,
+                            "stature": {
+                                "field": "frame",
+                                "knots": [
+                                    [-0.05, 1],
+                                    [-0.02, 0]
+                                ],
+                                "blend": "linear"
+                            }
+                        }
+                    }
+                ]
+            },
+            {
+                "stage": "material_displacement",
+                "name": "bed",
+                "height": {
+                    "field": "frame",
+                    "knots": [
+                        [-0.018, -0.09],
+                        [-0.012, -0.005],
+                        [0.002, -0.005],
+                        [0.005, 0.023]
+                    ],
+                    "blend": "linear"
+                }
+            },
+            {
+                "stage": "material_adjustment",
+                "property": "geometry_opacity",
+                "operation": "over",
+                "value": [0, 0, 0, 0],
+                "share": {
+                    "field": "frame",
+                    "knots": [
+                        [0.005, 0],
+                        [0.014, 1]
+                    ],
+                    "blend": "smooth"
+                }
+            },
+            {
+                "stage": "material_layer",
+                "base": "grating",
+                "name": "cover",
+                "share": {
+                    "field": "bars",
+                    "knots": [
+                        [-0.0005, 0],
+                        [0.0005, 1]
+                    ],
+                    "blend": "linear"
+                },
+                "with": [
+                    { "stage": "material_alloy", "base": "iron" },
+                    { "chain": "sand_cast_skin" },
+                    { "stage": "material_grain_structure", "base": "cast", "slope": 0.005 },
+                    { "stage": "material_corrosion", "base": "layered_rust", "age": 2.7 },
+                    {
+                        "stage": "material_displacement",
+                        "height": {
+                            "field": "bars",
+                            "knots": [
+                                [0, -0.002],
+                                [0.003, 0]
+                            ],
+                            "blend": "linear"
+                        }
+                    },
+                    { "stage": "material_abrasion", "base": "handled" },
+                    { "stage": "material_tarnish", "matter": { "base": "magnetite", "fresh": { "color": [0.319, 0.263, 0.254], "roughness": 0.69 } }, "thickness": 0.5, "size": 0.021, "spread": 0.37 }
+                ]
+            }
+        ],
+        "fields": {
+            "frame": { "stage": "field_shape", "figures": [{ "base": "band", "shape": { "first": [0.214, 0.136, 0.12, 0] } }], "place": { "origin": [0.25, 0.25, 0] } },
+            "slots": {
+                "stage": "field_shape",
+                "place": { "origin": [0.25, 0.25, 0] },
+                "depth": 2,
+                "figures": [{ "base": "tiled", "shape": { "frame": { "rows": { "[0]": [0.05, 0], "[1]": [0, 0.126] } } } }, { "base": "band", "shape": { "first": [0.0145, 0.048, 0.42, 0] } }, { "base": "band", "shape": { "first": [0.175, 0.122, 0.2, 0] } }, { "shape": { "operation": "intersection" } }]
+            },
+            "bars": { "stage": "field_combination", "operation": "least", "first": "slots", "second": { "stage": "field_combination", "operation": "product", "first": "frame", "other": -1, "share": 1 }, "share": 1 }
+        }
+    },
     {
         "name": "corrugated-rust",
         "reference": "Rusted Corrugated Metal_11651_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_units", "base": "sheets", "size": [0.75, 6.096], "lap": [0.0006, 7.5e-5] },
-            { "stage": "material_profile", "base": "trapezoidal", "pitch": 0.25 },
-            { "stage": "material_stamping", "base": "washers", "shapes": { "rows": { "base": "pan_rows", "spacing": [1.524, 0.25], "margin": [0.762, 0.195] }, "extent": [0.02, 0.02] } },
-            { "stage": "material_stamping", "base": "hex_heads", "shapes": { "rows": { "base": "pan_rows", "spacing": [1.524, 0.25], "margin": [0.762, 0.195] }, "extent": [0.0106, 0.0106] } },
             { "stage": "material_alloy", "base": "zinc" },
             { "stage": "material_metal_finish", "base": "hot_dipped" },
-            { "stage": "material_grain_structure", "base": "regular_spangle" }
+            { "stage": "material_grain_structure", "base": "regular_spangle", "habit": { "size": 0.011 }, "dull_share": 0.83, "dull_tint": [0.46, 0.49, 0.5] },
+            { "stage": "material_units", "base": "sheets", "size": [0.5, 6.096], "lap": [0.0006, 0.000075] },
+            {
+                "stage": "material_profile",
+                "base": "trapezoidal",
+                "pitch": 0.16666666666666666,
+                "section": {
+                    "corners": [
+                        { "place": 0.036, "height": 0.021, "radius": 0.007 },
+                        { "place": 0.052, "radius": 0.008 }
+                    ],
+                    "mirrored": 1
+                }
+            },
+            { "stage": "material_stamping", "base": "washers", "shapes": { "rows": { "base": "pan_rows", "spacing": [1.524, 0.5], "margin": [0.54, 0.16667] }, "extent": [0.03, 0.03] } },
+            { "stage": "material_stamping", "base": "hex_heads", "shapes": { "rows": { "base": "pan_rows", "spacing": [1.524, 0.5], "margin": [0.54, 0.16667] }, "extent": [0.017, 0.017] } }
         ],
         "weathered": [
-            { "stage": "material_weathering", "base": "wall_rain", "weather": { "storm": { "up": [-0.18, -1.0, 0.0] } }, "reach": 0.0 },
-            { "stage": "material_corrosion", "base": "pitted_rust", "age": 2, "system": { "attack": { "preference": { "pit": 4.0, "runoff": 3.0, "moisture": 2.0, "reach": 0.025 }, "sites": { "delay": 18 } } } },
-            { "stage": "material_weathering", "base": "wall_rain", "weather": { "storm": { "up": [-0.18, -1.0, 0.0] } } },
-            { "stage": "material_leaks", "base": "rust", "sources": { "sites": { "spacing": 0.0 } }, "age": 2.0 }
+            {
+                "stage": "material_corrosion",
+                "base": "pitted_rust",
+                "age": {
+                    "field": { "stage": "material_reading", "property": "height" },
+                    "knots": [
+                        [-0.002, 3.2],
+                        [0.002, 2.85],
+                        [0.009, 0.03],
+                        [0.012, 0]
+                    ],
+                    "blend": "smooth"
+                },
+                "system": { "attack": { "preference": { "pit": 4, "runoff": 3, "moisture": 2, "reach": 0.025, "edge": -2.4 }, "sites": { "delay": 18 } } }
+            },
+            {
+                "stage": "material_tarnish",
+                "matter": { "base": "magnetite", "fresh": { "color": [0.118, 0.065, 0.044], "roughness": 0.81 } },
+                "thickness": {
+                    "field": { "stage": "material_reading", "property": "height" },
+                    "knots": [
+                        [-0.001, 0.59],
+                        [0.006, 0.58],
+                        [0.013, 0]
+                    ],
+                    "blend": "smooth"
+                },
+                "size": 0.007,
+                "spread": 0.18
+            },
+            {
+                "stage": "material_tarnish",
+                "matter": { "base": "zincite", "fresh": { "color": [0.17, 0.18, 0.181], "roughness": 0.8 }, "scattering": 260000 },
+                "thickness": {
+                    "field": { "stage": "material_reading", "property": "height" },
+                    "knots": [
+                        [0.004, 0],
+                        [0.012, 0.83],
+                        [0.019, 0.23]
+                    ],
+                    "blend": "smooth"
+                },
+                "size": 0.009,
+                "spread": 0.2
+            }
         ]
     },
     {
@@ -27,82 +194,79 @@
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },
             { "stage": "material_metal_finish", "base": "roll_ground", "name": "roll" },
-            { "stage": "material_corrosion", "base": "pitted_rust", "age": 4.0 },
+            { "stage": "material_corrosion", "base": "layered_rust", "age": 13, "system": { "shedding": { "age": 0 } } },
+            { "stage": "material_tarnish", "matter": { "base": "magnetite", "fresh": { "color": [0.219, 0.141, 0.116], "roughness": 0.84 } }, "thickness": 0.27, "size": 0.011, "spread": 1.13 },
             {
                 "stage": "material_paint",
                 "coats": [
-                    { "name": "first", "base": "enamel", "film": { "roughness": 0.63 }, "pigments": { "colorants": [{ "pigment": "yellow_ochre", "share": 0.25 }] }, "loss": { "age": 6.0 } },
                     {
-                        "name": "second",
+                        "name": "ochre",
                         "base": "enamel",
-                        "film": { "roughness": 0.57 },
-                        "pigments": {
-                            "colorants": [
-                                { "pigment": "phthalo_blue", "share": 0.128 },
-                                { "pigment": "titanium_white", "share": 0.05 }
-                            ]
-                        },
-                        "loss": { "fronts": { "seed": 65 }, "age": 3.5 }
-                    }
-                ]
-            }
-        ],
-        "weathered": [
-            { "stage": "material_weathering", "base": "wall_rain", "reach": 0.0 },
-            {
-                "stage": "material_paint",
-                "coats": [
+                        "pigments": { "colorants": [{ "name": "ochre", "pigment": { "color": [0.551, 0.426, 0.17], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025 },
+                        "film": { "thickness": 0.000036, "roughness": 0.79, "coats": 1 },
+                        "blisters": { "share": 0 },
+                        "loss": { "age": 0 }
+                    },
+                    {
+                        "name": "blue",
+                        "base": "enamel",
+                        "pigments": { "colorants": [{ "name": "blue", "pigment": { "color": [0.361, 0.484, 0.617], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025 },
+                        "film": { "thickness": 0.000047, "roughness": 0.79, "coats": 1 },
+                        "blisters": { "share": 0 },
+                        "loss": { "age": 0 }
+                    },
                     {
                         "name": "repaint",
                         "base": "enamel",
-                        "film": { "roughness": 0.6 },
-                        "pigments": {
-                            "colorants": [
-                                { "name": "titanium_white", "pigment": "titanium_white", "share": 0.15 },
-                                { "name": "yellow_ochre", "pigment": "yellow_ochre", "share": 0.008 }
-                            ]
-                        },
-                        "loss": { "fronts": { "preference": { "shade": -1.2, "runoff": 1.2 }, "seed": 71 }, "age": 2.0, "edge": 2.8 }
+                        "pigments": { "colorants": [{ "name": "repaint", "pigment": { "color": [0.541, 0.593, 0.59], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025 },
+                        "film": { "thickness": 0.000203, "roughness": 0.79, "coats": 1 },
+                        "blisters": { "share": 0 },
+                        "loss": { "age": 0 },
+                        "cracks": { "spacing": 2.3, "loss": 0.019, "curl": 0.76, "loosened": 39 }
                     }
-                ]
-            },
-            {
-                "stage": "material_abrasion",
-                "passes": [{ "base": "stripper", "tool": { "removal": 0.00027 } }],
-                "load": {
-                    "field": { "stage": "field_noise", "domain": { "wavelength": 0.16, "seed": { "seed": 78 } }, "octaves": { "detail": 3, "roughness": 0.5, "lacunarity": 2 } },
-                    "knots": [
-                        [0.08, 0],
-                        [0.36, 1]
-                    ],
-                    "blend": "linear"
-                }
-            },
-            {
-                "stage": "material_abrasion",
-                "passes": [{ "base": "stripper", "tool": { "removal": 0.00042 } }],
-                "load": {
-                    "field": { "stage": "field_noise", "domain": { "wavelength": 0.041, "seed": { "seed": 79 } }, "octaves": { "detail": 3, "roughness": 0.5, "lacunarity": 2 } },
-                    "knots": [
-                        [0.23, 0],
-                        [0.43, 1]
-                    ],
-                    "blend": "linear"
-                }
-            },
-            { "stage": "material_weathering", "base": "wall_rain" },
-            { "stage": "material_leaks", "base": "rust", "sources": { "sites": { "spacing": 0.0 } }, "age": 2.0 }
-        ]
+                ],
+                "loss": {
+                    "base": "underfilm_rust",
+                    "age": 12.5,
+                    "holding": 0.44,
+                    "fronts": { "sites": { "spacing": 0.26, "delay": 9, "speed": 0.022, "speed_spread": 0.64, "raggedness": 0.49, "generations": 3 }, "preference": { "cluster": 0.51, "clustering": 0.35 }, "wander": 0.006, "seed": 71 },
+                    "crazing": 0.014,
+                    "scatter": 0.005
+                },
+                "undercoat": 0.93
+            }
+        ],
+        "source": "Old ochre and blue enamels repainted in grey. Underfilm corrosion lifts the coats together, exposing the earlier colors where the edges retreat."
     },
     {
         "name": "peeling-metal-sheet",
         "reference": "Peeling Painted Metal Sheet, White And Rust_11110_Poliigon",
         "width": 2.5,
-        "source": "A heavy chalked enamel and its red primer roll back together over the remaining paint, with the film section and loss set in curled_enamel.",
+        "source": "A chalked maintenance coat rolls back over the older blue-grey ground on sheets meeting at a vertical joint.",
         "formed": [
+            { "stage": "material_units", "base": "sheets", "size": [1.24, 2.49], "joint": [0.01, 0.01], "depth": 0.004 },
             { "stage": "material_alloy", "base": "carbon_steel" },
             { "stage": "material_metal_finish", "base": "roll_ground" },
-            { "stage": "material_protective_paint", "base": "curled_enamel" }
+            {
+                "stage": "material_protective_paint",
+                "base": "curled_enamel",
+                "paint": {
+                    "coats": {
+                        "color": { "pigments": { "colorants": [{ "name": "chalk", "pigment": { "color": [0.47, 0.444, 0.408], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025 }, "cracks": { "spacing": 3.8, "loss": 0.028, "loosened": 29 }, "film": { "roughness": 0.76 }, "loss": { "crazing": 0.026 } },
+                        "primer": { "pigments": { "colorants": [{ "name": "zinc", "pigment": { "color": [0.31, 0.39, 0.41], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025 } }
+                    },
+                    "loss": { "age": 14.1, "holding": 3.3, "fronts": { "sites": { "speed": 0.019, "raggedness": 0.2 } } },
+                    "undercoat": 0.69
+                },
+                "system": {
+                    "bleed": 0.0006,
+                    "outer": {
+                        "lepidocrocite": { "matter": { "fresh": { "color": [0.32, 0.236, 0.165] }, "aged": { "color": [0.24, 0.18, 0.13] } } },
+                        "goethite": { "matter": { "fresh": { "color": [0.21, 0.17, 0.141] }, "aged": { "color": [0.165, 0.13, 0.105] } } },
+                        "black_rust": { "matter": { "aged": { "color": [0.147, 0.125, 0.104] } } }
+                    }
+                }
+            }
         ]
     },
     {
@@ -117,19 +281,13 @@
                 "base": "weathered_steel",
                 "paint": {
                     "coats": {
-                        "color": {
-                            "pigments": {
-                                "colorants": [
-                                    { "name": "titanium_white", "pigment": "titanium_white", "share": 0.03 },
-                                    { "name": "iron_oxide_yellow", "pigment": "iron_oxide_yellow", "share": 0.35 },
-                                    { "name": "phthalo_green", "pigment": "phthalo_green", "share": 0.004 }
-                                ]
-                            }
-                        }
+                        "color": { "pigments": { "colorants": [{ "name": "turquoise", "pigment": { "color": [0.039, 0.112, 0.097], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025 }, "film": { "roughness": 0.75 } },
+                        "primer": { "pigments": { "colorants": [{ "name": "oxide", "pigment": { "color": [0.073, 0.038, 0.022], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025 } }
                     },
-                    "loss": { "fronts": { "sites": { "spacing": 0.06, "delay": 26, "speed": 0.003, "generations": 4 }, "drift": [0, 0.008], "preference": { "clustering": 1.3, "cluster": 0.5 } }, "age": 9, "holding": 1.0 }
+                    "loss": { "fronts": { "sites": { "spacing": 0.019, "delay": 29, "speed": 0.00146, "generations": 4, "speed_spread": 0.8 }, "drift": [0, 0.0056], "preference": { "clustering": 0.35, "cluster": 0.12 }, "wander": 0.0018 }, "age": 7.25, "holding": 1.8, "crazing": 0.021 }
                 },
-                "leaks": { "run": { "length": 0.12 } }
+                "leaks": { "run": { "length": 0.12 }, "thickness": 0.0000021 },
+                "system": { "bleed": 0.000139, "outer": { "lepidocrocite": { "matter": { "fresh": { "color": [0.095, 0.046, 0.018] }, "aged": { "color": [0.056, 0.031, 0.014] } } }, "goethite": { "matter": { "fresh": { "color": [0.08, 0.04, 0.02] }, "aged": { "color": [0.047, 0.028, 0.015] } } } } }
             }
         ]
     },
@@ -138,34 +296,22 @@
         "reference": "Rusted Paint 5_Textures",
         "width": 2.7,
         "formed": [
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_metal_finish", "base": "roll_ground" },
             { "stage": "material_units", "base": "sheets", "size": [1.65, 2.55], "lap": [0.0011, 0.0007] },
             { "stage": "material_profile", "base": "flat_plate", "pitch": 1.65, "gauge": 0.0018, "canning": 0.002, "buckle": 1.4 },
             { "stage": "material_stamping", "base": "washers", "shapes": { "rows": { "base": "pan_rows", "spacing": [0.45, 1.65], "margin": [0.225, 1.6335], "stray": 0.002 }, "extent": [0.022, 0.022] }, "gauge": 0.0019 },
             { "stage": "material_stamping", "base": "hex_heads", "shapes": { "rows": { "base": "pan_rows", "spacing": [0.45, 1.65], "margin": [0.225, 1.6335], "stray": 0.002 }, "extent": [0.0117, 0.0117] }, "gauge": 0.005 },
-            { "stage": "material_alloy", "base": "carbon_steel" },
-            { "stage": "material_metal_finish", "base": "roll_ground" }
-        ],
-        "weathered": [
-            { "stage": "material_weathering", "base": "wall_rain", "reach": 0.0 },
             {
                 "stage": "material_protective_paint",
-                "base": "scored_enamel",
+                "base": "weathered_steel",
                 "paint": {
-                    "coats": {
-                        "color": {
-                            "pigments": {
-                                "colorants": [
-                                    { "name": "titanium_white", "pigment": "titanium_white", "share": 0.14 },
-                                    { "name": "yellow_ochre", "pigment": "yellow_ochre", "share": 0.0488 },
-                                    { "name": "ivory_black", "pigment": "ivory_black", "share": 0.0219 }
-                                ]
-                            }
-                        }
-                    }
-                }
-            },
-            { "stage": "material_weathering", "base": "wall_rain", "reach": 0.065, "weather": { "storm": { "storms": 1.0 } } },
-            { "stage": "material_leaks", "base": "rust", "sources": { "sites": { "spacing": 0.0 } }, "age": 6.0, "thickness": 9e-6 }
+                    "coats": { "color": { "pigments": { "colorants": [{ "name": "sand", "pigment": { "color": [0.347, 0.273, 0.204], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025 }, "film": { "roughness": 0.77 } } },
+                    "loss": { "age": 8, "fronts": { "sites": { "spacing": 0.047, "delay": 27, "speed": 0.0013, "speed_spread": 0.9 }, "drift": [0, 0.004], "preference": { "clustering": 0.65, "cluster": 0.42 }, "wander": 0.0016 } }
+                },
+                "system": { "bleed": 0.00015, "outer": { "lepidocrocite": { "matter": { "fresh": { "color": [0.095, 0.046, 0.018] }, "aged": { "color": [0.056, 0.031, 0.014] } } }, "goethite": { "matter": { "fresh": { "color": [0.08, 0.04, 0.02] }, "aged": { "color": [0.047, 0.028, 0.015] } } } } },
+                "leaks": { "thickness": 0.0000018, "matter": { "fresh": { "color": [0.176, 0.061, 0.028] }, "aged": { "color": [0.091, 0.037, 0.022] }, "turning": 1.8 } }
+            }
         ]
     },
     {
@@ -173,11 +319,11 @@
         "reference": "Corten Weathering Steel Panel, Rust Orange_12544_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_units", "base": "sheets", "size": [1.242, 2.49], "joint": [0.008, 0.01], "depth": 0.014 },
+            { "stage": "material_units", "base": "sheets", "size": [1.242, 2.49], "joint": [0.008, 0.01], "depth": 0.006 },
             { "stage": "material_profile", "base": "flat_plate", "pitch": 1.25 },
             { "stage": "material_alloy", "base": "carbon_steel" },
             { "stage": "material_metal_finish", "base": "roll_ground", "name": "roll" },
-            { "stage": "material_corrosion", "base": "weathering_steel_10_years" }
+            { "stage": "material_corrosion", "base": "weathering_steel_10_years", "system": { "crust": { "relief": 0.12, "crumble": 0.14, "crystal": 0.002 } } }
         ]
     },
     {
@@ -187,7 +333,16 @@
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },
             { "stage": "material_metal_finish", "base": "roll_ground", "name": "roll" },
-            { "stage": "material_corrosion", "base": "layered_rust" }
+            {
+                "stage": "material_corrosion",
+                "base": "layered_rust",
+                "age": 12,
+                "system": {
+                    "shedding": { "age": 0 },
+                    "outer": { "goethite": { "matter": { "aged": { "color": [0.172, 0.103, 0.064] }, "dried": { "color": [0.111, 0.068, 0.045] }, "sealing": 80 } }, "black_rust": { "matter": { "aged": { "color": [0.06, 0.05, 0.046] } } }, "lepidocrocite": { "lasting": 6 } },
+                    "crust": { "relief": 0.044, "crumble": 0.09, "crystal": 0.0016 }
+                }
+            }
         ]
     },
     {
@@ -197,7 +352,12 @@
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },
             { "stage": "material_metal_finish", "base": "roll_ground", "name": "roll" },
-            { "stage": "material_corrosion", "base": "layered_rust", "age": 40, "system": { "crust": { "crystal": 0.003, "crumble": 0.12 }, "shedding": { "age": 0 }, "outer": { "goethite": { "matter": { "sealing": 30 } } } } }
+            {
+                "stage": "material_corrosion",
+                "base": "layered_rust",
+                "age": 40,
+                "system": { "crust": { "crystal": 0.0011, "crumble": 0.032, "relief": 0.01, "variation": 0.54 }, "shedding": { "age": 0 }, "outer": { "goethite": { "matter": { "sealing": 30 } }, "black_rust": { "share": 0.65, "matter": { "aged": { "color": [0.047, 0.026, 0.017] } } } } }
+            }
         ]
     },
     {
@@ -207,18 +367,39 @@
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },
             { "stage": "material_metal_finish", "base": "roll_ground", "name": "roll" },
-            { "stage": "material_corrosion", "base": "pitted_rust" }
+            {
+                "stage": "material_corrosion",
+                "base": "weathering_steel_10_years",
+                "age": 4,
+                "system": { "pitting": { "sites": { "spacing": 0.009, "delay": 0.4, "speed": 0.003, "speed_spread": 0.6, "raggedness": 0.34, "generations": 2 }, "depth": 0.21, "rim": 0.17, "width": 0.4, "largest": 0.0021, "cleared": 0.9 }, "crust": { "variation": 0.78, "relief": 0.13 } }
+            }
         ]
     },
     {
         "name": "diamond-plate-rusted",
         "reference": "Rusted Diamond Plate Metal_9353_Poliigon",
-        "width": 0.3,
+        "width": 0.762,
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },
             { "stage": "material_metal_finish", "base": "roll_ground", "name": "roll" },
-            { "stage": "material_stamping", "base": "diamond", "worn": 0.0002 },
-            { "stage": "material_corrosion", "base": "layered_rust", "age": 30, "system": { "outer": { "goethite": { "matter": { "sealing": 15 } } } } }
+            { "stage": "material_stamping", "base": "diamond", "worn": 0.0002, "shapes": { "raggedness": 0.000155 }, "gauge": 0.00183 },
+            { "stage": "material_corrosion", "base": "layered_rust", "age": 30, "system": { "outer": { "goethite": { "matter": { "sealing": 8 } }, "black_rust": { "share": 0.96, "matter": { "aged": { "color": [0.058, 0.031, 0.022] } } } }, "shedding": { "age": 0 }, "crust": { "variation": 1.8 } } },
+            {
+                "stage": "material_tarnish",
+                "matter": { "base": "magnetite", "fresh": { "color": [0.011, 0.009, 0.008], "roughness": 0.74 } },
+                "thickness": {
+                    "field": { "stage": "material_reading", "property": "height" },
+                    "knots": [
+                        [-0.001, 0.68],
+                        [0.0001, 0.49],
+                        [0.00076, 0.041],
+                        [0.00165, 0.19]
+                    ],
+                    "blend": "smooth"
+                },
+                "size": 0.012,
+                "spread": 0.69
+            }
         ]
     },
     {
@@ -226,20 +407,44 @@
         "reference": "Metal Grate Rusty_Poly Haven",
         "width": 0.5,
         "formed": [
-            { "stage": "material_stamping", "base": "tread_grate" },
             { "stage": "material_alloy", "base": "carbon_steel" },
             { "stage": "material_metal_finish", "base": "roll_ground", "name": "roll" },
-            { "stage": "material_corrosion", "base": "pitted_rust" }
+            { "stage": "material_stamping", "base": "tread_grate", "shapes": { "rows": { "spacing": [0.03571, 0.04167] }, "extent": [0.033, 0.0098] }, "gauge": 0.0035, "section": { "corners": [{ "place": -0.64, "height": 1, "radius": 0.44 }, { "radius": 0.38 }] } },
+            { "stage": "material_corrosion", "base": "layered_rust", "age": 6, "system": { "attack": { "sites": { "spacing": 0.01 } }, "shedding": { "age": 0 }, "crust": { "variation": 0.5 } } },
+            {
+                "stage": "material_tarnish",
+                "matter": { "base": "magnetite", "fresh": { "color": [0.333, 0.129, 0.041], "roughness": 0.69 } },
+                "thickness": {
+                    "field": { "stage": "material_reading", "property": "height" },
+                    "knots": [
+                        [-0.0005, 0.6],
+                        [0.00037, 0.55],
+                        [0.0026, 0.051]
+                    ],
+                    "blend": "smooth"
+                },
+                "size": 0.0045,
+                "spread": 0.46
+            }
         ]
     },
     {
         "name": "polyhaven-green-metal-rust",
         "reference": "Green Metal Rust_Poly Haven",
-        "width": 1.0,
+        "width": 1,
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },
             { "stage": "material_metal_finish", "base": "roll_ground" },
-            { "stage": "material_protective_paint", "base": "weathered_steel" }
+            {
+                "stage": "material_protective_paint",
+                "base": "weathered_steel",
+                "paint": {
+                    "coats": { "color": { "pigments": { "colorants": [{ "name": "green", "pigment": { "color": [0.047, 0.077, 0.03], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025 }, "blisters": { "share": 0.002, "radius": 0.0015, "rise": 0.00045 } } },
+                    "loss": { "age": 3.8, "holding": 2, "crazing": 0, "fronts": { "sites": { "speed": 0.0014, "delay": 19, "spacing": 0.18, "generations": 2, "speed_spread": 0.8 } } }
+                },
+                "leaks": { "thickness": 0.000001 },
+                "system": { "bleed": 0.0008 }
+            }
         ]
     },
     {
@@ -249,7 +454,7 @@
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },
             { "stage": "material_metal_finish", "base": "roll_ground", "name": "roll" },
-            { "stage": "material_corrosion", "base": "pitted_rust" }
+            { "stage": "material_corrosion", "base": "layered_rust", "age": 19, "system": { "crust": { "variation": 0.8, "patch": 0.04, "crystal": 0.002 }, "outer": { "goethite": { "matter": { "aged": { "color": [0.115, 0.028, 0.011] }, "dried": { "color": [0.084, 0.021, 0.007] } } } }, "shedding": { "age": 4 } } }
         ]
     },
     {
@@ -259,7 +464,20 @@
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },
             { "stage": "material_metal_finish", "base": "roll_ground", "name": "roll" },
-            { "stage": "material_corrosion", "base": "weathering_steel_10_years" }
+            {
+                "stage": "material_corrosion",
+                "base": "layered_rust",
+                "age": {
+                    "field": { "stage": "field_noise", "wavelength": [0.72, 0.51, 0], "seed": 46, "octaves": { "detail": 4, "roughness": 0.65, "lacunarity": 2 } },
+                    "knots": [
+                        [-1.6, 2],
+                        [0, 9],
+                        [1.6, 29]
+                    ],
+                    "blend": "linear"
+                },
+                "system": { "crust": { "variation": 1.65, "patch": 0.4, "relief": 0.16, "crystal": 0.0035 }, "shedding": { "age": 0 } }
+            }
         ]
     }
 ]
