@@ -24,7 +24,7 @@ struct Neighbors {
 
 inline auto placed_average(const metal::texture2d<float, metal::access::read> image, const uint2 position, const uint2 extent) -> float4 {
     const float2 scale = float2(texture_extent(image)) / float2(extent);
-    return area_average(image, (float2(position) + 0.5F) * scale, metal::max(scale, 1.0F));
+    return area_average(image, shading::sample_position(position) * scale, metal::max(scale, 1.0F));
 }
 
 }
@@ -47,7 +47,7 @@ inline auto placed_average(const metal::texture2d<float, metal::access::read> im
 
     const auto lit = [&] {
         const float4 stored = placed_average(scene, position, extent);
-        const float opened = capture.flicker.start + imaging_shutter_delay(capture.exposure.shutter, (float2(sensel) + 0.5F) / float2(capture.whole.x, capture.whole.y));
+        const float opened = capture.flicker.start + imaging_shutter_delay(capture.exposure.shutter, shading::sample_position(sensel) / float2(capture.whole.x, capture.whole.y));
         const float3 change = float3(capture.flicker.depth) * (sensor_flicker_share(capture.flicker, opened, seconds) - 1.0F);
         const float3 steady = metal::is_null_texture(lamp) ? stored.rgb * (1.0F + change) : stored.rgb + change * placed_average(lamp, position, extent).rgb;
         const float3 smeared = metal::is_null_texture(columns) ? steady : steady + sensor.smear * columns.read(uint2(position.x * columns.get_width() / extent.x, 0U)).rgb;
