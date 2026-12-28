@@ -1,4 +1,5 @@
 using CsCheck;
+using Rasm.RhinoCommon.Modeling;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Rhino;
 using Xunit;

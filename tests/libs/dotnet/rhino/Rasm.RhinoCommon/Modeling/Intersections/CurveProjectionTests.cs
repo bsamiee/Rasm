@@ -1,4 +1,5 @@
 using CsCheck;
+using Rasm.RhinoCommon.Modeling;
 using Rasm.RhinoCommon.Modeling.Intersections;
 using Rhino;
 using Xunit;
