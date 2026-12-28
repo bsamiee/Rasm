@@ -198,14 +198,12 @@ let exported: [(target: Target, suite: Suite?)] = [
                 "Concurrency", "Containers", "Denoising", "Encoding", "SchedulingLayout", "ShadingLayout", "Algorithms", "AsyncAlgorithms", "CasePaths", "DequeModule", "HashTreeCollections",
                 "MemberwiseInit", "OrderedCollections", "Tagged"
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["InterfaceDigestPlugin", "MetalShaderPlugin"]),
-        Suite(
-            ["Concurrency", "ImagingLayout", "VectorLayout", "PropertyBased", "Tagged"],
-            metal: ["Concurrency", "Encoding", "ImagingLayout", "ShadingLayout", "AsyncAlgorithms", "Tagged"])
+        Suite(["Concurrency", "ShadingLayout", "Tagged"], metal: ["Concurrency", "SchedulingLayout", "ShadingLayout", "AsyncAlgorithms"])
     ),
     (
         library(
-            "Vector", "libs/swift/graphics/Vector", ["Concurrency", "Imaging", "Rendering", "ShadingLayout", "VectorLayout", "Algorithms", "MemberwiseInit"], swift: resourceSwiftSettings,
-            plugins: ["MetalShaderPlugin"]), Suite(["VectorLayout"], metal: ["Rendering", "VectorLayout"])
+            "Vector", "libs/swift/graphics/Vector", ["Concurrency", "Imaging", "Rendering", "SchedulingLayout", "ShadingLayout", "VectorLayout", "Algorithms", "MemberwiseInit"],
+            swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]), Suite(["Rendering", "VectorLayout"], metal: ["Rendering", "VectorLayout"])
     ),
 
     // --- [HID]
@@ -412,7 +410,7 @@ let layouts: [Target] = [
             "analysis/stripes.metal", "analysis/structure_tensor.metal", "analysis/tones.metal", "camera/bloom.metal", "camera/defocus.metal", "camera/exposure.json", "camera/flares.json",
             "camera/flares.metal", "camera/glare.metal", "camera/lens.metal", "camera/motion_blur.metal", "camera/point_spread.metal", "camera/sensors.json", "camera/sensors.metal",
             "camera/vignetting.metal", "color/blue_noise.metal", "color/chroma_subsampling.metal", "color/dither.metal", "color/gain_maps.metal", "color/layers.metal", "color/matching.metal",
-            "color/program.metal", "depth/reprojection.metal", "film/burn.json", "film/burn.metal", "film/damage.json", "film/damage.metal", "film/emulsions.json", "film/emulsions.metal",
+            "color/program.metal", "film/burn.json", "film/burn.metal", "film/damage.json", "film/damage.metal", "film/emulsions.json", "film/emulsions.metal",
             "film/frame.json", "film/grain.metal", "film/light_leaks.json", "film/light_leaks.metal", "film/stocks.json", "filters/antialiasing.metal", "filters/blur.metal",
             "filters/convolution.metal", "filters/debanding.metal", "filters/deconvolution.metal", "filters/distance_transform.metal", "filters/downsampling.metal", "filters/edges.metal",
             "filters/guided.metal", "filters/local_tone.metal", "filters/morphology.metal", "filters/neural_network.metal", "filters/repair.metal", "filters/restoration.metal",
@@ -422,7 +420,7 @@ let layouts: [Target] = [
             "print/impressions.metal", "print/inks.metal", "print/paper.json", "print/paper.metal", "print/plates.metal", "print/proof.json", "print/separations.metal", "print/tearing.json",
             "procedural/atmosphere.metal", "procedural/embers.metal", "procedural/fields.metal", "procedural/normals.metal", "procedural/particles.metal", "procedural/patterns.metal",
             "procedural/relief.metal", "procedural/shapes.metal", "relief/erosion.metal", "relief/heights.metal", "relief/outlines.metal", "relief/regions.metal", "relief/sky_view.metal",
-            "relief/transport.metal", "relighting.metal", "video/codecs.metal", "video/displays.metal", "video/glitch.metal", "video/jpeg.metal", "video/signals.metal", "video/tapes.metal",
+            "relief/transport.metal", "relighting.metal", "video/codecs.json", "video/codecs.metal", "video/displays.json", "video/displays.metal", "video/glitch.metal", "video/signals.json", "video/signals.metal",
             "warping/coordinate_maps.metal", "warping/pixel_sort.metal", "warping/resampling.metal", "warping/strokes.metal"
         ],
         sources: [
@@ -432,7 +430,7 @@ let layouts: [Target] = [
             "film/burn.cpp", "film/photograph.cpp", "filters/blur.cpp", "filters/convolution.cpp", "filters/deconvolution.cpp", "filters/distance_transform.cpp", "filters/guided.cpp",
             "filters/local_tone.cpp", "filters/repair.cpp", "filters/restoration.cpp", "masks/foreground.cpp", "masks/selection.cpp", "masks/sky_segmentation.cpp", "painting/glyphs.cpp",
             "painting/kuwahara.cpp", "painting/mosaics.cpp", "painting/paint.cpp", "painting/stippling.cpp", "print/copying.cpp", "print/proof.cpp", "relief/erosion.cpp", "relief/measurement.cpp",
-            "relief/padding.cpp", "relighting.cpp", "video/codecs.cpp", "video/frames.cpp", "video/glitch.cpp", "video/jpeg.cpp", "video/paths.cpp", "warping/meshes.cpp", "warping/pixel_sort.cpp",
+            "relief/padding.cpp", "relighting.cpp", "video/codecs.cpp", "video/glitch.cpp", "video/playback.cpp", "warping/meshes.cpp", "warping/pixel_sort.cpp",
             "warping/resampling.cpp", "warping/strokes.cpp"
         ], publicHeadersPath: ".", cSettings: cSettings + [.unsafeFlags([nativeInclude])],
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),

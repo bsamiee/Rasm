@@ -13,7 +13,7 @@
 #include <string_view>
 #include <vector>
 
-#include "graphics/imaging/depth/surface.hpp"
+#include "graphics/imaging/surface.hpp"
 #include "metal/image.hpp"
 #include "metal/operation.hpp"
 

@@ -3,5 +3,6 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
+MATERIAL_STAGE(material_adjustment);
 MATERIAL_STAGE(material_mixture);
 MATERIAL_STAGE(material_layer);

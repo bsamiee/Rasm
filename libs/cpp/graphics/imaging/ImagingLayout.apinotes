@@ -41,11 +41,7 @@ Tags:
     - { Name: Video_color_system, EnumKind: CFClosedEnum }
     - { Name: Video_wiring, EnumKind: CFClosedEnum }
     - { Name: Video_scan_mode, EnumKind: CFClosedEnum }
-    - { Name: Video_role, EnumKind: CFClosedEnum }
-    - { Name: Video_pair, EnumKind: CFClosedEnum }
     - { Name: Video_drive, EnumKind: CFClosedEnum }
-    - { Name: Display_role, EnumKind: CFClosedEnum }
-    - { Name: Display_pair, EnumKind: CFClosedEnum }
     - { Name: Coordinate_map_code, EnumKind: CFClosedEnum }
     - { Name: Displacement_code, EnumKind: CFClosedEnum }
     - { Name: Glyph_coloring_code, EnumKind: CFClosedEnum }
@@ -62,7 +58,6 @@ Tags:
 Enumerators:
     - { Name: sky_profile_threads, SwiftName: Sky_profile.threadCount }
     - { Name: sky_coarse_stride, SwiftName: Sky_profile.coarseStride }
-    - { Name: sort_row_texels, SwiftName: Spans_parameters.rowLimit }
     - { Name: sort_view_run, SwiftName: Spans_parameters.viewRun }
     - { Name: sort_walk_taps, SwiftName: Spans_parameters.walkTaps }
     - { Name: hue_curve_kind_code_hue_hue, SwiftName: hueVsHue }
@@ -279,15 +274,15 @@ Globals:
     - { Name: display_glass_tinted, SwiftName: Display_glass.tinted }
     - { Name: display_glass_clear, SwiftName: Display_glass.clear }
     - { Name: display_glass_etched, SwiftName: Display_glass.etched }
-    - { Name: display_tube_pvm_20m4u, SwiftName: Display_tube.pvm20m4u }
-    - { Name: display_tube_gdm_fw900, SwiftName: Display_tube.gdmFw900 }
-    - { Name: display_tube_1084s, SwiftName: Display_tube.commodore1084s }
-    - { Name: display_tube_ibm_5153, SwiftName: Display_tube.ibm5153 }
-    - { Name: display_tube_television_27_inch, SwiftName: Display_tube.television27Inch }
-    - { Name: display_tube_delta_gun, SwiftName: Display_tube.deltaGun }
-    - { Name: display_tube_macintosh, SwiftName: Display_tube.macintosh }
-    - { Name: display_tube_ibm_5151, SwiftName: Display_tube.ibm5151 }
-    - { Name: display_tube_amber_terminal, SwiftName: Display_tube.amberTerminal }
+    - { Name: display_tube_pvm_20m4u, SwiftName: imaging_display.pvm20m4u }
+    - { Name: display_tube_gdm_fw900, SwiftName: imaging_display.gdmFw900 }
+    - { Name: display_tube_1084s, SwiftName: imaging_display.commodore1084s }
+    - { Name: display_tube_ibm_5153, SwiftName: imaging_display.ibm5153 }
+    - { Name: display_tube_television_27_inch, SwiftName: imaging_display.television27Inch }
+    - { Name: display_tube_delta_gun, SwiftName: imaging_display.deltaGun }
+    - { Name: display_tube_macintosh, SwiftName: imaging_display.macintosh }
+    - { Name: display_tube_ibm_5151, SwiftName: imaging_display.ibm5151 }
+    - { Name: display_tube_amber_terminal, SwiftName: imaging_display.amberTerminal }
     - { Name: display_layout_stripe, SwiftName: Display_layout.stripe }
     - { Name: display_layout_light_emitting_diodes, SwiftName: Display_layout.lightEmittingDiodes }
     - { Name: display_layout_dots, SwiftName: Display_layout.dots }
@@ -297,15 +292,15 @@ Globals:
     - { Name: display_layout_fourteen_segments, SwiftName: Display_layout.fourteenSegments }
     - { Name: display_glass_cover, SwiftName: Display_glass.cover }
     - { Name: display_glass_matte, SwiftName: Display_glass.matte }
-    - { Name: display_panel_desktop_lcd, SwiftName: Display_panel.desktopLcd }
-    - { Name: display_panel_iphone_4, SwiftName: Display_panel.iphone4 }
-    - { Name: display_panel_pixel_2, SwiftName: Display_panel.pixel2 }
-    - { Name: display_panel_light_wall, SwiftName: Display_panel.lightWall }
-    - { Name: display_panel_digits_red, SwiftName: Display_panel.digitsRed }
-    - { Name: display_panel_fluorescent, SwiftName: Display_panel.fluorescent }
-    - { Name: display_panel_game_boy, SwiftName: Display_panel.gameBoy }
-    - { Name: display_panel_calculator, SwiftName: Display_panel.calculator }
-    - { Name: display_panel_carta, SwiftName: Display_panel.carta }
+    - { Name: display_panel_desktop_lcd, SwiftName: imaging_display.desktopLcd }
+    - { Name: display_panel_iphone_4, SwiftName: imaging_display.iphone4 }
+    - { Name: display_panel_pixel_2, SwiftName: imaging_display.pixel2 }
+    - { Name: display_panel_light_wall, SwiftName: imaging_display.lightWall }
+    - { Name: display_panel_digits_red, SwiftName: imaging_display.digitsRed }
+    - { Name: display_panel_fluorescent, SwiftName: imaging_display.fluorescent }
+    - { Name: display_panel_game_boy, SwiftName: imaging_display.gameBoy }
+    - { Name: display_panel_calculator, SwiftName: imaging_display.calculator }
+    - { Name: display_panel_carta, SwiftName: imaging_display.carta }
     - { Name: video_raster_525, SwiftName: Video_raster.lines525 }
     - { Name: video_raster_262, SwiftName: Video_raster.lines262 }
     - { Name: video_raster_625, SwiftName: Video_raster.lines625 }
@@ -368,10 +363,10 @@ Globals:
     - { Name: video_path_feedback, SwiftName: Video_path.feedback }
     - { Name: display_layout_ribs, SwiftName: Display_layout.ribs }
     - { Name: display_layout_mirrors, SwiftName: Display_layout.mirrors }
-    - { Name: display_panel_television_lcd, SwiftName: Display_panel.televisionLcd }
-    - { Name: display_panel_plasma, SwiftName: Display_panel.plasma }
-    - { Name: display_panel_projector_mirrors, SwiftName: Display_panel.projectorMirrors }
-    - { Name: display_panel_projector_crystals, SwiftName: Display_panel.projectorCrystals }
+    - { Name: display_panel_television_lcd, SwiftName: imaging_display.televisionLcd }
+    - { Name: display_panel_plasma, SwiftName: imaging_display.plasma }
+    - { Name: display_panel_projector_mirrors, SwiftName: imaging_display.projectorMirrors }
+    - { Name: display_panel_projector_crystals, SwiftName: imaging_display.projectorCrystals }
 Functions:
     - { Name: film_frame_index, SwiftName: 'Film_gauge.index(self:at:)' }
     - { Name: film_frame_shown, SwiftName: 'Film_gauge.frame(self:width:height:at:)' }

@@ -445,7 +445,10 @@ Metal suites build and run on Apple silicon, one case on the GPU at a time:
 - Cases run under API and shader validation. Tag a case `[native]` where validation changes what it measures or takes minutes
 - Cases tagged `[ends]` run before every other case of their suite, which wait for them to pass. Use one where a shader can run without end
 - `target_metallib` writes `<target>.metallib` under `CMAKE_RUNTIME_OUTPUT_DIRECTORY`. A `LISTING` function receives the output path, both digests and the published `INTERFACE` sources
-- `libs/cpp/graphics/shading/listing/` lists the records of a package from its headers and the JSON beside them: controls, limits, units, presets, chains and C interface. `package_listing` runs it, and `listing.sh <output> <include root> <package> [<package it draws from>...]` needs only `clang` and `jq`
+- `libs/cpp/graphics/shading/listing/` lists the records of a package from its headers and the JSON beside them: controls, limits, units, presets, chains and C interface. `package_listing` runs it, and `listing.sh <output> <include root> <package>[:<package>...] [<package it draws from>...]` needs only `clang` and `jq`
+- `target_listing(<target> PACKAGES <targets>... EXPORTS <prefixes>...)` writes `<target>.json` beside a library, with the records of its packages and its C interface
+- `target_presets(<target> <folder>...)` gives C and C++ the looks a folder states in JSON as constants, included as `<folder>/presets.h` and named `<record>_<look>`
+- Other hosts read a look by its name from the listing
 - A package adds facts of its own through a `listing.jq` beside its headers, as materials do for stages and channels
 - Presets, checkouts and `nx check` share each compiled shader through one store keyed by the content of every file read and the flags
 - Compiles and clangd take one of `cores / 2` places every run on the machine shares, and two runs asking for one shader share its compile

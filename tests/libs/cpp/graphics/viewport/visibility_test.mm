@@ -16,7 +16,7 @@
 #include <ranges>
 #include <span>
 
-#include "graphics/imaging/depth/surface.hpp"
+#include "graphics/imaging/surface.hpp"
 #include "metal/image.hpp"
 #include "metal/operation.hpp"
 #include "testing/tolerance.hpp"

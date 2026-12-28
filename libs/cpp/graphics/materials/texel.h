@@ -16,7 +16,6 @@
 #define TRANSFORM(transform)
 #define EXCHANGE(first, last)
 #define EXCHANGED
-#define STORED(member)
 #else
 #define COLORED ANNOTATED("colored", 1)
 #define SOURCES(...) ANNOTATED("sources", __VA_ARGS__)
@@ -24,22 +23,131 @@
 #define EXCHANGE(first, last) ANNOTATED("exchange", first, last)
 #define EXCHANGED ANNOTATED("exchanged", 1)
 #define CHANNEL(source, lanes) ANNOTATED("channel", source, lanes)
-#define STORED(member) CHANNEL(__builtin_offsetof(material_texel, member) / sizeof(float), sizeof(((material_texel*)nullptr)->member) / sizeof(uint32_t))
 #endif
 
-#define COLOR_SOURCES material_property_base, material_property_conductor, material_property_conductor_weight, material_property_geometry_opacity
-#define GEOMETRY_NORMAL_SOURCES material_property_slope
-#define GEOMETRY_COAT_NORMAL_SOURCES material_property_coat_slope
-#define RESOLVED_ROUGHNESS_SOURCES material_property_specular_roughness, material_property_slope_variance
-#define COAT_RESOLVED_ROUGHNESS_SOURCES material_property_coat_roughness, material_property_coat_slope_variance
-#define HAZE_RESOLVED_ROUGHNESS_SOURCES material_property_haze_roughness, material_property_slope_variance
-#define DIRECTION_SOURCES material_property_specular_roughness, material_property_anisotropy, material_property_slope_variance, material_property_slope_covariance
-#define COAT_DIRECTION_SOURCES material_property_coat_roughness, material_property_coat_anisotropy, material_property_coat_slope_variance, material_property_coat_slope_covariance
-#define HAZE_DIRECTION_SOURCES material_property_haze_roughness, material_property_haze_anisotropy, material_property_slope_variance, material_property_slope_covariance
-#define JOINED_ROUGHNESS_SOURCES material_property_specular_roughness, material_property_haze_roughness, material_property_haze, material_property_slope_variance
-#define JOINED_DIRECTION_SOURCES \
-    material_property_specular_roughness, material_property_anisotropy, material_property_haze_roughness, material_property_haze_anisotropy, material_property_haze, material_property_slope_variance, \
-        material_property_slope_covariance
+#define UNBOUNDED __FLT_MAX__
+
+#define MATERIAL_SURFACE(SURFACE) \
+    SURFACE(base, 0U, 4, base, COLORED EXCHANGE("base_color", "base_weight") PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color light leaves the body with, linear Rec.709, and its weight")) \
+    SURFACE(conductor, 4U, 4, conductor, COLORED PARAMETER(parameter_unit_one, 0.0F, 1.1F, "Reflectance of the metal at normal incidence, linear Rec.709, where gold and copper pass 1 in red, and its share of the surface")) \
+    SURFACE(base_metalness, 7U, 1, conductor, EXCHANGED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the surface that is metal")) \
+    SURFACE(edge_tint, 8U, 3, edge, COLORED PARAMETER(parameter_unit_one, 0.0F, 1.1F, "Tint of the metal at 82 degrees, linear Rec.709")) \
+    SURFACE(base_diffuse_roughness, 11U, 1, diffuse_roughness, EXCHANGED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Flattening of the diffuse falloff")) \
+    SURFACE(specular, 12U, 4, specular, COLORED EXCHANGE("specular_color", "specular_weight") PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Tint of the dielectric highlight, linear Rec.709, and its weight")) \
+    SURFACE(specular_roughness, 16U, 1, roughness, EXCHANGED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Perceptual roughness of the highlight, stating all relief finer than 0.1 mm, without the coarser relief a texel hides")) \
+    SURFACE(specular_ior, 17U, 1, ior, EXCHANGED PARAMETER(parameter_unit_one, 1.0F, 5.0F, "Refractive index of the body")) \
+    SURFACE(anisotropy, 18U, 2, anisotropy, TRANSFORM(moment) PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Moment of the slopes, its length the strength and half its angle the direction, y down")) \
+    SURFACE(haze_roughness, 20U, 1, haze_roughness, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Perceptual roughness of the second highlight")) \
+    SURFACE(retroreflection, 21U, 1, retroreflection, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the highlight sent back to the light")) \
+    SURFACE(haze_anisotropy, 22U, 2, haze_anisotropy, TRANSFORM(moment) PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Moment of the slopes of the second highlight, its length the strength and half its angle the direction, y down")) \
+    SURFACE(transmission, 24U, 4, transmission, COLORED EXCHANGE("transmission_color", "transmission_weight") PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color of light through the clear body at transmission_depth, linear Rec.709, and its weight")) \
+    SURFACE(scattering, 28U, 3, scattering, COLORED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Cloudiness of the clear body, linear Rec.709")) \
+    SURFACE(transmission_scatter_anisotropy, 31U, 1, scattering, EXCHANGED PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction the clear body scatters light in, from backward to forward")) \
+    SURFACE(transmission_depth, 32U, 1, transmission_depth, EXCHANGED PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth at which the clear body reaches its color")) \
+    SURFACE(dispersion, 33U, 1, dispersion, PARAMETER(parameter_unit_one, 0.0F, 0.2F, "Reciprocal of the Abbe number, the spread of the refractive index between wavelengths")) \
+    SURFACE(thickness, 34U, 1, thickness, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth of the body behind the surface, 0 for a deep one")) \
+    SURFACE(geometry_thin_walled, 35U, 1, thin_wall, EXCHANGED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "1 for a sheet seen from both sides")) \
+    SURFACE(subsurface, 36U, 4, subsurface, COLORED EXCHANGE("subsurface_color", "subsurface_weight") PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color of light leaving beside where it entered, linear Rec.709, and its weight")) \
+    SURFACE(subsurface_radius, 40U, 3, subsurface_radius, EXCHANGE("subsurface_radius_scale", "") PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Mean free path for each band")) \
+    SURFACE(subsurface_scatter_anisotropy, 43U, 1, subsurface_radius, EXCHANGED PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction the body scatters light in, from backward to forward")) \
+    SURFACE(coat, 44U, 4, coat, COLORED EXCHANGE("coat_color", "coat_weight") PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color of the coat, linear Rec.709, and the share it covers")) \
+    SURFACE(coat_roughness, 48U, 1, coat_roughness, EXCHANGED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Perceptual roughness of the coat")) \
+    SURFACE(coat_ior, 49U, 1, coat_ior, EXCHANGED PARAMETER(parameter_unit_one, 1.0F, 5.0F, "Refractive index of the coat")) \
+    SURFACE(coat_anisotropy, 50U, 2, coat_anisotropy, TRANSFORM(moment) PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Moment of the slopes of the coat, its length the strength and half its angle the direction, y down")) \
+    SURFACE(coat_darkening, 52U, 1, coat_darkening, EXCHANGED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light the coat traps over the body")) \
+    SURFACE(coat_thickness, 53U, 1, coat_thickness, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth of the coat that sets its color")) \
+    SURFACE(fuzz_roughness, 54U, 1, fuzz_roughness, EXCHANGED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of the fibers or dust")) \
+    SURFACE(geometry_opacity, 55U, 1, opacity, EXCHANGED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the texel matter covers")) \
+    SURFACE(fuzz, 56U, 4, fuzz, COLORED EXCHANGE("fuzz_color", "fuzz_weight") PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color of upright fibers or dust, linear Rec.709, and their weight")) \
+    SURFACE(thin_film_thickness, 60U, 1, film_thickness, EXCHANGED PARAMETER(parameter_unit_micrometer, 0.0F, __FLT_MAX__, "Thickness of the interference film")) \
+    SURFACE(thin_film_ior, 61U, 1, film_ior, EXCHANGED PARAMETER(parameter_unit_one, 1.0F, 5.0F, "Refractive index of that film")) \
+    SURFACE(conductor_weight, 62U, 1, conductor_weight, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Weight of the light the metal reflects")) \
+    SURFACE(thin_film_weight, 63U, 1, film_weight, EXCHANGED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share the interference film covers")) \
+    SURFACE(emission, 64U, 4, emission, COLORED EXCHANGE("emission_color", "emission_luminance") PARAMETER(parameter_unit_candela_per_square_meter, 0.0F, __FLT_MAX__, "Color of emitted light, linear Rec.709, and its luminance")) \
+    SURFACE(haze, 68U, 4, haze, COLORED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color of the second highlight over that of the whole, linear Rec.709, and its share of it. The first highlight keeps what it leaves")) \
+    SURFACE(fluorescence, 72U, 4, fluorescence, COLORED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color of the light given off, linear Rec.709, and the share it gives back of what fluorescence_band absorbs")) \
+    SURFACE(fluorescence_band, 76U, 2, fluorescence_band, PARAMETER(parameter_unit_micrometer, 0.0F, 1.0F, "Center of the band that excites it, and its width at half height")) \
+    SURFACE(fuzz_lean, 78U, 2, fuzz_lean, TRANSFORM(gradient) PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Mean direction the fibers lean to the right and down, its length the sine of their lean")) \
+    SURFACE(metamerism, 80U, 4, metamerism, PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "What the spectrum of the body holds beyond the one its color gives, as four amounts of metameric black over the mean of that color. By day it changes nothing")) \
+    SURFACE(haze_within, 84U, 1, haze_within, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the second highlight that comes back from inside the body, as the flash of figured wood, satin or nacre, and stays under a coat. The rest stands on the face"))
+
+#define MATERIAL_PROPERTIES(HELD, AROUND, SEEN) \
+    HELD(height, 88U, 1, (0.0F), area, Dual<2>, height, TRANSFORM(height) PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Height of the substance")) \
+    SEEN(slope, 89U, 2, (0.0F, 0.0F), area, base.slope, TRANSFORM(gradient) PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Rise of the substance per meter to the right and down")) \
+    SEEN(slope_variance, 91U, 1, (0.0F), area, base.slope_variance(), PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Mean squared length of the slope a texel hides, both axes together")) \
+    HELD(coat_height, 92U, 1, (0.0F), area, Dual<2>, coat, TRANSFORM(height) PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Height of the outermost surface, loose matter and clear coats included, equal to height where nothing lies on top")) \
+    SEEN(coat_slope, 93U, 2, (0.0F, 0.0F), area, coat.slope, TRANSFORM(gradient) PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Rise of the outermost surface per meter to the right and down")) \
+    SEEN(coat_slope_variance, 95U, 1, (0.0F), area, coat.slope_variance(), PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Mean squared length of the slope the outermost surface hides, both axes together")) \
+    HELD(pores, 96U, 1, (0.0F), area, Dual<2>, pores, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Open share of the substance")) \
+    HELD(pore_depth, 97U, 1, (0.0F), open, Dual<2>, pore_depth, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth the open pores reach below the face")) \
+    HELD(moisture, 98U, 1, (0.0F), open, Filtered, moisture, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pores holding water")) \
+    HELD(hardness, 99U, 1, (0.3F), solid, Dual<2>, hardness, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Hardness on the scale of Mohs over 10")) \
+    HELD(oxide, 100U, 1, (0.0F), area, float, oxide, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Progress of corrosion")) \
+    HELD(deposit, 101U, 1, (0.0F), area, float, deposit, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share under settled matter")) \
+    HELD(wear, 102U, 1, (0.0F), area, float, wear, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Progress of abrasion")) \
+    HELD(worn, 103U, 1, (0.0F), area, float, taken, PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Depth events took off the surface here, over the whole of its history")) \
+    HELD(edge_distance, 104U, 1, (-__FLT_MAX__), own, Dual<2>, edge, PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Distance to the edge of the unit, negative inside")) \
+    HELD(corner_distance, 105U, 1, (UNBOUNDED), front, float, corner_distance, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Distance to the nearest inside corner, the largest number where none is near")) \
+    HELD(boundary_distance, 106U, 1, (UNBOUNDED), front, float, boundary_distance, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Distance to the nearest free boundary, the largest number where none is near")) \
+    HELD(contact, 107U, 1, (UNBOUNDED), front, float, contact, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Way through the air to the nearest other piece, 0 where they touch and the largest number where none is near")) \
+    AROUND(contact_height, 108U, 1, (UNBOUNDED), front, float, PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Rise above the line where the body meets what it stands on, against gravity and negative below it, the largest number where it meets nothing")) \
+    SEEN(projection, 109U, 1, (0.0F), area, held.unit.projection, PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Way the layout sets the unit proud of its wall")) \
+    AROUND(rain, 110U, 1, (1.0F), area, float, PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Share of open rain that arrives, over 1 where a roof edge or the wind brings more")) \
+    AROUND(washed, 111U, 1, (0.0F), area, float, PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "What water carried here, in the unit of the property it was taken from")) \
+    HELD(heat, 112U, 1, (0.0F), fired, float, heat, PARAMETER(parameter_unit_kelvin, 0.0F, __FLT_MAX__, "Temperature the piece reached in firing, 0 where it was never fired")) \
+    HELD(age, 113U, 1, (UNBOUNDED), front, float, age, PARAMETER(parameter_unit_year, 0.0F, __FLT_MAX__, "Time since this face was laid or opened, the largest number where it is as old as the body")) \
+    AROUND(loose, 114U, 1, (0.0F), area, Dual<2>, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth of loose matter, which coat_height includes")) \
+    AROUND(water, 115U, 1, (0.0F), area, Dual<2>, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth of standing water")) \
+    AROUND(matter, 116U, 3, (0.0F, 0.0F, 0.0F), gathered, float3, COLORED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color of the loose matter when dry, linear Rec.709")) \
+    SEEN(piece_depth, 119U, 1, (0.0F), front, piece.depth, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth the walls around that piece reach below the face")) \
+    SEEN(sky, 120U, 3, (0.0F, 0.0F, 1.0F), area, around.sky, TRANSFORM(direction_down) PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Mean direction of the open sky, x to the right, y down and z outward")) \
+    SEEN(visibility, 123U, 1, (1.0F), area, around.visibility.value * held.local_visibility, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sky the texel sees")) \
+    AROUND(facing, 124U, 3, (0.0F, 1.0F, 0.0F), area, float3, TRANSFORM(gradient) PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Unit gravity to the right and down, and the outward normal against up")) \
+    AROUND(splash, 127U, 1, (0.0F), area, float, PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Share of the rain thrown back from the ground that arrives")) \
+    SEEN(convexity, 128U, 2, (0.0F, 0.0F), area, around.shapes[0].convexity, PARAMETER(parameter_unit_per_meter, -__FLT_MAX__, __FLT_MAX__, "Largest and smallest curvature, positive on crests")) \
+    SEEN(runoff, 130U, 2, (0.0F, 0.0F), area, float2(around.runoff[0].value, around.runoff[1].value), TRANSFORM(gradient) PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Water leaving to the right and down")) \
+    AROUND(flow, 132U, 2, (0.0F, 0.0F), area, float2, TRANSFORM(gradient) PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Length of surface above whose rain passes here to the right and down")) \
+    HELD(displacement, 134U, 2, (0.0F, 0.0F), area, float2, displacement, TRANSFORM(gradient) PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Way the surface moved to the right and down beside its height, as an overhang or a curl does")) \
+    SEEN(element, 136U, 2, (0.0F, 0.0F), front, halves(held.element), TRANSFORM(identity) PARAMETER(parameter_unit_one, 0.0F, 65535.0F, "Low and high 16 bits of the unit the texel belongs to")) \
+    SEEN(piece, 138U, 2, (0.0F, 0.0F), front, halves(piece.key), TRANSFORM(identity) PARAMETER(parameter_unit_one, 0.0F, 65535.0F, "Low and high 16 bits of the smallest piece the cracks and cuts leave around the texel, 0 where none part it")) \
+    SEEN(object, 140U, 2, (0.0F, 0.0F), front, halves(held.object.object), TRANSFORM(identity) PARAMETER(parameter_unit_one, 0.0F, 65535.0F, "Low and high 16 bits of the object the host names")) \
+    SEEN(instance, 142U, 2, (0.0F, 0.0F), front, halves(held.object.instance), TRANSFORM(identity) PARAMETER(parameter_unit_one, 0.0F, 65535.0F, "Low and high 16 bits of the copy of that object")) \
+    SEEN(face, 144U, 2, (0.0F, 0.0F), front, halves(held.object.face), TRANSFORM(identity) PARAMETER(parameter_unit_one, 0.0F, 65535.0F, "Low and high 16 bits of the face of its mesh")) \
+    SEEN(lot, 146U, 2, (0.0F, 0.0F), front, halves(held.lot), TRANSFORM(identity) PARAMETER(parameter_unit_one, 0.0F, 65535.0F, "Low and high 16 bits of the name of the lot the unit came from")) \
+    SEEN(constituent, 148U, 1, (0.0F), front, named(held.constituent), TRANSFORM(identity) PARAMETER(parameter_unit_one, 0.0F, 65535.0F, "Substance at the texel")) \
+    SEEN(region, 149U, 1, (0.0F), front, float(around.region), TRANSFORM(identity) PARAMETER(parameter_unit_one, 0.0F, 65535.0F, "Region the texel lies in")) \
+    SEEN(part, 150U, 1, (0.0F), front, named(held.part), TRANSFORM(identity) PARAMETER(parameter_unit_one, 0.0F, 65535.0F, "Kind of the unit within its pattern")) \
+    SEEN(coverage, 151U, 1, (1.0F), summed, coverage, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the texel the domain covers")) \
+    HELD(constituent_edge, 152U, 1, (-__FLT_MAX__), front, Dual<2>, constituent_edge, PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Distance to the border of the grain in view, negative inside, the lowest number where the body has none")) \
+    HELD(constituent_breadth, 153U, 1, (UNBOUNDED), front, float, constituent_breadth, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Width of that grain, the largest number where the body has none")) \
+    HELD(joint_width, 154U, 1, (0.0F), own, Dual<2>, gap, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Width of the joint the texel lies in")) \
+    SEEN(joint_depth, 155U, 1, (0.0F), area, metal::abs(held.gap_depth), PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth of that joint below the units")) \
+    SEEN(glint_density, 156U, 1, (0.0F), area, held.flakes.density.x, PARAMETER(parameter_unit_per_square_meter, 0.0F, __FLT_MAX__, "Facets that flash on their own, 0 where none stand out")) \
+    SEEN(glint_roughness, 157U, 1, (0.0F), area, held.flakes.roughness.x, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Perceptual roughness of the face of one facet")) \
+    SEEN(spread_slope, 158U, 2, (0.0F, 0.0F), area, reach > 0.0F ? held.shape(reach).slope : base.slope, TRANSFORM(gradient) PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Rise per meter to the right and down of the relief as light sees it that spread under the surface")) \
+    SEEN(slope_covariance, 160U, 2, (0.0F, 0.0F), area, directional(base.slope_covariance), TRANSFORM(moment) PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Difference of the two unresolved slope variances and twice their covariance, y down")) \
+    SEEN(coat_slope_covariance, 162U, 2, (0.0F, 0.0F), area, directional(coat.slope_covariance), TRANSFORM(moment) PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Difference of the two unresolved coat slope variances and twice their covariance, y down")) \
+    HELD(recess, 164U, 1, (0.0F), area, Dual<2>, recess, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth of the face below the ground a groove, a scratch or an engraving was cut into")) \
+    HELD(recess_extent, 165U, 2, (0.0F, 0.0F), deeper, float2, recess_extent, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth and width of the deepest marks below that ground, 0 where none states them")) \
+    HELD(constituent_cleavage, 167U, 1, (0.0F), front, Dual<2>, constituent_cleavage, PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Distance to the plane that grain splits along, through its middle, 0 where the body has none")) \
+    SEEN(coarse_glint_density, 168U, 1, (0.0F), area, held.flakes.density.y, PARAMETER(parameter_unit_per_square_meter, 0.0F, __FLT_MAX__, "Coarser facets among those of glint_density, 0 where all are of one kind")) \
+    SEEN(coarse_glint_roughness, 169U, 1, (0.0F), area, held.flakes.roughness.y, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Perceptual roughness of the face of one of them")) \
+    SEEN(coarse_glint_share, 170U, 1, (0.0F), area, held.flakes.coarse, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light all facets mirror that comes off them")) \
+    HELD(leveled, 171U, 1, (0.0F), area, Differential, leveled, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Way the line of the face came down under tools that plane it, which a chip or a dent leaves alone")) \
+    SEEN(wall, 172U, 4, (0.0F, 0.0F, 0.0F, 0.0F), front, float4(way, wall.lean, wall.roughness), TRANSFORM(gradient) PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Way in meters to the right and down to the nearest wall inside the body, as a crack, a cut edge or a cleft, the largest number where none is near. Then the angle it leans from square, above 0 where its foot lies farther off, and its roughness"))
+
+#define MATERIAL_DERIVED(DERIVED) \
+    DERIVED(color, 256U, 4, material_property_base, (material_property_base, material_property_conductor, material_property_conductor_weight, material_property_specular, material_property_specular_ior, material_property_haze, material_property_haze_within, material_property_geometry_opacity), float4(sent_back(), held(material_property_geometry_opacity).x), COLORED PARAMETER(parameter_unit_one, 0.0F, 1.1F, "Color of the body and the metal together, linear Rec.709, and opacity")) \
+    DERIVED(geometry_normal, 260U, 3, material_property_sky, (material_property_slope), normal(material_property_slope), TRANSFORM(direction_up) EXCHANGED PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction the substance faces, x to the right and y up")) \
+    DERIVED(geometry_coat_normal, 264U, 3, material_property_sky, (material_property_coat_slope), normal(material_property_coat_slope), TRANSFORM(direction_up) EXCHANGED PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction the outermost surface faces, x to the right and y up")) \
+    DERIVED(resolved_roughness, 268U, 1, material_property_specular_roughness, (material_property_specular_roughness, material_property_slope_variance), width(resolved(core())), PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness with the relief a texel hides")) \
+    DERIVED(coat_resolved_roughness, 272U, 1, material_property_coat_roughness, (material_property_coat_roughness, material_property_coat_slope_variance), width(coat()), PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the coat with the relief a texel hides")) \
+    DERIVED(haze_resolved_roughness, 276U, 1, material_property_haze_roughness, (material_property_haze_roughness, material_property_slope_variance), width(resolved(broad())), PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the second highlight with the relief a texel hides")) \
+    DERIVED(direction, 280U, 2, material_property_anisotropy, (material_property_specular_roughness, material_property_anisotropy, material_property_slope_variance, material_property_slope_covariance), direction(resolved(core())), TRANSFORM(axis) PARAMETER(parameter_unit_one, -1.5707964F, 1.5707964F, "Strength of the anisotropy and its angle in radians, y up, with the relief a texel hides")) \
+    DERIVED(coat_direction, 284U, 2, material_property_coat_anisotropy, (material_property_coat_roughness, material_property_coat_anisotropy, material_property_coat_slope_variance, material_property_coat_slope_covariance), direction(coat()), TRANSFORM(axis) PARAMETER(parameter_unit_one, -1.5707964F, 1.5707964F, "Strength of the anisotropy of the coat and its angle in radians, y up, with the relief a texel hides")) \
+    DERIVED(haze_direction, 288U, 2, material_property_haze_anisotropy, (material_property_haze_roughness, material_property_haze_anisotropy, material_property_slope_variance, material_property_slope_covariance), direction(resolved(broad())), TRANSFORM(axis) PARAMETER(parameter_unit_one, -1.5707964F, 1.5707964F, "Strength of the anisotropy of the second highlight and its angle in radians, y up, with the relief a texel hides")) \
+    DERIVED(joined_roughness, 292U, 1, material_property_specular_roughness, (material_property_specular_roughness, material_property_haze_roughness, material_property_haze, material_property_haze_within, material_property_slope_variance), width(resolved(joined())), PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of one highlight that stands for both, with the relief a texel hides, for a reader that has one")) \
+    DERIVED(joined_direction, 296U, 2, material_property_anisotropy, (material_property_specular_roughness, material_property_anisotropy, material_property_haze_roughness, material_property_haze_anisotropy, material_property_haze, material_property_haze_within, material_property_slope_variance, material_property_slope_covariance), direction(resolved(joined())), TRANSFORM(axis) PARAMETER(parameter_unit_one, -1.5707964F, 1.5707964F, "Strength of the anisotropy of that one highlight and its angle in radians, y up"))
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -55,71 +163,15 @@ typedef enum material_transform : uint32_t {
     material_transform_identity MEANING("Name of a thing, taken whole from the nearest texel. Two lanes are its low and high 16 bits")
 } material_transform;
 
+#define TEXEL_1 float
+#define TEXEL_2 packed_float2
+#define TEXEL_3 packed_float3
+#define TEXEL_4 packed_float4
+#define TEXEL_ROW(name, number, lanes, ...) TEXEL_##lanes name;
+
 typedef struct material_texel {
     metal_surface_properties surface;
-    float height;
-    packed_float2 slope;
-    float slope_variance;
-    float coat_height;
-    packed_float2 coat_slope;
-    float coat_slope_variance;
-    float pores;
-    float pore_depth;
-    float moisture;
-    float hardness;
-    float oxide;
-    float deposit;
-    float wear;
-    float worn;
-    float edge_distance;
-    float corner_distance;
-    float boundary_distance;
-    float contact;
-    float contact_height;
-    float projection;
-    float rain;
-    float washed;
-    float heat;
-    float age;
-    float loose;
-    float water;
-    packed_float3 matter;
-    float piece_depth;
-    packed_float3 sky;
-    float visibility;
-    packed_float3 facing;
-    float splash;
-    packed_float2 convexity;
-    packed_float2 runoff;
-    packed_float2 flow;
-    packed_float2 displacement;
-    packed_float2 element;
-    packed_float2 piece;
-    packed_float2 object;
-    packed_float2 instance;
-    packed_float2 face;
-    packed_float2 lot;
-    float constituent;
-    float region;
-    float part;
-    float coverage;
-    float constituent_edge;
-    float constituent_breadth;
-    float joint_width;
-    float joint_depth;
-    float glint_density;
-    float glint_roughness;
-    packed_float2 spread_slope;
-    packed_float2 slope_covariance;
-    packed_float2 coat_slope_covariance;
-    float recess;
-    packed_float2 recess_extent;
-    float constituent_cleavage;
-    float coarse_glint_density;
-    float coarse_glint_roughness;
-    float coarse_glint_share;
-    float leveled;
-    packed_float4 wall;
+    MATERIAL_PROPERTIES(TEXEL_ROW, TEXEL_ROW, TEXEL_ROW)
 } material_texel;
 
 typedef struct material_highlight {
@@ -144,205 +196,25 @@ struct Material_area {
 };
 #endif
 
-typedef enum material_property : uint32_t {
+#define SURFACE_ROW(name, number, lanes, member, ...) material_property_##name CHANNEL(number, lanes) __VA_ARGS__ = number,
+#define HELD_ROW(name, number, lanes, start, weight, type, member, ...) material_property_##name CHANNEL(number, lanes) __VA_ARGS__ = number,
+#define SEEN_ROW(name, number, lanes, start, weight, source, ...) material_property_##name CHANNEL(number, lanes) __VA_ARGS__ = number,
+#define DERIVED_ROW(name, number, lanes, source, sources, expression, ...) \
+    material_property_##name CHANNEL(source, lanes) \
+    SOURCES sources __VA_ARGS__ = number,
 
-    // --- [SURFACE]
-
-    material_property_base STORED(surface.base) COLORED EXCHANGE("base_color", "base_weight")
-        PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color light leaves the body with, linear Rec.709, and its weight") = 0U,
-    material_property_conductor STORED(surface.conductor)
-        COLORED PARAMETER(parameter_unit_one, 0.0F, 1.1F, "Reflectance of the metal at normal incidence, linear Rec.709, where gold and copper pass 1 in red, and its share of the surface") = 4U,
-    material_property_base_metalness CHANNEL(7U, 1U) EXCHANGED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the surface that is metal") = 7U,
-    material_property_edge_tint STORED(surface.edge) COLORED PARAMETER(parameter_unit_one, 0.0F, 1.1F, "Tint of the metal at 82 degrees, linear Rec.709") = 8U,
-    material_property_base_diffuse_roughness STORED(surface.diffuse_roughness) EXCHANGED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Flattening of the diffuse falloff") = 11U,
-    material_property_specular STORED(surface.specular) COLORED EXCHANGE("specular_color", "specular_weight")
-        PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Tint of the dielectric highlight, linear Rec.709, and its weight") = 12U,
-    material_property_specular_roughness STORED(surface.roughness)
-        EXCHANGED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Perceptual roughness of the highlight, stating all relief finer than 0.1 mm, without the coarser relief a texel hides") = 16U,
-    material_property_specular_ior STORED(surface.ior) EXCHANGED PARAMETER(parameter_unit_one, 1.0F, 5.0F, "Refractive index of the body") = 17U,
-    material_property_anisotropy STORED(surface.anisotropy) TRANSFORM(moment)
-        PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Moment of the slopes, its length the strength and half its angle the direction, y down") = 18U,
-    material_property_haze_roughness STORED(surface.haze_roughness) PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Perceptual roughness of the second highlight") = 20U,
-    material_property_retroreflection STORED(surface.retroreflection) PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the highlight sent back to the light") = 21U,
-    material_property_haze_anisotropy STORED(surface.haze_anisotropy) TRANSFORM(moment)
-        PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Moment of the slopes of the second highlight, its length the strength and half its angle the direction, y down") = 22U,
-    material_property_transmission STORED(surface.transmission) COLORED EXCHANGE("transmission_color", "transmission_weight")
-        PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color of light through the clear body at transmission_depth, linear Rec.709, and its weight") = 24U,
-    material_property_scattering CHANNEL(28U, 3U) COLORED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Cloudiness of the clear body, linear Rec.709") = 28U,
-    material_property_transmission_scatter_anisotropy CHANNEL(31U, 1U) EXCHANGED PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction the clear body scatters light in, from backward to forward") =
-        31U,
-    material_property_transmission_depth STORED(surface.transmission_depth) EXCHANGED PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth at which the clear body reaches its color") = 32U,
-    material_property_dispersion STORED(surface.dispersion) PARAMETER(parameter_unit_one, 0.0F, 0.2F, "Reciprocal of the Abbe number, the spread of the refractive index between wavelengths") = 33U,
-    material_property_thickness STORED(surface.thickness) PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth of the body behind the surface, 0 for a deep one") = 34U,
-    material_property_geometry_thin_walled STORED(surface.thin_wall) EXCHANGED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "1 for a sheet seen from both sides") = 35U,
-    material_property_subsurface STORED(surface.subsurface) COLORED EXCHANGE("subsurface_color", "subsurface_weight")
-        PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color of light leaving beside where it entered, linear Rec.709, and its weight") = 36U,
-    material_property_subsurface_radius CHANNEL(40U, 3U) EXCHANGE("subsurface_radius_scale", "") PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Mean free path for each band") = 40U,
-    material_property_subsurface_scatter_anisotropy CHANNEL(43U, 1U) EXCHANGED PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction the body scatters light in, from backward to forward") = 43U,
-    material_property_coat STORED(surface.coat) COLORED EXCHANGE("coat_color", "coat_weight") PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color of the coat, linear Rec.709, and the share it covers") =
-        44U,
-    material_property_coat_roughness STORED(surface.coat_roughness) EXCHANGED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Perceptual roughness of the coat") = 48U,
-    material_property_coat_ior STORED(surface.coat_ior) EXCHANGED PARAMETER(parameter_unit_one, 1.0F, 5.0F, "Refractive index of the coat") = 49U,
-    material_property_coat_anisotropy STORED(surface.coat_anisotropy) TRANSFORM(moment)
-        PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Moment of the slopes of the coat, its length the strength and half its angle the direction, y down") = 50U,
-    material_property_coat_darkening STORED(surface.coat_darkening) EXCHANGED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light the coat traps over the body") = 52U,
-    material_property_coat_thickness STORED(surface.coat_thickness) PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth of the coat that sets its color") = 53U,
-    material_property_fuzz_roughness STORED(surface.fuzz_roughness) EXCHANGED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of the fibers or dust") = 54U,
-    material_property_thin_film_weight STORED(surface.film_weight) EXCHANGED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share the interference film covers") = 63U,
-    material_property_fuzz STORED(surface.fuzz) COLORED EXCHANGE("fuzz_color", "fuzz_weight")
-        PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color of upright fibers or dust, linear Rec.709, and their weight") = 56U,
-    material_property_thin_film_thickness STORED(surface.film_thickness) EXCHANGED PARAMETER(parameter_unit_micrometer, 0.0F, __FLT_MAX__, "Thickness of the interference film") = 60U,
-    material_property_thin_film_ior STORED(surface.film_ior) EXCHANGED PARAMETER(parameter_unit_one, 1.0F, 5.0F, "Refractive index of that film") = 61U,
-    material_property_conductor_weight STORED(surface.conductor_weight) PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Weight of the light the metal reflects") = 62U,
-    material_property_geometry_opacity STORED(surface.opacity) EXCHANGED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the texel matter covers") = 55U,
-    material_property_emission STORED(surface.emission) COLORED EXCHANGE("emission_color", "emission_luminance")
-        PARAMETER(parameter_unit_candela_per_square_meter, 0.0F, __FLT_MAX__, "Color of emitted light, linear Rec.709, and its luminance") = 64U,
-    material_property_haze STORED(surface.haze)
-        COLORED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color of the second highlight over that of the whole, linear Rec.709, and its share of it. The first highlight keeps what it leaves") = 68U,
-    material_property_fluorescence STORED(surface.fluorescence)
-        COLORED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color of the light given off, linear Rec.709, and the share it gives back of what fluorescence_band absorbs") = 72U,
-    material_property_fluorescence_band STORED(surface.fluorescence_band) PARAMETER(parameter_unit_micrometer, 0.0F, 1.0F, "Center of the band that excites it, and its width at half height") = 76U,
-    material_property_fuzz_lean STORED(surface.fuzz_lean) TRANSFORM(gradient)
-        PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Mean direction the fibers lean to the right and down, its length the sine of their lean") = 78U,
-    material_property_metamerism STORED(surface.metamerism) PARAMETER(parameter_unit_one,
-        -__FLT_MAX__,
-        __FLT_MAX__,
-        "What the spectrum of the body holds beyond the one its color gives, as four amounts of metameric black over the mean of that color. By day it changes nothing") = 80U,
-
-    // --- [RELIEF]
-
-    material_property_height STORED(height) TRANSFORM(height) PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Height of the substance") = 84U,
-    material_property_slope STORED(slope) TRANSFORM(gradient) PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Rise of the substance per meter to the right and down") = 85U,
-    material_property_slope_variance STORED(slope_variance) PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Mean squared length of the slope a texel hides, both axes together") = 87U,
-    material_property_coat_height STORED(coat_height) TRANSFORM(height)
-        PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Height of the outermost surface, loose matter and clear coats included, equal to height where nothing lies on top") = 88U,
-    material_property_coat_slope STORED(coat_slope) TRANSFORM(gradient) PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Rise of the outermost surface per meter to the right and down") = 89U,
-    material_property_coat_slope_variance STORED(coat_slope_variance)
-        PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Mean squared length of the slope the outermost surface hides, both axes together") = 91U,
-    material_property_recess STORED(recess) PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth of the face below the ground a groove, a scratch or an engraving was cut into") = 160U,
-    material_property_recess_extent STORED(recess_extent) PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth and width of the deepest marks below that ground, 0 where none states them") = 161U,
-    material_property_leveled STORED(leveled) PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Way the line of the face came down under tools that plane it, which a chip or a dent leaves alone") =
-        167U,
-    material_property_displacement STORED(displacement) TRANSFORM(gradient)
-        PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Way the surface moved to the right and down beside its height, as an overhang or a curl does") = 130U,
-
-    // --- [STATE]
-
-    material_property_pores STORED(pores) PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Open share of the substance") = 92U,
-    material_property_pore_depth STORED(pore_depth) PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth the open pores reach below the face") = 93U,
-    material_property_moisture STORED(moisture) PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pores holding water") = 94U,
-    material_property_hardness STORED(hardness) PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Hardness on the scale of Mohs over 10") = 95U,
-    material_property_oxide STORED(oxide) PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Progress of corrosion") = 96U,
-    material_property_deposit STORED(deposit) PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share under settled matter") = 97U,
-    material_property_wear STORED(wear) PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Progress of abrasion") = 98U,
-    material_property_worn STORED(worn) PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Depth events took off the surface here, over the whole of its history") = 99U,
-    material_property_edge_distance STORED(edge_distance) PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Distance to the edge of the unit, negative inside") = 100U,
-    material_property_constituent_edge STORED(constituent_edge)
-        PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Distance to the border of the grain in view, negative inside, the lowest number where the body has none") = 148U,
-    material_property_constituent_breadth STORED(constituent_breadth) PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Width of that grain, the largest number where the body has none") = 149U,
-    material_property_constituent_cleavage STORED(constituent_cleavage)
-        PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Distance to the plane that grain splits along, through its middle, 0 where the body has none") = 163U,
-    material_property_joint_width STORED(joint_width) PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Width of the joint the texel lies in") = 150U,
-    material_property_joint_depth STORED(joint_depth) PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth of that joint below the units") = 151U,
-    material_property_corner_distance STORED(corner_distance) PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Distance to the nearest inside corner, the largest number where none is near") = 101U,
-    material_property_boundary_distance STORED(boundary_distance) PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Distance to the nearest free boundary, the largest number where none is near") =
-        102U,
-    material_property_contact STORED(contact)
-        PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Way through the air to the nearest other piece, 0 where they touch and the largest number where none is near") = 103U,
-    material_property_contact_height STORED(contact_height) PARAMETER(parameter_unit_meter,
-        -__FLT_MAX__,
-        __FLT_MAX__,
-        "Rise above the line where the body meets what it stands on, against gravity and negative below it, the largest number where it meets nothing") = 104U,
-    material_property_projection STORED(projection) PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Way the layout sets the unit proud of its wall") = 105U,
-    material_property_coverage STORED(coverage) PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the texel the domain covers") = 147U,
-    material_property_heat STORED(heat) PARAMETER(parameter_unit_kelvin, 0.0F, __FLT_MAX__, "Temperature the piece reached in firing, 0 where it was never fired") = 108U,
-    material_property_age STORED(age) PARAMETER(parameter_unit_year, 0.0F, __FLT_MAX__, "Time since this face was laid or opened, the largest number where it is as old as the body") = 109U,
-
-    // --- [SURROUNDINGS]
-
-    material_property_loose STORED(loose) PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth of loose matter, which coat_height includes") = 110U,
-    material_property_water STORED(water) PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth of standing water") = 111U,
-    material_property_matter STORED(matter) COLORED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color of the loose matter when dry, linear Rec.709") = 112U,
-    material_property_washed STORED(washed) PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "What water carried here, in the unit of the property it was taken from") = 107U,
-    material_property_sky STORED(sky) TRANSFORM(direction_down) PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Mean direction of the open sky, x to the right, y down and z outward") = 116U,
-    material_property_visibility STORED(visibility) PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sky the texel sees") = 119U,
-    material_property_facing STORED(facing) TRANSFORM(gradient) PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Unit gravity to the right and down, and the outward normal against up") = 120U,
-    material_property_flow STORED(flow) TRANSFORM(gradient) PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Length of surface above whose rain passes here to the right and down") = 128U,
-    material_property_convexity STORED(convexity) PARAMETER(parameter_unit_per_meter, -__FLT_MAX__, __FLT_MAX__, "Largest and smallest curvature, positive on crests") = 124U,
-    material_property_runoff STORED(runoff) TRANSFORM(gradient) PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Water leaving to the right and down") = 126U,
-    material_property_rain STORED(rain) PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Share of open rain that arrives, over 1 where a roof edge or the wind brings more") = 106U,
-    material_property_splash STORED(splash) PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Share of the rain thrown back from the ground that arrives") = 123U,
-
-    // --- [IDENTITY]
-
-    material_property_element STORED(element) TRANSFORM(identity) PARAMETER(parameter_unit_one, 0.0F, 65535.0F, "Low and high 16 bits of the unit the texel belongs to") = 132U,
-    material_property_piece STORED(piece) TRANSFORM(identity)
-        PARAMETER(parameter_unit_one, 0.0F, 65535.0F, "Low and high 16 bits of the smallest piece the cracks and cuts leave around the texel, 0 where none part it") = 134U,
-    material_property_object STORED(object) TRANSFORM(identity) PARAMETER(parameter_unit_one, 0.0F, 65535.0F, "Low and high 16 bits of the object the host names") = 136U,
-    material_property_instance STORED(instance) TRANSFORM(identity) PARAMETER(parameter_unit_one, 0.0F, 65535.0F, "Low and high 16 bits of the copy of that object") = 138U,
-    material_property_face STORED(face) TRANSFORM(identity) PARAMETER(parameter_unit_one, 0.0F, 65535.0F, "Low and high 16 bits of the face of its mesh") = 140U,
-    material_property_lot STORED(lot) TRANSFORM(identity) PARAMETER(parameter_unit_one, 0.0F, 65535.0F, "Low and high 16 bits of the name of the lot the unit came from") = 142U,
-    material_property_constituent STORED(constituent) TRANSFORM(identity) PARAMETER(parameter_unit_one, 0.0F, 65535.0F, "Substance at the texel") = 144U,
-    material_property_region STORED(region) TRANSFORM(identity) PARAMETER(parameter_unit_one, 0.0F, 65535.0F, "Region the texel lies in") = 145U,
-    material_property_part STORED(part) TRANSFORM(identity) PARAMETER(parameter_unit_one, 0.0F, 65535.0F, "Kind of the unit within its pattern") = 146U,
-    material_property_piece_depth STORED(piece_depth) PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth the walls around that piece reach below the face") = 115U,
-    material_property_wall STORED(wall) TRANSFORM(gradient) PARAMETER(parameter_unit_one,
-        -__FLT_MAX__,
-        __FLT_MAX__,
-        "Way in meters to the right and down to the nearest wall inside the body, as a crack, a cut edge or a cleft, the largest number where none is near. Then the angle it leans from square, above "
-        "0 where its foot lies farther off, and its roughness") = 168U,
-
-    // --- [FACETS]
-
-    material_property_glint_density STORED(glint_density) PARAMETER(parameter_unit_per_square_meter, 0.0F, __FLT_MAX__, "Facets that flash on their own, 0 where none stand out") = 152U,
-    material_property_glint_roughness STORED(glint_roughness) PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Perceptual roughness of the face of one facet") = 153U,
-    material_property_coarse_glint_density STORED(coarse_glint_density)
-        PARAMETER(parameter_unit_per_square_meter, 0.0F, __FLT_MAX__, "Coarser facets among those of glint_density, 0 where all are of one kind") = 164U,
-    material_property_coarse_glint_roughness STORED(coarse_glint_roughness) PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Perceptual roughness of the face of one of them") = 165U,
-    material_property_coarse_glint_share STORED(coarse_glint_share) PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light all facets mirror that comes off them") = 166U,
-    material_property_spread_slope STORED(spread_slope) TRANSFORM(gradient)
-        PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Rise per meter to the right and down of the relief as light sees it that spread under the surface") = 154U,
-    material_property_slope_covariance STORED(slope_covariance) TRANSFORM(moment)
-        PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Difference of the two unresolved slope variances and twice their covariance, y down") = 156U,
-    material_property_coat_slope_covariance STORED(coat_slope_covariance) TRANSFORM(moment)
-        PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Difference of the two unresolved coat slope variances and twice their covariance, y down") = 158U,
-
-    // --- [DERIVED]
-
-    material_property_color CHANNEL(material_property_base, 4U) SOURCES(COLOR_SOURCES)
-        COLORED PARAMETER(parameter_unit_one, 0.0F, 1.1F, "Color of the body and the metal together, linear Rec.709, and opacity") = 172U,
-    material_property_geometry_normal CHANNEL(material_property_sky, 3U) SOURCES(GEOMETRY_NORMAL_SOURCES) TRANSFORM(direction_up)
-        EXCHANGED PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction the substance faces, x to the right and y up") = 176U,
-    material_property_geometry_coat_normal CHANNEL(material_property_sky, 3U) SOURCES(GEOMETRY_COAT_NORMAL_SOURCES) TRANSFORM(direction_up)
-        EXCHANGED PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction the outermost surface faces, x to the right and y up") = 180U,
-    material_property_resolved_roughness CHANNEL(material_property_specular_roughness, 1U) SOURCES(RESOLVED_ROUGHNESS_SOURCES)
-        PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness with the relief a texel hides") = 184U,
-    material_property_coat_resolved_roughness CHANNEL(material_property_coat_roughness, 1U) SOURCES(COAT_RESOLVED_ROUGHNESS_SOURCES)
-        PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the coat with the relief a texel hides") = 188U,
-    material_property_haze_resolved_roughness CHANNEL(material_property_haze_roughness, 1U) SOURCES(HAZE_RESOLVED_ROUGHNESS_SOURCES)
-        PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the second highlight with the relief a texel hides") = 192U,
-    material_property_direction CHANNEL(material_property_anisotropy, 2U) SOURCES(DIRECTION_SOURCES) TRANSFORM(axis)
-        PARAMETER(parameter_unit_one, -1.5707964F, 1.5707964F, "Strength of the anisotropy and its angle in radians, y up, with the relief a texel hides") = 196U,
-    material_property_coat_direction CHANNEL(material_property_coat_anisotropy, 2U) SOURCES(COAT_DIRECTION_SOURCES) TRANSFORM(axis)
-        PARAMETER(parameter_unit_one, -1.5707964F, 1.5707964F, "Strength of the anisotropy of the coat and its angle in radians, y up, with the relief a texel hides") = 200U,
-    material_property_haze_direction CHANNEL(material_property_haze_anisotropy, 2U) SOURCES(HAZE_DIRECTION_SOURCES) TRANSFORM(axis)
-        PARAMETER(parameter_unit_one, -1.5707964F, 1.5707964F, "Strength of the anisotropy of the second highlight and its angle in radians, y up, with the relief a texel hides") = 204U,
-    material_property_joined_roughness CHANNEL(material_property_specular_roughness, 1U) SOURCES(JOINED_ROUGHNESS_SOURCES)
-        PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of one highlight that stands for both, with the relief a texel hides, for a reader that has one") = 208U,
-    material_property_joined_direction CHANNEL(material_property_anisotropy, 2U) SOURCES(JOINED_DIRECTION_SOURCES) TRANSFORM(axis)
-        PARAMETER(parameter_unit_one, -1.5707964F, 1.5707964F, "Strength of the anisotropy of that one highlight and its angle in radians, y up") = 212U
-} material_property;
-
-static_assert(sizeof(material_texel) == 688U && alignof(material_texel) == 16U);
-static_assert(__builtin_offsetof(material_texel, height) == 336U && __builtin_offsetof(material_texel, pores) == 368U);
-static_assert(__builtin_offsetof(material_texel, sky) == 464U && __builtin_offsetof(material_texel, element) == 528U && __builtin_offsetof(material_texel, recess) == 640U);
+typedef enum material_property : uint32_t { MATERIAL_SURFACE(SURFACE_ROW) MATERIAL_PROPERTIES(HELD_ROW, SEEN_ROW, SEEN_ROW) MATERIAL_DERIVED(DERIVED_ROW) } material_property;
 
 enum { material_texel_rows = sizeof(material_texel) / sizeof(packed_float4) };
 
-static_assert(material_texel_rows * sizeof(packed_float4) == sizeof(material_texel));
-static_assert(material_texel_rows <= sizeof(uint64_t) * 8U);
+#define SURFACE_PLACE(name, number, lanes, member, ...) static_assert(__builtin_offsetof(metal_surface_properties, member) <= number * sizeof(float) && number % 4U + lanes <= 4U);
+#define TEXEL_PLACE(name, number, lanes, ...) static_assert(__builtin_offsetof(material_texel, name) == number * sizeof(float) && number % 4U + lanes <= 4U);
+
+MATERIAL_SURFACE(SURFACE_PLACE)
+MATERIAL_PROPERTIES(TEXEL_PLACE, TEXEL_PLACE, TEXEL_PLACE)
+static_assert(material_texel_rows * sizeof(packed_float4) == sizeof(material_texel) && alignof(material_texel) == 16U);
+static_assert(material_texel_rows <= sizeof(uint64_t) * 8U && material_property_color >= material_texel_rows * 4U);
 static_assert(material_property_constituent - material_property_element == 12U && material_property_part - material_property_element == 14U);
-static_assert(material_property_color == sizeof(material_texel) / sizeof(float));
 static_assert(sizeof(material_survey) == sizeof(material_texel) + 16U && __builtin_offsetof(material_survey, varying) == sizeof(material_texel));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -403,64 +275,38 @@ static constexpr auto material_stored_rows(Properties... properties) -> uint64_t
     return (... | (uint64_t{1} << material_row(properties)));
 }
 
-static constexpr auto material_property_rows(material_property property) -> uint64_t {
-    switch (uint32_t{property}) {
-    case material_property_color:
-        return material_stored_rows(COLOR_SOURCES);
-    case material_property_geometry_normal:
-        return material_stored_rows(GEOMETRY_NORMAL_SOURCES);
-    case material_property_geometry_coat_normal:
-        return material_stored_rows(GEOMETRY_COAT_NORMAL_SOURCES);
-    case material_property_resolved_roughness:
-        return material_stored_rows(RESOLVED_ROUGHNESS_SOURCES);
-    case material_property_coat_resolved_roughness:
-        return material_stored_rows(COAT_RESOLVED_ROUGHNESS_SOURCES);
-    case material_property_haze_resolved_roughness:
-        return material_stored_rows(HAZE_RESOLVED_ROUGHNESS_SOURCES);
-    case material_property_direction:
-        return material_stored_rows(DIRECTION_SOURCES);
-    case material_property_coat_direction:
-        return material_stored_rows(COAT_DIRECTION_SOURCES);
-    case material_property_haze_direction:
-        return material_stored_rows(HAZE_DIRECTION_SOURCES);
-    case material_property_joined_roughness:
-        return material_stored_rows(JOINED_ROUGHNESS_SOURCES);
-    case material_property_joined_direction:
-        return material_stored_rows(JOINED_DIRECTION_SOURCES);
-    }
-    return material_stored_rows(property);
-}
+#define ROWS_ROW(name, number, lanes, source, sources, ...) property == material_property_##name ? material_stored_rows sources:
+
+static constexpr auto material_property_rows(material_property property) -> uint64_t { return MATERIAL_DERIVED(ROWS_ROW) material_stored_rows(property); }
 #endif
 
 #ifdef __cplusplus
+#define LANES_ROW(name, number, lanes, ...) property == material_property_##name ? lanes##U:
+
+static inline uint32_t material_property_lanes(const uint32_t property) { return MATERIAL_SURFACE(LANES_ROW) MATERIAL_PROPERTIES(LANES_ROW, LANES_ROW, LANES_ROW) MATERIAL_DERIVED(LANES_ROW) 0U; }
+
 static inline uint32_t material_row_slice(const uint64_t rows, const uint32_t row) {
     const uint64_t below = rows & ((uint64_t(1U) << row) - 1U);
     return uint32_t(__builtin_popcount(uint32_t(below))) + uint32_t(__builtin_popcount(uint32_t(below >> 32U)));
 }
 #endif
 
+#define START_1(value) value
+#define START_2(...) {__VA_ARGS__}
+#define START_3(...) {__VA_ARGS__}
+#define START_4(...) {__VA_ARGS__}
+#define START_ROW(name, number, lanes, start, ...) .name = START_##lanes start,
+
 static inline material_texel material_texel_unformed(void) {
-    const material_texel texel = {
-        .surface = metal_surface_properties_dielectric,
-        .hardness = 0.3F,
-        .edge_distance = -__FLT_MAX__,
-        .corner_distance = __FLT_MAX__,
-        .boundary_distance = __FLT_MAX__,
-        .contact = __FLT_MAX__,
-        .contact_height = __FLT_MAX__,
-        .rain = 1.0F,
-        .age = __FLT_MAX__,
-        .sky = {0.0F, 0.0F, 1.0F},
-        .visibility = 1.0F,
-        .facing = {0.0F, 1.0F, 0.0F},
-        .coverage = 1.0F,
-        .constituent_edge = -__FLT_MAX__,
-        .constituent_breadth = __FLT_MAX__
-    };
+    const material_texel texel = {.surface = metal_surface_properties_dielectric, MATERIAL_PROPERTIES(START_ROW, START_ROW, START_ROW)};
     return texel;
 }
 
+#undef UNBOUNDED
+
 #ifdef __METAL_VERSION__
+
+#define VALUE_ROW(name, number, lanes, source, sources, expression, ...) property == material_property_##name ? expression:
 
 template <typename Row>
 static inline auto property_value(const Row row, const uint property) -> float4 {
@@ -478,40 +324,23 @@ static inline auto property_value(const Row row, const uint property) -> float4 
     const auto broad = [&] { return highlight(material_property_haze_roughness, material_property_haze_anisotropy); };
     const auto joined = [&] {
         const float4 haze = held(material_property_haze);
-        return material_highlight_joined(core(), broad(), haze.a * metal::dot(haze.rgb, float3(1.0F / 3.0F)));
+        const float2 share = haze.a * metal::dot(haze.rgb, float3(1.0F / 3.0F)) * float2(1.0F, held(material_property_haze_within).x);
+        return material_highlight_joined(core(), broad(), safe_div(share.x - share.y, 1.0F - share.y));
     };
     const auto coat = [&] {
         return material_highlight_resolved(
             highlight(material_property_coat_roughness, material_property_coat_anisotropy), held(material_property_coat_slope_variance).x, moment(material_property_coat_slope_covariance));
     };
+    const auto sent_back = [&] {
+        const float4 conductor = held(material_property_conductor);
+        const auto body = surface_color(packed_float4(held(material_property_base)), packed_float4(conductor), held(material_property_conductor_weight).x);
+        const auto flash =
+            surface_flash(packed_float4(held(material_property_specular)), held(material_property_specular_ior).x, packed_float4(held(material_property_haze)), held(material_property_haze_within).x);
+        return float3(body) + (1.0F - conductor.a) * float3(flash);
+    };
     const auto width = [](const material_highlight seen) { return float4(seen.roughness, 0.0F, 0.0F, 0.0F); };
     const auto direction = [](const material_highlight seen) { return float4(float2(material_moment_direction(seen.moment)), 0.0F, 0.0F); };
-    switch (property) {
-    case material_property_color:
-        return float4(float3(surface_color(packed_float4(held(material_property_base)), packed_float4(held(material_property_conductor)), held(material_property_conductor_weight).x)),
-            held(material_property_geometry_opacity).x);
-    case material_property_geometry_normal:
-        return normal(material_property_slope);
-    case material_property_geometry_coat_normal:
-        return normal(material_property_coat_slope);
-    case material_property_resolved_roughness:
-        return width(resolved(core()));
-    case material_property_coat_resolved_roughness:
-        return width(coat());
-    case material_property_haze_resolved_roughness:
-        return width(resolved(broad()));
-    case material_property_direction:
-        return direction(resolved(core()));
-    case material_property_coat_direction:
-        return direction(coat());
-    case material_property_haze_direction:
-        return direction(resolved(broad()));
-    case material_property_joined_roughness:
-        return width(resolved(joined()));
-    case material_property_joined_direction:
-        return direction(resolved(joined()));
-    }
-    return held(property);
+    return MATERIAL_DERIVED(VALUE_ROW) held(property);
 }
 
 template <typename Step, uint... Row>
@@ -532,6 +361,12 @@ static inline auto flakes_of(const thread material_texel& texel) -> shading::Fla
 
 // --- [REDUCTION]
 
+#define WIDE_1 float
+#define WIDE_2 float2
+#define WIDE_3 float3
+#define WIDE_4 float4
+#define AVERAGE_ROW(name, number, lanes, start, weight, ...) .name = weight(WIDE_##lanes(mean.name), WIDE_##lanes(next.name)),
+
 [[gnu::always_inline]] inline auto Material_area::joined(const thread material_texel& next) const -> Material_area {
     const float covered = mean.coverage + next.coverage;
     const float retained = mean.coverage * mean.surface.opacity;
@@ -543,82 +378,40 @@ static inline auto flakes_of(const thread material_texel& texel) -> shading::Fla
         return with<&material_texel::surface, &material_texel::coverage>(shown, surface, covered);
     };
     const auto together = [&]() -> material_texel {
-        const float area = next.coverage / covered;
-        const float share = safe_div(visible, retained + visible, area);
-        const auto average = [&](const auto a, const auto b) { return metal::mix(a, b, share); };
+        const float share = safe_div(visible, retained + visible, next.coverage / covered);
+        const auto front = [nearer = visible > largest](const auto a, const auto b) { return nearer ? b : a; };
+        const auto area = [&](const auto a, const auto b) { return metal::mix(a, b, share); };
+        const auto summed = [](const float a, const float b) { return a + b; };
+        const auto deeper = [&](const float2 a, const float2 b) { return (1.0F - share) * a.x < share * b.x ? b : a; };
         const auto carried = [&](const float a, const float b) { return Mixture::of(share, {a, b}); };
-        const auto spread = [&](const float2 d) { return share * (1.0F - share) * float3(metal::dot(d, d), d.x * d.x - d.y * d.y, 2.0F * d.x * d.y); };
-        const float3 base = spread(float2(next.slope) - float2(mean.slope));
-        const float3 coat = spread(float2(next.coat_slope) - float2(mean.coat_slope));
+        const auto open = [porous = carried(mean.pores, next.pores)](const float a, const float b) { return porous.mean(a, b); };
+        const auto gathered = [grains = carried(mean.loose, next.loose)](const float3 a, const float3 b) { return grains.mean(a, b); };
+        const auto fired = [heated = Mixture::of(0.5F, {this->fired, hot})](const float a, const float b) { return heated.mean(a, b); };
+        const auto solid = area;
+        const auto own = area;
+        const auto parted = [&](const float2 d) { return share * (1.0F - share) * float3(metal::dot(d, d), d.x * d.x - d.y * d.y, 2.0F * d.x * d.y); };
+        const float3 base = parted(float2(next.slope) - float2(mean.slope));
+        const float3 coat = parted(float2(next.coat_slope) - float2(mean.coat_slope));
         const auto flakes = flakes_of(mean).mixed(flakes_of(next), share);
-        const auto porous = carried(mean.pores, next.pores);
-        const auto& front = visible > largest ? next : mean;
-        return {
-            .surface = phase_mixed(mean.surface, next.surface, area, true),
-            .height = average(mean.height, next.height),
-            .slope = average(float2(mean.slope), float2(next.slope)),
-            .slope_variance = average(mean.slope_variance, next.slope_variance) + base.x,
-            .coat_height = average(mean.coat_height, next.coat_height),
-            .coat_slope = average(float2(mean.coat_slope), float2(next.coat_slope)),
-            .coat_slope_variance = average(mean.coat_slope_variance, next.coat_slope_variance) + coat.x,
-            .pores = average(mean.pores, next.pores),
-            .pore_depth = porous.mean(mean.pore_depth, next.pore_depth),
-            .moisture = porous.mean(mean.moisture, next.moisture),
-            .hardness = average(mean.hardness, next.hardness),
-            .oxide = average(mean.oxide, next.oxide),
-            .deposit = average(mean.deposit, next.deposit),
-            .wear = average(mean.wear, next.wear),
-            .worn = average(mean.worn, next.worn),
-            .edge_distance = average(mean.edge_distance, next.edge_distance),
-            .corner_distance = front.corner_distance,
-            .boundary_distance = front.boundary_distance,
-            .contact = front.contact,
-            .contact_height = front.contact_height,
-            .projection = average(mean.projection, next.projection),
-            .rain = average(mean.rain, next.rain),
-            .washed = average(mean.washed, next.washed),
-            .heat = Mixture::of(0.5F, {fired, hot}).mean(mean.heat, next.heat),
-            .age = front.age,
-            .loose = average(mean.loose, next.loose),
-            .water = average(mean.water, next.water),
-            .matter = carried(mean.loose, next.loose).mean(float3(mean.matter), float3(next.matter)),
-            .piece_depth = front.piece_depth,
-            .sky = average(float3(mean.sky), float3(next.sky)),
-            .visibility = average(mean.visibility, next.visibility),
-            .facing = average(float3(mean.facing), float3(next.facing)),
-            .splash = average(mean.splash, next.splash),
-            .convexity = average(float2(mean.convexity), float2(next.convexity)),
-            .runoff = average(float2(mean.runoff), float2(next.runoff)),
-            .flow = average(float2(mean.flow), float2(next.flow)),
-            .displacement = average(float2(mean.displacement), float2(next.displacement)),
-            .element = front.element,
-            .piece = front.piece,
-            .object = front.object,
-            .instance = front.instance,
-            .face = front.face,
-            .lot = front.lot,
-            .constituent = front.constituent,
-            .region = front.region,
-            .part = front.part,
-            .coverage = covered,
-            .constituent_edge = front.constituent_edge,
-            .constituent_breadth = front.constituent_breadth,
-            .joint_width = average(mean.joint_width, next.joint_width),
-            .joint_depth = average(mean.joint_depth, next.joint_depth),
-            .glint_density = flakes.density.x,
-            .glint_roughness = flakes.roughness.x,
-            .spread_slope = average(float2(mean.spread_slope), float2(next.spread_slope)),
-            .slope_covariance = average(float2(mean.slope_covariance), float2(next.slope_covariance)) + base.yz,
-            .coat_slope_covariance = average(float2(mean.coat_slope_covariance), float2(next.coat_slope_covariance)) + coat.yz,
-            .recess = average(mean.recess, next.recess),
-            .recess_extent = (1.0F - share) * mean.recess_extent[0] < share * next.recess_extent[0] ? float2(next.recess_extent) : float2(mean.recess_extent),
-            .constituent_cleavage = front.constituent_cleavage,
-            .coarse_glint_density = flakes.density.y,
-            .coarse_glint_roughness = flakes.roughness.y,
-            .coarse_glint_share = flakes.coarse,
-            .leveled = average(mean.leveled, next.leveled),
-            .wall = front.wall,
-        };
+        const material_texel texel = {.surface = phase_mixed(mean.surface, next.surface, next.coverage / covered, true), MATERIAL_PROPERTIES(AVERAGE_ROW, AVERAGE_ROW, AVERAGE_ROW)};
+        return with<&material_texel::slope_variance,
+            &material_texel::slope_covariance,
+            &material_texel::coat_slope_variance,
+            &material_texel::coat_slope_covariance,
+            &material_texel::glint_density,
+            &material_texel::glint_roughness,
+            &material_texel::coarse_glint_density,
+            &material_texel::coarse_glint_roughness,
+            &material_texel::coarse_glint_share>(texel,
+            texel.slope_variance + base.x,
+            float2(texel.slope_covariance) + base.yz,
+            texel.coat_slope_variance + coat.x,
+            float2(texel.coat_slope_covariance) + coat.yz,
+            flakes.density.x,
+            flakes.roughness.x,
+            flakes.density.y,
+            flakes.roughness.y,
+            flakes.coarse);
     };
     return {mean.coverage == 0.0F ? next : (retained > 0.0F) == (visible > 0.0F) ? together() : alone(), metal::max(largest, visible), fired + hot};
 }

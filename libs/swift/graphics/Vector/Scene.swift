@@ -1,325 +1,157 @@
-internal import Algorithms
-internal import Dispatch
+internal import Concurrency
 internal import Foundation
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
-public import ShadingLayout
+internal import ShadingLayout
 internal import Synchronization
 public import VectorLayout
 public import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct VectorRecords: Sendable {
-    var curves: [vector_curve] = []
-    var contours: [vector_contour] = []
-    var strokes: [vector_stroke] = []
-    var shapes: [vector_shape] = []
-    var paints: [VectorPaint] = []
-    var dashes: [Float] = []
-    var widths: [vector_width] = []
-    var bodies: [UInt32] = []
+@MemberwiseInit(.public) public struct VectorView: Equatable, Sendable {
+    public var extent: SIMD2<UInt32>
+    public var transform: simd_float3x3 = matrix_identity_float3x3
+    public var background: SIMD4<Float> = .zero
+    public var origin: SIMD2<UInt32> = .zero
+    public var place: SIMD2<UInt32> = .zero
+    public var nodes: Range<Int>? = nil
+    public var regions: UInt32 = 16
+    public var flatness: Float = 0x1p-9
+    public var spread: Float = 0
+    public var dither: Float = 0
 
-    mutating func append(points: [SIMD2<Float>], contours spans: [(count: UInt32, closed: Bool)]) -> UInt32 {
-        let first = UInt32(curves.count)
-        contours += spans.reductions(vector_contour(first_curve: first, curve_count: 0, closed: 0)) { previous, span in
-            vector_contour(first_curve: previous.first_curve + previous.curve_count, curve_count: span.count, closed: span.closed ? 1 : 0)
-        }.dropFirst()
-        curves += points.chunks(ofCount: 4).map { vector_curve(from: $0[$0.startIndex], startControl: $0[$0.startIndex + 1], endControl: $0[$0.startIndex + 2], to: $0[$0.startIndex + 3]) }
-        return first
-    }
-
-    mutating func append(_ style: VectorStrokeStyle, width: Float) -> UInt32 {
-        let stroke = vector_stroke(
-            width: width, offset: style.offset, miter_limit: style.miterLimit, start_taper: style.startTaper, end_taper: style.endTaper, bristle_width: style.bristleWidth,
-            bristle_length: style.bristleLength, dash_phase: style.dashPhase, first_dash: UInt32(dashes.count), dash_count: UInt32(style.dashes.count), first_width: UInt32(widths.count),
-            width_count: UInt32(style.widths.count), start_cap: style.startCap, end_cap: style.endCap, join: style.join, space: style.space)
-        dashes += style.dashes
-        widths += style.widths.sorted { one, other in one.position < other.position }.map { vector_width(position: $0.position, left: $0.left, right: $0.right) }
-        return Self.push(stroke, onto: &strokes)
-    }
-
-    mutating func append(_ shape: vector_shape) -> UInt32 { Self.push(shape, onto: &shapes) }
-
-    mutating func append(_ paint: VectorPaint) -> UInt32 { Self.push(paint, onto: &paints) }
-
-    private static func push<Element>(_ element: Element, onto elements: inout [Element]) -> UInt32 {
-        elements.append(element)
-        return UInt32(elements.count - 1)
-    }
-}
-
-final class VectorArrangement: Sendable {
-    let spans: [vector_span]
-    let placements: [vector_placement]
-    let placedSpans: [vector_span]
-    let storage: vector_storage
-    let mostPieces: UInt32
-    let deepest: UInt32
-    let outlines = LatestResult<VectorOutlines.Key, VectorOutlines>()
-
-    init(view: vector_view, records: VectorRecords) {
-        let (curves, contours) = (UInt32(records.curves.count), UInt32(records.contours.count))
-        let spans = unsafe [vector_span](unsafeUninitializedCapacity: records.curves.count) { buffer, count in
-            unsafe vector_paths_measure(records.curves, curves, records.contours, contours, 0, matrix_identity_float3x3, buffer.baseAddress)
-            count = records.curves.count
-        }
-        var storage = vector_storage()
-        let placements = unsafe [vector_placement](unsafeUninitializedCapacity: records.shapes.count) { buffer, count in
-            records.shapes.withUnsafeBufferPointer { shapes in
-                records.strokes.withUnsafeBufferPointer { strokes in
-                    storage = shapes.indices.reduce(vector_storage()) { before, index in
-                        unsafe vector_arranged(view, shapes.baseAddress, strokes.baseAddress, buffer.baseAddress, before, UInt32(index))
-                    }
-                }
-            }
-            count = records.shapes.count
-        }
-        let isDrawable = vector_drawable(view, storage)
-        var mostPieces: UInt32 = 0
-        placedSpans =
-            isDrawable
-            ? unsafe [vector_span](unsafeUninitializedCapacity: Int(storage.spans)) { buffer, count in
-                mostPieces = unsafe vector_placed_measure(
-                    view, records.shapes, records.strokes, records.dashes, placements, records.curves, curves, records.contours, contours, spans, buffer.baseAddress)
-                count = Int(storage.spans)
-            } : []
-        func depth() -> UInt32 {
-            let grid = view.tileGrid
-            var changes = [UInt32](repeating: 0, count: (Int(grid.x) + 1) * (Int(grid.y) + 1))
-            return changes.withUnsafeMutableBufferPointer { changes in
-                records.shapes.withUnsafeBufferPointer { shapes in
-                    placements.withUnsafeBufferPointer { placed in unsafe vector_deepest_tile(view, shapes.baseAddress, placed.baseAddress, changes.baseAddress) }
-                }
-            }
-        }
-        let visible = records.bodies.lazy.filter { index in placements[Int(index)].shown.extent.min() > 0 }
-        deepest =
-            switch storage.references {
-            case 0: 0
-            case _ where !isDrawable: 0
-            case _ where visible.dropFirst().isEmpty: 1
-            default: depth()
-            }
-        self.spans = spans
-        self.placements = placements
-        self.storage = storage
-        self.mostPieces = mostPieces
-    }
-}
-
-private struct Outline: Hashable, Sendable {
-    struct Contour: Hashable { var count: UInt32, closed: Bool }
-
-    let extent: SIMD2<Float>
-    let points: [SIMD2<Float>]
-    let contours: [Contour]
-}
-
-private struct PreparedGeometry: Sendable {
-    let origin: SIMD2<Float>
-    let outline: Outline
-}
-
-extension PreparedGeometry {
-    init?(_ subpaths: [VectorSubpath], configuration: VectorScene.Configuration, dots: Bool = false) {
-        let curves = subpaths.flatMap { subpath in
-            let finite = subpath.closedSegments.map(\.controls).filter { $0.allSatisfy(\.isFinite) }
-            let extended = finite.filter { curve in curve.dropFirst().contains { simd_distance_squared($0, curve[0]) > configuration.degenerateDistanceSquared } }
-            let present = extended.isEmpty && dots ? finite.prefix(1).map { Array(repeating: $0[0], count: $0.count) } : extended
-            return present.chunked { previous, next in previous[3] == next[0] }.map { chunk in
-                (points: chunk.flatMap(\.self), contour: Outline.Contour(count: UInt32(chunk.count), closed: subpath.closed && chunk.first?[0] == chunk.last?[3]))
-            }
-        }
-        let points = curves.flatMap(\.points)
-        let low = points.reduce(SIMD2(repeating: .infinity), simd_min)
-        let extent = points.reduce(SIMD2(repeating: -.infinity), simd_max) - low
-        switch UInt32(exactly: points.count) {
-        case let count? where count > 0 && low.isFinite && extent.isFinite: self.init(origin: low, outline: Outline(extent: extent, points: points.map { $0 - low }, contours: curves.map(\.contour)))
-        default: return nil
-        }
-    }
-}
-
-private struct PreparedPath: Sendable {
-    let index: Int
-    let path: VectorPath
-    let geometry: PreparedGeometry
-    let clips: [PreparedGeometry?]
-
-    static func prepared(_ paths: [VectorPath], configuration: VectorScene.Configuration) -> [Self] {
-        let threads = paths.count < configuration.parallelPathThreshold ? 1 : ProcessInfo.processInfo.activeProcessorCount
-        let batches = Array(paths.chunks(ofCount: 1 + max(paths.count - 1, 0) / threads))
-        let prepared = Mutex<[[Self]]>(Array(repeating: [], count: batches.count))
-        DispatchQueue.concurrentPerform(iterations: batches.count) { position in
-            let batch = batches[position].indexed().compactMap { index, path in
-                let style = path.strokeStyle
-                let dots = path.strokeWidth.isFinite && path.strokeWidth > 0 && (style.startCap != .butt || style.endCap != .butt)
-                return PreparedGeometry(path.subpaths, configuration: configuration, dots: dots).map { geometry in
-                    Self(index: index, path: path, geometry: geometry, clips: path.clips.map { clip in PreparedGeometry(clip.subpaths, configuration: configuration) })
-                }
-            }
-            prepared.withLock { $0[position] = batch }
-        }
-        return prepared.withLock { batches in batches.flatMap(\.self) }
+    fileprivate func record(in drawing: VectorDrawing) -> vector_view {
+        let shown = nodes.map { nodes in nodes.isEmpty ? drawing.nodeCount..<drawing.nodeCount : nodes } ?? 0..<0
+        return vector_view(
+            transform: .init(c0: .init(transform.columns.0), c1: .init(transform.columns.1), c2: .init(transform.columns.2)), background: background, origin: (origin.x, origin.y),
+            extent: (extent.x, extent.y), place: (place.x, place.y), first_node: UInt32(clamping: shown.lowerBound), node_count: UInt32(clamping: shown.count), regions: regions, flatness: flatness,
+            spread: spread, dither: dither)
     }
 }
 
 public final class VectorScene: Sendable {
     public static let shaders = ShaderBundle(.module, digest: shaderInterfaceDigest)
 
-    @MemberwiseInit(.public) public struct Configuration: Equatable, Sendable {
-        public static let standard = Self()
+    public let drawing: VectorDrawing
+    public let views: [VectorView]
+    public let memory: UInt64?
+    private let latest = Mutex<(library: PipelineLibrary, tables: Tables)?>(nil)
+    private let preparations = SharedTasks<ObjectIdentifier, Tables, RenderingError>()
 
-        public var tileSize: UInt32 = 8
-        public var parallelPathThreshold: Int = 16
-        public var degenerateDistanceSquared: Float = 1e-10
+    public init(_ drawing: VectorDrawing, views: [VectorView], memory: UInt64? = nil) {
+        self.drawing = drawing
+        self.views = views
+        self.memory = memory
     }
 
-    public let view: vector_view
-    public let pathIndices: [Int]
-    public let deduplicatedGeometryCount: Int
-    let records: VectorRecords
-    let arrangement: VectorArrangement
-    private let buffers = LatestResult<ObjectIdentifier, VectorSceneBuffers>()
+    public convenience init(_ drawing: VectorDrawing, view: VectorView, memory: UInt64? = nil) { self.init(drawing, views: [view], memory: memory) }
 
-    public var shapes: [vector_shape] { records.shapes }
-    public var curves: [vector_curve] { records.curves }
-    var images: [any MTLTexture] { Array(records.paints.lazy.compactMap(\.image).uniqued(on: ObjectIdentifier.init)) }
-    var imageReads: [PassResourceUsage] { images.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) } }
+    // --- [PREPARATION]
 
-    public init(
-        paths: [VectorPath], width: UInt32, height: UInt32, background: SIMD4<Float> = .zero, tolerance: Float = 0x1p-9, configuration: Configuration = .standard,
-        transform: simd_float3x3 = matrix_identity_float3x3, encoding: shading_color_encoding = .init(), dither: Float = 0
-    ) {
-        let viewport = SIMD2(max(width, 1), max(height, 1))
-        let prepared = PreparedPath.prepared(paths, configuration: configuration)
-        let built = prepared.reduce(into: (records: VectorRecords(), offsets: [Outline: UInt32]())) { scene, item in
-            func intern(_ outline: Outline) -> UInt32 {
-                switch scene.offsets[outline] {
-                case let offset?: return offset
-                case nil:
-                    let offset = scene.records.append(points: outline.points, contours: outline.contours.map { ($0.count, $0.closed) })
-                    scene.offsets[outline] = offset
-                    return offset
-                }
-            }
-            func shape(_ geometry: PreparedGeometry, stroke: UInt32 = vector_shape.absent, paint: UInt32, rule: vector_fill_rule) -> vector_shape {
-                vector_shape(
-                    transform: .init(rows: (SIMD2(1, 0), SIMD2(0, 1), geometry.origin)), bounds: SIMD4(lowHalf: .zero, highHalf: geometry.outline.extent), first_curve: intern(geometry.outline),
-                    curve_count: UInt32(geometry.outline.points.count / 4), stroke: stroke, paint: paint, mask: vector_shape.absent, over: vector_shape.absent, fill_rule: rule, blend_mode: 0,
-                    drawn: 0)
-            }
-            let path = item.path
-            let masks = zip(path.clips, item.clips).reduce(vector_shape.absent) { next, clip in
-                let (source, geometry) = clip
-                let empty = PreparedGeometry(origin: .zero, outline: .init(extent: .zero, points: [], contours: []))
-                var mask = shape(geometry ?? empty, paint: scene.records.append(VectorPaint(SIMD4(1, 1, 1, source.opacity))), rule: source.fillRule)
-                mask.mask = next
-                return scene.records.append(mask)
-            }
-            let width = path.strokeWidthUnit.pixelLength(of: path.strokeWidth, in: viewport)
-            func outlined() -> UInt32 {
-                let stroke = scene.records.append(path.strokeStyle, width: width)
-                var line = shape(item.geometry, stroke: stroke, paint: scene.records.append(VectorPaint(path.strokeColor)), rule: .non_zero)
-                line.blend_mode = UInt16(path.blendMode.rawValue)
-                return scene.records.append(line)
-            }
-            let over = width.isFinite && width > 0 ? outlined() : vector_shape.absent
-            var body = shape(item.geometry, paint: scene.records.append(VectorPaint(path.fillColor)), rule: path.fillRule)
-            body.mask = masks
-            body.over = over
-            body.blend_mode = UInt16(path.blendMode.rawValue)
-            body.drawn = 1
-            scene.records.bodies.append(scene.records.append(body))
-        }
-        view = vector_view(
-            transform: .init(c0: .init(transform.columns.0), c1: .init(transform.columns.1), c2: .init(transform.columns.2)), background: background, width: viewport.x, height: viewport.y,
-            tile_size: max(configuration.tileSize, 1), shape_count: UInt32(built.records.shapes.count), segment_capacity: 0, tolerance: Self.drawable(tolerance), dither: dither, encoding: encoding)
-        records = built.records
-        pathIndices = prepared.map(\.index)
-        deduplicatedGeometryCount = built.offsets.count
-        arrangement = VectorArrangement(view: view, records: built.records)
+    struct Tables: Sendable {
+        fileprivate static let roles = (vector_picture_role.levels.rawValue...vector_picture_role.ramps.rawValue).compactMap { role in vector_picture_role(rawValue: role) }
+
+        let kept: [vector_picture_role: Pass.Plan.Resource]
+        fileprivate let counts: [UInt32]
     }
-
-    private init(_ scene: VectorScene, view: vector_view, records: VectorRecords) {
-        self.view = view
-        self.records = records
-        pathIndices = scene.pathIndices
-        deduplicatedGeometryCount = scene.deduplicatedGeometryCount
-        arrangement = scene.arrangement
-    }
-
-    public func path(at position: Int) -> vector_shape { records.shapes[Int(records.bodies[position])] }
-
-    public func withTolerance(_ tolerance: Float) -> VectorScene {
-        var updated = view
-        updated.tolerance = Self.drawable(tolerance)
-        return VectorScene(self, view: updated, records: records)
-    }
-
-    private static func drawable(_ tolerance: Float) -> Float { max(1 / Float(vector_view.pixelSteps), tolerance) }
-
-    public func painted(
-        background: SIMD4<Float>? = nil, masks: (_ pathIndex: Int, _ clipIndex: Int, _ opacity: Float) -> VectorPaint? = { _, _, _ in nil },
-        _ transform: (_ pathIndex: Int, _ colors: (fill: SIMD4<Float>, stroke: SIMD4<Float>)) -> (fill: VectorPaint, stroke: VectorPaint, blend: Blending_mode_code)
-    ) -> VectorScene {
-        var updated = view
-        updated.background = background ?? view.background
-        let records = zip(pathIndices, records.bodies).reduce(into: records) { records, path in
-            let body = Int(path.1)
-            let fill = Int(records.shapes[body].paint)
-            let line = records.shapes[body].over == vector_shape.absent ? nil : Int(records.shapes[body].over)
-            let stroke = line.map { Int(records.shapes[$0].paint) }
-            let draw = transform(path.0, (fill: records.paints[fill].tint, stroke: stroke.map { records.paints[$0].tint } ?? .zero))
-            records.paints[fill] = draw.fill
-            records.shapes[body].blend_mode = UInt16(draw.blend.rawValue)
-            let clips = sequence(first: records.shapes[body].mask) { index in index == vector_shape.absent ? nil : self.records.shapes[Int(index)].mask }.dropLast().reversed()
-            clips.enumerated().forEach { clip in
-                let index = Int(records.shapes[Int(clip.element)].paint)
-                records.paints[index] = masks(path.0, clip.offset, records.paints[index].tint.w) ?? records.paints[index]
-            }
-            switch (line, stroke) {
-            case (let line?, let stroke?):
-                records.shapes[line].blend_mode = UInt16(draw.blend.rawValue)
-                records.paints[stroke] = draw.stroke
-            default: ()
-            }
-        }
-        return VectorScene(self, view: updated, records: records)
-    }
-
-    var resolveKind: vector_resolve_kind { vector_resolve_kind_of(arrangement.storage, records.paints.contains(where: \.resolvesMesh)) }
-
-    func match(_ target: any MTLTexture) throws(RenderingError) {
-        try RenderingError.require(target.width == view.width && target.height == view.height, .matchingExtent)
-        try RenderingError.require(images.allSatisfy { $0.usage.isEmpty || $0.usage.contains(.shaderRead) }, .textureUsage(.shaderRead))
-        try RenderingError.requireMatchingExtent(images, target)
-        try RenderingError.requireDisjoint(images, from: target)
-    }
-
-    func prefersRaster(_ target: any MTLTexture) -> Bool { target.usage.contains(.renderTarget) && !target.usage.contains(.shaderWrite) }
 
     public func prepared(on ring: FrameRing, using library: PipelineLibrary) async throws(RenderingError) -> Prepared {
-        let made = try await buffers.value(for: ObjectIdentifier(library)) { [self] () async throws(RenderingError) in
-            let outlines = try await arrangement.outlines.value(for: VectorOutlines.Key(library: ObjectIdentifier(library), tolerance: view.tolerance)) { () async throws(RenderingError) in
-                try await VectorOutlines(of: self, on: ring, using: library)
+        try RenderingError.require(!views.isEmpty, .parameters)
+        try RenderingError.require(drawing.images.allSatisfy { image in image.allows(.shaderRead) }, .textureUsage(.shaderRead))
+        let tables: Tables =
+            switch latest.withLock({ $0 }) {
+            case let held? where held.library === library: held.tables
+            default:
+                try await preparations.value(for: ObjectIdentifier(library)) { [self] () async throws(RenderingError) in
+                    let block = try library.device.buffer(copying: drawing.block.span, label: "VectorDrawing")
+                    let images = drawing.images.map { image in PassResourceUsage(resource: image, access: .read(stages: .dispatch)) }
+                    let made = try await prepare([.drawing: .buffer(block, accesses: images)], on: ring, using: library)
+                    latest.withLock { held in held = (library: library, tables: made) }
+                    return made
+                }
             }
-            return try await VectorSceneBuffers(of: self, over: outlines, on: ring)
-        }
-        return Prepared(scene: self, buffers: made)
+        return Prepared(scene: self, tables: tables, library: library)
     }
+
+    private func prepare(
+        _ drawing: [vector_picture_role: Pass.Plan.Resource], keeping kept: [vector_picture_role: Pass.Plan.Resource] = [:], counts: [UInt32] = [], on ring: FrameRing,
+        using library: PipelineLibrary
+    ) async throws(RenderingError) -> Tables {
+        let held = drawing.merging(kept) { drawing, _ in drawing }
+        let counting = plan(over: Tables(kept: held, counts: counts), using: library)
+        var results: Pass.Plan.Results?
+        _ = try await ring.submit(label: "VectorTables") { graph throws(RenderingError) in results = try graph.encode(counting) }.completion()
+        let made = Tables.roles.reduce(into: [vector_picture_role: Pass.Plan.Resource]()) { made, role in made[role] = results?[role] }
+        switch results?[vector_picture_role.counts]?.buffer {
+        case let found?:
+            let counted = unsafe Array(UnsafeRawBufferPointer(start: found.contents(), count: found.length).bindMemory(to: UInt32.self))
+            return try await prepare(drawing, keeping: made, counts: counted, on: ring, using: library)
+        case nil: return Tables(kept: held.merging(made) { _, made in made }, counts: counts)
+        }
+    }
+
+    private func plan(over tables: Tables, writing results: [vector_picture_role: Pass.Plan.Resource] = [:], blending: Bool = false, using library: PipelineLibrary) -> Pass.Plan {
+        let records = views.map { view in view.record(in: drawing) }
+        return Pass.Plan(reading: tables.kept.mapValues(Optional.some), writing: results, library: .pipeline(library)) {
+            [block = drawing.block, counts = tables.counts, memory] request, storage, size, refusal in
+            block.withUnsafeBytes { block in
+                unsafe records.withUnsafeBufferPointer { views in
+                    unsafe counts.withUnsafeBytes { counts in
+                        var viewing = unsafe vector_viewing(
+                            drawing: block.baseAddress.unsafelyUnwrapped, views: views.baseAddress.unsafelyUnwrapped, view_count: views.count, counts: counts.isEmpty ? nil : counts.baseAddress,
+                            scratch: memory ?? 0, blended: blending ? 1 : 0, reserved: 0)
+                        return unsafe vector_picture_plan(&viewing, request, storage, size, refusal)
+                    }
+                }
+            }
+        }
+    }
+
+    // --- [DRAWING]
+
+    public struct Prepared: Sendable {
+        private let scene: VectorScene
+        let tables: Tables
+        private let library: PipelineLibrary
+
+        fileprivate init(scene: VectorScene, tables: Tables, library: PipelineLibrary) {
+            self.scene = scene
+            self.tables = tables
+            self.library = library
+        }
+
+        public func passes(into results: [vector_picture_role: any MTLTexture], blending: Bool = false) throws(RenderingError) -> [Pass] {
+            _ = try results.values.map { target throws(RenderingError) in try RenderingError.requireDisjoint(scene.drawing.images, from: target) }
+            func pass(blending: Bool) -> Pass { .plan(scene.plan(over: tables, writing: results.mapValues { target in .texture(target) }, blending: blending, using: library)) }
+            return switch (blending, results.count == 1 ? results[.color] : nil) {
+            case (true, let target?) where target.allows(.renderTarget): [pass(blending: true)]
+            case (false, _) where results.values.allSatisfy { target in target.allows(.shaderWrite) }: [pass(blending: false)]
+            case (false, let target?) where target.allows(.renderTarget) && scene.fills(target): [.render(into: target, clear: scene.background, label: "VectorBackground"), pass(blending: true)]
+            default: throw .unmet(.textureUsage(blending ? .renderTarget : .shaderWrite))
+            }
+        }
+    }
+
+    private var background: MTLClearColor {
+        let color = SIMD4<Double>(views[0].background)
+        return MTLClearColorMake(color.x * color.w, color.y * color.w, color.z * color.w, color.w)
+    }
+
+    private func fills(_ target: any MTLTexture) -> Bool { views.count == 1 && views[0].place == .zero && SIMD2<Int>(truncatingIfNeeded: views[0].extent) == SIMD2(target.width, target.height) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension vector_shape { static let absent = UInt32(absentIndex) }
+extension MTLTexture { fileprivate func allows(_ stated: MTLTextureUsage) -> Bool { usage.isEmpty || usage.contains(stated) } }
 
 extension Pass {
-    public static func vector(_ scene: VectorScene, into target: any MTLTexture) -> Self {
+    public static func vector(_ scene: VectorScene, into results: [vector_picture_role: any MTLTexture], blending: Bool = false) -> Self {
         .awaiting { renderer, ring async throws(RenderingError) in
-            try await scene.prepared(on: ring, using: renderer.pipelineLibrary(bundle: VectorScene.shaders)).passes(into: target)
+            try await scene.prepared(on: ring, using: renderer.pipelineLibrary(bundle: VectorScene.shaders)).passes(into: results, blending: blending)
         }
     }
+
+    public static func vector(_ scene: VectorScene, into target: any MTLTexture, blending: Bool = false) -> Self { vector(scene, into: [.color: target], blending: blending) }
 }

@@ -21,6 +21,7 @@ IncludeCategories:
 
 AttributeMacros: [MEANING, UCLASS, UENUM, UINTERFACE, USTRUCT]
 StatementMacros: [GENERATED_BODY, UFUNCTION, UPROPERTY]
+WhitespaceSensitiveMacros: [AROUND, DERIVED, HELD, SEEN, SURFACE]
 
 # --- [SPACING]
 

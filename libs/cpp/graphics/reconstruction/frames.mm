@@ -124,23 +124,23 @@ struct Binding {
 template <typename Descriptor, typename Scaler>
 struct Input {
     std::string_view field;
-    bool needed;
-    Resolution resolution;
-    id<MTLTexture> _Nullable (*read)(const reconstruction_frame&);
-    void (*describe)(Descriptor*, MTLPixelFormat);
-    MTLTextureUsage (*usage)(Scaler);
-    void (*bind)(Scaler, id<MTLTexture> _Nullable);
+    bool needed{};
+    Resolution resolution{};
+    id<MTLTexture> _Nullable (*read)(const reconstruction_frame&){};
+    void (*describe)(Descriptor*, MTLPixelFormat){};
+    MTLTextureUsage (*usage)(Scaler){};
+    void (*bind)(Scaler, id<MTLTexture> _Nullable){};
 };
 
 template <typename Descriptor, typename Scaler, std::size_t Count>
 struct Form {
     std::string_view asked;
     std::array<Input<Descriptor, Scaler>, Count> inputs;
-    Limits (*limits)(id<MTLDevice>);
-    void (*describe)(Descriptor*, const Key&, const Building&);
-    void (*configure)(Scaler, const reconstruction_frame&, const Key&, bool);
-    id _Nullable (*make)(Descriptor*, const Building&);
-    void (*encode)(id, id<NSObject>, reconstruction_commands);
+    Limits (*limits)(id<MTLDevice>){};
+    void (*describe)(Descriptor*, const Key&, const Building&){};
+    void (*configure)(Scaler, const reconstruction_frame&, const Key&, bool){};
+    id _Nullable (*make)(Descriptor*, const Building&){};
+    void (*encode)(id, id<NSObject>, reconstruction_commands){};
 };
 
 // --- [CAMERA]
@@ -198,21 +198,36 @@ auto limits_of(id<MTLDevice> device) -> Limits {
     return {.least = [Descriptor supportedInputContentMinScaleForDevice:device], .most = [Descriptor supportedInputContentMaxScaleForDevice:device]};
 }
 
+constexpr auto color_processing(reconstruction_color_mode mode) -> MTLFXSpatialScalerColorProcessingMode {
+    switch (mode) {
+    case reconstruction_color_mode_perceptual:
+        return MTLFXSpatialScalerColorProcessingModePerceptual;
+    case reconstruction_color_mode_linear:
+        return MTLFXSpatialScalerColorProcessingModeLinear;
+    case reconstruction_color_mode_hdr:
+        return MTLFXSpatialScalerColorProcessingModeHDR;
+    }
+}
+
+constexpr auto shader_read = [](auto) static -> MTLTextureUsage { return MTLTextureUsageShaderRead; };
+
+#define WANTED(member) [](auto scaler) static -> MTLTextureUsage { return scaler.member##TextureUsage; }
+
 #define INPUT(size, need, path, property, wanted, ...) \
     {.field = #path, \
         .needed = need, \
         .resolution = Resolution::size, \
         .read = [](const reconstruction_frame& frame) static { return static_cast<id<MTLTexture>>(frame.path); }, \
         .describe = [](auto descriptor, MTLPixelFormat format) static { __VA_ARGS__; }, \
-        .usage = []([[maybe_unused]] auto scaler) static -> MTLTextureUsage { return wanted; }, \
+        .usage = wanted, \
         .bind = [](auto scaler, id<MTLTexture> _Nullable image) static { scaler.property = image; }}
 
-#define NEEDED(size, member, path) INPUT(size, true, path, member##Texture, scaler.member##TextureUsage, descriptor.member##TextureFormat = format)
+#define NEEDED(size, member, path) INPUT(size, true, path, member##Texture, WANTED(member), descriptor.member##TextureFormat = format)
 
 #define OPTIONAL(size, member, path) \
-    INPUT(size, false, path, member##Texture, scaler.member##TextureUsage, descriptor.member##TextureFormat = format; descriptor.member##TextureEnabled = format != MTLPixelFormatInvalid)
+    INPUT(size, false, path, member##Texture, WANTED(member), descriptor.member##TextureFormat = format; descriptor.member##TextureEnabled = format != MTLPixelFormatInvalid)
 
-#define EXPOSURE INPUT(texel, false, exposure, exposureTexture, MTLTextureUsageShaderRead, descriptor.autoExposureEnabled = format == MTLPixelFormatInvalid)
+#define EXPOSURE INPUT(texel, false, exposure, exposureTexture, shader_read, descriptor.autoExposureEnabled = format == MTLPixelFormatInvalid)
 
 #define MADE(name) \
     .make = \
@@ -229,11 +244,7 @@ constexpr Form<MTLFXSpatialScalerDescriptor, id<MTLFXSpatialScalerBase>, 1UZ> sp
     .asked = "color",
     .inputs = {{NEEDED(render, color, color)}},
     .limits = unlimited,
-    .describe =
-        [](MTLFXSpatialScalerDescriptor* descriptor, const Key& key, const Building&) static {
-            constexpr std::array modes{MTLFXSpatialScalerColorProcessingModePerceptual, MTLFXSpatialScalerColorProcessingModeLinear, MTLFXSpatialScalerColorProcessingModeHDR};
-            descriptor.colorProcessingMode = modes[std::to_underlying(key.mode)];
-        },
+    .describe = [](MTLFXSpatialScalerDescriptor* descriptor, const Key& key, const Building&) static { descriptor.colorProcessingMode = color_processing(key.mode); },
     .configure =
         [](id<MTLFXSpatialScalerBase> scaler, const reconstruction_frame& frame, const Key& key, bool) static {
             const auto content = content_of(frame, key.rendered);
@@ -310,9 +321,9 @@ constexpr Form<MTLFXFrameInterpolatorDescriptor, id<MTLFXFrameInterpolatorBase>,
         {{NEEDED(output, color, color),
             NEEDED(render, depth, depth),
             NEEDED(render, motion, motion),
-            INPUT(output, false, interval->overlay, uiTexture, scaler.uiTextureUsage, descriptor.uiTextureFormat = format),
-            INPUT(output, false, interval->previous, prevColorTexture, scaler.colorTextureUsage, descriptor.requiresPrevColorTexture = format != MTLPixelFormatInvalid),
-            INPUT(output, false, interval->distortion, distortionTexture, MTLTextureUsageShaderRead, descriptor.distortionTextureEnabled = format != MTLPixelFormatInvalid)}},
+            INPUT(output, false, interval->overlay, uiTexture, WANTED(ui), descriptor.uiTextureFormat = format),
+            INPUT(output, false, interval->previous, prevColorTexture, WANTED(color), descriptor.requiresPrevColorTexture = format != MTLPixelFormatInvalid),
+            INPUT(output, false, interval->distortion, distortionTexture, shader_read, descriptor.distortionTextureEnabled = format != MTLPixelFormatInvalid)}},
     .limits = unlimited,
     .describe = [](MTLFXFrameInterpolatorDescriptor* descriptor, const Key&, const Building& with) static { descriptor.scaler = with.scaler; },
     .configure =
@@ -344,6 +355,7 @@ constexpr Form<MTLFXFrameInterpolatorDescriptor, id<MTLFXFrameInterpolatorBase>,
 #undef OPTIONAL
 #undef NEEDED
 #undef INPUT
+#undef WANTED
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -510,27 +522,28 @@ auto hand_over(NSArray* held, id<MTLCommandBuffer> _Nullable keeper, void* _Null
 
 auto grants(id<MTLTexture> image, MTLTextureUsage usage) -> bool { return image.usage == MTLTextureUsageUnknown || (image.usage & usage) == usage; }
 
+auto batch_of(std::span<const Copy> copies) -> std::optional<std::span<const Copy>> { return copies.empty() ? std::nullopt : std::optional{copies}; }
+
 auto encode_copies(std::span<const Copy> copies, id<NSObject> commands, reconstruction_commands kind, id<MTLFence> _Nullable fence) -> void {
     const auto order = filled(fence);
-    const auto pending = copies.empty() ? std::nullopt : std::optional{copies};
-    const auto copy = [&](auto encoder) { std::ranges::for_each(copies, [&](const Copy& pair) { [encoder copyFromTexture:pair.from toTexture:pair.into]; }); };
-    const auto classic = [&] {
+    const auto copy = [](std::span<const Copy> batch, auto encoder) static { std::ranges::for_each(batch, [&](const Copy& pair) { [encoder copyFromTexture:pair.from toTexture:pair.into]; }); };
+    const auto classic = [&](std::span<const Copy> batch) {
         const id<MTLBlitCommandEncoder> encoder = [static_cast<id<MTLCommandBuffer>>(commands) blitCommandEncoder];
         std::ranges::for_each(order, [&](id<MTLFence> held) { [encoder waitForFence:held]; });
-        copy(encoder);
+        copy(batch, encoder);
         std::ranges::for_each(order, [&](id<MTLFence> held) { [encoder updateFence:held]; });
         [encoder endEncoding];
     };
-    const auto modern = [&] {
+    const auto modern = [&](std::span<const Copy> batch) {
         const id<MTL4ComputeCommandEncoder> encoder = [static_cast<id<MTL4CommandBuffer>>(commands) computeCommandEncoder];
         [encoder barrierAfterQueueStages:MTLStageAll beforeStages:MTLStageBlit visibilityOptions:MTL4VisibilityOptionDevice];
         std::ranges::for_each(order, [&](id<MTLFence> held) { [encoder waitForFence:held beforeEncoderStages:MTLStageBlit]; });
-        copy(encoder);
+        copy(batch, encoder);
         std::ranges::for_each(order, [&](id<MTLFence> held) { [encoder updateFence:held afterEncoderStages:MTLStageBlit]; });
         [encoder barrierAfterStages:MTLStageBlit beforeQueueStages:MTLStageAll visibilityOptions:MTL4VisibilityOptionDevice];
         [encoder endEncoding];
     };
-    std::ranges::for_each(pending, [&](std::span<const Copy>) { kind == reconstruction_commands_metal4 ? modern() : classic(); });
+    std::ranges::for_each(batch_of(copies), [&](std::span<const Copy> batch) { kind == reconstruction_commands_metal4 ? modern(batch) : classic(batch); });
 }
 
 auto encode_frame(Made& made, const reconstruction_frame& frame, id<NSObject> commands, id<MTLDevice> device, bool restarts) -> std::expected<NSArray*, Failure> {
@@ -648,7 +661,8 @@ struct reconstruction_scaler {
         const auto keep = [&](const Made& made) {
             const std::unique_lock held{turn};
             auto& mine = slot(key);
-            mine.prepared = mine.find(key, made.scaler) ? std::move(mine.prepared) : std::optional{made};
+            const bool running = mine.current && mine.current->serves(key, made.scaler);
+            mine.prepared = running ? std::nullopt : std::optional{made};
         };
         return started().and_then([&](const std::optional<Building>& with) { return with ? make_effect(key, *with).transform(keep) : std::expected<void, Failure>{}; });
     }

@@ -105,7 +105,9 @@ typedef struct material_view {
 typedef enum __attribute__((enum_extensibility(closed))) material_method : uint32_t {
     material_method_shaded MEANING("First surface alone under filtered light, which casts no shadows. One plane needs no ray tracing"),
     material_method_traced MEANING("Paths gathered over passes, which end at the true light"),
-    material_method_denoised MEANING("A few paths rebuilt by MetalFX at the size of the picture")
+    material_method_denoised MEANING("A few paths rebuilt by MetalFX at the size of the picture"),
+    material_method_formed MEANING("As shaded, with each program formed at the pixels of the picture, sharp however near the camera comes. Rain, wash and regions stay as coarse as one look over the "
+                                   "whole surface finds them, and strands, given rows and drawn units show their maps")
 } material_method;
 
 typedef struct material_sampling {
@@ -128,7 +130,7 @@ typedef struct material_shot {
 } material_shot;
 
 typedef struct material_picture {
-    void* radiance MEANING("Linear light with coverage in alpha, in any storage. Traced light gathers in 32-bit float and shaded light in 16 or 32-bit float, both read and written by shaders. A "
+    void* radiance MEANING("Linear light with coverage in alpha, in any storage. Traced light gathers in 32-bit float and any other in 16 or 32-bit float, both read and written by shaders. A "
                            "denoised picture takes a "
                            "format MetalFX writes");
     void* _Nullable reflected MEANING("Part of the radiance mirrored by the surface shown or by a pane before it, which moves with its image. Gathered as the radiance is, in a texture of the same "

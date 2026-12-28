@@ -39,7 +39,7 @@ def facts($read): ($read | .digest = $ARGS.named.interface | .claims = (reduce (
         enumerations: ([$book.fields | to_entries[] | .value[] | .enumeration // empty] | unique | map(. as $name | $book.enumerations[$name] | {
             name: $name, title: ($name | sub("^[a-z]+_"; "") | titled), meaning: .notes.meaning[0], family: ($book.homes[$name] | family($book)), flags: (if .flags then true else null end),
             cases: (.cases | stated_cases)} | present))
-    } + (if exported == [] then {} else interface($book; exported; []; []) end) + extended($book);
+    } + (($ARGS.named.exports | split(" ")) as $exports | if $exports == [] then {} else interface($book; $exports; []; []) end) + extended($book);
 
 # --- [SCHEMA]
 
