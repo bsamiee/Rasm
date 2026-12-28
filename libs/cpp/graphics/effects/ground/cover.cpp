@@ -21,7 +21,6 @@ namespace graphics::effects {
 
 namespace {
 
-using scheduling::as_role;
 using scheduling::listed;
 using scheduling::Plan;
 using scheduling::plane;

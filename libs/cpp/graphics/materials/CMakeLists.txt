@@ -7,9 +7,10 @@ project(
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-set(package_dependencies glaze magic_enum)
+set(package_dependencies glaze magic_enum utf8proc)
 find_package(glaze CONFIG REQUIRED GLOBAL)
 find_package(magic_enum CONFIG REQUIRED GLOBAL)
+find_package(utf8proc CONFIG REQUIRED GLOBAL)
 include(metallib)
 include(GNUInstallDirs)
 include(listing.cmake)
@@ -30,7 +31,7 @@ target_sources(${PROJECT_NAME} INTERFACE FILE_SET documents TYPE SOURCES BASE_DI
 target_link_libraries(
     ${PROJECT_NAME}
     PUBLIC rasm-imaging rasm-scheduling-abi rasm-shading rasm-vector
-    PRIVATE glaze::glaze magic_enum::magic_enum rasm-outcomes rasm-reconstruction rasm-scheduling
+    PRIVATE glaze::glaze magic_enum::magic_enum rasm-outcomes rasm-reconstruction rasm-scheduling utf8proc::utf8proc
 )
 target_exports(${PROJECT_NAME} material_)
 target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal MetalFX)

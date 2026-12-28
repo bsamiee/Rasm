@@ -1,3 +1,4 @@
+internal import ChartsLayout
 public import EffectsLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -11,7 +12,8 @@ internal import simd
 extension hatch_family {
     public static let lines = Self(
         angle: 0, origin: .zero, spacing: 1, shift: 0, pen: 0, wander: 0, wave: 2,
-        marks: Stroke_marks(length: 0, width: 1, onset: 0, full: 1, breaking: 0, jitter: 0, shortening: 0, thinning: 0, taper: 0), dashes: 0, lengths: (0, 0, 0, 0, 0, 0))
+        marks: Stroke_marks(length: 0, width: 1, onset: 0, full: 1, breaking: 0, jitter: 0, shortening: 0, thinning: 0, unevenness: 0, leaning: 0, pressure: .zero, taper: .zero), dashes: 0,
+        lengths: (0, 0, 0, 0, 0, 0))
 
     public static let dots = Self.lines.with { family in
         family.dashes = 2
@@ -115,14 +117,36 @@ extension viewport_marks: CameraRecord {
 
 // --- [ANALYSIS] ------------------------------------------------------------------------
 
-extension shader_isoline_band: ViewportRecord {
-    public static let function = "viewport_isoline_band"
+@MemberwiseInit(.public) public struct IsolineMap: Sendable {
+    public static let standard = Self()
 
-    public static let standard = Self(
-        lines: metal_isolines(interval: 0.1, index_every: 5, origin: 0, width: 1, index_width: 1.8, banding: 0.5, range: SIMD2(0, 1), ink: SIMD4(0.08, 0.08, 0.1, 1)), channel: .red)
+    public var interval: Float = 0.1
+    public var indexEvery: Int = 5
+    public var origin: Float = 0
+    public var width: Float = 1
+    public var indexWidth: Float = 1.8
+    public var banding: Float = 0.5
+    public var range: ClosedRange<Float> = 0...1
+    public var ink: SIMD4<Float> = SIMD4(0.08, 0.08, 0.1, 1)
+    public var lane: field_lane = .x
 
-    public func pass(_ scalar: any MTLTexture, ramp: any MTLTexture, labels: (any MTLTexture)? = nil, into target: any MTLTexture) throws(RenderingError) -> Pass {
-        try pass(into: target, reading: [scalar], tables: [ramp], masks: [labels].compactMap(\.self), constants: [0: .bool(labels != nil)])
+    public func with(_ change: (inout Self) -> Void) -> Self {
+        var changed = self
+        change(&changed)
+        return changed
+    }
+
+    public func pass(_ scalar: any MTLTexture, ramp: VisualizationRamp, labels: (any MTLTexture)? = nil, into target: any MTLTexture) throws(RenderingError) -> Pass {
+        try RenderingError.require(interval > 0 && indexEvery > 0, .parameters)
+        try target.requireExtent(of: [scalar] + [labels].compactMap(\.self))
+        var scale = try range.scale()
+        (scale.origin, scale.interval, scale.banding) = (origin, interval, held(banding, in: 0...1))
+        return unsafe ScaledPicture(scalar, on: scale, into: target).with { picture in
+            unsafe picture.record.lines = chart_isolines(
+                origin: origin, interval: interval, every: Float(indexEvery), widths: SIMD2(width, indexWidth), ink: ink)
+            unsafe picture.record.value = lane
+            unsafe picture.labels = labels
+        }.pass(ramp)
     }
 }
 
@@ -161,8 +185,6 @@ extension viewport_light: CameraRecord {
     }
 }
 
-extension shader_angle_bands: ViewportRecord { public static let function = "viewport_angle_bands" }
-
 @MemberwiseInit(.public) public struct AngleMap: Sendable {
     public enum Measure: Sendable {
         case slope
@@ -179,22 +201,23 @@ extension shader_angle_bands: ViewportRecord { public static let function = "vie
     public var bands: Int = 12
     public var isFaceted: Bool = false
 
-    public func passes(_ surface: ViewportSurfaces, palette: any MTLTexture, camera: Camera, through angles: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+    public func passes(_ surface: ViewportSurfaces, ramp: VisualizationRamp, camera: Camera, through angles: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         let up = try viewportDirection(axis)
         let (reading, against, north, shift, period): (viewport_reading, SIMD3<Float>, SIMD3<Float>, Float, Float) =
             switch measure {
-            case .slope: (.angle, up, .zero, 0, .infinity)
+            case .slope: (.angle, up, .zero, 0, 0)
             case .aspect(let north): (.heading, up, try viewportDirection(north - up * simd_dot(north, up)), 0, 2 * .pi)
-            case .draft: (.angle, -up, .zero, .pi / 2, .infinity)
+            case .draft: (.angle, -up, .zero, .pi / 2, 0)
             }
         let measured = viewport_measure.standard.with { record in
             record.reading = reading
             record.axis = packed_float3(against)
             record.north = packed_float3(north)
         }
-        let (lowest, highest) = (range.lowerBound + shift, range.upperBound + shift)
-        let colored = shader_angle_bands(lower: lowest, upper: max(lowest + 1e-6, highest), opacity: held(opacity, in: 0...1), bands: Float(max(2, bands)), period: period)
-        return [try measured.pass(isFaceted ? surface.faceted : surface, camera: camera, into: angles), try colored.pass(into: target, reading: [angles], tables: [palette])]
+        var scale = value_scale(from: range.lowerBound + shift, to: max(range.lowerBound + 1e-6, range.upperBound) + shift).banded(into: Float(max(2, bands)))
+        scale.period = period
+        let colored = unsafe ScaledPicture(angles, on: scale, into: target).with { picture in unsafe picture.record.coverage = .y }
+        return [try measured.pass(isFaceted ? surface.faceted : surface, camera: camera, into: angles), unsafe colored.pass(try ramp.faded(to: held(opacity, in: 0...1)))]
     }
 }
 
@@ -238,13 +261,39 @@ extension viewport_relief: CameraRecord {
     }
 }
 
-extension shader_reflection_lines: CameraRecord {
-    public static let function = "viewport_reflection_lines"
+@MemberwiseInit(.public) public struct ReflectionLines: Sendable {
+    public static let standard = Self()
 
-    public static let standard = Self(camera: .init(), axis: SIMD3(0, 0, 1), dark: SIMD3(repeating: 0.08), light: SIMD3(repeating: 0.95), cycles: 12, softness: 0.12, opacity: 1)
+    public var axis: SIMD3<Float> = SIMD3(0, 0, 1)
+    public var dark: SIMD3<Float> = SIMD3(repeating: 0.08)
+    public var light: SIMD3<Float> = SIMD3(repeating: 0.95)
+    public var cycles: Float = 12
+    public var softness: Float = 0.12
+    public var opacity: Float = 1
 
-    public func pass(_ surface: ViewportSurfaces, camera: Camera, into target: any MTLTexture) throws(RenderingError) -> Pass {
-        let stripes = try viewportDirection(axis)
-        return try seen(from: camera, in: target).with { $0.axis = stripes }.pass(into: target, reading: surface.textures)
+    public func with(_ change: (inout Self) -> Void) -> Self {
+        var changed = self
+        change(&changed)
+        return changed
+    }
+
+    public func passes(_ surface: ViewportSurfaces, camera: Camera, through angles: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+        try RenderingError.require(1...Float(field_rows_limit / 16) ~= cycles, .parameters)
+        let direction = try viewportDirection(axis)
+        let measured = viewport_measure.standard.with { record in
+            record.reading = .reflection
+            record.axis = packed_float3(direction)
+        }
+        let colored = unsafe ScaledPicture(angles, on: value_scale(from: 0, to: .pi), into: target).with { picture in unsafe picture.record.coverage = .y }
+        return [try measured.pass(surface, camera: camera, into: angles), unsafe colored.pass(stripes)]
+    }
+
+    private var stripes: [field_knot] {
+        let (last, fade, alpha) = (Int(2 * cycles), held(softness, in: 0...0.25), held(opacity, in: 0...1))
+        return (-last...last).reversed().flatMap { edge -> [field_knot] in
+            [(Float(edge) / 2 + fade, edge), (Float(edge) / 2 - fade, edge - 1)].map { phase, stripe in
+                field_knot(at: acos(held(phase / cycles, in: -1...1)) / .pi, value: SIMD4(stripe.isMultiple(of: 2) ? dark : light, alpha))
+            }
+        }
     }
 }

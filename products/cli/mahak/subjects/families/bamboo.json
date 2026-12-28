@@ -12,10 +12,10 @@
         "name": "polyhaven-bamboo-wall",
         "title": "Bamboo Wall_Poly Haven",
         "width": 2.0,
-        "missing": "Lines of wire that tie the poles every 0.45 m: material_fasteners along rows",
         "formed": [
             { "stage": "material_poles", "base": "fence" },
-            { "stage": "material_culm", "base": "dried" }
+            { "stage": "material_culm", "base": "dried" },
+            { "stage": "material_lashing", "base": "wire" }
         ]
     }
 ]

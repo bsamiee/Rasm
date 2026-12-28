@@ -505,10 +505,10 @@ struct Chain {
 
     auto number(const field_picture_slot& slot) -> std::uint32_t {
         const auto path = [](const field_picture_slot& held) { return std::string_view{held.path != nullptr ? held.path : ""}; };
-        const auto same = [&](const field_picture_slot& held) { return slot.texture == held.texture && slot.content == held.content && path(slot) == path(held); };
+        const auto same = [&](const field_picture_slot& held) { return slot.texture == held.texture && slot.content == held.content && slot.form == held.form && path(slot) == path(held); };
         const auto found = static_cast<std::size_t>(std::ranges::distance(pictures.begin(), std::ranges::find_if(pictures, same)));
         const auto counted = static_cast<std::uint32_t>(found + 1UZ);
-        pictures.resize(std::max(pictures.size(), found + 1UZ), {.texture = slot.texture, .path = slot.path, .content = slot.content, .slot = counted});
+        pictures.resize(std::max(pictures.size(), found + 1UZ), {.texture = slot.texture, .path = slot.path, .content = slot.content, .form = slot.form, .slot = counted});
         return counted;
     }
 };
@@ -563,7 +563,7 @@ struct Lowering {
             const bool supplied = slot.texture != nullptr || slot.path != nullptr;
             chain.content = chain.content || !supplied;
             chain.reach = std::max(chain.reach, supplied ? 0.0F : reach(plan, type));
-            store(record, at.offset, field_picture_slot{.texture = nullptr, .path = nullptr, .content = slot.content, .slot = supplied ? chain.number(slot) : slot.slot});
+            store(record, at.offset, field_picture_slot{.texture = nullptr, .path = nullptr, .content = slot.content, .form = slot.form, .slot = supplied ? chain.number(slot) : slot.slot});
         });
         bytes.resize(held);
         bytes.append_range(record);

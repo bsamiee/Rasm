@@ -41,14 +41,14 @@ typedef enum scheduling_format : uint32_t {
     scheduling_format_depth32_float = 252
 } scheduling_format;
 
-typedef enum scheduling_resource_kind : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) scheduling_resource_kind : uint32_t {
     scheduling_resource_kind_plane,
     scheduling_resource_kind_planes MEANING("Array of planes, extent[2] of them"),
     scheduling_resource_kind_volume,
     scheduling_resource_kind_buffer
 } scheduling_resource_kind;
 
-typedef enum scheduling_source : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) scheduling_source : uint32_t {
     scheduling_source_scratch MEANING("Made for this run and free after its last reader"),
     scheduling_source_caller MEANING("Supplied by the caller for its role"),
     scheduling_source_prepared MEANING("Made by its own plan and kept while its identity stays, apart from the frames that read it"),
@@ -75,9 +75,13 @@ typedef struct scheduling_resource {
 
 // --- [PASSES]
 
-typedef enum scheduling_access : uint32_t { scheduling_access_read, scheduling_access_written, scheduling_access_updated MEANING("Written over what it held") } scheduling_access;
+typedef enum __attribute__((enum_extensibility(closed))) scheduling_access : uint32_t {
+    scheduling_access_read,
+    scheduling_access_written,
+    scheduling_access_updated MEANING("Written over what it held")
+} scheduling_access;
 
-typedef enum scheduling_argument_kind : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) scheduling_argument_kind : uint32_t {
     scheduling_argument_kind_texture,
     scheduling_argument_kind_buffer,
     scheduling_argument_kind_record MEANING("Bytes of the plan at a buffer slot"),
@@ -85,7 +89,7 @@ typedef enum scheduling_argument_kind : uint32_t {
     scheduling_argument_kind_memory MEANING("Threadgroup memory of size bytes")
 } scheduling_argument_kind;
 
-typedef enum scheduling_stage : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) scheduling_stage : uint32_t {
     scheduling_stage_main MEANING("The kernel, or the fragment function of a draw"),
     scheduling_stage_vertex MEANING("The vertex or mesh function"),
     scheduling_stage_object
@@ -105,7 +109,7 @@ typedef struct scheduling_argument {
     const void* _Nullable bytes;
 } scheduling_argument;
 
-typedef enum scheduling_constant_type : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) scheduling_constant_type : uint32_t {
     scheduling_constant_type_float = 3,
     scheduling_constant_type_int = 29,
     scheduling_constant_type_uint = 33,
@@ -118,7 +122,11 @@ typedef struct scheduling_constant {
     scheduling_constant_type type;
 } scheduling_constant;
 
-typedef enum scheduling_unit : uint32_t { scheduling_unit_threads, scheduling_unit_groups, scheduling_unit_simdgroups MEANING("One SIMD group each, as wide as the pipeline states") } scheduling_unit;
+typedef enum __attribute__((enum_extensibility(closed))) scheduling_unit : uint32_t {
+    scheduling_unit_threads,
+    scheduling_unit_groups,
+    scheduling_unit_simdgroups MEANING("One SIMD group each, as wide as the pipeline states")
+} scheduling_unit;
 
 typedef enum __attribute__((flag_enum)) scheduling_axis_flags : uint32_t {
     scheduling_axis_flags_none = 0U,
@@ -130,7 +138,7 @@ typedef enum __attribute__((flag_enum)) scheduling_axis_flags : uint32_t {
 
 // --- [DRAWS]
 
-typedef enum scheduling_primitive : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) scheduling_primitive : uint32_t {
     scheduling_primitive_point,
     scheduling_primitive_line,
     scheduling_primitive_line_strip,
@@ -139,14 +147,14 @@ typedef enum scheduling_primitive : uint32_t {
     scheduling_primitive_mesh MEANING("The grid counts mesh groups, or object groups where an object function is named")
 } scheduling_primitive;
 
-typedef enum scheduling_blend : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) scheduling_blend : uint32_t {
     scheduling_blend_replaced,
     scheduling_blend_over MEANING("Premultiplied color over what lies there"),
     scheduling_blend_added,
     scheduling_blend_multiplied
 } scheduling_blend;
 
-typedef enum scheduling_comparison : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) scheduling_comparison : uint32_t {
     scheduling_comparison_less = 1,
     scheduling_comparison_equal = 2,
     scheduling_comparison_less_equal = 3,

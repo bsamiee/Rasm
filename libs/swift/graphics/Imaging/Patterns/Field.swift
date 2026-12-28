@@ -158,16 +158,6 @@ public enum ImageShapeLayer: Sendable {
         try RenderingError.require((1...2).contains(colors.count) && colors.texture.height == 1 && settings.band > 0 && settings.outline_width >= 0, .parameters)
         return [ImageGPU.kernel("shape_layer", into: target, reading: [distances, colors.texture], buffers: [.value(settings)])]
     }
-
-    public static func bolt(_ path: Bolt_path, field: Bolt_field, branches: Int, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        let levels = Int(Bolt_limit.bolt_limit_levels.rawValue)
-        try RenderingError.require(
-            (0..<1 << levels).contains(branches) && (0...Int32(levels)).contains(path.depth) && path.length.isFinite && path.length >= 0 && path.thickness.isFinite && path.thickness >= 0
-                && path.displacement.isFinite && path.displacement >= 0 && path.reach.isFinite && path.reach >= 0 && path.taper.isFinite && path.taper >= 0 && path.spread.isFinite
-                && (0...1).contains(path.chance) && (0...1).contains(path.roughness) && field.reach.isFinite && field.reach >= 0 && field.gain.isFinite && field.gain >= 0, .parameters)
-        let paths = try ImageGPU.surface(target, width: (1 << levels) + 1, height: branches + 1)
-        return [ImageGPU.kernel("bolt_path", into: paths, buffers: [.value(path)]), ImageGPU.kernel("bolt_field", into: target, reading: [paths], buffers: [.value(field)])]
-    }
 }
 
 // --- [FIELDS] --------------------------------------------------------------------------

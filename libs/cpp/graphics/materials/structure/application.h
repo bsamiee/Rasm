@@ -12,6 +12,7 @@
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "relief.h"
@@ -272,7 +273,7 @@ inline auto material_application::spacings() const -> metal::array<Pattern_steps
         const float beading = fade > 0.0F ? leveling_response(leveling, 2.0F * fade) : 0.0F;
         const float deep = (circling ? M_PI_4_F : 1.0F) * size.x * size.y / (fitted.x * fitted.y);
         const float heaped = build < 1.0F ? (1.0F - metal::powr(build, deep)) / (1.0F - build) : deep;
-        const float thinned = push > 0.0F && !circling ? pressed * push / size.x * (1.0F - metal::exp(-size.x / push)) : 0.0F;
+        const float thinned = push > 0.0F && !circling ? pressed * push / size.x * -expm1(-size.x / push) : 0.0F;
         const auto run_at = [&](const Application_patch patch) __attribute__((always_inline)) -> Application_lane {
             const Dual<2> from = circling ? patch.path.across : patch.path.across * ((patch.key & 1U) == 0U ? 1.0F : -1.0F) + half_size.y;
             const float lane = metal::clamp(metal::floor(from.value / step), 0.0F, lanes - 1.0F);

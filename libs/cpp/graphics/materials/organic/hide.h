@@ -81,10 +81,6 @@ typedef struct ROLE(substance, 0.1F) material_hide {
     float milling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Undyed fiber creases bare where milling opened them after the drum dye") USUAL(0.0F, 0.2F);
     float diffuse_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Flattening of the body's falloff, as open fiber turns light back") USUAL(0.2F, 1.0F);
     uint32_t seed MEANING("Draw of the hide");
-#ifdef __METAL_VERSION__
-    template <typename Finish>
-    auto over(const Surface_state held, const Finish finish) const -> Surface_state;
-#endif
     STAGE
 } material_hide;
 
@@ -188,8 +184,7 @@ inline auto material_buffing::operator()(const Surface_state held) const -> Surf
 
 // --- [HIDE]
 
-template <typename Finish>
-inline auto material_hide::over(const Surface_state held, const Finish finish) const -> Surface_state {
+inline auto material_hide::operator()(const Surface_state held) const -> Surface_state {
     const Skin_place skin = anatomy.mapped(held.stock, branch(seed, 0U));
     const Follicle_relief hairs = fold(Steps<material_follicle_kinds>(), Follicle_relief{skin.along, skin.across}, [&](const uint kind, const Follicle_relief before) {
         return follicles[kind].members > 0U && follicles[kind].groups.laid() ? sample_follicles(follicles[kind], skin, before, branch(seed, 1U + kind)) : before;
@@ -215,11 +210,7 @@ inline auto material_hide::over(const Surface_state held, const Finish finish) c
     const Surface_state shaped = held.raised((hairs.height - sunk) * left - vessels.depth * veining(skin) * clear + healed.height);
     const Surface_state dyed = shaped.with<&Surface_state::surface, &Surface_state::pores, &Surface_state::wear, &Surface_state::edge, &Surface_state::local_visibility>(
         surface, mix(1.0F - uptake, 1.0F, max(open, buffing.sanding)), wear.value, max(cells.edge, bent.edge), held.local_visibility * (1.0F - hairs.raised.value * left.value));
-    return finish(buffing.brushed(dyed), wear);
-}
-
-inline auto material_hide::operator()(const Surface_state held) const -> Surface_state {
-    return over(held, [](const Surface_state tanned, const Dual<2>) { return tanned; });
+    return buffing.brushed(dyed);
 }
 
 #endif

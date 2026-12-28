@@ -8,7 +8,7 @@
 #include "graphics/materials/structure/detachment.h"
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/materials/structure/impressions.h"
-#include "graphics/materials/structure/relief.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/structure/shrinkage.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -28,19 +28,13 @@ enum { material_terrain_crests = 3, material_terrain_tracks = 4 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(wear, 1.0F) material_bedform {
-    material_crests crests MEANING("Crests the wind, the water or a rake left");
-    float sorting PARAMETER(parameter_unit_one, -2.0F, 2.0F, "Change of the logarithm of tone at a crest, where its coarse grains gather") USUAL(-0.3F, 0.3F);
-    STAGE
-} material_bedform;
-
 typedef struct material_terrain {
-    material_fracture_walls swell MEANING("Rise and fall of the ground before wind and traffic reached it");
-    material_bedform crests MEANING("Crests from the broadest down, each riding on the ones before")[material_terrain_crests];
-    material_tracks tracks MEANING("Feet, wheels and rakes in the order they crossed, each meeting what the last one packed")[material_terrain_tracks];
+    material_roughness swell MEANING("Rise and fall of the ground before wind and traffic reached it");
+    material_crests crests MEANING("Crests from the broadest down, each riding on the ones before")[material_terrain_crests];
+    material_traffic tracks MEANING("Feet, wheels and rakes in the order they crossed, each meeting what the last one packed")[material_terrain_tracks];
     material_bearing strength MEANING("Strength of the ground, which decides how deep they sank and how their walls stand");
 #ifdef __METAL_VERSION__
-    auto shaped(const Surface_location at, const metal::float3x3 bend, const Pattern_period period, const Dual<2>& moisture, const uint seed) const -> struct Terrain_shape;
+    auto shaped(const Surface_location at, const Pattern_period period, const Dual<2>& moisture, const uint seed) const -> struct Terrain_shape;
 
     auto busy(const Surface_location at, const Pattern_period period) const -> Dual<2>;
 #endif
@@ -49,9 +43,11 @@ typedef struct material_terrain {
 typedef struct material_stones {
     material_aggregate aggregate;
     material_exposure exposure MEANING("Depth of open gaps down to what holds or bears the stones, and which fell out of it");
-    material_fracture_walls face MEANING("Relief of a stone's own broken or worn face");
+    material_roughness face MEANING("Relief of a stone's own broken or worn face");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of a stone's face, low where tires or water polished it") USUAL(0.35F, 0.9F);
     float dusting PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a stone's face the matter around it clings to, which a wheel or a foot clears") USUAL(0.0F, 0.6F);
+    float dip PARAMETER(parameter_unit_radian, 0.0F, 1.5708F, "Lean of flat stones against the water that laid them, each resting on the next one downstream") USUAL(0.0F, 0.67F);
+    float current PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Way that water ran");
 #ifdef __METAL_VERSION__
     auto settled(const Particle_bed bed, const Dual<2> depth, const Dual<2> hold) const -> Surface_state;
 
@@ -85,6 +81,7 @@ typedef struct ROLE(substance, 1.0F) material_bed {
     material_shrinkage skin MEANING("Thin skin of settled fines that split again within each plate");
     material_fractures cracks MEANING("Cracks that cold, load or a poor base opened, where the layer did not dry apart");
     material_rind crust MEANING("Skin of settled fines or salt, gone in places");
+    float loose PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Depth of its top that lies loose while dry, which wind heaps into crests and a broom sweeps off") USUAL(0.0F, 0.05F);
     float raveling PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Depth of loose matter lost beside an open crack") USUAL(0.0F, 0.004F);
     float dried PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its water the ground had lost at its driest, whose cracks water since then closed in part");
     float evaporation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Variation in drying between places");
@@ -95,8 +92,8 @@ typedef struct ROLE(substance, 1.0F) material_bed {
 #ifdef __METAL_VERSION__
 
 struct Terrain_shape {
+    Impression traffic;
     Dual<2> rise MEANING("Meters over the level ground, its own swell with the crests and the prints");
-    Dual<2> pressed MEANING("Share of the area under a foot or a wheel");
     Dual<2> closing MEANING("Share of the pores traffic left open") = 1.0F;
     float tone = 1.0F;
 };
@@ -105,32 +102,24 @@ struct Terrain_shape {
 
 // --- [TERRAIN]
 
-[[gnu::always_inline]] inline auto material_bedform::operator()(const Surface_state held) const -> Surface_state {
-    const Dual<2> level = crests(held.site);
-    const auto sorted = held.with<&Surface_state::surface>(recolored(held.surface, held.surface.base.rgb * metal::exp(sorting * level.value)));
-    return crests.active() ? sorted.raised(level * crests.height()) : held;
-}
-
-inline auto material_terrain::shaped(const Surface_location at, const metal::float3x3 bend, const Pattern_period period, const Dual<2>& moisture, const uint seed) const -> Terrain_shape {
+inline auto material_terrain::shaped(const Surface_location at, const Pattern_period period, const Dual<2>& moisture, const uint seed) const -> Terrain_shape {
     struct Crested {
         Dual<2> rise;
         float tone = 0.0F;
     };
 
     const Impression traffic = fold(Steps<material_terrain_tracks>(), Impression{}, [&](const uint index, const Impression& before) {
-        const auto crossed = [&] { return before.joined(tracks[index].pressed(at, bend, period, {strength, max(moisture, tracks[index].wetness), before.pressed})); };
-        return tracks[index].active() ? crossed() : before;
+        return tracks[index].pressed(at, period, strength, max(moisture, tracks[index].wetness), before);
     });
     const Crested blown = fold(Steps<material_terrain_crests>(), Crested{}, [&](const uint index, const Crested& before) {
         const auto ridden = [&] {
-            const float height = crests[index].crests.height();
-            const Dual<2> level = crests[index].crests(at, bend) * (1.0F - traffic.pressed * saturate(-traffic.rise / height));
+            const float height = crests[index].height();
+            const Dual<2> level = crests[index](at, period) * (1.0F - traffic.pressed * saturate(-traffic.rise / height));
             return Crested{before.rise + level * height, before.tone + crests[index].sorting * level.value};
         };
-        return crests[index].crests.active() ? ridden() : before;
+        return crests[index].active() ? ridden() : before;
     });
-    const Dual<2> swells = swell.amplitude > 0.0F ? granular_field(swell, at, bend, branch(seed, 3U))(0) : Dual<2>();
-    return {swells + blown.rise + traffic.rise, traffic.pressed, strength.closed(traffic.pressed), metal::exp(blown.tone)};
+    return {traffic, swell(at, branch(seed, 3U)) + blown.rise + traffic.rise, strength.closed(traffic.pressed), metal::exp(blown.tone)};
 }
 
 inline auto material_terrain::busy(const Surface_location at, const Pattern_period period) const -> Dual<2> {
@@ -141,8 +130,8 @@ inline auto material_terrain::busy(const Surface_location at, const Pattern_peri
 
     const Traffic whole = fold(Steps<material_terrain_tracks>(), Traffic{}, [&](const uint index, const Traffic& before) {
         const float passes = metal::max(tracks[index].passes, 1.0F);
-        const auto driven = [&] { return Traffic{before.load + tracks[index].passing(at, metal::float3x3(0.0F), period) * passes, metal::max(before.most, passes)}; };
-        return tracks[index].active() && tracks[index].length == 0.0F ? driven() : before;
+        const auto driven = [&] { return Traffic{before.load + tracks[index].passing(at, period) * passes, metal::max(before.most, passes)}; };
+        return tracks[index].active() && tracks[index].indenter.rolling() ? driven() : before;
     });
     return whole.most > 0.0F ? min(whole.load / whole.most, 1.0F) : Dual<2>(1.0F);
 }
@@ -162,7 +151,9 @@ template <typename Finish>
             const Particle_finish dressed = finish(with<&Particle_mineral::surface>(mineral, phase_mixed(dry, held.surface, clinging)), found, profile);
             return with<&Particle_finish::relief>(dressed, dressed.relief + profile);
         };
-        return aggregate(bed, {exposure, depth, hold}, weathered);
+        const metal::float3x3 leaning = dip > 0.0F ? turned(metal::cross(held.stock.normal(), float3(bearing(current), 0.0F)), dip) : metal::float3x3(1.0F);
+        const Particle_bed lying = with<&Particle_bed::state>(bed, held.with<&Surface_state::stock>(leaning * held.stock));
+        return aggregate(lying, {exposure, depth, hold}, weathered);
     };
     return aggregate.packing.volume > 0.0F ? laid_out() : bed.surface();
 }
@@ -178,7 +169,7 @@ template <typename Finish>
 
 inline auto material_binder::aged(const material_matrix fines) const -> material_matrix {
     const auto bleached = [&] {
-        const float hardened = shading::removed_share(age * weathering / film);
+        const float hardened = -expm1(-age * weathering / film);
         return with<&material_matrix::body>(fines, with<&material_constituent::color>(fines.body, packed_float3(metal::mix(float3(fines.body.solved().color), float3(faded), hardened))));
     };
     return age * weathering * film > 0.0F ? bleached() : fines;
@@ -198,7 +189,7 @@ inline auto material_binder::aged(const material_matrix fines) const -> material
         return distinct && draw.y < stripping ? Dual<2>() : left;
     };
     const Dual<2> coat = film > 0.0F ? coated() : Dual<2>();
-    const float hidden_share = (1.0F - metal::exp(-coat.value / translucent)) * (distinct ? 1.0F : 1.0F - stripping);
+    const float hidden_share = -expm1(-coat.value / translucent) * (distinct ? 1.0F : 1.0F - stripping);
     return {phase_mixed(mineral.surface, bed.state.surface, hidden_share), worn + coat - max(cut - film, 0.0F) * mineral.abrasion, film > 0.0F ? 1.0F - hidden_share : 0.0F};
 }
 
@@ -215,31 +206,45 @@ inline auto material_binder::aged(const material_matrix fines) const -> material
     const Dual<2> wet = 1.0F - (capillary > 0.0F ? dry * exp(-max(substrate.surroundings.water, 0.0F) / capillary) : dry);
     const float grain = stones.aggregate.packing.grading.diameter();
     const material_matrix ground = binder.aged(fines);
+    const Terrain_shape shape = terrain.shaped(at, substrate.period, wet, fines.seed);
+    const Dual<2> pressed = shape.traffic.pressed;
+    const Dual<2> flushed = binder.flushing > 0.0F ? terrain.busy(at, substrate.period) * binder.flushing : Dual<2>();
 
-    const auto laid = [&](const Surface_state plate, const Bedding bedding, const Dual<2>& loosened) {
-        const Terrain_shape shape = terrain.shaped(plate.stock, bedding.bend, substrate.period, wet, fines.seed);
-        const Dual<2> flushed = binder.flushing > 0.0F ? terrain.busy(substrate.site, substrate.period) * binder.flushing : Dual<2>();
-        const Particle_bed spread = ground.formed(plate, {.diameter = grain, .openness = shape.closing, .standing = (1.0F - shape.pressed) * (1.0F - wet), .bend = bedding.bend});
+    const auto laid = [&](const Surface_state plate, const Dual<2>& loosened) {
+        const Particle_bed spread = ground.formed(plate, {.diameter = grain, .openness = shape.closing, .standing = (1.0F - pressed) * (1.0F - wet)});
         const Surface_state& set = spread.state;
         const auto even = recolored(set.surface, set.surface.base.rgb * shape.tone, smoothed * flushed.value);
-        const Surface_state level = set.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::moisture, &Surface_state::hardness, &Surface_state::wear>(
-                                           even,
-                                           0U,
-                                           max(plate.moisture.field(), wet),
-                                           terrain.strength.pressure > 0.0F ? terrain.strength.hardness(wet, shape.pressed) : set.hardness,
-                                           metal::max(set.wear, shape.pressed.value))
-                                        .raised(shape.rise + plate.surroundings.loose);
-        const Particle_bed bed =
-            with<&Particle_bed::state, &Particle_bed::grain_tone, &Particle_bed::compaction, &Particle_bed::bedding>(spread, level, spread.grain_tone * shape.tone, shape.pressed, bedding);
-        const Dual<2> gap = stones.exposure.recess * (1.0F - max(shape.pressed, flushed)) + raveling * loosened;
+        const Surface_state level =
+            set.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::moisture, &Surface_state::hardness, &Surface_state::wear>(
+                   even, 0U, max(plate.moisture.field(), wet), terrain.strength.pressure > 0.0F ? terrain.strength.hardness(wet, pressed) : set.hardness, metal::max(set.wear, pressed.value))
+                .raised(shape.rise);
+        const Particle_bed bed = with<&Particle_bed::state, &Particle_bed::compaction, &Particle_bed::host>(spread, level, pressed, spread.host * shape.tone);
+        const Dual<2> gap = stones.exposure.recess * (1.0F - max(pressed, flushed)) + raveling * loosened;
         const Surface_state paved = stones.settled(bed, gap, mix(stones.exposure.hold, 1.0F, loosened), [&](const Particle_mineral& mineral, const Aggregate_sample& found, const Dual<2>& profile) {
             return binder.over(bed, mineral, found, profile, stones.face.amplitude, stones.exposure.recess);
         });
-        return metal::any(float3(crust.tint) > 0.0F) ? crust.over(paved, skinned) : paved;
+        const Surface_state crusted = metal::any(float3(crust.tint) > 0.0F) ? crust.over(paved.with<&Surface_state::stock>(plate.stock), skinned) : paved;
+        const auto unbound = [&] {
+            const thread Surface_surroundings& around = crusted.surroundings;
+            const Dual<2> free = loose * (1.0F - wet);
+            const Dual<2> held = around.loose + free;
+            const float3 matter = metal::mix(around.matter, spread.host, safe_div(free.value, held.value));
+            return crusted.with<&Surface_state::surroundings, &Surface_state::height>(with<&Surface_surroundings::loose, &Surface_surroundings::matter>(around, held, matter), crusted.height - free);
+        };
+        return loose > 0.0F ? unbound() : crusted;
     };
-    const auto split = [&](const material_fractures& set, const bool open, const Surface_state held, const Dual<2>& opening, const float depth, const auto older) {
-        const Fractured found = open ? fractures(set, held, opening, depth) : Fractured{.edge = INFINITY, .stock = held.stock};
-        return fractured(set, found, held, [&](const Surface_state plate) { return older(plate, found); }, opening);
+    const auto split = [&](const material_shrinkage& shrinking,
+                           const thread material_fractures& set,
+                           const bool open,
+                           const bool drying,
+                           const Surface_state held,
+                           const Dual<2>& opening,
+                           const float depth,
+                           const auto older) {
+        const Fractured found = drying ? shrinking.split(set, held, opening, depth) : open ? fractures(set, held, opening, depth) : Fractured{.edge = INFINITY, .stock = held.stock};
+        const Surface_location bent = with<&Surface_location::curvature>(found.stock, held.stock.curvature + found.bend);
+        const Surface_state plates = fractured(set, found, held, [&](const Surface_state plate) { return older(plate.with<&Surface_state::stock>(bent), found); }, opening);
+        return found.presence.value > 0.5F && !set.filling.healed() ? plates.with<&Surface_state::edge>(max(plates.edge, -found.edge)) : plates;
     };
 
     const Dual<2> shrunk = squared(driest);
@@ -247,14 +252,12 @@ inline auto material_binder::aged(const material_matrix fines) const -> material
     const material_fractures coarse = drying ? layer.cracks() : cracks;
     const float torn = raveling * grain > 0.0F ? -metal::log(least_share) * metal::max(grain, coarse.network.maximum_opening()) : 0.0F;
     const bool parting = coarse.network.aperture > 0.0F && coarse.network.active();
-    return split(coarse, parting, substrate, drying ? shrunk : Dual<2>(1.0F), torn, [&](const Surface_state plate, const Fractured& found) {
+    return split(layer, coarse, parting, drying, shape.traffic.marked(substrate), drying ? shrunk : Dual<2>(1.0F), torn, [&](const Surface_state plate, const Fractured& found) {
         const Dual<2> near = torn > 0.0F && found.presence.value > 0.0F ? found.presence * found.influence(max(grain, found.opening)) : Dual<2>();
-        const Dual<2> loosened = near.value > 0.0F ? saturate(positive_share(ruggedness(at, grain, metal::exp2(-brownian), branch(fines.seed, 4U))) * near) : Dual<2>();
-        const Bedding bedding = Bedding{at.normal()}.moved(found);
+        const Dual<2> loosened = near.value > 0.0F ? saturate(positive_share(rough(at, grain, brownian, branch(fines.seed, 4U))) * near) : Dual<2>();
         const bool flaking = skin.active() && skinned.value > 0.0F;
-        return split(flaking ? skin.cracks() : material_fractures{}, flaking, plate, sqrt(shrunk), 0.0F, [&](const Surface_state flake, const Fractured& finer) {
-            return laid(flake, bedding.moved(finer), loosened);
-        });
+        const material_fractures fine = flaking ? skin.cracks() : material_fractures{};
+        return split(skin, fine, flaking, flaking, plate, sqrt(shrunk), 0.0F, [&](const Surface_state flake, const Fractured&) { return laid(flake, loosened); });
     });
 }
 

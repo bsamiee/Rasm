@@ -11,6 +11,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <type_traits>
 #include <utility>
 
@@ -55,6 +56,8 @@ public:
     auto usage() const -> scheduling_usage { return machine_->usage(); }
 
     auto add(const scheduling_shaders& shaders) const -> std::expected<id<MTLLibrary>, Failure>;
+
+    auto library(const std::string& function) const -> id<MTLLibrary> _Nullable { return machine_->pipelines().library(function); }
 
     auto prepare(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled = {}) const -> std::expected<void, Failure>;
 

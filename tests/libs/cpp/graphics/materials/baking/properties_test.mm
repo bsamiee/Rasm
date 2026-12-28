@@ -105,17 +105,10 @@ auto specimens() {
     };
 
     const auto observe = [](NSDictionary<NSString*, id>* settings, float texel, std::array<float, 2> origin = {}, std::string_view ground = "specimen_ground/mineral") static {
-        NSData* const text = [NSJSONSerialization dataWithJSONObject:@{@"formed" : @[ settings ]} options:0U error:nil];
-        material_design* made = nullptr;
-        const auto read = answer([&](const material_error** error) { return material_design_read(&library().handle(), static_cast<const char*>(text.bytes), text.length, &made, error); });
-        const std::unique_ptr<material_design, std::constant_wrapper<material_design_destroy>> design{made};
-        INFO(read.message);
-        REQUIRE(read.status == material_status_done);
-        const auto& node = *material_design_graph_read(design.get())->nodes;
-        auto chain = checked(library().chain(ground));
-        chain.push_back({.stage = node.stage, .record = span_of(static_cast<const std::byte*>(node.record), node.size) | std::ranges::to<std::vector>(), .before = 1U});
+        NSData* const steps = [NSJSONSerialization dataWithJSONObject:@[ settings ] options:0U error:nil];
+        auto chain = checked(library().formed({static_cast<const char*>(steps.bytes), steps.length}, checked(library().chain(ground))));
         return Specimen{
-            .preset = {.name = std::format("{}/{}", node.stage, node.base), .chain = std::move(chain)},
+            .preset = {.name = [NSString stringWithFormat:@"%@/%@", settings[@"stage"], settings[@"base"]].UTF8String, .chain = std::move(chain)},
             .region = {.origin = origin, .texel = texel, .width = first_square.width, .height = first_square.height, .pace = scheduling_pace_frame}
         };
     };
@@ -127,7 +120,6 @@ auto specimens() {
     const auto birch = @{@"base" : @"lenticels_birch", @"share" : @0.2};
     const auto beech = @{@"base" : @"lenticels_beech", @"share" : @0.2};
     const auto cork = @{@"grit" : beech, @"sand" : birch};
-    const auto pressed = @{@"base" : @"crocodile", @"creases" : @"crushed"};
     const auto grog = @{@"base" : @"grog", @"share" : @0.2};
     const auto pinholes = @{@"base" : @"pinholes", @"share" : @0.15, @"running" : @2};
     const auto body = @{@"grit" : grog, @"sand" : @"pebbles"};
@@ -154,19 +146,9 @@ auto specimens() {
             observe(@{@"stage" : @"material_sheeting", @"base" : @"clear_tape"}, 0x1p-10F, {0.04F, 0.04F}),
             observe(@{@"stage" : @"material_composite", @"base" : @"twill_carbon", @"cloth" : @"brocade"}, 0x1p-8F),
             observe(@{@"stage" : @"material_hide", @"base" : @"calf", @"folds" : @"crushed"}, 0x1p-11F),
-            observe(
-                @{@"stage" : @"material_leather",
-                    @"base" : @"aniline",
-                    @"hide" : @{@"folds" : @"crushed"},
-                    @"embossing" : @{@"creases" : @"crushed"}},
-                0x1p-11F),
+            observe(@{@"stage" : @"material_embossing", @"base" : @"crocodile", @"creases" : @"crushed"}, 0x1p-11F, {}, "material_hide/calf"),
             observe(@{@"stage" : @"material_granules", @"base" : @"sports_floor", @"bed" : @"crushed"}, 0x1p-11F),
-            observe(
-                @{@"stage" : @"material_molded",
-                    @"base" : @"epdm_granules",
-                    @"granules" : @{@"bed" : @"crushed"},
-                    @"grain" : pressed},
-                0x1p-11F),
+            observe(@{@"stage" : @"material_embossing", @"base" : @"crocodile", @"creases" : @"crushed"}, 0x1p-11F, {}, "material_granules/sports_floor"),
             observe(@{@"stage" : @"material_acoustic_tile", @"base" : @"fissured", @"body" : body, @"pinholes" : pinholes}, 0x1p-12F, {0.15F, 0.15F}),
             observe(
                 @{@"stage" : @"material_glazed_tile",
@@ -208,6 +190,21 @@ auto specimens() {
                 0x1p-11F,
                 {},
                 "material_sawing/quarter"),
+            observe(
+                @{@"stage" : @"material_culm",
+                    @"base" : @"weathered",
+                    @"splitting" : @1,
+                    @"nodes" : @{@"base" : @"branching", @"spacing" : @0.05}},
+                0x1p-8F,
+                {},
+                "material_poles/fence"),
+            observe(
+                @{@"stage" : @"material_lashing",
+                    @"base" : @"crossed_twine",
+                    @"spacing" : @0.04},
+                0x1p-10F,
+                {},
+                "material_poles/fence"),
             observe(@{@"stage" : @"material_timber", @"base" : @"oak", @"profile" : @"concave"}, 0x1p-13F)
     };
 }
@@ -822,11 +819,10 @@ TEST_CASE("every control stays physical to its limits and changes the picture", 
                                              : name == "material_frost_damage"                                                       ? "specimen_ground/soaked"
                                              : name == "material_dressing"                                                           ? "material_concrete_form/steel"
                                              : name == "material_tension"                                                            ? "material_sheeting/stretch_wrap"
-                                             : name == "material_ground"                                                             ? "material_flow/folded_marble"
                                              : panel                                                                                 ? "material_sawing/panel_edge"
                                                                                                                                      : "";
             const std::string_view finish = name == "material_sawing" || name == "material_register" ? "material_log/oak"
-                                            : name == "material_flow" || name == "material_slabs"    ? "material_ground/carrara"
+                                            : name == "material_flow" || name == "material_slabs"    ? "material_veined/carrara"
                                             : mill                                                   ? "material_metal/satin_copper"
                                                                                                      : "";
             const auto under = support.empty() ? std::vector<Node>{} : checked(library().chain(support));

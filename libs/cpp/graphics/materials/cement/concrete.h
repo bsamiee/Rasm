@@ -257,9 +257,9 @@ inline auto material_concrete_form::operator()(const Surface_state held) const -
         const uint key = mold.element;
         const float standard = normal_quantile(unit_draws(key, 3U, 5U).x);
         const auto lined = [&] {
-            const Surface_state liner = unformed(held.stock).with<&Surface_state::element>(held.element);
+            const Surface_state liner = unformed(held.stock).with<&Surface_state::unit, &Surface_state::element>(mold.unit, key);
             const Dual<2> profile = divided ? mold.height - mold.bed : Dual<2>();
-            return tooling(liner, face, key, sawing, lumber, profile);
+            return tooling(liner, sawing, lumber, profile);
         };
         const Wood_sample wood = timber ? lined() : Wood_sample{};
         const Dual<2> uptake = timber ? saturate(wood.softness() + wood.pore.share) : Dual<2>();

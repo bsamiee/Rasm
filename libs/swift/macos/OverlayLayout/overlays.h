@@ -2,7 +2,7 @@
 
 #include "graphics/effects/illumination.h"
 #include "graphics/effects/material.h"
-#include "graphics/effects/transitions.h"
+#include "graphics/effects/transitions/scene.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/parameter.h"
@@ -242,12 +242,11 @@ typedef struct overlay_window_proxy_instance {
     float shadow_pad;
     overlay_edge_direction edge;
     overlay_flags flags;
-    shader_order_transition order MEANING("Front that takes the window away over nothing");
-    shader_camera_transition camera MEANING("First half of a cut that takes the window out of focus");
+    effect_transition_scene change MEANING("Flat transition that takes the window away over nothing, seen to its middle where the camera takes it out of focus");
 } overlay_window_proxy_instance;
 
 static_assert(sizeof(overlay_window_proxy_uniforms) == 256U && alignof(overlay_window_proxy_uniforms) == 16U);
-static_assert(sizeof(overlay_window_proxy_instance) == 96U + sizeof(shader_order_transition) + sizeof(shader_camera_transition) && alignof(overlay_window_proxy_instance) == 16U);
+static_assert(sizeof(overlay_window_proxy_instance) == 96U + sizeof(effect_transition_scene) && alignof(overlay_window_proxy_instance) == 16U);
 
 // --- [PRESETS] -------------------------------------------------------------------------
 

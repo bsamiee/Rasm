@@ -98,6 +98,7 @@ Each case group names the production change that turns it red:
 - `handles/{add,take_add,entries}`: `Slot_map` allocating per insert, leaving freed slots unused, or visiting free slots (`cpu_ns`, `alloc_count`)
 - `denoising/*`: denoiser staging a plane copy, adding an OIDN command buffer, or allocating per request (`gpu_ns`, `gpu_passes`)
 - `imaging/*`: kernel doing more work per pixel, spilling registers, or growing its pipeline archive (`gpu_ns`, `threads_per_threadgroup`, `pipeline_archive_bytes`)
+- `imaging/{defocus,diffraction}/*`: one wide radius widening the search of every pixel, a level or transform added to the plan (`gpu_ns`), or more scratch pictures held (`gpu_peak_bytes`)
 - `materials/bake/*`: stage evaluating more noise, neighbors or fractures per texel (`gpu_ns`), a bake holding more scratch textures (`gpu_peak_bytes`), or a picture moving away from its measured reference (`look_distance`)
 - `materials/build/*`: stage or stitched chain compiling into more code (`wall_ns`)
 - `scheduling/{sum,compaction,sort,index}`: ordering on the GPU adding a pass or a level, spilling registers, or holding more scratch memory (`gpu_ns`, `gpu_peak_bytes`)

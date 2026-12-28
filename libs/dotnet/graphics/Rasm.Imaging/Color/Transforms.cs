@@ -276,7 +276,7 @@ public closed record ColorTransform {
             GamutCompression compression => compression with { Inverted = !compression.Inverted },
             GamutFit fit => fit with { Inverted = !fit.Inverted },
             Aces aces => aces with { Inverted = !aces.Inverted },
-            ToneCurve { Shape: not ToneCurveShape.Drago and not ToneCurveShape.Segmented, PreserveHue: 0f, Statistics.IsEmpty: true } curve => curve with { Inverted = !curve.Inverted },
+            ToneCurve { Statistics.IsEmpty: true } curve => curve with { Inverted = !curve.Inverted },
             Sequence sequence => sequence.Steps.Rev().Traverse(static step => step.Inverse()).As().Map(Of),
             Cube or FixedFunction or Primary or Tone or RgbCurve or HueCurve or HueRange or HueWeight or Moves or SelectiveColor or Wheels or Ramp or ToneCurve or Eetf
                 or Photoreceptor or Film => Fault.Of(ImagingReason.NoInverse, this),

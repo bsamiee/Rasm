@@ -220,9 +220,9 @@ inline auto material_abrasive::pressed(const Surface_location at) const -> Dual<
     const float depth = safe_div(loss.value, plane.reached);
     const float scratched = grit > 0.0F ? bite * grain_width(grit) * metal::sqrt(metal::max(bearing_load.value * own.value, lightest)) : dissolved;
     const float kept = metal::saturate(1.0F - safe_div(depth, before.scratch, INFINITY));
-    const float made = plane.reached * (1.0F - kept * kept) * (1.0F - metal::exp(-safe_div(depth, scratched, INFINITY)));
+    const float made = plane.reached * (1.0F - kept * kept) * -expm1(-safe_div(depth, scratched, INFINITY));
     const float spread = phase * finer_relief * metal::sqrt(scratched);
-    const float scattering = grit > 0.0F ? 1.0F - metal::exp(-spread * spread) : 1.0F;
+    const float scattering = grit > 0.0F ? -expm1(-spread * spread) : 1.0F;
     const float scattered = metal::mix(before.scattered, scattering, made);
 
     const float dished = metal::abs(lowered.value - sunk.value);

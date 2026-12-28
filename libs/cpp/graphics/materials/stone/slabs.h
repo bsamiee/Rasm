@@ -14,7 +14,8 @@ typedef struct material_slabs {
     float strike PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the saw enters the block in");
     float dip PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Lean of the saw from the face of the block");
     float turn PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Turn of the slab in its own plane");
-    float kerf PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth in the block from one slab to the next") USUAL(0.01F, 0.05F);
+    float feed PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth from one slab to the next in the block, the saw's kerf included") USUAL(0.01F, 0.05F);
+    float kerf PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Share of that depth the saw turned to dust. The two faces of one cut lie this far apart") USUAL(0.004F, 0.012F);
     STAGE
 } material_slabs;
 
@@ -42,16 +43,17 @@ inline auto material_slabs::operator()(const Surface_state held) const -> Surfac
     const float2 local = metal::select(point, facing * inside * lattice.pitch, cut && parted);
     const int row = match == material_match_box ? 0 : int(page.y);
     const float3 start = parted ? quarry * unit_draws(int4(int2(piece.block), row, 0), held.element).xyz : float3(0.0F);
-    const float leaf = parted ? piece.order * kerf : 0.0F;
+    const float side = facing.x * facing.y;
+    const float depth = parted ? piece.depth(feed, kerf, side) : 0.0F;
 
     const metal::float3x3 block = turned(float3(0.0F, 0.0F, 1.0F), strike) * turned(float3(1.0F, 0.0F, 0.0F), dip) * turned(float3(0.0F, 0.0F, 1.0F), turn);
-    const auto carried = [&](const float3 step) { return block * float3(facing * step.xy, step.z); };
+    const auto carried = [&](const float3 step) { return block * float3(facing * step.xy, side * step.z); };
     const float2 border = lattice.pitch * (0.5F - metal::abs(inside));
     const bool across = !cut.y || (cut.x && border.x < border.y);
     const float2 way = float2(across, !across) * metal::sign(inside);
     const Dual<2> edge(-(across ? border.x : border.y), float2(metal::dot(way, held.stock.dx.xy), metal::dot(way, held.stock.dy.xy)));
     return held.with<&Surface_state::stock, &Surface_state::edge, &Surface_state::element>(
-        Surface_location{block * (float3(local, leaf + held.stock.point.z) + start), carried(held.stock.dx), carried(held.stock.dy)},
+        Surface_location{block * (float3(local, side * held.stock.point.z - depth) + start), carried(held.stock.dx), carried(held.stock.dy)},
         metal::any(cut) ? max(edge, held.edge) : held.edge,
         metal::any(cut) ? hashed(int4(int2(page), 0, 0), held.element).x : held.element);
 }

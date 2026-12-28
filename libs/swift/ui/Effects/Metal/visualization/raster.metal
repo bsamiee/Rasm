@@ -4,7 +4,6 @@
 #include "graphics/effects/visualization.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/coverage.h"
-#include "graphics/shading/fields/lines.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
@@ -22,18 +21,6 @@ struct Streamline {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto output_place(const uint2 pixel, const float2 extent) -> float2 { return shading::sample_position(pixel) / extent; }
-
-static inline auto present_mean(const metal::texture2d<float, metal::access::read> field, const float2 at) -> float {
-    const int2 corner = int2(metal::floor(at));
-    const auto [upper_left, upper_right] = clamped_pair<2, 1>(field, corner);
-    const auto [lower_left, lower_right] = clamped_pair<2, 1>(field, corner, int2(0, 1));
-    const float4 values(upper_left.r, upper_right.r, lower_left.r, lower_right.r);
-    const bool4 held = metal::isfinite(values);
-    const float2 share = metal::fract(at);
-    const float4 across(1.0F - share.x, share.x, 1.0F - share.x, share.x);
-    const float4 weights = metal::select(float4(0.0F), across * float4(float2(1.0F - share.y), float2(share.y)), held);
-    return metal::dot(metal::select(float4(0.0F), values, held), weights) / metal::dot(weights, float4(1.0F));
-}
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -61,37 +48,6 @@ static inline auto present_mean(const metal::texture2d<float, metal::access::rea
     const auto divided = [&] { return metal::mix(first.sample(lookup, at), second.sample(lookup, other), comparison.behind(at, 1.0F / extent)); };
     const auto compared = [&] { return premultiply(ramp_sample(colors, 0U, record.colors, 0.0F, comparison.level(tapped(first, at), tapped(second, other)))); };
     output.write(record.mode == shader_comparison_mode_split ? divided() : compared(), gid);
-}
-
-// --- [CELLS]
-
-[[kernel]] void heat_cells(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<float, metal::access::read> field [[texture(1)]],
-    constant shader_heat_cells& record [[buffer(0)]],
-    constant float4* const colors [[buffer(1)]],
-    const uint2 gid [[thread_position_in_grid]]) {
-    const float2 pixel = shading::sample_position(gid);
-    const float2 pitch = float2(texture_extent(output)) / float2(texture_extent(field));
-    const float2 at = pixel / pitch;
-    const float2 half_cell = 0.5F * (pitch - record.gap);
-    const float coverage = metal::all(half_cell > 0.0F) ? Shape_contour::of(rounded_box(half_cell, corner_extent(half_cell, record.corner_radius)), (metal::fract(at) - 0.5F) * pitch).area() : 0.0F;
-    const auto tile = [&] {
-        const float raw = clamped(field, int2(at)).r;
-        const auto hatched = [&] {
-            const float2 across = bearing(record.hatch_angle);
-            const float width = metal::min(record.hatch_width / record.hatch_pitch, 1.0F);
-            const float place = metal::dot(pixel, across) / record.hatch_pitch - record.hatch_phase;
-            return metal::mix(record.missing, record.hatch, shading::periodic_area(0.5F * (1.0F - width), width, place, (metal::abs(across.x) + metal::abs(across.y)) / record.hatch_pitch));
-        };
-        const auto colored = [&] {
-            const float value = record.smoothing > 0.0F ? metal::mix(raw, present_mean(field, at - 0.5F), record.smoothing) : raw;
-            const float progress = metal::saturate((value - record.domain.x) / record.domain.y);
-            const float steps = float(metal::subsat(record.levels, 1U));
-            return ramp_sample(colors, 0U, record.colors, 0.0F, steps > 0.0F ? metal::floor(progress * steps) / steps : progress);
-        };
-        return premultiply(metal::isfinite(raw) ? colored() : hatched(), coverage);
-    };
-    output.write(coverage > 0.0F ? tile() : float4(0.0F), gid);
 }
 
 // --- [LINE_CONVOLUTION]
@@ -159,33 +115,4 @@ static inline auto present_mean(const metal::texture2d<float, metal::access::rea
         return premultiply(float4(color.rgb * metal::mix(1.0F - record.tint, 1.0F + record.tint, streak), color.a));
     };
     output.write(center.w > 0.0F ? colored() : float4(0.0F), gid);
-}
-
-// --- [SPECTROGRAM]
-
-[[kernel]] void spectrogram_append(const metal::texture2d<float, metal::access::write> ring [[texture(0)]],
-    const device float* const levels [[buffer(0)]],
-    constant shader_spectrogram_column& record [[buffer(1)]],
-    const uint bin [[thread_position_in_grid]]) {
-    const float level = levels[bin];
-    ring.write(float4(record.decibels != 0U ? level : level > 0.0F ? 20.0F * metal::log10(level) : -INFINITY), uint2(record.column, bin));
-}
-
-[[kernel]] void spectrogram_resolve(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<float, metal::access::read> ring [[texture(1)]],
-    constant shader_spectrogram& record [[buffer(0)]],
-    constant float4* const colors [[buffer(1)]],
-    const uint2 gid [[thread_position_in_grid]]) {
-    const uint2 size = texture_extent(ring);
-    const float2 back = 1.0F - output_place(gid, float2(texture_extent(output)));
-    const uint age = metal::min(uint(back.x * float(size.x)), size.x - 1U);
-    const float place = metal::mix(record.first_bin, record.last_bin, back.y);
-    const float bin = metal::min(record.logarithmic != 0U ? metal::exp2(place) : place, float(size.y - 1U));
-    const auto resolved = [&] {
-        const auto [lower, upper] = clamped_pair<1, 2>(ring, int2(int((record.head + size.x - 1U - age) % size.x), int(bin)));
-        const float2 levels(lower.r, upper.r);
-        const float2 held = metal::select(float2(record.lowest), levels, metal::isfinite(levels));
-        return premultiply(ramp_sample(colors, 0U, record.colors, 0.0F, (metal::mix(held.x, held.y, metal::fract(bin)) - record.lowest) / record.span));
-    };
-    output.write(age < record.populated ? resolved() : float4(0.0F), gid);
 }

@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <random>
 #include <ranges>
 #include <span>
 #include <tuple>
@@ -229,6 +230,27 @@ TEST_CASE("A lamp that changes color at one brightness starts its light anew", "
         std::vector<Frame> frames(8UZ, Frame::even(red));
         frames.push_back(Frame::even(gray));
         CHECK_THAT(accumulated(image, watchful, frames).front()[0], Catch::Matchers::WithinAbs(gray[0], 1e-4));
+    });
+}
+
+TEST_CASE("A dimmed lamp leaves no old light behind, though one sample a pixel hides the change", "[gpu][reconstruction]") {
+    with_image(side, side, [](const Image& image) static {
+        std::mt19937 random{7};
+        const auto sampled = [&random](float light) {
+            std::array<float, side * side> levels{};
+            std::ranges::generate(levels, [&] { return std::bernoulli_distribution{}(random) ? 2.0F * light : 0.0F; });
+            return Frame{.color = [levels](NSUInteger x, NSUInteger y) {
+                const auto level = levels[y * side + x];
+                return std::array{level, level, level, 1.0F};
+            }};
+        };
+        auto settings = watchful;
+        settings.response = 3;
+        auto frames = std::views::repeat(1.0F, 60) | std::views::transform(sampled) | std::ranges::to<std::vector<Frame>>();
+        frames.append_range(std::views::repeat(0.3F, 16) | std::views::transform(sampled) | std::ranges::to<std::vector<Frame>>());
+        const auto shown = accumulated(image, settings, frames);
+        const auto light = std::ranges::fold_left(shown, 0.0F, [](float sum, const auto& texel) static { return sum + texel[0]; }) / static_cast<float>(shown.size());
+        CHECK_THAT(light, Catch::Matchers::WithinAbs(0.3, 0.15));
     });
 }
 

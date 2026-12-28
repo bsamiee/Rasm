@@ -8,21 +8,21 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum __attribute__((enum_extensibility(closed))) material_match : uint32_t {
+typedef enum material_match : uint32_t {
     material_match_random MEANING("Every piece from a place of its own"),
     material_match_slip MEANING("Pieces in the order they left the block, all facing one way"),
-    material_match_book MEANING("Every second one turned over like the page of a book"),
-    material_match_box MEANING("Four in a row mirrored across both their edges"),
+    material_match_book MEANING("Every second one turned over like the page of a book, so the two faces of one cut lie side by side"),
+    material_match_box MEANING("Four in a row laid around one corner, every second one turned over"),
     material_match_continuous MEANING("One uncut face under every joint")
 } material_match;
 
 #ifdef __METAL_VERSION__
 
 struct Matched_piece {
-    float2 block;
-    float order;
-    float2 facing;
-    float2 seat;
+    float2 block MEANING("Block it came from");
+    float order MEANING("Place in the order the pieces left that block");
+    float2 facing MEANING("-1 where it is laid the other way round along that side. One such side turns it over, two spin it in its plane");
+    float2 seat MEANING("Cell its own place counts from");
 
     static auto of(const material_match match, const float2 cell, const uint rows) -> Matched_piece {
         const bool drawn = match == material_match_random;
@@ -30,16 +30,23 @@ struct Matched_piece {
         const float2 taken(boxed ? 2.0F : 0.0F, float(rows));
         const float2 block = metal::floor(safe_div(cell, taken));
         const float2 place = cell - block * taken;
-        const float2 odd = cell - 2.0F * metal::floor(0.5F * cell);
+        const float2 odd = place - 2.0F * metal::floor(0.5F * place);
+        const float2 side = 2.0F * odd - 1.0F;
         return {
             drawn ? cell : block,
             drawn   ? 0.0F
-            : boxed ? place.x + 2.0F * place.y
+            : boxed ? 2.0F * place.y + metal::abs(odd.x - odd.y)
                     : place.y,
-            1.0F - 2.0F * odd * float2(boxed, boxed || match == material_match_book),
+            boxed                          ? float2(side.x, -side.y)
+            : match == material_match_book ? float2(1.0F, side.y)
+                                           : float2(1.0F),
             float2(drawn || boxed ? cell.x : 0.0F, cell.y)
         };
     }
+
+    auto turned() const -> float { return facing.x * facing.y; }
+
+    auto depth(const float feed, const float kerf, const float side) const -> float { return feed * order + (side < 0.0F ? metal::max(feed - kerf, 0.0F) : 0.0F); }
 };
 
 #endif

@@ -224,6 +224,18 @@ auto detailed(Failure failure, const char* key, std::uint64_t place) -> Failure 
     return failure;
 }
 
+// --- [PLANNING]
+
+[[clang::no_sanitize("function")]] auto ask(const Operation& operation, const scheduling_request& request, std::span<std::byte> storage, scheduling_refusal& refusal) -> std::size_t {
+    return operation.planner(operation.record, &request, storage.data(), storage.size(), &refusal);
+}
+
+auto plan_in(std::span<const std::byte> storage [[clang::lifetimebound]]) -> const scheduling_plan& { return *static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data())); }
+
+}
+
+// --- [REFUSALS]
+
 auto refused(const scheduling_refusal& refusal) -> std::unexpected<Failure> {
     const auto& [control, value, least, most, row, _] = refusal;
     const auto stated = [&] {
@@ -238,16 +250,6 @@ auto refused(const scheduling_refusal& refusal) -> std::unexpected<Failure> {
         return std::unexpected{row != 0U ? detailed(std::move(reason), SCHEDULING_ERROR_ROW_KEY, row - 1U) : std::move(reason)};
     };
     return control != nullptr ? stated() : failure(Cause::out_of_memory, "a plan does not fit in memory");
-}
-
-// --- [PLANNING]
-
-[[clang::no_sanitize("function")]] auto ask(const Operation& operation, const scheduling_request& request, std::span<std::byte> storage, scheduling_refusal& refusal) -> std::size_t {
-    return operation.planner(operation.record, &request, storage.data(), storage.size(), &refusal);
-}
-
-auto plan_in(std::span<const std::byte> storage [[clang::lifetimebound]]) -> const scheduling_plan& { return *static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data())); }
-
 }
 
 // --- [CACHE]

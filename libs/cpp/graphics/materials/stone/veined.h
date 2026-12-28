@@ -15,7 +15,7 @@ enum { material_fleck_kinds = 2, material_fleck_levels = 4 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(substance, 0.3F) material_ground {
+typedef struct material_ground {
     material_layering foliation MEANING("Layers that carry the impurity");
     material_dispersion content MEANING("How the impurity gathers in layers, clouds, veils and strained places");
     material_constituent matrix MEANING("Mineral of the body");
@@ -32,10 +32,9 @@ typedef struct ROLE(substance, 0.3F) material_ground {
     template <typename Flecks>
     auto under(const struct Rock_place& at, const Flecks flecks) const -> struct Overlay;
 #endif
-    STAGE
 } material_ground;
 
-typedef struct ROLE(finish, 0.3F) material_flecks {
+typedef struct material_flecks {
     material_constituent body MEANING("Mineral of a fleck, or the wall of a shell");
     float rise PARAMETER(parameter_unit_meter, -0.01F, 0.01F, "Height it stands above a worn face, below 0 where it was lost") USUAL(-0.0005F, 0.0002F);
     float share PARAMETER(parameter_unit_one, 0.0F, 0.6F, "Share of the rock taken by the balls that hold the flecks");
@@ -53,7 +52,6 @@ typedef struct ROLE(finish, 0.3F) material_flecks {
 #ifdef __METAL_VERSION__
     auto cover(const struct Surface_location at) const -> Dual<2>;
 #endif
-    STAGE
 } material_flecks;
 
 typedef struct ROLE(substance, 1.5F) material_veined {
@@ -116,10 +114,6 @@ inline auto material_ground::under(const Rock_place& at, const Flecks flecks) co
     return grain.size > 0.0F ? granular() : at.above.over(rock, 1.0F, face.rise);
 }
 
-inline auto material_ground::operator()(const Surface_state held) const -> Surface_state {
-    return under({held.stock, held.strain.field(), held.element, Overlay{}}, [](const Surface_location) { return Overlay{}; }).laid(held, 0U);
-}
-
 // --- [FLECKS]
 
 inline auto material_flecks::cover(const Surface_location at) const -> Dual<2> {
@@ -167,11 +161,6 @@ inline auto material_flecks::cover(const Surface_location at) const -> Dual<2> {
         const Dual<2> covered = mix(shading::removed_share(level.share * filled_share), seen, level.seen);
         return mix(total, 1.0F, covered);
     });
-}
-
-inline auto material_flecks::operator()(const Surface_state held) const -> Surface_state {
-    const Dual<2> area = cover(held.stock);
-    return held.replaced(body.surface(held.surface), area * opacity, 1U).raised(area * rise);
 }
 
 // --- [SLABS_AND_BLOCKS]

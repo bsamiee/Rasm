@@ -103,7 +103,8 @@ auto planned(const Frame_history& history, const scheduling_request& request) ->
         };
         const auto outlines = image(scheduling_format_rg32_uint, history_role_surface);
         const auto surface = plan.kept(history_role_surface, outlines, any_size(outlines));
-        const auto depth = supplied(history_role_depth);
+        const auto light = plan.required(history_role_light, image(scheduling_format_any));
+        const auto depth = plan.required(history_role_depth, image(scheduling_format_any));
         const auto normal = supplied(history_role_normal);
         const auto reflected = supplied(history_role_reflected);
         const Albedos albedos{.diffuse = supplied(history_role_diffuse_albedo), .specular = supplied(history_role_specular_albedo)};
@@ -116,12 +117,14 @@ auto planned(const Frame_history& history, const scheduling_request& request) ->
 
         // --- [MOTION]
 
-        const auto moved = [&](const Mirror& seen, const Albedos& compared) {
-            const auto output = plan.scratch(between);
+        const auto moved = [&](const Mirror& seen, const Albedos& compared, Resource output, Resource reactive) {
             const bool stated = objects != Resource::none && identifiers != Resource::none;
-            const std::array reads{depth, identifiers, Resource::none, normal, seen.roughness, seen.reflections, changes, compared.diffuse, compared.specular};
-            std::vector arguments{plan.bound({}, output, scheduling_access_written)};
-            std::ranges::for_each(reads, [&](Resource read) { arguments.push_back(plan.bound(arguments, read, scheduling_access_read)); });
+            const std::array pictures{output, depth, identifiers, reactive, normal, seen.roughness, seen.reflections, changes, compared.diffuse, compared.specular};
+            std::vector<scheduling_argument> arguments{};
+            std::ranges::for_each(pictures, [&](Resource picture) {
+                const bool written = picture == output || (picture == reactive && picture != Resource::none);
+                arguments.push_back(plan.bound(arguments, picture, written ? scheduling_access_written : scheduling_access_read));
+            });
             arguments.insert(arguments.end(), stated ? 1UZ : 0UZ, {.kind = scheduling_argument_kind_buffer, .slot = 1U, .resource = std::to_underlying(objects), .access = scheduling_access_read});
             const std::array constants{scheduling_constant{.index = frame_motion_constant_objects, .value = stated ? 1U : 0U, .type = scheduling_constant_type_bool}};
             plan.add({.function = "frame_motion", .constants = constants.data(), .constant_count = constants.size(), .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all},
@@ -131,7 +134,9 @@ auto planned(const Frame_history& history, const scheduling_request& request) ->
         };
         const bool compares = !parts && albedos.diffuse != Resource::none && albedos.specular != Resource::none;
         const bool still = rests(history.view) && changes == Resource::none && !plan.holds(history_role_motion);
-        const auto motion = plan.holds(history_role_motion) ? Moved{.picture = supplied(history_role_motion), .field = history.motion} : still ? Moved{} : moved(compares ? mirror : Mirror{}, albedos);
+        const auto reactive = plan.wants(history_role_reactive) ? plan.result(history_role_reactive, image(scheduling_format_r16_float)) : Resource::none;
+        const auto found = moved(compares ? mirror : Mirror{}, albedos, plan.result(history_role_motion, between), reactive);
+        const auto motion = plan.holds(history_role_motion) ? Moved{.picture = supplied(history_role_motion), .field = history.motion} : still ? Moved{} : found;
 
         // --- [GATHERING]
 
@@ -165,31 +170,29 @@ auto planned(const Frame_history& history, const scheduling_request& request) ->
         // --- [PICTURE]
 
         const bool averages = history.antialiasing > 0.0F;
-        const bool composes = rounds == 0U || parts || albedos.diffuse != Resource::none || albedos.specular != Resource::none;
-        const auto finished = averages ? between : as_role(history_role_picture, image(scheduling_format_any));
+        const bool composes = parts || albedos.diffuse != Resource::none || albedos.specular != Resource::none || (rounds == 0U && !averages);
+        const auto finished = as_role(history_role_picture, image(scheduling_format_any));
+        const auto shown = averages ? between : finished;
         const auto divided = parts ? Albedos{.diffuse = albedos.diffuse} : albedos;
+        const auto composed = [&](const scheduling_resource& output, Resource cleared, const Albedos& multiplied, Resource images, Resource mirroring) {
+            return plan.run({.function = "history_compose"}, output, {.resources = {cleared, multiplied.diffuse, multiplied.specular, images, mirroring}});
+        };
         const auto mirrored = [&] {
-            const Drawn drawn{.light = reflected, .motion = still ? Moved{} : moved(mirror, {}), .albedos = {.specular = albedos.specular}};
+            const Drawn drawn{.light = reflected, .motion = still ? Moved{} : moved(mirror, {}, plan.scratch(between), Resource::none), .albedos = {.specular = albedos.specular}};
             return cleaned(drawn, {history_role_reflected_mean, history_role_reflected_state}, Resource::none, between);
         };
-        const auto light = cleaned({.light = supplied(history_role_light), .motion = motion, .albedos = divided, .reflected = reflected},
-            {history_role_mean, history_role_state},
-            surface.next,
-            composes ? between : finished);
-        const auto composed = [&] {
-            const auto image_light = parts ? mirrored() : Resource::none;
-            const auto mirroring = parts ? albedos.specular : Resource::none;
-            return plan.run({.function = "history_compose"}, finished, {.resources = {light, divided.diffuse, divided.specular, image_light, mirroring}});
-        };
-        const auto drawn = composes ? composed() : light;
+        const auto lit = cleaned({.light = light, .motion = motion, .albedos = divided, .reflected = reflected}, {history_role_mean, history_role_state}, surface.next, composes ? between : shown);
+        const auto images = parts ? mirrored() : Resource::none;
+        const auto drawn = composes ? composed(shown, lit, divided, images, parts ? albedos.specular : Resource::none) : lit;
         const auto averaged = [&] {
-            return gathered(weighed(accumulation, history.antialiasing, history.frames),
+            const auto mean = gathered(weighed(accumulation, history.antialiasing, history.frames),
                 {.light = drawn, .motion = motion},
-                kept(history_role_antialiased, history_role_picture),
+                kept(history_role_antialiased, history_role_antialiased),
                 kept(history_role_antialiased_state, history_role_antialiased_state),
                 Resource::none);
+            return composed(finished, mean.light, {}, Resource::none, Resource::none);
         };
-        static_cast<void>(averages ? averaged() : Gathered{});
+        static_cast<void>(averages ? averaged() : drawn);
         return plan;
     });
 }

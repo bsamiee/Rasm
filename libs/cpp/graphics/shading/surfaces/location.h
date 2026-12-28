@@ -15,6 +15,18 @@ struct Surface_location {
     float3 dy;
     metal::float3x3 curvature MEANING("Change of dx to the right, of dx down and of dy down, 0 where the place is flat") = metal::float3x3(0.0F);
 
+    static auto of(const Dual_vector<3, 2> at) -> Surface_location {
+        const auto lanes = [&](const auto lane) { return float3(lane(at[0]), lane(at[1]), lane(at[2])); };
+        return {
+            at.value(),
+            lanes([](const Dual<2> axis) { return axis.slope.x; }),
+            lanes([](const Dual<2> axis) { return axis.slope.y; }),
+            metal::float3x3(lanes([](const Dual<2> axis) { return axis.curvature[0].x; }), lanes([](const Dual<2> axis) { return axis.curvature[0].y; }), lanes([](const Dual<2> axis) {
+                return axis.curvature[1].y;
+            }))
+        };
+    }
+
     auto operator*(const float3 scale) const -> Surface_location { return {point * scale, dx * scale, dy * scale, metal::float3x3(curvature[0] * scale, curvature[1] * scale, curvature[2] * scale)}; }
 
     auto bent(const float3 direction) const -> metal::float2x2 {

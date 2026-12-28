@@ -92,7 +92,7 @@ struct Density_light {
 
     auto depth() const -> float3 { return metal::select(metal::max(extinction, 0.0F) * held, float3(-metal::log(metal::max(1.0F - held, FLT_MIN))), extinction < 0.0F); }
 
-    auto opacity() const -> float3 { return metal::select(shading::removed_share(metal::max(extinction, 0.0F) * held), float3(held), extinction < 0.0F); }
+    auto opacity() const -> float3 { return metal::select(-expm1(-metal::max(extinction, 0.0F) * held), float3(held), extinction < 0.0F); }
 
     auto medium(const float across, const float absorbed) const -> shading::Medium<> {
         const float3 rate = depth() / across;

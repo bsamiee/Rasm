@@ -64,11 +64,11 @@ struct Lit {
 auto accepted(const Display_screen& screen, const Display_view& view) -> std::expected<void, scheduling_refusal> {
     constexpr double least = std::numeric_limits<float>::min();
     constexpr double most = std::numeric_limits<float>::max();
-    return within("screen.face.size.x", screen.face.size.x, least, most)
-        .and_then([&] { return within("screen.face.size.y", screen.face.size.y, least, most); })
-        .and_then([&] { return within("screen.layout.count", screen.layout.count, 0.0, display_aperture_capacity); })
-        .and_then([&] { return within("view.distance", view.distance, least, most); })
-        .and_then([&] { return within("view.zoom", view.zoom, least, most); });
+    return within("display.screen.face.size.x", screen.face.size.x, least, most)
+        .and_then([&] { return within("display.screen.face.size.y", screen.face.size.y, least, most); })
+        .and_then([&] { return within("display.screen.layout.count", screen.layout.count, 0.0, display_aperture_capacity); })
+        .and_then([&] { return within("frame.view.distance", view.distance, least, most); })
+        .and_then([&] { return within("frame.view.zoom", view.zoom, least, most); });
 }
 
 // --- [HOUSING]
@@ -94,7 +94,9 @@ auto shown(const Display_screen& screen, const Display_frame& frame, const sched
     };
 }
 
-auto supplied(Plan& plan, const Shown& seen, Display_role role) -> Resource { return plan.supplied(role, plane(scheduling_format_any, seen.request.width, seen.request.height)); }
+auto sent(Plan& plan, const Shown& seen) -> Resource { return plan.required(display_role_picture, plane(scheduling_format_any, seen.picture.extent[0], seen.picture.extent[1])); }
+
+auto beside(Plan& plan, Display_role role) -> Resource { return plan.supplied(role, plane(scheduling_format_any, 0U, 0U)); }
 
 auto averaged(Plan& plan, Resource picture, const scheduling_resource& image, const scheduling_resource& wanted) -> Resource {
     const auto next = halved(image);
@@ -145,10 +147,11 @@ auto look(Plan& plan, const Shown& seen, const char* function, std::vector<Resou
 
 // --- [MACHINES]
 
-auto planned(const Display_tube& tube, const Display_frame& frame, const scheduling_request& request) -> Plan {
+auto planned(const Display_tube_showing& showing, const scheduling_request& request) -> Plan {
     Plan plan{request, display_role_seen};
+    const auto& [tube, frame] = showing;
     const auto seen = shown(tube.screen, frame, request);
-    const auto face = lit(plan, seen, supplied(plan, seen, display_role_picture), frame.wear);
+    const auto face = lit(plan, seen, sent(plan, seen), frame.wear);
     const Record record{tube};
     const auto gives_way = tube.swelling > 0.0F || tube.loosening > 0.0F;
     const auto load = gives_way ? plan.run({.function = "imaging_tube_supply",
@@ -165,15 +168,16 @@ auto planned(const Display_tube& tube, const Display_frame& frame, const schedul
         beam.next,
         {.resources = {face.light, load}, .records = {record}},
         scheduling_access_written);
-    look(plan, seen, "imaging_tube_face", {beam.next, face.halo, load, beam.previous, face.dose, supplied(plan, seen, display_role_tile)}, record, 1.0F);
+    look(plan, seen, "imaging_tube_face", {beam.next, face.halo, load, beam.previous, face.dose, beside(plan, display_role_tile)}, record, 1.0F);
     return plan;
 }
 
-auto planned(const Display_panel& panel, const Display_frame& frame, const scheduling_request& request) -> Plan {
+auto planned(const Display_panel_showing& showing, const scheduling_request& request) -> Plan {
     Plan plan{request, display_role_seen};
+    const auto& [panel, frame] = showing;
     const auto seen = shown(panel.screen, frame, request);
     const auto& image = seen.picture;
-    const auto picture = supplied(plan, seen, display_role_picture);
+    const auto picture = sent(plan, seen);
     auto response = panel.response;
     response.interval = frame.interval;
     const auto follows = response.residue > 0.0F || (frame.interval > 0.0F && std::max({response.rise.x, response.rise.y, response.rise.z, response.fall.x, response.fall.y, response.fall.z}) > 0.0F);
@@ -195,7 +199,7 @@ auto planned(const Display_panel& panel, const Display_frame& frame, const sched
     look(plan,
         seen,
         "imaging_panel_face",
-        {face.light, face.halo, zones, pulses ? cells.previous : Resource::none, face.dose, supplied(plan, seen, display_role_wall), supplied(plan, seen, display_role_tile)},
+        {face.light, face.halo, zones, pulses ? cells.previous : Resource::none, face.dose, beside(plan, display_role_wall), beside(plan, display_role_tile)},
         Record{panel},
         4.0F * static_cast<float>(std::max(panel.screen.layout.count, 1U)));
     return plan;
@@ -205,21 +209,14 @@ auto planned(const Display_panel& panel, const Display_frame& frame, const sched
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-size_t imaging_tube_plan(const Display_tube* const tube,
-    const Display_frame* const frame,
-    const scheduling_request* const request,
-    void* _Nullable const storage,
-    const size_t size,
-    scheduling_refusal* _Nullable const refusal) {
-    const auto lined = [&] { return within("lines", tube->lines, 1.0, 8192.0 / std::max(tube->screen.wall.repeated != 0U ? 1U : tube->screen.wall.rows, 1U)); };
-    return stated([&] { return accepted(tube->screen, frame->view).and_then(lined).transform([&] { return planned(*tube, *frame, *request); }); }, storage, size, refusal);
+size_t imaging_tube_plan(
+    const Display_tube_showing* const showing, const scheduling_request* const request, void* _Nullable const storage, const size_t size, scheduling_refusal* _Nullable const refusal) {
+    const auto& [tube, frame] = *showing;
+    const auto lined = [&] { return within("display.lines", tube.lines, 1.0, 8192.0 / std::max(tube.screen.wall.repeated != 0U ? 1U : tube.screen.wall.rows, 1U)); };
+    return stated([&] { return accepted(tube.screen, frame.view).and_then(lined).transform([&] { return planned(*showing, *request); }); }, storage, size, refusal);
 }
 
-size_t imaging_panel_plan(const Display_panel* const panel,
-    const Display_frame* const frame,
-    const scheduling_request* const request,
-    void* _Nullable const storage,
-    const size_t size,
-    scheduling_refusal* _Nullable const refusal) {
-    return stated([&] { return accepted(panel->screen, frame->view).transform([&] { return planned(*panel, *frame, *request); }); }, storage, size, refusal);
+size_t imaging_panel_plan(
+    const Display_panel_showing* const showing, const scheduling_request* const request, void* _Nullable const storage, const size_t size, scheduling_refusal* _Nullable const refusal) {
+    return stated([&] { return accepted(showing->display.screen, showing->frame.view).transform([&] { return planned(*showing, *request); }); }, storage, size, refusal);
 }

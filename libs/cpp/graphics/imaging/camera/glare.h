@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"
@@ -192,7 +193,7 @@ inline auto imaging_glare::light(const float4 color) const -> float3 {
 
 inline auto imaging_glare::scattered(const float distance) const -> float3 {
     const float3 extinction(air.extinction);
-    return metal::any(extinction > 0.0F) ? safe_div(shading::removed_share(extinction * distance), shading::removed_share(extinction * air.distance)) : float3(1.0F);
+    return metal::any(extinction > 0.0F) ? safe_div(-expm1(-extinction * distance), -expm1(-extinction * air.distance)) : float3(1.0F);
 }
 
 inline auto imaging_glare::causes() const -> Steps<imaging_glare_lobe_limit + 2U> {
@@ -203,7 +204,7 @@ inline auto imaging_glare::cause(const uint index) const -> imaging_glare_cause 
     const auto turned = [&](const bool again) {
         const float3 depth = float3(air.extinction) * air.distance;
         const float3 once = depth * metal::exp(-depth);
-        const float3 more = metal::max(shading::removed_share(depth) - once, 0.0F);
+        const float3 more = metal::max(-expm1(-depth) - once, 0.0F);
         const float times = depth.g > 0.05F ? (depth.g - once.g) / more.g : 2.0F + depth.g / 3.0F;
         const float asymmetry = again ? metal::powr(air.asymmetry, times) : air.asymmetry;
         return imaging_glare_cause{{again ? more : once, 0.5F * (1.0F - asymmetry) * metal::rsqrt(asymmetry), 3.0F, 0.0F, 0.0F}, air.scale};

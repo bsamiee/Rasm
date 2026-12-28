@@ -34,6 +34,15 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_measure : uint3
     imaging_measure_distance MEANING("First channel as a distance, which the background does not have")
 } imaging_measure;
 
+typedef struct imaging_measures {
+    imaging_measure x MEANING("Measure in the first lane");
+    imaging_measure y;
+    imaging_measure z;
+    imaging_measure w;
+} imaging_measures;
+
+static_assert(sizeof(imaging_measures) == 16U && alignof(imaging_measures) == 4U);
+
 #ifdef __METAL_VERSION__
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -131,6 +140,10 @@ struct Relative_colorfulness {
     case imaging_measure_distance:
         return present(rgb.r, surface_depth(rgb.r));
     }
+}
+
+static inline auto measured(const imaging_measures measures, const Light_weights light, const float4 color) -> float4 {
+    return float4(measured(measures.x, light, color), measured(measures.y, light, color), measured(measures.z, light, color), measured(measures.w, light, color));
 }
 
 #endif

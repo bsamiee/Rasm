@@ -29,7 +29,6 @@ using scheduling::Handle;
 using scheduling::listed;
 using scheduling::Plan;
 using scheduling::plane;
-using scheduling::Reads;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;

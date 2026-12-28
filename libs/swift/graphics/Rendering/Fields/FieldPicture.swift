@@ -34,6 +34,13 @@ public struct FieldPicture: Hashable, Sendable {
     public var holds: field_picture_content
 
     public init(_ source: Source, holds: field_picture_content) { (self.source, self.holds) = (source, holds) }
+
+    package var form: field_picture_form {
+        switch source {
+        case .texture(let texture) where texture.textureType == .type2DArray: .layers
+        case .content, .texture, .file, .image, .made: .single
+        }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -155,7 +155,7 @@ inline auto material_glass::stacked() const -> Glass_stack {
     const material_solid body = molten(held.stock, stack);
     const auto placed = [&](const float depth) { return turned ? 1.0F - depth : depth; };
     const auto formed = [&](const Surface_state at) {
-        const Dual<2> figure = roller(at.stock) + spin(at.stock) + draw(at.stock, at.period) + trails(at.stock, at.period);
+        const Dual<2> figure = roller(at.stock, at.period) + spin(at.stock) + draw(at.stock, at.period) + trails(at.stock, at.period);
         const Surface_state made = body.formed(at, turned ? Dual<2>() : figure);
         const auto thickened = [&] { return material_constituent::of(made.surface).filling(made.surface, metal::max(made.surface.thickness + figure.value, 0.0F)); };
         const auto shown = turned && figure.value != 0.0F ? thickened() : made.surface;

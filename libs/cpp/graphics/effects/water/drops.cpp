@@ -9,8 +9,6 @@
 #include <expected>
 #include <limits>
 #include <numbers>
-#include <span>
-#include <vector>
 
 #include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/imaging/analysis/pyramids.hpp"

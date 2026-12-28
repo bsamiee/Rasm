@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "metal/image.hpp"
+#include "metal/operation.hpp"
 
 extern "C" {
 #include "graphics/imaging/analysis/scopes.h"
@@ -25,6 +26,7 @@ namespace imaging {
 namespace {
 
 constexpr Light_weights even_light{.rgb = {.x = 0.5F, .y = 0.25F, .z = 0.25F}};
+constexpr imaging_measures colors{.x = imaging_measure_red, .y = imaging_measure_green, .z = imaging_measure_blue, .w = imaging_measure_light};
 
 constexpr metal_packed_float4x4 vectorscope{.rows = {{0.5F, -0.115F, 0, 0}, {-0.454F, -0.386F, 0, 0}, {-0.046F, 0.501F, 0, 0}, {0.5F, 0.5F, 0, 1}}};
 
@@ -55,6 +57,8 @@ TEST_CASE("Tallies keep odd whole numbers past what a float holds", "[gpu][analy
         .alpha = metal_pixel_alpha_straight,
         .columns = expected.size(),
         .rows = 1,
+        .planes = 4,
+        .measures = colors,
         .light = even_light,
         .levels = {.stops = 1, .start = 1, .bins = 1, .toe = 0},
         .to_plane = {},
@@ -85,6 +89,8 @@ TEST_CASE("A soft selection counts its share of the pixels in whole numbers", "[
         .alpha = metal_pixel_alpha_straight,
         .columns = side,
         .rows = 16,
+        .planes = 1,
+        .measures = colors,
         .light = even_light,
         .levels = {.stops = 0, .start = 0, .bins = 16, .toe = 0},
         .to_plane = {},
@@ -111,7 +117,18 @@ TEST_CASE("A mark of the graticule lies where pixels of its color land on every 
     constexpr NSUInteger side = 120;
     const packed_float4 white{ink[0], ink[1], ink[2], ink[3]};
     const auto scope = [](imaging_scope_kind kind, std::uint32_t columns, std::uint32_t rows, imaging_scope_levels levels) {
-        return imaging_scope{.kind = kind, .alpha = metal_pixel_alpha_straight, .columns = columns, .rows = rows, .light = even_light, .levels = levels, .to_plane = vectorscope, .seed = 0};
+        return imaging_scope{
+            .kind = kind,
+            .alpha = metal_pixel_alpha_straight,
+            .columns = columns,
+            .rows = rows,
+            .planes = 1,
+            .measures = {.x = imaging_measure_light},
+            .light = even_light,
+            .levels = levels,
+            .to_plane = vectorscope,
+            .seed = 0
+        };
     };
     const auto plot = GENERATE_COPY(
         Plot{.scope = scope(imaging_scope_kind_waveform, 40, 60, {.stops = 0, .start = 0, .bins = 60, .toe = 0}), .color = {0.31F, 0.31F, 0.31F, 1}, .mark = imaging_scope_level(0.31F, 2, white)},
@@ -126,9 +143,7 @@ TEST_CASE("A mark of the graticule lies where pixels of its color land on every 
     with_image(side, side, [&](const Image& image) {
         const auto middle = [&](float gain, std::uint32_t marks) {
             const auto bins = emptied(image, plot.scope);
-            const imaging_scope_drawing drawing{.scope = plot.scope, .pixels = side * side, .gain = gain, .fill = 1, .width = 0, .apart = 0, .marks = marks, .inks = {{}, {}, {}, white}, .ground = {}};
-            auto drawn = drawing;
-            drawn.inks[0] = plot.scope.kind == imaging_scope_kind_plane ? white : packed_float4{};
+            const imaging_scope_drawing drawn{.scope = plot.scope, .pixels = side * side, .gain = gain, .fill = 1, .width = 0, .apart = 0, .marks = marks, .inks = {white}, .ground = {}};
             const auto pixels =
                 image.pass({.entry = "imaging_scope_drawn", .buffers = {{.index = 0, .buffer = image.uniform(drawn)}, {.index = 1, .buffer = image.uniform(plot.mark)}, {.index = 2, .buffer = bins}}},
                     {tally(image, plot.scope, image.solid(plot.color, side, side), bins)});
@@ -147,6 +162,37 @@ TEST_CASE("A mark of the graticule lies where pixels of its color land on every 
         CHECK_THAT(marked[0], Catch::Matchers::WithinAbs(traced[0], bin));
         CHECK_THAT(marked[1], Catch::Matchers::WithinAbs(traced[1], bin));
     });
+}
+
+TEST_CASE("A histogram counts any measure over a region alone, and leaves out a pixel that lacks it", "[gpu][analysis]") {
+    constexpr std::uint32_t width = 12U;
+    constexpr std::uint32_t height = 5U;
+    const imaging_scope_view view{
+        .drawing =
+            {.scope =
+                    {.kind = imaging_scope_kind_histogram,
+                        .alpha = metal_pixel_alpha_straight,
+                        .columns = 6,
+                        .rows = 1,
+                        .planes = 1,
+                        .measures = {.x = imaging_measure_hue},
+                        .light = even_light,
+                        .levels = {.stops = 0, .start = -1.0F / 12.0F, .bins = 6, .toe = 0},
+                        .to_plane = {},
+                        .seed = 0}},
+        .marks = nullptr,
+        .mark_count = 0,
+        .region = {.left = 2, .top = 1, .right = 9, .bottom = 4}
+    };
+    @autoreleasepool {
+        const test::metal::Operation_stage stage{width, height};
+        const auto picture = stage.plane([](std::uint32_t x, std::uint32_t) static {
+            constexpr std::array inks{std::array{1.0F, 0.0F, 0.0F, 1.0F}, std::array{0.0F, 1.0F, 0.0F, 1.0F}, std::array{0.0F, 0.0F, 1.0F, 1.0F}, std::array{0.5F, 0.5F, 0.5F, 1.0F}};
+            return inks[x % inks.size()];
+        });
+        const auto tallies = stage.items<std::uint32_t>(imaging_scope_plan, view, imaging_scope_role_tallies, view.drawing.scope.columns, {{.role = imaging_scope_role_picture, .object = picture}});
+        CHECK_THAT(tallies, Catch::Matchers::RangeEquals(std::array{0U, 6U, 0U, 3U, 0U, 6U}));
+    }
 }
 
 }

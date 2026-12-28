@@ -68,20 +68,20 @@ inline auto material_snow::operator()(const Surface_state substrate) const -> Su
     const float grain = radius(age).x;
     const float slope = metal::length(substrate.shape(fall).slope);
     const float3 climb = surface_axes(substrate.site) * float3(substrate.shape(fall).slope, 0.0F);
-    const float lee = metal::exp(-drifting * metal::dot(climb.xy, bearing(terrain.crests[0].crests.direction)));
+    const float lee = metal::exp(-drifting * metal::dot(climb.xy, bearing(terrain.crests[0].direction)));
     const float held_on = repose > 0.0F ? 1.0F - metal::smoothstep(0.8F * metal::tan(repose), metal::tan(repose), slope) : 1.0F;
     const float open = metal::mix(1.0F, substrate.surroundings.visibility.value * substrate.local_visibility, shelter);
     const float water = fall * density(0.0F).x * lee * held_on * open;
     const float laid = water / settled;
 
     const Surface_state bare = substrate.with<&Surface_state::height, &Surface_state::coat, &Surface_state::wear, &Surface_state::moisture>(Dual<2>(), Dual<2>(), 0.0F, Dual<2>());
-    const Terrain_shape shape = terrain.shaped(at, metal::float3x3(0.0F), substrate.period, Dual<2>(snow.moisture), snow.seed);
-    const Particle_bed faced = snow.formed(bare, {.standing = 1.0F - shape.pressed});
+    const Terrain_shape shape = terrain.shaped(at, substrate.period, Dual<2>(snow.moisture), snow.seed);
+    const Particle_bed faced = snow.formed(bare, {.standing = 1.0F - shape.traffic.pressed});
     const Dual<2> bowls = metal::all(float2(hollows.pitch) > 0.0F) ? hollows(at, branch(snow.seed, 4U)) : Dual<2>();
 
     const float pressed_density = metal::max(settled, packed);
-    const Dual<2> solid = mix(Dual<2>(settled), Dual<2>(pressed_density), shape.pressed);
-    const Dual<2> lying = max(laid + shape.rise, shape.pressed * (water / pressed_density));
+    const Dual<2> solid = mix(Dual<2>(settled), Dual<2>(pressed_density), shape.traffic.pressed);
+    const Dual<2> lying = max(laid + shape.rise, shape.traffic.pressed * (water / pressed_density));
     const float warmed = (1.0F - luminance(surface_color(substrate.surface))) * metal::exp(-laid / sunlit);
     const Dual<2> melted = (thaw * water * (1.0F + warmed)) / solid;
     const Dual<2> depth = max(lying - melted + bowls, 0.0F);
@@ -106,7 +106,7 @@ inline auto material_snow::operator()(const Surface_state substrate) const -> Su
         const float clear = body.transmission.a;
         const auto lit = with<&metal_surface_properties::transmission>(recolored(body, body.subsurface.rgb * face.surface.base.rgb), float4(body.transmission.rgb, 0.0F));
         const auto beneath = with<&metal_surface_properties::roughness, &metal_surface_properties::ior, &metal_surface_properties::haze>(substrate.surface, lit.roughness, lit.ior, lit.haze);
-        const float whole = 1.0F - shape.pressed.value;
+        const float whole = 1.0F - shape.traffic.pressed.value;
         const float crystal = metal::max(0.5F * hoar, grain);
         const float facets = hoar > 0.0F ? grown * whole : metal::saturate(faceted / grain) * whole;
         const auto seen = phase_mixed(phase_mixed(lit, face.surface, facets), beneath, clear);
@@ -125,7 +125,7 @@ inline auto material_snow::operator()(const Surface_state substrate) const -> Su
             top,
             1.0F - solid,
             Dual<2>(snow.moisture),
-            shape.pressed.value,
+            shape.traffic.pressed.value,
             age,
             facets / (M_PI_F * crystal * crystal),
             metal::mix(0.05F, 0.4F, snow.moisture));

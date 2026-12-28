@@ -83,6 +83,23 @@ TEST_CASE("A covering ink hides the plates printed before it and none printed af
     }
 }
 
+TEST_CASE("An ink refused by wet ink prints nothing over it and prints in full once that ink has dried", "[gpu][print]") {
+    @autoreleasepool {
+        constexpr std::size_t cyan_alone = 1U;
+        constexpr std::size_t both = 3U;
+        const auto charted = [](float refusal, std::uint32_t run) {
+            const std::array plates{
+                Print_plate{.ink = ink_offset_cyan, .press = {.film = 1.0e-6F}}, Print_plate{.ink = ink_offset_magenta, .press = {.film = 1.0e-6F, .refusal = refusal}, .run = run}
+            };
+            const auto proof = proof_of(plates);
+            return test::metal::Operation_stage{2U, 2U}.picture(imaging_print_plan, proof, print_role_chart);
+        };
+        const auto wet = charted(1.0F, 0U);
+        CHECK_THAT(wet[both], Catch::Matchers::RangeEquals(wet[cyan_alone], test::Tolerance{1.0e-5}));
+        CHECK_THAT(charted(1.0F, 1U)[both], Catch::Matchers::RangeEquals(charted(0.0F, 0U)[both], test::Tolerance{1.0e-5}));
+    }
+}
+
 TEST_CASE("A plate image holds the first dot of a row in the highest bit", "[gpu][print]") {
     with_image(1U, 1U, [](const Image& image) static {
         constexpr float pitch = 1.0e-3F;

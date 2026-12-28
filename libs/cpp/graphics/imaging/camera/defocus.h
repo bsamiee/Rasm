@@ -230,7 +230,7 @@ typedef struct Defocus_shot {
     imaging_defocus_plan(const Defocus_shot* shot, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING(
-    "Passes that draw the shape a point takes for each depth down the picture and each place across it. The light of a shape adds up to 1, and one alone is the spread of a convolution. "
+    "Passes that draw the shape a point takes for each depth down the picture and each place across it. The light of a shape adds up to the share the barrel lets through, and one alone is the spread of a convolution. "
     "Reads the aperture and gives the picture among the roles of a defocus") size_t
     imaging_defocus_shapes_plan(const Defocus_shapes* shapes, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 

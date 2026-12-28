@@ -10,7 +10,6 @@
 #include <optional>
 #include <ranges>
 
-#include "data/outcomes/traversal.hpp"
 #include "graphics/materials/interface_digest.h"
 
 namespace test::material {
@@ -35,11 +34,6 @@ auto accepted(const Answer& given) -> std::expected<void, Compute_error> {
                                                    : metal::require(given.status == material_status_done,
                                                          given.status == material_status_unsupported ? Compute_failure::feature : Compute_failure::pipeline,
                                                          std::format("material status {}: {}", std::to_underlying(given.status), given.message));
-}
-
-auto named(auto listed, std::string_view name) -> std::optional<typename decltype(listed)::element_type&> {
-    const auto found = std::ranges::find(listed, name, [](const auto& held) static { return std::string_view{held.name}; });
-    return found != listed.end() ? std::optional<typename decltype(listed)::element_type&>{*found} : std::nullopt;
 }
 
 }
@@ -78,20 +72,35 @@ auto Library::usage() const -> material_usage { return material_library_usage_re
 
 // --- [PROGRAMS]
 
-auto Library::chain(std::string_view name) const -> std::expected<std::vector<Node>, Compute_error> {
-    const auto links = std::views::split(name, '+') | std::views::transform([](auto&& part) static { return std::string_view{part}; }) | std::ranges::to<std::vector>();
-    return data::outcomes::traverse(std::views::indices(links.size()), [&](std::size_t at) -> std::expected<Node, Compute_error> {
-        const auto link = links[at];
-        const auto cut = std::min(link.find('/'), link.size());
-        auto placed = named(stages(), link.substr(0U, cut)).and_then([&](const material_stage& stage) {
-            return named(span_of(stage.presets, stage.preset_count), link.substr(std::min(cut + 1U, link.size()))).transform([&](const material_preset& preset) {
-                auto next = node_of(stage, preset);
-                next.before = static_cast<std::uint32_t>(at);
-                return next;
-            });
-        });
-        return placed ? std::expected<Node, Compute_error>{*std::move(placed)} : metal::failure(Compute_failure::function, std::format("{} names no preset", link));
+auto Library::formed(std::string_view steps, std::span<const Node> under) const -> std::expected<std::vector<Node>, Compute_error> {
+    const auto text = std::format(R"({{"formed": {}}})", steps);
+    material_design* made = nullptr;
+    return accepted(answer([&](const material_error** error) { return material_design_read(&handle(), text.data(), text.size(), &made, error); })).transform([&] {
+        const std::shared_ptr<material_design> design{made, material_design_destroy};
+        const material_graph& graph = *material_design_graph_read(design.get());
+        const auto below = static_cast<std::uint32_t>(under.size());
+        auto nodes = under | std::ranges::to<std::vector>();
+        nodes.append_range(span_of(graph.nodes, graph.count) | std::views::transform([&](const material_node& node) {
+            return Node{
+                .stage = node.stage,
+                .record = span_of(static_cast<const std::byte*>(node.record), node.size) | std::ranges::to<std::vector>(),
+                .before = below + node.before,
+                .second = node.second > 0U ? below + node.second : 0U,
+                .holder = design
+            };
+        }));
+        return nodes;
     });
+}
+
+auto Library::chain(std::string_view name) const -> std::expected<std::vector<Node>, Compute_error> {
+    const auto step = [](auto&& part) static {
+        const std::string_view link{part};
+        const auto cut = link.find('/');
+        return cut == std::string_view::npos ? std::format(R"({{"chain": "{}"}})", link) : std::format(R"({{"stage": "{}", "base": "{}"}})", link.substr(0U, cut), link.substr(cut + 1U));
+    };
+    const auto steps = std::views::split(name, '+') | std::views::transform(step) | std::views::join_with(std::string_view{", "}) | std::ranges::to<std::string>();
+    return formed(std::format("[{}]", steps));
 }
 
 auto Library::program(std::span<const Node> chain) const -> std::expected<std::shared_ptr<material_program>, Compute_error> {

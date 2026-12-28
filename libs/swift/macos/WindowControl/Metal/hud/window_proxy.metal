@@ -1,6 +1,4 @@
-#include "graphics/effects/image_pair.h"
-#include "graphics/effects/transitions/motion.h"
-#include "graphics/effects/transitions/orders.h"
+#include "graphics/effects/transitions/flat.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/textures.h"
 #include "overlay_surface.h"
@@ -77,7 +75,9 @@ struct Leaving_picture {
     Leaving first;
     Clear_picture second = {};
 
-    auto map(const float2) const -> float4 { return float4(0.0F); }
+    auto motion(const float2) const -> float4 { return float4(0.0F); }
+
+    auto depth(const float2, const bool) const -> float { return 1.0F; }
 
     auto coverage(const shader_coverage, const float2) const -> float { return 0.0F; }
 };
@@ -153,17 +153,18 @@ static inline auto proxy_funnel(const overlay_window_proxy_uniforms& uniforms, c
 
     const auto ordered = [&] {
         const Leaving_picture pictures{picture};
-        return pair_transition(
+        return transition_between(
             progress,
             [&](const bool gone) { return gone ? float4(0.0F) : picture(uv); },
-            [&] { return window.order(Transition_location{.uv = uv, .extent = size, .pixel = float2(pixel), .progress = progress}, pictures); });
+            [&] { return drawn(window.change, window.change, located(window.change, {.uv = uv, .extent = size, .pixel = float2(pixel), .progress = progress}), pictures); });
     };
     const auto filmed = [&] {
         const float4 margins = proxy_margins(uniforms, window.shadow_pad) + 2.0F * pixel;
         const float2 extent = size + margins.xy + margins.zw;
         const Leaving_picture pictures{Placed_picture{picture, -margins.xy / size, extent / size}};
-        const Transition_location at{.uv = (in.point - window.bounds.xy + margins.xy) / extent, .extent = extent, .pixel = float2(pixel), .progress = 0.5F * progress};
-        return progress > 0.0F ? (1.0F - progress) * window.camera(at, pictures) : picture(uv);
+        const float side = short_side(window.change) * metal::min(extent.x, extent.y) / metal::min(size.x, size.y);
+        const Transition_location at{.uv = (in.point - window.bounds.xy + margins.xy) / extent, .extent = extent, .side = side, .pixel = float2(pixel), .progress = 0.5F * progress};
+        return progress > 0.0F ? (1.0F - progress) * drawn(window.change, window.change, at, pictures) : picture(uv);
     };
     const auto funneled = [&] {
         const float2 warped = proxy_funnel(uniforms, window, uv, progress);

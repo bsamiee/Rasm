@@ -14,13 +14,15 @@ internal import simd
 
 extension Warp {
     @MemberwiseInit(.public) public struct Affine: WarpStep {
-        public var transform: CGAffineTransform = CGAffineTransform(a: 0.98, b: 0, c: 0, d: 0.98, tx: 0.01, ty: 0.01)
+        public var transform: CGAffineTransform = CGAffineTransform(a: 1.02, b: 0, c: 0, d: 1.02, tx: -0.01, ty: -0.01)
         public var share: Float = 1
 
         public func maps(in frame: EffectFrame) -> [WarpMap] {
-            let across = SIMD3(Float(transform.a), Float(transform.b), 0)
-            let down = SIMD3(Float(transform.c), Float(transform.d), 0)
-            return [WarpMap(unit: simd_float3x3(across, down, SIMD3(Float(transform.tx), Float(transform.ty), 1)), share: share, in: frame)]
+            let area = transform.a * transform.d - transform.b * transform.c
+            let source = transform.inverted()
+            let across = SIMD3(Float(source.a), Float(source.b), 0)
+            let down = SIMD3(Float(source.c), Float(source.d), 0)
+            return area.isNormal ? [WarpMap(unit: simd_float3x3(across, down, SIMD3(Float(source.tx), Float(source.ty), 1)), share: share, in: frame)] : []
         }
     }
 

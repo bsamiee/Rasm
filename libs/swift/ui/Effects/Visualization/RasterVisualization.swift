@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import ChartsLayout
 internal import EffectsLayout
 internal import Foundation
 internal import Imaging
@@ -26,40 +27,53 @@ public import simd
     public let texture: any MTLTexture
     public let head: Int
     public let populatedColumns: Int
+    public let encoding: Input
 
     public init(device: any MTLDevice, timeColumns: Int, frequencyBins: Int) throws(RenderingError) {
         try RenderingError.require(timeColumns > 0 && frequencyBins > 0, .parameters)
         texture = try RasterVisualization.scratch(on: device, .r32Float, width: timeColumns, height: frequencyBins, label: "Spectrogram")
-        head = 0
-        populatedColumns = 0
+        (head, populatedColumns, encoding) = (0, 0, .decibels)
     }
 
     public func appending(_ levels: any MTLBuffer, encoding: Input, offset: Int = 0) throws(RenderingError) -> (next: Self, pass: Pass) {
         let bins = texture.height
         try RenderingError.require(levels.device === texture.device, .sameDevice)
         try RenderingError.require(offset >= 0 && offset.isMultiple(of: MemoryLayout<Float>.alignment) && offset <= levels.length - bins * MemoryLayout<Float>.stride, .parameters)
-        let pass = EffectLibrary.pass(
-            "spectrogram_append", textures: [texture], buffers: [.buffer(levels, offset: offset), .value(shader_spectrogram_column(column: UInt32(head), decibels: encoding.rawValue))],
-            grid: .threads(RasterVisualization.grid(bins)))
-        return (Self(texture: texture, head: (head + 1) % texture.width, populatedColumns: min(populatedColumns + 1, texture.width)), pass)
+        let cells = chart_cells(values: chart_column(levels, offset: offset), columns: 1, left: UInt32(head), top: 0, reserved: 0)
+        let read = PassResourceUsage(resource: levels, access: .read(stages: .dispatch))
+        let pass = EffectLibrary.pass("chart_cells_stored", textures: [texture], buffers: [.value(cells, accesses: [read])], grid: .threads(RasterVisualization.grid(1, bins)))
+        return (Self(texture: texture, head: (head + 1) % texture.width, populatedColumns: min(populatedColumns + 1, texture.width), encoding: encoding), pass)
     }
 
     public func resolve(into target: any MTLTexture, decibels domain: ClosedRange<Float>, frequencies: FrequencyAxis, ramp: VisualizationRamp) throws(RenderingError) -> Pass {
-        let scale = try domain.axis()
-        let (low, high, logarithmic): (Float, Float, UInt32) =
+        let bounds = try domain.axis()
+        let (low, high, transfer): (Float, Float, value_transfer) =
             switch frequencies {
-            case .linear(let bins): (max(0, bins.lowerBound), max(0, bins.upperBound), 0)
-            case .logarithmic(let bins): (log2(max(1, bins.lowerBound)), log2(max(1, bins.upperBound)), 1)
+            case .linear(let bins): (max(0, bins.lowerBound), max(0, bins.upperBound), .linear)
+            case .logarithmic(let bins): (max(1, bins.lowerBound), max(1, bins.upperBound), .logarithmic)
             }
         try RenderingError.require(low.isFinite && high.isFinite, .parameters)
-        return EffectLibrary.pass(
-            "spectrogram_resolve", textures: [target, texture],
-            buffers: [
-                .value(
-                    shader_spectrogram(
-                        lowest: scale.x, span: scale.y, first_bin: low, last_bin: high, head: UInt32(head), populated: UInt32(populatedColumns), logarithmic: logarithmic, colors: ramp.count)),
-                .array(ramp.stops, accesses: [])
-            ])
+        try RenderingError.require(populatedColumns > 0, .parameters)
+        var level = value_scale(from: bounds.x, to: bounds.x + bounds.y)
+        switch encoding {
+        case .decibels: ()
+        case .amplitude:
+            level = value_scale(from: pow(10, level.lowest / 20), to: pow(10, level.highest / 20))
+            level.transfer = .logarithmic
+        }
+        let (columns, bins) = (Float(texture.width), Float(texture.height))
+        var pitch = value_scale(from: low, to: high)
+        pitch.transfer = transfer
+        return unsafe ScaledPicture(texture, on: level, into: target).with { picture in
+            unsafe picture.record.frame.up = pitch
+            unsafe picture.record.frame.origin = SIMD2(0, Float(target.height))
+            unsafe picture.record.frame.extent = SIMD2(Float(target.width), -Float(target.height))
+            unsafe picture.record.lattice.across = value_scale(from: columns - Float(populatedColumns), to: columns)
+            unsafe picture.record.lattice.up = value_scale(from: -0.5, to: bins - 0.5)
+            unsafe picture.record.lattice.columns = UInt32(populatedColumns)
+            unsafe picture.record.lattice.first = populatedColumns == texture.width ? UInt32(head) : 0
+            unsafe picture.record.smoothing = 1
+        }.pass(ramp)
     }
 }
 
@@ -120,12 +134,22 @@ public enum RasterVisualization: Sendable {
         _ values: any MTLTexture, into target: any MTLTexture, domain: ClosedRange<Float>, ramp: VisualizationRamp, gap: Float = 0, cornerRadius: Float = 0, smoothing: Float = 0, levels: UInt16 = 0,
         missing: SIMD4<Float> = .zero, hatch: SIMD4<Float> = .zero, hatchPitch: Float = 8, hatchAngle: Float = .pi / 4, hatchWidth: Float = 2, hatchPhase: Float = 0
     ) throws(RenderingError) -> Pass {
-        let scale = try domain.axis()
-        let config = shader_heat_cells(
-            missing: missing, hatch: hatch, domain: scale, gap: max(0, gap), corner_radius: max(0, cornerRadius), smoothing: unit(smoothing), levels: UInt32(levels), hatch_pitch: max(1, hatchPitch),
-            hatch_angle: hatchAngle.isFinite ? hatchAngle.truncatingRemainder(dividingBy: 2 * .pi) : 0, hatch_width: hatchWidth.isFinite ? max(0, hatchWidth) : 0,
-            hatch_phase: hatchPhase.isFinite ? hatchPhase.truncatingRemainder(dividingBy: 1) : 0, colors: ramp.count)
-        return EffectLibrary.pass("heat_cells", textures: [target, values], buffers: [.value(config), .array(ramp.stops, accesses: [])])
+        let scale = try domain.scale()
+        let (pitch, turn, thickness) = (max(1, hatchPitch), hatchAngle.isFinite ? hatchAngle.truncatingRemainder(dividingBy: 2 * .pi) : 0, hatchWidth.isFinite ? max(0, hatchWidth) : 0)
+        let phase = hatchPhase.isFinite ? hatchPhase.truncatingRemainder(dividingBy: 1) : 0
+        return unsafe ScaledPicture(values, on: levels > 1 ? scale.banded(into: Float(levels)) : scale, into: target).with { picture in
+            unsafe picture.record.edge.gap = SIMD2(repeating: max(0, gap))
+            unsafe picture.record.edge.corners = SIMD4(repeating: max(0, cornerRadius))
+            unsafe picture.record.smoothing = unit(smoothing)
+            unsafe picture.record.missing = missing
+            unsafe picture.record.hatch_ink = hatch
+            unsafe picture.record.hatch = hatch_family.lines.with { family in
+                family.angle = .pi / 2 - turn
+                family.origin = phase * pitch * SIMD2(cos(turn), -sin(turn))
+                family.spacing = pitch
+                family.pen = thickness
+            }
+        }.pass(ramp)
     }
 
     public static func hillshade(

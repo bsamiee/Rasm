@@ -29,8 +29,6 @@ extension viewport_exposure: CameraRecord {
     }
 }
 
-extension shader_daylight_ramp: ViewportRecord { public static let function = "viewport_daylight_ramp" }
-
 @MemberwiseInit(.public) public struct ViewportDaylight: Sendable {
     public enum SolarMeasure: Sendable {
         case hours
@@ -95,9 +93,12 @@ extension shader_daylight_ramp: ViewportRecord { public static let function = "v
     // --- [PRESENTATION]
 
     public static func map(
-        _ measured: any MTLTexture, positions: any MTLTexture, range: ClosedRange<Float>, palette: any MTLTexture, into target: any MTLTexture
+        _ measured: any MTLTexture, range: ClosedRange<Float>, ramp: VisualizationRamp, into target: any MTLTexture
     ) throws(RenderingError) -> Pass {
-        try shader_daylight_ramp(range: SIMD2(range.lowerBound, range.upperBound), relative: 0).pass(into: target, reading: [measured, positions], tables: [palette])
+        try target.requireExtent(of: [measured])
+        return unsafe ScaledPicture(measured, on: try range.scale(), into: target).with { picture in
+            unsafe picture.record.coverage = .y
+        }.pass(ramp)
     }
 
     // --- [ACCUMULATION]

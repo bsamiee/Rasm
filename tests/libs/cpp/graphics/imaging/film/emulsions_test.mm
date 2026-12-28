@@ -121,6 +121,25 @@ TEST_CASE("A gray card gives every layer the metered exposure under the light it
     });
 }
 
+TEST_CASE("A metered gray card on a slide lets through about a tenth of the light", "[gpu][film]") {
+    const auto stock = GENERATE(film_stock_code_ektachrome_100d, film_stock_code_kodachrome_64);
+    CAPTURE(stock);
+    with_image(1U, 1U, [stock](const Image& image) {
+        Darkroom darkroom{.image = image};
+        const auto table = darkroom.table(process_of(stock));
+        const auto metered = darkroom.exposed(table, in_color, image.solid({gray_card, gray_card, gray_card, 1.0F}), nil);
+        const Film_frame frame{.gauge = film_gauge_still35, .stage = film_stage_code_camera, .index = 0, .reel = 1U, .pixel = 6.0F, .origin = {}};
+        const auto black = image.solid({});
+        const std::array pictures{darkroom.passes.target(), darkroom.passes.target(), darkroom.passes.target()};
+        darkroom.then("imaging_film_development", image.extent, {pictures[0]}, {image.solid(metered), black, black, table}, frame);
+        darkroom.then("imaging_film_dyes", image.extent, {pictures[1]}, {pictures[0], nil, nil, nil, table}, frame);
+        darkroom.then("imaging_film_transmission", image.extent, {pictures[2]}, {pictures[1], table}, frame);
+        const auto light = image.read(pictures[2], darkroom.steps).front();
+        CHECK(light[1] > 0.05F);
+        CHECK(light[1] < 0.2F);
+    });
+}
+
 TEST_CASE("Two paints that part in daylight match under a lamp with no light where they differ", "[gpu][film]") {
     with_image(1U, 1U, [](const Image& image) static {
         const auto plain = [](float) static { return 0.5F; };

@@ -1,8 +1,8 @@
 {
     "material_snow": {
         "fresh": {
-            "snow": { "body": { "color": [1.0, 1.0, 1.0], "roughness": 0.8, "ior": 1.31 }, "pitch": 0.004, "relief": 0.0004, "persistence": 0.62, "porosity": 0.88, "seed": 1 },
-            "terrain": { "swell": { "amplitude": 0.014, "reach": 0.9, "hurst": 0.85, "ductility": 1.0 }, "strength": { "pressure": 4000.0, "stiffening": 0.9, "softening": 1.0, "packing": 2.0, "repose": 0.8, "standing": 0.4, "binding": 0.7, "heave": 0.05, "crumb": 0.006 } },
+            "snow": { "body": { "color": [1.0, 1.0, 1.0], "roughness": 0.8, "ior": 1.31 }, "pitch": 0.004, "relief": 0.0004, "hurst": 0.69, "porosity": 0.88, "seed": 1 },
+            "terrain": { "swell": { "amplitude": 0.00674, "wavelength": 0.9, "hurst": 0.85, "ductility": 1.0 }, "strength": { "pressure": 4000.0, "stiffening": 0.9, "softening": 1.0, "packing": 2.0, "repose": 0.8, "standing": 0.4, "binding": 0.7, "heave": 0.05, "crumb": 0.006 } },
             "ice": "ice",
             "density": [
                 [0, 0.12],
@@ -27,12 +27,12 @@
             "synonyms": ["powder", "new snow"],
             "source": "studies/evidence/masonry/ground.md [05]: new snow of 110 kg/m3 settling with the 0.3 power of its days (Martinec 1977). Radii 0.033 mm fresh, 0.062 broken, 0.16 rounded, 0.93 after melt and freeze. 550 kg/m3 under a tire"
         },
-        "settled": { "base": "fresh", "age": 0.03, "terrain": { "swell": { "amplitude": 0.009 } }, "snow": { "mottle": 0.05, "patch": 0.6 } },
+        "settled": { "base": "fresh", "age": 0.03, "terrain": { "swell": { "amplitude": 0.00433 } }, "snow": { "mottle": 0.05, "patch": 0.6 } },
         "drifted": {
             "base": "fresh",
             "age": 0.02,
             "snow": { "pitch": 0.003, "relief": 0.00025 },
-            "terrain": { "swell": { "amplitude": 0.03 }, "crests": [{ "name": "ripples", "crests": { "wavelength": 0.15, "index": 14.0, "direction": 0.6, "run": 3.0, "spread": 0.35, "sharpness": 0.5, "repose": 0.6, "seed": 2 } }] },
+            "terrain": { "swell": { "amplitude": 0.0144 }, "crests": [{ "name": "ripples", "wavelength": 0.15, "steepness": 0.071, "direction": 0.6, "run": 8.0, "spread": 0.2, "sharpness": 0.5, "repose": 0.6, "seed": 2 }] },
             "density": 0.35,
             "radius": 0.00016,
             "drifting": 1.4,
@@ -43,7 +43,7 @@
             "base": "drifted",
             "fall": 0.6,
             "snow": { "pitch": 0.02, "relief": 0.0012 },
-            "terrain": { "swell": { "amplitude": 0.05, "reach": 1.6 }, "crests": [{ "name": "ridges", "crests": { "wavelength": 0.67, "index": 4.2, "direction": -0.9708, "run": 5.0, "spread": 0.16, "sharpness": 0.9, "repose": 1.1, "seed": 12 } }] },
+            "terrain": { "swell": { "amplitude": 0.0241, "wavelength": 1.6 }, "crests": [{ "name": "ridges", "wavelength": 0.67, "steepness": 0.238, "direction": -0.9708, "run": 5.0, "spread": 0.16, "sharpness": 0.9, "repose": 1.1, "seed": 12 }] },
             "density": 0.4,
             "drifting": 0.0,
             "source": "studies/evidence/masonry/ground.md [05]: sastrugi 140 to 400 mm deep, 450 to 900 mm between points, their ridges along the wind"
@@ -56,7 +56,7 @@
             "fall": 0.09,
             "thaw": 0.72,
             "snow": { "pitch": 0.008, "relief": 0.0008, "moisture": 0.35, "mottle": 0.25, "patch": 0.16, "body": { "roughness": 0.55 } },
-            "terrain": { "swell": { "amplitude": 0.012, "reach": 0.4 } },
+            "terrain": { "swell": { "amplitude": 0.00578, "wavelength": 0.4 } },
             "radius": 0.00065,
             "dirt": [1.5, 3.0, 7.0],
             "synonyms": ["thawing snow"],

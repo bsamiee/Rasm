@@ -17,7 +17,7 @@ typedef struct material_marbling_throw {
 #endif
 } material_marbling_throw;
 
-MATERIAL_ROWS(material_marbling_throw);
+ROWS(material_marbling_throw);
 
 typedef struct material_marbling_comb {
     float pitch PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance from one tooth to the next, 0 for no comb") USUAL(0.002F, 0.05F);
@@ -32,7 +32,7 @@ typedef struct material_marbling_comb {
 #endif
 } material_marbling_comb;
 
-MATERIAL_ROWS(material_marbling_comb);
+ROWS(material_marbling_comb);
 
 typedef struct ROLE(finish, 0.2F) material_marbling {
     material_marbling_throw_rows colors MEANING("Paints in the order they are thrown on the bath");
@@ -68,7 +68,7 @@ struct Floating_paint {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto material_marbling_throw::lifted(const Floating_paint above, const uint field) const -> Floating_paint {
+[[gnu::always_inline]] inline auto material_marbling_throw::lifted(const Floating_paint above, const uint field) const -> Floating_paint {
     constexpr float tightest = 1.06F;
     constexpr float roomiest = 0.35F;
     constexpr float loosened = 0.8F;
@@ -111,7 +111,7 @@ inline auto material_marbling_throw::lifted(const Floating_paint above, const ui
     });
 }
 
-inline auto material_marbling_comb::undone(const Dual_vector<2, 2> place) const -> Dual_vector<2, 2> {
+[[gnu::always_inline]] inline auto material_marbling_comb::undone(const Dual_vector<2, 2> place) const -> Dual_vector<2, 2> {
     const auto drawn = [&]() -> Dual_vector<2, 2> {
         const float2 heading = bearing(direction);
         const float2 aside(-heading.y, heading.x);

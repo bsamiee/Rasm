@@ -12,8 +12,11 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
+#define PRECISE(function) metal::precise::function
 constexpr constant float math_tau = 2.0F * M_PI_F;
 constexpr constant float math_golden_angle = 2.39996323F;
+#else
+#define PRECISE(function) __builtin_##function##f
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -299,5 +302,4 @@ static inline auto cone_sample(const metal::float3x3 frame, const float cosine, 
 }
 #endif
 
-#include "kernel.h"    // IWYU pragma: export
-#include "parameter.h" // IWYU pragma: export
+#include "kernel.h" // IWYU pragma: export

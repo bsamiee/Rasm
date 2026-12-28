@@ -40,7 +40,7 @@
             { "stage": "material_mail", "base": "riveted" },
             { "stage": "material_alloy", "base": "chromium" },
             { "stage": "material_finish", "base": "scuffed" },
-            { "stage": "material_tarnish", "base": "straw", "thickness": 4e-8 },
+            { "stage": "material_tarnish", "base": "straw", "thickness": 0.04 },
             { "stage": "material_corrosion", "base": "flash_rust", "age": 0.02 }
         ]
     },
@@ -102,7 +102,7 @@
         "formed": [
             { "stage": "material_alloy", "base": "gold" },
             { "stage": "material_finish", "base": "mirror" },
-            { "stage": "material_crumpling", "base": "foil" }
+            { "stage": "material_folding", "base": "foil" }
         ]
     },
     {

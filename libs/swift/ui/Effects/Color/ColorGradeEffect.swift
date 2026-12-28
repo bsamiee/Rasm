@@ -117,6 +117,8 @@ public enum ColorGradeEffect: Sendable {
                 white: Float = 11.2, shoulderStrength: Float = 0.15, linearStrength: Float = 0.5, linearAngle: Float = 0.1, toeStrength: Float = 0.2, toeNumerator: Float = 0.02,
                 toeDenominator: Float = 0.3, preserveHue: Float = 0, exposureEV: Float = 1)
             case bt2390(sourceNits: Float = 1_000, peakNits: Float = 203, whiteNits: Float = 203, black: Float = 0, knee: Float = 0.5)
+
+            fileprivate var isMirrored: Bool { if case .reinhard = self { true } else { false } }
         }
 
         public enum DynamicRange: Equatable, Sendable {
@@ -130,6 +132,7 @@ public enum ColorGradeEffect: Sendable {
         public var input: DynamicRange = .display
         public var bias: Float = 0
         public var inverted: Bool = false
+        public var peak: Float = 1
 
         public func drawing(in _: EffectFrame) -> ColorDrawing {
             switch input {
@@ -141,10 +144,11 @@ public enum ColorGradeEffect: Sendable {
         private func drawn(in space: shader_working_space) -> ColorDrawing {
             let formed = { (step: ColorDrawing.Step, name: String, stops: Float) in
                 let gain = exp2(held(exposureEV, -24...24) + stops)
-                let range = Range_parameters(gain: gain, offset: bias * gain, low: -.infinity, high: .infinity)
-                return ColorDrawing("range_\(name)", in: space, share: held(mixAmount, 0...1), steps: [.init(range), step])
+                let range = Range_parameters(gain: inverted ? 1 / gain : gain, offset: inverted ? -bias : bias * gain, low: -.infinity, high: .infinity)
+                return ColorDrawing(
+                    inverted ? "\(name)_range" : "range_\(name)", in: space, share: held(mixAmount, 0...1), steps: inverted ? [step, .init(range)] : [.init(range), step])
             }
-            let toned = { (hue: Float) in Tone_curve_parameters(preserve_hue: min(max(hue, 0), 1), inverted: inverted ? 1 : 0) }
+            let toned = { (hue: Float) in Tone_curve_parameters(preserveHue: min(max(hue, 0), 1), peak: max(peak, .ulpOfOne), isMirrored: curve.isMirrored, isInverted: inverted) }
             switch curve {
             case .aces(let hue): return formed(.init(tone_curve_aces_fitted(toned(hue))), Tone_curve_rational_parameters.function, 0)
             case .pbrNeutral: return formed(.init(toned(0)), Tone_curve_parameters.function, 0)
@@ -154,7 +158,7 @@ public enum ColorGradeEffect: Sendable {
                 return formed(.init(record), Tone_curve_rational_parameters.function, stops)
             case .bt2390(let source, let peak, let white, let black, let knee):
                 let record = Eetf_parameters(source: source, peak: peak, black: min(max(black, 0), 1), knee_offset: knee, signal: Dynamic_range_parameters(white: white, peak: peak))
-                return source > 0 && peak > 0 && white > 0 ? formed(.init(record), Eetf_parameters.function, 0) : .unchanged
+                return !inverted && source > 0 && peak > 0 && white > 0 ? formed(.init(record), Eetf_parameters.function, 0) : .unchanged
             }
         }
     }

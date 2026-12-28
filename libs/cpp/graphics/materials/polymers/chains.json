@@ -1,0 +1,44 @@
+{
+    "chains": {
+        "lacquered_carbon": {
+            "source": "Twill plate under a sprayed clear coat, as a trim part is sold",
+            "width": 0.3,
+            "stages": [
+                { "stage": "material_composite", "base": "twill_carbon" },
+                { "stage": "material_coating", "base": "lacquer" }
+            ]
+        },
+        "sawn_boat_panel": {
+            "source": "Edge square to the face",
+            "width": 0.03,
+            "stages": [
+                { "stage": "material_sawing", "base": "panel_edge" },
+                { "stage": "material_composite", "base": "boat_panel" }
+            ]
+        },
+        "routed_boat_panel": {
+            "source": "Bevel of 45 degrees, as a router leaves for a closed corner",
+            "width": 0.03,
+            "stages": [
+                { "stage": "material_sawing", "base": "panel_edge", "angle": 0.7854 },
+                { "stage": "material_composite", "base": "boat_panel" }
+            ]
+        },
+        "routed_carbon_panel": {
+            "width": 0.03,
+            "stages": [
+                { "stage": "material_sawing", "base": "panel_edge", "angle": 0.7854 },
+                { "stage": "material_composite", "base": "honeycomb_panel" }
+            ]
+        },
+        "wrapped_carton": {
+            "source": "Kraft liner under hand film, as a wrapped pallet shows its cartons",
+            "width": 0.8,
+            "stages": [
+                { "stage": "material_paper", "base": "kraft" },
+                { "stage": "material_sheeting", "base": "pallet_wrap" },
+                { "stage": "material_tension", "base": "wound_film" }
+            ]
+        }
+    }
+}

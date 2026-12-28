@@ -1173,7 +1173,7 @@ PRESET
                     .support = {.thickness = 125.0F, .index = 1.48F, .antihalation = 1.6F},
                     .gelatin = {.size_spread = 0.4F, .cloud_density = 0.04F, .inhibitor_reach = 11.0F},
                     .development = film_development_ecn2,
-                    .middle_exposure = 0.0F,
+                    .middle_exposure = -1.59F,
                     .balance = 3200.0F,
                     .image = film_image_code_exposed,
                     .evidence = {
@@ -1294,7 +1294,7 @@ PRESET
                     .support = {.thickness = 125.0F, .index = 1.48F, .antihalation = 1.6F},
                     .gelatin = {.size_spread = 0.4F, .cloud_density = 0.04F, .inhibitor_reach = 11.0F},
                     .development = film_development_ecn2,
-                    .middle_exposure = 0.0F,
+                    .middle_exposure = -1.29F,
                     .balance = 5500.0F,
                     .image = film_image_code_exposed,
                     .evidence = {
@@ -1438,7 +1438,7 @@ PRESET
                     .support = {.thickness = 125.0F, .index = 1.48F, .antihalation = 0.6F},
                     .gelatin = {.size_spread = 0.4F, .cloud_density = 0.04F, .inhibitor_reach = 11.0F},
                     .development = film_development_c41,
-                    .middle_exposure = 0.0F,
+                    .middle_exposure = -1.44F,
                     .balance = 5500.0F,
                     .image = film_image_code_exposed,
                     .evidence = {
@@ -1602,7 +1602,7 @@ PRESET
                 .support = {.thickness = 125.0F, .index = 1.48F, .antihalation = 0.6F},
                 .gelatin = {.size_spread = 0.4F, .cloud_density = 0.04F, .inhibitor_reach = 11.0F},
                 .development = film_development_c41,
-                .middle_exposure = 0.0F,
+                .middle_exposure = -0.84F,
                 .balance = 5500.0F,
                 .image = film_image_code_exposed,
                 .evidence = {
@@ -1738,7 +1738,7 @@ PRESET
                     .support = {.thickness = 125.0F, .index = 1.48F, .antihalation = 0.9F},
                     .gelatin = {.size_spread = 0.4F, .cloud_density = 0.3F, .inhibitor_reach = 9.0F},
                     .development = film_development_e6,
-                    .middle_exposure = 0.0F,
+                    .middle_exposure = -0.99F,
                     .balance = 5500.0F,
                     .image = film_image_code_unexposed,
                     .evidence = {
@@ -1849,7 +1849,7 @@ PRESET
                 .support = {.thickness = 125.0F, .index = 1.48F, .antihalation = 1.6F},
                 .gelatin = {.size_spread = 0.4F, .cloud_density = 0.3F, .inhibitor_reach = 7.0F},
                 .development = film_development_k14,
-                .middle_exposure = 0.0F,
+                .middle_exposure = -0.81F,
                 .balance = 5500.0F,
                 .image = film_image_code_unexposed,
                 .evidence = {
@@ -1913,7 +1913,7 @@ PRESET
                     .support = {.thickness = 100.0F, .index = 1.64F, .antihalation = 0.4F},
                     .gelatin = {.size_spread = 0.4F, .cloud_density = 0.3F, .inhibitor_reach = 9.0F},
                     .development = film_development_e6,
-                    .middle_exposure = 0.0F,
+                    .middle_exposure = -0.6F,
                     .balance = 5500.0F,
                     .image = film_image_code_unexposed,
                     .evidence = {
@@ -1956,7 +1956,7 @@ PRESET
                     .support = {.thickness = 125.0F, .index = 1.48F, .antihalation = 0.3F},
                     .gelatin = {.size_spread = 0.4F, .cloud_density = 0.6F, .inhibitor_reach = 8.0F},
                     .development = film_development_d76,
-                    .middle_exposure = 0.0F,
+                    .middle_exposure = -1.6F,
                     .balance = 5500.0F,
                     .image = film_image_code_exposed,
                     .evidence = {
@@ -2353,7 +2353,7 @@ PRESET
                     .support = {.thickness = 100.0F, .index = 1.5F, .reflectance = 0.78F, .antihalation = 1.0F},
                     .gelatin = {.size_spread = 0.5F, .cloud_density = 0.02F, .inhibitor_reach = 12.0F},
                     .development = {.seconds = 180.0F, .temperature = 294.15F, .activation = 6000.0F, .still = 1.0F, .push_step = 0.3F, .speed_gain = 0.1F},
-                    .middle_exposure = 0.0F,
+                    .middle_exposure = -1.78F,
                     .balance = 5500.0F,
                     .image = film_image_code_unexposed,
                     .evidence = {

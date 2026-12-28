@@ -233,6 +233,12 @@ struct Repeating_lattice {
 
     auto rows() const -> int;
 
+    auto cells() const -> int2 {
+        const int2 across = metal::abs(steps[0]);
+        const int2 down = metal::abs(steps[1]);
+        return metal::all(metal::min(across, down) == 0) ? across + down : int2(0);
+    }
+
     auto homed(const float2 own) const -> float2 { return own - stated * (period * metal::floor(safe_div(laid * own, period) + 0x1p-14F)); }
 };
 

@@ -15,7 +15,7 @@
 typedef struct ROLE(wear, 0.2F) material_tarnish {
     material_deposit matter MEANING("Oxide or sulfide of the film, whose index colors it by interference while it is thin and whose own color shows as it hides");
     float age PARAMETER(parameter_unit_year, 0.0F, 500.0F, "Time the film has aged since the last polish, 0 for a fresh film");
-    float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.00001F, "Mean thickness grown in air, 0 leaving the metal bright") USUAL(0.0F, 0.0000002F);
+    float thickness PARAMETER(parameter_unit_micrometer, 0.0F, 10.0F, "Mean thickness grown in air, 0 leaving the metal bright") USUAL(0.0F, 0.2F);
     float spread PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Standard deviation of the thickness between patches, in halvings and doublings") USUAL(0.0F, 0.8F);
     float size PARAMETER(parameter_unit_meter, 0.0001F, 10.0F, "Distance between patches") USUAL(0.03F, 0.5F);
     float rubbed PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Depth over which the film halves toward the crests hands and cloths reach, 0 wearing it evenly") USUAL(0.0F, 0.001F);
@@ -54,10 +54,11 @@ typedef struct ROLE(substance, 0.2F) material_metal {
 inline auto material_tarnish::over(const Surface_state held, const float relief) const -> Surface_state {
     const auto filmed = [&] {
         constexpr float roughest = 0.5F;
+        constexpr float micrometer = 1.0e-6F;
         const float sheltered = rubbed > 0.0F ? metal::clamp(-relief / rubbed, -1.0F, 1.0F) : 0.0F;
         const bool varied = size > 0.0F && (spread > 0.0F || matter.separation > 0.0F);
         const Wander patches = varied ? wander(held.stock.point, size, roughest, 1.0F, held.stock.footprint(), seed) : Wander{.seen = 0.0F};
-        const float film = thickness * patches.uneven(0)(M_LN2_F * spread) * metal::exp2(sheltered);
+        const float film = micrometer * thickness * patches.uneven(0)(M_LN2_F * spread) * metal::exp2(sheltered);
         const float2 local = safe_div(patches.standard().yz, float2(metal::sqrt(patches.seen)));
         const float separation = matter.separation * metal::sqrt(patches.seen / (1.0F + matter.separation * matter.separation * (1.0F - patches.seen)));
         const Deposit layer{film, age, {0.0F, local.x, local.y}, metal::max(-relief, 0.0F)};

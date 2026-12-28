@@ -69,7 +69,7 @@ public struct Warp: DrawnEffect {
     public var taps: UInt32
 
     public init(
-        share: Varying = 1, edges: Edges? = nil, fringe: Fringe = .none, exposure: Exposure = .instant, sides: Warp_sides = .both, sampling: metal_sampling_code = .linear, taps: UInt32 = 64,
+        share: Varying = 1, edges: Edges? = nil, fringe: Fringe = .none, exposure: Exposure = .instant, sides: Warp_sides = .both, sampling: metal_sampling_code = .cubic, taps: UInt32 = 64,
         @ListBuilder<any WarpStep> _ steps: () -> [any WarpStep]
     ) {
         self.steps = steps()
@@ -83,9 +83,9 @@ public struct Warp: DrawnEffect {
         let extent = frame.bounds.size.extent
         let moments = exposure.offsets.map { offset in
             let moment = frame.with(context: frame.context.withTime(frame.context.time + offset))
-            return steps.flatMap { step in step.maps(in: moment) }
+            return Array(steps.flatMap { step in step.maps(in: moment) }.reversed())
         }
-        let edges = edges ?? steps.last?.edges ?? .mirrored
+        let edges = edges ?? steps.first?.edges ?? .mirrored
         let sampling = Warp_sampling(
             share: .whole, softened: .init(handle: 0), sampling: sampling, reach: 1, across: edges.across, down: edges.down, feather: Float(edges.feather), dispersion: fringe.dispersion,
             axis: fringe.axis.vector, fringe: fringe.amount, fringe_power: fringe.power, motion_across: .zero, motion_down: .zero, sides: sides, taps: taps, moments: UInt32(moments.count), frames: 0,
@@ -95,7 +95,14 @@ public struct Warp: DrawnEffect {
         }
         let moved = moments.reduce(SIMD2<Float>.zero) { widest, maps in simd_max(widest, maps.reduce(.zero) { sum, map in sum + map.reach }) }
         let parted = abs(fringe.amount) * pow(simd_length(extent) / extent.min(), fringe.power) * 0.5 * extent
-        let footprint = sampling.sampling == .nearest ? 0 : Float(frame.context.pixelLength * 0.5)
+        let support: Float =
+            switch sampling.sampling {
+            case .nearest: 0
+            case .linear: 0.5
+            case .cubic: 2
+            case .lanczos: Float(sampling.reach)
+            }
+        let footprint = support * Float(frame.context.pixelLength)
         let images = [share.modulation?.picture(in: frame.bounds.size)?.image] + moments.flatMap { maps in maps.map(\.image) }
         let fits = moments.allSatisfy { maps in maps.count <= Int(warp_most_maps) }
         return moments.allSatisfy(\.isEmpty)
@@ -103,6 +110,21 @@ public struct Warp: DrawnEffect {
             : EffectDraw(
                 WarpFunction.warp, effect_warp(share: share.record(at: frame.context.time), sampling: sampling), payload: payload, images: images,
                 reach: simd_min(Float(abs(share.value)) * (1 + abs(fringe.dispersion)) * moved + parted, extent) + footprint, inlineFailure: fits ? nil : .textureInputs)
+    }
+
+    private func fitted(in frame: EffectFrame) throws(RenderingError) -> EffectDraw {
+        let count = steps.reduce(0) { count, step in count + step.maps(in: frame).count }
+        try RenderingError.require(count <= Int(warp_most_maps), .capacity(count, limit: Int(warp_most_maps)))
+        return draw(in: frame)
+    }
+
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        try fitted(in: frame).encode(source: textures.content(), destination: textures.destination, context: frame.context, into: &graph, image: textures.picture)
+    }
+
+    public func encode(_ textures: EffectTextures, limitedBy limit: EffectLimit, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        let mask = try limit.prepare(textures.mask, over: textures.destination, context: frame.context, session: textures.session, into: &graph)
+        try fitted(in: frame).encode(source: textures.content(), destination: textures.destination, context: frame.context, into: &graph, image: textures.picture, mask: mask)
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool {

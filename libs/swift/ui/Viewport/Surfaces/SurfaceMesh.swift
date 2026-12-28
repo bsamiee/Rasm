@@ -135,12 +135,10 @@ public struct SurfaceMesh: Sendable {
         )
     }
 
-    @unsafe public func withBody<Output, Failure: Error>(_ read: (UnsafePointer<mesh_body>) throws(Failure) -> Output) throws(Failure) -> Output {
-        defer { withExtendedLifetime(storage) {} }
-        let body = unsafe mesh_body(
+    @unsafe public var body: mesh_body {
+        unsafe mesh_body(
             positions: column(at: 0), vertex_count: vertexCount, triangles: column(at: columns.triangles), triangle_count: triangleCount, normals: column(at: columns.normals),
             coordinates: column(at: columns.coordinates), slots: column(at: columns.slots), parts: column(at: columns.parts), frame: nil)
-        return try withUnsafePointer(to: body) { body throws(Failure) in try unsafe read(body) }
     }
 
     @unsafe private func column<Element>(at start: Int?) -> UnsafePointer<Element>? {

@@ -42,6 +42,7 @@ struct Operation_stage {
     id<MTL4CommandQueue> _Nullable queue = [device newMTL4CommandQueue];
     std::unique_ptr<graphics_session, std::constant_wrapper<graphics_session_close>> session{};
     std::unique_ptr<graphics_shaders, std::constant_wrapper<graphics_shaders_destroy>> shaders{};
+    std::unique_ptr<graphics_stream, std::constant_wrapper<graphics_stream_destroy>> stream{};
 
     Operation_stage(std::uint32_t width, std::uint32_t height)
         : size{.width = width, .height = height} {
@@ -106,7 +107,8 @@ struct Operation_stage {
             .shaders = shaders.get(),
             .request = {.width = size.width, .height = size.height, .held = held, .wanted = 1ULL << result.role},
             .resources = resources.data(),
-            .resource_count = resources.size()
+            .resource_count = resources.size(),
+            .stream = stream.get()
         };
         REQUIRE(graphics_session_run(session.get(), &operation, 1U, nullptr, nullptr) == scheduling_status_done);
     }

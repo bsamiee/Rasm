@@ -18,12 +18,17 @@ typedef struct material_run {
     float filling PARAMETER(parameter_unit_year, 0.001F, 500.0F, "Time in which a run builds up");
 #ifdef __METAL_VERSION__
     auto operator()(const struct Front_ground ground, const struct Surface_state held, const Dual<2> years, const float retention = 0.0F) const -> Dual<2>;
+
+    auto operator()(const material_line_source line, const struct Surface_state held, const Dual<2> years, const float clustering, const uint seed) const -> Dual<2>;
+
+    auto below(Dual<2> down, Dual<2> aside, float scale = 1.0F) const -> Dual<2>;
 #endif
 } material_run;
 
 typedef struct ROLE(wear, 0.3F) material_leaks {
     material_deposit matter MEANING("What the water carries and leaves behind");
-    material_fronts sources MEANING("Places it leaks from, the dose being years. Coating failures supply additional sources as they open");
+    material_fronts sources MEANING(
+        "Places it leaks from, the dose being years: drawn ones, and any line stated, as a fixing, a crack, a joint or a stroke. Coating failures supply additional sources as they open");
     float age PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Time the sources have been open, 0 for none");
     material_run run MEANING("Shape the water draws below each");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Thickness left at the source of a full run") USUAL(0.000001F, 0.0005F);
@@ -47,6 +52,43 @@ static_assert(sizeof(material_leaks) == 464U);
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [RUNOFF]
+
+[[gnu::always_inline]] inline auto material_run::below(const Dual<2> down, const Dual<2> aside, const float scale) const -> Dual<2> {
+    const float source = width * scale;
+    const Dual<2> start = sqrt(source * source + length_squared(gradient(aside.without_unresolved_variance())) / 6.0F);
+    const Dual<2> fallen = max(down, 0.0F);
+    const Dual<2> reach = fallen * spreading + start;
+    return exp(-(squared(aside) + squared(min(down, 0.0F))) / squared(reach) - fallen * (1.0F / (length * scale))) * source / reach;
+}
+
+[[gnu::always_inline]] inline auto material_run::operator()(const material_line_source line, const Surface_state held, const Dual<2> years, const float clustering, const uint seed) const -> Dual<2> {
+    struct Climb {
+        float up;
+        Dual<2> load;
+    };
+
+    constexpr float faded = 3.0F;
+    constexpr float parting = 4.0F;
+    const Surface_location at = held.site;
+    const float2 direction = bearing(fall);
+    const Dual<2> since = years - (line.arrival.stated() ? line.arrival(at) : Dual<2>());
+    const Dual<2> strength = filling > 0.0F ? saturating_growth(max(since, 0.0F), filling) / filling : coverage(-since);
+    const auto traced = [&] {
+        const float2 falling = plane_axis(at, direction).slope;
+        const Climb climbed = fold(
+            Steps<material_leak_rows>(),
+            Climb{},
+            [&](const uint, const Climb held_up) {
+                const Dual<2> beside = max(line.distance(with<&Surface_location::point>(at, at.point - float3(held_up.up * direction, 0.0F))).without_unresolved_variance(), 0.0F);
+                return Climb{held_up.up + metal::max(beside.value, 0.5F * (width + spreading * held_up.up)), max(held_up.load, below(Dual<2>(held_up.up, falling), beside))};
+            },
+            [&](const Climb held_up) { return held_up.up < faded * length; });
+        const float2 waves = parting * width * metal::abs(direction.yx) + length * metal::abs(direction);
+        const auto streamed = [&] { return exp(Ground_noise::over(at, waves, growth_hurst, seed, held.period.length)[0] * clustering - 0.5F * clustering * clustering); };
+        return climbed.load * strength * (clustering > 0.0F ? streamed() : Dual<2>(1.0F));
+    };
+    return strength.value > 0.0F ? traced() : Dual<2>();
+}
 
 [[gnu::always_inline]] inline auto material_run::operator()(const Front_ground ground, const Surface_state held, const Dual<2> years, const float retention) const -> Dual<2> {
     constexpr float faded = 3.0F;
@@ -91,7 +133,6 @@ static_assert(sizeof(material_leaks) == 464U);
                     const int across = column - columns / 2;
                     const Colony spring = ground.colony(int3(center + int2(lane == 1 ? across : 0, lane == 1 ? 0 : across), int(generation)));
                     const float scale = size * metal::sqrt(safe_div(spring.pace, size * mean_speed, 1.0F));
-                    const float source = width * scale;
                     const Dual<2> drain = spring.outlet + abs(heading[0]) * (float(heading[0].value > 0.0F) - spring.outlet);
                     const Dual<2> along = field.along - spring.origin.x;
                     const Dual<2> x = along + spring.cut.x - (spring.cut.x + spring.cut.y) * drain;
@@ -100,13 +141,9 @@ static_assert(sizeof(material_leaks) == 464U);
                     const Dual<2> radius = field.sites.raggedness > 0.0F && grown.value > 0.0F ? Front_outline(field.away(along, y, int(generation)), outline).radius(grown) : grown;
                     const Dual<2> down = x * heading[0] + y * heading[1] - saturating_growth(radius, row_pitch * size);
                     const Dual<2> aside = y * heading[0] - x * heading[1];
-                    const Dual<2> start = sqrt(source * source + length_squared(gradient(aside.without_unresolved_variance())) / 6.0F);
-                    const Dual<2> fallen = max(down, 0.0F);
-                    const Dual<2> reach = fallen * spreading + start;
-                    const Dual<2> above = min(down, 0.0F);
                     const Dual<2> since = drainage_age(spring.pace) - spring.wait;
                     const Dual<2> strength = filling > 0.0F ? saturating_growth(max(since, 0.0F), filling) / filling : coverage(-since);
-                    return strength * exp(-(squared(aside) + squared(above)) / squared(reach) - fallen * (1.0F / (length * scale))) * source / reach;
+                    return strength * below(down, aside, scale);
                 };
                 return summed + beside(0) + beside(1) + beside(2);
             });
@@ -121,7 +158,9 @@ static_assert(sizeof(material_leaks) == 464U);
     const float exposure = metal::max(years.value, age);
     const auto left = [&] {
         const auto spilt = [&](const material_fronts from, const Dual<2> elapsed) {
-            return metal::min3(from.sites.spacing, run.length, run.width) > 0.0F && elapsed.value > 0.0F ? run(from.drawn(source), source, elapsed, retention) : Dual<2>();
+            const bool runs = metal::min3(run.length, run.width, elapsed.value) > 0.0F;
+            const Dual<2> scattered = runs && from.sites.spacing > 0.0F ? run(from.drawn(source), source, elapsed, retention) : Dual<2>();
+            return runs && from.line.distance.stated() ? scattered + run(from.line, source, elapsed, from.preference.clustering, branch(from.seed, 3U)) : scattered;
         };
         const float transported = metal::max(source.surroundings.washed - source.deposit, 0.0F);
         const Dual<2> prior = spilt(sources, age);

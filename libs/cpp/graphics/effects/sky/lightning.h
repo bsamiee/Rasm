@@ -69,11 +69,12 @@ typedef struct effect_lightning_drawing {
     uint32_t tree_bytes MEANING("Bytes of the field_tree behind this record. A field_branch_station for each of its waypoints comes after");
     shading_color_encoding source;
     shading_color_encoding destination;
+    uint32_t reserved[3];
 } effect_lightning_drawing;
 
 static_assert(sizeof(effect_lightning_channel) == 72U && alignof(effect_lightning_channel) == 4U && __builtin_offsetof(effect_lightning_channel, bends) == 32U);
 static_assert(sizeof(effect_lightning_flash) == 36U && sizeof(effect_lightning_gas) == 36U);
-static_assert(sizeof(effect_lightning_drawing) == 260U && alignof(effect_lightning_drawing) == 4U && __builtin_offsetof(effect_lightning_drawing, glow) == 224U);
+static_assert(sizeof(effect_lightning_drawing) == 272U && alignof(effect_lightning_drawing) == 4U && __builtin_offsetof(effect_lightning_drawing, glow) == 224U);
 
 #ifndef __METAL_VERSION__
 
@@ -173,16 +174,17 @@ struct Lightning {
         metal::array<Passing, 2> nearest;
     };
 
-    const device uchar* block;
+    effect_lightning_drawing drawing;
+    const device uchar* grown;
 
-    auto drawing() const -> const device effect_lightning_drawing& { return *reinterpret_cast<const device effect_lightning_drawing*>(block); }
+    static auto of(const device uchar* const block) -> Lightning { return {*reinterpret_cast<const device effect_lightning_drawing*>(block), block + sizeof(effect_lightning_drawing)}; }
 
-    auto tree() const -> Path_tree { return {reinterpret_cast<const device field_tree*>(block + sizeof(effect_lightning_drawing))}; }
+    auto tree() const -> Path_tree { return {reinterpret_cast<const device field_tree*>(grown)}; }
 
-    auto stations() const -> const device field_branch_station* { return reinterpret_cast<const device field_branch_station*>(block + sizeof(effect_lightning_drawing) + drawing().tree_bytes); }
+    auto stations() const -> const device field_branch_station* { return reinterpret_cast<const device field_branch_station*>(grown + drawing.tree_bytes); }
 
     auto passed(const Ray ray, const Ray beside, const float farthest) const -> Passings {
-        const float front = drawing().front;
+        const float front = drawing.front;
         const float3 shift = beside.origin - ray.origin;
         const float3 widening = beside.direction - ray.direction;
         const float2 pixel(metal::length(shift), metal::length(widening));
@@ -220,14 +222,14 @@ struct Lightning {
             next.nearest[kind] = nearer ? found : held.nearest[kind];
             return next;
         };
-        const Passing none{drawing().support, 0.0F, 0.0F, 0.0F, 0.0F};
+        const Passing none{drawing.support, 0.0F, 0.0F, 0.0F, 0.0F};
         return tree().walked(Passings{{{none, none}}}, bound, [](const Passings held) { return metal::max(held.nearest[0].gap, held.nearest[1].gap); }, measured);
     }
 
-    auto light(const Ray ray, const Ray beside, const float farthest = INFINITY) const -> float3 {
+    auto seen(const Ray ray, const Ray beside, const float farthest = INFINITY) const -> metal::float2x3 {
         const Passings found = passed(ray, beside, farthest);
-        const float support = drawing().support;
-        const float extinction = drawing().extinction;
+        const float support = drawing.support;
+        const float extinction = drawing.extinction;
         const auto shining = [&](const uint kind) {
             const Passing near = found.nearest[kind];
             const float pixel = metal::max(near.pixel, FLT_MIN);
@@ -235,15 +237,20 @@ struct Lightning {
             const float2 core = metal::clamp(sides, -near.radius, near.radius);
             const float2 spread = core + metal::sign(sides) * near.radius * metal::log(metal::max(metal::abs(sides) / near.radius, 1.0F));
             const float past = metal::max(near.away - near.radius, 0.0F);
-            const float reached = drawing().glow * metal::exp(-past * extinction) * (1.0F - metal::smoothstep(0.75F * support, support, past));
-            const float shone = kind > 0U ? metal::sqrt(metal::saturate(near.radius / drawing().widest)) : 1.0F;
-            return shone * (float3(drawing().core[kind]) * (core.y - core.x) + float3(drawing().halo[kind]) * reached * (spread.y - spread.x)) / pixel;
+            const float reached = drawing.glow * metal::exp(-past * extinction) * (1.0F - metal::smoothstep(0.75F * support, support, past));
+            const float shone = kind > 0U ? metal::sqrt(metal::saturate(near.radius / drawing.widest)) : 1.0F;
+            return metal::float2x3(shone * (core.y - core.x) / pixel * float3(drawing.core[kind]), shone * reached * (spread.y - spread.x) / pixel * float3(drawing.halo[kind]));
         };
-        return fold(Steps<2U>(), float3(0.0F), [&](const uint kind, const float3 held) { return found.nearest[kind].radius > 0.0F ? held + shining(kind) : held; });
+        return fold(Steps<2U>(), metal::float2x3(0.0F), [&](const uint kind, const metal::float2x3 held) { return found.nearest[kind].radius > 0.0F ? held + shining(kind) : held; });
+    }
+
+    auto light(const Ray ray, const Ray beside, const float farthest = INFINITY) const -> float3 {
+        const metal::float2x3 parts = seen(ray, beside, farthest);
+        return parts[0] + parts[1];
     }
 
     auto over(const float4 base, const float3 shone) const -> float4 {
-        return float4(base.rgb * drawing().brightening + shone, metal::max(base.a, metal::saturate(metal::max3(shone.r, shone.g, shone.b))));
+        return float4(base.rgb * drawing.brightening + shone, metal::max(base.a, metal::saturate(metal::max3(shone.r, shone.g, shone.b))));
     }
 };
 #endif

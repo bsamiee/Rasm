@@ -32,9 +32,6 @@ typedef struct ROLE(finish, 0.05F) material_embossing {
     auto borne() const -> float { return bite > 0.0F ? metal::smoothstep(0.0F, bite, metal::abs(impression)) : 1.0F; }
 
     auto burnished(const Surface_state held) const -> Surface_state;
-
-    template <typename Finish>
-    auto over(const Surface_state held, const Dual<2> wear, const Finish finish) const -> Surface_state;
 #endif
     STAGE
 } material_embossing;
@@ -50,8 +47,7 @@ inline auto material_embossing::burnished(const Surface_state held) const -> Sur
     return scorched.with<&Surface_state::surface>(with<&metal_surface_properties::roughness>(scorched.surface, scorched.surface.roughness * (1.0F - glazing * heated)));
 }
 
-template <typename Finish>
-inline auto material_embossing::over(const Surface_state held, const Dual<2> wear, const Finish finish) const -> Surface_state {
+inline auto material_embossing::operator()(const Surface_state held) const -> Surface_state {
     const float kept = 1.0F - flattening * borne();
     const Surface_state ironed = held.with<&Surface_state::height, &Surface_state::coat, &Surface_state::pores>(held.height * kept, held.coat * kept, held.pores * kept).raised(-impression);
     const auto engraved = [&](const Surface_state plate, const Dual<2> rise, const Dual<2> edge, const Dual<2> openness) {
@@ -62,7 +58,7 @@ inline auto material_embossing::over(const Surface_state held, const Dual<2> wea
         const Skin_place plate = anatomy.mapped(held.stock, branch(seed, 0U));
         const auto scored = [&] {
             const Scale_relief found = scales.grown(plate, branch(seed, 1U));
-            return engraved(ironed, found.height, -found.member.edge, found.openness).template with<&Surface_state::element>(found.member.element);
+            return engraved(ironed, found.height, -found.member.edge, found.openness).with<&Surface_state::element>(found.member.element);
         };
         const Surface_state figured = scaled ? scored() : ironed;
         const Crease_relief cells = grain.formed() ? sample_grain_pattern(grain, plate, plate.at) : Crease_relief{};
@@ -70,12 +66,7 @@ inline auto material_embossing::over(const Surface_state held, const Dual<2> wea
     };
     const Surface_state stamped = scaled || grain.formed() ? placed() : ironed;
     const Crease_relief found = creases.formed() ? sample_creases(creases, held.stock) : Crease_relief{};
-    const Dual<2> strained = max(wear, creases.strain * found.openness);
-    return finish(engraved(stamped, -found.depth, found.edge, found.openness).template with<&Surface_state::wear>(strained.value), strained);
-}
-
-inline auto material_embossing::operator()(const Surface_state held) const -> Surface_state {
-    return over(held, held.wear, [&](const Surface_state pressed, const Dual<2>) { return burnished(pressed); });
+    return burnished(engraved(stamped, -found.depth, found.edge, found.openness).with<&Surface_state::wear>(metal::max(held.wear, creases.strain * found.openness.value)));
 }
 
 #endif

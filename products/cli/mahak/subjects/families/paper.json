@@ -31,7 +31,7 @@
                     { "strands": { "length": 0.022, "length_spread": 0.8, "width": 0.00022, "width_spread": 0.5, "depth": 7e-5, "curvature_spread": 160.0, "orientation_spread": 3.1416, "density": 0.16, "density_spread": 0.8, "taper": 0.3, "seed": 11 }, "color": [0.9, 0.9, 0.89], "scattering": 20.0, "lift": 1.0 }
                 ]
             },
-            { "stage": "material_crumpling", "base": "smoothed_paper", "tilt": 0.05, "cracking": 0.0 }
+            { "stage": "material_folding", "base": "smoothed_paper", "opening": 0.8, "crushing": { "wear": 0.0 } }
         ]
     },
     {

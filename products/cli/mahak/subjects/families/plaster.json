@@ -3,7 +3,7 @@
         "name": "polyhaven-beige-wall-001",
         "title": "Beige Wall 001_Poly Haven",
         "formed": [
-            { "stage": "material_drywall", "base": "taped", "compound": { "body": { "relief": 0.0 } }, "fixings": { "spacing": [0.0, 0.0] } },
+            { "stage": "material_drywall", "base": "taped", "build": 0.0, "fixings": { "spacing": [0.0, 0.0] } },
             {
                 "stage": "material_paint",
                 "base": "rolled",
@@ -97,7 +97,7 @@
                     {
                         "name": "finish",
                         "base": "skimmed",
-                        "mix": { "body": { "color": [0.1318, 0.206, 0.2915], "roughness": 0.76 }, "sand": { "color": [0.1664, 0.26, 0.3679], "dark": [0.064, 0.1, 0.1415] }, "mottle": 0.08, "patch": 0.3, "relief": 0.0009, "pitch": 0.35, "persistence": 0.6, "seed": 71 },
+                        "mix": { "body": { "color": [0.1318, 0.206, 0.2915], "roughness": 0.76 }, "sand": { "color": [0.1664, 0.26, 0.3679], "dark": [0.064, 0.1, 0.1415] }, "mottle": 0.08, "patch": 0.3, "relief": 0.0009, "pitch": 0.35, "hurst": 0.74, "seed": 71 },
                         "thickness": 0.0012,
                         "tool": { "pass": [0.45, 0.25], "overlap": 0.3, "swing": 3.1416, "bow": 4.0, "feather": 0.03, "load": 0.35, "missed": 0.06, "seed": 72 }
                     }

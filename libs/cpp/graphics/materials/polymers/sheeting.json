@@ -54,7 +54,7 @@
             "body": "stretch_polyethylene",
             "pulls": "pulls",
             "laps": { "width": 0.5, "advance": 0.25, "stray": 0.01, "bead": 6e-5 },
-            "crumpling": { "size": 0.09, "ratio": 0.7, "generations": 5, "tilt": 0.05, "spread": 0.8, "radius": 0.0002, "ridge": 1e-5, "seed": 31 },
+            "folding": { "base": "film", "crushing": { "size": 0.09, "count": 4, "slope": 0.06, "evenness": 0.2, "wear": 0.0, "seed": 31 } },
             "thickness": 1.17e-5,
             "roughness": 0.04,
             "pocket": 0.008,
@@ -64,12 +64,27 @@
             "loose": 1,
             "seed": 1
         },
+        "pallet_wrap": {
+            "source": "Hand film of 11.7 um wound with half its width over the last turn. Cling, pockets, reach over an edge and grit assumed",
+            "base": "stretch_wrap",
+            "laps": { "width": 0.5, "advance": 0.17, "lean": 0.06, "stray": 0.025, "bead": 6e-5, "cling": 0.6 },
+            "following": 0.6,
+            "air": 0.4,
+            "pocket": 0.03,
+            "lift": 0.0002,
+            "raggedness": 0.4,
+            "drawing": 0.05,
+            "grains": { "share": 0.006, "size": 0.005, "least": 0.3, "depth": -0.06, "spread": 0.6, "easing": 2.0, "seed": 11 },
+            "soiling": 0.25,
+            "loose": 0,
+            "seed": 11
+        },
         "shrink_film": { "source": "Polyolefin of 19 um, assumed. material_tension shrunk_box draws it over its load", "body": "clear_plastic", "thickness": 1.9e-5, "roughness": 0.03, "pocket": 0.008, "loose": 1, "seed": 6 },
         "bubble_film": { "source": "Two skins of 40 um, assumed. material_bosses bubbles gives them their air", "body": "stretch_polyethylene", "thickness": 4e-5, "roughness": 0.08, "pocket": 0.008, "loose": 1, "behind": 1, "seed": 7 },
         "mylar": {
             "source": "Polyester of 12.7 um under evaporated aluminum",
             "body": "polyester_film",
-            "crumpling": { "size": 0.07, "ratio": 0.72, "generations": 9, "tilt": 0.22, "spread": 0.8, "radius": 0.00012, "ridge": 6e-6, "seed": 35 },
+            "folding": { "base": "film", "crushing": { "size": 0.07, "count": 8, "slope": 0.26, "evenness": 0.7, "wear": 0.0, "seed": 35 } },
             "metal": [0.91, 0.92, 0.92],
             "metallizing": 1.0,
             "thickness": 1.27e-5,
@@ -111,17 +126,7 @@
             "raggedness": 0.4,
             "seed": 4
         },
-        "tarpaulin": {
-            "source": "Polyethylene of 200 g/m2 and 0.2 to 0.25 mm, mipaindustries.com. material_tension eyelets hangs it",
-            "body": "blue_tarpaulin",
-            "scrim": "tarpaulin_weave",
-            "crumpling": { "size": 0.32, "ratio": 0.7, "generations": 6, "tilt": 0.1, "spread": 0.8, "radius": 0.0012, "ridge": 0.0001, "cracking": 0.25, "seed": 32 },
-            "thickness": 0.00022,
-            "roughness": 0.33,
-            "pocket": 0.008,
-            "loose": 1,
-            "seed": 5
-        },
+        "tarpaulin": { "source": "Polyethylene of 200 g/m2 and 0.2 to 0.25 mm, mipaindustries.com. material_tension eyelets hangs it", "body": "blue_tarpaulin", "scrim": "tarpaulin_weave", "folding": "tarpaulin", "thickness": 0.00022, "roughness": 0.33, "pocket": 0.008, "loose": 1, "seed": 5 },
         "melamine_overlay": { "source": "Overlay of 14 to 50 g/m2, US7964270, in a resin of twice its weight. Press relief and gloss assumed", "body": "melamine_resin", "thickness": 0.0001, "roughness": 0.35, "flattening": 0.65, "following": 1.0, "matting": 0.4, "pocket": 0.008, "seed": 61 },
         "vinyl_wear_layer": { "source": "20 mil of the 8 to 22 sold. Press relief and gloss assumed", "body": "clear_vinyl", "thickness": 0.0005, "roughness": 0.28, "flattening": 0.2, "following": 1.0, "matting": 0.5, "pocket": 0.008, "seed": 62 },
         "wallcovering_vinyl": { "source": "Layer of 0.3 mm, assumed", "body": "cream_vinyl", "pulls": "linen_emboss", "thickness": 0.0003, "roughness": 0.52, "following": 0.15, "pocket": 0.02, "seed": 63 }

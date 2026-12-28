@@ -23,9 +23,9 @@ internal import simd
     @Test func partsWhoseTrianglesAlternateStandTogetherAndEachKnowsWhetherItIsClosed() async throws {
         let (mesh, _, triangles, parts) = try await Self.building()
         let order = try #require(mesh.order)
-        let (corners, names) = unsafe mesh.withBody { body in
-            let count = unsafe body.pointee.triangle_count
-            return unsafe (Array(UnsafeBufferPointer(start: body.pointee.triangles, count: 3 * count)), Array(UnsafeBufferPointer(start: body.pointee.parts, count: count)))
+        let (corners, names) = withExtendedLifetime(mesh) {
+            let body = unsafe mesh.body
+            return unsafe (Array(UnsafeBufferPointer(start: body.triangles, count: 3 * body.triangle_count)), Array(UnsafeBufferPointer(start: body.parts, count: body.triangle_count)))
         }
         #expect(mesh.parts.map(\.id) == [4, 9])
         #expect(mesh.parts.map(\.isClosed) == [false, true])
@@ -37,7 +37,10 @@ internal import simd
 
     @Test func aSiteTenKilometersOutKeepsItsMicrometers() async throws {
         let (mesh, places, _, _) = try await Self.building()
-        let positions = unsafe mesh.withBody { body in unsafe Array(UnsafeBufferPointer(start: body.pointee.positions, count: body.pointee.vertex_count)) }
+        let positions = withExtendedLifetime(mesh) {
+            let body = unsafe mesh.body
+            return unsafe Array(UnsafeBufferPointer(start: body.positions, count: body.vertex_count))
+        }
         let strayed = zip(positions, places).filter { position, place in simd_distance(mesh.origin + SIMD3(Double(position.x), Double(position.y), Double(position.z)), place) > 1e-6 }
         #expect(strayed.isEmpty)
         #expect(simd_distance(mesh.bounds.minimum, Self.site) < 1e-6)

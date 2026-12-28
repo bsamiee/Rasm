@@ -517,7 +517,7 @@ inline auto material_bark_damp::held(const Dual<2> right, const Dual<2> above, c
     const float2 tile = metal::abs(down.y) > metal::abs(down.x) ? held.period.length.yx : held.period.length;
     const Lattice_repeat grid = Lattice_repeat::fitted(Pattern_period(tile, held.period.stretch), float2(scars.spacing));
     const Healed_bark scar = scars.healed(place, grid, girth, thick.value, branch(seed, scarred));
-    const Healing healing = fold(Steps<material_rows_limit>(wounds.count), scar.healing, [&](const uint index, const Healing found) {
+    const Healing healing = fold(Steps<field_rows_limit>(wounds.count), scar.healing, [&](const uint index, const Healing found) {
         const material_bark_wound wound = wounds.first[index];
         return found.joined(wound.healed(place, girth, thick.value));
     });

@@ -36,7 +36,7 @@
         },
         "poplar": {
             "base": "birch",
-            "outline": { "length": 0.07, "width": 0.058, "widest": 0.42, "slimness": 0.6, "bow": 0.003, "stalk": 0.07, "lobes": 3, "spread": 0.75, "dwindling": 0.62, "webbing": 0.7, "tooth": 0.003, "teeth": 1 },
+            "outline": { "length": 0.07, "width": 0.058, "widest": 0.42, "slimness": 0.6, "bow": 0.003, "stalk": 0.07, "lobes": 3, "spread": 0.75, "dwindling": 0.62, "webbing": 0.7, "tooth": 0.003, "teeth": 1, "stalk_bend": 0.7, "stalk_foot": 0.8 },
             "veins": { "spacing": 0.011, "midrib": 0.0011, "seed": 34 },
             "form": { "cup": 0.003 },
             "faces": { "upper": { "roughness": 0.32 }, "lower": { "covering": [0.72, 0.73, 0.68], "covered": 0.55, "upright": 1.0 } },

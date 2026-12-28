@@ -15,6 +15,7 @@ namespace shading {
 
 constexpr constant float stored_turn = 2.0F / 511.0F;
 constexpr constant float color_channels = 3.0F;
+constexpr constant metal::array<int2, 8> ring_directions{{int2(-1, -1), int2(0, -1), int2(1, -1), int2(-1, 0), int2(1, 0), int2(-1, 1), int2(0, 1), int2(1, 1)}};
 
 }
 #endif
@@ -113,6 +114,9 @@ struct History {
 struct Reprojected_history {
     History history{};
     float3 surroundings = float3(NAN);
+    float drift = 0.0F;
+    float variance = 0.0F;
+    float neighbors = 0.0F;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -142,10 +146,12 @@ template <uint Taps>
         const float gain = metal::sqrt(lag * (2.0F - lag));
         const float3 shift = mean.rgb - reference;
         const float drift = metal::fma(1.0F - lag, prior.drift, gain * metal::dot(shift, float3(1.0F / color_channels)));
-        const float scatter = metal::max(sums[1].x / whole - mean_square(mean.rgb), 0.0F) + prior.variance;
-        const float error = metal::sqrt(metal::fma(scatter, sums[1].z / (whole * whole), rounding) + FLT_MIN);
-        const float turned = metal::max(metal::abs(drift), gain * metal::sqrt(mean_square(shift)));
-        const float steady = 1.0F - metal::smoothstep(1.0F, 2.0F, turned / metal::max(settings.certainty * error, FLT_MIN));
+        const float averaged = sums[1].z / (whole * whole);
+        const float scatter = metal::max(sums[1].x / whole - mean_square(mean.rgb), prior.variance);
+        const float alone = metal::max(metal::abs(drift), gain * metal::sqrt(mean_square(shift))) / metal::sqrt(metal::fma(scatter, averaged, rounding) + FLT_MIN);
+        const float faint = 0x1p-12F * before.neighbors * before.neighbors * mean_square(mean.rgb);
+        const float together = metal::abs(before.drift) * settings.exposure / metal::sqrt(averaged * before.variance * settings.exposure * settings.exposure + faint + FLT_MIN);
+        const float steady = 1.0F - metal::smoothstep(1.0F, 1.5F, metal::max(alone, together) / metal::max(settings.certainty, FLT_MIN));
         const float4 toward = sampled ? center - mean : float4(0.0F);
         const float4 anchor = metal::fma(toward, float4(metal::saturate(safe_div(metal::dot(prior.mean - mean, toward), metal::length_squared(toward)))), mean);
         const float4 offset = prior.mean - anchor;
@@ -227,19 +233,28 @@ static inline auto reproject_history(const metal::texture2d<float> mean, const m
         };
         return available ? included() : with<&History_taps::complete>(held, held.complete && cubic == 0.0F);
     });
+    const int2 nearest = int2(metal::round(foot));
+    const auto gathered_drift = [&] {
+        constexpr uint rings = 2U;
+        return fold(Steps<8U * rings>(), float3(0.0F), [&](const uint tap, const float3 held) {
+            const uint2 texel = as_type<uint2>(nearest + ring_directions[tap & 7U] * int(3U * (1U + (tap >> 3U))));
+            const float3 stored = metal::all(texel < extent) ? state.read(texel).xyz : float3(0.0F);
+            return stored.x > 0.0F && present(stored) ? held + float3(stored.y, stored.z * stored.z, 1.0F) : held;
+        });
+    };
     const auto interpolate = [&] {
         const float4 level = sum.complete ? metal::clamp(sum.bicubic, sum.low, sum.high) : sum.level / sum.state.w;
-        return Reprojected_history{History::from(level, sum.state.xyz / float3(1.0F, sum.state.ww)), sum.surroundings.rgb / sum.surroundings.w};
+        const History own = History::from(level, sum.state.xyz / float3(1.0F, sum.state.ww));
+        const float3 around = metal::is_null_texture(state) ? float3(0.0F) : gathered_drift() + float3(own.drift, own.variance, 1.0F);
+        return Reprojected_history{own, sum.surroundings.rgb / sum.surroundings.w, around.x, around.y, around.z};
     };
     const auto sample_neighbor_rings = [&] {
-        constexpr uint directions_per_ring = 8U;
-        constexpr metal::array<int2, directions_per_ring> directions{{int2(-1, -1), int2(0, -1), int2(1, -1), int2(-1, 0), int2(1, 0), int2(-1, 1), int2(0, 1), int2(1, 1)}};
         const metal::float2x4 around = fold(
             Steps<3U>(),
             metal::float2x4(0.0F),
             [&](const uint ring, const metal::float2x4) {
-                return fold(Steps<directions_per_ring>(), metal::float2x4(0.0F), [&](const uint tap, const metal::float2x4 held) {
-                    const uint2 texel = as_type<uint2>(int2(metal::round(foot)) + directions[tap] * int(2U << ring));
+                return fold(Steps<8U>(), metal::float2x4(0.0F), [&](const uint tap, const metal::float2x4 held) {
+                    const uint2 texel = as_type<uint2>(nearest + ring_directions[tap] * int(2U << ring));
                     const float agreed = trust(texel);
                     const auto joined = [&] {
                         const float4 level = mean.read(texel);

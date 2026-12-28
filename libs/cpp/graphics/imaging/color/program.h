@@ -45,6 +45,7 @@
     STEP(gamut_check, "gamut_check", straight, gamut_check_applied, gamut_check_applied) \
     STEP(negative_desaturation, "negative_desaturation", straight, negative_desaturation_applied, negative_desaturation_applied) \
     STEP(eetf, "eetf", straight, eetf_applied, eetf_applied) \
+    STEP(transfer, "imaging_transfer", straight, transferred, transferred) \
     STEP(log, "log", straight, log_applied, log_applied) \
     STEP(exponent, "exponent", straight, exponent_applied, exponent_applied) \
     STEP(transfer_gamma, "transfer_gamma", straight, transfer_gamma_applied, transfer_gamma_applied) \

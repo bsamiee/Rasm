@@ -107,7 +107,20 @@
             "load": 0.2,
             "seed": 4
         },
-        "notched_trowel": { "source": "A comb of 0.28 m drawn once across the wall, each pass beside the last. Lengths are estimates", "marks": "notches", "pass": [0.28, 0.28], "length": 0.6, "overlap": 0.04, "ordered": 1.0, "swing": 0.05, "bow": 0.25, "feather": 0.003, "bead": 0.002, "seed": 5 },
+        "notched_trowel": {
+            "source": "A comb of 0.28 m drawn once across the wall, each pass beside the last. It skips hollows deeper than about 6 mm. Lengths are estimates",
+            "marks": "notches",
+            "pass": [0.28, 0.28],
+            "length": 0.6,
+            "overlap": 0.04,
+            "ordered": 1.0,
+            "swing": 0.05,
+            "bow": 0.25,
+            "feather": 0.003,
+            "compliance": 0.006,
+            "bead": 0.002,
+            "seed": 5
+        },
         "tile_back": { "source": "The back of a tile lifted off its bed. The roughness of the torn face is an estimate", "base": "notched_trowel", "marks": "pressed_ribs", "bead": 0.0, "stipple": [0.003, 0.003], "relief": 0.00018, "persistence": 0.6, "peaking": 0.6, "seed": 8 },
         "burnishing_stone": {
             "source": "The passes of material_plaster_coat/tadelakt. The stone lies flat no nearer than 30 mm to a corner and leaves pits deeper than 0.4 mm open. Estimates",

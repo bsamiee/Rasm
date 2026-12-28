@@ -89,6 +89,28 @@ struct Layer_planes {
     }
 };
 
+template <typename Layer>
+struct Layer_texels {
+    const thread Layer_site<Layer>* at;
+
+    auto size() const -> float2 { return metal::max(metal::rint(at->site.extent() / at->site.pixel), 1.0F); }
+
+    auto get_width() const -> uint { return uint(size().x); }
+
+    auto get_height() const -> uint { return uint(size().y); }
+
+    auto light(const float2 point) const -> float4 { return at->site.linear(at->clamped(at->site.bounds.xy + point * at->site.pixel)); }
+
+    auto read(const uint2 texel) const -> float4 { return light(float2(texel) + 0.5F); }
+
+    [[gnu::always_inline]] auto operator()(const float2 point, const Texture_filter filter) const -> float4 {
+        const float2 whole = size();
+        const float3 place = filter.wrapped(point, whole);
+        const bool2 joins = bool2(filter.across == metal_wrap_mode_code_periodic, filter.down == metal_wrap_mode_code_periodic) && (place.xy < 0.5F || place.xy > whole - 0.5F);
+        return filter.sampling == metal_sampling_code_linear && !metal::any(joins) ? place.z * light(place.xy) : sampled(*this, point, filter);
+    }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [CHAINS]
@@ -110,6 +132,7 @@ template <typename Trace>
 
 template <typename Layer, typename Read>
 [[gnu::always_inline]] static inline auto drawn(const thread effect_warp& record, const Layer_site<Layer> at, const Effect_mask<Read> mask) -> float4 {
+    constexpr float sharpened = 1.5F;
     const Site site = at;
     const Warp_sampling sampling = record.sampling;
     const float2 extent = site.extent();
@@ -120,19 +143,14 @@ template <typename Layer, typename Read>
         const Site place = with<&Site::position>(site, site.bounds.xy + point);
         return mask(place.position) * varied(sampling.share, point / extent) * varied(record.share, place, [&] { return at.clamped(place.position); });
     };
-    const auto light = [&](const float2 point) { return site.linear(at.clamped(site.bounds.xy + point)); };
-    const auto content = [&](const float2 point) {
-        const float3 place = sampling.filter().wrapped(point / site.pixel, extent / site.pixel);
-        const float2 local = site.pixel * place.xy;
-        const float inset = 0.5F * site.pixel;
-        const float beyond = local.x - extent.x * metal::rint(local.x / extent.x);
-        const auto joined = [&] { return metal::mix(light(float2(extent.x - inset, local.y)), light(float2(inset, local.y)), 0.5F + 0.5F * beyond / inset); };
-        return place.z * (period.x > 0.0F && metal::abs(beyond) < inset ? joined() : light(local));
-    };
-    const auto read = [&](const float2 point, const float)
-                          __attribute__((always_inline)) { return period.x > 0.0F && sampling.feather > 0.0F ? joined_seam(point, extent.x, sampling.feather, content) : content(point); };
     const auto chain = warp_chain_of(warp_moment_at(site.payload, metal::max(sampling.moments, 1U) / 2U), extent, period, planes);
     const Warp_place place = layer_place(at, [&](const float2 point) __attribute__((always_inline)) { return warp_traced(chain, point, strength); }, start, period);
+    const bool shrinks = metal::min(metal::length_squared(place.stretch[0]), metal::length_squared(place.stretch[1])) > sharpened * sharpened * site.pixel * site.pixel;
+    const Texture_filter filter = shrinks && sampling.sampling != metal_sampling_code_nearest ? with<&Texture_filter::sampling>(sampling.filter(), metal_sampling_code_linear) : sampling.filter();
+    const Layer_texels<Layer> texels{&at};
+    const auto content = [&](const float2 point) __attribute__((always_inline)) { return texels(point / site.pixel, filter); };
+    const auto read = [&](const float2 point, const float)
+                          __attribute__((always_inline)) { return period.x > 0.0F && sampling.feather > 0.0F ? joined_seam(point, extent.x, sampling.feather, content) : content(point); };
     return site.shown(warp_exposed(sampling, site.payload, start, extent, period, site.pixel, place, planes, strength, read).light);
 }
 

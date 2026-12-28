@@ -82,7 +82,7 @@ typedef struct material_glass_roller {
     float joint PARAMETER(parameter_unit_meter, -0.002F, 0.002F, "Height of the line the joint of the engraving prints once a turn") USUAL(-0.0001F, 0.0001F);
     uint32_t seed MEANING("Draw of the hammered dishes");
 #ifdef __METAL_VERSION__
-    auto operator()(const Surface_location at) const -> Dual<2>;
+    auto operator()(const Surface_location at, const Pattern_period period) const -> Dual<2>;
 #endif
 } material_glass_roller;
 
@@ -155,10 +155,7 @@ inline auto material_glass_draw::operator()(const Surface_location at, const Pat
             const float run = lines[index].run;
             const Repeating_lattice tile = repeating(metal::float2x2(float2(pitch, 0.0F), float2(0.0F, run)), period, direction + M_PI_2_F);
             const metal::float2x2 axes = metal::transpose(tile.stated);
-            const int2 right = metal::abs(tile.steps[0]);
-            const int2 down = metal::abs(tile.steps[1]);
-            const bool upright = metal::all(metal::min(right, down) == 0);
-            return lines[index](plane_axis(at, axes[0]) / pitch, plane_axis(at, axes[1]) * safe_div(1.0F, run), upright ? right + down : int2(0), branch(seed, index + 1U));
+            return lines[index](plane_axis(at, axes[0]) / pitch, plane_axis(at, axes[1]) * safe_div(1.0F, run), tile.cells(), branch(seed, index + 1U));
         };
         return lines[index].height * lines[index].pitch > 0.0F ? held + drawn() : held;
     });
@@ -166,16 +163,21 @@ inline auto material_glass_draw::operator()(const Surface_location at, const Pat
 
 // --- [IMPRESSED_FIGURES]
 
-inline auto material_glass_roller::operator()(const Surface_location at) const -> Dual<2> {
+inline auto material_glass_roller::operator()(const Surface_location at, const Pattern_period period) const -> Dual<2> {
     const auto pressed = [&] {
-        const Strand_guide axes = straight_guide(at, figure.turn);
         const float2 pitch(figure.pitch);
         const auto engraved = [&] {
-            const auto filled_in = with<&field_pressing::depth, &field_pressing::fillet>(figure, figure.depth * (1.0F - chill), figure.fillet + 0.25F * chill * pitch.x);
+            const float unit = figure.alternation > 0.0F ? 2.0F : 1.0F;
+            const Repeating_guide tile = straight_guide(at, figure.turn, unit * pitch, period);
+            const Strand_guide axes = tile.path;
+            const auto filled_in = with<&field_pressing::pitch, &field_pressing::depth, &field_pressing::fillet>(
+                figure, packed_float2(tile.step / unit), figure.depth * (1.0F - chill), figure.fillet + 0.25F * chill * pitch.x);
             return filled_in(axes.along - metal::dot(float2(figure.origin), bearing(figure.turn)), axes.across - wedge(bearing(figure.turn), float2(figure.origin)), figure.corners.first);
         };
         const auto hammered = [&] {
-            const Place<2, 2, true> place{{{{axes.along / pitch.x, axes.across / pitch.y}}}, metal::float2x2(1.0F), int2(0), seed, 0U};
+            const Repeating_lattice tile = repeating(metal::float2x2(float2(pitch.x, 0.0F), float2(0.0F, pitch.y)), period, figure.turn);
+            const metal::float2x2 axes = metal::transpose(tile.stated);
+            const Place<2, 2, true, true> place{{{{plane_axis(at, axes[0]) / pitch.x, plane_axis(at, axes[1]) / pitch.y}}}, metal::float2x2(1.0F), tile.cells(), seed, 0U};
             const Dual<2> inward = Cells<>{{}, scatter, 0.0F}(place).border();
             const float rounding = figure.fillet / metal::min(pitch.x, pitch.y) + 0.25F * chill;
             const Dual<2> inset = rounding > 0.0F ? squared(inward) / (length(inward, Dual<2>(rounding)) + rounding) : inward;
@@ -183,7 +185,9 @@ inline auto material_glass_roller::operator()(const Surface_location at) const -
         };
         const auto printed = [&] {
             constexpr float breadth = 0.0008F;
-            return mound(axes.across - metal::rint(axes.across.value / girth) * girth, breadth, at.footprint()) * joint;
+            const Repeating_guide turned = straight_guide(at, figure.turn, float2(0.0F, girth), period);
+            const Dual<2> across = turned.path.across;
+            return mound(across - metal::rint(across.value / turned.step.y) * turned.step.y, breadth, at.footprint()) * joint;
         };
         const Dual<2> relief = scatter > 0.0F && pitch.y > 0.0F ? hammered() : engraved();
         return girth > 0.0F && joint != 0.0F ? relief + printed() : relief;

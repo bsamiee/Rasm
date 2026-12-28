@@ -25,7 +25,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -63,16 +62,14 @@ struct Gpu_workload {
 
 struct Bench_context {
     test::metal::Compute_harness harness;
-    test::metal::Pipeline_inspector inspector;
-    std::function<std::chrono::steady_clock::time_point()> clock;
+    test::metal::Pipeline_inspector inspector{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto described(const test::metal::Compute_error& error) -> std::string { return error.detail; }
 
-template <Gpu_submission Submit>
-auto settle(Submit& submit) -> std::expected<double, std::string> {
+auto settle(Gpu_submission auto&& submit) -> std::expected<double, std::string> {
     constexpr std::size_t warm_windows = 64U;
     constexpr double warm_agreement = 0.05;
     const auto window = [&submit] {
@@ -98,7 +95,7 @@ auto settle(Submit& submit) -> std::expected<double, std::string> {
 
 auto record_gpu_context() -> void;
 
-auto open_context(std::function<std::chrono::steady_clock::time_point()> now_fn, const std::filesystem::path& metallib = test::metal::companion_library())
+auto open_context(std::function<std::chrono::steady_clock::time_point()> clock, const std::filesystem::path& metallib = test::metal::companion_library())
     -> std::expected<std::shared_ptr<Bench_context>, std::string>;
 
 auto extent_of(const benchmark::State& state) -> Extent;
@@ -110,19 +107,12 @@ auto sized(benchmark::Benchmark& registered, std::span<const Extent> sizes, cons
     registered.ArgNames({"width", "height", std::string{axes.name}...})->UseManualTime()->Unit(benchmark::kMicrosecond);
 }
 
-template <typename Transform, typename... Values>
-    requires(sizeof...(Values) > 0U) && std::invocable<Transform, Values...>
-auto lift(Transform&& transform, std::expected<Values, test::metal::Compute_error>... parts) {
-    const auto failure = [](auto& part) { return part ? nullptr : &part.error(); };
-    const std::array errors{failure(parts)...};
-    const auto refused = std::ranges::find_if(errors, std::identity{});
-    auto ready = refused == errors.end() ? std::expected<void, test::metal::Compute_error>{} : std::unexpected{std::move(**refused)};
-    const auto invoke = [&] -> decltype(auto) { return std::invoke(std::forward<Transform>(transform), *std::move(parts)...); };
-    return data::outcomes::Overloaded{
-        [&]<typename Value>(
-            std::type_identity<std::expected<Value, test::metal::Compute_error>>) { return std::move(ready).and_then([&] -> std::expected<Value, test::metal::Compute_error> { return invoke(); }); },
-        [&](auto) { return std::move(ready).transform(invoke); }
-    }(std::type_identity<std::invoke_result_t<Transform, Values...>>{});
+template <typename... Values>
+auto lift(std::invocable<Values...> auto transform, std::expected<Values, test::metal::Compute_error>... parts) {
+    constexpr data::outcomes::Overloaded outcome{
+        [](data::outcomes::Outcome auto made) static { return made; }, [](auto made) static { return std::expected<decltype(made), test::metal::Compute_error>{std::move(made)}; }
+    };
+    return data::outcomes::each(std::array{parts.transform([](const auto&) static {})...}, std::identity{}).and_then([&] { return outcome(std::invoke(std::move(transform), *std::move(parts)...)); });
 }
 
 auto measure_frames(benchmark::State& state, Bench_context& context, const Gpu_workload& workload) -> std::expected<void, std::string>;

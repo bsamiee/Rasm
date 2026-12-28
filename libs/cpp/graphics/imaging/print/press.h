@@ -46,6 +46,10 @@ typedef struct Print_press {
     float rim_gain PARAMETER(parameter_unit_one, -1.0F, 4.0F, "Film added at that distance, as a share of its thickness");
     float bite PARAMETER(parameter_unit_meter, -0.0005F, 0.002F, "Depth the plate presses into the sheet, below 0 where paper is drawn up into an engraved line") USUAL(-0.0001F, 0.0002F);
     float starvation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a solid the ink fails to reach in the hollows of the sheet");
+    float refusal PARAMETER(parameter_unit_one,
+        -0.2F,
+        1.0F,
+        "Share of its film the unit fails to lay on ink still wet beneath it, 0.2 where a press room reads 80 % trapping. 0 on dry ink, below 0 where a tacky ink takes more") USUAL(0.0F, 0.4F);
     float dryness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sheet the thin streaks and hollows of a dry brush or roller leave bare");
     float wear PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Loss of a worn plate's edges");
     float misregistration PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Standard deviation of the plate from register");
@@ -62,7 +66,7 @@ typedef struct Print_press {
 } Print_press;
 
 static_assert(sizeof(Ink_wash) == 24U && sizeof(Ink_splatter) == 12U && sizeof(Feed_roller) == 16U);
-static_assert(sizeof(Print_press) == 172U && alignof(Print_press) == 4U && __builtin_offsetof(Print_press, mottle) == 88U && __builtin_offsetof(Print_press, wash) == 136U);
+static_assert(sizeof(Print_press) == 176U && alignof(Print_press) == 4U && __builtin_offsetof(Print_press, mottle) == 92U && __builtin_offsetof(Print_press, wash) == 140U);
 
 #ifdef __METAL_VERSION__
 
