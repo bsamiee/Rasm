@@ -56,6 +56,10 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
               select found.Walls.Zip(measured, (wall, held) => (held, wall.Map(stands => Asked(stands, Some(held))).IfNone(Measures.Properties)))
                   .Filter(static row => !row.Item2.IsEmpty).Strict();
 
+    [Description("Disposes what an earlier measurement holds alone. An object that stayed as it was keeps its mesh in the next one")]
+    public static IO<Unit> Dropped(Seq<MeasuredObject> measured, Seq<MeasuredObject> kept)
+        => IO.lift(() => Calls.Disposed(measured.Filter(wall => !kept.Exists(held => ReferenceEquals(held.Mesh, wall.Mesh)))));
+
     private Seq<material_property> Asked(Wall wall, Option<MeasuredObject> earlier)
         => Measures.Properties.Filter(property => earlier.ForAll(held => !held.Surface.Planes.Exists(plane => plane.Property == property)
             || (SurfaceMeasures.ReadsNeighbors(property) ? held.Among != wall.Among : held.Alone != wall.Alone))).Strict();

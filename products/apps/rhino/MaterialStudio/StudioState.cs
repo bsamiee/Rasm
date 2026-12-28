@@ -117,7 +117,7 @@ internal sealed record StudioState {
     private sealed class Session(RhinoDoc doc) {
         private sealed record Kept(bool Watched, Option<(DocumentUnits Units, Seq<SelectedSurface> Selected, Seq<(PlacedObject Placed, MaterialOverrides Overrides)> Laid)> Scene = default, HashMap<MaterialTarget, Seq<ReachedSurface>> Reached = default);
 
-        private static readonly ReadModel<ContentRows<MaterialEntry>> s_materials = ContentRows.Of<RenderMaterial, MaterialEntry>(MaterialEntry.Of);
+        private static readonly ReadModel<ContentRows<MaterialEntry>> s_materials = Contents.Rows<RenderMaterial, MaterialEntry>(MaterialEntry.Of);
 
         private readonly Atom<Kept> _kept = Atom(new Kept(Watched: false));
 
