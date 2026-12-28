@@ -38,7 +38,8 @@
         "collar": { "base": "perpend", "name": "collar" },
         "wide_perpend": { "base": "perpend", "source": "Smith 1937, Barsian, Ars Islamica 4, p. 16", "width": 0.045, "least": 1, "most": 1.3333334 },
         "wide_bed": { "base": "bed", "source": "Smith 1937, Barsian, Ars Islamica 4, p. 16", "width": 0.019, "least": 0.7895, "most": 1.3158 },
-        "tight": { "name": "tight" }
+        "tight": { "name": "tight" },
+        "putty": { "synonyms": ["gauged joint"], "source": "studies/evidence/masonry/bonds.md, arch-rings: gauged work in joints of a millimeter or two", "name": "putty", "width": 0.0015 }
     },
     "material_division_unit": {
         "stretcher": { "span": [1, 0, 0], "kind": "stretcher" },

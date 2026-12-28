@@ -270,6 +270,8 @@ struct Surface_unit {
     metal::packed_float3 neighbor_along MEANING("Direction of the neighbor's length in wall coordinates"){0.0F, 0.0F, 0.0F};
     metal::packed_int3 address MEANING("Place along its course, course, and layer into the wall"){0, 0, 0};
     metal::packed_float2 course MEANING("Step on the wall, y up, from its course to the one counted next, the joint included. It ignores the tilt and the turns of the piece"){0.0F, 0.0F};
+    Differential set_out MEANING("Meters past the nearest line its place was set out between, halfway through each joint as drawn and before any course or piece strayed, below 0 inside, infinite "
+                                 "where its sides are not square to its courses") = Dual<2>(INFINITY);
     float projection MEANING("Meters its kind or figure stands proud of the wall line, before tolerance, tilt and bow") = 0.0F;
     float layers MEANING("Units lying over each other here, 1 where none laps") = 1.0F;
     float mirrored MEANING("-1 where a mirror of the pattern turned the unit over, 1 elsewhere") = 1.0F;

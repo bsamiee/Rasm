@@ -20,6 +20,17 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+typedef struct SUBJECT(joints) material_joint_line {
+    float width PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Width of the line, 0 for none") USUAL(0.002F, 0.03F);
+    float rise PARAMETER(parameter_unit_meter, -0.05F, 0.05F, "Height it stands over the face of the joint, a line scored into it below 0") USUAL(-0.003F, 0.006F);
+    float fullness PARAMETER(parameter_unit_one, 0.1F, 64.0F, "Exponent of its section: 1 a V, 2 round, more flat with square sides");
+    float ruled PARAMETER(
+        parameter_unit_one, 0.0F, 1.0F, "How far it keeps to the grid the wall was set out on: 0 halfway between the pieces as they came to lie, 1 true, whatever they do beneath it");
+#ifdef __METAL_VERSION__
+    auto across(const Surface_state unit) const -> Dual<2>;
+#endif
+} material_joint_line;
+
 typedef struct SUBJECT(joints) material_joint {
     float recess PARAMETER(parameter_unit_meter, -0.02F, 0.2F, "Depth behind the faces it meets, overfilled below 0") USUAL(0.0F, 0.01F);
     float hollow PARAMETER(parameter_unit_meter, -0.05F, 0.05F, "Further depth at the middle, a bead below 0") USUAL(-0.005F, 0.005F);
@@ -27,6 +38,7 @@ typedef struct SUBJECT(joints) material_joint {
     float splay PARAMETER(parameter_unit_meter, -0.05F, 0.05F, "Fall from the side it sheds toward to the other, struck below 0") USUAL(-0.006F, 0.006F);
     float shed PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction it sheds water toward, clockwise from the right, a quarter turn straight down");
     float feather PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Slope at which the filling thins over a unit's face, less smearing it further") USUAL(0.2F, 4.0F);
+    material_joint_line line MEANING("Line a tool ran along the middle of it, scored in or left standing");
 #ifdef __METAL_VERSION__
     auto bedded(const Surface_state unit) const -> Surface_state;
 #endif
@@ -55,6 +67,8 @@ typedef struct ROLE(finish, 0.5F) SUBJECT(joints) material_pointing {
         10.0F,
         "Strength of the mortar over that of the units, read once for a whole unit. A crack goes round a unit the weaker its mortar is, and cuts straight through from 1, as where it follows nothing")
         USUAL(0.1F, 1.0F);
+    uint32_t named WORD("Joint it points, as the beds or those of an arch, every joint where none is stated");
+    uint32_t ribbon PARAMETER(parameter_unit_one, 0, 1, "1 where its mortar lies on the line alone, over a joint that is filled already, as the white ribbon of tuck pointing");
     uint32_t seed SEED("Draw of the hand that pointed it");
 #ifdef __METAL_VERSION__
     auto bonded(const Surface_state held, const Surface_state wall) const -> Surface_state;
@@ -68,6 +82,14 @@ typedef struct ROLE(finish, 0.5F) SUBJECT(joints) material_pointing {
 
 // --- [JOINT_PROFILE]
 
+MEANING("Distance from the middle of the line over half its width, far off where neither a neighbor nor the grid is near") [[gnu::always_inline]] inline auto material_joint_line::across(
+    const Surface_state unit) const -> Dual<2> {
+    constexpr float far = 0x1p20F;
+    const Dual<2> between = unit.gap.value > 0.0F ? 0.5F * (unit.gap - max(unit.edge, 0.0F) - unit.edge) : Dual<2>(far);
+    const Dual<2> grid = abs(unit.unit.set_out.field());
+    return (!metal::isfinite(grid.value) ? between : unit.gap.value > 0.0F ? mix(between, grid, ruled) : grid) * safe_div(2.0F, width);
+}
+
 [[gnu::always_inline]] inline auto material_joint::bedded(const Surface_state unit) const -> Surface_state {
     const Dual<2> facing = dot(border_normal(unit.site, unit.edge), bearing(shed));
     const Dual<2> across = unit.gap.value > 0.0F ? min(2.0F * max(unit.edge, 0.0F) / unit.gap, 1.0F) : Dual<2>();
@@ -77,7 +99,8 @@ typedef struct ROLE(finish, 0.5F) SUBJECT(joints) material_pointing {
     const float hidden = metal::max(unit.edge.slope_variance(), 0.0F);
     const Dual<2> seen = hidden > 0.0F ? grade / length(grade, Dual<2>(metal::sqrt(hidden))) : Dual<2>(1.0F);
     const Dual<2> section = hollowed - 0.5F * splay * facing * (1.0F - across) + min(unit.edge, 0.0F) * feather;
-    const Dual<2> level = unit.bed - recess - 0.5F * metal::abs(splay) + mix(Dual<2>(-hollow * profile / (1.0F + profile)), section, seen);
+    const Dual<2> lined = line.width > 0.0F && line.rise != 0.0F ? crowned(metal::max(line.fullness, 0.1F))(line.across(unit)) * line.rise : Dual<2>();
+    const Dual<2> level = lined + unit.bed - recess - 0.5F * metal::abs(splay) + mix(Dual<2>(-hollow * profile / (1.0F + profile)), section, seen);
     const auto parted = with<&Surface_unit::broken, &Surface_unit::break_depth>(unit.unit, Differential{}, Differential{});
     return unit.with<&Surface_state::stock,
         &Surface_state::height,
@@ -174,7 +197,13 @@ MEANING("A joint filled by another surface over the share of the area it takes, 
         const Surface_state face = beside ? smeared() : held;
         return filled ? pointed(face, filling, joint.recess) : face.with<&Surface_state::gap_depth>(0.0F);
     };
-    return metal::isfinite(held.bed.value) && !runs_through(held) ? bonded(held, filled || beside ? worked() : held.with<&Surface_state::gap_depth>(0.0F)) : held;
+    const auto ribboned = [&] {
+        const Dual<2> cover = shape_coverage((abs(joint.line.across(held)) - 1.0F) * (0.5F * joint.line.width)) * (1.0F - held.surroundings.pierced(joint.line.rise));
+        const Surface_state strip = mortar.formed(bed.with<&Surface_state::constituent>(held.constituent + 1U), {.pressed = tooling, .openness = 1.0F, .standing = 0.0F});
+        return cover.value > 0.0F ? covered(held, strip, cover).with<&Surface_state::edge, &Surface_state::gap_depth>(held.edge, held.gap_depth) : held;
+    };
+    const bool points = metal::isfinite(held.bed.value) && (named == 0U || named == held.unit.joint) && !runs_through(held);
+    return !points ? held : ribbon != 0U ? ribboned() : bonded(held, filled || beside ? worked() : held.with<&Surface_state::gap_depth>(0.0F));
 }
 
 #endif
