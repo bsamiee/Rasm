@@ -13,6 +13,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.PostEffects;
 using Rasm.RhinoCommon.Settings;
+using Rasm.Skia;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
@@ -181,7 +182,7 @@ public sealed class LookTests(Fixtures fixtures) {
         await File.WriteAllBytesAsync(file.To(), JsonSerializer.SerializeToUtf8Bytes(stack, EffectCatalog.Standard.Info), TestContext.Current.CancellationToken);
         Workspace room = Studio.Room(doc);
 
-        Assert.Equal(foreign, Expect.FailedReason(room.Taking([file, foreign]), Rasm.Skia.SkiaReason.Unfit).Subject);
+        Assert.Equal(foreign, Expect.FailedReason(room.Taking([file, foreign]), SkiaReason.Unfit).Subject);
         LookLibrary library = await RhinoHost.RunAsync((IO.lift(room.Taking([file])).Flatten() >> LookLibrary.Read(doc)).OnMainThread);
 
         Look.Stack loaded = Assert.Single(library.Stacks, static look => look.Location == Some<PresetLocation>(RenderSettingsSource.Stored));
