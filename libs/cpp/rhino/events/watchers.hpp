@@ -20,6 +20,8 @@
 #include <variant>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/overloaded.hpp"
 #include "events.h"
 #include "rhino/arguments.hpp"
 #include "rhino/callbacks.hpp"
@@ -118,7 +120,7 @@ protected:
         explicit Callback(const Watcher& owner) noexcept;
         ~Callback() noexcept;
 
-        auto owner(this const Callback& self [[clang::lifetimebound]]) noexcept -> std::optional<const Watcher&> { return values::borrowed(self.owner_.get()); }
+        auto owner(this const Callback& self [[clang::lifetimebound]]) noexcept -> std::optional<const Watcher&> { return data::outcomes::borrowed(self.owner_.get()); }
 
     private:
         values::Protected_region region_;
@@ -198,7 +200,7 @@ public:
 private:
     auto attach() -> std::expected<void, values::Rhino_error> final {
         this->Enable(false);
-        constexpr values::Overloaded register_sdk{
+        constexpr data::outcomes::Overloaded register_sdk{
             [](CRhinoEventWatcherEx& sdk) static { return values::require(sdk.Register(), values::Rhino_error::declined); },
             [](CRhinoEventWatcher& sdk) static -> std::expected<void, values::Rhino_error> {
                 sdk.Register();

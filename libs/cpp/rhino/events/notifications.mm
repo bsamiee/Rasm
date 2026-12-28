@@ -10,11 +10,14 @@
 #include <span>
 #include <utility>
 
+#include "data/outcomes/borrowed.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/events.h"
 #include "rhino/identities.h"
 #include "rhino/identities.hpp"
 #include "watchers.hpp"
+
+using data::outcomes::borrowed;
 
 namespace rhino::events {
 
@@ -38,7 +41,7 @@ auto encode(const CRhinoOnChangeObjectSelectState::CParameters& parameters) -> E
     };
     const auto selected = objects(parameters.m_object_selected_list, parameters.m_object_selected_count);
     const auto deselected = objects(parameters.m_object_deselected_list, parameters.m_object_deselected_count);
-    const auto present = std::views::transform(values::borrowed<const CRhinoObject>) | std::views::join;
+    const auto present = std::views::transform(borrowed<const CRhinoObject>) | std::views::join;
     const auto count = selected.size() + deselected.size();
     Event_objects changed{};
     changed.serials.reserve(count);
@@ -61,17 +64,17 @@ auto encode(const CRhinoOnChangeObjectSelectState::CParameters& parameters) -> E
 auto encode(const CRhinoDisplayModeSettingsChanged::CParameters& parameters) -> Event { return {.id = std::bit_cast<rhino_uuid>(parameters.m_changed_display_mode_id)}; }
 
 auto encode_file(std::optional<const CRhinoFileReadOptions&> options, std::uint32_t document) -> Event {
-    const auto live = options.transform(&CRhinoFileReadOptions::DestinationDocument).and_then(values::borrowed<CRhinoDoc>);
+    const auto live = options.transform(&CRhinoFileReadOptions::DestinationDocument).and_then(borrowed<CRhinoDoc>);
     const auto origin = live && live->RuntimeSerialNumber() == document ? Document_origin::from(*live) : Document_origin::from(document);
     return {.document = origin, .flag = options.transform(&CRhinoFileReadOptions::Merge).value_or(false)};
 }
 
 auto encode(const CRhinoOnBeforePostReadViewUpdate::CParameters& parameters) -> Event {
-    const auto options = values::borrowed(parameters.m_fro);
+    const auto options = borrowed(parameters.m_fro);
     return encode_file(options, options.transform(&CRhinoFileReadOptions::DestinationDocumentSerialNumber).value_or(CRhinoDoc::NullRuntimeSerialNumber));
 }
 
-auto encode(const CRhinoOnAfterPostReadViewUpdate::CParameters& parameters, unsigned int document) -> Event { return encode_file(values::borrowed(parameters.m_fro), document); }
+auto encode(const CRhinoOnAfterPostReadViewUpdate::CParameters& parameters, unsigned int document) -> Event { return encode_file(borrowed(parameters.m_fro), document); }
 
 auto encode(const CRhinoModelessUserInterfaceDocChanged::CParameters& parameters) -> Event {
     const auto current = CRhinoDoc::ModelessUserInterfaceDocSerialNumber();

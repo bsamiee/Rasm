@@ -21,6 +21,7 @@
 #include <variant>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/callbacks.hpp"
@@ -31,6 +32,8 @@
 #include "rhino/identities.hpp"
 #include "rhino/render/holds.hpp"
 #include "watchers.hpp"
+
+using data::outcomes::borrowed;
 
 namespace rhino::events {
 
@@ -76,7 +79,7 @@ constexpr auto render_window_events = values::Correspondence{
 // --- [TYPES] ---------------------------------------------------------------------------
 
 auto contents_of(const CRhRdkContentArray& contents [[clang::lifetimebound]]) {
-    return std::span{contents} | std::views::transform([](const CRhRdkContent* content) static { return values::borrowed(content); }) | std::views::join;
+    return std::span{contents} | std::views::transform([](const CRhRdkContent* content) static { return borrowed(content); }) | std::views::join;
 }
 
 auto decal_event(const CRhinoObject& object, std::optional<const IRhRdkDecal&> decal = std::nullopt, RDK_DECAL_CRC previous = 0U) -> Event {
@@ -90,14 +93,14 @@ auto decal_event(const CRhinoObject& object, std::optional<const IRhRdkDecal&> d
 }
 
 auto document_of(const CRhRdkDocument& document) -> Document_origin {
-    const auto live = values::borrowed(document.RhinoDoc());
+    const auto live = borrowed(document.RhinoDoc());
     return live ? Document_origin::from(*live) : Document_origin::from(document.RhinoDocSerial());
 }
 
 auto content_id(const CRhRdkContent& content) -> rhino_uuid { return std::bit_cast<rhino_uuid>(content.InstanceId()); }
 
 auto content_event(const CRhRdkContent& content, std::variant<Event_objects, Event_text> rows = {}, std::uint32_t value = 0U) -> Event {
-    return {.rows = std::move(rows), .id = content_id(content), .document = Document_origin::from(values::borrowed<const CRhinoDoc>(content.DocumentAssoc())), .value = value};
+    return {.rows = std::move(rows), .id = content_id(content), .document = Document_origin::from(borrowed<const CRhinoDoc>(content.DocumentAssoc())), .value = value};
 }
 
 auto selection_event(const CRhRdkContentArray& selected, const CRhRdkContentArray& editable, const UUID& editor) -> Event {
@@ -105,7 +108,7 @@ auto selection_event(const CRhRdkContentArray& selected, const CRhRdkContentArra
     objects.ids.reserve(std::span{selected}.size() + std::span{editable}.size());
     std::optional<Document_origin> document;
     const auto append = [&](const CRhRdkContent& content) {
-        const auto origin = Document_origin::from(values::borrowed<const CRhinoDoc>(content.DocumentAssoc()));
+        const auto origin = Document_origin::from(borrowed<const CRhinoDoc>(content.DocumentAssoc()));
         document = document.transform([origin](Document_origin held) { return held.combined_with(origin); }).value_or(origin);
         objects.ids.push_back(content_id(content));
     };
@@ -214,8 +217,8 @@ public:
     }
 
     auto OnContentBlossomEnd(const CRhRdkBasicMaterial* blossom) -> void override {
-        deliver(rhino_event_kind_content_blossom_end,
-            [&] { return values::borrowed(blossom).transform([](const CRhRdkBasicMaterial& material) static { return content_event(material); }).value_or(Event{}); });
+        deliver(
+            rhino_event_kind_content_blossom_end, [&] { return borrowed(blossom).transform([](const CRhRdkBasicMaterial& material) static { return content_event(material); }).value_or(Event{}); });
     }
 
     auto OnContentGroupIdChanged(const CRhRdkContent& content, const UUID& group, const UUID& previous) -> void override {
@@ -281,7 +284,7 @@ public:
     auto OnCustomRenderMeshesChanged(const CRhRdkDocument& rdk_document, const CRhinoObject* object, eCRMChanged crmc) -> void override {
         deliver(rhino_event_kind_custom_render_meshes_changed, [&] {
             return render_mesh_changes.encode(crmc).transform([&](rhino_render_mesh_change encoded) {
-                const auto changed = values::borrowed(object);
+                const auto changed = borrowed(object);
                 return Event{
                     .id = changed.transform([](const CRhinoObject& held) static { return values::identity_of(held).id; }).value_or(rhino_uuid{}),
                     .document = document_of(rdk_document),
@@ -423,13 +426,13 @@ public:
 
 private:
     auto find_window() const -> std::optional<IRhRdkRenderWindow&> {
-        const auto window = values::borrowed(::RhRdkFindRenderWindow(subject_));
+        const auto window = borrowed(::RhRdkFindRenderWindow(subject_));
         return window && window->RenderSessionId() == subject_ ? window : std::nullopt;
     }
 
     auto attach() -> std::expected<void, values::Rhino_error> override {
         return values::present(find_window(), values::Rhino_error::missing).transform([this](IRhRdkRenderWindow& window) {
-            const auto serial = values::borrowed(window.RenderSession()).transform(&IRhRdkRenderSession::RhinoDocSerialNumber).value_or(CRhinoDoc::NullRuntimeSerialNumber);
+            const auto serial = borrowed(window.RenderSession()).transform(&IRhRdkRenderSession::RhinoDocSerialNumber).value_or(CRhinoDoc::NullRuntimeSerialNumber);
             document_.store(Document_origin::from(serial), std::memory_order_release);
             window.RegisterEventWatcher(*this);
         });

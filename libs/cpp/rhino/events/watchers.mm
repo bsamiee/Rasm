@@ -19,6 +19,9 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "events.h"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
@@ -30,6 +33,10 @@
 #include "rhino/registrations.hpp"
 #include "rhino/text.hpp"
 #include "rhino/threads.hpp"
+
+using data::outcomes::borrowed;
+using data::outcomes::each;
+using data::outcomes::Overloaded;
 
 namespace rhino::events {
 
@@ -95,7 +102,7 @@ struct Subscription {
 
     auto notify(const rhino_event& event) const noexcept -> void {
         const auto held = registration.lock();
-        std::ranges::for_each(values::borrowed(held.get()), [&event](const auto& callback) { callback.notify(event); });
+        std::ranges::for_each(borrowed(held.get()), [&event](const auto& callback) { callback.notify(event); });
     }
 
     auto ask(const rhino_event& event) const noexcept -> bool {
@@ -168,7 +175,7 @@ private:
             scheduled_ = scheduled_ || ready;
             return ready;
         });
-        std::ranges::for_each(values::borrowed(due ? this : nullptr),
+        std::ranges::for_each(borrowed(due ? this : nullptr),
             [](Queue& queue) static noexcept { dispatch_async_f(dispatch_get_main_queue(), &queue, [](void* _Nullable context) static noexcept { static_cast<Queue*>(context)->drain(); }); });
     }
 
@@ -202,12 +209,12 @@ auto Document_origin::from(std::optional<const CRhinoDoc&> document) -> Document
 }
 
 auto Document_origin::from(const CRhinoObject& object) -> Document_origin {
-    const auto live = values::borrowed(object.Document());
+    const auto live = borrowed(object.Document());
     return live ? from(*live) : from(object.DocumentRuntimeSerialNumber());
 }
 
 auto Document_origin::from(std::uint32_t serial) -> Document_origin {
-    const auto resolve = [serial] { return std::optional{values::borrowed(CRhinoDoc::FromRuntimeSerialNumber(serial)).transform(&CRhinoDoc::IsHeadless).value_or(true)}; };
+    const auto resolve = [serial] { return std::optional{borrowed(CRhinoDoc::FromRuntimeSerialNumber(serial)).transform(&CRhinoDoc::IsHeadless).value_or(true)}; };
     return serial == CRhinoDoc::NullRuntimeSerialNumber ? Document_origin{} : Document_origin{.serial = serial, .headless = values::on_main_thread() ? resolve() : std::nullopt};
 }
 
@@ -249,7 +256,7 @@ auto Event::encode(rhino_event_kind kind) const -> rhino_event {
             .reserved = {}
         };
     };
-    return rows.visit(values::Overloaded{
+    return rows.visit(Overloaded{
         [&build](const Event_objects& objects) noexcept { return build(objects.ids, objects.serials, {}, objects.split); },
         [&build](const Event_text& text) noexcept { return build({}, {}, text.units, text.split); }
     });
@@ -307,7 +314,7 @@ auto Watcher::drop_retired() noexcept -> void {
 auto Watcher::deliver_to(std::shared_ptr<const Listeners> listeners, rhino_event_kind kind, Event event) -> void {
     const auto notice = std::make_shared<const Notice>(std::move(listeners), std::move(event), kind, RhinoApp().IsHeadless(), values::on_main_thread());
     const bool deferred = std::ranges::any_of(notice->recipients(false, notice->event.document.headless.value_or(false)), &Subscription::active);
-    values::contain([&] { std::ranges::for_each(values::borrowed(deferred ? &Queue::instance : nullptr), [&notice](Queue& queue) { queue.post(notice); }); });
+    values::contain([&] { std::ranges::for_each(borrowed(deferred ? &Queue::instance : nullptr), [&notice](Queue& queue) { queue.post(notice); }); });
     notice->send(true, notice->event.document.headless.value_or(true));
 }
 
@@ -336,7 +343,7 @@ auto Watcher::vote(const CRhinoDoc& document, std::span<std::int32_t> layers, bo
                 return subscription.ask(question) ? std::optional{narrowed(allowed ? std::span<const std::int32_t>{*allowed} : layers)} : std::move(allowed);
             });
     };
-    return values::borrowed(listeners.get()).and_then(poll).transform([layers](const std::vector<std::int32_t>& allowed) {
+    return borrowed(listeners.get()).and_then(poll).transform([layers](const std::vector<std::int32_t>& allowed) {
         enum class Layer_decision : std::uint8_t { none, every, listed };
         const auto count = std::ranges::count_if(allowed, [](std::int32_t layer) static { return layer >= 0; });
         const auto decision = count == 0 ? Layer_decision::none : count == std::ranges::ssize(allowed) ? Layer_decision::every : Layer_decision::listed;
@@ -383,7 +390,7 @@ auto Watchers::attach(Watch_registration& registration, const rhino_watch& watch
     const auto sources = watch_sources();
     const bool global = ON_UuidIsNil(subject);
     registration.sources.reserve(global ? sources.size() : 1UZ);
-    return global ? values::each(sources | std::views::filter([&watch](const Watch_source& source) { return (source.kinds & watch.kinds) != 0U; }),
+    return global ? each(sources | std::views::filter([&watch](const Watch_source& source) { return (source.kinds & watch.kinds) != 0U; }),
                         [&](const Watch_source& source) { return attach_source(source.start(product_)); })
                   : render_window_watcher(subject).transform([&](std::shared_ptr<Watcher> source) { registration.sources.push_back(std::move(source)); });
 }
@@ -393,7 +400,7 @@ Watchers::Watch_registration::Watch_registration(std::shared_ptr<values::Registr
 
 Watchers::Watch_registration::~Watch_registration() noexcept {
     const values::Protected_region region;
-    std::ranges::for_each(values::borrowed(registration.get()), &values::Registration<rhino_watch_callbacks>::retire);
+    std::ranges::for_each(borrowed(registration.get()), &values::Registration<rhino_watch_callbacks>::retire);
     std::ranges::for_each(sources, [](auto& source) static noexcept {
         source->drop_retired();
         values::Protected_region::end(std::move(source));

@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/callbacks.hpp"
@@ -18,6 +19,8 @@
 #include "rhino/identities.hpp"
 #include "rhino/threads.hpp"
 #include "watchers.hpp"
+
+using data::outcomes::borrowed;
 
 namespace rhino::events {
 
@@ -44,7 +47,7 @@ struct Close_observer {
 
     auto notify(CRhinoDoc& closing) const noexcept -> void {
         const auto serial = closing.RuntimeSerialNumber();
-        values::contain([&] { std::ranges::for_each(values::borrowed(document.value_or(serial) == serial ? &closing : nullptr), std::cref(callback)); });
+        values::contain([&] { std::ranges::for_each(borrowed(document.value_or(serial) == serial ? &closing : nullptr), std::cref(callback)); });
     }
 };
 
@@ -87,11 +90,11 @@ public:
 
     auto OnObjectReplaced(unsigned int document, unsigned int deleted, unsigned int added) -> void override {
         deliver(rhino_event_kind_object_replaced, [&] {
-            const auto lookup = [document](unsigned int serial) { return values::borrowed(CRhinoObject::FromRuntimeSerialNumber(document, serial)); };
+            const auto lookup = [document](unsigned int serial) { return borrowed(CRhinoObject::FromRuntimeSerialNumber(document, serial)); };
             const auto previous = lookup(deleted);
             const auto current = lookup(added);
             const auto active = current.or_else([&] { return previous; });
-            const auto resolved = active.transform(&CRhinoObject::Document).and_then(values::borrowed<CRhinoDoc>);
+            const auto resolved = active.transform(&CRhinoObject::Document).and_then(borrowed<CRhinoDoc>);
             const auto identity = [](std::optional<const CRhinoObject&> object) static {
                 return object.transform([](const CRhinoObject& held) static { return values::identity_of(held).id; }).value_or(rhino_uuid{});
             };
@@ -133,7 +136,7 @@ private:
         const auto observers = close_gate_.run([this] { return close_observers_; });
         std::ranges::for_each(observers, [&doc](const std::weak_ptr<const Close_observer>& held) {
             const auto observer = held.lock();
-            std::ranges::for_each(values::borrowed(observer.get()), [&doc](const Close_observer& live) { live.notify(doc); });
+            std::ranges::for_each(borrowed(observer.get()), [&doc](const Close_observer& live) { live.notify(doc); });
         });
     }
 
