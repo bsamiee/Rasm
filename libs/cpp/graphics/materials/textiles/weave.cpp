@@ -22,6 +22,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -56,7 +57,7 @@ struct Strand {
     double spacing{};
     double thickness{};
 
-    auto operator==(const Strand&) const -> bool = default;
+    auto operator==(const Strand& other) const -> bool { return std::is_eq(std::tie(color, spacing, thickness) <=> std::tie(other.color, other.spacing, other.thickness)); }
 };
 
 struct Drawdown {
