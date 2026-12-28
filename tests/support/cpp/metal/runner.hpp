@@ -7,6 +7,7 @@
 #import <Metal/Metal.h>
 #include <benchmark/benchmark_api.h>
 #include <benchmark/state.h>
+#include <benchmark/types.h>
 
 #include <algorithm>
 #include <array>
@@ -16,6 +17,7 @@
 #include <expected>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <string>
@@ -66,6 +68,7 @@ struct Plan {
 struct Given {
     std::uint32_t role;
     std::variant<std::function<Texel(std::uint32_t, std::uint32_t)>, std::vector<std::uint32_t>> content;
+    std::optional<Extent> size{};
 };
 
 struct Work {
@@ -73,6 +76,9 @@ struct Work {
     std::vector<Given> given;
     std::uint32_t wanted;
     std::variant<std::function<bool(std::span<const Texel>)>, std::vector<std::uint32_t>> expected;
+    std::optional<Extent> size{};
+    bool renewed{};
+    bool followed{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -96,11 +102,13 @@ auto picture_of(id<MTLDevice> device, Extent extent) -> id<MTLTexture> _Nullable
 
 auto picture_of(id<MTLDevice> device, Extent extent, const std::function<Texel(std::uint32_t, std::uint32_t)>& texel) -> id<MTLTexture> _Nullable;
 
+auto write_texels(id<MTLTexture> picture, const std::function<Texel(std::uint32_t, std::uint32_t)>& texel) -> void;
+
 auto texels_of(id<MTLTexture> picture) -> std::vector<Texel>;
 
 // --- [MEASUREMENT]
 
-auto measure_gpu(benchmark::State& state, const std::function<std::expected<double, std::string>()>& submit) -> std::expected<void, std::string>;
+auto measure_gpu(benchmark::State& state, const std::function<std::expected<double, std::string>()>& submit, benchmark::IterationCount batch = 1) -> std::expected<void, std::string>;
 
 auto run_plan(benchmark::State& state, Extent extent, const Work& work) -> void;
 

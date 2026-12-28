@@ -59,6 +59,8 @@ auto record(std::uint64_t interval, Heap_change change, const Call_stack& stack)
 
 auto attach() noexcept -> void;
 
+auto events() noexcept -> Counters;
+
 }
 
 extern "C" [[gnu::visibility("default")]] const bench::Heap_recorder bench_heap_recorder;

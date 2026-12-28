@@ -1,10 +1,12 @@
 #pragma once
 
 #include <functional>
+#include <optional>
 #include <span>
 #include <string_view>
 
 #include "counters.hpp"
+#include "heap.hpp"
 
 namespace bench {
 
@@ -12,8 +14,9 @@ namespace bench {
 
 struct Host {
     std::function<void()> describe;
+    std::optional<const Heap_recorder&> recorder{};
     std::function<std::string_view()> thermal_state{[] static { return std::string_view{}; }};
-    std::function<Counters()> thread_counters{[] static { return Counters{}; }};
+    std::function<std::function<Counters()>()> thread_counters{[] static { return [] static { return Counters{}; }; }};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

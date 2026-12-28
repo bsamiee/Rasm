@@ -5,10 +5,13 @@
 #include <benchmark/utils.h>
 
 #include <concepts>
+#include <cstddef>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace bench {
 
@@ -16,6 +19,16 @@ namespace bench {
 
 template <typename Run>
 concept Workload = std::invocable<Run&> && std::default_initializable<std::invoke_result_t<Run&>> && std::movable<std::invoke_result_t<Run&>>;
+
+class Cache_eviction {
+public:
+    explicit Cache_eviction(std::optional<std::size_t> bytes = {});
+
+    auto operator()() noexcept -> void;
+
+private:
+    std::vector<std::byte> bytes_;
+};
 
 class Measurement {
 public:
