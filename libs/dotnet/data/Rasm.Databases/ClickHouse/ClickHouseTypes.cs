@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using LinqToDB;
 using LinqToDB.DataProvider;
 using LinqToDB.DataProvider.ClickHouse;
@@ -15,7 +16,7 @@ namespace Rasm.Databases.ClickHouse;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class ClickHouseTypes {
+internal static partial class ClickHouseTypes {
     internal static IDataProvider Provider { get; } = ClickHouseTools.GetDataProvider(ClickHouseProvider.ClickHouseDriver);
 
     private const string Instants = "DateTime64(7, 'UTC')";
@@ -78,85 +79,28 @@ internal static class ClickHouseTypes {
             ? format
             : Fault.Of(StorageReason.Invalid, Optional(format));
 
-    internal static Fin<string> FormatColumnReference(string? column) {
-        if (string.IsNullOrWhiteSpace(column))
-            return Fault.Of(StorageReason.Invalid, Optional(column));
-        string trimmed = column.Trim();
-        int index = 0;
-        return ReadSegment(trimmed, ref index, out string parsed) && index == trimmed.Length
-            ? ValidateIdentifier(parsed).Map(Quoted)
-            : Fault.Of(StorageReason.Invalid, column);
-    }
+    private const string Segment = """(?<part>[A-Za-z0-9_$]+|`(?:[^`\\]|\\[`\\]|``)+`|"(?:[^"\\]|\\["\\]|"")+")""";
 
-    internal static Fin<string> FormatTableReference(string? table) {
-        if (string.IsNullOrWhiteSpace(table))
-            return Fault.Of(StorageReason.Invalid, Optional(table));
-        string trimmed = table.Trim();
-        int index = 0;
-        if (!ReadSegment(trimmed, ref index, out string first))
-            return Fault.Of(StorageReason.Invalid, table);
-        if (index == trimmed.Length)
-            return ValidateIdentifier(first).Map(Quoted);
-        if (trimmed[index] is not '.')
-            return Fault.Of(StorageReason.Invalid, table);
-        index++;
-        return ReadSegment(trimmed, ref index, out string second) && index == trimmed.Length
-            ? (ValidateIdentifier(first), ValidateIdentifier(second)).Apply(Qualified).As()
-            : Fault.Of(StorageReason.Invalid, table);
-    }
+    [GeneratedRegex(@"\A" + Segment + @"(?:\." + Segment + @")?\z", RegexOptions.CultureInvariant)]
+    private static partial Regex Reference { get; }
+
+    internal static Fin<string> FormatReference(string? name, bool qualified)
+        => string.IsNullOrWhiteSpace(name) ? Fault.Of(StorageReason.Invalid, Optional(name))
+            : Reference.Match(name.Trim()).Groups["part"].Captures switch {
+                [var single] => Identifier(single.Value).Map(Quoted),
+                [var database, var table] when qualified => (Identifier(database.Value), Identifier(table.Value)).Apply(Qualified).As(),
+                _ => Fault.Of(StorageReason.Invalid, name),
+            };
+
+    private static Fin<string> Identifier(string part)
+        => ValidateIdentifier(part[0] is '`' or '"'
+            ? Regex.Unescape(part[1..^1].Replace(new string(part[0], 2), part[0].ToString(), StringComparison.Ordinal))
+            : part);
 
     internal static Fin<string> TableName(EntityDescriptor entity)
         => string.IsNullOrEmpty(entity.DatabaseName)
             ? ValidateIdentifier(entity.TableName).Map(Quoted)
             : (ValidateIdentifier(entity.DatabaseName), ValidateIdentifier(entity.TableName)).Apply(Qualified).As();
-
-    private static bool ReadSegment(string input, ref int index, out string segment) {
-        segment = "";
-        if (index >= input.Length)
-            return false;
-
-        char opener = input[index];
-        if (opener is '`' or '"') {
-            index++;
-            StringBuilder buffer = new();
-            while (index < input.Length) {
-                char current = input[index++];
-                if (current is '\\') {
-                    if (index >= input.Length)
-                        return false;
-                    char escaped = input[index++];
-                    if (escaped != opener && escaped is not '\\')
-                        return false;
-                    _ = buffer.Append(escaped);
-                } else if (current == opener) {
-                    if (index < input.Length && input[index] == opener) {
-                        index++;
-                        _ = buffer.Append(opener);
-                    } else {
-                        segment = buffer.ToString();
-                        return segment.Length > 0;
-                    }
-                } else {
-                    _ = buffer.Append(current);
-                }
-            }
-
-            return false;
-        }
-
-        int start = index;
-        while (index < input.Length && input[index] is not '.') {
-            char current = input[index];
-            if (!(char.IsAsciiLetterOrDigit(current) || current is '_' or '$'))
-                return false;
-            index++;
-        }
-
-        if (index == start)
-            return false;
-        segment = input[start..index];
-        return true;
-    }
 
     internal static Fin<string> Named(ISqlBuilder builder, ColumnDescriptor column) {
         DbDataType dataType = column.GetDbDataType(completeDataType: true);

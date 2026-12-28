@@ -30,7 +30,7 @@ public sealed record ClickHouseTcpAddress(ClickHouseTcpSource Source) : StoreAdd
 
     public static Operation<ClickHouseTcpWriteReceipt> InsertRows<TRow>(string table, Seq<TRow> rows, Seq<string> columns = default,
         ClickHouseTcpInsertOptions? options = null) where TRow : class
-        => Operation.For<ClickHouseTcpInterpreter, ClickHouseTcpWriteReceipt>(Replay.Once, (engine, scope) => engine.InsertRows(table, rows.AsEnumerable().ToAsyncEnumerable(), columns, options, scope));
+        => InsertRows(table, rows.AsEnumerable().ToAsyncEnumerable(), columns, options);
 
     public static Operation<ClickHouseTcpWriteReceipt> InsertRows<TRow>(string table, IAsyncEnumerable<TRow> rows, Seq<string> columns = default,
         ClickHouseTcpInsertOptions? options = null) where TRow : class
@@ -115,8 +115,8 @@ internal sealed class ClickHouseTcpInterpreter(IO<Instant> now, IClickHouseTcpCl
     private Fin<(string Sql, int ChunkSize)> InsertPlan(string table, Seq<string> columns, ClickHouseTcpInsertOptions? options) {
         int chunkSize = options?.MaxRowsPerBlock ?? insertBatchSize;
         return (Fault.Unless(chunkSize > 0, StorageReason.Invalid, (Table: table, MaxRowsPerBlock: chunkSize)),
-                ClickHouseTypes.FormatTableReference(table),
-                columns.Traverse(ClickHouseTypes.FormatColumnReference).As()
+                ClickHouseTypes.FormatReference(table, qualified: true),
+                columns.Traverse(static column => ClickHouseTypes.FormatReference(column, qualified: false)).As()
                     .Bind(quoted => Fault.Unless(quoted.Distinct().Count == quoted.Count, StorageReason.Invalid, (Table: table, Columns: columns)).Map(_ => quoted)))
             .Apply((_, quotedTable, quotedColumns) => (
                 Sql: quotedColumns.IsEmpty
