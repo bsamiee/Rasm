@@ -90,10 +90,10 @@ typedef struct imaging_diffraction_view {
     float threshold PARAMETER(parameter_unit_one, 0.0F, 65504.0F, "Light at which a highlight starts to spread, 0 for all of it") USUAL(0.0F, 4.0F);
 } imaging_diffraction_view;
 
-static_assert(sizeof(imaging_diffraction_axis) == 12U && sizeof(imaging_diffraction_view) == 12U && __builtin_offsetof(imaging_diffraction, glass) == 24U
-              && __builtin_offsetof(imaging_diffraction, radius) == 60U);
-static_assert(sizeof(Spread_block) == 16U && sizeof(Eye_spread) == 20U && sizeof(Defocus_spread) == 80U && sizeof(Diffraction_spread) == 120U);
-static_assert(__builtin_offsetof(Defocus_spread, radii) == 64U && __builtin_offsetof(Diffraction_spread, radius) == 40U && __builtin_offsetof(Diffraction_spread, gamut) == 48U);
+static_assert(sizeof(imaging_diffraction_axis) == 12U && sizeof(imaging_diffraction_view) == 12U && __builtin_offsetof(imaging_diffraction, glass) == 36U
+              && __builtin_offsetof(imaging_diffraction, radius) == 72U);
+static_assert(sizeof(Spread_block) == 16U && sizeof(Eye_spread) == 20U && sizeof(Defocus_spread) == 92U && sizeof(Diffraction_spread) == 132U);
+static_assert(__builtin_offsetof(Defocus_spread, radii) == 76U && __builtin_offsetof(Diffraction_spread, radius) == 52U && __builtin_offsetof(Diffraction_spread, gamut) == 60U);
 
 #ifdef __METAL_VERSION__
 
@@ -105,6 +105,7 @@ struct Aperture_edge {
 struct Diffraction_aperture {
     Iris_boundary boundary;
     float horizontal_scale;
+    uint blades;
     uint count;
     uint symmetry_order;
 
@@ -118,14 +119,23 @@ struct Diffraction_aperture {
             const float phase = airy_zero * spread.iris.circumradius * metal::length(corner) * photopic_wavelength / (spread.radius * shortest);
             return uint(metal::clamp(metal::ceil(M_PI_F * metal::sqrt(phase) / float(blades)), 1.0F, float(uint(iris_most_blades) / blades)));
         };
-        const uint count = boundary.sector == 0.0F ? 0U : blades * (spread.iris.roundness > 0.0F ? curved_segments_per_blade() : 1U);
-        return {boundary, horizontal_scale, count, 1U + uint(blades % 2U == 0U)};
+        const uint count = boundary.sector == 0.0F ? 0U : blades * (spread.iris.roundness != 0.0F ? curved_segments_per_blade() : 1U);
+        return {boundary, horizontal_scale, blades, count, 1U + uint(blades % 2U == 0U && boundary.nearby == 0)};
     }
 
     auto edge(const uint index) const -> Aperture_edge {
         const auto corner = [&](const uint at) {
-            const float angle = boundary.phase + math_tau * float(at) / float(count);
-            return bearing(angle) * boundary(angle) * float2(horizontal_scale, 1.0F);
+            const auto uneven = [&] {
+                const uint parts = count / blades;
+                const int blade = int(at / parts);
+                const float angle = metal::mix(boundary.corner(blade), boundary.corner(blade + 1), float(at % parts) / float(parts));
+                return boundary.reach(angle, blade) * bearing(angle);
+            };
+            const auto even = [&] {
+                const float angle = boundary.phase + math_tau * float(at) / float(count);
+                return boundary(angle) * bearing(angle);
+            };
+            return (boundary.nearby > 0 ? uneven() : even()) * float2(horizontal_scale, 1.0F);
         };
         const float2 from = corner(index);
         const float2 to = corner(index + 1U);
@@ -136,6 +146,21 @@ struct Diffraction_aperture {
 #endif
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [RELATIONS]
+
+MEANING("Distance to the first dark ring in pixels, for a picture of this height") static inline float imaging_diffraction_radius(const Lens_focus focus, const float height) {
+    return 0.55e-6F * airy_zero / 3.14159265F * focus.f_number / (1.0F - focus.focal_length / focus.distance) * height / focus.sensor_height;
+}
+
+MEANING("The star of a lens closed by so many stops, below 0 for one opened. Its spikes grow with the rings. The dust stays where it lies, so it covers more of a smaller opening")
+
+static inline imaging_diffraction imaging_diffraction_stopped(imaging_diffraction star, const float stops) {
+    const float narrowed = __builtin_powf(2.0F, 0.5F * stops);
+    star.radius *= narrowed;
+    star.glass.speck *= narrowed;
+    return star;
+}
 
 #ifdef __METAL_VERSION__
 

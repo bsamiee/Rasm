@@ -3,7 +3,6 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 #ifdef __METAL_VERSION__
-#include "graphics/imaging/camera/aperture.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
@@ -475,21 +474,5 @@ static_assert(sizeof(shading_film_input) == 144 && sizeof(shading_lamp_input) ==
 [[kernel]] void fluorescence_probe(device packed_float4* output [[buffer(0)]], const device shading_lamp_input* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
     const shading_lamp_input input = inputs[index];
     output[index] = packed_float4(input.lamp.fluoresced(input.body, float3(input.radiance)), 1.0F);
-}
-
-[[kernel]] void iris_probe(device float* output [[buffer(0)]],
-    const device metal_iris_parameters* irises [[buffer(1)]],
-    const device float* radii [[buffer(2)]],
-    const device packed_float4* boxes [[buffer(3)]],
-    constant uint& count [[buffer(4)]],
-    metal_table_texture rule [[texture(0)]],
-    uint index [[thread_position_in_grid]]) {
-    output[index] = iris_mass(irises[index / count], radii[index / count], 0.0F, float4(boxes[index % count]), rule);
-}
-
-[[kernel]] void iris_point_probe(
-    device packed_float2* output [[buffer(0)]], const device metal_iris_parameters* irises [[buffer(1)]], constant uint& side [[buffer(2)]], uint index [[thread_position_in_grid]]) {
-    const uint cell = index % (side * side);
-    output[index] = packed_float2(iris_point(irises[index / (side * side)], (float2(cell % side, cell / side) + 0.5F) / float(side)));
 }
 #endif

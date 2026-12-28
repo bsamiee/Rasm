@@ -45,19 +45,16 @@ TEST_CASE("Diffraction spreads white light into a star that keeps its energy and
 }
 
 TEST_CASE("A clear picture hung in the opening leaves the star its blades alone draw", "[gpu][lens]") {
-    const auto blades = GENERATE(5, 6);
-    const auto roundness = GENERATE(0.0F, 1.0F);
+    const auto iris = GENERATE(metal_iris_parameters{.blades = 5, .rotation = 0.2F, .obstruction = 0.3F, .squeeze = 1.33F, .circumradius = 1.0F},
+        metal_iris_parameters{.blades = 6, .rotation = 0.2F, .roundness = 1.0F, .obstruction = 0.3F, .squeeze = 1.33F, .circumradius = 1.0F},
+        metal_iris_parameters{.blades = 11, .rotation = 0.2F, .roundness = -0.5F, .squeeze = 1.0F, .circumradius = 1.0F},
+        metal_iris_parameters{.blades = 10, .rotation = 0.9F, .squeeze = 1.0F, .circumradius = 1.0F, .skew = 0.03F, .play = 0.08F, .seed = 3U},
+        metal_iris_parameters{.blades = 9, .rotation = -0.4F, .roundness = 0.7F, .squeeze = 1.33F, .circumradius = 1.0F, .skew = 0.03F, .play = 0.08F, .seed = 7U});
     const auto dispersion = GENERATE(0.0F, 1.0F);
-    CAPTURE(blades, roundness, dispersion);
+    CAPTURE(iris.blades, iris.roundness, iris.seed, dispersion);
     @autoreleasepool {
         const test::metal::Operation_stage stage{129U, 97U};
-        const imaging_diffraction diffraction{
-            .iris = {.blades = blades, .rotation = 0.2F, .roundness = roundness, .obstruction = 0.3F, .squeeze = 1.33F, .circumradius = 1.0F},
-            .glass = {.closing = 1.0F},
-            .radius = 4.0F,
-            .dispersion = dispersion,
-            .gamut = rec709_gamut
-        };
+        const imaging_diffraction diffraction{.iris = iris, .glass = {.closing = 1.0F}, .radius = 4.0F, .dispersion = dispersion, .gamut = rec709_gamut};
         const auto clear = stage.plane([](std::uint32_t, std::uint32_t) static { return std::array{1.0F, 1.0F, 1.0F, 1.0F}; });
         const auto drawn = stage.picture(imaging_diffraction_plan, diffraction, imaging_diffraction_role_picture, {{.role = imaging_diffraction_role_aperture, .object = clear}});
         const auto alone = stage.picture(imaging_diffraction_plan, diffraction, imaging_diffraction_role_picture);

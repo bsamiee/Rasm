@@ -223,6 +223,9 @@ public static partial class ShaderTypes {
     [MapNestedProperties(nameof(Octaves.Slope))]
     public static partial metal_octaves_parameters Parameters(this Octaves source);
 
+    [MapValue(nameof(metal_iris_parameters.skew), 0f)]
+    [MapValue(nameof(metal_iris_parameters.play), 0f)]
+    [MapValue(nameof(metal_iris_parameters.seed), 0u)]
     private static partial metal_iris_parameters Map(Iris source);
 
     private static shading_camera_distortion Parameters(this LensDistortion lens)

@@ -332,8 +332,7 @@ auto particle_layer_workload(const Compute_harness& harness, const benchmark::St
             .rim = 0.0F,
             .cat_eye = 0.0F,
             .drop_range = 0.0F,
-            .gravity = 0.0F,
-            .reserved = 0U
+            .gravity = 0.0F
         };
     };
     return lift(
