@@ -98,6 +98,9 @@ private:
     };
 
     template <typename Parameters>
+    struct Record<const Parameters&> : Record<Parameters> {};
+
+    template <typename Parameters>
     struct Record<const device Parameters&> {
         template <typename Answers>
         static auto of(const device uchar* const step, const thread Answers&, const uint) -> const device Parameters& {
