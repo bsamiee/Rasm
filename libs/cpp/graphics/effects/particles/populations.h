@@ -1,7 +1,8 @@
 #pragma once
 
-#include "graphics/imaging/procedural/shapes.h"
 #include "graphics/imaging/camera/aperture.h"
+#include "graphics/imaging/procedural/shapes.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/parameter.h"
@@ -261,7 +262,7 @@ struct Sprite {
         const float scale = size / drawn.radius;
         const auto sampled = [&](const float2 place) {
             const float2 local = facing.local(place);
-            return drawn.program.count == 0U ? disc(local, size) : shape_sample(outline, drawn.program, local / scale);
+            return drawn.program.count == 0U ? disc(local, size) : shape_sample(Shape_program{outline, drawn.program}, local / scale);
         };
         const float unit = drawn.program.count == 0U ? 1.0F : scale;
         return shaped(stamped, sampled(stamped.offset), facing.steepness([&](const float2 place) { return unit * sampled(place).distance; }, stamped.offset, pixel)).rough();
@@ -352,18 +353,18 @@ struct Stamps {
             const float2 local = facing.local(offsets[at] + sprite.pixel * beside[tap]);
             return Tap{programmed ? local * sprite.drawn.radius / size : local, size, at, tap, tap == 0U || !facing.upright() ? steps : 0U};
         };
-        fold_groups(Steps<most_steps>(), count() * taps, Shape_stack<>{sprite.outline}, opened, [&](const Tap tap, const uint step, const Shape_stack<> held) __attribute__((always_inline)) {
-            const Shape_stack<> begun = step == 0U ? Shape_stack<>{sprite.outline} : held;
-            const Shape_stack<> stack = programmed ? begun.stepped(tap.local) : begun;
+        fold_groups(Steps<most_steps>(), count() * taps, Shape_walk<>{sprite.outline}, opened, [&](const Tap tap, const uint step, const Shape_walk<> held) __attribute__((always_inline)) {
+            const Shape_walk<> begun = step == 0U ? Shape_walk<>{sprite.outline} : held;
+            const Shape_walk<> walk = programmed ? begun.stepped(tap.local.x, tap.local.y) : begun;
             const auto closed = [&]() __attribute__((always_inline)) {
-                const Shape_sample<float> field = programmed ? stack.samples[0] : sprite.disc(tap.local, tap.size);
+                const Shape_sample<float> field = programmed ? walk.stack.samples[0] : sprite.disc(tap.local, tap.size);
                 const float side = (tap.tap & 1U) != 0U ? field.distance : -field.distance;
                 const float2 slope = tap.tap < 3U ? float2(side, 0.0F) : float2(0.0F, side);
                 fields[tap.place] = tap.tap == 0U ? field : fields[tap.place];
                 slopes[tap.place] += tap.tap == 0U ? float2(0.0F) : (programmed ? tap.size / sprite.drawn.radius : 1.0F) * slope;
-                return stack;
+                return walk;
             };
-            return step + 1U == steps ? closed() : stack;
+            return step + 1U == steps ? closed() : walk;
         });
         const auto shape = [&](const uint at) __attribute__((always_inline)) {
             const Stamp placed = with<&Stamp::offset>(latest[at], offsets[at]);

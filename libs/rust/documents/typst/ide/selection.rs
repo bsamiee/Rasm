@@ -1,124 +1,285 @@
-use core::iter;
+use core::cmp::Ordering;
 use core::num::NonZero;
 use core::ops::Range;
 use std::sync::Arc;
 
+use i_overlay::core::fill_rule::FillRule;
+use i_overlay::core::overlay_rule::OverlayRule;
+use i_overlay::float::single::SingleFloatOverlay as _;
+use i_overlay::i_shape::base::data::Shapes;
+use itertools::Itertools as _;
+use kurbo::Shape as _;
+use rstar::primitives::{GeomWithData, Rectangle};
+use rstar::{AABB, RTree};
 use rustc_hash::FxHashMap;
-use ttf_parser::GlyphId;
 use typst::World;
-use typst::layout::{Point, Rect, Transform};
-use typst::text::color::{GlyphFrameItem, glyph_frame, should_outline};
-use typst::text::{Glyph, TextItem};
+use typst::introspection::PagedPosition;
+use typst::layout::{Abs, Dir, Point, Rect, Transform};
+use typst::text::{Glyph, is_default_ignorable};
 use typst::visualize::Curve;
 use typst_layout::PagedDocument;
-use typst_syntax::{FileId, Span, SpanKind, SyntaxKind};
+use typst_syntax::{FileId, Source, Span, SpanKind, SyntaxKind};
+use unicode_bidi::{BidiClass, bidi_class};
 
 use crate::Document;
-use crate::fonts::{Run, runs_with};
+use crate::fonts::{Run, glyph_bounds, runs_with};
+use crate::layout::frame::geometry::{Clip, Coverage, coordinates, corners, kurbo_point};
+use crate::layout::frame::{intersect, union};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone)]
-pub struct Selection<'document> {
-    pub page: NonZero<usize>,
-    pub span: Span,
-    pub bytes: Range<usize>,
-    pub exact: bool,
-    pub quad: [Point; 4],
-    clip: Option<Arc<Clip<'document>>>,
+#[derive(Debug)]
+pub struct TextIndex<'document> {
+    clusters: Vec<Cluster<'document>>,
+    pages: FxHashMap<NonZero<usize>, RTree<GeomWithData<Rectangle<[f64; 2]>, usize>>>,
+    sources: FxHashMap<FileId, RTree<GeomWithData<[i64; 2], usize>>>,
+    segments: Vec<TextSegment>,
 }
 
 #[derive(Debug)]
-struct Clip<'document> {
-    parent: Option<Arc<Self>>,
-    curve: &'document Curve,
-    transform: Transform,
+pub struct Cluster<'document> {
+    pub page: NonZero<usize>,
+    pub text: &'document str,
+    pub direction: Dir,
+    pub source: Option<SourceRange>,
+    pub quad: [Point; 4],
+    pub mut(self) bounds: Rect,
+    clip: Option<Arc<Clip<'document>>>,
+    visible: Option<Shapes<[f64; 2]>>,
 }
 
-impl<'document> Selection<'document> {
-    pub fn clips(&self) -> impl Iterator<Item = (Transform, &'document Curve)> + '_ {
-        iter::successors(self.clip.as_deref(), |clip| clip.parent.as_deref()).map(|clip| (clip.transform, clip.curve))
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceRange {
+    pub span: Span,
+    pub bytes: Range<usize>,
+    pub exact: bool,
+}
+
+#[derive(Debug)]
+pub struct TextMatch<'index, 'document> {
+    pub text: &'index str,
+    indices: &'index [(Range<usize>, usize)],
+    clusters: &'index [Cluster<'document>],
+}
+
+#[derive(Debug, Default)]
+struct TextSegment {
+    text: String,
+    clusters: Vec<(Range<usize>, usize)>,
+}
+
+struct Passage<'document> {
+    run: Run<'document>,
+    direction: Dir,
+    pieces: Range<usize>,
+}
+
+struct Attribution<'world> {
+    world: &'world dyn World,
+    sources: FxHashMap<FileId, Option<Source>>,
+    spans: FxHashMap<Span, Option<(Range<usize>, bool)>>,
+}
+
+// --- [QUERIES] -------------------------------------------------------------------------
+
+impl<'document> TextIndex<'document> {
+    pub fn source(&self, file: FileId, bytes: Range<usize>) -> impl ExactSizeIterator<Item = &Cluster<'document>> {
+        let start = i64::try_from(bytes.start).unwrap_or(i64::MAX);
+        let end = i64::try_from(bytes.end).unwrap_or(i64::MAX);
+        self.sources.get(&file).filter(|_| start < end).into_iter()
+            .flat_map(|index| index.locate_in_envelope(AABB::from_bounds([0, start + 1], [end - 1, i64::MAX])))
+            .map(|entry| entry.data).sorted_unstable().map(|index| &self.clusters[index])
     }
-}
 
-// --- [SELECTION] -----------------------------------------------------------------------
+    #[must_use]
+    pub fn at(&self, position: PagedPosition) -> Option<&Cluster<'document>> {
+        self.pages.get(&position.page)?.locate_all_at_point(coordinates(position.point))
+            .map(|entry| entry.data).filter(|&index| self.clusters[index].contains(position.point))
+            .max().map(|index| &self.clusters[index])
+    }
 
-impl Document<PagedDocument> {
-    pub fn selection(&self, file: FileId, bytes: Range<usize>) -> impl Iterator<Item = Selection<'_>> {
-        let source = self.world.source(file).ok();
-        let mut spans = FxHashMap::default();
-        let runs = (!bytes.is_empty()).then(|| runs_with(&self.output, |parent: &Option<Arc<Clip<'_>>>, group, transform| {
-            group.clip.as_ref().map_or_else(|| parent.clone(), |curve| Some(Arc::new(Clip { parent: parent.clone(), curve, transform })))
-        }));
-        let overlaps = move |range: &Range<usize>| range.start.max(bytes.start) < range.end.min(bytes.end);
+    pub fn intersect(&self, page: NonZero<usize>, area: Rect) -> impl ExactSizeIterator<Item = &Cluster<'document>> {
+        let area = Rect::new(area.min.min(area.max), area.min.max(area.max));
+        self.pages.get(&page).filter(|_| area.min.x < area.max.x && area.min.y < area.max.y).into_iter()
+            .flat_map(|index| index.locate_in_envelope_intersecting(AABB::from_corners(coordinates(area.min), coordinates(area.max))))
+            .map(|entry| entry.data).filter(|&index| self.clusters[index].intersects(area))
+            .sorted_unstable().map(|index| &self.clusters[index])
+    }
 
-        runs.into_iter().flatten().flat_map(|(run, clip)| {
-            run.text.glyphs.chunk_by(|left, right| left.span == right.span && left.range == right.range).scan(Point::zero(), move |pen, glyphs| {
-                let start = *pen;
-                *pen = glyphs.iter().map(|glyph| advance(run.text, glyph)).fold(start, core::ops::Add::add);
-                Some((run, clip.clone(), glyphs, start, *pen))
+    pub fn search<'index>(&'index self, literal: &str) -> impl Iterator<Item = TextMatch<'index, 'document>> {
+        (!literal.is_empty()).then_some(self.segments.as_slice()).into_iter().flatten().flat_map(move |segment| {
+            segment.text.match_indices(literal).filter_map(move |(start, text)| {
+                let end = start + text.len();
+                let first = segment.clusters.partition_point(|(range, _)| range.end <= start);
+                let last = first + segment.clusters[first..].partition_point(|(range, _)| range.start < end);
+                (first < last).then(|| TextMatch { text, indices: &segment.clusters[first..last], clusters: &self.clusters })
             })
-        }).filter_map(move |(run, clip, glyphs, start, end)| {
-            let glyph = glyphs.first()?;
-            let (span, offset) = glyph.span;
-            (span.id() == Some(file)).then_some(())?;
-            let (node, literal) = spans.entry(span).or_insert_with(|| match span.get() {
-                SpanKind::Detached => None,
-                SpanKind::Number { .. } => source.as_ref()?.find(span).map(|node| {
-                    let range = node.range();
-                    let literal = matches!(node.kind(), SyntaxKind::Text | SyntaxKind::MathText)
-                        || (node.kind() == SyntaxKind::Space && range.len() == 1);
-                    (range, literal)
-                }),
-                SpanKind::Range { range, .. } => Some((range, false)),
-            }).as_ref()?;
-            overlaps(node).then_some(())?;
-            let matched = (*literal && node.len() <= usize::from(u16::MAX)).then(|| {
-                let rendered = run.text.text.get(glyph.range())?;
-                let start = node.start + usize::from(offset);
-                let range = start..start + rendered.len();
-                (range.end <= node.end && !rendered.is_empty() && source.as_ref()?.text().get(range.clone()) == Some(rendered)).then_some(range)
-            }).flatten();
-            let range = matched.as_ref().unwrap_or(node);
-            overlaps(range).then_some(())?;
-            Some(Selection { page: run.page, span, bytes: range.clone(), exact: matched.is_some(), quad: quad(run, glyphs, start, end)?, clip })
         })
     }
 }
 
-// --- [GEOMETRY] ------------------------------------------------------------------------
+impl<'document> Cluster<'document> {
+    pub fn clips(&self) -> impl Iterator<Item = (Transform, &'document Curve)> + '_ {
+        self.clip.as_deref().into_iter().flat_map(Clip::ancestors).map(|clip| (clip.transform, clip.curve))
+    }
 
-fn advance(text: &TextItem, glyph: &Glyph) -> Point { Point::new(glyph.x_advance.at(text.size), -glyph.y_advance.at(text.size)) }
+    fn contains(&self, point: Point) -> bool {
+        let needle = kurbo_point(point);
+        let [a, b, c, d] = self.quad.map(kurbo_point);
+        let sides = [(a, b), (b, c), (c, d), (d, a)].map(|(from, to)| (to - from).cross(needle - from));
+        (sides.iter().all(|&side| side >= 0.0) || sides.iter().all(|&side| side <= 0.0))
+            && self.clip.as_deref().into_iter().flat_map(Clip::ancestors).all(|clip| clip.path.contains(needle))
+    }
 
-fn quad(run: Run<'_>, glyphs: &[Glyph], start: Point, end: Point) -> Option<[Point; 4]> {
-    let text = run.text;
-    let metrics = text.font.metrics();
-    let cell = Rect::new(start.min(end) - Point::with_y(metrics.ascender.at(text.size)), start.max(end) - Point::with_y(metrics.descender.at(text.size)));
-    let (bounds, _) = glyphs.iter().fold((cell, start), |(bounds, pen), glyph| {
-        let origin = pen + Point::new(glyph.x_offset.at(text.size), -glyph.y_offset.at(text.size));
-        let bounds = ink(text, glyph.id).map_or(bounds, |ink| Rect::new(bounds.min.min(origin + ink.min), bounds.max.max(origin + ink.max)));
-        (bounds, pen + advance(text, glyph))
-    });
-    let Rect { min, max } = bounds;
-    let Transform { sx, sy, kx, ky, .. } = run.transform;
-    (min.x < max.x && min.y < max.y && sx * sy != kx * ky)
-        .then(|| [min, Point::new(max.x, min.y), max, Point::new(min.x, max.y)].map(|point| point.transform(run.transform)))
+    fn intersects(&self, area: Rect) -> bool {
+        intersect(self.bounds, area).is_some_and(|overlap| {
+            overlap == self.bounds || {
+                let area = corners(overlap).map(coordinates);
+                match &self.visible {
+                    Some(visible) => !area.overlay_as::<i64>(visible, OverlayRule::Intersect, FillRule::NonZero).is_empty(),
+                    None => !area.overlay_as::<i64>(&self.quad.map(coordinates), OverlayRule::Intersect, FillRule::NonZero).is_empty(),
+                }
+            }
+        })
+    }
 }
 
-fn ink(text: &TextItem, glyph: u16) -> Option<Rect> {
-    let id = GlyphId(glyph);
-    should_outline(&text.font, id).then_some(id).map_or_else(
-        || glyph_frame(&text.font, glyph).map(|frame| {
-            let scale = text.size / frame.upem;
-            let (origin, bounds) = match frame.item {
-                GlyphFrameItem::Tofu(origin, shape) => (origin, shape.bbox(true)),
-                GlyphFrameItem::Image(origin, _, size) => (origin, Rect::from_pos_size(Point::zero(), size)),
-            };
-            Rect::new((origin + bounds.min) * scale, (origin + bounds.max) * scale)
-        }),
-        |id| text.font.ttf().glyph_bounding_box(id).map(|bounds| {
-            let scale = |units| text.font.to_em(units).at(text.size);
-            Rect::new(Point::new(scale(bounds.x_min), -scale(bounds.y_max)), Point::new(scale(bounds.x_max), -scale(bounds.y_min)))
-        }),
-    )
+impl<'index, 'document> TextMatch<'index, 'document> {
+    pub fn clusters(&self) -> impl ExactSizeIterator<Item = &'index Cluster<'document>> {
+        self.indices.iter().map(|&(_, index)| &self.clusters[index])
+    }
+}
+
+// --- [PROJECTION] ----------------------------------------------------------------------
+
+impl Document<PagedDocument> {
+    #[must_use]
+    pub fn text_index(&self) -> TextIndex<'_> {
+        let mut clusters = Vec::new();
+        let mut pieces = Vec::new();
+        let mut attribution = Attribution { world: &self.world, sources: FxHashMap::default(), spans: FxHashMap::default() };
+        let passages = runs_with(&self.output, Clip::descend).map(|(run, clip)| {
+            let direction = direction(run);
+            let metrics = run.text.font.metrics();
+            let [ascender, descender] = [metrics.ascender, metrics.descender].map(|height| Point::with_y(height.at(run.text.size)));
+            let groups = run.text.glyphs.chunk_by(|left, right| left.span == right.span && left.range == right.range);
+            let start = pieces.len();
+            pieces.extend(groups.scan(Point::zero(), |pen, glyphs| {
+                let glyph = &glyphs[0];
+                let text = run.text.text.get(glyph.range()).unwrap_or_default();
+                let start = *pen;
+                let ink = glyphs.iter().filter_map(|glyph| {
+                    let (next, ink) = glyph_bounds(run.text, glyph, *pen);
+                    *pen = next;
+                    ink
+                }).reduce(union);
+                let cell = Rect::new(start.min(*pen) - ascender, start.max(*pen) - descender);
+                let rect = ink.map_or(cell, |ink| union(cell, ink));
+                let index = Coverage::project(run.transform, clip.as_deref(), rect).map(|coverage| {
+                    let source = attribution.resolve(glyph, text);
+                    let index = clusters.len();
+                    clusters.push(Cluster {
+                        page: run.page, text, direction, source, quad: coverage.quad,
+                        bounds: coverage.bounds(), clip: clip.clone(), visible: coverage.visible,
+                    });
+                    index
+                });
+                let text = text.trim_matches(is_default_ignorable);
+                Some(((index.is_some() || text.trim().is_empty()).then_some(text), index))
+            }));
+            let range = start..pieces.len();
+            match direction {
+                Dir::RTL => pieces[range.clone()].reverse(),
+                _ => {}
+            }
+            Passage { run, direction, pieces: range }
+        }).collect_vec();
+        let segments = passages.chunk_by(|left, right| continues(left.run, right.run)).flat_map(|sequence| {
+            sequence.chunk_by(fallback_right_to_left).flat_map(|group| {
+                group.iter().rev().flat_map(|passage| pieces[passage.pieces.clone()].iter().copied())
+            }).chunk_by(|(text, _)| text.is_some()).into_iter().filter_map(|(visible, group)| {
+                visible.then(|| {
+                    let mut segment = TextSegment::default();
+                    group.filter_map(|(text, index)| Some((text?, index))).for_each(|(text, index)| {
+                        let start = segment.text.len();
+                        segment.text.push_str(text);
+                        segment.clusters.extend(index.filter(|_| !text.is_empty()).map(|index| (start..segment.text.len(), index)));
+                    });
+                    segment
+                })
+            }).collect_vec()
+        }).filter(|segment| !segment.clusters.is_empty()).collect();
+
+        let pages = clusters.iter().enumerate().map(|(index, cluster)| {
+            (cluster.page, GeomWithData::new(Rectangle::from_corners(coordinates(cluster.bounds.min), coordinates(cluster.bounds.max)), index))
+        }).into_group_map().into_iter().map(|(page, entries)| (page, RTree::bulk_load(entries))).collect();
+        let sources = clusters.iter().enumerate().filter_map(|(index, cluster)| {
+            let source = cluster.source.as_ref()?;
+            let (start, end) = (i64::try_from(source.bytes.start).ok()?, i64::try_from(source.bytes.end).ok()?);
+            let file = source.span.id()?;
+            (start < end).then(|| (file, GeomWithData::new([start, end], index)))
+        }).into_group_map().into_iter().map(|(file, entries)| (file, RTree::bulk_load(entries))).collect();
+        TextIndex { clusters, pages, sources, segments }
+    }
+}
+
+impl Attribution<'_> {
+    fn resolve(&mut self, glyph: &Glyph, rendered: &str) -> Option<SourceRange> {
+        let (span, offset) = glyph.span;
+        let id = span.id()?;
+        let source = self.sources.entry(id).or_insert_with(|| self.world.source(id).ok());
+        let (node, literal) = self.spans.entry(span).or_insert_with(|| match span.get() {
+            SpanKind::Detached => None,
+            SpanKind::Range { range, .. } => Some((range, false)),
+            SpanKind::Number { .. } => source.as_ref()?.find(span).map(|node| {
+                let range = node.range();
+                let literal = matches!(node.kind(), SyntaxKind::Text | SyntaxKind::MathText) || (node.kind() == SyntaxKind::Space && range.len() == 1);
+                (range, literal)
+            }),
+        }).as_ref()?;
+        let exact = (*literal && node.len() <= usize::from(u16::MAX) && !rendered.is_empty()).then(|| {
+            let start = node.start + usize::from(offset);
+            let range = start..start + rendered.len();
+            (range.end <= node.end && source.as_ref()?.text().get(range.clone()) == Some(rendered)).then_some(range)
+        }).flatten();
+        Some(SourceRange { span, exact: exact.is_some(), bytes: exact.unwrap_or_else(|| node.clone()) })
+    }
+}
+
+// --- [READING ORDER] -------------------------------------------------------------------
+
+fn direction(run: Run<'_>) -> Dir {
+    match run.text.glyphs.first().zip(run.text.glyphs.last()).map(|(first, last)| first.range.start.cmp(&last.range.start)) {
+        Some(Ordering::Less) => Dir::LTR,
+        Some(Ordering::Greater) => Dir::RTL,
+        _ => run.text.text.chars().find_map(|character| match bidi_class(character) {
+            BidiClass::L | BidiClass::EN | BidiClass::AN => Some(Dir::LTR),
+            BidiClass::R | BidiClass::AL => Some(Dir::RTL),
+            _ => None,
+        }).unwrap_or_else(|| run.text.lang.dir()),
+    }
+}
+
+fn continues(previous: Run<'_>, next: Run<'_>) -> bool {
+    let first = previous.transform;
+    let next_transform = next.transform;
+    (previous.page == next.page && (first.sx, first.sy, first.kx, first.ky) == (next_transform.sx, next_transform.sy, next_transform.kx, next_transform.ky))
+        .then(|| first.invert()).flatten().is_some_and(|inverse| {
+            let origin = Point::zero().transform_inf(next_transform).transform_inf(inverse);
+            let end = origin.x + next.text.width();
+            let width = previous.text.width();
+            let size = previous.text.size.min(next.text.size);
+            let adjacent = width.approx_eq(origin.x) || end.approx_eq(Abs::zero());
+            let baseline = origin.y.abs() <= size / 2.0;
+            let next_line = origin.y > size / 2.0 && origin.y <= previous.text.size + next.text.size;
+            let wraps = previous.text.text.ends_with(char::is_whitespace) || previous.text.text.ends_with('\u{ad}');
+            (adjacent && baseline) || (wraps && next_line && origin.x < width && end > Abs::zero())
+        })
+}
+
+fn fallback_right_to_left(left: &Passage<'_>, right: &Passage<'_>) -> bool {
+    left.direction == Dir::RTL && right.direction == Dir::RTL
+        && left.run.text.glyphs.last().zip(right.run.text.glyphs.first()).is_some_and(|(left, right)| {
+            left.span.0 == right.span.0 && left.span.0.id().is_some() && left.span.1 > right.span.1
+        })
 }

@@ -27,7 +27,6 @@ typedef struct ROLE(substance, 0.2F) material_painted_metal {
 #include "graphics/materials/coatings/films.h"
 #include "graphics/materials/composition.h"
 #include "graphics/materials/weathering/growth.h"
-#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/dual.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

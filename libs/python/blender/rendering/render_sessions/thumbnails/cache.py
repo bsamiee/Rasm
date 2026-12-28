@@ -9,10 +9,10 @@ import bpy
 from expression import Error, Ok, Option, Some
 from expression.extra.result import catch
 import msgspec
-from rasm.editors.resources.textures import Textures
 
 from rasm.addons.registration.resources import Resource
 from rasm.datablocks.ids.references import IdReference
+from rasm.editors.drawing.textures import TextureCache
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.files import remove_file
 from rasm.records.hashes import ContentHash
@@ -43,7 +43,7 @@ class ThumbnailCache:
     def __init__(self, folder: Path) -> None:
         """Starts with the files an earlier session left in the folder."""
         self.folder = folder
-        self.textures: Textures[Option[float]] = Textures()
+        self.textures: TextureCache[Option[float]] = TextureCache()
         self.cells: dict[Editor, tuple[Cell, ...]] = {}
         self.contents: dict[PreviewTarget, tuple[int, Hashable]] = {}
         self.environments: dict[IdReference[bpy.types.Image], Option[ContentHash]] = {}

@@ -71,16 +71,17 @@ auto finishes(float roughness) -> std::vector<Finish> {
         {.name = "hazy metal",
             .surface = rough([](metal_surface_properties& at) static {
                 at.conductor.w = 1;
-                at.haze = 0.5F;
-                at.haze_spread = 0.4F;
+                at.haze.w = 0.5F;
+                at.haze_roughness = std::lerp(at.roughness, 1.0F, 0.4F);
             }),
             .tolerance = 0.03},
         {.name = "crossed metal",
             .surface = rough([](metal_surface_properties& at) static {
                 at.conductor.w = 1;
                 at.anisotropy.x = 0.9F;
-                at.haze = 0.5F;
-                at.haze_crossing = 1;
+                at.haze.w = 0.5F;
+                at.haze_roughness = at.roughness;
+                at.haze_anisotropy = -at.anisotropy;
             }),
             .tolerance = 0.1},
         {.name = "returning metal",
@@ -193,8 +194,9 @@ auto stacks(std::mt19937& engine, std::size_t count) -> std::vector<metal_surfac
             at.diffuse_roughness = draw();
             at.ior = between(1, 2.5F);
             at.anisotropy = {between(-0.6F, 0.6F), between(-0.6F, 0.6F)};
-            at.haze = draw();
-            at.haze_spread = draw();
+            at.haze.w = draw();
+            at.haze_roughness = std::lerp(at.roughness, 1.0F, draw());
+            at.haze_anisotropy = at.anisotropy;
             at.retroreflection = draw();
             at.subsurface = {draw(), draw(), draw(), draw()};
             at.coat = {draw(), draw(), draw(), draw()};

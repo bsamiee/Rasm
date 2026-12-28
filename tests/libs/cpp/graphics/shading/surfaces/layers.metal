@@ -2,6 +2,7 @@
 
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/surfaces/fiber.h"
 #include "graphics/shading/surfaces/layers.h"
@@ -37,7 +38,7 @@ static inline auto draws(const uint lane, const uint path) -> float3 { return un
         return float4(sampled.throughput, float(sampled.density > 0.0F));
     };
     const auto brute = [&](const float3 random) {
-        const shading::Scattered scattered = evaluate(shading::cone_offset(metal::float3x3(1.0F), 2.0F * random.y, random.x));
+        const shading::Scattered scattered = evaluate(shading::cap_direction(bearing(math_tau * random.x), 2.0F * random.y));
         return float4(scattered.value, scattered.density);
     };
     const float4 sum = fold(Steps<paths_per_thread>(), float4(0.0F), [&](const uint path, const float4 held) {
@@ -84,7 +85,7 @@ static inline auto draws(const uint lane, const uint path) -> float3 { return un
     const auto response = shading::Fiber{fibers[item], float3(0.0F), axis, normal}({.view = along * axis + metal::sqrt(1.0F - along * along) * forward});
     const float2 sum = fold(Steps<paths_per_thread>(), float2(0.0F), [&](const uint path, const float2 held) {
         const float2 random = draws(index, path).xy;
-        const shading::Scattered scattered = response.evaluate(shading::cone_offset(metal::float3x3(1.0F), 2.0F * random.y, random.x));
+        const shading::Scattered scattered = response.evaluate(shading::cap_direction(bearing(math_tau * random.x), 2.0F * random.y));
         return held + float2(scattered.value.x, scattered.density);
     });
     output[index] = packed_float2(sum * (4.0F * M_PI_F / float(paths_per_thread)));

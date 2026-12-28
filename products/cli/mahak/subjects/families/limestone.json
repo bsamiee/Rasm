@@ -133,7 +133,7 @@
                 },
                 "margin": { "width": 0.025, "depth": 0.006, "shoulder": 0.012, "marks": { "pitch": [0.0025, 0], "depth": -0.0004, "rounding": 0.3 } }
             },
-            { "stage": "material_pointing", "base": "lime", "mortar": { "color": [0.4, 0.31, 0.21] }, "joint": { "recess": 0.002 }, "smear": 0.25, "reach": 0.03 },
+            { "stage": "material_pointing", "base": "lime", "mortar": { "body": { "color": [0.4, 0.31, 0.21] } }, "joint": { "recess": 0.002 }, "smear": 0.25, "reach": 0.03 },
             { "stage": "material_growth", "base": "soot", "fronts": { "preference": { "facing": [0, 1.5, 0.3] } }, "age": 14 }
         ]
     }

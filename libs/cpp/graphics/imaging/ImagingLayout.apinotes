@@ -2,24 +2,36 @@
 Name: ImagingLayout
 Tags:
     - { Name: Print_limit, EnumKind: CFClosedEnum }
+    - { Name: Imaging_blur_edge, EnumKind: CFClosedEnum }
+    - { Name: Imaging_blur_opening, EnumKind: CFClosedEnum }
+    - { Name: Imaging_blur_role, EnumKind: CFClosedEnum }
+    - { Name: Imaging_blur_edge, EnumKind: CFClosedEnum }
+    - { Name: Imaging_blur_opening, EnumKind: CFClosedEnum }
+    - { Name: Imaging_blur_role, EnumKind: CFClosedEnum }
     - { Name: Diffusion_tile, EnumKind: CFClosedEnum }
     - { Name: Screen_tile, EnumKind: CFClosedEnum }
     - { Name: Mark_outline, EnumKind: CFClosedEnum }
     - { Name: Screen_layout, EnumKind: CFClosedEnum }
     - { Name: Separation_table, EnumKind: CFClosedEnum }
     - { Name: Ink_table, EnumKind: CFClosedEnum }
+    - { Name: Plate_limit, EnumKind: CFClosedEnum }
+    - { Name: Plate_source, EnumKind: CFClosedEnum }
     - { Name: Paper_limit, EnumKind: CFClosedEnum }
-    - { Name: Level_channel_code, EnumKind: CFClosedEnum }
-    - { Name: Geometry_key_code, EnumKind: CFClosedEnum }
+    - { Name: Selection_measure, EnumKind: CFClosedEnum }
+    - { Name: Selection_answer, EnumKind: CFClosedEnum }
+    - { Name: Selection_join, EnumKind: CFClosedEnum }
+    - { Name: Selection_place, EnumKind: CFClosedEnum }
+    - { Name: Selection_limit, EnumKind: CFClosedEnum }
     - { Name: Sort_metric, EnumKind: CFClosedEnum }
     - { Name: Span_place, EnumKind: CFClosedEnum }
     - { Name: Reduction, EnumKind: CFClosedEnum }
+    - { Name: Measured_quantity, EnumKind: CFClosedEnum }
+    - { Name: Measured_band, EnumKind: CFClosedEnum }
+    - { Name: Measured_column, EnumKind: CFClosedEnum }
     - { Name: Pyramid_reduction, EnumKind: CFClosedEnum }
     - { Name: Pyramid_reading, EnumKind: CFClosedEnum }
     - { Name: Channel_source_code, EnumKind: CFClosedEnum }
-    - { Name: Composited_limit, EnumKind: CFClosedEnum }
-    - { Name: Mask_operation_code, EnumKind: CFClosedEnum }
-    - { Name: Mask_key_code, EnumKind: CFClosedEnum }
+    - { Name: Layer_limit, EnumKind: CFClosedEnum }
     - { Name: Color_program_limit, EnumKind: CFClosedEnum }
     - { Name: Grading_limit, EnumKind: CFClosedEnum }
     - { Name: Grading_style_code, EnumKind: CFClosedEnum }
@@ -36,13 +48,17 @@ Tags:
     - { Name: film_stock_code, EnumKind: CFClosedEnum }
     - { Name: film_stage_code, EnumKind: CFClosedEnum }
     - { Name: film_spread_code, EnumKind: CFClosedEnum }
+    - { Name: film_image_code, EnumKind: CFClosedEnum }
+    - { Name: film_light_code, EnumKind: CFClosedEnum }
+    - { Name: film_evidence_code, EnumKind: CFClosedEnum }
     - { Name: Film_damage_limit, EnumKind: CFClosedEnum }
     - { Name: film_mark_code, EnumKind: CFClosedEnum }
     - { Name: film_place_code, EnumKind: CFClosedEnum }
     - { Name: Glitch_limit, EnumKind: CFClosedEnum }
-    - { Name: Engraved_lines, SwiftConformsTo: Swift.Equatable }
+    - { Name: Hatch_layer, SwiftConformsTo: Swift.Equatable }
     - { Name: Codec_limit, EnumKind: CFClosedEnum }
     - { Name: Codec_unknown_motion, EnumKind: CFClosedEnum }
+    - { Name: Imaging_flow_role, EnumKind: CFClosedEnum }
     - { Name: Jpeg_limit, EnumKind: CFClosedEnum }
     - { Name: Jpeg_color_code, EnumKind: CFClosedEnum }
     - { Name: Video_color_system, EnumKind: CFClosedEnum }
@@ -67,6 +83,8 @@ Enumerators:
     - { Name: sky_profile_threads, SwiftName: Sky_profile.threadCount }
     - { Name: sky_coarse_stride, SwiftName: Sky_profile.coarseStride }
     - { Name: sort_row_texels, SwiftName: Spans_parameters.rowLimit }
+    - { Name: sort_view_run, SwiftName: Spans_parameters.viewRun }
+    - { Name: sort_walk_taps, SwiftName: Spans_parameters.walkTaps }
     - { Name: radix_digits, SwiftName: Radix_pass.digits }
     - { Name: radix_threads, SwiftName: Radix_pass.threads }
     - { Name: radix_block, SwiftName: Radix_pass.block }
@@ -89,6 +107,8 @@ Enumerators:
     - { Name: fourier_samples_per_lane, SwiftName: Fourier_tiles.samplesPerLane }
     - { Name: fourier_lines_per_group, SwiftName: Fourier_tiles.linesPerGroup }
     - { Name: convolution_tap_limit, SwiftName: Convolution.tapLimit }
+    - { Name: imaging_blur_most_reads, SwiftName: Imaging_blur_frame.mostReads }
+    - { Name: imaging_blur_most_reads, SwiftName: Imaging_blur_frame.mostReads }
     - { Name: warp_sample_limit, SwiftName: Warped_parameters.sampleLimit }
     - { Name: warp_map_limit, SwiftName: Warped_parameters.mapLimit }
     - { Name: warp_axis_limit, SwiftName: Warped_parameters.axisLimit }
@@ -100,6 +120,7 @@ Enumerators:
     - { Name: film_stock_code_vision3_250d, SwiftName: vision3Daylight250 }
     - { Name: film_stock_code_ektachrome_100d, SwiftName: ektachrome100 }
 Globals:
+    - { Name: imaging_flow_footage, SwiftName: Imaging_flow.footage }
     - { Name: codec_motion_blocks, SwiftName: Codec_motion.blocks }
     - { Name: codec_motion_macroblocks, SwiftName: Codec_motion.macroblocks }
     - { Name: codec_prediction_stream, SwiftName: Codec_prediction.stream }
@@ -108,8 +129,10 @@ Globals:
     - { Name: codec_prediction_datamosh, SwiftName: Codec_prediction.datamosh }
     - { Name: codec_prediction_datamosh_arriving, SwiftName: Codec_prediction.datamoshArriving }
     - { Name: codec_prediction_datamosh_bloom, SwiftName: Codec_prediction.datamoshBloom }
-    - { Name: engraved_lines_first, SwiftName: Engraved_lines.first }
-    - { Name: engraved_lines_crossing, SwiftName: Engraved_lines.crossing }
+    - { Name: hatch_layer_engraved, SwiftName: Hatch_layer.engraved }
+    - { Name: hatch_layer_engraved_crossing, SwiftName: Hatch_layer.engravedCrossing }
+    - { Name: hatch_layer_pen, SwiftName: Hatch_layer.pen }
+    - { Name: hatch_layer_dotted, SwiftName: Hatch_layer.dotted }
     - { Name: film_gauge_super35, SwiftName: Film_gauge.super35 }
     - { Name: film_gauge_academy35, SwiftName: Film_gauge.academy35 }
     - { Name: film_gauge_vistavision, SwiftName: Film_gauge.vistaVision }
@@ -144,6 +167,12 @@ Globals:
     - { Name: ink_thermal_black, SwiftName: Print_ink.thermalBlack }
     - { Name: ink_toner_black, SwiftName: Print_ink.tonerBlack }
     - { Name: ink_ribbon_black, SwiftName: Print_ink.ribbonBlack }
+    - { Name: ink_opaque_white, SwiftName: Print_ink.opaqueWhite }
+    - { Name: ink_clear_varnish, SwiftName: Print_ink.clearVarnish }
+    - { Name: ink_gold_foil, SwiftName: Print_ink.goldFoil }
+    - { Name: ink_silver_foil, SwiftName: Print_ink.silverFoil }
+    - { Name: ink_metallic_gold, SwiftName: Print_ink.metallicGold }
+    - { Name: ink_pearl_white, SwiftName: Print_ink.pearlWhite }
     - { Name: screen_lattice_square, SwiftName: Screen_lattice.square }
     - { Name: screen_lattice_hexagonal, SwiftName: Screen_lattice.hexagonal }
     - { Name: screen_lattice_matrix, SwiftName: Screen_lattice.matrix }
@@ -173,17 +202,44 @@ Globals:
     - { Name: ink_offset_magenta, SwiftName: Print_ink.offsetMagenta }
     - { Name: ink_offset_yellow, SwiftName: Print_ink.offsetYellow }
     - { Name: print_process_offset, SwiftName: Print_process.offset }
+    - { Name: print_plates_offset, SwiftName: Print_plate.offset }
+    - { Name: print_press_offset, SwiftName: Print_press.offset }
     - { Name: print_process_newsprint, SwiftName: Print_process.newsprint }
+    - { Name: print_plates_newsprint, SwiftName: Print_plate.newsprint }
+    - { Name: print_press_newsprint, SwiftName: Print_press.newsprint }
     - { Name: print_process_risograph, SwiftName: Print_process.risograph }
+    - { Name: print_plates_risograph, SwiftName: Print_plate.risograph }
+    - { Name: print_press_risograph, SwiftName: Print_press.risograph }
     - { Name: print_process_screen_print, SwiftName: Print_process.screenPrint }
+    - { Name: print_plates_screen_print, SwiftName: Print_plate.screenPrint }
+    - { Name: print_press_screen_print, SwiftName: Print_press.screenPrint }
     - { Name: print_process_letterpress, SwiftName: Print_process.letterpress }
+    - { Name: print_plates_letterpress, SwiftName: Print_plate.letterpress }
+    - { Name: print_press_letterpress, SwiftName: Print_press.letterpress }
     - { Name: print_process_engraving, SwiftName: Print_process.engraving }
+    - { Name: print_plates_engraving, SwiftName: Print_plate.engraving }
+    - { Name: print_press_engraving, SwiftName: Print_press.engraving }
     - { Name: print_process_mezzotint, SwiftName: Print_process.mezzotint }
+    - { Name: print_plates_mezzotint, SwiftName: Print_plate.mezzotint }
+    - { Name: print_press_mezzotint, SwiftName: Print_press.mezzotint }
     - { Name: print_process_linocut, SwiftName: Print_process.linocut }
+    - { Name: print_plates_linocut, SwiftName: Print_plate.linocut }
+    - { Name: print_press_linocut, SwiftName: Print_press.linocut }
     - { Name: print_process_woodblock, SwiftName: Print_process.woodblock }
+    - { Name: print_plates_woodblock, SwiftName: Print_plate.woodblock }
+    - { Name: print_press_woodblock, SwiftName: Print_press.woodblock }
     - { Name: print_process_thermal, SwiftName: Print_process.thermal }
+    - { Name: print_plates_thermal, SwiftName: Print_plate.thermal }
+    - { Name: print_press_thermal, SwiftName: Print_press.thermal }
     - { Name: print_process_photocopy, SwiftName: Print_process.photocopy }
+    - { Name: print_plates_photocopy, SwiftName: Print_plate.photocopy }
+    - { Name: print_press_photocopy, SwiftName: Print_press.photocopy }
     - { Name: print_process_dot_matrix, SwiftName: Print_process.dotMatrix }
+    - { Name: print_plates_dot_matrix, SwiftName: Print_plate.dotMatrix }
+    - { Name: print_press_dot_matrix, SwiftName: Print_press.dotMatrix }
+    - { Name: print_process_screen_print_on_dark, SwiftName: Print_process.screenPrintOnDark }
+    - { Name: print_plates_screen_print_on_dark, SwiftName: Print_plate.screenPrintOnDark }
+    - { Name: plate_marks_sheetfed, SwiftName: Plate_marks.sheetfed }
     - { Name: paper_sheet_flat, SwiftName: Paper_sheet.flat }
     - { Name: paper_sheet_folded, SwiftName: Paper_sheet.folded }
     - { Name: paper_sheet_crumpled, SwiftName: Paper_sheet.crumpled }

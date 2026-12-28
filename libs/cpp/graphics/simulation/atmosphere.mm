@@ -19,20 +19,18 @@
 
 namespace {
 
+using data::outcomes::each;
 using graphics::scheduling::buffer;
 using graphics::scheduling::bytes;
-using graphics::scheduling::each;
 using graphics::scheduling::Failure;
 using graphics::scheduling::filled;
 using graphics::scheduling::Pass;
 using graphics::scheduling::Range;
+using graphics::scheduling::reported;
 using graphics::scheduling::Shape;
-using graphics::scheduling::target_of;
 using graphics::scheduling::texture;
 using graphics::scheduling::viewed;
-using graphics::simulation::borrowed;
 using graphics::simulation::extent;
-using graphics::simulation::reported;
 using graphics::simulation::valid;
 using graphics::simulation::volume;
 using graphics::simulation::within;
@@ -93,7 +91,7 @@ auto solar_disc(const atmosphere_scene& scene) -> shader_clear_sky {
     };
 }
 
-auto render_atmosphere(const simulation_library& library, const atmosphere_scene& scene, const Atmosphere_textures& wanted) -> std::expected<void, Failure> {
+auto render_atmosphere(const simulation_library& library, const atmosphere_scene& scene, const Atmosphere_textures& wanted, scheduling_pace pace) -> std::expected<void, Failure> {
     const auto& air = scene.air;
     const auto& clouds = scene.clouds;
     const auto& view = scene.view;
@@ -147,7 +145,7 @@ auto render_atmosphere(const simulation_library& library, const atmosphere_scene
                 .weight = samples
             }
         };
-        auto schedule = library.schedule();
+        auto schedule = library.schedule(pace);
         return schedule.finish(schedule.run(passes));
     });
 }
@@ -171,7 +169,8 @@ auto fog_light_sources(const Volume_layer& layer) -> std::vector<Volume_light> {
     return lights;
 }
 
-auto render_fog(const simulation_library& library, const atmosphere_fog& fog, std::span<const metal_local_light> lamps, const Fog_textures& held) -> std::expected<void, Failure> {
+auto render_fog(const simulation_library& library, const atmosphere_fog& fog, std::span<const metal_local_light> lamps, const Fog_textures& held, scheduling_pace pace)
+    -> std::expected<void, Failure> {
     const auto device = library.device();
     const bool precompute_shadows = fog.cells > 0U;
     const bool textured = fog.layer.density.variation != 0.0F;
@@ -228,7 +227,7 @@ auto render_fog(const simulation_library& library, const atmosphere_fog& fog, st
                 .weight = static_cast<double>(layer_parameters.march.samples) * (1.0 + (stored ? 0.0 : 2.0 * shadows))
             };
         }));
-        auto schedule = library.schedule();
+        auto schedule = library.schedule(pace);
         return schedule.finish(schedule.run(passes));
     };
     return allocate_textures(device, wanted).and_then([&](const auto& made) { return buffer(device, lit).and_then([&](id<MTLBuffer> lights) { return encoded(made, lights); }); });
@@ -238,18 +237,18 @@ auto render_fog(const simulation_library& library, const atmosphere_fog& fog, st
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-auto simulation_atmosphere_draw(simulation_library* library, const simulation_atmosphere* atmosphere, const simulation_error** error) noexcept -> simulation_status {
-    return reported(target_of(error), [&] {
+auto simulation_atmosphere_draw(simulation_library* library, const simulation_atmosphere* atmosphere, scheduling_pace pace, void** error) noexcept -> scheduling_status {
+    return reported(error, [&] {
         const auto& scene = atmosphere->scene;
         const auto& lens = scene.view.camera.lens;
         const Atmosphere_textures wanted{
-            .sky = borrowed<>(atmosphere->sky),
-            .clouds = borrowed<>(atmosphere->clouds),
-            .radiance = borrowed<>(atmosphere->radiance),
-            .transmission = borrowed<>(atmosphere->transmission),
-            .sunlight = borrowed<>(atmosphere->sunlight),
-            .panorama = borrowed<>(atmosphere->panorama),
-            .depth = borrowed<>(atmosphere->depth)
+            .sky = atmosphere->sky,
+            .clouds = atmosphere->clouds,
+            .radiance = atmosphere->radiance,
+            .transmission = atmosphere->transmission,
+            .sunlight = atmosphere->sunlight,
+            .panorama = atmosphere->panorama,
+            .depth = atmosphere->depth
         };
         const auto fits = [&](id<MTLTexture> _Nullable held) { return held == nil || (held.width == lens.width && held.height == lens.height && held.textureType == MTLTextureType2D); };
         return valid({
@@ -264,21 +263,15 @@ auto simulation_atmosphere_draw(simulation_library* library, const simulation_at
                          {.holds = scene.cloudy == 0U || (within(scene.clouds.shadow_steps, cloud_most_shadow_steps) && within(scene.clouds.near_steps, cloud_most_near_steps)),
                              .reason = std::format("clouds take 1 to {} steps toward a light and 1 to {} near ones", +cloud_most_shadow_steps, +cloud_most_near_steps)},
                      })
-            .and_then([&] { return render_atmosphere(*library, scene, wanted); });
+            .and_then([&] { return render_atmosphere(*library, scene, wanted, pace); });
     });
 }
 
-auto simulation_fog_draw(simulation_library* library, const simulation_fog* fog, const simulation_error** error) noexcept -> simulation_status {
-    return reported(target_of(error), [&] {
+auto simulation_fog_draw(simulation_library* library, const simulation_fog* fog, scheduling_pace pace, void** error) noexcept -> scheduling_status {
+    return reported(error, [&] {
         const auto& layer = fog->fog.layer;
         const auto& lens = layer.view.camera.lens;
-        const Fog_textures held{
-            .density = borrowed<>(fog->density),
-            .depth = borrowed<>(fog->depth),
-            .sunward = borrowed<>(fog->sunward),
-            .radiance = borrowed<>(fog->radiance),
-            .transmission = borrowed<>(fog->transmission)
-        };
+        const Fog_textures held{.density = fog->density, .depth = fog->depth, .sunward = fog->sunward, .radiance = fog->radiance, .transmission = fog->transmission};
         const auto fits = [&](id<MTLTexture> _Nullable picture) { return picture == nil || (picture.width == lens.width && picture.height == lens.height && picture.textureType == MTLTextureType2D); };
         const auto& [lower, upper] = std::tie(layer.density.lower, layer.density.upper);
         return valid({
@@ -294,6 +287,6 @@ auto simulation_fog_draw(simulation_library* library, const simulation_fog* fog,
                              .reason = std::format("a ray takes 1 to {} samples and at most {} octaves", +metal_march_most_samples, +metal_march_most_octaves)},
                          {.holds = within(layer.shadow_samples, volume_most_shadow_samples), .reason = std::format("a shadow takes 1 to {} samples", +volume_most_shadow_samples)},
                      })
-            .and_then([&] { return render_fog(*library, fog->fog, viewed(fog->lamps, fog->lamp_count), held); });
+            .and_then([&] { return render_fog(*library, fog->fog, viewed(fog->lamps, fog->lamp_count), held, pace); });
     });
 }

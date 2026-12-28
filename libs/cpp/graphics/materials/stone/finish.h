@@ -2,18 +2,9 @@
 
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
+#include "slabs.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-typedef struct ROLE(finish, 2.0F) material_slabs {
-    simd_float2 extent PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Width and height of a slab, 0 for one that covers the wall");
-    simd_float2 mirrored PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of neighboring pairs across and down that open like the pages of a book, the rest following each other");
-    float strike PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the saw enters the block in");
-    float dip PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Lean of the saw from the face of the block");
-    float turn PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Turn of the slab in its own plane");
-    float kerf PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth in the block from one slab to the next");
-    STAGE
-} material_slabs;
 
 typedef struct material_saw {
     float pitch PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance the block moves between two passes of the blade, 0 for a face without marks") USUAL(0.0F, 0.01F);
@@ -45,8 +36,8 @@ typedef struct ROLE(finish, 0.1F) material_stone_finish {
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/materials/structure/crystals.h"
 #include "graphics/materials/structure/fractures.h"
-#include "graphics/materials/structure/grain.h"
 #include "graphics/materials/structure/strands.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/boolean_model.h"
@@ -159,15 +150,11 @@ struct Stone_tool {
         return {pressure * (softness * wear) * reached + open * chip - plane, open.value};
     }
 
-    auto grain(const material_grain& kind, const Crystal& crystal, const Surface_location at) const -> Stone_cut {
+    auto grain(const material_grain& kind, const Grain_sample& crystal, const Surface_location at) const -> Stone_cut {
         const auto worked = [&] {
-            const bool distinct = crystal.cluster == 1.0F;
-            const auto broken = [&] {
-                const float3 pole = shading::cap_direction(bearing(math_tau * crystal.draw.y), crystal.draw.w);
-                const Dual<2> plane = spalled(pole, at.normal(), -along(dot(crystal.travel, pole), at));
-                return distinct ? plane : hidden(plane, 1.0F);
-            };
-            const Dual<2> edge = distinct ? -crystal.border : Dual<2>(-0.5F * kind.size);
+            const bool distinct = crystal.seen > 0.0F;
+            const auto broken = [&] { return distinct ? spalled(crystal.pole, at.normal(), -along(dot(crystal.travel, crystal.pole), at)) : at.hidden((2.0F / 3.0F) * fracture * fracture); };
+            const Dual<2> edge = distinct ? crystal.edge : Dual<2>(-0.5F * kind.size);
             return cut(edge, distinct, fracture > 0.0F ? broken() : Dual<2>(), 0.5F);
         };
         return kind.size > 0.0F && (wear > 0.0F || opening.value > 0.0F || fracture > 0.0F) ? worked() : plain();
@@ -200,33 +187,6 @@ static inline auto scored(const material_saw saw, const Surface_location at, con
     return (squared(inside) * 4.0F - 1.0F) * (saw.depth * seen * unit_draws(int2(int(pass), 0), seed).x) + hidden(place, mean_square_slope * saw.depth * saw.depth, seen.value);
 }
 
-inline auto material_slabs::operator()(const Surface_state held) const -> Surface_state {
-    constexpr float quarry = 32.0F;
-    const float2 place = safe_div(held.stock.point.xy, extent);
-    const float2 cell = metal::floor(place);
-    const float2 inside = place - cell;
-    const float2 pair = metal::floor(0.5F * cell);
-    const auto matching = [&] { return float2(unit_draws(int2(pair), held.element).xy < mirrored); };
-    const float2 flipped = (cell - 2.0F * pair) * (metal::any(mirrored != metal::rint(mirrored)) ? matching() : mirrored);
-    const float2 facing = 1.0F - 2.0F * flipped;
-    const bool2 cut = extent > 0.0F;
-    const float2 local = metal::select(held.stock.point.xy, extent * (flipped + facing * inside), cut);
-    const float2 page = metal::select(float2(0.0F), cell, cut);
-    const float leaf = cut.x ? page.x + 0.5F * flipped.y : page.y;
-    const int row = cut.x ? int(page.y - flipped.y) : 0;
-    const float3 start = float(metal::any(cut)) * quarry * unit_draws(int4(row, 0, 0, 0), held.element).xyz;
-    const metal::float3x3 block = turned(float3(0.0F, 0.0F, 1.0F), strike) * turned(float3(1.0F, 0.0F, 0.0F), dip) * turned(float3(0.0F, 0.0F, 1.0F), turn);
-    const auto carried = [&](const float3 step) { return block * float3(facing * step.xy, step.z); };
-    const float2 margin = extent * (0.5F - metal::abs(inside - 0.5F));
-    const bool across = !cut.y || (cut.x && margin.x < margin.y);
-    const float2 way = float2(across, !across) * metal::sign(inside - 0.5F);
-    const Dual<2> edge(-(across ? margin.x : margin.y), float2(metal::dot(way, held.stock.dx.xy), metal::dot(way, held.stock.dy.xy)));
-    return held.with<&Surface_state::stock, &Surface_state::edge, &Surface_state::element>(
-        Surface_location{block * (float3(local, leaf * kerf + held.stock.point.z) + start), carried(held.stock.dx), carried(held.stock.dy)},
-        metal::any(cut) ? max(edge, held.edge) : held.edge,
-        metal::any(cut) ? hashed(int4(int2(page), 0, 0), held.element).x : held.element);
-}
-
 inline auto material_stone_finish::abraded(const float own, const float contact) const -> float {
     const float grit = roughness * roughness;
     return metal::sqrt(metal::sqrt(metal::min(1.0F, own * own * (own * own) + contact * (grit * grit))));
@@ -240,12 +200,12 @@ inline auto material_stone_finish::dressed(const Surface_state held, const Dual<
     const auto swelled = [&] { return along(broken_face({.amplitude = swell, .reach = swell_pitch, .hurst = 1.0F, .ductility = 1.0F}, held.stock, seed), held.stock); };
     const auto struck = [&] {
         const float rise = safe_div(2.0F * swell, swell_pitch);
-        const auto pitted = [&](const Dual<2> face, const Strewn<2> blow) { return min(face, (dot(blow.local, blow.local) - 1.0F) * (rise * blow.radius)); };
-        const auto merged = [&](const Dual<2>, const Dual<2> pits, const Strewn_level level) {
-            const Strewn_level once{.share = -expm1(-level.share), .size = level.size, .seen = level.seen, .radius = level.radius, .spread = level.spread};
+        const auto pitted = [&](const Dual<2> face, const Boolean_element<2> blow) { return min(face, (dot(blow.local, blow.local) - 1.0F) * (rise * blow.radius)); };
+        const auto merged = [&](const Dual<2>, const Dual<2> pits, const Boolean_level level) {
+            const Boolean_level once{.share = -expm1(-level.share), .size = level.size, .seen = level.seen, .radius = level.radius, .spread = level.spread};
             return pits * level.seen + once.bowls(-rise);
         };
-        return strewn<2>({.share = blows, .size = swell_pitch, .least = 0.5F}, held.site, seed, Dual<2>(0.0F), pitted, merged);
+        return boolean_fold<2>({.share = blows, .size = swell_pitch, .least = 0.5F}, held.site, seed, Dual<2>(0.0F), pitted, merged);
     };
     const Dual<2> dressed_face = (swell <= 0.0F     ? Dual<2>(0.0F)
                                      : blows > 0.0F ? struck()

@@ -22,7 +22,7 @@ enum : uint32_t { vector_color_limit = 8U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum vector_status : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) vector_status : uint32_t {
     vector_status_done,
     vector_status_failed,
     vector_status_invalid,
@@ -83,7 +83,7 @@ typedef struct vector_palette {
 } vector_palette;
 
 typedef struct vector_drawing {
-    const vector_curve* _Nullable curves MEANING("Cubic curves, not rational. Conics and rational curves are approximated by cubics first");
+    const vector_curve* _Nullable curves MEANING("Cubic curves. A conic keeps its exact shape through vector_conic");
     size_t curve_count;
     const vector_subpath* _Nullable subpaths MEANING("Together they take every curve once, in order. Layers may share them");
     size_t subpath_count;

@@ -32,7 +32,8 @@ typedef struct ROLE(substance, 0.08F) material_pattern_welded_steel {
 inline auto material_pattern_weld::operator()(const Surface_state substrate) const -> Surface_state {
     const Strata_point at = restored(billet, substrate.stock);
     const bool laminated = billet.laminae.thickness > 0.0F && billet.laminae.thickness < billet.beds.thickness;
-    const Stratigraphy_sample stack = laminated ? billet(at, Layer_grading::of(), Layer_grading::of()) : Stratigraphy_sample{.bed = billet.bed(at, Layer_grading::of())};
+    const Layer ply = billet.bed(at, Layer_grading{});
+    const Stratigraphy_sample stack = laminated ? billet.laminated(at, ply, Layer_grading{}) : Stratigraphy_sample{.bed = ply};
     const auto contrast = [&](const Layer band, const material_rhythm rhythm) {
         const float width = rhythm.gradation * rhythm.thickness / (1.0F + metal::abs(rhythm.fading));
         const float shift = width * rhythm.fading * (band.nearest == band.index ? 1.0F : -1.0F);

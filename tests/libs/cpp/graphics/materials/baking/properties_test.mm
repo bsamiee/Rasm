@@ -474,7 +474,7 @@ auto coarsened(const Baked& picture, std::uint32_t block, auto read) -> std::vec
             const auto x = at % across * block + tap % block;
             const auto y = at / across * block + tap / block;
             const auto covered = double(picture.at(material_property_coverage, x, y));
-            const double visible = covered * double(picture.at(material_property_opacity, x, y));
+            const double visible = covered * double(picture.at(material_property_geometry_opacity, x, y));
             const auto value = double(read(picture, x, y));
             return Integral{
                 .covered = prior.covered + covered,
@@ -713,7 +713,7 @@ TEST_CASE("the first column of a tile with the widest feather is the ground that
             [&](std::size_t y) { return std::bit_cast<std::uint32_t>(closed.at(property, 0U, y)) != std::bit_cast<std::uint32_t>(following.at(property, 0U, y)); });
     };
     CHECK(differs(material_property_element) == 0);
-    CHECK(differs(material_property_metalness) == 0);
+    CHECK(differs(material_property_base_metalness) == 0);
     CHECK(differs(material_property_height) == 0);
 }
 
@@ -723,7 +723,7 @@ TEST_CASE("closing a ground that already repeats changes nothing", "[native][gpu
     const auto wall = [&](float overlap) { return baked(*program, {.texel = 0x1p-8F, .width = side, .height = side, .overlap = overlap, .tiles = true}); };
     const auto open = wall(0.0F);
     const auto closed = wall(0.125F);
-    std::ranges::for_each(std::array{material_property_height, material_property_roughness, material_property_water, material_property_washed}, [&](std::size_t property) {
+    std::ranges::for_each(std::array{material_property_height, material_property_specular_roughness, material_property_water, material_property_washed}, [&](std::size_t property) {
         const auto read = [&](const Baked& from) {
             return std::views::indices(side * side) | std::views::transform([&](std::size_t at) { return double(from.at(property, at % side, at / side)); }) | std::ranges::to<std::vector>();
         };
@@ -761,7 +761,7 @@ TEST_CASE("a coarse bake is the mean of a fine one", "[native][gpu][materials]")
                    | std::ranges::to<std::vector>();
         };
         const auto lobe = [](const Baked& from, std::size_t x, std::size_t y) static {
-            return std::pow(double(from.at(material_property_roughness, x, y)), 4.0) + double(from.at(material_property_slope_variance, x, y));
+            return std::pow(double(from.at(material_property_specular_roughness, x, y)), 4.0) + double(from.at(material_property_slope_variance, x, y));
         };
         const auto widened = std::views::zip_transform(
                                  [](double own, double x, double y) static { return std::sqrt(std::sqrt(std::min(1.0, own + x + y))); }, coarsened(detail, block, lobe), steepness(0U), steepness(1U))
@@ -818,13 +818,14 @@ TEST_CASE("every control stays physical to its limits and changes the picture", 
             const std::string_view support = name == "material_zoning" || name == "material_inclusions" || name == "material_clefts" ? "material_solid/agate"
                                              : joint                                                                                 ? "material_units/wall_tile"
                                              : name == "material_dressing"                                                           ? "material_concrete_form/steel"
+                                             : name == "material_tension"                                                            ? "material_sheeting/stretch_wrap"
                                              : name == "material_ground"                                                             ? "material_flow/folded_marble"
                                              : panel                                                                                 ? "material_sawing/panel_edge"
                                                                                                                                      : "";
-            const std::string_view finish = name == "material_sawing"                             ? "material_log/oak"
-                                            : name == "material_flow" || name == "material_slabs" ? "material_ground/carrara"
-                                            : mill                                                ? "material_metal/satin_copper"
-                                                                                                  : "";
+            const std::string_view finish = name == "material_sawing" || name == "material_register" ? "material_log/oak"
+                                            : name == "material_flow" || name == "material_slabs"    ? "material_ground/carrara"
+                                            : mill                                                   ? "material_metal/satin_copper"
+                                                                                                     : "";
             const auto under = support.empty() ? std::vector<Formed>{} : checked(bakery().chain(support));
             const auto over = finish.empty() ? std::vector<Formed>{} : checked(bakery().chain(finish));
             struct View {

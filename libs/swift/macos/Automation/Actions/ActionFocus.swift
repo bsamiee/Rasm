@@ -1,11 +1,13 @@
 internal import AccessibilityControl
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
+internal import Applications
 internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import CoreGraphics
 internal import Encoding
+internal import IdentifiedCollections
 internal import OrderedCollections
 internal import Processes
 internal import System
@@ -179,7 +181,7 @@ extension Element {
                 let parent = try held.2.observedValue
                 let window: Element? =
                     switch try held.0.observedValue {
-                    case .window?: focused
+                    case .window?, .sheet?, .drawer?, .popover?: focused
                     default: try held.1.observedValue
                     }
                 let editing = focused == editable || parent == self || editable != nil && parent == editable

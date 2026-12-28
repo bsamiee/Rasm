@@ -1,34 +1,30 @@
-use std::sync::Arc;
+use std::sync::nonpoison::RwLock;
+use std::sync::{Arc, OnceLock};
 
 use itertools::Itertools as _;
-use merman::{RenderError, Renderer, SvgOutput, SvgRequest};
+use merman::model::runtime::RuntimeValueSource;
 use merman::svg::export::{NativeFontContext, NativeFontLimits};
-use merman::model::OperationControl;
-use rayon::iter::{IntoParallelIterator, ParallelIterator};
-use rustc_hash::{FxHashMap, FxHashSet};
-use typst::diag::{At as _, FileResult, SourceDiagnostic, Warned};
-use typst::foundations::{Args, Bytes, Dict, Func, IntoValue as _, Output, Str};
-use typst::introspection::MAX_ITERS;
-use typst::syntax::{FileId, Source, Span};
-use typst_kit::diagnostics::DiagnosticWorld as _;
+use merman::{DiagramFamilyId, OperationControl, RenderError, Renderer, SvgOutput, SvgRequest};
+use rustc_hash::FxHashMap;
+use typst::foundations::{Bytes, Output, Str};
+use typst::syntax::FileId;
 use typst_kit::fonts::FontStore;
 
-use crate::compilation::evaluate;
-use crate::diagnostics::typst_error;
 use crate::files::Storage;
-use crate::{Document, Project, Sources, TypstError};
-use self::image::Image;
-use self::source::{Snippet, SourceBlocks, SourceFormat, computed, diagnostic, observed, placements, read, snippets};
+use crate::{Document, Project, TypstError};
+
+use self::image::SankeyLabels;
+use self::show::Session;
+use self::source::{diagnostic, identify, without_bom};
 
 // --- [MODULES] -------------------------------------------------------------------------
 
+pub mod flows;
 pub(crate) mod geometry;
 mod image;
+pub mod network;
+mod show;
 mod source;
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const MERMAID: &str = "mermaid";
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -46,93 +42,99 @@ pub struct Compilation<T> {
 }
 
 #[derive(Debug, Clone)]
+pub struct Diagram {
+    pub svg: Arc<SvgOutput>,
+    pub image: typst::visualize::ImageElem,
+}
+
+#[derive(Debug)]
 pub struct Compiler {
     renderer: Renderer,
     request: SvgRequest,
-    previous: Arc<FxHashMap<Str, Image>>,
+    cache: RwLock<FxHashMap<Str, Arc<OnceLock<Diagram>>>>,
 }
 
-#[derive(Default)]
-struct Renderings {
-    sources: FxHashMap<(FileId, SourceFormat), FileResult<Arc<[Snippet]>>>,
-    assets: Dict,
-    outcomes: FxHashMap<Str, Result<Image, Arc<RenderError>>>,
+// --- [RENDERING] -----------------------------------------------------------------------
+
+impl Clone for Compiler {
+    fn clone(&self) -> Self {
+        Self { renderer: self.renderer.clone(), request: self.request.clone(), cache: RwLock::new(self.cache.read().clone()) }
+    }
 }
 
-impl Renderings {
-    fn discover(&mut self, world: &Project<Sources>) -> Vec<SourceBlocks> {
-        observed(world)
-            .map(|key @ (file, format)| SourceBlocks {
-                file,
-                format,
-                snippets: self.sources.entry(key).or_insert_with(|| read(world, file, format)).clone(),
-            })
-            .collect()
+impl Default for Compiler {
+    fn default() -> Self {
+        let renderer = Renderer::new();
+        let request = renderer.default_svg_request();
+        Self::new(renderer, request)
+    }
+}
+
+impl Compiler {
+    #[must_use]
+    pub fn new(renderer: Renderer, mut request: SvgRequest) -> Self {
+        let pipeline = request.pipeline.take().unwrap_or_default().into_resvg_safe()
+            .with_family_postprocessor(DiagramFamilyId::SANKEY, SankeyLabels);
+        Self { renderer, request: request.with_pipeline(pipeline), cache: RwLock::default() }
     }
 
-    fn render(&mut self, compiler: &Compiler, control: &OperationControl, pending: &[&Str]) -> bool {
-        let rendered = pending.into_par_iter().map(|&text| {
-            let outcome = match compiler.previous.get(text) {
-                Some(svg) if control.input_resource_policy().is_none() => control.checkpoint().map(|()| svg.clone()).map_err(RenderError::from),
-                _ => compiler.renderer.render_svg_with(mermaid_source(text), compiler.request.clone(), control.child()).map(|svg| Image::new(svg, text, control)),
-            };
-            (text.clone(), outcome.map_err(Arc::new))
-        }).collect::<Vec<_>>();
-        let previous = self.assets.len();
-        self.assets.extend(rendered.iter().filter_map(|(text, outcome)| {
-            Some((text.clone(), outcome.as_ref().ok()?.value.clone()))
-        }));
-        self.outcomes.extend(rendered);
-        self.assets.len() > previous
+    pub fn render(&self, source: &str, control: &OperationControl) -> Result<Diagram, Arc<RenderError>> {
+        let source = without_bom(source);
+        let render = || self.renderer.render_svg_with(source, self.request.clone(), control.child())
+            .map(|svg| Diagram::new(svg, source, control)).map_err(Arc::new);
+        match control.input_resource_policy() {
+            Some(_) => render(),
+            None => {
+                control.checkpoint().map_err(RenderError::from)?;
+                let existing = self.cache.read().get(source).cloned();
+                let slot = existing.unwrap_or_else(|| self.cache.write().entry(Str::from(source)).or_default().clone());
+                let outcome = match slot.get_or_try_init(|| {
+                    let diagram = render().map_err(Err)?;
+                    let context = diagram.svg.evidence().operation_context();
+                    match (context.clock_source(), context.random_source()) {
+                        (RuntimeValueSource::System, _) | (_, RuntimeValueSource::System) => Err(Ok(diagram)),
+                        _ => Ok(diagram),
+                    }
+                }) {
+                    Ok(diagram) => Ok(diagram.clone()),
+                    Err(uncached) => {
+                        let mut cache = self.cache.write();
+                        (Arc::strong_count(&slot) == 2).then(|| cache.remove(source));
+                        uncached
+                    }
+                };
+                control.checkpoint().map_err(RenderError::from)?;
+                outcome
+            }
+        }
     }
 
-    fn finish<T: Output>(
-        &self,
-        world: Project<Sources>,
-        output: Result<Warned<T>, TypstError>,
-        authored: &[SourceBlocks],
-        placed: &[Snippet],
-    ) -> Compilation<T> {
-        let visible = placed.iter().flat_map(|snippet| [(snippet.span, &snippet.text), (Span::detached(), &snippet.text)]).collect::<FxHashSet<_>>();
-        let ordered = authored.iter().sorted_by_cached_key(|source| (world.name(source.file), source.file.into_raw()));
-        let declared = ordered.as_slice().iter().flat_map(|&source| {
-            source.snippets().iter().enumerate().map(move |(index, snippet)| (BlockId { file: source.file, index }, source.format, snippet))
-        });
-        let (evidence, failed): (Vec<_>, Vec<_>) = declared
-            .filter(|(_, _, snippet)| output.is_err() || visible.contains(&(snippet.span, &snippet.text)))
-            .chain(computed(world.main, placed, authored))
-            .filter_map(|(block, format, snippet)| {
-                self.outcomes.get(&snippet.text).map(|result| match result {
-                    Ok(image) => Ok((block, image.output.clone())),
-                    Err(source) => Err((block, format, snippet, source)),
-                })
-            })
+    #[must_use]
+    pub fn compile<T: Output>(&mut self, project: &Project<impl Storage>, control: &OperationControl) -> Compilation<T> {
+        let session = Session::new(self.clone(), control.clone());
+        let mut current = project.borrowed();
+        session.install(&mut current);
+        let (observed, output) = current.observed::<T>();
+        let placed = match &output {
+            Ok(compiled) => source::placements(compiled.output.introspector()),
+            Err(_) => session.attempts(),
+        };
+        let (evidence, failures): (Vec<_>, Vec<_>) = identify(&observed, placed)
+            .filter_map(|(block, origin)| session.outcome(&origin.text).map(|outcome| {
+                outcome.map(|diagram| (block, diagram.svg)).map_err(|error| (block, origin, error))
+            }))
             .partition_result();
-        let output = Document::new(world, output.map(|mut compiled| {
-            compiled.warnings.extend(failed.iter().map(|&(block, format, snippet, source)| diagnostic(block.file, format, snippet, source)));
+        let output = output.map(|mut compiled| {
+            compiled.warnings.extend(failures.iter().map(|(_, origin, error)| diagnostic(&observed, origin, error)));
             compiled
-        }));
-        let errors = ordered.into_iter()
-            .filter_map(|blocks| blocks.snippets.as_ref().err().map(|source| TypstError::DiagramSource { file: blocks.file, source: source.clone() }))
-            .chain(failed.into_iter().map(|(block, _, _, source)| TypstError::Diagram { block, source: source.clone() }))
-            .collect();
-        Compilation { output, evidence, errors }
+        });
+        let errors = failures.into_iter().map(|(block, _, source)| TypstError::Diagram { block, source }).collect();
+        self.cache = RwLock::new(session.retain());
+        Compilation { output: Document::new(project.with_storage(observed.files.clone()), output), evidence, errors }
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [SOURCES]
-
-pub fn blocks(source: &Source) -> impl ExactSizeIterator<Item = (BlockId, Str)> + use<> {
-    let file = source.id();
-    snippets(source).into_iter().enumerate().map(move |(index, snippet)| (BlockId { file, index }, snippet.text))
-}
-
-// --- [RENDERING]
-
-pub fn svg_request<'family, I>(fonts: &FontStore, families: I, request: SvgRequest, limits: NativeFontLimits, control: &OperationControl) -> Result<SvgRequest, TypstError>
-where I: IntoIterator<Item = &'family str> {
+pub fn svg_request<'family>(fonts: &FontStore, families: impl IntoIterator<Item = &'family str>, request: SvgRequest, limits: NativeFontLimits, control: &OperationControl) -> Result<SvgRequest, TypstError> {
     let buffers = families
         .into_iter()
         .flat_map(|family| {
@@ -149,78 +151,7 @@ where I: IntoIterator<Item = &'family str> {
     Ok(SvgRequest { environment, ..request })
 }
 
-#[must_use]
-pub fn svg<D, K, S>(
-    renderer: &Renderer,
-    request: &SvgRequest,
-    control: &OperationControl,
-    sources: D,
-) -> impl ParallelIterator<Item = (K, Result<SvgOutput, RenderError>)>
-where
-    D: IntoParallelIterator<Item = (K, S)>,
-    K: Send,
-    S: AsRef<str>,
-{
-    sources.into_par_iter().map(move |(id, source)| {
-        (id, renderer.render_svg_with(mermaid_source(source.as_ref()), request.clone(), control.child()))
-    })
-}
-
-fn mermaid_source(text: &str) -> &str { text.strip_prefix(crate::project::sources::UTF8_BOM).unwrap_or(text) }
-
-// --- [COMPILATION] ---------------------------------------------------------------------
-
-impl Default for Compiler {
-    fn default() -> Self {
-        let renderer = Renderer::new();
-        let request = renderer.default_svg_request();
-        Self::new(renderer, request)
-    }
-}
-
-impl Compiler {
-    #[must_use]
-    pub fn new(renderer: Renderer, mut request: SvgRequest) -> Self {
-        let pipeline = request.pipeline.take().unwrap_or_default().into_resvg_safe();
-        Self { renderer, request: request.with_pipeline(pipeline), previous: Arc::default() }
-    }
-
-    #[must_use]
-    pub fn compile<T: Output>(&mut self, project: &Project<impl Storage>, control: &OperationControl) -> Compilation<T> {
-        let show = evaluate(project, include_str!("diagrams/render.typ"))
-            .and_then(|value| value.output.cast::<Func>().at(Span::detached()).map_err(|diagnostics| typst_error(project, &diagnostics)));
-        let show = match show {
-            Ok(show) => show,
-            Err(error) => return Compilation { output: Err(error), evidence: Vec::new(), errors: Vec::new() },
-        };
-        let mut current = project.borrowed();
-        let mut rendering = Renderings::default();
-        let mut iterations = 0..MAX_ITERS;
-        let result = loop {
-            let mut args = Args::new(Span::detached(), [MERMAID.into_value(), rendering.assets.clone().into_value()]);
-            current.set_system(MERMAID, show.clone().with(&mut args));
-            let (world, output) = current.observed::<T>();
-            let placed = output.as_ref().ok().into_iter().flat_map(|compiled| placements(compiled.output.introspector())).collect::<Vec<_>>();
-            let authored = rendering.discover(&world);
-            let pending = authored.iter().flat_map(SourceBlocks::snippets).chain(&placed)
-                .map(|snippet| &snippet.text)
-                .filter(|&text| !rendering.outcomes.contains_key(text))
-                .unique()
-                .collect::<Vec<_>>();
-            let output = match (pending.as_slice(), iterations.next()) {
-                (pending @ [_, ..], Some(_)) if rendering.render(self, control, pending) => continue,
-                ([_, ..], None) => output.map(|mut compiled| {
-                    compiled.warnings.push(SourceDiagnostic::warning(Span::detached(), "Mermaid diagrams did not settle after layout changes"));
-                    compiled
-                }),
-                _ => output,
-            };
-            break rendering.finish(world, output, &authored, &placed);
-        };
-        self.previous = match control.input_resource_policy() {
-            None => Arc::new(rendering.outcomes.into_iter().filter_map(|(text, outcome)| Some((text, outcome.ok().filter(Image::reusable)?))).collect()),
-            Some(_) => Arc::default(),
-        };
-        result
-    }
+pub fn blocks(source: &typst::syntax::Source) -> impl ExactSizeIterator<Item = (BlockId, Str)> + use<> {
+    let file = source.id();
+    source::snippets(source).map(|(_, text)| text).collect::<Vec<_>>().into_iter().enumerate().map(move |(index, text)| (BlockId { file, index }, text))
 }

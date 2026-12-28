@@ -64,8 +64,18 @@ private let visibilityPasses: [NamedPass<VisibilityFrame>] = {
         NamedPass(name: "contactShadow", tags: ["steps": "\(shadow.contact.steps)"]) { view, target throws(RenderingError) in
             [try shadow.with { $0.seed = view.sequence }.pass(view.surface, camera: view.camera, into: target)]
         },
-        NamedPass(name: "occludedGhost") { view, target throws(RenderingError) in
-            [try shader_occluded_ghost.standard.with { $0.outline = 3 }.pass(of: view.selected, behind: view.surface.worldPosition, camera: view.camera, into: target)]
+        NamedPass(name: "hiddenPart") { view, target throws(RenderingError) in
+            let part = ViewportSurfaces(worldPosition: view.selected, worldNormal: view.surface.worldNormal)
+            let measure = viewport_measure.standard.with { $0.reading = .hidden }
+            let ink = SIMD4<Float>(0.2, 0.75, 1, 0.85)
+            let marks = viewport_marks.hidden.with { marks in
+                marks.outline = ink
+                marks.outline_width = 3
+            }
+            return [
+                try measure.pass(part, behind: view.surface.worldPosition, camera: view.camera, into: view.intermediate),
+                try marks.pass(viewport_mark.dots(diameter: 0.7, ink: ink), over: part, tone: view.intermediate, camera: view.camera, into: target)
+            ]
         }
     ]
         + [8, 32].map { steps in
@@ -100,14 +110,17 @@ private func angleMap(_ name: String, _ measure: AngleMap.Measure) -> NamedPass<
 }
 
 private let stylePasses: [NamedPass<StyleFrame>] = [
-    NamedPass(name: "printSurface", tags: ["style": "hatch"]) { view, target throws(RenderingError) in
-        [try metal_surface_marks.standard.with { $0.cross_threshold = 0.45 }.pass(view.surface, shade: view.shade, into: target)]
+    NamedPass(name: "marks", tags: ["style": "hatch"]) { view, target throws(RenderingError) in
+        let rows = viewport_mark.hatch(angle: 0.5, wander: 0.2, width: 0.86, crossingFrom: 0.45, over: 0.2, ink: SIMD4(0.1, 0.1, 0.12, 1))
+        return [try viewport_marks.drawn.pass(rows, over: view.surface, tone: view.shade, camera: view.camera, into: target)]
     },
-    NamedPass(name: "printSurface", tags: ["style": "dots"]) { view, target throws(RenderingError) in
-        [try metal_surface_marks.standard.with { $0.contrast = 1.1 }.pass(view.surface, shade: view.shade, as: .dots, into: target)]
+    NamedPass(name: "marks", tags: ["style": "dots"]) { view, target throws(RenderingError) in
+        [try viewport_marks.drawn.pass(viewport_mark.dots(angle: 0.5, diameter: 1, ink: SIMD4(0.1, 0.1, 0.12, 1)), over: view.surface, tone: view.shade, camera: view.camera, into: target)]
     },
-    NamedPass(name: "referenceGrid") { view, target throws(RenderingError) in
-        [try shader_reference_grid.standard.with { $0.reach = 30 }.pass(on: view.plane, behind: view.surface.worldPosition, camera: view.camera, into: target)]
+    NamedPass(name: "planeGrid") { view, target throws(RenderingError) in
+        let rows = viewport_mark.grid(
+            every: 10, minor: SIMD4(0.4, 0.4, 0.45, 0.4), heavy: SIMD4(0.6, 0.6, 0.7, 0.7), horizontal: SIMD4(0.9, 0.2, 0.2, 1), vertical: SIMD4(0.2, 0.85, 0.3, 1), width: 1, heavyWidth: 1.4)
+        return [try viewport_marks.grid.with { $0.reach = 30 }.pass(rows, on: view.plane, behind: view.surface.worldPosition, camera: view.camera, into: target)]
     },
     NamedPass(name: "isolineBands", tags: ["labels": "off"]) { view, target throws(RenderingError) in
         [try shader_isoline_band.standard.with { $0.lines.interval = 0.08 }.pass(view.scalar, ramp: view.ramp, into: target)]

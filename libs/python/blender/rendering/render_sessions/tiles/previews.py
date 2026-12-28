@@ -8,8 +8,6 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 import msgspec
 import PyOpenColorIO
-from rasm.editors.resources.previews import PreviewKey, PREVIEWS
-from rasm.editors.resources.theme import Metrics
 
 from rasm.addons.lifecycle.callbacks import DepsgraphHandler, SceneHandler
 from rasm.addons.lifecycle.identity import Identity
@@ -20,6 +18,8 @@ from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.editors.layout.rows import RowDraw
+from rasm.editors.previews import PreviewKey, PREVIEWS
+from rasm.editors.theme import Metrics
 from rasm.rasters.color.viewing import captured_scene_source, converted_image
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.geometry.frames import Raster, Rectangle

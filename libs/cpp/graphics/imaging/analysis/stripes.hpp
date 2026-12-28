@@ -45,7 +45,7 @@ inline auto stripes(scheduling::Plan& plan, Stripes record, const Stripe_grid& g
         const auto side = [&](std::uint32_t whole) { return (whole + (1U << level) - 1U) >> level; };
         return plan.run({.function = "imaging_stripes", .constants = constants.data(), .constant_count = constants.size()},
             scheduling::plane(scheduling_format_rgba32_float, side(grid.width), side(grid.height)),
-            {.textures = {first, second}, .records = {scheduling::Record{record}}});
+            {.resources = {first, second}, .records = {scheduling::Record{record}}});
     };
     const auto waves = staged(stripes_stage_waves, 0U, directions, tone);
     const auto levels = static_cast<std::uint32_t>(std::bit_width(std::max(grid.width, grid.height) - 1U)) + 1U;

@@ -83,8 +83,14 @@ extern "C" {
 
 [[gnu::nothrow]] MEANING("Bytes the offsets take, 0 for a grid no index can hold") size_t simulation_neighbors_size_read(const neighbor_grid* grid);
 
-[[gnu::nothrow]] simulation_status simulation_neighbors_index(
-    simulation_library* library, void* points, uint32_t count, const neighbor_grid* grid, void* offsets, void* ordered, const simulation_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] scheduling_status simulation_neighbors_index(simulation_library* library,
+    METAL_OBJECT(MTLBuffer) points,
+    uint32_t count,
+    const neighbor_grid* grid,
+    METAL_OBJECT(MTLBuffer) offsets,
+    METAL_OBJECT(MTLBuffer) ordered,
+    scheduling_pace pace,
+    void* _Nullable* _Nullable error);
 
 #pragma clang assume_nonnull end
 

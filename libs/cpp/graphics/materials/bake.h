@@ -29,8 +29,8 @@ typedef struct Material_region {
     uint32_t led MEANING("1 where the first control of the record varies");
     uint32_t words MEANING("Words the varying controls of a texel take");
     uint32_t word MEANING("First of them a control writes");
+    uint64_t rows;
     uint32_t controls;
-    uint32_t rows;
     uint32_t axis;
     uint32_t margin;
     float feather;
@@ -45,6 +45,7 @@ typedef struct Material_region {
     metal_grid_origin mapped MEANING("Place of the first texel in the maps measured around it");
     Relief_domain measured MEANING("Domain of those maps, which can end before the wall does");
     uint32_t windowed MEANING("Bit of each bound texture that such a map fills. The others cover the whole domain");
+    uint32_t reserved;
 } Material_region;
 
-static_assert(sizeof(material_placement) == 32U && sizeof(Material_region) == 176U);
+static_assert(sizeof(material_placement) == 32U && sizeof(Material_region) == 184U && __builtin_offsetof(Material_region, rows) == 96U);

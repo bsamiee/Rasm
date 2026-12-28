@@ -5,10 +5,10 @@
 #include <memory>
 #include <stop_token>
 
-#include "data/handles/slot_map.hpp"
 #include "picks.h"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/identities.h"
+#include "rhino/values/slot_map.hpp"
 
 class CRhinoPickContext;
 class CRhinoViewport;
@@ -28,7 +28,7 @@ struct Pick_filters {
 
 private:
     const std::stop_token closing_;
-    data::handles::Slot_map<std::shared_ptr<Registered_pick_filter>, rhino_handle, values::Rhino_error> filters_;
+    values::Slot_map<std::shared_ptr<Registered_pick_filter>> filters_;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -1,6 +1,7 @@
 """Listings and native libraries of the material shaders this workspace holds."""
 
 from pathlib import Path
+import re
 import subprocess
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -26,8 +27,7 @@ def material_listing(target: Path, /) -> Path:
             _ROOT / "libs/cpp",
             folder / "materials.h",
             folder / "preview.h",
-            folder / "composition.metal",
-            *sorted(folder.glob("*/*.metal")),
+            *(unit for unit in sorted(folder.rglob("*.metal")) if re.search(r"^MATERIAL_(FIELD_STAGE|STAGE|JOIN)\(", unit.read_text(encoding="utf-8"), re.MULTILINE)),
         ),
         check=True,
     )

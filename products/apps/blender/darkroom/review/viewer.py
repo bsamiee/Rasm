@@ -1,23 +1,13 @@
-"""Native Image Editor controls for viewing original pixels, magnifying detail, and hiding chrome."""
+"""Show the picture an Image Editor holds as it was before effects or view settings."""
 
 from collections.abc import Callable
-from contextlib import nullcontext
-from enum import IntEnum
-from functools import cache, partial
+from functools import partial
 from types import MappingProxyType
 from typing import Final, TYPE_CHECKING
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, Some
+from expression import Error, Ok, Option, Some
 from expression.collections import seq
-import gpu
-import msgspec
-from rasm.editors.drawing.fonts import Align, FontStyle
-from rasm.editors.drawing.image_transfer import ColorTransfer
-from rasm.editors.drawing.programs import quad_batch, quad_info
-from rasm.editors.drawing.rectangles import Rect
-from rasm.editors.images.render_viewer import render_viewer_image
-from rasm.editors.resources.theme import Color
 from rasm.image_data.color.views import NO_LOOK
 
 from rasm.addons.commands.calls import Call
@@ -25,7 +15,6 @@ from rasm.addons.commands.operators import Empty, Operator
 from rasm.addons.commands.results import Answer, Done
 from rasm.addons.input.gestures import Travel
 from rasm.addons.input.modal import Modal
-from rasm.addons.registration.resources import Resource
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -34,11 +23,8 @@ from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import assigned, written
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.editors.drawing.canvas import Canvas
-from rasm.editors.drawing.state import draw_batch
-from rasm.editors.screens.areas import AreaRef, Located, reached
+from rasm.editors.screens.areas import AreaRef, EditorArea
 from rasm.records.faults import combined, Fault, Outcome, Reason
-from rasm.render_sessions.capture.results import active_render_slot
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -50,11 +36,6 @@ NEUTRAL_VIEW: Final = MappingProxyType[RnaPath, Value]({
     ("view_settings", key): value for key, value in (("look", NO_LOOK), ("exposure", 0.0), ("gamma", 1.0), ("use_white_balance", False), ("use_curve_mapping", False))
 })
 VIEW_DESCRIPTORS: Final = tuple(Descriptor.of(bpy.types.Scene, path, bpy.types.Property) for path in NEUTRAL_VIEW)
-CHROME: Final = tuple(
-    (Descriptor.of(bpy.types.SpaceImageEditor, (name,), bpy.types.BoolProperty), usual)
-    for name, usual in (("show_region_header", True), ("show_region_toolbar", False), ("show_region_ui", True), ("show_region_tool_header", False))
-)
-CHROME_STATE: Final = Resource[dict[tuple[AreaRef, int], dict[RnaPath, Value]]](made=lambda _identity: nullcontext({}), renewed=Some(lambda _: {}))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -62,129 +43,28 @@ type Restore = Callable[[], Outcome[None]]
 type Original = tuple[Restore, bool]
 
 
-class LoupeZoom(IntEnum):
-    """Cursor loupe magnification factors cycling 1:1, 2:1, and 4:1."""
-
-    X1 = 1
-    X2 = 2
-    X4 = 4
-
-    @property
-    def caption(self) -> str:
-        """Image pixels per source pixel."""
-        return f"{self.value}:1"
-
-
-class LoupeState(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """Cached full-resolution texture and magnification read by the loupe shader."""
-
-    texture: gpu.types.GPUTexture
-    zoom: LoupeZoom
-    transfer: ColorTransfer
-
-    def drawn(self, canvas: Canvas) -> None:
-        """Magnifies image pixels under the cursor."""
-        diameter = min(canvas.metrics.unit * 8.0, 0.75 * min(canvas.extent.width, canvas.extent.height))
-        for x, y in canvas.pointer.filter(lambda point: diameter > 4.0 and canvas.extent.contains(*point)).to_list():
-            u, v = canvas.region.view2d.region_to_view(x, y)
-            if 0.0 <= u <= 1.0 and 0.0 <= v <= 1.0:
-                canvas.clipped(canvas.extent, partial(self.draw_sample, canvas, (x, y), (u, v), diameter))
-
-    def draw_sample(self, canvas: Canvas, center: tuple[float, float], uv: tuple[float, float], diameter: float, /) -> None:
-        """Composites the magnifier and its caption at a visible image coordinate."""
-        wx, wy = center
-        uv_span = (diameter / (self.zoom * self.texture.width), diameter / (self.zoom * self.texture.height))
-        border = canvas.metrics.line(1.5)
-        rect = Rect(x=wx - 0.5 * diameter, y=wy - 0.5 * diameter, width=diameter, height=diameter)
-        shader, quad = loupe_program()
-        ring: Color = (1.0, 1.0, 1.0, 0.85)
-        draw_batch(
-            quad, shader, rect=rect, blend="ALPHA_PREMULT", image=self.texture, uvBox=(*uv, *uv_span), size=(diameter, border), encode=self.transfer is ColorTransfer.LINEAR_TO_SRGB, borderColor=ring
-        )
-        label_size = float(canvas.metrics.scaled(9.0))
-        canvas.label(self.zoom.caption, (wx, rect.y - label_size - float(canvas.metrics.scaled(3.0))), ring, FontStyle(size=label_size, align=Align.CENTER))
-
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def displayed_slot(scene: bpy.types.Scene | None, space: bpy.types.SpaceImageEditor, /) -> Option[tuple[bpy.types.Scene, int, str]]:
-    """Returns the native render slot and its owning scene when the editor shows its Render Result."""
-    match space.render_scene if space.is_render_viewer else scene:
-        case bpy.types.Scene(render_image=bpy.types.Image(type="RENDER_RESULT") as image) as owner if render_viewer_image(owner, space) == Some(image):
-            return active_render_slot(owner, space).map(lambda slot: (owner, *slot))
-        case _:
-            return NOTHING
-
-
-@cache
-def loupe_program() -> tuple[gpu.types.GPUShader, gpu.types.GPUBatch]:
-    """Builds the shader and quad for the circular pixel loupe."""
-    vertex = "void main() { local = pos; gl_Position = ModelViewProjectionMatrix * vec4(pos, 0.0, 1.0); }"
-    fragment = """
-vec3 linear_to_srgb(vec3 c) {
-    vec3 clamped = max(c, vec3(0.0));
-    return mix(clamped * 12.92, 1.055 * pow(clamped, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), clamped));
-}
-
-void main() {
-    float diameter = size.x;
-    float border_width = size.y;
-    vec2 delta = local - vec2(0.5);
-    float dist = length(delta) * diameter;
-    float radius = 0.5 * diameter;
-    float px = max(fwidth(dist), 1e-6);
-    float inside = clamp(0.5 + (radius - dist) / px, 0.0, 1.0);
-    if (inside <= 0.0) {
-        discard;
-    }
-    vec2 uv = uvBox.xy + delta * uvBox.zw;
-    ivec2 tex_size = textureSize(image, 0);
-    bool in_bounds = uv.x >= 0.0 && uv.x < 1.0 && uv.y >= 0.0 && uv.y < 1.0 && tex_size.x > 0 && tex_size.y > 0;
-    vec3 fill_rgb = vec3(0.08);
-    if (in_bounds) {
-        ivec2 coord = clamp(ivec2(floor(uv * vec2(tex_size))), ivec2(0), tex_size - ivec2(1));
-        vec4 sample_rgba = texelFetch(image, coord, 0);
-        fill_rgb = encode ? linear_to_srgb(sample_rgba.rgb) : sample_rgba.rgb;
-    }
-    vec2 px_offset = abs(delta * diameter);
-    bool cross = ((px_offset.x <= 0.75 && px_offset.y >= 3.0 && px_offset.y <= 9.0) || (px_offset.y <= 0.75 && px_offset.x >= 3.0 && px_offset.x <= 9.0));
-    vec3 interior = cross ? mix(fill_rgb, borderColor.rgb, 0.65) : fill_rgb;
-    float rim = clamp(0.5 + (dist - (radius - border_width)) / px, 0.0, 1.0) * borderColor.a;
-    vec3 rgb = mix(interior, borderColor.rgb, rim);
-    fragColor = vec4(rgb * inside, inside);
-}
-"""
-    interface = gpu.types.GPUStageInterfaceInfo("pixel_loupe")
-    interface.smooth("VEC2", "local")
-    info = quad_info(interface, vertex, fragment, display=False)
-    info.sampler(0, "FLOAT_2D", "image")
-    info.push_constant("VEC4", "uvBox")
-    info.push_constant("VEC2", "size")
-    info.push_constant("BOOL", "encode")
-    info.push_constant("VEC4", "borderColor")
-    return quad_batch(info)
 
 
 def restore_stage(ref: Option[AreaRef], address: int, stage: "rna_enums.SpaceImageRenderStageItems") -> Outcome[None]:
     """Restores the editor that owned the render stage, including an inactive space."""
 
-    def reapply(live: Located) -> Outcome[None]:
+    def reapply(live: EditorArea) -> Outcome[None]:
         editor = next((space for space in live.area.spaces if space.as_pointer() == address), None)
         return written(editor, ("render_stage",), stage).map(lambda _: live.area.tag_redraw()) if isinstance(editor, bpy.types.SpaceImageEditor) else Ok(None)
 
-    return reached(ref, reapply)
+    return ref.bind(AreaRef.resolve).map(reapply).default_value(Ok(None))
 
 
 def restore_view(ref: Option[AreaRef], scene: IdReference[bpy.types.Scene], prior: Snapshot) -> Outcome[None]:
     """Restores the captured view settings and redraws the originating region."""
-    return scene.resolve().bind(lambda owner: prior.apply(owner).outcome).map(lambda _: seq.iter(lambda live: live.area.tag_redraw())(ref.bind(Located.resolve).to_list()))
+    return scene.resolve().bind(lambda owner: prior.apply(owner).outcome).map(lambda _: seq.iter(lambda live: live.area.tag_redraw())(ref.bind(AreaRef.resolve).to_list()))
 
 
 def begin_original(context: bpy.types.Context, travel: Travel) -> Outcome[Original]:
-    """Temporarily shows the layer render or neutralizes a static image's view."""
+    """Shows the view layer of a render, or an image without look, exposure, gamma, white balance or curves."""
 
-    def entered(at: Located, space: bpy.types.SpaceImageEditor) -> Outcome[Original]:
+    def entered(at: EditorArea, space: bpy.types.SpaceImageEditor) -> Outcome[Original]:
         ref = at.ref
 
         def redraw(release: Restore) -> Original:
@@ -206,7 +86,7 @@ def begin_original(context: bpy.types.Context, travel: Travel) -> Outcome[Origin
 
         return context_member(context, bpy.types.Scene).bind(capture)
 
-    return combined(Located.current(context), context_member(context, bpy.types.SpaceImageEditor)).bind(entered)
+    return combined(EditorArea.current(context), context_member(context, bpy.types.SpaceImageEditor)).bind(entered)
 
 
 def handle_original(_context: bpy.types.Context, state: Original, event: bpy.types.Event) -> Outcome[tuple[Original, "rna_enums.OperatorReturnItems"]]:
@@ -222,38 +102,5 @@ def handle_original(_context: bpy.types.Context, state: Original, event: bpy.typ
 
 @Operator.of(Empty, condition=Some(IMAGE_SPACE), options=frozenset(), invoke=Some(Modal(begin=begin_original, event=Some(handle_original), release=Some(lambda state: state[0]()))))
 def hold_original(_call: Call[Empty]) -> Outcome[Answer]:
-    """Preview the original until you click again, or hold Backslash."""
+    """Show the picture before effects until you click, or while you hold Backslash."""
     return Ok(Done())
-
-
-@Operator.of(Empty, condition=Some(IMAGE_SPACE), options=frozenset())
-def toggle_chrome(call: Call[Empty]) -> Outcome[Answer]:
-    """Toggles Image Editor regions, restoring the prior configuration in this area."""
-
-    def toggled(at: Located, space: bpy.types.SpaceImageEditor) -> Outcome[Answer]:
-        saved = CHROME_STATE[call.identity]
-        current = {member.path: member.read(space) for member, _ in CHROME}
-        visible = any(current.values())
-
-        def applied(ref: AreaRef) -> Outcome[Answer]:
-            key = (ref, space.as_pointer())
-
-            def completed(_: None) -> Answer:
-                if visible:
-                    saved[key] = current
-                else:
-                    saved.pop(key, None)
-                at.area.tag_redraw()
-                return Done()
-
-            desired = dict.fromkeys(current, False) if visible else saved.get(key, {member.path: usual for member, usual in CHROME})
-            return assigned(space, desired).map(completed)
-
-        return at.ref.to_result_with(lambda: Fault.of(Reason.ABSENT, at.area, member="editor area")).bind(applied)
-
-    return combined(Located.current(call.context), context_member(call.context, bpy.types.SpaceImageEditor)).bind(toggled)
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["CHROME_STATE", "IMAGE_SPACE", "LoupeState", "LoupeZoom", "displayed_slot", "hold_original", "loupe_program", "toggle_chrome"]

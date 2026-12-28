@@ -36,12 +36,12 @@ typedef struct simulation_potential {
     potential_problem problem;
     uint32_t cycles PARAMETER("1", 1, simulation_most_cycles, "Multigrid cycles. 8 leave under a thousandth of the error, whatever the mask") USUAL(4.0F, 10.0F);
     uint32_t reserved;
-    void* _Nullable source MEANING("Picture of curvature asked of each channel, in 1/m2");
-    void* _Nullable slopes MEANING("Picture of slopes across and down to rise from, as of a normal map");
-    void* _Nullable guide MEANING("Picture whose changes from pixel to pixel the result repeats");
-    void* _Nullable mask MEANING("Coverage of what is solved, in its first value. The rest keeps the held picture");
-    void* _Nullable held MEANING("Picture the result meets at the rim of the mask, 0 where it is null");
-    void* result;
+    METAL_OBJECT(MTLTexture) _Nullable source MEANING("Picture of curvature asked of each channel, in 1/m2");
+    METAL_OBJECT(MTLTexture) _Nullable slopes MEANING("Picture of slopes across and down to rise from, as of a normal map");
+    METAL_OBJECT(MTLTexture) _Nullable guide MEANING("Picture whose changes from pixel to pixel the result repeats");
+    METAL_OBJECT(MTLTexture) _Nullable mask MEANING("Coverage of what is solved, in its first value. The rest keeps the held picture");
+    METAL_OBJECT(MTLTexture) _Nullable held MEANING("Picture the result meets at the rim of the mask, 0 where it is null");
+    METAL_OBJECT(MTLTexture) result;
 } simulation_potential;
 
 #pragma clang assume_nonnull end
@@ -58,8 +58,8 @@ extern "C" {
 
 #pragma clang assume_nonnull begin
 
-[[gnu::nothrow]] MEANING("Solves for the smoothest picture of a stated curvature: domes under a mask, height from slopes, seamless fills, tone from gradients") simulation_status
-    simulation_potential_solve(simulation_library* library, const simulation_potential* potential, const simulation_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING("Solves for the smoothest picture of a stated curvature: domes under a mask, height from slopes, seamless fills, tone from gradients") scheduling_status
+    simulation_potential_solve(simulation_library* library, const simulation_potential* potential, scheduling_pace pace, void* _Nullable* _Nullable error);
 
 #pragma clang assume_nonnull end
 

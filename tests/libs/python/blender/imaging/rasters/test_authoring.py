@@ -4,7 +4,6 @@ import pathlib
 
 import numpy
 import PyOpenColorIO
-
 from rasm.rasters.color.authoring import ConfigBuild
 from rasm.testing.outcomes import settled
 
@@ -15,6 +14,15 @@ def _lut_view(name: str, gamma: float) -> PyOpenColorIO.ViewTransform:
     table = PyOpenColorIO.Lut3DTransform(gridSize=5)
     table.setData(numpy.power(table.getData(), gamma))
     return PyOpenColorIO.ViewTransform(PyOpenColorIO.REFERENCE_SPACE_SCENE, name=name, fromReference=PyOpenColorIO.GroupTransform([table]))
+
+
+def _view_stage(config: PyOpenColorIO.Config, name: str, /) -> PyOpenColorIO.Transform:
+    """The transform a view the config holds runs from its reference space."""
+    view = config.getViewTransform(name)
+    assert view is not None
+    stage = view.getTransform(PyOpenColorIO.VIEWTRANSFORM_DIR_FROM_REFERENCE)
+    assert stage is not None
+    return stage
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -39,9 +47,8 @@ def test_staged_extracts_inline_luts_to_clf_filters_inactive_families_and_evalua
     probes = numpy.array([[0.25, 0.5, 0.75], [0.75, 0.25, 0.0]], dtype=numpy.float32)
     direct = numpy.power(probes, 0.85)
     assert len(tuple(stage.glob("*.clf"))) == 1
-    staged_transform = merged.getViewTransform("CustomGamma").getTransform(PyOpenColorIO.VIEWTRANSFORM_DIR_FROM_REFERENCE)
     staged_out = probes.copy()
-    merged.getProcessor(staged_transform).getDefaultCPUProcessor().applyRGB(staged_out)
+    merged.getProcessor(_view_stage(merged, "CustomGamma")).getDefaultCPUProcessor().applyRGB(staged_out)
     numpy.testing.assert_allclose(staged_out, direct, atol=1e-4)
 
 
@@ -62,11 +69,10 @@ def test_keeping_retains_prior_custom_views_without_overwriting_new_ones(ocio_co
     merged = settled(kept_build.staged(ocio_config, next_stage))
     assert len(tuple(next_stage.glob("*.clf"))) == 3
     probes = numpy.array([[0.25, 0.5, 0.75]], dtype=numpy.float32)
-    direction = PyOpenColorIO.VIEWTRANSFORM_DIR_FROM_REFERENCE
     cases = (("LegacyView", 0.7), ("SharedView", 0.9), ("FreshView", 0.8))
     for name, gamma in cases:
         transformed = probes.copy()
-        merged.getProcessor(merged.getViewTransform(name).getTransform(direction)).getDefaultCPUProcessor().applyRGB(transformed)
+        merged.getProcessor(_view_stage(merged, name)).getDefaultCPUProcessor().applyRGB(transformed)
         numpy.testing.assert_allclose(transformed, numpy.power(probes, gamma), atol=1e-4, err_msg=name)
 
 
@@ -104,6 +110,5 @@ def test_absorbed_archived_and_installed_produce_reopenable_configs(ocio_config:
         config.getProcessor("ScaledRec709", "lin_rec709_scene").getDefaultCPUProcessor().applyRGB(transferred)
         numpy.testing.assert_allclose(transferred, probes * [2.0, 0.5, 1.25], atol=1e-5)
         transformed = probes.copy()
-        view = config.getViewTransform("PackView").getTransform(PyOpenColorIO.VIEWTRANSFORM_DIR_FROM_REFERENCE)
-        config.getProcessor(view).getDefaultCPUProcessor().applyRGB(transformed)
+        config.getProcessor(_view_stage(config, "PackView")).getDefaultCPUProcessor().applyRGB(transformed)
         numpy.testing.assert_allclose(transformed, numpy.power(probes, 0.8), atol=1e-5)

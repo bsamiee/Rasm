@@ -112,13 +112,3 @@ def test_bradford_adaptation_matches_css_color_4_d50_to_d65() -> None:
     css_d50_to_d65 = numpy.array([[0.95547342, -0.02309845, 0.06325924], [-0.02836971, 1.00999540, 0.02104144], [0.01231401, -0.02050765, 1.33036593]])
     numpy.testing.assert_allclose(colorimetry.bradford_matrix(d50 * 4.2, d65 * 0.3), css_d50_to_d65, atol=2e-7, rtol=0)
     numpy.testing.assert_allclose(colorimetry.bradford_matrix(d65, d50) @ css_d50_to_d65, numpy.eye(3), atol=2e-7)
-
-
-@pytest.mark.parametrize("standard, weights", [("BT.601", (0.299, 0.114)), ("BT.709", (0.2126, 0.0722)), ("BT.2020", (0.2627, 0.0593))])
-@given(red=strategies.floats(0.0, 1.0), green=strategies.floats(0.0, 1.0), blue=strategies.floats(0.0, 1.0))
-def test_ycbcr_uses_signed_full_range_chroma_and_itu_luma(standard: colorimetry.YCbCrStandard, weights: tuple[float, float], red: float, green: float, blue: float) -> None:
-    """Check the chroma sign and scale against the ITU luma coefficients."""
-    probes = numpy.array([[red, green, blue], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.5, 0.5, 0.5]])
-    expected = colour.RGB_to_YCbCr(probes, K=numpy.array(weights), out_legal=False)
-    numpy.testing.assert_allclose(colorimetry.rgb_to_ycbcr(probes, standard=standard), expected, atol=1e-12)
-    numpy.testing.assert_allclose(expected @ colorimetry.ycbcr_to_rgb_matrix(standard=standard).T, probes, atol=1e-12)

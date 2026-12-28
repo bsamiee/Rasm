@@ -9,7 +9,6 @@ from expression import NOTHING, Ok, Option, option, Some
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.editors.resources.previews import PreviewKey, PREVIEWS
 from rasm.image_data.color.views import viewed
 
 from rasm.addons.lifecycle.identity import Identity
@@ -17,6 +16,7 @@ from rasm.compositing.effects.records import EffectScale
 from rasm.compositing.operations.motion import rate
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.snapshots.records import Snapshot
+from rasm.editors.previews import PreviewKey, PREVIEWS
 from rasm.nodes.graphs.topology import Graph
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.geometry.frames import Rectangle

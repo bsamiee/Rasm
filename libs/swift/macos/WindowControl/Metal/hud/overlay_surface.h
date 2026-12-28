@@ -4,9 +4,9 @@
 
 #include "graphics/effects/glass.h"
 #include "graphics/effects/interface.h"
-#include "graphics/effects/marks.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/random/sequences.h"
 #include "overlays.h"
@@ -25,7 +25,7 @@ struct Overlay_box {
 
     static auto of(const float4 bounds) -> Overlay_box { return {bounds.xy + 0.5F * bounds.zw, 0.5F * bounds.zw}; }
 
-    auto contour(const float2 local, const float4 radii, const bool continuous) const -> Field_contour { return sdf_shape_contour(local, half_size, corner_radius(radii, local), continuous); }
+    auto contour(const float2 local, const float4 radii, const bool continuous) const -> Shape_contour { return Shape_contour::of(Rounded_rectangle{half_size, radii, float(continuous)}, local); }
 };
 
 struct Overlay_layers {
@@ -51,25 +51,23 @@ static inline auto overlay_vertex(const overlay_frame& frame, const uint vertex_
     return overlay_vertex(frame, metal::mix(low - bleed, high + bleed, quad_corner(vertex_id)), instance_index);
 }
 
-static inline auto overlay_shadow_extent(const overlay_frame& frame) -> float {
-    return frame.shadow_color.a > 0.0F ? overlay_shadow_reach(frame.shadow_feather) : 0.0F;
-}
+static inline auto overlay_shadow_extent(const overlay_frame& frame) -> float { return frame.shadow_color.a > 0.0F ? overlay_shadow_reach(frame.shadow_feather) : 0.0F; }
 
 static inline auto overlay_reach(const overlay_frame& frame, const float glow_radius) -> float { return metal::max(glow_radius * frame.glow_extent, overlay_shadow_extent(frame)); }
 
 static inline auto overlay_corner_inset(const float radius, const float half_extent) -> float {
-    return M_SQRT1_2_F * rounded_rectangle(half_extent, half_extent, float2(half_extent), radius, true);
+    return M_SQRT1_2_F * Rounded_rectangle{float2(half_extent), float4(radius), 1.0F}(half_extent, half_extent).distance;
 }
 
 // --- [LAYERS]
 
 static inline auto overlay_opacity(const float alpha, const bool opaque) -> float { return metal::select(alpha, float(alpha > 0.0F), opaque); }
 
-static inline auto overlay_band(const Field_contour contour, const float pixel) -> float { return pixel * metal::length(contour.slope); }
+static inline auto overlay_band(const Shape_contour contour, const float pixel) -> float { return pixel * metal::length(contour.slope); }
 
 static inline auto overlay_shadow(const overlay_frame& frame, const float distance) -> float {
     const float extent = overlay_shadow_extent(frame);
-    return distance < extent ? metal::saturate(sdf_analytic_shadow(distance, frame.shadow_feather) - sdf_analytic_shadow(extent, frame.shadow_feather)) : 0.0F;
+    return distance < extent ? metal::saturate(blurred_coverage(distance, frame.shadow_feather) - blurred_coverage(extent, frame.shadow_feather)) : 0.0F;
 }
 
 static inline auto overlay_glow(const overlay_frame& frame, const float distance, const float radius) -> float {
@@ -83,7 +81,7 @@ static inline auto overlay_glow(const overlay_frame& frame, const float distance
     return radius > 0.0F && frame.glow_extent > 0.0F ? thrown() : 0.0F;
 }
 
-static inline auto overlay_glass(const device overlay_frame& frame, const Field_contour contour, const float corner, const float pixel) -> Lit_matter {
+static inline auto overlay_glass(const device overlay_frame& frame, const Shape_contour contour, const float corner, const float pixel) -> Lit_matter {
     const auto mirrored = [&]() -> Lit_matter {
         const Glass_form form = beveled(contour, frame.bezel > 0.0F ? frame.bezel : corner, frame.thickness, pixel);
         const Illumination illumination{frame.room, &frame.key};

@@ -14,10 +14,9 @@ typedef struct metal_surface_properties {
     float roughness;
     float ior;
     simd_float2 anisotropy;
-    float haze;
-    float haze_spread;
+    float haze_roughness;
     float retroreflection;
-    float opacity;
+    simd_float2 haze_anisotropy;
     simd_float4 transmission;
     simd_float4 scattering;
     float transmission_depth;
@@ -33,18 +32,23 @@ typedef struct metal_surface_properties {
     float coat_darkening;
     float coat_thickness;
     float fuzz_roughness;
-    float film_weight;
+    float opacity;
     simd_float4 fuzz;
     float film_thickness;
     float film_ior;
     float conductor_weight;
-    float haze_crossing;
+    float film_weight;
     simd_float4 emission;
+    simd_float4 haze;
+    simd_float4 fluorescence;
+    simd_float2 fluorescence_band;
+    simd_float2 fuzz_lean;
 } metal_surface_properties;
 
-static_assert(sizeof(metal_surface_properties) == 272U && alignof(metal_surface_properties) == 16U);
+static_assert(sizeof(metal_surface_properties) == 320U && alignof(metal_surface_properties) == 16U);
 static_assert(__builtin_offsetof(metal_surface_properties, anisotropy) == 72U && __builtin_offsetof(metal_surface_properties, transmission) == 96U);
 static_assert(__builtin_offsetof(metal_surface_properties, coat) == 176U && __builtin_offsetof(metal_surface_properties, emission) == 256U);
+static_assert(__builtin_offsetof(metal_surface_properties, haze_anisotropy) == 88U && __builtin_offsetof(metal_surface_properties, fluorescence_band) == 304U);
 
 // --- [PRESETS] -------------------------------------------------------------------------
 
@@ -55,7 +59,7 @@ PRESET metal_surface_properties metal_surface_properties_dielectric = {
     .specular = {1.0F, 1.0F, 1.0F, 1.0F},
     .roughness = 0.3F,
     .ior = 1.5F,
-    .opacity = 1.0F,
+    .haze_roughness = 0.5F,
     .transmission = {1.0F, 1.0F, 1.0F, 0.0F},
     .subsurface = {1.0F, 1.0F, 1.0F, 0.0F},
     .subsurface_radius = {0.001F, 0.0005F, 0.00025F, 0.0F},
@@ -63,10 +67,14 @@ PRESET metal_surface_properties metal_surface_properties_dielectric = {
     .coat_ior = 1.6F,
     .coat_darkening = 1.0F,
     .fuzz_roughness = 0.5F,
+    .opacity = 1.0F,
     .fuzz = {1.0F, 1.0F, 1.0F, 0.0F},
     .film_ior = 1.4F,
     .conductor_weight = 1.0F,
     .emission = {1.0F, 1.0F, 1.0F, 0.0F},
+    .haze = {1.0F, 1.0F, 1.0F, 0.0F},
+    .fluorescence = {1.0F, 1.0F, 1.0F, 0.0F},
+    .fluorescence_band = {0.37F, 0.06F},
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -74,6 +82,7 @@ PRESET metal_surface_properties metal_surface_properties_dielectric = {
 #ifdef __METAL_VERSION__
 
 constexpr constant float least_lobe_distance = 0x1p-16F;
+constexpr constant float half_height_variance = 8.0F * M_LN2_F;
 
 static inline auto surface_color(const float4 base, const float4 conductor, const float weight) -> float3 { return metal::mix(base.rgb * base.a, conductor.rgb * weight, conductor.a); }
 
@@ -92,6 +101,11 @@ static inline auto slope_moment(const float anisotropy, const float angle) -> fl
 static inline auto dielectric_surface(const float3 color = metal_surface_properties_dielectric.base.rgb, const float roughness = metal_surface_properties_dielectric.roughness)
     -> metal_surface_properties {
     return with<&metal_surface_properties::base, &metal_surface_properties::roughness>(metal_surface_properties_dielectric, float4(color, metal_surface_properties_dielectric.base.a), roughness);
+}
+
+static inline auto hazed(const metal_surface_properties surface, const float share, const float spread) -> metal_surface_properties {
+    return with<&metal_surface_properties::haze, &metal_surface_properties::haze_roughness, &metal_surface_properties::haze_anisotropy>(
+        surface, float4(float3(1.0F), share), metal::mix(surface.roughness, 1.0F, spread), surface.anisotropy);
 }
 
 struct Mixture {
@@ -118,48 +132,55 @@ struct Highlight {
     float2 moment;
 };
 
-[[gnu::always_inline]] static inline auto phase_mixed(const metal_surface_properties first, const metal_surface_properties second, const float share) -> metal_surface_properties {
+[[gnu::always_inline]] static inline auto phase_mixed(const metal_surface_properties first, const metal_surface_properties second, const float share, const bool matched = false)
+    -> metal_surface_properties {
     const auto blended = [&]() -> metal_surface_properties {
-        const auto shares = [&](const auto light) { return Mixture::of(share, {first.opacity * light(first), second.opacity * light(second)}).weights; };
-        const auto mean = [](const float2 by, const auto a, const auto b) { return by.x * a + by.y * b; };
-        const auto tint = [&](const float2 weighed, const float2 reached, const float4 a, const float4 b) { return float4(mean(weighed, a.rgb, b.rgb), mean(reached, a.a, b.a)); };
+        const auto carrying = [&](const auto light) { return Mixture::of(share, {first.opacity * light(first), second.opacity * light(second)}); };
+        const auto tint = [](const Mixture weighed, const Mixture reached, const float4 a, const float4 b) { return float4(weighed.mean(a.rgb, b.rgb), reached.mean(a.a, b.a)); };
         const auto fourth = [](const auto value) { return value * value * (value * value); };
         const auto dielectric = [](const thread metal_surface_properties& at) { return 1.0F - at.conductor.a; };
         const auto metallic = [](const thread metal_surface_properties& at) { return at.conductor.a; };
         const auto opaque = [&](const thread metal_surface_properties& at) { return dielectric(at) * (1.0F - at.transmission.a); };
-        const auto reflected = [&](const thread metal_surface_properties& at) {
-            return metal::mix(at.specular.a * normal_reflectance(at.ior), at.conductor_weight * metal::dot(at.conductor.rgb, float3(1.0F / 3.0F)), at.conductor.a);
+
+        const auto seen = carrying([](const thread metal_surface_properties&) { return 1.0F; });
+        const auto insulating = carrying(dielectric);
+        const auto based = carrying([&](const thread metal_surface_properties& at) { return dielectric(at) * at.base.a; });
+        const auto fuzzed = carrying([](const thread metal_surface_properties& at) { return at.fuzz.a; });
+        const auto emitted = carrying([](const thread metal_surface_properties& at) { return at.emission.a; });
+        const auto interface = carrying([&](const thread metal_surface_properties& at) { return dielectric(at) * at.specular.a; });
+        const auto diffuse = carrying([&](const thread metal_surface_properties& at) { return opaque(at) * at.base.a * (1.0F - at.subsurface.a); });
+        const auto clear = carrying([&](const thread metal_surface_properties& at) { return dielectric(at) * at.transmission.a; });
+        const auto diffusing = carrying([&](const thread metal_surface_properties& at) { return opaque(at) * at.subsurface.a; });
+        const auto coated = carrying([](const thread metal_surface_properties& at) { return at.coat.a; });
+        const auto filmed = carrying([](const thread metal_surface_properties& at) { return at.film_weight; });
+        const auto conducting = carrying([&](const thread metal_surface_properties& at) { return metallic(at) * at.conductor_weight; });
+        const auto glowing = carrying([&](const thread metal_surface_properties& at) { return dielectric(at) * at.fluorescence.a; });
+
+        const auto reflectance = [](const thread metal_surface_properties& at) {
+            return metal::mix(at.specular.rgb * (at.specular.a * normal_reflectance(at.ior)), at.conductor.rgb * at.conductor_weight, at.conductor.a);
         };
-
-        const float2 seen = shares([](const thread metal_surface_properties&) { return 1.0F; });
-        const float2 insulating = shares(dielectric);
-        const float2 based = shares([&](const thread metal_surface_properties& at) { return dielectric(at) * at.base.a; });
-        const float2 fuzzed = shares([](const thread metal_surface_properties& at) { return at.fuzz.a; });
-        const float2 emitted = shares([](const thread metal_surface_properties& at) { return at.emission.a; });
-        const float2 interface = shares([&](const thread metal_surface_properties& at) { return dielectric(at) * at.specular.a; });
-        const float2 diffuse = shares([&](const thread metal_surface_properties& at) { return opaque(at) * at.base.a * (1.0F - at.subsurface.a); });
-        const float2 clear = shares([&](const thread metal_surface_properties& at) { return dielectric(at) * at.transmission.a; });
-        const float2 diffusing = shares([&](const thread metal_surface_properties& at) { return opaque(at) * at.subsurface.a; });
-        const float2 coated = shares([](const thread metal_surface_properties& at) { return at.coat.a; });
-        const float2 filmed = shares([](const thread metal_surface_properties& at) { return at.film_weight; });
-        const float2 conducting = shares([&](const thread metal_surface_properties& at) { return metallic(at) * at.conductor_weight; });
-        const float2 mirrored = shares(reflected);
-
-        const auto broadened = [](const thread metal_surface_properties& at) { return metal::mix(at.roughness, 1.0F, at.haze_spread); };
-        const auto crossed = [](const thread metal_surface_properties& at) { return (1.0F - 2.0F * at.haze_crossing) * at.anisotropy; };
-        const float2 haze(first.haze, second.haze);
-        const float4 lobes(mirrored * (1.0F - haze), mirrored * haze);
-        const float4 widths(first.roughness, second.roughness, broadened(first), broadened(second));
-        const metal::float2x4 moments = metal::transpose(metal::float4x2(first.anisotropy, second.anisotropy, crossed(first), crossed(second)));
-        const metal::float3x4 shapes(widths, widths * moments[0], widths * moments[1]);
-        const float3 center = lobes * shapes;
-        const metal::float3x4 offsets(shapes[0] - center.x, shapes[1] - center.y, shapes[2] - center.z);
-        const float4 distances = lobes * (offsets[0] * offsets[0] + offsets[1] * offsets[1] + offsets[2] * offsets[2]);
-        const float2 farther = metal::max(distances.xy, distances.zw);
-        const uint side = farther.x >= farther.y ? 0U : 1U;
-        const uint outlier = distances[side] >= distances[side + 2U] ? side : side + 2U;
-        const bool4 beyond = offsets * float3(offsets[0][outlier], offsets[1][outlier], offsets[2][outlier]) > least_lobe_distance;
-        const bool4 joined = beyond == bool4(beyond.x);
+        const auto strength = [](const float3 color) { return metal::dot(color, float3(1.0F / 3.0F)); };
+        const metal::float2x3 colors(reflectance(first), reflectance(second));
+        const metal::float2x3 scattered(first.haze.rgb * first.haze.a, second.haze.rgb * second.haze.a);
+        const float2 bright(strength(colors[0]), strength(colors[1]));
+        const auto mirrored = Mixture::of(share, float2(first.opacity, second.opacity) * bright);
+        const float2 haze = safe_div(float2(strength(colors[0] * scattered[0]), strength(colors[1] * scattered[1])), bright, float2(strength(scattered[0]), strength(scattered[1])));
+        const Mixture returned = matched ? seen : mirrored;
+        const float4 lobes(returned.weights * (matched ? float2(1.0F) : 1.0F - haze), returned.weights * haze);
+        const float4 widths(first.roughness, second.roughness, first.haze_roughness, second.haze_roughness);
+        const metal::float2x4 moments = metal::transpose(metal::float4x2(first.anisotropy, second.anisotropy, first.haze_anisotropy, second.haze_anisotropy));
+        const auto alike = [&] {
+            const metal::float3x4 shapes(widths, widths * moments[0], widths * moments[1]);
+            const float3 center = lobes * shapes;
+            const metal::float3x4 offsets(shapes[0] - center.x, shapes[1] - center.y, shapes[2] - center.z);
+            const float4 distances = lobes * (offsets[0] * offsets[0] + offsets[1] * offsets[1] + offsets[2] * offsets[2]);
+            const float2 farther = metal::max(distances.xy, distances.zw);
+            const uint side = farther.x >= farther.y ? 0U : 1U;
+            const uint outlier = distances[side] >= distances[side + 2U] ? side : side + 2U;
+            const bool4 beyond = offsets * float3(offsets[0][outlier], offsets[1][outlier], offsets[2][outlier]) > least_lobe_distance;
+            return beyond == bool4(beyond.x);
+        };
+        const bool4 joined = matched ? bool4(true, true, false, false) : alike();
         const auto gathered = [&](const float4 by) -> Highlight {
             const float held = metal::dot(by, float4(1.0F));
             const float3 variance = (by * fourth(widths)) * metal::float3x4(float4(1.0F), moments[0], moments[1]);
@@ -167,56 +188,69 @@ struct Highlight {
         };
         const Highlight leading = gathered(metal::select(float4(0.0F), lobes, joined));
         const Highlight following = gathered(metal::select(lobes, float4(0.0F), joined));
-        const bool narrower = following.share > 0.0F && (leading.share <= 0.0F || leading.roughness - following.roughness > least_lobe_distance);
+        const bool narrower = !matched && following.share > 0.0F && (leading.share <= 0.0F || leading.roughness - following.roughness > least_lobe_distance);
         const Highlight core = narrower ? following : leading;
         const Highlight broad = narrower ? leading : following;
         const bool paired = broad.share > 0.0F;
-        const float along = safe_div(metal::dot(broad.moment, core.moment), metal::length_squared(core.moment), 1.0F);
-        const float2 coat_turned = coated * fourth(float2(first.coat_roughness, second.coat_roughness));
+        const float4 outer = float4(joined == bool4(narrower));
+        const metal::float2x3 arriving(returned.weights.x * safe_div(colors[0], float3(bright.x), float3(1.0F)), returned.weights.y * safe_div(colors[1], float3(bright.y), float3(1.0F)));
+        const float3 widened = arriving[0] * (outer.x * (1.0F - scattered[0]) + outer.z * scattered[0]) + arriving[1] * (outer.y * (1.0F - scattered[1]) + outer.w * scattered[1]);
+        const float3 taken = safe_div(widened, arriving[0] + arriving[1]);
+        const float strongest = metal::max3(taken.x, taken.y, taken.z);
 
-        const float depth = mean(clear, first.transmission_depth, second.transmission_depth);
+        const auto coat_turned = Mixture{coated.weights * fourth(float2(first.coat_roughness, second.coat_roughness))};
+        const float coat_power = coat_turned.weights.x + coat_turned.weights.y;
+        const float depth = clear.mean(first.transmission_depth, second.transmission_depth);
         const auto extinction = [](const thread metal_surface_properties& at) { return -metal::log(metal::max(at.transmission.rgb, FLT_MIN)) / at.transmission_depth; };
         const bool absorbing = metal::min(first.transmission_depth, second.transmission_depth) > 0.0F;
-        const float3 cleared = absorbing ? metal::exp(-depth * mean(clear, extinction(first), extinction(second))) : mean(clear, first.transmission.rgb, second.transmission.rgb);
+        const float3 cleared = absorbing ? metal::exp(-depth * clear.mean(extinction(first), extinction(second))) : clear.mean(first.transmission.rgb, second.transmission.rgb);
         const auto facing = [](const thread metal_surface_properties& at) { return metal::copysign(normal_reflectance(at.ior), at.ior - 1.0F); };
-        const float turned = mean(interface, facing(first), facing(second));
+        const float turned = interface.mean(facing(first), facing(second));
         const float amplitude = metal::copysign(metal::sqrt(metal::abs(turned)), turned);
+        const auto joined_band = [&] {
+            const float apart = first.fluorescence_band.x - second.fluorescence_band.x;
+            const float spread = glowing.mean(first.fluorescence_band.y * first.fluorescence_band.y, second.fluorescence_band.y * second.fluorescence_band.y);
+            return float2(glowing.mean(first.fluorescence_band.x, second.fluorescence_band.x), metal::sqrt(spread + half_height_variance * glowing.weights.x * glowing.weights.y * apart * apart));
+        };
 
         return {
             .base = tint(based, insulating, first.base, second.base),
-            .conductor = float4(mean(conducting, first.conductor.rgb, second.conductor.rgb), mean(seen, first.conductor.a, second.conductor.a)),
-            .edge = mean(conducting, float3(first.edge), float3(second.edge)),
-            .diffuse_roughness = mean(diffuse, first.diffuse_roughness, second.diffuse_roughness),
+            .conductor = tint(conducting, seen, first.conductor, second.conductor),
+            .edge = conducting.mean(float3(first.edge), float3(second.edge)),
+            .diffuse_roughness = diffuse.mean(first.diffuse_roughness, second.diffuse_roughness),
             .specular = tint(interface, insulating, first.specular, second.specular),
             .roughness = core.roughness,
             .ior = (1.0F + amplitude) / (1.0F - amplitude),
             .anisotropy = core.moment,
-            .haze = broad.share,
-            .haze_spread = paired ? metal::saturate(safe_div(broad.roughness - core.roughness, 1.0F - core.roughness)) : 0.0F,
-            .retroreflection = mean(mirrored, first.retroreflection, second.retroreflection),
-            .opacity = metal::mix(first.opacity, second.opacity, share),
-            .transmission = float4(cleared, mean(insulating, first.transmission.a, second.transmission.a)),
-            .scattering = mean(clear, first.scattering, second.scattering),
+            .haze_roughness = paired ? broad.roughness : metal::mix(first.haze_roughness, second.haze_roughness, share),
+            .retroreflection = mirrored.mean(first.retroreflection, second.retroreflection),
+            .haze_anisotropy = paired ? broad.moment : metal::mix(first.haze_anisotropy, second.haze_anisotropy, share),
+            .transmission = float4(cleared, insulating.mean(first.transmission.a, second.transmission.a)),
+            .scattering = clear.mean(first.scattering, second.scattering),
             .transmission_depth = depth,
-            .dispersion = mean(clear, first.dispersion, second.dispersion),
-            .thickness = mean(seen, first.thickness, second.thickness),
-            .thin_wall = mean(seen, first.thin_wall, second.thin_wall),
-            .subsurface = tint(diffusing, shares(opaque), first.subsurface, second.subsurface),
-            .subsurface_radius = mean(diffusing, first.subsurface_radius, second.subsurface_radius),
+            .dispersion = clear.mean(first.dispersion, second.dispersion),
+            .thickness = seen.mean(first.thickness, second.thickness),
+            .thin_wall = seen.mean(first.thin_wall, second.thin_wall),
+            .subsurface = tint(diffusing, carrying(opaque), first.subsurface, second.subsurface),
+            .subsurface_radius = diffusing.mean(first.subsurface_radius, second.subsurface_radius),
             .coat = tint(coated, seen, first.coat, second.coat),
-            .coat_roughness = metal::sqrt(metal::sqrt(coat_turned.x + coat_turned.y)),
-            .coat_ior = mean(coated, first.coat_ior, second.coat_ior),
-            .coat_anisotropy = safe_div(mean(coat_turned, first.coat_anisotropy, second.coat_anisotropy), float2(coat_turned.x + coat_turned.y)),
-            .coat_darkening = mean(coated, first.coat_darkening, second.coat_darkening),
-            .coat_thickness = mean(coated, first.coat_thickness, second.coat_thickness),
-            .fuzz_roughness = mean(fuzzed, first.fuzz_roughness, second.fuzz_roughness),
-            .film_weight = mean(seen, first.film_weight, second.film_weight),
+            .coat_roughness = metal::sqrt(metal::sqrt(coat_power)),
+            .coat_ior = coated.mean(first.coat_ior, second.coat_ior),
+            .coat_anisotropy = safe_div(coat_turned.mean(first.coat_anisotropy, second.coat_anisotropy), float2(coat_power)),
+            .coat_darkening = coated.mean(first.coat_darkening, second.coat_darkening),
+            .coat_thickness = coated.mean(first.coat_thickness, second.coat_thickness),
+            .fuzz_roughness = fuzzed.mean(first.fuzz_roughness, second.fuzz_roughness),
+            .opacity = metal::mix(first.opacity, second.opacity, share),
             .fuzz = tint(fuzzed, seen, first.fuzz, second.fuzz),
-            .film_thickness = mean(filmed, first.film_thickness, second.film_thickness),
-            .film_ior = mean(filmed, first.film_ior, second.film_ior),
-            .conductor_weight = mean(shares(metallic), first.conductor_weight, second.conductor_weight),
-            .haze_crossing = paired ? metal::saturate(0.5F - 0.5F * along) : 0.0F,
+            .film_thickness = filmed.mean(first.film_thickness, second.film_thickness),
+            .film_ior = filmed.mean(first.film_ior, second.film_ior),
+            .conductor_weight = carrying(metallic).mean(first.conductor_weight, second.conductor_weight),
+            .film_weight = seen.mean(first.film_weight, second.film_weight),
             .emission = tint(emitted, seen, first.emission, second.emission),
+            .haze = paired ? float4(safe_div(taken, float3(strongest)), strongest) : float4(metal_surface_properties_dielectric.haze),
+            .fluorescence = tint(glowing, insulating, first.fluorescence, second.fluorescence),
+            .fluorescence_band = first.fluorescence.a + second.fluorescence.a > 0.0F ? joined_band() : metal::mix(first.fluorescence_band, second.fluorescence_band, share),
+            .fuzz_lean = fuzzed.mean(first.fuzz_lean, second.fuzz_lean),
         };
     };
     return share <= 0.0F ? first : share >= 1.0F ? second : blended();

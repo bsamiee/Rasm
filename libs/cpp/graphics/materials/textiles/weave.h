@@ -1,9 +1,24 @@
 #pragma once
 
+#include "cloth.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
+#include "hairs.h"
 #include "motif.h"
+#include "sett.h"
 #include "yarn.h"
+
+#ifdef __METAL_VERSION__
+#include "graphics/materials/structure/strands.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/distributions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/properties.h"
+#endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -21,17 +36,6 @@ typedef struct material_draft {
     uint32_t ends PARAMETER(parameter_unit_one, 1, material_draft_crossings, "Warp yarns in the repeat");
     uint32_t picks PARAMETER(parameter_unit_one, 1, material_draft_crossings, "Weft yarns in the repeat, constrained by the capacity of the crossing grid");
 #ifdef __METAL_VERSION__
-
-#include "graphics/materials/structure/strands.h"
-#include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/repeats.h"
-#include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/numerics/special_functions.h"
-#include "graphics/shading/random/distributions.h"
-#include "graphics/shading/random/hash.h"
-#include "graphics/shading/surfaces/properties.h"
-
     auto repeat() const -> uint2 {
         const uint width = metal::clamp(ends, 1U, uint(material_draft_crossings));
         return uint2(width, metal::clamp(picks, 1U, uint(material_draft_crossings) / width));
@@ -94,7 +98,7 @@ typedef struct material_yarns {
     float pitch PARAMETER(parameter_unit_meter, 0.00001F, 0.1F, "Distance from one yarn to the next") USUAL(0.0002F, 0.003F);
     float count_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of log yarn count between threads, measured in length per unit mass") USUAL(0.0F, 0.35F);
     float crimp PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the bending this system takes where yarns cross") USUAL(0.2F, 0.8F);
-    float compression PARAMETER(parameter_unit_one, 0.0F, 0.99F, "Thickness a yarn loses to its width, a ribbon near 1") USUAL(0.1F, 0.6F);
+    float compression PARAMETER(parameter_unit_one, 0.0F, 0.999F, "Thickness a yarn loses to its width, a ribbon near 1") USUAL(0.1F, 0.6F);
     float squeeze PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Width a yarn loses where it dives between its neighbors") USUAL(0.0F, 0.4F);
     float bloom PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Width a yarn gains in the middle of a float") USUAL(0.0F, 0.6F);
 } material_yarns;

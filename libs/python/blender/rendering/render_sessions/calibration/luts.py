@@ -36,7 +36,7 @@ from rasm.datablocks.rna.writes import assigned
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.nodes.graphs.topology import member_paths
 from rasm.rasters.color.lattices import Lattice, LATTICE_SIZES, Shaper
-from rasm.rasters.color.processors import converted
+from rasm.rasters.color.processors import color_space, converted
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile, read_file
@@ -130,7 +130,6 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def sequenced(self, call: Call[Baking], active: bpy.types.Strip, space: str) -> Outcome[Done]:
         """Samples strip modifiers in one sequencer render over their native space."""
         config = PyOpenColorIO.GetCurrentConfig()
-        output = exr_format(config.getColorSpace(PyOpenColorIO.ROLE_SCENE_LINEAR).getName())
 
         def arranged(scene: bpy.types.Scene, look: Path, size: tuple[int, int], nodes: Path) -> Outcome[None]:
             frame = scene.frame_start
@@ -145,10 +144,12 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                         ("render", "use_sequencer"): True,
                         ("render", "use_compositing"): False,
                         ("render", "filepath"): str(look),
-                        **member_paths(output.members(("render", "image_settings"))),
                         ("frame_end",): frame,
                     }
-                    return combined(assigned(scene, settings), assigned(sequencer, {("name",): space}), assigned(strip_space, {("name",): space})).bind(
+                    written = color_space(config, PyOpenColorIO.ROLE_SCENE_LINEAR).bind(
+                        lambda linear: assigned(scene, {**settings, **member_paths(exr_format(linear.getName()).members(("render", "image_settings")))})
+                    )
+                    return combined(written, assigned(sequencer, {("name",): space}), assigned(strip_space, {("name",): space})).bind(
                         lambda *_: accumulated(
                             Snapshot.capture(modifier).bind(lambda snapshot: snapshot.apply(strip.modifiers.new(name=modifier.name, type=modifier.type)).outcome) for modifier in active.modifiers
                         ).map(lambda _: None)

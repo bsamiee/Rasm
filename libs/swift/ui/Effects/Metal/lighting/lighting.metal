@@ -2,19 +2,19 @@
 
 #include <metal_stdlib>
 
-#include "effect.h"
 #include "graphics/effects/blur.h"
 #include "graphics/effects/coverage.h"
 #include "graphics/effects/light.h"
-#include "graphics/imaging/camera/flares.h"
 #include "graphics/imaging/camera/aperture.h"
+#include "graphics/imaging/camera/flares.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/filter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
-#include "surface.h"
+#include "view.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -26,15 +26,17 @@ struct Flare_colors {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::always_inline]] static inline auto spread_source(const Layer_site at, const shader_light_source source, const float2 position) -> float3 {
-    const half4 tap = at.clamped(position);
+template <typename Layer>
+[[gnu::always_inline]] static inline auto spread_source(const Layer_site<Layer> at, const shader_light_source source, const float2 position) -> float3 {
+    const float4 tap = at.clamped(position);
     return covered(source.coverage, with<&Site::position>(at.site, position), [&] { return tap; }) * source.bright(at.site.linear(tap));
 }
 
 struct Light_spread {
     shader_light_spread record;
 
-    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
+    template <typename Layer>
+    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
         const float3 shares(record.shares);
         const auto layer = [&](const float share) {
             const float radius = record.radius * share;
@@ -57,7 +59,7 @@ struct Light_spread {
 struct Lens_flare {
     Flare_layer record;
 
-    auto operator()(const Site at) const -> half4 {
+    auto operator()(const Site at) const -> float4 {
         const float side = metal::rsqrt(metal::length_squared(float2(record.frame.rows[0])));
         const float4 primary = at.ink(0U);
         const float4 ghost_tint = at.ink(1U);
@@ -74,11 +76,12 @@ struct Lens_flare {
 struct God_rays {
     shader_god_rays record;
 
-    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
+    template <typename Layer>
+    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
         const auto lit = [&] {
             const auto tap = [&](const float2 position) {
                 const float2 point = at.site.bounds.xy + position;
-                return swiftui_contains(point, at.site.bounds) ? spread_source(at, record.source, point) : float3(0.0F);
+                return at.site.contains(point) ? spread_source(at, record.source, point) : float3(0.0F);
             };
             const float3 rays = ray_light(record.march, at.site.position - at.site.bounds.xy, tap).rgb;
             return at.site.shown(at.site.linear(at.center()) + float4(at.site.linear(at.site.colors[0U]).rgb * rays, 0.0F));
@@ -90,28 +93,30 @@ struct God_rays {
 struct Rim_light {
     shader_rim_light record;
 
-    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
-        const half4 center = at.center();
+    template <typename Layer>
+    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
+        const float4 center = at.center();
         const auto rimmed = [&] {
             const float2 fall = -central_difference([&](const float2 offset) { return float(at.tap(offset).a); }, float2(0.0F), record.width);
             const float rim = metal::saturate(metal::dot(fall, record.facing));
             return lit_surface(at.site.encoding, center, at.site.linear(at.site.colors[0U]).rgb * (rim * record.intensity));
         };
-        return center.a < 1e-4H ? center : rimmed();
+        return center.a < 1e-4F ? center : rimmed();
     }
 };
 
 struct Backlit_tile {
     shader_backlit_tile record;
 
-    auto operator()(const Site at) const -> half4 {
+    auto operator()(const Site at) const -> float4 {
         const float2 half_size = at.half_size();
         const float radius = metal::max(record.radius, metal::min(half_size.x, half_size.y) * record.rounding);
-        const auto [d, slope] = sdf_shape_contour(at.centered(), half_size * record.fill, radius, true);
+        const Shape_contour edge = Shape_contour::of(Rounded_rectangle{half_size * record.fill, float4(radius), 1.0F}, at.centered());
+        const float d = edge.distance;
         const float glow = gaussian_weight(metal::max(d, 0.0F) * metal::max(d, 0.0F), record.falloff) * record.strength;
-        const float bevel = metal::saturate(0.5F + 0.5F * metal::dot(slope, record.facing));
-        const half4 tile = at.colors[1] * half(shape_coverage(d, at.pixel));
-        const half4 lit = lit_space(at.encoding, tile, at.light(0U) * (float(at.colors[0].a) * (glow + outline_coverage(d, at.pixel, at.pixel) * bevel)));
+        const float bevel = metal::saturate(0.5F + 0.5F * metal::dot(edge.slope, record.facing));
+        const float4 tile = float4(at.colors[1]) * shape_coverage(d, at.pixel);
+        const float4 lit = lit_space(at.encoding, tile, at.light(0U) * (float(at.colors[0].a) * (glow + outline_coverage(d, at.pixel, at.pixel) * bevel)));
         return source_over(lit, at.color);
     }
 };
@@ -119,7 +124,8 @@ struct Backlit_tile {
 struct Gathered_light {
     shader_gathered_light record;
 
-    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
+    template <typename Layer>
+    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
         const float4 base = at.site.linear(at.center());
         const float threshold = record.relative * metal::max3(base.r, base.g, base.b);
         const float2 start = pixel_bearing(at.site.position, at.site.pixel);
@@ -144,9 +150,12 @@ struct Gathered_light {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-INSTANTIATE_EFFECT("light_spread", SwiftUI::Layer, Light_spread);
-INSTANTIATE_EFFECT("lens_flare", half4, Lens_flare);
-INSTANTIATE_EFFECT("god_rays", SwiftUI::Layer, God_rays);
-INSTANTIATE_IMAGE_EFFECT("rim_light", SwiftUI::Layer, Rim_light);
-INSTANTIATE_IMAGE_EFFECT("backlit_tile", half4, Backlit_tile);
-INSTANTIATE_IMAGE_EFFECT("gathered_light", SwiftUI::Layer, Gathered_light);
+INSTANTIATE_NAMED_VIEW("light_spread", Light_spread);
+INSTANTIATE_NAMED_VIEW("lens_flare", Lens_flare);
+INSTANTIATE_NAMED_VIEW("god_rays", God_rays);
+INSTANTIATE_NAMED_VIEW("rim_light", Rim_light);
+INSTANTIATE_NAMED_EFFECT("image_rim_light", Rim_light);
+INSTANTIATE_NAMED_VIEW("backlit_tile", Backlit_tile);
+INSTANTIATE_NAMED_EFFECT("image_backlit_tile", Backlit_tile);
+INSTANTIATE_NAMED_VIEW("gathered_light", Gathered_light);
+INSTANTIATE_NAMED_EFFECT("image_gathered_light", Gathered_light);

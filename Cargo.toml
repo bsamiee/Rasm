@@ -164,7 +164,6 @@ gix-url    = "0.41.0"
 # --- [GRAPHICS]
 
 kurbo         = { version = "0.13.2", features = ["serde"] }
-line-clipping = "0.3.8"
 linesweeper   = "0.5.0"
 usvg          = { version = ">=0.47.0, <0.48", default-features = false, features = ["text"] } # Matches krilla-svg and Typst. Default `system-fonts` and `memmap-fonts` enable system-font discovery
 vello_common  = "0.5.0"

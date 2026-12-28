@@ -15,12 +15,12 @@ from rasm.blender_host.events import UiPump
 from rasm.blender_host.plugin import Installed
 from rasm.datablocks.snapshots.restoration import temporary
 from rasm.editors.drawing.canvas import Canvas
-from rasm.editors.drawing.framebuffer import captured, pixel_frame
-from rasm.editors.drawing.handlers import Overlay
+from rasm.editors.drawing.framebuffer import pixel_projection, read_pixels
 from rasm.editors.drawing.offscreen import Offscreen
-from rasm.editors.drawing.rectangles import Rect
+from rasm.editors.drawing.overlays import Overlay
 from rasm.editors.drawing.state import depth_tested
-from rasm.editors.images.views import framed
+from rasm.editors.image_editor.viewers import image_rect
+from rasm.editors.rectangles import Rect
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture
 from rasm.testing.outcomes import settled
@@ -38,11 +38,10 @@ def test_image_loupe_moved(benchmark: BenchmarkFixture, identity: Identity, inst
     space = area.spaces.active
     assert isinstance(space, bpy.types.SpaceImageEditor)
     window = ui_pump.window
-    results = installed("review.results")
-    viewer = installed("review.viewer")
-    overlay = installed.symbol(Overlay)(area=results.IMAGE_AREA, read=lambda metrics: results.FrameCharts.loupe_read(identity, metrics), drawn=viewer.LoupeState.drawn)
-    _, draw = overlay.acquired(identity, region=Some("WINDOW"))
-    switches = settled(results.FrameCharts.switches.bound(identity)).struct(window.screen)
+    scopes, loupe = installed("review.scopes"), installed("review.loupe")
+    overlay = installed.symbol(Overlay)(area=scopes.IMAGE_AREA, read=lambda metrics: scopes.loupe_read(identity, metrics), draw=loupe.LoupeState.drawn)
+    _, draw = overlay.acquired(identity, region="WINDOW")
+    switches = settled(scopes.SETTINGS.bound(identity)).struct(window.screen)
 
     width, height = 3840, 2160
     colors = ((0.125, 0.25, 0.5), (0.75, 0.375, 0.125))
@@ -56,16 +55,16 @@ def test_image_loupe_moved(benchmark: BenchmarkFixture, identity: Identity, inst
         del plate
         image.update()
         temporary(editor, space, image=image)
-        temporary(editor, switches, loupe=True, loupe_zoom=viewer.LoupeZoom.X2.name)
+        temporary(editor, switches, loupe=True, loupe_zoom=loupe.LoupeZoom.X2.name)
         with bpy.context.temp_override(window=window, area=area, region=region):
             bpy.ops.image.view_all(fit_view=True)
         area.tag_redraw()
-        yield from ui_pump.until(lambda: Canvas.of(area, region).extent.contains(*framed(region).center), describe=lambda: (framed(region), Canvas.of(area, region).extent))
-        visible = Canvas.of(area, region).extent.intersection(framed(region)).translated(region.x, region.y)
+        yield from ui_pump.until(lambda: Canvas.of(area, region).extent.contains(*image_rect(region).center), describe=lambda: (image_rect(region), Canvas.of(area, region).extent))
+        visible = Canvas.of(area, region).extent.intersection(image_rect(region)).translated(region.x, region.y)
         positions = tuple((round(x), round(y)) for x, y in (visible.at(0.25, 0.5), visible.at(0.75, 0.5)))
         pointers = cycle(positions)
         surface = Offscreen(width=region.x + region.width, height=region.y + region.height)
-        with bpy.context.temp_override(window=window, area=area, region=region), surface.opened() as target, pixel_frame(settled(target)) as framebuffer, depth_tested("NONE"):
+        with bpy.context.temp_override(window=window, area=area, region=region), surface.opened() as target, pixel_projection(settled(target)) as framebuffer, depth_tested("NONE"):
 
             def prepare() -> tuple[tuple[object, ...], dict[str, object]]:
                 framebuffer.clear(color=(0.0, 0.0, 0.0, 0.0))
@@ -77,7 +76,7 @@ def test_image_loupe_moved(benchmark: BenchmarkFixture, identity: Identity, inst
             def sample(point: tuple[int, int]) -> NDArray[numpy.float32]:
                 framebuffer.clear(color=(0.0, 0.0, 0.0, 0.0))
                 draw(Some(point))
-                return settled(captured(Rect(x=point[0] - 1, y=point[1] - 1, width=3.0, height=3.0)))
+                return settled(read_pixels(Rect(x=point[0] - 1, y=point[1] - 1, width=3.0, height=3.0)))
 
             benchmark.pedantic(draw, setup=prepare, teardown=submitted, rounds=120, warmup_rounds=4)
             sampled = numpy.stack(tuple(map(sample, positions)))

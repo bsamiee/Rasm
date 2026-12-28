@@ -73,7 +73,7 @@ inline auto hexcone_saturation(const float3 rgb) -> float {
     metal::texture2d<float, metal::access::read> under [[texture(4)]],
     constant Lines_parameters& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const int2 seed = flood_sites(labels.read(position)).xy;
+    const int2 seed = labeled_sites(labels.read(position)).xy;
     const auto painted = [&] {
         const float2 uv = shading::sample_position(uint2(seed)) / float2(texture_extent(output));
         const auto narrowed = [&] {

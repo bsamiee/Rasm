@@ -13,8 +13,6 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 import mathutils
 import msgspec
-from rasm.editors.resources.icons import Icon, Icons, IconValue
-from rasm.editors.resources.theme import display_color, Metrics, Shade, Theme
 
 from rasm.addons.commands.placements import filled, Pairs, Placement
 from rasm.addons.input.keymaps import Location, nesting
@@ -29,7 +27,9 @@ from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.values import assign
 from rasm.editors.elements.gizmos.shapes import Shape
 from rasm.editors.elements.gizmos.targets import computed, gizmo_call, Target, TargetHandler, TargetUpdate
+from rasm.editors.icons import Icon, icon_declarations, icon_value, IconValue
 from rasm.editors.layout.members import At, Member, resolved_at, ResolvedMember
+from rasm.editors.theme import display_color, Metrics, Shade, Theme
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.names import label
@@ -78,7 +78,7 @@ class GizmoGroup[S = bpy.types.Context](msgspec.Struct, frozen=True, kw_only=Tru
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
         """Icon sets, member attachments, and commands the parts hold."""
-        return tuple(held for part in self.gizmos for held in (*Icons.declarations(part.icon), *acquired_rows(_declarations(part.bind))))
+        return tuple(held for part in self.gizmos for held in (*icon_declarations(part.icon), *acquired_rows(_declarations(part.bind))))
 
     def acquisitions(self, identity: Identity) -> Outcome[Acquisitions]:
         """Returns each custom shape, then the group class built when the interface tier opens and its icons resolve."""
@@ -266,7 +266,7 @@ def _setup[S](model: Gizmo[S], identity: Identity) -> Outcome[Callable[[bpy.type
             owner.gizmos.remove(gizmo)
         return ready
 
-    return combined(accumulated(starmap(prepared, named)), Icons.value(identity, model.icon)).map(lambda targets, icon: partial(added, targets, icon))
+    return combined(accumulated(starmap(prepared, named)), icon_value(identity, model.icon)).map(lambda targets, icon: partial(added, targets, icon))
 
 
 def _is_operated[S](binding: Target[S] | Mapping[str, Target[S]] | tuple[Placement, ...], /) -> TypeIs[tuple[Placement, ...]]:

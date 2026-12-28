@@ -15,11 +15,20 @@ enum { shader_particle_most_stages = 3, ribbon_lanes = 32U, ribbon_segments = ri
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum shader_image_pairing : uint32_t { shader_image_pairing_aligned, shader_image_pairing_covered, shader_image_pairing_authored } shader_image_pairing;
+typedef enum __attribute__((enum_extensibility(closed))) shader_image_pairing : uint32_t {
+    shader_image_pairing_aligned,
+    shader_image_pairing_covered,
+    shader_image_pairing_authored
+} shader_image_pairing;
 
-typedef enum shader_particle_emitter : uint32_t { shader_particle_emitter_box, shader_particle_emitter_ellipse, shader_particle_emitter_ring, shader_particle_emitter_point } shader_particle_emitter;
+typedef enum __attribute__((enum_extensibility(closed))) shader_particle_emitter : uint32_t {
+    shader_particle_emitter_box,
+    shader_particle_emitter_ellipse,
+    shader_particle_emitter_ring,
+    shader_particle_emitter_point
+} shader_particle_emitter;
 
-typedef enum shader_particle_occasion : uint32_t { shader_particle_occasion_death, shader_particle_occasion_flight } shader_particle_occasion;
+typedef enum __attribute__((enum_extensibility(closed))) shader_particle_occasion : uint32_t { shader_particle_occasion_death, shader_particle_occasion_flight } shader_particle_occasion;
 
 typedef struct shader_particle_births {
     uint64_t count;

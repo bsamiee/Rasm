@@ -4,20 +4,11 @@
 #include "graphics/shading/primitives.h"
 #include "transfers.h"
 #ifdef __METAL_VERSION__
+#include "graphics/imaging/masks/selection.h"
 #include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/textures.h"
 #include "program.h"
 #include "tone.h"
-#endif
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-#ifdef __METAL_VERSION__
-constexpr constant float hsy_knee = 0.15F;
-constexpr constant float hsy_low_gain = 5.0F;
-constexpr constant float hsy_max_luma = 0.01F;
-constexpr constant float hsy_chroma_floor = 0.07F;
-constexpr constant float hsy_minimum_denominator = 1e-6F;
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -158,38 +149,25 @@ inline auto styled(const Grading_style_parameters style, const float3 color) -> 
     return style.style == grading_style_code_linear ? log_curve_applied(style.encoding, color, Inverse) : color;
 }
 
-static inline auto hsy_blend(const float luma) -> float { return metal::saturate((luma - 0.1F * hsy_max_luma) / (0.9F * hsy_max_luma)); }
-
-static inline auto hsy_distance(const float3 chroma) -> float {
-    const float3 magnitude = metal::abs(chroma);
-    return magnitude.r + magnitude.g + magnitude.b;
-}
-
 static inline auto hsy_saturation(const Grading_style_parameters style, const float3 rgb, const float luma) -> float {
-    const float distance = hsy_distance(rgb - luma);
-    const auto linear = [&] {
-        const float floor = hsy_minimum_denominator + hsy_chroma_floor * distance;
-        const float bright = distance / metal::max(floor, hsy_knee + rgb.r + rgb.g + rgb.b);
-        return metal::mix(distance * hsy_low_gain, bright, hsy_blend(luma));
-    };
-    return style.saturation_scale * (style.style == grading_style_code_linear ? linear() : distance);
+    return style.saturation_scale * (style.style == grading_style_code_linear ? Relative_colorfulness::of(rgb, luma) : colorfulness(rgb - luma));
 }
 
 static inline auto hsy_gain(const Grading_style_parameters style, const float3 hsy, const float3 chroma) -> float {
-    const float distance = hsy_distance(chroma);
+    const float distance = colorfulness(chroma);
     const float saturation = safe_div(hsy.y, style.saturation_scale);
-    const float blend = hsy_blend(hsy.z);
-    const float dark = (1.0F - blend) * distance * hsy_low_gain;
+    const float blend = Relative_colorfulness::brightness(hsy.z);
+    const float dark = (1.0F - blend) * distance * Relative_colorfulness::low_gain;
     const auto linear = [&] {
         const float bright = blend * distance;
-        const float base = hsy_knee + 3.0F * hsy.z;
+        const float base = Relative_colorfulness::knee + 3.0F * hsy.z;
         const float slope = chroma.r + chroma.g + chroma.b;
-        const float floor = hsy_chroma_floor * distance;
+        const float floor = Relative_colorfulness::chroma_floor * distance;
         const float difference = slope - floor;
-        const float crossing = safe_div(hsy_minimum_denominator - base, difference);
-        const float pivot = crossing * (dark + bright / metal::fma(crossing, floor, hsy_minimum_denominator));
-        const bool floored = crossing > 0.0F ? (saturation < pivot) == (difference > 0.0F) : difference != 0.0F ? difference < 0.0F : base < hsy_minimum_denominator;
-        const float constant_term = floored ? hsy_minimum_denominator : base;
+        const float crossing = safe_div(Relative_colorfulness::least_divisor - base, difference);
+        const float pivot = crossing * (dark + bright / metal::fma(crossing, floor, Relative_colorfulness::least_divisor));
+        const bool floored = crossing > 0.0F ? (saturation < pivot) == (difference > 0.0F) : difference != 0.0F ? difference < 0.0F : base < Relative_colorfulness::least_divisor;
+        const float constant_term = floored ? Relative_colorfulness::least_divisor : base;
         const float slope_term = floored ? floor : slope;
         const float a = dark * slope_term;
         const float b = dark * constant_term + bright - saturation * slope_term;
@@ -199,14 +177,6 @@ static inline auto hsy_gain(const Grading_style_parameters style, const float3 h
         return blend == 1.0F ? metal::min(gain, 50.0F) : gain;
     };
     return saturation <= 0.0F || distance == 0.0F ? 0.0F : style.style != grading_style_code_linear ? saturation / distance : blend > 0.0F ? linear() : saturation / dark;
-}
-
-inline auto hexcone_hue(const float3 rgb) -> float {
-    const uint3 order = channel_order(rgb);
-    const uint peak = order.x;
-    const float low = rgb[order.z], high = rgb[peak];
-    const float3 value = channel_fraction(rgb, float3(low), float3(high));
-    return high > low ? metal::fract((1.0F + 2.0F * float(peak) + (value.gbr - value.brg)[peak]) / 6.0F) : 0.0F;
 }
 
 inline auto to_hsy(const float3 rgb, const float3 weights, const Grading_style_parameters style) -> float3 {

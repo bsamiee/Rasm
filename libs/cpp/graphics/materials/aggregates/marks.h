@@ -35,7 +35,7 @@ typedef struct ROLE(finish, 0.2F) material_marks {
     float turn PARAMETER(parameter_unit_radian, 0.0F, 1.5708F, "Farthest a long one turns from the lay, every direction being equal at a quarter turn");
     float ridge PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Height over which the ridge between two that overlap rounds off") USUAL(0.000001F, 0.00005F);
     uint32_t halvings PARAMETER(parameter_unit_one, 0, material_mark_halvings, "Halvings from the longest grade to the shortest");
-    uint32_t seed MEANING("Draw of the marks");
+    uint32_t seed SEED("Draw of the marks");
     STAGE
 #ifdef __METAL_VERSION__
     auto active() const -> bool { return share * size > 0.0F && depth != 0.0F; }
@@ -47,9 +47,9 @@ private:
 #endif
 } material_marks;
 
-MATERIAL_ROWS(material_marks);
+ROWS(material_marks);
 
-static_assert(sizeof(material_marks) == 200U && alignof(material_marks) == 8U);
+static_assert(sizeof(material_marks) == 144U && alignof(material_marks) == 8U);
 
 #ifdef __METAL_VERSION__
 
@@ -92,7 +92,7 @@ inline auto material_marks::landed(const Surface_location at, const float lay) c
         const Dual<2> lengthwise = plane_axis(at, heading);
         const Dual<2> crosswise = plane_axis(at, float2(-heading.y, heading.x));
 
-        const auto one = [&](const Impression before, const Strewn<2> mark) -> Impression {
+        const auto one = [&](const Impression before, const Boolean_element<2> mark) -> Impression {
             const float2 middle = at.point.xy - mark.local.value() * mark.radius;
             const auto lying = [&] {
                 const float drawn = gathered_draw(mark.draw.w, middle, float3(clustering.reach).xy, clustering.likeness, float2(0.0F), leans);
@@ -106,7 +106,7 @@ inline auto material_marks::landed(const Surface_location at, const float lay) c
             };
             return inside.value > 0.0F && mark.draw.z < clustering.accepted(float3(middle, at.point.z), 2.0F * mark.radius, crowds) ? sunk() : before;
         };
-        const auto settled = [&](const Impression before, const Impression drawn, const Strewn_level level) -> Impression {
+        const auto settled = [&](const Impression before, const Impression drawn, const Boolean_level level) -> Impression {
             const Dual<2> load = content * (level.share / (narrowing * ceiling));
             const float4 missed = metal::exp(-load.value * clear);
             const float passed = metal::exp(-load.value);
@@ -122,8 +122,8 @@ inline auto material_marks::landed(const Surface_location at, const float lay) c
             const Dual<2> area = drawn.pressed * level.seen + cover * unseen;
             return {deepest(before.rise, drawn.rise * level.seen, ridge) + room * filled * (deep * unseen) + scatter + slopes, before.pressed + (1.0F - before.pressed) * area};
         };
-        const Strewing law{.share = share * narrowing * ceiling, .size = size, .least = least, .falloff = abundance, .levels = metal::min(halvings, uint(material_mark_halvings)) + 1U};
-        const Impression all = strewn<2>(law, at, seed, Impression{}, one, settled);
+        const Boolean_model law{.share = share * narrowing * ceiling, .size = size, .least = least, .falloff = abundance, .levels = metal::min(halvings, uint(material_mark_halvings)) + 1U};
+        const Impression all = boolean_fold<2>(law, at, seed, Impression{}, one, settled);
         return Impression{depth > 0.0F ? -all.rise : all.rise, all.pressed};
     };
     return active() ? pressed() : Impression{};

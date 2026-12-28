@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/shading/color/spectra.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
@@ -41,7 +42,7 @@ typedef struct metal_light {
     packed_float3 up MEANING("Half the height of a face in meters, or the radius of a tube. A face shines along across × up");
     float mask_reach PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Half the width of the mask over half the width of the face") USUAL(0.5F, 20.0F);
     packed_float3 radiance MEANING("Light each point of the source sends into each direction, in W/(m² sr)");
-    float reserved;
+    uint32_t emitter MEANING("Place of its spectrum in the list of lamp_emitter that follows the lamps, counted from 1. 0 for a lamp known by its color alone");
 } metal_light;
 
 typedef struct metal_environment {
@@ -97,6 +98,7 @@ struct Light_sample {
     float3 radiance;
     float distance;
     float density;
+    uint emitter = 0U;
 
     static auto absent(const float3 direction) -> Light_sample { return {direction, float3(0.0F), INFINITY, 0.0F}; }
 };
@@ -348,7 +350,7 @@ struct Light {
         const float squared = metal::length_squared(offset);
         const float distance = metal::sqrt(squared);
         const float facing = -metal::dot(area, offset);
-        const auto lit = [&] { return Light_sample{offset / distance, emitted(face, at), distant() ? INFINITY : distance, squared * distance / facing}; };
+        const auto lit = [&] { return Light_sample{offset / distance, emitted(face, at), distant() ? INFINITY : distance, squared * distance / facing, held.emitter}; };
         return facing > 0.0F ? lit() : Light_sample::absent(safe_normalize(offset));
     }
 
@@ -491,6 +493,22 @@ struct Lamps {
 
     auto irradiance(const float3 point, const float3 normal) const -> float3 {
         return fold(Steps<Most>(count), float3(0.0F), [&](const uint lamp, const float3 sum) { return sum + Light{held[lamp]}.irradiance(point, normal); });
+    }
+
+    // --- [FLUORESCENCE]
+
+    static auto emitter_after(constant metal_light* const lamps, const uint place) -> lamp_emitter { return reinterpret_cast<constant lamp_emitter*>(lamps)[place - 1U]; }
+
+    static auto emitter_after(const device metal_light* const lamps, const uint place) -> lamp_emitter { return reinterpret_cast<const device lamp_emitter*>(lamps)[place - 1U]; }
+
+    auto emitter(const uint place) const -> lamp_emitter { return place > 0U ? emitter_after(held + count, place) : lamp_emitter{}; }
+
+    auto fluoresced(const float3 point, const float3 normal, const fluorescence body) const -> float3 {
+        return fold(Steps<Most>(count), float3(0.0F), [&](const uint lamp, const float3 sum) {
+            const Light light{held[lamp]};
+            const float3 arriving = light.irradiance(point, normal);
+            return metal::any(arriving > 0.0F) ? sum + emitter(light.held.emitter).fluoresced(body, M_1_PI_F * arriving) : sum;
+        });
     }
 };
 

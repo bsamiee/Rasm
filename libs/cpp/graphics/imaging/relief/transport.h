@@ -6,7 +6,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Transport_code : uint32_t { transport_code_average, transport_code_highest, transport_code_lowest } Transport_code;
+typedef enum __attribute__((enum_extensibility(closed))) Transport_code : uint32_t { transport_code_average, transport_code_highest, transport_code_lowest } Transport_code;
 
 typedef struct Relief_downslope {
     packed_float2 drift MEANING("Slope of the mean plane downhill, 0 on a floor and (0, 1) on a wall, y down");

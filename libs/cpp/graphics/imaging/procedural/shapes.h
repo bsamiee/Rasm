@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/fields/signed_distance.h"
@@ -13,7 +14,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Bolt_limit : uint32_t { bolt_limit_forks = 4, bolt_limit_levels = 6 } Bolt_limit;
+typedef enum __attribute__((enum_extensibility(closed))) Bolt_limit : uint32_t { bolt_limit_forks = 4, bolt_limit_levels = 6 } Bolt_limit;
 
 static_assert(bolt_limit_forks <= bolt_limit_levels);
 

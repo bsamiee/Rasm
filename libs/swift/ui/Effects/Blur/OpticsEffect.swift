@@ -2,6 +2,7 @@ internal import Color
 public import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
+internal import Imaging
 internal import ImagingLayout
 internal import Interface
 internal import MemberwiseInit
@@ -199,7 +200,7 @@ public enum OpticsEffect: Sendable {
 
         public func draw(in _: EffectFrame) -> EffectDraw {
             let deviation = Float(max(0.02, sigma))
-            let record = Nearby_guided(luminance: .init(Gamut.sRGB.luminanceWeights), radius: Float(max(radius, 0)), tolerance: deviation * deviation)
+            let record = Nearby_guided(guide: .init(light: .init(Gamut.sRGB.luminanceWeights), color: 1, black: 0), tolerance: deviation * deviation, radius: Float(max(radius, 0)))
             return EffectDraw(OpticsFunction.guided, record, reach: .square(record.radius))
         }
 

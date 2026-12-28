@@ -8,32 +8,18 @@ Globals:
     - { Name: metal_noise_peak_three, SwiftName: metal_perlin_parameters.peak3D }
     - { Name: metal_noise_peak_four, SwiftName: metal_perlin_parameters.peak4D }
 Tags:
-    - { Name: metal_wrap_mode_code, EnumKind: CFClosedEnum }
-    - { Name: metal_sampling_code, EnumKind: CFClosedEnum }
-    - { Name: metal_sampling_limit, EnumKind: CFClosedEnum }
-    - { Name: picture_fit, EnumKind: CFClosedEnum }
     - { Name: metal_distribution_code, EnumKind: CFClosedEnum }
     - { Name: metal_cluster_parameters, SwiftConformsTo: Swift.Equatable }
-    - { Name: metal_projection_code, EnumKind: CFClosedEnum }
+    - { Name: lamp_spectrum, EnumKind: CFClosedEnum }
     - { Name: metal_lens_glass, SwiftConformsTo: Swift.Equatable }
     - { Name: metal_grating, SwiftConformsTo: Swift.Equatable }
     - { Name: metal_distance_field_code, EnumKind: CFClosedEnum }
     - { Name: metal_field_limit, EnumKind: CFClosedEnum }
-    - { Name: metal_spot_function_code, EnumKind: CFClosedEnum }
     - { Name: metal_noise_basis_code, EnumKind: CFClosedEnum }
     - { Name: metal_fractal_code, EnumKind: CFClosedEnum }
     - { Name: metal_voronoi_feature_code, EnumKind: CFClosedEnum }
     - { Name: metal_wave_type_code, EnumKind: CFClosedEnum }
     - { Name: metal_wave_profile_code, EnumKind: CFClosedEnum }
-    - { Name: metal_medium_code, EnumKind: CFClosedEnum }
-    - { Name: metal_surface_mark_code, EnumKind: CFClosedEnum }
-    - { Name: shading_weather_form, EnumKind: CFClosedEnum }
-    - { Name: metal_hatch_filter_code, EnumKind: CFClosedEnum }
-    - { Name: metal_display_encoding, EnumKind: CFClosedEnum }
-    - { Name: metal_pixel_alpha, EnumKind: CFClosedEnum }
-    - { Name: Blending_mode_code, EnumKind: CFClosedEnum }
-    - { Name: Blending_space_code, EnumKind: CFClosedEnum }
-    - { Name: Pixel_alpha_composition_mode_code, EnumKind: CFClosedEnum }
 Enumerators:
     - { Name: metal_wrap_mode_code_black, SwiftName: transparentBlack }
     - { Name: metal_field_limit_stack, SwiftName: stackDepth }

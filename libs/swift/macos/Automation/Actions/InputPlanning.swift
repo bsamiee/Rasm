@@ -132,7 +132,7 @@ extension ActionStep {
                 case let current? where visible.contains(current.window): focus = current
                 default:
                     let main = try await session.applicationRoot.observations(\.mainWindow, retryingOmissions: true).observedValue?.reportedWindow
-                    focus = ([main].compactMap(\.self).first(where: visible.contains) ?? document()).map { ($0, nil) }
+                    focus = (visible.first { $0 == main } ?? document()).map { ($0, nil) }
                 }
             } catch { throw AutomationError(error) }
         }
@@ -268,7 +268,7 @@ extension Element {
         let numbers = [held?.receiver, window?.receiver].compactMap(\.self)
         return (requested ?? window?.host ?? held?.host).map { host in
             let related = numbers.allSatisfy { records[id: $0]?.isHosted(in: host, among: records, by: process) == true }
-            return (host, numbers.first { _ in related })
+            return (host, numbers.first { drawing in related && (window == nil || window?.host == host || window?.receiver == drawing) })
         }
     }
 

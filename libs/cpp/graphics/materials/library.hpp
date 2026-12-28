@@ -129,7 +129,7 @@ struct Library : std::enable_shared_from_this<Library> {
 
     auto accepts(id<MTLTexture> _Nullable texture, MTLTextureUsage usage, MTLDataType value = MTLDataTypeFloat, MTLTextureType type = MTLTextureType2D) const -> bool;
 
-    auto rows(id<MTLTexture> _Nullable texture, std::uint32_t mask, MTLTextureUsage usage) const -> bool;
+    auto rows(id<MTLTexture> _Nullable texture, std::uint64_t mask, MTLTextureUsage usage) const -> bool;
 
     auto open(const material_shaders& source) -> std::expected<void, graphics::scheduling::Failure>;
 
@@ -232,12 +232,19 @@ struct Program {
     std::shared_ptr<const Library> library;
     id _Nullable backing;
     Graph surfaces;
-    std::vector<std::shared_ptr<scheduling::Timing>> timings{
-        surfaces.nodes | std::views::transform([](const Node&) static { return std::make_shared<scheduling::Timing>(); }) | std::ranges::to<std::vector>()
-    };
     std::vector<id<MTLTexture>> images{surfaces.nodes | std::views::transform(&Node::varying) | std::views::join | std::views::transform([](const material_varying& control) static {
         return scheduling::filled(borrowed(control.field.image));
     }) | std::views::join | std::ranges::to<std::vector>()};
+    std::vector<std::vector<std::size_t>> upstream{std::views::indices(surfaces.nodes.size() + 1U) | std::views::transform([this](std::size_t surface) {
+        std::vector<bool> used(surface + 1U);
+        used[surface] = true;
+        std::ranges::for_each(std::views::indices(surface) | std::views::reverse, [&](std::size_t index) {
+            const auto& node = surfaces.nodes[index];
+            used[node.before] = used[node.before] || used[index + 1U];
+            used[node.second] = used[node.second] || used[index + 1U];
+        });
+        return std::views::indices(surface) | std::views::filter([&](std::size_t index) { return used[index + 1U]; }) | std::ranges::to<std::vector>();
+    }) | std::ranges::to<std::vector>()};
     std::vector<std::size_t> slots{[this] {
         const auto count = surfaces.nodes.size();
         auto last = std::views::indices(count + 1U) | std::ranges::to<std::vector>();
@@ -276,7 +283,7 @@ auto baked(const material_program& program, const material_bake& bake, float foo
 
 auto encoded(const material_program& program, const material_bake& bake, id<MTLCommandBuffer> commands) -> std::expected<void, graphics::scheduling::Failure>;
 
-auto rasterized(const material_program& program, const material_domain& domain, scheduling_pace pace, std::uint32_t wanted) -> std::expected<Baked_maps, graphics::scheduling::Failure>;
+auto rasterized(const material_program& program, const material_domain& domain, scheduling_pace pace, std::uint64_t wanted) -> std::expected<Baked_maps, graphics::scheduling::Failure>;
 
 // --- [DIAGNOSTICS]
 

@@ -12,6 +12,11 @@
 
 enum { material_outline_parts = 8 };
 
+#ifdef __METAL_VERSION__
+constexpr constant float softest_ground = 1.0e4F;
+constexpr constant float hardness_growth = 30.0F;
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct material_outline_part {
@@ -49,7 +54,8 @@ typedef struct material_tread {
 } material_tread;
 
 typedef struct material_bearing {
-    float pressure PARAMETER(parameter_unit_pascal, 0.0F, 1.0e9F, "Pressure that sinks a foot one centimeter into the loose dry ground, 0 for ground nothing marks") USUAL(5000.0F, 2000000.0F);
+    float pressure PARAMETER(parameter_unit_pascal, 0.0F, 1.0e9F, "Pressure that sinks a foot one centimeter into the ground while loose and dry, 0 for ground nothing marks")
+        USUAL(5000.0F, 2000000.0F);
     float stiffening PARAMETER(parameter_unit_one, 0.05F, 4.0F, "Exponent of pressure against depth, near 1 for dry sand and near 0.2 for wet clay that keeps giving") USUAL(0.2F, 1.2F);
     float softening PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Fall of the logarithm of that pressure as water fills the pores") USUAL(0.0F, 6.0F);
     float packing PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Rise of the logarithm of that pressure once traffic packed the ground") USUAL(0.0F, 3.0F);
@@ -64,28 +70,30 @@ typedef struct material_bearing {
 
     auto hardness(const Dual<2>& moisture, const Dual<2>& packed) const -> Dual<2>;
 
-    auto packed(const Dual<2>& hardness, const Dual<2>& moisture) const -> Dual<2>;
+    static auto met(const Dual<2>& hardness, const Dual<2>& moisture) -> struct material_bearing;
+
+    auto closed(const Dual<2>& packed) const -> Dual<2>;
 #endif
 } material_bearing;
 
 #ifdef __METAL_VERSION__
 
 struct Impression {
-    Dual<2> rise;
-    Dual<2> pressed;
+    Dual<2> rise MEANING("Height over the untouched face, averaged over the pressed part and the rest");
+    Dual<2> pressed MEANING("Share of the area pressed");
 
     auto joined(const Impression& next, const float ridge = 0.0F) const -> Impression {
-        const auto deeper = [&] {
-            const bool sunk = rise.value + next.rise.value < 0.0F;
-            const auto rounded = [&] {
-                const Dual<2> share = saturate(0.5F + 0.5F * (sunk ? rise - next.rise : next.rise - rise) / ridge);
-                const Dual<2> fillet = share * (1.0F - share) * ridge;
-                return mix(rise, next.rise, share.without_unresolved_variance()) + (sunk ? -fillet : fillet);
-            };
-            return metal::abs(rise.value - next.rise.value) < ridge ? rounded() : sunk ? min(rise, next.rise) : max(rise, next.rise);
+        const Dual<2> first = rise * next.pressed;
+        const Dual<2> second = next.rise * pressed;
+        const float width = ridge * pressed.value * next.pressed.value;
+        const float side = first.value > 0.0F && second.value > 0.0F ? 1.0F : -1.0F;
+        const auto rounded = [&] {
+            const Dual<2> share = saturate(0.5F + (second - first) * (0.5F * side / width)).without_unresolved_variance();
+            return mix(first, second, share) + share * (1.0F - share) * (side * width);
         };
-        const Dual<2> single = mix(max(rise, next.rise), next.rise, next.pressed);
-        return {pressed.value > 0.0F ? mix(single, mix(rise, deeper(), next.pressed), pressed) : single, max(pressed, next.pressed)};
+        const auto farther = [&] { return side > 0.0F ? max(first, second) : min(first, second); };
+        const Dual<2> shared = metal::abs(first.value - second.value) < width ? rounded() : farther();
+        return {rise * (1.0F - next.pressed) + next.rise * (1.0F - pressed) + shared, pressed + next.pressed * (1.0F - pressed)};
     }
 };
 
@@ -218,15 +226,27 @@ inline auto material_bearing::under(const float load, const float breadth, const
 }
 
 inline auto material_bearing::hardness(const Dual<2>& moisture, const Dual<2>& packed) const -> Dual<2> {
-    constexpr float softest = 1.0e4F;
-    constexpr float growth = 30.0F;
-    return saturate((metal::log(metal::max(pressure, softest) / softest) + packed * packing - moisture * softening) / growth);
+    return saturate((metal::log(metal::max(pressure, softest_ground) / softest_ground) + packed * packing - moisture * softening) / hardness_growth);
 }
 
-inline auto material_bearing::packed(const Dual<2>& hardness, const Dual<2>& moisture) const -> Dual<2> {
-    const Dual<2> loose = this->hardness(moisture, 0.0F);
-    const Dual<2> gained = this->hardness(moisture, 1.0F) - loose;
-    return gained.value > 0.0F ? saturate((hardness - loose) / gained) : Dual<2>();
+inline auto material_bearing::met(const Dual<2>& hardness, const Dual<2>& moisture) -> material_bearing {
+    constexpr float firm_earth = 0.15F;
+    const float bound = metal::saturate(hardness.value / firm_earth + moisture.value);
+    return {
+        .pressure = softest_ground * metal::exp(hardness_growth * hardness.value),
+        .stiffening = metal::mix(1.1F, 0.5F, bound),
+        .packing = 1.0F,
+        .repose = 0.6F,
+        .standing = 0.5F * bound,
+        .binding = bound,
+        .heave = 0.35F * moisture.value,
+        .crumb = 0.004F * bound * (1.0F - moisture.value)
+    };
+}
+
+inline auto material_bearing::closed(const Dual<2>& packed) const -> Dual<2> {
+    constexpr float stiffer = 10.0F;
+    return 1.0F - packed * (1.0F - metal::exp(-packing / stiffer));
 }
 
 #endif

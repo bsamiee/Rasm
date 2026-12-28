@@ -2,6 +2,7 @@ internal import Color
 internal import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
+internal import Imaging
 internal import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -25,7 +26,7 @@ public struct ColorDrawing: Sendable {
         static let allCases =
             (grades.map { $0.function } + [
                 "cube", "primary_gamut_compression", "rgb_curve", "ramp", Film_parameters.function, "range_\(Eetf_parameters.function)", "range_\(Tone_curve_parameters.function)",
-                "range_\(Tone_curve_rational_parameters.function)", Lens_vignette.function, ImagingLayout.Cloud_picture.function
+                "range_\(Tone_curve_rational_parameters.function)", Lens_vignette.function, imaging_density_picture.function
             ]).map(Self.init(name:))
 
         let name: String

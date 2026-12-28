@@ -24,11 +24,11 @@ public import Tagged
     case suspended(for: Duration)
     case unmet(Requirement)
     case captureFailed(NSError)
-    case colorSpaceUnavailable(PixelColorSpace)
+    case colorSpaceUnavailable(String)
     case unreadableImage(URL?)
     case renderFailed(NSError?)
     case exportFailed(NSError?)
-    case auxiliaryDataRejected(AuxiliaryImageKind)
+    case auxiliaryDataRejected(String)
     case denoisingFailed(DenoiseFailure, NSError?)
     case cancelled
 
@@ -137,5 +137,19 @@ extension RenderingError {
         case true: ()
         case false: throw .unmet(requirement())
         }
+    }
+
+    package static func requireCompatible(_ inputs: [any MTLTexture], _ target: any MTLTexture, type: MTLTextureType = .type2D) throws(Self) {
+        try require(target.textureType == type && inputs.allSatisfy { $0.textureType == type }, .textureType(type))
+        try require(inputs.allSatisfy { input in input.device === target.device }, .sameDevice)
+    }
+
+    package static func requireMatchingExtent(_ inputs: [any MTLTexture], _ target: any MTLTexture, sampling tables: [any MTLTexture] = [], type: MTLTextureType = .type2D) throws(Self) {
+        try requireCompatible(inputs + tables, target, type: type)
+        try require(inputs.allSatisfy { input in input.width == target.width && input.height == target.height && input.arrayLength == target.arrayLength }, .matchingExtent)
+    }
+
+    package static func requireDisjoint(_ inputs: [any MTLTexture], from target: any MTLTexture) throws(Self) {
+        try require(!inputs.contains { StorageIdentity.overlaps($0, target) }, .disjointStorage)
     }
 }

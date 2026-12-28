@@ -9,15 +9,15 @@ from typing import override
 
 import bpy
 from expression import Error, NOTHING, Option, Some
-from rasm.editors.resources.icons import Icon, Icons, IconValue, Widget
-from rasm.editors.resources.theme import CLEAR
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import acquired_rows, Acquisitions, Declaration
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import BpyStruct, RnaOwner
+from rasm.editors.icons import Icon, icon_declarations, icon_value, IconValue
 from rasm.editors.layout.members import At, bound, LocatedMembers, Member
 from rasm.editors.layout.rows import ConditionalRow, FUNCTIONS, Keywords, realized, RowContent, RowDraw
+from rasm.editors.theme import CLEAR, label_color, WidgetRole
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.names import label
@@ -34,7 +34,7 @@ class Iconed(ConditionalRow, frozen=True, kw_only=True):
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
         """Icon set a packaged icon reads."""
-        return Icons.declarations(self.icon)
+        return icon_declarations(self.icon)
 
 
 class MemberControl(ConditionalRow, frozen=True, kw_only=True):
@@ -72,7 +72,7 @@ class Property(Iconed, frozen=True, kw_only=True):
         """Locates and binds the target and search items, the icon resolved once for every redraw."""
         match self.control:
             case None:
-                return Icons.value(identity, self.icon).bind(lambda value: bound(identity, (self.target, *self.search.to_list()), partial(self.shown, identity, value)))
+                return icon_value(identity, self.icon).bind(lambda value: bound(identity, (self.target, *self.search.to_list()), partial(self.shown, identity, value)))
             case control:
                 return bound(identity, (self.target,), lambda held, layout, _holder, _context: control(layout, *held[0][1]))
 
@@ -92,7 +92,7 @@ class Property(Iconed, frozen=True, kw_only=True):
             styled = icon_keywords(method, self.icon, icon, layout, context, button)
             place(*args, **{**title.value, **options, **styled})
 
-    def widget(self, descriptor: Descriptor, at: At) -> tuple[Option[Widget], bool]:
+    def widget(self, descriptor: Descriptor, at: At) -> tuple[Option[WidgetRole], bool]:
         """Returns the widget Blender draws the button as and whether it draws selected, Nothing for a button drawing as a label."""
         keywords = self.keywords
         match descriptor.prop:
@@ -169,7 +169,7 @@ def icon_keywords(
     icon: Option[IconValue],
     layout: bpy.types.UILayout,
     context: bpy.types.Context,
-    button: Callable[[], tuple[Option[Widget], bool]] | None = None,
+    button: Callable[[], tuple[Option[WidgetRole], bool]] | None = None,
 ) -> Keywords:
     """Returns the function's supported icon argument, tinting previews only where they draw."""
     parameters = function.parameters
@@ -181,7 +181,7 @@ def icon_keywords(
     tint = CLEAR
     if isinstance(native, Path):
         widget, selected = (NOTHING, False) if button is None else button()
-        tint = Icons.tint(context, layout.emboss, widget, selected=selected)
+        tint = label_color(context, layout.emboss, widget, selected=selected)
     return {"icon_value": icon.value(tint)}
 
 

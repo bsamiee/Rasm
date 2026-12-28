@@ -85,11 +85,15 @@ extern "C" {
 
 #pragma clang assume_nonnull begin
 
-[[gnu::nothrow]] simulation_status simulation_particles_create(
-    simulation_library* library, uint32_t capacity, simulation_particles* _Nullable* _Nonnull particles, const simulation_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] scheduling_status simulation_particles_create(simulation_library* library, uint32_t capacity, simulation_particles* _Nullable* _Nonnull particles, void* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] simulation_status simulation_particles_advance(
-    simulation_particles* particles, const particle_step* step, const fluid_source* source, float births, const simulation_fluid* _Nullable air, const simulation_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] scheduling_status simulation_particles_advance(simulation_particles* particles,
+    const particle_step* step,
+    const fluid_source* source,
+    float births,
+    const simulation_fluid* _Nullable air,
+    scheduling_pace pace,
+    void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] MEANING("Particle slots until the next advance, null before the first successful advance") void* _Nullable simulation_particles_buffer_read(const simulation_particles* particles);
 

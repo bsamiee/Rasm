@@ -3,6 +3,7 @@ public import CoreGraphics
 public import CoreText
 internal import EffectsLayout
 internal import Foundation
+internal import Imaging
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -238,59 +239,6 @@ public enum GlyphFieldStyle: Sendable {
             (record.center_depletion, record.seed) = (max(0, response.centerDepletion), seed)
             return (.ink, .value(record), Data(elements: [UInt32.zero]))
         }
-    }
-}
-
-public struct DryMedium: Sendable {
-    public struct Substrate: Sendable {
-        public let height: any MTLTexture
-        public let pageBounds: CGRect
-        public let heightRange: ClosedRange<Float>
-
-        internal let page: Pass.Argument
-
-        public init(height: any MTLTexture, heightRange: ClosedRange<Float>, pageBounds: CGRect? = nil) throws(RenderingError) {
-            let bounds = pageBounds ?? CGRect(x: 0, y: 0, width: height.width, height: height.height)
-            let page = try PlotRegion(minimum: SIMD2(Float(bounds.minX), Float(bounds.minY)), extent: SIMD2(Float(bounds.width), Float(bounds.height)))
-            try RenderingError.require(!page.isEmpty, .parameters)
-            try RenderingError.require(!height.pixelFormat.appliesSRGBTransfer, .pixelFormat(height.pixelFormat))
-            self.height = height
-            self.heightRange = heightRange
-            self.pageBounds = bounds
-            let (area, scale) = (page.packed, try heightRange.axis())
-            self.page = .value(shader_dry_substrate(origin: area.lowHalf, size: area.highHalf, lowest: scale.x, span: scale.y))
-        }
-    }
-
-    public let color: SIMD4<Float>
-    public let grainSize: Float
-    public let pressureCurve: Float
-    public let tiltResponse: Float
-    public let opacity: Float
-    public let pageOrigin: SIMD2<Float>
-    public let coarseGrain: Float
-    public let softness: Float
-    public let seed: UInt32
-
-    public init(
-        color: SIMD4<Float>, grainSize: Float, pressureCurve: Float, tiltResponse: Float, opacity: Float, pageOrigin: SIMD2<Float> = .zero, coarseGrain: Float = 0.5, softness: Float = 0.16,
-        seed: UInt32 = 0
-    ) {
-        self.color = color
-        self.grainSize = max(0.125, grainSize)
-        self.pressureCurve = max(0.01, pressureCurve)
-        self.tiltResponse = tiltResponse
-        self.opacity = RasterVisualization.unit(opacity)
-        self.pageOrigin = pageOrigin
-        self.coarseGrain = RasterVisualization.unit(coarseGrain)
-        self.softness = RasterVisualization.unit(softness)
-        self.seed = seed
-    }
-
-    internal var uniforms: shader_dry_media {
-        shader_dry_media(
-            color: color, page_origin: pageOrigin, grain_size: grainSize, pressure_curve: pressureCurve, tilt_response: tiltResponse, opacity: opacity, coarse_grain: coarseGrain, softness: softness,
-            grain_ratio: 2.73, tooth_grain: 0.125, seed: seed, reserved: 0)
     }
 }
 
@@ -537,11 +485,5 @@ public enum GlyphVisualization: Sendable {
                     .primitives(.triangleStrip, vertexCount: 4, instances: copies), sharedBindings: arguments)
             }
         }
-    }
-
-    public static func dryMedia(_ stroke: any MTLTexture, into target: any MTLTexture, medium: DryMedium, substrate: DryMedium.Substrate? = nil) throws(RenderingError) -> Pass {
-        let inputs = [stroke, substrate?.height].compactMap(\.self)
-        let buffers: [Pass.Argument] = [.value(medium.uniforms)] + (substrate.map { [$0.page] } ?? [])
-        return EffectLibrary.pass("dry_media", textures: [target] + inputs, buffers: buffers, constants: [0: .bool(substrate != nil)])
     }
 }

@@ -26,7 +26,7 @@
             {
                 "stage": "material_asphalt",
                 "base": "cracked",
-                "cracks": { "network": { "attitude": { "strike": 0.0 }, "across": 0.13, "along": 1.8, "share": 0.95, "aperture": 0.02, "aperture_spread": 1.0, "divisions": 1 }, "filling": { "body": { "color": [0.36, 0.32, 0.28] }, "margin": { "color": [0.3, 0.27, 0.24] } } },
+                "cracks": { "network": { "attitude": { "strike": 0.0 }, "across": 0.13, "along": 1.8, "share": 0.95, "aperture": 0.02, "aperture_spread": 1.0, "finest": 0.34 }, "filling": { "body": { "color": [0.36, 0.32, 0.28] }, "margin": { "color": [0.3, 0.27, 0.24] } } },
                 "mastic": { "body": { "color": [0.03, 0.026, 0.025] } },
                 "wear": 0.0
             }

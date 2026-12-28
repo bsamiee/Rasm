@@ -215,11 +215,7 @@ inline auto material_polymer::operator()(const Surface_state held) const -> Surf
         host, float4(float3(color), 1.0F), float4(host.conductor.rgb, 0.0F), float4(float3(color), scattered), float4(float3(radius), 0.0F));
     const auto cleared = with<&metal_surface_properties::transmission, &metal_surface_properties::transmission_depth, &metal_surface_properties::scattering, &metal_surface_properties::dispersion>(
         filled, float4(float3(tint), clearness), depth, float4(float3(cloudiness), 0.0F), dispersion);
-    return held.with<&Surface_state::surface>(with<&metal_surface_properties::ior,
-        &metal_surface_properties::roughness,
-        &metal_surface_properties::haze,
-        &metal_surface_properties::haze_spread,
-        &metal_surface_properties::diffuse_roughness>(cleared, ior, roughness, haze, haze_spread, diffuse_roughness));
+    return held.with<&Surface_state::surface>(hazed(with<&metal_surface_properties::ior, &metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(cleared, ior, roughness, diffuse_roughness), haze, haze_spread));
 }
 
 inline auto material_granules::operator()(const Surface_state held) const -> Surface_state {
@@ -261,7 +257,7 @@ inline auto material_foaming::operator()(const Surface_state held) const -> Surf
         const float power = 2.0F * depth * depth * (1.0F - cut * (1.0F - cut / 3.0F));
         const float lengthwise_power = power * (1.0F + stretch) / (2.0F * stretch * stretch * width);
         const Dual<2> walls = hidden(plane_axis(at, axes[0]), lengthwise_power) + hidden(plane_axis(at, axes[1]), power);
-        const auto deepest = [&](const Dual<2> above, const Strewn<2> pore) {
+        const auto deepest = [&](const Dual<2> above, const Boolean_element<2> pore) {
             const float aspect = metal::mix(1.0F, stretch, pore.draw.w);
             const float radius = pore.radius / swollen;
             const Dual<2> lengthwise = (pore.local[0] * cosine + pore.local[1] * sine) * swollen + stray[0];
@@ -270,7 +266,7 @@ inline auto material_foaming::operator()(const Surface_state held) const -> Surf
             const float kept = metal::select(1.0F, film, pore.draw.z * size < 2.0F * window * radius);
             return max(above, (1.0F - squared(squared_radius)) * (kept * depth * (1.0F - cut * pore.draw.y) * radius / aspect));
         };
-        const auto joined = [&](const Dual<2> coarser, const Dual<2> drawn, const Strewn_level level) {
+        const auto joined = [&](const Dual<2> coarser, const Dual<2> drawn, const Boolean_level level) {
             const float taken = shading::removed_share(level.share * slimness);
             const float radius = level.radius / swollen;
             const float closed = window * 2.0F * radius / size;
@@ -278,8 +274,8 @@ inline auto material_foaming::operator()(const Surface_state held) const -> Surf
             const float level_power = taken * (1.0F - closed * (1.0F - film * film)) * level.hidden();
             return coarser + mix(Dual<2>(level_sunk), drawn, level.seen) + walls * metal::sqrt(level_power);
         };
-        const Strewing law{.share = share / slimness, .size = size * swollen, .least = least, .ratio = ratio, .falloff = falloff, .levels = generations};
-        const Dual<2> sunk = strewn<2>(law, at, branch(seed, 4U), Dual<2>(), deepest, joined) * (1.0F - skin);
+        const Boolean_model law{.share = share / slimness, .size = size * swollen, .least = least, .ratio = ratio, .falloff = falloff, .levels = generations};
+        const Dual<2> sunk = boolean_fold<2>(law, at, branch(seed, 4U), Dual<2>(), deepest, joined) * (1.0F - skin);
         const Dual<2> buried = saturate(2.0F * sunk / (size * depth));
         const auto deepened = [&](const float3 color) { return metal::powr(metal::max(color, 0.0F), 1.0F + glow * buried.value); };
         const auto shaded =
@@ -427,7 +423,7 @@ inline auto material_molding::operator()(const Surface_state held) const -> Surf
         const float share = whitening * (yield_strain > 0.0F ? smootherstep(yield_strain, 2.0F * yield_strain, strain) : float(strain > 0.0F));
         const auto host = formed.surface;
         const auto white = with<&metal_surface_properties::base, &metal_surface_properties::subsurface, &metal_surface_properties::transmission, &metal_surface_properties::haze>(
-            host, float4(metal::sqrt(host.base.rgb), 1.0F), float4(metal::sqrt(host.base.rgb), 1.0F), float4(host.transmission.rgb, 0.0F), 1.0F);
+            host, float4(metal::sqrt(host.base.rgb), 1.0F), float4(metal::sqrt(host.base.rgb), 1.0F), float4(host.transmission.rgb, 0.0F), float4(1.0F));
         return formed.replaced(white, share, formed.constituent);
     };
     return skin * whitening > 0.0F ? strained() : formed;

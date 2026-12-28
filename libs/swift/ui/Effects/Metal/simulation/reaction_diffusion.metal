@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "coverage.h"
+#include "graphics/effects/effect.h"
 #include "graphics/effects/procedural.h"
 #include "graphics/shading/textures.h"
 

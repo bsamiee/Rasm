@@ -189,16 +189,17 @@ auto box_distance_squared(const float2 point, const float4 box) -> float { retur
         const bool read = side == 0U || !facing_of(slot).upright();
         return Tap{placed(slot, copies.latest[slot].offset + pixel * beside[side]) / copies.latest[slot].scale, slot, side, read ? parameters.program.count : 0U};
     };
-    fold_groups(Steps<copies_steps>(), count * copies_taps, Shape_stack<>{instructions}, opened, [&](const Tap tap, const uint step, const Shape_stack<> held) __attribute__((always_inline)) {
-        const Shape_stack<> stack = (step == 0U ? Shape_stack<>{instructions} : held).stepped(tap.point);
+    fold_groups(Steps<copies_steps>(), count * copies_taps, Shape_walk<>{instructions}, opened, [&](const Tap tap, const uint step, const Shape_walk<> held) __attribute__((always_inline)) {
+        const Shape_walk<> walk = (step == 0U ? Shape_walk<>{instructions} : held).stepped(tap.point.x, tap.point.y);
+        const Shape_sample<float> top = walk.stack.samples[0];
         const auto closed = [&]() __attribute__((always_inline)) {
             const float scale = copies.latest[tap.slot].scale;
-            const float risen = (tap.side % 2U == 1U ? scale : -scale) * stack.samples[0].distance;
-            copies.fields[tap.slot] = tap.side == 0U ? Shape_sample<float>{stack.samples[0].distance * scale, stack.samples[0].width * scale} : copies.fields[tap.slot];
+            const float risen = (tap.side % 2U == 1U ? scale : -scale) * top.distance;
+            copies.fields[tap.slot] = tap.side == 0U ? Shape_sample<float>{top.distance * scale, top.width * scale} : copies.fields[tap.slot];
             copies.slopes[tap.slot] = tap.side == 0U ? float2(0.0F) : copies.slopes[tap.slot] + (tap.side < 3U ? float2(risen, 0.0F) : float2(0.0F, risen));
-            return stack;
+            return walk;
         };
-        return step + 1U == tap.count ? closed() : stack;
+        return step + 1U == tap.count ? closed() : walk;
     });
     const auto styled = [&](const uint slot) __attribute__((always_inline)) {
         return with<&Shape_layer::band>(style, style.band * (facing_of(slot).upright() ? 1.0F : metal::max(metal::length(copies.slopes[slot]) / pixel, 1.0F)));

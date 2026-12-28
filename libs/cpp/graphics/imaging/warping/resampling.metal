@@ -69,16 +69,6 @@ struct Source_picture {
     }
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-[[gnu::always_inline]] inline auto chain_of(const device uchar* const moment, const float2 extent, const float2 period) {
-    return Warp_chain<Table_planes>{payload_after<Warp_moment>(moment), next_record(moment), extent, period, {}};
-}
-
-inline auto moment_at(const device uchar* const first, const uint index) -> const device uchar* {
-    return fold(Steps<uint(warp_most_moments)>(index), first, [](const uint, const device uchar* const held) { return next_record(held); });
-}
-
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -99,51 +89,23 @@ inline auto moment_at(const device uchar* const first, const uint index) -> cons
     const float2 period(sampling.across == metal_wrap_mode_code_periodic ? extent.x : 0.0F, sampling.down == metal_wrap_mode_code_periodic ? extent.y : 0.0F);
     const Source_picture picture{source, warp_delayed != 0U ? frames : nullptr, sampling, extent};
     const device uchar* const first = step_after<Warp_sampling>(buffer);
-    const uint moments = warp_placed != 0U ? 1U : metal::max(sampling.moments, 1U);
-    const uint middle = moments / 2U;
     const auto strength = [&](const float2 at) { return varied(sampling.share, at / extent); };
-    const auto traced = [&](const device uchar* const moment, const float2 at) __attribute__((always_inline)) { return warp_traced(chain_of(moment, extent, period), at, strength); };
     const auto measured = [&]() __attribute__((always_inline)) {
-        const device uchar* const moment = moment_at(first, middle);
-        return warp_place([&](const float2 at) __attribute__((always_inline)) { return traced(moment, at); }, start, scale, period);
+        const auto chain = warp_chain_of(warp_moment_at(first, metal::max(sampling.moments, 1U) / 2U), extent, period, Table_planes{});
+        return warp_place([&](const float2 at) __attribute__((always_inline)) { return warp_traced(chain, at, strength); }, start, scale, period);
     };
     const auto stored = [&] { return Warp_place::read(places.read(pixel), ways.read(pixel)); };
     const Warp_place place = warp_placed != 0U ? stored() : measured();
 
     const auto exposed = [&] {
-        struct Exposed {
-            float4 light;
-            float covered;
-            float weight;
-            const device uchar* moment;
-        };
-
-        const uint2 cells = sampling.sampling == metal_sampling_code_nearest ? uint2(1U) : warp_cells(place, metal::clamp(sampling.taps, 1U, uint(warp_most_taps)));
         const bool glazed = !metal::is_null_texture(sampling.softened);
         const float frosted = glazed ? metal::min(metal::abs(strength(start)), 1.0F) : 0.0F;
         const auto read = [&](const float2 at, const float delay) __attribute__((always_inline)) {
             const auto softened = [&] { return sampled_associated(sampling.softened, at / extent * float2(texture_extent(sampling.softened)), picture.filter()); };
             return frosted <= 0.0F ? picture(at, delay) : frosted >= 1.0F ? softened() : metal::mix(picture(at, delay), softened(), frosted);
         };
-        const auto gathered = [&](const uint part, const Exposed held) __attribute__((always_inline)) {
-            const float weight = warp_placed != 0U ? 1.0F : reinterpret_cast<const device Warp_moment*>(held.moment + sizeof(metal_step_header))->weight;
-            const auto shifted = [&]() __attribute__((always_inline)) {
-                const Warp_point point = traced(held.moment, start);
-                return Warp_place{point.at, point.coverage, point.delay, place.stretch, place.bend};
-            };
-            const Warp_place seen = part == middle ? place : shifted();
-            const auto averaged = [&]() __attribute__((always_inline)) { return warp_averaged(seen, cells, part, moments, warp_fringe(sampling, seen.at, start, extent), read); };
-            const bool shown = seen.shows(sampling.sides);
-            return Exposed{
-                shown ? held.light + weight * seen.coverage * averaged() : held.light,
-                held.covered + (shown ? weight * seen.coverage : 0.0F),
-                held.weight + weight,
-                warp_placed != 0U ? held.moment : next_record(held.moment)
-            };
-        };
-        const Exposed all = fold(Steps<uint(warp_most_moments)>(moments), Exposed{float4(0.0F), 0.0F, 0.0F, first}, gathered);
-        const float4 light = safe_div(all.light, float4(all.weight));
-        return glazed ? light + (1.0F - metal::saturate(safe_div(all.covered, all.weight))) * picture(start, place.delay) : light;
+        const Warp_exposure seen = warp_exposed(sampling, warp_placed != 0U ? nullptr : first, start, extent, period, 1.0F, place, Table_planes{}, strength, read);
+        return glazed ? seen.light + (1.0F - metal::saturate(seen.covered)) * picture(start, place.delay) : seen.light;
     };
     const auto turned = [&] {
         const float3 normal = exposed().xyz;
@@ -184,7 +146,7 @@ inline auto moment_at(const device uchar* const first, const uint index) -> cons
     const float2 extent(placement.width, placement.height);
     const float2 scale = extent / float2(texture_extent(output));
     const float2 period(sampling.across == metal_wrap_mode_code_periodic ? extent.x : 0.0F, sampling.down == metal_wrap_mode_code_periodic ? extent.y : 0.0F);
-    const auto chain = chain_of(step_after<Warp_sampling>(buffer), extent, period);
+    const auto chain = warp_chain_of(step_after<Warp_sampling>(buffer), extent, period, Table_planes{});
     const auto strength = [&](const float2 at) { return varied(sampling.share, at / extent); };
     const auto trace = [&](const float2 at) __attribute__((always_inline)) { return warp_traced(chain, at, strength); };
     const Warp_place place = warp_place(trace, shading::sample_position(pixel) * scale, scale, period);

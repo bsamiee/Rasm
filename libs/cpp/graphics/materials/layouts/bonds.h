@@ -15,13 +15,13 @@ enum { material_bond_depth = 6, material_bond_windings = 64 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum material_axis : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) material_axis : uint32_t {
     material_axis_up MEANING("Courses, one above another"),
     material_axis_along MEANING("Units of a course"),
     material_axis_through MEANING("Leaves of the wall, from its face inward")
 } material_axis;
 
-typedef enum material_laying : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) material_laying : uint32_t {
     material_laying_repeated MEANING("Again and again along the row"),
     material_laying_first MEANING("Once, where the row begins"),
     material_laying_last MEANING("Once, where the row ends")

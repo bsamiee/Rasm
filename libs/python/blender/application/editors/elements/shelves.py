@@ -7,7 +7,6 @@ from typing import Literal, TYPE_CHECKING
 import bpy
 from expression import NOTHING, Ok, Option, option
 import msgspec
-from rasm.editors.resources.icons import Icon
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Command, Empty, Operator, polled
@@ -18,6 +17,7 @@ from rasm.addons.registration.acquisitions import Classes, Tier
 from rasm.addons.registration.declarations import acquired_rows, Acquisitions
 from rasm.datablocks.operators import OperatorFunction
 from rasm.datablocks.rna.conditions import Condition
+from rasm.editors.icons import Icon
 from rasm.editors.layout.buttons import Opens
 from rasm.editors.layout.rows import realized, RowContent, RowDraw
 from rasm.records.faults import Fault, Outcome, Reason

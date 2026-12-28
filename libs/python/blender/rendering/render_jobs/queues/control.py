@@ -131,4 +131,4 @@ def listening(control: QueueControl) -> Generator[ControlAddress]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ControlAddress", "QueueControl", "Request", "listening"]
+__all__ = ["ControlAddress", "Request"]

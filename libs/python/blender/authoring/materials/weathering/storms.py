@@ -1,0 +1,83 @@
+"""Rain that falls on a mesh as time plays, runs over it, soaks in and leaves its salt."""
+
+from typing import Annotated
+
+import bpy
+import msgspec
+
+from rasm.materials.weathering.events import Exposed
+from rasm.materials.weathering.transport import Exposure, Flow, Pores, simulate, Solute, transport, Wetting
+from rasm.nodes.expressions.terms import boolean_math, Expr, math, positive, Scalar, Term, vector
+from rasm.nodes.geometry.fields import POSITION
+from rasm.nodes.geometry.matrices import inverted, transform, transformed
+from rasm.nodes.geometry.meshes import joined
+from rasm.nodes.geometry.queries import located, placed, raycast, receiver_transform
+from rasm.nodes.graphs.groups import grouped
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type Seconds = Annotated[Scalar, bpy.types.NodeSocketFloatTimeAbsolute, msgspec.Meta(ge=0.0)]
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def rainfall(geometry: Expr, shelter: Term, wind: Term, reach: Scalar, gusts: Scalar, /) -> Expr:
+    """Rain a face receives over what open level ground does, nothing where the mesh or a shelter stands in its way."""
+    receiver = receiver_transform()
+    upright = Expr.of(bpy.types.GeometryNodeInputNormal, socket="True Normal", socket_type=bpy.types.NodeSocketVector)
+    covector = Expr.of(bpy.types.FunctionNodeTransposeMatrix, inverted(receiver), socket_type=bpy.types.NodeSocketMatrix)
+    normal = vector("NORMALIZE", transformed(upright, covector, kind=bpy.types.FunctionNodeTransformDirection))
+    toward = vector("SUBTRACT", (0.0, 0.0, 1.0), wind)
+    start = transformed(POSITION, receiver) + normal * 0.001
+    ways = joined(placed(geometry, receiver), located(shelter, transform()))
+    covered = raycast(ways, start, vector("SCALE", vector("NORMALIZE", toward), reach))
+    arriving = positive(vector("DOT_PRODUCT", normal, toward)) + (1.0 - abs(normal["Z"])) * gusts
+    return arriving * boolean_math("NOT", covered)
+
+
+@grouped(
+    kind=bpy.types.GeometryNodeTree, members={"is_modifier": True, "description": "Rain runs over the mesh as the animation plays, soaks in and leaves salt where it dries", "color_tag": "GEOMETRY"}
+)
+def storm(
+    geometry: Annotated[Expr, bpy.types.NodeSocketGeometry],
+    /,
+    *,
+    rain: Annotated[Scalar, msgspec.Meta(ge=0.0, description="Depth of rain that falls on open level ground", extra={"unit": "m", "usual": (0.001, 0.08)})] = 0.012,
+    duration: Annotated[Seconds, msgspec.Meta(description="Time it falls over, after which the mesh dries")] = 1800.0,
+    pace: Annotated[Scalar, msgspec.Meta(ge=0.0, description="Seconds of weather in each second of animation")] = 240.0,
+    wind: Annotated[Term, bpy.types.NodeSocketVector, msgspec.Meta(description="Meters rain drifts sideways for each meter it falls, in the world")] = (0.0, 0.0, 0.0),
+    gusts: Annotated[Scalar, bpy.types.NodeSocketFloatFactor, msgspec.Meta(ge=0.0, le=1.0, description="Share of the rain gusts throw against upright faces")] = 0.25,
+    evaporation: Annotated[Scalar, msgspec.Meta(ge=0.0, description="Depth a wet face loses in a second, in meters")] = 6.0e-8,
+    step: Annotated[Seconds, msgspec.Meta(description="Longest step of the simulation. Shorter follows fast water, longer plays faster")] = 0.5,
+    shelter: Annotated[Term, bpy.types.NodeSocketObject, msgspec.Meta(description="Roof, sill or neighbor that keeps rain off")] = None,
+    reach: Annotated[Scalar, bpy.types.NodeSocketFloatDistance, msgspec.Meta(ge=0.0, description="Farthest shelter that counts")] = 10.0,
+    attribute: Annotated[Term, bpy.types.NodeSocketString, msgspec.Meta(description="Name the Water process of a material reads the storm by")] = "water",
+    flow: Flow = Flow(outlet=1.0),
+    wetting: Wetting = Wetting(),
+    pores: Pores = Pores(pore_capacity=0.0015, sorptivity=0.00012, uptake_rate=0.002, pore_drying=0.00002),
+    solute: Solute = Solute(concentration=0.4, solubility=200.0, dissolution_rate=0.02),
+) -> Expr:
+    """Rains on a mesh and dries it, water and salt conserved from frame to frame.
+
+    Play the animation from its first frame. Water runs between faces, so give the mesh faces about as
+    wide as a stream. Its Water process then shows film, damp and salt in the material, and a bake of
+    that material keeps them as maps.
+
+    Returns:
+        The mesh, with an `Exposed` record under the attribute on its points.
+    """
+    supply = rainfall(geometry, shelter, wind, reach, gusts) * math("DIVIDE", rain, duration)
+
+    def advanced(earlier: Expr, time: Expr, elapsed: Expr, /) -> Expr:
+        """Lets the weather of one frame pass, wet while it rains and dry after."""
+        begin, passing = time * pace, elapsed * pace
+        wet = math("MINIMUM", positive(math("SUBTRACT", duration, begin)), passing)
+        exposure = Exposure(initial_attribute=attribute, initial_geometry=earlier, start_time=begin, wet_time=wet, dry_time=passing - wet, time_step=step, evaporation=evaporation)
+        return transport(geometry, supply, attribute=attribute, exposure=exposure, flow=flow, wetting=wetting, pores=pores, solute=solute)
+
+    return Exposed.under(attribute).published(simulate(geometry, advanced), attribute, "POINT")
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["storm"]

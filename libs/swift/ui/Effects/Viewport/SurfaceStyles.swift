@@ -6,35 +6,111 @@ public import ShadingLayout
 public import ViewportLayout
 internal import simd
 
-// --- [PRINT] ---------------------------------------------------------------------------
+// --- [MARKS] ---------------------------------------------------------------------------
 
-extension metal_surface_marks: ViewportRecord {
-    public static let function = "viewport_surface_print"
+extension hatch_family {
+    public static let lines = Self(
+        angle: 0, origin: .zero, spacing: 1, shift: 0, pen: 0, wander: 0, wave: 2,
+        marks: Stroke_marks(length: 0, width: 1, onset: 0, full: 1, breaking: 0, jitter: 0, shortening: 0, thinning: 0, taper: 0), dashes: 0, lengths: (0, 0, 0, 0, 0, 0))
 
-    public static let standard = Self(
-        spacing: 6, angle: 0.5, wobble: 0.2, width: 0.43, cross_threshold: 0.2, cross_softness: 0.2, contrast: 1, radius: 0.5, paper: SIMD4(0.96, 0.94, 0.9, 1), ink: SIMD4(0.1, 0.1, 0.12, 1),
-        projection: metal_print_projection(sharpness: 0, gamma: 1, minimum_aspect: 0.2))
+    public static let dots = Self.lines.with { family in
+        family.dashes = 2
+        family.lengths = (0, -1, 0, 0, 0, 0)
+    }
 
-    public func pass(_ surface: ViewportSurfaces, shade: any MTLTexture, as mark: metal_surface_mark_code = .hatch, into target: any MTLTexture) throws(RenderingError) -> Pass {
-        let isShaped = projection.sharpness.isFinite && projection.sharpness >= 0 && (0...1).contains(projection.minimum_aspect)
-        try RenderingError.require(isShaped && projection.gamma > 0 && (1 / projection.gamma).isNormal && spacing >= 1, .parameters)
-        return try pass(into: target, reading: surface.textures + [shade], constants: [1: .bool(mark == .dots)])
+    public func with(_ change: (inout Self) -> Void) -> Self {
+        var changed = self
+        change(&changed)
+        return changed
+    }
+}
+
+extension viewport_mark {
+    public init(_ family: hatch_family, ink: SIMD4<Float>, on material: UInt32 = viewport_every_surface, cut: UInt32 = viewport_every_surface) {
+        self.init(family: family, ink: ink, material: material, cut: cut)
+    }
+
+    public static func hatch(angle: Float, wander: Float, width: Float, crossingFrom onset: Float, over softness: Float, ink: SIMD4<Float>) -> [Self] {
+        let first = hatch_family.lines.with { family in
+            family.angle = angle
+            family.wander = wander
+            family.marks.width = width
+        }
+        let second = first.with { family in
+            family.angle = angle + .pi / 2
+            family.marks.onset = onset
+            family.marks.full = onset + softness
+        }
+        return [Self(first, ink: ink), Self(second, ink: ink)]
+    }
+
+    public static func dots(angle: Float = 0, diameter: Float, ink: SIMD4<Float>) -> [Self] {
+        let family = hatch_family.dots.with { family in
+            family.angle = angle
+            family.marks.width = diameter
+        }
+        return [Self(family, ink: ink)]
+    }
+
+    public static func grid(every major: Float, minor: SIMD4<Float>, heavy: SIMD4<Float>, horizontal: SIMD4<Float>, vertical: SIMD4<Float>, width: Float, heavyWidth: Float) -> [Self] {
+        func pair(spacing: Float, pen: Float, _ inks: (SIMD4<Float>, SIMD4<Float>)) -> [Self] {
+            [(Float(0), inks.0), (.pi / 2, inks.1)].map { angle, ink in
+                Self(
+                    hatch_family.lines.with { family in
+                        family.angle = angle
+                        family.spacing = spacing
+                        family.pen = pen
+                    }, ink: ink)
+            }
+        }
+        let alone: Float = 0x1p20
+        return pair(spacing: 1, pen: width, (minor, minor)) + pair(spacing: major, pen: heavyWidth, (heavy, heavy)) + pair(spacing: alone, pen: heavyWidth, (horizontal, vertical))
+    }
+}
+
+extension viewport_marks: CameraRecord {
+    public static let function = "viewport_marked"
+
+    public static let drawn = Self(
+        camera: .init(), frame: viewport_plane(origin: .init(), across: packed_float3(x: 1, y: 0, z: 0), up: packed_float3(x: 0, y: 1, z: 0)), paper: .model, unit: 1e-6, least: 6, growth: 2, aspect: 0.2,
+        sharpness: 0, softness: 0, weights: packed_float3(x: 0.2126, y: 0.7152, z: 0.0722), tone: SIMD2(1, 0), gamma: 1, ground: SIMD4(0.96, 0.94, 0.9, 1), outline: .zero, outline_width: 0, reach: .infinity,
+        count: 0, seed: 0)
+
+    public static let hidden = Self.drawn.with { marks in
+        marks.weights = packed_float3(x: 1, y: 0, z: 0)
+        marks.tone = SIMD2(0, 0)
+        marks.ground = .zero
+        marks.outline_width = 2
+    }
+
+    public static let grid = Self.drawn.with { marks in
+        marks.paper = .plane
+        marks.unit = 1
+        marks.least = 4
+        marks.growth = 10
+        marks.ground = .zero
+        marks.reach = 100
+    }
+
+    private func laying(_ rows: [viewport_mark], from camera: ViewportCamera, in target: any MTLTexture) throws(RenderingError) -> Self {
+        try RenderingError.require(1...Int(viewport_most_marks) ~= rows.count, .capacity(rows.count, limit: Int(viewport_most_marks)))
+        try RenderingError.require(unit > 0 && growth >= 2 && gamma > 0 && sharpness.isFinite, .parameters)
+        return try seen(from: camera, in: target).with { $0.count = UInt32(rows.count) }
+    }
+
+    public func pass(
+        _ rows: [viewport_mark], over surface: ViewportSurfaces, tone: (any MTLTexture)? = nil, identities: (any MTLTexture)? = nil, camera: ViewportCamera, into target: any MTLTexture
+    ) throws(RenderingError) -> Pass {
+        try laying(rows, from: camera, in: target)
+            .pass(into: target, reading: [surface.worldPosition], tables: [tone, surface.worldNormal, identities], arguments: [.array(rows)])
+    }
+
+    public func pass(_ rows: [viewport_mark], on plane: ViewportPlane, behind positions: any MTLTexture, camera: ViewportCamera, into target: any MTLTexture) throws(RenderingError) -> Pass {
+        try laying(rows, from: camera, in: target).with { $0.frame = plane.uniforms }.pass("viewport_plane_marked", into: target, reading: [positions], arguments: [.array(rows)])
     }
 }
 
 // --- [ANALYSIS] ------------------------------------------------------------------------
-
-extension shader_reference_grid: CameraRecord {
-    public static let function = "viewport_reference_grid"
-
-    public static let standard = Self(
-        camera: .init(), plane: .init(), minor: SIMD4(0.4, 0.4, 0.45, 0.4), major: SIMD4(0.6, 0.6, 0.7, 0.7), horizontal: SIMD4(0.9, 0.2, 0.2, 1), vertical: SIMD4(0.2, 0.85, 0.3, 1), spacing: 1,
-        subdivisions: 10, minor_width: 1, major_width: 1.4, reach: 100)
-
-    public func pass(on plane: ViewportPlane, behind positions: any MTLTexture, camera: ViewportCamera, into target: any MTLTexture) throws(RenderingError) -> Pass {
-        try seen(from: camera, in: target).with { $0.plane = plane.uniforms }.pass(into: target, reading: [positions])
-    }
-}
 
 extension shader_isoline_band: ViewportRecord {
     public static let function = "viewport_isoline_band"
@@ -125,10 +201,15 @@ extension viewport_tone_table: CameraRecord {
     }
 
     public func pass(
-        _ surface: ViewportSurfaces, table: any MTLTexture, object: (any MTLTexture)? = nil, measure: (any MTLTexture)? = nil, camera: ViewportCamera, into target: any MTLTexture
+        _ surface: ViewportSurfaces, table: (any MTLTexture)? = nil, object: (any MTLTexture)? = nil, colors: [SIMD4<Float>] = [], identities: (any MTLTexture)? = nil,
+        measure: (any MTLTexture)? = nil, camera: ViewportCamera, into target: any MTLTexture
     ) throws(RenderingError) -> Pass {
         let direction = try viewportDirection(light)
-        return try seen(from: camera, in: target).with { $0.light = direction }.pass(into: target, reading: surface.textures, tables: [table, object, measure])
+        let record = try seen(from: camera, in: target).with { table in
+            table.light = direction
+            table.colors = UInt32(colors.count)
+        }
+        return try record.pass(into: target, reading: surface.textures, tables: [table, object, measure, identities], arguments: [.array(colors.isEmpty ? [.one] : colors)])
     }
 }
 

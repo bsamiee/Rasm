@@ -1,17 +1,17 @@
-project(rasm-imaging VERSION 0.1.0 DESCRIPTION "Grade, filter, composite, warp and measure pictures with Metal kernels, and give them the look of film, print, paint or video" LANGUAGES C)
+project(rasm-imaging VERSION 0.1.0 DESCRIPTION "Grade, filter, composite, warp and measure pictures with Metal kernels, and give them the look of film, print, paint or video" LANGUAGES C CXX)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-set(package_dependencies rasm-shading)
+set(package_dependencies rasm-scheduling rasm-shading)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
+file(GLOB_RECURSE plans CONFIGURE_DEPENDS "*.cpp")
+add_library(${PROJECT_NAME} STATIC ${plans})
 if(APPLE)
     set_source_files_properties(pixel_format.h PROPERTIES LANGUAGE OBJC)
-    add_library(${PROJECT_NAME} STATIC pixel_format.m)
+    target_sources(${PROJECT_NAME} PRIVATE pixel_format.m)
     target_frameworks(${PROJECT_NAME} PRIVATE Metal Foundation)
-else()
-    add_library(${PROJECT_NAME} INTERFACE)
 endif()
 target_interface(${PROJECT_NAME})
-target_link_libraries(${PROJECT_NAME} INTERFACE ${package_dependencies})
+target_link_libraries(${PROJECT_NAME} PUBLIC rasm-scheduling-abi rasm-shading)

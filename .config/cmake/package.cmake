@@ -380,7 +380,8 @@ function(package_member)
         get_property(stated TARGET ${target} PROPERTY LINK_OPTIONS)
         set_property(TARGET ${target} PROPERTY LINK_OPTIONS "$<$<LINK_LANGUAGE:OBJC,OBJCXX>:-fobjc-link-runtime>" ${lto_link} ${stated})
         get_property(type TARGET ${target} PROPERTY TYPE)
-        if(type MATCHES "^(OBJECT|SHARED)_LIBRARY$")
+        get_property(headers TARGET ${target} PROPERTY HEADER_SET)
+        if(type MATCHES "^(OBJECT|SHARED)_LIBRARY$" OR (type STREQUAL STATIC_LIBRARY AND headers MATCHES "[.]h(;|$)"))
             set_target_properties(
                 ${target}
                 PROPERTIES C_VISIBILITY_PRESET default CXX_VISIBILITY_PRESET default OBJC_VISIBILITY_PRESET default OBJCXX_VISIBILITY_PRESET default

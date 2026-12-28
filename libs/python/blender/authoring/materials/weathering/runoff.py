@@ -6,10 +6,10 @@ from typing import Annotated
 import bpy
 import msgspec.structs
 
+from rasm.materials.patterns.fields import metric_noise
 from rasm.materials.surfaces.inputs import Factor
-from rasm.materials.weathering.deposition import layered
+from rasm.materials.weathering.deposition import accumulated
 from rasm.materials.weathering.events import Crossing, Fate, Load, Packet, Received, ZERO
-from rasm.materials.weathering.fields import metric_noise
 from rasm.nodes.expressions.choices import compare, switched
 from rasm.nodes.expressions.regions import repeat_zone
 from rasm.nodes.expressions.terms import boolean_math, clamped, Expr, float_to_int, math, positive, Scalar, Term, vector
@@ -61,10 +61,10 @@ class Film(msgspec.Struct, frozen=True, kw_only=True):
     retained_attribute: Attribute = ""
 
 
-class Transport(msgspec.Struct, frozen=True, kw_only=True):
-    """Rates and attributes that pass loads on."""
+class Discharge(msgspec.Struct, frozen=True, kw_only=True):
+    """Rate water leaves a source at, and the attributes that pass loads on."""
 
-    discharge: Scalar = 0.0
+    rate: Annotated[Scalar, msgspec.Meta(description="Water the whole source releases, in cubic meters per second.")] = 0.0
     concentration: Scalar = 0.0
     feeder_discharge: Attribute = ""
     feeder_solute: Attribute = ""
@@ -168,17 +168,17 @@ def openings(source: Term, mask: Term, site: Site, /) -> tuple[Expr, Expr, Expr]
     return samples, clamped(column_or(mask, 1.0)) * column(whole), column(whole)
 
 
-def emitted(source: Term, release: Release, transport: Transport, mask: Term, site: Site, /) -> tuple[Expr, Packet]:
+def emitted(source: Term, release: Release, discharge: Discharge, mask: Term, site: Site, /) -> tuple[Expr, Packet]:
     """Emits the stated discharge over the openings of a source, or relays the outlets or dated packets of a feeder."""
     feeder, reached = fed(release, mask, site)
     samples, opened, whole = openings(source, release.source_mask, site)
     dose = opened * reached
-    water = positive(transport.discharge) * dose / statistic(samples, opened)
-    stated, given = capture(samples, "POINT", Packet(water=water, salt=water * positive(transport.concentration), share=dose / statistic(samples, whole)))
-    drained, carried = (positive(column(name)) for name in (transport.feeder_discharge, transport.feeder_solute))
-    relay, sent = capture(feeder, "EDGE", Packet(water=drained, salt=carried, launch=column(transport.feeder_velocity, bpy.types.NodeSocketVector)))
-    waiting, dated = Packet.arriving(feeder, transport.feeder_events, Fate.RELEASED)
-    timed, relayed = (compare("NOT_EQUAL", name, "") for name in (transport.feeder_events, transport.feeder_discharge))
+    water = positive(discharge.rate) * dose / statistic(samples, opened)
+    stated, given = capture(samples, "POINT", Packet(water=water, salt=water * positive(discharge.concentration), share=dose / statistic(samples, whole)))
+    drained, carried = (positive(column(name)) for name in (discharge.feeder_discharge, discharge.feeder_solute))
+    relay, sent = capture(feeder, "EDGE", Packet(water=drained, salt=carried, launch=column(discharge.feeder_velocity, bpy.types.NodeSocketVector)))
+    waiting, dated = Packet.arriving(feeder, discharge.feeder_events, Fate.RELEASED)
+    timed, relayed = (compare("NOT_EQUAL", name, "") for name in (discharge.feeder_events, discharge.feeder_discharge))
 
     def supplied(manual: Term, outlet: Term, due: Term, /) -> Expr:
         return switched(timed, switched(relayed, manual, outlet), due)
@@ -190,12 +190,12 @@ def emitted(source: Term, release: Release, transport: Transport, mask: Term, si
     return capture(emitters, "POINT", msgspec.structs.replace(load, share=share))
 
 
-def flown(emitters: Expr, packet: Packet, release: Release, transport: Transport, gravity: Term, site: Site, /) -> Expr:
+def flown(emitters: Expr, packet: Packet, release: Release, discharge: Discharge, gravity: Term, site: Site, /) -> Expr:
     """Casts every emitter along its fall and returns its packet where the fall ends."""
     duration, position = positive(release.flight_time), bpy.types.NodeSocketVector
     bend = vector("SCALE", gravity, 0.5 * duration * duration)
     divisions = float_to_int(math("MAXIMUM", 1.0, math("SQRT", vector("LENGTH", bend) / (4.0 * site.clearance))), rounding_mode="CEILING")
-    timed, relayed, moving = (compare("NOT_EQUAL", name, "") for name in (transport.feeder_events, transport.feeder_discharge, transport.feeder_velocity))
+    timed, relayed, moving = (compare("NOT_EQUAL", name, "") for name in (discharge.feeder_events, discharge.feeder_discharge, discharge.feeder_velocity))
     launched = boolean_math("AND", duration > 0.0, boolean_math("OR", timed, boolean_math("AND", relayed, moving)))
     displacement = switched(launched, vector("SCALE", release.reach, site.scale) - bend, vector("SCALE", packet.launch, duration))
 
@@ -216,7 +216,7 @@ def flown(emitters: Expr, packet: Packet, release: Release, transport: Transport
             face=hit.at("Attribute", bpy.types.NodeSocketInt),
             start=packet.start + duration * (a + (b - a) * switched(stops, 1.0, distance / vector("LENGTH", offset))),
         )
-        landing = moved(arrived.published(selected(held.falling, ends), transport.events_attribute, "POINT"), place)
+        landing = moved(arrived.published(selected(held.falling, ends), discharge.events_attribute, "POINT"), place)
         return Flight(falling=selected(held.falling, boolean_math("NOT", ends)), ended=joined(held.ended, landing))
 
     return repeat_zone(divisions, Flight(falling=emitters, ended=selected(emitters, selection=False)), cast).ended
@@ -314,7 +314,7 @@ def runoff(
     *,
     release: Release = Release(),
     film: Film = Film(),
-    transport: Transport = Transport(),
+    discharge: Discharge = Discharge(),
 ) -> Expr:
     """Run water over a receiver in streams, and publish separately conserved first-contact loads.
 
@@ -332,7 +332,7 @@ def runoff(
         `Received` record on the faces and a `Packet` record on a point for each packet, landed or not.
     """
     integer = bpy.types.NodeSocketInt
-    receiver, scale = receiver_transform(), positive(transport.meters_per_unit)
+    receiver, scale = receiver_transform(), positive(discharge.meters_per_unit)
     frame = composed(transform(scale=scale), transform(translation=-transformed((0.0, 0.0, 0.0), receiver)))
     metric_frame = composed(frame, receiver)
     explicit = column(film.receiver_chart, integer)
@@ -346,35 +346,35 @@ def runoff(
         area=face["Area"],
         frame=frame,
         scale=scale,
-        pitch=math("MAXIMUM", transport.resolution, 1e-5),
+        pitch=math("MAXIMUM", discharge.resolution, 1e-5),
         radius=positive(math("MULTIPLY", film.width, scale)),
         intake=positive(math("MULTIPLY", film.intake, scale)),
         absorption=positive(film.uptake) * clamped(column_or(film.uptake_mask, 1.0)),
         blockers=located(release.blocker, frame),
     )
     mask = switched(compare("EQUAL", release.source_mask, ""), release.source_mask, attribute)
-    impacts = flown(*emitted(source, release, transport, mask, site), release, transport, gravity, site)
-    landed, packet = Packet.arriving(impacts, transport.events_attribute, Fate.LANDED)
+    impacts = flown(*emitted(source, release, discharge, mask, site), release, discharge, gravity, site)
+    landed, packet = Packet.arriving(impacts, discharge.events_attribute, Fate.LANDED)
 
     unguided, painted, stroke, dried = guided(landed, packet, film, site)
     wash = washed(painted, unguided, film, gravity, site)
 
     def covered(held: Expr, name: Term, coverage: Expr, /) -> Expr:
-        return layered(held, name, film.amount * sampled_index(wash.mesh, coverage, INDEX))
+        return accumulated(held, name, film.amount * sampled_index(wash.mesh, coverage, INDEX))
 
     distinct = switched(compare("EQUAL", film.retained_attribute, attribute), film.retained_attribute, "")
     soaked = covered(covered(geometry, attribute, wash.peak + stroke), distinct, wash.kept + dried)
 
     metric_area = sampled_index(surface, site.area, INDEX, domain="FACE")
     delivered = face_delivery(surface, landed, packet.face, Load(water=packet.water, salt=packet.salt))
-    timed = compare("NOT_EQUAL", transport.feeder_events, "")
-    supplied = stored(switched(site.radius > 0.0, geometry, soaked), transport.supply_attribute, switched(timed, delivered.water, 0.0) / metric_area, domain="FACE")
-    output = stored(supplied, transport.concentration_attribute, delivered.salt / delivered.water, domain="FACE")
-    received = Received(received_water=delivered.water / metric_area, received_solute=delivered.salt / metric_area).published(output, transport.events_attribute, "FACE")
-    exported = boolean_math("AND", timed, compare("NOT_EQUAL", transport.events_attribute, ""))
+    timed = compare("NOT_EQUAL", discharge.feeder_events, "")
+    supplied = stored(switched(site.radius > 0.0, geometry, soaked), discharge.supply_attribute, switched(timed, delivered.water, 0.0) / metric_area, domain="FACE")
+    output = stored(supplied, discharge.concentration_attribute, delivered.salt / delivered.water, domain="FACE")
+    received = Received(received_water=delivered.water / metric_area, received_solute=delivered.salt / metric_area).published(output, discharge.events_attribute, "FACE")
+    exported = boolean_math("AND", timed, compare("NOT_EQUAL", discharge.events_attribute, ""))
     return switched(scale > 0.0, geometry, switched(exported, output, joined(received, placed(impacts, inverted(metric_frame)))))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Film", "Release", "Transport", "runoff"]
+__all__ = ["Discharge", "Film", "Release", "runoff"]

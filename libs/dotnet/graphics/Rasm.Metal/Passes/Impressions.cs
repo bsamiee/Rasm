@@ -38,8 +38,6 @@ internal static class Impressions {
             Printing.LampTable lamp => new Work.Kernel(Parameters.Of(lamp.Illumination).Called("print_lamp_table", 256L)),
             Printing.Sheet sheet => Sheet(sheet, extent, material: false),
             Printing.SheetMaterial material => Sheet(material.Print, extent, material: true),
-            Printing.Engraving engraving => Dispatch(engraving.Parameters(engraving.Relief.Map(static map => map.Kind.Map(height: 1u, normal: 2u)).IfNone(0u)),
-                [engraving.Picture, engraving.Palette, engraving.Relief.Map(static map => map.Picture).IfNone(Clear)]),
         };
 
     internal static Fin<KernelDispatch> Encode(Screening screening)

@@ -1,6 +1,7 @@
 internal import AppKit
 internal import CasePathsCore
 internal import Concurrency
+internal import Encoding
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -50,7 +51,7 @@ enum DropAnswer: Equatable, Sendable {
             .success(outcome.with { accepted in
                 accepted.proof = .accepted
                 accepted.tried.removeAll { $0.failure == .noChangeSeen }
-                accepted.observationFailure = [accepted.observationFailure].compactMap(\.self).first { $0 != .noChangeSeen }
+                accepted.observationFailure = AutomationError(accepted.observationFailure?.errors.filter { $0 != .noChangeSeen } ?? [])
             })
         case (.settled(accepted: true), .success): confirmed
         }

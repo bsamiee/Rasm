@@ -27,6 +27,7 @@ pub(super) enum Failure {
     Manifest(toml::ser::Error),
     Http(reqwest::Error),
     Pdf(LoadPdfError),
+    Imposition(rasm_typst::export::imposition::ImpositionError),
     #[display("expected one exported file, got {_0}")]
     FileCount(#[error(not(source))] usize),
     #[display("missing expected value at {_0}")]

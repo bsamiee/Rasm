@@ -1,6 +1,7 @@
 internal import ConcurrencyExtras
 public import CoreGraphics
 public import Foundation
+public import Imaging
 public import Interface
 @unsafe @preconcurrency internal import Metal
 internal import QuartzCore
@@ -461,6 +462,7 @@ struct EffectSurfaces: View {
     let context: EffectContext
     let clock: SurfaceEffectClock
     let budget: EffectBudget
+    let origin: CGPoint
     let isTicking: Bool
 
     var body: some View {
@@ -484,7 +486,8 @@ struct EffectSurfaces: View {
         return ZStack {
             ForEach(layers, id: \.id) { layer in
                 let surface = ProceduralSurface(
-                    id: layer.id, chain: chain, configuration: layer.configuration, cadence: layer.cadence, pipelines: layer.pipelines, context: context, clock: clock, encode: layer.encode
+                    id: layer.id, chain: chain, configuration: layer.configuration, cadence: layer.cadence, pipelines: layer.pipelines, context: context, clock: clock, origin: origin,
+                    encode: layer.encode
                 ).environment(\.showsSurfaces, layer.enabled).opacity(layer.enabled ? layer.limit?.mix ?? 1 : 0)
                 switch layer.limit?.coverage {
                 case nil: surface
@@ -506,6 +509,7 @@ private struct ProceduralSurfaceState: Equatable, Sendable {
     let chain: EffectChain
     let content: EffectContext.ContentIdentity
     let interaction: SurfaceInteraction
+    let origin: CGPoint
     let staticTime: Double?
 }
 
@@ -517,32 +521,36 @@ private struct ProceduralSurface: View {
     let pipelines: Set<EffectLibrary.Pipeline>
     let context: EffectContext
     let clock: SurfaceEffectClock
+    let origin: CGPoint
     let encode: @MainActor @Sendable (EffectTextures, EffectFrame, inout PassGraph) throws(RenderingError) -> Void
 
     var body: some View {
         let liveClock = clock.isRunning && cadence == .display
-        let state = ProceduralSurfaceState(passID: id, chain: chain, content: context.contentIdentity, interaction: context.interaction, staticTime: liveClock ? nil : context.time)
+        let state = ProceduralSurfaceState(passID: id, chain: chain, content: context.contentIdentity, interaction: context.interaction, origin: origin, staticTime: liveClock ? nil : context.time)
         let program: MetalSurfaceProgram<ProceduralSurfaceState> = .main(
             .session { graph, drawable, _, time, surfaceState, live, budget, session throws(RenderingError) in
                 let renderedTime = liveClock ? clock.time(at: live.frameTiming?.presentationTimestamp ?? time) : (surfaceState.staticTime ?? live.time)
                 let rendered = context.withTime(renderedTime, destination: live.destination, frameTiming: live.frameTiming, pixelLength: live.pixelLength, headroom: live.headroom)
-                try encode(EffectTextures(destination: drawable.texture, session: session), EffectFrame(covering: drawable.texture, context: rendered, budget: budget), &graph)
+                try encode(
+                    EffectTextures(destination: drawable.texture, session: session),
+                    EffectFrame(bounds: CGRect(origin: surfaceState.origin, size: rendered.size(of: drawable.texture)), context: rendered, budget: budget), &graph)
             })
         MetalSurface(MetalSurfaceContent(state: state, program: program, cadence: cadence), configuration: configuration, pipelines: pipelines)
     }
 }
 
 private struct InlinePassModifier: ViewModifier {
+    @Environment(\.sceneLighting?.space) private var space
     let passes: ArraySlice<(@Sendable (CGRect) -> InlinePass, Bool)>
     let groupsSource: Bool
 
     func body(content: Content) -> some View {
         switch (passes.first, groupsSource) {
         case ((let pass, let isEnabled)?, true):
-            content.compositingGroup().visualEffect { [isEnabled] view, proxy in view.applying(isEnabled ? pass(CGRect(origin: .zero, size: proxy.size)) : .disabled, isEnabled: isEnabled) }.modifier(
+            content.compositingGroup().visualEffect { [isEnabled, space] view, proxy in view.applying(isEnabled ? pass(proxy.bounds(lit: space)) : .disabled, isEnabled: isEnabled) }.modifier(
                 Self(passes: passes.dropFirst(), groupsSource: false))
         case ((let pass, let isEnabled)?, false):
-            content.visualEffect { [isEnabled] view, proxy in view.applying(isEnabled ? pass(CGRect(origin: .zero, size: proxy.size)) : .disabled, isEnabled: isEnabled) }.modifier(
+            content.visualEffect { [isEnabled, space] view, proxy in view.applying(isEnabled ? pass(proxy.bounds(lit: space)) : .disabled, isEnabled: isEnabled) }.modifier(
                 Self(passes: passes.dropFirst(), groupsSource: false))
         case (nil, _): content
         }

@@ -14,13 +14,13 @@ lazy from opentelemetry import trace
 lazy from opentelemetry.configuration import ConfigurationError
 lazy from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
 lazy from opentelemetry.trace import Span, StatusCode
-lazy from rasm.cli.settings import Folder, LogTarget, Settings
-lazy from rasm.telemetry.process import instrumented
-lazy from rasm.telemetry.settings import LogSettings
 lazy from structlog.stdlib import BoundLogger, get_logger
 
 lazy from rasm.cli.results import exited
+lazy from rasm.cli.settings import Folder, LogTarget, Settings
 lazy from rasm.records.faults import Fault, Outcome, Reason
+lazy from rasm.telemetry.process import instrument_process
+lazy from rasm.telemetry.settings import LogSettings
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -92,16 +92,12 @@ def invoked(app: App, tokens: tuple[str, ...], settings: Settings | None = None,
             held = settings if settings is not None else Settings()
             version = app.version
             sink = sys.stderr if held.log_target == LogTarget.STDERR else held.folder(Folder.LOG, tool)
-            reload = stack.enter_context(instrumented(sink, service=tool, version=version if isinstance(version, str) else "", settings=held.log, scopes=scopes))
+            reload = stack.enter_context(instrument_process(sink, service=tool, version=version if isinstance(version, str) else "", settings=held.log, packages=scopes))
         except (ConfigurationError, OSError, RuntimeError, ValueError) as error:
             reason = Reason.UNWRITABLE if isinstance(error, OSError) else Reason.INVALID
             sys.exit(exited(Error(Fault.of(reason, tool, error))))
-        warning = get_logger(__name__).warning
-        prefix = f"{tool.replace('-', '_').upper()}_LOG_"
-
-        unrecognized = (("target", held.log_target, " ".join(LogTarget)),) if held.log_target not in LogTarget else ()
-        for name, value, accepted in (*unrecognized, *held.log.unrecognized):
-            warning("Setting unrecognized", variable=f"{prefix}{name.upper()}", value=value, accepted=accepted)
+        if held.log_target not in LogTarget:
+            get_logger(__name__).warning("Setting unrecognized", variable=f"{tool.replace('-', '_').upper()}_LOG_TARGET", value=held.log_target, accepted=" ".join(LogTarget))
 
         commands, _, _ = app.parse_commands(tokens)
         span = stack.enter_context(trace.get_tracer(tool).start_as_current_span(" ".join((tool, *commands))))

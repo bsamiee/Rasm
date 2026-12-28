@@ -7,6 +7,7 @@ internal import Encoding
 internal import Fixtures
 internal import Foundation
 internal import IOSurface
+internal import Imaging
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 @unsafe @preconcurrency internal import ScreenCaptureKit

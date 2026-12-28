@@ -19,11 +19,10 @@ from rasm.addons.commands.dialogs import Popup
 from rasm.addons.commands.file_browser import Save
 from rasm.addons.commands.operators import Operator
 from rasm.addons.commands.placements import Placement
-from rasm.addons.commands.results import Answer, Done, Unchanged
+from rasm.addons.commands.results import Answer, Done
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.forms import Callbacks
 from rasm.addons.settings.attachments import Attachment
-from rasm.compositing.effects.inputs import entered
 from rasm.compositing.effects.recipes import Valued
 from rasm.compositing.effects.records import Entry
 from rasm.datablocks.ids.references import IdReference
@@ -43,19 +42,19 @@ from rasm.editors.layout.sections import Section
 from rasm.nodes.interfaces.records import item_key
 from rasm.rasters.color.film import Film
 from rasm.rasters.color.viewing import DisplayView
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import combined, Outcome
 from rasm.records.fields import Identifier
 from rasm.render_sessions.calibration.luts import bake_chain_lut, Baking, closing, extension, LutExport, selected, ToneView
 from rasm.render_sessions.review.tone_response import ToneResponse
 
 from ..catalog import effect_chain, tones
-from ..effects.formation.display import current_view, displays, encoding, Formation, formation, reformed
-from ..effects.formation.tone import film, FILM_STOCKS, STOCK
+from ..effects.formation.display import current_view, displays, encoding, reformed, view_transform, ViewTransform
+from ..effects.formation.film import film_stock, FilmStock, STOCKS
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
 TONE_KINDS: Final[frozenset[Identifier]] = frozenset(row.kind for row in tones)
-RESPONSE_KINDS: Final[frozenset[Identifier]] = TONE_KINDS | {formation.kind}
+RESPONSE_KINDS: Final[frozenset[Identifier]] = TONE_KINDS | {view_transform.kind}
 LOOK: Final = Descriptor(root=bpy.types.ColorManagedViewSettings, prop=bpy.types.ColorManagedViewSettings.bl_rna.properties["look"])
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -68,11 +67,9 @@ class FormationLook(bpy.types.PropertyGroup):
 
 
 class FilmStockChoice(bpy.types.PropertyGroup):
-    """Negative and print stock used by the Film effect."""
+    """Negative and print stock the picture is developed on."""
 
-    stock: Annotated[
-        str, bpy.props.EnumProperty(name="Film Stock", description="Negative and print stock applied by the Film effect", items=tuple((item.name, item.name, item.description) for item in STOCK.items))
-    ]
+    stock: Annotated[str, bpy.props.EnumProperty(name="Film Stock", description="Negative and print stock the Film Stock effect starts from", items=tuple((name, name, "") for name in STOCKS))]
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -122,7 +119,7 @@ def _offered_looks(identity: Identity, owner: BpyStruct, _context: bpy.types.Con
         holder = _look_holder(identity, scene)
         view = current_view(identity, scene).default_with(lambda _: viewed(holder))
         return tuple(
-            (name, label, description, effect_chain.tiles.icon(identity, scene, item_key(LOOKS.key, name), Valued(Entry(Formation(display_view=_with_look(name, view))))).default_value(0), number)
+            (name, label, description, effect_chain.tiles.icon(identity, scene, item_key(LOOKS.key, name), Valued(Entry(ViewTransform(display_view=_with_look(name, view))))).default_value(0), number)
             for name, label, description, _, number in _look_choices(holder.view_settings)
         )
 
@@ -155,33 +152,21 @@ def _selected_tone_entries(identity: Identity, scene: bpy.types.Scene) -> tuple[
 
 @Operator.of(FilmStockChoice, icon=Some("RENDER_ANIMATION"))
 def apply_film_stock(call: Call[FilmStockChoice]) -> Outcome[Answer]:
-    """Apply the selected negative and print stock to the Film effect."""
-    chosen = call.properties.stock
-    values = {STOCK.key: chosen}
-    done = Done(notes=(("INFO", f"Applied {chosen}"),))
+    """Develop the picture on the selected negative and print stock, in place of any other tone mapper."""
+    chosen, rows = call.properties.stock, effect_chain.rows
 
-    def applied(scene: bpy.types.Scene) -> Outcome[Answer]:
-        match next(film.entries(call.identity, scene), None):
-            case bpy.types.SceneCompositorEffect() as entry:
-                return entered(call.identity, entry, values).map(lambda changed: done if changed else Unchanged(reason=f"{entry.name} already uses {chosen}"))
-            case _:
-                return (
-                    effect_chain.rows
-                    .placed(call.identity, scene, film, Entry(film.record()), values=values)
-                    .filter_with(
-                        lambda entry: effect_chain.rows.row(call.identity, entry) == Some(film),
-                        lambda entry: Fault.of(Reason.UNMET, entry.name, member=f"Remove this tone effect before applying {chosen}"),
-                    )
-                    .map(lambda _: done)
-                )
+    def applied(scene: bpy.types.Scene, record: FilmStock) -> Outcome[Answer]:
+        rival = next((held.entry.name for held in rows.owned(call.identity, scene) if held.row.kind in TONE_KINDS - {film_stock.kind}), None)
+        cleared = Ok(None) if rival is None else rows.removed(call.identity, scene, rival)
+        return cleared.bind(lambda _: rows.assigned(call.identity, scene, record)).map(lambda _: Done(notes=(("INFO", f"Developed on {chosen}"),)))
 
-    return context_member(call.context, bpy.types.Scene).bind(applied)
+    return combined(context_member(call.context, bpy.types.Scene), FilmStock.of(STOCKS[chosen])).bind(applied)
 
 
 @Operator.of(Baking, condition=Some(~JobRunning(kind="RENDER")), invoke=Some(Save[Baking](extensions=extension)), options=frozenset())
 def bake_chain(call: Call[Baking]) -> Outcome[Answer]:
     """Bake the render-enabled pointwise chain entries into a LUT sampled through the compositor."""
-    return bake_chain_lut(effect_chain.rows, call, formation_kind=formation.kind, preview=effect_chain.tiles.preview)
+    return bake_chain_lut(effect_chain.rows, call, formation_kind=view_transform.kind, preview=effect_chain.tiles.preview)
 
 
 @Operator.of(
@@ -213,11 +198,13 @@ def install_tone_view(call: Call[ToneView]) -> Outcome[Answer]:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-film_install: Final = ConfigInstall(views=tuple(ConfigView(name=item.name, description=item.description, transform=stock.transform, space=Film.space) for item, stock in FILM_STOCKS.items()))
-film_controls: Final = Layout(rows=tuple(OperatorButton(target=Placement(apply_film_stock, {STOCK.key: item.name}), keywords={"text": item.name}) for item in STOCK.items), container=Some(aligned))
+film_install: Final = ConfigInstall(
+    views=tuple(ConfigView(name=name, description=f"{name} negative printed and projected", transform=stock.transform, space=Film.space) for name, stock in STOCKS.items())
+)
+film_controls: Final = Layout(rows=tuple(OperatorButton(target=Placement(apply_film_stock, {"stock": name}), keywords={"text": name}) for name in STOCKS), container=Some(aligned))
 LOOKS: Final = Attachment(key="looks", form=FormationLook, owner=bpy.types.Scene, callbacks=Some(_look_callbacks))
 lut_export: Final = LutExport()
-tone_response: Final = ToneResponse(select=_selected_tone_entries, closing=partial(closing, effect_chain.rows, formation_kind=formation.kind), encoding=encoding)
+tone_response: Final = ToneResponse(select=_selected_tone_entries, closing=partial(closing, effect_chain.rows, formation_kind=view_transform.kind), encoding=encoding)
 rows: Final = (
     lut_export,
     tone_response,
@@ -243,7 +230,3 @@ rows: Final = (
         at=Child(parent=RENDER_PT_color_management),
     ),
 )
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["apply_film_stock", "film_controls", "film_install", "rows", "tone_response"]

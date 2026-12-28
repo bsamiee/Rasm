@@ -1,7 +1,6 @@
-#include "graphics/effects/marks.h"
 #include "graphics/effects/viewport.h"
 #include "graphics/shading/color/blending.h"
-#include "graphics/shading/fields/lines.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -147,7 +146,7 @@ static inline auto dash_coverage(const float2 arc, const float phase, const floa
     const float radius = 0.5F * metal::max(1.0F, width);
     const float2 local = pixel - 0.5F * (a + b) - shift;
     const float2 half_size(0.5F * distance + extension + pen.reach * radius, radius);
-    const float edge = rounded_rectangle(metal::dot(local, tangent), metal::dot(local, normal), half_size, pen.rounding * radius, false);
+    const float edge = Rounded_rectangle{half_size, float4(pen.rounding * radius), 0.0F}(metal::dot(local, tangent), metal::dot(local, normal)).distance;
     const float coverage = metal::saturate(0.5F - edge) * metal::saturate(width);
     const float dash = dash_coverage(float2(in.arc_start, arc), pen.phase, arc_aa, pen.first, pen.second);
     const float grain = pencil_line ? metal::mix(1.0F, sample_sequence(uint2(pixel), 0U, branch(settings.seed, 1U))(0U).scalar(), settings.grain) : 1.0F;

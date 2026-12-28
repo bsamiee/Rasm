@@ -5,6 +5,7 @@ using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Warping;
 using Rasm.Metal.Commands;
@@ -304,12 +305,20 @@ internal static class Filtering {
                }).Called(PixelKernel.DefaultEntry<Convolution_edges>()) with { WorkUnits = weights.Length }, target.Destination, [target.Source], inlineWeights: weights)
            select responded;
 
-    internal static IO<MPSTemporaryImage> Structure(Target target, double smoothing)
-        => from tensor in target.Scratch
-           from structure in target.Scratch
-           from multiplied in target.Scope.Dispatch("imaging_structure_tensor", tensor, [target.Source], 9L)
-           from smoothed in Blur(new Target(target.Scope, tensor, structure, target.Extent), smoothing, smoothing, WrapMode.Clamp)
-           select structure;
+    internal static IO<MPSTemporaryImage> Structure(Target target, double smoothing, Seq<(Structure_source Kind, PixelPass Picture)> guides = default) {
+        return from pictures in guides.MapM(guide => target.Scope.Image(guide.Picture).Map(picture => (guide.Kind, Picture: picture))).As()
+               from measured in (pictures.IsEmpty ? Seq((Kind: Structure_source.picture, Picture: target.Source)) : pictures)
+                   .FoldM(Option<MPSImage>.None, (held, guide) => Measured(held, guide).Map(Some)).As()
+               from structure in target.Scratch
+               from smoothed in Blur(new Target(target.Scope, measured.IfNone(target.Source), structure, target.Extent), smoothing, smoothing, WrapMode.Clamp)
+               select structure;
+
+        IO<MPSImage> Measured(Option<MPSImage> held, (Structure_source Kind, MPSImage Picture) guide)
+            => from tensor in target.Scratch
+               from measured in target.Scope.DispatchSlots(
+                   Parameters.NoArguments.Called("imaging_structure_tensor", 9L) with { Constants = [((int)MediaTypes.structure_constant_source, (uint)guide.Kind)] }, tensor, [Some(guide.Picture), held])
+               select (MPSImage)tensor;
+    }
 
     private static IO<Unit> Inked(Target target, ImageFilter.CoherentLines lines) {
         Coherent_lines settings = new() {
@@ -327,36 +336,41 @@ internal static class Filtering {
     }
 
     private static IO<Unit> Guide(Target target, ImageFilter.Guided guided) {
-        PixelExtent extent = target.Extent;
-        int scale = (extent.ShortSide, guided.Diameter) switch { ( >= 512, >= 9) => 4, ( >= 256, >= 5) => 2, _ => 1 };
-        return (from guide in target.Read(guided.Guide)
+        bool colored = guided.Color > 0f;
+        int reduction = guided.Downsample.IfNone(guided.Radius switch { >= 16 => 4, >= 8 => 2, _ => 1 });
+        (int moments, int lines) = (guided.Scalar, colored) switch { (true, true) => (4, 1), (true, false) => (2, 1), (false, true) => (7, 4), (false, false) => (3, 2) };
+        Parameters record = Parameters.Of(new Imaging_guided {
+            guide = new Guide_measure { light = new Light_weights { rgb = guided.Working.Luminance }, color = guided.Color, black = guided.Black },
+            tolerance = guided.Tolerance * guided.Tolerance, radius = (uint)((guided.Radius - 1) / int.Max(reduction, 1) + 1),
+        });
+        return (from valid in IO.lift(Fault.Unless(
+                    guided.Radius > 0 && reduction > 0 && guided.Tolerance is > 0f and < float.PositiveInfinity && guided.Tolerance * guided.Tolerance > 0f
+                        && guided.Color is >= 0f and < float.PositiveInfinity && guided.Black is >= 0f and < float.PositiveInfinity, ImagingReason.Range, guided))
+                from guide in target.Scope.Image(guided.Guide)
                 from weights in guided.Weights.Traverse(target.Read).As()
-                from shaped in IO.lift(Fault.Unless(
-                    int.IsOddInteger(guided.Diameter) && guided.Diameter > 0 && float.IsFinite(guided.Epsilon) && guided.Epsilon >= 0f && guide.FeatureChannels >= 3,
-                    ImagingReason.Range, (guided.Diameter, guided.Epsilon, guide.FeatureChannels)))
-                from grid in IO.lift(PixelExtent.Validated((extent.Width + scale - 1) / scale, (extent.Height + scale - 1) / scale))
-                from source in Plane(target.Source, grid)
-                from weight in weights.Traverse(image => Plane(image, grid)).As()
-                from guidance in Resampling.Bilinear(target.Scope, guide, grid)
-                from coefficients in target.Scope.Scratch(grid)
-                from filter in use(() => new MPSImageGuidedFilter(target.Scope.Renderer.Device, (nuint)(guided.Diameter / scale | 1)) { Epsilon = guided.Epsilon })
-                from regressed in IO.lift(() => filter.EncodeRegression(
-                    Counted("guided_regression", grid, 32L), source.Texture, guidance.Texture, weight.Match<IMTLTexture?>(Some: static held => held.Texture, None: static () => null), coefficients.Texture))
-                from full in Resampling.Bilinear(target.Scope, coefficients, extent)
-                from reconstructed in target.Scope.Scratch(extent, 1)
-                from encoded in IO.lift(() => filter.EncodeReconstruction(Counted("guided_restoration", extent, 4L), guide.Texture, full.Texture, reconstructed.Texture))
-                from spread in target.Scope.Dispatch("image_first_channel", target.Destination, [reconstructed])
-                select spread).Bracket();
+                from grid in IO.lift(PixelExtent.Validated((target.Extent.Width - 1) / reduction + 1, (target.Extent.Height - 1) / reduction + 1))
+                from guidance in IO.lift(guide.Dimensions)
+                let texels = 2L * long.Max(Resampling.FootprintReads(target.Extent, grid), Resampling.FootprintReads(guidance, grid))
+                from held in target.Scope.Scratch(grid, 4 * moments)
+                from prepared in target.Scope.DispatchSlots(Kernel("imaging_guided_moments", texels) with { WritesLayers = true }, held, [Some(target.Source), Some(guide), weights])
+                from across in Averaged(grid, held, moments, moments, down: false)
+                from fitted in Averaged(grid, across, moments, lines, down: true, fits: true)
+                from smoothed in Averaged(grid, fitted, lines, lines, down: false)
+                from finished in Averaged(grid, smoothed, lines, lines, down: true)
+                from restored in target.Dispatch(Kernel("imaging_guided", 1L + lines), [guide, finished])
+                select restored).Bracket();
 
-        IMTLCommandBuffer Counted(string stage, PixelExtent size, long reads) {
-            ignore(target.Scope.Stream.Settled().Spent(stage, reads * size.Width * size.Height));
-            return target.Scope.Stream.RootCommandBuffer;
-        }
+        IO<MPSTemporaryImage> Averaged(PixelExtent grid, MPSTemporaryImage prior, int read, int written, bool down, bool fits = false)
+            => target.Scope.Chain(grid, prior, (input, output) => target.Scope.Dispatch(
+                Kernel("imaging_guided_average", read * (long.Min(down ? grid.Height : grid.Width, 2L * guided.Radius / reduction + 1L) / 2L + 2L), down, fits) with { WritesLayers = true, Vertical = down },
+                output, [input]), channels: 4 * written);
 
-        IO<MPSImage> Plane(MPSImage image, PixelExtent grid)
-            => from plane in target.Scope.Scratch(target.Extent, 1)
-               from copied in target.Scope.Dispatch("image_first_channel", plane, [image])
-               from scaled in Resampling.Bilinear(target.Scope, plane, grid)
-               select scaled;
+        KernelDispatch Kernel(string entry, long taps, bool down = false, bool fits = false)
+            => record.Called(entry, taps) with {
+                Constants = [
+                    ((int)imaging_guided_constant.scalar, guided.Scalar.Flag), ((int)imaging_guided_constant.colored, colored.Flag),
+                    ((int)imaging_guided_constant.column, down.Flag), ((int)imaging_guided_constant.fitted, fits.Flag),
+                ],
+            };
     }
 }

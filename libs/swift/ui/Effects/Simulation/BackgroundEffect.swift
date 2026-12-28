@@ -1,5 +1,6 @@
 public import EffectsLayout
 internal import Foundation
+internal import Imaging
 internal import ImagingLayout
 internal import Interface
 internal import MemberwiseInit
@@ -356,7 +357,6 @@ private struct BackdropSurface<Backdrop: BackgroundEffect>: FiniteSurfaceEffect 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Float {
-    fileprivate var unit: Self { Swift.min(Swift.max(self, 0), 1) }
     fileprivate var positive: Self { Swift.max(self, 0.0001) }
     fileprivate var nonnegative: Self { Swift.max(self, 0) }
 }

@@ -1,5 +1,6 @@
 internal import Effects
 internal import Foundation
+internal import Imaging
 internal import Interface
 public import Materials
 public import MaterialsLayout

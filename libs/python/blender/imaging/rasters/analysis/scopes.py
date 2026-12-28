@@ -3,13 +3,14 @@
 import math
 from typing import ClassVar, Self
 
+from colour.models import matrix_YCbCr
 from expression import NOTHING, Ok, Option, Some
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.rasters.analysis.metering import ClippedCounts, Samples
-from rasm.rasters.color.colorimetry import coordinates, rgb_to_ycbcr, ycbcr_to_rgb_matrix
+from rasm.rasters.color.colorimetry import coordinates
 from rasm.rasters.color.processors import basis, chromaticities, converted, GRAY, WorkingSpace, xyz
 from rasm.rasters.color.viewing import DisplayView
 from rasm.records.faults import combined, Outcome
@@ -118,11 +119,9 @@ class Vectorscope(ArrayRecord, frozen=True, kw_only=True, eq=False):
         """Returns covered Cb/Cr counts with full-range YCbCr-to-RGB matrix derived from explicit `working` luminance weights."""
 
         def traced(samples: Samples) -> Vectorscope:
-            weights = (float(samples.basis[1, 0]), float(samples.basis[1, 2]))
-            values = rgb_to_ycbcr(samples.color[samples.covered], weights=weights)
-            reach = 0.5 / zoom
-            held = ((values[:, 1:] >= -reach) & (values[:, 1:] < reach)).all(axis=-1)
-            return cls(trace=numpy.histogram2d(values[held, 2], values[held, 1], bins=(cells[1], cells[0]), range=((-reach, reach), (-reach, reach)))[0], inverse=ycbcr_to_rgb_matrix(weights=weights))
+            chroma, reach = samples.chroma(samples.covered), 0.5 / zoom
+            cb, cr = chroma[((chroma >= -reach) & (chroma < reach)).all(axis=-1)].T
+            return cls(trace=numpy.histogram2d(cr, cb, bins=(cells[1], cells[0]), range=((-reach, reach), (-reach, reach)))[0], inverse=matrix_YCbCr(samples.basis[1, (0, 2)]))
 
         return Samples.of(config, plane, working=working).map(traced)
 
@@ -146,9 +145,7 @@ class ChromaticProfile(ArrayRecord, frozen=True, kw_only=True, eq=False):
             if not covered.any():
                 return cls(hue_edges=hue_edges, hue_counts=numpy.zeros(bins, dtype=numpy.intp), mean_chroma=0.0, peak_chroma=0.0, centroid_xy=numpy.full(2, numpy.nan, dtype=numpy.float64))
             colors = samples.color[covered]
-            weights = (float(samples.basis[1, 0]), float(samples.basis[1, 2]))
-            ycbcr = rgb_to_ycbcr(colors, weights=weights)
-            cb, cr = ycbcr[:, 1], ycbcr[:, 2]
+            cb, cr = samples.chroma(covered).T
             chroma = numpy.hypot(cb, cr)
             angles = numpy.arctan2(cr, cb)
             counts = numpy.histogram(angles, bins=hue_edges)[0]

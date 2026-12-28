@@ -2,6 +2,7 @@ project(rasm-rhino-values LANGUAGES CXX OBJCXX)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
+find_package(boost_scope CONFIG REQUIRED GLOBAL)
 find_package(magic_enum CONFIG REQUIRED GLOBAL)
 find_package(rhino_sdk_cpp REQUIRED GLOBAL)
 find_package(unordered_dense CONFIG REQUIRED GLOBAL)
@@ -12,8 +13,9 @@ find_package(unordered_dense CONFIG REQUIRED GLOBAL)
 
 file(GLOB public_headers CONFIGURE_DEPENDS "*.h")
 add_library(rasm-rhino-abi INTERFACE)
-target_sources(rasm-rhino-abi INTERFACE FILE_SET HEADERS BASE_DIRS ../.. FILES ${public_headers} FILE_SET cpp_headers TYPE HEADERS BASE_DIRS ../.. FILES arguments.hpp errors.hpp)
-target_link_libraries(rasm-rhino-abi INTERFACE rasm-handles)
+target_compile_features(rasm-rhino-abi INTERFACE cxx_std_26)
+target_sources(rasm-rhino-abi INTERFACE FILE_SET HEADERS BASE_DIRS ../.. FILES ${public_headers} FILE_SET cpp_headers TYPE HEADERS BASE_DIRS ../.. FILES arguments.hpp errors.hpp slot_map.hpp)
+target_link_libraries(rasm-rhino-abi INTERFACE Boost::scope)
 
 # --- [SDK]
 

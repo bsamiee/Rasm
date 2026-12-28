@@ -26,7 +26,7 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
-from rasm.rasters.color.processors import basis, converted
+from rasm.rasters.color.processors import basis, color_space, converted
 from rasm.rasters.color.viewing import captured_scene_source, converted_image, DisplayView
 from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.documents import Document, LinearRaw
@@ -185,12 +185,14 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         properties, target, config = call.properties, call.paths[0], PyOpenColorIO.GetCurrentConfig()
 
         def encoded(file: ImageFile) -> Outcome[ImageFile]:
-            return (
-                Ok(file)
-                if config.getColorSpace(file.colorspace).isData()
-                else DisplayView.encoding(config, properties.display).bind(
-                    lambda space: converted(config, PyOpenColorIO.ColorSpaceTransform(src=file.colorspace, dst=space), file.pixels).map(
-                        lambda pixels: msgspec.structs.replace(file, pixels=pixels, colorspace=space)
+            return color_space(config, file.colorspace).bind(
+                lambda held: (
+                    Ok(file)
+                    if held.isData()
+                    else DisplayView.encoding(config, properties.display).bind(
+                        lambda space: converted(config, PyOpenColorIO.ColorSpaceTransform(src=held.getName(), dst=space), file.pixels).map(
+                            lambda pixels: msgspec.structs.replace(file, pixels=pixels, colorspace=space)
+                        )
                     )
                 )
             )
@@ -228,8 +230,11 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def native(scene: bpy.types.Scene) -> Outcome[ImageFile]:
             def opened(viewer: bpy.types.Image) -> Outcome[ImageFile]:
-                space = config.getColorSpace(PyOpenColorIO.ROLE_SCENE_LINEAR if viewer.use_view_as_render else PyOpenColorIO.ROLE_DATA).getName()
-                return combined(read(viewer, space), captured_scene_source(config, space), Ok(Some(viewed(scene)) if viewer.use_view_as_render else NOTHING)).bind(image)
+                return (
+                    color_space(config, PyOpenColorIO.ROLE_SCENE_LINEAR if viewer.use_view_as_render else PyOpenColorIO.ROLE_DATA)
+                    .map(PyOpenColorIO.ColorSpace.getName)
+                    .bind(lambda space: combined(read(viewer, space), captured_scene_source(config, space), Ok(Some(viewed(scene)) if viewer.use_view_as_render else NOTHING)).bind(image))
+                )
 
             return option.of_optional(scene.viewer_image).to_result_with(partial(Fault.of, Reason.ABSENT, scene, member="viewer_image")).bind(opened)
 

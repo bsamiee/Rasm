@@ -91,13 +91,13 @@ private:
 class Plan {
 public:
     Plan(const scheduling_request& request, std::uint32_t finished)
-        : held_{request.held}, wanted_{request.wanted != 0U ? request.wanted : role_bit(finished)}, finishes_{wants(finished)}, restarted_{request.restarted != 0U} {}
+        : held_{request.held}, wanted_{request.wanted != 0U ? request.wanted : bit(finished)}, finishes_{wants(finished)}, kept_{request.kept} {}
 
     // --- [RESOURCES]
 
-    auto holds(std::uint32_t role) const -> bool { return (held_ & role_bit(role)) != 0U; }
+    auto holds(std::uint32_t role) const -> bool { return (held_ & bit(role)) != 0U; }
 
-    auto wants(std::uint32_t role) const -> bool { return (wanted_ & role_bit(role)) != 0U; }
+    auto wants(std::uint32_t role) const -> bool { return (wanted_ & bit(role)) != 0U; }
 
     auto supplied(std::uint32_t role, scheduling_resource content) -> Resource {
         content.source = scheduling_source_caller;
@@ -122,7 +122,7 @@ public:
         content.identity = Digest{}.add(std::as_bytes(std::span{&content, 1UZ})).value();
         const auto next = added(content);
         content.source = scheduling_source_previous;
-        return {.previous = restarted_ ? Resource::none : added(content), .next = next};
+        return {.previous = (kept_ & bit(pair)) != 0U ? added(content) : Resource::none, .next = next};
     }
 
     template <std::invocable<Plan&> Make>
@@ -257,7 +257,7 @@ private:
 
     static constexpr auto record_alignment = 16UZ;
 
-    static constexpr auto role_bit(std::uint32_t role) -> std::uint64_t { return std::uint64_t{1} << role; }
+    static constexpr auto bit(std::uint32_t place) -> std::uint64_t { return std::uint64_t{1} << place; }
 
     static auto taken(std::span<const scheduling_argument> arguments, scheduling_argument_kind kind) -> std::uint32_t {
         return static_cast<std::uint32_t>(std::ranges::count(arguments, kind, &scheduling_argument::kind));
@@ -297,7 +297,7 @@ private:
 
     template <std::invocable<Plan&> Make>
     auto made_apart(std::uint32_t role, scheduling_resource content, Make make) -> Resource {
-        auto apart = std::make_shared<Plan>(scheduling_request{.held = held_, .wanted = role_bit(role)}, role);
+        auto apart = std::make_shared<Plan>(scheduling_request{.held = held_, .wanted = bit(role)}, role);
         std::invoke(make, *apart);
         content.source = scheduling_source_prepared;
         content.role = role;
@@ -431,7 +431,7 @@ private:
     std::uint64_t held_;
     std::uint64_t wanted_;
     bool finishes_;
-    bool restarted_;
+    std::uint64_t kept_;
     std::vector<scheduling_resource> resources_{};
     std::vector<std::shared_ptr<const Plan>> made_{};
     std::vector<Step> steps_{};

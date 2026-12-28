@@ -1,16 +1,14 @@
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/lines.h"
-#include "graphics/shading/fields/signed_distance.h"
 #include "overlays.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 namespace {
 
-auto inked(const float4 color, const metal_table_texture ink, const float opacity) -> float4 {
-    return opacity > 0.0F ? source_over(color, metal::saturate(opacity) * ink.read(uint2(0U))) : color;
-}
+auto inked(const float4 color, const metal_table_texture ink, const float opacity) -> float4 { return opacity > 0.0F ? source_over(color, metal::saturate(opacity) * ink.read(uint2(0U))) : color; }
 
 }
 

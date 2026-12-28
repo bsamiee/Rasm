@@ -311,14 +311,14 @@ inline auto material_fur::operator()(const Surface_state held) const -> Surface_
         const float resolution = noise_visibility(pixel / coat.width);
         const float reach = metal::length(float2(1.0F, (1.0F + coat.curl) * coat.width / extent));
         const float share = coat.layers * M_PI_4_F * extent / (coat.width * coat.fullness());
-        const float crowd = share / (Strewing::disc * squares);
-        const uint side = 2U + uint(reach / Strewing::cell_width);
-        const uint most = metal::max((strewn_visits - 1U) / (side * side * strewn_members + 1U), 1U);
-        const uint levels = metal::clamp(Steps<Strewing::most_levels>(metal::ceil(crowd / float(strewn_members))).count, 1U, most);
-        const float standing = metal::min(1.0F, float(levels * strewn_members) / crowd);
+        const float crowd = share / (Boolean_model::disc * squares);
+        const uint side = 2U + uint(reach / Boolean_model::cell_width);
+        const uint most = metal::max((boolean_visits - 1U) / (side * side * boolean_members + 1U), 1U);
+        const uint levels = metal::clamp(Steps<Boolean_model::most_levels>(metal::ceil(crowd / float(boolean_members))).count, 1U, most);
+        const float standing = metal::min(1.0F, float(levels * boolean_members) / crowd);
         const auto marked = [&](const float2 root) { return markings.pitch > 0.0F ? markings(root, pixel, marks) : 0.0F; };
 
-        const auto rooted = [&](const Lock_pile pile, const Strewn<2> mark) {
+        const auto rooted = [&](const Lock_pile pile, const Boolean_element<2> mark) {
             const float2 offset = mark.local.value() * mark.radius;
             const float4 draw = unit_draws(pcg(mark.words + 1U));
             const float2 center = at.point.xy - offset;
@@ -334,9 +334,9 @@ inline auto material_fur::operator()(const Surface_state held) const -> Surface_
             };
             return metal::abs(place.x) < mark.radius + pixel && metal::abs(place.y) < farthest ? laid() : pile;
         };
-        const Strewing law{.share = share * standing, .size = extent, .least = least, .ratio = 1.0F, .levels = levels, .stray = reach - 1.0F};
+        const Boolean_model law{.share = share * standing, .size = extent, .least = least, .ratio = 1.0F, .levels = levels, .stray = reach - 1.0F};
         const Lock_pile pile =
-            resolution > 0.0F ? strewn<2>(law, at, branch(seed, 3U), Lock_pile{}, rooted, [](const Lock_pile held_pile, const Lock_pile level, const Strewn_level) { return held_pile.joined(level); })
+            resolution > 0.0F ? boolean_fold<2>(law, at, branch(seed, 3U), Lock_pile{}, rooted, [](const Lock_pile held_pile, const Lock_pile level, const Boolean_level) { return held_pile.joined(level); })
                               : Lock_pile{};
 
         const auto topped = [&](const uint index, const Coat_sample over) {

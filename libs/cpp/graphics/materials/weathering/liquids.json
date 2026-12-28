@@ -6,5 +6,12 @@
         "pond": { "body": { "absorption": [0.55, 0.28, 0.9], "scattering": [1.6, 2.0, 1.4], "ior": 1.3334, "dispersion": 0.0179 }, "level": 0.3, "wave": 0.004, "wavelength": 0.25, "contact": 0.35, "capillary": 0.0027, "rise": 0.04, "porosity": 0.35 },
         "shore": { "body": { "absorption": [0.35, 0.07, 0.05], "scattering": [1.2, 1.3, 1.3], "ior": 1.34, "dispersion": 0.0179 }, "foam": "surf", "level": 0.01, "film": 0.0001, "wave": 0.002, "wavelength": 0.15, "contact": 0.35, "capillary": 0.0027, "rise": 0.03, "porosity": 0.4 },
         "epoxy": { "body": { "absorption": [95.0, 20.0, 6.0], "scattering": [25.0, 25.0, 25.0], "ior": 1.55, "dispersion": 0.028 }, "level": 0.002, "wave": 4e-5, "wavelength": 0.09, "contact": 0.7, "capillary": 0.0019, "porosity": 0.25, "roughness": 0.03 }
-    }
+    },
+    "material_condensation": {
+        "cold_bottle": { "largest": 0.0042, "grades": 6, "coverage": 0.55, "contact": 1.15, "unevenness": 0.11, "ior": 1.333, "fall": 1.5708, "runs": 0.045, "run_share": 0.45, "run_length": 0.12, "tail": 1.7, "meander": 0.2, "seed": 4, "tide": 0.00012 },
+        "breath": { "largest": 0.0003, "grades": 4, "coverage": 0.55, "contact": 0.8, "unevenness": 0.08, "ior": 1.333, "fall": 1.5708, "tail": 1.0, "seed": 5, "tide": 0.00012 },
+        "rain": { "largest": 0.007, "grades": 4, "coverage": 0.2, "contact": 0.95, "unevenness": 0.15, "ior": 1.333, "fall": 1.5708, "runs": 0.06, "run_share": 0.35, "run_length": 0.25, "tail": 1.7, "meander": 0.2, "seed": 6, "tide": 0.00012 },
+        "water_spots": { "largest": 0.005, "grades": 5, "coverage": 0.3, "contact": 0.7, "unevenness": 0.16, "ior": 1.333, "fall": 1.5708, "runs": 0.07, "run_share": 0.3, "run_length": 0.2, "tail": 1.7, "meander": 0.2, "lime": [0.72, 0.71, 0.68], "dried": 1.0, "tide": 0.00012, "crust": 6e-6, "seed": 9 }
+    },
+    "material_stain": { "coffee": { "color": [0.34, 0.17, 0.06], "spacing": 0.12, "size": 0.035, "strength": 0.25, "tide": 0.7, "rim": 0.0012, "raggedness": 0.18, "seed": 6 } }
 }

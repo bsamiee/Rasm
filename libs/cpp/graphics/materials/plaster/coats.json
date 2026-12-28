@@ -3,7 +3,7 @@
         "floated_sand": { "length": 0.012, "length_spread": 1.2, "width": 0.0018, "width_spread": 1.0, "depth": -0.0004, "depth_spread": 1.0, "curvature_spread": 60.0, "orientation_spread": 1.2, "density": 0.28, "density_spread": 1.0, "taper": 0.8, "displaced": 0.4, "seed": 4 },
         "burnisher": { "length": 0.06, "length_spread": 1.5, "width": 0.0006, "width_spread": 1.0, "depth": -1e-5, "depth_spread": 1.0, "orientation_spread": 0.1, "density": 0.15, "density_spread": 1.0, "taper": 0.9, "displaced": 0.3, "seed": 6 }
     },
-    "material_strokes": { "sand_float": { "marks": "floated_sand", "pass": [0.18, 0.09], "overlap": 0.3, "swing": 3.1416, "bow": 8.0, "feather": 0.03, "load": 0.05, "seed": 22 }, "sponge_float": { "base": "sand_float", "stipple": [0.008, 0.006], "relief": 0.00012, "persistence": 0.62, "peaking": 0.3 } },
+    "material_application": { "sand_float": { "marks": "floated_sand", "pass": [0.18, 0.09], "overlap": 0.3, "swing": 3.1416, "bow": 8.0, "feather": 0.03, "load": 0.05, "seed": 22 }, "sponge_float": { "base": "sand_float", "stipple": [0.008, 0.006], "relief": 0.00012, "persistence": 0.62, "peaking": 0.3 } },
     "material_plaster_coat": {
         "limewash": {
             "mix": {

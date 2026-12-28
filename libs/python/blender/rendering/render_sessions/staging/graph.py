@@ -39,6 +39,7 @@ from rasm.nodes.trees.links import endpoints, linked_sockets, links_of
 from rasm.nodes.trees.ownership import OwnedNodes
 from rasm.nodes.trees.reconciliation import install_group
 from rasm.nodes.trees.traversal import nested
+from rasm.rasters.color.processors import color_space
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.transactions import remove_on_exit
@@ -119,8 +120,9 @@ class StagedScene:
         seq.iter(private)(self.sources)
         return added_slot(scope, self.scene).bind(lambda _: accumulated(copied_group(scope, tree).map(lambda clone: (tree, clone)) for tree in nested(tree for _, tree in entries))).bind(applied)
 
-    def output(self, name: str, raster: Expr, directory: Path, frame: CameraFrame) -> tuple[Expr, ...]:
-        """Captures realized input pixels and native coordinate bounds in the same multiview render."""
+    @staticmethod
+    def output(name: str, raster: Expr, directory: Path, frame: CameraFrame, linear: PyOpenColorIO.ColorSpace, data: PyOpenColorIO.ColorSpace) -> tuple[Expr, ...]:
+        """Captures realized input pixels in the linear space and native coordinate bounds as data in the same multiview render."""
         realized = Expr(kind=bpy.types.CompositorNodeBlur, inputs=(("Image", raster),), socket="Image", socket_type=bpy.types.NodeSocketColor)
         location = dimensions(realized).at("Location", bpy.types.NodeSocketVector)
         neutral = Expr(kind=bpy.types.CompositorNodeTranslate, inputs=(("Image", realized), ("X", -location["X"]), ("Y", -location["Y"])), socket="Image", socket_type=bpy.types.NodeSocketColor)
@@ -138,18 +140,17 @@ class StagedScene:
                 maximum[1] + (location["Y"] + 0.5) * pitch["Y"],
             ),
         }
-        linear, data = (self.config.getColorSpace(role).getName() for role in (PyOpenColorIO.ROLE_SCENE_LINEAR, PyOpenColorIO.ROLE_DATA))
         return (
             Expr(
                 kind=bpy.types.CompositorNodeOutputFile,
                 inputs=(("image", neutral),),
-                members=file_output(directory, "", exr_format(linear)),
+                members=file_output(directory, "", exr_format(linear.getName())),
                 content=Some(FileItems(items={"image": FileItem(name=name, socket_type="RGBA")})),
             ).keyed("capture_file"),
             Expr(
                 kind=bpy.types.CompositorNodeOutputFile,
                 inputs=tuple(terms.items()),
-                members=file_output(directory, f"{name}_geometry", exr_format(data, layered=True)),
+                members=file_output(directory, f"{name}_geometry", exr_format(data.getName(), layered=True)),
                 content=Some(FileItems(items={key: FileItem(name=key, socket_type="RGBA") for key in terms})),
             ).keyed("capture_file_geometry"),
         )
@@ -261,8 +262,11 @@ class StagedScene:
     def capture_link(self, scope: ExitStack, tree: bpy.types.NodeTree, path: Path, camera: CameraFrame, /) -> Outcome[None]:
         """Inserts the capture into existing links while preserving native multi-input ordering."""
         raster = group_input(COLOR_INPUT.key, bpy.types.NodeSocketColor)
-        roots = self.output(path.stem, raster, path.parent, camera)
-        group = build_group("stage_capture", Interface(inputs=(COLOR_INPUT,), outputs=(COLOR_RESULT,)), {COLOR_RESULT.key: raster.keeping(*roots)}, bpy.types.CompositorNodeTree)
+        group = (
+            combined(color_space(self.config, PyOpenColorIO.ROLE_SCENE_LINEAR), color_space(self.config, PyOpenColorIO.ROLE_DATA))
+            .map(partial(self.output, path.stem, raster, path.parent, camera))
+            .bind(lambda roots: build_group("stage_capture", Interface(inputs=(COLOR_INPUT,), outputs=(COLOR_RESULT,)), {COLOR_RESULT.key: raster.keeping(*roots)}, bpy.types.CompositorNodeTree))
+        )
 
         def connect(source: bpy.types.NodeSocket, capture: bpy.types.NodeTree) -> Outcome[None]:
             keys = InterfaceKeys.of(capture, self.identity.manifest.id).sockets

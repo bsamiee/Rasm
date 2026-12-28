@@ -14,7 +14,7 @@ from rasm.nodes.graphs.groups import grouped
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def layered(geometry: Expr, attribute: Term, coverage: Expr, /) -> Expr:
+def accumulated(geometry: Expr, attribute: Term, coverage: Expr, /) -> Expr:
     """Covers part of what an attribute leaves bare."""
     return stored(geometry, attribute, mixed(clamped(coverage), column(attribute), 1.0))
 
@@ -44,9 +44,9 @@ def deposition(
     normal_frame = Expr.of(bpy.types.FunctionNodeTransposeMatrix, inverted(receiver), socket_type=bpy.types.NodeSocketMatrix)
     facing = clamped(vector("DOT_PRODUCT", vector("NORMALIZE", transformed(normal, normal_frame, kind=bpy.types.FunctionNodeTransformDirection)), vector("NORMALIZE", offset)))
     received = clamped(amount) * clamped(hit.at("Attribute")) * (1.0 - clamped(falloff) * hit.at("Hit Distance") / vector("LENGTH", offset))
-    return layered(geometry, attribute, switched(visible, 0.0, received * mixed(incidence, 1.0, facing)))
+    return accumulated(geometry, attribute, switched(visible, 0.0, received * mixed(incidence, 1.0, facing)))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["deposition", "layered"]
+__all__ = ["deposition"]

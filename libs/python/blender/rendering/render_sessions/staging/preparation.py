@@ -31,6 +31,7 @@ from rasm.nodes.graphs.topology import NodeGroup
 from rasm.nodes.trees.editing import group_set
 from rasm.nodes.trees.reconciliation import install_group
 from rasm.nodes.trees.traversal import nested
+from rasm.rasters.color.processors import color_space
 from rasm.rasters.files.buffers import checked, pixels
 from rasm.rasters.files.images import emitted, Subimage
 from rasm.rasters.files.multilayer import Layer, Multilayer
@@ -76,8 +77,10 @@ class PreparedStages:
         def tagged(live: bpy.types.Image) -> Outcome[bpy.types.Image]:
             return (assigned(live, {("use_multiview",): True, ("views_format",): "INDIVIDUAL"}) if headed else Ok(None)).map(lambda _: live)
 
-        tag = Tag(space=Some(self.staging.config.getColorSpace(PyOpenColorIO.ROLE_DATA).getName()), alpha=Some("PREMUL"))
-        return emitted(path, parts).bind(lambda held: acquired(str(held), tag, tagged, scope=Some(self.staging.scope))).map(recorded)
+        def loaded(held: Path, space: PyOpenColorIO.ColorSpace) -> Outcome[bpy.types.Image]:
+            return acquired(str(held), Tag(space=Some(space.getName()), alpha=Some("PREMUL")), tagged, scope=Some(self.staging.scope))
+
+        return color_space(self.staging.config, PyOpenColorIO.ROLE_DATA).bind(lambda space: emitted(path, parts).bind(lambda held: loaded(held, space))).map(recorded)
 
     def stage(self, target: Preparation, path: Path, camera: Raster) -> Outcome[Authored]:
         """Runs the entry's CPU step per view over the captured pixels, its evaluated input values, and its camera frame."""

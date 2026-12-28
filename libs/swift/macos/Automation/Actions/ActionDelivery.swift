@@ -8,6 +8,7 @@ internal import Concurrency
 internal import ConcurrencyExtras
 internal import CoreGraphics
 internal import Encoding
+internal import Foundation
 internal import IdentifiedCollections
 internal import Keyboard
 internal import OrderedCollections
@@ -116,7 +117,7 @@ extension ActionStep {
             }
         }
 
-        private func eventReports(for owner: ProcessInstance) async -> (reports: AsyncStream<ApplicationSession.EventReceipt>?, forwarding: Task<Void, Never>?, failure: AutomationError?) {
+        private func eventReports(for owner: ProcessInstance) async -> (reports: AsyncStream<ApplicationSession.EventReceipt>?, helper: NotificationStream?, failure: AutomationError?) {
             switch owner {
             case session.instance.process: return (await session.eventReports(), nil, nil)
             default: break
@@ -131,16 +132,46 @@ extension ActionStep {
                 default: return (nil, nil, nil)
                 }
                 let feed = try await AutomationError.catching { try await session.accessibility.worker(for: owner).notifications(for: [.eventProcessed]) }
-                let (reports, sink) = AsyncStream<ApplicationSession.EventReceipt>.makeStream()
-                let reader = Task {
-                    defer { await feed.close() }
-                    defer { sink.finish() }
-                    await feed.results().forEach { reply in
-                        _ = reply[case: \.success].flatMap { ApplicationSession.EventReceipt.decode($0.fields, from: getpid()) }.map { sink.yield($0) }
+                return (nil, feed, nil)
+            } catch { return (nil, nil, error) }
+        }
+
+        private func received(
+            _ proving: (userData: ClosedRange<Int64>, stateID: Int64)?, by owner: ProcessInstance, reports: AsyncStream<ApplicationSession.EventReceipt>?, helper: NotificationStream?,
+            observed: @escaping @Sendable (Int) -> Void
+        ) async throws(AutomationError) -> Bool {
+            switch proving {
+            case let proof? where reports != nil || helper != nil:
+                @Sendable func matches(_ event: ApplicationSession.EventReceipt) -> Bool {
+                    switch event.stateID == proof.stateID && proof.userData.contains(event.userData) {
+                    case false: return false
+                    case true:
+                        observed(Int(event.userData - proof.userData.lowerBound) + 1)
+                        return event.userData == proof.userData.upperBound
                     }
                 }
-                return (reports, reader, nil)
-            } catch { return (nil, nil, error) }
+                let (final, sink) = AsyncStream<ApplicationSession.EventReceipt>.makeStream()
+                let reader = Task {
+                    defer { sink.finish() }
+                    let result: ApplicationSession.EventReceipt?
+                    switch helper {
+                    case let helper?:
+                        let decoded = helper.results().compactMap { reply in
+                            reply[case: \.success].flatMap { ApplicationSession.EventReceipt.decode($0.fields, from: getpid()) }
+                        }
+                        result = await decoded.first(where: matches)
+                    case nil: result = await reports?.first(where: matches)
+                    }
+                    _ = result.map { sink.yield($0) }
+                }
+                defer {
+                    reader.cancel()
+                    await reader.value
+                }
+                do throws(AutomationError) { return try await session.delivered(proof, in: final, clock: environment.clock) }
+                catch where error == .system(.noSuchProcess) && !owner.hasExited { return false }
+            default: return false
+            }
         }
 
         // --- [INPUT_EVENTS]
@@ -171,7 +202,7 @@ extension ActionStep {
             let keyboard = lifted == nil && inputs.contains { $0.contact.isKeyboard }
             let related = receiver.serves(process)
             let background = try ProcessSerial.frontPID != process
-            let promoting = step.from == .focused || step.from != .window && (prepared.planned.needsPromotion || background && inputs.contains { $0.contact.isKeyboard || $0.contact.button != nil })
+            let promoting = step.from == .focused || prepared.planned.needsPromotion || step.from != .window && background && inputs.contains { $0.contact.isKeyboard || $0.contact.button != nil }
             let focusing = related && !receiver.isTransientSurface && destination?.isTransientSurface != true && allowed.contains(.focused) && promoting
             let route: InputRoute =
                 switch lifted {
@@ -246,7 +277,8 @@ extension ActionStep {
                 let delivery = try await environment.timeline(for: resolved, clickState: lifted?.clickState ?? 1, using: lifted?.release.stateID)
                 let partials = delivery.partials
                 let typing = inputs.contains { input in input.contact.key != nil || input.contact.text != nil }
-                let focus = lifted == nil ? prepared.planned.focus : nil
+                let focus = keyboardWindow.flatMap { _ in prepared.planned.focus }
+                let preparedFocus = prepared.planned.needsPromotion || focus?.selection != nil
                 let evidence = Mutex<InputEvidence?>(nil)
                 @Sendable func requireFocus() async throws(AutomationError) {
                     switch keyboardWindow {
@@ -289,12 +321,9 @@ extension ActionStep {
                     case nil where receiver.ownerPID == process: session.instance.process
                     case nil: try AutomationError.catching { try ProcessInstance(of: receiver.ownerPID) }
                     }
-                let (reports, forwarding, registration) = await eventReports(for: owner)
-                defer {
-                    forwarding?.cancel()
-                    await forwarding?.value
-                }
-
+                let (reports, helper, registration) = await eventReports(for: owner)
+                defer { await helper?.close() }
+                let observed = Mutex<Int?>(nil)
                 let valued = readBack.position.map { _ in session.notices(of: .valueChanged) }
                 let dropping = inputs.contains { input in input.contact.button != nil && input.pacing.edge != .down && (input.path.count > 1 || lifted != nil) }
                 let notices = dropping ? session.dragNotices.stream() : nil
@@ -307,19 +336,18 @@ extension ActionStep {
                     matching: { proving async throws(AutomationError) in
                         let arrival = Deferred<Bool, AutomationError>()
                         async let receipt = { () async -> Result<Bool, AutomationError> in
-                            let received = await Result { () async throws(AutomationError) -> Bool in
-                                do throws(AutomationError) { return try await session.delivered(proving, in: reports, clock: environment.clock) }
-                                catch where error == .system(.noSuchProcess) && !owner.hasExited { return false }
+                            let status = await Result { () async throws(AutomationError) in
+                                try await received(proving, by: owner, reports: reports, helper: helper) { index in observed.withLock { $0 = max($0 ?? 0, index) } }
                             }
-                            arrival.resolve(with: received)
-                            return received
+                            arrival.resolve(with: status)
+                            return status
                         }()
                         let result = await Result { () async throws(AutomationError) in
                             try await answered(by: notices) { () async throws(AutomationError) in
                                 let before = evidence.withLock(\.self)
                                 return try await confirm(
                                     readBack, through: route.kind, seeing: before?.events ?? .finished, valued: valued, shot: try? before?.shot?.get(), textCheck: before?.text,
-                                    ignoringFocusAndSelection: focus?.prepared == true
+                                    ignoringFocusAndSelection: preparedFocus
                                 ) { await arrival.outcome() == .success(true) }
                             }
                         }
@@ -352,7 +380,7 @@ extension ActionStep {
                     case (true, let input?): environment.held.withLock { $0.removeValue(forKey: input.contact) }?.release.post() ?? []
                     default: []
                     }
-                let receipt = StepOutcome.InputDelivery(posted: posted.posted, processReceipt: arrival == .success(true), uncertain: arrival == .failure(.unansweredMayHaveRun))
+                let receipt = StepOutcome.InputDelivery(posted: posted.posted, processReceipt: arrival == .success(true), receivedEvent: observed.withLock(\.self), uncertain: arrival == .failure(.unansweredMayHaveRun))
                 let captureFailure: AutomationError? = evidence.withLock { sample in
                     switch sample?.shot {
                     case .failure(let failure)?: failure

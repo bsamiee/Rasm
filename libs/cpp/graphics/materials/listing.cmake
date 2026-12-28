@@ -14,6 +14,18 @@ file(
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
+function(material_stages units)
+    set(found "")
+    foreach(unit IN LISTS ARGN)
+        file(STRINGS "${unit}" declarations REGEX "^MATERIAL_(FIELD_STAGE|STAGE|JOIN)\\(" LIMIT_COUNT 1)
+        if(declarations)
+            list(APPEND found "${unit}")
+        endif()
+    endforeach()
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${ARGN})
+    set(${units} "${found}" PARENT_SCOPE)
+endfunction()
+
 function(material_listing output interface digest)
     set(sources ${ARGN})
     list(TRANSFORM sources REPLACE "^([^/].*)$" "${CMAKE_CURRENT_SOURCE_DIR}/\\1")

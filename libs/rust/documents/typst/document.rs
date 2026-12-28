@@ -6,7 +6,7 @@ use typst::introspection::{DocumentPosition, Introspector, Location};
 use typst_syntax::{Span, VirtualPath};
 use validated::Validated;
 
-use crate::compilation::{Evaluation, Expression, decode_matches, evaluate_layout, selector};
+use crate::compilation::{Evaluation, Expression, evaluate_layout, query, selector};
 use crate::{Project, Sources, TypstError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -69,8 +69,7 @@ where T: Output {
 
     pub fn query_iter<R>(&self, selector: &Selector) -> impl ExactSizeIterator<Item = Result<Match<R>, TypstError>> + use<'_, T, R>
     where R: DeserializeOwned {
-        let layout = self.output.introspector();
-        decode_matches(layout.query(selector), move |content, value| Match::from_content(layout, content, value))
+        query(&self.output, selector)
     }
 }
 
@@ -78,7 +77,7 @@ impl<T> Match<T> {
     #[must_use]
     pub fn map<R>(self, project: impl FnOnce(T) -> R) -> Match<R> { Match { value: project(self.value), ..self } }
 
-    fn from_content(layout: &dyn Introspector, content: &Content, value: T) -> Self {
+    pub(crate) fn from_content(layout: &dyn Introspector, content: &Content, value: T) -> Self {
         let location = content.location();
         Self {
             value,

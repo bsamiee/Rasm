@@ -52,7 +52,7 @@ typedef struct viewport_body {
 
 typedef struct viewport_section {
     metal_depth_view camera;
-    viewport_plane planes[viewport_section_most_planes] MEANING("Planes whose normal points to the side taken away");
+    viewport_plane planes MEANING("Planes whose normal points to the side taken away")[viewport_section_most_planes];
     uint32_t count PARAMETER(parameter_unit_one, 0U, viewport_section_most_planes, "Planes used, 0 for the whole model");
     uint32_t open MEANING("1 fills the cut of a body that encloses no volume too");
     float tolerance PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance from a plane within which a face counts as lying in it") USUAL(0.0F, 0.001F);
@@ -77,7 +77,7 @@ struct Opening {
 
 static inline auto beyond(const viewport_plane plane, const float3 point) -> float { return metal::dot(plane.normal(), point - float3(plane.origin)); }
 
-static inline auto opening(constant viewport_section& section, const shading::Ray_segment ray, const bool notched) -> Opening {
+static inline auto opening(constant viewport_section& section, const Ray ray, const bool notched) -> Opening {
     struct Kept {
         float opened;
         float closed;

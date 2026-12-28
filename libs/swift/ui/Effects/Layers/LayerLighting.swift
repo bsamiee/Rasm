@@ -1,0 +1,186 @@
+public import CoreGraphics
+internal import Interface
+internal import MemberwiseInit
+public import ShadingLayout
+public import SwiftUI
+internal import simd
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum LayerPosition: Equatable, Sendable {
+    case fixed(UnitPoint)
+    case at(CGPoint)
+    case pointer(resting: UnitPoint = .center)
+    case drag(resting: UnitPoint = .center)
+}
+
+@MemberwiseInit(.public) public struct LayerLamp: Equatable, Sendable {
+    public enum Shape: Equatable, Sendable {
+        case sphere(radius: CGFloat)
+        case disc(radius: CGFloat)
+        case panel(CGSize)
+        case tube(length: CGFloat, radius: CGFloat)
+    }
+
+    public enum Placement: Equatable, Sendable {
+        case distant(toward: SIMD3<Float>, radius: Angle)
+        case near(Shape, at: LayerPosition, height: CGFloat, facing: SIMD3<Float> = SIMD3(0, 0, -1), turn: Angle = .zero)
+    }
+
+    public static let key = Self(placement: .distant(toward: SIMD3(-0.42, -0.41, 0.81), radius: .radians(0.28)), intensity: 2.4)
+    public static let fill = Self(placement: .distant(toward: SIMD3(0.52, 0.22, 0.82), radius: .radians(0.56)), intensity: 0.7)
+
+    public var placement: Placement
+    public var intensity: Float
+    public var color: Color = .white
+    public var focus: Float = 0
+}
+
+@MemberwiseInit(.public) public struct LayerRoom: Equatable, Sendable {
+    public static let photographic = Self()
+
+    public var sky: Color = Color(
+        .sRGBLinear, red: Double(metal_studio.photographic.sky.x), green: Double(metal_studio.photographic.sky.y), blue: Double(metal_studio.photographic.sky.z))
+    public var horizon: Color = Color(
+        .sRGBLinear, red: Double(metal_studio.photographic.horizon.x), green: Double(metal_studio.photographic.horizon.y), blue: Double(metal_studio.photographic.horizon.z))
+    public var strip: Color = Color(
+        .sRGBLinear, red: Double(metal_studio.photographic.softbox.x), green: Double(metal_studio.photographic.softbox.y), blue: Double(metal_studio.photographic.softbox.z))
+    public var ground: Float = metal_studio.photographic.ground
+    public var intensity: Float = 0.36
+    public var surroundings: Float = 0
+    public var reach: CGFloat = 24
+}
+
+@MemberwiseInit(.public) public struct LayerLighting: Equatable, Sendable {
+    public var lamps: [LayerLamp] = [.key, .fill]
+    public var room: LayerRoom = .photographic
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension LayerPosition {
+    internal var drivers: EffectDriver {
+        switch self {
+        case .fixed, .at: []
+        case .pointer: .hover
+        case .drag: .drag
+        }
+    }
+
+    internal func point(in size: CGSize, following interaction: SurfaceInteraction) -> CGPoint {
+        let placed = { (share: UnitPoint) in CGPoint(x: share.x * size.width, y: share.y * size.height) }
+        return switch self {
+        case .fixed(let share): placed(share)
+        case .at(let point): point
+        case .pointer(let resting): placed(interaction.location(resting: resting))
+        case .drag(let resting): placed(interaction.location(resting: resting, whilePressed: true))
+        }
+    }
+}
+
+extension LayerLamp {
+    internal var drivers: EffectDriver {
+        switch placement {
+        case .distant: []
+        case .near(_, let position, _, _, _): position.drivers
+        }
+    }
+
+    internal func placed(in size: CGSize, following interaction: SurfaceInteraction) -> Self {
+        switch placement {
+        case .distant: self
+        case .near(let shape, let position, let height, let facing, let turn):
+            Self(placement: .near(shape, at: .at(position.point(in: size, following: interaction)), height: height, facing: facing, turn: turn), intensity: intensity, color: color, focus: focus)
+        }
+    }
+
+    internal func record(in size: CGSize, context: EffectContext) -> metal_light {
+        let color = context.resolveLinearSRGB(color)
+        let arriving = SIMD3(color.x, color.y, color.z) * (max(intensity, 0) * color.w)
+        let source = source(in: size, context: context)
+        let packed = { (value: SIMD3<Float>) in packed_float3(x: value.x, y: value.y, z: value.z) }
+        let none = metal_filtered_texture(handle: 0)
+        return metal_light(
+            picture: none, profile: none, mask: none, shape: source.shape, focus: max(focus, 0), center: packed(source.center), angular_radius: source.radius, across: packed(source.across),
+            mask_distance: 0, up: packed(source.up), mask_reach: 0, radiance: packed(source.covered > 0 ? arriving / source.covered : .zero), emitter: 0)
+    }
+
+    private func source(in size: CGSize, context: EffectContext) -> Source {
+        switch placement {
+        case .distant(let toward, let radius): .distant(toward: Self.upright(toward), radius: min(max(Float(radius.radians), 0x1p-10), 1.5))
+        case .near(let shape, let position, let height, let facing, let turn):
+            .near(
+                shape.extent(seenFrom: max(Float(height), Float(context.pixelLength))), above: position.point(in: size, following: context.interaction),
+                distance: max(Float(height), Float(context.pixelLength)), axis: Self.upright(facing), turn: turn)
+        }
+    }
+
+    private static func upright(_ direction: SIMD3<Float>) -> SIMD3<Float> {
+        let length = simd_length(direction)
+        return length.isFinite && length > 0 ? SIMD3(direction.x, -direction.y, direction.z) / length : SIMD3(0, 0, 1)
+    }
+}
+
+extension LayerLamp {
+    fileprivate struct Source {
+        let shape: metal_light_shape
+        let center: SIMD3<Float>
+        let across: SIMD3<Float>
+        let up: SIMD3<Float>
+        let radius: Float
+        let covered: Float
+
+        static func distant(toward: SIMD3<Float>, radius: Float) -> Self {
+            Self(shape: metal_light_shape_distant, center: toward, across: SIMD3(1, 0, 0), up: SIMD3(0, 1, 0), radius: radius, covered: .pi * sin(radius) * sin(radius))
+        }
+
+        static func near(_ extent: (shape: metal_light_shape, half: SIMD2<Float>, covered: Float), above point: CGPoint, distance: Float, axis: SIMD3<Float>, turn: Angle) -> Self {
+            let hint: SIMD3<Float> = abs(axis.x) < 0.99 ? SIMD3(1, 0, 0) : SIMD3(0, 1, 0)
+            let level = simd_normalize(hint - simd_dot(hint, axis) * axis)
+            let across = turn.direction.x * level + turn.direction.y * simd_cross(axis, level)
+            return Self(
+                shape: extent.shape, center: SIMD3(Float(point.x), -Float(point.y), distance), across: across * extent.half.x, up: simd_cross(axis, across) * extent.half.y, radius: 0,
+                covered: extent.covered)
+        }
+    }
+}
+
+extension LayerLamp.Shape {
+    fileprivate func extent(seenFrom distance: Float) -> (shape: metal_light_shape, half: SIMD2<Float>, covered: Float) {
+        let square = distance * distance
+        return switch self {
+        case .sphere(let radius): (metal_light_shape_sphere, SIMD2(repeating: Float(radius)), .pi * min(Float(radius * radius) / square, 1))
+        case .disc(let radius): (metal_light_shape_ellipse, SIMD2(repeating: Float(radius)), .pi * Float(radius * radius) / (square + Float(radius * radius)))
+        case .panel(let size): (metal_light_shape_rectangle, SIMD2(Float(size.width), Float(size.height)) / 2, Self.panel(SIMD2(Float(size.width), Float(size.height)) / (2 * distance)))
+        case .tube(let length, let radius): (metal_light_shape_tube, SIMD2(Float(length) / 2, Float(radius)), Self.tube(Float(length) / 2, radius: Float(radius), seenFrom: distance))
+        }
+    }
+
+    private static func tube(_ half: Float, radius: Float, seenFrom distance: Float) -> Float { 2 * radius * (half / (distance * distance + half * half) + atan(half / distance) / distance) }
+
+    private static func panel(_ half: SIMD2<Float>) -> Float {
+        let reach = (SIMD2<Float>(repeating: 1) + half * half).squareRoot()
+        return 2 * (half.x / reach.x * atan(half.y / reach.x) + half.y / reach.y * atan(half.x / reach.y))
+    }
+}
+
+extension LayerRoom {
+    internal func record(in context: EffectContext) -> metal_studio {
+        let radiance = { (color: Color) in
+            let light = context.resolveLinearSRGB(color)
+            let gain = light.w * max(intensity, 0)
+            return packed_float3(x: light.x * gain, y: light.y * gain, z: light.z * gain)
+        }
+        var studio = metal_studio.photographic
+        (studio.sky, studio.horizon, studio.softbox, studio.ground) = (radiance(sky), radiance(horizon), radiance(strip), min(max(ground, 0), 1))
+        return studio
+    }
+}
+
+extension LayerLighting {
+    internal var drivers: EffectDriver { lamps.reduce([]) { held, lamp in held.union(lamp.drivers) } }
+
+    internal var colors: Set<Color> { Set(lamps.map(\.color) + [room.sky, room.horizon, room.strip]) }
+
+    internal func placed(in size: CGSize, following interaction: SurfaceInteraction) -> Self { Self(lamps: lamps.map { lamp in lamp.placed(in: size, following: interaction) }, room: room) }
+}

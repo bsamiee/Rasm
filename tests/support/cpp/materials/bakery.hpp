@@ -40,7 +40,7 @@ struct Region {
     std::uint32_t source_width{};
     std::uint32_t source_height{};
     std::uint32_t reduction{1U};
-    std::uint32_t row_mask{(1U << material_texel_rows) - 1U};
+    std::uint64_t row_mask{(std::uint64_t{1} << material_texel_rows) - 1U};
     scheduling_pace pace{};
 };
 

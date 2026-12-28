@@ -27,7 +27,6 @@
 #include <variant>
 #include <vector>
 
-#include "data/handles/slot_map.hpp"
 #include "evaluations.hpp"
 #include "geometry.hpp"
 #include "lettering.hpp"
@@ -39,6 +38,7 @@
 #include "rhino/values/geometry.h"
 #include "rhino/values/identities.h"
 #include "rhino/values/registrations.hpp"
+#include "rhino/values/slot_map.hpp"
 #include "rhino/widgets/lists.h"
 
 namespace rhino::viewport {
@@ -429,8 +429,8 @@ struct Scene : std::enable_shared_from_this<Scene> {
 
     std::shared_ptr<Shaders> shaders{};
     std::shared_ptr<viewport::Displays> viewport;
-    data::handles::Slot_map<std::shared_ptr<List>, rhino_handle, values::Rhino_error> lists;
-    data::handles::Slot_map<std::shared_ptr<Host>, rhino_handle, values::Rhino_error> hosts;
+    values::Slot_map<std::shared_ptr<List>> lists;
+    values::Slot_map<std::shared_ptr<Host>> hosts;
     std::unique_ptr<CRhinoDisplayConduit> conduit{};
     std::flat_map<ON_Arrowhead::arrow_type, std::optional<double>> arrowhead_bases{};
     std::optional<Animation_request> animated{};
@@ -618,9 +618,7 @@ auto measure_programs(Rows& rows) -> std::expected<Programs, Refusal>;
 
 auto same_program(const Rows& before, rhino_range left, const Rows& after, rhino_range right) -> bool;
 
-auto validate_list_rows(
-    const data::handles::Slot_map<std::shared_ptr<viewport::Drawing>, rhino_handle, values::Rhino_error>& drawings, const rhino_display_list& list, std::optional<const Rows&> prior)
-    -> std::expected<Rows, Refusal>;
+auto validate_list_rows(const values::Slot_map<std::shared_ptr<viewport::Drawing>>& drawings, const rhino_display_list& list, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal>;
 
 auto prepare_list_parts(Rows rows) -> std::expected<Rows, Refusal>;
 

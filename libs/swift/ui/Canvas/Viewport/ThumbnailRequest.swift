@@ -5,7 +5,8 @@ internal import CoreFoundation
 public import CoreGraphics
 internal import Desktop
 internal import Host
-public import Rendering
+public import Imaging
+internal import Rendering
 internal import SwiftUI
 internal import Synchronization
 internal import System

@@ -2,12 +2,12 @@
 #include <metal_raytracing>
 #include <metal_stdlib>
 
-#include "coverage.h"
+#include "graphics/effects/effect.h"
 #include "graphics/effects/ground_cover.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/random/hash.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/random/hash.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

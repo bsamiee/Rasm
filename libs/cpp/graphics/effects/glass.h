@@ -38,7 +38,7 @@ typedef struct shader_glass {
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the glass over the content");
 } shader_glass;
 
-typedef enum shader_glass_ink : uint32_t { shader_glass_ink_tint, shader_glass_ink_rim, shader_glass_ink_recess, shader_glass_ink_shadow } shader_glass_ink;
+typedef enum __attribute__((enum_extensibility(closed))) shader_glass_ink : uint32_t { shader_glass_ink_tint, shader_glass_ink_rim, shader_glass_ink_recess, shader_glass_ink_shadow } shader_glass_ink;
 
 // --- [PANELS]
 
@@ -241,7 +241,7 @@ static inline auto domed(const float2 local, const float2 half_size, const float
     return {safe_normalize(float3(2.0F * height * at / reach, 1.0F)), height * metal::saturate(1.0F - metal::length_squared(at))};
 }
 
-static inline auto beveled(const Field_contour contour, const float bezel, const float thickness, const float pixel, const float feather = 0.0F) -> Glass_form {
+static inline auto beveled(const Shape_contour contour, const float bezel, const float thickness, const float pixel, const float feather = 0.0F) -> Glass_form {
     const auto across = [&](const float step) {
         return convex_lens_surface({float2(0.0F), bezel, thickness, true}, {metal::min(contour.distance + step * pixel, -FLT_EPSILON), contour.slope}, pixel);
     };

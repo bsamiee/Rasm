@@ -17,7 +17,7 @@ enum { volume_most_lights = 64, volume_most_shadow_samples = 128, volume_most_sc
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Volume_source : uint32_t { volume_source_dome, volume_source_sun, volume_source_lamp } Volume_source;
+typedef enum __attribute__((enum_extensibility(closed))) Volume_source : uint32_t { volume_source_dome, volume_source_sun, volume_source_lamp } Volume_source;
 
 typedef struct Volume_light {
     Volume_source source MEANING("Light one pass gathers. The dome comes first and brings the glow of the medium");

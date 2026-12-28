@@ -1,36 +1,35 @@
 use core::fmt;
 use core::iter;
-#[cfg(feature = "stream")]
-use core::num::NonZero;
 use std::error::Report;
 use std::sync::LazyLock;
 use std::sync::nonpoison::Mutex;
 
-use ecow::{EcoString, EcoVec, eco_format};
+use ecow::{EcoString, eco_format};
 use opentelemetry_semantic_conventions::attribute::{EXCEPTION_MESSAGE, OTEL_STATUS_CODE};
 use rustc_hash::FxHashMap;
 use serde_core::Serialize;
 use serde_core::de::DeserializeOwned;
 use tracing::field::{self, Empty};
-use typst::comemo::Track as _;
-use typst::engine::Sink;
-use typst::foundations::{Bytes, Content, Context, Dict, LocatableSelector, Output, Scope, Selector, StyleChain, Target, TargetElem, Value};
-use typst::introspection::{DocumentPosition, EmptyIntrospector, Introspector, Location, MetadataElem};
+use typst::comemo::{Track as _, Tracked};
+use typst::engine::{Engine, Sink};
+use typst::foundations::{Args, Bytes, Content, Context, ContextElem, Dict, Func, IntoArgs, LocatableSelector, NativeElement as _, NativeFunc as _, Output, Scope, Selector, Str, StyleChain, Target, TargetElem, Value, func};
+use typst::introspection::{DocumentPosition, EmptyIntrospector, Introspector, MetadataElem};
 use typst::routines::SpanMode;
 use typst::World;
 use typst_kit::diagnostics::DiagnosticWorld;
 use typst_library::diag::{At as _, SourceResult, Warned};
 use typst_syntax::{FileId, RangeMapper, RootedPath, Span, SyntaxMode};
-use validated::Validated;
 
 use crate::diagnostics::{Diagnostic, locations, typst_error};
-use crate::{Project, Sources, TypstError};
+use crate::{Change, Match, Project, Sources, TypstError};
+
+mod transfer;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const TYPST_WARNINGS: &str = "typst.warnings";
 
-static EXPRESSION_IDS: LazyLock<Mutex<FxHashMap<RootedPath, FileId>>> = LazyLock::new(Mutex::default);
+static VIRTUAL_FILES: LazyLock<Mutex<FxHashMap<RootedPath, FileId>>> = LazyLock::new(Mutex::default);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -57,13 +56,6 @@ impl<'text> From<&'text str> for Expression<'text> {
     fn from(text: &'text str) -> Self { Self { text, .. } }
 }
 
-#[cfg(feature = "stream")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Delivery {
-    Ordered(NonZero<usize>),
-    Ready(NonZero<usize>),
-}
-
 // --- [COMPILATION] ---------------------------------------------------------------------
 
 pub fn compile<T>(world: &dyn DiagnosticWorld) -> Result<Warned<T>, TypstError>
@@ -85,13 +77,29 @@ where T: Output {
 
 // --- [EVALUATION] ----------------------------------------------------------------------
 
+#[must_use]
+pub fn call(module: impl Into<Str>, name: impl Into<Str>, arguments: impl IntoArgs) -> Content {
+    let mut args = arguments.into_args(Span::detached());
+    args.insert(0, args.span, Value::Str(module.into()));
+    args.insert(1, args.span, Value::Str(name.into()));
+    ContextElem::new(invoke::func().with(&mut args)).pack()
+}
+
+#[func(contextual)]
+fn invoke(engine: &mut Engine<'_>, context: Tracked<'_, Context<'_>>, args: &mut Args, module: Str, name: Str) -> SourceResult<Value> {
+    let span = match args.span.id() {
+        Some(_) => args.span,
+        None => engine.world.source(engine.world.main()).at(args.span)?.root().span(),
+    };
+    let module = typst_eval::import(engine, &module, span)?;
+    let function = module.field(&name, (&mut *engine, span)).at(span)?.clone().cast::<Func>().at(span)?;
+    function.call(engine, context, args.take())
+}
+
 pub fn selector(world: &dyn DiagnosticWorld, text: &str) -> Result<Selector, TypstError> {
-    let Warned { output, warnings } = evaluate(world, text)?;
-    output
-        .cast::<LocatableSelector>()
-        .at(Span::detached())
-        .map(|LocatableSelector(selector)| selector)
-        .map_err(|errors| typst_error(world, iter::chain(&errors, &warnings)))
+    let selection = evaluate(world, text)?.map(|value| value.cast::<LocatableSelector>().at(Span::detached()));
+    let LocatableSelector(selector) = with_diagnostics(world, selection)?.output;
+    Ok(selector)
 }
 
 pub fn evaluate<'text>(world: &dyn DiagnosticWorld, expression: impl Into<Expression<'text>>) -> Result<Warned<Value>, TypstError> {
@@ -114,27 +122,27 @@ where T: Output {
     let context = Context { styles: Some(base.chain(&target_style)), ..context };
     let evaluate = |world: &dyn DiagnosticWorld, expression: Expression<'_>| {
         run(world, expression, &context, introspector)
-            .map(|Warned { output: value, warnings }| Evaluation { value, warnings: locations(world, &warnings) })
+            .map(|Warned { output: value, warnings }| Evaluation { value, warnings: locations(world, &warnings).collect() })
     };
     match expression.spans {
         Some(_) => evaluate(world, expression),
         None => {
             let mapper = RangeMapper::new(iter::once(0..expression.text.len()));
-            let mapped = expression_id(world.main).and_then(|id| mapper.map(|mapper| (id, mapper)));
-            let (id, mapper) = mapped.at(Span::detached()).map_err(|errors| typst_error(world, &errors))?;
+            let mapped = virtual_file(world.main, "<expression>").and_then(|id| mapper.map(|mapper| (id, mapper)));
+            let (id, mapper) = mapped.at(Span::detached()).map_err(|errors| typst_error(Some(world), &errors))?;
             let mut world = world.editor();
-            world.set_file(id, Bytes::from_string(expression.text.to_owned()));
+            world.revise([Change::Write { file: id, bytes: Some(Bytes::from_string(expression.text.to_owned())) }])?;
             evaluate(&world, Expression { spans: Some(SpanMode::Mapped { id, mapper: &mapper, mapper_error_span: Span::detached() }), ..expression })
         }
     }
 }
 
-fn expression_id(main: FileId) -> Result<FileId, EcoString> {
+pub(crate) fn virtual_file(main: FileId, name: &str) -> Result<FileId, EcoString> {
     let path = main.vpath();
     let base = path.parent().unwrap_or_else(|| path.clone());
-    let path = base.join("<expression>").map_err(|error| eco_format!("{error}"))?;
+    let path = base.join(name).map_err(|error| eco_format!("{error}"))?;
     let path = RootedPath::new(main.root().clone(), path);
-    Ok(*EXPRESSION_IDS.lock().entry(path).or_insert_with_key(|path| FileId::unique(path.clone())))
+    Ok(*VIRTUAL_FILES.lock().entry(path).or_insert_with_key(|path| FileId::unique(path.clone())))
 }
 
 fn run(world: &dyn DiagnosticWorld, expression: Expression<'_>, context: &Context<'_>, introspector: &dyn Introspector) -> Result<Warned<Value>, TypstError> {
@@ -155,44 +163,25 @@ fn run(world: &dyn DiagnosticWorld, expression: Expression<'_>, context: &Contex
     with_diagnostics(world, Warned { output, warnings: sink.warnings() })
 }
 
-fn with_diagnostics<T>(world: &dyn DiagnosticWorld, Warned { output, warnings }: Warned<SourceResult<T>>) -> Result<Warned<T>, TypstError> {
-    let output = output.map_err(|errors| typst_error(world, iter::chain(&errors, &warnings)))?;
+pub(crate) fn with_diagnostics<T>(world: &dyn DiagnosticWorld, Warned { output, warnings }: Warned<SourceResult<T>>) -> Result<Warned<T>, TypstError> {
+    let output = output.map_err(|errors| typst_error(Some(world), iter::chain(&errors, &warnings)))?;
     Ok(Warned { output, warnings })
 }
 
 // --- [QUERIES] -------------------------------------------------------------------------
 
-#[must_use]
-pub fn query<T, R>(output: &T, selector: &Selector) -> Validated<Vec<(Option<Location>, R)>, TypstError>
-where
-    T: Output + ?Sized,
-    R: DeserializeOwned,
-{
-    query_iter(output, selector).collect()
-}
-
-pub fn query_iter<T, R>(output: &T, selector: &Selector) -> impl ExactSizeIterator<Item = Result<(Option<Location>, R), TypstError>> + use<T, R>
-where
-    T: Output + ?Sized,
-    R: DeserializeOwned,
-{
-    decode_matches(output.introspector().query(selector), |content, value| (content.location(), value))
-}
-
-pub(crate) fn decode_matches<R, P>(matches: EcoVec<Content>, mut project: impl FnMut(&Content, R) -> P) -> impl ExactSizeIterator<Item = Result<P, TypstError>>
+pub fn query<'output, R>(output: &'output dyn Output, selector: &Selector) -> impl ExactSizeIterator<Item = Result<Match<R>, TypstError>> + use<'output, R>
 where R: DeserializeOwned {
-    let mut encoded = Vec::new();
+    let layout = output.introspector();
+    let matches = layout.query(selector);
     (0..matches.len()).map(move |index| {
         let content = &matches[index];
-        let element = Some(index);
-        encoded.clear();
-        let mut encoder = rmp_serde::Serializer::new(&mut encoded);
         match content.to_packed::<MetadataElem>() {
-            Some(metadata) => serde_path_to_error::serialize(&metadata.value, &mut encoder),
-            None => serde_path_to_error::serialize(content, &mut encoder),
+            Some(metadata) => serde_path_to_error::deserialize(transfer::Native(&metadata.value)),
+            None => serde_path_to_error::deserialize(transfer::Native(&Value::Content(content.clone()))),
         }
-        .map_err(|source| TypstError::Serialize { element, source })?;
-        decode(&encoded, element).map(|value| project(content, value))
+        .map(|value| Match::from_content(layout, content, value))
+        .map_err(|source| TypstError::Deserialize { element: Box::new(Match::from_content(layout, content, index)), source })
     })
 }
 
@@ -200,21 +189,7 @@ where R: DeserializeOwned {
 
 pub fn inputs<I>(record: &I) -> Result<Dict, TypstError>
 where I: Serialize + ?Sized {
-    input_encoder()(record)
-}
-
-pub(crate) fn input_encoder<I>() -> impl FnMut(&I) -> Result<Dict, TypstError>
-where I: Serialize + ?Sized {
-    let mut encoded = Vec::new();
-    move |record| {
-        encoded.clear();
-        let mut encoder = rmp_serde::Serializer::new(&mut encoded).with_struct_map().with_human_readable();
-        serde_path_to_error::serialize(record, &mut encoder).map_err(|source| TypstError::Serialize { element: None, source })?;
-        decode(&encoded, None)
-    }
-}
-
-fn decode<R: DeserializeOwned>(encoded: &[u8], element: Option<usize>) -> Result<R, TypstError> {
-    let mut decoder = rmp_serde::Deserializer::from_read_ref(encoded).with_human_readable();
-    serde_path_to_error::deserialize(&mut decoder).map_err(|source| TypstError::Deserialize { element, source })
+    serde_path_to_error::serialize(record, serde_content::Serializer::new())
+        .map_err(|source| TypstError::Serialize { source })
+        .and_then(transfer::input)
 }

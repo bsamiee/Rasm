@@ -2,8 +2,11 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
+#include <utility>
 
 #include "metal/image.hpp"
 
@@ -12,6 +15,19 @@ extern "C" {
 }
 
 namespace imaging {
+
+namespace {
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+constexpr Imaging_flow flow{.contrast = 0.004F, .outlier = 0.12F, .reach = 4, .tolerance = 0.5F, .relative = 0.02F, .cut = 0.25F, .steps = 6};
+
+auto texture(NSUInteger x, NSUInteger y, std::uint32_t scene) -> std::array<float, 4> {
+    const auto value = static_cast<float>((((x / 3) * 7919U + (y / 3) * 104729U + scene * 1299709U) * 2654435761U) >> 8U & 255U) / 255;
+    return {value, value, value, 1};
+}
+
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -30,17 +46,40 @@ TEST_CASE("Optical flow finds a shift below a pixel, in changed light as well, a
             });
         };
         const auto [reference, target] = std::pair{shifted(0, 0, 1.0F), shifted(across, down, gain)};
-        const auto settings = image.uniform(Optical_flow{.contrast = 0.004F, .outlier = 0.12F, .steps = 6});
-        const auto blank = image.solid({});
-        const auto forward = image.plane(image.pass("optical_flow", {reference, target, blank}, {settings}), side);
-        const auto backward = image.plane(image.pass("optical_flow", {target, reference, blank}, {settings}), side);
-        const auto agreed = image.pass("flow_agreement", {forward, backward}, {image.uniform(Flow_agreement{.tolerance = 0.5F, .relative = 0.02F})});
+        const auto settings = image.uniform(flow);
+        const auto forward = image.plane(image.pass("imaging_flow_match", {reference, target, nil}, {settings}), side);
+        const auto backward = image.plane(image.pass("imaging_flow_match", {target, reference, nil}, {settings}), side);
+        const auto agreed = image.pass("imaging_flow_agreement", {forward, backward, nil}, {settings});
         image.each_pixel(agreed, [&](NSUInteger x, NSUInteger y, const auto& texel) {
             constexpr NSUInteger margin = 6U;
             const bool inner = x >= margin && y >= margin && x < side - margin && y < side - margin;
             CAPTURE(x, y, texel);
             CHECK((!inner || (std::abs(double(texel[0]) - double(across)) <= 0.1 && std::abs(double(texel[1]) - double(down)) <= 0.1 && texel[2] == 1.0F)));
         });
+    });
+}
+
+TEST_CASE("A new shot leaves no confidence anywhere, and the same shot keeps it", "[gpu][analysis]") {
+    constexpr NSUInteger side = 48U;
+    const auto next = GENERATE(0U, 1U);
+    CAPTURE(next);
+    with_image(side, side, [next](const Image& image) {
+        const auto [first, second] = std::pair{
+            image.plane(side, side, [](NSUInteger x, NSUInteger y) static { return texture(x, y, 0U); }), image.plane(side, side, [next](NSUInteger x, NSUInteger y) { return texture(x, y, next); })
+        };
+        const auto settings = image.uniform(flow);
+        const auto forward = image.plane(image.pass("imaging_flow_match", {first, second, nil}, {settings}), side);
+        const auto backward = image.plane(image.pass("imaging_flow_match", {second, first, nil}, {settings}), side);
+        const Image point{.gpu = image.gpu, .extent = MTLSizeMake(1, 1, 1)};
+        const auto cut = point.pass(
+            {.entry = "imaging_flow_cut",
+                .buffers = {{.index = 0, .buffer = settings}},
+                .textures = {{.index = 1, .texture = forward}, {.index = 2, .texture = backward}, {.index = 3, .texture = first}},
+                .threadgroup = MTLSizeMake(32, 1, 1),
+                .threadgroups = MTLSizeMake(1, 1, 1)});
+        const auto agreed = image.pass("imaging_flow_agreement", {forward, backward, point.plane(cut, 1)}, {settings});
+        CHECK(cut.front()[0] == static_cast<float>(next));
+        CHECK(std::ranges::all_of(agreed, [next](const auto& texel) { return (texel[2] < 0) == (next != 0U); }));
     });
 }
 

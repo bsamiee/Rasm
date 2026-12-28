@@ -1,5 +1,6 @@
 public import AppKit
 public import Foundation
+public import Imaging
 public import Interface
 @unsafe @preconcurrency public import Metal
 @unsafe @preconcurrency public import QuartzCore

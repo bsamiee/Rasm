@@ -1,18 +1,24 @@
 use core::iter;
 use std::collections::{HashMap, HashSet};
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf, absolute};
 use std::sync::Arc;
 
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
 use ecow::eco_format;
+use indexmap::IndexMap;
+use itertools::Itertools as _;
+use tar::{Archive, EntryType};
 use typst::foundations::Bytes;
+use typst_bundle::VirtualFs;
 use typst_kit::files::{FileLoader, FileStore, FsRoot};
 use typst_kit::packages::SystemPackages;
 use typst_library::diag::{FileError, FileResult, PackageError};
 use typst_syntax::package::PackageSpec;
 use typst_syntax::{FileId, PathError, RootedPath, Source, VirtualPath, VirtualRoot};
+
+use crate::Sources;
 
 // --- [MODULES] -------------------------------------------------------------------------
 
@@ -25,6 +31,8 @@ pub mod template;
 pub trait Storage: Send + Sync {
     fn source(&self, id: FileId) -> FileResult<Source>;
     fn file(&self, id: FileId) -> FileResult<Bytes>;
+
+    fn source_file(&self, id: FileId) -> (FileResult<Source>, FileResult<Bytes>) { (self.source(id), self.file(id)) }
 }
 
 impl<L: FileLoader + Send + Sync> Storage for FileStore<L> {
@@ -35,11 +43,13 @@ impl<L: FileLoader + Send + Sync> Storage for FileStore<L> {
 impl<F: Storage + ?Sized> Storage for &F {
     fn source(&self, id: FileId) -> FileResult<Source> { (*self).source(id) }
     fn file(&self, id: FileId) -> FileResult<Bytes> { (*self).file(id) }
+    fn source_file(&self, id: FileId) -> (FileResult<Source>, FileResult<Bytes>) { (*self).source_file(id) }
 }
 
 impl<F: Storage + ?Sized> Storage for Arc<F> {
     fn source(&self, id: FileId) -> FileResult<Source> { (**self).source(id) }
     fn file(&self, id: FileId) -> FileResult<Bytes> { (**self).file(id) }
+    fn source_file(&self, id: FileId) -> (FileResult<Source>, FileResult<Bytes>) { (**self).source_file(id) }
 }
 
 #[derive(Debug)]
@@ -106,9 +116,8 @@ impl Root {
 #[derive(Debug, Default)]
 pub struct Files {
     pub root: Option<Root>,
-
     pub overlay: HashMap<FileId, Bytes>,
-
+    pub inputs: IndexMap<VirtualRoot, Arc<VirtualFs>>,
     pub packages: Option<SystemPackages>,
     pub locked: Option<HashSet<PackageSpec>>,
 }
@@ -136,18 +145,24 @@ impl Files {
     }
 
     pub fn resolve(&self, id: FileId) -> FileResult<Option<PathBuf>> {
-        match self.overlay.contains_key(&id) {
-            true => Ok(None),
-            false => self.rooted(id, |root| root.resolve(id.vpath()).map(Some)),
-        }
+        self.access(id, |_| None, |root| root.resolve(id.vpath()).map(Some))
+    }
+
+    #[cfg(feature = "ide")]
+    pub(crate) fn memory_files<'files>(&'files self, root: &'files VirtualRoot) -> impl Iterator<Item = FileId> + 'files {
+        self.input(root).ok().into_iter().flat_map(move |input| {
+            self.overlay.keys().copied().filter(move |id| id.root() == root)
+                .chain(input.into_iter().flat_map(move |files| files.keys().map(move |path| RootedPath::new(root.clone(), path.clone()).intern())))
+        })
     }
 
     #[cfg(feature = "ide")]
     pub(crate) fn local_root<T>(&self, id: FileId, within: impl FnOnce(&Root) -> T) -> Option<T> {
-        match id.root() {
-            VirtualRoot::Project => self.root.as_ref().map(within),
-            VirtualRoot::Package(spec) => {
-                let packages = self.packages(spec)?;
+        match (id.root(), self.input(id.root()).ok()?) {
+            (_, Some(_)) => None,
+            (VirtualRoot::Project, None) => self.root.as_ref().map(within),
+            (VirtualRoot::Package(spec), None) => {
+                let packages = self.packages.as_ref()?;
                 let path = packages.data().into_iter().chain(packages.cache()).find_map(|location| location.obtain(spec))?;
                 Root::open(path).ok().map(|root| within(&root))
             }
@@ -162,34 +177,79 @@ impl Files {
         })
     }
 
-    fn packages(&self, spec: &PackageSpec) -> Option<&SystemPackages> {
-        self.packages.as_ref().filter(|_| self.locked.as_ref().is_none_or(|locked| locked.contains(spec)))
+    fn input(&self, root: &VirtualRoot) -> FileResult<Option<&Arc<VirtualFs>>> {
+        match root {
+            VirtualRoot::Package(spec) if self.locked.as_ref().is_some_and(|locked| !locked.contains(spec)) => Err(PackageError::NotFound(spec.clone()).into()),
+            _ => Ok(self.inputs.get(root)),
+        }
     }
 
-    fn rooted<T>(&self, id: FileId, within: impl FnOnce(&Root) -> FileResult<T>) -> FileResult<T> {
-        match id.root() {
-            VirtualRoot::Project => {
-                let root = self.root.as_ref().ok_or_else(|| FileError::NotFound(id.vpath().get_without_slash().into()))?;
-                within(root)
-            }
-            VirtualRoot::Package(spec) => {
-                let packages = self.packages(spec).ok_or_else(|| PackageError::NotFound(spec.clone()))?;
-                within(&Root::open(packages.obtain(spec)?)?)
-            }
+    fn package(&self, spec: &PackageSpec) -> FileResult<Root> {
+        let packages = self.packages.as_ref().ok_or_else(|| PackageError::NotFound(spec.clone()))?;
+        Root::open(packages.obtain(spec)?)
+    }
+
+    fn access<T>(&self, id: FileId, memory: impl FnOnce(&Bytes) -> T, disk: impl FnOnce(&Root) -> FileResult<T>) -> FileResult<T> {
+        let path = id.get();
+        let missing = || FileError::NotFound(path.vpath().get_without_slash().into());
+        match (self.overlay.get(&id), self.input(path.root())?, path.root()) {
+            (Some(bytes), _, _) => Ok(memory(bytes)),
+            (None, Some(files), _) => files.get(path.vpath()).map(memory).ok_or_else(missing),
+            (None, None, VirtualRoot::Project) => disk(self.root.as_ref().ok_or_else(missing)?),
+            (None, None, VirtualRoot::Package(spec)) => disk(&self.package(spec)?),
         }
     }
 }
 
 impl FileLoader for Files {
     fn load(&self, id: FileId) -> FileResult<Bytes> {
-        match self.overlay.get(&id) {
-            Some(bytes) => Ok(bytes.clone()),
-            None => self.rooted(id, |root| root.read(id.vpath())),
-        }
+        self.access(id, Bytes::clone, |root| root.read(id.vpath()))
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+impl TryFrom<&Sources> for Files {
+    type Error = FileError;
+
+    fn try_from(sources: &Sources) -> FileResult<Self> {
+        let grouped = sources.dependencies().map(|(id, file)| (id.get(), file.bytes)).sorted_unstable_by_key(|&(path, _)| {
+            let package = match path.root() {
+                VirtualRoot::Project => None,
+                VirtualRoot::Package(spec) => Some((&spec.namespace, &spec.name, spec.version)),
+            };
+            (package, path.vpath().get_with_slash())
+        }).chunk_by(|&(path, _)| path);
+        let paths = grouped.into_iter().map(|(path, mut files)| {
+            let bytes = files.all_equal_value().map_err(|_| FileError::Other(Some(eco_format!("conflicting contents for {path:?}"))))
+                .and_then(|(_, bytes)| bytes.clone());
+            (path, bytes)
+        }).chunk_by(|&(path, _)| path.root());
+        let inputs = paths.into_iter().map(|(root, files)| {
+            let entries = files.map(|(path, bytes)| bytes.map(|bytes| (path.vpath().clone(), bytes))).collect::<FileResult<_>>()?;
+            Ok((root.clone(), Arc::new(entries)))
+        }).collect::<FileResult<_>>()?;
+        Ok(Self { inputs, ..Self::default() })
+    }
+}
+
+pub fn unpack(mut archive: Archive<impl Read>) -> Result<VirtualFs, PackageError> {
+    fn malformed(error: impl core::fmt::Display) -> PackageError { PackageError::MalformedArchive(Some(eco_format!("{error}"))) }
+
+    archive.entries().map_err(malformed)?.map(|entry| {
+        let mut entry = entry.map_err(malformed)?;
+        match entry.header().entry_type() {
+            EntryType::Directory | EntryType::XGlobalHeader | EntryType::XHeader => Ok(None),
+            EntryType::Regular | EntryType::Continuous | EntryType::GNUSparse => {
+                let path = VirtualPath::new(str::from_utf8(&entry.path_bytes()).map_err(malformed)?).map_err(malformed)?;
+                let mut bytes = Vec::new();
+                entry.read_to_end(&mut bytes).map_err(malformed)?;
+                Ok(Some((path, Bytes::new(bytes))))
+            }
+            kind => Err(malformed(format_args!("unsupported {kind:?} at {}", entry.path().map_err(malformed)?.display()))),
+        }
+    }).filter_map(Result::transpose).collect()
+}
 
 #[must_use]
 pub fn project_id(path: VirtualPath) -> FileId { RootedPath::new(VirtualRoot::Project, path).intern() }

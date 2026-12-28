@@ -1,4 +1,4 @@
-"""Retype, split, isolate, and restore tiled editors across host callbacks."""
+"""Change which editors a screen shows, over as many host passes as Blender needs, and put them back."""
 
 from collections.abc import Callable, Mapping
 from functools import partial
@@ -7,14 +7,14 @@ from typing import Literal, Self, TYPE_CHECKING
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
-from rasm.editors.resources.theme import Metrics
 
 from rasm.datablocks.operators import OperatorFunction, OperatorValue
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import BpyStruct, RnaOwner, struct_at
 from rasm.datablocks.rna.values import Value
-from rasm.editors.screens.areas import AreaRef, Edge, Located, reached, retyped, window_screen, windows
+from rasm.editors.screens.areas import AreaRef, Edge, EditorArea, open_windows, window_screen
+from rasm.editors.theme import Metrics
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
 if TYPE_CHECKING:
@@ -26,31 +26,29 @@ _FINISHED: frozenset["rna_enums.OperatorReturnItems"] = frozenset({"FINISHED"})
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Step = Editor | EditorState | Arrangement
-
 
 class EditorState(msgspec.Struct, frozen=True, kw_only=True):
-    """RNA values in dependency order under the active space, or under a region of a type."""
+    """Settings of an area's editor, or of its region of one type, in the order they depend on each other."""
 
-    region: "Option[rna_enums.RegionTypeItems]" = NOTHING
+    region: "rna_enums.RegionTypeItems | None" = None
     values: tuple[tuple[Descriptor[bpy.types.Property], Value | bytes | BpyStruct], ...] = ()
 
     @classmethod
-    def of(cls, root: type[BpyStruct], values: Mapping[RnaPath, Value | bytes | BpyStruct], region: "Option[rna_enums.RegionTypeItems]" = NOTHING) -> Outcome[Self]:
-        """Resolves values in declaration order."""
+    def of(cls, root: type[BpyStruct], values: Mapping[RnaPath, Value | bytes | BpyStruct], region: "rna_enums.RegionTypeItems | None" = None) -> Outcome[Self]:
+        """Resolves each setting of a space or region class."""
         return accumulated(Descriptor.resolve(root, path, bpy.types.Property).map(lambda setting: (setting, value)) for path, value in values.items()).map(
             lambda pairs: cls(region=region, values=pairs)
         )
 
-    def applied(self, at: Located) -> Outcome[Option[Self]]:
-        """Writes values under the located context in order, rolling back on refusal or absent owner."""
+    def applied(self, at: EditorArea) -> Outcome[Option[Self]]:
+        """Writes the settings and returns the state they replaced, Nothing where the area has no such editor or region. A refusal undoes the earlier writes."""
         match self.region:
-            case Some(kind):
-                return at.within(kind).to_option().map(lambda target: self._write(target, target.region)).default_value(Ok(NOTHING))
-            case _:
-                return self._write(at, option.of_optional(at.area.spaces.active))
+            case None:
+                return self._written(at, option.of_optional(at.area.spaces.active))
+            case kind:
+                return at.within(kind).to_option().map(lambda target: self._written(target, target.region)).default_value(Ok(NOTHING))
 
-    def _write(self, at: Located, base: Option[RnaOwner]) -> Outcome[Option[Self]]:
+    def _written(self, at: EditorArea, base: Option[RnaOwner]) -> Outcome[Option[Self]]:
         changes = list[tuple[RnaOwner, Descriptor[bpy.types.Property], Value | BpyStruct]]()
         with at.override:
             for setting, value in self.values:
@@ -64,31 +62,33 @@ class EditorState(msgspec.Struct, frozen=True, kw_only=True):
         return Ok(Some(msgspec.structs.replace(self, values=tuple((setting, previous) for _, setting, previous in reversed(changes)))))
 
 
-class Editor(msgspec.Struct, frozen=True, kw_only=True):
-    """Retypes an editor in place, across a split (edge and share), or in a new window."""
+class EditorPlacement(msgspec.Struct, frozen=True, kw_only=True):
+    """An editor type with its settings, shown in the area itself, in a share split off one edge, or in a new window."""
 
     ui_type: str
     state: EditorState = EditorState()
-    placement: tuple[Edge, float] | Literal["WINDOW"] | None = None
+    where: tuple[Edge, float] | Literal["WINDOW"] | None = None
 
 
 class Arrangement(msgspec.Struct, frozen=True, kw_only=True):
-    """Applies editor changes across host passes with rollback on scheduler discard."""
+    """Editors and settings applied to one area in order, filling the window at the end when asked. `Scheduler.queued` runs it, and discarding it restores the screen."""
 
-    at: Located
-    steps: tuple[Step, ...] = ()
-    use_hide_panels: Option[bool] = NOTHING
+    at: EditorArea
+    steps: "tuple[EditorPlacement | EditorState | Arrangement, ...]" = ()
+    fill: Literal["MAXIMIZED", "FULLSCREEN"] | None = None
     target: Option[AreaRef] = NOTHING
     undo: tuple[Callable[[], Outcome[None]], ...] = ()
 
     def __post_init__(self) -> None:
-        """Captures the originating editor before Blender schedules the first change."""
+        """Holds the area's identity before the first change replaces its structs."""
         if self.target.is_none():
             msgspec.structs.force_setattr(self, "target", self.at.ref)
 
+    # --- [STEPS]
+
     def advanced(self) -> Outcome[Option[Self]]:
-        """Applies the next editor change under its live window and editor context."""
-        match next(iter(self.steps), self.use_hide_panels.to_optional()):
+        """Applies the next change and returns what is left of the arrangement."""
+        match next(iter(self.steps), self.fill):
             case None:
                 return Ok(NOTHING)
             case Arrangement() as child:
@@ -96,59 +96,55 @@ class Arrangement(msgspec.Struct, frozen=True, kw_only=True):
             case step:
                 return (
                     self.target
-                    .bind(Located.resolve)
+                    .bind(AreaRef.resolve)
                     .to_result_with(lambda: Fault.of(Reason.ABSENT, bpy.types.Area, member=self.target.default_value("arrangement editor")))
-                    .bind(partial(self._step, step=step))
+                    .bind(partial(self._step, step))
                 )
 
-    def _continued(self, *steps: Step, undo: tuple[Callable[[], Outcome[None]], ...] = ()) -> Option[Self]:
+    def _continued(self, *steps: "EditorPlacement | EditorState | Arrangement", undo: tuple[Callable[[], Outcome[None]], ...] = ()) -> Option[Self]:
         return Some(msgspec.structs.replace(self, steps=(*steps, *self.steps[1:]), undo=(*self.undo, *undo)))
 
-    def _step(self, at: Located, *, step: EditorState | Editor | bool) -> Outcome[Option[Self]]:
+    def _step(self, step: EditorState | EditorPlacement | Literal["MAXIMIZED", "FULLSCREEN"], at: EditorArea) -> Outcome[Option[Self]]:
         match step:
             case EditorState() as state:
                 return state.applied(at).bind(
-                    lambda prior: prior.to_result_with(lambda: Fault.of(Reason.ABSENT, at.area, member=state.region.to_optional() or "active space")).map(
-                        lambda held: self._continued(undo=(partial(reached, self.target, held.applied),) if held.values else ())
+                    lambda prior: prior.to_result_with(lambda: Fault.of(Reason.ABSENT, at.area, member=state.region or "active space")).map(
+                        lambda held: self._continued(undo=(partial(_undone, self.target, held.applied),) if held.values else ())
                     )
                 )
-            case Editor() as editor:
-                placement = editor.placement
-                if placement is not None:
-                    opened = _float(at) if placement == "WINDOW" else _split(at, *placement)
-                    return opened.map(partial(self._placed, editor, at))
+            case EditorPlacement(where=None) as editor:
                 prior_type = at.area.ui_type
-                return retyped(editor.ui_type, at).map(
-                    lambda prior: self._continued(*((editor.state,) if editor.state.values else ()), undo=tuple(partial(reached, self.target, partial(retyped, prior_type)) for _ in prior.to_list()))
+                return at.retyped(editor.ui_type).map(
+                    lambda prior: self._continued(
+                        *((editor.state,) if editor.state.values else ()), undo=tuple(partial(_undone, self.target, lambda live: live.retyped(prior_type)) for _ in prior.to_list())
+                    )
                 )
-            case bool(hidden):
-                return self._maximize(at, hidden=hidden)
+            case EditorPlacement(where=where) as editor:
+                return (_opened(at) if where == "WINDOW" else _split(at, *where)).map(partial(self._placed, editor, at))
+            case fill:
+                return self._filled(at, {"use_hide_panels": fill == "FULLSCREEN"})
 
-    def _placed(self, editor: Editor, source: Located, added: Located) -> Option[Self]:
-        child = Arrangement(at=added, steps=(msgspec.structs.replace(editor, placement=None),))
-        undo = (
-            partial(reached, self.target, partial(_join_split, child.target)) if added.window == source.window else partial(_restore_window, window_screen(added.window), bpy.ops.wm.window_close, {})
-        )
+    def _placed(self, editor: EditorPlacement, source: EditorArea, added: EditorArea) -> Option[Self]:
+        child = Arrangement(at=added, steps=(msgspec.structs.replace(editor, where=None),))
+        undo = partial(_undone, self.target, partial(_joined, child.target)) if added.window == source.window else partial(_run_in_window, window_screen(added.window), bpy.ops.wm.window_close, {})
         return self._continued(child, undo=(undo,))
 
-    def _maximize(self, at: Located, *, hidden: bool) -> Outcome[Option[Self]]:
+    def _filled(self, at: EditorArea, properties: Mapping[str, bool]) -> Outcome[Option[Self]]:
         if at.window.screen.show_fullscreen:
             return Error(Fault.of(Reason.UNMET, at.area, member="tiled screen"))
-        properties = {"use_hide_panels": hidden}
         operator = bpy.ops.screen.screen_full_area
+        return at.run(operator, properties, accept=_FINISHED).map(
+            lambda _: Some(msgspec.structs.replace(self, fill=None, undo=(*self.undo, partial(_run_in_window, window_screen(at.window), operator, properties))))
+        )
 
-        def maximized(_: None) -> Option[Self]:
-            restore = partial(_restore_window, window_screen(at.window), operator, properties)
-            return Some(msgspec.structs.replace(self, use_hide_panels=NOTHING, undo=(*self.undo, restore)))
-
-        return at.run(operator, properties, accept=_FINISHED).map(maximized)
+    # --- [RELEASE]
 
     def reverted(self) -> Outcome[None]:
-        """Restores changes from the current editor back to the first acquisition."""
+        """Undoes every change made so far, last first."""
         return accumulated((*(step.reverted() for step in self.steps[:1] if isinstance(step, Arrangement)), *(undo() for undo in reversed(self.undo)))).map(lambda _: None)
 
     def close(self) -> None:
-        """Restores the arrangement when the scheduler discards its continuation."""
+        """Restores the screen when the scheduler discards the arrangement before its end."""
         match self.reverted():
             case Error(faults):
                 raise RuntimeError("\n".join(fault.message for fault in faults))
@@ -159,12 +155,16 @@ class Arrangement(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _restore_window(owner: tuple[int, int], operator: OperatorFunction, properties: Mapping[str, OperatorValue]) -> Outcome[None]:
-    return next((Located(window=window, area=area).run(operator, properties, accept=_FINISHED) for window in windows() if window_screen(window) == owner for area in window.screen.areas[:1]), Ok(None))
+def _undone[T](ref: Option[AreaRef], revert: Callable[[EditorArea], Outcome[T]]) -> Outcome[None]:
+    return ref.bind(AreaRef.resolve).map(lambda at: revert(at).map(lambda _: None)).default_value(Ok(None))
 
 
-def _split(at: Located, side: Edge, share: float) -> Outcome[Located]:
-    """Splits a smaller editor off the requested edge and resolves the new area."""
+def _run_in_window(owner: tuple[int, int], operator: OperatorFunction, properties: Mapping[str, OperatorValue]) -> Outcome[None]:
+    held = next((EditorArea(window=window, area=area) for window in open_windows() if window_screen(window) == owner for area in window.screen.areas[:1]), None)
+    return Ok(None) if held is None else held.run(operator, properties, accept=_FINISHED)
+
+
+def _split(at: EditorArea, side: Edge, share: float) -> Outcome[EditorArea]:
     screen = at.window.screen
     before = frozenset(area.as_pointer() for area in screen.areas)
     if not (0.0 < share < 0.5 and at.area.as_pointer() in before):
@@ -172,16 +172,16 @@ def _split(at: Located, side: Edge, share: float) -> Outcome[Located]:
     direction = "HORIZONTAL" if side in {"TOP", "BOTTOM"} else "VERTICAL"
     factor = 1.0 - share if side in {"TOP", "RIGHT"} else share
 
-    def added(_: None) -> Outcome[Located]:
-        return next((Ok(Located(window=at.window, area=area)) for area in screen.areas if area.as_pointer() not in before), Error(Fault.of(Reason.ABSENT, screen, member="screen.area_split")))
+    def added(_: None) -> Outcome[EditorArea]:
+        return next((Ok(EditorArea(window=at.window, area=area)) for area in screen.areas if area.as_pointer() not in before), Error(Fault.of(Reason.ABSENT, screen, member="screen.area_split")))
 
     return at.run(bpy.ops.screen.area_split, {"direction": direction, "factor": factor}, accept=_FINISHED).bind(added)
 
 
-def _join_split(added: Option[AreaRef], source: Located) -> Outcome[None]:
-    """Joins back only a split that still shares a complete edge with its source."""
+def _joined(added: Option[AreaRef], source: EditorArea) -> Outcome[None]:
+    """Joins a split back while it still shares a whole edge with its source."""
 
-    def join(other: Located) -> Outcome[None]:
+    def join(other: EditorArea) -> Outcome[None]:
         a, b = source.area, other.area
         metrics = Metrics.read()
         gap = 2 * int(max(metrics.preferences.view.border_width, 1) * metrics.scale) - 1
@@ -198,48 +198,22 @@ def _join_split(added: Option[AreaRef], source: Located) -> Outcome[None]:
             .bind(lambda _: source.run(bpy.ops.screen.area_join, {"source_xy": (a.x + a.width // 2, a.y + a.height // 2), "target_xy": (b.x + b.width // 2, b.y + b.height // 2)}, accept=_FINISHED))
         )
 
-    return reached(added, join)
+    return _undone(added, join)
 
 
-def _float(at: Located) -> Outcome[Located]:
-    before = frozenset(window.as_pointer() for window in windows())
+def _opened(at: EditorArea) -> Outcome[EditorArea]:
+    before = frozenset(window.as_pointer() for window in open_windows())
 
-    def located(_: None) -> Outcome[Located]:
-        added = tuple(window for window in windows() if window.as_pointer() not in before)
-        match added:
+    def found(_: None) -> Outcome[EditorArea]:
+        match tuple(window for window in open_windows() if window.as_pointer() not in before):
             case (window,) if len(window.screen.areas) == 1:
-                return Ok(Located(window=window, area=window.screen.areas[0]))
+                return Ok(EditorArea(window=window, area=window.screen.areas[0]))
             case _:
                 return Error(Fault.of(Reason.ABSENT, bpy.types.Window, member="duplicated editor"))
 
-    return at.run(bpy.ops.screen.area_dupli, context="INVOKE_DEFAULT", accept=_FINISHED).bind(located)
-
-
-def flipped(located: Located, side: Edge) -> Outcome[None]:
-    """Moves the located region to `side` across its axis."""
-    axis = next(axis for axis in (("LEFT", "RIGHT"), ("TOP", "BOTTOM")) if side in axis)
-
-    def moved(region: bpy.types.Region) -> Outcome[None]:
-        match region.alignment:
-            case aligned if aligned == side:
-                return Ok(None)
-            case aligned if aligned in axis:
-                return located.run(bpy.ops.screen.region_flip)
-            case aligned:
-                return Error(Fault.of(Reason.OUTSIDE, located.area, aligned, member=", ".join(axis)))
-
-    return located.region.to_result_with(partial(Fault.of, Reason.ABSENT, located.area, member="region")).bind(moved)
-
-
-def quadded(located: Located, *, shown: bool) -> Outcome[None]:
-    """Toggles quad view of the located 3D View region when its state differs."""
-    match located.area.spaces.active:
-        case bpy.types.SpaceView3D(region_quadviews=views):
-            return Ok(None) if bool(len(views)) == shown else located.within().bind(lambda at: at.run(bpy.ops.screen.region_quadview))
-        case _:
-            return Error(Fault.of(Reason.ABSENT, located.area, member=bpy.types.SpaceView3D))
+    return at.run(bpy.ops.screen.area_dupli, context="INVOKE_DEFAULT", accept=_FINISHED).bind(found)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Arrangement", "Editor", "EditorState", "Step", "flipped", "quadded"]
+__all__ = ["Arrangement", "EditorPlacement", "EditorState"]

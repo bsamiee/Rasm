@@ -6,7 +6,37 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+private protocol Evolving: Sendable { var progress: ComputeEffectSession.Progress { get } }
+
 public final class ComputeEffectSession: Sendable {
+    fileprivate final class Progress: Sendable {
+        private struct Reached {
+            var submitted: SimulationStep?
+            var recorded: SimulationStep?
+            var clock: SimulationClock?
+        }
+
+        private let reached = Mutex(Reached())
+
+        func last(whileRecording isRecording: Bool) -> SimulationStep? { reached.withLock { held in isRecording ? held.recorded : held.submitted } }
+
+        func follow(_ clock: SimulationClock?) { reached.withLock { held in held.clock = clock } }
+
+        func record(_ step: SimulationStep?) { reached.withLock { held in held.recorded = step } }
+
+        func submit() { reached.withLock { held in held.submitted = held.recorded } }
+
+        func next(since last: Double, before time: Double) -> Double? {
+            reached.withLock { held in held.clock.flatMap { clock in held.submitted.flatMap { step in clock.next(after: step, since: last, before: time) } } }
+        }
+    }
+
+    private struct Evolution<State: Sendable>: Evolving {
+        let state: State
+        let anchor: any MTLAllocation
+        let progress = Progress()
+    }
+
     public final class Allocator: Sendable {
         public let device: any MTLDevice
         private let recorded = Mutex<SubmissionRetentions?>(.init())
@@ -68,6 +98,8 @@ public final class ComputeEffectSession: Sendable {
             }
             return try buffer(copying: records.span, label: label)
         }
+
+        fileprivate var anchor: (any MTLAllocation)? { recorded.withLock { $0?.allocations.first } }
 
         fileprivate func seal() -> SubmissionRetentions { recorded.withLock { $0.take() ?? SubmissionRetentions() } }
     }
@@ -210,6 +242,44 @@ public final class ComputeEffectSession: Sendable {
     public func pyramid(of effect: Any.Type, width: Int, height: Int, pixelFormat: MTLPixelFormat, levels: Int = .max, in graph: borrowing PassGraph) throws(RenderingError) -> MipPyramid {
         try resources(of: effect, for: (width, height, pixelFormat, min(max(levels, 1), MipPyramid.levelCount(width: width, height: height))), in: graph) { allocator throws(RenderingError) in
             try allocator.pyramid(width: width, height: height, pixelFormat: pixelFormat, levels: levels)
+        }
+    }
+
+    // --- [TIME]
+
+    public func evolve<each Key: Hashable & Sendable, State: Sendable>(
+        _ owner: Any.Type, for key: (repeat each Key), clock: SimulationClock, in frame: EffectFrame, into graph: inout PassGraph, make: (Allocator) throws(RenderingError) -> State,
+        step: (State, SimulationStep, inout PassGraph) throws(RenderingError) -> Void
+    ) throws(RenderingError) -> (state: State, last: SimulationStep, isAdvanced: Bool) {
+        try RenderingError.require(clock.isValid, .parameters)
+        let evolution = try resources(of: owner, for: (repeat each key), in: graph) { allocator throws(RenderingError) -> Evolution<State> in
+            let state = try make(allocator)
+            switch allocator.anchor {
+            case let anchor?: return Evolution(state: state, anchor: anchor)
+            case nil: throw .unmet(.requiredInput)
+            }
+        }
+        let progress = evolution.progress
+        let isPaused = frame.budget.isPaused
+        let held = progress.last(whileRecording: graph.isPrepared(evolution.anchor))
+        let due = clock.steps(after: held, to: frame.context.time)
+        let taken = isPaused ? Array(due.prefix(held == nil ? 1 : 0)) : due
+        progress.follow(isPaused ? nil : clock)
+        progress.record(held)
+        switch taken.isEmpty {
+        case true: ()
+        case false: try graph.prepare(evolution.anchor, onSubmission: { progress.submit() }) { _ in }
+        }
+        _ = try taken.map { next throws(RenderingError) in
+            try step(evolution.state, next, &graph)
+            progress.record(next)
+        }
+        return (evolution.state, taken.last ?? held ?? SimulationStep(index: 0, time: frame.context.time, seconds: 0), !taken.isEmpty)
+    }
+
+    public func nextStep(after last: Double, before time: Double) -> Double? {
+        storage.held.withLock { state in
+            state.resources.compactMap { slot, entry in slot.scope.starts(with: scope) ? (entry.value as? any Evolving)?.progress.next(since: last, before: time) : nil }.min()
         }
     }
 

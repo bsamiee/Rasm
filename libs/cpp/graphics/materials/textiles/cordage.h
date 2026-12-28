@@ -2,6 +2,7 @@
 
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
+#include "sett.h"
 #include "yarn.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -10,7 +11,7 @@ enum { material_cord_strands = 96, material_course_points = 24 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum material_cord_lay : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) material_cord_lay : uint32_t {
     material_cord_lay_twisted MEANING("Strands wind round each other, as in rope, twine and wire rope"),
     material_cord_lay_braided MEANING("Half the strands wind one way round the cord and half the other, as in a sheath"),
     material_cord_lay_plaited MEANING("Each strand travels across a flat band and back")
@@ -89,8 +90,7 @@ struct Laid_rows {
     float slide;
 
     static auto fitted(const float heading, const float step, const float pitch, const Pattern_period period) -> Laid_rows {
-        const auto turn = rotation(heading);
-        const Repeating_lattice repeat = repeating(metal::float2x2(turn[0] * step, turn[1] * pitch), period.length);
+        const Repeating_lattice repeat = repeating(metal::float2x2(float2(step, 0.0F), float2(0.0F, pitch)), period, heading);
         const float length = metal::length(repeat.cell[0]);
         const float2 along = repeat.cell[0] / length;
         return {repeat, rotation(along), length, metal::determinant(repeat.cell) / length, metal::dot(repeat.cell[1], along)};

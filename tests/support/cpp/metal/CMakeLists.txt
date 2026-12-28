@@ -10,14 +10,14 @@ include("${CMAKE_SOURCE_DIR}/.config/cmake/metallib.cmake")
 
 add_library(rasm-test-metal-compute STATIC compute.mm)
 target_sources(rasm-test-metal-compute PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES buffer.hpp compute.hpp)
-target_link_libraries(rasm-test-metal-compute PRIVATE rasm-imaging)
+target_link_libraries(rasm-test-metal-compute PUBLIC rasm-outcomes PRIVATE rasm-imaging)
 target_frameworks(rasm-test-metal-compute PUBLIC Foundation Metal NEEDED CoreGraphics)
 
 # --- [BENCHMARKS]
 
 add_library(rasm-bench-metal STATIC pipeline_metrics.mm runner.mm)
 target_sources(rasm-bench-metal PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES pipeline_metrics.hpp runner.hpp)
-target_link_libraries(rasm-bench-metal PUBLIC rasm-bench rasm-test-metal-compute)
+target_link_libraries(rasm-bench-metal PUBLIC rasm-bench rasm-test-metal-compute PRIVATE rasm-imaging)
 target_frameworks(rasm-bench-metal PRIVATE CoreFoundation IOKit)
 
 # --- [HARNESS]

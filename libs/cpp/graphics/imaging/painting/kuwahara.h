@@ -7,6 +7,7 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
 #endif
 
@@ -125,12 +126,10 @@ Brush_reader(Tap, float4, float3) -> Brush_reader<Tap>;
 
 template <uint Most, typename Tap>
 static inline auto brushed(const Steps<Most> pairs, const Tap tap, const float4 pixel, const metal::float2x2 reach, const float sharpness) -> float4 {
-    constexpr float golden_turn = 0.381966011F;
     const float3 straight = unpremultiply(pixel).rgb;
     const Brush_reader read{tap, pixel, straight};
     return fold(pairs, read.start(), [&](const uint index, const Brush_sectors held) {
-        const float share = (float(index) + 0.5F) / float(pairs.count);
-        const float2 disk = metal::sqrt(share) * bearing(math_tau * golden_turn * float(index));
+        const float2 disk = fibonacci_point(index, pairs.count).disc();
         return held.with(Brush_sectors::weights(disk), read(reach * disk));
     }).flattened(pixel, straight, sharpness);
 }

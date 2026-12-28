@@ -6,7 +6,11 @@
             {
                 "stage": "material_plaster",
                 "base": "gypsum_skim",
-                "undercoat": { "mix": { "color": [0.4975, 0.4975, 0.4975], "sand": { "color": [0.6279, 0.6279, 0.6279], "dark": [0.2415, 0.2415, 0.2415] }, "mottle": 0.05, "patch": 0.5, "relief": 0.0006 }, "tool": { "direction": 0.0, "swing": 0.25, "bow": 0.6, "bead": 0.0006, "load": 0.35 }, "struck": 0.0016 }
+                "undercoat": {
+                    "mix": { "body": { "color": [0.4975, 0.4975, 0.4975] }, "sand": { "color": [0.6279, 0.6279, 0.6279], "dark": [0.2415, 0.2415, 0.2415] }, "mottle": 0.05, "patch": 0.5, "relief": 0.0006 },
+                    "tool": { "direction": 0.0, "swing": 0.25, "bow": 0.6, "bead": 0.0006, "load": 0.35 },
+                    "struck": 0.0016
+                }
             }
         ]
     },
@@ -41,7 +45,7 @@
             {
                 "stage": "material_fractures",
                 "base": "hairlines",
-                "network": { "across": 0.45, "along": 0.45, "turn": 0.4, "spread": 0.6, "share": 1.0, "aperture": 0.0012, "divisions": 7, "division": 0.9 },
+                "network": { "across": 0.45, "along": 0.45, "turn": 0.4, "spread": 0.6, "share": 1.0, "aperture": 0.0012, "finest": 0.04, "division": 0.9 },
                 "filling": { "body": { "color": [0.2, 0.19, 0.18], "relief": -0.0004 }, "margin": { "color": [0.24, 0.23, 0.21], "roughness": 0.9, "ior": 1.5 }, "margin_width": 0.009, "margin_spread": 0.6 }
             }
         ]

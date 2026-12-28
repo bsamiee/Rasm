@@ -104,7 +104,7 @@ static inline auto cut_body(const uint4 held, const device viewport_body* const 
     const viewport::View view = viewport::View::from(section.camera);
     const uint opened = cut_body(held, bodies);
     const auto filled = [&]() -> Filled_planes {
-        const shading::Ray_segment ray = view.ray(pixel.xy);
+        const Ray ray = view.ray(pixel.xy);
         const viewport::Opening opening = viewport::opening(section, ray, notched);
         const float3 point = ray.origin + opening.distance * ray.direction;
         const float4 clip = view.projection * float4(point, 1.0F);

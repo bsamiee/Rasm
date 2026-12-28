@@ -6,7 +6,14 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
+#else
+#include "graphics/scheduling/plan.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -26,11 +33,9 @@ typedef struct Tone_equalization {
 
 typedef struct Haze {
     packed_float3 air MEANING("Light of the air, where none is measured");
-    uint32_t measured_air MEANING("1 reads the air measured from the picture");
     float strength MEANING("Share of the haze removed, where negative values add haze");
     float minimum_transmission MEANING("Least share of a surface's light that counts as seen, which holds noise back");
     float air_tolerance MEANING("Difference from the air below which a texel is sky and keeps its light");
-    uint32_t veil_level MEANING("Level of the pyramid whose texels of like light share one haze, 0 to take a given veil as it is");
     float veil_power MEANING("Exponent of the mean that finds the clearest texel, where 1 is the plain mean");
     float spread MEANING("Share of the short side over which measured air keeps its color");
     float selectivity MEANING("How strongly the brightest, clearest air sets the color");
@@ -47,14 +52,19 @@ typedef struct Local_tone {
     packed_float2 detail MEANING("Share of the gain on detail that the deepest shadows and the brightest highlights take");
     float edge MEANING("Stops of contrast above which a change of light is an edge and stays");
     float noise MEANING("Contrast of grain at the pivot in stops, which gets no gain");
-    float first_reference MEANING("Stops from the pivot to the darkest reference level");
-    float reference_spacing MEANING("Stops between reference levels, at most the contrast of an edge");
-    uint32_t references MEANING("Reference levels");
-    uint32_t levels MEANING("Levels of the pyramid bound, each half the size of the one before");
-    uint32_t base MEANING("Level that decides which area a texel belongs to for the tone curve, 0 for each texel alone");
+    float darkest MEANING("Stops from the pivot to the darkest light told apart. What is darker is treated as this");
+    float brightest MEANING("Stops from the pivot to the brightest light told apart");
     Tone_equalization equalization;
     Haze haze;
 } Local_tone;
+
+typedef struct Local_tone_pass {
+    Local_tone tone;
+    uint32_t references MEANING("Lights from the darkest to the brightest that each level is averaged around, at most the contrast of an edge apart");
+    uint32_t levels MEANING("Levels read for their averages, each half the size of the one before");
+    uint32_t base MEANING("Level that decides which area a texel belongs to for the tone curve, 0 for each texel alone");
+    uint32_t veil MEANING("Level whose texels of like light share one haze, 0 to take a given veil as it is");
+} Local_tone_pass;
 
 typedef struct Depth_veil {
     float density MEANING("Extinction for each unit of distance");
@@ -67,14 +77,52 @@ typedef struct Nearby_tone {
 } Nearby_tone;
 
 static_assert(sizeof(Tone_equalization) == 24U && alignof(Tone_equalization) == 4U);
-static_assert(sizeof(Haze) == 52U && alignof(Haze) == 4U);
-static_assert(sizeof(Local_tone) == 148U && alignof(Local_tone) == 4U);
+static_assert(sizeof(Haze) == 44U && alignof(Haze) == 4U);
+static_assert(sizeof(Local_tone) == 128U && alignof(Local_tone) == 4U);
+static_assert(sizeof(Local_tone_pass) == 144U && alignof(Local_tone_pass) == 4U);
 static_assert(sizeof(Depth_veil) == 4U && alignof(Depth_veil) == 4U);
-static_assert(sizeof(Nearby_tone) == 156U && alignof(Nearby_tone) == 4U);
+static_assert(sizeof(Nearby_tone) == 136U && alignof(Nearby_tone) == 4U);
+
+#ifndef __METAL_VERSION__
+// --- [PLAN]
+
+typedef enum local_tone_role : uint32_t {
+    local_tone_role_scene MEANING("Linear light, premultiplied by its coverage"),
+    local_tone_role_veil MEANING("Share of the light that comes from the air, in red, where the picture alone does not have to tell"),
+    local_tone_role_depth MEANING("Distance of each pixel in red, which the density turns into a veil"),
+    local_tone_role_air MEANING("Light of the air over the picture. Taken from one frame and given to the rest of a shot, it keeps the haze from pulsing"),
+    local_tone_role_curves MEANING("Equalizing curve of each area, one a row. Given to the rest of a shot, they keep the contrast from pulsing"),
+    local_tone_role_picture MEANING("The finished picture, premultiplied")
+} local_tone_role;
+
+typedef struct Detail_gain {
+    float width MEANING("Width of the detail as a share of the short side of the picture");
+    float gain MEANING("Gain on detail of that width, where 0 leaves it alone and -1 removes it");
+} Detail_gain;
+
+typedef struct Tone_by_area {
+    Local_tone tone;
+    const Detail_gain* _Nullable gains MEANING("Narrowest first. A width between two takes a gain between theirs, and one past the ends the gain of the nearest");
+    size_t gain_count;
+    float area MEANING("Width of the area that shares one tone, as a share of the short side, 0 for each pixel alone");
+    float veil MEANING("Width over which like light shares one haze, as a share of the short side, 0 to take a given veil as it is");
+    float density MEANING("Extinction for each unit of distance, where distances are given");
+    uint32_t measures_air MEANING("1 finds the light of the air in the picture, 0 takes the one stated");
+} Tone_by_area;
+
+static_assert(sizeof(Detail_gain) == 8U && alignof(Detail_gain) == 4U);
+static_assert(sizeof(Tone_by_area) == 160U && alignof(Tone_by_area) == 8U);
+#endif
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifdef __METAL_VERSION__
+#ifndef __METAL_VERSION__
+size_t imaging_local_tone_plan(const Tone_by_area* _Nonnull tone, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#ifdef __cplusplus
+}
+#endif
+#else
 namespace toning {
 
 // --- [REFERENCES]
@@ -84,21 +132,24 @@ struct Place {
     float share;
 };
 
-static inline auto reference_count(const Local_tone tone) -> uint { return metal::clamp(tone.references, 2U, uint(local_tone_references)); }
+static inline auto reference_count(const Local_tone_pass pass) -> uint { return metal::clamp(pass.references, 2U, uint(local_tone_references)); }
 
-static inline auto base_slices(const Local_tone tone) -> uint { return reference_count(tone) / 4U + 1U; }
+static inline auto base_slices(const Local_tone_pass pass) -> uint { return reference_count(pass) / 4U + 1U; }
 
-static inline auto reference_place(const float level, const Local_tone tone) -> Place {
-    const uint last = reference_count(tone) - 1U;
-    const float place = metal::clamp((level - tone.first_reference) / tone.reference_spacing, 0.0F, float(last));
+template <typename T>
+static inline auto references_at(const T index, const Local_tone_pass pass) -> T {
+    return pass.tone.darkest + index * ((pass.tone.brightest - pass.tone.darkest) / float(reference_count(pass) - 1U));
+}
+
+static inline auto reference_place(const float level, const Local_tone_pass pass) -> Place {
+    const Local_tone tone = pass.tone;
+    const uint last = reference_count(pass) - 1U;
+    const float place = float(last) * metal::saturate((level - tone.darkest) / (tone.brightest - tone.darkest));
     const uint low = metal::min(uint(place), last - 1U);
     return {low, place - float(low)};
 }
 
-static inline auto level_of(const float4 color, const Local_tone tone) -> float {
-    const float brightest = metal::fma(float(reference_count(tone) - 1U), tone.reference_spacing, tone.first_reference);
-    return metal::clamp(tone.light.stops(color) - tone.pivot, tone.first_reference, brightest);
-}
+static inline auto level_of(const float4 color, const Local_tone tone) -> float { return metal::clamp(tone.light.stops(color) - tone.pivot, tone.darkest, tone.brightest); }
 
 template <typename T>
 static inline auto pulled(const T offset, const float edge) -> T {
@@ -125,9 +176,9 @@ template <typename Tap>
 [[gnu::always_inline]] static inline auto viewed(const float4 color, const Nearby_tone record, const Tap tap) -> float4 {
     const Local_tone tone = record.tone;
     const float level = level_of(color, tone);
-    const auto disc = disc_taps(Steps<16U>(), [&](const float share) { return record.radius * metal::sqrt(share); });
-    const float2 sum = disc(float2(0.0F, 1.0F), [&](const float2 offset, const float2 held) {
-        const float4 seen = tap(offset);
+    constexpr uint taps = 16U;
+    const float2 sum = fold(Steps<taps>(), float2(0.0F, 1.0F), [&](const uint index, const float2 held) {
+        const float4 seen = tap(record.radius * fibonacci_point(index, taps).disc());
         return held + metal::saturate(seen.a) * float2(pulled(level_of(seen, tone) - level, tone.edge), 1.0F);
     });
     const float base = sum.x / sum.y;

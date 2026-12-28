@@ -27,6 +27,7 @@
 #include <variant>
 #include <vector>
 
+#include "data/outcomes/overloaded.hpp"
 #include "metal/compute.hpp"
 #include "metal/runner.hpp"
 
@@ -195,7 +196,7 @@ constexpr auto default_style() noexcept -> Grading_style_parameters {
 
 template <typename Input, std::size_t Frames>
 auto workload_of(std::variant<id<MTLBuffer>, id<MTLTexture>> output, const std::array<Input, Frames>& inputs, std::invocable<const Input&> auto frame) -> Gpu_workload {
-    constexpr test::metal::Overloaded batch{[](test::metal::Step step) static { return std::vector{std::move(step)}; }, [](std::vector<test::metal::Step> steps) static { return steps; }};
+    constexpr data::outcomes::Overloaded batch{[](test::metal::Step step) static { return std::vector{std::move(step)}; }, [](std::vector<test::metal::Step> steps) static { return steps; }};
     return {.frames = inputs | std::views::transform([&](const Input& input) { return batch(std::invoke(frame, input)); }) | std::ranges::to<std::vector>(), .output = std::move(output)};
 }
 

@@ -8,6 +8,7 @@
 #include "graphics/shading/geometry.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/textures.h"
 #include "graphics/shading/visibility.h"
 
@@ -23,7 +24,7 @@ typedef struct viewport_plane {
 
     auto place(const float3 point) const -> float2 { return shading::plane_uv(float3(origin), float3(across), float3(up), point); }
 
-    auto hit(const shading::Ray_segment ray) const -> float { return shading::plane_hit(float3(origin), float3(across), float3(up), ray); }
+    auto hit(const Ray ray) const -> float { return shading::plane_hit(float3(origin), float3(across), float3(up), ray); }
 #endif
 } viewport_plane;
 
@@ -99,7 +100,7 @@ struct View {
         return present(shading::ndc_to_pixel(clip.xy / clip.w, extent), distance(point) > 0.0F);
     }
 
-    auto ray(const float2 at) const thread -> shading::Ray_segment {
+    auto ray(const float2 at) const thread -> Ray {
         const float3 aside = screen * float3(at, 1.0F);
         return {origin + aside * metal::mix(1.0F, near, spread) + forward * near, metal::normalize(forward + aside * spread)};
     }

@@ -20,11 +20,13 @@
 #include "surfaces.hpp"
 
 extern "C" {
-#include "graphics/imaging/color/composite.h"
 #include "graphics/imaging/color/gamuts.h"
 #include "graphics/imaging/color/grading.h"
+#include "graphics/imaging/color/layers.h"
 #include "graphics/imaging/color/luts.h"
+#include "graphics/imaging/color/tone.h"
 #include "graphics/imaging/color/transfers.h"
+#include "graphics/imaging/masks/selection.h"
 #include "graphics/shading/primitives.h"
 }
 
@@ -194,20 +196,22 @@ auto cube_of(const Compute_harness& harness, const benchmark::State& state, Lut_
     });
 }
 
-auto composite_of(const Compute_harness& harness, const benchmark::State& state, Composited_parameters composition) -> std::expected<Gpu_workload, Compute_error> {
+auto composite_of(const Compute_harness& harness, const benchmark::State& state, Layer_parameters composition) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
     const auto storage = harness.device().supports32BitFloatFiltering ? Sample_storage::float32 : Sample_storage::float16;
-    const auto matted = composition.masks == 0U ? Extent{.width = 1U, .height = 1U} : extent;
+    const auto matted = composition.terms == 0U ? Extent{.width = 1U, .height = 1U} : extent;
     return lift(
         [&](id<MTLTexture> ground, id<MTLTexture> matte, id<MTLBuffer> size, id<MTLTexture> output) {
-            const auto masks = std::views::indices(composition.masks) | std::views::transform([&](std::uint32_t at) {
-                return record_bytes(Mask_parameters{
-                    .matte = table_handle(matte),
-                    .operation = at == 0U ? mask_operation_code_multiply : mask_operation_code_add,
+            const auto masks = std::views::indices(composition.terms) | std::views::transform([&](std::uint32_t at) {
+                return record_bytes(Selection_term{
+                    .key =
+                        {.picture = table_handle(matte), .measure = selection_measure_level, .answer = selection_answer_window, .low = 0.1F, .high = 0.9F, .softness = 0.0F, .axis = rec709_luminance},
+                    .join = at == 0U ? selection_join_intersect : selection_join_add,
+                    .from = 0U,
+                    .earlier = 0U,
+                    .share = 1.0F,
                     .inverted = at % 2U,
-                    .key = mask_key_code_luminance,
-                    .levels = {0.1F, 0.9F},
-                    .luminance = rec709_luminance
+                    .place = selection_place_canvas
                 });
             });
             composition.ground = table_handle(ground);
@@ -215,11 +219,11 @@ auto composite_of(const Compute_harness& harness, const benchmark::State& state,
             return harness.upload(record).and_then([&](id<MTLBuffer> settings) {
                 return sampled_workload(harness, extent, output, {.alpha = metal_pixel_alpha_premultiplied}, [=](id<MTLTexture> layer) {
                     return test::metal::Render_pass{
-                        .label = "composited",
+                        .label = "layer",
                         .colors = {{.texture = output, .load = MTLLoadActionDontCare}},
                         .draws = {
                             {.vertex_entry = "present_vertex",
-                                .fragment_entry = "composited",
+                                .fragment_entry = "imaging_layer",
                                 .fragment_buffers = {{.buffer = settings}, {.index = 1U, .buffer = size}},
                                 .fragment_textures = {{.index = 1U, .texture = layer}},
                                 .indirect_resources = {ground, matte}}
@@ -241,14 +245,19 @@ auto composite_of(const Compute_harness& harness, const benchmark::State& state,
 auto register_color(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
     const auto composite = [](Blending_mode_code mode, Pixel_alpha_composition_mode_code alpha = pixel_alpha_composition_mode_code_src_over, std::uint32_t masks = 0U) static {
         return std::bind_back(composite_of,
-            Composited_parameters{
+            Layer_parameters{
                 .ground = {},
                 .transmission = {},
                 .blending = {.mode = mode, .space = blending_space_code_scene_linear, .white = 1.0F, .grey = 0.18F, .latitude = 0.0F, .luminance = rec709_luminance},
                 .opacity = 0.78F,
                 .alpha = alpha,
-                .masks = masks,
-                .seed = 0U
+                .terms = masks,
+                .seed = 0U,
+                .placed = 0U,
+                .corner = 0.0F,
+                .frame = {},
+                .crop_middle = {},
+                .crop_size = {}
             });
     };
     constexpr Parameter lattice{.name = "lattice", .values = lattice_sizes};

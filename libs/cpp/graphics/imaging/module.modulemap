@@ -1,8 +1,11 @@
 module ImagingLayout {
+    use SchedulingLayout
     use ShadingLayout
     umbrella "."
     exclude header "analysis/stripes.hpp"
     exclude header "analysis/structure_tensor.hpp"
+    exclude header "filters/distance_transform.hpp"
+    exclude header "filters/downsampling.hpp"
     exclude header "painting/hatching.hpp"
     export *
 }

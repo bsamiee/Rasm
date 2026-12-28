@@ -27,12 +27,14 @@ internal static class LocalContrast {
         int veil = haze.Map(removal => int.Min(last, removal.VeilLevel.IfNone(removal.Veil.IsSome ? 0 : int.Max(1, halvings - 6)))).IfNone(0);
         int bases = references / 4 + 1;
         int veils = (references + 1) / 2;
-        Parameters record = Parameters.Of(new Local_tone {
-            light = new Light_weights { rgb = filter.Working.Luminance }, pivot = float.Log2(filter.Pivot), contrast = filter.Contrast, lift = filter.Lift, reach = filter.Reach,
-            detail = filter.Detail, edge = filter.Edge, noise = filter.Noise, first_reference = filter.Range.Low, reference_spacing = filter.Edge,
-            references = (uint)references, levels = (uint)read, @base = (uint)shared,
-            equalization = equalization.Map(static tiles => tiles.Parameters(tiles.Range.Low, tiles.Range.High - tiles.Range.Low)).IfNone(default(Tone_equalization)),
-            haze = haze.Map(removal => removal.Parameters(removal.Air.IfNone(Vector3.One), removal.Air.IsNone.Flag, (uint)veil)).IfNone(default(Haze)),
+        Parameters record = Parameters.Of(new Local_tone_pass {
+            tone = new Local_tone {
+                light = new Light_weights { rgb = filter.Working.Luminance }, pivot = float.Log2(filter.Pivot), contrast = filter.Contrast, lift = filter.Lift, reach = filter.Reach,
+                detail = filter.Detail, edge = filter.Edge, noise = filter.Noise, darkest = filter.Range.Low, brightest = filter.Range.High,
+                equalization = equalization.Map(static tiles => tiles.Parameters(tiles.Range.Low, tiles.Range.High - tiles.Range.Low)).IfNone(default(Tone_equalization)),
+                haze = haze.Map(static removal => removal.Parameters(removal.Air.IfNone(Vector3.One))).IfNone(default(Haze)),
+            },
+            references = (uint)references, levels = (uint)read, @base = (uint)shared, veil = (uint)veil,
         });
 
         return (from valid in IO.lift(Fault.Unless(

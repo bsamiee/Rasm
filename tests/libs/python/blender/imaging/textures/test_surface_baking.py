@@ -11,8 +11,11 @@ import pytest
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 from rasm.testing.shaders import material_library
-from rasm.textures.materials.library import MaterialFailure, MaterialLibrary
-from rasm.textures.materials.listing import Listing, Varying
+from rasm.textures.errors import MaterialFailure
+from rasm.textures.materials.designs import Design, Varying
+from rasm.textures.materials.library import MaterialLibrary
+from rasm.textures.materials.listing import Listing
+from rasm.textures.materials.programs import Tile
 
 pytestmark = [pytest.mark.skipif(sys.platform != "darwin" or material_library() is None, reason="Metal device and a built material library"), pytest.mark.timeout(30, method="thread")]
 
@@ -61,6 +64,15 @@ def test_a_control_follows_its_picture_and_leaves_the_others_alone(library: Mate
     numpy.testing.assert_allclose(maps["specular_ior"], [[[1.5]]], atol=1e-6)
     lower = settled(raster.maps(("specular_roughness",), window=(0, 16, 32, 16)))
     numpy.testing.assert_array_equal(lower["specular_roughness"], maps["specular_roughness"][16:])
+
+
+def test_a_control_stated_inside_nested_records_leaves_the_rest_of_the_preset(library: MaterialLibrary) -> None:
+    """Change one draw of the sand in a joint, and keep the mortar, the joint and the brick around it."""
+    path = "pointing.mortar.sand.seed"
+    design = settled(Design.read(library, {"formed": [{"stage": "material_brick", "base": "handmade", "pointing": {"mortar": {"sand": {"seed": 7}}}}]}))
+    step = design.steps[0]
+    assert step.changed == {path}
+    assert step.values == {**step.standard, path: 7}
 
 
 def test_a_refused_control_is_named_with_its_limits(library: MaterialLibrary) -> None:

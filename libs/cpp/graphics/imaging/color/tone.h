@@ -12,7 +12,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Tone_curve_white : uint32_t { tone_curve_white_none, tone_curve_white_scaled, tone_curve_white_bent } Tone_curve_white;
+typedef enum __attribute__((enum_extensibility(closed))) Tone_curve_white : uint32_t { tone_curve_white_none, tone_curve_white_scaled, tone_curve_white_bent } Tone_curve_white;
 
 typedef struct Tone_curve_parameters {
     float preserve_hue MEANING("Share of the hue of the light a curve on each channel keeps");
