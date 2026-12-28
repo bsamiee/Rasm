@@ -25,6 +25,7 @@
 #include "surfaces.hpp"
 
 extern "C" {
+#include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/imaging/camera/bloom.h"
 #include "graphics/imaging/camera/defocus.h"
 #include "graphics/imaging/camera/flares.h"
@@ -38,10 +39,10 @@ extern "C" {
 #include "graphics/imaging/painting/kuwahara.h"
 #include "graphics/imaging/painting/region_mask.h"
 #include "graphics/imaging/warping/coordinate_maps.h"
-#include "graphics/shading/aperture.h"
+#include "graphics/imaging/camera/aperture.h"
+#include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/camera.h"
 #include "graphics/shading/textures.h"
 }
 
@@ -305,12 +306,12 @@ auto ghosts_workload(const Compute_harness& harness, const benchmark::State& sta
 auto bokeh_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
     const auto cap = static_cast<float>(state.range(2));
-    constexpr NSUInteger slots = 13U;
-    constexpr NSUInteger side = 16U;
+    constexpr NSUInteger slots = pyramid_level_slots;
+    constexpr NSUInteger side = pyramid_tile_threads;
     const auto last = static_cast<NSUInteger>(std::bit_width(std::max(extent.width, extent.height))) - 1U;
     const auto held = last > 7U ? std::vector<NSUInteger>{7U, last} : std::vector<NSUInteger>{last};
     const Extent tiles{.width = std::max(extent.width >> 6U, 1U), .height = std::max(extent.height >> 6U, 1U)};
-    const std::vector<packed_float4> pending(1UZ + tiles.pixels());
+    const std::vector<std::byte> pending(pyramid_scratch_bytes(extent.width, extent.height));
     const Defocus_radius depth_parameters{.scale = uniform_varying(cap), .focus = {.focal_length = 0.0F, .f_number = 1.0F, .sensor_height = 0.0F, .distance = 3.0F, .residual = 0.0F}, .limit = cap};
     const Defocus_gather gather_parameters{
         .pupil = {.iris = default_iris, .axial_color = 0.0F, .spherical = 0.0F, .barrel = 0.0F, .swirl = 0.0F},
@@ -324,6 +325,7 @@ auto bokeh_workload(const Compute_harness& harness, const benchmark::State& stat
     return lift(
         [&](id<MTLBuffer> program,
             id<MTLBuffer> scratch,
+            id<MTLBuffer> least,
             id<MTLBuffer> gather,
             id<MTLTexture> radii,
             const std::vector<id<MTLTexture>>& nearest,
@@ -334,10 +336,10 @@ auto bokeh_workload(const Compute_harness& harness, const benchmark::State& stat
             id<MTLTexture> second_depth) {
             const auto frame = [&](id<MTLTexture> source, id<MTLTexture> depth) {
                 test::metal::Dispatch reduction{
-                    .entry = "pyramid_minimum",
-                    .buffers = {{.index = 0, .buffer = scratch}},
+                    .entry = "imaging_pyramid",
+                    .buffers = {{.index = 0, .buffer = least}, {.index = 2, .buffer = scratch}},
                     .textures = {{.index = slots, .texture = radii}},
-                    .threadgroup_memory = {{.index = 0, .length = (((2U * side - 1U) * (2U * side - 1U)) + (side * side) + 1U) * sizeof(packed_float4)}},
+                    .threadgroup_memory = {{.index = 0, .length = pyramid_tile_bytes()}},
                     .threadgroup = MTLSizeMake(side, side, 1U),
                     .threadgroups = tiles.size()
                 };
@@ -354,6 +356,7 @@ auto bokeh_workload(const Compute_harness& harness, const benchmark::State& stat
         },
         harness.upload(record_bytes(depth_parameters)),
         harness.upload(pending),
+        harness.upload(std::views::single(Imaging_pyramid{.reduction = pyramid_reduction_least, .reading = pyramid_reading_picture, .restraint = 0.0F})),
         harness.upload(std::views::single(gather_parameters)),
         plane_of(harness, extent, MTLPixelFormatR32Float),
         test::metal::collected(held | std::views::transform([&](NSUInteger level) {

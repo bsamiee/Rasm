@@ -38,6 +38,7 @@ internal sealed record KernelDispatch(Assembly Library, string Function, Paramet
     internal (int Width, int Height) Block { get; init; } = (1, 1);
     internal bool Vertical { get; init; }
     internal bool WritesLayers { get; init; }
+    internal int DestinationSlot { get; init; }
 
     internal IO<Unit> Encode(
         CommandStream stream, IMTLTexture destination, Seq<Option<IMTLTexture>> textures,
@@ -51,7 +52,7 @@ internal sealed record KernelDispatch(Assembly Library, string Function, Paramet
             from companion in Companion.IsEmpty ? IO.pure<Action<ArgumentSlots>>(static _ => { }) : Argument(pipeline.Device, () => Companion.Span, 1)
             from weights in inlineWeights.IsEmpty ? IO.pure<Action<ArgumentSlots>>(slots => inputBuffer.Iter(input => slots.Buffer(input, 0, 2)))
                 : Argument(pipeline.Device, () => inlineWeights.Span, 2)
-            let images = Some(destination).Cons(textures).Strict()
+            let images = (textures.Take(DestinationSlot).Add(Some(destination)) + textures.Skip(DestinationSlot)).Strict()
             let slots = images.Map(static (texture, index) => texture.Map(image => (Index: (nuint)index, Texture: image))).Choose(identity).Strict()
             let unbound = owner.Value.Bindings.Keys.Any(binding => binding switch {
                 (MTLBindingType.Texture, var index) => images.At((int)index).Flatten().IsNone,

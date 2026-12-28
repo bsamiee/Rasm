@@ -104,15 +104,16 @@ public struct AccumulatedView: Sendable {
     }
 
     public func accumulating(
-        _ picture: any MTLTexture, depth: any MTLTexture, normals: (any MTLTexture)? = nil, motion: (any MTLTexture)? = nil, camera: ViewportCamera, onto previous: Self? = nil,
-        settings: metal_accumulation = .resting
+        _ picture: any MTLTexture, depth: any MTLTexture, normals: (any MTLTexture)? = nil, motion: (any MTLTexture)? = nil, field: motion_field? = nil, camera: ViewportCamera,
+        onto previous: Self? = nil, settings: metal_accumulation = .resting
     ) throws(RenderingError) -> Pass {
-        try color.requireExtent(of: [picture, depth] + [normals, motion].compactMap(\.self))
+        try color.requireExtent(of: [picture, depth] + [normals].compactMap(\.self))
         let started = settings.with(halfLife: previous == nil ? 0 : settings.half_life)
-        let record = History_parameters(accumulation: started, depth: try camera.view(of: color).depth)
-        let textures: [(any MTLTexture)?] = [color, state, surface, picture, motion, depth, normals, previous?.color, previous?.state, previous?.surface]
         let vectors = motion.map { [.rg8Snorm, .rg16Snorm, .rg16Float, .rg32Float].contains($0.pixelFormat) } ?? false
-        return EffectLibrary.pass(depth.pixelFormat.isDepth ? "history_accumulate_depth" : "history_accumulate", textures: textures, buffers: [.value(record)], constants: [0: .bool(vectors)])
+        let frame = motion_field(across: frame_motion_field.across, down: frame_motion_field.down, span: frame_motion_field.span, moment: 0, confident: vectors ? 0 : 1, fit: .stretched)
+        let record = History_parameters(accumulation: started, depth: try camera.view(of: color).depth, motion: field ?? frame)
+        let textures: [(any MTLTexture)?] = [color, state, surface, picture, motion, depth, normals, previous?.color, previous?.state, previous?.surface]
+        return EffectLibrary.pass("history_accumulate", textures: textures, buffers: [.value(record)])
     }
 
     public func filtered(through intermediate: Self, into target: Self, rounds: Int = 4, settledAfter samples: Float = 32, settings: metal_accumulation) throws(RenderingError) -> [Pass] {

@@ -39,20 +39,14 @@ internal static class Defocus {
         float stretch = 1f / aperture.pupil.iris.squeeze;
         bool turn = aperture.pupil.swirl is not 0f && aperture.pupil.iris.squeeze is not 1f;
         int level = (int)double.Ceiling(double.Log2(1d + double.Min(InternalMetalTypes.defocus_reach_limit, aperture.limit * Reach(aperture))));
-        int acrossLevels = int.Min(level, int.Log2(target.Extent.Width));
-        int downLevels = int.Min(level, int.Log2(target.Extent.Height));
         return (from across in IO.lift(Gaussian.Taps(footprint * (turn ? float.Max(stretch, 1f) : stretch)))
                 from down in IO.lift(Gaussian.Taps(footprint * (turn ? float.Max(stretch, 1f) : 1f)))
-                from nearest in Resampling.Pyramid(target.Extent, radii, acrossLevels, downLevels,
-                    (finer, extent, _) =>
-                        from coarser in target.Scope.Scratch(extent, 1)
-                        from reduced in target.Scope.Dispatch(Parameters.NoArguments.Called("pyramid_minimum_level", taps: 9L), coarser, [finer])
-                        select (MPSImage)coarser, roundUp: false)
+                from nearest in Resampling.Reduced(target.Scope, radii, target.Extent, int.Min(level, int.Log2(int.Max(target.Extent.Width, target.Extent.Height))), Pyramid_reduction.least)
                 from gathered in target.Scope.Dispatch(
                     Parameters.Of(bind => aperture with {
                         depth = depth.Map(plane => bind(plane)).IfNone(default(metal_table_texture)),
                     }).Called(foreground.Match(Some: static _ => "defocus_layers", None: PixelKernel.DefaultEntry<Defocus_gather>)) with { WorkUnits = (long)(across - 2) * (down - 2) },
-                    target.Destination, [target.Source, radii, nearest[^1].Image], additionalDestinations: foreground.ToSeq())
+                    target.Destination, [target.Source, radii, nearest], additionalDestinations: foreground.ToSeq())
                 select gathered).Bracket();
     }
 

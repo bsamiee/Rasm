@@ -199,12 +199,12 @@ static inline auto reflection_distance(const metal::texture2d<float, metal::acce
 [[kernel, required_threads_per_threadgroup(pyramid_tile_threads, pyramid_tile_threads, 1)]] void viewport_depth_pyramid(
     const metal::array<metal::texture2d<float, metal::access::write>, pyramid_level_slots> levels [[texture(0)]],
     const metal::texture2d<float, metal::access::read> positions [[texture(pyramid_level_slots)]],
-    coherent(device) device Pyramid_scratch* const scratch [[buffer(0)]],
-    const constant metal_depth_view& camera [[buffer(1)]],
+    const constant metal_depth_view& camera [[buffer(0)]],
+    coherent(device) device Pyramid_scratch* const scratch [[buffer(2)]],
     threadgroup pyramids::Tile_memory& memory [[threadgroup(0)]],
     const uint2 group [[threadgroup_position_in_grid]],
     const uint2 position [[thread_position_in_threadgroup]]) {
-    const pyramids::Tile<pyramids::Reduction<pyramids::negated, pyramids::negated, true>> tile{levels, memory, position};
+    const pyramids::Tile tile{levels, memory, position, pyramids::Reduction::of(pyramid_reduction_least)};
     const viewport::View view = viewport::View::from(camera);
     const auto depth = [&view](const float4 point) { return float4(view.distance(point)); };
     pyramids::pyramid(tile, pyramids::texels(tile, positions, depth), texture_extent(positions), group, scratch);

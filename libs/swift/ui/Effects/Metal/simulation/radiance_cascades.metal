@@ -96,11 +96,11 @@ static inline auto cone_average(const metal::texture2d<float, metal::access::sam
 [[kernel, required_threads_per_threadgroup(pyramid_tile_threads, pyramid_tile_threads, 1)]] void field_radiance_occupancy(
     const metal::array<metal::texture2d<float, metal::access::write>, pyramid_level_slots> levels [[texture(0)]],
     const metal::texture2d<float, metal::access::read> scene [[texture(pyramid_level_slots)]],
-    coherent(device) device Pyramid_scratch* const scratch [[buffer(0)]],
+    coherent(device) device Pyramid_scratch* const scratch [[buffer(2)]],
     threadgroup pyramids::Tile_memory& memory [[threadgroup(0)]],
     const uint2 group [[threadgroup_position_in_grid]],
     const uint2 position [[thread_position_in_threadgroup]]) {
-    const pyramids::Tile<pyramids::Reduction<pyramids::unchanged, pyramids::unchanged, true>> tile{levels, memory, position};
+    const pyramids::Tile tile{levels, memory, position, pyramids::Reduction::of(pyramid_reduction_greatest)};
     const auto filled = [](const float4 texel) { return float4(float(texel.a > 0.0F)); };
     pyramids::pyramid(tile, pyramids::texels(tile, scene, filled), texture_extent(scene), group, scratch);
 }
