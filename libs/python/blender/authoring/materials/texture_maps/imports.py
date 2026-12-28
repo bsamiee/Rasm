@@ -124,9 +124,8 @@ class Photographs(msgspec.Struct, frozen=True, kw_only=True):
         return tuple(sorted({*IMAGE_EXTENSIONS, *self.suffixes}))
 
     def develop(self, addon: Addon, file: Path, part: SurfacePart | None = None, /) -> Outcome[Path]:
-        """Turns a file, or the part of it that is the surface, into one that can be read, kept in the user folder of the extension."""
-        folder = addon.folder / "photographs"
-        return self.developed(file, folder).bind(lambda held: Ok(held) if part is None else part.cut(held, folder))
+        """Keeps the developed photograph in the user folder and a cut of it for this session."""
+        return _developing(self, addon)(file, part)
 
 
 class Photographed:
@@ -593,6 +592,16 @@ def _tile(addon: Addon, context: bpy.types.Context, /) -> Outcome[tuple[bpy.type
     return present(context, "active material", shown).bind(lambda material: TILE.read(addon, material).map(lambda tile: (material, tile)))
 
 
+def _developing(photographs: Photographs, addon: Addon, /) -> Callable[[Path, SurfacePart | None], Outcome[Path]]:
+    """Takes both folders before a worker reads the pictures."""
+    folder, cuts = addon.folder / "photographs", Path(bpy.app.tempdir, "photographs")
+
+    def read(file: Path, part: SurfacePart | None, /) -> Outcome[Path]:
+        return photographs.developed(file, folder).bind(lambda held: Ok(held) if part is None else part.cut(held, cuts))
+
+    return read
+
+
 def _ordered(
     name: str,
     tile: RepeatingTile,
@@ -821,7 +830,7 @@ def make_repeating_material(photographs: Photographs, call: Call[TileChoice], /)
 
         return TILE.read(addon, material).bind(filled)
 
-    order = chosen.bind(lambda found: _ordered(name, form, ((files, form, SurfacePart()) for files in found), {}, unit, partial(photographs.develop, addon)))
+    order = chosen.bind(lambda found: _ordered(name, form, ((files, form, SurfacePart()) for files in found), {}, unit, _developing(photographs, addon)))
     ready = combined(active_item(call.context), order).outcome
     return (yield from continued(ready, lambda pair: _laying(addon, pair[0], pair[1], None, begun)))
 
@@ -834,7 +843,7 @@ def lay_photographs(photographs: Photographs, call: Call[LayChoice], /) -> Gener
         material, tile = held
         laid = LAID[addon].find(material)
         pictures = ((row.paths, row, row.surface) for row in tile.pictures)
-        order = _ordered(bpy.path.clean_name(material.name), tile, pictures, {} if laid is None else laid.strokes(), length_scale(context.scene), partial(photographs.develop, addon))
+        order = _ordered(bpy.path.clean_name(material.name), tile, pictures, {} if laid is None else laid.strokes(), length_scale(context.scene), _developing(photographs, addon))
         return order.map(lambda stated: (material, stated))
 
     ready = combined(active_item(context), _tile(addon, context).bind(ordered)).outcome
@@ -931,8 +940,9 @@ def _marks(mark: Operator[MarkChoice], colors: Operator[MarkChoice], layout: bpy
     """Draws what can be marked on a photograph, and nothing for a scan of several files."""
     if isinstance(data, TilePicture) and len(data.files) == 1:
         rows = _tile(addon, context).map(lambda held: tuple(held[1].pictures)).default_value(())
-        index = next((place for place, row in enumerate(rows) if row == data), 0)
-        draw_marks(layout, context, addon, data, OperatorCall(mark, {"index": index}), OperatorCall(colors, {"index": index}))
+        index = next((place for place, row in enumerate(rows) if row == data), None)
+        if index is not None:
+            draw_marks(layout, context, addon, data, OperatorCall(mark, {"index": index}), OperatorCall(colors, {"index": index}))
 
 
 def _layers(lay: Operator[LayChoice], layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon, /) -> None:

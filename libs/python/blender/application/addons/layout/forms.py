@@ -263,13 +263,25 @@ def properties(
             return (controls[name](path),)
         if definition is None or (target := group_target(definition)) is None:
             return (Property(path, **options),)
-        nested, inner = f"{root.__name__.lower() if isinstance(root, type) else root.key}_{name}", properties(target, controls=controls)
+        nested = f"{root.__name__.lower() if isinstance(root, type) else root.key}_{name}"
         title, context = str(definition.keywords.get("name", name)), str(definition.keywords.get("translation_context", DEFAULT_CONTEXT))
-        folded = partial(Panel, title=title, translation_context=context, items=inner, default_closed=True)
-        if definition.function is bpy.props.PointerProperty:
-            return (folded(key=nested, data=path),)
-        listed = UIList(key=nested, collection=path)
-        return listed, folded(key=f"{nested}_item", data=listed.selected)
+
+        def panels(group: type[bpy.types.PropertyGroup], /) -> tuple[Content, ...]:
+            folded = partial(Panel, title=title, translation_context=context, items=properties(group, controls=controls), default_closed=True)
+            if definition.function is bpy.props.PointerProperty:
+                return (folded(key=nested, data=path),)
+            listed = UIList(key=nested, collection=path)
+            return listed, folded(key=f"{nested}_item", data=listed.selected)
+
+        if isinstance(root, type):
+            return panels(target)
+
+        def built(addon: Addon, /) -> Outcome[tuple[Content, ...]]:
+            """Uses the nested class registered for this attachment, which holds its own property definitions."""
+            group = root.bound(addon).bind(lambda held: present(held.form, name, group_target(property_definitions(held.form)[name])))
+            return group.map(panels)
+
+        return (Layout(build=built, prerequisites=(root,)),)
 
     visible = (name for name, definition in declared.items() if "HIDDEN" not in definition.keywords.get("options", ()))
     return tuple(item for name in names or visible for item in control(name))
