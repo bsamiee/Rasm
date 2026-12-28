@@ -72,9 +72,9 @@ public sealed partial class Stacking {
     }
 }
 
-public readonly union ChartTool(Interaction, Brush, Measurement, ImageMark, Bound<Vector2>);
+public readonly union ChartTool(Interaction, Brush, MeasuredPath, ImageMark, Bound<Vector2>);
 
-public sealed record Measurement(Bound<Seq<Vector2>> Points) {
+public sealed record MeasuredPath(Bound<Seq<Vector2>> Points) {
     public bool Closed { get; init; }
 }
 
