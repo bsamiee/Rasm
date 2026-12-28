@@ -15,7 +15,9 @@ namespace Rasm.Editing.Properties;
 
 [AttributeUsage(AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Parameter)]
 public sealed class UnitAttribute(object unit) : Attribute {
-    public UnitKey Unit { get; } = (Enum)unit;
+    public object Unit { get; } = unit;
+
+    internal UnitKey Key => (Enum)Unit;
 }
 
 [AttributeUsage(AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Parameter)]
@@ -86,7 +88,7 @@ public sealed record StateMember<TOwner, T> : StateMember<TOwner> where TOwner :
             Convert.ToDouble(held.Minimum, CultureInfo.InvariantCulture), Convert.ToDouble(held.Maximum, CultureInfo.InvariantCulture))).Run().ToOption());
         Usual = StateShape.Stated<UsualAttribute>(attributes).Map(static held => (held.Low, held.High));
         Step = StateShape.Stated<StepAttribute>(attributes).Map(static held => held.Size);
-        Unit = StateShape.Stated<UnitAttribute>(attributes).Map(static held => held.Unit);
+        Unit = StateShape.Stated<UnitAttribute>(attributes).Map(static held => held.Key);
         Identifies = StateShape.Stated<KeyAttribute>(attributes).IsSome;
     }
 

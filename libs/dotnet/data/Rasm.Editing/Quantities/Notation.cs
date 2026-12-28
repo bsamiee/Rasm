@@ -81,9 +81,9 @@ public closed record Notation {
            }) with { Subunits = [], Stored = Stored };
 
     public static Notation Storing(UnitKey unit)
-        => Registered(unit).Map(static info => (Info: info, Based: info.UnitKey == info.QuantityInfo.BaseUnitInfo.UnitKey)).Map(held => ((held.Info.QuantityInfo.QuantityType, held.Based) switch {
-            (var quantity, _) when quantity == typeof(Ratio) => Scale.Percent.Notation,
-            (var quantity, true) when quantity == typeof(UnitsNet.Angle) => Scale.Angle.Notation,
+        => Registered(unit).Map(static info => (Info: info, Based: info.UnitKey == info.QuantityInfo.BaseUnitInfo.UnitKey)).Map(held => ((unit.UnitEnumType, held.Based) switch {
+            (var units, _) when units == typeof(RatioUnit) => Scale.Percent.Notation,
+            (var units, true) when units == typeof(AngleUnit) => Scale.Angle.Notation,
             (_, true) when s_spatial.TryGetValue(held.Info.QuantityInfo.BaseDimensions.Length, out UnitInfo? spatial) && spatial == held.Info => new Spatial(held.Info.QuantityInfo.BaseDimensions.Length),
             _ => Of(unit),
         }) with { Stored = held.Based ? None : Some(unit) }).IfNone(static () => new Number());

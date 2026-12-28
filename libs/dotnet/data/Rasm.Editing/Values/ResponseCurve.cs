@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.Editing.Properties;
 using Wacton.Unicolour;
 
@@ -27,16 +28,19 @@ public sealed record CurveSpan(Knot<double> From, Knot<double> To, double Leavin
 [SmartEnum<string>]
 public sealed partial class ResponseBlend {
     private static readonly (Func<double, double> Mixed, Func<double, double> Seen) s_light = (identity, identity);
-    private static readonly (Func<double, double> Mixed, Func<double, double> Seen) s_paint = (Absorbed, Reflected);
 
     public static readonly ResponseBlend Smooth = new("smooth", ColourSpace.RgbLinear, s_light, Curved);
     public static readonly ResponseBlend Linear = new("linear", ColourSpace.RgbLinear, s_light, Straight);
     public static readonly ResponseBlend Step = new("step", ColourSpace.RgbLinear, s_light, static (_, from, to, _) => new CurveSpan(from, to with { Value = from.Value }, 0d, 0d));
-    public static readonly ResponseBlend Pigment = new("pigment", ColourSpace.RgbLinear, s_paint, Straight);
+    public static readonly ResponseBlend Pigment = new("pigment", ColourSpace.RgbLinear, (Absorbed, Reflected), Straight);
     public static readonly ResponseBlend Perceptual = new("perceptual", ColourSpace.Oklab, s_light, Straight);
 
     private readonly ColourSpace _space;
     private readonly (Func<double, double> Mixed, Func<double, double> Seen) _medium;
+
+    [Description("The ways a kind of value runs between points: colors in every way, numbers without a mix of paints, and the rest in steps")]
+    public static Seq<ResponseBlend> Of<T>() where T : notnull
+        => typeof(T) == typeof(Unicolour) ? toSeq(Items) : Numbers<T>.Derived.IsSome ? [Smooth, Linear, Step] : [Step];
 
     [UseDelegateFromConstructor]
     internal partial CurveSpan Span(Knot<double> before, Knot<double> from, Knot<double> to, Knot<double> after);
@@ -76,7 +80,7 @@ public sealed partial class ResponseBlend {
     // --- [PIGMENTS]
 
     private static double Absorbed(double reflectance) {
-        double seen = double.Clamp(double.Min(reflectance, 1d / double.Max(reflectance, double.Epsilon)), 1e-3d, 1d);
+        double seen = double.Clamp(reflectance switch { > 1d => 1d / reflectance, _ => reflectance }, 1e-3d, 1d);
         return double.CopySign((1d - seen) * (1d - seen) / (2d * seen), 1d - reflectance);
     }
 

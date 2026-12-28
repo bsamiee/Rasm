@@ -35,7 +35,7 @@ internal sealed record Choices<T>(Bound Owner, Seq<(Key Key, T Item)> Rows, Func
     internal Option<Func<Option<T>, IO<Unit>>> Hovered { get; init; }
 
     internal static Choices<T> Of(Bound owner, Seq<T> offered, Func<T, Item<T>> face, CultureInfo culture, Option<Func<T, Key>> identity = default) {
-        Option<Func<T, Key>> identify = identity || Item<T>.Identifier;
+        Option<Func<T, Key>> identify = identity || Item.Identifier<T>();
         return new(owner, toSeq(offered.Distinct().Map((item, index) => (Key: identify.Map(id => id(item)).IfNone(() => item switch {
             Key key => key,
             string name => new Key.Named(name),
@@ -232,7 +232,7 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
     // --- [TOKENS]
 
     private View Tokens(Bound<Seq<T>> value, CultureInfo culture) {
-        Func<T, Key> identify = (Identity || Item<T>.Identifier).IfNone(static () => static item => Item.KeyOf(item));
+        Func<T, Key> identify = (Identity || Item.Identifier<T>()).IfNone(static () => static item => Item.KeyOf(item));
         Seq<(Key Key, T Item)> Counted(Seq<T> held) => held.Fold((Counts: HashMap<Key, uint>(), Tokens: Seq<(Key, T)>()), (state, item) => {
             Key identity = identify(item);
             uint count = state.Counts.Find(identity).IfNone(0u);

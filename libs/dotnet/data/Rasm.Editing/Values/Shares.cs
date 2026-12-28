@@ -6,7 +6,11 @@ namespace Rasm.Editing.Values;
 
 public sealed record Share(double Weight, double Part) {
     public bool Held { get; init; }
-    internal double Proportion { get; init; } = Weight;
+
+    [Description("Weight it had before it was pushed to nothing, which it returns in")]
+    internal double Remembered { get; init; }
+
+    internal double Proportion => Weight > 0d ? Weight : Remembered;
 }
 
 public sealed record Shares : IInterpolated<Shares> {
@@ -86,11 +90,11 @@ public sealed record Shares : IInterpolated<Shares> {
 
         Share Given(Share row) {
             double weight = left * (weights > 0d ? row.Weight / weights : proportions > 0d ? row.Proportion / proportions : 1d / giving.Count);
-            return Weighed(row, weight) with { Proportion = weight > 0d ? weight : row.Weight > 0d ? row.Weight : row.Proportion };
+            return Weighed(row, weight) with { Remembered = weight > 0d ? 0d : row.Proportion };
         }
     }
 
-    private Share Weighed(Share row, double weight) => row with { Weight = weight, Part = weight / _total, Proportion = weight };
+    private Share Weighed(Share row, double weight) => row with { Weight = weight, Part = weight / _total, Remembered = 0d };
 
     private double Left(Seq<double> taken) => _total - taken.Sum(identity) is var left && left > _total * 1e-12d ? left : 0d;
 

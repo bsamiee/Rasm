@@ -68,7 +68,7 @@ public sealed record DriverField<T>(Bound<Driven<T>> Value) : View.Component whe
             AlongName = driver.Name,
             UpName = Value.Name,
             Distribution = valued ? driver.Distribution : None,
-            Blends = Response<T>.Blends,
+            Blends = ResponseBlend.Of<T>(),
             Tools = tools,
             Chosen = Chosen,
         }).IfNone(() => new ResponseTrack<T>(Value.Response, along) { Editor = Editor, Tools = tools, Chosen = Chosen });
@@ -88,9 +88,9 @@ public sealed record ResponseTrack<T>(Bound<Response<T>> Value, Scale Along) : V
             Chosen = Chosen,
             Face = (key, _) => Stopped(held, key, along, format),
         }.Drawn(PlotPlane.Track.Unit(PhysicalAxis.Horizontal), Painted(held, along))).IfNone(Bound.Blank).Grown();
-        Seq<View> tools = Value.Settable && Response<T>.Blends.Count > 1
+        Seq<View> tools = Value.Settable && ResponseBlend.Of<T>().Count > 1
             ? Seq<View>(new ChoiceField<ResponseBlend>(Value.Focused(static held => Some(held.Blend), static (held, blend) => held with { Blend = blend },
-                new Domain<ResponseBlend>.Offered(Response<T>.Blends)) with {
+                new Domain<ResponseBlend>.Offered(ResponseBlend.Of<T>())) with {
                 Key = new Key.Named(nameof(Response<T>.Blend)).Under(Value.Key),
                 Name = Readout.Words.Write(format.Culture, "Curve.Blend"),
             }) { Kind = ControlKind.Menu }) + Tools

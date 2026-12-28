@@ -164,7 +164,7 @@ public closed record Domain<T> where T : notnull {
                 (StateShape.Value { Notation.IsSome: true }, IFormattable measured) => format.Culture.Figure(measured),
                 (StateShape.Value or StateShape.Choice, IFormattable text) => text.ToString(format: null, format.Culture),
                 (StateShape.Value { Key.IsSome: true }, _) => string.Create(format.Culture, $"{value}"),
-                _ => Option<string>.None,
+                (StateShape.Value or StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Mapping, _) => Option<string>.None,
             };
     }
 

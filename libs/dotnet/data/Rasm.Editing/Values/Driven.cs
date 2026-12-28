@@ -15,14 +15,8 @@ public sealed partial class ResponseMeasure {
 }
 
 public sealed record Response<T>(params Seq<Knot<T>> Knots) : IInterpolated<Response<T>> where T : notnull {
-    public static Seq<ResponseBlend> Blends { get; } = typeof(T) == typeof(Unicolour) ? toSeq(ResponseBlend.Items)
-        : Numbers<T>.Derived.IsSome ? [ResponseBlend.Smooth, ResponseBlend.Linear, ResponseBlend.Step]
-        : [ResponseBlend.Step];
-
-    public static Response<T> Through { get; } = new();
-
     public Seq<Knot<T>> Knots { get; init => field = Placed(value); } = Placed(Knots);
-    public ResponseBlend Blend { get; init; } = Blends[0];
+    public ResponseBlend Blend { get; init; } = ResponseBlend.Of<T>()[0];
     public ResponseMeasure Measure { get; init; } = ResponseMeasure.Value;
 
     private static Seq<Knot<T>> Placed(Seq<Knot<T>> knots)
@@ -117,7 +111,7 @@ public sealed record Driven<T>(T Value) : IDriven where T : notnull {
     public Driven<T> Hold(Option<T> value = default) => this with { Value = value.IfNone(Value), Follows = false };
 
     public Driven<T> Follow(Key driver, Option<Response<T>> response = default) {
-        Response<T> next = (response || Followed.Find(held => held.Driver == driver).Map(static held => held.Response)).IfNone(Response<T>.Through);
+        Response<T> next = (response || Followed.Find(held => held.Driver == driver).Map(static held => held.Response)).IfNone(static () => new Response<T>());
         return this with {
             Followed = new Following<T>(driver, next).Cons(Followed.Filter(held => held.Driver != driver || held.Response.Measure != next.Measure)).Strict(),
             Follows = true,
