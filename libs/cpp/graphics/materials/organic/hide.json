@@ -1,11 +1,20 @@
 {
-    "material_constituent": { "crust": { "color": [0.42, 0.27, 0.16], "free_path": [0.0006, 0.0003, 0.00015], "roughness": 0.45, "ior": 1.5 } },
+    "material_constituent": {
+        "crust": { "source": "Color between crusts of chestnut and of valonea, JALCA 103:345, 2008, cattle butt. Roughness and free path estimated", "color": [0.42, 0.27, 0.16], "free_path": [0.0006, 0.0003, 0.00015], "roughness": 0.45, "ior": 1.5 },
+        "tara_crust": { "source": "Fresh crust tanned with tara, JALCA 103:345, 2008, cattle butt", "base": "crust", "color": [0.669, 0.529, 0.39] },
+        "mimosa_crust": { "source": "Fresh crust tanned with mimosa, JALCA 103:345, 2008, cattle butt", "base": "crust", "color": [0.589, 0.396, 0.282] },
+        "quebracho_crust": { "source": "Fresh crust tanned with quebracho, JALCA 103:345, 2008, cattle butt", "base": "crust", "color": [0.62, 0.336, 0.199] },
+        "chestnut_crust": { "source": "Fresh crust tanned with chestnut, JALCA 103:345, 2008, cattle butt", "base": "crust", "color": [0.539, 0.369, 0.217] },
+        "gambier_crust": { "source": "Fresh crust tanned with gambier, JALCA 103:345, 2008, cattle butt", "base": "crust", "color": [0.482, 0.261, 0.114] },
+        "valonea_crust": { "source": "Fresh crust tanned with valonea, JALCA 103:345, 2008, cattle butt", "base": "crust", "color": [0.352, 0.222, 0.102] }
+    },
     "material_strands": {
         "scars": { "length": 0.05, "length_spread": 1.0, "width": 0.0011, "width_spread": 0.8, "depth": 5e-5, "depth_spread": 0.7, "curvature_spread": 14.0, "orientation_spread": 3.0, "density": 0.012, "density_spread": 1.0, "taper": 0.7, "seed": 8 },
         "corium": { "length": 0.0012, "length_spread": 1.0, "width": 5.7e-5, "width_spread": 1.5, "depth": 2.5e-5, "depth_spread": 0.6, "curvature_spread": 900.0, "orientation_spread": 3.1416, "density": 1.2, "density_spread": 0.8, "taper": 0.6, "seed": 31 }
     },
     "material_grain_pattern": {
         "calf": {
+            "source": "Depth within the relief of nine tanned cattle hides, PMC11950221. Cells and the angle their nets cross at authored",
             "rows": { "pitch": [0.0009, 0.0008], "stagger": 0.5, "irregularity": 0.6 },
             "joined": [3.0, 1.0],
             "crossing": 1.0,
@@ -25,6 +34,7 @@
             "seed": 2
         },
         "pebble": {
+            "source": "Depth kept within a grain layer of 323 um. It, the cells and the angle their nets cross at authored",
             "base": "calf",
             "rows": { "pitch": [0.0046, 0.0038], "irregularity": 0.65 },
             "joined": [1.0, 1.0],
@@ -59,6 +69,22 @@
             "strain": 0.2,
             "regions": { "belly": 0.7, "neck": 0.4 },
             "seed": 3
+        },
+        "pulled": {
+            "source": "Creases of Poly Haven brown_leather, CC0 and 0.4 m wide, by the height its normals give, within a third: 2.6 mm apart, 1 mm wide at half their depth of 160 um, a twentieth past 303, in two families 14 degrees to either side of the pull",
+            "base": "calf",
+            "rows": { "pitch": [0.0026, 0.0026] },
+            "joined": [6.0, 1.0],
+            "turn": -0.2443,
+            "crossing": 0.4887,
+            "width": 0.4,
+            "steepness": 0.32,
+            "spread": 0.42,
+            "ratio": 0.9,
+            "persistence": 1.0,
+            "strain": 0.5,
+            "regions": { "belly": 0.0, "neck": 0.0 },
+            "seed": 10
         },
         "boarded": { "source": "Rolled under a cork board along the spine, then across it", "base": "calf", "rows": { "pitch": [0.0012, 0.0012], "stagger": 0.0, "irregularity": 0.35 }, "joined": [1.0, 1.0], "crossing": 0.0, "steepness": 0.3, "strain": 0.4, "seed": 9 },
         "pigskin": { "base": "calf", "rows": { "pitch": [0.0036, 0.0032], "irregularity": 0.4 }, "joined": [1.0, 1.0], "crossing": 0.0, "steepness": 0.14, "spread": 0.3, "sets": 3, "ratio": 0.4, "persistence": 0.8, "patching": 0.3, "regions": { "neck": 0.4 }, "seed": 5 },
@@ -108,7 +134,9 @@
             "thinning": 0.5,
             "source": "Open mouths of goat crust, 936 coarse and 1248 fine per cm2 at 2.16 times as long as wide, neighbors 36 um apart, JALCA 111:308, 2016. Depth over width taken from cattle, rows of 3 authored"
         },
-        "goat_fine": { "base": "goat_coarse", "members": 4, "spacing": 3.6e-5, "radius": 9.4e-6, "source": "Same" },
+        "goat_fine": { "base": "goat_coarse", "members": 4, "spacing": 3.6e-5, "lag": 0.00015, "radius": 9.4e-6, "source": "Same, their distance behind the coarse ones authored" },
+        "sheep": { "base": "cattle", "groups": { "pitch": [0.00056, 0.00049] }, "radius": 8.9e-6, "radius_spread": 0.2, "slant": 1.01, "source": "Open mouths of hair sheep crust, 1099 per cm2 at 524 um2 and 2.01 times as long as wide, JALCA 111:308, 2016. Depth over width taken from cattle" },
+        "buffalo": { "base": "cattle", "groups": { "pitch": [0.0006, 0.00055] }, "members": 1, "radius": 2.2e-5, "radius_spread": 0.25, "slant": 1.32, "source": "Open mouths of buffalo crust, 304 per cm2 at 3773 um2 and 2.32 times as long as wide, JALCA 111:308, 2016. Depth over width taken from cattle" },
         "pig": {
             "groups": { "pitch": [0.0036, 0.0032], "stagger": 0.5, "irregularity": 0.4 },
             "members": 3,
@@ -173,7 +201,7 @@
             "corium": "cattle",
             "anatomy": "shoulder",
             "grain": "shoulder",
-            "folds": { "base": "neck_wrinkles", "regions": { "belly": -1.0, "neck": 1.6 } },
+            "folds": { "base": "neck_wrinkles", "steepness": 0.03, "regions": { "belly": -1.0, "neck": 3.9 } },
             "veins": { "base": "vessels", "regions": { "belly": 1.0, "neck": 0.6 } },
             "follicles": [{ "name": "cattle", "base": "cattle" }],
             "scars": { "density": 0.03 },
@@ -195,8 +223,10 @@
             "seed": 3,
             "plating": 0.3
         },
+        "belly": { "synonyms": ["belly leather", "pulled grain leather"], "source": "Creases as measured, the rest that of cow", "base": "cow", "anatomy": "belly", "grain": "pulled", "seed": 14 },
+        "buffalo": { "synonyms": ["water buffalo"], "source": "Mouths of hairs as measured, the rest that of cow", "base": "cow", "follicles": [{ "name": "buffalo", "base": "buffalo" }], "seed": 13 },
         "pig": { "synonyms": ["pigskin"], "body": "crust", "corium": "calf", "anatomy": "side", "grain": "pigskin", "follicles": [{ "name": "pig", "base": "pig" }], "uptake": 0.6, "matting": 0.5, "diffuse_roughness": 0.4, "seed": 4 },
-        "lamb": { "synonyms": ["nappa", "sheepskin"], "body": "crust", "corium": "calf", "anatomy": { "base": "side", "stretch": 0.25 }, "grain": "lambskin", "folds": "folded", "uptake": 0.5, "matting": 0.3, "diffuse_roughness": 0.4, "seed": 5, "plating": 0.6 },
+        "lamb": { "synonyms": ["nappa", "sheepskin"], "body": "crust", "corium": "calf", "anatomy": { "base": "side", "stretch": 0.25 }, "grain": "lambskin", "folds": "folded", "follicles": [{ "name": "sheep", "base": "sheep" }], "uptake": 0.5, "matting": 0.3, "diffuse_roughness": 0.4, "seed": 5, "plating": 0.6 },
         "crushed_lamb": { "base": "lamb", "folds": { "base": "crushed", "lines": { "rounding": 0.07 } }, "seed": 9 },
         "ostrich": {
             "synonyms": ["quill leather"],
@@ -258,5 +288,21 @@
     },
     "material_film": { "pigment": { "thickness": 3.1e-5, "leveling": 0.0001, "cling": 0.35, "roughness": 0.45, "ior": 1.5 }, "patent": { "thickness": 0.00012, "leveling": 0.006, "cling": 0.5, "roughness": 0.05, "ior": 1.5 } },
     "material_pigmentation": { "ivory_black": { "colorants": [{ "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.2 }] } },
+    "material_fading": {
+        "sun_tanned": {
+            "synonyms": ["suntanned leather", "patina of vegetable tanning"],
+            "source": "Crust of mimosa after 24 h of xenon light at 42 W/m2, nearly all of it in the first half, JALCA 103:345, 2008. Class and place estimated",
+            "undyed": [0.381, 0.156, 0.074],
+            "years": 0.5,
+            "brightness": 0.17,
+            "filtered": 0.5,
+            "lightfastness": [1.0, 1.0, 1.0],
+            "sun": 0.4,
+            "lean": 0.9,
+            "unevenness": 0.1,
+            "reach": 0.3,
+            "seed": 7
+        }
+    },
     "material_stain": { "rained": { "color": [0.36, 0.2, 0.1], "spacing": 0.12, "size": 0.03, "strength": 0.08, "tide": 0.6, "rim": 0.0012, "raggedness": 0.3, "seed": 4 } }
 }
