@@ -63,7 +63,7 @@ public closed record ObjectEvent(uint DocumentSerial) {
             static raised => Some(new UserDataTransformed(raised.DocumentSerial, raised.Revision))),
         EventRow.Of<ObjectEvent, RaisedEvent.OfObject, CustomRenderMeshesChanged>(rhino_event_flags.custom_render_meshes_changed,
             static raised => Some(new CustomRenderMeshesChanged(
-                raised.DocumentSerial, Conversions.Present(raised.Revision.RuntimeSerialNumber is not 0u, raised.Revision), (RenderMeshChange)raised.RenderMeshes))),
+                raised.DocumentSerial, Conversions.Present(raised.Revision.RuntimeSerialNumber is not 0u, raised.Revision), raised.RenderMeshes))),
         EventRow.Of<ObjectEvent, RaisedEvent.OfObject, TextureMappingChanged>(rhino_event_flags.object_texture_mapping_changed,
             static raised => Some(new TextureMappingChanged(raised.DocumentSerial, raised.Revision))),
         EventRow.Of<ObjectEvent, RaisedEvent.OfObject, DecalChanged>(rhino_event_flags.decal_changed,

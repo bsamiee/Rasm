@@ -24,12 +24,12 @@ public closed record RaisedEvent(uint DocumentSerial) {
     public sealed record Bare(uint DocumentSerial) : RaisedEvent(DocumentSerial);
 
     public sealed record OfObject(
-        uint DocumentSerial, ObjectRevision Revision, ObjectRevision Previous, uint MeshType, rhino_render_mesh_change RenderMeshes, uint Decal, uint PreviousDecal)
+        uint DocumentSerial, ObjectRevision Revision, ObjectRevision Previous, uint MeshType, RenderMeshChange RenderMeshes, uint Decal, uint PreviousDecal)
         : RaisedEvent(DocumentSerial);
 
     public sealed record OfSelection(uint DocumentSerial, Seq<ObjectRevision> Selected, Seq<ObjectRevision> Deselected, int Cleared) : RaisedEvent(DocumentSerial);
 
-    public sealed record OfAlias(uint DocumentSerial, rhino_alias_change Change, int Index, Option<CommandAlias> Previous) : RaisedEvent(DocumentSerial);
+    public sealed record OfAlias(uint DocumentSerial, AliasChange Change, int Index, Option<CommandAlias> Previous) : RaisedEvent(DocumentSerial);
 
     public sealed record OfDocument(uint DocumentSerial, uint PreviousSerial, rhino_rendering_info Setting, bool Merge) : RaisedEvent(DocumentSerial) {
         public Option<RhinoDoc> Previous => Opened(PreviousSerial);
@@ -41,7 +41,7 @@ public closed record RaisedEvent(uint DocumentSerial) {
 
     public sealed record OfContents(uint DocumentSerial, Guid Editor, Seq<Guid> Contents, Seq<Guid> Editable, Seq<Guid> ExcludedEngines, bool NameLoaded) : RaisedEvent(DocumentSerial);
 
-    public sealed record OfRendering(uint DocumentSerial, Guid Session, Guid Clone, bool Succeeded, bool Busy) : RaisedEvent(DocumentSerial);
+    public sealed record OfRendering(uint DocumentSerial, Guid Session, Guid Copy, bool Succeeded, bool Busy) : RaisedEvent(DocumentSerial);
 
     public sealed record OfToolbar(uint DocumentSerial, Guid File, Guid Macro) : RaisedEvent(DocumentSerial);
 
@@ -58,12 +58,12 @@ public closed record RaisedEvent(uint DocumentSerial) {
             rhino_event_data_kind.none or rhino_event_data_kind.layer_deletion => new Bare(document),
             rhino_event_data_kind.@object => new OfObject(
                 document, Revision(data->@object.@object), Revision(data->@object.previous),
-                data->@object.mesh_type, data->@object.render_meshes, data->@object.decal, data->@object.previous_decal),
+                data->@object.mesh_type, (RenderMeshChange)data->@object.render_meshes, data->@object.decal, data->@object.previous_decal),
             rhino_event_data_kind.selection => new OfSelection(
                 document, Rows(data->selection.selected, data->selection.selected_count).Map(Revision).Strict(),
                 Rows(data->selection.deselected, data->selection.deselected_count).Map(Revision).Strict(), data->selection.cleared),
             rhino_event_data_kind.alias => new OfAlias(
-                document, data->alias.change, data->alias.index, data->alias.previous_alias.count is 0 ? None
+                document, (AliasChange)data->alias.change, data->alias.index, data->alias.previous_alias.count is 0 ? None
                     : Some(new CommandAlias(Native.Text(data->alias.previous_alias), Native.Text(data->alias.previous_macro), data->alias.previous_instant))),
             rhino_event_data_kind.document => new OfDocument(document, data->document.previous, data->document.setting, data->document.merge),
             rhino_event_data_kind.content => new OfContent(
