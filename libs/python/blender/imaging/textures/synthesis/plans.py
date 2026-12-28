@@ -47,7 +47,7 @@ class _Cells(msgspec.Struct, frozen=True, eq=False):
 
     @classmethod
     def of(cls, owners: NDArray[numpy.int32], extent: tuple[int, int], side: int, /) -> Self:
-        """Divides a target into cells of about `side` texels, 2 at least, so the parts around a texel at a seam hold the patch beyond it."""
+        """Divides a target into cells of about `side` texels, 3 at least, so the parts around a texel at a seam hold the patch beyond it."""
         grid = max(1, extent[0] // side), max(1, extent[1] // side)
 
         def parted(band: "slice[int, int, None]", /) -> NDArray[numpy.int64]:
@@ -179,7 +179,7 @@ class _Reading(msgspec.Struct, frozen=True, eq=False):
                 return read
             earlier = read.ok, mask
         ends = numpy.cumsum((0, *(channels[name].lanes for name in named))).tolist()
-        cells = _Cells.of(plan.owners, plan.extent, max(2, round(plan.reach / plan.pitch / 8.0), max(plan.extent) // 256))
+        cells = _Cells.of(plan.owners, plan.extent, max(3, round(plan.reach / plan.pitch / 8.0), max(plan.extent) // 256))
         work = Patchwork(scans.ok, plan.placements, plan.pitch, plan.period)
         reading = cls(plan, work, dict(zip(named, map(slice, ends, ends[1:]), strict=False)), cells, {}, earlier)
         toned = [name for name in named if channels[name].transform in {Transform.HEIGHT, Transform.NONE} and name != COVERAGE and plan.reach > 0.0 and len(cells.keys)]
