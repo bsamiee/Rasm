@@ -24,7 +24,7 @@ public sealed record PlotChannel(Key Id, PhysicalAxis Along) {
     public bool Compatible(PlotChannel other)
         => Id == other.Id && Along == other.Along && Axis.SameUnit(Unit, other.Unit);
 
-    internal bool Compatible(PlotPlane plane, Option<PlotChannel> target)
+    public bool Compatible(PlotPlane plane, Option<PlotChannel> target)
         => plane.Dimension(Along).Exists(axis => target.Match(
             Some: Compatible,
             None: () => Unit.IsNone || Axis.SameUnit(Unit, axis.Unit)));
@@ -204,11 +204,11 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
             Polar { Angle: var angle, Radius: var radius } => along.Map(horizontal: Some(angle), vertical: radius),
         };
 
-    internal Axis Ruler(PhysicalAxis along) => Dimension(along).IfNone(Cartesian.Unit.X);
+    public Axis Ruler(PhysicalAxis along) => Dimension(along).IfNone(Cartesian.Unit.X);
 
     internal float Fraction(PhysicalAxis along, float value) => Ruler(along).Fraction(value);
 
-    internal float Value(PhysicalAxis along, float fraction) => Ruler(along).Value(fraction);
+    public float Value(PhysicalAxis along, float fraction) => Ruler(along).Value(fraction);
 
     internal bool Contains(PhysicalAxis along, Option<AxisRange> band, float value) {
         Axis axis = Ruler(along);
@@ -324,7 +324,7 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
         return values;
     }
 
-    internal Seq<Vector2> Valued(Vector2[] fractions) {
+    public Seq<Vector2> Valued(Vector2[] fractions) {
         Valued(fractions.AsSpan());
         return toSeq(fractions);
     }

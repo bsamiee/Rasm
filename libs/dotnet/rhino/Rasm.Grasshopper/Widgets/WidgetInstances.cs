@@ -299,8 +299,7 @@ internal sealed class WidgetInstances<TState>(
             .IfNone(unitIO);
 
     private IO<HashMap<Key, WidgetPresentation>> Positioned(Option<Presentation> prior, Presentation next)
-        => from model in IO.lift(() => next.Model.Bind(serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))
-               .Filter(static doc => !doc.IsClosing)))
+        => from model in IO.lift(() => next.Model.Bind(RhinoDoc.Live))
            let rows = model.IsSome ? next.Visible : HashMap<Key, Row>()
            from removed in Calls.Each(toSeq(_shown.Value.AsIterable()).Filter(pair => prior.IsNone
                    || !rows.Find(pair.Key).Exists(row => ReferenceEquals(row.Solve, pair.Value.Value.Solve)))

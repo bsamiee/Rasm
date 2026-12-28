@@ -346,11 +346,7 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
     }
 
     private IO<Unit> Applied(Seq<Seq<Key>> paths, Edit<T> edit)
-        => Items.Edited(new Edit<Seq<T>>(edit.Phase, items => Rewritten(items, paths, item => edit.Change(item).Map(Some))) {
-            Border = edit.Border.Map<Func<Seq<T>, Fin<Seq<T>>>>(border => items => Rewritten(items, paths, item => border(item).Map(Some))),
-            Fields = edit.Fields,
-            Selection = edit.Selection,
-        });
+        => Items.Edited(edit.Lifted<Seq<T>>((items, change) => Rewritten(items, paths, item => change(item).Map(Some))));
 
     private bool Opened(Key key)
         => Open.Bind(static open => open.Value).Map(open => open.Contains(key)).IfNone(() => Layout.Exists(layout => layout.Unfolded.Contains(Unfolding(key))));

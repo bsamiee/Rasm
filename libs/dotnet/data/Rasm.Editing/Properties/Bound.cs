@@ -67,7 +67,7 @@ public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T
         init => (field, Staging) = (value, None);
     } = Edited;
 
-    public Option<Func<Edit<T>, StagedEdit>> Staging { get; init; }
+    internal Option<Func<Edit<T>, StagedEdit>> Staging { get; init; }
     public Domain<T> Domain { get; init; } = new Domain<T>.Any();
     public Option<T> Default { get; init; }
     internal Seq<Option<T>> Observed { get; init; }
@@ -118,6 +118,16 @@ public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T
             Default = Default.Bind(read),
             Observed = mixed ? observed : [],
             Restored = restored,
+        };
+    }
+
+    public Bound<TOther> Mapped<TOther>(Func<T, TOther> read, Func<TOther, Fin<T>> write, Option<Domain<TOther>> domain = default) where TOther : notnull {
+        Edit<T> Lifted(Edit<TOther> edit)
+            => edit.In<T>(current => Some(read(current)), (_, next) => write(next)) with { Value = edit.Value.Bind(value => write(value).ToOption()), Replaces = edit.Replaces };
+
+        return Focused(value => Some(read(value)), (_, next) => write(next), domain, Restored) with {
+            Edited = edit => Edited(Lifted(edit)),
+            Staging = Staging.Map<Func<Edit<TOther>, StagedEdit>>(stage => edit => stage(Lifted(edit))),
         };
     }
 

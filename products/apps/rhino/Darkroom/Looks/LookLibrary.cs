@@ -207,8 +207,7 @@ internal sealed record LookLibrary {
            select unit;
 
     private static IO<Unit> Opened(RhinoDoc doc)
-        => IO.lift(() => Fault.Unless(!doc.IsClosing && RhinoDoc.FromRuntimeSerialNumber(doc.RuntimeSerialNumber) is not null,
-            RhinoReason.Unavailable, doc.RuntimeSerialNumber)).OnMainThread;
+        => IO.lift(() => Fault.Unless(doc.IsLive, RhinoReason.Unavailable, doc.RuntimeSerialNumber)).OnMainThread;
 
     private static IO<(Look Look, Seq<string> Findings)> Available(RhinoDoc doc, Look.Stack look)
         => from readable in IO.lift(look.Readable)

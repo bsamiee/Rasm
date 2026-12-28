@@ -274,7 +274,7 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
     private IO<Unit> Documented(Option<RhinoDoc> doc, string said, Guid id, Option<PresetOrigin<T>> before, Option<Placed> after) {
         Seq<PresetLocation<T>.Document> places = Documents(before.Map(static origin => origin.Location).ToSeq() + after.Map(static next => next.At).ToSeq());
         return places.IsEmpty ? unitIO : (
-            from open in IO.lift(() => doc.Filter(static held => !held.IsClosing && RhinoDoc.FromRuntimeSerialNumber(held.RuntimeSerialNumber) is not null)
+            from open in IO.lift(() => doc.Filter(static held => held.IsLive)
                 .ToFin(Fault.Of(RhinoReason.Unavailable, name)))
             from committed in Commits.Commit(open, said, places.IterM(place => Rewritten(place.Storage.Open(open), id,
                     before.Filter(origin => origin.Location == place).Bind(static origin => origin.Record),

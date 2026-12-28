@@ -22,8 +22,8 @@ public sealed record Edit<T>(EditPhase Phase, Func<T, Fin<T>> Change) where T : 
     } = Change;
 
     public Option<T> Value { get; init; }
-    public bool Replaces { get; init; }
-    public Option<Func<T, Fin<T>>> Border { get; init; }
+    internal bool Replaces { get; init; }
+    internal Option<Func<T, Fin<T>>> Border { get; init; }
     internal Option<HashSet<Key>> Selection { get; init; }
     public HashSet<Key> Fields { get; init; }
 
@@ -31,16 +31,15 @@ public sealed record Edit<T>(EditPhase Phase, Func<T, Fin<T>> Change) where T : 
 
     private Fin<T> Input(Option<T> current) => (current || Value).ToFin(Fault.Of(EditingReason.Missing, typeof(T)));
 
-    public Edit<TOuter> In<TOuter>(Func<TOuter, Option<T>> read, Func<TOuter, T, Fin<TOuter>> write) where TOuter : notnull {
-        Func<TOuter, Fin<TOuter>> Lift(Func<T, Fin<T>> change)
-            => outer => Input(read(outer)).Bind(change).Bind(next => write(outer, next));
+    public Edit<TOuter> In<TOuter>(Func<TOuter, Option<T>> read, Func<TOuter, T, Fin<TOuter>> write) where TOuter : notnull
+        => Lifted<TOuter>((outer, change) => Input(read(outer)).Bind(change).Bind(next => write(outer, next)));
 
-        return new(Phase, Lift(Change)) {
+    public Edit<TOuter> Lifted<TOuter>(Func<TOuter, Func<T, Fin<T>>, Fin<TOuter>> rewrite) where TOuter : notnull
+        => new(Phase, outer => rewrite(outer, Change)) {
             Selection = Selection,
             Fields = Fields,
-            Border = Border.Map(Lift),
+            Border = Border.Map<Func<TOuter, Fin<TOuter>>>(border => outer => rewrite(outer, border)),
         };
-    }
 }
 
 public abstract class StagedEdit {
@@ -61,8 +60,9 @@ public sealed record Snapshot<T>(Seq<T> Targets, Func<Property<T>, Edit<T>, IO<U
         init => (field, Staging) = (value, None);
     } = Edited;
 
-    public Option<Func<Property<T>, Edit<T>, StagedEdit>> Staging { get; init; }
-    public Option<Seq<T>> Committed { get; init; }
+    internal Option<Func<Property<T>, Edit<T>, StagedEdit>> Staging { get; init; }
+    internal Option<Seq<T>> Undrafted { get; init; }
+    public Seq<T> Committed => Undrafted.IfNone(Targets);
     public Option<HashSet<Key>> Selection {
         get;
         init => (field, Staging) = (value, field == value ? Staging : None);
@@ -82,7 +82,7 @@ public sealed record Snapshot<T>(Seq<T> Targets, Func<Property<T>, Edit<T>, IO<U
 
         return new(Targets.Choose(read), Lift(Edited)) {
             Default = Default.Bind(read),
-            Committed = Committed.Map(targets => targets.Choose(read)),
+            Undrafted = Undrafted.Map(targets => targets.Choose(read)),
             Selection = Selection,
             Staging = Staging.Map(Lift),
             Refused = Refused,

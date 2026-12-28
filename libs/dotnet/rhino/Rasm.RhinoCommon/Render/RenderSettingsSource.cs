@@ -68,6 +68,9 @@ public closed record RenderSettingsSource {
             Detached { Settings: var settings } => read(settings),
         };
 
+    public static IO<T> Read<TPart, T>(RenderSettingsSource source, Func<RenderSettings, TPart> part, Func<TPart, Fin<T>> read) where TPart : class, IDisposable
+        => Read(source, settings => use(() => part(settings)).Bind(held => IO.lift(() => read(held))).Bracket());
+
     public static IO<RenderSettings> Snapshot(RhinoDoc doc) => Read(doc, Copied);
 
     private static IO<RenderSettings> Copied(RenderSettings settings) => Scopes.Transfer(settings.Duplicate, copy => EffectList.OrderedLike(copy, settings).Map(copy));

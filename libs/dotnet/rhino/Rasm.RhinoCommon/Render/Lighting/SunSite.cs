@@ -8,7 +8,6 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
-using Rhino;
 using Rhino.Render;
 using UnitsNet;
 
@@ -81,8 +80,6 @@ public sealed record SunSite {
            from site in Validated(place, Angle.FromDegrees(Quantities.Exact(sun.North)), standard, Conversions.Present(sun.DaylightSavingOn, NodaTime.Duration.FromMinutes(sun.DaylightSavingMinutes)))
            select site;
 
-    public static IO<SunSite> Of(RhinoDoc doc) => RenderSettingsSource.Read(doc, static settings => use(() => settings.Sun).Bind(static sun => IO.lift(Read(sun))).Bracket());
-
     public static Fin<SunSite> Placed(GeoCoordinate place, Angle north, ZonedDateTime moment) {
         NodaTime.TimeZones.ZoneInterval interval = moment.GetZoneInterval();
         return interval.Savings > Offset.Zero
@@ -96,7 +93,7 @@ public sealed record SunSite {
            from site in IO.lift(GeoCoordinate.From(located.Latitude, located.Longitude).Bind(place => Placed(place, north, moment.InZoneLeniently(zone))))
            select site;
 
-    // --- [DOCUMENTS]
+    // --- [SUN]
 
     public static LocalDateTime Moment(Sun sun) => LocalDateTime.FromDateTime(sun.GetDateTime(DateTimeKind.Local)).With(TimeAdjusters.TruncateToSecond);
 
@@ -118,12 +115,8 @@ public sealed record SunSite {
 
     public static Step<Sun> At(LocalDateTime local) => Step.Then<Sun>(sun => IO.lift(() => Read(sun)).Bind(site => site.Dated(local).Run(sun)));
 
-    public static Step<RenderSettings> Lighting(LocalDateTime local, params Seq<Step<Sun>> site)
-        => RenderSettingsSource.Part(static settings => settings.Sun,
-            [.. site, At(local), Step.Set<Sun, bool>(static sun => sun.Enabled, static (sun, on) => sun.Enabled = on, value: true)]);
-
-    public static IO<LocalDateTime> MomentOf(RhinoDoc doc)
-        => RenderSettingsSource.Read(doc, static settings => use(() => settings.Sun).Bind(static sun => IO.lift(() => Moment(sun))).Bracket());
+    public static Seq<Step<Sun>> Shining(LocalDateTime local, params Seq<Step<Sun>> site)
+        => [.. site, At(local), Step.Set<Sun, bool>(static sun => sun.Enabled, static (sun, on) => sun.Enabled = on, value: true)];
 
     public IO<LocalDateTime> Now(TimeProvider clock) => IO.lift(() => clock.GetCurrentInstant().WithOffset(Wall).LocalDateTime.With(TimeAdjusters.TruncateToSecond));
 

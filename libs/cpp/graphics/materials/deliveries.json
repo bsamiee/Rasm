@@ -7,41 +7,51 @@
             "properties": {
                 "base": [{ "as": "base_color", "fidelity": "kept" }],
                 "conductor": [{ "as": "base_color", "fidelity": "kept" }],
-                "metalness": [{ "as": "base_metalness", "fidelity": "kept" }],
+                "base_metalness": [{ "as": "base_metalness", "fidelity": "kept" }],
                 "conductor_weight": [{ "as": "specular_weight", "fidelity": "kept" }],
                 "edge_tint": [{ "as": "specular_color", "fidelity": "kept" }],
-                "diffuse_roughness": [{ "as": "base_diffuse_roughness", "fidelity": "kept" }],
+                "base_diffuse_roughness": [{ "as": "base_diffuse_roughness", "fidelity": "kept" }],
                 "specular": [{ "as": "specular_color", "fidelity": "kept" }],
-                "roughness": [{ "as": "specular_roughness", "fidelity": "kept" }],
+                "specular_roughness": [{ "as": "specular_roughness", "fidelity": "kept" }],
                 "slope_variance": [{ "as": "specular_roughness", "conversion": "surface_roughness_spread", "fidelity": "kept" }],
-                "ior": [{ "as": "specular_ior", "fidelity": "kept" }],
+                "slope_covariance": [{ "as": "specular_roughness_anisotropy", "fidelity": "kept" }],
+                "specular_ior": [{ "as": "specular_ior", "fidelity": "kept" }],
                 "anisotropy": [{ "as": "specular_roughness_anisotropy", "conversion": "surface_stretch_anisotropy", "fidelity": "kept" }],
-                "haze": [{ "as": "specular_roughness", "fidelity": "kept" }],
-                "haze_spread": [{ "as": "specular_roughness", "fidelity": "kept" }],
-                "haze_crossing": [{ "as": "specular_roughness_anisotropy", "fidelity": "kept" }],
+                "haze": [
+                    { "when": "tinted", "as": "specular_roughness", "fidelity": "approximated", "reason": "Each color band of the second highlight takes its own share, and a mix of two surfaces has one" },
+                    { "as": "specular_roughness", "fidelity": "kept" }
+                ],
+                "haze_roughness": [{ "as": "specular_roughness", "fidelity": "kept" }],
+                "haze_anisotropy": [{ "as": "specular_roughness_anisotropy", "conversion": "surface_stretch_anisotropy", "fidelity": "kept" }],
                 "retroreflection": [{ "fidelity": "dropped", "reason": "OpenPBR 1.1 sends no light back to the lamp. Version 1.2 adds it" }],
-                "opacity": [{ "as": "geometry_opacity", "fidelity": "kept" }],
+                "geometry_opacity": [{ "as": "geometry_opacity", "fidelity": "kept" }],
                 "transmission": [{ "as": "transmission_color", "fidelity": "kept" }],
                 "transmission_depth": [{ "as": "transmission_depth", "unit": "cm", "fidelity": "kept" }],
                 "scattering": [{ "as": "transmission_scatter", "fidelity": "kept" }],
+                "transmission_scatter_anisotropy": [{ "as": "transmission_scatter_anisotropy", "fidelity": "kept" }],
                 "dispersion": [{ "as": "transmission_dispersion_abbe_number", "fidelity": "kept" }],
                 "thickness": [{ "fidelity": "dropped", "reason": "The renderer measures how deep the body is from the object it is on" }],
-                "thin_wall": [{ "as": "geometry_thin_walled", "fidelity": "kept" }],
+                "geometry_thin_walled": [{ "as": "geometry_thin_walled", "fidelity": "kept" }],
                 "subsurface": [{ "as": "subsurface_color", "fidelity": "kept" }],
                 "subsurface_radius": [{ "as": "subsurface_radius", "unit": "cm", "fidelity": "kept" }],
+                "subsurface_scatter_anisotropy": [{ "as": "subsurface_scatter_anisotropy", "fidelity": "kept" }],
                 "coat": [{ "as": "coat_color", "fidelity": "kept" }],
                 "coat_roughness": [{ "as": "coat_roughness", "fidelity": "kept" }],
                 "coat_slope_variance": [{ "as": "coat_roughness", "conversion": "surface_roughness_spread", "fidelity": "kept" }],
+                "coat_slope_covariance": [{ "as": "coat_roughness_anisotropy", "fidelity": "kept" }],
                 "coat_ior": [{ "as": "coat_ior", "fidelity": "kept" }],
                 "coat_anisotropy": [{ "as": "coat_roughness_anisotropy", "conversion": "surface_stretch_anisotropy", "fidelity": "kept" }],
                 "coat_darkening": [{ "as": "coat_darkening", "fidelity": "kept" }],
                 "coat_thickness": [{ "as": "coat_color", "fidelity": "approximated", "reason": "The coat's color is worked out for its depth, and no longer changes when the depth does" }],
                 "fuzz": [{ "as": "fuzz_color", "fidelity": "kept" }],
                 "fuzz_roughness": [{ "as": "fuzz_roughness", "fidelity": "kept" }],
-                "film_weight": [{ "as": "thin_film_weight", "fidelity": "kept" }],
-                "film_thickness": [{ "as": "thin_film_thickness", "unit": "um", "fidelity": "kept" }],
-                "film_ior": [{ "as": "thin_film_ior", "fidelity": "kept" }],
+                "fuzz_lean": [{ "fidelity": "dropped", "reason": "Fibers stand upright here, so a brushed nap looks the same from every side" }],
+                "thin_film_weight": [{ "as": "thin_film_weight", "fidelity": "kept" }],
+                "thin_film_thickness": [{ "as": "thin_film_thickness", "unit": "um", "fidelity": "kept" }],
+                "thin_film_ior": [{ "as": "thin_film_ior", "fidelity": "kept" }],
                 "emission": [{ "as": "emission_luminance", "unit": "cd/m2", "fidelity": "kept" }],
+                "fluorescence": [{ "fidelity": "dropped", "reason": "Fluorescent paint gives off no light of its own here, so a neon color looks dull" }],
+                "fluorescence_band": [{ "fidelity": "dropped", "reason": "Fluorescent paint gives off no light of its own here, so a neon color looks dull" }],
                 "slope": [{ "as": "geometry_normal", "fidelity": "kept" }],
                 "coat_slope": [{ "as": "geometry_coat_normal", "fidelity": "kept" }],
                 "height": [
@@ -49,6 +59,7 @@
                     { "as": "displacement", "unit": "m", "fidelity": "kept" }
                 ],
                 "coat_height": [{ "as": "displacement", "unit": "m", "fidelity": "kept" }],
+                "displacement": [{ "fidelity": "dropped", "reason": "The surface moves straight out here, so an overhang or a curled edge is lost" }],
                 "visibility": [{ "fidelity": "dropped", "reason": "The renderer works out the shade in the relief from the relief itself" }]
             }
         },
@@ -61,55 +72,65 @@
                     { "when": "above_one", "as": "diffuseColor", "fidelity": "approximated", "reason": "A color stops at 1 here, so gold and copper lose a little red" },
                     { "as": "diffuseColor", "fidelity": "kept" }
                 ],
-                "metalness": [{ "as": "metallic", "fidelity": "kept" }],
+                "base_metalness": [{ "as": "metallic", "fidelity": "kept" }],
                 "conductor_weight": [{ "as": "diffuseColor", "fidelity": "kept" }],
                 "edge_tint": [{ "fidelity": "dropped", "reason": "Every metal turns white at its edge here, so its own edge color is lost" }],
-                "diffuse_roughness": [{ "fidelity": "dropped", "reason": "Matte surfaces have one smooth falloff here, so plaster and dust look rounder" }],
+                "base_diffuse_roughness": [{ "fidelity": "dropped", "reason": "Matte surfaces have one smooth falloff here, so plaster and dust look rounder" }],
                 "specular": [
                     { "when": "tinted", "as": "specularColor", "fidelity": "approximated", "reason": "The highlight keeps its tint seen head on and turns white at a glancing angle" },
                     { "as": "specularColor", "fidelity": "kept" }
                 ],
-                "roughness": [{ "as": "roughness", "fidelity": "kept" }],
+                "specular_roughness": [{ "as": "roughness", "fidelity": "kept" }],
                 "slope_variance": [{ "as": "roughness", "conversion": "surface_roughness_spread", "fidelity": "kept" }],
-                "ior": [
+                "slope_covariance": [{ "fidelity": "dropped", "reason": "Highlights are round here, so relief that runs one way loses its streak" }],
+                "specular_ior": [
                     { "when": "varies", "as": "ior", "fidelity": "approximated", "reason": "One refractive index serves the whole material. Its highlight still follows the map" },
                     { "as": "ior", "fidelity": "kept" }
                 ],
                 "anisotropy": [{ "fidelity": "dropped", "reason": "Highlights are round here, so a brushed or turned finish loses its streak" }],
                 "haze": [{ "as": "roughness", "fidelity": "approximated", "reason": "One wider highlight stands for the sharp core and the haze around it" }],
-                "haze_spread": [{ "as": "roughness", "fidelity": "approximated", "reason": "One wider highlight stands for the sharp core and the haze around it" }],
-                "haze_crossing": [{ "fidelity": "dropped", "reason": "Highlights are round here, so the haze has no direction" }],
+                "haze_roughness": [{ "as": "roughness", "fidelity": "approximated", "reason": "One wider highlight stands for the sharp core and the haze around it" }],
+                "haze_anisotropy": [{ "fidelity": "dropped", "reason": "Highlights are round here, so the haze has no direction" }],
                 "retroreflection": [{ "fidelity": "dropped", "reason": "Light is never sent back to the lamp here" }],
-                "opacity": [{ "as": "opacity", "fidelity": "kept" }],
+                "geometry_opacity": [{ "as": "opacity", "fidelity": "kept" }],
                 "transmission": [{ "as": "opacity", "fidelity": "approximated", "reason": "Clear parts turn see-through, and light passes without bending or taking a color" }],
                 "transmission_depth": [{ "fidelity": "dropped", "reason": "Light takes no color inside the body here" }],
                 "scattering": [{ "fidelity": "dropped", "reason": "Clear bodies have no cloudiness here" }],
+                "transmission_scatter_anisotropy": [{ "fidelity": "dropped", "reason": "Clear bodies have no cloudiness here" }],
                 "dispersion": [{ "fidelity": "dropped", "reason": "Glass splits no light into colors here" }],
                 "thickness": [{ "fidelity": "dropped", "reason": "Light takes no color inside the body here" }],
-                "thin_wall": [{ "fidelity": "dropped", "reason": "A sheet lets no light through to its other side here" }],
+                "geometry_thin_walled": [{ "fidelity": "dropped", "reason": "A sheet lets no light through to its other side here" }],
                 "subsurface": [{ "as": "diffuseColor", "conversion": "surface_body_reflect", "fidelity": "approximated", "reason": "The surface keeps the color light leaves with and loses the soft glow around an edge" }],
                 "subsurface_radius": [{ "fidelity": "dropped", "reason": "Light travels no distance under the surface here" }],
+                "subsurface_scatter_anisotropy": [{ "fidelity": "dropped", "reason": "Light travels no distance under the surface here" }],
                 "coat": [
                     { "when": "tinted", "as": "clearcoat", "conversion": "surface_coat_veil", "fidelity": "approximated", "reason": "The coat's tint goes into the color beneath it and no longer deepens at an angle" },
                     { "as": "clearcoat", "fidelity": "kept" }
                 ],
                 "coat_roughness": [{ "as": "clearcoatRoughness", "fidelity": "kept" }],
                 "coat_slope_variance": [{ "as": "clearcoatRoughness", "conversion": "surface_roughness_spread", "fidelity": "kept" }],
+                "coat_slope_covariance": [{ "fidelity": "dropped", "reason": "Highlights are round here, so a brushed lacquer loses its streak" }],
                 "coat_ior": [{ "as": "clearcoat", "conversion": "surface_coat_cover", "fidelity": "approximated", "reason": "The coat shares the refractive index of what it covers, so it covers more or less to reflect as much" }],
+                "coat_anisotropy": [{ "fidelity": "dropped", "reason": "Highlights are round here, so a brushed lacquer loses its streak" }],
                 "coat_darkening": [{ "as": "diffuseColor", "conversion": "surface_coat_veil", "fidelity": "approximated", "reason": "The way the coat deepens the color is worked into the color itself" }],
+                "coat_thickness": [{ "fidelity": "dropped", "reason": "The coat keeps one color however deep it lies here, so glaze no longer darkens where it pools" }],
                 "coat_slope": [{ "fidelity": "dropped", "reason": "The coat follows the relief beneath it here, so lacquer that levels a surface looks as rough as the surface" }],
                 "fuzz": [{ "fidelity": "dropped", "reason": "Fibers and dust catch no light at the edge here, so velvet looks flat" }],
                 "fuzz_roughness": [{ "fidelity": "dropped", "reason": "Fibers and dust catch no light at the edge here" }],
-                "film_weight": [{ "fidelity": "dropped", "reason": "Thin films make no colors here, so a heat tint or a pearl turns plain" }],
-                "film_thickness": [{ "fidelity": "dropped", "reason": "Thin films make no colors here" }],
-                "film_ior": [{ "fidelity": "dropped", "reason": "Thin films make no colors here" }],
+                "fuzz_lean": [{ "fidelity": "dropped", "reason": "Fibers and dust catch no light at the edge here" }],
+                "thin_film_weight": [{ "fidelity": "dropped", "reason": "Thin films make no colors here, so a heat tint or a pearl turns plain" }],
+                "thin_film_thickness": [{ "fidelity": "dropped", "reason": "Thin films make no colors here" }],
+                "thin_film_ior": [{ "fidelity": "dropped", "reason": "Thin films make no colors here" }],
                 "emission": [{ "as": "emissiveColor", "unit": "cd/m2", "fidelity": "approximated", "reason": "Light has no unit here. The numbers are candela per square meter, which a viewer can read as brighter or darker" }],
+                "fluorescence": [{ "fidelity": "dropped", "reason": "Fluorescent paint gives off no light of its own here, so a neon color looks dull" }],
+                "fluorescence_band": [{ "fidelity": "dropped", "reason": "Fluorescent paint gives off no light of its own here, so a neon color looks dull" }],
                 "slope": [{ "as": "normal", "fidelity": "kept" }],
                 "height": [
                     { "when": "covered", "fidelity": "dropped", "reason": "The surface moves once here, to the top of the coat. The body beneath keeps its relief in its normal map" },
                     { "as": "displacement", "unit": "m", "fidelity": "kept" }
                 ],
                 "coat_height": [{ "as": "displacement", "unit": "m", "fidelity": "kept" }],
+                "displacement": [{ "fidelity": "dropped", "reason": "The surface moves straight out here, so an overhang or a curled edge is lost" }],
                 "visibility": [{ "as": "occlusion", "fidelity": "kept" }]
             }
         },
@@ -126,27 +147,27 @@
                     { "when": "above_one", "as": "baseColorTexture", "fidelity": "approximated", "reason": "A color stops at 1 here, so gold and copper lose a little red" },
                     { "as": "baseColorTexture", "fidelity": "kept" }
                 ],
-                "metalness": [{ "as": "metallicRoughnessTexture", "fidelity": "kept" }],
+                "base_metalness": [{ "as": "metallicRoughnessTexture", "fidelity": "kept" }],
                 "conductor_weight": [{ "as": "baseColorTexture", "fidelity": "kept" }],
                 "edge_tint": [{ "fidelity": "dropped", "reason": "Every metal turns white at its edge here, so its own edge color is lost" }],
-                "diffuse_roughness": [{ "fidelity": "dropped", "reason": "Matte surfaces have one smooth falloff here, so plaster and dust look rounder" }],
+                "base_diffuse_roughness": [{ "fidelity": "dropped", "reason": "Matte surfaces have one smooth falloff here, so plaster and dust look rounder" }],
                 "specular": [
                     { "when": "tinted", "as": "specularColorTexture", "extension": "KHR_materials_specular", "fidelity": "approximated", "reason": "The highlight keeps its tint seen head on and turns white at a glancing angle" },
                     { "as": "specularColorTexture", "extension": "KHR_materials_specular", "fidelity": "kept" }
                 ],
-                "roughness": [{ "as": "metallicRoughnessTexture", "fidelity": "kept" }],
+                "specular_roughness": [{ "as": "metallicRoughnessTexture", "fidelity": "kept" }],
                 "slope_variance": [{ "as": "metallicRoughnessTexture", "conversion": "surface_roughness_spread", "fidelity": "kept" }],
                 "slope_covariance": [{ "as": "anisotropyTexture", "extension": "KHR_materials_anisotropy", "fidelity": "kept" }],
-                "ior": [
+                "specular_ior": [
                     { "when": "varies", "as": "ior", "extension": "KHR_materials_ior", "fidelity": "approximated", "reason": "One refractive index serves the whole material. Its highlight still follows the map" },
                     { "as": "ior", "extension": "KHR_materials_ior", "fidelity": "kept" }
                 ],
                 "anisotropy": [{ "as": "anisotropyTexture", "conversion": "surface_roughness_elongate", "extension": "KHR_materials_anisotropy", "fidelity": "kept" }],
                 "haze": [{ "as": "metallicRoughnessTexture", "fidelity": "approximated", "reason": "One wider highlight stands for the sharp core and the haze around it" }],
-                "haze_spread": [{ "as": "metallicRoughnessTexture", "fidelity": "approximated", "reason": "One wider highlight stands for the sharp core and the haze around it" }],
-                "haze_crossing": [{ "as": "anisotropyTexture", "extension": "KHR_materials_anisotropy", "fidelity": "approximated", "reason": "The core and its haze share one direction" }],
+                "haze_roughness": [{ "as": "metallicRoughnessTexture", "fidelity": "approximated", "reason": "One wider highlight stands for the sharp core and the haze around it" }],
+                "haze_anisotropy": [{ "as": "anisotropyTexture", "extension": "KHR_materials_anisotropy", "fidelity": "approximated", "reason": "The core and its haze share one direction" }],
                 "retroreflection": [{ "as": "retroreflectionTexture", "extension": "KHR_materials_retroreflection", "fidelity": "kept" }],
-                "opacity": [{ "as": "baseColorTexture", "fidelity": "kept" }],
+                "geometry_opacity": [{ "as": "baseColorTexture", "fidelity": "kept" }],
                 "transmission": [
                     { "when": "color_varies", "as": "transmissionTexture", "extension": "KHR_materials_transmission", "fidelity": "approximated", "reason": "One color serves the whole clear body, the mean of its map" },
                     { "as": "transmissionTexture", "extension": "KHR_materials_transmission", "fidelity": "kept" }
@@ -156,6 +177,7 @@
                     { "as": "attenuationDistance", "unit": "m", "extension": "KHR_materials_volume", "fidelity": "kept" }
                 ],
                 "scattering": [{ "fidelity": "dropped", "reason": "Clear bodies have no cloudiness here, so alabaster and milk glass turn clear" }],
+                "transmission_scatter_anisotropy": [{ "fidelity": "dropped", "reason": "Clear bodies have no cloudiness here" }],
                 "dispersion": [
                     { "when": "varies", "as": "dispersion", "extension": "KHR_materials_dispersion", "fidelity": "approximated", "reason": "One spread of colors serves the whole clear body, the mean of its map" },
                     { "as": "dispersion", "extension": "KHR_materials_dispersion", "fidelity": "kept" }
@@ -164,7 +186,7 @@
                     { "when": "deep", "as": "thicknessFactor", "unit": "m", "extension": "KHR_materials_volume", "fidelity": "approximated", "reason": "glTF reads no thickness as a thin sheet, so the depth at which the body reaches its color stands in" },
                     { "as": "thicknessTexture", "unit": "m", "extension": "KHR_materials_volume", "fidelity": "kept" }
                 ],
-                "thin_wall": [
+                "geometry_thin_walled": [
                     { "when": "varies", "as": "doubleSided", "fidelity": "approximated", "reason": "The whole material is a sheet or a solid here" },
                     { "as": "doubleSided", "fidelity": "kept" }
                 ],
@@ -173,27 +195,38 @@
                     { "as": "baseColorTexture", "conversion": "surface_body_reflect", "fidelity": "approximated", "reason": "The surface keeps the color light leaves with and loses the soft glow around an edge" }
                 ],
                 "subsurface_radius": [{ "fidelity": "dropped", "reason": "Light travels no distance under the surface here" }],
+                "subsurface_scatter_anisotropy": [
+                    { "when": "thin", "as": "diffuseTransmissionTexture", "conversion": "surface_sheet_pass", "extension": "KHR_materials_diffuse_transmission", "fidelity": "approximated", "reason": "It decides how much light passes through the sheet, in viewers that read this extension, which is not final yet" },
+                    { "fidelity": "dropped", "reason": "Light travels no distance under the surface here" }
+                ],
                 "coat": [
                     { "when": "tinted", "as": "clearcoatTexture", "conversion": "surface_coat_veil", "extension": "KHR_materials_clearcoat", "fidelity": "approximated", "reason": "The coat's tint goes into the color beneath it and no longer deepens at an angle" },
                     { "as": "clearcoatTexture", "extension": "KHR_materials_clearcoat", "fidelity": "kept" }
                 ],
                 "coat_roughness": [{ "as": "clearcoatRoughnessTexture", "extension": "KHR_materials_clearcoat", "fidelity": "kept" }],
                 "coat_slope_variance": [{ "as": "clearcoatRoughnessTexture", "conversion": "surface_roughness_spread", "extension": "KHR_materials_clearcoat", "fidelity": "kept" }],
+                "coat_slope_covariance": [{ "fidelity": "dropped", "reason": "The coat's highlight is round here, so a brushed lacquer loses its streak" }],
                 "coat_ior": [{ "as": "clearcoatTexture", "conversion": "surface_coat_cover", "extension": "KHR_materials_clearcoat", "fidelity": "approximated", "reason": "Every coat has a refractive index of 1.5 here, so it covers more or less to reflect as much" }],
+                "coat_anisotropy": [{ "fidelity": "dropped", "reason": "The coat's highlight is round here, so a brushed lacquer loses its streak" }],
                 "coat_darkening": [{ "as": "baseColorTexture", "conversion": "surface_coat_veil", "fidelity": "approximated", "reason": "The way the coat deepens the color is worked into the color itself" }],
+                "coat_thickness": [{ "fidelity": "dropped", "reason": "The coat keeps one color however deep it lies here, so glaze no longer darkens where it pools" }],
                 "coat_slope": [{ "as": "clearcoatNormalTexture", "extension": "KHR_materials_clearcoat", "fidelity": "kept" }],
                 "fuzz": [{ "as": "sheenColorTexture", "extension": "KHR_materials_sheen", "fidelity": "approximated", "reason": "Fibers and dust follow another model here, so the light at the edge differs a little" }],
                 "fuzz_roughness": [{ "as": "sheenRoughnessTexture", "conversion": "surface_fuzz_sheen", "extension": "KHR_materials_sheen", "fidelity": "approximated", "reason": "Matched by eye between two models of fiber" }],
-                "film_weight": [{ "as": "iridescenceTexture", "extension": "KHR_materials_iridescence", "fidelity": "kept" }],
-                "film_thickness": [{ "as": "iridescenceThicknessTexture", "unit": "nm", "extension": "KHR_materials_iridescence", "fidelity": "kept" }],
-                "film_ior": [
+                "fuzz_lean": [{ "fidelity": "dropped", "reason": "Fibers stand upright here, so a brushed nap looks the same from every side" }],
+                "thin_film_weight": [{ "as": "iridescenceTexture", "extension": "KHR_materials_iridescence", "fidelity": "kept" }],
+                "thin_film_thickness": [{ "as": "iridescenceThicknessTexture", "unit": "nm", "extension": "KHR_materials_iridescence", "fidelity": "kept" }],
+                "thin_film_ior": [
                     { "when": "varies", "as": "iridescenceIor", "extension": "KHR_materials_iridescence", "fidelity": "approximated", "reason": "One refractive index serves the whole film, the mean of its map" },
                     { "as": "iridescenceIor", "extension": "KHR_materials_iridescence", "fidelity": "kept" }
                 ],
                 "emission": [{ "as": "emissiveTexture", "unit": "cd/m2", "extension": "KHR_materials_emissive_strength", "fidelity": "kept" }],
+                "fluorescence": [{ "fidelity": "dropped", "reason": "Fluorescent paint gives off no light of its own here, so a neon color looks dull" }],
+                "fluorescence_band": [{ "fidelity": "dropped", "reason": "Fluorescent paint gives off no light of its own here, so a neon color looks dull" }],
                 "slope": [{ "as": "normalTexture", "fidelity": "kept" }],
                 "height": [{ "fidelity": "dropped", "reason": "Surfaces have no real depth here. The normal map still lights the relief" }],
                 "coat_height": [{ "fidelity": "dropped", "reason": "Surfaces have no real depth here, so the outline stays flat. The coat's own normal map still lights it" }],
+                "displacement": [{ "fidelity": "dropped", "reason": "Surfaces have no real depth here. The normal map still lights the relief" }],
                 "visibility": [
                     { "when": "even", "fidelity": "dropped", "reason": "Shade in the relief needs a map here, and this material has one value" },
                     { "as": "occlusionTexture", "fidelity": "kept" }

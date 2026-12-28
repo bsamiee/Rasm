@@ -108,11 +108,11 @@ public static class ViewportPreview {
             from pending in atomIO(new Observation())
             from notify in MainLoop.Mailbox<Unit, Unit>(_ => Observed(document, solution, model, view, pending, reached))
             from started in HostEvent.Of<DrawEventArgs>(static handler => DisplayPipeline.PreDrawObjects += handler,
-                    static handler => DisplayPipeline.PreDrawObjects -= handler, mainThread: true)
+                    static handler => DisplayPipeline.PreDrawObjects -= handler)
                 .Choose(args => Serving(args, serial, view, reached))
                 .Subscribe(pass => ignore(Advanced(document, pending, pass, entering: true)))
             from observed in HostEvent.Of<DrawEventArgs>(static handler => DisplayPipeline.DrawForeground += handler,
-                    static handler => DisplayPipeline.DrawForeground -= handler, mainThread: true)
+                    static handler => DisplayPipeline.DrawForeground -= handler)
                 .Choose(args => Serving(args, serial, view, reached))
                 .Choose(pass => Conversions.Present(Advanced(document, pending, pass, entering: false).Drawn, unit))
                 .Within(_ => notify(unit, unit))

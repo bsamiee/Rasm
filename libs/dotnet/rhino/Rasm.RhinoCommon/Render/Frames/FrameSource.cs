@@ -43,7 +43,7 @@ public sealed record RenderOwnerId(RenderWindow.StandardChannels Channel, ushort
     internal static IO<HashMap<(RenderWindow.StandardChannels Channel, ushort Id), Seq<Guid>>> Capture(Option<RhinoDoc> document, Seq<GuideRole> guides) {
         Seq<RenderWindow.StandardChannels> channels = guides.Filter(static role => role == GuideRole.ObjectId || role == GuideRole.MaterialId).Map(static role => role.Channel.Channel).Strict();
         return document.Filter(_ => !channels.IsEmpty).Match(Some: doc => IO.lift(() => {
-            Seq<RhinoObject> objects = FrameLayers.Objects(doc);
+            Seq<RhinoObject> objects = SceneMember.Placed(doc);
             return toHashMap(channels.Bind(channel => FrameLayers.Owners(doc, objects, channel).Map(owner => (Key: (channel, owner.Id), Owner: owner.Owner.Id)))
                 .GroupBy(static row => row.Key, static row => row.Owner)
                 .Select(static matches => (matches.Key, toSeq(matches.Distinct()).Strict())));

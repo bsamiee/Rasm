@@ -19,14 +19,14 @@ public sealed record PlotFrame {
 
     internal PlotFrame(PlotPlane plane, SKMatrix matrix) => (Plane, Matrix) = (plane, matrix);
 
-    internal bool Rectilinear => Plane.Separable && Matrix is { SkewX: 0f, SkewY: 0f, Persp0: 0f, Persp1: 0f, Persp2: 1f };
+    public bool Rectilinear => Plane.Separable && Matrix is { SkewX: 0f, SkewY: 0f, Persp0: 0f, Persp1: 0f, Persp2: 1f };
 
     public bool IsIsotropicLinear
         => Rectilinear && Plane is PlotPlane.Cartesian { X: Axis.Linear x, Y: Axis.Linear y } && x.Exponent == Factor.Unit && y.Exponent == Factor.Unit
             && (float.Abs(Matrix.ScaleX / x.Domain.Span), float.Abs(Matrix.ScaleY / y.Domain.Span)) is (var across, var up)
             && float.Max(across, up) is > 0f and < float.PositiveInfinity and var upper && float.Abs(across - up) <= 1e-4f * upper;
 
-    internal SKRect Box => Matrix.MapRect(SKRect.Create(1f, 1f));
+    public SKRect Box => Matrix.MapRect(SKRect.Create(1f, 1f));
 
     internal bool Resolves => Plane.Dimensions.ForAll(held => held.Axis.Resolves(Pixels(held.Along)));
 
@@ -52,7 +52,7 @@ public sealed record PlotFrame {
 
     public Seq<SKPoint> Points(Seq<Vector2> values) => toSeq(Placed(values));
 
-    internal SKPoint[] Placed(Seq<Vector2> values) {
+    public SKPoint[] Placed(Seq<Vector2> values) {
         SKPoint[] placed = new SKPoint[values.Count];
         Span<Vector2> points = MemoryMarshal.Cast<SKPoint, Vector2>(placed.AsSpan());
         values.AsSpan().CopyTo(points);
@@ -128,11 +128,11 @@ public sealed record PlotFrame {
 
     public Option<Vector2> At(SKPoint local) => Valued(local).Map(Plane.Constrained);
 
-    internal Option<Vector2> Valued(SKPoint local) => _inverse.Map(inverse => Plane.Value(inverse.MapPoint(local)));
+    public Option<Vector2> Valued(SKPoint local) => _inverse.Map(inverse => Plane.Value(inverse.MapPoint(local)));
 
-    internal Option<Seq<Vector2>> Valued(SKPoint[] local) => _inverse.Map(held => Unplaced(held, local));
+    public Option<Seq<Vector2>> Valued(SKPoint[] local) => _inverse.Map(held => Unplaced(held, local));
 
-    internal Option<Figure.Path> Valued(Figure.Path local)
+    public Option<Figure.Path> Valued(Figure.Path local)
         => _inverse.Map(held => local with {
             Vertices = Unplaced(held, MemoryMarshal.Cast<Vector2, SKPoint>(local.Vertices.AsSpan())),
             Holes = local.Holes.Map(hole => Unplaced(held, MemoryMarshal.Cast<Vector2, SKPoint>(hole.AsSpan()))).Strict(),

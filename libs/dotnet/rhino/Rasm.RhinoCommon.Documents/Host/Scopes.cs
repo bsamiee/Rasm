@@ -18,6 +18,8 @@ public sealed class Owned<T> {
     internal Owned(T value, EnvIO scope, Resources owner) => (Value, Scope, _owner) = (value, scope, owner);
 
     public IO<Unit> Release => IO.liftVAsync(environment => _owner.Release(this).RunAsync(environment)).Uninterrupted;
+
+    internal IO<Unit> End => IO.lift(() => Scope.Source.Cancel()).Ensuring(IO.lift(Scope.DisposeResources)).Ensuring(IO.lift(Scope.DisposeNonResources));
 }
 
 file sealed class Lease<T>(T value, Func<T, IO<Unit>> release) {
@@ -73,12 +75,11 @@ public static class Scopes {
         => Acquired(make, result => IO.lift(() => Calls.Disposed(toSeq(outputs(result)))));
 
     public static IO<Owned<T>> Owned<T>(IO<T> body)
-        => IO.env.Bind(parent =>
-            (from scope in IO.env
-             from value in body
-             let held = new Owned<T>(value, scope, parent.Resources)
-             select parent.Resources.Acquire(held, static owned => IO.lift(owned.Scope.DisposeResources)
-                 .Ensuring(IO.lift(owned.Scope.DisposeNonResources))).Return(held)).BracketFail());
+        => IO.env.Bind(parent => Transfer(() => EnvIO.New(token: parent.Token, syncContext: parent.SyncContext), scope =>
+            from value in body.Scoped(Some(scope))
+            let held = new Owned<T>(value, scope, parent.Resources)
+            from registered in IO.lift(() => parent.Resources.Acquire(held, static owned => owned.End))
+            select held));
 
     public static IO<T> Attached<T>(IO<T> body) => IO.env.Bind(parent => body.Bind(value => IO.lift(scope => parent.Resources.Acquire(scope).Return(value))).BracketFail());
 

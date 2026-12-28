@@ -156,7 +156,7 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) : 
                 ChannelRequest.Including(GradedFrame.CaptureChannels),
                 .. Quality.Map(static quality => quality.Chosen).IfNone([]),
                 .. Environment.Map(RenderEnvironments.Throughout).ToSeq(),
-                .. Sun.Map(static local => SunSite.Lighting(local)).ToSeq(),
+                .. Sun.Map(static local => RenderSettingsSource.Part(static settings => settings.Sun, SunSite.Shining(local))).ToSeq(),
             ],
             Material = Clay.Map(static clay => clay.Material),
         };

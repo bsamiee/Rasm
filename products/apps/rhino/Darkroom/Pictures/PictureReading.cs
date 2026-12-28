@@ -235,7 +235,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
         IO<Exposure> Open(Guid id, Option<KeptGeneration> kept,
             Func<DocumentMark, IO<Option<GradedFrame>>> frame, Option<RenderSession> session = default, bool final = false)
             => Scopes.Replace(slot,
-                from mark in DocumentEvents.Since(doc)
+                from mark in DocumentMark.Since(doc)
                 from current in Scopes.Acquired(frame(mark))
                 from rebased in current.Bind(static graded => graded.Stamp).Traverse(mark.Rebase).As()
                 from revision in changed
@@ -250,7 +250,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
 
         IO<Option<GradedFrame>> OpenLive(DocumentMark mark, RenderSession session, EffectChain stack, bool final, bool completed)
             => from source in IO.lift(() => session.Document.IfNone(doc)).OnMainThread
-               from stamp in source.Equals(doc) ? mark.Stamp : DocumentEvents.Stamp(source)
+               from stamp in source.Equals(doc) ? mark.Stamp : DocumentStamp.Of(source)
                from run in GradeEffect.Definition.Run(Some(source), stack)
                from camera in session.Camera
                from opened in GradedFrame.Open(run with { Rendering = !final, SourceDenoise = completed ? run.SourceDenoise : None },
@@ -271,7 +271,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                 .Map(static found => found.Bind(static prior => prior.Frame));
 
         IO<DocumentMark> watchScene =
-            from opened in Scopes.Acquired(DocumentEvents.Since(doc))
+            from opened in DocumentMark.Since(doc)
             from watched in opened.Stamped.Within(_ => arrived.Post(unit))
             from styled in ViewportComparison.Watch(doc, view)
             select opened;

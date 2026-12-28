@@ -21,24 +21,27 @@ public sealed class ReadModel<TState>(HostEvent<uint> marks, Func<RhinoDoc, IO<T
     public Func<RhinoDoc, HostEvent<Func<TState, IO<TState>>>> Updates { get; init; } = static _ => HostEvent.Empty<Func<TState, IO<TState>>>();
 
     public IO<LiveModel<TState>> In(RhinoDoc doc)
-        => (from live in IO.lift(() => doc.RuntimeData.GetValue(this, static _ => new LiveModel<TState>()))
+        => (from key in Key
+            from live in IO.lift(() => doc.RuntimeData.GetValue(key, static _ => new LiveModel<TState>()))
             let serial = doc.RuntimeSerialNumber
-            let triggers = Marks.Choose(id => Conversions.Present(id == serial, unit)) + AllDocuments
             from shown in live.Show(
+                doc,
                 IO.lift(() => Read(doc)).Flatten().OnMainThread,
-                triggers,
+                Marks.Choose(id => Conversions.Present(id == serial, unit)) + AllDocuments,
                 Updates(doc),
-                () => ignore(doc.RuntimeData.Remove(this)))
+                () => ignore(doc.RuntimeData.Remove(key)))
             select live).OnMainThread;
 
     public HostEvent<Transition<TState>> Changed(RhinoDoc doc) => new(Marks.Label, deliver => Scopes.Attached(In(doc).Bind(live => live.Changed.Subscribe(deliver))));
 
     public StateReading<TState> State(RhinoDoc doc)
         => new(
-            IO.lift(() => Optional(doc.RuntimeData.TryGetValue<LiveModel<TState>>(this)))
+            Key.Bind(key => IO.lift(() => Optional(doc.RuntimeData.TryGetValue<LiveModel<TState>>(key))))
                 .Bind(live => live.Fold(IO.lift(() => Read(doc)).Flatten(), static (read, model) => model.ReadCurrent(read)))
                 .OnMainThread,
             Changed(doc).Signal().Feed);
+
+    private IO<object> Key => Session.Owner.Map<object>(owner => (this, owner));
 }
 
 public sealed class LiveModel<TState> where TState : notnull {
@@ -66,7 +69,7 @@ public sealed class LiveModel<TState> where TState : notnull {
 
     internal IO<TState> ReadCurrent(IO<TState> read) => _reading.ValueIO.Bind(state => state.Read(read));
 
-    internal IO<Unit> Show(IO<TState> read, HostEvent<Unit> marks, HostEvent<Func<TState, IO<TState>>> updates, Action evict) {
+    internal IO<Unit> Show(RhinoDoc doc, IO<TState> read, HostEvent<Unit> marks, HostEvent<Func<TState, IO<TState>>> updates, Action evict) {
         return Scopes.Attached(Scopes.Acquired(
                 IO.lift(() => _watch.Value.Active).Bind(active => active.Map(IO.pure).IfNone(() =>
                     Scopes.Transfer(static () => EnvIO.New(token: CancellationToken.None), Observe)))
@@ -86,8 +89,8 @@ public sealed class LiveModel<TState> where TState : notnull {
             HostEvent<Unit> invalidated = marks.Choose(_ => Some(ignore(_reading.Swap(static held => held with { Patches = None, Change = None }))))
                 + updates.Choose(patch => Some(ignore(_reading.Swap(held => held with { Patches = held.Patches.Map(rows => rows.Add(patch)), Change = None }))));
             return (from gate in Scopes.Acquired(IO.lift(static () => new AsyncSemaphore(1)))
-                    from subscribed in invalidated.PerTurn().Within(_ => IO.lift(() => gate.CurrentCount > 0)
-                        .Bind(available => available ? EnsureFresh(read, gate) : unitIO).OnMainThread)
+                    from subscribed in invalidated.PerTurn(unit, static (_, _) => unit)
+                        .Within(_ => when(IO.lift(() => doc.IsLive && gate.CurrentCount > 0), EnsureFresh(read, gate)).As().OnMainThread)
                     select (Scope: scope, Gate: gate)).Scoped(Some(scope));
         }
     }

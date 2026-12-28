@@ -69,7 +69,7 @@ public static class WidgetSource {
             StateSource<TState> source = new(
                 IO.lift(() => Current().Map(static row => row.Target).ToSeq()).OnMainThread,
                 (HostEvent.Of(objects.States(doc).Changed)
-                        + DocumentEvents.ObjectReplaced.WithHeadless().In(doc).Choose(args => Conversions.Present(args.Deleted.Id == id || args.Added.Id == id, unit))
+                        + DocumentEvents.ObjectReplaced.In(doc).Choose(args => Conversions.Present(args.Deleted.Id == id || args.Added.Id == id, unit))
                         + (multipart ? HostEvent.Empty<Unit>() : HostEvent.Of(installed).Signal()))
                     .PerTurn().Distinct(static _ => unit, _ => Current().Map(static row => (row.Owner.RuntimeSerialNumber, row.Target))).Signal().Feed,
                 commit => commit.Selection.Exists(static keys => keys.IsEmpty) ? unitIO

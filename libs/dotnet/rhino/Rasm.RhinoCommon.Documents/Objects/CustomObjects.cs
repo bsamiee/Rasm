@@ -117,11 +117,11 @@ public sealed class CustomObjectDefinition<T>(
     private HostEvent<Func<HashMap<Guid, T>, IO<HashMap<Guid, T>>>> IndexUpdates(RhinoDoc doc) {
         HostEvent<RhinoObjectEventArgs> lifecycle = Seq(DocumentEvents.ObjectAdded, DocumentEvents.ObjectDeleted,
             DocumentEvents.ObjectUndeleted, DocumentEvents.ObjectPurged)
-            .Fold(HostEvent.Empty<RhinoObjectEventArgs>(), (events, change) => events + change.WithHeadless().In(doc));
+            .Fold(HostEvent.Empty<RhinoObjectEventArgs>(), (events, change) => events + change.In(doc));
         HostEvent<Seq<Guid>> changed = lifecycle.Choose(args => Some(Affected(args.TheObject).Add(args.ObjectId)))
-            + DocumentEvents.ObjectReplacing.WithHeadless().In(doc).Choose(args => Some(Affected(args.OldRhinoObject) + Affected(args.NewRhinoObject)))
-            + DocumentEvents.ObjectReplaced.WithHeadless().In(doc).Choose(static args => Some(Seq(args.Deleted.Id, args.Added.Id)))
-            + DocumentEvents.UserDataTransformed.WithHeadless().In(doc).Choose(args => Some(Affected(args.Owner)))
+            + DocumentEvents.ObjectReplacing.In(doc).Choose(args => Some(Affected(args.OldRhinoObject) + Affected(args.NewRhinoObject)))
+            + DocumentEvents.ObjectReplaced.In(doc).Choose(static args => Some(Seq(args.Deleted.Id, args.Added.Id)))
+            + DocumentEvents.UserDataTransformed.In(doc).Choose(args => Some(Affected(args.Owner)))
             + DocumentEvents.AttributesChanged.In(doc).Choose(args => Some(Affected(args.RhinoObject)
                 + Conversions.Rows(args.OldAttributes?.GetGroupList()).Bind(GroupRoots)))
             + DocumentEvents.GroupsChanged.In(doc).Choose(args => Some(GroupRoots(args.GroupIndex)
@@ -418,7 +418,7 @@ public sealed class CustomObjectDefinition<T>(
             from ended in HostEvent.Of<CommandEventArgs>(static handler => Command.EndCommand += handler, static handler => Command.EndCommand -= handler)
                 .Choose(args => Conversions.Present(args.DocumentRuntimeSerialNumber == document, unit))
                 .Subscribe(_ => pending.Value.Transform.Iter(transform => CopyEnded(pending, document, transform.Serial)))
-            from restored in DocumentEvents.ObjectUndeleted.WithHeadless().In(doc).Subscribe(args =>
+            from restored in DocumentEvents.ObjectUndeleted.In(doc).Subscribe(args =>
                 Optional(args.TheObject).Filter(member => Copied(member).IsSome).Iter(member => QueueCopy(doc, member.RuntimeSerialNumber)))
             select unit);
 
@@ -475,7 +475,7 @@ public sealed class CustomObjectDefinition<T>(
             when(turn.Transform.IsNone && !turn.Objects.IsEmpty, ReconcileCopies(document, turn.Objects)).As()));
 
     private IO<Unit> ReconcileCopies(uint document, Set<uint> changed)
-        => IO.lift(() => Optional(RhinoDoc.FromRuntimeSerialNumber(document)).Filter(static doc => !doc.IsClosing))
+        => IO.lift(() => RhinoDoc.Live(document))
             .Bind(open => open.Traverse(doc => ReconcileCopies(doc, changed)).As()).Map(unit).OnMainThread;
 
     private IO<Unit> ReconcileCopies(RhinoDoc doc, Set<uint> changed)

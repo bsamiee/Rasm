@@ -177,8 +177,8 @@ public sealed record SettingsAddress(PersistentSettings Settings, Option<PlugIn>
     protected override IO<StoreInterpreter> Connect(IO<Instant> now) => IO.lift(StoreInterpreter () => new SettingsInterpreter(now, this));
 }
 
-internal sealed class SettingsConfigurationProvider(SettingsNode node) : ConfigurationProvider {
-    internal IO<Unit> Refresh
+public sealed class SettingsConfigurationProvider(SettingsNode node) : ConfigurationProvider {
+    public IO<Unit> Refresh
         => node.Existing.Bind(found => IO.lift(() => ignore(Data = new Dictionary<string, string?>(
             HashMap<EqStringOrdinalIgnoreCase, string, string?>().AddOrUpdateRange(found.ToSeq().Bind(static settings => Rows(settings, []))),
             StringComparer.OrdinalIgnoreCase)))).OnMainThread;

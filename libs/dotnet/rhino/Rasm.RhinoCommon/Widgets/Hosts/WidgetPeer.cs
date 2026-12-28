@@ -463,8 +463,7 @@ internal sealed unsafe class WidgetPeer<TState>(
         Point3d point = raised.point;
         Option<Guid> viewport = Conversions.Present(raised.viewport);
         IO<Unit> Invoke(Seq<ObjRef> objects) => edit.Invoke(objects, point, viewport);
-        Option<RhinoDoc> pickingDocument = Optional(RhinoDoc.FromRuntimeSerialNumber(raised.@object.document))
-            .Filter(static doc => !doc.IsClosing);
+        Option<RhinoDoc> pickingDocument = RhinoDoc.Live(raised.@object.document);
         IO<Unit> Drop(Guid id)
             => (from doc in IO.lift(pickingDocument.ToFin(Fault.Of(RhinoReason.Missing, raised.@object.document)))
                 from first in use(() => new ObjRef(doc, id, raised.component))
@@ -716,7 +715,7 @@ internal sealed unsafe class WidgetPeer<TState>(
               select published;
 
     private static Option<RhinoObject> Installed(uint document, ObjectRevision revision)
-        => from doc in Optional(RhinoDoc.FromRuntimeSerialNumber(document)).Filter(static held => !held.IsClosing)
+        => from doc in RhinoDoc.Live(document)
            from owner in Optional(doc.Objects.FindId(revision.Id))
            where !owner.IsDeleted && owner.RuntimeSerialNumber == revision.RuntimeSerialNumber
            select owner;

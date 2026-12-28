@@ -90,7 +90,7 @@ public sealed class SpatialIndex<T> where T : notnull {
 public static class SpatialIndex {
     internal const int TreeThreshold = 24;
 
-    internal static bool Finite(SKRect rect)
+    public static bool Finite(SKRect rect)
         => float.IsFinite(rect.Left) && float.IsFinite(rect.Top) && float.IsFinite(rect.Right) && float.IsFinite(rect.Bottom)
             && float.IsFinite(rect.Width) && float.IsFinite(rect.Height);
 

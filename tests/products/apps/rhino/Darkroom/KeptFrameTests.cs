@@ -128,7 +128,7 @@ public sealed class KeptFrameTests(Studio studio) {
             from shrunk in proxy.Read(RenderWindow.StandardChannels.RGBA)
             from shrunkDepth in proxy.Read(Depth)
             from added in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
-            from stamp in DocumentEvents.Stamp(doc)
+            from stamp in DocumentStamp.Of(doc)
             from sized in IO.lift(prior.Camera.Cropped(region))
             from tile in RenderFrame.Create(doc, sized)
             from channels in tile.Add(prior.Channels)

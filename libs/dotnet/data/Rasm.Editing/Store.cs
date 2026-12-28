@@ -85,7 +85,7 @@ public sealed class Store<T> : IDisposable where T : notnull {
     private Snapshot<T> Shown(Held held)
         => new(held.Draft.Map(static draft => draft.Shown).IfNone(held.Source.Values),
             (property, edit) => Edited(property, edit with { Selection = held.Source.Selection })) {
-            Committed = held.Draft.Map(_ => held.Source.Values),
+            Undrafted = held.Draft.Map(_ => held.Source.Values),
             Selection = held.Source.Selection,
             Staging = held.Closed ? None : Some<Func<Property<T>, Edit<T>, StagedEdit>>((property, edit) => new Staged(this, held.Source, property, edit)),
             Refused = held.Refused,

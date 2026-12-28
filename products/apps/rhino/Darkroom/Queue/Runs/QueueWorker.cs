@@ -181,7 +181,7 @@ internal sealed partial class QueueWorker(Store store, Lease<QueueJob, QueueProg
     private IO<QueuePlan> Prepare(RhinoDoc doc, LeaseScope<QueueJob, QueueProgress> scope)
         => from held in _progress.ValueIO
            let job = Job with { Continuation = Some(held), Grades = Job.GradesAt(Some(held)) }
-           from stamp in DocumentEvents.Stamp(doc)
+           from stamp in DocumentStamp.Of(doc)
            from draft in QueuePlan.Inspect(doc, job, settings, new QueuePlan.Retention(lease.Id, lease.Partition, stamp, held.Recaptures,
                frame => AwaitTurn >> _progress.SwapIO(current => current.Kept(frame)).Map(unit)))
            from checkedViews in QueueChecks.Find(draft, job, new QueueTarget.Here(), settings)

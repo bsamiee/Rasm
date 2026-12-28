@@ -105,7 +105,7 @@ internal static class SceneLighting {
     internal static Command<Workspace> AimAtSample { get; } = Row.Run<Workspace>(Word(LocalText.Culture, "AimSample"), static workspace =>
         Picking(workspace, from sample in IO.lift(Sample(workspace).ToFin(Fault.Of(RhinoReason.Unavailable, nameof(AimAtSample))))
                            from light in Selected(workspace, aiming: true)
-                           from changes in DocumentEvents.Diff(workspace.Document, sample.Stamp)
+                           from changes in sample.Stamp.ChangesIn(workspace.Document)
                            from current in IO.lift(() => Fault.Unless(Aligned(changes, sample.Ray, workspace.Document.ModelAbsoluteTolerance)
                                && sample.Unit == workspace.Document.ModelUnits, RhinoReason.Mismatched, sample.Ray.To)).OnMainThread
                            from aimed in Committed(workspace.Document, "Aim", Lights.AimAt(workspace.Document, light.Id, sample.Ray.To))

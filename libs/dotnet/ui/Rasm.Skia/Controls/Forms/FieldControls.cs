@@ -42,7 +42,7 @@ internal sealed record FieldControls<TState>(Snapshot<TState> State) : FieldRead
     public override View Read<T>(Field<TState, T> field) {
         Option<(int Count, Option<T> Value, Func<T, Fin<Option<ItemPicture>>> Picture)> samples = field.Samples
             .Bind(static held => held is FieldSamples<TState> typed ? Some(typed) : None)
-            .Bind(steps => State.Committed.IfNone(State.Targets).Head.Map(state => {
+            .Bind(steps => State.Committed.Head.Map(state => {
                 Func<T, Fin<Option<ItemPicture>>> picture = trial => field.Member.Written(state, trial).Map(steps.Picture);
                 return (steps.Count, field.Member.Read(state), picture);
             }));

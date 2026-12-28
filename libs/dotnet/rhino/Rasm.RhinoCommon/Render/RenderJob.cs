@@ -168,11 +168,11 @@ public sealed unsafe record RenderJob {
         internal Option<Size> Pixels { get; init; }
 
         internal IO<Unit> Listen(RhinoDoc doc)
-            => from ends in RenderingEvent.Events.Of<RenderingEvent.Finished>().WithHeadless().In(doc).Within(ended =>
+            => from ends in RenderingEvent.Events.Of<RenderingEvent.Finished>().In(doc).Within(ended =>
                    _changes.SwapIO(held => (ended.Succeeded ? held.Failed.Remove(ended.Session) : held.Failed.TryAdd(ended.Session), held.Clones, held.Closed)).Bind(_ => Changed))
                from clones in RenderingEvent.Events.Of<RenderingEvent.Cloned>().WithHeadless().Within(clone =>
                    _changes.SwapIO(held => Traced(held.Clones, clone.To) == clone.From ? held : (held.Failed, held.Clones.AddOrUpdate(clone.From, clone.To), held.Closed)).Bind(_ => Changed))
-               from closing in DocumentEvents.Closing.WithHeadless().In(doc).Signal().Within(_ => _changes.SwapIO(held => (held.Failed, held.Clones, true)).Bind(_ => Changed))
+               from closing in DocumentEvents.Closing.In(doc).Signal().Within(_ => _changes.SwapIO(held => (held.Failed, held.Clones, true)).Bind(_ => Changed))
                select unit;
 
         private IO<Unit> Changed => IO.lift(_turns.Set);

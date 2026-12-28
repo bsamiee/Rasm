@@ -233,7 +233,7 @@ internal static partial class QueueRun {
                    .Bind(items => Other(items.Filter(item => !belongs(item.Data)), settings, now))
                : IO.pure(Option<OtherRunSummary>.None)
            from plan in QueuePlan.Inspect(doc, requested, settings)
-           from findings in QueueChecks.Find(plan, requested, target, settings, another.IsSome ? Seq(StandardCheck.RhinoIdle) : [])
+           from findings in QueueChecks.Find(plan, requested, target, settings, another.IsSome ? Seq(RenderCheck.RhinoIdle) : [])
            let refused = QueueChecks.Reasons(findings)
            let runnable = plan.Entries.Exists(row => !refused.ContainsKey(row.Index))
            let job = requested with {
