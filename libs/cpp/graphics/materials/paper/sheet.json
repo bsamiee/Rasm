@@ -1,4 +1,5 @@
 {
+    "material_roughness": { "felted": { "hurst": 0.5, "ductility": 1.0, "stretch": 1.0 } },
     "material_strands": {
         "pulp": { "length": 0.0012, "length_spread": 1.0, "width": 3e-5, "width_spread": 0.6, "depth": 6e-6, "depth_spread": 0.8, "curvature_spread": 900.0, "orientation_spread": 3.1416, "density": 1.5, "density_spread": 0.6, "taper": 0.3 },
         "softwood_pulp": { "base": "pulp", "length": 0.0025, "width": 3.4e-5, "depth": 7e-6, "curvature_spread": 500.0, "orientation_spread": 1.25 },
@@ -30,7 +31,8 @@
         "cotton": { "base": "rag", "color": [0.85, 0.83, 0.77], "weight": 0.3, "density": 600.0, "scattering": 32.0, "formation": 0.031, "mottle": 0.02, "contrast": 0.04 },
         "mechanical": { "fibers": "groundwood_pulp", "color": [0.646, 0.629, 0.584], "weight": 0.045, "density": 667.0, "scattering": 54.0, "formation": 0.081, "floc": 0.015, "mottle": 0.06, "contrast": 0.25 },
         "unbleached_kraft": { "fibers": "softwood_pulp", "color": [0.5, 0.36, 0.205], "weight": 0.08, "density": 667.0, "scattering": 25.0, "formation": 0.09, "floc": 0.012, "mottle": 0.12, "contrast": 0.3 },
-        "kozo": { "fibers": "kozo_fiber", "color": [0.82, 0.8, 0.74], "weight": 0.03, "density": 300.0, "scattering": 15.5, "formation": 0.17, "floc": 0.015, "mottle": 0.03, "contrast": 0.05 }
+        "kozo": { "fibers": "kozo_fiber", "color": [0.82, 0.8, 0.74], "weight": 0.03, "density": 300.0, "scattering": 15.5, "formation": 0.17, "floc": 0.015, "mottle": 0.03, "contrast": 0.05 },
+        "recycled_board": { "fibers": "softwood_pulp", "color": [0.36, 0.34, 0.3], "weight": 1.25, "density": 625.0, "scattering": 30.0, "formation": 0.03, "floc": 0.012, "mottle": 0.16, "contrast": 0.3 }
     },
     "material_mold": {
         "antique_laid": { "laid": 0.0011, "chain": 0.027, "mark": 2e-5, "wire": 0.0008, "unevenness": 0.12, "rib": 0.12 },
@@ -50,9 +52,7 @@
             "source": "Weight, caliper and opacity of 80 g/m2 Soporset Premium Offset (2018). Scattering fitted by two-flux theory at an assumed luminance of 0.86. Formation scaled from 60 g/m2 handsheets (diva2:855738). Brightener estimated from its CIE whiteness of 161",
             "pulp": "bleached",
             "mold": "forming_wire",
-            "calendering": "machine",
-            "tooth": 3e-6,
-            "felt": 0.0004,
+            "tooth": { "base": "felted", "amplitude": 3e-6, "wavelength": 0.0004 },
             "sizing": 0.4,
             "roughness": 0.6,
             "diffuse_roughness": 0.4,
@@ -64,8 +64,7 @@
             "pulp": "mechanical",
             "mold": "forming_wire",
             "inclusions": [{ "name": "shives", "base": "shives", "strands": { "base": "shive", "length": 0.0009, "width": 0.00012, "density": 0.004 } }],
-            "tooth": 3.6e-6,
-            "felt": 0.0005,
+            "tooth": { "base": "felted", "amplitude": 3.6e-6, "wavelength": 0.0005 },
             "sizing": 0.05,
             "roughness": 0.78,
             "diffuse_roughness": 0.6,
@@ -76,8 +75,7 @@
             "source": "Laid lines 8 to 11 per cm and chain lines 25 to 30 mm apart (Heritage Science 11:180). Weight, scattering, color and ribs estimated",
             "pulp": "rag",
             "mold": "antique_laid",
-            "tooth": 5.6e-6,
-            "felt": 0.0008,
+            "tooth": { "base": "felted", "amplitude": 5.6e-6, "wavelength": 0.0008 },
             "sizing": 0.5,
             "roughness": 0.7,
             "diffuse_roughness": 0.6,
@@ -85,14 +83,11 @@
             "seed": 1
         },
         "laid_sheet": { "source": "The laid paper as one folio sheet within its deckle", "base": "laid", "mold": "deckled" },
-        "watercolor": { "source": "Nominal weight of 300 g/m2 cotton paper. Tooth and scattering estimated", "pulp": "cotton", "tooth": 6e-5, "felt": 0.0016, "sizing": 0.8, "roughness": 0.8, "diffuse_roughness": 0.7, "remaining": 1.0, "seed": 2 },
-        "plate": { "source": "Watercolor sheet pressed between polished plates, estimated", "base": "watercolor", "pulp": { "base": "cotton", "density": 850.0 }, "calendering": { "plane": -0.0002, "give": 4e-6, "pressure": 0.95, "polish": 0.35 }, "seed": 3 },
+        "watercolor": { "source": "Nominal weight of 300 g/m2 cotton paper. Tooth and scattering estimated", "pulp": "cotton", "tooth": { "base": "felted", "amplitude": 6e-5, "wavelength": 0.0016, "finest": 0.0004, "skew": -0.4 }, "sizing": 0.8, "roughness": 0.8, "diffuse_roughness": 0.7, "remaining": 1.0, "seed": 2 },
         "kraft": {
             "source": "Absorption near 14 m2/kg in green, as published for unbleached kraft pulp. Scattering, color and formation estimated",
             "pulp": "unbleached_kraft",
-            "calendering": "machine",
-            "tooth": 4e-6,
-            "felt": 0.0005,
+            "tooth": { "base": "felted", "amplitude": 4e-6, "wavelength": 0.0005 },
             "sizing": 0.5,
             "roughness": 0.55,
             "diffuse_roughness": 0.5,
@@ -102,8 +97,7 @@
         "tissue": {
             "source": "Scattering in the published range of bleached chemical pulp. Weight and density estimated",
             "pulp": { "base": "bleached", "weight": 0.018, "density": 300.0, "scattering": 38.0, "formation": 0.13, "floc": 0.01, "contrast": 0.04 },
-            "tooth": 5.6e-6,
-            "felt": 0.0006,
+            "tooth": { "base": "felted", "amplitude": 5.6e-6, "wavelength": 0.0006 },
             "roughness": 0.7,
             "diffuse_roughness": 0.6,
             "remaining": 1.0,
@@ -112,9 +106,7 @@
         "tracing": {
             "source": "90 g/m2 at 78 um and opacity 25 to 40 % (PITA test guide). Scattering fitted at 30 %, color assumed",
             "pulp": { "base": "bleached", "color": [0.73, 0.72, 0.66], "weight": 0.09, "density": 1154.0, "scattering": 3.1, "formation": 0.057, "floc": 0.012, "mottle": 0.03, "contrast": 0.3 },
-            "calendering": "machine",
-            "tooth": 1.5e-6,
-            "felt": 0.0006,
+            "tooth": { "base": "felted", "amplitude": 1.5e-6, "wavelength": 0.0006 },
             "sizing": 0.9,
             "roughness": 0.38,
             "diffuse_roughness": 0.1,
@@ -125,9 +117,7 @@
             "source": "Maker's listing: 40.5 g/m2 at 55 um and opacity 76 %. Scattering fitted by two-flux theory, color assumed",
             "pulp": { "base": "bleached", "color": [0.885, 0.86, 0.8], "weight": 0.0405, "density": 736.0, "scattering": 49.0, "formation": 0.085 },
             "mold": "forming_wire",
-            "calendering": "machine",
-            "tooth": 1.6e-6,
-            "felt": 0.0004,
+            "tooth": { "base": "felted", "amplitude": 1.6e-6, "wavelength": 0.0004 },
             "sizing": 0.5,
             "roughness": 0.5,
             "diffuse_roughness": 0.35,
@@ -137,8 +127,7 @@
         "blotting": {
             "source": "230 g/m2 at 540 to 590 um (PITA test guide). Scattering in the published range of bleached chemical pulp",
             "pulp": { "base": "cotton", "color": [0.87, 0.86, 0.83], "weight": 0.23, "density": 407.0, "scattering": 33.0, "formation": 0.036, "contrast": 0.02 },
-            "tooth": 1.2e-5,
-            "felt": 0.001,
+            "tooth": { "base": "felted", "amplitude": 1.2e-5, "wavelength": 0.001 },
             "roughness": 0.95,
             "diffuse_roughness": 0.9,
             "remaining": 1.0,
@@ -149,8 +138,7 @@
             "pulp": "kozo",
             "mold": "bamboo_screen",
             "inclusions": [{ "name": "bark", "base": "bark" }],
-            "tooth": 6e-6,
-            "felt": 0.002,
+            "tooth": { "base": "felted", "amplitude": 6e-6, "wavelength": 0.002 },
             "roughness": 0.7,
             "diffuse_roughness": 0.5,
             "remaining": 1.0,
@@ -160,8 +148,7 @@
             "source": "Gampi fiber lengths from Morikiya. Scattering fitted to 20 % opacity of usuyo gampi (AIC Book and Paper Annual 37, 2018) at an assumed 12 g/m2",
             "pulp": { "base": "kozo", "fibers": "gampi_fiber", "color": [0.78, 0.72, 0.58], "weight": 0.012, "density": 600.0, "scattering": 14.0, "formation": 0.12 },
             "mold": "bamboo_screen",
-            "tooth": 2e-6,
-            "felt": 0.001,
+            "tooth": { "base": "felted", "amplitude": 2e-6, "wavelength": 0.001 },
             "sizing": 0.3,
             "roughness": 0.4,
             "diffuse_roughness": 0.2,
@@ -171,28 +158,23 @@
         "parchment": {
             "source": "Vegetable parchment, estimated between tracing paper and unfilled chemical pulp",
             "pulp": { "base": "bleached", "color": [0.77, 0.73, 0.62], "weight": 0.06, "density": 920.0, "scattering": 12.0, "formation": 0.09, "floc": 0.006, "mottle": 0.08, "contrast": 0.15 },
-            "tooth": 4e-6,
-            "felt": 0.002,
+            "tooth": { "base": "felted", "amplitude": 4e-6, "wavelength": 0.002 },
             "sizing": 0.95,
             "roughness": 0.45,
             "diffuse_roughness": 0.2,
             "remaining": 1.0,
             "seed": 10
         },
-        "art": {
-            "source": "Gloss range of coated art paper from the PITA test guide. Base, coat weight and coat scattering estimated",
-            "pulp": { "base": "bleached", "weight": 0.075, "density": 900.0, "scattering": 45.0 },
+        "coating_base": {
+            "source": "Weight and scattering of the base estimated",
+            "pulp": { "base": "bleached", "weight": 0.075, "density": 820.0, "scattering": 45.0 },
             "mold": "forming_wire",
-            "coating": "gloss",
-            "calendering": "super",
-            "tooth": 2.5e-6,
-            "felt": 0.0004,
+            "tooth": { "base": "felted", "amplitude": 2.5e-6, "wavelength": 0.0004 },
             "sizing": 0.6,
             "roughness": 0.6,
             "diffuse_roughness": 0.2,
             "remaining": 1.0,
-            "seed": 11,
-            "brightener": 0.45
+            "seed": 11
         },
         "flecked": {
             "source": "Hand mold sheet with petals and silk, estimated",
@@ -202,13 +184,91 @@
                 { "name": "red", "base": "red_silk" },
                 { "name": "blue", "base": "blue_silk" }
             ],
-            "tooth": 1.8e-5,
-            "felt": 0.0014,
+            "tooth": { "base": "felted", "amplitude": 1.8e-5, "wavelength": 0.0014 },
             "sizing": 0.4,
             "roughness": 0.8,
             "diffuse_roughness": 0.7,
             "remaining": 1.0,
             "seed": 12
+        },
+        "gray_board": { "source": "Nominal 1250 g/m2 at 2 mm of binder's gray board. Scattering, color and formation estimated", "pulp": "recycled_board", "tooth": { "base": "felted", "amplitude": 1.4e-5, "wavelength": 0.0012 }, "sizing": 0.3, "roughness": 0.85, "diffuse_roughness": 0.8, "remaining": 1.0, "seed": 13 }
+    },
+    "chains": {
+        "copy_paper": {
+            "width": 0.05,
+            "stages": [
+                { "stage": "material_paper", "base": "copy" },
+                { "stage": "material_calendering", "base": "machine" }
+            ]
+        },
+        "bible_paper": {
+            "width": 0.05,
+            "stages": [
+                { "stage": "material_paper", "base": "bible" },
+                { "stage": "material_calendering", "base": "machine" }
+            ]
+        },
+        "tracing_paper": {
+            "width": 0.05,
+            "stages": [
+                { "stage": "material_paper", "base": "tracing" },
+                { "stage": "material_calendering", "base": "machine" }
+            ]
+        },
+        "kraft_paper": {
+            "width": 0.05,
+            "stages": [
+                { "stage": "material_paper", "base": "kraft" },
+                { "stage": "material_calendering", "base": "machine" }
+            ]
+        },
+        "white_top_kraft": {
+            "width": 0.05,
+            "stages": [
+                { "stage": "material_paper", "base": "kraft" },
+                { "stage": "material_paper_coating", "base": "white_top" },
+                { "stage": "material_calendering", "base": "machine" }
+            ]
+        },
+        "art_paper": {
+            "source": "Gloss range of coated art paper from the PITA test guide. Coat weight and coat scattering estimated",
+            "width": 0.05,
+            "stages": [
+                { "stage": "material_paper", "base": "coating_base" },
+                { "stage": "material_paper_coating", "base": "gloss" },
+                { "stage": "material_calendering", "base": "super" }
+            ]
+        },
+        "hot_pressed_paper": {
+            "source": "Watercolor sheet pressed between polished plates, estimated",
+            "width": 0.05,
+            "stages": [
+                { "stage": "material_paper", "base": "watercolor", "pulp": { "density": 850.0 }, "seed": 3 },
+                { "stage": "material_calendering", "base": "plate" }
+            ]
+        },
+        "marbled_paper": {
+            "width": 0.2,
+            "stages": [
+                { "stage": "material_paper", "base": "laid" },
+                { "stage": "material_marbling", "base": "nonpareil" }
+            ]
+        },
+        "pastedown": {
+            "source": "Marbled leaf pasted over the board of a book",
+            "width": 0.2,
+            "stages": [
+                {
+                    "stage": "material_mounting",
+                    "base": "pasted",
+                    "on": [{ "stage": "material_paper", "base": "gray_board" }],
+                    "with": [
+                        { "stage": "material_paper", "base": "laid" },
+                        { "stage": "material_marbling", "base": "nonpareil" }
+                    ]
+                },
+                { "stage": "material_paper_aging", "base": "rag" }
+            ]
         }
     }
 }

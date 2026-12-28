@@ -24,9 +24,8 @@ typedef struct ROLE(finish, 0.1F) material_impression {
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/surfaces/diffuse.h"
 #include "graphics/shading/surfaces/properties.h"
-#include "optics.h"
+#include "graphics/shading/surfaces/sheets.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -67,8 +66,9 @@ inline auto material_impression::operator()(const Surface_state held) const -> S
     const float3 turned = metal::saturate(film.reflected.color());
     const float3 passed = metal::max(metal::min(metal::sqrt(metal::max((film.passed * film.passed).color(), 0.0F)), 1.0F - turned), FLT_MIN);
     const float soaked = soaking * held.pores.value;
-    const shading::Sheet bare = sheet_light(held.surface);
-    const shading::Sheet stained = (Sheet_body::of(bare) + Sheet_body{-metal::log(passed) * soaked, float3(0.0F)}).light();
+    const shading::Sheet bare = shading::sheet_light(held.surface);
+    const shading::Sheet stained =
+        shading::layer_light(shading::layer_of(bare) + Pigment{Band_spectrum::reflecting(passed).mapped([&](const float4 band) { return -metal::log(metal::max(band, FLT_MIN)) * soaked; }), 0.0F});
     const shading::Sheet left{turned * (1.0F - soaked), metal::powr(passed, float3(1.0F - soaked))};
     const shading::Sheet inked = behind != 0U ? laid_over(stained, left) : laid_over(left, stained);
     const auto reached = [&] {
@@ -78,7 +78,7 @@ inline auto material_impression::operator()(const Surface_state held) const -> S
     const Dual<2> met = (reach > 0.0F && behind == 0U ? reached() : Dual<2>(1.0F)) * cover;
     const float seen = met.value * float(behind == 0U && thickness * load > 0.0F);
     const auto printed = with<&metal_surface_properties::roughness, &metal_surface_properties::anisotropy, &metal_surface_properties::fluorescence>(
-        lit_through(held.surface, bare * (1.0F - met.value) + inked * met.value),
+        shading::lit_through(held.surface, bare * (1.0F - met.value) + inked * met.value),
         metal::mix(held.surface.roughness, roughness, seen),
         held.surface.anisotropy * (1.0F - seen),
         held.surface.fluorescence * float4(float3(1.0F), metal::mix(1.0F, passed.b, seen)));

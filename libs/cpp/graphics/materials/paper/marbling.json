@@ -1,33 +1,17 @@
 {
-    "material_marbling_comb": {
-        "rake": { "spacing": 0.03, "pull": 0.06, "sharpness": 2.0, "alternating": 1 },
-        "fine_comb": { "spacing": 0.003, "pull": 0.012, "sharpness": 1.5, "direction": 1.5708 },
-        "bouquet": { "spacing": 0.02, "pull": 0.012, "sharpness": 3.0, "direction": 1.5708, "wave": 0.01, "wavelength": 0.04 }
+    "material_marbling_comb": { "rake": { "pitch": 0.03, "pull": 0.06, "sharpness": 2.0, "alternating": 1 }, "fine_comb": { "pitch": 0.003, "pull": 0.012, "sharpness": 1.5, "direction": 1.5708 }, "bouquet": { "pitch": 0.02, "pull": 0.012, "sharpness": 3.0, "direction": 1.5708, "wave": 0.01, "wavelength": 0.04 } },
+    "material_marbling_throw": {
+        "indigo": { "color": [0.02, 0.035, 0.11], "hiding": 0.3, "drop": 0.03, "least": 0.4, "cover": 0.85, "rings": 1 },
+        "madder": { "color": [0.42, 0.03, 0.025], "hiding": 0.25, "drop": 0.024, "least": 0.35, "cover": 0.4, "rings": 1 },
+        "ochre": { "color": [0.66, 0.42, 0.08], "hiding": 0.6, "drop": 0.016, "least": 0.3, "cover": 0.2, "rings": 1 },
+        "chalk": { "color": [0.82, 0.78, 0.68], "hiding": 0.9, "drop": 0.02, "least": 0.2, "cover": 0.25, "rings": 1 },
+        "sumi": { "color": [0.12, 0.13, 0.15], "drop": 0.17, "least": 0.6, "cover": 0.35, "rings": 25 }
     },
     "material_marbling": {
-        "stone": {
-            "colors": [
-                { "color": [0.02, 0.035, 0.11], "share": 0.4 },
-                { "color": [0.42, 0.03, 0.025], "share": 0.3 },
-                { "color": [0.66, 0.42, 0.08], "share": 0.15 },
-                { "color": [0.82, 0.78, 0.68], "share": 0.25 }
-            ],
-            "drop": 0.022,
-            "crowding": 3.5,
-            "strength": 1.0
-        },
-        "nonpareil": { "base": "stone", "combs": [{ "base": "rake" }, { "base": "fine_comb" }], "seed": 1 },
-        "peacock": { "base": "stone", "combs": [{ "base": "rake" }, { "base": "fine_comb" }, { "base": "bouquet" }], "seed": 2 },
-        "suminagashi": {
-            "colors": [
-                { "color": [0.12, 0.13, 0.15], "share": 0.4 },
-                { "color": [0.92, 0.92, 0.9], "share": 0.6 }
-            ],
-            "combs": [{ "spacing": 0.17, "pull": 0.05, "sharpness": 1.0, "wave": 0.03, "wavelength": 0.23, "alternating": 1 }],
-            "drop": 0.12,
-            "crowding": 6.0,
-            "strength": 0.6,
-            "seed": 3
-        }
+        "stone": { "source": "Order of throwing from the trade, a dark ground color first and the widest spots last. Colors, sizes and shares estimated", "colors": ["indigo", "madder", "ochre", "chalk"], "drift": 0.002, "reach": 0.06, "strength": 1.0 },
+        "nonpareil": { "base": "stone", "combs": ["rake", "fine_comb"], "seed": 1 },
+        "peacock": { "base": "stone", "combs": ["rake", "fine_comb", "bouquet"], "seed": 2 },
+        "spanish": { "base": "stone", "rocking": 0.45, "band": 0.014, "direction": 0.6, "seed": 4 },
+        "suminagashi": { "source": "Ink and clear drops let fall in turn at one place, then moved by breath. Sizes estimated", "colors": ["sumi"], "drift": 0.02, "reach": 0.09, "strength": 0.6, "seed": 3 }
     }
 }

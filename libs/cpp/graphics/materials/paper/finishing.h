@@ -37,21 +37,20 @@ typedef struct ROLE(finish, 0.05F) material_calendering {
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
-#include "graphics/shading/surfaces/diffuse.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
-#include "optics.h"
+#include "graphics/shading/surfaces/sheets.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto material_paper_coating::operator()(const Surface_state held) const -> Surface_state {
     constexpr float farthest = 32.0F;
-    constexpr float3 stilbene(0.05F, 0.0F, 1.0F);
     const auto coated = [&] {
         const float depth = weight / density;
         const float share = 1.0F / (1.0F + metal::exp(metal::clamp(2.0F * leveling * held.height.value / depth, -farthest, farthest)));
@@ -59,16 +58,16 @@ inline auto material_paper_coating::operator()(const Surface_state held) const -
         const float laid = 2.0F * depth * share;
         const Dual<2> face = held.height.mapped(held.height.value + laid, 1.0F - taken, 2.0F * leveling * taken * (1.0F - 2.0F * share) / depth);
         const float covered = metal::saturate(2.0F * laid / depth);
-        const shading::Sheet layer = (sheet_body(float3(color), scattering) * (density * laid)).light();
-        const shading::Sheet front = laid_over(layer, sheet_light(held.surface));
+        const shading::Sheet layer = shading::layer_light(Pigment::from(float3(color), scattering) * (density * laid));
+        const shading::Sheet front = laid_over(layer, shading::sheet_light(held.surface));
         const float4 beneath = held.surface.fluorescence;
         const float2 given(brightener * covered, beneath.a * layer.transmitted.b * layer.transmitted.b);
         const float glow = given.x + given.y;
         const auto finished = with<&metal_surface_properties::roughness, &metal_surface_properties::anisotropy, &metal_surface_properties::fluorescence, &metal_surface_properties::thickness>(
-            lit_through(held.surface, sides > 1U ? laid_over(front, layer) : front),
+            shading::lit_through(held.surface, sides > 1U ? laid_over(front, layer) : front),
             metal::mix(held.surface.roughness, roughness, covered),
             held.surface.anisotropy * (1.0F - covered),
-            float4(safe_div(stilbene * given.x + beneath.rgb * given.y, float3(glow), beneath.rgb), metal::min(glow, 1.0F)),
+            float4(safe_div(shading::brightener_light * given.x + beneath.rgb * given.y, float3(glow), beneath.rgb), metal::min(glow, 1.0F)),
             held.surface.thickness + laid * float(sides));
         return held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::pores>(finished, face, face, held.pores * (1.0F - covered));
     };
@@ -100,10 +99,7 @@ inline auto material_calendering::operator()(const Surface_state held) const -> 
     const Dual<2> face{pressed.value, pressed.slope, pressed.curvature, held.height.variance * kept + cut.variance * printed, held.height.slope_covariance * kept + cut.slope_covariance * printed};
     const float shut = closing * worked;
     const float standing_fibers = 1.0F - pressure * worked;
-    const auto cleared = [&] {
-        const Sheet_body body = Sheet_body::of(sheet_light(held.surface));
-        return lit_through(held.surface, Sheet_body{body.absorption, body.scattering * (1.0F - shut)}.light());
-    };
+    const auto cleared = [&] { return shading::repigmented(held.surface, [&](const Pigment own) { return Pigment{own.absorption, own.scattering * (1.0F - shut)}; }); };
     const auto rolled = with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness, &metal_surface_properties::fuzz, &metal_surface_properties::thickness>(
         shut > 0.0F ? cleared() : held.surface,
         held.surface.roughness * (1.0F - polish * worked),
