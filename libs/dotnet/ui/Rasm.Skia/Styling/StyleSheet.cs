@@ -28,8 +28,6 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
     private static readonly ColorValue s_accent = new ColorValue.Hue(HueRole.Accent);
     private static readonly ColorValue s_changed = new ColorValue.Hue(HueRole.Changed);
     private static readonly ColorValue s_failed = new ColorValue.Hue(HueRole.Failed);
-    private static readonly ColorValue s_onAccent = new ColorValue.Contrasting(s_accent, [s_ground, s_strong]);
-    private static readonly ColorValue s_onInk = new ColorValue.Contrasting(s_strong, [s_ground, s_strong]);
     private static readonly ColorValue s_inherited = new ColorValue.Current(ContextColor.Text);
     private static readonly ColorValue s_data = new ColorValue.Data();
     private static readonly ColorValue.Relative s_dark = new(s_ground, ColourSpace.Oklch) { Scale = Vector256.Create(0d, 1d, 1d, 0d), Offset = Vector256.Create(0d, 0d, 0d, 1d) };
@@ -68,8 +66,8 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
 
     private static readonly Shape s_pill = new Shape.Capsule();
     private static readonly ViewStyle s_ringed = Stroked(s_accent);
-    private static readonly ViewStyle s_chosen = new() { Fills = Solid(s_accent), Text = s_onAccent };
-    private static readonly ViewStyle s_inked = new() { Fills = Solid(s_strong), Text = s_onInk };
+    private static readonly ViewStyle s_chosen = ViewStyle.Contrasting(s_accent);
+    private static readonly ViewStyle s_inked = ViewStyle.Contrasting(s_strong);
     private static readonly ViewStyle s_outlined = ViewStyle.Unpainted with { Strokes = Seq(new Stroke(s_strong)), Text = s_strong };
     private static readonly ViewStyle s_unstroked = new() { Strokes = Seq<Stroke>() };
     private static readonly HashMap<StyleState, ViewStyle> s_bounded = [(StyleState.MoreContrast, Stroked(s_mark))];
@@ -138,7 +136,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Segment, new ViewStyle {
             Fills = Solid(s_fill), Lengths = [(LengthProperty.Inset, s_halfRow), (LengthProperty.Gap, s_halfRow)], States = s_bounded,
             Within = [(StyleRole.Button, new ViewStyle { Fills = Seq<Paint>(),
-                States = s_tones + s_edits + s_unbounded + HashMap((StyleState.Chosen, new ViewStyle { Fills = Seq<Paint>(), Text = s_onAccent })) })],
+                States = s_tones + s_edits + s_unbounded + HashMap((StyleState.Chosen, s_chosen with { Fills = Seq<Paint>() })) })],
         }),
         (StyleRole.ChosenFill, ViewStyle.Unpainted with { Fills = Solid(s_accent), States = [(StyleState.Inactive, Filled(s_pressed))] }),
         (StyleRole.Chip, new ViewStyle {
@@ -196,7 +194,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Code, ViewStyle.Unpainted with { Type = TypeRole.Code }),
         (StyleRole.OverlayCaption, ViewStyle.Unpainted with { Text = s_strong, Face = new TextFace { Background = s_ground with { Alpha = new Fraction(0.6f) } } }),
         (StyleRole.Keycap, s_quiet with { Fills = Solid(s_fill), Type = TypeRole.Value }),
-        (StyleRole.Badge, ViewStyle.Unpainted with { Fills = Solid(s_accent), Text = s_onAccent, Face = s_semiBold, Type = TypeRole.Note, Shape = s_pill,
+        (StyleRole.Badge, s_chosen with { Strokes = Seq<Stroke>(), Face = s_semiBold, Type = TypeRole.Note, Shape = s_pill,
             Lengths = [(LengthProperty.Extent, new Metric.Gaps(Gap.Row, 2f)), (LengthProperty.Inset, Gap.Row)] }),
         (StyleRole.Mark, ViewStyle.Unpainted with { Face = Marked(new ColorValue.Hue(HueRole.Warning)), States = Signals(static signal => new ViewStyle { Face = Marked(signal) }) }),
         (StyleRole.Emphasis, ViewStyle.Unpainted with { Face = s_italic }),
@@ -300,7 +298,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Tab, s_chosenInked),
         (StyleRole.Toggle, new ViewStyle { States = Checked(s_inked) }),
         (StyleRole.Switch, new ViewStyle { States = [(StyleState.Chosen, Filled(s_strong))] }),
-        (StyleRole.Segment, new ViewStyle { Within = [(StyleRole.Button, new ViewStyle { States = [(StyleState.Chosen, Texted(s_onInk))] })] }),
+        (StyleRole.Segment, new ViewStyle { Within = [(StyleRole.Button, new ViewStyle { States = [(StyleState.Chosen, new ViewStyle { Text = s_inked.Text })] })] }),
         (StyleRole.ChosenFill, Filled(s_strong)),
         (StyleRole.Chip, s_chosenInked),
         (StyleRole.ListRow, s_chosenInked),

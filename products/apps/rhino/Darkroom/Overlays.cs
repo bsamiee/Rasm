@@ -78,10 +78,7 @@ internal static class Overlays {
         Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Ground())),
         Text = s_ink,
     };
-    private static readonly ViewStyle s_active = ViewStyle.Unpainted with {
-        Fills = Seq<Paint>(new Paint.Solid(s_ink)),
-        Text = new ColorValue.Contrasting(s_ink, [new ColorValue.Ground(), s_ink]),
-    };
+    private static readonly ViewStyle s_active = ViewStyle.Contrasting(s_ink);
     private static readonly ViewStyle s_action = ViewStyle.Unpainted with {
         Text = StripInk,
         Lengths = [(LengthProperty.Radius, Gap.Cell), (LengthProperty.Extent, new Metric.Controls(1f)), (LengthProperty.Inset, Gap.Inset)],

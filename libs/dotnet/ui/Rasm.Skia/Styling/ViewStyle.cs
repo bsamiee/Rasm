@@ -74,6 +74,9 @@ public sealed record ViewStyle : Monoid<ViewStyle> {
 
     public static ViewStyle Unpainted { get; } = new() { Fills = Seq<Paint>(), Strokes = Seq<Stroke>() };
 
+    public static ViewStyle Contrasting(ColorValue fill)
+        => new() { Fills = Seq<Paint>(new Paint.Solid(fill)), Text = new ColorValue.Contrasting(fill, [new ColorValue.Ground(), new ColorValue.Ink(Ink.Strong)]) };
+
     public Option<Clipping> Clip { get; init; }
     public Option<StackingOrder> Order { get; init; }
     public Option<Seq<Paint>> Fills { get; init; }

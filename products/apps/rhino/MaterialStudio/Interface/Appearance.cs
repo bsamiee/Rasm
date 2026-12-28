@@ -11,10 +11,7 @@ namespace MaterialStudio.Interface;
 internal static class Appearance {
     private static readonly Backdrop.Blur s_frost = new(new Metric.Points(20f)) { Saturation = 1.16d };
     private static readonly ColorValue.Ink s_ink = new(Ink.Strong);
-    private static readonly ViewStyle s_chosen = ViewStyle.Unpainted with {
-        Fills = Seq<Paint>(new Paint.Solid(s_ink)),
-        Text = new ColorValue.Contrasting(s_ink, [new ColorValue.Ground(), s_ink]),
-    };
+    private static readonly ViewStyle s_chosen = ViewStyle.Contrasting(s_ink);
     private static readonly ViewStyle s_action = ViewStyle.Unpainted with {
         Text = s_ink,
         Lengths = [(LengthProperty.Radius, Gap.Inset), (LengthProperty.Inset, Gap.Cell)],
@@ -66,13 +63,8 @@ internal static class Appearance {
                 .AddOrUpdate(TypeRole.Heading, TypeRole.Heading.Default with { Weight = (int)SKFontStyleWeight.Medium }),
         },
         Rounding = host.Rounding with { Share = 0.2f, Most = new Metric.Points(7f) },
-        Tiers = host.Tiers.Map(static (tier, style) => tier == Tier.Body || tier == Tier.Modal ? style : style with {
-            Backdrop = s_frost,
-            Surface = Some(new Unicolour(ColourSpace.Rgb, 0.095d, 0.101d, 0.105d)),
-            LightSurface = Some(new Unicolour(ColourSpace.Rgb, 0.982d, 0.978d, 0.966d)),
-            LightOpacity = Fraction.Create(0.62f),
-            Least = Fraction.Create(0.42f),
-            Most = Fraction.Create(0.8f),
-        }),
+        Tiers = host.Tiers.Map(static (tier, style) => tier == Tier.Body || tier == Tier.Modal
+            ? style
+            : style.Translucent(s_frost, new Unicolour(ColourSpace.Rgb, 0.095d, 0.101d, 0.105d), new Unicolour(ColourSpace.Rgb, 0.982d, 0.978d, 0.966d))),
     };
 }

@@ -303,6 +303,12 @@ public sealed record TierStyle(Backdrop Backdrop, Gap Inset) {
     public double LightThreshold { get; init; } = 0.55d;
     public Option<double> MarkFloor { get; init; }
     public Option<Unicolour> MarkSurface { get; init; }
+
+    public TierStyle Translucent(Backdrop backdrop, Unicolour surface, Unicolour lightSurface)
+        => this with {
+            Backdrop = backdrop, Surface = surface, LightSurface = lightSurface,
+            LightOpacity = Fraction.Create(0.62f), Least = Fraction.Create(0.42f), Most = Fraction.Create(0.8f),
+        };
 }
 
 public closed record Backdrop {
