@@ -214,7 +214,7 @@ internal static partial class Layouts {
             View.Flex { Views: var views } => Segments(views),
             View.Grid { Rows: var rows } => Segments(rows.Flatten()),
             View.Scroll { Content: var content } => Segments([content])
-                .Add((Key.Slot.Handle, new View.Layers { Key = Key.Slot.Handle, Style = new(StyleRole.Scrollbar) }, 1)),
+                .Add((Key.Slot.Handle, new View.Layers { Key = Key.Slot.Handle, Style = StyleRole.Scrollbar }, 1)),
             View.Layers { Views: var views } => Segments(views),
             View.Fitted { First: var first, Others: var others } => Segments(first.Cons(others)),
             View.Opening { Owner: var owner } => Segments([owner]),

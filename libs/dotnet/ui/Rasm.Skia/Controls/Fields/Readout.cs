@@ -77,11 +77,11 @@ public sealed record Reading<T>(Bound<T> Value) : View.Component where T : notnu
             .Filter(parts => parts.Unit.IsSome || label.ForAll(text => string.Equals(text, parts.Figure, StringComparison.Ordinal)))
             || label.Map(static held => (Figure: held, Unit: Option<string>.None));
         Seq<View> head = [
-            new Text(Value.Name) { Role = TypeRole.Label, MaxLines = 1, Style = new(StyleRole.Caption) },
+            new Text(Value.Name) { Role = TypeRole.Label, MaxLines = 1, Style = StyleRole.Caption },
             new Flex(PhysicalAxis.Horizontal,
                 Seq(shown.Map(held => (View)new Text(held.Figure) { Role = TypeRole.Figure,
                     MaxLines = 1, Style = new(StyleRole.Stat) { States = Value.Marks } }).IfNone(Bound.Blank))
-                + shown.Bind(static held => held.Unit).Map(static unit => (View)new Text(unit) { Role = TypeRole.Label, MaxLines = 1, Style = new(StyleRole.Caption) }).ToSeq()
+                + shown.Bind(static held => held.Unit).Map(static unit => (View)new Text(unit) { Role = TypeRole.Label, MaxLines = 1, Style = StyleRole.Caption }).ToSeq()
                 + (from prior in Numbers<T>.Derived.Bind(numbers => Prior.Bind(value => numbers.Read(value).Head))
                    from held in number
                    let change = held - prior
@@ -155,7 +155,7 @@ public sealed record SegmentTrack(Seq<TrackSegment> Segments) : View.Component {
                     Collection = new AccessSet { PositionInSet = index + 1, SetSize = Segments.Count },
                 },
             });
-        })) { Style = new(StyleRole.Track), Spoken = group }.Stretched(Along);
+        })) { Style = StyleRole.Track, Spoken = group }.Stretched(Along);
         return Segments.IsEmpty ? Empty : ShowCaptions && Along == PhysicalAxis.Horizontal
             ? new Flex(PhysicalAxis.Vertical, bar, new Flex(PhysicalAxis.Horizontal, segments.Map(static part =>
                     (View)new Text(part.Segment.Value.Map(value => $"{part.Segment.Label} {value}").IfNone(part.Segment.Label)) {
@@ -226,7 +226,7 @@ public static class Reading {
             ? new View.Plotted(PlotPlane.Polar.Unit, Seq(Arc(Top, Fraction.MaxValue, Fraction.MinValue, Fraction.MaxValue, StyleRole.Track, None, []),
                 Arc(Top, Fraction.MaxValue, Fraction.MinValue, share, StyleRole.Span, None, []))
                 .Somes().Map(static arc => new Pinned(PlotPlane.Polar.Unit.Center, arc))) {
-                Style = new(StyleRole.Spinner),
+                Style = StyleRole.Spinner,
                 BoxSizing = BoxSizing.Content with { Aspect = PlotPlane.Polar.Unit.Aspect },
             }
             : Track(share, None, [], PhysicalAxis.Horizontal);

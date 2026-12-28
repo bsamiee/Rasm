@@ -60,7 +60,7 @@ public sealed record FieldRow(string Label, View Control) : View.Component {
             (false, _) => [Spanned(new Flex(PhysicalAxis.Horizontal,
                 Seq(Wide ? held.Stretched(PhysicalAxis.Horizontal) : new Grid(columns, Seq(caption, held)).Stretched(PhysicalAxis.Horizontal)) + Tools) {
                 Key = new Key.Named(nameof(StyleRole.FieldRow)).Under(key),
-                Style = new(StyleRole.FieldRow),
+                Style = StyleRole.FieldRow,
                 Align = UnitPoint.Center,
             }, columns)],
         };

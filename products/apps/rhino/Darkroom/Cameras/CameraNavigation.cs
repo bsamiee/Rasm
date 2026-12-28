@@ -119,7 +119,7 @@ internal static class CameraNavigation {
                     Key = Identity(cue),
                     Views = [],
                     BoxSizing = new BoxSizing(new Sizing.Fixed(new Metric.Points(8f)), new Sizing.Fixed(new Metric.Points(12f))),
-                    Style = new(StyleRole.Flex),
+                    Style = StyleRole.Flex,
                 };
             }),
             TrackHeight = Some<Metric>(new Metric.Points(18f)),

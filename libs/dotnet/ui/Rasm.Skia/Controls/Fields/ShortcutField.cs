@@ -16,7 +16,7 @@ public sealed record ShortcutField(Bound<Shortcut> Value) : View.Component {
         CultureInfo culture = Value.Formatted(context.Format).Culture;
         Option<string> label = Value.Value.Map(chord => chord.Spell(context.Theme.Host.Modifiers, culture, Reading.Words));
         return Reading.Marked(new Flex(PhysicalAxis.Horizontal,
-            label.Map<View>(static text => new Text(text) { Role = TypeRole.Code, Style = new(StyleRole.Keycap) }).IfNone(Bound.Blank)) {
+            label.Map<View>(static text => new Text(text) { Role = TypeRole.Code, Style = StyleRole.Keycap }).IfNone(Bound.Blank)) {
             Align = UnitPoint.Center,
             Style = new(StyleRole.Field) { States = Value.Settable ? [] : [StyleState.Disabled] },
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },

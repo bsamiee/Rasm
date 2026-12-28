@@ -37,7 +37,7 @@ public sealed record Steps(Seq<Step> Pages, Bound<Key> Current, IO<Unit> Finishe
                 Footer(held.Index)) { BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } },
             None: () => new Text(Fault.Of(SkiaReason.Missing, Current.Value.Map(static key => key.Identifier).IfNone(nameof(Step))).Message) {
                 Role = TypeRole.Note,
-                Style = Look.None with { States = [StyleState.Refused] },
+                Style = ElementStyle.None with { States = [StyleState.Refused] },
             });
 
         Item<Key> Marked((Step Page, int Index) held, int at)

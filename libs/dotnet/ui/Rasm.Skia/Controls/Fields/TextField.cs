@@ -100,12 +100,12 @@ public sealed record TextField(Bound<string> Value) : View.Component {
                 },
                 new Lazy<View>(() => new Flex(PhysicalAxis.Vertical,
                     new Scroll(PhysicalAxis.Vertical, new Flex(PhysicalAxis.Vertical, matchingSuggestions.Map(Suggested))).Grown()) {
-                    Style = new(StyleRole.Menu),
+                    Style = StyleRole.Menu,
                     Spoken = Accessible.Derived with { Role = AccessRole.Menu, Label = Value.Name },
                 })))
             : None;
         return new Flex(PhysicalAxis.Horizontal,
-            (Icon.Map(static icon => (View)new Glyph(icon)) || (search ? Some<View>(new Layers { Style = new(StyleRole.Magnifier) }) : None)).ToSeq()
+            (Icon.Map(static icon => (View)new Glyph(icon)) || (search ? Some<View>(new Layers { Style = StyleRole.Magnifier }) : None)).ToSeq()
             + Seq(textNode)
             + suggestionPicker.ToSeq()
             + ((Clears || search) && Value.Value.Exists(static held => held.Length > 0) && Value.Settable

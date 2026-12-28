@@ -57,7 +57,7 @@ public closed partial record Part {
         public Option<Bound<Selection>> Chosen { get; init; }
         public Option<Marquee> Marquee { get; init; }
         public Option<CursorShape> Ground { get; init; }
-        public Func<Key, Vector2, View> Face { get; init; } = static (_, _) => new View.Layers { Style = new(StyleRole.Handle) };
+        public Func<Key, Vector2, View> Face { get; init; } = static (_, _) => new View.Layers { Style = StyleRole.Handle };
         public Option<float> Gearing { get; init; }
         public Option<Factor> Fine { get; init; }
         public Func<Key, Option<Vector2>> Span { get; init; } = static _ => None;
@@ -80,7 +80,7 @@ public closed partial record Part {
             })) { Key = Key.Slot.Grips }.Grown();
             return new View.Plotted(plane, ground.Map(node => new Pinned(plane.Center, Changed(node))).Add(new Pinned(plane.Center, handles))) {
                 Behavior = Behavior.None with { Part = Value.Settable ? Some<Part>(this) : None },
-                Style = Look.None with { States = Value.Settable ? [] : [StyleState.Disabled] },
+                Style = ElementStyle.None with { States = Value.Settable ? [] : [StyleState.Disabled] },
             };
         }
 

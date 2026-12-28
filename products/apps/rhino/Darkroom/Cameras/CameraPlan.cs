@@ -388,7 +388,7 @@ internal sealed record CameraPlan(Workspace Room) : View.Component {
             Spoken = details.Spoken,
         });
 
-    private static Look MarkStyle(StyleRole role, ViewStyle style, bool chosen = false, bool hovered = false)
+    private static ElementStyle MarkStyle(StyleRole role, ViewStyle style, bool chosen = false, bool hovered = false)
         => new(role) {
             States = toHashSet(Seq(Conversions.Present(chosen, StyleState.Chosen), Conversions.Present(hovered, StyleState.Hovered)).Somes()),
             Rules = new([(role, style)]),

@@ -88,7 +88,7 @@ internal static class ViewTimeline {
                         return new(new Vector2(placed(x), 0.65f), new View.Text(day + clock + offset) { Role = TypeRole.Note, MaxLines = 1 }) { Align = align };
                     }
 
-                    Pinned Stroke(float x, float width, StyleRole role) => new(new Vector2(placed(x), 0.1f), new View.Layers { Style = new(role) }) {
+                    Pinned Stroke(float x, float width, StyleRole role) => new(new Vector2(placed(x), 0.1f), new View.Layers { Style = role }) {
                         Span = new Vector2(float.Max(0f, placed(float.Min(1f, x + width)) - placed(x)), 0.08f),
                     };
                     float measured = float.Clamp(actual.IfNone(0f), 0f, 1f);

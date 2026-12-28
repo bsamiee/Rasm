@@ -55,10 +55,10 @@ public sealed record CurveBar(Bound<ToneCurve> Value) : View.Component {
                 }),
             },
         }.Drawn(Plane, Behind
-            + Underlay.Map<View>(underlay => new Mark(new Figure.Curve(Plane.X.Domain, underlay) { Fill = new Floor.Baseline(Plane.Y.Domain.From) }) { Style = new(StyleRole.Trace) }).ToSeq()
-            + toSeq(PhysicalAxis.Items).Map<View>(static along => new Mark(new Figure.Grid(along)) { Style = new(StyleRole.Grid) })
-            + Seq<View>(new Mark(new Figure.Path([Projected(Vector2.Zero), Projected(Vector2.One)])) { Style = new(StyleRole.GridFine) })
-            + References.Map<View>(reference => new Mark(new Figure.Graph(Plane.X.Domain, input => (float)reference(input))) { Style = new(StyleRole.Trace) })
+            + Underlay.Map<View>(underlay => new Mark(new Figure.Curve(Plane.X.Domain, underlay) { Fill = new Floor.Baseline(Plane.Y.Domain.From) }) { Style = StyleRole.Trace }).ToSeq()
+            + toSeq(PhysicalAxis.Items).Map<View>(static along => new Mark(new Figure.Grid(along)) { Style = StyleRole.Grid })
+            + Seq<View>(new Mark(new Figure.Path([Projected(Vector2.Zero), Projected(Vector2.One)])) { Style = StyleRole.GridFine })
+            + References.Map<View>(reference => new Mark(new Figure.Graph(Plane.X.Domain, input => (float)reference(input))) { Style = StyleRole.Trace })
             + Seq<View>(mark))).IfNone(Bound.Blank) with {
             Style = new(StyleRole.Well) { States = Value.Marks },
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Aspect = Factor.Unit },

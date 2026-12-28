@@ -54,7 +54,7 @@ public sealed record Tabs(Seq<Key> Keys, Func<Key, Item<Key>> Face, Bound<Key> C
 
         View Tablist(Func<Item<Key>, View> draw, Func<Seq<View>, View> container)
             => choice.Drawn(member => container(keys.Map((key, index) => member(Tab(key, index, faces[key], draw), key)))) with {
-                Style = new(StyleRole.TabList),
+                Style = StyleRole.TabList,
                 Spoken = Accessible.Derived with {
                     Role = AccessRole.TabList,
                     Orientation = Axis,
@@ -72,7 +72,7 @@ public sealed record Tabs(Seq<Key> Keys, Func<Key, Item<Key>> Face, Bound<Key> C
             return new(PhysicalAxis.Horizontal, draw(face).Cons(Order.Filter(order => Removable && order.Settable && selectable.Contains(key) && !face.Pinned)
                 .Map(order => Form.Dismiss(new Key.Named(nameof(Removable)).Under(key), Reading.Words.Write(context.Format.Culture, "Item.Close", ("item", face.Name)),
                     order.Edited(new Edit<Seq<Key>>(EditPhase.Commit, held => held.Filter(item => item != key)) { Value = keys }))).ToSeq())) {
-                Style = new(StyleRole.Tab),
+                Style = StyleRole.Tab,
                 Spoken = Accessible.Derived with {
                     Role = AccessRole.Tab,
                     Label = face.Name,
@@ -98,13 +98,13 @@ public sealed record Tabs(Seq<Key> Keys, Func<Key, Item<Key>> Face, Bound<Key> C
                     Spoken = face.Spoken with { Role = AccessRole.MenuItem },
                 }, key);
             })) {
-                Style = new(StyleRole.Menu),
+                Style = StyleRole.Menu,
                 Spoken = Accessible.Derived with { Role = AccessRole.Menu },
             }), culture);
 
     internal static Opening Overflow(Func<View> menu, CultureInfo culture)
-        => new(new Layers(new Layers { Style = new(StyleRole.Overflow) }) {
-            Style = new(StyleRole.Button),
+        => new(new Layers(new Layers { Style = StyleRole.Overflow }) {
+            Style = StyleRole.Button,
             Spoken = Accessible.Derived with {
                 Role = AccessRole.PopUpButton,
                 Label = Reading.Words.Write(culture, "More"),

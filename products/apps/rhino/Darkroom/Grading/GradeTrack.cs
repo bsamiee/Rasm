@@ -34,7 +34,7 @@ internal static class GradeTrack {
             Neutral = bound.Default.Bind(static value => Domain.Number(value)),
             Band = band,
             Thumb = new BoxSizing(PanelInterface.Fixed(2f), PanelInterface.Fixed(height)),
-            Behind = [new View.Mark(new Figure.Region { Second = band }) { Style = new(s_bed) }],
+            Behind = [new View.Mark(new Figure.Region { Second = band }) { Style = s_bed }],
             Presentation = Some<Func<(View Track, View Entry), View>>(parts => new View.Flex(PhysicalAxis.Vertical,
                 new View.Flex(PhysicalAxis.Horizontal, caption.Stretched(PhysicalAxis.Horizontal) with { Key = caption.Key || Some(bound.Key.Caption()) }, parts.Entry) {
                     Align = UnitPoint.Leading, Gap = Gap.Inner,

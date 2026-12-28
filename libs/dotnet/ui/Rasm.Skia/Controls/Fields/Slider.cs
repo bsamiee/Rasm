@@ -98,7 +98,7 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
                 Style = new(StyleRole.Handle) { Rules = Primary.Map(index => key == Grips.Keyed(index) ? s_mark : s_soft).IfNone(StyleSheet.Empty) },
             },
         }).Drawn(PlotPlane.Track.Unit(Along), Behind
-            + (Filled ? [] : Seq(new Layers { Style = new(StyleRole.Track) }.Stretched(Along)))
+            + (Filled ? [] : Seq(new Layers { Style = StyleRole.Track }.Stretched(Along)))
             + span.ToSeq()
             + field.Ticks.Marked.Map(mark => (View)new Mark(new Figure.Path([
                 Along.With(new Vector2(Band.From), mark.Share), Along.With(new Vector2(Band.To), mark.Share)])) { Style = new(mark.Role) })).Grown();
@@ -127,7 +127,7 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
                 steps.Steps.Rev().Map(step => (View)new Text(field.Format.Write(scale.Notation, (float)step)) {
                     Role = TypeRole.Value,
                     BoxSizing = BoxSizing.Content with { Height = new Sizing.Fixed(new Metric.Points((float)steps.Spacing)) },
-                })) { Style = new(StyleRole.Hud) }),
+                })) { Style = StyleRole.Hud }),
             SharedColumns);
     }
 

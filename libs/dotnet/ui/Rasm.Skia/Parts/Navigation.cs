@@ -52,7 +52,7 @@ public closed partial record Part {
                         Behavior = Behavior.None with { Part = control.Part },
                         Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = control.Label },
                     })) {
-                    Style = new(StyleRole.Hud),
+                    Style = StyleRole.Hud,
                     Spoken = Accessible.Derived with { Role = AccessRole.Toolbar, Label = words.Write(culture, "Zoom"), Orientation = PhysicalAxis.Horizontal },
                 };
 
@@ -63,7 +63,7 @@ public closed partial record Part {
         public View Overview(params Seq<View> content)
             => (Plane.Default || Plane.Value).Match(
                 Some: rest => (View)new View.Plotted(rest, content.Add(new Brush(Selection).Drawn(rest)).Map(node => new Pinned(rest.Center, node))) {
-                    Style = new(StyleRole.Well),
+                    Style = StyleRole.Well,
                     BoxSizing = BoxSizing.Content with { Aspect = rest.Proportion },
                 },
                 None: static () => new View.Layers());

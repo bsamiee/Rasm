@@ -46,8 +46,8 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
     private static readonly Key s_positions = new Key.Named(nameof(Positions));
     private static readonly Key s_previewWire = new Key.Named("PreviewWire");
     private static readonly Seq<View> s_gridlines = toSeq(PhysicalAxis.Items).Bind(static along => Seq<View>(
-        new Mark(new Figure.Grid(along) { Major = false }) { Style = new(StyleRole.GridFine) },
-        new Mark(new Figure.Grid(along)) { Style = new(StyleRole.Grid) }));
+        new Mark(new Figure.Grid(along) { Major = false }) { Style = StyleRole.GridFine },
+        new Mark(new Figure.Grid(along)) { Style = StyleRole.Grid }));
     private static readonly Seq<StyleState> s_signals = [StyleState.Refused, StyleState.Warning, StyleState.Good];
     private static readonly Messages s_messages = Messages.Of(typeof(NodeGraph).Assembly);
 
@@ -146,7 +146,7 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
 
         return new Layers(
             new Plotted(Plane, new Pinned(Plane.Center, Dragged(solved, faces, visibleWires, culture, visibleNodeKeys, lod))) {
-                Style = new(StyleRole.Well),
+                Style = StyleRole.Well,
                 Behavior = Behavior.None with { Part = navigation },
                 Spoken = Accessible.Derived with {
                     Role = AccessRole.Group,
@@ -168,7 +168,7 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
                 + (Minimap ? Seq(new Flex(PhysicalAxis.Horizontal, navigation.Overview(solved.Shown
                     .Choose(held => Figure.Region.Spanning(held.Box)
                         .Map(region => (View)new Mark(region) { Style = new(StyleRole.Card) { States = Selected.Holds(held.Node.Key) ? [StyleState.Chosen] : [] } })))) {
-                    Style = new(StyleRole.Hud),
+                    Style = StyleRole.Hud,
                     Align = UnitPoint.BottomTrailing,
                     Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = s_messages.Write(culture, "Graph.Overview") },
                 }.Stretched(PhysicalAxis.Horizontal)) : [])).Grown()).Grown();
@@ -181,7 +181,7 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
             Seq<View> parts = [
                 new Mark(region) { Style = new(StyleRole.Group) { States = Focused == Some<GraphFocus>(new GraphFocus.Group(held.Frame.Key)) ? [StyleState.Highlighted] : [] } },
                 new Mark(new Figure.Label(new Figure.Path([new Vector2(held.Box.Left, top), new Vector2(held.Box.Right, top)]), [held.Frame.Title])) {
-                    Style = new(StyleRole.Group),
+                    Style = StyleRole.Group,
                 },
             ];
             return (View)new Layers(parts) {
@@ -258,7 +258,7 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
                 PhysicalAxis.Horizontal,
                 Labeled(leading.At(index), TextAlignment.Left),
                 Labeled(trailing.At(index), TextAlignment.Right)) {
-                Style = new(StyleRole.ListRow),
+                Style = StyleRole.ListRow,
                 BoxSizing = BoxSizing.Content with { Height = new Sizing.Share(share) },
             }));
     }
@@ -270,7 +270,7 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
             + (node.States.Contains(StyleState.Busy)
                 ? Some<View>(new ProgressIndicator(new Progress.Waiting()) { Form = ControlForm.Gauge })
                 : s_signals.Find(node.States.Contains).Map(static signal => (View)new Layers { Style = new(StyleRole.Status) { States = [signal] } })).ToSeq()) {
-            Style = new(StyleRole.Header),
+            Style = StyleRole.Header,
         };
 
     private static View Labeled(Option<Port> port, TextAlignment alignment)
@@ -354,7 +354,7 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
         };
         return (from text in label
                 from at in position
-                let tag = new Text(text) { Role = TypeRole.Note, Style = new(StyleRole.Tag) }
+                let tag = new Text(text) { Role = TypeRole.Note, Style = StyleRole.Tag }
                 select (View)new Layers(line, new Plotted(Plane, new Pinned(at, tag) { Align = UnitPoint.Center }).Grown())).IfNone(line);
     }
 

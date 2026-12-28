@@ -398,8 +398,8 @@ public sealed class PlottingTests(RasterFixture ui) {
             Lengths = [(LengthProperty.Stroke, new Metric.Points(4f))],
             Strokes = Seq(new Stroke(new ColorValue.Fixed(Css.Red))),
         })));
-        View plot = new View.Plotted(plane, new Pinned(Vector2.Zero, new View.Mark(figure) { Style = new(StyleRole.Series) })) {
-            Style = Look.None with { Rules = strokes },
+        View plot = new View.Plotted(plane, new Pinned(Vector2.Zero, new View.Mark(figure) { Style = StyleRole.Series })) {
+            Style = ElementStyle.None with { Rules = strokes },
         }.Grown();
         SKRect bounds = SKRect.Create(size.Width, size.Height);
         return ui.Composed(plot, bounds).Image(ui.Format, scale)

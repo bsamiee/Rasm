@@ -685,7 +685,7 @@ internal static class ViewportStyleEditor {
             new View.Flex(PhysicalAxis.Horizontal, [
                 .. Overlays.IconFor("Down").Map<View>(static icon => new View.Glyph(icon)).ToSeq(),
             ]) {
-                Style = new(StyleRole.Button),
+                Style = StyleRole.Button,
                 Align = UnitPoint.Center,
                 BoxSizing = new BoxSizing(PanelInterface.Fixed(28f), PanelInterface.Fixed(28f)),
                 Spoken = Accessible.Derived with { Role = AccessRole.PopUpButton, Label = moreLabel },

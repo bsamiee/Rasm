@@ -17,7 +17,7 @@ public sealed record EdgeHandle : View.Component {
     public Bound<PanelState> Panel { get; init; }
     public Side Side { get; init; }
 
-    public EdgeHandle(Bound<PanelState> panel, Side side) => (Panel, Side, Style) = (panel, side, new Look(StyleRole.Flex));
+    public EdgeHandle(Bound<PanelState> panel, Side side) => (Panel, Side, Style) = (panel, side, new ElementStyle(StyleRole.Flex));
 
     public override View Drawn(Context context) {
         PanelState state = Panel.Value.IfNone(PanelState.Docked);

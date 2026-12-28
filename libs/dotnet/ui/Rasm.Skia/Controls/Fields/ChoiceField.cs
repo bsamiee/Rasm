@@ -98,7 +98,7 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
         View Linear(PhysicalAxis axis) => offered.IsEmpty ? Empty : choose.Drawn(member => new Flex(axis, offered.Map((entry, index) => {
             View face = OptionFace(entry, index);
             return member(axis == PhysicalAxis.Horizontal ? face with {
-                Style = new(StyleRole.Button),
+                Style = StyleRole.Button,
                 BoxSizing = BoxSizing.Content with { Width = new Sizing.Share(Fraction.Clamped(1f / offered.Count)) },
             } : new Flex(PhysicalAxis.Horizontal,
                 new Layers { Style = new(StyleRole.Checkmark) { States = face.Spoken.Collection.Exists(static set => set.Selected) ? [StyleState.Chosen] : [] } }, face) {
@@ -107,7 +107,7 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
             }, entry.Key);
         })) {
             Gap = Gap.Row,
-            Style = axis == PhysicalAxis.Horizontal ? new(StyleRole.Segment) : Look.None,
+            Style = axis == PhysicalAxis.Horizontal ? new(StyleRole.Segment) : ElementStyle.None,
             Spoken = Accessible.Derived with { Orientation = axis, Label = held.Name },
         });
 

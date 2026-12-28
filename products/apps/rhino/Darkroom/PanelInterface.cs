@@ -220,7 +220,7 @@ internal static class PanelInterface {
                 BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content),
             },
             .. search.Value.Value.Map<View>(_ => new View.Layers {
-                Style = new(StyleRole.Dismiss),
+                Style = StyleRole.Dismiss,
                 BoxSizing = new BoxSizing(close, close),
                 Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = dismiss },
                 Behavior = Behavior.None with {
@@ -230,7 +230,7 @@ internal static class PanelInterface {
                 },
             }).ToSeq(),
         ]) {
-            Style = new(s_search),
+            Style = s_search,
             Align = UnitPoint.Center,
             BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Controls(1f))),
         };

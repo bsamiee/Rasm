@@ -23,7 +23,7 @@ public sealed record Pad<T>(Bound<T> Value) : View.Component where T : notnull {
 
     public override View Drawn(Context context) {
         QuantityFormat format = Value.Formatted(context.Format);
-        Seq<View> ground = new Mark(new Figure.Region()) { Style = new(StyleRole.Well) }.Cons(Behind);
+        Seq<View> ground = new Mark(new Figure.Region()) { Style = StyleRole.Well }.Cons(Behind);
         View shown = Value switch {
             Bound<UnitPoint> point => Draw(point, Grips.Point, [UnitPoint.Center.Vector]),
             Bound<UnitLine> line => Draw(line, Grips.Line, []),

@@ -178,7 +178,7 @@ internal static class GradePanel {
                     Key = EffectRows.ProofKey(effect),
                     Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = test },
                     Behavior = Behavior.None with { Part = new Part.Press(_ => run) },
-                    Align = UnitPoint.Center, Gap = Gap.Inset, Style = new(StyleRole.Button),
+                    Align = UnitPoint.Center, Gap = Gap.Inset, Style = StyleRole.Button,
                     BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
                 };
             }).ToSeq();

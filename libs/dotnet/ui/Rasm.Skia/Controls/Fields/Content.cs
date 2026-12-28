@@ -47,7 +47,7 @@ public closed record Content<T> where T : notnull {
             Pending pending => pending.Prior.Map(value => ready(value).WithState(StyleState.Busy)).IfNone(() => new ProgressIndicator(pending.Work.IfNone(new Progress.Waiting()))),
             Ready held => ready(held.Value),
             Empty or Failed => Message.Map(static text => (View)new View.Text(text) { Role = TypeRole.Note }).IfNone(static () => new View.Layers()) with {
-                Style = Look.None with { States = States },
+                Style = ElementStyle.None with { States = States },
                 Spoken = Accessible.Derived with { Role = AccessRole.Status },
             },
         };

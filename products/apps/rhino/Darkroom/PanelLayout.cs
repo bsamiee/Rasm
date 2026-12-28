@@ -36,7 +36,7 @@ internal static class PanelLayout {
             States = [(StyleState.Hovered, new ViewStyle { Strokes = Seq(new Stroke(s_ink)) }),
                 (StyleState.Pressed, new ViewStyle { Fills = Seq<Paint>(new Paint.Solid(PanelInterface.Inked(Fraction.Create(0.145f)))) })],
         };
-        Look dock = Spacing(10f);
+        ElementStyle dock = Spacing(10f);
         View body = new View.Flex(axis, title.Cons(wide ? sections.Map(static section => section.BoxSizing.Width is Sizing.Fixed ? section
             : new View.Scroll(PhysicalAxis.Vertical, section.Stretched(PhysicalAxis.Horizontal)) {
                 BoxSizing = new BoxSizing(PanelInterface.Fixed(294f), Sizing.Fill),
@@ -95,7 +95,7 @@ internal static class PanelLayout {
 
     internal static View Rule { get; } = PanelInterface.Rule(PhysicalAxis.Horizontal);
 
-    internal static Look Spacing(float gap) => new(s_line) {
+    internal static ElementStyle Spacing(float gap) => new(s_line) {
         Rules = new([(s_line, new ViewStyle { Lengths = [(LengthProperty.Gap, new Metric.Points(gap))] })]),
     };
 

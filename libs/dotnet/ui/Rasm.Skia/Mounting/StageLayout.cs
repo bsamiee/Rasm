@@ -163,10 +163,10 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
         => (Contents.Filter(content => content.Place is not Place.Pointer pointer
                 || (!Stage.Moving && pointers.Capture.IsNone && (pointer.Anchor.IsSome || pointers.Pointer.IsSome)))
             + pointers.Help.Map(help => new PaneContent(Key.Slot.Help, new Place.Beside(Some(Key.Slot.Help)), Tier.Tag,
-                new View.Layers(help.Content) { Style = new(StyleRole.Tooltip) })).ToSeq()
+                new View.Layers(help.Content) { Style = StyleRole.Tooltip })).ToSeq()
             + pointers.Rejected(Map).Map(refusal => new PaneContent(Key.Slot.Refusal, new Place.Beside(Some(Key.Slot.Refusal)), Tier.Tag,
                 new View.Layers(new View.Text(refusal.Reason.Message) { Role = TypeRole.Note }) {
-                    Style = new Look(StyleRole.Tag) { States = [StyleState.Refused] },
+                    Style = new ElementStyle(StyleRole.Tag) { States = [StyleState.Refused] },
                 })).ToSeq()
             + Openings.Panes(this))
             .Bind(content => (content.Tier == Tier.Modal) switch {
@@ -176,7 +176,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
 
     private static PaneContent Scrim(Key pane)
         => new(Key.Slot.Scrim.Under(pane), new Place.Floating(UnitPoint.Center) { Region = Region.Stage, Overlaps = true }, Tier.Body,
-            new View.Layers { Style = new Look(StyleRole.Scrim), BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill) }) {
+            new View.Layers { Style = StyleRole.Scrim, BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill) }) {
             Width = Sizing.Fill,
             Height = Sizing.Fill,
             Entrance = Some<Entrance>(new Entrance.Fade()),

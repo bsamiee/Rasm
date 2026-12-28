@@ -46,7 +46,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
             .Map(section => (held.Key, Name: held.Group.Name.IfNone(held.Key.Identifier), Section: section))).Strict();
         View body = new Flex(PhysicalAxis.Vertical, [
             .. pinned.IsEmpty ? [] : Seq<View>(new Flex(PhysicalAxis.Vertical,
-                new Flex(PhysicalAxis.Horizontal, new Layers { Style = new(StyleRole.Pin) { States = [StyleState.Chosen] } }) { Style = new(StyleRole.Header) },
+                new Flex(PhysicalAxis.Horizontal, new Layers { Style = new(StyleRole.Pin) { States = [StyleState.Chosen] } }) { Style = StyleRole.Header },
                 FieldRow.Laid(pinned, columns)) {
                 Key = new Key.Named(nameof(SessionLayout.Pinned)),
             }),
@@ -69,7 +69,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
                 let current = sized.IfNone(rest)
                 let extent = new Sizing.Fixed(new Metric.Icons(1f))
                 let handle = (Form.Resizer(Form.Sized(key, Layout, Relaid), key, nameof(Labels), current, Some(rest), plane) with {
-                    Face = static (_, _) => new Layers { Style = new(StyleRole.Grip) }.Grown(),
+                    Face = static (_, _) => new Layers { Style = StyleRole.Grip }.Grown(),
                 }).Drawn(plane) with { BoxSizing = new BoxSizing(extent, extent) }
                 select new Layers(body, new Layers(Empty, handle) {
                     Align = UnitPoint.Trailing,
@@ -212,7 +212,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
             }).ToSeq()
                 + field.Action.Filter(action => Shown(action.Command)).Map(action => {
                     View button = Form.Button(action.Command, State);
-                    return State.Targets.Exists(action.Active) ? button.WithState(StyleState.Chosen) : new Layers(button) { Style = new(StyleRole.Actions) };
+                    return State.Targets.Exists(action.Active) ? button.WithState(StyleState.Chosen) : new Layers(button) { Style = StyleRole.Actions };
                 }).ToSeq();
             return new FieldRow(name, held) {
                 Key = key,
@@ -259,7 +259,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
                     .Filter(clause => !hidden.Exists(token => clause.Contains(token, StringComparison.Ordinal)));
             },
             None: () => rows.Map(row => slots[row.Index].Token).Filter(visible.ContainsKey)).Strict();
-        Look look = Look.Styled(StyleRole.Sentence, new ViewStyle { Type = sentence.Role, Lengths = [(LengthProperty.Gap, new Metric.Points(0f))] });
+        ElementStyle style = ElementStyle.Styled(StyleRole.Sentence, new ViewStyle { Type = sentence.Role, Lengths = [(LengthProperty.Gap, new Metric.Points(0f))] });
         Seq<string> slices = (clauses.IsEmpty ? Option<string>.None : end.Fold(string.Join(separator, clauses), static (text, suffix) => text + suffix)).Match(
             Some: text => {
                 Seq<int> boundaries = context.Theme.Host.Shaping.LineBreaks(text, culture).Filter(at => at is 0 || at == text.Length
@@ -274,9 +274,9 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
                 (false, { Length: > 0 }) => Some<View>(new Text(piece) { Role = sentence.Role || Some(TypeRole.Prose) }),
                 (false, _) => None,
             }).Somes().Strict();
-            return pieces is [var word] ? word : new Flex(PhysicalAxis.Horizontal, pieces) { Style = look, Baseline = Baseline.First };
+            return pieces is [var word] ? word : new Flex(PhysicalAxis.Horizontal, pieces) { Style = style, Baseline = Baseline.First };
         });
-        return new Flex(PhysicalAxis.Horizontal, words) { Wraps = true, Baseline = Baseline.First, Style = look };
+        return new Flex(PhysicalAxis.Horizontal, words) { Wraps = true, Baseline = Baseline.First, Style = style };
     }
 
     internal static Fin<Seq<(T Value, Key Key, Item<T> Face, CommandState<TState>.Executable Action)>> Choices<T>(

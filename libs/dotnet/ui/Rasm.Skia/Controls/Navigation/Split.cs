@@ -23,7 +23,7 @@ public sealed record Split(PhysicalAxis Along, Seq<View> Panes, Bound<Seq<Factor
             _ => new Part.Drag<Seq<Factor>>(Weights with { Value = weights }, Grips.Divisions(Along, float.Clamp(MinShare, 0f, 1f / Panes.Count))) {
                 Arranges = true,
                 Face = (_, _) => new Layers {
-                    Style = new(StyleRole.Grip),
+                    Style = StyleRole.Grip,
                     Spoken = Accessible.Derived with { Role = AccessRole.Separator, Label = Weights.Name, Orientation = Along.Cross },
                 }.Stretched(Along.Cross),
             }.Drawn(new PlotPlane.Track(Along, new Axis.Linear(Along.Map(horizontal: AxisRange.Unit, vertical: new AxisRange(1f, 0f)))), panes),

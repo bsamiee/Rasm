@@ -50,7 +50,7 @@ public sealed record Tokens<T>(Bound<Seq<T>> Value) : View.Component where T : n
             + (Value.Settable ? Seq(new TextField(Entry(items, offered, Labeled, culture)).WithState(StyleState.Borderless)) : [])) {
             Wraps = true,
             Gap = Gap.Row,
-            Style = new(StyleRole.Field),
+            Style = StyleRole.Field,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             Spoken = Accessible.Derived with { Role = AccessRole.List },
         }, Value);
@@ -64,7 +64,7 @@ public sealed record Tokens<T>(Bound<Seq<T>> Value) : View.Component where T : n
                 ? Seq(Form.Dismiss(new Key.Named("Remove").Under(key), Reading.Words.Write(culture, "Item.Remove", ("item", face.Name)), remove))
                 : [])) {
             Align = UnitPoint.Center,
-            Style = new(StyleRole.Chip),
+            Style = StyleRole.Chip,
             Spoken = Accessible.Derived with { Role = AccessRole.ListItem, Label = face.Name, Help = face.Note },
         };
 

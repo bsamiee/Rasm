@@ -33,7 +33,7 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
         View DrawTools(Seq<Tool<TState>> tools)
             => (Open.Value.Bind(key => tools.Find(tool => tool.Key == key)) || tools.Head).Match(
                 Some: tool => Paneled(tool, tools, layout.IfNone(() => new SessionLayout(tool.Key)), context),
-                None: static () => new Layers { Style = new(StyleRole.Panel) });
+                None: static () => new Layers { Style = StyleRole.Panel });
     }
 
     private View Paneled(Tool<TState> tool, Seq<Tool<TState>> tools, SessionLayout layout, Context context) {
@@ -83,7 +83,7 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
             View title = new Heading(tool.Name) {
                 Help = tool.Help,
                 Actions = tool.Actions.IsEmpty ? [] : [Strip<TState>.Horizontal(tool.Actions, State)],
-                Style = new(StyleRole.Header),
+                Style = StyleRole.Header,
             };
             View body = new PanelPage(Some(title), [form]) {
                 Key = tool.Key,
@@ -92,7 +92,7 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
                 Footer = footerItems,
             }.Grown();
             return new Flex(axis, side.Map(near: true, far: false, top: true, bottom: false) ? rail.ToSeq().Add(body) : body.Cons(rail.ToSeq())) {
-                Style = new(StyleRole.Panel),
+                Style = StyleRole.Panel,
                 Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = tool.Name, Help = tool.Help },
             }.Grown();
         }
@@ -108,7 +108,7 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
                                 .Map(static Sizing (width) => new Sizing.Fixed(width)).IfNone(Sizing.Fill)
                             : compact,
                     },
-                }) { Style = new(StyleRole.Flex) }) { Align = UnitPoint.Trailing }.Stretched(PhysicalAxis.Horizontal);
+                }) { Style = StyleRole.Flex }) { Align = UnitPoint.Trailing }.Stretched(PhysicalAxis.Horizontal);
         }
     }
 
@@ -154,6 +154,6 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
             ? new Menu<TState>(tools.Map<Row<TState>>(tool => new Operation<TState>(_ => Open.Settable ? Open.Write(EditPhase.Commit, tool.Key) : Fault.Of(SkiaReason.Derived, Open.Key)) {
                 Key = tool.Key, Name = tool.Name, Icon = tool.Icon, Help = tool.Help,
             }), State)
-            : new Tabs(tools.Map(static tool => tool.Key), key => faces[key], Open with { Value = active }) { Axis = axis, Style = new(StyleRole.Switcher) };
+            : new Tabs(tools.Map(static tool => tool.Key), key => faces[key], Open with { Value = active }) { Axis = axis, Style = StyleRole.Switcher };
     }
 }

@@ -64,7 +64,7 @@ internal static class MaterialBar {
     internal static Pane<StudioState> Pane { get; } = Rasm.Skia.Interfaces.Pane.Overlay<StudioState>("Material Studio",
         new Place.Floating(UnitPoint.Bottom) { Region = Region.Active, Movable = true }, Drawn) with {
         Tier = Tier.Strip,
-        Style = new(StyleRole.Flex),
+        Style = StyleRole.Flex,
     };
 
     // --- [DRAWING]
@@ -104,7 +104,7 @@ internal static class MaterialBar {
     private static Option<View> Swatch(StudioState state)
         => state.Physical.Map<View>(static physical => new View.Layers {
             BoxSizing = new BoxSizing(new Sizing.Fixed(new Metric.Controls(0.8f)), new Sizing.Fixed(new Metric.Controls(0.8f))),
-            Style = Look.Styled(Appearance.Swatch, new ViewStyle {
+            Style = ElementStyle.Styled(Appearance.Swatch, new ViewStyle {
                 Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Fixed(ValueKind.Unicolour.Made(physical.BaseColor)))),
             }),
             Spoken = Accessible.Derived with { Label = "Base color" },

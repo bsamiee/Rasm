@@ -50,7 +50,7 @@ public sealed class RasterFixture : IDisposable {
 
     internal static Key Pane { get; } = new Key.Named(nameof(Pane));
 
-    internal static Look Styled(ViewStyle style) {
+    internal static ElementStyle Styled(ViewStyle style) {
         StyleRole role = new();
         return new(role) { Rules = new StyleSheet(HashMap((role, style))) };
     }

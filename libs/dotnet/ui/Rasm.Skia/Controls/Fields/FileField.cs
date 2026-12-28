@@ -45,12 +45,12 @@ public sealed record FileField<T>(Bound<T> Value) : View.Component where T : not
             None: () => Value.Value.Map(value => (View)new Text(named(value)) { Role = TypeRole.Body, MaxLines = 1, Truncation = Fraction.Half }).IfNone(Bound.Blank));
         return Reading.Marked(new Flex(PhysicalAxis.Horizontal,
             Seq(shown with { BoxSizing = shown.BoxSizing with { Width = Sizing.Fill } })
-            + picker.Filter(_ => Value.Settable).Map<View>(part => Forms.Form.Pressable([new Layers { Style = new(StyleRole.Overflow) }], Some(part),
+            + picker.Filter(_ => Value.Settable).Map<View>(part => Forms.Form.Pressable([new Layers { Style = StyleRole.Overflow }], Some(part),
                 Accessible.Derived with { Label = Reading.Words.Write(culture, "Value.Browse", ("field", Value.Name)) }) with {
                 Key = new Key.Named("Browse").Under(Value.Key),
             }).ToSeq()) {
             Align = UnitPoint.Center,
-            Style = new(StyleRole.Field),
+            Style = StyleRole.Field,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             Behavior = Behavior.None with {
                 Drop = paths.Filter(_ => Value.Settable).Map(held => new Drop((transfer, _, _) => (transfer switch {

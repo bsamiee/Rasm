@@ -274,7 +274,7 @@ internal sealed record Pointers {
     internal static Option<SKPoint> Staged(HitMap map, Key pane, SKPoint at) => map.PresentedFrame(pane).Map(frame => frame.Frame.Location + at);
 
     private static View Selected(HitMap map, Seq<Key> owner, Figure figure) {
-        View.Mark mark = new(figure) { Style = new Look(StyleRole.Selection) };
+        View.Mark mark = new(figure) { Style = StyleRole.Selection };
         return owner.Head.Bind(map.Presented).Bind(tree => tree.At(owner)).Bind(static held => held.Place.Plotted(held.Layout)).Map<View>(_ => mark)
             .IfNone(() => new View.Plotted(PlotPlane.Cartesian.Unit, new Pinned(Vector2.Zero, mark)).Grown());
     }

@@ -150,7 +150,7 @@ internal static class Filmstrip {
             Content = static (snapshot, session, theme, _) => snapshot.Targets.Head.Bind(workspace => workspace.Strip(session).Bind(content => StripLayout.Of(session)
                 .Map(layout => Seq<Row<Workspace>>(Row.Show<Workspace>(Label(content), _ => Film(workspace, content, layout, snapshot, session, theme)))))).IfNone([]),
         }) {
-        Style = new(StyleRole.Flex),
+        Style = StyleRole.Flex,
         Tier = Tier.Strip,
         Shown = static (workspace, session) => workspace.Strip(session).IsSome,
     };
@@ -205,7 +205,7 @@ internal static class Filmstrip {
                     Spoken = button.Spoken with { Label = action.Name },
                     BoxSizing = new BoxSizing(label ? Sizing.Fill : PanelInterface.Fixed(Edge), PanelInterface.Fixed((layout.Height - StripLayout.EndGap) / 2f)),
                 };
-            })) { Style = new(s_end), BoxSizing = new BoxSizing(Sizing.Content, PanelInterface.Fixed(layout.Height)) };
+            })) { Style = s_end, BoxSizing = new BoxSizing(Sizing.Content, PanelInterface.Fixed(layout.Height)) };
     }
 
     // --- [COMMANDS]
@@ -408,7 +408,7 @@ internal static class Filmstrip {
     private static ItemPicture.Drawn Frame(ItemPicture.Live picture, bool selected)
         => new(new View.Layers([
             new LivePicture(picture) { Rules = ImageRules.Default with { Fit = s_height } }.Grown(),
-            .. selected ? Seq(new View.Layers { Style = new(s_selection) }.Grown()) : [],
+            .. selected ? Seq(new View.Layers { Style = s_selection }.Grown()) : [],
         ]));
 
     private static CollectionView<T> Frames<T>(Key key, Seq<T> items, Func<T, Key> identify, Option<Key> active,

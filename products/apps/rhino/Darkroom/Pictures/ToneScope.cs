@@ -240,7 +240,7 @@ internal static class ToneScope {
             .. (rgb ? channels.Choose(channel => Label(channel.Name, bin, Some(channel.Index))) :
                 Seq(Label(Wording.Write(culture, "Levels.Look"), bin),
                     Label(Wording.Write(culture, "Levels.Source"), bin, formed: true)).Somes()).Map(Note),
-        ]) { Style = new(StyleRole.Readout), Gap = Gap.Inner };
+        ]) { Style = StyleRole.Readout, Gap = Gap.Inner };
 
         string BinName(int bin) => bin is 0 ? Describe("Levels.BelowStop", stops.Low + 2f * HalfBin)
             : Describe("Levels.HistogramReading", centers.Low + (float)bin / ScopeKind.BinsPerStop);
@@ -353,7 +353,7 @@ internal static class ToneScope {
                                  from across in Interval(cell.Lower, cell.Upper)
                                  select $"{along}, {across}").IfNone(() => plane.Spoken(at, format))),
                 ("count", format.Write(s_count, count)))) {
-                Role = TypeRole.Note, Style = new(StyleRole.Readout),
+                Role = TypeRole.Note, Style = StyleRole.Readout,
             }, horizontal: true)).IfNone(View.Empty);
 
         Option<string> Interval(Option<Fraction> low, Option<Fraction> high) {
@@ -421,9 +421,9 @@ internal static class ToneScope {
                 return (new Vector2(encoded.Y, encoded.Z), target.Item2);
             }).Strict();
         return [
-            Pin(plane, new View.Mark(new Figure.Path(points.Map(static target => target.At)) { Closed = true }) { Style = new(s_targetGamut), Inspect = false }),
+            Pin(plane, new View.Mark(new Figure.Path(points.Map(static target => target.At)) { Closed = true }) { Style = s_targetGamut, Inspect = false }),
             Pin(plane, new Figure.Points(points.Map(static target => target.At).Add(Vector2.Zero))),
-            .. points.Map(static target => new Pinned(target.At, new View.Text(target.Label) { Role = TypeRole.Note, Style = new(s_target) }) {
+            .. points.Map(static target => new Pinned(target.At, new View.Text(target.Label) { Role = TypeRole.Note, Style = s_target }) {
                 Align = target.At.X >= 0f ? UnitPoint.BottomTrailing : UnitPoint.BottomLeading,
             }),
         ];
@@ -454,12 +454,12 @@ internal static class ToneScope {
     }
 
     private static Pinned Pin(PlotPlane plane, Figure shape)
-        => new(plane.Center, new View.Mark(shape) { Style = new(s_reference), Inspect = false });
+        => new(plane.Center, new View.Mark(shape) { Style = s_reference, Inspect = false });
 
     private static Pinned Pin(PlotPlane plane, View.Mark mark) => new(plane.Center, mark);
 
     private static View.Mark Grid(PhysicalAxis axis, float at, StyleRole role)
-        => new(Figure.Grid.At(axis, at)) { Style = new(role), Inspect = false };
+        => new(Figure.Grid.At(axis, at)) { Style = role, Inspect = false };
 
     private static float Peak(Reach reach) => reach.Range.Map(static range => range.High).Filter(static high => high > 0f).IfNone(1f);
 

@@ -31,7 +31,7 @@ internal static class ToolSheet {
             }.Stretched(PhysicalAxis.Horizontal)),
         ]) {
             Gap = Gap.Inset,
-            Style = new(StyleRole.Panel),
+            Style = StyleRole.Panel,
             Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = tool.Name, Help = tool.Help },
         };
         return docked ? sheet.Grown() : sheet with {

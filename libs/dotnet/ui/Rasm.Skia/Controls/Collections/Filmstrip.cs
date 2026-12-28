@@ -34,7 +34,7 @@ public closed record FrameComposition {
     }
 
     public sealed record Difference : FrameComposition {
-        internal static Look Overlay { get; } = Look.Styled(new(), ViewStyle.Unpainted with { Blend = SKBlender.CreateBlendMode(SKBlendMode.Difference) });
+        internal static ElementStyle Overlay { get; } = ElementStyle.Styled(new(), ViewStyle.Unpainted with { Blend = SKBlender.CreateBlendMode(SKBlendMode.Difference) });
 
         public Option<ColorRamp> Scale { get; init; }
     }
@@ -115,7 +115,7 @@ public sealed partial record CollectionView<T> where T : notnull {
                 .Map(tile => member(Tile(tile.Row, tile.Index, widths[tile.Index]), key)).IfNone(() => addition.IfNone(Empty))) {
                 BoxSizing = FixedSize(slices.IsSome ? size : new SKSize(total, height)),
                 ExactExtent = Some(Extent),
-                Style = Look.Styled(StyleRole.Flex, ViewStyle.Unpainted with {
+                Style = ElementStyle.Styled(StyleRole.Flex, ViewStyle.Unpainted with {
                     Lengths = [(LengthProperty.Gap, new Metric.Points(spacing)), (LengthProperty.Inset, new Metric.Points(0f))],
                 }),
             }) with { Spoken = CollectionSpeech(choose, AccessRole.List, PhysicalAxis.Horizontal) },
@@ -129,13 +129,13 @@ public sealed partial record CollectionView<T> where T : notnull {
                 (float start, float end) = spans[index];
                 bool caption = film.CaptionMin.ForAll(minimum => length >= theme.Points(minimum)
                     && (slices.IsSome || active || hovered || Weight.IsSome));
-                Option<Look> overlay = film.CaptionMin.Map(_ => new Look(StyleRole.OverlayCaption) {
+                Option<ElementStyle> overlay = film.CaptionMin.Map(_ => new ElementStyle(StyleRole.OverlayCaption) {
                     Opacity = caption ? Fraction.MaxValue : Fraction.MinValue,
                     Rules = theme.Motion == MotionLevel.None
                         ? StyleSheet.Empty
                         : new([(StyleRole.OverlayCaption, new ViewStyle { Transition = theme.Timing.Fade })]),
                 });
-                Look style = Look.Styled(StyleRole.Card, new ViewStyle {
+                ElementStyle style = ElementStyle.Styled(StyleRole.Card, new ViewStyle {
                     Within = caption ? [] : [(StyleRole.OverlayCaption, new ViewStyle { Opacity = Fraction.MinValue })],
                     Lengths = [(LengthProperty.Inset, new Metric.Points(0f))],
                 }) with {
@@ -220,9 +220,9 @@ public sealed partial record CollectionView<T> where T : notnull {
         }
 
         View curtain = new Flex(along, Layer(before, 0f, split), Layer(after, split, 1f)) {
-            Style = Look.Styled(StyleRole.Flex, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Gap, new Metric.Points(0f))] }),
+            Style = ElementStyle.Styled(StyleRole.Flex, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Gap, new Metric.Points(0f))] }),
         }.Grown();
-        View needle = new Mark(new Figure.Path([along.With(Vector2.Zero, split), along.With(Vector2.One, split)])) { Style = new(StyleRole.Needle) };
+        View needle = new Mark(new Figure.Path([along.With(Vector2.Zero, split), along.With(Vector2.One, split)])) { Style = StyleRole.Needle };
         Grips<Fraction> grip = Grips.Fixed(Lens<Fraction, Vector2>.New(
             at => along.With(UnitPoint.Center.Vector, at), to => _ => Fraction.Clamped(along.Of(to)))) with {
             Assigned = Some<Func<Fraction, Key, double, Option<Fraction>>>(static (_, _, value) => Fraction.Clamped((float)value)),
@@ -248,7 +248,7 @@ public sealed partial record CollectionView<T> where T : notnull {
             [before, after], size, TrackPartition.Equal(2), film.Height, context, PhysicalAxis.Horizontal);
     }
 
-    private static Text Overlay(string label) => new(label) { Role = TypeRole.Label, MaxLines = 1, Style = new(StyleRole.OverlayCaption) };
+    private static Text Overlay(string label) => new(label) { Role = TypeRole.Label, MaxLines = 1, Style = StyleRole.OverlayCaption };
 
     private static BoxSizing FixedSize(SKSize size) => new(new Sizing.Fixed(new Metric.Points(size.Width)), new Sizing.Fixed(new Metric.Points(size.Height)));
 
@@ -256,7 +256,7 @@ public sealed partial record CollectionView<T> where T : notnull {
         TrackPartition spans, Sizing height, Context context, PhysicalAxis along)
         => FrameSurface(stage with {
             BoxSizing = FixedSize(size),
-            Style = new(StyleRole.Card),
+            Style = StyleRole.Card,
             Spoken = Accessible.Derived with { Role = role, Label = label, Orientation = along },
         }, TrackFor(rows, spans.Widths.Map(width => along.Of(size) * width), 0f, along), height, Behavior.None, context, along);
 
@@ -276,7 +276,7 @@ public sealed partial record CollectionView<T> where T : notnull {
                 : registration.Slice(along, span.Start, span.End).Map(window => window.Place(picture, Pictures, rules).Grown())
                     .IfNone(() => ImageRegistration.Whole.Slice(along, span.Start, span.End)
                         .Map(window => window.Place(registration.Place(picture, Pictures, rules).Grown(), size).Grown()).IfNone(Empty));
-        }).IfNone(static () => new Layers { Style = new(StyleRole.Well) }.Grown());
+        }).IfNone(static () => new Layers { Style = StyleRole.Well }.Grown());
     }
 
     private Option<View> TrackFor(Seq<OutlineRow<CollectionItem>> shown, Seq<float> widths, float spacing, PhysicalAxis along)
@@ -294,7 +294,7 @@ public sealed partial record CollectionView<T> where T : notnull {
 
     private View FrameSurface(View primary, Option<View> track, Sizing height, Behavior transfers, Context context, PhysicalAxis along) {
         View content = track.Map<View>(beside => new Flex(along.Cross, primary, beside) {
-            Style = Look.Styled(StyleRole.Flex, new ViewStyle { Lengths = [(LengthProperty.Gap, new Metric.Points(0f))] }),
+            Style = ElementStyle.Styled(StyleRole.Flex, new ViewStyle { Lengths = [(LengthProperty.Gap, new Metric.Points(0f))] }),
         }).IfNone(primary);
         View scrolled = new Scroll(PhysicalAxis.Horizontal, content) {
             BoxSizing = new BoxSizing(Sizing.Fill, track.IsSome ? Sizing.Content : height),

@@ -17,7 +17,7 @@ namespace Rasm.Skia.Controls.Images;
 
 public sealed record ImageView(Content<ImageSource> Source) : View.Component {
     private static readonly ImageRules s_defaultRules = ImageRules.Default with { Fit = ImageFit.Contain, Rendering = ImageRendering.Pixelated };
-    private static readonly Look s_isolated = Look.Styled(new StyleRole(),
+    private static readonly ElementStyle s_isolated = ElementStyle.Styled(new StyleRole(),
         ImageRegistration.Viewport with { Blend = SKBlender.CreateBlendMode(SKBlendMode.SrcOver) });
 
     internal static PlotPlane.Cartesian Normalized { get; } = PlotPlane.Cartesian.Unit with { Y = new Axis.Linear(new AxisRange(1f, 0f)) };
@@ -29,7 +29,7 @@ public sealed record ImageView(Content<ImageSource> Source) : View.Component {
     public Option<Loupe> Loupe { get; init; }
     public ImageRules Rules { get; init; } = s_defaultRules;
     public ImageRegistration Registration { get; init; } = ImageRegistration.Whole;
-    public Look Backing { get; init; } = Look.None;
+    public ElementStyle Backing { get; init; } = ElementStyle.None;
     public bool ClampView { get; init; } = true;
     public (float Least, float Most) Magnification { get; init; } = (0f, float.PositiveInfinity);
     public Seq<(UnitPoint At, UnitPoint Align, View Content)> Labels { get; init; }
@@ -91,11 +91,11 @@ public sealed record ImageView(Content<ImageSource> Source) : View.Component {
                 return unitPoint is { X: >= 0f and <= 1f, Y: >= 0f and <= 1f } ? Some(UnitPoint.Clamped(unitPoint)) : None;
             }))),
         };
-        View grounded = isolate && Backing != Look.None
+        View grounded = isolate && Backing != ElementStyle.None
             ? new Layers(new Plotted(active, Covered(Backing.Drawn())) { Style = ImageRegistration.Clipped }, stage.Grown()) { BoxSizing = stage.BoxSizing }
             : stage;
         return Caption.Map<View>(caption => new Layers(grounded, new Flex(PhysicalAxis.Vertical,
-            new Text(caption) { Style = new(StyleRole.OverlayCaption) }) { Align = UnitPoint.Bottom }.Grown()) { BoxSizing = stage.BoxSizing }).IfNone(grounded);
+            new Text(caption) { Style = StyleRole.OverlayCaption }) { Align = UnitPoint.Bottom }.Grown()) { BoxSizing = stage.BoxSizing }).IfNone(grounded);
     }
 
     private (View Picture, bool Blended) Pictures(View pictured, ImageRules rules, SKSizeI sourcePixels) {
@@ -157,13 +157,13 @@ public closed record ImageMark {
                 })));
                 View viewport = Before.Current.IsSome ? ImageView.Projected(before, bounds).IfNone(View.Empty)
                     : new View.Layers(before.Grown()) { Style = ImageRegistration.Clipped };
-                return Blend.Map(blender => viewport.Styled(Look.Styled(s_blend, ImageRegistration.Viewport with { Blend = blender }))).IfNone(viewport);
+                return Blend.Map(blender => viewport.Styled(ElementStyle.Styled(s_blend, ImageRegistration.Viewport with { Blend = blender }))).IfNone(viewport);
             }).ToSeq();
 
         internal View HandleLayer()
             => new Part.Drag<Fraction>(At, s_splits[Along]) { Ground = CursorShape.Resizing(Along) }.Drawn(ImageView.Normalized,
                 At.Value.Map<View>(at => new View.Mark(new Figure.Path([Along.With(Vector2.Zero, at), Along.With(Vector2.One, at)])) {
-                    Style = new(StyleRole.Needle),
+                    Style = StyleRole.Needle,
                 }).ToSeq());
     }
 
@@ -179,7 +179,7 @@ public closed record ImageMark {
                 line.Value.Value.Map(held => {
                     Vector2 start = held.From.Vector;
                     Vector2 end = held.To.Vector;
-                    View path = new View.Mark(new Figure.Path([start, end])) { Style = new(StyleRole.Needle) };
+                    View path = new View.Mark(new Figure.Path([start, end])) { Style = StyleRole.Needle };
                     return line.Measure.Map(measure => new View.Plotted(ImageView.Normalized,
                         new Pinned(ImageView.Normalized.Center, path),
                         new Pinned(Vector2.Lerp(start, end, Fraction.Half), measure((end - start) * extent)) { Align = UnitPoint.Center }).Grown()).IfNone(path);
@@ -188,7 +188,7 @@ public closed record ImageMark {
                 region.Aspect.Bind(wide => Factor.Validated((float)((double)(float)wide * extent.Y / extent.X)).ToOption())
                     .Map(static aspect => Grips.Rect(aspect)).IfNone(s_freeRect)).Drawn(ImageView.Normalized,
                 region.Value.Value.Bind(static held => Figure.Region.Spanning(new SKRect(held.Low.X, held.Low.Y, held.High.X, held.High.Y)))
-                    .Map<View>(static figure => new View.Mark(figure) { Style = new(StyleRole.Ring) }).ToSeq()),
+                    .Map<View>(static figure => new View.Mark(figure) { Style = StyleRole.Ring }).ToSeq()),
             Compare compare => new View.Layers(new View.Plotted(ImageView.Normalized, compare.At.Value.ToSeq().Bind(at =>
                 compare.BeforeLayer(compare.Along.Spanned(ImageRegistration.Unit, 0f, at), rules, registration))).Grown(), compare.HandleLayer()),
         };
@@ -205,8 +205,8 @@ public sealed record Loupe(UnitRect Lens, Option<Filter.Magnify> Magnify = defau
 
     internal Option<View> Drawn(View image)
         => ImageView.Projected(image, ImageRegistration.Bounds(Lens)).Map<View>(placed => new View.Layers(
-            placed.Grown() with { Style = Look.Styled(s_lens, s_replacement with { Filters = Magnify.Map<Filter>(static held => held).ToSeq() }) },
-            new View.Layers { Style = Look.Styled(StyleRole.Ring, ViewStyle.Empty with { Shape = Shape }) }.Grown()) {
-            Style = Look.Styled(s_shell, ViewStyle.Unpainted with { Clip = Clipping.Content, Shape = Shape }),
+            placed.Grown() with { Style = ElementStyle.Styled(s_lens, s_replacement with { Filters = Magnify.Map<Filter>(static held => held).ToSeq() }) },
+            new View.Layers { Style = ElementStyle.Styled(StyleRole.Ring, ViewStyle.Empty with { Shape = Shape }) }.Grown()) {
+            Style = ElementStyle.Styled(s_shell, ViewStyle.Unpainted with { Clip = Clipping.Content, Shape = Shape }),
         });
 }

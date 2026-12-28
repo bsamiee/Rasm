@@ -177,7 +177,7 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
 
     private static Pinned Traced(Figure figure, ViewStyle style) => new(Vector2.Zero, new View.Mark(figure) { Style = Styled(s_traced, style) });
 
-    private static Look Styled(StyleRole role, ViewStyle style) => new(role) { Rules = new StyleSheet(HashMap((role, style))) };
+    private static ElementStyle Styled(StyleRole role, ViewStyle style) => new(role) { Rules = new StyleSheet(HashMap((role, style))) };
 
     private static Vector2 At(Point2d point) => new((float)point.X, (float)point.Y);
 }

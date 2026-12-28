@@ -172,11 +172,11 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
     private Flex Ruler(PlotPlane.Track track, Option<Part.Navigate> navigate, SequenceDomain domain, AxisRange bounds, Seq<Vector2> detents) {
         PhysicalAxis along = track.Along;
         Seq<View> marked = Preview.Bind(static preview => preview.Value).Map<View>(span => new Mark(SequenceProjection.Region(along, span)) {
-            Inspect = false, Style = new(StyleRole.Selection),
+            Inspect = false, Style = StyleRole.Selection,
         }).ToSeq();
         Seq<View> ground = marked + Playhead.Map(head => SequenceProjection.Seek(track, head, domain, bounds, Fine, detents)).ToSeq();
         return new Flex(along.Cross,
-            navigate.Map(part => part.Overview(marked + SequenceProjection.Needle(Playhead, along)) with { Style = new(StyleRole.Lane) }).ToSeq()
+            navigate.Map(part => part.Overview(marked + SequenceProjection.Needle(Playhead, along)) with { Style = StyleRole.Lane }).ToSeq()
             + (Guides.IsEmpty && ground.IsEmpty && navigate.IsNone ? [] : Seq((SequenceProjection.Strip(track, StyleRole.Lane, ground) with {
                 Behavior = Behavior.None with { Part = navigate.Map<Part>(static part => part) },
                 Guides = Guides,
@@ -256,7 +256,7 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
                 Fine = Fine,
                 Face = (key, _) => shown.Find(key).Filter(static held => held.Slot is 0)
                     .Map(held => index.Entries[held.Order])
-                    .Map(entry => FaceOf(entry.Item.Item, entry.Item.Cue, entry.Key)).IfNone(static () => new Layers { Style = new(StyleRole.Grip) }),
+                    .Map(entry => FaceOf(entry.Item.Item, entry.Item.Cue, entry.Key)).IfNone(static () => new Layers { Style = StyleRole.Grip }),
             }.Drawn(track, ground).Grown();
 
             Fin<Lane<T>> Reconciled(Lane<T> current, Seq<T> next) {
@@ -345,13 +345,13 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
             row.Indented(_ => Lanes.Settable ? Some(Lanes.Edited(new Edit<Seq<Lane<T>>>(EditPhase.Commit,
                 lanes => Replaced(lanes, row.Path, static held => held with { Collapsed = !held.Collapsed })))) : None, name)
             + Seq(new Text(name) {
-                Role = TypeRole.Label, MaxLines = 1, Style = Look.None with { States = lane.Muted ? [StyleState.Muted] : [] },
+                Role = TypeRole.Label, MaxLines = 1, Style = ElementStyle.None with { States = lane.Muted ? [StyleState.Muted] : [] },
             }.Stretched(PhysicalAxis.Horizontal))
             + Toggles(lane)
             + Seq<View>(
                 Flag("Lane.Lock", StyleRole.Lock, !lane.Locked, static held => held.Locked, static (held, locked) => held with { Locked = locked }),
                 Flag("Lane.Mute", StyleRole.Visibility, lane.Muted, static held => held.Muted, static (held, muted) => held with { Muted = muted }))) {
-            Style = new(StyleRole.Lane),
+            Style = StyleRole.Lane,
             Spoken = Accessible.Derived with {
                 Role = AccessRole.TreeItem,
                 Label = name,

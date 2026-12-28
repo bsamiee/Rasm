@@ -94,11 +94,11 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
             + Seq(new Text(found.Marked(run.Entry.Message, culture)) { MaxLines = Wrap ? None : Some(1) }.Stretched(PhysicalAxis.Horizontal))
             + run.Entry.Fields.ToSeq().Map(field => (View)new Flex(PhysicalAxis.Horizontal,
                 new Text(found.Marked(field.Key, culture)) { Role = TypeRole.Note },
-                new Text(found.Marked(field.Value, culture)) { Role = TypeRole.Code }) { Style = new(StyleRole.Chip) })
+                new Text(found.Marked(field.Value, culture)) { Role = TypeRole.Code }) { Style = StyleRole.Chip })
             + (run.Count > 1 ? Seq(CommandAppearance.Badge(run.Count.ToString(culture)) with {
                 Spoken = Accessible.Derived with { Label = Reading.Words.Write(culture, "Log.Repeated", ("count", run.Count)) },
             }) : [])) {
-            Style = Look.None with { States = signal },
+            Style = ElementStyle.None with { States = signal },
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             Spoken = Accessible.Derived with { Role = AccessRole.ListItem, Label = run.Entry.Message },
         };
@@ -122,7 +122,7 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
             };
         })).IfNone([]) + Query.Map(static query => (View)new TextField(query) { Key = Editing.Key.Slot.Search.Under(query.Key), Form = ControlForm.Search, Clears = true }).ToSeq();
         return entries.IsEmpty ? None : Some<View>(new Flex(PhysicalAxis.Horizontal, entries) {
-            Style = new(StyleRole.Toolbar),
+            Style = StyleRole.Toolbar,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             Spoken = Accessible.Derived with { Role = AccessRole.Toolbar },
         });

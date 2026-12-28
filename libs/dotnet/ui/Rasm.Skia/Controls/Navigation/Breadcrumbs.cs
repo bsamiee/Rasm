@@ -10,7 +10,7 @@ namespace Rasm.Skia.Controls.Navigation;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Breadcrumbs(Seq<Key> Path, Func<Key, Item<Key>> Face, Func<Key, IO<Unit>> Pressed) : View.Component {
-    private static readonly View s_separator = new Layers { Style = new(StyleRole.Chevron) };
+    private static readonly View s_separator = new Layers { Style = StyleRole.Chevron };
 
     public override View Drawn(Context context)
         => Path.IsEmpty ? new Layers() : new Overflowing(PhysicalAxis.Horizontal, Path.Map<View>((key, index) => Segment(key, index, context)), hidden => new Flex(PhysicalAxis.Horizontal,
@@ -21,7 +21,7 @@ public sealed record Breadcrumbs(Seq<Key> Path, Func<Key, Item<Key>> Face, Func<
             s_separator)) {
             From = CollapseEnd.Start,
             Kept = toHashSet(Seq(Path.Head, Path.Last).Somes()),
-            Style = Look.None with { States = [StyleState.Borderless] },
+            Style = ElementStyle.None with { States = [StyleState.Borderless] },
             Spoken = Accessible.Derived with { Role = AccessRole.Toolbar, Orientation = PhysicalAxis.Horizontal },
         };
 

@@ -41,7 +41,7 @@ public sealed record PanelPage(Option<View> Heading, Seq<View> Sections) : View.
         => items.IsEmpty ? [] : [Divider(PhysicalAxis.Vertical), new Flex(PhysicalAxis.Horizontal, items) {
             Key = new Key.Named(nameof(Footer)),
             Align = UnitPoint.Center,
-            Style = role.Map(static held => new Look(held)).IfNone(Look.None),
+            Style = new(role),
             Spoken = Accessible.Derived with { Role = AccessRole.Toolbar },
         }.Stretched(PhysicalAxis.Horizontal)];
 }

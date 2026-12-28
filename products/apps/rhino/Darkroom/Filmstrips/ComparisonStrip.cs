@@ -97,7 +97,7 @@ internal static class ComparisonStrip {
         => pages <= 1 ? [] : [
             Row.Run<Workspace>(Wording.Write(culture, "Strip.PreviousPage"), _ => visit(page - 1)) with { Shown = _ => page > 0 },
             Row.Show<Workspace>(nameof(Pages), _ => new View.Text(Wording.Write(culture, "Strip.Page", ("page", page + 1), ("pages", pages))) {
-                Role = TypeRole.Value, Style = new(StyleRole.Caption), VerticalAlignment = Fraction.Half,
+                Role = TypeRole.Value, Style = StyleRole.Caption, VerticalAlignment = Fraction.Half,
             }),
             Row.Run<Workspace>(Wording.Write(culture, "Strip.NextPage"), _ => visit(page + 1)) with { Shown = _ => page + 1 < pages },
         ];

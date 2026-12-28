@@ -240,11 +240,11 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
                 => Some(text).Filter(static written => !string.IsNullOrWhiteSpace(written))
                     .Map(written => Text(written, TypeRole.Note, new(StyleRole.Tick) { States = states }, guide.Angle, key));
 
-            LayoutNode Text(string text, TypeRole type, Look look, float degrees, Key key)
+            LayoutNode Text(string text, TypeRole type, ElementStyle style, float degrees, Key key)
                 => Built(available, Key.Slot.Guides, group, key, new View.Text(text) {
                     Role = type,
                     MaxLines = 1,
-                    Style = look with { Transform = Some(degrees).Filter(static turn => turn is not 0f).Map(static turn => SKMatrix.CreateRotationDegrees(turn)) },
+                    Style = style with { Transform = Some(degrees).Filter(static turn => turn is not 0f).Map(static turn => SKMatrix.CreateRotationDegrees(turn)) },
                 }, earlier);
         }
     }

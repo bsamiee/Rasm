@@ -211,13 +211,13 @@ internal sealed record Cascade(SolvedTheme Theme, PaneColors Colors, StyleSheet 
         => Entered(Some(role).Filter(named => named != Enclosing.Role), states, None, None, None, None).Enclosing;
 
     internal Cascade Entered(View node) {
-        Look look = node.Style;
-        StyleSheet sheet = Sheet.Combine(look.Rules);
+        ElementStyle style = node.Style;
+        StyleSheet sheet = Sheet.Combine(style.Rules);
         Cascade scope = ReferenceEquals(Sheet, sheet) ? this : this with { Sheet = sheet };
         Option<TypeRole> type = node.Case<View.Text>().Bind(static text => text.Role);
-        return look is { Role.IsNone: true, States.IsEmpty: true, Tint.IsNone: true, Motion.IsNone: true } && type.IsNone ? scope : scope.Entered(
-            look.Role, node.InheritsStates ? look.States.Union(Enclosing.States) : look.States,
-            look.Role.IsSome && node.AcceptsBackground ? Some(look.Opacity) : None, look.Tint, look.Motion, type);
+        return style is { Role.IsNone: true, States.IsEmpty: true, Tint.IsNone: true, Motion.IsNone: true } && type.IsNone ? scope : scope.Entered(
+            style.Role, node.InheritsStates ? style.States.Union(Enclosing.States) : style.States,
+            style.Role.IsSome && node.AcceptsBackground ? Some(style.Opacity) : None, style.Tint, style.Motion, type);
     }
 
     private Cascade Entered(Option<StyleRole> role, HashSet<StyleState> states, Option<Fraction> surface, Option<Angle> tint, Option<MotionLevel> motion, Option<TypeRole> type)

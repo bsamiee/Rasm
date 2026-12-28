@@ -47,7 +47,7 @@ public sealed record RampBar(Bound<ColorRamp> Value) : View.Component {
             },
         }))) {
             Gap = Gap.Row,
-            Style = new(StyleRole.Field),
+            Style = StyleRole.Field,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             Spoken = Accessible.Derived with { Role = AccessRole.Group },
         }, Value);
@@ -62,7 +62,7 @@ public sealed record RampBar(Bound<ColorRamp> Value) : View.Component {
 
     private View Stopped(ColorRamp ramp, Key key, Ticks ticks, QuantityFormat format, Context context) {
         View marker = new Layers {
-            Style = new(StyleRole.Stop),
+            Style = StyleRole.Stop,
             Spoken = (from index in FieldGrips.Channel(key)
                       from stop in ramp.Stops.At(index)
                       select ticks.Spoken(Value, format, stop.At, Limits(ramp, index), index, ramp.Stops.Count)).IfNone(Accessible.Derived),
