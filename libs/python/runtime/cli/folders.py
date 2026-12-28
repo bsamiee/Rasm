@@ -2,14 +2,28 @@
 
 __lazy_modules__ = ("platformdirs",)
 
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Self
+from typing import ClassVar, Self
 
 from cyclopts import Parameter
-from platformdirs import PlatformDirs
+from platformdirs import PlatformDirs, PlatformDirsABC
 
 # --- [TYPES] ----------------------------------------------------------------------------
+
+
+class _Folder:
+    """The folder chosen under its name, else one of the program's own, found when it is read and `~` expanded."""
+
+    def __init__(self, own: Callable[["Folders"], Path], /) -> None:
+        self.own = own
+
+    def __set_name__(self, _owner: type, name: str, /) -> None:
+        self.name = name
+
+    def __get__(self, folders: "Folders", _owner: type | None = None, /) -> Path:
+        return (folders.chosen.get(self.name) or self.own(folders)).expanduser()
 
 
 @Parameter(parse=False)
@@ -20,7 +34,9 @@ class Folders:
     Nothing creates a folder before something is written into it.
 
     Attributes:
-        config: Settings a person writes.
+        program: Name of the program, the last part of each per-user folder.
+        chosen: Folders taken in place of the program's own, by the names below.
+        config: Settings a person writes, `config.toml` among them.
         data: Files the program needs and cannot make again.
         cache: Files the program can make again.
         state: Files kept from one run to the next, such as a history.
@@ -31,21 +47,29 @@ class Folders:
         audio: Sound made for a person.
     """
 
-    config: Path
-    data: Path
-    cache: Path
-    state: Path
-    runtime: Path
-    log: Path
-    image: Path
-    video: Path
-    audio: Path
+    program: str
+    chosen: Mapping[str, Path]
+
+    config: ClassVar[_Folder] = _Folder(lambda folders: folders.platform.user_config_path)
+    data: ClassVar[_Folder] = _Folder(lambda folders: folders.platform.user_data_path)
+    cache: ClassVar[_Folder] = _Folder(lambda folders: folders.platform.user_cache_path)
+    state: ClassVar[_Folder] = _Folder(lambda folders: folders.platform.user_state_path)
+    runtime: ClassVar[_Folder] = _Folder(lambda folders: folders.platform.user_runtime_path)
+    log: ClassVar[_Folder] = _Folder(lambda folders: folders.platform.user_log_path)
+    image: ClassVar[_Folder] = _Folder(lambda folders: folders.cache / "image")
+    video: ClassVar[_Folder] = _Folder(lambda folders: folders.cache / "video")
+    audio: ClassVar[_Folder] = _Folder(lambda folders: folders.cache / "audio")
+
+    @property
+    def platform(self) -> PlatformDirsABC:
+        """The per-user folders the platform gives a program of this name."""
+        return PlatformDirs(self.program, appauthor=False)
 
     @classmethod
     def of(
         cls, program: str, /, *, output: Path | None = None, config: Path | None = None, data: Path | None = None, cache: Path | None = None, state: Path | None = None, runtime: Path | None = None
     ) -> Self:
-        """Returns the folders chosen, `~` expanded, and for each other one the program's own per-user folder of the platform.
+        """Returns the folders chosen, and for each other one the program's own per-user folder of the platform.
 
         Args:
             program: Name of the program, the last part of each per-user folder.
@@ -56,19 +80,9 @@ class Folders:
             state: Folder of files kept between runs.
             runtime: Folder of sockets and locks.
         """
-        platform = PlatformDirs(program, appauthor=False)
-        cached, made = (cache or platform.user_cache_path).expanduser(), None if output is None else output.expanduser()
-        return cls(
-            config=(config or platform.user_config_path).expanduser(),
-            data=(data or platform.user_data_path).expanduser(),
-            cache=cached,
-            state=(state or platform.user_state_path).expanduser(),
-            runtime=(runtime or platform.user_runtime_path).expanduser(),
-            log=platform.user_log_path if made is None else made / "log",
-            image=(made or cached) / "image",
-            video=(made or cached) / "video",
-            audio=(made or cached) / "audio",
-        )
+        made = {} if output is None else {kind: output / kind for kind in ("log", "image", "video", "audio")}
+        kept = {"config": config, "data": data, "cache": cache, "state": state, "runtime": runtime}
+        return cls(program=program, chosen=made | {kind: path for kind, path in kept.items() if path is not None})
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

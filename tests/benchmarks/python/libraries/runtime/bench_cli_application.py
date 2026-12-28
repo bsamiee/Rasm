@@ -14,7 +14,22 @@ from rasm.testing.telemetry import QUIET_OTEL_ENV
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_UNLOADED = tuple(f"{name}." for name in ("concurrent_log_handler", "numpy", "opentelemetry", "platformdirs", "portalocker", "pydantic", "rasm.cli.results", "rasm.telemetry.process", "structlog"))
+_UNLOADED = tuple(
+    f"{name}."
+    for name in (
+        "anyio",
+        "concurrent_log_handler",
+        "cyclopts.completion",
+        "numpy",
+        "opentelemetry",
+        "platformdirs",
+        "portalocker",
+        "pydantic",
+        "rasm.cli.results",
+        "rasm.telemetry.process",
+        "structlog",
+    )
+)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
