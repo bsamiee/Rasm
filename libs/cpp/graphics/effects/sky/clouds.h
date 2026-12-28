@@ -255,10 +255,10 @@ typedef struct effect_cloud_frame {
 } effect_cloud_frame;
 
 static_assert(
-    sizeof(effect_cloud_updrafts) == 64U && sizeof(effect_cloud_sheet) == 64U && sizeof(effect_cloud_streaks) == 72U && sizeof(effect_cloud_volume) == 48U && sizeof(effect_cloud_noise) == 336U);
+    sizeof(effect_cloud_updrafts) == 64U && sizeof(effect_cloud_sheet) == 64U && sizeof(effect_cloud_streaks) == 72U && sizeof(effect_cloud_volume) == 48U && sizeof(effect_cloud_noise) == 344U);
 static_assert(sizeof(effect_cloud_edge) == 40U && sizeof(effect_cloud_matter) == 60U && sizeof(effect_cloud_life) == 24U && sizeof(effect_cloud_places) == 120U);
 static_assert(sizeof(effect_cloud_paint) == 88U && alignof(effect_cloud_paint) == 8U && __builtin_offsetof(effect_cloud_paint, air) == 72U);
-static_assert(sizeof(effect_cloud_deck) == 696U && alignof(effect_cloud_deck) == 8U && __builtin_offsetof(effect_cloud_deck, edge) == 456U && __builtin_offsetof(effect_cloud_deck, paint) == 608U);
+static_assert(sizeof(effect_cloud_deck) == 704U && alignof(effect_cloud_deck) == 8U && __builtin_offsetof(effect_cloud_deck, edge) == 464U && __builtin_offsetof(effect_cloud_deck, paint) == 616U);
 static_assert(sizeof(effect_cloud_march) == 56U && sizeof(effect_cloud_shade) == 28U && sizeof(effect_cloud_frame) == sizeof(metal_depth_view) + 88U);
 
 #ifndef __METAL_VERSION__

@@ -7,7 +7,7 @@
 #include "graphics/shading/textures.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/imaging/color/program.h"
+#include "graphics/imaging/color/records.h"
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/numerics/special_functions.h"
 #endif
@@ -36,6 +36,7 @@ typedef struct imaging_noise_density {
     metal_noise_source_parameters noise;
     metal_noise_source_parameters bend MEANING("Noise that moves the places the first is read at");
     metal_seed_parameters seed;
+    packed_float2 lean PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Places the matter is carried along x and z for each it stands higher, as wind shears smoke") USUAL(-2.0F, 2.0F);
     float bend_reach MEANING("Farthest a place moves, 0 for none");
     float vortex_radius MEANING("Radius of a vortex the matter winds into, 0 for none");
     float vortex_twist MEANING("Turns between its rim and its middle");
@@ -47,7 +48,7 @@ typedef struct imaging_noise_density {
     float threshold_offset PARAMETER(parameter_unit_one, -0.5F, 0.5F, "Level of the noise that takes half density, over its mean");
     float bank MEANING("Height at which the matter has thinned to nothing, 0 to leave it whole");
 #ifdef __METAL_VERSION__
-    auto operator()(const float4 place, const float footprint = 0.0F) const -> struct Density_sample;
+    auto operator()(const float4 place, const metal::float2x2 pixel = metal::float2x2(0.0F)) const -> struct Density_sample;
     auto shaded(const struct Density_sample here, const float3 toward) const -> float;
 #endif
 } imaging_noise_density;
@@ -58,12 +59,13 @@ typedef struct imaging_density_picture {
     imaging_noise_density matter;
     metal_packed_float3x2 frame MEANING("Pixels to places of the matter, up along the second axis");
     metal_packed_float3x2 within MEANING("Places of the matter to shares of the picture");
+    packed_float3 sun MEANING("Place of a sun behind the matter, then how far the eye stands before it in the same places, 0 for no sun. The light added around it falls off from there");
 } imaging_density_picture;
 
 static_assert(sizeof(imaging_density_transfer) == 72U && alignof(imaging_density_transfer) == 8U && __builtin_offsetof(imaging_density_transfer, toward) == 32U);
-static_assert(sizeof(imaging_noise_density) == 316U && alignof(imaging_noise_density) == 4U && __builtin_offsetof(imaging_noise_density, envelope) == 292U);
-static_assert(sizeof(imaging_density_picture) == 456U && alignof(imaging_density_picture) == 8U && __builtin_offsetof(imaging_density_picture, matter) == 88U
-              && __builtin_offsetof(imaging_density_picture, frame) == 404U);
+static_assert(sizeof(imaging_noise_density) == 324U && alignof(imaging_noise_density) == 4U && __builtin_offsetof(imaging_noise_density, envelope) == 300U);
+static_assert(sizeof(imaging_density_picture) == 472U && alignof(imaging_density_picture) == 8U && __builtin_offsetof(imaging_density_picture, matter) == 88U
+              && __builtin_offsetof(imaging_density_picture, frame) == 412U && __builtin_offsetof(imaging_density_picture, sun) == 460U);
 
 #ifdef __METAL_VERSION__
 
@@ -72,8 +74,8 @@ struct Density_sample {
     float kept MEANING("Share the bank leaves, which thins opacity and leaves the tone");
     float height MEANING("0 at the base of the matter, 1 at its top");
     float level MEANING("Noise the density stands on");
-    float4 place MEANING("Where that noise is read, past bend and vortex");
-    float footprint;
+    float4 place MEANING("Where that noise is read, past lean, vortex and bend");
+    metal::float2x2 pixel MEANING("Steps across a pixel there");
 };
 
 struct Density_tone {
@@ -109,6 +111,13 @@ struct Density_light {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+static inline auto density_share(const float middle, const float width) -> float {
+    const float2 ends = middle + width * float2(-0.5F, 0.5F);
+    const float2 risen = metal::saturate(ends);
+    const float2 filled = 0.5F * risen * risen + metal::max(ends - 1.0F, 0.0F);
+    return width > 0x1p-10F ? (filled.y - filled.x) / width : metal::saturate(middle);
+}
+
 template <typename Table>
 [[gnu::always_inline]] inline auto imaging_density_transfer::operator()(const Density_tone tone, const Table ramp, const Table shine, const float covered) const -> Density_light {
     const float place = metal::mix(metal::mix(tone.density, 0.5F - 0.5F * metal::clamp(tone.shaded, -1.0F, 1.0F), lit), tone.height, risen);
@@ -122,15 +131,20 @@ template <typename Table>
     return {held > 0.0F ? shone() : float3(0.0F), held, float3(extinction)};
 }
 
-[[gnu::always_inline]] inline auto imaging_noise_density::operator()(const float4 place, const float footprint) const -> Density_sample {
+[[gnu::always_inline]] inline auto imaging_noise_density::operator()(const float4 place, const metal::float2x2 pixel) const -> Density_sample {
     const float height = bank > 0.0F ? metal::saturate(place.y / bank) : metal::saturate(0.5F + 0.5F * place.y * envelope.y);
     const float kept = bank > 0.0F ? 1.0F - metal::smoothstep(0.0F, bank, place.y) : 1.0F;
     const auto formed = [&]() __attribute__((always_inline)) {
         const uint field = seeded(seed);
-        const metal::float3x4 steps(place, place + float4(footprint, 0.0F, 0.0F, 0.0F), place + float4(0.0F, footprint, 0.0F, 0.0F));
+        const bool whole = metal::all(pixel[0] == 0.0F && pixel[1] == 0.0F);
+        const auto carried = [&](const float2 step) {
+            const float4 at = place + float4(step, 0.0F, 0.0F);
+            return at - float4(lean[0], 0.0F, lean[1], 0.0F) * at.y;
+        };
+        const metal::float3x4 steps(carried(float2(0.0F)), carried(pixel[0]), carried(pixel[1]));
         const auto stepped = [&](const auto moved) __attribute__((always_inline)) {
             const float4 own = moved(0);
-            return footprint > 0.0F ? metal::float3x4(own, moved(1), moved(2)) : metal::float3x4(own, own, own);
+            return whole ? metal::float3x4(own, own, own) : metal::float3x4(own, moved(1), moved(2));
         };
         const auto spanned = [](const metal::float3x4 places) { return noise_footprint(metal::float2x4(places[1] - places[0], places[2] - places[0])); };
         const auto wound = [&](const int step) {
@@ -151,17 +165,20 @@ template <typename Table>
             return stepped([&](const int step) __attribute__((always_inline)) { return still[step] + float4(bend_reach * (2.0F * noise_pair(bend, still[step], streams, span) - 1.0F), 0.0F, 0.0F); });
         };
         const metal::float3x4 places = bend_reach != 0.0F ? bent() : still;
-        const float span = spanned(places);
-        const float level = noise_sample<float>(noise, places[0], branch(field, 0U), span);
+        const metal::float2x4 across(places[1] - places[0], places[2] - places[0]);
+        const bool flat = metal::all(across[0].zw == 0.0F && across[1].zw == 0.0F);
+        const metal::float2x2 seen = flat ? metal::float2x2(across[0].xy, across[1].xy) : metal::float2x2(noise_footprint(across));
+        const Dual<2> level = noise_sample(noise, places[0], branch(field, 0U), seen);
         const float inside = metal::saturate(1.0F - metal::length(place.xyz * float3(envelope)));
-        const float density = metal::saturate(metal::fma(level - 0.5F - threshold_offset, contrast, 0.5F) - (1.0F - inside * inside));
-        return Density_sample{density, kept, height, level, places[0], span};
+        const float middle = metal::fma(level.value - 0.5F - threshold_offset, contrast, 0.5F) - (1.0F - inside * inside);
+        const float density = density_share(middle, contrast * metal::sqrt(12.0F * level.variance + metal::length_squared(level.slope)));
+        return Density_sample{density, kept, height, level.value, places[0], seen};
     };
-    return kept > 0.0F ? formed() : Density_sample{0.0F, 0.0F, height, 0.0F, place, footprint};
+    return kept > 0.0F ? formed() : Density_sample{0.0F, 0.0F, height, 0.0F, place, pixel};
 }
 
 [[gnu::always_inline]] inline auto imaging_noise_density::shaded(const Density_sample here, const float3 toward) const -> float {
-    const auto rise = [&] { return noise_sample<float>(noise, here.place + float4(toward, 0.0F), branch(seeded(seed), 0U), here.footprint) - here.level; };
+    const auto rise = [&] { return contrast * (noise_sample<float>(noise, here.place + float4(toward, 0.0F), branch(seeded(seed), 0U), here.pixel) - here.level); };
     return here.kept > 0.0F && metal::any(toward != 0.0F) ? rise() : 0.0F;
 }
 
@@ -171,9 +188,11 @@ template <typename Table>
     const float2 local = frame * float3(pixel, 1.0F);
     const float covered = varied(picture.cover, transform(picture.within) * float3(local, 1.0F));
     const auto laid = [&]() __attribute__((always_inline)) {
-        const Density_sample here = picture.matter(float4(local, 0.0F, 0.0F), noise_footprint(metal::float2x2(frame[0], frame[1])));
+        const Density_sample here = picture.matter(float4(local, 0.0F, 0.0F), metal::float2x2(frame[0], frame[1]));
+        const float3 sun(picture.sun);
+        const float cosine = sun.z > 0.0F ? sun.z * metal::rsqrt(sun.z * sun.z + metal::distance_squared(local, sun.xy)) : 0.0F;
         const bool turned = picture.paint.shadow != 0.0F || picture.paint.lit > 0.0F;
-        const Density_tone tone{.density = here.density, .shaded = turned ? picture.matter.shaded(here, float3(picture.paint.toward)) : 0.0F, .height = here.height};
+        const Density_tone tone{.density = here.density, .shaded = turned ? picture.matter.shaded(here, float3(picture.paint.toward)) : 0.0F, .height = here.height, .cosine = cosine};
         return picture.paint(tone, colors, glow, covered * here.kept).over(color, picture.paint.absorbed);
     };
     return covered > 0.0F ? laid() : color;
