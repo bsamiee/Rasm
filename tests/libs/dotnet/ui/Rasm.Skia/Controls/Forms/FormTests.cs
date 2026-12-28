@@ -34,6 +34,8 @@ public sealed class FormTests(RasterFixture raster) {
 
     internal sealed record Lamp(double Power, Extent Position);
 
+    internal sealed record Shelf(Seq<string> Timbers);
+
     private static readonly SKSize s_size = new(320f, 200f);
 
     private static Snapshot<T> Held<T>(T state) where T : notnull => new([state], static (_, _) => unitIO);
@@ -115,6 +117,19 @@ public sealed class FormTests(RasterFixture raster) {
     }
 
     [Fact]
+    public void ARowLeavesItsNameAndItsRefusalToASliderThatShowsThem() {
+        Error refusal = Error.New("Up to 8.00. Enter takes it");
+        Field<Gauge, double> amount = Row.Of(static (Gauge state) => state.Amount);
+        Form<Gauge> form = new(Held(new Gauge(3d)), new Group<Gauge>(amount));
+        Seq<AccessibilityNode> Nodes(Form<Gauge> shown)
+            => raster.Open(shown.Styled(new SliderStyle { Caption = CaptionPlace.Above }), s_size).Spoken[Pane].Flattened.Filter(static node => node.Role == AccessRole.Text || node.Role == AccessRole.Status);
+        string Said(AccessibilityNode node) => node.Spoken.StatusText.IfNone(() => node.Text().Content.IfNone(""));
+
+        Assert.Single(Nodes(form), node => string.Equals(Said(node), amount.Member.Name, StringComparison.Ordinal));
+        Assert.Single(Nodes(form with { State = form.State with { Refused = HashMap((amount.Member.Key, refusal)) } }), node => string.Equals(Said(node), refusal.Message, StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void AStepStripSamplesTheMiddleOfEachUsualIntervalWithoutEditingTheField() {
         Scale scale = Scale.Free.Within(0d, 40d) with { Usual = Some((4d, 12d)) };
         Exposed initial = new(29d, "Sample", "clear");
@@ -185,6 +200,21 @@ public sealed class FormTests(RasterFixture raster) {
         Assert.Contains("Advanced", texts, StringComparer.Ordinal);
         Assert.Contains("Note", texts, StringComparer.Ordinal);
         Assert.DoesNotContain("Opacity", texts, StringComparer.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("oak", "Bog oak")]
+    [InlineData("nothing", "")]
+    public void TheFirstResultOfASearchIsTheItemThatAnswersAndNothingRunsWithoutOne(string words, string expected) {
+        Atom<Seq<string>> opened = Atom(Seq<string>());
+        Items<Shelf, string> timbers = Row.Each(static (Shelf state) => state.Timbers) with {
+            Activated = Some<Func<Shelf, string, IO<Unit>>>((_, timber) => Observe(opened)(timber)),
+        };
+        Form<Shelf> form = new(Held(new Shelf(["Ash", "Bog oak", "White oak"])), new Group<Shelf>(timbers)) { Filter = Search.Of(words) };
+
+        _ = form.First(raster.Context).Map(static run => run.Run());
+
+        Assert.Equal(expected, string.Concat(opened.Value));
     }
 
     // --- [ARRANGEMENTS]
