@@ -56,15 +56,22 @@ auto charted(const Shape& shape) -> std::shared_ptr<const Charts> {
     constexpr auto smooth = 0.2F;
     const auto& edges = shape.edges();
     const auto count = static_cast<std::uint32_t>(shape.triangles.size());
-    auto made =
-        std::make_shared<Charts>(Charts{.numbers = std::vector<std::uint32_t>(count), .regions = std::vector<std::uint32_t>(count), .joined = std::vector(count, std::array{false, false, false})});
+    auto made = std::make_shared<Charts>(
+        Charts{.numbers = std::vector<std::uint32_t>(count), .regions = std::vector<std::uint32_t>(count), .joined = std::vector(count, std::array{false, false, false}), .mirrored = {}});
+    std::vector<float> spans(count);
+    each(count, sites_per_task, [&](std::size_t index) {
+        const auto triangle = static_cast<std::uint32_t>(index);
+        const float span = shape.outward * shape.rates(triangle, shape.mapped(triangle)).determinant;
+        spans[index] = std::isfinite(span) ? span : 0.0F;
+    });
     const auto place = [&](std::uint32_t triangle, std::uint32_t corner) { return shape.coordinates[3UZ * triangle + corner % 3U]; };
     const auto meets = [&](std::uint32_t triangle, std::uint32_t side) {
         const auto same_places = [&](std::uint32_t corner) {
             const auto other = corner / 3U;
             const auto first = corner % 3U;
             const bool along = shape.triangles[triangle][side] == shape.triangles[other][first];
-            return (place(triangle, side) - place(other, along ? first : first + 1U)).isZero(0.0F) && (place(triangle, side + 1U) - place(other, along ? first + 1U : first)).isZero(0.0F);
+            const bool folded = std::min(spans[triangle], spans[other]) < 0.0F && std::max(spans[triangle], spans[other]) > 0.0F;
+            return !folded && (place(triangle, side) - place(other, along ? first : first + 1U)).isZero(0.0F) && (place(triangle, side + 1U) - place(other, along ? first + 1U : first)).isZero(0.0F);
         };
         return edges.beyond(triangle, side).transform(same_places).value_or(false);
     };
@@ -88,6 +95,9 @@ auto charted(const Shape& shape) -> std::shared_ptr<const Charts> {
         made->numbers[triangle] = root == triangle ? named : made->numbers[root];
         made->regions[triangle] = regions.root(triangle) + 1U;
     });
+    std::vector<double> sums(named + std::size_t{1U});
+    std::ranges::for_each(std::views::indices(std::size_t{count}), [&](std::size_t triangle) { sums[made->numbers[triangle]] += static_cast<double>(spans[triangle]); });
+    made->mirrored = sums | std::views::transform([](double sum) static { return sum < 0.0 ? 1U << 31U : 0U; }) | std::ranges::to<std::vector>();
     return made;
 }
 
@@ -585,7 +595,7 @@ extern "C" mesh_status mesh_atlas_sites_read(const mesh_atlas* atlas, const mesh
                 atlas->draw(cells[index], part, body, held);
                 std::ranges::for_each(std::views::indices(held.size()), [&](std::size_t texel) {
                     (*rows)[place(texel)] = held[texel];
-                    geometry::meshes::put(numbers, place(texel), [&] { return held[texel].coverage > 0.0F ? atlas->charts->numbers[held[texel].triangle] : 0U; });
+                    geometry::meshes::put(numbers, place(texel), [&] { return held[texel].coverage > 0.0F ? atlas->charts->stated(held[texel].triangle) : 0U; });
                 });
                 std::ranges::for_each(atlas->beyond(part, atlas->raster.reach, body, held), [&](const geometry::meshes::Continued& found) {
                     (*rows)[place(found.place)] = found.site;

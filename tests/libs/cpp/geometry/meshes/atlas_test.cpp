@@ -31,18 +31,18 @@ auto cut_strip() -> Solid {
         .triangles = {0U, 1U, 2U, 0U, 2U, 3U, 1U, 4U, 5U, 1U, 5U, 2U},
         .normals = {},
         .coordinates =
-            {{.x = 0.0625F, .y = 0.25F},
-                {.x = 0.3125F, .y = 0.25F},
-                {.x = 0.3125F, .y = 0.5F},
-                {.x = 0.0625F, .y = 0.25F},
-                {.x = 0.3125F, .y = 0.5F},
-                {.x = 0.0625F, .y = 0.5F},
-                {.x = 0.875F, .y = 0.25F},
-                {.x = 0.875F, .y = 0.5F},
-                {.x = 0.625F, .y = 0.5F},
-                {.x = 0.875F, .y = 0.25F},
-                {.x = 0.625F, .y = 0.5F},
-                {.x = 0.625F, .y = 0.25F}},
+            {{0.0625F, 0.25F},
+                {0.3125F, 0.25F},
+                {0.3125F, 0.5F},
+                {0.0625F, 0.25F},
+                {0.3125F, 0.5F},
+                {0.0625F, 0.5F},
+                {0.875F, 0.25F},
+                {0.875F, 0.5F},
+                {0.625F, 0.5F},
+                {0.875F, 0.25F},
+                {0.625F, 0.5F},
+                {0.625F, 0.25F}},
         .frame = {}
     };
 }
@@ -69,6 +69,21 @@ TEST_CASE("windows of an atlas join into the whole, and coverage sums to the are
         const auto& same = whole[(27UZ + index / 7UZ) * 50UZ + 10UZ + index % 7UZ];
         return part[index].body == same.body && part[index].triangle == same.triangle && std::abs(part[index].coverage - same.coverage) <= 0.0F;
     }));
+}
+
+TEST_CASE("a half folded back over its seam is a chart of its own, and its number says that it lies mirrored") {
+    auto folded = cut_strip();
+    folded.coordinates = {
+        {0.25F, 0.25F}, {0.5F, 0.25F}, {0.5F, 0.5F}, {0.25F, 0.25F}, {0.5F, 0.5F}, {0.25F, 0.5F}, {0.5F, 0.25F}, {0.0F, 0.25F}, {0.0F, 0.5F}, {0.5F, 0.25F}, {0.0F, 0.5F}, {0.5F, 0.5F}
+    };
+    const auto stage = required(staged(std::array{folded}));
+    const auto atlas = required(charted(*stage.shapes.front(), 64U, 64U)).atlas;
+    const mesh_window row{.x = 0U, .y = 40U, .width = 64U, .height = 1U};
+    std::vector<mesh_site> sites(64UZ);
+    std::vector<std::uint32_t> charts(64UZ);
+    REQUIRE(mesh_atlas_sites_read(atlas.get(), &row, 0U, sites.data(), charts.data()) == mesh_status_done);
+    CHECK(charts[24] == 1U);
+    CHECK(charts[8] == 0x8000'0002U);
 }
 
 TEST_CASE("a texel past the border goes on in the turned chart, in this tile paired both ways and in the next one counted from here") {

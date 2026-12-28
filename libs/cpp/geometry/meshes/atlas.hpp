@@ -33,6 +33,9 @@ struct Charts {
     std::vector<std::uint32_t> numbers;
     std::vector<std::uint32_t> regions;
     std::vector<std::array<bool, 3>> joined;
+    std::vector<std::uint32_t> mirrored;
+
+    auto stated(std::uint32_t triangle) const -> std::uint32_t { return numbers[triangle] | mirrored[numbers[triangle]]; }
 };
 
 struct Crossing {
