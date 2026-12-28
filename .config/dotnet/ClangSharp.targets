@@ -3,7 +3,6 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Bindings">
-        <_ClangSharpTargetsImported>true</_ClangSharpTargetsImported>
         <_BindingOutputDir Condition="'$(IntermediateOutputPath)' != ''">$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'bindings'))</_BindingOutputDir>
         <_BindingGenerators Condition="'$(DesignTimeBuild)' != 'true'">GenerateBindings;WriteInterfaceDigest</_BindingGenerators>
     </PropertyGroup>
@@ -203,7 +202,7 @@
             <_BindingName Include="$([MSBuild]::Unescape($([System.Text.RegularExpressions.Regex]::Replace($([System.IO.File]::ReadAllText('%(_BindingDeclaration.FullPath)')), '\W*(\w+)\W*', '$1;'))))" />
             <_BindingStale Include="@(_BindingSetRemap->'%(Declaration)')" />
             <_BindingStale Remove="@(_BindingName)" MatchOnMetadata="Identity" MatchOnMetadataOptions="CaseSensitive" />
-            <_BindingTypedef Include="$([MSBuild]::Unescape($([System.Text.RegularExpressions.Regex]::Replace($([System.IO.File]::ReadAllText('%(_BindingDeclaration.FullPath)')), '(?s)(?:(?!\btypedef\s+(?:uint8_t|int32_t|uint32_t)\s+\w+\s*;).)*(?:\btypedef\s+(uint8_t|int32_t|uint32_t)\s+(\w+)\s*;)?', '$2=$1;'))))" KeepDuplicates="false" />
+            <_BindingTypedef Include="$([MSBuild]::Unescape($([System.Text.RegularExpressions.Regex]::Replace($([System.IO.File]::ReadAllText('%(_BindingDeclaration.FullPath)')), '(?s)(?:(?!\btypedef\s+u?int\d+_t\s+\w+\s*;).)*(?:\btypedef\s+u?int(\d+)_t\s+(\w+)\s*;)?', '$2=$1;'))))" KeepDuplicates="false" />
             <_BindingTypedef Remove="=" />
         </ItemGroup>
         <Error Condition="'@(_BindingStale)' != ''" Text="$(MSBuildProjectName) states BindingRemap rows of declarations no header of their set states: @(_BindingStale->'%(Identity) in $(_BindingClass)', ', ')" />
@@ -211,18 +210,11 @@
             <_BindingTypedefs>;@(_BindingTypedef);</_BindingTypedefs>
         </PropertyGroup>
         <ItemGroup Condition="'@(_BindingTypedef)' != ''">
-            <_BindingWidth Include="@(_BindingSetRemap)" CType="$([System.Text.RegularExpressions.Regex]::Match('$(_BindingTypedefs)', '(?&lt;=;%(Declaration)=)\w+').Value)" />
-            <_BindingWidth Remove="@(_BindingWidth)" Condition="'%(CType)' == ''" />
-            <_BindingWidth>
-                <Width Condition="'%(_BindingWidth.CType)' == 'uint8_t'">byte</Width>
-                <Width Condition="'%(_BindingWidth.CType)' == 'int32_t'">int</Width>
-                <Width Condition="'%(_BindingWidth.CType)' == 'uint32_t'">uint</Width>
-                <Qualified Condition="'%(_BindingWidth.Namespace)' != ''">%(_BindingWidth.Namespace).%(_BindingWidth.Identity)</Qualified>
-                <Qualified Condition="'%(_BindingWidth.Namespace)' == ''">%(_BindingWidth.Identity)</Qualified>
-            </_BindingWidth>
+            <_BindingWidth Include="@(_BindingSetRemap)" Type="$([System.String]::Copy('%(_BindingSetRemap.Namespace).%(_BindingSetRemap.Identity)').TrimStart('.'))" Bits="$([System.Text.RegularExpressions.Regex]::Match('$(_BindingTypedefs)', '(?&lt;=;%(_BindingSetRemap.Declaration)=)\d+').Value)" />
+            <_BindingWidth Remove="@(_BindingWidth)" Condition="'%(Bits)' == ''" />
         </ItemGroup>
 
-        <WriteLinesToFile File="$(_BindingFile).Widths.g.cs" Lines="namespace $(_BindingNamespace)%3B;static partial class $(_BindingClass) {;@(_BindingWidth->'    private const int %(Declaration) = 1 / (sizeof(%(Qualified)) == sizeof(%(Width)) ? 1 : 0)%3B');}" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <WriteLinesToFile File="$(_BindingFile).Widths.g.cs" Lines="namespace $(_BindingNamespace)%3B;static partial class $(_BindingClass) {;@(_BindingWidth->'    private const int %(Declaration) = 1 / (sizeof(%(Type)) * 8 == %(Bits) ? 1 : 0)%3B');}" Overwrite="true" WriteOnlyWhenDifferent="true" />
         <GetFileHash Files="$(_BindingScratchDir)source">
             <Output TaskParameter="Hash" PropertyName="_GeneratedHash" />
         </GetFileHash>
@@ -252,9 +244,6 @@
         <Exec Command="$(_InterfaceDigestCommand)" WorkingDirectory="$(_BindingOutputDir)" StandardOutputImportance="low" />
         <PropertyGroup>
             <_InterfaceDigest>$([System.IO.File]::ReadAllText('$(_InterfaceFile)').Substring(0, 16))</_InterfaceDigest>
-            <_DigestClass>@(_BindingLibrary)</_DigestClass>
-            <_DigestLibrary>@(_BindingLibrary->'%(LibraryPath)')</_DigestLibrary>
-            <_DigestEntry>@(_BindingLibrary->'%(DigestEntry)')</_DigestEntry>
             <_DigestScope>@(_BindingLibrary->'%(LibraryScope)')</_DigestScope>
             <_DigestShared Condition="'$(_DigestScope)' == 'Process'">, shared: true</_DigestShared>
         </PropertyGroup>
@@ -265,11 +254,11 @@
         <ItemGroup>
             <_DigestLine Include="using Rasm.ClangSharp%3B" Condition="'$(_DigestScope)' != 'System'" />
             <_DigestLine Include="@(_BindingLibrary->'namespace %(Namespace)%3B')" />
-            <_DigestLine Include="static partial class $(_DigestClass) {" />
+            <_DigestLine Include="@(_BindingLibrary->'static partial class %(Identity) {')" />
             <_DigestLine Include="    public const ulong InterfaceDigest = 0x$(_InterfaceDigest)UL%3B" />
-            <_DigestLine Include="    static $(_DigestClass)() {" />
-            <_DigestLine Include="        BundledNativeLibrary.Register(typeof($(_DigestClass)).Assembly, &quot;$(_DigestLibrary)&quot;$(_DigestShared))%3B" Condition="'$(_DigestScope)' != 'System'" />
-            <_DigestLine Include="        _ = $(_DigestEntry)(InterfaceDigest) switch { 0 => 0, var refused => throw new System.InvalidOperationException($&quot;$(_DigestClass) headers 0x{InterfaceDigest:X16} differ from $(_DigestLibrary): {refused}&quot;) }%3B" Condition="'$(_DigestEntry)' != ''" />
+            <_DigestLine Include="@(_BindingLibrary->'    static %(Identity)() {')" />
+            <_DigestLine Include="@(_BindingLibrary->'        BundledNativeLibrary.Register(typeof(%(Identity)).Assembly, &quot;%(LibraryPath)&quot;$(_DigestShared))%3B')" Condition="'$(_DigestScope)' != 'System'" />
+            <_DigestLine Include="@(_BindingLibrary->HasMetadata('DigestEntry')->'        _ = %(DigestEntry)(InterfaceDigest) switch { 0 => 0, var refused => throw new System.InvalidOperationException($&quot;%(Identity) headers 0x{InterfaceDigest:X16} differ from %(LibraryPath): {refused}&quot;) }%3B')" />
             <_DigestLine Include="    }" />
             <_DigestLine Include="}" />
         </ItemGroup>
@@ -282,7 +271,7 @@
     <UsingTask TaskName="DigestHeaders" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
         <ParameterGroup>
             <Lists ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
-            <Root Required="true" />
+            <Roots ParameterType="System.String[]" Required="true" />
             <Digest Output="true" />
         </ParameterGroup>
         <Task>
@@ -290,14 +279,12 @@
             <Code Type="Fragment" Language="cs"><![CDATA[
                 using var hash = SHA256.Create();
                 string Hashed(byte[] bytes) => BitConverter.ToString(hash.ComputeHash(bytes)).Replace("-", string.Empty).ToLowerInvariant();
-                var rows = Lists
-                    .SelectMany(list => File.ReadLines(list.GetMetadata("FullPath")))
-                    .Select(header => Path.GetFullPath(header).Replace('\\', '/'))
-                    .Where(header => header.StartsWith(Root, StringComparison.Ordinal))
-                    .Distinct()
-                    .Select(header => $"{header.Substring(Root.Length)} {Hashed(File.ReadAllBytes(header))}")
-                    .OrderBy(row => row, StringComparer.Ordinal);
-                Digest = Hashed(Encoding.UTF8.GetBytes(string.Join("\n", rows))).Substring(0, 16);
+                var rows =
+                    from header in Lists.SelectMany(list => File.ReadLines(list.GetMetadata("FullPath"))).Select(Path.GetFullPath).Distinct()
+                    from root in Roots
+                    where header.StartsWith(root, StringComparison.Ordinal)
+                    select $"{header.Substring(root.Length).Replace('\\', '/')} {Hashed(File.ReadAllBytes(header))}";
+                Digest = Hashed(Encoding.UTF8.GetBytes(string.Join("\n", rows.OrderBy(row => row, StringComparer.Ordinal)))).Substring(0, 16);
             ]]></Code>
         </Task>
     </UsingTask>
@@ -307,7 +294,7 @@
         <PropertyGroup>
             <_LayoutRoot>@(_LayoutHeader->'%(IncludeDirectory)'->Distinct())</_LayoutRoot>
         </PropertyGroup>
-        <DigestHeaders Lists="@(_LayoutList)" Root="$([MSBuild]::NormalizeDirectory('$(_LayoutRoot)').Replace('\', '/'))">
+        <DigestHeaders Lists="@(_LayoutList)" Roots="$([MSBuild]::NormalizeDirectory('$(_LayoutRoot)'));$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)'))">
             <Output TaskParameter="Digest" PropertyName="_LayoutDigest" />
         </DigestHeaders>
         <WriteLinesToFile File="@(_LayoutFile)" Lines="$(_LayoutDigest)" Overwrite="true" />

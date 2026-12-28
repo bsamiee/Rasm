@@ -27,6 +27,5 @@
 
     <ItemGroup Label="Native Interface">
         <NativeLibrary Include="$(InterfaceLibrary)" />
-        <NativeLibrary Include="$(PortableLibrary)" Portable="true" />
     </ItemGroup>
 </Project>

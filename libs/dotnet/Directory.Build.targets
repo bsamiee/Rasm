@@ -1,12 +1,13 @@
 <Project>
-
-    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
-
-    <PropertyGroup Label="Native Interface" Condition="'$(InterfaceLibrary)' != '' and '$(RhinoHost)' != 'true'">
-        <SupportedPlatforms Condition="'$(SupportedPlatforms)' == ''">macOS</SupportedPlatforms> <!-- C interface libraries build for macOS alone, and Rhino packages run without theirs elsewhere -->
-    </PropertyGroup>
-
-    <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->
-
     <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.targets', '$(MSBuildThisFileDirectory)../'))" />
+
+    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Target Name="PinBoundPackages" AfterTargets="_GetProjectReferenceVersions" Condition="'@(BindingHeader)' != '' or '$(InterfaceLibrary)' != ''"> <!-- Packages hand C records to each other and to one native library, and nothing compares two layouts of a record at run time -->
+        <ItemGroup>
+            <_ProjectReferencesWithVersions Condition="$([System.IO.File]::ReadAllText('%(FullPath)').Contains('&lt;BindingHeader '))">
+                <ProjectVersion>[%(ProjectVersion)]</ProjectVersion>
+            </_ProjectReferencesWithVersions>
+        </ItemGroup>
+    </Target>
 </Project>

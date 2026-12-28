@@ -115,6 +115,6 @@
 
     <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Import Project="$(MSBuildThisFileDirectory)ClangSharp.targets" Condition="'$(EmbedMetalLibrary)' == 'true' and '$(_ClangSharpTargetsImported)' != 'true' and Exists('$(MSBuildThisFileDirectory)ClangSharp.targets')" />
+    <Import Project="$(MSBuildThisFileDirectory)ClangSharp.targets" Condition="'$(EmbedMetalLibrary)' == 'true' and Exists('$(MSBuildThisFileDirectory)ClangSharp.targets')" />
     <Import Project="$(MSBuildThisFileDirectory)ConsumerItems.targets" Condition="'$(EmbedMetalLibrary)' == 'true' and Exists('$(MSBuildThisFileDirectory)ConsumerItems.targets')" />
 </Project>
