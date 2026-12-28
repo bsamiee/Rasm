@@ -1,4 +1,5 @@
 using Rasm.Editing.Fields;
+using Rasm.Materials;
 using Rasm.Materials.Designs;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Display.Modes;
@@ -59,8 +60,15 @@ internal static class StateEditor {
         => state.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish))).Map(finish => state.With(bench =>
             bench.Comparing(new Subject.Draft(Guid.Empty, finish with { Design = design }, Some($"{state.Title}, {name}")), leads: true)));
 
+    private static string ApprovedOn(DateTimeOffset date)
+        => LocalText.Write("Approved on {date}", ("date", TimeZoneInfo.ConvertTime(date, TimeProvider.System.LocalTimeZone).ToString("D", LocalText.Culture)));
+
+    internal static Error Refusal(Error error)
+        => error.FindFault(MaterialReason.Approved).Bind(static fault => fault.SubjectAs<MaterialRefusal>()).Bind(static refusal => refusal.Approved)
+            .Map<Error>(date => Error.New(error.Code, ApprovedOn(date), error)).IfNone(error);
+
     internal static Group<StudioState> States { get; } = new([
-        .. MaterialEditor.States(Built).Under(StudioState.Designed).Rows,
+        .. MaterialEditor.States(Built, TimeProvider.System, ApprovedOn).Under(StudioState.Designed).Rows,
         Row.Choose<StudioState, Option<string>>("Compare with",
             static state => state.Finish.ToSeq().Bind(static finish => Option<string>.None.Cons(finish.Design.States.Map(static held => Some(held.Name))).Filter(held => held != finish.Design.State)),
             static (state, other) => from finish in state.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish)))

@@ -309,7 +309,7 @@ internal sealed record StudioState {
             commit => (from held in read
                        from next in IO.lift(() => commit.Selection.Filter(keys => !keys.Contains(held.Key)).Match(
                            Some: static keys => Fault.Of(RhinoReason.Missing, keys),
-                           None: () => commit.Change(held.Key, held.Value)))
+                           None: () => commit.Change(held.Key, held.Value).MapFail(StateEditor.Refusal)))
                        from saved in held.Value.Write(commit.Name, next)
                        select unit).OnMainThread);
     }

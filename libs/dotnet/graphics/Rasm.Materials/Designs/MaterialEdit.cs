@@ -306,8 +306,11 @@ public sealed class MaterialEdit {
     [Description("Makes these edits part of a named state of the design, as after 30 years, and leaves the design as it is")]
     public MaterialEdit In(string state) => Arranged(held => held.Map(change => change with { Place = $"variants.{state}.{change.Place}" }));
 
-    [Description("Refuses or admits later edits of a named state. Admitting them makes the state where there is none")]
-    public static MaterialEdit Approve(string state, bool approved = true) => Stated($"variants.{state}", ("approved", JsonValue.Create(approved)));
+    [Description("Protects a named state as of a moment after the Unix epoch. None lets it take edits and creates it where absent")]
+    public static MaterialEdit Approve(string state, Option<DateTimeOffset> approved)
+        => approved.Exists(static moment => moment <= DateTimeOffset.UnixEpoch)
+            ? Failed(Fault.Of(MaterialReason.Unfit, new MaterialRefusal($"variants.{state}.approved")))
+            : Stated($"variants.{state}", ("approved", JsonValue.Create(approved.Map(static moment => (moment - DateTimeOffset.UnixEpoch).TotalSeconds).IfNone(0d))));
 
     [Description("Makes the design what a named state is")]
     public static MaterialEdit Apply(string state) => Of(new Change.Named("", material_edit_kind.variant, state));

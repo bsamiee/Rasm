@@ -34,6 +34,7 @@ public sealed partial class MaterialReason : IFaultReason {
 [Description("Place in a design that an edit got wrong, with the limits it broke where it is a number")]
 public sealed record MaterialRefusal(string Place) {
     public Option<(double Least, double Most)> Limits { get; init; }
+    public Option<DateTimeOffset> Approved { get; init; }
 
     [Description("What an edit or a design got wrong, none where the failure is of another kind")]
     internal static unsafe Option<Error> Of(material_error* error) {
@@ -53,5 +54,6 @@ public sealed record MaterialRefusal(string Place) {
     }
 
     public override string ToString()
-        => Limits.Map(held => string.Create(CultureInfo.InvariantCulture, $"{Place} ({held.Least} to {held.Most})")).IfNone(Place);
+        => (Approved.Map(date => string.Create(CultureInfo.InvariantCulture, $"{Place} (approved on {date:D} UTC)"))
+            || Limits.Map(held => string.Create(CultureInfo.InvariantCulture, $"{Place} ({held.Least} to {held.Most})"))).IfNone(Place);
 }

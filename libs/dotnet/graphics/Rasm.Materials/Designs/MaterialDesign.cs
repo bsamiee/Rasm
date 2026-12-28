@@ -69,7 +69,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
         internal Seq<MaterialStep> Fields { get; }
         internal Seq<MaterialStep> Steps { get; }
         internal Seq<MaterialImage> Images { get; }
-        internal Seq<(string Name, bool Approved)> States { get; }
+        internal Seq<(string Name, Option<DateTimeOffset> Approved)> States { get; }
         internal string Text => _text.Value.Text;
         internal int Hash => _text.Value.Hash;
 
@@ -88,7 +88,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
             Images = toSeq(new ReadOnlySpan<material_image>(Graph->images, (int)Graph->image_count).ToArray())
                 .Map(static image => new MaterialImage(MaterialLibrary.Text(image.place), MaterialLibrary.Text(image.path), image.color is not 0u)).Strict();
             States = toSeq(new ReadOnlySpan<material_variant>(Graph->variants, (int)Graph->variant_count).ToArray())
-                .Map(static state => (MaterialLibrary.Text(state.name), state.approved is not 0u)).Strict();
+                .Map(static state => (MaterialLibrary.Text(state.name), state.approved is 0d ? Option<DateTimeOffset>.None : Some(DateTimeOffset.UnixEpoch.AddSeconds(state.approved)))).Strict();
         }
 
         internal T Retained<T>(Func<T> use) => _resource.Retained(_ => use());
@@ -164,10 +164,10 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
     }
 
     private static unsafe Fin<MaterialDesign> Made(MaterialLibrary library, Making call, object subject, Option<string> origin, HashMap<string, PixelFrame> pictures)
-        => library.Created((native, error) => {
+        => library.Called((native, error) => {
             material_design* made = null;
             return (call(native, &made, error), (nint)made);
-        }, subject, made => new MaterialDesign("", new Held(library, made)) { Origin = origin, Pictures = pictures });
+        }, subject).Bind(made => Try.lift(() => new MaterialDesign("", new Held(library, made)) { Origin = origin, Pictures = pictures }).Run());
 
     // --- [FILES]
 
@@ -310,7 +310,13 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
         Fin<MaterialDesign> made = held.Retained(() => Made(held.Library,
             (_, changed, error) => held.Library.Table->design_edit(held.Native, first, count, changed, error), changes.Map(static change => change.Place), Origin, pictures));
         GC.KeepAlive(changes);
-        return made;
+        return made.MapFail(error => error is Fault<MaterialReason> { Subject: MaterialRefusal refusal } fault && fault.HasReason(MaterialReason.Approved)
+            ? fault with {
+                Subject = refusal with {
+                    Approved = held.States.Find(state => string.Equals($"variants.{state.Name}", refusal.Place, StringComparison.Ordinal)).Bind(static state => state.Approved),
+                },
+            }
+            : error);
     }
 
     [Description("The stage, field or list at a place as a design of its own, with the fields and chains it uses")]
@@ -366,8 +372,8 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
 
     // --- [STATES]
 
-    [Description("Named states of the design, such as worn or restored. Edits to an approved one are refused")]
-    public Seq<(string Name, bool Approved)> States => Bound.Map(static held => held.States).IfFail([]);
+    [Description("Named states of the design and when each was approved in UTC. A state without a date accepts edits")]
+    public Seq<(string Name, Option<DateTimeOffset> Approved)> States => Bound.Map(static held => held.States).IfFail([]);
 
     [Description("State an edit goes to, none for the design itself")]
     public Option<string> State => Shown.Map(static shown => shown.State);

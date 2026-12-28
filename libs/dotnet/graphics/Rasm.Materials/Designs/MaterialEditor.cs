@@ -55,17 +55,17 @@ public static class MaterialEditor {
     [Description("Named states of a design: the one shown and edited, a new one from what is shown, its name, its approval, what it sets for itself, and its end")]
     public static Group<MaterialDesign> States(
         [Description("What a person calls the design itself, as As built")]
-        string made) => new(
+        string made, TimeProvider clock, Func<DateTimeOffset, string> approvedOn) => new(
         Row.Of<MaterialDesign, Option<string>>("State", static held => Some(held.State), static (held, state) => state.Match<Fin<MaterialDesign>>(Some: held.In, None: () => held.Whole()),
             static held => new Domain<Option<string>>.Offered([None, .. held.States.Map(static state => Some(state.Name))])) with {
             Shown = static held => !held.States.IsEmpty,
-            Face = (held, state) => new Item<Option<string>>(state.IfNone(made)) { Note = Approved(held, state) ? Some(nameof(Approved)) : None },
+            Face = (held, state) => new Item<Option<string>>(state.IfNone(made)) { Note = Approved(held, state).Map(approvedOn) },
             Help = "Edits go to the state shown here. A change to the design itself reaches every state that did not set that value.",
         },
         Row.Of<MaterialDesign, string>("New state from this", static _ => Some(""), static (held, name) => name.Trim() switch {
             "" => held,
             var known when held.States.Exists(state => string.Equals(state.Name, known, StringComparison.Ordinal)) => held.In(known),
-            var wanted => from shown in Stated(held, wanted, MaterialEdit.Approve(wanted, approved: false))
+            var wanted => from shown in Stated(held, wanted, MaterialEdit.Approve(wanted, None))
                           from own in held.Whole().Differences(held)
                           from copied in own.Over(shown)
                           select copied,
@@ -74,8 +74,8 @@ public static class MaterialEditor {
         },
         Row.Of<MaterialDesign, string>("Name of this state", static held => held.State, static (held, name) => held.State.Filter(state => name.Trim() is { Length: > 0 } wanted && wanted != state)
             .Match(Some: state => Stated(held, name.Trim(), MaterialEdit.Rename(Variant(state), name.Trim())), None: () => held)) with { Shown = static held => held.State.IsSome },
-        Row.Of<MaterialDesign, bool>(nameof(Approved), static held => held.State.Map(state => Approved(held, state)),
-            static (held, approved) => held.State.Match(Some: state => Stated(held, state, MaterialEdit.Approve(state, approved)), None: () => held)) with {
+        Row.Of<MaterialDesign, bool>(nameof(Approved), static held => held.State.Map(state => Approved(held, state).IsSome),
+            (held, approved) => held.State.Match(Some: state => Stated(held, state, MaterialEdit.Approve(state, approved ? Some(clock.GetUtcNow()) : None)), None: () => held)) with {
             Shown = static held => held.State.IsSome,
             Help = "Protects this state. An edit to it is refused until you turn this off.",
         },
@@ -89,12 +89,13 @@ public static class MaterialEditor {
             Help = "Values this state sets for itself. Remove one, and it follows the design again.",
         },
         Row.Change<MaterialDesign>("Remove This State", static held => held.State.Match(Some: state => held.Whole().Edit(MaterialEdit.Remove(Variant(state))), None: () => held)) with {
-            Shown = static held => held.State.IsSome && !Approved(held, held.State),
+            Shown = static held => held.State.IsSome && Approved(held, held.State).IsNone,
         });
 
     private static string Variant(string state) => $"variants.{state}";
 
-    private static bool Approved(MaterialDesign design, Option<string> state) => design.States.Exists(held => held.Approved && Some(held.Name) == state);
+    private static Option<DateTimeOffset> Approved(MaterialDesign design, Option<string> state)
+        => design.States.Find(held => Some(held.Name) == state).Bind(static held => held.Approved);
 
     private static Fin<MaterialDesign> Stated(MaterialDesign design, string state, MaterialEdit edit) => design.Whole().Edit(edit).Bind(whole => whole.In(state));
 
