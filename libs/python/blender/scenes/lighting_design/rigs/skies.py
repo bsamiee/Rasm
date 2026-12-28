@@ -31,9 +31,8 @@ CLEAR_HAZE: Final[float] = LIGHT_RIGS["imaging_studio_day"]["outdoor"]["haze"]
 
 _DAYLIGHT: Final[Mapping[str, Any]] = LIGHT_RIGS["imaging_studio_daylight"]["measured"]
 _ROWS: Final = numpy.array([(row["elevation"], row["depth"], *row["sun"], *row["sky"]) for row in _DAYLIGHT["rows"]], dtype=numpy.float64)
-_ELEVATIONS: Final = numpy.unique(_ROWS[:, 0])
-_DEPTHS: Final = numpy.unique(_ROWS[:, 1])
-_LIGHT: Final = numpy.log(_ROWS[:, 2:]).reshape(_ELEVATIONS.size, _DEPTHS.size, 2, 3)
+_KNOTS: Final = tuple(map(numpy.unique, _ROWS[:, :2].T))
+_LIGHT: Final = numpy.log(_ROWS[:, 2:]).reshape(*map(len, _KNOTS), 2, 3)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -88,7 +87,7 @@ class ClearSky(Case, frozen=True, kw_only=True):
     def light(self) -> NDArray[numpy.float64]:
         """Lux by primary of linear Rec.709, of the sun on a card facing it and of the sky alone on a level one, as rows."""
         depth = _DAYLIGHT["clear"] + self.haze - _DAYLIGHT["thinning"] * self.altitude
-        across, down = (numpy.array([numpy.interp(at, knots, hat) for hat in numpy.eye(knots.size)]) for at, knots in ((self.sun.elevation, _ELEVATIONS), (depth, _DEPTHS)))
+        across, down = (numpy.array([numpy.interp(at, knots, hat) for hat in numpy.eye(knots.size)]) for at, knots in zip((self.sun.elevation, depth), _KNOTS, strict=True))
         return numpy.exp(numpy.einsum("i,j,ijkl->kl", across, down, _LIGHT))
 
     @property
