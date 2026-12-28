@@ -203,8 +203,7 @@ internal static unsafe class Impressions {
                 process_registration: Seeded(print.Process.Registration, 0u, nameof(PrintProcess.Registration)), process_screen: Seeded(print.Process.Screen, 0u, nameof(PrintProcess.Screen)),
                 process_press: Seeded(print.Process.Press, 0u, nameof(PrintProcess.Press)), pins: pins, working: Gamut.StandardRgb, impression: sheet.Impression,
                 columns: (uint)sheet.Pixels.Width, rows: (uint)sheet.Pixels.Height, exposed_rows: exposed.Map(static held => (uint)held.Rows).IfNone(0u),
-                head_diffusion_first_column: 0, head_diffusion_first_row: 0, sheet_paper_fold_count: 0u, sheet_paper_curl_count: 0u, sheet_paper_rip_count: 0u, sheet_paper_point_count: 0u,
-                sheet_paper_fastener_count: 0u, sheet_paper_wave_count: 0u, sheet_paper_mark_count: 0u, sheet_paper_seed: Seeded(print.Sheet.Paper.Seed, 0u, nameof(WholeSheet.Paper)),
+                sheet_paper_seed: Seeded(print.Sheet.Paper.Seed, 0u, nameof(WholeSheet.Paper)),
                 interval: seconds, motion: field) with { setter = setters is [] ? null : pins.Of<Plate_setter>(setters) };
         });
     }

@@ -87,7 +87,7 @@ file sealed record WindowedPicture(PixelStream Whole, (Picture Input, PixelExten
     private ColorEncoding Stated { get; } = Whole.Content.Encoding.IfNone(ColorEncoding.Srgb);
 
     private EffectContext Start => new(Whole.Extent, Stated.Gamut, DisplayDevice.Srgb) {
-        Denoiser = Some<Func<GuidePrefilter, Fin<EffectReach>>>(Renderer.Reach), Reads = Some<Func<ImageFilter, Fin<EffectReach>>>(Renderer.Reach),
+        Denoiser = Some<Func<GuidePrefilter, Fin<EffectReach>>>(Renderer.Reach), Reads = Some<Func<PictureStep, Fin<EffectReach>>>(Renderer.Reach),
     };
 
     [Description("The picture after a chain, in the encoding its file states, or as the next effect finds it")]

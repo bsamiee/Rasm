@@ -149,9 +149,7 @@ internal static class Filtering {
             _ => Fault.Of(ImagingReason.Unsupported, filter.GetType()),
         };
 
-        Fin<EffectReach> Bounded(PlannedOperation plan)
-            => plan.Window().Bind(window => (window.Across, window.Down).Apply((across, down) => new EffectReach(int.Max(across, down), window.Step)).As()
-                .ToFin(Fault.Of(ImagingReason.Unsupported, filter.GetType())));
+        Fin<EffectReach> Bounded(PlannedOperation plan) => plan.Reach(filter.GetType());
     }
 
     // --- [CONVOLUTION]
