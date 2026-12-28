@@ -336,7 +336,7 @@ internal func registerEffect(
             inputs: input.map { texture -> [any MTLAllocation] in [texture] } ?? [],
             encode: { source, context, graph throws(RenderingError) in
                 try effect.encode(
-                    EffectTextures(source: source, destination: surfaces.output, session: session), image: input, in: EffectFrame(covering: surfaces.output, context: context), into: &graph)
+                    EffectTextures(source: source, picture: input, destination: surfaces.output, session: session), in: EffectFrame(covering: surfaces.output, context: context), into: &graph)
             }
         )
     }

@@ -13,6 +13,8 @@ internal import Rendering
 
 @MemberwiseInit(.public) public struct EffectTextures: Sendable {
     public var source: (any MTLTexture)? = nil
+    public var picture: (any MTLTexture)? = nil
+    public var mask: Coverage.Raster? = nil
     public var destination: any MTLTexture
     public var session: ComputeEffectSession
 }

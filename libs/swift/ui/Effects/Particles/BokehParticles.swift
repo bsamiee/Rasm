@@ -29,8 +29,8 @@ public import SwiftUI
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         EffectDraw(
-            ProceduralFunction.population, field(at: frame.context.time), colors: [frame.context.resolveRGBA(primaryColor), frame.context.resolveRGBA(secondaryColor), .zero], images: lights.pictures(in: frame.bounds.size),
-            reach: lights.needsLight ? frame.bounds.size : .zero)
+            ProceduralFunction.population, field(at: frame.context.time), colors: [frame.context.resolveRGBA(primaryColor), frame.context.resolveRGBA(secondaryColor), .zero],
+            images: lights.pictures(in: frame.bounds.size), reach: lights.needsLight ? frame.bounds.size : .zero)
     }
 
     private func field(at time: Double) -> shader_population_field {
@@ -46,11 +46,11 @@ public import SwiftUI
             sprite: population_sprite(lens: lens, softness: Float(min(max(0, softness), 1)), additivity: layers == 1 ? 1 : 0, colors: 2))
     }
 
-    public func encode(_ textures: EffectTextures, image: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         try GeneratedLayer.encode(
-            Self.self, population: field(at: frame.context.time), outline: Data(), colors: [frame.context.resolveRGBA(primaryColor), frame.context.resolveRGBA(secondaryColor), .zero], pictures: image, over: source,
-            into: textures.destination, context: frame.context, session: textures.session, graph: &graph)
+            Self.self, population: field(at: frame.context.time), outline: Data(), colors: [frame.context.resolveRGBA(primaryColor), frame.context.resolveRGBA(secondaryColor), .zero],
+            pictures: textures.picture, over: source, into: textures.destination, context: frame.context, session: textures.session, graph: &graph)
     }
 }
 

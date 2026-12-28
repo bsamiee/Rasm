@@ -295,19 +295,14 @@ extension ParticleSystem {
         let pipelines: [EffectLibrary.Pipeline] =
             steps.map { .compute(Self.functions.step, constants: $0) } + [.render(vertex: Self.functions.vertex, fragment: look.fragment, blend: look.blend)]
             + (flocks == nil ? [] : [.compute(Self.functions.points), .compute(Self.functions.neighbors)] + SpatialCellIndex.pipelines)
-        return isShown
-            ? [
-                .surface(.overlay, pipelines: Set(pipelines)) { textures, frame, graph throws(RenderingError) in
-                    try encode(textures, in: frame, into: &graph)
-                }
-            ] : []
+        return isShown ? [.surface(.overlay, pipelines: Set(pipelines)) { textures, frame, graph throws(RenderingError) in try encode(textures, in: frame, into: &graph) }] : []
     }
 
     public func draw(in _: EffectFrame) -> EffectDraw { .unchanged }
 
     // --- [ENCODING]
 
-    public func encode(_ textures: EffectTextures, image _: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let device = textures.destination.device
         let area: [CGFloat] = [region.minX, region.minY, region.width, region.height]
         try RenderingError.require(emission.isValid && flight.isDrawable && area.allSatisfy(\.isFinite), .parameters)
@@ -355,15 +350,18 @@ extension ParticleSystem {
         let target =
             try isAttachment
             ? textures.destination
-            : textures.session.resources(of: shader_particle_state.self, for: (textures.destination.width, textures.destination.height, textures.destination.pixelFormat), in: graph) { allocator throws(RenderingError) in
+            : textures.session.resources(of: shader_particle_state.self, for: (textures.destination.width, textures.destination.height, textures.destination.pixelFormat), in: graph) {
+                allocator throws(RenderingError) in
                 try allocator.texture(
-                    width: textures.destination.width, height: textures.destination.height, pixelFormat: textures.destination.pixelFormat, label: "Effects.ParticleRender", usage: [.renderTarget, .shaderRead, .shaderWrite])
+                    width: textures.destination.width, height: textures.destination.height, pixelFormat: textures.destination.pixelFormat, label: "Effects.ParticleRender",
+                    usage: [.renderTarget, .shaderRead, .shaderWrite])
             }
         let ground = try textures.source.map { source throws(RenderingError) in
             try source.canCopy(to: target)
                 ? [Pass.copy(from: source, to: target)]
                 : ImagePresentation.copy(
-                    source, into: target, color: ImagePresentation.ColorMapping(from: metal_pixel_encoding(space: frame.context.destination), to: metal_pixel_encoding(space: frame.context.destination)))
+                    source, into: target,
+                    color: ImagePresentation.ColorMapping(from: metal_pixel_encoding(space: frame.context.destination), to: metal_pixel_encoding(space: frame.context.destination)))
         }
         let sprites = try sprites(in: frame.context, session: textures.session, into: graph)
         let look = shape.look(covering: covers)
@@ -416,10 +414,10 @@ extension ParticleSystem {
             let flight = stated[index]
             return shader_particle_flight(
                 lifetime: SIMD2(flight.lifetime.lowerBound, flight.lifetime.upperBound), speed: SIMD2(flight.launchSpeed.lowerBound, flight.launchSpeed.upperBound),
-                radius: SIMD2(flight.radius.lowerBound, flight.radius.upperBound), gravity: flight.gravity, heading: Float(flight.launchAngle.radians),
-                spread: Float(flight.spread.radians), drag: flight.damping, growth: flight.growth, fade_start: min(max(flight.fadeStart, 0), 1), opacity: min(max(flight.opacity, 0), 1),
-                softness: min(max(flight.softness, 0), 1), stretch: max(flight.stretch, 0), tumble: flight.tumble, aspect: shape.aspect, first: UInt32(firsts[index]), slots: UInt32(groups[index]),
-                first_ramp: UInt32(starts[chosen[index]]), ramps: UInt32(palettes[chosen[index]].count), occasion: occasions[index], faces_motion: facesMotion ? 1 : 0)
+                radius: SIMD2(flight.radius.lowerBound, flight.radius.upperBound), gravity: flight.gravity, heading: Float(flight.launchAngle.radians), spread: Float(flight.spread.radians),
+                drag: flight.damping, growth: flight.growth, fade_start: min(max(flight.fadeStart, 0), 1), opacity: min(max(flight.opacity, 0), 1), softness: min(max(flight.softness, 0), 1),
+                stretch: max(flight.stretch, 0), tumble: flight.tumble, aspect: shape.aspect, first: UInt32(firsts[index]), slots: UInt32(groups[index]), first_ramp: UInt32(starts[chosen[index]]),
+                ramps: UInt32(palettes[chosen[index]].count), occasion: occasions[index], faces_motion: facesMotion ? 1 : 0)
         }
         var unused = flights[0]
         unused.first = .max
@@ -546,8 +544,7 @@ extension SurfaceEffect where Self == ParticleSystem {
             emitter: .ellipse, region: .hearth, emission: .flow(rate: 2),
             flight: .init(lifetime: 1...1, launchSpeed: 0.55...0.8, spread: .degrees(24), gravity: SIMD2(0, 0.18), radius: 0.0015...0.0025, stretch: 0.008),
             stages: [
-                .init(
-                    occasion: .flight, count: 30, flight: .init(lifetime: 0.2...0.5, launchSpeed: 0...0.04, gravity: SIMD2(0, 0.12), damping: 4, radius: 0.0006...0.0012, growth: 0), colors: .ember),
+                .init(occasion: .flight, count: 30, flight: .init(lifetime: 0.2...0.5, launchSpeed: 0...0.04, gravity: SIMD2(0, 0.12), damping: 4, radius: 0.0006...0.0012, growth: 0), colors: .ember),
                 .init(occasion: .death, count: 500, flight: .init(lifetime: 0.8...1.6, launchSpeed: 0.1...1.2, gravity: SIMD2(0, 0.12), damping: 4, radius: 0.001...0.0024, growth: 0, stretch: 0.02))
             ],
             colors: .rampRandom([

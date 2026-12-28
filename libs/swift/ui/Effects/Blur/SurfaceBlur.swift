@@ -126,9 +126,9 @@ extension BlurEffect {
 }
 
 extension SurfaceBlurEffect {
-    public func encode(_ textures: EffectTextures, image: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
-        let field = image.map { texture in Coverage.Raster(texture) }
+        let field = textures.picture.map { texture in Coverage.Raster(texture) }
         try encode(source: .texture(source), destination: textures.destination, radiusField: field, in: frame, session: textures.session, into: &graph)
     }
 
@@ -143,11 +143,10 @@ extension SurfaceBlurEffect {
             case .prepared(let prepared): (prepared.texture, prepared.colorSpace, nil, prepared.texture.mipmapLevelCount - 1)
             }
         let crop = try texture.blurCrop(pixelExtent)
-        let active = isEnabled(context: frame.context, budget: frame.budget)
-        let recipe = try active ? recipe(in: frame) : BlurEffect.Recipe(passes: .copy)
+        let recipe = try recipe(in: frame)
         let fits =
             switch recipe.field {
-            case .refused: !active || radiusField == nil
+            case .refused: radiusField == nil
             case .optional: true
             case .required: radiusField != nil
             }

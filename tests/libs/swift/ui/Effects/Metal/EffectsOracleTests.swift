@@ -213,8 +213,7 @@ struct EffectsOracleTests {
         let effect = ColorGradeEffect.Blend(color: .black, opacity: 1).limited(least: 0.25)
         let coverage = Coverage.Raster(mask, pixelExtent: CGRect(x: 1, y: 0, width: 2, height: 1))
         let ticket = try await ring.submit { graph throws(RenderingError) in
-            try effect.encode(
-                EffectTextures(source: source, destination: output, session: ComputeEffectSession(device: device)), image: nil, coverage: coverage, in: EffectFrame(covering: output), into: &graph)
+            try effect.encode(EffectTextures(source: source, mask: coverage, destination: output, session: ComputeEffectSession(device: device)), in: EffectFrame(covering: output), into: &graph)
         }
         _ = try await ticket.completion()
         let light = try output.raster(.rgba32).values.map(\.x)

@@ -286,9 +286,9 @@ public enum InterfaceEffect: Sendable {
             EffectDraw(InterfaceFunction.selectionAnts, style.record(phase: phase, pixel: frame.context.pixelLength, distance: .normalized(range: range), context: frame.context), images: [distance])
         }
 
-        public func encode(_ textures: EffectTextures, image: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             let source = try textures.content()
-            switch image {
+            switch textures.picture {
             case let measured?: try style.encode(distance: measured, into: textures.destination, graph: &graph, encoding: .normalized(range: range), over: source, phase: phase, context: frame.context)
             case nil: throw .unmet(.requiredInput)
             }

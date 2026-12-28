@@ -27,10 +27,7 @@ extension EffectFunction where Self: RawRepresentable<String> { internal var nam
 public protocol DrawnEffect: InlineSurfaceEffect, ComputeEffect {
     func draw(in frame: EffectFrame) -> EffectDraw
 
-    func encode(_ textures: EffectTextures, image: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError)
-
-    func encode(
-        _ textures: EffectTextures, image: (any MTLTexture)?, limitedBy limit: EffectLimit, coverage: Coverage.Raster?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError)
+    func encode(_ textures: EffectTextures, limitedBy limit: EffectLimit, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError)
 }
 
 internal protocol KernelEffect: DrawnEffect {
@@ -40,7 +37,7 @@ internal protocol KernelEffect: DrawnEffect {
 }
 
 extension KernelEffect {
-    public func encode(_ textures: EffectTextures, image _: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         let kernel = kernel(in: CGSize(width: source.width, height: source.height))
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
@@ -52,26 +49,20 @@ extension KernelEffect {
 extension DrawnEffect {
     public func inlinePass(in frame: EffectFrame) -> InlinePass { draw(in: frame).inline }
 
-    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) { try encode(textures, image: nil, in: frame, into: &graph) }
-
-    public func encode(_ textures: EffectTextures, image: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let source = try textures.content()
-        let drawn = isEnabled(context: frame.context, budget: frame.budget) ? draw(in: frame) : .unchanged
-        try drawn.encode(source: source, destination: textures.destination, context: frame.context, into: &graph, image: image)
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        try draw(in: frame).encode(source: textures.content(), destination: textures.destination, context: frame.context, into: &graph, image: textures.picture)
     }
 
-    public func encode(
-        _ textures: EffectTextures, image: (any MTLTexture)?, limitedBy limit: EffectLimit, coverage: Coverage.Raster?, in frame: EffectFrame, into graph: inout PassGraph
-    ) throws(RenderingError) {
+    public func encode(_ textures: EffectTextures, limitedBy limit: EffectLimit, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         let draw = draw(in: frame)
-        let displacement = try draw.function.moves ? limit.prepare(coverage, over: textures.destination, context: frame.context, session: textures.session, into: &graph) : nil
+        let displacement = try draw.function.moves ? limit.prepare(textures.mask, over: textures.destination, context: frame.context, session: textures.session, into: &graph) : nil
         switch displacement {
-        case let mask?: try draw.encode(source: source, destination: textures.destination, context: frame.context, into: &graph, image: image, mask: mask)
+        case let mask?: try draw.encode(source: source, destination: textures.destination, context: frame.context, into: &graph, image: textures.picture, mask: mask)
         case nil:
-            try limit.composite(source: source, coverage: coverage, into: textures.destination, context: frame.context, session: textures.session, graph: &graph) {
+            try limit.composite(source: source, coverage: textures.mask, into: textures.destination, context: frame.context, session: textures.session, graph: &graph) {
                 picture, working, graph throws(RenderingError) in
-                try encode(EffectTextures(source: source, destination: picture, session: textures.session), image: image, in: frame.with(context: working), into: &graph)
+                try encode(EffectTextures(source: source, picture: textures.picture, destination: picture, session: textures.session), in: frame.with(context: working), into: &graph)
             }
         }
     }

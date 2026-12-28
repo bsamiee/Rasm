@@ -43,7 +43,7 @@ public import SwiftUI
 
     public func draw(in _: EffectFrame) -> EffectDraw { .unchanged }
 
-    public func encode(_ textures: EffectTextures, image _: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         let field = try field(over: source, session: textures.session, in: frame, into: &graph)
         let space = frame.context.destination.stored(in: source.pixelFormat).linear
@@ -64,10 +64,8 @@ public import SwiftUI
         try RenderingError.require(feedRate.follows?.readsPicture != true && killRate.follows?.readsPicture != true, .requiredInput)
         let (levels, last, _) = try session.evolve(
             Self.self, for: (width, height, pixelFormat, spots), clock: clock, in: frame, into: &graph,
-            make: { allocator throws(RenderingError) in
-                try (0..<2).map { _ throws(RenderingError) in try allocator.texture(width: width, height: height, pixelFormat: pixelFormat, label: Self.label) }
-            },
-            step: { levels, step, graph throws(RenderingError) in try EffectLibrary.encode(passes(of: step, between: levels), into: &graph, label: Self.label) })
+            make: { allocator throws(RenderingError) in try (0..<2).map { _ throws(RenderingError) in try allocator.texture(width: width, height: height, pixelFormat: pixelFormat, label: Self.label) }
+            }, step: { levels, step, graph throws(RenderingError) in try EffectLibrary.encode(passes(of: step, between: levels), into: &graph, label: Self.label) })
         return levels[last.index % levels.count]
     }
 
@@ -94,8 +92,7 @@ public import SwiftUI
             try RenderingError.require(needed.isFinite, .parameters)
             try RenderingError.require(needed <= Double(Self.mostRounds), .capacity(Int(min(needed, 1e18)), limit: Self.mostRounds))
             let rounds = max(1, Int(needed.rounded(.up))) | 1
-            let settings = shader_reaction_diffusion_uniforms(
-                feed_rate: feed, kill_rate: kill, diffusion_a: diffusion.x, diffusion_b: diffusion.y, delta_time: Float(growth / Double(rounds)))
+            let settings = shader_reaction_diffusion_uniforms(feed_rate: feed, kill_rate: kill, diffusion_a: diffusion.x, diffusion_b: diffusion.y, delta_time: Float(growth / Double(rounds)))
             return (0..<rounds).map { round in
                 EffectLibrary.pass("field_reaction_diffusion", textures: [levels[(step.index + round) % 2], levels[(step.index + round + 1) % 2]], buffers: [.value(settings)])
             }

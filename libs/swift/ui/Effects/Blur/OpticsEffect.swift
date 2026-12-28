@@ -94,10 +94,10 @@ public enum OpticsEffect: Sendable {
                 OpticsFunction.bokeh, record, images: [circleOfConfusion.modulation?.picture(in: frame.bounds.size)?.image], reach: .square(abs(record.radius.value) * record.pupil.iris.maximumRadius))
         }
 
-        public func encode(_ textures: EffectTextures, image: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             let source = try textures.content()
-            let (record, maximum) = try OpticsEffect.radius(circleOfConfusion, source: source, image: image, context: frame.context)
-            let field = try record.picture(image, session: textures.session, into: &graph)
+            let (record, maximum) = try OpticsEffect.radius(circleOfConfusion, source: source, image: textures.picture, context: frame.context)
+            let field = try record.picture(textures.picture, session: textures.session, into: &graph)
             let settings = Defocus_gather(
                 pupil: pupil, channel_scale: SIMD4(repeating: 1), limit: maximum, highlights: Float(min(max(0, highlightBoost), 16)), depth: .init(), border: .clamp, reserved: 0)
             try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
@@ -162,10 +162,10 @@ public enum OpticsEffect: Sendable {
             return EffectDraw(OpticsFunction.kuwahara, record, images: [radius.modulation?.picture(in: frame.bounds.size)?.image], reach: .square(max(support, tensor)))
         }
 
-        public func encode(_ textures: EffectTextures, image: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             let source = try textures.content()
-            let (record, maximum) = try OpticsEffect.radius(radius, source: source, image: image, context: frame.context)
-            let field = try record.mask(over: source, image: image, context: frame.context, session: textures.session, into: &graph)
+            let (record, maximum) = try OpticsEffect.radius(radius, source: source, image: textures.picture, context: frame.context)
+            let field = try record.mask(over: source, image: textures.picture, context: frame.context, session: textures.session, into: &graph)
             try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
                 input, output, _ throws(RenderingError) in
                 let filter = settings(record, shortSide: Double(min(source.width, source.height)))
@@ -203,11 +203,11 @@ public enum OpticsEffect: Sendable {
             return EffectDraw(OpticsFunction.guided, record, reach: .square(record.radius))
         }
 
-        public func encode(_ textures: EffectTextures, image: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             let source = try textures.content()
             let guided = ImageGuidedFilter(radius: max(1, Int((radius / frame.context.pixelLength).rounded())), tolerance: Float(max(0.02, sigma)), downsample: max(1, downsample))
-            try EffectLibrary.filter(Self.self, source: source, image: image, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-                input, output, _ throws(RenderingError) in try guided.passes(from: input, guide: image, into: output)
+            try EffectLibrary.filter(Self.self, source: source, image: textures.picture, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
+                input, output, _ throws(RenderingError) in try guided.passes(from: input, guide: textures.picture, into: output)
             }
         }
     }
@@ -266,9 +266,9 @@ public enum OpticsEffect: Sendable {
             return EffectDraw(OpticsFunction.diffraction, record, payload: Data(elements: samples + axes), reach: CGSize(width: across, height: reach))
         }
 
-        public func encode(_ textures: EffectTextures, image: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             let source = try textures.content()
-            try EffectLibrary.filter(Self.self, source: source, image: image, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
+            try EffectLibrary.filter(Self.self, source: source, image: textures.picture, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
                 input, output, graph throws(RenderingError) in
                 let shortPixels = Double(min(source.width, source.height))
                 let space = frame.context.destination.stored(in: source.pixelFormat).linear

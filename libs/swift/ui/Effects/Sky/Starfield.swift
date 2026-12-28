@@ -170,10 +170,10 @@ internal import simd
 
     // --- [ENCODING]
 
-    public func encode(_ textures: EffectTextures, image: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let pictures = stars.pictures(in: frame.bounds.size, with: clusters?.places)
         try RenderingError.require(pictures.dropFirst().allSatisfy { $0 == pictures.first }, .requiredInput)
-        try encode(textures, starMasks: .shared(image, for: stars), clusterMasks: .shared(image, for: clusters?.places), in: frame, into: &graph)
+        try encode(textures, starMasks: .shared(textures.picture, for: stars), clusterMasks: .shared(textures.picture, for: clusters?.places), in: frame, into: &graph)
     }
 
     public func encode(

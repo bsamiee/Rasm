@@ -33,13 +33,13 @@ public import SwiftUI
                 additivity: 1, colors: 2))
     }
 
-    public func encode(_ textures: EffectTextures, image: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         let travel = SIMD2<Float>(Float(cos(direction.radians)), Float(sin(direction.radians))) * Float(frame.context.time * speed)
         let color = frame.context.resolveRGBA(tint)
         try GeneratedLayer.encode(
-            Self.self, population: field(at: frame.context.time, travel: travel), outline: Data(), colors: [color, color, .zero], pictures: image, over: source, into: textures.destination, context: frame.context,
-            session: textures.session, graph: &graph)
+            Self.self, population: field(at: frame.context.time, travel: travel), outline: Data(), colors: [color, color, .zero], pictures: textures.picture, over: source, into: textures.destination,
+            context: frame.context, session: textures.session, graph: &graph)
     }
 }
 

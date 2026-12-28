@@ -43,22 +43,21 @@ extension WarpEffect {
             } ?? .unchanged
         }
 
-        public func encode(_ textures: EffectTextures, image _: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-            try encode(textures, limit: nil, coverage: nil, in: frame, into: &graph)
+        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) { try encode(textures, limit: nil, in: frame, into: &graph) }
+
+        public func encode(_ textures: EffectTextures, limitedBy limit: EffectLimit, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+            try encode(textures, limit: limit, in: frame, into: &graph)
         }
 
-        public func encode(
-            _ textures: EffectTextures, image _: (any MTLTexture)?, limitedBy limit: EffectLimit, coverage: Coverage.Raster?, in frame: EffectFrame, into graph: inout PassGraph
-        ) throws(RenderingError) { try encode(textures, limit: limit, coverage: coverage, in: frame, into: &graph) }
-
-        private func encode(_ textures: EffectTextures, limit: EffectLimit?, coverage: Coverage.Raster?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        private func encode(_ textures: EffectTextures, limit: EffectLimit?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             let source = try textures.content()
             let output = frame.context.destination.stored(in: textures.destination.pixelFormat)
-            switch (isEnabled(context: frame.context, budget: frame.budget), record(pixel: frame.context.pixelLength)) {
-            case (false, _), (true, nil): try graph.transferEffect(source, into: textures.destination, context: frame.context)
-            case (true, let record?):
+            switch record(pixel: frame.context.pixelLength) {
+            case nil: try graph.transferEffect(source, into: textures.destination, context: frame.context)
+            case let record?:
                 try textures.destination.requireExtent(of: [source])
-                let mask = try limit.map { limit throws(RenderingError) in try limit.prepare(coverage, over: textures.destination, context: frame.context, session: textures.session, into: &graph) }
+                let mask = try limit.map { limit throws(RenderingError) in try limit.prepare(textures.mask, over: textures.destination, context: frame.context, session: textures.session, into: &graph)
+                }
                 let (length, count) = axis == .vertical ? (source.height, source.width) : (source.width, source.height)
                 let (places, keys, sorted) = try textures.session.resources(of: Self.self, for: (count, length), in: graph) { allocator throws(RenderingError) in
                     (

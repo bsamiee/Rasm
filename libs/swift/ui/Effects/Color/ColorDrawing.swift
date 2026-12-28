@@ -88,10 +88,8 @@ public struct ColorDrawing: Sendable {
 extension ColorEffect {
     public func draw(in frame: EffectFrame) -> EffectDraw { drawing(in: frame).inline }
 
-    public func encode(_ textures: EffectTextures, image _: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let source = try textures.content()
-        let stated: ColorDrawing = isEnabled(context: frame.context, budget: frame.budget) ? drawing(in: frame) : ColorDrawing.unchanged
-        try stated.encode(source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph)
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        try drawing(in: frame).encode(source: textures.content(), destination: textures.destination, context: frame.context, session: textures.session, into: &graph)
     }
 }
 
