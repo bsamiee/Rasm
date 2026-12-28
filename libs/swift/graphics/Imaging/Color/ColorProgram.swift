@@ -42,22 +42,12 @@ public struct ImageColorProgram: Sendable {
 
     public init(_ steps: [ImageColorStep], using renderer: Renderer, alpha: Alpha = .premultiplied, outputAlpha: Alpha? = nil) async throws(RenderingError) {
         let encoded = Self.convertingAlpha(in: steps.flatMap(\.stages), from: alpha, to: outputAlpha ?? alpha)
-        let library = try renderer.pipelineLibrary()
-        let functions = encoded.map(\.function)
-        try RenderingError.require(!functions.isEmpty, .parameters)
-        let linked = try await library.colorPrograms.value(for: functions) { () async throws(RenderingError) in try await Self.link(functions, using: library) }
-        try self.init(encoded, linked: linked, on: renderer.device)
+        try self.init(encoded, linked: try await renderer.pipelineLibrary().pipeline(for: Self.request(calling: encoded)), on: renderer.device)
     }
 
     public init(prepared steps: [ImageColorStep], using renderer: Renderer, alpha: Alpha = .premultiplied, outputAlpha: Alpha? = nil) throws(RenderingError) {
         let encoded = Self.convertingAlpha(in: steps.flatMap(\.stages), from: alpha, to: outputAlpha ?? alpha)
-        let library = try renderer.pipelineLibrary()
-        let functions = encoded.map(\.function)
-        try RenderingError.require(!functions.isEmpty, .parameters)
-        switch try library.colorPrograms.ready(for: functions, compile: { () async throws(RenderingError) in try await Self.link(functions, using: library) }) {
-        case let linked?: try self.init(encoded, linked: linked, on: renderer.device)
-        case nil: throw .unmet(.preparedPipeline(functions.joined(separator: "+")))
-        }
+        try self.init(encoded, linked: renderer.pipelineLibrary().prepared(Self.request(calling: encoded)), on: renderer.device)
     }
 
     private init(_ encoded: [ImageColorStep.Stage], linked: any MTLComputePipelineState, on device: any MTLDevice) throws(RenderingError) {
@@ -80,21 +70,8 @@ public struct ImageColorProgram: Sendable {
         }
     }
 
-    private static func link(_ functions: [String], using library: PipelineLibrary) async throws(RenderingError) -> any MTLComputePipelineState {
-        let position = MTLFunctionStitchingInputNode(argumentIndex: 1)
-        let extent = MTLFunctionStitchingInputNode(argumentIndex: 2)
-        let record: any MTLFunctionStitchingNode = MTLFunctionStitchingInputNode(argumentIndex: 3)
-        let color = MTLFunctionStitchingInputNode(argumentIndex: 0)
-        let first = MTLFunctionStitchingFunctionNode(name: functions[0], arguments: [color, position, extent, record], controlDependencies: [])
-        let stages = functions.dropFirst().lazy.reductions((nodes: [first], color: first, record: record)) { stage, function in
-            let next = MTLFunctionStitchingFunctionNode(name: "next_step", arguments: [stage.record], controlDependencies: [])
-            let applied = MTLFunctionStitchingFunctionNode(name: function, arguments: [stage.color, position, extent, next], controlDependencies: [])
-            return ([next, applied], applied, next)
-        }
-        let nodes = Array(stages.flatMap(\.nodes))
-        let graph = MTLFunctionStitchingGraph(functionName: "color_run", nodes: nodes.dropLast(), outputNode: nodes.last, attributes: [])
-        return try await library.stitchedComputePipeline(
-            graph: graph, functions: Array(nodes.lazy.map(\.name).uniqued()), linkedTo: "color_program", label: "Image color program", reflection: PipelineLibrary.bindingReflection)
+    private static func request(calling stages: [ImageColorStep.Stage]) -> ComputeRequest {
+        ComputeRequest("color_program", linkage: FunctionLinkage(chain: FunctionLinkage.Chain(name: "color_run", steps: stages.map(\.function), advance: "next_step", inputs: 4)))
     }
 
     public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
