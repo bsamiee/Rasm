@@ -99,8 +99,8 @@ extension Frame_motion: ImageKernel {
 
 extension Object_motion {
     public init(previousFromCurrent transform: simd_float4x4, reactivity: Float = 0) {
-        let rows = transform.transpose.columns
-        self.init(previous_from_current: metal_packed_float4x4(rows: (rows.0, rows.1, rows.2, rows.3)), reactivity: reactivity)
+        let columns = transform.columns
+        self.init(previous_from_current: metal_packed_float4x4(rows: (columns.0, columns.1, columns.2, columns.3)), reactivity: reactivity)
     }
 }
 
