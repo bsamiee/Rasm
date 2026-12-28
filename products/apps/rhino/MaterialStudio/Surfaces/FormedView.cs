@@ -18,9 +18,9 @@ internal static class FormedView {
         internal static DesignForming Forming { get; } = new MetalDesignForming(TimeProvider.System);
         public static RenderEngine Definition { get; } = MetalRenderEngine.Of(new("Formed", "Formed"), TimeProvider.System, new Guid(0xc8a8be32, 0xa65b, 0x4821, 0xb8, 0xc2, 0x31, 0xae, 0x79, 0xcf, 0x5d, 0xf7));
 
-        internal static DisplayModeDefinition Mode { get; }
+        internal static IO<Unit> Register => DisplayModes.Declared(IO.lift(static () => Seq(Mode)));
 
-        static Renderer() => Mode = new(Definition.Caption.English, DisplayModeDescription.RenderedId) {
+        internal static DisplayModeDefinition Mode => new(Definition.Caption.English, DisplayModeDescription.RenderedId) {
             Style = new() { Rendering = new() { Renderer = Definition.Viewport.Map(static viewport => viewport.Id) } },
         };
     }
