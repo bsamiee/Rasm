@@ -10,6 +10,7 @@ using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Widgets;
@@ -78,12 +79,14 @@ internal static class MaskTool {
             CoverageSource.Materials or CoverageSource.Objects => Picked(Wording.Write(culture, "Part.Title", ("effect", effect.Kind.Name)),
                 (where, sample) => Owner(sample).Id.Map(id => Toggled(where, tool, id)), sample => Owner(sample) switch {
                     var (id, other, shared) => id.Map(owner => Caption(owner, other.Map(workspace.Value.OwnerName).ToSeq() + sample.Distance.Map(at => workspace.Units.Format(at)).ToSeq()))
-                        || (shared ? Some((Wording.Write(culture, "Part.SharedId"), "")) : None),
+                        || (shared ? Some((Wording.Write(culture, "Part.SharedId"), Option<string>.None)) : None),
                 }),
             CoverageSource.Color => Picked(Wording.Write(culture, "Part.SampleHue"),
                 (where, sample) => sample.SceneRgb.Filter(HueRange.HasHue).Bind(rgb => Colored(where, tool, rgb)),
-                sample => (Wording.Write(culture, sample.SceneRgb.Exists(HueRange.HasHue) ? "Part.SampleHue" : "Part.NoHue"), "")),
-            _ => (workspace.Under(key, state => state.Stack.Find(tool.Effect).Bind(held => Placed(Held(held.Where, tool), tool)), (state, next) => Edited(state, tool, _ => next))
+                sample => (Wording.Write(culture, sample.SceneRgb.Exists(HueRange.HasHue) ? "Part.SampleHue" : "Part.NoHue"), Option<string>.None)),
+            CoverageSource.Ramp or CoverageSource.Shape or CoverageSource.Clouds or CoverageSource.Scattered or CoverageSource.Soil or CoverageSource.Image or CoverageSource.Light
+                or CoverageSource.Peaks or CoverageSource.Dust or CoverageSource.Sky or CoverageSource.Distance or CoverageSource.Elevation or CoverageSource.Facing
+                or CoverageSource.Subject => (workspace.Under(key, state => state.Stack.Find(tool.Effect).Bind(held => Placed(Held(held.Where, tool), tool)), (state, next) => Edited(state, tool, _ => next))
                 .Map(layer => CoverageControls.Drawn(layer, frame,
                     (at, _) => layer.Value.Source is CoverageSource.Distance ? Wording.Write(culture, layer.Value.Inverted ? "Part.WithinDistance" : "Part.BeyondDistance", ("distance", at)) : at,
                     (at, first) => new WidgetPart(new Primitive.Label(format.Write(Scale.Percent.Notation, (float)layer.Value.At(first ? Fraction.MinValue : Fraction.MaxValue)),
@@ -93,17 +96,17 @@ internal static class MaskTool {
         (Option<Guid> Id, Option<Guid> Other, bool Shared) Owner(FrameSample sample)
             => tool.By is CoverageSource.Materials ? (sample.Material, sample.Object, sample.SharedMaterialId) : (sample.Object, sample.Material, sample.SharedObjectId);
 
-        (string Action, string Detail) Caption(Guid id, Seq<string> beside) {
+        (string Action, Option<string> Detail) Caption(Guid id, Seq<string> beside) {
             Option<CoverageLayer> held = Held(effect.Where, tool);
             return (Wording.Write(culture, (held.Exists(layer => layer.Source.Needs.Owners.Exists(owner => owner == id)), held.Exists(static layer => layer.Inverted)) switch {
                 (false, false) => "Part.AddOwner",
                 (true, false) => "Part.RemoveOwner",
                 (false, true) => "Part.ExcludeOwner",
                 (true, true) => "Part.IncludeOwner",
-            }, ("name", workspace.Value.OwnerName(id))), format.Listed(beside));
+            }, ("name", workspace.Value.OwnerName(id))), Conversions.Present(!beside.IsEmpty, format.Listed(beside)));
         }
 
-        (Widget Handles, Option<PictureKind> Picture) Picked(string name, Func<Coverage, FrameSample, Option<Coverage>> change, Func<FrameSample, Option<(string Action, string Detail)>> caption)
+        (Widget Handles, Option<PictureKind> Picture) Picked(string name, Func<Coverage, FrameSample, Option<Coverage>> change, Func<FrameSample, Option<(string Action, Option<string> Detail)>> caption)
             => (ViewportHandles.PickSurface(workspace, frame, key, name,
                     (state, at) => frame.At(at).Map(sample => state.Edited(effect.Id, held => held with { Where = change(held.Where, sample).IfNone(held.Where) })).IfNone(state),
                     at => frame.At(at).Bind(caption)),

@@ -7,8 +7,11 @@ using CommunityToolkit.HighPerformance.Buffers;
 using Foundation;
 using Metal;
 using Rasm.ClangSharp;
+using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
+using Rasm.Imaging.Volumes;
+using Rasm.Metal.Textures;
 using Rasm.Traversals;
 
 namespace Rasm.Metal.Simulation;
@@ -17,61 +20,53 @@ namespace Rasm.Metal.Simulation;
 
 // --- [FIELDS]
 
-[Description("What gives a solver a value from place to place")]
-public closed record SimulationField {
-    [Description("Drawn mask or moving picture. It lies on the box of what follows it as it is seen, its top toward the end of the second axis")]
-    public sealed record Picture(Rasm.Imaging.Picture Image) : SimulationField;
+public enum ParticleQuantity {
+    [Description("Seconds since its birth")] Age = (int)simulation_particle_quantity.age,
+    [Description("Share of its life passed")] Lived = (int)simulation_particle_quantity.lived,
+    [Description("Meters a second")] Speed = (int)simulation_particle_quantity.speed,
+    [Description("Meters a second along each axis")] Velocity = (int)simulation_particle_quantity.velocity,
+    [Description("Meters")] Radius = (int)simulation_particle_quantity.radius,
+    [Description("Kilograms in a cubic meter")] Density = (int)simulation_particle_quantity.density,
+    [Description("Kelvins")] Temperature = (int)simulation_particle_quantity.temperature,
+    [Description("Four even draws from 0 to 1 it keeps for life")] Draw = (int)simulation_particle_quantity.draw,
+    [Description("Four even draws from 0 to 1 it shares with its parent and that one's other children")] Kin = (int)simulation_particle_quantity.kin,
+    [Description("Place of its source in the design, counted from 0")] Source = (int)simulation_particle_quantity.source,
+    [Description("Meters along each axis, the place of its birth. An attraction whose center follows it draws each particle back to where it came from")] Home = (int)simulation_particle_quantity.home,
+    [Description("Color it was born with, linear and premultiplied")] Color = (int)simulation_particle_quantity.color,
+}
 
-    [Description("Texture with a depth of its own, laid over the box of what follows it")]
-    public sealed record Volume(IMTLTexture Texture) : SimulationField {
-        [Description("Box in the scene it fills instead, by its first corner and its size in meters")]
-        public Option<(Vector3 Corner, Vector3 Size)> Box { get; init; }
+[Description("Quantity of the particle that follows it. Numbers of particles alone can follow one")]
+public sealed record ParticleReading(ParticleQuantity Quantity, [property: Description("Another draw of the same particle")] uint Seed = 0u);
 
-        [Description("Whether the texture is written again after the frame it serves. Its frames are then solved once, and a time that needs them again is refused")]
-        public bool Rewritten { get; init; }
-    }
-
-    [Description("Quantity another solver gave, at its own place in the scene. Its frame is held until the frames that follow it are solved, which happens once")]
-    public sealed record Solved(SolvedVolume Quantity) : SimulationField;
-
-    [Description("Quantity of the particle that follows it, as its age, its speed or a draw it keeps for life. Numbers of particles alone can follow it")]
-    public sealed record Particle(ParticleQuantity Quantity) : SimulationField {
-        [Description("Another draw of the same particle")]
-        public uint Seed { get; init; }
-    }
-
-    internal bool Passing => this is Volume { Rewritten: true } or Solved;
-
-    // --- [BINDING]
+[Description("What gives a solver a value from place to place. A drawn mask or moving picture lies on the box of what follows it as it is seen, its top toward the end of the second axis. "
+    + "A volume lies in its own box, or over that of what follows it where it has none. Hold the frame a volume comes from until the scene that follows it is given to its solver")]
+public readonly union SimulationField(Picture, VolumeGrid, ParticleReading) {
+    internal bool Rewritten => this is VolumeGrid { Rewritten: true };
 
     internal IO<BoundField> Bound(MetalRenderer renderer)
         => this switch {
-            Picture { Image: var image } => Uploaded(renderer, image, MTLTextureType.k2D).Map(static texture =>
+            Picture image => Uploaded(renderer, image, MTLTextureType.k2D).Map(static texture =>
                 new BoundField(new BoundPicture(new field_picture { picture = Slot(texture, field_picture_form.single), sampling = field_sampling.linear, lanes = 3u, weight = 4u }, texture))),
-            Volume { Texture: var texture, Box: var box } => Deep(texture).Map(_ => new BoundField(new BoundPicture(new field_picture {
-                picture = Slot(texture, field_picture_form.volume), sampling = field_sampling.linear,
-                place = new field_placement { basis = field_basis.site, origin = box.Map(static held => held.Corner).IfNone(Vector3.Zero) },
-                extent = box.Map(static held => held.Size).IfNone(Vector3.Zero),
-            }, texture))),
-            Solved { Quantity: var quantity } => IO.pure(new BoundField(new BoundPicture(quantity.Reading, quantity.Texture))),
-            Particle { Quantity: var quantity, Seed: var seed } => IO.pure(new BoundField(new simulation_particle_reading { quantity = (simulation_particle_quantity)quantity, seed = seed })),
+            VolumeGrid grid => Deep(grid).Map(texture => new BoundField(new BoundPicture(grid.Reading with { picture = Slot(texture, field_picture_form.volume) }, texture))),
+            ParticleReading { Quantity: var quantity, Seed: var seed } => IO.pure(new BoundField(new simulation_particle_reading { quantity = (simulation_particle_quantity)quantity, seed = seed })),
+            null => IO.fail<BoundField>(Fault.Of(MetalReason.Missing, nameof(SimulationField))),
         };
 
     internal IO<IMTLTexture> Deepened(MetalRenderer renderer)
         => this switch {
-            Picture { Image: var image } => Uploaded(renderer, image, MTLTextureType.k3D),
-            Volume { Texture: var texture } => Deep(texture),
-            Solved { Quantity.Texture: var texture } => IO.pure(texture),
-            Particle { Quantity: var quantity } => IO.fail<IMTLTexture>(Fault.Of(MetalReason.Unsupported, quantity)),
+            Picture image => Uploaded(renderer, image, MTLTextureType.k3D),
+            VolumeGrid grid => Deep(grid),
+            ParticleReading { Quantity: var quantity } => IO.fail<IMTLTexture>(Fault.Of(MetalReason.Unsupported, quantity)),
+            null => IO.fail<IMTLTexture>(Fault.Of(MetalReason.Missing, nameof(SimulationField))),
         };
 
-    private static IO<IMTLTexture> Deep(IMTLTexture texture)
-        => IO.lift(Fault.Unless(texture.TextureType is MTLTextureType.k3D, MetalReason.Invalid, texture.TextureType).Map(_ => texture));
+    private static IO<IMTLTexture> Deep(VolumeGrid grid)
+        => IO.lift(() => grid.Cells is KernelVolume.Held { Resource: TextureLease { Texture: { TextureType: MTLTextureType.k3D } texture } } ? Fin.Succ(texture) : Fault.Of(MetalReason.Invalid, grid.Cells));
 
     private static unsafe field_picture_slot Slot(IMTLTexture texture, field_picture_form form)
         => new() { texture = SimulationLibrary.Pointer(texture), content = field_picture_content.data, form = form };
 
-    private static IO<IMTLTexture> Uploaded(MetalRenderer renderer, Rasm.Imaging.Picture image, MTLTextureType type)
+    private static IO<IMTLTexture> Uploaded(MetalRenderer renderer, Picture image, MTLTextureType type)
         => renderer.Rendered(image).Bind(frame => IO.lift(() => Uploaded(renderer, frame, type)));
 
     private static unsafe Fin<IMTLTexture> Uploaded(MetalRenderer renderer, PixelFrame frame, MTLTextureType type) {
@@ -110,21 +105,6 @@ public closed record SimulationField {
     }
 }
 
-public enum ParticleQuantity {
-    [Description("Seconds since its birth")] Age = (int)simulation_particle_quantity.age,
-    [Description("Share of its life passed")] Lived = (int)simulation_particle_quantity.lived,
-    [Description("Meters a second")] Speed = (int)simulation_particle_quantity.speed,
-    [Description("Meters a second along each axis")] Velocity = (int)simulation_particle_quantity.velocity,
-    [Description("Meters")] Radius = (int)simulation_particle_quantity.radius,
-    [Description("Kilograms in a cubic meter")] Density = (int)simulation_particle_quantity.density,
-    [Description("Kelvins")] Temperature = (int)simulation_particle_quantity.temperature,
-    [Description("Four even draws from 0 to 1 it keeps for life")] Draw = (int)simulation_particle_quantity.draw,
-    [Description("Four even draws from 0 to 1 it shares with its parent and that one's other children")] Kin = (int)simulation_particle_quantity.kin,
-    [Description("Place of its source in the design, counted from 0")] Source = (int)simulation_particle_quantity.source,
-    [Description("Meters along each axis, the place of its birth. An attraction whose center follows it draws each particle back to where it came from")] Home = (int)simulation_particle_quantity.home,
-    [Description("Color it was born with, linear and premultiplied")] Color = (int)simulation_particle_quantity.color,
-}
-
 public enum FieldChannel {
     First = (int)field_lane.x,
     Second = (int)field_lane.y,
@@ -136,24 +116,42 @@ public enum FieldChannel {
 
 // --- [NUMBERS]
 
-[Description("Field that gives a number from place to place")]
-public sealed record Following<T>(SimulationField Field) where T : notnull {
+[Description("A number, or a field that gives it from place to place and in time")]
+public readonly record struct Followed<T>([property: Description("The number, or the most it takes where a field gives it as it stands")] T Value) where T : notnull {
+    public Option<SimulationField> Field { get; init; }
+
     public FieldChannel Channel { get; init; }
 
     [Description("Values of the number by rising value of the field, blended between them. None takes the field as it stands, in SI units")]
     public Seq<(float At, T Value)> Points { get; init; }
+
+    public static implicit operator Followed<T>(T value) => new(value);
+
+    internal StatedNumber Stated<TRecord>(string member, uint lanes, Func<T, Vector4> native, nint within = 0) where TRecord : unmanaged => Stated(within + FollowedNumber.Place<TRecord>(member), lanes, native);
+
+    internal StatedNumber Stated(nint offset, uint lanes, Func<T, Vector4> native) {
+        Seq<(float At, T Value)> points = Points;
+        FieldChannel channel = Channel;
+        return new(points.Fold(native(Value), (most, point) => Vector4.MaxMagnitude(most, native(point.Value))), Field.Map(field =>
+            new FollowedNumber(field, channel, (int)offset, lanes, points.Map(point => new field_knot { at = point.At, value = native(point.Value) }).Strict())).ToSeq());
+    }
 }
 
-[Description("A number, or a field that gives it from place to place")]
-public readonly union Followed<T>(T, Following<T>) where T : notnull;
+internal readonly record struct StatedNumber(Vector4 Value, Seq<FollowedNumber> Follows);
 
-internal readonly record struct FollowedNumber(SimulationField Field, FieldChannel Channel, int Offset, uint Lanes, Seq<field_knot> Knots);
+internal readonly record struct FollowedNumber(SimulationField Field, FieldChannel Channel, int Offset, uint Lanes, Seq<field_knot> Knots) {
+    internal static nint Place<TRecord>(string member) where TRecord : unmanaged => Marshal.OffsetOf<TRecord>(member);
 
-internal readonly record struct StatedNumber(Vector4 Value, Seq<FollowedNumber> Follows) {
-    internal bool Gives => Value != Vector4.Zero || !Follows.IsEmpty;
+    [Description("Numbers of a record inside another one, as controls of the outer one name them")]
+    internal static Seq<FollowedNumber> Within<TRecord>(string member, Seq<FollowedNumber> numbers) where TRecord : unmanaged
+        => numbers.Map(static number => number with { Offset = number.Offset + (int)Place<TRecord>(member) }).Strict();
 }
 
-internal readonly record struct FollowedRow(nint List, int Row, Seq<FollowedNumber> Numbers);
+[Description("Numbers of one row of a list of its scene. The list is its place in the scene counted from 1, and 0 for the scene itself")]
+internal readonly record struct FollowedRow(nint List, int Row, Seq<FollowedNumber> Numbers) {
+    internal static Seq<FollowedRow> Of<TScene, T>(string list, Seq<T> rows, Func<T, Seq<FollowedNumber>> follows) where TScene : unmanaged
+        => rows.Map((row, index) => new FollowedRow(FollowedNumber.Place<TScene>(list) + 1, index, follows(row)));
+}
 
 // --- [SCENES]
 
@@ -163,21 +161,25 @@ internal readonly union BoundField(BoundPicture, simulation_particle_reading);
 
 [Description("A record with the numbers of it that follow fields. It is written once the fields are bound, as a shape names the field that cuts it")]
 internal sealed record FollowingRecord(uint Type, Seq<FollowedNumber> Follows, Func<BoundFields, PinnedMemory, nint> Record) {
-    internal static unsafe FollowingRecord Of<T>(uint type, (T Record, Seq<FollowedNumber> Follows) stated) where T : unmanaged
-        => new(type, stated.Follows, (_, pins) => (nint)pins.Of<T>(new[] { stated.Record }));
+    internal static unsafe FollowingRecord Of<T>(uint type, Seq<FollowedNumber> follows, Func<BoundFields, T> record) where T : unmanaged
+        => new(type, follows, (fields, pins) => (nint)pins.Of<T>(new[] { record(fields) }));
+
+    internal static FollowingRecord Of<T>(uint type, (T Record, Seq<FollowedNumber> Follows) stated) where T : unmanaged => Of(type, stated.Follows, _ => stated.Record);
 }
 
 internal sealed record BoundFields(Seq<SimulationField> Fields, Seq<BoundField> Bound, Seq<FollowedRow> Rows) {
-    internal bool Passing => Fields.Exists(static field => field.Passing);
+    internal uint Passing => Fields.Exists(static field => field.Rewritten) ? 1u : 0u;
 
     internal Seq<IMTLTexture> Textures => Bound.Choose(static field => field is BoundPicture picture ? Some(picture.Texture) : None);
 
-    internal static IO<BoundFields> Of(MetalRenderer renderer, Seq<SimulationField> shapes, Seq<FollowedRow> rows) {
-        Seq<SimulationField> fields = (shapes + rows.Bind(static row => row.Numbers.Map(static number => number.Field))).Distinct().Strict();
+    internal static IO<BoundFields> Of(MetalRenderer renderer, Seq<SimulationShape> shapes, Seq<FollowedRow> rows) {
+        Seq<SimulationField> fields = (shapes.Choose(static shape => shape.Field) + rows.Bind(static row => row.Numbers.Map(static number => number.Field))).Distinct().Strict();
         return fields.MapM(field => field.Bound(renderer)).Map(bound => new BoundFields(fields, bound.Strict(), rows.Strict()));
     }
 
-    internal uint Number(SimulationField field) => (uint)(Fields.Map((held, index) => (held, index)).Find(entry => entry.held == field).Map(static entry => entry.index + 1).IfNone(0));
+    internal static IO<BoundFields> Of(MetalRenderer renderer, Seq<SimulationShape> shapes, Seq<FollowingRecord> records) => Of(renderer, shapes, records.Map(static record => new FollowedRow(0, 0, record.Follows)));
+
+    internal uint Number(SimulationField field) => (uint)(Fields.Map((held, index) => (held, index)).Find(entry => entry.held.Equals(field)).Map(static entry => entry.index + 1).IfNone(0));
 
     internal unsafe simulation_fields Stated(PinnedMemory pins) {
         field_node[] nodes = Nodes(pins);
@@ -207,24 +209,4 @@ internal sealed record BoundFields(Seq<SimulationField> Fields, Seq<BoundField> 
                 blend = field_blend.linear, knots = new() { first = pins.Of<field_knot>(number.Knots.ToArray()), count = (uint)number.Knots.Count },
             },
         };
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-internal static class FollowedNumbers {
-    extension<T>(Followed<T> number) where T : notnull {
-        internal StatedNumber Stated(nint offset, uint lanes, Func<T, Vector4> native, Vector4 otherwise = default)
-            => number switch {
-                T value => new StatedNumber(native(value), []),
-                Following<T> { Points: var points } following => new StatedNumber(
-                    points.Fold(otherwise, (most, point) => Vector4.MaxMagnitude(most, native(point.Value))),
-                    [new FollowedNumber(following.Field, following.Channel, (int)offset, lanes, points.Map(point => new field_knot { at = point.At, value = native(point.Value) }).Strict())]),
-                null => new StatedNumber(otherwise, []),
-            };
-    }
-
-    internal static nint Place<TRecord>(string member) where TRecord : unmanaged => Marshal.OffsetOf<TRecord>(member);
-
-    [Description("Place of a list in its scene as a control names it, counted from 1")]
-    internal static nint List<TScene>(string member) where TScene : unmanaged => Marshal.OffsetOf<TScene>(member) + 1;
 }

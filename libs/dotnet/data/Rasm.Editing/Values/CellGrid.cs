@@ -317,7 +317,7 @@ public static class CellGrid {
         [Description("The first marked place of each line")]
         public Seq<Option<int>> Marks(CellLine line) {
             CellPlace last = grid.Whole.Last;
-            return toSeq(Range(0, line.Of(last) + 1)).Map(at => toSeq(Range(0, line.Along(last) + 1)).Find(along => grid.At(line.At(at, along)).IfNone(false))).Strict();
+            return toSeq(Range(0, line.Of(last) + 1)).Map(at => toSeq(Range(0, line.Along(last) + 1)).Find(along => grid.At(line.At(at, along)).IfNone(noneValue: false))).Strict();
         }
     }
 }

@@ -86,7 +86,7 @@ public sealed partial class ArcCorner {
             (false, true) => Seq(before, new CircularArc(corner, end, double.CopySign(double.Abs(((after.Start - corner) / (end - corner)).Phase), -distance)), after),
             (false, false) => toSeq(before.Meets(after, tolerance)
                 .Map(at => (Point: at, First: before.Travel(end, at), Second: after.Travel(after.Start, at)))
-                .Filter(met => before.Length + met.First > 0d && after.Length - met.Second > 0d)
+                .Filter(met => before.Length + met.First > 0d && after.Length > met.Second)
                 .OrderByDescending(met => open ? met.First >= -tolerance && met.Second <= tolerance : met.First <= tolerance && met.Second >= -tolerance)
                 .ThenBy(static met => double.Abs(met.First) + double.Abs(met.Second))).Head
                 .ToFin(Fault.Of(GeometryReason.Degenerate, (before, after)))

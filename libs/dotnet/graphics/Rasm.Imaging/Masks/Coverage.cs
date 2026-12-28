@@ -111,7 +111,7 @@ public closed record CoverageSource {
         [Description("Share in which bright specks count, as dust on a negative and scratches")]
         [Range(0f, 1f)] public float Bright { get; init; } = 1f;
 
-        [Description("Compares a frame of a shot with the ones before and after it, moved onto it, so fine things of the scene stay. A still needs this off")]
+        [Description("Compares a frame of a shot with the ones before and after it, moved onto it, so fine things of the scene stay. A still is compared with itself alone")]
         public bool Frames { get; init; }
 
         internal ImageFilter.Defects Search(EffectContext context) {
@@ -168,10 +168,7 @@ public closed record CoverageSource {
 
     [Description("Whether another finds its place the same way, whatever line, range or owners each states. Light counts by the channel it reads")]
     public bool Alike(CoverageSource other)
-        => (this, other) switch {
-            (Light { Channel: var own }, Light { Channel: var others }) => own == others,
-            _ => GetType() == other.GetType(),
-        };
+        => GetType() == other.GetType() && (this is not Light own || other is not Light others || own.Channel == others.Channel);
 
     // --- [LOWERING]
 
@@ -191,7 +188,7 @@ public closed record CoverageSource {
         };
 
     [Description("How far finding the place reads around a pixel, none when the whole picture decides it")]
-    internal Option<EffectReach> Reach(EffectContext context)
+    internal Option<EffectReach> ReachOf(EffectContext context)
         => this switch {
             Ramp or Shape or Soil or Light or Color or Distance or Elevation or Facing or Objects or Materials or Subject => new EffectReach(0),
             Clouds => new EffectReach(4, 4),
@@ -367,7 +364,7 @@ public sealed record Coverage(params Seq<CoverageLayer> Layers) {
 
     [Description("How far finding the place reads around a pixel, none when the whole picture decides it")]
     public Option<EffectReach> Reach(EffectContext context)
-        => Layers.Traverse(layer => layer.Source.Reach(context)).As().Map(static reaches => reaches.Fold(new EffectReach(0), static (held, reach) => held | reach));
+        => Layers.Traverse(layer => layer.Source.ReachOf(context)).As().Map(static reaches => reaches.Fold(new EffectReach(0), static (held, reach) => held | reach));
 
     [Description("Pixels across the widest thing it covers, none where nothing but the picture tells")]
     internal Option<double> Across(EffectContext context)

@@ -220,7 +220,7 @@ internal static class SampleSheet {
         Seq<double> years = Seq(0d, asked.Oldest / 3d, asked.Oldest);
         return from bond in Repeat(finish)
                let listed = bond.Bind(static read => read.ToOption())
-               from wall in state.Finish.Filter(_ => listed.IsSome && !state.Selected.IsEmpty).Traverse(worn => new MaterialTarget.Surfaces(state.Selected.Map(static row => row.Target).Strict()).Reached(state.Document)
+               from wall in state.Finish.Filter(_ => listed.IsSome && !state.Selected.IsEmpty).Traverse(worn => new MaterialTarget.Surfaces(state.Targets).Reached(state.Document)
                    .Bind(reached => Placement.Laid(state, worn, reached))).As()
                from section in JointSection.Read(last.Match(Some: static held => IO.pure(MaterialFiles.Formerly(held)), None: () => finish.Maps(Some(state.Document))), finish, listed.Map(static held => held.Joints).IfNone([]))
                from font in IO.lift(() => state.Document.DimStyles.Current.Font).OnMainThread

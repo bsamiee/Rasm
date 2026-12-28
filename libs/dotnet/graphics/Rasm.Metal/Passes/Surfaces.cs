@@ -51,7 +51,8 @@ internal static class Surfaces {
             SurfaceReflection mirror => scope.Record(nameof(Planners.viewport_reflection_plan), _ => Mirrored(view, mirror),
                 (viewport_reflection_role.picture, destination), [.. Seen<viewport_reflection_role>(view), (viewport_reflection_role.scene, drawn.Scene)]),
             SurfaceRelief relief => scope.Record(nameof(Planners.viewport_relief_plan), _ => new viewport_relief {
-                camera = view.Camera.Metric(), pixel = 1f, ridge = relief.Ridge, valley = relief.Valley, edge = relief.Depth, reach = (float)relief.Reach.Meters,
+                camera = view.Camera.Metric(), whole = view.Window.Whole(view.Camera.Metric()),
+                pixel = 1f, ridge = relief.Ridge, valley = relief.Valley, edge = relief.Depth, reach = (float)relief.Reach.Meters,
                 near_radius = (float)relief.Near.Pixels(Canvas(view)), far_radius = (float)relief.Far.Pixels(Canvas(view)), far_share = relief.Broad,
             }, (viewport_relief_role.picture, destination), [.. Seen<viewport_relief_role>(view), (viewport_relief_role.color, drawn.Scene)]),
             SurfaceTones tones => scope.Record(nameof(Planners.viewport_tone_plan), pins => new viewport_toning {
@@ -86,7 +87,10 @@ internal static class Surfaces {
                 radius = (float)search.Radius.Meters, thickness = (float)search.Thickness.Meters, power = search.Strength,
                 slices = (uint)search.Slices, steps = (uint)search.Steps, seed = unchecked((uint)search.Seed), frame = view.Frame,
             },
-            filter = new metal_occlusion_filter { smoothing = (float)search.Smoothing.Meters, normal_power = search.NormalPower, stride = (uint)search.FilterStride },
+            filter = new metal_occlusion_filter {
+                smoothing = (float)search.Smoothing.Meters, normal_power = search.NormalPower,
+                stride = (float)search.FilterStride.Pixels(PixelExtent.Reference), pixel = (float)PixelExtent.Reference.ShortSide / Canvas(view).ShortSide,
+            },
         };
 
     private static viewport_shadow Cast(ViewSurface view, SunShadow shadow)
@@ -217,7 +221,7 @@ internal static class Surfaces {
                 reach = print.Reach.Map(static reach => (float)reach.Meters).IfNone(float.PositiveInfinity), count = (uint)print.Marks.Count, seed = unchecked((uint)print.Seed),
             },
             rows = pins.Of<viewport_mark>(print.Marks.Map(mark => Row(mark, (float)print.Angle.Radians, mark.Ink.Map(view.Working.Linear).IfNone(ink))).ToArray()),
-            sheets = pins.Of<viewport_sheet>(planes.Map(Sheet).ToArray()), sheet_count = (uint)planes.Count,
+            sheets = pins.Of<viewport_sheet>(planes.Map(Sheet).ToArray()), sheet_count = (uint)planes.Count, whole = view.Window.Whole(view.Camera.Metric()),
             visible = view.Height.Map(static height => (double)height.Meters).IfNone(0d),
         };
         Place(view.Origin).CopyTo(marking.scene);
@@ -262,7 +266,7 @@ internal static class Surfaces {
 
     private static float Points(UnitsNet.Length length) => (float)length.DtpPoints.ToDouble();
 
-    private static PixelExtent Canvas(ViewSurface view) => view.Canvas.IfNone(view.Camera.Lens.Extent);
+    private static PixelExtent Canvas(ViewSurface view) => view.Window.Map(static held => held.Extent).IfNone(view.Camera.Lens.Extent);
 
     // --- [ISOLINES]
 

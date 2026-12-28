@@ -15,6 +15,9 @@ namespace Rasm.Metal.Passes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class LitVolumes {
+    [Description("Turn from the axes of the world, z up, to those of a plan, y up")]
+    private static readonly Quaternion s_upright = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -float.Pi / 2f);
+
     internal static Work Encode(ProceduralField.Volumes volumes, PixelExtent extent)
         => Work.Draw(volumes, extent, static (scope, held, destination) =>
             scope.Record(nameof(NativeMethods.effect_volume_plan), pins => Stated(held, pins), (effect_volume_role.picture, destination), [
@@ -48,22 +51,31 @@ internal static class LitVolumes {
 
     private static effect_volume Placed(Volume volume, double moment, uint stream, Seq<VolumeGrid> grids) {
         float time = (float)moment;
-        Vector3 stated = new((float)volume.SizeX.Meters, (float)volume.SizeY.Meters, (float)volume.SizeZ.Meters);
-        Vector3 size = stated == Vector3.Zero ? volume.Density.Bind(number => grids.At(number - 1)).Map(static grid => grid.Reading.extent).IfNone(Vector3.Zero) : stated;
+        Vector3 size = new((float)volume.SizeX.Meters, (float)volume.SizeY.Meters, (float)volume.SizeZ.Meters);
         Quaternion turn = new(Atmospheres.Upright(new Vector3(volume.Turn.X, volume.Turn.Y, volume.Turn.Z)), volume.Turn.W);
         Vector3 corner = volume.Form is VolumeForm.Flame ? Vector3.Zero : Vector3.Transform(new Vector3(size.X / 2f, 0f, size.Z / 2f), turn);
+        field_placement place = new() { origin = Atmospheres.Upright(volume.Floor) - corner, turn = Turned(turn) };
+        Quaternion axes = size == Vector3.Zero ? volume.Density.Bind(number => grids.At(number - 1)).Map(static grid => s_upright * Attitude(grid.Reading.place.turn)).IfNone(turn) : turn;
         effect_volume placed = volume.Parameters(
-            working: Gamut.StandardRgb, density: Read(volume.Density), temperature: Read(volume.Temperature), burning: Read(volume.Burning), color: Read(volume.Color),
-            place: new field_placement { origin = Atmospheres.Upright(volume.Floor) - corner, turn = Turned(turn) },
-            drift: time * Vector3.Transform(Atmospheres.Upright(volume.Wind), Quaternion.Conjugate(turn)), turnover: time,
+            working: Gamut.StandardRgb, density: Read(volume.Density), temperature: Read(volume.Temperature), burning: Read(volume.Burning), color: Read(volume.Color), place: place,
+            drift: time * Vector3.Transform(Atmospheres.Upright(volume.Wind), Quaternion.Conjugate(axes)), turnover: time,
             flame_seed: new HashSeed(volume.Flame.Seed, 0u, stream).Parameters());
         return placed with { flame = placed.flame with { climb = placed.flame.climb + time * volume.Rise, churn = placed.flame.churn + time * volume.Turnover } };
 
         field_picture Read(Option<int> number)
             => (from at in number
                 from grid in grids.At(at - 1)
-                select grid.Reading with { picture = grid.Reading.picture with { form = field_picture_form.volume, slot = (uint)at } }).IfNone(default(field_picture));
+                let own = grid.Reading.place
+                let whole = grid.Reading.extent == Vector3.Zero
+                select grid.Reading with {
+                    picture = grid.Reading.picture with { form = field_picture_form.volume, slot = (uint)at },
+                    extent = whole ? size : grid.Reading.extent,
+                    place = whole ? place : own with { origin = Atmospheres.Upright(own.origin), turn = Turned(s_upright * Attitude(own.turn)) },
+                }).IfNone(default(field_picture));
     }
+
+    private static Quaternion Attitude(Vector3 turn)
+        => Quaternion.CreateFromAxisAngle(Vector3.UnitZ, turn.X) * Quaternion.CreateFromAxisAngle(Vector3.UnitX, turn.Y) * Quaternion.CreateFromAxisAngle(Vector3.UnitZ, turn.Z);
 
     [Description("Heading, tilt and spin of a turn")]
     private static Vector3 Turned(Quaternion turn) {

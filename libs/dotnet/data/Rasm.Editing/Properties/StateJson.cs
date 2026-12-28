@@ -8,6 +8,9 @@ using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Rasm.Editing.Values;
 using Rasm.Traversals;
+using Thinktecture.Text.Json.Serialization;
+using UnitsNet.Serialization.SystemTextJson;
+using UnitsNet.Serialization.SystemTextJson.Value;
 
 namespace Rasm.Editing.Properties;
 
@@ -72,11 +75,16 @@ public static class StateJson {
     }
 
     extension(JsonSerializerOptions options) {
-        [Description("The same options with every case of a closed record, every item of a fixed set, every color and every collection of LanguageExt written and read without a converter of the caller's own")]
+        [Description("The same options with what a state holds written and read without a converter of the caller's own: cases of a closed record, items of a fixed set, keyed values, quantities, colors and collections of LanguageExt")]
         public JsonSerializerOptions WithCases()
             => new(options) {
                 TypeInfoResolver = JsonTypeInfoResolver.Combine(LanguageExtJson.Instance, options.TypeInfoResolver ?? new DefaultJsonTypeInfoResolver()).WithAddedModifier(Cased),
-                Converters = { new MemberConverter(), new UnicolourJson() },
+                IncludeFields = true,
+                NumberHandling = options.NumberHandling | JsonNumberHandling.AllowNamedFloatingPointLiterals,
+                Converters = {
+                    new JsonStringEnumConverter(), new ThinktectureJsonConverterFactory(), new AbbreviatedQuantityConverter(new QuantityValueDecimalNotationConverter()),
+                    new UnicolourJson(), new MemberConverter(),
+                },
             };
 
         [Description("A state as JSON, beside the names an earlier read did not know")]

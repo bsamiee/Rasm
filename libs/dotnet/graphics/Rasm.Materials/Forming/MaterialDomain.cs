@@ -158,7 +158,7 @@ public closed record GivenOutline {
 
     [Description("Outlines of the units, whose edges stay exact at any size")]
     public sealed record Drawing(params Seq<DrawnUnit> Units) : GivenOutline {
-        public vector_fill_rule Rule { get; init; }
+        public VectorFillRule Rule { get; init; }
 
         [Description("Most an edge may leave its curve by. Omit for the finest a drawing holds")]
         public Option<UnitsNet.Length> Flatness { get; init; }
@@ -195,17 +195,20 @@ public closed record GivenOutline {
         private static Option<Bounds> Around(Seq<VectorPath> outlines) => new VectorPath(outlines.Bind(static outline => outline.Subpaths).Strict()).Bounds;
 
         internal unsafe material_drawing* Parameters(PinnedMemory pins) {
-            (vector_path[] paths, vector_verb[] verbs, Vector2[] points, float[] weights) = VectorDrawing.Outlines(Units.Map(static unit => unit.Outline));
+            VectorOutlines outlines = new();
+            ignore(Units.Iter(unit => ignore(outlines.Add(unit.Outline))));
             return pins.Of<material_drawing>(new[] {
                 new material_drawing {
                     paths = pins.Of<vector_paths>(new[] {
                         new vector_paths {
-                            paths = pins.Of<vector_path>(paths), path_count = (nuint)paths.Length, verbs = pins.Of<vector_verb>(verbs), verb_count = (nuint)verbs.Length,
-                            points = pins.Of<Vector2>(points), point_count = (nuint)points.Length, weights = pins.Of<float>(weights), weight_count = (nuint)weights.Length,
+                            paths = pins.Of<vector_path>(outlines.Paths.ToArray()), path_count = (nuint)outlines.Paths.Count,
+                            verbs = pins.Of<vector_verb>(outlines.Verbs.ToArray()), verb_count = (nuint)outlines.Verbs.Count,
+                            points = pins.Of<Vector2>(outlines.Points.ToArray()), point_count = (nuint)outlines.Points.Count,
+                            weights = pins.Of<float>(outlines.Weights.ToArray()), weight_count = (nuint)outlines.Weights.Count,
                         },
                     }),
                     units = pins.Of<material_set_unit>(Units.Map(static (unit, index) => unit.Parameters(index)).ToArray()),
-                    rule = Rule, flatness = (float)Flatness.IfNone(UnitsNet.Length.Zero).Meters,
+                    rule = Rule.Code, flatness = (float)Flatness.IfNone(UnitsNet.Length.Zero).Meters,
                 },
             });
         }

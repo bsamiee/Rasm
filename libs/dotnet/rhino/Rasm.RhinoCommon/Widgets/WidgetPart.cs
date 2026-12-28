@@ -1,10 +1,7 @@
 using Rasm.Editing;
 using Rasm.Editing.Properties;
-using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
-using Rasm.Skia.Styling;
-using Rhino;
 using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Widgets;
@@ -121,18 +118,6 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
     internal Point3d Anchor(ScalarScope scope, Transform placed)
         => placed * Primitives.Filter(static primitive => primitive is not Primitive.Geometry)
             .Bind(primitive => primitive.Positions(scope)).Head.IfNone(Point3d.Origin);
-
-    private Option<Drag> Dragged => Input is PartInput.Hold hold ? hold.Drag : None;
-
-    internal IO<Option<(PointRequest Request, Func<PointPick, IO<Unit>> Commit)>> Held(RhinoDoc doc, ScalarScope scope, PickMoment moment,
-        Func<IO<Unit>, IO<Unit>> together, Option<SolvedTheme> theme = default, Option<Func<Seq<(Key Key, Seq<double> Values)>, IO<Unit>>> feedback = default,
-        Option<(Guid Viewport, Point2d Client, double Dpi, Option<Point3d> Surface)> contact = default, Option<Point3d> anchor = default)
-        => Dragged.Traverse(drag =>
-            IO.lift(anchor.Match(Some: Fin.Succ, None: () => Placed(scope).Map(placed => Anchor(scope, placed))))
-                .Bind(at => drag.Requested(doc, scope, at, moment, together, theme, feedback, contact: contact, carriers: Motions))).As();
-
-    internal IO<Unit> Moved(ScalarScope scope, Point3d to, EditPhase phase, Option<Func<Seq<(Key Key, Seq<double> Values)>, IO<Unit>>> feedback = default)
-        => Dragged.Map(drag => drag.Moved(scope, Anchor(scope), to, phase, feedback: feedback)).IfNone(unitIO);
 
     // --- [TARGETS]
 

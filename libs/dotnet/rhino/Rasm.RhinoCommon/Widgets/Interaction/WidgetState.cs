@@ -411,42 +411,22 @@ public sealed record WidgetRequest<TState>(WidgetDefinition<TState> Definition, 
                | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Option<Guid>.None))
            from widget in shown.Defined
            from state in store.Now
-           let holds = widget.Parts.Choose(part => part.Input is PartInput.Hold hold
-               ? hold.Held.Filter(bound => bound.Key == value.Key).Map(bound => (Part: part, Bound: bound, hold.Drag)) : None)
-           let target = (holds.Find(row => row.Part.Viewport == view) || holds.Find(static row => row.Part.Viewport.IsNone))
-               .IfNone(() => (new WidgetPart(), value.In(state, primary: true), new Drag()))
+           let holds = widget.Parts.Filter(part => part.Input is PartInput.Hold hold && hold.Held.Exists(bound => bound.Key == value.Key)).Strict()
+           let part = (holds.Find(row => row.Viewport == view) || holds.Find(static row => row.Viewport.IsNone)).IfNone(static () => new WidgetPart())
            from owner in IO.lift(static () => new object())
-           let scope = shown.Edits.Map(edits => edits.Scoped(ScalarScope.Still, owner)).IfNone(ScalarScope.Still)
-           let feedback = shown.Edits.Map(edits => edits.Feedback(owner))
-           let anchor = target.Part.Anchor(scope)
-           let release = shown.Edits.Map(edits => edits.Release(owner).Map(unit)).IfNone(unitIO)
+           let scope = shown.Edits.Scoped(ScalarScope.Still, owner)
+           let held = new PartHold(part, scope, part.Anchor(scope), shown.Edits, owner) { Value = part.Input.Held || Some(value.In(state, primary: true)) }
            let accept = new Func<IO<Unit>, IO<Option<T>>>(edit => edit >> store.Now.Bind(next =>
                next.Refused.Find(value.Key).Match(Some: IO.fail<Option<T>>, None: static () => IO.pure(Option<T>.None))))
-           let begin = shown.Edits.Map(edits => edits.Started([target.Part], owner)).IfNone(unitIO) >> shown.Together(target.Part.Moved(scope, anchor, EditPhase.Begin))
-           let routes = prompt.Bind(static result => IO.pure(Some(result)))
-           let accepted = routes.Accepts.Values.Exists(static value => value.Result is GetResult.Number) ? routes.Accepts.Values
-               : routes.Accepts.Values + target.Bound.Read(new Typing<Option<T>>(target.Bound,
-                   number => accept(shown.Together(target.Drag.Entered(scope, target.Bound, number, feedback)))))
-           let scoped = routes with { Accepts = routes.Accepts with { Values = accepted } }
-           from run in target.Part.Held(doc, scope, PickMoment.Press, shown.Together, feedback: feedback)
-               .Bind(held => IO.lift(held.ToFin(Fault.Of(RhinoReason.Missing, value.Key))))
-               .Map(held => held.Request.Ask(doc, scoped, pick => accept(held.Commit(pick))))
+           let routes = held.Typed(prompt.Bind(static result => IO.pure(Some(result))), accept)
+           from run in held.Requested(doc, PickMoment.Press).Map(asked => asked.Request.Ask(doc, routes, pick => accept(asked.Commit(pick))))
                | @catch(error => error.Only(RhinoReason.Invalid, RhinoReason.Unavailable, RhinoReason.Unsupported, RhinoReason.Declined, RhinoReason.Missing)
-                   && accepted.Exists(static input => input.Result is GetResult.Number), _ =>
-                       IO.pure(scoped.Run(doc, static () => new GetNumber(), static (getter, _) => IO.lift(getter.Get), static _ => [])))
-           from routed in Holds.While(doc, begin >> run).Ensuring(outcome => outcome is Fin<Option<T>>.Succ({ IsNone: true })
-               ? unitIO : shown.Together(target.Part.Moved(scope, anchor, EditPhase.Cancel))).Ensuring(release)
+                   && routes.Accepts.Values.Exists(static input => input.Result is GetResult.Number), _ =>
+                       IO.pure(routes.Run(doc, static () => new GetNumber(), static (getter, _) => IO.lift(getter.Get), static _ => [])))
+           from routed in Holds.While(doc, held.Started >> shown.Edits.Together(held.Moved(held.Anchor, EditPhase.Begin)) >> run)
+               .Ensuring(outcome => outcome is Fin<Option<T>>.Succ({ IsNone: true }) ? held.Released : held.Cancelled)
            from answer in routed.Match(Some: IO.pure, None: () => prompt.Answer(Now.Bind(answered)))
            select answer;
-
-    private sealed record Typing<T>(Bound Value, Func<double, IO<T>> Accept) : IShapeReader<Seq<AcceptedValue<T>>> {
-        public Seq<AcceptedValue<T>> Read<TValue>() where TValue : notnull
-            => Value is Bound<TValue> { Settable: true } typed && typed.InBaseCoordinates() is { Domain: Domain<TValue>.Measured domain } basis
-                && BoundComponents.For(typed).ToOption().Exists(static codec => codec.Count is 1)
-                ? [AcceptedValue.Of(domain, value => IO.lift(() => typed.FromBaseCoordinates(value).Bind(number =>
-                    Domain.Number(number).ToFin(Fault.Of(RhinoReason.Unsupported, Value.Key)))).Bind(Accept), basis.Value)]
-                : [];
-    }
 
     // --- [ASKING]
 

@@ -11,6 +11,7 @@ using Metal;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Reconstruction;
 using Rasm.Imaging.Shading;
@@ -153,11 +154,9 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     internal MpsKernelCache MpsKernels => _shared.MpsKernels;
     internal Fin<IDenoiser> Denoiser => _denoiser.Value;
 
-    [Description("How far the denoiser reads around a pixel, for cleaning a picture in windows that share one input scale")]
-    public Fin<EffectReach> DenoiserReach(GuidePrefilter prefilter) => Denoiser.Bind(held => held.Reach(prefilter));
+    public Fin<EffectReach> Reach(GuidePrefilter prefilter) => Denoiser.Bind(held => held.Reach(prefilter));
 
-    [Description("How far a filter reads around a pixel, for drawing it in windows. One whose result the whole picture decides is refused, and so is one whose plan states no reach. A repair answers once it knows its widest hole, and noise reduction by a known profile")]
-    public static Fin<EffectReach> FilterReach(ImageFilter filter) => Filtering.Reach(filter);
+    public Fin<EffectReach> Reach(ImageFilter filter) => Filtering.Reach(filter);
 
     private MetalRenderer(
         IMTLDevice device, Lifetime<SharedDevice> shared, GpuSupport support, WorkPace pace, PipelineFiles pipelines, Option<Func<IMTLDevice, Fin<IDenoiser>>> denoising) {

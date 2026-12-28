@@ -14,7 +14,7 @@ namespace Rasm.RhinoCommon.Documents.Events;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("An object as it stands between two edits. An edit gives it another serial number and keeps the id")]
+[Description("An object with the geometry it has now. A replacement keeps the id and has another serial number")]
 public sealed record ObjectRevision(Guid Id, uint RuntimeSerialNumber) {
     public IO<Option<RhinoObject>> Resolve => IO.lift(Find).OnMainThread;
 

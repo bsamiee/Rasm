@@ -171,7 +171,7 @@ public closed record WidgetHost {
                 : this switch {
                     DocumentObject or Unselectable => IO.fail<(ShownWidget, IO<Unit>)>(Fault.Of(RhinoReason.Unavailable, Requested(first.Widget))),
                     Grips grips => GripHost.Open(source, grips, first, define, cameras, Unserved, retire, store, adopted),
-                    Overlay or Drawn => OverlayHost<TState>.Open(source, document, first, define, cameras, Unserved, retire, new EditSamples(), adopted)
+                    Overlay or Drawn => OverlayHost<TState>.Open(source, document, first, define, cameras, Unserved, retire, new EditSamples(source.Together), adopted)
                         .Map(static hosted => (hosted.Shown, hosted.Refreshed)),
                 };
         });

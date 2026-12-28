@@ -3,7 +3,6 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
-using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Documents.Events;
 

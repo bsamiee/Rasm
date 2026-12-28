@@ -227,7 +227,7 @@ internal static class ViewportHandles {
                 }));
 
     internal static Widget PickSurface(WidgetState<Workspace> workspace, GradedFrame frame, Key key, string name,
-        Func<Workspace, UnitPoint, Fin<Workspace>> picked, Func<UnitPoint, Option<(string Action, string Detail)>>? caption = null) {
+        Func<Workspace, UnitPoint, Fin<Workspace>> picked, Func<UnitPoint, Option<(string Action, Option<string> Detail)>>? caption = null) {
         Rectangle3d sheet = frame.Camera.Sheet;
         Option<PictureTool> tool = workspace.Value.View.Tool;
         return sheet.Pick(new StateEdit((_, point) => workspace.Press(name, state =>
@@ -240,10 +240,10 @@ internal static class ViewportHandles {
                from words in read(at)
                select Pointed(words, sheet.PointAt(at))).IfNone(Widget.Empty);
 
-        static Widget Pointed((string Action, string Detail) words, Point3d at) {
+        static Widget Pointed((string Action, Option<string> Detail) words, Point3d at) {
             Readout heading = ((Readout)words.Action).Weighted(Font.FontWeight.Semibold);
             return new WidgetPart(new Primitive.Grip(at) { Marker = Some(GripUserInterfaceObjectShape.Circle) }) { Role = WidgetRole.Handle }
-                + new WidgetPart(new Primitive.Label(words.Detail.Length is 0 ? heading : heading + $"\n{words.Detail}", at) { Places = LabelPlace.Beside }) { Role = WidgetRole.Label };
+                + new WidgetPart(new Primitive.Label(words.Detail.Map(detail => heading + $"\n{detail}").IfNone(heading), at) { Places = LabelPlace.Beside }) { Role = WidgetRole.Label };
         }
     }
 
@@ -252,7 +252,7 @@ internal static class ViewportHandles {
         string name = Wording.Write(culture, "Part.SampleHue");
         return PickSurface(workspace, frame, new Key.Named(nameof(PictureTool.HuePick)).Under(PanelInterface.KeyOf(pick.Effect)), name, (state, at) =>
             SceneHue(frame, at).Map(rgb => state.Edited(pick.Effect, effect => effect.AroundHue().ToFin(Fault.Of(FinishingReason.Missing, effect.Kind.Key)).Bind(around => around(rgb)))
-                .Map(static updated => updated.Tooled(None))).IfNone(state), at => (SceneHue(frame, at).IsSome ? name : Wording.Write(culture, "Part.NoHue"), ""));
+                .Map(static updated => updated.Tooled(None))).IfNone(state), at => (SceneHue(frame, at).IsSome ? name : Wording.Write(culture, "Part.NoHue"), Option<string>.None));
     }
 
     internal static Option<Vector3> SceneHue(GradedFrame frame, UnitPoint point)

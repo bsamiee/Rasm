@@ -1,3 +1,4 @@
+using MaterialStudio.Surfaces;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -128,7 +129,7 @@ internal static class StateEditor {
 
     private static Fin<StudioState> Against(StudioState state, MaterialDesign design, string name)
         => state.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish))).Map(finish => state with {
-            Bench = state.Bench with { Rival = Some<Subject>(new Subject.Draft(Guid.Empty, finish with { Design = design }, Some($"{state.Title}, {name}"))), ShowsRival = true },
+            Bench = state.Bench with { Compared = Some(new Comparison(new Subject.Draft(Guid.Empty, finish with { Design = design }, Some($"{state.Title}, {name}"))) { OtherLeads = true }) },
         });
 
     private static readonly Command<StudioState>.Choose<Option<string>> s_against = Row.Choose<StudioState, Option<string>>("Compare with",

@@ -25,7 +25,6 @@ using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
 using Rhino;
 using Rhino.DocObjects;
@@ -89,12 +88,10 @@ internal static class Placement {
     private static Scale Within(SettingOut held, double least, double most) => Scale.Length.Within(Meters(held, least), Meters(held, most));
 
     // --- [BRICKS]
+
     private const int Fine = 256;
 
-
-    private static Option<MaterialFinish> Finished(Candidate candidate) => candidate.Appearance.Bind(static held => Optional(held as MaterialFinish));
-
-    private static Option<LaidBond> Numbers(StudioState state, SettingOut held) => Finished(state.Shown).Bind(held.Nearest);
+    private static Option<LaidBond> Numbers(StudioState state, SettingOut held) => state.Shown.Finish.Bind(held.Nearest);
 
     private static Option<(SettingOut Held, LaidBond Bond, MaterialFinish Finish, Property<MaterialDesign, double> Joint)> Beds(StudioState state)
         => from held in state.Bench.SettingOut
@@ -112,7 +109,7 @@ internal static class Placement {
 
     private static IO<Option<SettingOut>> Read(StudioState state)
         => from worn in Worn(state).Traverse(finish => Bonded(state, finish).Map(bond => (Finish: finish, Bond: bond))).As()
-           from found in SettingOut.Read(state.Document, state.Units, state.Selected.Map(static row => row.Target).Strict(), worn)
+           from found in SettingOut.Read(state.Document, state.Units, state.Targets, worn)
            select found;
 
     internal static IO<Option<SettingOut>> Existing(StudioState state) => Worn(state).IsSome ? Read(state) : IO.pure(Option<SettingOut>.None);
@@ -133,21 +130,20 @@ internal static class Placement {
 
         IO<LaidSurface> Started(SettingOut held) => MaterialBake.InBackground(LaidBond.Read(finish, held.Units)).Map(bond => held.Placed(finish, bond));
     }
+
     internal static IO<LaidRun> Laid(StudioState state, MaterialFinish finish, Seq<ReachedSurface> reached, Option<UnitsNet.Length> detail = default)
         => Surface(state, finish, reached, Some(detail.IfNone(() => finish.Width / Fine))).Bind(surface => LaidRun.Read(finish, surface));
 
-
     internal static IO<Seq<MaterialOrder>> Ordered(StudioState state)
-        => state.Finish.Filter(_ => !state.Selected.IsEmpty).Traverse(finish => new MaterialTarget.Surfaces(state.Selected.Map(static row => row.Target).Strict()).Reached(state.Document)
+        => state.Finish.Filter(_ => !state.Selected.IsEmpty).Traverse(finish => new MaterialTarget.Surfaces(state.Targets).Reached(state.Document)
             .Bind(reached => Laid(state, finish, reached))).As().Map(static run => run.Map(static laid => laid.Orders).IfNone([]));
 
     private static string Counted(StudioState state, SettingOut held)
-        => Finished(state.Shown).Match(
+        => state.Shown.Finish.Match(
             Some: finish => held.Bonds.Find((finish.Design, finish.Formed)).Map(bond => bond.Match(
                 Succ: _ => held.Counted.Filter(count => count.At == held.At(finish)).Map(count => Summed(state, count.Run)).IfNone("Counting the bricks."),
-                Fail: refusal => DesignMaterial.Forming.IsFail && !state.Shown.Entry.Bind(entry => Optional(state.Document.RenderMaterials.Find(entry.Id) as DesignMaterial)).Exists(static stored => stored.IsFormed)
-                    ? "Saved. The wall shows it once a Mac opens this model."
-                    : UnitLayout.Of(finish.Design).Exists(static layout => layout.IsTurned) ? "This pattern lies at an angle, so it has no level courses to set out." : refusal.Message)).IfNone("Reading the bricks from the material."),
+                Fail: refusal => state.Unformed.IfNone(() => UnitLayout.Of(finish.Design).Exists(static layout => layout.IsTurned)
+                    ? "This pattern lies at an angle, so it has no level courses to set out." : refusal.Message))).IfNone("Reading the bricks from the material."),
             None: static () => "Only a material with a design has bricks to count.");
 
     private static string Summed(StudioState state, LaidRun run)
@@ -174,14 +170,14 @@ internal static class Placement {
                 Shown = static state => state.Bench.SettingOut.Exists(static held => held.Counted.IsSome),
                 Identity = Some<Func<(string Name, double Along, double Narrowest, int Bought), Key>>(static start => new Key.Named(string.Create(CultureInfo.InvariantCulture, $"{start.Name} {start.Along:R}"))),
                 Face = static (state, start) => new Item<(string Name, double Along, double Narrowest, int Bought)>(start.Name) {
-                    Note = Some(string.Create(CultureInfo.CurrentCulture, $"{(double.IsFinite(start.Narrowest) ? $"Narrowest cut {state.Units.Format(start.Narrowest)}" : "Nothing cut")}, {start.Bought:N0} to buy")),
+                    Note = Some(string.Create(LocalText.Culture, $"{(double.IsFinite(start.Narrowest) ? $"Narrowest cut {state.Units.Format(start.Narrowest)}" : "Nothing cut")}, {start.Bought:N0} to buy")),
                 },
                 Activated = Some<Func<StudioState, (string Name, double Along, double Narrowest, int Bought), IO<Unit>>>(static (state, start) => state.Bring(bench => bench with {
                     SettingOut = bench.SettingOut.Map(held => held with { Along = start.Along }),
                 })),
                 Help = "Starts that meet a corner, a jamb or the middle of a pier. The one with the longest cuts comes first.",
             },
-            Row.Run<StudioState>("Cancel Setting Out", static state => state.Bring(static bench => bench with { SettingOut = None, Beside = None })) with {
+            Row.Run<StudioState>("Cancel Setting Out", static state => state.Bring(static bench => bench.Laid)) with {
                 Shown = static state => state.Bench.SettingOut.IsSome,
             }) { Name = "Set out" },
         DesignMaterial.Mapping.Under(StudioTools.Finished),
@@ -219,12 +215,13 @@ internal static class Placement {
                 Help = "When whole objects take the material, clear the materials set on their faces.",
             },
             Row.Run<StudioState>("Current Layer", static state => Layers.Table.Current(state.Document).Bind(layer =>
-                state.Assign(new MaterialTarget.ByLayer(new ComponentRef<Layer>(layer.Id))))) with {
+                state.Assign(state.Shown, new MaterialTarget.ByLayer(new ComponentRef<Layer>(layer.Id))))) with {
                 Help = "Objects that take their material from the layer follow.",
             },
-            Row.Run<StudioState>("Ground Plane", static state => state.Assign(new MaterialTarget.Ground())),
+            Row.Run<StudioState>("Ground Plane", static state => state.Assign(state.Shown, new MaterialTarget.Ground())),
             Row.Run<StudioState>("Displace Object Mesh", static state => state.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish)))
-                .Map(finish => MaterialBake.Of(finish, Some(state.Document))
+                .Map(finish => state.Stored.Traverse(entry => entry.Content(state.Document)).As().Bind(held => held.Bind(static content => Optional(content as DesignMaterial)).Match(
+                        Some: static design => design.Baked(), None: () => MaterialBake.Of(finish, Some(state.Document))))
                     .Bind(bake => bake.Displace(state.Document, finish, state.Selected.Map(static row => row.Target.Object).Distinct().Strict())))) with {
                 Shown = static state => state.Finish.Exists(static finish => !finish.Displacement) && !state.Selected.IsEmpty
                     && state.Selected.ForAll(static row => !row.Target.Face.IsSet),
@@ -234,11 +231,6 @@ internal static class Placement {
                 Shown = static state => state.Finish.IsSome && !state.Selected.IsEmpty,
                 Help = "A Physically Based material that keeps its source design.",
             },
-            Row.Run<StudioState>("Lay the New Faces", static state => UnfoldedPlacement.Renew(state.Document, "Lay the New Faces",
-                state.Selected.Map(static row => row.Target.Object).Distinct().Strict()).Map(static _ => unit)) with {
-                Shown = static state => Worn(state).IsSome,
-                Help = "After a wall is cut, carry its pattern onto the faces that came with the cut. The others stay where they were.",
-            },
             Row.Run<StudioState>("Texture Mapping in Rhino", static state => new HostPanel(Rhino.UI.PanelIds.ObjectProperties).Show(state.Document)) with {
                 Shown = static state => !state.Selected.IsEmpty,
             }) { Name = "Elsewhere" },
@@ -247,7 +239,7 @@ internal static class Placement {
     // --- [HANDLES]
 
     internal static Widget Model(WidgetState<StudioState> state)
-        => state.Value.Bench.Original || !state.Session.Exists(static session => !session.Hidden && session.Panel != PanelState.Closed && session.Tool == StudioTools.Place)
+        => state.Value.Bench.Original || !state.Session.Shows(StudioTools.Place)
             ? Widget.Empty
             : state.Value.Bench.SettingOut.Match(Some: held => Starting(state, held), None: () => Repeating(state));
 
@@ -263,10 +255,10 @@ internal static class Placement {
             .. Beds(studio).Map(bed => Bedded(state, held, bed.Bond, bed.Finish.Scale)).ToSeq(),
             .. Numbers(studio, held).Map<Widget>(bond => new WidgetPart(new Primitive.Path(at.Origin, at.PointAt(bond.Brick.Length, 0d),
                 at.PointAt(bond.Brick.Length, bond.Brick.Height), at.PointAt(0d, bond.Brick.Height)) { Closed = true }) { Role = WidgetRole.Line }).ToSeq(),
-            .. (from finish in Finished(studio.Shown)
+            .. (from finish in studio.Shown.Finish
                 from bond in held.Bond(finish)
                 select Widget.Deferred((held.At(finish), held.Targets, state.Held), Cuts(studio, held, finish, bond, state.Held), requiredForPresentation: false)).ToSeq(),
-            .. state.Held ? [] : (Finished(studio.Shown).ToSeq() + studio.Rival.Bind(Finished).ToSeq()).Filter(finish => !held.Bonds.ContainsKey((finish.Design, finish.Formed))).Map(finish =>
+            .. state.Held ? [] : (studio.Shown.Finish.ToSeq() + studio.Rival.Bind(static other => other.Finish).ToSeq()).Filter(finish => !held.Bonds.ContainsKey((finish.Design, finish.Formed))).Map(finish =>
                 Widget.Deferred((finish.Design, finish.Formed), Bonded(studio, finish).Bind(bond => Set(studio, now => now.With(finish, bond))).Map(static _ => Widget.Empty), requiredForPresentation: false)),
         ];
         return Monoid.combine(parts);
@@ -345,8 +337,8 @@ internal static class Placement {
 
     internal static Fin<IO<Unit>> Accepted(StudioState state)
         => from held in state.Bench.SettingOut.ToFin(Fault.Of(RhinoReason.Missing, nameof(SettingOut)))
-           from mine in Laid(state, held, state.Shown, held.Walls(state.Bench.Beside))
-           from theirs in state.Bench.Beside.Bind(wall => state.Rival.Map(other => (Other: other, Wall: wall))).Traverse(row => Laid(state, held, row.Other, Some(row.Wall))).As()
+           from mine in Laid(state, held, state.Shown, held.Walls(state.Beside))
+           from theirs in state.Beside.Bind(wall => state.Rival.Map(other => (Other: other, Wall: wall))).Traverse(row => Laid(state, held, row.Other, Some(row.Wall))).As()
            select Settled(state, theirs.IfNone(unitIO) >> mine);
 
     internal static Fin<IO<Unit>> Kept(StudioState state, Candidate candidate)
@@ -361,14 +353,18 @@ internal static class Placement {
            select state.Assign(candidate with { Appearance = Some(row.Appearance) }, row.Target, row.Placement);
 
     private static IO<Unit> Settled(StudioState state, IO<Unit> assigned)
-        => Commits.Commit(state.Document, "Set Out the Bond", assigned) >> state.Bring(static bench => bench with { SettingOut = None, Beside = None });
+        => Commits.Commit(state.Document, "Set Out the Bond", assigned) >> state.Bring(static bench => bench.Laid);
 
     // --- [PICKING]
 
-    internal static IO<Unit> Sampled(StudioState state) => MainLoop.Turn >> Prompt.Of("Pick a surface whose material you want", new PointRequest()
-        .OnFaces(hit => hit.Object.Document?.RuntimeSerialNumber == state.Document.RuntimeSerialNumber), picked => IO.lift(picked.Face.ToFin(Fault.Of(RhinoReason.Missing, nameof(FaceHit))))
-        .Bind(hit => new SurfaceTarget(hit.Piece.Object.Id, hit.Face).Material(state.Document))
-        .Bind(material => StudioState.Picked(state.Document, material))).Ask(state.Document);
+    internal static bool Takes(FaceHit hit, bool face)
+        => SurfaceTarget.Accepts(hit.Object) && (!face || (hit.Piece.Within.IsEmpty && SurfaceTarget.IsFace(hit.Face)));
+
+    internal static IO<Unit> Asked(StudioState state, string prompt, Func<FaceHit, bool> accepts, Func<FaceHit, IO<Unit>> picked)
+        => MainLoop.Turn >> Prompt.Of(prompt, new PointRequest().OnFaces(accepts), pick => IO.lift(pick.Face.ToFin(Fault.Of(RhinoReason.Missing, nameof(FaceHit)))).Bind(picked)).Ask(state.Document);
+
+    internal static IO<Unit> Sampled(StudioState state, string prompt, Func<RenderMaterial, IO<Unit>> picked)
+        => Asked(state, prompt, static _ => true, hit => new SurfaceTarget(hit.Piece.Object.Id, hit.Face).Material(state.Document).Bind(picked));
 
     private static IO<Unit> Picked(StudioState state, bool face) {
         TextureMappingType shape = (state.HasMaps, state.Bench.Shape, face) switch {
@@ -376,13 +372,13 @@ internal static class Placement {
             (_, TextureMappingType.OcsMapping, true) => TextureMappingType.BoxMapping,
             _ => state.Bench.Shape,
         };
-        bool Accept(FaceHit hit) => SurfaceTarget.Accepts(hit.Object) && hit.Object.Document?.RuntimeSerialNumber == state.Document.RuntimeSerialNumber
-            && (!face || (hit.Piece.Within.IsEmpty && SurfaceTarget.IsFace(hit.Face))) && (shape is TextureMappingType.None || (hit.Object.ObjectType & SurfaceTarget.Shapes) is not ObjectType.None);
+        bool Accept(FaceHit hit) => Takes(hit, face) && (shape is TextureMappingType.None || (hit.Object.ObjectType & SurfaceTarget.Shapes) is not ObjectType.None);
 
-        MaterialTarget On(FaceHit hit) => new MaterialTarget.Surfaces(shape is TextureMappingType.MeshMappingPrimitive && state.Selected.Exists(row => row.Target.Object == hit.Object.Id)
-            ? state.Selected.Map(static row => row.Target).Strict() : [new SurfaceTarget(hit.Object.Id, face ? hit.Face : ComponentIndex.Unset)]) {
-            Faces = state.Bench.ReplacesFaces ? RenderMaterial.AssignToSubFaceChoices.Remove : RenderMaterial.AssignToSubFaceChoices.Keep,
-        };
+        (Reach Reach, MaterialTarget Target) On(FaceHit hit)
+            => shape is TextureMappingType.MeshMappingPrimitive && state.Selected.Exists(row => row.Target.Object == hit.Object.Id)
+                ? (state.Reach, new MaterialTarget.Surfaces(state.Targets) { Faces = state.Bench.Faces })
+                : (face ? Reach.Faces : hit.Piece.Within.IsEmpty ? Reach.Objects : Reach.Block,
+                    new MaterialTarget.Surfaces(new SurfaceTarget(hit.Object.Id, face ? hit.Face : ComponentIndex.Unset)) { Faces = state.Bench.Faces });
 
         MaterialPlacement At(FaceHit hit) => ((MaterialPlacement)(shape is TextureMappingType.MeshMappingPrimitive ? new UnfoldedPlacement() : new MappedPlacement(shape)) with {
             Frame = hit.Plane.IfNone(hit.Frame),
@@ -390,16 +386,20 @@ internal static class Placement {
                 || Some(Quantities.From(hit.Object.Geometry.GetBoundingBox(accurate: false).Diagonal.Length, state.Units.Length)),
         }).Aligned();
 
-        IO<Unit> Show(Option<(MaterialTarget Target, MaterialPlacement Placement)> at) => state.Bring(bench => bench with { Pointed = at });
+        IO<Unit> Show(FaceHit hit, MaterialPlacement placement) {
+            (Reach reach, MaterialTarget target) = On(hit);
+            return state.Bring(bench => bench with { Aimed = Some((reach, target, Some(placement))) });
+        }
 
+        IO<Unit> rested = state.Bring(static bench => bench with { Aimed = None });
         return (from turn in MainLoop.Turn
                 from picked in Prompt.Of(face ? "Pick a face for the material" : "Pick an object for the material", new PointRequest {
-                    Handlers = [PointHandler.MouseMove(move => Show(move.Face.Filter(Accept).Map(hit => (On(hit), At(hit)))))],
+                    Handlers = [PointHandler.MouseMove(move => move.Face.Filter(Accept).Match(Some: hit => Show(hit, At(hit)), None: () => rested))],
                 }.OnFaces(Accept).Previewed(move => move.Face.Filter(Accept).Map(hit => At(hit).Outline(state.Units)).IfNone(Widget.Empty))).Ask(state.Document)
                 from hit in IO.lift(() => picked.Face.Filter(Accept).ToFin(Fault.Of(RhinoReason.Missing, nameof(FaceHit))))
-                from placement in Sized(state, At(hit), next => Show(Some((On(hit), next))))
-                from placed in state.Assign(On(hit), Some(placement))
-                select unit).Ensuring(Show(None)).OnMainThread;
+                from placement in Sized(state, At(hit), next => Show(hit, next))
+                from placed in state.Assign(state.Shown, On(hit).Target, Some(placement))
+                select unit).Ensuring(rested).OnMainThread;
     }
 
     private static IO<MaterialPlacement> Sized(StudioState state, MaterialPlacement start, Func<MaterialPlacement, IO<Unit>> show) {

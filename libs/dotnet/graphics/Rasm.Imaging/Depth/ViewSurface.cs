@@ -46,8 +46,8 @@ public sealed record ViewSurface(Camera Camera, [property: Description("Meters t
     [Description("Primaries of its pictures, in which stated colors are drawn")]
     public Gamut Working { get; init; } = Gamut.StandardRgb;
 
-    [Description("Size of the whole picture, where this is a window of it")]
-    public Option<PixelExtent> Canvas { get; init; }
+    [Description("Size of the whole picture and the place in it where this window of it starts")]
+    public Option<(PixelExtent Extent, System.Drawing.Point Origin)> Window { get; init; }
 
     [Description("Width of the whole picture on paper. Without one a pixel is a point")]
     public Option<UnitsNet.Length> PrintWidth { get; init; }
