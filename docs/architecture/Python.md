@@ -101,30 +101,26 @@ __all__ = ["register", "unregister"]
 
 ### [04.3]-[COMMAND]
 
-`cli.py` composes a program and exports `app`, which `[project.scripts]` names. Name, summary and version come from the installed distribution:
+`cli.py` composes a program and exports `app`. `application` reads the program's name, summary and version from the distribution whose script loads the module, and gives it the options, variables, log and exit statuses every program has:
 
 ```python
-from importlib import metadata
-
-from cyclopts import App
+from rasm.cli.application import application
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-_PACKAGE = __name__.rpartition(".")[0]
-_DISTRIBUTION = metadata.distribution(_PACKAGE)
-(_CONSOLE,) = _DISTRIBUTION.entry_points.select(group="console_scripts", module=__name__)
-app = App(name=_CONSOLE.name, help=_DISTRIBUTION.metadata["Summary"], version=_DISTRIBUTION.version)
-app.command(f"{_PACKAGE}.commands:build", help="Compile the selected faces whose inputs changed.")
+app = application(__name__)
+app.command(f"{__name__.rpartition(".")[0]}.commands:build", help="Compile the selected faces whose inputs changed.")
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["app"]
 ```
 
+- Name `app.meta` in `[project.scripts]` (`foundry = "<package>.cli:app.meta"`), as `app` alone runs a command without the shared options
 - Register each of a program's commands by path, so help and completion load no command module. State `help=`, as the summary is blank without it
 - In a program with one command, import its function and call `app.default(<function>)`, which accepts no path
-- Point the script at `app.meta` when process settings are read before the command, else at `app`
-- Keep `__main__.py` for programs `python -m` runs. It holds one call of the app
+- Return the result from a command. The program writes values to standard output and faults to standard error, and exits with their status
+- Keep `__main__.py` for programs `python -m` runs. It holds one call of `app.meta`
 
 | [INDEX] | [SMELL]                                                   | [REBUILD]                                       |
 | :-----: | :-------------------------------------------------------- | :---------------------------------------------- |
@@ -133,7 +129,7 @@ __all__ = ["app"]
 |  [03]   | Module `__getattr__` or `__lazy_modules__` for re-exports | Both deleted with the re-exports                |
 |  [04]   | Host entry forwarded from another module                  | Entry composed in the extension's `__init__.py` |
 |  [05]   | Command body in `cli.py` or `__main__.py`                 | Command in the module of its subject            |
-|  [06]   | Program name, summary or version as a literal             | Distribution metadata                           |
+|  [06]   | Program name, summary or version as a literal             | `application(__name__)`                         |
 
 ## [05]-[FOLDERS]
 
