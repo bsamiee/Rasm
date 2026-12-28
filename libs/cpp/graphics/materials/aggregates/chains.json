@@ -1,0 +1,116 @@
+{
+    "chains": {
+        "broken_road_edge": {
+            "width": 0.6,
+            "source": "The wear and stones of old_asphalt and crushed_stone come from studies/evidence/masonry/ground.md [03] and [04]. The torn margin, the half stripped of binder and the share of stones pulled out are estimates.",
+            "fields": {
+                "verge": { "stage": "field_ramp", "shape": "linear", "start": [0.29, 0, 0], "end": [0.4, 0, 0] },
+                "tears": { "stage": "material_patches", "share": 0.5, "size": 0.042, "finest": 0.007, "hurst": 0.68, "border": 0.006, "seed": 71 },
+                "edge": { "stage": "field_combination", "operation": "sum", "first": "verge", "second": "tears", "share": 1 }
+            },
+            "stages": [
+                { "stage": "material_bed", "base": "crushed_stone" },
+                {
+                    "stage": "material_layer",
+                    "name": "road",
+                    "share": {
+                        "field": "edge",
+                        "knots": [
+                            [0.74, 1],
+                            [0.86, 0]
+                        ]
+                    },
+                    "thickness": 0.024,
+                    "leveling": 0.8,
+                    "blend": 0.002,
+                    "with": [{ "stage": "material_bed", "base": "old_asphalt", "stones": { "stripping": 0.5, "exposure": { "debonding": 0.73, "recess": 0.003 } } }]
+                }
+            ]
+        },
+        "beans_in_glass": {
+            "width": 0.096,
+            "source": "An imagined jar of two kinds of dried beans, 6 to 9 mm across. The shape, colors, proportions and glass thickness are estimates. The clear film uses the index of clear_coat.",
+            "stages": [
+                {
+                    "stage": "material_bed",
+                    "stones": {
+                        "aggregate": {
+                            "packing": {
+                                "grading": {
+                                    "sieves": [
+                                        { "opening": 0.009, "passing": 1 },
+                                        { "opening": 0.006, "passing": 0 }
+                                    ]
+                                },
+                                "shape": { "flatness": 0.78, "flatness_spread": 0.08, "elongation": 0.61, "elongation_spread": 0.08, "roundness": 0.93 },
+                                "volume": 0.63,
+                                "placing": "poured",
+                                "seed": 71
+                            },
+                            "parts": [
+                                { "name": "red", "kind": { "body": { "color": [0.18, 0.027, 0.016], "roughness": 0.33, "ior": 1.49 }, "variety": 0.22 }, "share": 0.6 },
+                                { "name": "cream", "kind": { "body": { "color": [0.76, 0.54, 0.32], "roughness": 0.43, "ior": 1.49 }, "variety": 0.14 }, "share": 0.4 }
+                            ]
+                        },
+                        "exposure": { "cut": 0, "proud": 0, "recess": 0.029 },
+                        "roughness": 0.35
+                    }
+                },
+                { "stage": "material_paint", "coats": [{ "name": "glass", "film": { "base": "clear_coat", "thickness": 0.002, "leveling": 0.018, "shrinkage": 0, "cling": 0, "roughness": 0.015 } }] }
+            ]
+        },
+        "sorted_scree": {
+            "width": 3,
+            "source": "The talus sizes follow studies/evidence/masonry/ground.md [02]. The shift from fines at the head to blocks at the foot is an estimate.",
+            "fields": { "fall": { "stage": "field_ramp", "shape": "linear", "start": [0, 0, 0], "end": [0, 3, 0] } },
+            "stages": [
+                {
+                    "stage": "material_bed",
+                    "base": "scree",
+                    "stones": {
+                        "aggregate": {
+                            "packing": {
+                                "sorting": {
+                                    "field": "fall",
+                                    "knots": [
+                                        [0, 0.9],
+                                        [1, -0.9]
+                                    ],
+                                    "blend": "linear"
+                                }
+                            }
+                        }
+                    }
+                }
+            ]
+        },
+        "lost_terrazzo_chip": {
+            "width": 0.12,
+            "source": "The three sieve sizes are NTMA numbers 0 to 2 from chips_0_2. The extent of the damage and the cut are choices.",
+            "fields": { "damage": { "stage": "field_ramp", "shape": "radial", "start": [0.06, 0.06, 0], "end": [0.0615, 0.06, 0] } },
+            "stages": [
+                {
+                    "stage": "material_terrazzo",
+                    "base": "standard",
+                    "mixes": {
+                        "floor": {
+                            "chips": { "packing": { "grading": "chips_0_2" } },
+                            "exposure": {
+                                "cut": 0.003,
+                                "hold_spread": 0,
+                                "pullout": {
+                                    "field": "damage",
+                                    "knots": [
+                                        [0, 1],
+                                        [1, 0]
+                                    ],
+                                    "blend": "step"
+                                }
+                            }
+                        }
+                    }
+                }
+            ]
+        }
+    }
+}
