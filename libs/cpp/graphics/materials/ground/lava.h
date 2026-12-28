@@ -59,7 +59,8 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
     const Heap_reach reach = toe.reach(0.0F);
     const float2 heading = bearing(folds.direction);
     const Surface_location sheet_flow = at.mapped([&](const float3 step) { return float3(step.xy * rotation(heading), 0.0F); }, 1.0F);
-    const auto carried = [&] { return rough<6U>(sheet_flow, float3(4.0F * lobe, lobe, lobe), swell.hurst, branch(seed, 1U), folds.wavelength); };
+    const float smallest = toes.share > 0.0F ? metal::max(folds.wavelength, reach.width * toes.least) : folds.wavelength;
+    const auto carried = [&] { return rough<6U>(sheet_flow, float3(4.0F * lobe, lobe, lobe), swell.hurst, branch(seed, 1U), smallest); };
     const Dual<2> stream = lobe * drag > 0.0F ? carried() : Dual<2>();
     const Surface_location bed = at.moved(float3(-drag * heading, 0.0F), stream);
     const Heap heap = toes.laid(Heap{}, bed, reach, 0U, [&](const Heaped& piece, const Dual<2> along, const Dual<2> across) {
@@ -87,7 +88,10 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
         const float renewed = metal::exp(-renewal * safe_div(piece.foot, toes.depth));
         const float hours = cooling * renewed / hour;
         const Surface_location local = spread ? sheet_flow : Surface_location::of({{{along, across, Dual<2>()}}}).shifted(apart * piece.drawn(4U).xyz);
-        const Dual<2> streamed = spread ? stream : max(1.0F - squared(across * (2.0F / (reach.width * piece.size))), 0.0F);
+        const Heaped_section shape = spread ? Heaped_section{} : toe.section(piece, along, across);
+        const float thickness = toe.thickness * piece.size;
+        const Dual<2> crown = spread || thickness == 0.0F ? Dual<2>(1.0F) : saturate(shape.rise / thickness);
+        const Dual<2> streamed = spread ? stream : squared(crown);
         const Surface_location flow = local.moved(float3(-drag, 0.0F, 0.0F), streamed);
         const auto ropes =
             with<&material_crests::wavelength, &material_crests::direction, &material_crests::seed>(folds, folds.wavelength * metal::sqrt(renewed), 0.0F, branch(folds.seed, piece.name));
@@ -101,9 +105,10 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
         const Surface_location folded = flow.moved(float3(-1.0F, 0.0F, 0.0F), buckle);
         const Dual<2> crest = ropes(folded, period);
         const Dual<2> gathered = buckle * safe_div(1.0F, ropes.height() * refolding);
-        const Dual<2> roped = crest * ropes.height() * (1.0F + gathered) + buckle;
+        const Dual<2> roped = (crest * ropes.height() * (1.0F + gathered) + buckle) * crown;
 
-        const float exposed_age = age * metal::max(1.0F + gathered.value, 0.0F) * metal::max(1.0F + crest.value, 0.0F);
+        const float exposure_time = spread ? metal::exp(-toes.share) : streamed.value;
+        const float exposed_age = age * exposure_time * metal::max(1.0F + gathered.value, 0.0F) * metal::max(1.0F + crest.value, 0.0F);
         const auto chilled = with<&material_matrix::seed>(color.knots.count > 0U ? crust.colored(color(exposed_age).rgb) : crust, branch(crust.seed, piece.name));
         const auto skinned = [&](const Surface_state& plate) __attribute__((always_inline)) {
             const Surface_state skin = chilled(plate);
@@ -141,9 +146,10 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
             return top.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat>(at, height, height);
         };
         const auto rested = [&]() __attribute__((always_inline)) {
-            const Heaped_section shape = toe.section(piece, along, across);
             const Heaped_section lying = with<&Heaped_section::edge>(shape, shape.edge + toe.broken(piece, flow));
-            return piece.over(beneath, top, toes, lying, shape_coverage(lying.edge) * reach.seen(bed));
+            const float contact = toes.draping * metal::min(ropes.wavelength, thickness);
+            const Dual<2> area = shape_coverage(lying.edge + 0.5F * contact, contact);
+            return piece.over(beneath, top, toes, lying, area * reach.seen(bed));
         };
         return spread ? swelled() : rested();
     };
