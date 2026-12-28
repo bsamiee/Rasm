@@ -51,7 +51,6 @@ using graphics::materials::tiles_in;
 using graphics::materials::unchanged_stages;
 using graphics::materials::validate_domain;
 using graphics::materials::validate_program;
-using graphics::materials::weathering_stage;
 using graphics::materials::Window;
 using graphics::scheduling::Argument;
 using graphics::scheduling::Cause;

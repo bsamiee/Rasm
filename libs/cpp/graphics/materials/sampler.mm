@@ -46,7 +46,6 @@ using graphics::materials::owner_of;
 using graphics::materials::Page;
 using graphics::materials::Page_levels;
 using graphics::materials::Page_map;
-using graphics::materials::Page_measure;
 using graphics::materials::Page_tables;
 using graphics::materials::Plane;
 using graphics::materials::plane_kernel;
@@ -238,7 +237,7 @@ struct material_sampler {
 
     auto edit(std::shared_ptr<const Program> stated, Host_object owner, std::optional<Environment> around) -> std::expected<void, Failure>;
 
-    auto write(const material_points& points, std::span<const material_plane> planes, Request wanted, Progress progress) -> std::expected<std::optional<Found_values>, Failure>;
+    auto write(const material_points& points, std::span<const material_plane> planes, const Request& wanted, Progress progress) -> std::expected<std::optional<Found_values>, Failure>;
 
     auto outcome() const -> std::expected<void, Failure> { return recorder_.storing.outcome; }
 
@@ -493,7 +492,7 @@ auto material_sampler::begin(const Request& wanted) -> std::expected<void, Failu
                : recorder_.storing.outcome;
 }
 
-auto material_sampler::write(const material_points& points, std::span<const material_plane> planes, Request wanted, Progress progress) -> std::expected<std::optional<Found_values>, Failure> {
+auto material_sampler::write(const material_points& points, std::span<const material_plane> planes, const Request& wanted, Progress progress) -> std::expected<std::optional<Found_values>, Failure> {
     const bool continues = !queue_.empty() && wanted == request_;
     const auto begun = continues ? std::expected<void, Failure>{} : accepted(points, planes, wanted).and_then([&] { return contain([&] { return begin(wanted); }); });
     const auto refused = [this](const Failure& cause) -> std::expected<void, Failure> {
