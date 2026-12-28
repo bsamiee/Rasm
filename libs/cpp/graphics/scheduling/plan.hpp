@@ -9,9 +9,8 @@
 #include <expected>
 #include <functional>
 #include <iterator>
-#include <memory>
+#include <limits>
 #include <numeric>
-#include <optional>
 #include <ranges>
 #include <span>
 #include <string>
@@ -28,7 +27,7 @@ namespace graphics::scheduling {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Resource : std::uint32_t { none };
+enum class Resource : std::uint32_t { none, last = std::numeric_limits<std::uint32_t>::max() };
 
 struct Record {
     std::vector<std::byte> bytes;
@@ -63,10 +62,16 @@ struct Handle {
     Resource texture;
 };
 
+struct Reach {
+    std::uint16_t across{};
+    std::uint16_t down{};
+};
+
 struct Reads {
     std::vector<Resource> resources{};
     std::vector<Record> records{};
     std::vector<Handle> handles{};
+    std::vector<Reach> reach{};
 };
 
 struct Kept {
@@ -85,14 +90,14 @@ class Digest {
 public:
     auto value() const -> std::uint64_t { return value_; }
 
-    auto add(std::span<const std::byte> bytes) -> Digest& {
+    auto add(std::span<const std::byte> bytes) [[clang::lifetimebound]] -> Digest& {
         std::ranges::for_each(bytes, [this](std::byte next) { value_ = (value_ ^ std::to_integer<std::uint64_t>(next)) * 0x100000001B3U; });
         return *this;
     }
 
-    auto add(std::string_view text) -> Digest& { return add(std::uint64_t{text.size()}).add(std::as_bytes(std::span{text})); }
+    auto add(std::string_view text) [[clang::lifetimebound]] -> Digest& { return add(std::uint64_t{text.size()}).add(std::as_bytes(std::span{text})); }
 
-    auto add(std::uint64_t number) -> Digest& { return add(std::as_bytes(std::span{&number, 1UZ})); }
+    auto add(std::uint64_t number) [[clang::lifetimebound]] -> Digest& { return add(std::as_bytes(std::span{&number, 1UZ})); }
 
 private:
     std::uint64_t value_{0xCBF29CE484222325U};
@@ -109,11 +114,13 @@ public:
 
     auto wants(std::uint32_t role) const -> bool { return (wanted_ & bit(role)) != 0U; }
 
-    auto supplied(std::uint32_t role, scheduling_resource content) -> Resource {
+    auto required(std::uint32_t role, scheduling_resource content) -> Resource {
         content.source = scheduling_source_caller;
         content.role = role;
-        return holds(role) ? added(content) : Resource::none;
+        return added(content);
     }
+
+    auto supplied(std::uint32_t role, const scheduling_resource& content) -> Resource { return holds(role) ? required(role, content) : Resource::none; }
 
     auto scratch(scheduling_resource content) -> Resource {
         content.source = scheduling_source_scratch;
@@ -146,7 +153,7 @@ public:
 
     // --- [PASSES]
 
-    auto run(scheduling_pass pass, std::span<const scheduling_resource> outputs, const Reads& reads = {}) -> std::vector<Resource> {
+    auto run(const scheduling_pass& pass, std::span<const scheduling_resource> outputs, const Reads& reads = {}) -> std::vector<Resource> {
         std::vector<Resource> results{};
         std::vector<Resource> targets{};
         std::ranges::for_each(outputs, [&](const scheduling_resource& output) {
@@ -154,8 +161,8 @@ public:
             results.push_back(read);
             targets.push_back(written);
         });
-        pass = pass.grid[0] != 0U || outputs.empty() ? pass : spread_over(pass, outputs.front());
-        update(pass, targets, reads, scheduling_access_written);
+        const auto shown = std::ranges::find_if(outputs, present);
+        update(pass.grid[0] != 0U || shown == outputs.end() ? pass : spread_over(pass, *shown), targets, reads, scheduling_access_written);
         return results;
     }
 
@@ -164,7 +171,12 @@ public:
     auto update(const scheduling_pass& pass, std::span<const Resource> targets, const Reads& reads = {}, scheduling_access access = scheduling_access_updated) -> void {
         std::vector<scheduling_argument> arguments{};
         std::ranges::for_each(targets, [&](Resource target) { arguments.push_back(bound(arguments, target, access)); });
-        std::ranges::for_each(reads.resources, [&](Resource read) { arguments.push_back(bound(arguments, read, scheduling_access_read)); });
+        std::ranges::for_each(std::views::indices(reads.resources.size()), [&](std::size_t index) {
+            auto argument = bound(arguments, reads.resources[index], scheduling_access_read);
+            const auto place = index < reads.reach.size() ? reads.reach[index] : Reach{};
+            std::ranges::copy(reads.reach.empty() ? std::array<std::uint16_t, 2>{} : std::array{counted_from_one(place.across), counted_from_one(place.down)}, std::begin(argument.reach));
+            arguments.push_back(argument);
+        });
         add(pass, std::move(arguments), reads);
     }
 
@@ -193,11 +205,11 @@ public:
             {.pass = pass,
                 .function = pass.function,
                 .linked = {std::from_range, listed(pass.linked, pass.linked_count)},
-                .chain = pass.chain != nullptr ? std::optional{Chained{*pass.chain}} : std::nullopt,
+                .chain = listed(pass.chain, 1UZ) | std::views::transform([](const scheduling_chain& chain) static { return Chained{chain}; }) | std::ranges::to<std::vector>(),
                 .constants = {std::from_range, listed(pass.constants, pass.constant_count)},
                 .arguments = std::move(arguments),
                 .records = std::move(records),
-                .draw = pass.draw != nullptr ? std::optional{Drawn{*pass.draw}} : std::nullopt});
+                .draw = listed(pass.draw, 1UZ) | std::views::transform([](const scheduling_draw& draw) static { return Drawn{draw}; }) | std::ranges::to<std::vector>()});
     }
 
     auto bound(std::span<const scheduling_argument> before, Resource resource, scheduling_access access) const -> scheduling_argument {
@@ -218,28 +230,30 @@ public:
 
 private:
     struct Drawn {
-        scheduling_draw draw;
         std::string vertex;
         std::string object;
         std::vector<scheduling_target> targets;
         std::vector<scheduling_target> depth;
+        scheduling_primitive primitive;
+        scheduling_comparison comparison;
 
         explicit Drawn(const scheduling_draw& stated)
-            : draw{stated},
-              vertex{stated.vertex},
+            : vertex{stated.vertex},
               object{stated.object != nullptr ? stated.object : ""},
               targets{std::from_range, listed(stated.targets, stated.target_count)},
-              depth{std::from_range, listed(stated.depth, 1UZ)} {}
+              depth{std::from_range, listed(stated.depth, 1UZ)},
+              primitive{stated.primitive},
+              comparison{stated.comparison} {}
     };
 
     struct Chained {
-        scheduling_chain chain;
         std::string name;
         std::vector<std::string> steps;
         std::string advance;
+        std::uint32_t inputs;
 
         explicit Chained(const scheduling_chain& stated)
-            : chain{stated}, name{stated.name}, steps{std::from_range, listed(stated.steps, stated.step_count)}, advance{stated.advance != nullptr ? stated.advance : ""} {}
+            : name{stated.name}, steps{std::from_range, listed(stated.steps, stated.step_count)}, advance{stated.advance != nullptr ? stated.advance : ""}, inputs{stated.inputs} {}
     };
 
     struct Stored {
@@ -255,11 +269,11 @@ private:
         scheduling_pass pass;
         std::string function;
         std::vector<std::string> linked;
-        std::optional<Chained> chain;
+        std::vector<Chained> chain;
         std::vector<scheduling_constant> constants;
         std::vector<scheduling_argument> arguments;
         std::vector<Stored> records;
-        std::optional<Drawn> draw;
+        std::vector<Drawn> draw;
     };
 
     struct Placed {
@@ -272,6 +286,11 @@ private:
         std::vector<std::uint32_t> places;
     };
 
+    struct Window {
+        std::array<std::uint32_t, 2> reach;
+        std::uint32_t step;
+    };
+
     class Arena {
     public:
         Arena(std::span<std::byte> room, std::size_t used)
@@ -280,27 +299,26 @@ private:
         auto used() const -> std::size_t { return used_; }
 
         template <std::ranges::contiguous_range Items, typename Item = std::ranges::range_value_t<Items>>
-        auto store(const Items& items, std::size_t alignment = alignof(Item)) -> const Item* _Nullable {
+        auto store(const Items& items, std::size_t alignment = alignof(Item)) -> std::span<const Item> {
             const auto bytes = std::as_bytes(std::span{items});
             const auto before = used_;
             const auto first = (before + alignment - 1U) / alignment * alignment;
             used_ = first + bytes.size();
-            const bool fits = used_ <= room_.size();
-            const auto place = fits ? room_.subspan(first, bytes.size()) : std::span<std::byte>{};
-            std::ranges::fill(fits ? room_.subspan(before, first - before) : std::span<std::byte>{}, std::byte{});
+            const auto room = used_ <= room_.size() ? room_.subspan(before, used_ - before) : std::span<std::byte>{};
+            const auto place = room.last(std::min(room.size(), bytes.size()));
+            std::ranges::fill(room.first(room.size() - place.size()), std::byte{});
             std::ranges::copy(bytes.first(place.size()), place.begin());
-            return place.empty() ? nullptr : static_cast<const Item*>(static_cast<const void*>(place.data()));
+            return listed(place.empty() ? nullptr : static_cast<const Item*>(__builtin_assume_aligned(place.data(), alignof(Item))), std::ranges::size(items));
         }
 
-        auto name(std::string_view text) -> const char* {
+        auto name(std::string_view text) -> std::span<const char> {
             std::vector<char> letters(std::from_range, text);
             letters.push_back('\0');
-            const auto* const place = store(letters);
-            return place != nullptr ? place : "";
+            return store(letters);
         }
 
-        auto names(const std::vector<std::string>& texts) -> const char* _Nonnull const* _Nullable {
-            return store(texts | std::views::transform([this](const std::string& text) { return name(text); }) | std::ranges::to<std::vector>());
+        auto names(const std::vector<std::string>& texts) -> std::span<const char* _Nonnull const> {
+            return store(texts | std::views::transform([this](const std::string& text) { return name(text).data(); }) | std::ranges::to<std::vector>());
         }
 
     private:
@@ -344,7 +362,7 @@ private:
 
     auto added(const scheduling_resource& content) -> Resource {
         resources_.push_back(content);
-        made_.push_back(nullptr);
+        made_.emplace_back();
         return Resource{static_cast<std::uint32_t>(resources_.size())};
     }
 
@@ -357,26 +375,27 @@ private:
 
     template <std::invocable<Plan&> Make>
     auto made_apart(std::uint32_t role, scheduling_resource content, Make make) -> Resource {
-        auto apart = std::make_shared<Plan>(scheduling_request{.held = held_, .wanted = bit(role)}, role);
-        std::invoke(make, *apart);
+        Plan apart{scheduling_request{.held = held_, .wanted = bit(role)}, role};
+        std::invoke(make, apart);
         content.source = scheduling_source_prepared;
         content.role = role;
-        content.identity = apart->digest(true);
+        content.identity = apart.digest(true);
         const auto place = added(content);
-        made_.back() = std::move(apart);
+        made_.back().push_back(std::move(apart));
         return place;
     }
 
     // --- [SELECTION]
 
     auto is_root(const scheduling_resource& resource) const -> bool {
-        return (resource.source == scheduling_source_caller && !holds(resource.role)) || (resource.source == scheduling_source_next && (finishes_ || wants(resource.role)));
+        return (resource.source == scheduling_source_caller && !holds(resource.role) && wants(resource.role)) || (resource.source == scheduling_source_next && (finishes_ || wants(resource.role)));
     }
 
     static auto touches(const Step& step, std::invocable<std::uint32_t, scheduling_access> auto visit) -> void {
         std::ranges::for_each(step.arguments, [&](const scheduling_argument& argument) { std::invoke(visit, argument.resource, argument.access); });
-        std::ranges::for_each(step.draw ? step.draw->targets : std::vector<scheduling_target>{}, [&](const scheduling_target& target) { std::invoke(visit, target.resource, target.access); });
-        std::ranges::for_each(step.draw ? step.draw->depth : std::vector<scheduling_target>{}, [&](const scheduling_target& target) { std::invoke(visit, target.resource, target.access); });
+        std::ranges::for_each(step.draw, [&](const Drawn& drawn) {
+            std::ranges::for_each(std::views::concat(drawn.targets, drawn.depth), [&](const scheduling_target& target) { std::invoke(visit, target.resource, target.access); });
+        });
         std::invoke(visit, step.pass.counted, scheduling_access_read);
     }
 
@@ -394,6 +413,55 @@ private:
         return {.steps = std::move(steps), .places = std::move(places)};
     }
 
+    // --- [WINDOWS]
+
+    static constexpr auto counted_from_one(std::uint16_t texels) -> std::uint16_t { return static_cast<std::uint16_t>(texels + 1U); }
+
+    static constexpr auto spacing(const scheduling_resource& resource) -> std::uint32_t { return std::max(resource.step, 1U); }
+
+    auto reads_picture(std::uint32_t made) const -> bool {
+        const auto selection = selected();
+        return std::ranges::any_of(std::views::zip(resources_, selection.places | std::views::drop(1)), [&](const auto& row) {
+            const auto& [resource, place] = row;
+            return place != 0U && resource.source == scheduling_source_caller && resource.kind != scheduling_resource_kind_buffer && resource.role != made;
+        });
+    }
+
+    auto window(const Selection& selection) const -> Window {
+        constexpr auto whole = std::numeric_limits<std::uint32_t>::max();
+        const auto used = [&](std::size_t index) { return selection.places[index + 1U] != 0U; };
+        const auto along = [&](std::size_t axis) {
+            std::vector<std::uint32_t> margins(resources_.size() + 1U);
+            std::ranges::transform(std::views::indices(resources_.size()), std::next(margins.begin()), [&](std::size_t index) {
+                return used(index) && std::ranges::any_of(made_[index], [&](const Plan& made) { return made.reads_picture(resources_[index].role); }) ? whole : 0U;
+            });
+            std::ranges::for_each(
+                std::views::indices(steps_.size()) | std::views::reverse | std::views::filter([&](std::size_t index) { return selection.steps[index] != 0U; }), [&](std::size_t index) {
+                    const auto& step = steps_[index];
+                    std::uint32_t decided = step.pass.counted != 0U ? whole : 0U;
+                    touches(step, [&](std::uint32_t resource, scheduling_access access) { decided = access != scheduling_access_read ? std::max(decided, margins[resource]) : decided; });
+                    std::ranges::for_each(
+                        step.arguments | std::views::filter([](const scheduling_argument& argument) static { return argument.resource != 0U && argument.access == scheduling_access_read; }),
+                        [&](const scheduling_argument& argument) {
+                            const auto pixels = spacing(resources_[argument.resource - 1U]);
+                            const auto wanted = std::uint64_t{decided} + (std::uint64_t{argument.reach[axis]} - 1U) * pixels;
+                            const auto rounded = std::min((wanted + pixels - 1U) / pixels * pixels, std::uint64_t{whole});
+                            margins[argument.resource] = argument.reach[axis] == 0U || decided == whole ? whole : std::max(margins[argument.resource], static_cast<std::uint32_t>(rounded));
+                        });
+                });
+            const auto widest = std::ranges::max(margins);
+            return widest == whole ? 0U : widest + 1U;
+        };
+        const auto aligned = std::ranges::fold_left(
+            std::views::indices(resources_.size()) | std::views::filter(used), 1U, [&](std::uint32_t held, std::size_t index) { return std::lcm(held, spacing(resources_[index])); });
+        const auto blocked = std::ranges::fold_left(std::views::indices(steps_.size()), aligned, [&](std::uint32_t held, std::size_t index) {
+            std::uint32_t texel{1U};
+            touches(steps_[index], [&](std::uint32_t resource, scheduling_access access) { texel = access != scheduling_access_read && resource != 0U ? spacing(resources_[resource - 1U]) : texel; });
+            return selection.steps[index] != 0U ? std::lcm(held, std::max(steps_[index].pass.block, 1U) * texel) : held;
+        });
+        return {.reach = {along(0U), along(1U)}, .step = blocked};
+    }
+
     // --- [LAYOUT]
 
     auto laid_out(Arena& arena) const -> scheduling_plan {
@@ -402,13 +470,23 @@ private:
         std::vector<scheduling_resource> resources{};
         std::ranges::for_each(std::views::indices(resources_.size()) | std::views::filter([&](std::size_t index) { return places[index + 1U] != 0U; }), [&](std::size_t index) {
             auto resource = resources_[index];
-            resource.made = made_[index] != nullptr ? arena.store(std::array{made_[index]->laid_out(arena)}) : nullptr;
+            resource.made = arena.store(made_[index] | std::views::transform([&](const Plan& made) { return made.laid_out(arena); }) | std::ranges::to<std::vector>()).data();
             resources.push_back(resource);
         });
         std::vector<scheduling_pass> passes{};
         std::ranges::for_each(std::views::indices(steps_.size()) | std::views::filter([&](std::size_t index) { return selection.steps[index] != 0U; }),
             [&](std::size_t index) { passes.push_back(laid_out(arena, steps_[index], places)); });
-        return {.resources = arena.store(resources), .resource_count = resources.size(), .passes = arena.store(passes), .pass_count = passes.size(), .shape = digest(false)};
+        const auto [reach, spacing] = window(selection);
+        return {
+            .resources = arena.store(resources).data(),
+            .resource_count = resources.size(),
+            .passes = arena.store(passes).data(),
+            .pass_count = passes.size(),
+            .shape = digest(false),
+            .reach = {reach[0], reach[1]},
+            .step = spacing,
+            .reserved = 0U
+        };
     }
 
     static auto laid_out(Arena& arena, const Step& step, const std::vector<std::uint32_t>& places) -> scheduling_pass {
@@ -416,36 +494,44 @@ private:
         auto arguments = step.arguments;
         std::ranges::for_each(arguments, [&](scheduling_argument& argument) { argument.resource = places[argument.resource]; });
         std::ranges::for_each(step.records, [&](const Stored& record) {
-            const auto* const bytes = arena.store(record.record.bytes, record_alignment);
-            std::ranges::for_each(
-                arguments | std::views::filter([&](const scheduling_argument& argument) { return record.is_read_at(argument); }), [&](scheduling_argument& argument) { argument.bytes = bytes; });
+            const auto bytes = arena.store(record.record.bytes, record_alignment);
+            std::ranges::for_each(arguments | std::views::filter([&](const scheduling_argument& argument) { return record.is_read_at(argument); }),
+                [&](scheduling_argument& argument) { argument.bytes = bytes.data(); });
         });
         const auto targets = [&](std::vector<scheduling_target> drawn_into) {
             std::ranges::for_each(drawn_into, [&](scheduling_target& target) { target.resource = places[target.resource]; });
             return arena.store(drawn_into);
         };
         const auto drawing = [&](const Drawn& drawn) {
-            auto draw = drawn.draw;
-            draw.vertex = arena.name(drawn.vertex);
-            draw.object = drawn.object.empty() ? nullptr : arena.name(drawn.object);
-            draw.targets = targets(drawn.targets);
-            draw.depth = targets(drawn.depth);
-            return arena.store(std::array{draw});
+            const auto colors = targets(drawn.targets);
+            const auto depth = targets(drawn.depth);
+            return scheduling_draw{
+                .vertex = arena.name(drawn.vertex).data(),
+                .object = drawn.object.empty() ? nullptr : arena.name(drawn.object).data(),
+                .targets = colors.data(),
+                .target_count = drawn.targets.size(),
+                .depth = depth.data(),
+                .primitive = drawn.primitive,
+                .comparison = drawn.comparison
+            };
         };
         const auto chained = [&](const Chained& stitched) {
-            auto chain = stitched.chain;
-            chain.name = arena.name(stitched.name);
-            chain.steps = arena.names(stitched.steps);
-            chain.advance = stitched.advance.empty() ? nullptr : arena.name(stitched.advance);
-            return arena.store(std::array{chain});
+            return scheduling_chain{
+                .name = arena.name(stitched.name).data(),
+                .steps = arena.names(stitched.steps).data(),
+                .step_count = stitched.steps.size(),
+                .advance = stitched.advance.empty() ? nullptr : arena.name(stitched.advance).data(),
+                .inputs = stitched.inputs,
+                .reserved = 0U
+            };
         };
-        pass.function = arena.name(step.function);
-        pass.linked = arena.names(step.linked);
-        pass.chain = step.chain ? chained(*step.chain) : nullptr;
-        pass.constants = arena.store(step.constants);
-        pass.arguments = arena.store(arguments);
+        pass.function = arena.name(step.function).data();
+        pass.linked = arena.names(step.linked).data();
+        pass.chain = arena.store(step.chain | std::views::transform(chained) | std::ranges::to<std::vector>()).data();
+        pass.constants = arena.store(step.constants).data();
+        pass.arguments = arena.store(arguments).data();
         pass.argument_count = arguments.size();
-        pass.draw = step.draw ? drawing(*step.draw) : nullptr;
+        pass.draw = arena.store(step.draw | std::views::transform(drawing) | std::ranges::to<std::vector>()).data();
         pass.counted = places[pass.counted];
         return pass;
     }
@@ -474,20 +560,22 @@ private:
                 pass.group[2],
                 std::uint32_t{pass.unit},
                 std::uint32_t{pass.cut},
+                pass.block,
                 pass.counted
             };
             held.add(std::string_view{step.function}).add(pass.counted_offset).add(std::as_bytes(std::span{numbers}));
             held.add(std::as_bytes(std::span{step.constants})).add(std::as_bytes(std::span{step.arguments}));
             held.add(std::uint64_t{step.linked.size()});
             std::ranges::for_each(step.linked, [&](const std::string& function) { held.add(std::string_view{function}); });
-            std::ranges::for_each(step.chain ? std::vector{*step.chain} : std::vector<Chained>{}, [&](const Chained& stitched) {
-                held.add(std::string_view{stitched.name}).add(std::string_view{stitched.advance}).add(std::uint64_t{stitched.chain.inputs}).add(std::uint64_t{stitched.steps.size()});
+            std::ranges::for_each(step.chain, [&](const Chained& stitched) {
+                held.add(std::string_view{stitched.name}).add(std::string_view{stitched.advance}).add(std::uint64_t{stitched.inputs}).add(std::uint64_t{stitched.steps.size()});
                 std::ranges::for_each(stitched.steps, [&](const std::string& function) { held.add(std::string_view{function}); });
             });
-            std::ranges::for_each(with_records ? step.records : std::vector<Stored>{}, [&](const Stored& record) { held.add(std::span{std::as_const(record.record.bytes)}); });
-            std::ranges::for_each(step.draw ? std::vector{*step.draw} : std::vector<Drawn>{}, [&](const Drawn& drawn) {
+            std::ranges::for_each(
+                step.records | std::views::filter([&](const Stored&) { return with_records; }), [&](const Stored& record) { held.add(std::span{std::as_const(record.record.bytes)}); });
+            std::ranges::for_each(step.draw, [&](const Drawn& drawn) {
                 held.add(std::string_view{drawn.vertex}).add(std::string_view{drawn.object});
-                held.add(std::as_bytes(std::span{drawn.targets})).add(std::as_bytes(std::span{drawn.depth})).add(std::uint64_t{drawn.draw.primitive}).add(std::uint64_t{drawn.draw.comparison});
+                held.add(std::as_bytes(std::span{drawn.targets})).add(std::as_bytes(std::span{drawn.depth})).add(std::uint64_t{drawn.primitive}).add(std::uint64_t{drawn.comparison});
             });
         });
         return held.value();
@@ -498,7 +586,7 @@ private:
     bool finishes_;
     std::uint64_t kept_;
     std::vector<scheduling_resource> resources_{};
-    std::vector<std::shared_ptr<const Plan>> made_{};
+    std::vector<std::vector<Plan>> made_{};
     std::vector<Step> steps_{};
 };
 
@@ -524,14 +612,15 @@ constexpr auto any_size(scheduling_resource content) -> scheduling_resource {
 constexpr auto halved(scheduling_resource content) -> scheduling_resource {
     content.extent[0] = (content.extent[0] + 1U) / 2U;
     content.extent[1] = (content.extent[1] + 1U) / 2U;
+    content.step = std::max(content.step, 1U) * 2U;
     return content;
 }
 
 // --- [REFUSALS]
 
-inline auto within(const char* control, double value, double least, double most, std::uint32_t row = 0U) -> std::expected<void, scheduling_refusal> {
+inline auto within(std::string_view control, double value, double least, double most, std::uint32_t row = 0U) -> std::expected<void, scheduling_refusal> {
     return value >= least && value <= most ? std::expected<void, scheduling_refusal>{}
-                                           : std::unexpected{scheduling_refusal{.control = control, .value = value, .least = least, .most = most, .row = row}};
+                                           : std::unexpected{scheduling_refusal{.control = control.data(), .value = value, .least = least, .most = most, .row = row}};
 }
 
 template <std::invocable Operation>
