@@ -1117,9 +1117,8 @@ static inline auto facet_noise(const uint seed) {
             const float3 x = lattice.local;
             const bool3 after(x.y > x.x, x.z > x.x, x.z > x.y);
             const int3 before(int(after.x) + int(after.y), int(!after.x) + int(after.z), int(!after.y) + int(!after.z));
-            const float4 levels = lanes_of<4, float>([&](const int corner) {
-                return gain * signed_draws(hashed(lattice.template neighbor<decltype(place)::repeats>(int3(before < corner)), place.stream)).x;
-            });
+            const float4 levels =
+                lanes_of<4, float>([&](const int corner) { return gain * signed_draws(hashed(lattice.template neighbor<decltype(place)::repeats>(int3(before < corner)), place.stream)).x; });
             const float3 slope = lanes_of<3, float>([&](const int axis) { return levels[before[axis] + 1] - levels[before[axis]]; });
             return {levels.x + metal::dot(x, slope), slope};
         });
@@ -1127,14 +1126,9 @@ static inline auto facet_noise(const uint seed) {
 }
 
 template <uint Most, int N, typename Noise>
-[[gnu::always_inline]] static inline auto self_affine(const Place<3, N, true> at,
-    const metal::float2x2 sides,
-    const float3 wavelength,
-    const float hurst,
-    const float finest,
-    const float span,
-    const float steepness,
-    const Noise noise) -> Relief_bands<N> {
+[[gnu::always_inline]] static inline auto self_affine(
+    const Place<3, N, true> at, const metal::float2x2 sides, const float3 wavelength, const float hurst, const float finest, const float span, const float steepness, const Noise noise)
+    -> Relief_bands<N> {
     struct Drawn {
         Dual<N> level;
         Dual<N> support;
@@ -1172,9 +1166,8 @@ template <uint Most, int N, typename Noise>
     const Drawn drawn = width.value < 1.0F ? sampled() : Drawn{};
     const float lost = metal::saturate(1.0F - power * drawn.power);
     const float finer = steepness * power * metal::fdim(summed_octaves(4.0F * lasting, drawable), drawn.steepness);
-    const auto unresolved = unrolled<0, 3>(metal::matrix<float, N, N>(0.0F), [&](const int axis, const metal::matrix<float, N, N> sum) {
-        return sum + (scaled.at[axis].slope_covariance + Dual<N>::outer(scaled.at[axis].slope, scaled.at[axis].slope)) * finer;
-    });
+    const auto unresolved = unrolled<0, 3>(metal::matrix<float, N, N>(0.0F),
+        [&](const int axis, const metal::matrix<float, N, N> sum) { return sum + (scaled.at[axis].slope_covariance + Dual<N>::outer(scaled.at[axis].slope, scaled.at[axis].slope)) * finer; });
     const float scale = metal::sqrt(power);
     return {drawn.level * scale + Dual<N>(0.0F, 0.0F, metal::matrix<float, N, N>(0.0F), lost, unresolved), drawn.support.without_unresolved_variance() * scale};
 }

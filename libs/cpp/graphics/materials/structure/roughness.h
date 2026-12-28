@@ -99,8 +99,8 @@ inline auto material_roughness::volume(const Surface_location at, const uint see
             return (shares.x > 0.0F ? gradient_noise(seed)(octave) * shares.x : flat) + (shares.y > 0.0F ? facet_noise(seed)(octave) * shares.y : flat);
         });
         const float steepness = metal::dot(shares * shares, float2(gradient_steepness, facet_steepness));
-        const auto level = self_affine<metal_octaves_limit_count>(
-            placed(place), metal::float2x2(place.sides[0].xy, place.sides[1].xy), wavelength * spacing, hurst, finest * spacing, 0.0F, steepness, noise).height;
+        const auto level =
+            self_affine<metal_octaves_limit_count>(placed(place), metal::float2x2(place.sides[0].xy, place.sides[1].xy), wavelength * spacing, hurst, finest * spacing, 0.0F, steepness, noise).height;
         return skewed(level, skew).pulled_back(axes) * amplitude;
     };
     return active() ? drawn() : Dual<3>();

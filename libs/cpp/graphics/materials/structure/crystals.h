@@ -417,7 +417,8 @@ template <int Rank>
 // --- [IMPINGEMENT]
 
 template <int Rank>
-[[gnu::always_inline]] static inline auto growth_arrival(const Crystal_species kind, const Nucleation_site site, const Crystal_nucleus nucleus, const Dual_vector<3, 3> strayed, const float pixel) -> Dual<3> {
+[[gnu::always_inline]] static inline auto growth_arrival(const Crystal_species kind, const Nucleation_site site, const Crystal_nucleus nucleus, const Dual_vector<3, 3> strayed, const float pixel)
+    -> Dual<3> {
     const auto size = nucleus.radius * kind.swell;
     const float amplitude = kind.habit.raggedness * kind.habit.size;
     const auto offset = Dual_vector<3, 3>::made([&](const int axis) {
