@@ -153,7 +153,7 @@
                         { "name": "limestone", "kind": "limestone", "share": 0.15, "fining": 0.1 }
                     ]
                 },
-                "exposure": { "cut": 0.004, "recess": 0.0018, "fillet": 0.0004, "proud": 0.0 },
+                "exposure": { "cut": 0.004, "recess": 0.0018, "fillet": 0.0004, "proud": 0.0, "residue": 0.12 },
                 "face": { "amplitude": 0.00013, "wavelength": 0.005, "hurst": 0.75, "ductility": 0.4 },
                 "roughness": 0.75
             },
@@ -172,7 +172,7 @@
                         { "name": "ironstone", "kind": "ironstone", "share": 0.2 }
                     ]
                 },
-                "exposure": { "cut": 0.003, "recess": 0.001 },
+                "exposure": { "cut": 0.003, "recess": 0.001, "residue": 0.4 },
                 "face": { "amplitude": 9.2e-5, "hurst": 0.7, "ductility": 0.6 },
                 "roughness": 0.72
             },
@@ -390,7 +390,7 @@
         "old_asphalt": {
             "base": "new_asphalt",
             "swell": { "amplitude": 0.0016 },
-            "stones": { "exposure": { "cut": 0.003, "recess": 0.0013, "gap": 0.0001, "hold": 0.16, "hold_spread": 0.1, "loosening": 0.1 }, "roughness": 0.5, "adhesion": 0.8, "stripping": 0.03 },
+            "stones": { "exposure": { "cut": 0.003, "recess": 0.0013, "gap": 0.0001, "hold": 0.16, "hold_spread": 0.1, "loosening": 0.1, "residue": 0.12 }, "roughness": 0.5, "adhesion": 0.8, "stripping": 0.03 },
             "source": "studies/evidence/masonry/ground.md [04]: a dense mix 1.2 mm deep over six years of traffic. How many stones it lost is a choice"
         },
         "surface_dressing": {
