@@ -39,6 +39,7 @@ from rasm.records.progress import continued
 from rasm.render.capture.frames import CompletedRender, RenderOrigin, source_file
 from rasm.render.capture.results import Queued, ResultRead
 from rasm.render.delivery.exports import Encoding, IDLE, still
+from rasm.render.paths.images import path_suffix
 from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render_jobs.outputs import Fields, NumberKey, Output, OutputName, TextKey
 
@@ -55,9 +56,28 @@ class Deliverable(msgspec.Struct, frozen=True, kw_only=True):
     longest_side: int = 0
     storage: Storage = Storage(depth=Depth.UINT8, coding=Coding.BLUE_NOISE)
 
-    def written(self, source: CompletedRender, path: Path, stamp: Mapping[str, str], /, *, formation: DisplayView | None = None) -> Outcome[Path]:
-        """Writes the file, scene-linear light formed through `formation` where the render has no view of its own."""
-        return still(source, self.display, formation=formation, longest_side=self.longest_side).bind(lambda file: file.written(path, self.storage, stamp, source.config))
+    def written(
+        self, source: CompletedRender, path: Path, stamp: Mapping[str, str], /, *, formation: DisplayView | None = None, suffixes: Mapping[str, str] = MappingProxyType({})
+    ) -> Outcome[tuple[Path, ...]]:
+        """Writes the file, or one for each camera view of a stereo render, scene-linear light formed through `formation` where the render has no view of its own.
+
+        Args:
+            source: Render to write.
+            path: File to write.
+            stamp: Metadata of the file.
+            formation: View that forms scene-linear light.
+            suffixes: End of the file name of each camera view, its own name where none is given.
+
+        Returns:
+            Every file written, or the faults of those that were not.
+        """
+
+        def written(view: str | int) -> Outcome[Path]:
+            target = Path(path_suffix(str(path), suffixes.get(view, f"_{view}"))) if isinstance(view, str) else path
+            formed = still(source, self.display, formation=formation, camera_view=view, longest_side=self.longest_side)
+            return formed.bind(lambda file: file.written(target, self.storage, stamp, source.config))
+
+        return accumulated(map(written, source.views or (0,)))
 
 
 class DeliverableSettings(Encoding):
@@ -101,7 +121,7 @@ class FinishedPicture(msgspec.Struct, frozen=True, kw_only=True):
         return Fields(texts={key: text for key, text in texts.items() if text}, numbers={key: number for key, number in numbers.items() if number is not None})
 
 
-DELIVERED: Final = Resource[list[Outcome[Path]]](made=lambda _addon: nullcontext([]), renewed=lambda _held: [])
+DELIVERED: Final = Resource[list[Outcome[tuple[Path, ...]]]](made=lambda _addon: nullcontext([]), renewed=lambda _held: [])
 
 
 class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -131,8 +151,8 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         return self.settings(addon).bind(active)
 
-    def files(self, addon: Addon, pictures: tuple[FinishedPicture, ...], *, told: tuple[TextKey | NumberKey, ...] = ()) -> Outcome[tuple[Callable[[], Outcome[Path]], ...]]:
-        """Returns one write per picture and used deliverable, every path and encoding settled before the first runs.
+    def files(self, addon: Addon, pictures: tuple[FinishedPicture, ...], *, told: tuple[TextKey | NumberKey, ...] = ()) -> Outcome[tuple[Callable[[], Outcome[tuple[Path, ...]]], ...]]:
+        """Returns one write per picture and used deliverable, every path and encoding settled before the first runs. It answers its file, or one for each camera view.
 
         No file is written over another. Camera and scene are added to a template under which two pictures would share one, and a deliverable whose name an earlier one of its format and folder has takes the next free number.
 
@@ -151,7 +171,7 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
             return OutputName.of(settings.template).bind(whole)
 
-        def placed(rows: tuple[DeliverableSettings, ...], name: OutputName) -> Outcome[tuple[Callable[[], Outcome[Path]], ...]]:
+        def placed(rows: tuple[DeliverableSettings, ...], name: OutputName) -> Outcome[tuple[Callable[[], Outcome[tuple[Path, ...]]], ...]]:
             def titled(titles: tuple[tuple[str, str, str], ...], row: DeliverableSettings) -> tuple[tuple[str, str, str], ...]:
                 taken = {title.casefold() for title, *place in titles if place == [row.format, row.folder]}
                 free = (row.name, *(f"{row.name} {number}" for number in range(2, len(rows) + 1)))
@@ -163,15 +183,15 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 for row, (item, *_) in zip(rows, reduce(titled, rows, ()), strict=True)
             )
 
-        def located(name: OutputName, item: str, picture: FinishedPicture, scene: bpy.types.Scene, deliverable: Deliverable, path: OutputPath) -> Outcome[Callable[[], Outcome[Path]]]:
+        def located(name: OutputName, item: str, picture: FinishedPicture, scene: bpy.types.Scene, deliverable: Deliverable, path: OutputPath) -> Outcome[Callable[[], Outcome[tuple[Path, ...]]]]:
             fields = Fields(texts={**path.fields.texts, **picture.fields.texts}, numbers={**path.fields.numbers, **picture.fields.numbers})
             layer, frame = fields.texts.get(TextKey.LAYER, scene.view_layers[0].name), fields.numbers.get(NumberKey.FRAME, scene.frame_current)
-            view = display_view(scene)
+            view, suffixes = display_view(scene), {camera.name: camera.file_suffix for camera in scene.render.views}
             return (
                 msgspec.structs
                 .replace(path.under(path.base / deliverable.folder), name=name, fields=fields)
                 .file(layer, Output.PREVIEW, frame, item=item, suffix=deliverable.suffix)
-                .map(lambda target: lambda: picture.opened().bind(lambda source: deliverable.written(source, target, addon.manifest.stamp, formation=view)))
+                .map(lambda target: lambda: picture.opened().bind(lambda source: deliverable.written(source, target, addon.manifest.stamp, formation=view, suffixes=suffixes)))
             )
 
         return self.settings(addon).bind(lambda settings: named(settings).bind(partial(placed, tuple(row for row in settings.deliverables if row.use))))
@@ -205,14 +225,14 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             files = source(call.addon, call.context).bind(partial(self.files, call.addon))
             return (yield from continued(files.filter_with(bool, lambda _: Fault.of(Reason.ABSENT, "Delivery", member="deliverable in use")), partial(written, call.addon)))
 
-        def written(addon: Addon, files: tuple[Callable[[], Outcome[Path]], ...]) -> Generator[float, None, Outcome[OperatorResult]]:
+        def written(addon: Addon, files: tuple[Callable[[], Outcome[tuple[Path, ...]]], ...]) -> Generator[float, None, Outcome[OperatorResult]]:
             yield 0.0
             answers = DELIVERED[addon]
             answers.clear()
             for count, file in enumerate(files, 1):
                 answers.append(file())
                 yield count / len(files)
-            return Finished.of(answers, reports=(("INFO", f"{sum(answer.is_ok() for answer in answers)} files written"),))
+            return Finished.of(answers, reports=(("INFO", f"{_counted(answers)} files written"),))
 
         command = Operator.of(icon="EXPORT", condition=IDLE, options=frozenset())
         return command(deliver_render), command(deliver_cameras)
@@ -223,7 +243,7 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def open_delivery(call: Call) -> Outcome[OperatorResult]:
             """Open the folder of the last delivery."""
-            folder = option.of_optional(next((path.parent for answer in DELIVERED[call.addon] for path in answer.to_option().to_list()), None))
+            folder = option.of_optional(next((path.parent for answer in DELIVERED[call.addon] for path in answer.default_value(())), None))
             return present("Delivery", "written file", folder).bind(lambda held: call_operator(bpy.ops.wm.path_open, {"filepath": str(held)})).map(lambda _: Finished())
 
         return Operator.of(icon="FILE_FOLDER", options=frozenset())(open_delivery)
@@ -279,7 +299,7 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def draw_status(self, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon) -> None:
         """Draws how many files the last delivery wrote, and why it refused the others."""
         answers = DELIVERED[addon]
-        if count := sum(answer.is_ok() for answer in answers):
+        if count := _counted(answers):
             Button(self.opening, text=f"{count} files written").draw(layout, context, addon)
         for fault in accumulated(answers).swap().default_value(()):
             layout.label_multiline(text=fault.message, translate=False, icon="ERROR")
@@ -297,6 +317,10 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _counted(answers: list[Outcome[tuple[Path, ...]]], /) -> int:
+    return sum(len(answer.default_value(())) for answer in answers)
 
 
 def scene_named(fields: Fields, /) -> Outcome[bpy.types.Scene]:

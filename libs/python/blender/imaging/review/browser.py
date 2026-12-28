@@ -255,7 +255,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def viewed(picture: Picture) -> Outcome[ViewedPicture]:
             view = self.frames.view(context) if shown is not None and shown[1].light else context_member(context, bpy.types.Scene).map(display_view)
-            return combined(FrameSource.of(picture), view).map(lambda source, held: ViewedPicture(source=source, view=held))
+            return combined(FrameSource.of(picture, 0 if shown is None else shown[0].view), view).map(lambda source, held: ViewedPicture(source=source, view=held))
 
         def against(browser: Browsing) -> Outcome[ViewedPicture]:
             match Baseline[browser.baseline], shown:
@@ -291,7 +291,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return self.frames.read(addon, picture.source).bind(picture.formed).map(lambda file: Plane(rgba(file.pixels)))
 
         def wanted(addon: Addon, context: bpy.types.Context) -> Outcome[Mapping[Place, ViewedPicture]]:
-            renders = upcoming.wanted(addon, context).map(lambda found: {(scene, None, 0): request for (scene, image, _), request in found.items() if image is None})
+            renders = upcoming.wanted(addon, context).map(lambda found: {(scene, None, 0, eye): request for (scene, image, _, eye), request in found.items() if image is None})
             return combined(renders, shown.wanted(addon, context)).map(lambda later, now: {**later, **now})
 
         shown = self.frames.feed(asked, formed, limit=self.limit, size=lambda plane: plane.rows.nbytes, follows=(lambda addon: HISTORY[addon].changed,))

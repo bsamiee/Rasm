@@ -9,7 +9,7 @@ from typing import Annotated, Final
 
 from bl_ui.space_view3d import VIEW3D_PT_shading, VIEW3D_PT_view3d_properties
 import bpy
-from expression import Error, Option
+from expression import Error, Ok, Option
 
 from rasm.addons.layout.buttons import Button
 from rasm.addons.layout.items import Layout
@@ -94,6 +94,8 @@ def set_view_style(call: Call[Styled]) -> Outcome[OperatorResult]:
             at.area.tag_redraw()
             return Finished()
 
+        if not style.values and key not in history:
+            return Ok(Cancelled(reason="This viewport has no earlier style"))
         return history.pop(key, EditorState()).applied(at).bind(lambda _: style.applied(at)).map(shown)
 
     return EditorArea.current(call.context).bind(lambda at: present(at.area, "viewport", at.ref).bind(partial(applied, at)))
@@ -108,7 +110,7 @@ def render_from_viewport_camera(call: Call) -> Outcome[OperatorResult]:
                 viewport_camera(scene, space)
                 .to_result_with(lambda: Fault.of(Reason.UNMET, scene.name, member="camera in this viewport"))
                 .bind(lambda camera: write(scene, {"camera": camera}))
-                .map(lambda prior: Finished() if prior.is_some() else Cancelled(reason="The viewport already uses the scene camera"))
+                .map(lambda prior: Finished() if prior else Cancelled(reason="The viewport already uses the scene camera"))
             )
         case _:
             return Error(Fault.of(Reason.UNMET, "Render Camera", member="3D View and scene"))

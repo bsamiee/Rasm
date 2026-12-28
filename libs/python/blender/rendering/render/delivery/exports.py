@@ -6,7 +6,7 @@ from types import MappingProxyType
 from typing import Annotated, Final
 
 import bpy
-from expression import Error, Ok, Option, option
+from expression import Ok, Option, option
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -34,7 +34,7 @@ from rasm.rasters.files.exif import Camera
 from rasm.rasters.files.formats import Compression, Format, Quality, Storage
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.files.multilayer import Multilayer
-from rasm.records.faults import combined, converted_value, Fault, Outcome, present, Reason
+from rasm.records.faults import combined, converted_value, Fault, Outcome, present
 from rasm.records.fields import Identifier
 from rasm.render.capture.frames import CompletedRender, RenderSource
 from rasm.render.capture.results import RENDERS
@@ -51,15 +51,17 @@ WRITERS: Final = MappingProxyType({row.name: row for row in Format.writable()})
 
 
 class CameraView(bpy.types.PropertyGroup):
-    """Optional camera-view selection for a saved multilayer render."""
+    """Camera view an export writes of a render through several."""
 
-    use_camera_view: Annotated[bool, bpy.props.BoolProperty(name="Camera View", description="Select one camera view from a multi-view render")]
-    camera_view: Annotated[str, bpy.props.StringProperty(name="View", description="Camera view name in saved render")]
-
-    @property
-    def selected_view(self) -> str | None:
-        """Explicit camera-view request, absent while automatic selection stands."""
-        return self.camera_view if self.use_camera_view else None
+    camera_view: Annotated[
+        str,
+        bpy.props.StringProperty(
+            name="Camera View",
+            description="View of a stereo render to write, its first one while empty",
+            search=lambda _owner, context, _edit: tuple(view.name for scene in option.of_optional(context.scene).to_list() for view in scene.render.views),
+            options={"SKIP_SAVE"},
+        ),
+    ]
 
 
 class Encoding(bpy.types.PropertyGroup):
@@ -195,7 +197,7 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             def formed(raw: RenderSource) -> Outcome[Finished]:
                 interchange = PyOpenColorIO.ROLE_INTERCHANGE_SCENE
                 program = source.source_encoding.filter_with(option.is_some, lambda _: Fault.of(BlenderReason.REQUIRED, "color encoding for Linear Raw DNG"))
-                pixels = source.source(view=call.properties.selected_view).bind(lambda file: program.bind(lambda encoding: converted_image(source.config, interchange, file, source=encoding)))
+                pixels = source.source(view=call.properties.camera_view or 0).bind(lambda file: program.bind(lambda encoding: converted_image(source.config, interchange, file, source=encoding)))
                 view = present(source.file.path, "captured source exposure", raw.view)
                 return combined(pixels, view, raw.optics, basis(source.config, interchange)).bind(written)
 
@@ -212,7 +214,7 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def rendered(source: CompletedRender, scene: bpy.types.Scene) -> Outcome[ImageFile]:
             formation = display_view(scene) if properties.save_as_render else None
-            return still(source, display_of(scene), formation=formation, camera_view=properties.selected_view, longest_side=properties.longest_side)
+            return still(source, display_of(scene), formation=formation, camera_view=properties.camera_view or 0, longest_side=properties.longest_side)
 
         def viewed(scene: bpy.types.Scene) -> Outcome[ImageFile]:
             def opened(viewer: bpy.types.Image) -> Outcome[ImageFile]:
@@ -227,13 +229,7 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return present(scene, "viewer_image", scene.viewer_image).bind(opened)
 
         scene = context_member(call.context, bpy.types.Scene)
-        match properties.source, properties.selected_view:
-            case "RENDER_RESULT", _:
-                picture = combined(self.selected(call.addon, call.context), scene).bind(rendered)
-            case _, str(view):
-                return Error(Fault.of(Reason.OUTSIDE, properties.source, view, member="owned render for camera view selection"))
-            case _:
-                picture = scene.bind(viewed)
+        picture = combined(self.selected(call.addon, call.context), scene).bind(rendered) if properties.source == "RENDER_RESULT" else scene.bind(viewed)
         return combined(picture, properties.storage).bind(lambda file, storage: file.written(target, storage, call.addon.manifest.stamp, config)).map(lambda _: Finished.wrote((target,)))
 
     # --- [REGISTRATION]
@@ -246,14 +242,14 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def still(source: CompletedRender, display: str, *, formation: DisplayView | None = None, camera_view: str | None = None, longest_side: int = 0) -> Outcome[ImageFile]:
+def still(source: CompletedRender, display: str, *, formation: DisplayView | None = None, camera_view: str | int = 0, longest_side: int = 0) -> Outcome[ImageFile]:
     """Returns a finished render encoded for a display.
 
     Args:
         source: Render in the encoding it was captured in.
         display: Display the pixels are encoded for.
         formation: View forming scene-linear light, where the render was captured without one of its own. Light stays unformed without it.
-        camera_view: Eye of a multi-view render.
+        camera_view: View of a stereo render, by its name or its place in render order.
         longest_side: Largest width or height, the rendered size at 0.
     """
     view = None if formation is None else source.view or formation

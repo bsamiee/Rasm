@@ -173,21 +173,23 @@ class PackedPicture(msgspec.Struct, frozen=True, kw_only=True):
 
 
 type Picture = ContentHash | int | PictureFile | PackedPicture
-type Place = tuple[int, int | None, int]
+type Place = tuple[int, int | None, int, int]
+"""Scene, image or none for a render slot, frame of the image or number of the render, and camera view."""
 
 
 class FrameSource(msgspec.Struct, frozen=True, kw_only=True):
-    """What a frame is made from: a stored render by its key, a render in a slot by its number, a file, or an image packed in the blend file."""
+    """What a frame is made from: a stored render by its key, a render in a slot by its number, a file, or an image packed in the blend file, and the camera view of a stereo render, from 0."""
 
     picture: Picture
     working: str
     config: str
+    view: int = 0
 
     @classmethod
-    def of(cls, picture: Picture, /) -> Outcome[Self]:
+    def of(cls, picture: Picture, view: int = 0, /) -> Outcome[Self]:
         """Names a picture under the working space and color definitions of the moment."""
         config = PyOpenColorIO.GetCurrentConfig()
-        return working_space().space_name(config).map(lambda working: cls(picture=picture, working=working, config=config.getCacheID(config.getCurrentContext())))
+        return working_space().space_name(config).map(lambda working: cls(picture=picture, working=working, config=config.getCacheID(config.getCurrentContext()), view=view))
 
 
 class Frames(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -234,7 +236,7 @@ class Frames(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     @staticmethod
     def place(addon: Addon, context: bpy.types.Context, /) -> Option[Place]:
-        """Names the picture the context's Image Editor shows, in its scene: the image and its frame, or no image and the number of a render, 0 for one still being made. Another layer or pass than the finished one is none."""
+        """Names the picture the context's Image Editor shows, in its scene: the image and its frame, or no image and the number of a render, 0 for one still being made, with the camera view. Another layer or pass than the finished one is none."""
         match context.scene, context.space_data:
             case (
                 bpy.types.Scene() as scene,
@@ -243,10 +245,10 @@ class Frames(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     is_render_viewer=False, image=bpy.types.Image(type="MULTILAYER") as image, image_user=bpy.types.ImageUser(layer_name="" | "Composite", pass_name="" | "Combined") as user
                 ),
             ):
-                return Some((scene.session_uid, image.session_uid, user.frame_current))
-            case bpy.types.Scene() as scene, bpy.types.SpaceImageEditor() as editor:
+                return Some((scene.session_uid, image.session_uid, user.frame_current, user.multilayer_view))
+            case bpy.types.Scene() as scene, bpy.types.SpaceImageEditor(image_user=user) as editor:
                 rendering = bpy.app.is_job_running("RENDER") and shown_slot(scene, editor).is_some()
-                return option.of_optional(RENDERS[addon].shown(scene, editor) or (0 if rendering else None)).map(lambda number: (scene.session_uid, None, number))
+                return option.of_optional(RENDERS[addon].shown(scene, editor) or (0 if rendering else None)).map(lambda number: (scene.session_uid, None, number, user.multilayer_view))
             case _:
                 return NOTHING
 
@@ -279,13 +281,13 @@ class Frames(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             match HISTORY[addon].shown(context), context.space_data, place:
                 case Some(render), _, _:
                     return Ok(render.key)
-                case _, bpy.types.SpaceImageEditor(image=bpy.types.Image() as image, image_user=user), (_, int(), _):
+                case _, bpy.types.SpaceImageEditor(image=bpy.types.Image() as image, image_user=user), (_, int(), _, _):
                     return _saved_picture(image, user)
-                case _, _, (_, _, number):
+                case _, _, (_, _, number, _):
                     return Ok(number)
 
         def sourced(place: Place) -> Outcome[Option[tuple[Place, FrameSource]]]:
-            return held(place).bind(_source).map(lambda found: found.map(lambda source: (place, source)))
+            return held(place).bind(partial(_source, view=place[-1])).map(lambda found: found.map(lambda source: (place, source)))
 
         return self.place(addon, context).map(sourced).default_value(Ok(NOTHING))
 
@@ -313,15 +315,15 @@ class Frames(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def rendered(completed: CompletedRender) -> Outcome[Frame]:
             def joined(finished: ImageFile, light: ImageFile) -> Outcome[Frame]:
-                before = combined(completed.source(), completed.source_encoding).bind(linear).to_option().to_optional()
+                before = combined(completed.source(view=source.view), completed.source_encoding).bind(linear).to_option().to_optional()
                 return framed(light, addon.log.to_option(completed.codes).to_optional(), before=before, finished=None if scene_referred(config, finished.colorspace) else finished)
 
-            return completed.read().bind(lambda finished: completed.encoding.bind(partial(linear, finished)).bind(partial(joined, finished)))
+            return completed.read(view=source.view).bind(lambda finished: completed.encoding.bind(partial(linear, finished)).bind(partial(joined, finished)))
 
         def filed(file: PictureFile) -> Outcome[Frame]:
             def read(held: Multilayer) -> Outcome[ImageFile]:
                 if any(layer.name for layer in held.layers):
-                    return CompletedRender.stored(held, config, space=file.space or PyOpenColorIO.ROLE_SCENE_LINEAR).read()
+                    return CompletedRender.stored(held, config, space=file.space or PyOpenColorIO.ROLE_SCENE_LINEAR).read(view=source.view)
                 return read_file(file.path, config, colorspace=file.space)
 
             def opened(held: ImageFile) -> Outcome[Frame]:
@@ -380,8 +382,8 @@ def _in_editors[R](context: bpy.types.Context, ask: Callable[[bpy.types.Context]
     return accumulated(map(answered, editors)).map(lambda rows: dict(chain.from_iterable(row.to_list() for row in rows)))
 
 
-def _source(picture: Picture | None, /) -> Outcome[Option[FrameSource]]:
-    return Ok(NOTHING) if picture is None else FrameSource.of(picture).map(Some)
+def _source(picture: Picture | None, /, view: int = 0) -> Outcome[Option[FrameSource]]:
+    return Ok(NOTHING) if picture is None else FrameSource.of(picture, view).map(Some)
 
 
 def _saved_picture(image: bpy.types.Image, user: bpy.types.ImageUser | None = None, /) -> Outcome[PictureFile | PackedPicture | None]:

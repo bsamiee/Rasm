@@ -1,6 +1,5 @@
 """One view for each camera: its own grade and renders over the scene all of them share."""
 
-from functools import partial
 from typing import Annotated, Final
 
 import bpy
@@ -16,7 +15,7 @@ from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.panels import Panel
-from rasm.compositing.shared_effects import EffectCopy, SharedEffects
+from rasm.compositing.shared_effects import SharedEffects
 from rasm.datablocks.rna.conditions import Contains
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import BpyStruct, context_member
@@ -24,7 +23,7 @@ from rasm.datablocks.rna.writes import write
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render.delivery.deliverables import FinishedPicture
 from rasm.render.paths.templates import ScenePaths
-from rasm.render.sets.commands import camera_sets
+from rasm.render.sets.commands import camera_sets, waiting_cameras
 from rasm.render.sets.controls import RenderSet
 from rasm.render.sets.members import Members
 from rasm.review.history import HISTORY
@@ -71,14 +70,13 @@ def set_up_views(call: Call) -> Outcome[OperatorResult]:
         files = {"template": "{file}/v{version:3}/{camera}/{layer}/{pass}/{frame:4}"}
         return ScenePaths.attachment.read(addon, scene).bind(lambda held: write(held, {} if held.is_property_set("template") else files))
 
-    def made(members: Members, source: bpy.types.Scene) -> Outcome[OperatorResult]:
-        return camera_sets(members, call.context).bind(
-            lambda taken: combined(accumulated(map(named, (source, *taken))), accumulated(effects.remembered(addon, source, scene) for scene in taken if scene != source)).map(
-                lambda *_: Finished(reports=(("INFO", f"{len(taken)} cameras have a view of their own"),)) if taken else Cancelled(reason="Every camera has a view")
-            )
-        )
+    def finished(source: bpy.types.Scene, taken: tuple[bpy.types.Scene, ...]) -> OperatorResult:
+        if not taken:
+            return Cancelled(reason="Every camera has a view")
+        prepared = accumulated((*map(named, (source, *taken)), *(effects.remembered(addon, source, scene) for scene in taken if scene != source)))
+        return Finished(reports=(("INFO", f"New views: {', '.join(scene.name for scene in taken)}"),), skipped=prepared.swap().default_value(()))
 
-    return queue.sets.bound(addon).bind(lambda members: members.source(call.context).bind(partial(made, members)))
+    return queue.sets.bound(addon).bind(lambda members: combined(members.source(call.context), camera_sets(members, call.context)).map(finished))
 
 
 @Operator.of(GradeCopy, icon="COPYDOWN")
@@ -91,14 +89,13 @@ def copy_grade(call: Call[GradeCopy]) -> Outcome[OperatorResult]:
             return Ok(Cancelled(reason="There is no other unlocked view"))
         outcomes = effects.copied(call.addon, source, targets, keep_changes=call.properties.keep_changes)
         done = tuple((target.name, copy) for target, outcome in zip(targets, outcomes, strict=True) for copy in outcome.to_option().to_list())
-        return Finished.of(outcomes, reports=(("INFO", f"Copied the grade to {sum(copy.changed for _, copy in done)} views"), *(("INFO", kept(name, copy)) for name, copy in done if copy.kept)))
+        own = tuple(f"{name} keeps its own {', '.join(copy.kept)}" for name, copy in done if copy.kept)
+        if len(done) == len(targets) and not any(copy.changed for _, copy in done):
+            return Ok(Cancelled(reason=". ".join(("Every other unlocked view has this grade", *own))))
+        changed = ", ".join(name for name, copy in done if copy.changed)
+        return Finished.of(outcomes, reports=tuple(("INFO", text) for text in (*((f"Copied the grade to {changed}",) if changed else ()), *own)))
 
     return combined(queue.sets.bound(call.addon), listed(call.addon, call.context), context_member(call.context, bpy.types.Scene)).bind(copied)
-
-
-def kept(view: str, copy: EffectCopy) -> str:
-    """Names the effects a view keeps values of its own in."""
-    return f"{view} keeps its own {', '.join(copy.kept)}"
 
 
 @Operator.of(ViewStep, options=frozenset())
@@ -130,19 +127,22 @@ def rendered(addon: Addon, context: bpy.types.Context) -> Outcome[tuple[Finished
 
 def draw_setup(layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon) -> None:
     """Offers views while the scene has cameras without one."""
-    scenes = addon.log.to_option(listed(addon, context)).default_value(())
-    covered = {scene.camera.data for scene in scenes if scene.camera is not None}
-    waiting = sum(camera.users > 0 and camera not in covered for camera in bpy.data.cameras)
-    if waiting:
-        text = f"Give {waiting} More Cameras a View" if len(scenes) > 1 else f"Give {waiting + len(covered)} Cameras a View Each"
-        Button(set_up_views, text=text).draw(layout, context, addon)
+    for scenes in addon.log.to_option(queue.sets.bound(addon).bind(lambda members: members.copies(context))).to_list():
+        match waiting_cameras(scenes):
+            case ():
+                pass
+            case (camera,):
+                Button(set_up_views, text=f"Give {camera.name} a View", translate=False).draw(layout, context, addon)
+            case cameras:
+                text = f"Give {len(cameras)} More Cameras a View" if len(scenes) > 1 else f"Give {len(cameras) + (scenes[0].camera is not None)} Cameras a View Each"
+                Button(set_up_views, text=text).draw(layout, context, addon)
 
 
 def draw_state(layout: bpy.types.UILayout, _context: bpy.types.Context, view: BpyStruct, addon: Addon) -> None:
     """Marks a view by its job in the queue, or by having a finished render."""
     match view:
         case bpy.types.Scene():
-            layout.label(text="", icon=queue.batch.icon(addon, view).default_with(lambda: "IMAGE_DATA" if HISTORY[addon].latest(view).is_some() else "BLANK1"))
+            layout.label(text="", icon=queue.batch.icon(addon, view).default_with(lambda: "IMAGE_DATA" if HISTORY[addon].rendered(view) else "BLANK1"))
         case _:
             pass
 

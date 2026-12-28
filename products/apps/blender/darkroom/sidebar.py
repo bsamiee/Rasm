@@ -80,7 +80,7 @@ def picture_status(addon: Addon, context: bpy.types.Context) -> Iterable["str | 
             return (("Rendering", "TIME"),)
         case bpy.types.Scene(camera=None):
             return (("Add a camera to render", "CAMERA_DATA"),)
-        case bpy.types.Scene(render_image=None) as scene if HISTORY[addon].latest(scene).is_none():
+        case bpy.types.Scene() as scene if not HISTORY[addon].rendered(scene):
             return (("Render the scene to begin", "IMAGE_DATA"),)
         case _:
             return ()
@@ -112,17 +112,16 @@ def show_darkroom(call: Call) -> Outcome[OperatorResult]:
 @Operator.of(condition=VIEW_SPACE | WAS_VIEW, icon="IMAGE_DATA", options=frozenset())
 def toggle_render_view(call: Call) -> Outcome[OperatorResult]:
     """Switch this 3D View to the render and back."""
-    match call.context.space_data, call.context.scene:
-        case bpy.types.SpaceImageEditor(), _:
-            return arranged(call, EditorPlacement(ui_type=VIEW3D_HT_header.bl_space_type))
-        case _, bpy.types.Scene(render_image=bpy.types.Image() as result):
-            shown = EditorState(root=bpy.types.SpaceImageEditor, values={"image": result, "show_region_ui": True})
-            return arranged(call, EditorPlacement(ui_type=IMAGE_HT_header.bl_space_type, changes=(shown,)), TAB)
-        case _, bpy.types.Scene() as scene:
-            stored = HISTORY[call.addon].latest(scene).map(lambda render: HISTORY[call.addon].show(call.context, render).map(lambda _: Finished()))
-            return stored.default_value(Ok(Cancelled(reason="Render the scene first")))
-        case _:
-            return Error(Fault.of(Reason.ABSENT, call.context, member="scene"))
+
+    def shown(image: bpy.types.Image | None) -> Outcome[OperatorResult]:
+        if image is None:
+            return Ok(Cancelled(reason="Render the scene first"))
+        picture = EditorState(root=bpy.types.SpaceImageEditor, values={"image": image, "show_region_ui": True})
+        return arranged(call, EditorPlacement(ui_type=IMAGE_HT_header.bl_space_type, changes=(picture,)), TAB)
+
+    if isinstance(call.context.space_data, bpy.types.SpaceImageEditor):
+        return arranged(call, EditorPlacement(ui_type=VIEW3D_HT_header.bl_space_type))
+    return context_member(call.context, bpy.types.Scene).bind(HISTORY[call.addon].picture).bind(shown)
 
 
 @Operator.of(icon="OVERLAY")
@@ -135,7 +134,7 @@ def toggle_difference(call: Call) -> Outcome[OperatorResult]:
             case (*_, held):
                 return held.enabled().bind(lambda flags: held.enable(None if flags is None else flags ^ {Enabled.PREVIEW})).map(lambda _: Finished())
             case _:
-                return effects.place(Entry(Difference())).map(lambda _: Finished())
+                return effects.place(Entry(Difference(), enables=frozenset({Enabled.PREVIEW}))).map(lambda _: Finished())
 
     return context_member(call.context, bpy.types.Scene).bind(toggled)
 
