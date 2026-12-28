@@ -31,7 +31,7 @@
 #include "rhino/widgets/hosts/attachments.hpp"
 #include "rhino/widgets/interaction/solvers.hpp"
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -129,7 +129,7 @@ auto same_input(const Rows& prior, std::uint32_t from, const Rows& next, std::ui
         const auto snap = [&](const rhino_snap_curve& before, const rhino_snap_curve& after) {
             return before.extent == after.extent && before.flags == after.flags && before.inference == after.inference && same(prior, prior.rails[before.rail], next, next.rails[after.rail]);
         };
-        return left.flags == right.flags && left.elevator == right.elevator && key_of(left.pressure) == key_of(right.pressure) && identical(left.draw_bounds, right.draw_bounds)
+        return left.flags == right.flags && left.elevator == right.elevator && range_key(left.pressure) == range_key(right.pressure) && identical(left.draw_bounds, right.draw_bounds)
                && same_object(left.base_object.object, right.base_object.object) && identical(left.base_object.component, right.base_object.component) && same_object(left.excluded, right.excluded)
                && same_constraint(prior, left.constraint, next, right.constraint) && scalars(left.base, right.base) && scalars(left.distance, right.distance)
                && scalars(left.snap_points, right.snap_points) && scalars(left.construction_points, right.construction_points) && motions(left.motions, right.motions) && joins(left.joins, right.joins)
@@ -157,8 +157,8 @@ auto same_input(const Rows& prior, std::uint32_t from, const Rows& next, std::ui
         __builtin_verbose_trap("drawing", "input outside rhino_input_kind");
     };
     const bool same_flags = ((first.flags ^ second.flags) & ~std::to_underlying(rhino_part_flags_output)) == 0U;
-    return left.kind == right.kind && same_flags && identical(first.viewport, second.viewport) && same_group(prior, from, next, to) && key_of(first.step) == key_of(second.step)
-           && key_of(first.scroll) == key_of(second.scroll) && first.click.count == second.click.count && first.secondary.count == second.secondary.count && compatible();
+    return left.kind == right.kind && same_flags && identical(first.viewport, second.viewport) && same_group(prior, from, next, to) && range_key(first.step) == range_key(second.step)
+           && range_key(first.scroll) == range_key(second.scroll) && first.click.count == second.click.count && first.secondary.count == second.secondary.count && compatible();
 }
 
 }
@@ -283,8 +283,8 @@ auto notify_redefinition(List& list, Clock::time_point now, bool observed = fals
         const auto state = lock_scene(list.state);
         const auto current = [&] { return state && list.current(generation) && list.registration.active() && state->lists.find(list.handle); };
         const bool observing = observed || magic_enum::enum_flags_test(list.rows->presence, rhino_presence_flags_observe);
-        const auto retire = [&](rhino_display_event_kind kind, std::optional<std::uint32_t>& part, unsigned int& serial) -> std::optional<interaction::Event> {
-            const auto review = [&] -> std::optional<interaction::Event> {
+        const auto retire = [&](rhino_display_event_kind kind, std::optional<std::uint32_t>& part, unsigned int& serial) -> std::optional<Event> {
+            const auto review = [&] -> std::optional<Event> {
                 const auto view = values::borrowed<const CRhinoViewport>(CRhinoViewport::FromRuntimeSerialNumber(serial));
                 const auto last = std::ranges::find(list.evaluations, serial, &Evaluation::viewport);
                 const auto eligible = [&] {
@@ -299,13 +299,13 @@ auto notify_redefinition(List& list, Clock::time_point now, bool observed = fals
                            && magic_enum::enum_flags_test(presentation(list, *view).flags, rhino_display_presentation_flags_live)
                            && (row.shown.program.count == 0U ? row.shown.constant > 0.0 : shown());
                 };
-                const auto release = [&] -> std::optional<interaction::Event> {
+                const auto release = [&] -> std::optional<Event> {
                     part.reset();
                     serial = 0U;
                     list.measurements.clear();
                     return !observing                       ? std::nullopt
-                           : last == list.evaluations.end() ? std::optional{interaction::Event::in(kind, view)}
-                                                            : std::optional{interaction::Event{.object = {.document = last->view.document, .id = {}}, .kind = kind, .viewport = last->view.id}};
+                           : last == list.evaluations.end() ? std::optional{Event::in(kind, view)}
+                                                            : std::optional{Event{.object = {.document = last->view.document, .id = {}}, .kind = kind, .viewport = last->view.id}};
                 };
                 return part && view && values::contain(false, eligible) ? std::nullopt : release();
             };
@@ -314,11 +314,11 @@ auto notify_redefinition(List& list, Clock::time_point now, bool observed = fals
         auto& interaction = list.interaction;
         const auto hover = retire(rhino_display_event_kind_hovered, interaction.hovered, interaction.hover_viewport);
         const auto focus = retire(rhino_display_event_kind_focused, interaction.focused, interaction.focus_viewport);
-        const auto due = [&](const std::optional<interaction::Event>& event [[clang::lifetimebound]], const std::optional<std::uint32_t>& part) {
-            return event && !part && current() ? std::optional<const interaction::Event&>{*event} : std::nullopt;
+        const auto due = [&](const std::optional<Event>& event [[clang::lifetimebound]], const std::optional<std::uint32_t>& part) {
+            return event && !part && current() ? std::optional<const Event&>{*event} : std::nullopt;
         };
         const auto standing = [&] { return values::require(current(), values::Rhino_error::mismatched); };
-        const auto notify = [&list](const interaction::Event& event) { interaction::notify(list, event); };
+        const auto notify = [&list](const Event& event) { widgets::notify(list, event); };
         return standing()
             .transform([&] {
                 notify({.kind = rhino_display_event_kind_adopted, .definition = generation});
@@ -602,7 +602,7 @@ auto add_list(Scene& state, const rhino_display_list& spec, rhino_display_callba
             define(*made, std::move(rows), now);
             return made;
         };
-        return hosts::enable_conduit(state)
+        return enable_conduit(state)
             .and_then([&] { return values::require(state.open(), values::Rhino_error::missing); })
             .and_then([&] { return state.lists.add(make); })
             .transform([&](rhino_handle added) {

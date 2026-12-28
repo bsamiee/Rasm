@@ -289,13 +289,11 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
                     + (tree.Pass.Hovered == pass.Hovered ? [] : Seq(tree.Pass.Hovered, pass.Hovered).Somes())).Bind(static path => path.Inits)),
             });
 
-    private Option<(float Darkest, float Lightest)> Beneath(PaneFrame frame) {
+    private Option<LuminanceRange> Beneath(PaneFrame frame) {
         Option<SKRect> window = Stage.Detached(frame.Region);
-        Seq<(float Darkest, float Lightest)> under = Stage.Regions
+        return LuminanceRange.Covering(Stage.Regions
             .Filter(region => region.Window == window && region.Frame.IntersectsWith(frame.Frame))
-            .Choose(region => region.Beneath.Bind(field => field.Over(frame.Frame))).Strict();
-        return under.Head.Map(first => under.Tail.Fold(first, static (held, next) =>
-            (float.Min(held.Darkest, next.Darkest), float.Max(held.Lightest, next.Lightest))));
+            .Choose(region => region.Beneath.Bind(field => field.Over(frame.Frame))).Strict());
     }
 
     private static (PaneFrame Frame, PaneContent Content) Keyed(PaneFrame frame, PaneContent content)

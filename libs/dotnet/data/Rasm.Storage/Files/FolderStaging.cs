@@ -13,7 +13,7 @@ internal sealed class StageLock(FilePath path, FileStream stream, bool unlink) :
     private int _disposed;
 
     internal static IO<StageLock> TryAcquire(FilePath path, bool unlinkOnDispose)
-        => FilePublication.OffUi(FilePublication.Answered(path, IO.lift(() => new FileStream(path, new FileStreamOptions {
+        => NativeFiles.OffUi(NativeFiles.Answered(path, IO.lift(() => new FileStream(path, new FileStreamOptions {
             Mode = FileMode.OpenOrCreate,
             Access = FileAccess.ReadWrite,
             Share = FileShare.None,
@@ -35,8 +35,8 @@ internal sealed class StageLock(FilePath path, FileStream stream, bool unlink) :
             return;
 
         using FileStream owned = stream;
-        if (unlink && FilePublication.HandleIdentity(stream.SafeFileHandle, path).IfFail(None) is { IsSome: true } identity
-            && FilePublication.PathIdentity(path).IfFail(None) == identity) {
+        if (unlink && NativeFiles.Identity(stream.SafeFileHandle, path).IfFail(None) is { IsSome: true } identity
+            && NativeFiles.Identity(path, follow: false).IfFail(None) == identity) {
             try {
                 File.Delete(path);
             } catch (DirectoryNotFoundException) {
@@ -60,7 +60,7 @@ internal sealed partial class FolderInterpreter {
 
         internal Fin<FilePath> PathOf(StageEntry entry) => FolderAddress.Parts(entry.RelativeName).Bind(Folder.File);
 
-        internal FilePath Ledger(string relative) => FilePath.From(Path.Join(Folder.To(), FilePublication.Temporary.To(), relative)).ThrowIfFail();
+        internal FilePath Ledger(string relative) => FilePath.From(Path.Join(Folder.To(), FileStage.Temporary.To(), relative)).ThrowIfFail();
     }
 
     private sealed class FolderStaging(FolderInterpreter owner) : StageBackend {
@@ -76,7 +76,7 @@ internal sealed partial class FolderInterpreter {
         protected override IO<T> Gate<T>(Guid stageId, string prefix, StageGate mode, IO<T> body)
             => from stage in IO.lift(owner.Stage(stageId, prefix))
                from confined in IO.lift(() => Confined(stage))
-               from result in FilePublication.Answered(stage.Folder, Serialized(stage.Lock.To(), mode switch {
+               from result in NativeFiles.Answered(stage.Folder, Serialized(stage.Lock.To(), mode switch {
                    StageGate.Acquire => iff(IO.lift(() => owner._stages.ContainsKey(stage.Lock)), body, Acquire(stage, body)).As(),
                    StageGate.Hold => owner.Held(stage, body),
                    StageGate.Release => owner.Held(stage, body).Ensuring(result => Released(owner.Unlocked(stage) >> Vacated(owner._address, stage.Lock.Folder), result)),
@@ -89,7 +89,7 @@ internal sealed partial class FolderInterpreter {
 
         private IO<T> Acquire<T>(StageFiles stage, IO<T> body)
             => from scope in IO.env
-               from created in FilePublication.OffUi(IO.lift(() => Directory.CreateDirectory(stage.Folder)))
+               from created in NativeFiles.OffUi(IO.lift(() => Directory.CreateDirectory(stage.Folder)))
                from result in (
                    from gate in stage.Acquire
                    from tracked in IO.lift(() => owner._stages.AddOrUpdate(stage.Lock, gate))
@@ -153,7 +153,7 @@ internal sealed partial class FolderInterpreter {
                from saved in FilePublication.Write(
                    manifest.State is StageState.Published ? stage.Complete : stage.Manifest,
                    manifest, StageManifest.Codec, manifest.State is StageState.Prepared ? FileWriteMode.CreateNew : FileWriteMode.Overwrite, owner._address.Durability)
-               from touched in manifest.State is StageState.Published ? unitIO : FilePublication.OffUi(IO.lift(() =>
+               from touched in manifest.State is StageState.Published ? unitIO : NativeFiles.OffUi(IO.lift(() =>
                    Directory.SetLastWriteTimeUtc(stage.Folder, File.GetLastWriteTimeUtc(stage.Manifest))))
                select (StageRecord)Active(stage, manifest);
 
@@ -190,7 +190,7 @@ internal sealed partial class FolderInterpreter {
             => from stage in IO.lift(owner.Stage(stageId, prefix))
                from staged in IO.lift(entries.Traverse(entry => stage.PathOf(entry).Map(path => (Entry: entry, Path: path))).As())
                from receipts in staged.MapM(row => Sealed(row.Entry, row.Path, digest))
-               from flushed in FilePublication.Flushed(staged.Map(static row => row.Path.Folder), owner._address.Durability)
+               from flushed in owner._address.Durability.Flush(staged.Map(static row => row.Path.Folder))
                select receipts;
 
         private IO<FileReceipt> Sealed(StageEntry entry, FilePath path, DigestKind digest)
@@ -202,7 +202,7 @@ internal sealed partial class FolderInterpreter {
             from metadata in sidecar.Traverse(held => held.Match(
                 stream, RandomAccess.GetLength(stream.SafeFileHandle), File.GetLastWriteTimeUtc(stream.SafeFileHandle).Ticks, before)).As()
             from hashed in HashedStream(stream, digest)
-            from flushed in FilePublication.FlushHandle(stream.SafeFileHandle, path, owner._address.Durability)
+            from flushed in owner._address.Durability.Flush(stream.SafeFileHandle, path)
             from after in FilePublication.Identity(path, follow: false)
             from stable in IO.lift(Fault.Unless(
                 before == after && RandomAccess.GetLength(stream.SafeFileHandle) == hashed.ByteCount,
@@ -237,7 +237,7 @@ internal sealed partial class FolderInterpreter {
                    from prior in Owns(receipt, destination)
                    from landed in prior ? owner.Landed(receipt, destination) : IO.pure(value: false)
                    from published in landed
-                       ? FilePublication.AfterClaim(FilePublication.Flushed(Seq(staged.Folder, destination.Folder), owner._address.Durability).Bind(_ => remember), receipt)
+                       ? FilePublication.AfterClaim(owner._address.Durability.Flush(Seq(staged.Folder, destination.Folder)).Bind(_ => remember), receipt)
                        : Claim(staged, destination)
                    select receipt;
 
@@ -256,10 +256,10 @@ internal sealed partial class FolderInterpreter {
                from current in owner.Pinned(path, held => StageManifest.Codec.Read(held.Stream).Map(value => value == payload ? Some(held.Entry.Revision) : None)
                    | @catch(StorageReason.Corrupt.IsCauseOf, static _ => IO.pure(Option<Revision>.None))).Map(static found => found.Flatten())
                from revision in current.Match(
-                   Some: held => FilePublication.AfterClaim(FilePublication.Flushed(path.Folder, owner._address.Durability), (pointer.Key, Revision: held)).Map(_ => held),
+                   Some: held => FilePublication.AfterClaim(owner._address.Durability.Flush(path.Folder), (pointer.Key, Revision: held)).Map(_ => held),
                    None: () =>
                        from bytes in IO.lift(StageManifest.Codec.Encode(payload))
-                       from outcome in owner.Digested(path.Folder, DigestKind.Xxh128, FilePublication.Writing(bytes.Bytes),
+                       from outcome in owner.Digested(path.Folder, DigestKind.Xxh128, BlobSource.Writing(bytes.Bytes),
                            staged => owner.Placed(staged, path, owner.Probed(Seq(path)), when, None, new BlobHeaders(ContentType: MediaTypeNames.Application.Json),
                                key: pointer.Key, durable: true))
                        select outcome.Revision)
@@ -274,33 +274,33 @@ internal sealed partial class FolderInterpreter {
                         ? receipt.VerifyBytes(stream)
                         : IO.pure(value: false)
                     select verified).Bracket())
-                | @catch(FilePublication.Missing, static _ => IO.pure(value: false));
+                | @catch(NativeFiles.Missing, static _ => IO.pure(value: false));
 
         // --- [CLEANUP]
 
         protected override IO<Unit> Cleanup(Guid stageId, string prefix)
             => from stage in IO.lift(owner.Stage(stageId, prefix))
-               from removed in FilePublication.RemoveScratchDir(stage.Folder)
-               from deleted in FilePublication.OffUi(IO.lift(() => File.Delete(stage.Manifest)) | @catch(FilePublication.Missing, static _ => IO.pure(unit)))
+               from removed in FileStage.Removed(stage.Folder)
+               from deleted in NativeFiles.OffUi(IO.lift(() => File.Delete(stage.Manifest)) | @catch(NativeFiles.Missing, static _ => IO.pure(unit)))
                from forgotten in owner.Forgotten(stage)
-               from flushed in FilePublication.Flushed(stage.Manifest.Folder, owner._address.Durability)
+               from flushed in owner._address.Durability.Flush(stage.Manifest.Folder)
                select unit;
 
         protected override IO<Seq<Guid>> DiscoverStale(string prefix, Option<Instant> cutoff)
             => from folder in IO.lift(owner._address.Staged<FolderPath>(prefix))
                from confined in IO.lift(() => owner._address.Confined(folder))
-               from candidates in FilePublication.OffUi(FilePublication.Answered(folder, IO.lift(() => toSeq(Directory.EnumerateFileSystemEntries(folder))
+               from candidates in NativeFiles.OffUi(NativeFiles.Answered(folder, IO.lift(() => toSeq(Directory.EnumerateFileSystemEntries(folder))
                        .Choose(static entry => !string.Equals(Path.GetExtension(entry), FolderAddress.Complete, StringComparison.Ordinal)
                            && Guid.TryParseExact(Path.GetFileNameWithoutExtension(entry), "N", out Guid id) ? Some(id) : None)
                        .Distinct()
                        .Strict())
-                   | @catch(FilePublication.Missing, static _ => IO.pure(Seq<Guid>()))))
+                   | @catch(NativeFiles.Missing, static _ => IO.pure(Seq<Guid>()))))
                select candidates;
 
         protected override IO<Option<StageManifest>> Recovering(Guid stageId, string prefix, Option<Instant> cutoff, IO<Option<StageManifest>> body)
             => from stage in IO.lift(owner.Stage(stageId, prefix))
                from confined in IO.lift(() => Confined(stage))
-               from recovered in FilePublication.Answered(stage.Folder, Serialized(stage.Lock.To(),
+               from recovered in NativeFiles.Answered(stage.Folder, Serialized(stage.Lock.To(),
                    IO.lift(() => !owner._stages.ContainsKey(stage.Lock) && stage.Exists && Stale(stage, cutoff))
                        .Bind(ready => ready ? Recover(stage, cutoff, body) : IO.pure(Option<StageManifest>.None))
                        .Ensuring(Vacated(owner._address, stage.Lock.Folder))))
@@ -308,7 +308,7 @@ internal sealed partial class FolderInterpreter {
 
         private static IO<Option<StageManifest>> Recover(StageFiles stage, Option<Instant> cutoff, IO<Option<StageManifest>> body)
             => (use(stage.Acquire).Map(Some)
-                | @catch(static error => FilePublication.Missing(error) || StorageReason.Contended.IsCauseOf(error), static _ => IO.pure(Option<StageLock>.None)))
+                | @catch(static error => NativeFiles.Missing(error) || StorageReason.Contended.IsCauseOf(error), static _ => IO.pure(Option<StageLock>.None)))
                 .Bind(lease => IO.lift(() => lease.IsSome && (!stage.HasContent || Stale(stage, cutoff)))
                     .Bind(ready => ready ? body : IO.pure(Option<StageManifest>.None)))
                 .Bracket();
@@ -327,17 +327,17 @@ internal sealed partial class FolderInterpreter {
     private IO<Unit> Forgotten(StageFiles stage)
         => _address.Owner switch {
             FolderOwner.Store => unitIO,
-            FolderOwner.Caller => FilePublication.OffUi(IO.lift(() => File.Delete(stage.Complete)) | @catch(FilePublication.Missing, static _ => IO.pure(unit))),
+            FolderOwner.Caller => NativeFiles.OffUi(IO.lift(() => File.Delete(stage.Complete)) | @catch(NativeFiles.Missing, static _ => IO.pure(unit))),
         };
 
     private IO<T> Held<T>(StageFiles stage, IO<T> body)
         => iff(IO.lift(() => _stages.ContainsKey(stage.Lock)),
             body,
-            FilePublication.OffUi(IO.lift(() => Directory.CreateDirectory(stage.Lock.Folder))).Bind(_ => stage.Acquire)
+            NativeFiles.OffUi(IO.lift(() => Directory.CreateDirectory(stage.Lock.Folder))).Bind(_ => stage.Acquire)
                 .Using(_ => body, static (held, result) => Released(IO.lift(held.Dispose), result))).As();
 
     private IO<Unit> Unlocked(StageFiles stage)
-        => FilePublication.OffUi(
+        => NativeFiles.OffUi(
             from held in IO.lift(() => _stages.Find(stage.Lock))
             from removed in IO.lift(() => _stages.Remove(stage.Lock))
             from disposed in held.Traverse(gate => IO.lift(gate.Dispose)).As()

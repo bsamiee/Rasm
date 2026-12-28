@@ -49,21 +49,13 @@ struct Pick_filters;
 
 }
 
-namespace rhino::widgets::interaction {
+namespace rhino::widgets {
 
 struct Authority;
-
-}
-
-namespace rhino::widgets::hosts {
 
 struct Widgets;
 struct Grips;
 struct Overlays;
-
-}
-
-namespace rhino::widgets::drawing {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -344,7 +336,7 @@ struct List : values::Protected_region::Retire_node, List_snapshot {
     std::vector<Departure> departures{};
     std::shared_ptr<const Rows> pending{};
     std::weak_ptr<Active_edit> editing{};
-    std::flat_map<std::uint64_t, std::weak_ptr<interaction::Authority>> captures{};
+    std::flat_map<std::uint64_t, std::weak_ptr<Authority>> captures{};
     std::uint64_t next_hold{};
     rhino_handle handle{};
     Clock::time_point sampled_at{};
@@ -443,10 +435,6 @@ struct List_access {
     auto draw(CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) const -> void;
 };
 
-}
-
-namespace rhino::widgets {
-
 struct State {
     static constexpr std::uint32_t pool_count{3U};
 
@@ -455,16 +443,12 @@ struct State {
 
     auto release(rhino_handle handle) const -> std::expected<void, values::Rhino_error>;
 
-    std::shared_ptr<hosts::Widgets> widgets;
-    std::shared_ptr<hosts::Grips> grips;
-    std::shared_ptr<drawing::Scene> scene;
-    std::shared_ptr<hosts::Overlays> overlays;
+    std::shared_ptr<Widgets> widgets;
+    std::shared_ptr<Grips> grips;
+    std::shared_ptr<Scene> scene;
+    std::shared_ptr<Overlays> overlays;
     std::unique_ptr<viewport::Pick_filters> filters;
 };
-
-}
-
-namespace rhino::widgets::drawing {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -743,13 +727,15 @@ auto ease(List& list, std::uint32_t first, std::span<const double> values, const
 
 auto track(List& list, std::uint32_t component, double current, double requested) noexcept -> void;
 
-auto hold(List& list) noexcept -> void;
+auto freeze(List& list) noexcept -> void;
 
-auto hold(List& list, std::span<const std::uint32_t> components) noexcept -> void;
+auto freeze(List& list, std::span<const std::uint32_t> components) noexcept -> void;
 
 auto base_of(const List& list, const Evaluation& evaluation) -> Drag_base;
 
 auto restore(List& list) noexcept -> void;
+
+auto restore(List& list, std::span<const std::uint32_t> components) noexcept -> void;
 
 auto enter(List& list, const Interaction& next, Clock::time_point now) -> void;
 

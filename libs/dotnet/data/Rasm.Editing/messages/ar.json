@@ -1,1 +1,11 @@
-{ "Extent.Between": "من \u2068{low}\u2069 إلى \u2068{high}\u2069", "Extent.Above": "\u2068{low}\u2069 أو أكثر", "Extent.Below": "\u2068{high}\u2069 أو أقل" }
+{
+    "Extent.Between": "من \u2068{low}\u2069 إلى \u2068{high}\u2069",
+    "Extent.Above": "\u2068{low}\u2069 أو أكثر",
+    "Extent.Below": "\u2068{high}\u2069 أو أقل",
+    "Value.Yes": "نعم",
+    "Value.No": "لا",
+    "Difference.Changed": "\u2068{name}\u2069 من \u2068{from}\u2069 إلى \u2068{to}\u2069",
+    "Difference.Added": "أُضيف \u2068{name}\u2069",
+    "Difference.Removed": "أُزيل \u2068{name}\u2069",
+    "Difference.Varied": "تغيّر \u2068{name}\u2069"
+}

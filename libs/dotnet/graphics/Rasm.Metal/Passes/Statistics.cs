@@ -18,6 +18,7 @@ using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
 using Rasm.Metal.Textures;
 using Rasm.Skia.Layout;
+using Rasm.Skia.Styling;
 using Rasm.Traversals;
 
 namespace Rasm.Metal.Passes;
@@ -441,7 +442,7 @@ internal static class Statistics {
                 new MeasuredValue.ChromaticProfile(total.X / total.W, profile.Bands.Map((_, index) => Centered(texels.Span[0, index + 1]).AsVector3()).Strict())),
             Measurement.Tones tones => texels.TryGetMemory(out ReadOnlyMemory<Vector4> pixels)
                 ? new MeasuredValue.Tones(new ToneField.Grid(default, tones.Grid.Width, tones.Grid.Height,
-                    Enumerable.Range(0, pixels.Length).Select(index => (pixels.Span[index].X, pixels.Span[index].Y)).ToArray()))
+                    Enumerable.Range(0, pixels.Length).Select(index => pixels.Span[index]).Select(static cell => cell.W > 0f ? LuminanceRange.Of(cell.X, cell.Y) : None).ToArray()))
                 : Fault.Of(ImagingReason.Unsupported, tones.Grid),
             Measurement.Comparison comparison => PixelExtent.Validated(texels.Width, texels.Height - 1).Bind(extent =>
                 Counted(texels.Span[extent.Height, 0], comparison).Map(MeasuredValue (totals) =>

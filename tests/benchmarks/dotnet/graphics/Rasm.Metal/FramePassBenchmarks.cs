@@ -8,6 +8,7 @@ using Rasm.Graphics.Benchmarks;
 using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Frames;
+using Rasm.Metal.Pictures;
 using Rasm.Metal.Textures;
 
 namespace Rasm.Metal.Benchmarks;
@@ -58,9 +59,9 @@ public abstract class FramePassBenchmarks {
             IMTLDevice device = MTLDevice.SystemDefault ?? throw new PlatformNotSupportedException(nameof(MTLDevice.SystemDefault));
             MetalRenderer renderer = use(MetalRenderer.For(device)).Run(scope);
             _renderer = renderer;
-            IMTLTexture Upload(PixelFrame frame) => use(IO.lift(() => renderer.Textures.Uploaded(frame))).Run(scope);
+            IMTLTexture Upload(PixelFrame frame) => use(IO.lift(() => renderer.Textures.Leased(frame))).Run(scope).Texture;
             IMTLTexture AllocateTarget()
-                => use(IO.lift(() => TexturePool.WithImage(Output, 4, MTLStorageMode.Shared, renderer.Textures.Allocated))).Run(scope);
+                => use(IO.lift(() => renderer.Textures.Leased(Output, 4, TargetKind.Written, MTLStorageMode.Shared))).Run(scope).Texture;
 
             FrameTextures PreparedSource(uint seed) {
                 FramePixels source = Source(seed);

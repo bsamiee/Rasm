@@ -71,21 +71,21 @@ public sealed record Theme(ColorScheme ColorScheme, Metrics Metrics, TypeScale T
 
     private static bool FiniteColor(Unicolour color) => double.IsFinite(color.RelativeLuminance);
 
-    internal HashMap<Ink, Unicolour> InksOver(Unicolour seed, Unicolour ground, (double Darkest, double Lightest) beneath, (double Strong, double Soft, double Mark) floors) {
+    internal HashMap<Ink, Unicolour> InksOver(Unicolour seed, Unicolour ground, LuminanceRange beneath, (double Strong, double Soft, double Mark) floors) {
         Unicolour strong = PaneColors.Adjusted(seed.WithAlpha(1d), beneath, floors.Strong, ColorScheme.Gamut).Shade;
         return [(Ink.Strong, strong), (Ink.Soft, Floored(floors.Soft)), (Ink.Mark, Floored(floors.Mark)), (Ink.Faint, strong.WithAlpha((float)ColorScheme.Faint))];
 
         Unicolour Floored(double floor)
-            => PaneColors.Contrast(strong.RelativeLuminance, beneath) > floor && PaneColors.Contrast(ground.RelativeLuminance, beneath) < floor
-                ? PaneColors.Passing(share => PaneColors.Contrast(Mixed(share).RelativeLuminance, beneath) - floor, 1d, 0d).Map(Mixed).IfNone(strong)
+            => beneath.Contrast(strong.RelativeLuminance) > floor && beneath.Contrast(ground.RelativeLuminance) < floor
+                ? PaneColors.Passing(share => beneath.Contrast(Mixed(share).RelativeLuminance) - floor, 1d, 0d).Map(Mixed).IfNone(strong)
                 : PaneColors.Adjusted(strong, beneath, floor, ColorScheme.Gamut).Shade;
 
         Unicolour Mixed(double share) => strong.Mix(ground, ColourSpace.Oklab, share, premultiplyAlpha: false).MapToRgbGamut();
     }
 
-    internal (double Resting, double Hover, double Press) FillsOver(Unicolour ink, Unicolour ground, (double Darkest, double Lightest) beneath, double floor) {
+    internal (double Resting, double Hover, double Press) FillsOver(Unicolour ink, Unicolour ground, LuminanceRange beneath, double floor) {
         double luminance = ink.RelativeLuminance;
-        double contrast = PaneColors.Contrast(luminance, beneath);
+        double contrast = beneath.Contrast(luminance);
         double limit = contrast >= floor && floor > 1d ? (contrast - floor) / ((contrast - 1d) * (luminance > beneath.Lightest ? floor : 1d)) : 1d;
         return (Filled(ColorScheme.Fills.Resting), Filled(ColorScheme.Fills.Hover), Filled(ColorScheme.Fills.Press));
 

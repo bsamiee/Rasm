@@ -53,11 +53,13 @@ public static class Groups {
     // --- [TEXT]
 
     public static IO<HashMap<EqStringOrdinalIgnoreCase, string, string>> ReadText(RhinoDoc doc, ComponentRef<Group> address)
-        => Find(doc, address).Map(static group => {
-            System.Collections.Specialized.NameValueCollection entries = group.GetUserStrings();
-            return toHashMap<EqStringOrdinalIgnoreCase, string, string>(
-                Conversions.Rows(entries.AllKeys).Choose(key => Optional(entries[key]).Map(value => (key, value))));
-        }).OnMainThread;
+        => Find(doc, address).Map(Texts).OnMainThread;
+
+    private static HashMap<EqStringOrdinalIgnoreCase, string, string> Texts(Group group) {
+        System.Collections.Specialized.NameValueCollection entries = group.GetUserStrings();
+        return toHashMap<EqStringOrdinalIgnoreCase, string, string>(
+            Conversions.Rows(entries.AllKeys).Choose(key => Optional(entries[key]).Map(value => (key, value))));
+    }
 
     public static IO<Unit> WriteText(RhinoDoc doc, ComponentRef<Group> address, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
         => Commits.Write(doc,
@@ -103,13 +105,22 @@ public static class Groups {
     public static IO<HashMap<int, int>> RemapObjects(RhinoDoc doc, ObjectTarget targets)
         => Commits.Write(doc,
             from found in targets.In(doc)
-            from kept in EditTransaction.Keep(doc, found.Map(static item => item.Id))
-            from remapped in EditTransaction.Created(
-                IO.lift(Fin<HashMap<int, int>> () => doc.Groups.RemapObjects(found, out System.Collections.Generic.Dictionary<int, int> map) >= 0
-                    ? toHashMap(map.Select(static entry => (entry.Key, entry.Value)))
-                    : Fault.Of(RhinoReason.Declined, targets)),
-                map => Dropped(doc, toSeq(map.Values)))
+            let members = found.Filter(static item => item.GroupCount > 0).Map(static item => item.Id).Strict()
+            from remapped in found.Bind(Indices).Distinct().Strict().FoldM(HashMap<int, int>(),
+                (held, source) => Copied(doc, source).Map(index => held.Add(source, index)))
+            from moved in ObjectEdits.Attributes(doc, new ObjectTarget.Ids(members),
+                item => [AttributeSteps.Groups(Indices(item).Map(source => remapped[source]))], Some(ObjectModes.Ignored))
             select remapped);
+
+    private static Seq<int> Indices(RhinoObject item) => Conversions.Rows(item.GetGroupList());
+
+    private static IO<int> Copied(RhinoDoc doc, int source)
+        => from original in TryFind(doc, source)
+           from index in EditTransaction.Created(
+               IO.lift(() => Conversions.Present(doc.Groups.Add()).ToFin(Fault.Of(RhinoReason.Declined, source))), added => Dropped(doc, [added]))
+           from copy in Find(doc, index)
+           from written in Texts(copy, original.ToSeq().Bind(static group => Texts(group).ToSeq()).Map(static entry => (entry.Key, Some(entry.Value))))
+           select index;
 
     public static IO<int> Act(RhinoDoc doc, ComponentRef<Group> address, GroupAct act)
         => Find(doc, address).Bind(group => EditTransaction.Keep(doc, Members(doc.Groups, group)) >> IO.lift(() => act.Run(doc.Groups, group.Index))).OnMainThread;

@@ -178,7 +178,7 @@ internal sealed class CommandScope {
 
     internal IO<MPSImage> Produced(Node node, TensorImage shape, Func<MPSImage, IO<Unit>> encode)
         => node.Key.Match(
-            Some: key => IO.lift(() => Renderer.Textures.Persistent(shape.Extent, shape.Channels, node.Work.Target).Map(texture => Stream.Resources.Made(key, texture, node.Ancestors, node.Stamps))).Bind(Wrap),
+            Some: key => IO.lift(() => Renderer.Textures.Leased(shape.Extent, shape.Channels, node.Work.Target).Map(texture => Stream.Resources.Made(key, texture, node.Ancestors, node.Stamps))).Bind(Wrap),
             None: () => node.Readers > 0
                 ? Temporary(shape.Extent, node.Readers, shape.Channels).Map<MPSImage>(static image => image)
                 : IO.lift(() => Stream.Resources.Texture(shape.Extent, shape.Channels, node.Work.Target)).Bind(Wrap))
@@ -229,28 +229,28 @@ internal sealed class CommandScope {
         => IO.lift(_frame.Bind(textures => textures.Bound(work)).ToFin(Fault.Of(MetalReason.Missing,
             work.Role.Match<object>(Some: static role => role, None: static () => nameof(Picture.Frame))))).Bind(found => Wrap(found.Texture));
 
-    private IO<IMTLTexture> Content(TextureKey key, IO<IMTLTexture> made)
+    private IO<IMTLTexture> Content(TextureKey key, IO<TextureLease> made)
         => IO.lift(() => Stream.Resources.Found(key)).Bind(found => found.Match(Some: static texture => IO.pure(texture), None: () => made.Map(texture =>
             Stream.Resources.Made(key, texture))));
 
     private IO<IMTLTexture> Uploaded(Node node, ImageSource source)
         => Content(node.Key.IfNone(TextureKey.Pass(node.Digest)), source switch {
-            ImageSource.Frame held => IO.lift(() => Renderer.Textures.Uploaded(held.Data)),
-            ImageSource.File file => ImageDecoding.Read(file.Path, file.Layer).Bind(decoded => IO.lift(Renderer.Textures.Uploaded(decoded.As(file.Content
+            ImageSource.Frame held => IO.lift(() => Renderer.Textures.Leased(held.Data)),
+            ImageSource.File file => ImageDecoding.Read(file.Path, file.Layer).Bind(decoded => IO.lift(() => Renderer.Textures.Leased(decoded.As(file.Content
                 .IfNone(decoded.Content))))),
         });
 
-    internal IO<MPSImage> Table(PixelTable table) => Table(table, TexturePool.Digest(table), Renderer.Textures.Uploaded);
+    internal IO<MPSImage> Table(PixelTable table) => Table(table, TextureCache.Digest(table), Renderer.Textures.Leased);
 
-    private IO<MPSImage> Table<T>(T table, UInt128 digest, Func<T, Fin<IMTLTexture>> uploaded) => Content(new TextureKey(typeof(T), digest), IO.lift(() => uploaded(table))).Bind(Wrap);
+    private IO<MPSImage> Table<T>(T table, UInt128 digest, Func<T, Fin<TextureLease>> uploaded) => Content(new TextureKey(typeof(T), digest), IO.lift(() => uploaded(table))).Bind(Wrap);
 
     private IO<MPSImage> Handle(TextureBinding source)
         => source switch {
             Picture pass => Image(pass),
             MPSImage image => IO.pure(image),
             Fin<PixelTable> table => IO.lift(table).Bind(Table),
-            Lut3D lattice => Table(lattice, TexturePool.Digest(lattice), Renderer.Textures.Uploaded),
-            Lut1D curve => Table(curve, TexturePool.Digest(curve), Renderer.Textures.Uploaded),
+            Lut3D lattice => Table(lattice, TextureCache.Digest(lattice), Renderer.Textures.Leased),
+            Lut1D curve => Table(curve, TextureCache.Digest(curve), Renderer.Textures.Leased),
         };
 
     // --- [ENCODING]

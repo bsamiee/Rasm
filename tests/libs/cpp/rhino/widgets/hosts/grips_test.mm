@@ -8,7 +8,7 @@
 
 TEST_CASE("Replacing a grip registration revokes the old token", "[unit][rhino][grips][host]") {
     ON::Begin();
-    rhino::widgets::hosts::Grips state{ON_CreateId()};
+    rhino::widgets::Grips state{ON_CreateId()};
     const CRhinoObjectGrips grips{CRhinoGripObject::custom_grip};
     const auto first = state.allocate_token();
     const auto second = state.allocate_token();
@@ -26,7 +26,7 @@ TEST_CASE_METHOD(test::Headless_document, "A registered grip enabler remains usa
     REQUIRE(ready());
     const auto id = ON_CreateId();
     const auto registered = [&id] {
-        const rhino::widgets::hosts::Grips state{id};
+        const rhino::widgets::Grips state{id};
         return rhino::values::borrowed(RhinoApp().FindGripsEnabler(id));
     }();
     REQUIRE(registered.has_value());
@@ -41,7 +41,7 @@ TEST_CASE_METHOD(test::Headless_document, "A registered grip enabler remains usa
     };
     exercise(*registered);
 
-    const rhino::widgets::hosts::Grips reopened{id};
+    const rhino::widgets::Grips reopened{id};
     const auto* const reopened_enabler = RhinoApp().FindGripsEnabler(id);
     REQUIRE(reopened_enabler == &*registered);
     exercise(*reopened_enabler);

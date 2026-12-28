@@ -17,7 +17,7 @@
 #include "rhino/widgets/lists.h"
 #include "shaders.hpp"
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -44,7 +44,7 @@ auto clipped_field(std::span<const ON_2dPoint> outline, const ON_Xform& model, c
 
 }
 
-auto draw_effect(Scene& state, const Reader& reader, const rhino_field& field, const Look& look, Occlusion occlusion, const View& view, CRhinoDisplayPipeline& pipeline) -> bool {
+auto draw_effect(Scene& state, const Reader& reader, const rhino_field& field, const Resolved_style& look, Occlusion occlusion, const View& view, CRhinoDisplayPipeline& pipeline) -> bool {
     const ON_Plane plane = *values::plane_of(field.plane);
     const ON_Xform model = pipeline.ModelTransform();
     const std::array outline{ON_2dPoint{field.left, field.bottom}, ON_2dPoint{field.right, field.bottom}, ON_2dPoint{field.right, field.top}, ON_2dPoint{field.left, field.top}};
@@ -98,7 +98,7 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_field& field, c
     return footprint.size() < 3U || draw();
 }
 
-auto draw_effect(Scene& state, const Reader& reader, const rhino_burst& burst, const ON_3dPoint& at, const Look& look, const View&, CRhinoDisplayPipeline& pipeline) -> bool {
+auto draw_effect(Scene& state, const Reader& reader, const rhino_burst& burst, const ON_3dPoint& at, const Resolved_style& look, const View&, CRhinoDisplayPipeline& pipeline) -> bool {
     const auto& starts = reader.list().bursts;
     const auto start = starts.find({reader.part(), burst.seed});
     const auto& frame = reader.evaluation().frame;

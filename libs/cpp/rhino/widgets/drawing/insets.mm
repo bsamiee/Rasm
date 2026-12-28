@@ -22,7 +22,7 @@
 #include "screens.hpp"
 #include "shaders.hpp"
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 namespace {
 
@@ -34,14 +34,14 @@ struct Calibration {
     double baseline;
 };
 
-struct Caption {
+struct Scale_caption {
     Run run;
     Anchor anchor;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto calibration_of(const Lens& lens, const Look& look, double scale) -> std::optional<Calibration> {
+auto calibration_of(const Lens& lens, const Resolved_style& look, double scale) -> std::optional<Calibration> {
     const double rim = look.dpi * (0.5 * look.width + look.halo_width);
     const double room = lens.radius - rim;
     const double unrounded = room / scale;
@@ -65,12 +65,12 @@ auto calibration_of(const Lens& lens, const Look& look, double scale) -> std::op
     return ON_IsValidPositiveNumber(unrounded) ? measure() : std::nullopt;
 }
 
-auto leader_of(const Lens& lens, const Candidate& candidate, const Look& look) -> std::optional<ON_Line> {
+auto leader_of(const Lens& lens, const Candidate& candidate, const Resolved_style& look) -> std::optional<ON_Line> {
     const auto from_origin = [&lens](const ON_2dPoint& origin) { return lens.rim_toward(origin).transform([&origin](const ON_2dPoint& tip) { return ON_Line{origin, tip}; }); };
     return look.width * look.dpi > 0.0 ? candidate.origin.and_then(from_origin) : std::nullopt;
 }
 
-auto draw_leader(const ON_Line& leader, const Look& look, const ON_Color& rim, CRhinoDisplayPipeline& pipeline) -> void {
+auto draw_leader(const ON_Line& leader, const Resolved_style& look, const ON_Color& rim, CRhinoDisplayPipeline& pipeline) -> void {
     const double width = look.width * look.dpi;
     const double spread = look.halo_width * look.dpi;
     const ON_2fPoint from{leader.from};
@@ -82,7 +82,7 @@ auto draw_leader(const ON_Line& leader, const Look& look, const ON_Color& rim, C
     lead(rim, width);
 }
 
-auto caption_of(const Lens& lens, const Reader& reader, const Calibration& ruler, const Look& look, const View& view) -> std::optional<Caption> {
+auto caption_of(const Lens& lens, const Reader& reader, const Calibration& ruler, const Resolved_style& look, const View& view) -> std::optional<Scale_caption> {
     const auto lettered = [&] {
         const rhino_style& style = look.row;
         const Rows& rows = reader.rows();
@@ -98,13 +98,13 @@ auto caption_of(const Lens& lens, const Reader& reader, const Calibration& ruler
             return lens.holds(anchor.box, (look.halo_width + 0.5 * look.width) * look.dpi) ? std::optional{std::move(anchor)} : std::nullopt;
         };
         const double toward = ruler.baseline < 0.0 ? 1.0 : -1.0;
-        return at(toward).or_else([&] { return at(-toward); }).transform([&run](Anchor anchor) { return Caption{.run = std::move(run), .anchor = std::move(anchor)}; });
+        return at(toward).or_else([&] { return at(-toward); }).transform([&run](Anchor anchor) { return Scale_caption{.run = std::move(run), .anchor = std::move(anchor)}; });
     };
     return look.font_size > 0.0 ? lettered() : std::nullopt;
 }
 
-auto draw_caption(const Caption& caption, const Look& look, const ON_Color& ink, CRhinoDisplayPipeline& pipeline) -> void {
-    Look plain = look;
+auto draw_caption(const Scale_caption& caption, const Resolved_style& look, const ON_Color& ink, CRhinoDisplayPipeline& pipeline) -> void {
+    Resolved_style plain = look;
     plain.ink = ink;
     plain.fill = look.halo;
     plain.width = 0.0;
@@ -113,7 +113,7 @@ auto draw_caption(const Caption& caption, const Look& look, const ON_Color& ink,
 
 }
 
-auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, const Candidate& candidate, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> bool {
+auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, const Candidate& candidate, const Resolved_style& look, const View& view, CRhinoDisplayPipeline& pipeline) -> bool {
     const Lens lens = lens_of(reader.rows(), inset, candidate);
     const auto captured = look.opacity > 0.0 ? capture_of(reader, inset, candidate, lens, pipeline) : std::nullopt;
     return captured
@@ -162,7 +162,7 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, c
             const auto leader = drawn ? leader_of(lens, candidate, look) : std::nullopt;
             std::ranges::for_each(leader, [&](const ON_Line& line) { draw_leader(line, look, rim, pipeline); });
             const auto caption = drawn ? ruler.and_then([&](const Calibration& placed) { return caption_of(lens, reader, placed, look, view); }) : std::nullopt;
-            std::ranges::for_each(caption, [&](const Caption& placed) { draw_caption(placed, look, ink, pipeline); });
+            std::ranges::for_each(caption, [&](const Scale_caption& placed) { draw_caption(placed, look, ink, pipeline); });
             return drawn;
         })
         .value_or(false);

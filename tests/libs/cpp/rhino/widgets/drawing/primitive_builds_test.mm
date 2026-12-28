@@ -20,7 +20,7 @@
 #include "rhino_host/evaluated_list.hpp"
 #include "testing/string_makers.hpp"
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -37,7 +37,7 @@ TEST_CASE("A fill gradient reaches the strokes of every outline, and a closed on
     const ON_3dPoint from{-2.0, 0.0, 0.0};
     const ON_3dPoint to{4.0, 0.0, 0.0};
     Rows rows{};
-    rows.strings = {{key_of({}), ON_wString{}}};
+    rows.strings = {{range_key({}), ON_wString{}}};
     rows.geometries.emplace_back(std::make_shared<const ON_LineCurve>(from, to));
     rows.scalars = {{.constant = from.x, .program = {}}, {}, {}, {}, {.constant = 3.0, .program = {}}, {}, {.constant = to.x, .program = {}}, {}, {}};
     auto& rail = rows.rails.emplace_back();

@@ -93,9 +93,9 @@ inline auto set_pool(rhino_display_list& list, rhino_display_pool pool, std::ran
 }
 
 inline auto evaluated_list(const CRhinoViewport& viewport, double pickbox_radius, std::span<const Placed_primitive> placed, const Evaluated_list& options = {})
-    -> std::expected<std::shared_ptr<rhino::widgets::drawing::List>, rhino::widgets::drawing::Refusal> {
+    -> std::expected<std::shared_ptr<rhino::widgets::List>, rhino::widgets::Refusal> {
     const ON_Viewport& camera = viewport.VP();
-    rhino::widgets::drawing::View view{
+    rhino::widgets::View view{
         .viewport = camera,
         .document = viewport.DocumentRuntimeSerialNumber(),
         .id = viewport.ViewportId(),
@@ -125,7 +125,7 @@ inline auto evaluated_list(const CRhinoViewport& viewport, double pickbox_radius
     const auto part_at = [placed](std::uint32_t index) {
         const auto& item = placed[index];
         return rhino::values::require(item.origin.IsValid() && item.offset.IsValid() && ON_IsValid(item.rotation), rhino::values::Rhino_error::invalid)
-            .transform_error(rhino::widgets::drawing::refused_in(rhino_display_pool_parts, index))
+            .transform_error(rhino::widgets::refused_in(rhino_display_pool_parts, index))
             .transform([&item, index] { return item.part(index); });
     };
     const auto rows_of = [&](const std::vector<rhino_part>& parts) {
@@ -160,25 +160,25 @@ inline auto evaluated_list(const CRhinoViewport& viewport, double pickbox_radius
         set_pool(spec, rhino_display_pool_scalars, options.scalars);
         set_pool(spec, rhino_display_pool_rails, options.rails);
         const decltype(rhino::viewport::Displays::drawings) drawings{1U};
-        return rhino::widgets::drawing::validate_list_rows(drawings, spec, std::nullopt);
+        return rhino::widgets::validate_list_rows(drawings, spec, std::nullopt);
     };
     return rhino::values::require(projected, rhino::values::Rhino_error::invalid)
-        .transform_error(rhino::widgets::drawing::refused_in(rhino_display_pool_parts))
-        .and_then([scaled] { return rhino::values::require(scaled, rhino::values::Rhino_error::invalid).transform_error(rhino::widgets::drawing::refused_in(rhino_display_pool_styles)); })
+        .transform_error(rhino::widgets::refused_in(rhino_display_pool_parts))
+        .and_then([scaled] { return rhino::values::require(scaled, rhino::values::Rhino_error::invalid).transform_error(rhino::widgets::refused_in(rhino_display_pool_styles)); })
         .and_then([&pools] {
             return rhino::values::each(pools, [](const auto& pool) static {
-                return rhino::values::require(std::in_range<std::uint32_t>(pool.second), rhino::values::Rhino_error::out_of_range).transform_error(rhino::widgets::drawing::refused_in(pool.first));
+                return rhino::values::require(std::in_range<std::uint32_t>(pool.second), rhino::values::Rhino_error::out_of_range).transform_error(rhino::widgets::refused_in(pool.first));
             });
         })
-        .and_then([&] { return rhino::values::traverse(rhino::widgets::drawing::indices_of(placed), part_at); })
+        .and_then([&] { return rhino::values::traverse(rhino::widgets::indices_of(placed), part_at); })
         .and_then(rows_of)
-        .and_then(rhino::widgets::drawing::prepare_list_parts)
-        .transform([&view](rhino::widgets::drawing::Rows rows) {
-            auto list = std::make_shared<rhino::widgets::drawing::List>(
-                rhino::values::Registration{display_callbacks}, std::weak_ptr<rhino::widgets::drawing::Scene>{}, rhino_handle{}, std::make_shared<const rhino::widgets::drawing::Rows>());
-            constexpr rhino::widgets::drawing::Clock::time_point at{};
-            rhino::widgets::drawing::define(*list, std::move(rows), at);
-            rhino::widgets::drawing::prepare(*list, view, at);
+        .and_then(rhino::widgets::prepare_list_parts)
+        .transform([&view](rhino::widgets::Rows rows) {
+            auto list = std::make_shared<rhino::widgets::List>(
+                rhino::values::Registration{display_callbacks}, std::weak_ptr<rhino::widgets::Scene>{}, rhino_handle{}, std::make_shared<const rhino::widgets::Rows>());
+            constexpr rhino::widgets::Clock::time_point at{};
+            rhino::widgets::define(*list, std::move(rows), at);
+            rhino::widgets::prepare(*list, view, at);
             return list;
         });
 }

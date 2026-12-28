@@ -11,7 +11,7 @@
 
 #include "rhino/values/arguments.hpp"
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

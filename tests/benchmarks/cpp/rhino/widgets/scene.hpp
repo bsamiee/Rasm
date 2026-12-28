@@ -182,18 +182,18 @@ inline auto with_registered_list(benchmark::State& state, const Display_list& fi
     });
 }
 
-inline auto with_scene_list(benchmark::State& state, const Display_list& fixture, std::invocable<rhino::widgets::drawing::List&> auto work) -> void {
+inline auto with_scene_list(benchmark::State& state, const Display_list& fixture, std::invocable<rhino::widgets::List&> auto work) -> void {
     with_geometry_kernel(state, [&] {
         const rhino_display_callbacks callbacks{
             .on = [](void*, const rhino_display_event*) static { return rhino_status_done; }, .released = [](void*) static {}, .context = nullptr, .paint = nullptr
         };
         constexpr unsigned first_pool = 1U;
         constexpr auto list_pool = first_pool + rhino::viewport::Displays::pool_count;
-        const auto scene = std::make_shared<rhino::widgets::drawing::Scene>(std::make_shared<rhino::viewport::Displays>(first_pool), list_pool, list_pool + 1U);
+        const auto scene = std::make_shared<rhino::widgets::Scene>(std::make_shared<rhino::viewport::Displays>(first_pool), list_pool, list_pool + 1U);
         rhino_refused_row detail{};
-        const auto result = rhino::widgets::drawing::add_list(*scene, fixture.spec(), callbacks, rhino::widgets::drawing::Clock::time_point{}, detail)
+        const auto result = rhino::widgets::add_list(*scene, fixture.spec(), callbacks, rhino::widgets::Clock::time_point{}, detail)
                                 .and_then([&scene](rhino_handle handle) { return scene->lists.find(handle); })
-                                .transform([&work](const std::shared_ptr<rhino::widgets::drawing::List>& list) { std::invoke(std::move(work), *list); });
+                                .transform([&work](const std::shared_ptr<rhino::widgets::List>& list) { std::invoke(std::move(work), *list); });
         verify(state,
             result.has_value(),
             result ? std::string{}

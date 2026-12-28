@@ -1,6 +1,8 @@
 using System.Runtime.CompilerServices;
+using Microsoft.VisualStudio.Threading;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.Traversals;
@@ -112,8 +114,17 @@ public static unsafe class ObjectEdits {
         });
 
     private static IO<Guid> Rewritten(RhinoDoc doc, RhinoObject found, GeometryBase made, ObjectModes modes, bool preserveGrips)
-        => IO.lift(() => Fault.Unless(doc.Objects.FindId(found.Id)?.RuntimeSerialNumber == found.RuntimeSerialNumber, RhinoReason.Mismatched, found.Id))
-            .Bind(_ => Replace(doc, found.Id, made, modes, preserveGrips));
+        => IO.lift(() => Current(doc, ObjectRevision.Of(found))).Bind(_ => Replace(doc, found.Id, made, modes, preserveGrips));
+
+    private static Fin<RhinoObject> Current(RhinoDoc doc, ObjectRevision held)
+        => from live in Conversions.Required(doc.Objects.FindId(held.Id), subject: held.Id)
+           from same in Fault.Unless(live.RuntimeSerialNumber == held.RuntimeSerialNumber, RhinoReason.Mismatched, held.Id)
+           select live;
+
+    private static Error Located(Guid id, int index, Error error)
+        => Error.Many(error.FoldM(leaf => Seq(leaf is { IsExceptional: true } or { IsCancellation: true }
+            ? leaf
+            : new Fault<RhinoReason>(id, leaf is Fault<RhinoReason> fault ? fault.Reason : None, index, leaf))).As());
 
     private static IO<Seq<T>> Each<T>(RhinoDoc doc, ObjectTarget target, Option<ObjectModes> modes, Func<RhinoObject, ObjectModes, Option<IO<T>>> edit,
         [CallerMemberName] string operation = "") {
@@ -123,10 +134,7 @@ public static unsafe class ObjectEdits {
                 .Filter(row => mode.Admits(doc, row.Object))
                 .Choose(row => edit(row.Object, mode).Map(run => (row.Object.Id, row.Index, Run: run))).Strict())
             .Bind(rows => rows.IsEmpty ? IO.pure(Seq<T>()) : Commits.Write(doc,
-                EditTransaction.Keep(doc, rows.Map(static row => row.Id)) >> rows.MapM(static row => row.Run.Bracket().MapFail(error => Error.Many(error.FoldM(leaf => Seq(
-                    leaf is { IsExceptional: true } or { IsCancellation: true }
-                        ? leaf
-                        : new Fault<RhinoReason>(row.Id, leaf is Fault<RhinoReason> fault ? fault.Reason : None, row.Index, leaf))).As()))),
+                EditTransaction.Keep(doc, rows.Map(static row => row.Id)) >> rows.MapM(static row => row.Run.Bracket().MapFail(error => Located(row.Id, row.Index, error))),
                 operation: operation))
             .OnMainThread;
     }
@@ -184,6 +192,50 @@ public static unsafe class ObjectEdits {
                 => DimensionStyles.Parent(doc, annotation).Bind(parent => IO.lift(() => copy.ParentDimensionStyle = parent)).Map(_ => staged),
             _ => IO.pure(staged),
         };
+
+    // --- [BACKGROUND]
+
+    public static IO<Seq<(Guid Id, Fin<Unit> Outcome)>> EditInBackground<T>(
+        RhinoDoc doc, string name, ObjectTarget target, Func<T, IO<T>> edit, Option<ObjectModes> modes = default, bool preserveGrips = false,
+        Option<Redraw> redraw = default, Option<int> workers = default, Option<IProgress<double>> progress = default) where T : GeometryBase {
+        ObjectModes mode = modes.IfNone(ObjectModes.Respected);
+        EditStage<T> stage = Staging<T>(doc);
+        return (from rows in target.In(doc).Map(found => found.Map(static (item, index) => (Object: item, Index: index))
+                    .Filter(row => mode.Admits(doc, row.Object)).Map(static row => (Owner: ObjectRevision.Of(row.Object), row.Index)).Strict())
+                from finished in atomIO(0)
+                let turn = new AsyncSemaphore(1)
+                from staged in rows.MapM(workers.IfNone(Environment.ProcessorCount), row =>
+                    from made in Scopes.Acquired(Scopes.Transfer(Copied(row.Owner, turn), Made)).Try().runFin.As()
+                    from count in finished.SwapIO(static count => count + 1)
+                    from told in IO.lift(() => progress.Iter(sink => sink.Report((double)count / rows.Count)))
+                    select made)
+                from continued in IO.lift(static env => {
+                    env.Token.ThrowIfCancellationRequested();
+                    return unit;
+                })
+                let placed = rows.Map((row, at) => (Row: row, Made: staged[at])).MapM(entry => Placed(entry.Row.Owner, entry.Row.Index, entry.Made))
+                from outcomes in staged.Exists(static made => made.IsSucc) ? Commits.Commit(doc, name, placed, redraw) : placed
+                select outcomes).Bracket();
+
+        IO<T> Copied(ObjectRevision owner, AsyncSemaphore turn)
+            => IO.env.Bind(parent => use(IO.liftAsync(env => turn.EnterAsync(env.Token))).Bind(_ =>
+                IO.lift(() => Current(doc, owner).Bind(found => Conversions.Cast<T>(found.Geometry, owner.Id))).Bind(stage.Copy).OnMainThread.Scoped(Some(parent))).Bracket());
+
+        IO<T> Made(T copy)
+            => IO.liftAsync(env => Task.Run(() => edit(copy).Bind(made => ReferenceEquals(copy, made)
+                ? stage.Commit(copy, copy)
+                : Scopes.Transfer(IO.pure(made), owned => stage.Commit(copy, owned)).Bind(owned => IO.lift(() => {
+                    copy.Dispose();
+                    return owned;
+                }))).RunAsync(env).AsTask(), env.Token));
+
+        IO<(Guid Id, Fin<Unit> Outcome)> Placed(ObjectRevision owner, int index, Fin<T> staged)
+            => (from made in IO.lift(staged)
+                from live in IO.lift(() => Current(doc, owner).Bind(found => Conversions.Cast<T>(found.Geometry, owner.Id)))
+                from written in unless(stage.Unchanged(live, made), Replace(doc, owner.Id, made, mode, preserveGrips).Map(unit)).As()
+                from dropped in IO.lift(made.Dispose)
+                select written).Try().runFin.As().Map(outcome => (owner.Id, outcome.MapFail(error => Located(owner.Id, index, error))));
+    }
 
     // --- [BATCH]
 

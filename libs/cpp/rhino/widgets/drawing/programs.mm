@@ -20,7 +20,7 @@
 #include "rhino/values/identities.h"
 #include "rhino/widgets/lists.h"
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 namespace {
 

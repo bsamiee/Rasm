@@ -121,21 +121,21 @@ public static class StagedSet {
                    from noAncestors in items.Traverse(item => Fault.Unless(!FolderAddress.HasPrefixParent(item.RelativeName, allNames), StorageReason.Invalid, item.RelativeName)).As()
                    select segments)
                from parent in IO.lift(FolderPath.From(Path.GetDirectoryName(target.To()) ?? target.To()))
-               from created in FilePublication.OffUi(FilePublication.Answered(parent, IO.lift(() => Directory.CreateDirectory(parent))))
-               from receipts in FilePublication.ReserveScratchDir(parent).Using(
+               from created in NativeFiles.OffUi(NativeFiles.Answered(parent, IO.lift(() => Directory.CreateDirectory(parent))))
+               from receipts in FileStage.Reserved(parent).Using(
                    scratch =>
                        from staged in parsed.MapM(row => WriteDirectoryItem(scratch, row.Parts, row.Item, kind, content))
                        from distinct in FilePublication.DistinctDestinations(staged.Map(static row => row.Path))
-                       from synced in FilePublication.Flushed(staged.Bind(row => IntermediateFolders(row.Path.Folder, scratch)), durability)
+                       from synced in durability.Flush(staged.Bind(row => IntermediateFolders(row.Path.Folder, scratch)))
                        from published in FilePublication.PublishDirectory(scratch, target, durability)
                        select staged.Map(static row => row.Receipt),
-                   FilePublication.RemoveScratchDir)
+                   FileStage.Removed)
                select receipts;
     }
 
     private static Operation<Unit> StageWrite(StageEntry entry, BlobSource source, Option<BlobHeaders> headers) {
         BlobHeaders content = headers.IfNone(static () => new BlobHeaders());
-        return new Operation<Unit>(Replay.Once, (target, scope, _) => Scope.Writable(scope).Bind(_ =>
+        return new Operation<Unit>(Replay.Once, (target, scope, _) => Scope.Writable(scope).Bind(_ => source.SingleFile).Bind(_ =>
             target is FolderInterpreter folder
                 ? Execution.Direct(folder.WriteStaged(entry, source, content))
                 : Blob.PlanWrite(target, scope, new BlobTarget.Named(entry.StagedKey), source, content, None)

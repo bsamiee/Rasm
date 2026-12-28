@@ -16,6 +16,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Eto.Styling;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Layout;
+using Rasm.Skia.Styling;
 using Rasm.Skia.Typography;
 using SkiaSharp;
 
@@ -208,15 +209,13 @@ public static class CanvasAppearance {
         GridSkin grid = paper.GridSkin;
         bool thin = grid.HorizontalFrequency is not 0 || grid.VerticalFrequency is not 0;
         bool thick = grid.HorizontalFrequency >= 0 || grid.VerticalFrequency >= 0;
-        (float darkest, float lightest) = Seq(paper.Background, paper.Foreground)
+        return new(LuminanceRange.Covering(Seq(paper.Background, paper.Foreground)
             .Bind(layer => Seq(
                 Some(layer),
                 Conversions.Present(thin, layer.Composite(grid.ThinColour)),
                 Conversions.Present(thick, layer.Composite(grid.ThickColour)),
                 Conversions.Present(thin && thick, layer.Composite(grid.ThinColour).Composite(grid.ThickColour)),
                 Conversions.Present(thin && thick, layer.Composite(grid.ThickColour).Composite(grid.ThinColour))).Choose(identity))
-            .Map(static color => (float)EtoAppearance.Tone(color).RelativeLuminance)
-            .Fold((Darkest: 1f, Lightest: 0f), static (range, luma) => (float.Min(range.Darkest, luma), float.Max(range.Lightest, luma)));
-        return new(darkest, lightest);
+            .Map(static color => EtoAppearance.Tone(color).RelativeLuminance)).IfNone(LuminanceRange.Full));
     }
 }

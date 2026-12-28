@@ -65,7 +65,7 @@ TEST_CASE_PERSISTENT_FIXTURE(test::Headless_document, "An invalid gumball fails 
     CHECK(drag.mode == gb_mode_nothing);
 }
 
-namespace rhino::input::gumball {
+namespace rhino::input {
 
 TEST_CASE("Gumball scale reports a unitless ratio even when the distance moved is different", "[rhino][gumball]") {
     const auto mode = GENERATE(gb_mode_scalex, gb_mode_scaley, gb_mode_scalez, gb_mode_scalexy, gb_mode_scaleyz, gb_mode_scalezx);
@@ -105,8 +105,8 @@ TEST_CASE("A gumball pane reads turns in degrees, axis drags in signed distance,
     pick.m_gumball_mode = mode;
     const auto pane = pane_of(base, moved, base.m_scale_mode, pick);
     REQUIRE(pane.has_value() == value.has_value());
-    CHECK(pane.transform(&widgets::interaction::Pane::distance).value_or(false) == distance);
-    CHECK_THAT(pane.transform(&widgets::interaction::Pane::value).value_or(0.0), Catch::Matchers::WithinAbs(value.value_or(0.0), ON_ZERO_TOLERANCE));
+    CHECK(pane.transform(&widgets::Pane::distance).value_or(false) == distance);
+    CHECK_THAT(pane.transform(&widgets::Pane::value).value_or(0.0), Catch::Matchers::WithinAbs(value.value_or(0.0), ON_ZERO_TOLERANCE));
 }
 
 TEST_CASE("Repicks consume one drag each and stop at the first answer", "[rhino][gumball]") {
@@ -114,7 +114,7 @@ TEST_CASE("Repicks consume one drag each and stop at the first answer", "[rhino]
     CAPTURE(answer_at);
     unsigned int calls{};
     const auto step = [&] { return ++calls < answer_at ? std::nullopt : std::optional{calls}; };
-    CHECK(widgets::interaction::settle(step) == answer_at);
+    CHECK(widgets::first_answer(step) == answer_at);
     CHECK(calls == answer_at);
 }
 

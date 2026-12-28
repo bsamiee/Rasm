@@ -13,7 +13,7 @@
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/identities.hpp"
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

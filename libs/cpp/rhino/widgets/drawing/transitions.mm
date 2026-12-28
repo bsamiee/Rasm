@@ -24,7 +24,7 @@
 #include "rhino/values/identities.h"
 #include "rhino/widgets/lists.h"
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 namespace {
 
@@ -237,9 +237,9 @@ auto track(List& list, std::uint32_t component, double current, double requested
     list.revision += 1U;
 }
 
-auto hold(List& list) noexcept -> void { rest(list, &Value::current); }
+auto freeze(List& list) noexcept -> void { rest(list, &Value::current); }
 
-auto hold(List& list, std::span<const std::uint32_t> components) noexcept -> void { rest(list, &Value::current, components); }
+auto freeze(List& list, std::span<const std::uint32_t> components) noexcept -> void { rest(list, &Value::current, components); }
 
 auto base_of(const List& list, const Evaluation& evaluation) -> Drag_base {
     return Drag_base{
@@ -269,6 +269,8 @@ auto base_of(const List& list, const Evaluation& evaluation) -> Drag_base {
 }
 
 auto restore(List& list) noexcept -> void { rest(list, &Value::initial); }
+
+auto restore(List& list, std::span<const std::uint32_t> components) noexcept -> void { rest(list, &Value::initial, components); }
 
 auto set_list_values(
     const Scene& state, rhino_handle handle, std::uint32_t first, std::span<const double> given, rhino_transition transition, Clock::time_point now, std::optional<const rhino_value_samples&> sampled)
@@ -305,7 +307,7 @@ auto state_of(const List_snapshot& list, std::uint32_t part, const Interaction& 
                                                         : rhino_style_state_idle;
 }
 
-auto record(List& list, std::uint32_t part, rhino_style_state from, rhino_style_state to, Clock::time_point now) -> void {
+auto change_state(List& list, std::uint32_t part, rhino_style_state from, rhino_style_state to, Clock::time_point now) -> void {
     auto& change = list.changes[part];
     const auto until = from != to && change.to != to ? std::optional{Clock::after(now, list.rows->longest_transition)} : std::nullopt;
     std::ranges::for_each(until, [&](Clock::time_point end) {
@@ -323,7 +325,7 @@ auto enter(List& list, const Interaction& next, Clock::time_point now) -> void {
     const auto touched = std::ranges::subrange{groups.begin(), std::ranges::unique(groups).begin()} | std::views::join;
     const auto members = [&rows](std::uint32_t index) -> std::span<const std::uint32_t> { return rows.facts[index].members; };
     std::ranges::for_each(
-        touched | std::views::transform(members) | std::views::join, [&](std::uint32_t part) { record(list, part, state_of(list, part, list.interaction), state_of(list, part, next), now); });
+        touched | std::views::transform(members) | std::views::join, [&](std::uint32_t part) { change_state(list, part, state_of(list, part, list.interaction), state_of(list, part, next), now); });
     list.revision += std::exchange(list.interaction, next) == next ? 0U : 1U;
     settle(list, now);
 }

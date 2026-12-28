@@ -15,14 +15,14 @@ public sealed partial class ResponseMeasure {
 }
 
 public sealed record Response<T>(params Seq<Knot<T>> Knots) : IInterpolated<Response<T>> where T : notnull {
-    public static Seq<Interpolation> Interpolations { get; } = typeof(T) == typeof(Unicolour) ? toSeq(Interpolation.Items)
-        : Numbers<T>.Derived.IsSome ? [Interpolation.Smooth, Interpolation.Linear, Interpolation.Step]
-        : [Interpolation.Step];
+    public static Seq<ResponseBlend> Blends { get; } = typeof(T) == typeof(Unicolour) ? toSeq(ResponseBlend.Items)
+        : Numbers<T>.Derived.IsSome ? [ResponseBlend.Smooth, ResponseBlend.Linear, ResponseBlend.Step]
+        : [ResponseBlend.Step];
 
     public static Response<T> Through { get; } = new();
 
     public Seq<Knot<T>> Knots { get; init => field = Placed(value); } = Placed(Knots);
-    public Interpolation Interpolation { get; init; } = Interpolations[0];
+    public ResponseBlend Blend { get; init; } = Blends[0];
     public ResponseMeasure Measure { get; init; } = ResponseMeasure.Value;
 
     private static Seq<Knot<T>> Placed(Seq<Knot<T>> knots)
@@ -47,7 +47,7 @@ public sealed record Response<T>(params Seq<Knot<T>> Knots) : IInterpolated<Resp
             Seq<Seq<double>> numbers = span.Map(knot => channels.Read(knot.Value).Strict()).Strict();
             return numbers.ForAll(held => held.Count == numbers[1].Count)
                 ? channels.Written(span[1].Value, numbers[1].Map((_, lane) =>
-                    Interpolation.Between(Lane(0, lane), Lane(1, lane), Lane(2, lane), Lane(3, lane), driver)).Strict()).ToOption()
+                    Blend.Between(Lane(0, lane), Lane(1, lane), Lane(2, lane), Lane(3, lane), driver)).Strict()).ToOption()
                 : None;
 
             Knot<double> Lane(int place, int lane) => new(span[place].At, numbers[place][lane]);
@@ -55,12 +55,12 @@ public sealed record Response<T>(params Seq<Knot<T>> Knots) : IInterpolated<Resp
     }
 
     private Option<Numbers<T>> Channels(T value)
-        => value is Unicolour { Configuration: var shared } && Interpolation.Colors(shared) is Numbers<T> colors ? Some(colors) : Numbers<T>.Derived;
+        => value is Unicolour { Configuration: var shared } && Blend.Colors(shared) is Numbers<T> colors ? Some(colors) : Numbers<T>.Derived;
 
     // --- [CHANGES]
 
     public Option<Response<T>> Toward(Response<T> to, float progress) {
-        return float.IsFinite(progress) && Knots.Count == to.Knots.Count && Interpolation == to.Interpolation && Measure == to.Measure
+        return float.IsFinite(progress) && Knots.Count == to.Knots.Count && Blend == to.Blend && Measure == to.Measure
             ? Knots.Zip(to.Knots).Traverse(pair => Blended(pair.First, pair.Second)).As().Map(knots => this with { Knots = knots })
             : None;
 

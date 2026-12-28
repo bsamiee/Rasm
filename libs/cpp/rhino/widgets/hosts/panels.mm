@@ -11,7 +11,7 @@
 #include "rhino/values/errors.h"
 #include "rhino/values/identities.h"
 
-namespace rhino::widgets::hosts {
+namespace rhino::widgets {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -108,7 +108,7 @@ internal sealed class PictureGraph {
 
     private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashKernel(Work.Kernel kernel) {
         XxHash128 identity = new XxHash128().Integer(2).Integer(kernel.Textures.Count)
-            .Sequence(kernel.Tables, static (written, table) => written.Digest(TexturePool.Digest(table)))
+            .Sequence(kernel.Tables, static (written, table) => written.Digest(TextureCache.Digest(table)))
             .Optional(kernel.Extent, static (written, extent) => written.ExtentValue(extent));
         return HashDispatch((identity, []), kernel.Dispatch).Bind(dispatch => kernel.Textures.FoldM(dispatch, HashPass).As());
     }
@@ -124,9 +124,9 @@ internal sealed class PictureGraph {
             (written, binding) => binding.Source switch {
                 Picture pass => HashPass((written.Digest.Integer(binding.Offset).Integer(0), written.Edges), pass),
                 MPSImage => Fault.Of(ImagingReason.Unsupported, binding.Source),
-                Fin<PixelTable> table => table.Map(value => (written.Digest.Integer(binding.Offset).Integer(1).Integer(TexturePool.Digest(value)), written.Edges)),
-                Lut3D lattice => (written.Digest.Integer(binding.Offset).Integer(2).Integer(TexturePool.Digest(lattice)), written.Edges),
-                Lut1D curve => (written.Digest.Integer(binding.Offset).Integer(3).Integer(TexturePool.Digest(curve)), written.Edges),
+                Fin<PixelTable> table => table.Map(value => (written.Digest.Integer(binding.Offset).Integer(1).Integer(TextureCache.Digest(value)), written.Edges)),
+                Lut3D lattice => (written.Digest.Integer(binding.Offset).Integer(2).Integer(TextureCache.Digest(lattice)), written.Edges),
+                Lut1D curve => (written.Digest.Integer(binding.Offset).Integer(3).Integer(TextureCache.Digest(curve)), written.Edges),
             }).As();
 
     private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashPass((XxHash128 Digest, Seq<UInt128> Edges) held, Picture pass)
@@ -141,7 +141,7 @@ internal sealed class PictureGraph {
 
     private static Option<TextureKey> Key(Node node, Option<Seq<(UInt128 Digest, UInt128 Value)>> stamps)
         => node.Work is Work.Supplied or Work.Render { CacheOutput: false } ? None
-            : node.Work is Work.Data { Source: ImageSource.File file } ? Some(new TextureKey(typeof(ImageSource.File), TexturePool.PathDigest(file), Content: node.Digest))
+            : node.Work is Work.Data { Source: ImageSource.File file } ? Some(new TextureKey(typeof(ImageSource.File), TextureCache.PathDigest(file), Content: node.Digest))
             : stamps.Map(held => TextureKey.Pass(node.Digest) with {
                 Content = held.IsEmpty ? default : held.Fold(new XxHash128(), static (digest, stamp) => digest.Integer(stamp.Value)).GetCurrentHashAsUInt128(),
             });

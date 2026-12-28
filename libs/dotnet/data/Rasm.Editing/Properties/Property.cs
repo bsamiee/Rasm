@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using LanguageExt.ClassInstances;
 using Rasm.Editing.Quantities;
 
 namespace Rasm.Editing.Properties;
@@ -13,6 +14,7 @@ public abstract record Property<TState>(Key Key, string Name) where TState : not
     internal static readonly ConditionalWeakTable<StateShape, ConcurrentDictionary<Key, Lazy<Property<TState>>>> s_walked = [];
     internal static readonly ConditionalWeakTable<StateShape, Lazy<Seq<Property<TState>>>> s_leaves = [];
 
+    public Seq<string> Section { get; init; }
     public Option<string> Help { get; init; }
 
     public abstract StateShape Shape { get; }
@@ -32,9 +34,39 @@ public abstract record Property<TState>(Key Key, string Name) where TState : not
     public abstract TResult Open<TResult>(IShapeReader<TResult> reader);
 
     public abstract Property<TOuter> Under<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write) where TOuter : notnull;
+
+    public abstract Property<TOuter> Under<TOuter>(Property<TOuter, TState> owner) where TOuter : notnull;
+
+    public abstract Seq<Difference<TState>> Differences(TState from, TState to);
 }
 
 public sealed record Property<TState, T> : Property<TState> where TState : notnull where T : notnull {
+    private sealed record Inside : IShapeReader<Seq<Property<T>>> {
+        public Seq<Property<T>> Read<TInner>() where TInner : notnull
+            => [new Property<T, TInner>(new Key.Path([]), StateShape.Worded(typeof(TInner).Name), static value => value switch {
+                Option<TInner> held => held,
+                TInner held => Some(held),
+                _ => None,
+            }) {
+                Write = Some<Func<T, TInner, Fin<T>>>(static (_, inner) => (Some(inner), inner) switch {
+                    (T made, _) => made,
+                    (_, T made) => made,
+                    _ => Fault.Of(EditingReason.Unfit, typeof(T)),
+                }),
+            }];
+    }
+
+    private sealed record Items(T From, T To) : IShapeReader<Seq<Property<T>>> {
+        public Seq<Property<T>> Read<TItem>() where TItem : notnull
+            => (from list in StateShape.Collection<T, TItem>()
+                from made in list.Made
+                where list.Items(From).Count == list.Items(To).Count
+                select list.Items(From).Map(Property<T> (_, index) => new Property<T, TItem>(
+                    new Key.Ordinal((uint)index), "", held => list.Items(held).At(index)) {
+                    Write = Some<Func<T, TItem, Fin<T>>>((held, item) => made(list.Items(held).Map((kept, at) => at == index ? item : kept).Strict())),
+                }).Strict()).IfNone([]);
+    }
+
     public Func<TState, Option<T>> Read { get; }
     public Option<Func<TState, T, Fin<TState>>> Write { get; init; }
     public Func<TState, Domain<T>> Domain { get; init; } = static _ => new Domain<T>.Any();
@@ -113,6 +145,7 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
 
     public Property<TState, TOther> Mapped<TOther>(Func<T, TOther> read, Func<TOther, Fin<T>> write, Option<Func<TState, Domain<TOther>>> domain = default) where TOther : notnull
         => new(Key, Name, state => Read(state).Map(read)) {
+            Section = Section,
             Help = Help,
             Write = Write.Map<Func<TState, TOther, Fin<TState>>>(_ => (state, value) => write(value).Bind(original => Written(state, original))),
             Domain = domain.IfNone(static () => static _ => new Domain<TOther>.Any()),
@@ -121,6 +154,7 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
 
     public override Property<TOuter, T> Under<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write)
         => new(Key, Name, outer => read(outer).Bind(Read)) {
+            Section = Section,
             Help = Help,
             Write = Write.Map<Func<TOuter, T, Fin<TOuter>>>(own => (outer, value) =>
                 read(outer).ToFin(Fault.Of(EditingReason.Missing, Key)).Bind(state => own(state, value)).Bind(next => write(outer, next))),
@@ -129,8 +163,28 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
             ResolvedShape = ResolvedShape,
         };
 
+    public override Property<TOuter, T> Under<TOuter>(Property<TOuter, TState> owner) {
+        Property<TOuter, T> lifted = Under(owner.Read, (outer, state) =>
+            owner.Write.ToFin(Fault.Of(EditingReason.ReadOnly, owner.Key)).Bind(write => write(outer, state)));
+        bool rooted = owner.Key is Key.Path { Segments.IsEmpty: true };
+        bool leads = Key is Key.Path { Segments.IsEmpty: true } || (owner.Shape is StateShape.Record { Lead: var lead } && lead.Exists(member => member.Key == Key));
+        return lifted with {
+            Key = Property.Keyed([owner.Key, Key]),
+            Name = leads && !rooted ? owner.Name : Name,
+            Section = (rooted, leads) switch {
+                (true, _) => Section,
+                (false, true) => owner.Section,
+                (false, false) => (owner.Section.Add(owner.Name) + Section).Strict(),
+            },
+            Help = leads ? Help || owner.Help : Help,
+            Write = owner.Write.Bind(_ => lifted.Write),
+            Domain = outer => (leads ? owner.Measure(outer) : None).Map<Domain<T>>(static scale => new Domain<T>.Measured(scale)).IfNone(() => lifted.Domain(outer)),
+        };
+    }
+
     public Property<TState, T> Rescaled(Func<TState, double> factor)
         => new(Key, Name, state => Read(state).Bind(value => Domain<T>.Multiplied(value, Times(state, factor)).ToOption())) {
+            Section = Section,
             Help = Help,
             Write = Write.Map<Func<TState, T, Fin<TState>>>(own => (state, value) => Domain<T>.Multiplied(value, 1d / Times(state, factor)).Bind(held => own(state, held))),
             Domain = state => Domain(state).Rescaled(Times(state, factor)),
@@ -143,6 +197,22 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
     public override Seq<TState> Across(TState state, int count) => Domain(state).Spread(Read(state), count).Choose(value => Written(state, value).ToOption());
 
     public override TResult Open<TResult>(IShapeReader<TResult> reader) => reader.Read<T>();
+
+    public override Seq<Difference<TState>> Differences(TState from, TState to)
+        => (from start in Write.Bind(_ => Read(from))
+            from end in Read(to)
+            where !EqDefault<T>.Equals(start, end)
+            let parts = (Shape switch {
+                StateShape.Maybe { Inner: var inner } => inner.Read(new Inside()),
+                StateShape.Record or StateShape.Cases when start.GetType() == end.GetType() => Property.Derived(start),
+                StateShape.Record or StateShape.Cases or StateShape.Value or StateShape.Choice or StateShape.Sequence or StateShape.Mapping => [],
+            }).Bind(part => part.Under(this).Differences(from, to)).Strict()
+            let items = (Shape is StateShape.Sequence { Set: false, Element: var element } ? element.Read(new Items(start, end)) : [])
+                .Bind(item => item.Differences(start, end)).Strict()
+            select parts.IsEmpty
+                ? Seq<Difference<TState>>(new ValueDifference<TState, T>(this, from, to,
+                    new Travel<T>(start, end, Measure(to), items.ForAll(static item => item.Divides) ? items : [])))
+                : parts).IfNone([]);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -153,6 +223,7 @@ public static class Property {
         : IMemberReader<TOwner, Property<TState>> where TState : notnull where TOwner : notnull {
         internal Seq<(Func<TState, Option<IDomains>> Owner, Key Path)> Rulings { get; init; }
         internal Option<string> Name { get; init; }
+        internal Seq<string> Section { get; init; }
         internal Option<string> Help { get; init; }
         internal Option<TOwner> Default { get; init; }
         internal Option<(double Low, double High)> Range { get; init; }
@@ -174,6 +245,7 @@ public static class Property {
                         StateShape.Record or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => new Domain<TOwner>.Any(),
                     });
                     return new Property<TState, TOwner>(Key, Name.IfNone(() => StateShape.Worded(typeof(TState).Name)), Read) {
+                        Section = Section,
                         Help = Help,
                         Write = Write,
                         Domain = state => Rulings.Choose(ruling => ruling.Owner(state).Bind(owner => owner.Ruled<TOwner>(ruling.Path))).Head.IfNone(() => fallback.Value),
@@ -200,11 +272,21 @@ public static class Property {
                 member.Shape, Key, rest) {
                 Rulings = rest.IsEmpty ? Rulings : Rulings.Add((state => read(state).Bind(value => value is IDomains domains ? Some(domains) : None), Keyed(rest))),
                 Name = led.Bind(static from => from.Name) || Some(member.Name),
+                Section = Name.Filter(_ => led.IsNone).Map(name => Section.Add(name)).IfNone(Section),
                 Help = led.Bind(static from => from.Help) || member.Help,
                 Default = Default.Bind(member.Get) || member.Default,
                 Range = led.Bind(static from => from.Range) || member.Range,
             }.Property;
         }
+    }
+
+    private sealed record Case<TState> : IShapeReader<Seq<Property<TState>>> where TState : notnull {
+        internal static readonly Func<Type, Seq<Property<TState>>> s_of = memoUnsafe(static (Type type) => StateShape.Of(type).Read(new Case<TState>()));
+
+        public Seq<Property<TState>> Read<TCase>() where TCase : notnull
+            => typeof(TCase) == typeof(TState) ? Derived<TState>() : Derived<TCase>().Map(static property => property.Under<TState>(
+                static outer => outer is TCase held ? Some(held) : None,
+                static (_, value) => value is TState held ? held : Fault.Of(EditingReason.Unfit, typeof(TState)))).Strict();
     }
 
     private static readonly Seq<Scale> s_presets = [Scale.Free, Scale.Count, Scale.Percent, Scale.Length, Scale.Angle];
@@ -241,6 +323,8 @@ public static class Property {
         => Property<TState>.s_leaves.GetValue(shape, static root => new Lazy<Seq<Property<TState>>>(
             () => Leaves<TState>(root, root, [], []).Strict(), LazyThreadSafetyMode.PublicationOnly)).Value;
 
+    public static Seq<Property<TState>> Derived<TState>(TState state) where TState : notnull => Case<TState>.s_of(state.GetType());
+
     private static Property<TState> Walked<TState>(StateShape shape, Seq<Key> path) where TState : notnull {
         Key key = Keyed(path);
         return Property<TState>.s_walked.GetValue(shape, static _ => new ConcurrentDictionary<Key, Lazy<Property<TState>>>())
@@ -252,15 +336,17 @@ public static class Property {
             }, LazyThreadSafetyMode.PublicationOnly), shape).Value;
     }
 
-    private static Seq<Property<TState>> Leaves<TState>(StateShape root, StateShape shape, Seq<Key> path, LanguageExt.HashSet<Type> opened) where TState : notnull
-        => shape switch {
-            StateShape.Record { Members: var members } when !opened.Contains(shape.Type) => members.Bind(member => member.Shape switch {
-                StateShape.Record => Leaves<TState>(root, member.Shape, path.Add(member.Key), opened.TryAdd(shape.Type)),
-                StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Mapping
+    private static Seq<Property<TState>> Leaves<TState>(StateShape root, StateShape shape, Seq<Key> path, LanguageExt.HashSet<Type> opened) where TState : notnull {
+        LanguageExt.HashSet<Type> next = opened.TryAdd(shape.Type);
+        return shape switch {
+            StateShape.Record { Members: var members } => members.Bind(member => member.Shape switch {
+                StateShape.Record when !next.Contains(member.Shape.Type) => Leaves<TState>(root, member.Shape, path.Add(member.Key), next),
+                StateShape.Record or StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Mapping
                     or StateShape.Maybe => [Walked<TState>(root, path.Add(member.Key))],
             }),
-            StateShape.Record or StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => [],
+            StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => [],
         };
+    }
 
     // --- [CHAINS]
 

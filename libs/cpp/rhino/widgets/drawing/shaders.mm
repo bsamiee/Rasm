@@ -34,7 +34,7 @@
 #include "rhino/values/errors.h"
 #include "rhino/viewport/frames.h"
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
