@@ -23,7 +23,7 @@ namespace {
 
 MEANING("What is given of a surface, over what it holds. Once it is formed, what is given of the finished one is stated again") [[gnu::always_inline]] inline auto stated_on(
     const Surface_state bare, const Supplies known, const bool formed) -> Surface_state {
-    return fold(Steps<material_supplies_most>(material_supply_count), bare, [&](const uint index, const Surface_state held) __attribute__((always_inline)) {
+    return fold(Steps<material_supplies_most>(material_supply_count()), bare, [&](const uint index, const Surface_state held) __attribute__((always_inline)) {
         const uint property = known.rows[index].property;
         const auto given = [&]() __attribute__((always_inline)) {
             const bool named = material_property_is_identity(property);
@@ -51,14 +51,14 @@ MEANING("What is given of a surface, over what it holds. Once it is formed, what
     const device material_set_unit* rows [[buffer(5)]],
     const device field_tree* outlines [[buffer(6)]],
     const device Surface_location* places [[buffer(7)]],
-    const device Material_point* points [[buffer(material_points_buffer), function_constant(material_has_points)]],
-    constant Material_supply* supplies [[buffer(material_supplies_buffer), function_constant(material_has_supplies)]]) {
+    const device Material_point* points [[buffer(material_points_buffer), function_constant(material_points_stated)]],
+    constant Material_supply* supplies [[buffer(material_supplies_buffer), function_constant(material_supplies_stated)]]) {
     const Bake_pixel texel{region};
     const float2 step(region.domain.texel_size);
     const auto stated = [&] { return surface_steps(positions, charts, texel.pixel); };
     const auto flat = [&] { return planar(float3(shading::sample_position(continued_pixel(region, texel.pixel)) * step, 0.0F), step); };
     const auto listed = [&] { return place_of(points[texel.index]).shifted(float3(float2(uint2(region.continued.x, region.continued.y)) * size_of(region), 0.0F)); };
-    const auto shown = [&] { return placed(material_has_points ? listed() : metal::is_null_texture(positions) ? flat() : stated(), region); };
+    const auto shown = [&] { return placed(material_has_points() ? listed() : metal::is_null_texture(positions) ? flat() : stated(), region); };
     const Surface_location place = spread(tiled(places != nullptr ? places[texel.index] : shown(), region), region);
     const Raster_place seat = raster_place(texel.pixel % extent_of(region), place, region);
     const uint2 raster = seat.texel(region.domain, extent_of(region));
@@ -77,7 +77,7 @@ MEANING("What is given of a surface, over what it holds. Once it is formed, what
         const Material_point own = points[texel.index];
         return Surface_object{own.object, own.instance, own.face};
     };
-    const Surface_state bare = unformed(place, around, period).with<&Surface_state::object>(material_has_points ? owner() : Surface_object{region.object, region.instance, region.face});
+    const Surface_state bare = unformed(place, around, period).with<&Surface_state::object>(material_has_points() ? owner() : Surface_object{region.object, region.instance, region.face});
     const Surface_state risen = stated_on(bare, known, false);
     const auto drawn = [&] {
         const bool pictured = outlines == nullptr;
@@ -119,7 +119,7 @@ MEANING("What is given of a surface, over what it holds. Once it is formed, what
 [[kernel]] void material_finished(constant Material_region& region [[buffer(2)]],
     device Surface_state* state [[buffer(4)]],
     constant Material_history& history [[buffer(material_history_slot), function_constant(material_has_losses)]],
-    constant Material_supply* supplies [[buffer(material_supplies_buffer), function_constant(material_has_supplies)]]) {
+    constant Material_supply* supplies [[buffer(material_supplies_buffer), function_constant(material_supplies_stated)]]) {
     const Bake_pixel texel{region};
     const Surface_state held = state[texel.index];
     const Surface_state given = stated_on(held, Supplies{supplies, raster_place(texel.pixel, held.site, region), region}, true);
