@@ -42,6 +42,8 @@ typedef struct Print_press {
     float depth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a tone the depth of the film carries in place of its area, 0 for dots of one film and near 1 for photogravure");
     float land PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Share of every tone the plate keeps bare, as the resin dust of an aquatint or a photogravure does");
     float roughness PARAMETER(parameter_unit_one, 0.02F, 1.0F, "Roughness of the dry film, low for gloss");
+    float absorbed PARAMETER(
+        parameter_unit_one, 0.0F, 1.0F, "Share of the dry film that soaks into the sheet, where it adds no height and leaves the finish of the sheet. 0 for ink that dries on top");
     float spread PARAMETER(parameter_unit_meter, -0.0002F, 0.001F, "Creep of ink past the plate's edge, the cause of dot gain") USUAL(0.0F, 4.0e-5F);
     float raggedness PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Standard deviation of an edge along the fibers it meets");
     float rim PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Distance inside an edge where squeezed ink gathers");
@@ -173,7 +175,7 @@ typedef struct Halftone {
 } Halftone;
 
 static_assert(sizeof(Ink_wash) == 24U && sizeof(Feed_roller) == 16U);
-static_assert(sizeof(Print_press) == 224U && alignof(Print_press) == 4U && __builtin_offsetof(Print_press, mottle) == 92U && __builtin_offsetof(Print_press, wash) == 140U);
+static_assert(sizeof(Print_press) == 228U && alignof(Print_press) == 4U && __builtin_offsetof(Print_press, mottle) == 96U && __builtin_offsetof(Print_press, wash) == 144U);
 static_assert(sizeof(Print_plate) == sizeof(Print_ink) + sizeof(Print_screen) + sizeof(Print_press) + 52U && alignof(Print_plate) == 4U);
 static_assert(sizeof(Plate_curve) == 12U && sizeof(Plate_marks) == 24U && sizeof(Plate_setter) == 52U && __builtin_offsetof(Plate_setter, marks) == 28U);
 static_assert(sizeof(Print_separation) == 20U && alignof(Print_separation) == 4U);
@@ -995,7 +997,7 @@ static inline auto print_face(const device Print_process& process, const Table i
                 held.edge * tint + edge.rgb * own,
                 beneath + own,
                 safe_div(held.scatter * beneath + edge.w * own, beneath + own),
-                metal::mix(held.roughness, metal::saturate(plate.press.roughness), near.x)
+                metal::mix(held.roughness, metal::saturate(plate.press.roughness), near.x * (1.0F - plate.press.absorbed))
             };
         };
         return near.x > 0.0F || wide.x > 0.0F ? covered() : held;

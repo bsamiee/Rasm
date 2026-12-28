@@ -585,7 +585,7 @@ inline auto marks_edge(const Plate_marks marks, const float2 half_trim, const fl
     const auto films_at = [&](const uint group) { return plate_films(impressions, smooth, uv, group, print_groups(process)); };
     const float height = fold_plates(process, 0.0F, films_at, [&](const uint index, const uint lane, const Plate_films films, const float raised) {
         const device Print_press& press = print_plates(process)[index].press;
-        return raised + films.film[lane] * press.film - films.share[lane] * press.bite;
+        return raised + films.film[lane] * press.film * (1.0F - press.absorbed) - films.share[lane] * press.bite;
     });
     output.write(float4(height), position);
 }
