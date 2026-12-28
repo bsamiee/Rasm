@@ -79,7 +79,7 @@ public sealed record Histogram {
             double start = Bins[0].Low + width / 2d;
             return Some(Bins).Filter(bins => bins.ForAll(bin => Precision.AlmostEqualRelative((double)bin.High - bin.Low, width)))
                 .Bind(bins => AxisRange.Validated((float)start, (float)(start + width * int.Max(1, bins.Count - 1))).ToOption())
-                .Map<Figure>(centers => new Figure.Bars(centers, Samples.Immutable([.. Bins.Map(static bin => (float)bin.Weight)])))
+                .Map<Figure>(centers => new Figure.Bars(centers, Samples.Of(Bins.Map(static bin => bin.Weight))))
                 .IfNone(() => new Figure.Path([
                     new(Bins[0].Low, 0f),
                     .. Bins.Bind(static bin => Seq(new Vector2(bin.Low, (float)bin.Weight), new Vector2(bin.High, (float)bin.Weight))),
@@ -109,7 +109,7 @@ file sealed class Isolines(PlotFrame frame, Figure.Field field, bool lines, floa
         float[] heights = new float[(field.Columns + 2) * (field.Rows + 2)];
         System.Array.Fill(heights, float.NegativeInfinity);
         Span2D<float> padded = new(heights, field.Rows + 2, field.Columns + 2);
-        field.Values.Values.Span.AsSpan2D(field.Rows, field.Columns).CopyTo(padded[1..^1, 1..^1]);
+        field.Values.Items.AsSpan().AsSpan2D(field.Rows, field.Columns).CopyTo(padded[1..^1, 1..^1]);
         if (!lines) return heights;
 
         padded.GetRowSpan(1).CopyTo(padded.GetRowSpan(0));
@@ -202,7 +202,7 @@ internal static class Distributions {
                Some: weigh => at => (float)KernelDensity.Estimate(at, width, ordered, weigh),
                None: () => at => (float)Gaussian(ordered, at, width))
            select (Figure)new Figure.Curve(across, new Samples(Generate.LinearSpacedMap(count, across.From, across.To, estimate))) {
-               Fill = Some<Floor>(0f),
+               Fill = Some<Samples>(0f),
                Interpolation = Interpolation.Monotone,
            };
 

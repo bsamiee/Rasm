@@ -21,7 +21,7 @@ public sealed class SeriesTests {
             Series series = Series.Histogram("Reading", values, edges: Some<Seq<float>>([0f, 1f, 2f]));
 
             Assert.Equal([values.Count(static value => value is >= 0f and <= 1f), values.Count(static value => value is > 1f and <= 2f)],
-                Plotted<Figure.Bars>(series).Values.Values.ToArray());
+                Plotted<Figure.Bars>(series).Values.Items.ToArray());
         });
 
     public static TheoryData<float[]> InvalidHistogramCuts => [new([0f]), new([0f, 0f, 1f]), new([1f, 0f]), new([0f, float.PositiveInfinity])];
@@ -50,7 +50,7 @@ public sealed class SeriesTests {
         const float Bandwidth = 0.5f;
         Series series = Series.Density<float>("Reading", [-1f, 1f, float.NaN], Factor.Validated(Bandwidth).ThrowIfFail(),
             AxisRange.Validated(-1f, 1f).ThrowIfFail(), count: 3);
-        ReadOnlySpan<float> actual = Plotted<Figure.Curve>(series).Samples.Values.Span;
+        ReadOnlySpan<float> actual = Plotted<Figure.Curve>(series).Samples.Items.AsSpan();
 
         float atSample = (1f + float.Exp(-8f)) / MathF.Sqrt(2f * MathF.PI);
         float between = 2f * float.Exp(-2f) / MathF.Sqrt(2f * MathF.PI);
@@ -64,7 +64,7 @@ public sealed class SeriesTests {
 
         Series fit = Series.Regression("Reading", points, order: 2);
 
-        Assert.Equal(25f, Plotted<Figure.Graph>(fit).Function(Origin + 4f), tolerance: 1e-4f);
+        Assert.Equal(25f, Assert.Single(Plotted<Figure.Curve>(fit).Samples.Function.ToSeq())(Origin + 4f), tolerance: 1e-4f);
     }
 
     [Fact]

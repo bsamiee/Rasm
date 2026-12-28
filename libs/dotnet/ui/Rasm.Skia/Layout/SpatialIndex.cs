@@ -23,7 +23,7 @@ public sealed class SpatialIndex<T> where T : notnull {
     private readonly Option<STRtree<Entry>> _tree;
 
     internal SpatialIndex(Seq<(SKRect Bounds, T Item)> items) {
-        _entries = [.. items.Map(static (item, order) => (item.Bounds, item.Item, Order: order)).Filter(static held => SpatialIndex.Finite(held.Bounds))
+        _entries = [.. items.Map(static (item, order) => (item.Bounds, item.Item, Order: order)).Filter(static held => Figure.Placeable(held.Bounds))
             .Map(static held => new Entry(BoxOf(held.Bounds), held.Bounds.Standardized, held.Item, held.Order))];
         _tree = Some(_entries).Filter(static held => held.Length > SpatialIndex.TreeThreshold).Map(static held => {
             STRtree<Entry> tree = new();
@@ -41,7 +41,7 @@ public sealed class SpatialIndex<T> where T : notnull {
 
     [Description("Items that touch the region, with their box and their place in the order they were given")]
     public Seq<(SKRect Bounds, T Item, int Order)> QueryEntries(SKRect region)
-        => SpatialIndex.Finite(region) ? Within(BoxOf(region)).Map(static entry => (entry.Bounds, entry.Item, entry.Order)) : [];
+        => Figure.Placeable(region) ? Within(BoxOf(region)).Map(static entry => (entry.Bounds, entry.Item, entry.Order)) : [];
 
     private Seq<Entry> Within(Envelope region)
         => _tree.Match(
@@ -50,7 +50,7 @@ public sealed class SpatialIndex<T> where T : notnull {
 
     public bool Overlaps(SKRect region) {
         SKRect box = region.Standardized;
-        return box is { Width: > 0f, Height: > 0f } && SpatialIndex.Finite(box)
+        return box is { Width: > 0f, Height: > 0f } && Figure.Placeable(box)
             && _tree.Match(Some: tree => tree.Query(BoxOf(box)).Any(Intersects), None: () => _entries.Any(Intersects));
 
         bool Intersects(Entry entry) => entry.Bounds is { Width: > 0f, Height: > 0f } bounds && bounds.IntersectsWith(box);
@@ -88,7 +88,7 @@ public sealed class KeyedIndex<T> where T : notnull {
 
     public KeyedIndex(Seq<T> items, Func<T, Key> identity, Func<T, Option<SKRect>> bounds) {
         Seq<(KeyedEntry<T> Entry, Option<SKRect> Bounds)> built = items.Map((item, order) =>
-            (new KeyedEntry<T>(identity(item), item, order), bounds(item).Filter(SpatialIndex.Finite))).Strict();
+            (new KeyedEntry<T>(identity(item), item, order), bounds(item).Filter(Figure.Placeable))).Strict();
         Entries = built.Map(static held => held.Entry).Strict();
         _spatial = SpatialIndex.Of(built.Choose(static held => held.Bounds.Map(box => (box, held.Entry))));
         _unbounded = built.Filter(static held => held.Bounds.IsNone).Map(static held => held.Entry).Strict();
@@ -102,7 +102,7 @@ public sealed class KeyedIndex<T> where T : notnull {
     public Seq<int> OrdersOf(Key key) => _orders.TryGetValue(key, out Seq<int> orders) ? orders : [];
 
     public Seq<KeyedEntry<T>> Query(Option<SKRect> region, HashSet<Key> kept)
-        => region.Filter(SpatialIndex.Finite).Map(rect => {
+        => region.Filter(Figure.Placeable).Map(rect => {
             Seq<KeyedEntry<T>> windowed = _spatial.Query(rect);
             return _unbounded.IsEmpty && kept.IsEmpty
                 ? windowed
@@ -115,10 +115,6 @@ public sealed class KeyedIndex<T> where T : notnull {
 
 public static class SpatialIndex {
     internal const int TreeThreshold = 24;
-
-    public static bool Finite(SKRect rect)
-        => float.IsFinite(rect.Left) && float.IsFinite(rect.Top) && float.IsFinite(rect.Right) && float.IsFinite(rect.Bottom)
-            && float.IsFinite(rect.Width) && float.IsFinite(rect.Height);
 
     public static SpatialIndex<T> Of<T>(Seq<(SKRect Bounds, T Item)> items) where T : notnull => new(items);
 }

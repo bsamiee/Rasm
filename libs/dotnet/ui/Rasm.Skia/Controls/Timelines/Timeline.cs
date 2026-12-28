@@ -84,7 +84,7 @@ public sealed record Lane<T>(Key Key, string Name, Seq<T> Items) where T : notnu
 
 public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lanes, Func<T, Key> Identity, Lens<T, Cue> Timed) : View.Component, ITimelineView where T : notnull {
     private static readonly Key s_tracks = new Key.Named(nameof(Tracks));
-    private readonly Option<Seq<Guide>> _guides;
+    private readonly Option<Seq<AxisGuide>> _guides;
 
     public Option<Interaction.Navigate> Navigation { get; init; }
     public Option<SequenceDomain> Domain { get; init; }
@@ -96,8 +96,8 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
     public Seq<View> Corner { get; init; }
     public Option<(string Start, string End)> Ends { get; init; }
     public Option<Seq<Key>> Follows { get; init; }
-    public Seq<Guide> Guides {
-        get => _guides.IfNone(() => [new Guide(Plane.Along)]);
+    public Seq<AxisGuide> Guides {
+        get => _guides.IfNone(() => [new AxisGuide(Plane.Along)]);
         init => _guides = Some(value);
     }
     public Option<StyleLength> TrackHeight { get; init; }
@@ -176,7 +176,7 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
     private Flex Ruler(TimelineFrame frame, QuantityFormat format) {
         PhysicalAxis along = frame.Along;
         Seq<View> marked = Preview.Bind(static preview => preview.Value).Map(span => frame.Spanned(span, StyleRole.Selection)).ToSeq();
-        Seq<Guide> guides = _guides.IfNone(() => [frame.Domain.Ruled(along, format)]);
+        Seq<AxisGuide> guides = _guides.IfNone(() => [frame.Domain.Ruled(along, format)]);
         View strip = Playhead.Match<View>(
             Some: head => new Scrubber(frame.Plane, head) {
                 Domain = Domain, Bounds = frame.Total, Navigation = frame.Navigate, Ground = marked,

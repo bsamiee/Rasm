@@ -87,7 +87,7 @@ public closed record View {
     }
 
     public sealed record Plotted(PlotPlane Plane, params Seq<Positioned> Views) : View {
-        public Seq<Guide> Guides { get; init; }
+        public Seq<AxisGuide> Guides { get; init; }
         public Option<Func<Option<Vector2>, IO<Unit>>> Hovered { get; init; }
         public Option<Func<Option<Nearest>, IO<Unit>>> Pointed { get; init; }
         public Option<Func<Nearest, View>> Crosshair { get; init; }

@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Numerics;
 using Rasm.Editing.Values;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Layout;
 using SkiaSharp;
 
@@ -106,10 +107,10 @@ public closed record ToneField {
     }
 
     public Option<LuminanceRange> Over(SKRect frame)
-        => frame is { Width: > 0f, Height: > 0f } && SpatialIndex.Finite(frame) ? this switch {
+        => frame is { Width: > 0f, Height: > 0f } && Figure.Placeable(frame) ? this switch {
             Uniform { Range: var range } => Some(range),
             Grid { Rows: > 0, Columns: > 0, Bounds: { Width: > 0f, Height: > 0f } } grid
-                when SpatialIndex.Finite(grid.Bounds) && (long)grid.Rows * grid.Columns == grid.Cells.Length => grid.Sampled(frame),
+                when Figure.Placeable(grid.Bounds) && (long)grid.Rows * grid.Columns == grid.Cells.Length => grid.Sampled(frame),
             Grid => Option<LuminanceRange>.None,
         } : None;
 }

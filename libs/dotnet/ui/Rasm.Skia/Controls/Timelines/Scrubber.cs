@@ -17,7 +17,7 @@ public sealed record Scrubber(PlotPlane.Track Plane, Bound<float> Playhead) : Vi
     public Option<Interaction.Navigate> Navigation { get; init; }
     public Seq<View> Ground { get; init; }
     public Seq<float> Detents { get; init; }
-    public Option<Seq<Guide>> Guides { get; init; }
+    public Option<Seq<AxisGuide>> Guides { get; init; }
 
     public static Seq<View> Needle(Option<Bound<float>> playhead, PhysicalAxis along)
         => playhead.Bind(static head => head.Value).Filter(float.IsFinite)

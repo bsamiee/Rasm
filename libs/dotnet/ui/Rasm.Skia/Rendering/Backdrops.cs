@@ -1,5 +1,6 @@
 using System.Numerics;
 using MathNet.Numerics;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
@@ -128,7 +129,7 @@ internal static class Backdrops {
             && coverage.Contains(mapped);
 
     private static Option<SKShader> Mapped(PaintPass pass, SKImage image, SKRect frame, SKMatrix pane, SKMatrix node) {
-        if (image is not { Width: > 0, Height: > 0 } || !SpatialIndex.Finite(frame) || !ImageRules.FinitePositive(frame.Size)
+        if (image is not { Width: > 0, Height: > 0 } || !Figure.Placeable(frame) || !ImageRules.FinitePositive(frame.Size)
             || !node.TryInvert(out SKMatrix inverse))
             return None;
 

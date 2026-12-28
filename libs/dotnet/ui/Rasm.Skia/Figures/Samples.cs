@@ -1,10 +1,11 @@
+using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance.Buffers;
-using CommunityToolkit.HighPerformance.Helpers;
-using MathNet.Numerics.Statistics;
+using MathNet.Numerics;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Layout;
@@ -14,63 +15,56 @@ namespace Rasm.Skia.Figures;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public readonly record struct DataPoint(int Index, Vector2 Value);
+public readonly record struct DataPoint(int Index, Vector2 Value) {
+    [Description("The value that colors it")]
+    public Option<float> Intensity { get; init; }
+}
 
+[Description("A column of values, with NaN where one is missing")]
 public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
-    private readonly struct Coarsening(int length, (int Low, int High)[] blocks, Func<int, int, (int Low, int High)> reduce) : IAction {
-        public void Invoke(int i) => blocks[i] = reduce(i << Shift, (int)long.Min(length, ((long)i + 1) << Shift));
-    }
-
     private const int Shift = 6;
-    private const int Block = 1 << Shift;
+    private readonly Lazy<ImmutableArray<float>> _items;
+    private readonly Option<(AxisRange Domain, Func<float, float> Read)> _source;
     private readonly Lazy<bool[]> _finite;
-    private readonly Lazy<double[]> _ordered;
-    private readonly Lazy<ImmutableArray<(int Low, int High)[]>> _levels;
+    private readonly Lazy<(int Low, int High)[]> _blocks;
     private readonly Lazy<(DataExtent Extent, int FiniteCount)> _extent;
     private readonly Lazy<int> _hash;
 
-    public ImmutableArray<float> Items { get; }
+    public ImmutableArray<float> Items => _items.Value;
 
-    public Option<long> Revision { get; }
+    [Description("The function the values are read from, where there is one")]
+    public Option<Func<float, float>> Function => _source.Map(static source => source.Read);
 
-    public Samples(ReadOnlyMemory<float> values, Option<long> revision = default)
-        : this(Canonicalized(values.ToArray()), revision) { }
+    public Samples(ReadOnlyMemory<float> values) : this(Canonicalized(values.ToArray()), None) { }
 
-    private Samples(ImmutableArray<float> canonical, Option<long> revision) {
-        Items = canonical;
-        Revision = revision;
+    internal Samples(AxisRange domain, Func<float, float> read)
+        : this(new(() => Canonicalized(Generate.LinearSpacedMap(256, 0d, 1d, share => read((float)double.Lerp(domain.From, domain.To, share))).Value)), Some((domain, read))) { }
+
+    private Samples(Lazy<ImmutableArray<float>> items, Option<(AxisRange Domain, Func<float, float> Read)> source) {
+        (_items, _source) = (items, source);
         _finite = new(() => {
             bool[] finite = new bool[Items.Length];
             TensorPrimitives.IsFinite(Items.AsSpan(), finite);
             return finite;
         });
-        _ordered = new(() => [.. Items.Where(float.IsFinite).Select(static value => (double)value).Order()]);
-        _levels = new(() => [.. SuperEnumerable.Generate(Coarsened(Items.Length, Scan), level =>
-            Coarsened(level.Length, (start, end) => Joined(level.AsSpan(start..end)))).TakeWhile(static level => level.Length > 1)]);
+        _blocks = new(() => [.. Enumerable.Range(0, (Items.Length + (1 << Shift) - 1) >> Shift)
+            .Select(block => Scan(block << Shift, int.Min(Items.Length, (block + 1) << Shift)))]);
         _extent = new(() => DataExtent.Measured(Items.AsSpan()));
         _hash = new(() => {
             HashCode code = default;
-            code.Add(Items.Length);
-            code.AddBytes(MemoryMarshal.AsBytes(Items.AsSpan()));
+            code.Add(_source);
+            if (_source.IsNone) code.AddBytes(MemoryMarshal.AsBytes(Items.AsSpan()));
             return code.ToHashCode();
         });
     }
 
-    public static Samples Immutable(ImmutableArray<float> values, Option<long> revision = default)
-        => new(canonical: values switch {
-            { IsDefaultOrEmpty: true } => [],
-            _ when values.Any(static value => BitConverter.SingleToInt32Bits(value) != BitConverter.SingleToInt32Bits(Canonical(value))) => Canonicalized([.. values]),
-            _ => values,
-        }, revision);
+    [Description("A column of any numbers, such as one value of each record")]
+    public static Samples Of<T>(IEnumerable<T> values) where T : INumberBase<T> => Owned([.. values.Select(static value => float.CreateSaturating(value))]);
 
-    internal static Samples Owned(float[] values) => new(Canonicalized(values), None);
+    [Description("One level for every row")]
+    public static implicit operator Samples(float level) => Owned([level]);
 
-    public ReadOnlyMemory<float> Values => Items.AsMemory();
-
-    public long ApproximateBytes
-        => 64L + (long)Items.Length * sizeof(float) + (_finite.IsValueCreated ? (long)_finite.Value.Length * sizeof(bool) : 0L)
-            + (_ordered.IsValueCreated ? (long)_ordered.Value.Length * sizeof(double) : 0L)
-            + (_levels.IsValueCreated ? _levels.Value.Sum(static level => (long)level.Length * 2 * sizeof(int)) : 0L);
+    private static Samples Owned(float[] values) => new(Canonicalized(values), None);
 
     public DataExtent Extent => _extent.Value.Extent;
 
@@ -78,10 +72,8 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
 
     internal AxisRange Indexed => new(0f, int.Max(1, Items.Length - 1));
 
-    internal double[] Ordered => _ordered.Value;
-
     public bool Equals([NotNullWhen(true)] Samples? other)
-        => other is not null && (Items == other.Items
+        => other is not null && _source == other._source && (_source.IsSome || Items == other.Items
             || (Items.Length == other.Items.Length
                 && (!_hash.IsValueCreated || !other._hash.IsValueCreated || _hash.Value == other._hash.Value)
                 && MemoryMarshal.AsBytes(Items.AsSpan()).SequenceEqual(MemoryMarshal.AsBytes(other.Items.AsSpan()))));
@@ -96,21 +88,30 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
 
     internal static float Canonical(float value) => value switch { float.NaN => float.NaN, 0f => 0f, _ => value };
 
-    private static ImmutableArray<float> Canonicalized(float[] owned) {
+    private static Lazy<ImmutableArray<float>> Canonicalized(float[] owned) {
         foreach (ref float value in owned.AsSpan())
             value = Canonical(value);
 
-        return ImmutableCollectionsMarshal.AsImmutableArray(owned);
+        return new(ImmutableCollectionsMarshal.AsImmutableArray(owned));
     }
 
     // --- [INTERPOLATION]
 
-    public Option<Samples> Toward(Samples to, float progress)
-        => Some(to).Filter(other => !float.IsNaN(progress) && other.Items.Length == Items.Length).Map(other => {
-            float[] blended = new float[Items.Length];
-            TensorPrimitives.Lerp(Items.AsSpan(), other.Items.AsSpan(), progress, blended);
-            return Owned(blended);
-        });
+    public Option<Samples> Toward(Samples to, float progress) {
+        return (from start in _source
+                from end in to._source
+                from domain in start.Domain.Toward(end.Domain, progress)
+                select new Samples(domain, at => {
+                    double share = ((double)at - domain.From) / ((double)domain.To - domain.From);
+                    return float.Lerp(Shared(start, share), Shared(end, share), progress);
+                })) || Some(to).Filter(other => !float.IsNaN(progress) && other.Items.Length == Items.Length).Map(other => {
+                    float[] blended = new float[Items.Length];
+                    TensorPrimitives.Lerp(Items.AsSpan(), other.Items.AsSpan(), progress, blended);
+                    return Owned(blended);
+                });
+
+        static float Shared((AxisRange Domain, Func<float, float> Read) source, double share) => source.Read((float)double.Lerp(source.Domain.From, source.Domain.To, share));
+    }
 
     public float Distance(Samples to) {
         using SpanOwner<float> apart = SpanOwner<float>.Allocate(int.Min(Items.Length, to.Items.Length));
@@ -131,7 +132,7 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
             return Owned(placed);
         }).IfNone(this);
 
-    internal Option<float> At(int index) => index switch { >= 0 when index < Items.Length => Items[index], _ => None };
+    internal Option<float> At(int index) => index switch { >= 0 when index < Items.Length => Items[index], >= 0 when Items.Length is 1 => Items[0], _ => None };
 
     public double Spacing(AxisRange domain) => ((double)domain.To - domain.From) / int.Max(1, Items.Length - 1);
 
@@ -167,30 +168,21 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
         float origin = display.Fraction(across);
         if (first > last || !float.IsFinite(origin)) return None;
         int at = (int)Math.Floor(double.Clamp(Position(domain, across), first, last));
-        (int left, int right) = (Previous(at), Next(at + 1));
-        (float before, float after) = (Distance(left), Distance(right));
-        while (float.Min(before, after) is < float.PositiveInfinity and var distance && distance <= limit) {
-            bool previous = before < after || (before == after && int.IsEvenInteger(left));
-            int index = previous ? left : right;
-            Vector2 value = PointAt(domain, index);
-            if (admitted(value)) return Some(new DataPoint(index, value));
-            if (previous) {
-                left = Previous(left - 1);
-                before = Distance(left);
-            } else {
-                right = Next(right + 1);
-                after = Distance(right);
+        Option<(float Apart, DataPoint Datum)> before = Sought(at, -1, limit);
+        return toSeq((before.ToSeq() + Sought(at + 1, 1, before.Map(static found => found.Apart).IfNone(limit)).ToSeq())
+            .OrderBy(static found => found.Apart).ThenBy(static found => int.IsOddInteger(found.Datum.Index))).Head.Map(static found => found.Datum);
+
+        Option<(float Apart, DataPoint Datum)> Sought(int start, int step, float most) {
+            for (int index = start; index >= first && index <= last; index += step) {
+                if (!_finite.Value[index]) continue;
+                Vector2 value = PointAt(domain, index);
+                float apart = float.Abs(display.Fraction(value.X) - origin);
+                if (!(apart <= most)) return None;
+                if (admitted(value)) return Some((apart, new DataPoint(index, value)));
             }
+
+            return None;
         }
-
-        return None;
-
-        int Previous(int start) => start < first ? -1 : System.Array.LastIndexOf(_finite.Value, value: true, start, start - first + 1);
-
-        int Next(int start) => start > last ? -1 : System.Array.IndexOf(_finite.Value, value: true, start, last - start + 1);
-
-        float Distance(int index) => index < first || index > last ? float.PositiveInfinity
-            : float.MinNumber(float.PositiveInfinity, float.Abs(display.Fraction(Across(domain, index)) - origin));
     }
 
     internal Option<DataPoint> Settled(AxisRange domain, int start, int sign, int low, int high) {
@@ -245,35 +237,26 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
             axis.Fractions(shares);
             double Column(float share) => double.Clamp(Math.Floor((double)share * columns), -1d, columns);
             (double first, double last) = (Column(shares[0]), Column(shares[1]));
-            int length = run.End - run.Start;
             int inner = int.CreateSaturating(double.Abs(last - first));
-            if (inner >= length - 1) return plane.Fractions([.. Enumerable.Range(run.Start, length).Select(index => PointAt(domain, index))]);
+            if (inner >= run.End - run.Start - 1) return plane.Fractions([.. Enumerable.Range(run.Start, run.End - run.Start).Select(index => PointAt(domain, index))]);
 
-            using SpanOwner<float> edgeOwner = SpanOwner<float>.Allocate(inner);
-            Span<float> edges = edgeOwner.Span;
-            for (int index = 0; index < inner; index++) edges[index] = (float)((first <= last ? first + 1d + index : first - index) / columns);
-            if (!edges.IsEmpty) axis.Values(edges);
-            using SpanOwner<Vector2> keptOwner = SpanOwner<Vector2>.Allocate((int)long.Min(length, 4L * (inner + 1)));
-            Span<Vector2> kept = keptOwner.Span;
-            (int start, int written) = (run.Start, 0);
-            for (int cell = 0; cell <= inner; cell++) {
+            float[] edges = [.. Enumerable.Range(0, inner).Select(index => (float)((first <= last ? first + 1d + index : first - index) / columns))];
+            axis.Values(edges);
+            List<Vector2> kept = [with(int.Min(run.End - run.Start, 4 * (inner + 1)))];
+            (int start, int taken) = (run.Start, run.Start - 1);
+            for (int cell = 0; cell <= inner && start < run.End; cell++) {
                 int end = cell < inner ? int.Clamp(int.CreateSaturating(Math.Ceiling(Position(domain, edges[cell]))), start, run.End) : run.End;
-                int count = end - start;
-                if (count is <= 4) {
-                    for (int at = start; at < end; at++) kept[written++] = PointAt(domain, at);
-                } else {
-                    (int low, int high) = Spread(start, end);
-                    (int one, int two) = (int.Min(low, high), int.Max(low, high));
-                    kept[written++] = PointAt(domain, start);
-                    if (one > start) kept[written++] = PointAt(domain, one);
-                    if (two > int.Max(start, one)) kept[written++] = PointAt(domain, two);
-                    if (end - 1 > two) kept[written++] = PointAt(domain, end - 1);
+                (int low, int high) = Spread(start, end);
+                foreach (int at in (ReadOnlySpan<int>)[start, int.Min(low, high), int.Max(low, high), end - 1]) {
+                    if (at <= taken) continue;
+                    kept.Add(PointAt(domain, at));
+                    taken = at;
                 }
 
                 start = end;
             }
 
-            return plane.Fractions(kept[..written].ToArray());
+            return plane.Fractions([.. kept]);
         }).Strict();
 
     internal Option<(int Index, float Value)> PeakAt(int start, int end, bool minimum) {
@@ -282,22 +265,16 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
         return index >= 0 ? Some((index, Items[index])) : None;
     }
 
-    private (int Low, int High) Spread(int start, int end)
-        => Spread(start, end, end - start > Block ? _levels.Value.Length - 1 : -1);
-
-    private (int Low, int High) Spread(int start, int end, int level) {
-        long size = 1L << (Shift * (level + 1));
-        (int first, int last) = ((int)((start + size - 1L) / size), (int)(end / size));
-        return (start < end, level, first < last) switch {
-            (false, _, _) => (-1, -1),
-            (_, < 0, _) => Scan(start, end),
-            (_, _, false) => Spread(start, end, level - 1),
-            _ => Joined(Joined(Spread(start, (int)(first * size), level - 1), Spread((int)(last * size), end, level - 1)),
-                Joined(_levels.Value[level].AsSpan(first..last))),
-        };
+    private (int Low, int High) Spread(int start, int end) {
+        (int first, int last) = ((start + (1 << Shift) - 1) >> Shift, end >> Shift);
+        if (first >= last) return Scan(start, end);
+        (int Low, int High) extremes = Joined(Scan(start, first << Shift), Scan(last << Shift, end));
+        foreach ((int Low, int High) block in _blocks.Value.AsSpan(first..last)) extremes = Joined(extremes, block);
+        return extremes;
     }
 
     private (int Low, int High) Scan(int start, int end) {
+        if (start >= end) return (-1, -1);
         ReadOnlySpan<float> values = Items.AsSpan()[start..end];
         if (TensorPrimitives.IsFiniteAll(values)) return (start + TensorPrimitives.IndexOfMin(values), start + TensorPrimitives.IndexOfMax(values));
         (int Low, int High) extremes = (-1, -1);
@@ -318,18 +295,6 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
             },
         };
         return (Pick(one.Low, other.Low, minimum: true), Pick(one.High, other.High, minimum: false));
-    }
-
-    private (int Low, int High) Joined(ReadOnlySpan<(int Low, int High)> blocks) {
-        (int Low, int High) extremes = (-1, -1);
-        foreach ((int Low, int High) block in blocks) extremes = Joined(extremes, block);
-        return extremes;
-    }
-
-    private static (int Low, int High)[] Coarsened(int length, Func<int, int, (int Low, int High)> reduce) {
-        (int Low, int High)[] blocks = new (int, int)[((length - 1) >> Shift) + 1];
-        ParallelHelper.For(0, blocks.Length, new Coarsening(length, blocks, reduce), minimumActionsPerThread: 256);
-        return blocks;
     }
 }
 
@@ -353,15 +318,15 @@ public sealed record DataExtent {
 
     public Option<AxisRange> Positive => AxisRange.Around(_least, High);
 
-    public AxisRange Rounded => ScaleTicks.Domain(Scale.Free, this).IfFail(AxisRange.Unit);
+    internal static (DataExtent Extent, int FiniteCount) Measured(ReadOnlySpan<float> values) {
+        (float low, float high, float least, int count) = (float.PositiveInfinity, float.NegativeInfinity, float.PositiveInfinity, 0);
+        foreach (float value in values) {
+            if (!float.IsFinite(value)) continue;
+            (low, high, least, count) = (float.Min(low, value), float.Max(high, value), value > 0f ? float.Min(least, value) : least, count + 1);
+        }
 
-    internal static (DataExtent Extent, int FiniteCount) Measured(ReadOnlySpan<float> values)
-        => values.IsEmpty ? (Empty, 0)
-            : (TensorPrimitives.MinNumber(values), TensorPrimitives.MaxNumber(values)) switch {
-                ( > 0f and var low, < float.PositiveInfinity and var high) when TensorPrimitives.IsFiniteAll(values) => (new(low, high, low), values.Length),
-                ( > float.NegativeInfinity and var low, <= 0f and var high) when TensorPrimitives.IsFiniteAll(values) => (new(low, high, float.PositiveInfinity), values.Length),
-                _ => Finite(values),
-            };
+        return (new(low, high, least), count);
+    }
 
     public DataExtent Joined(DataExtent other) => new(float.Min(Low, other.Low), float.Max(High, other.High), float.Min(_least, other._least));
 
@@ -374,49 +339,4 @@ public sealed record DataExtent {
             where count is > 0d and < int.MaxValue
             select toSeq(Enumerable.Range(0, (int)count + 1)
                 .Select(index => Samples.Canonical(float.CreateSaturating(double.Clamp((first + index) * nice.Step, -float.MaxValue, float.MaxValue)))).Distinct()).Strict()).IfNone([]);
-
-    private static (DataExtent Extent, int FiniteCount) Finite(ReadOnlySpan<float> values) {
-        (float low, float high, float positive, int count) = (float.PositiveInfinity, float.NegativeInfinity, float.PositiveInfinity, 0);
-        foreach (float value in values) {
-            (low, high, positive, count) = value switch {
-                > 0f and < float.PositiveInfinity => (float.Min(low, value), float.Max(high, value), float.Min(positive, value), count + 1),
-                > float.NegativeInfinity and <= 0f => (float.Min(low, value), float.Max(high, value), positive, count + 1),
-                _ => (low, high, positive, count),
-            };
-        }
-
-        return (new(low, high, positive), count);
-    }
-}
-
-[ComplexValueObject]
-[ValidationError<Fault<SkiaReason>>]
-public sealed partial class FiveNumberSummary : IInterpolated<FiveNumberSummary> {
-    public float Minimum { get; }
-    public float Lower { get; }
-    public float Median { get; }
-    public float Upper { get; }
-    public float Maximum { get; }
-
-    [MethodShape]
-    public static Fin<FiveNumberSummary> Validated(float minimum, float lower, float median, float upper, float maximum)
-        => TryCreate(minimum, lower, median, upper, maximum, out FiveNumberSummary? made, out Fault<SkiaReason>? fault) ? made : fault;
-
-    public static Fin<FiveNumberSummary> Of(Samples samples)
-        => Fault.Unless(samples.FiniteCount > 0, SkiaReason.Missing, samples.Values.Length)
-            .Map(_ => SortedArrayStatistics.FiveNumberSummary(samples.Ordered))
-            .Bind(static five => Validated((float)five[0], (float)five[1], (float)five[2], (float)five[3], (float)five[4]));
-
-    static partial void ValidateFactoryArguments(ref Fault<SkiaReason>? validationError, ref float minimum, ref float lower, ref float median, ref float upper, ref float maximum) {
-        (minimum, lower, median, upper, maximum) = (Samples.Canonical(minimum), Samples.Canonical(lower), Samples.Canonical(median), Samples.Canonical(upper), Samples.Canonical(maximum));
-        validationError = float.IsFinite(minimum) && float.IsFinite(maximum)
-            && minimum <= lower && lower <= median && median <= upper && upper <= maximum
-            ? null : Fault.Of(SkiaReason.Order, (minimum, lower, median, upper, maximum));
-    }
-
-    public Option<FiveNumberSummary> Toward(FiveNumberSummary to, float progress)
-        => Validated(float.Lerp(Minimum, to.Minimum, progress), float.Lerp(Lower, to.Lower, progress), float.Lerp(Median, to.Median, progress),
-            float.Lerp(Upper, to.Upper, progress), float.Lerp(Maximum, to.Maximum, progress)).ToOption();
-
-    public float Distance(FiveNumberSummary to) => TensorPrimitives.Distance([Minimum, Lower, Median, Upper, Maximum], [to.Minimum, to.Lower, to.Median, to.Upper, to.Maximum]);
 }

@@ -20,7 +20,7 @@ public readonly record struct Tick(float Value, bool Major) {
             .Select(rank => new Tick(Samples.Canonical((float)(rank * interval)), rank % int.Max(1, nth) is 0d))).Strict()).IfNone([]);
 }
 
-internal sealed class ScaleTicks(Axis axis, Scale scale) {
+internal sealed class ScaleTicks(Axis.Continuous axis) {
     private const double Densest = 1e6d;
     private const int TickDigits = 6;
     private const int ReadoutDigits = 3;
@@ -33,16 +33,18 @@ internal sealed class ScaleTicks(Axis axis, Scale scale) {
         (3_600d, 4), (7_200d, 4), (10_800d, 3), (21_600d, 6), (43_200d, 4), (86_400d, 4),
     ];
 
-    private double Unit { get; } = scale.Stepped(1d).Step is > 0d and < double.PositiveInfinity and var size ? size : 1d;
+    private readonly Scale _scale = axis.Scale;
 
-    private double Pitch => scale.Step is > 0d and < double.PositiveInfinity and var step ? step : 0d;
+    private double Unit { get; } = axis.Scale.Stepped(1d).Step is > 0d and < double.PositiveInfinity and var size ? size : 1d;
 
-    private double Origin => double.IsFinite(scale.Origin) ? scale.Origin : 0d;
+    private double Pitch => _scale.Step is > 0d and < double.PositiveInfinity and var step ? step : 0d;
 
-    private double Reference => scale.Origin is > 0d and < double.PositiveInfinity and var origin ? origin : Unit;
+    private double Origin => double.IsFinite(_scale.Origin) ? _scale.Origin : 0d;
+
+    private double Reference => _scale.Origin is > 0d and < double.PositiveInfinity and var origin ? origin : Unit;
 
     private Seq<(double Step, int Divisions)> Ladder
-        => scale.Notation switch {
+        => _scale.Notation switch {
             Notation.Time => s_clock,
             Notation.Angle { Unit: AngleUnit.Degree } => s_degrees,
             Notation.Number or Notation.Spatial or Notation.Angle or Notation.Physical => [],
@@ -92,12 +94,12 @@ internal sealed class ScaleTicks(Axis axis, Scale scale) {
         };
 
         Fin<AxisRange> Stated(Option<AxisRange> data, Fin<AxisRange> empty)
-            => AxisRange.Validated((float)low, (float)high).BindFail(_ => data.Map<Fin<AxisRange>>(range => new ScaleTicks(range, scale).Outward()).IfNone(empty));
+            => AxisRange.Validated((float)low, (float)high).BindFail(_ => data.Map<Fin<AxisRange>>(range => new ScaleTicks(new Axis.Continuous(range, scale)).Outward()).IfNone(empty));
     }
 
     private AxisRange Outward() {
-        (double low, double high) = scale.Curve is ScaleCurve.Log { Base: var radix } ? WholePowers(Above(radix)) : WholeSteps();
-        return AxisRange.Validated((float)double.Max(low, scale.Limits.Low), (float)double.Min(high, scale.Limits.High)).IfFail(axis.Domain);
+        (double low, double high) = _scale.Curve is ScaleCurve.Log { Base: var radix } ? WholePowers(Above(radix)) : WholeSteps();
+        return AxisRange.Validated((float)double.Max(low, _scale.Limits.Low), (float)double.Min(high, _scale.Limits.High)).IfFail(axis.Domain);
 
         (double Low, double High) WholePowers(double radix) {
             double first = Math.Floor(Power(axis.Domain.Low, radix));
@@ -114,7 +116,7 @@ internal sealed class ScaleTicks(Axis axis, Scale scale) {
     // --- [TICKS]
 
     internal Seq<Tick> Ticks(float least)
-        => Marked(scale.Curve switch {
+        => axis.Mapping.IsSome ? Shared(least) : Marked(_scale.Curve switch {
             ScaleCurve.Linear => Regular(least),
             ScaleCurve.Power => axis.Separated(Regular(least), least),
             ScaleCurve.SymmetricLog { Threshold: var threshold } => SymmetricPowers(threshold, least),
@@ -122,9 +124,15 @@ internal sealed class ScaleTicks(Axis axis, Scale scale) {
             ScaleCurve.Periodic => Turn(least),
         }, least);
 
+    private Seq<Tick> Shared(float least) {
+        int divisions = int.Max(1, int.CreateSaturating(Math.Floor(1d / Share(least))));
+        return axis.Separated(toSeq(Ranks(0d, divisions).Select(index => axis.Snapped(axis.Value((float)(index / divisions)), 0, least)).Distinct().Order()
+            .Select(static at => new Tick(at, Major: true))), least);
+    }
+
     private Seq<Tick> Marked(Seq<Tick> ticks, float least) {
-        Seq<float> marks = scale.Detents.Bind(mark => scale.Signed ? Seq(mark.At, -mark.At) : Seq(mark.At))
-            .Map(static at => Samples.Canonical((float)at)).Filter(axis.Domain.Contains).Distinct().Strict();
+        Seq<float> marks = _scale.Detents.Bind(mark => _scale.Signed ? Seq(mark.At, -mark.At) : Seq(mark.At))
+            .Map(static at => Samples.Canonical((float)at)).Map(at => axis.Periodic ? axis.Constrained(at) : at).Filter(axis.Domain.Contains).Distinct().Strict();
         return marks.IsEmpty ? ticks : toSeq((marks.Map(static at => new Tick(at, Major: true)) + ticks.Filter(Clears))
             .DistinctBy(static tick => tick.Value).OrderBy(static tick => tick.Value).ToArray());
 
@@ -193,25 +201,31 @@ internal sealed class ScaleTicks(Axis axis, Scale scale) {
 
     internal Func<float, string> Written(QuantityFormat format, Option<float> least) {
         QuantityFormat grouped = format with { Grouped = true };
-        bool plain = scale.Notation == Scale.Free.Notation;
-        bool stated = least.IsNone && (Pitch > 0d || (scale.Notation is Notation.Number && !plain));
-        Notation even = stated ? scale.Notation : Interval(least.IfNone(Axis.Resolution)).Map(nice => scale.Stepped(nice.Step / Unit).Notation).IfNone(scale.Notation);
-        bool leads = !stated && (scale.Curve is ScaleCurve.Log or ScaleCurve.SymmetricLog);
-        return value => (scale.DetentAt(value).Map(static mark => mark.Title) || Exponent(value))
-            .IfNone(() => grouped.Write(leads ? Leading(Math.Abs((double)value) / Unit) : even, Samples.Canonical(value)));
+        bool plain = _scale.Notation == Scale.Free.Notation;
+        bool stated = least.IsNone && (Pitch > 0d || (_scale.Notation is Notation.Number && !plain));
+        Notation even = stated ? _scale.Notation : Interval(least.IfNone(Axis.Resolution)).Map(nice => _scale.Stepped(nice.Step / Unit).Notation).IfNone(_scale.Notation);
+        bool leads = !stated && (_scale.Curve is ScaleCurve.Log or ScaleCurve.SymmetricLog);
+        bool turns = axis.Periodic && double.IsFinite(_scale.Low.At);
+        return value => {
+            double at = turns && float.IsFinite(value) ? _scale.Nearest(value).At : Samples.Canonical(value);
+            return (_scale.DetentAt(at).Map(static mark => mark.Title) || Exponent(value))
+                .IfNone(() => grouped.Write(leads ? Leading(Math.Abs(at) / Unit) : even, at));
+        };
 
         Notation Leading(double size)
             => size is > 0d and < double.PositiveInfinity
                 && Math.Pow(10d, Math.Floor(Math.Log10(size)) + 1d - (least.IsSome ? TickDigits : ReadoutDigits)) is > 0d and var grain
-                ? scale.Stepped(Math.Round(size / grain, MidpointRounding.ToEven) * grain).Notation : even;
+                ? _scale.Stepped(Math.Round(size / grain, MidpointRounding.ToEven) * grain).Notation : even;
 
         Option<string> Exponent(float value)
-            => plain && scale.Curve is ScaleCurve.Log { Base: var radix } && value is > 0f and < float.PositiveInfinity
+            => plain && _scale.Curve is ScaleCurve.Log { Base: var radix } && value is > 0f and < float.PositiveInfinity
                 && Power(value, Above(radix)) is var power && double.IsInteger(power)
-                ? Reference is 1d
-                    ? Above(radix).ToString(format.Culture) + string.Concat(int.CreateSaturating(power).ToString(CultureInfo.InvariantCulture)
-                        .Select(static digit => digit is '-' ? '⁻' : "⁰¹²³⁴⁵⁶⁷⁸⁹"[digit - '0']))
-                    : format.Culture.Figure(int.CreateSaturating(power), "+0;-0;0")
+                ? (Reference, format.Culture.WithDigits("0")) switch {
+                    (1d, "0") => Above(radix).ToString(format.Culture) + string.Concat(int.CreateSaturating(power).ToString(CultureInfo.InvariantCulture)
+                        .Select(static digit => digit is '-' ? '⁻' : "⁰¹²³⁴⁵⁶⁷⁸⁹"[digit - '0'])),
+                    (1d, _) => Option<string>.None,
+                    _ => format.Culture.Figure(int.CreateSaturating(power), "+0;-0;0"),
+                }
                 : None;
     }
 }
@@ -227,6 +241,8 @@ internal sealed class CalendarTicks(Axis.Time axis) {
         from count in row.Counts
         select (row.Unit, count);
 
+    private readonly CalendarSystem _calendar = axis.Calendar.IfNone(CalendarSystem.Iso);
+
     internal Seq<Tick> Ticks(float least) {
         ((PeriodUnits Unit, int Count) major, Option<(PeriodUnits Unit, int Count)> minor) = Intervals(least);
         return toSeq(minor.ToSeq().Prepend(major)
@@ -237,7 +253,7 @@ internal sealed class CalendarTicks(Axis.Time axis) {
     }
 
     private ((PeriodUnits Unit, int Count) Major, Option<(PeriodUnits Unit, int Count)> Minor) Intervals(float least) {
-        LocalDateTime low = Moment(axis.Domain.Low).InZone(axis.Zone).LocalDateTime;
+        LocalDateTime low = axis.Moment(axis.Domain.Low).InZone(axis.Zone, _calendar).LocalDateTime;
         Instant start = Placing(low);
         double need = double.Max(ScaleTicks.Share(least) * Math.Abs((double)axis.Domain.Span), axis.Quantum);
         double Length(PeriodUnits units, int count) => units switch {
@@ -254,60 +270,49 @@ internal sealed class CalendarTicks(Axis.Time axis) {
     }
 
     private Seq<float> Placed((PeriodUnits Unit, int Count) step) {
-        (Instant start, Instant end) = (Moment(axis.Domain.Low), Moment(axis.Domain.High));
-        return toSeq((step.Unit is PeriodUnits.Milliseconds ? Subsecond() : WallClock())
-            .Where(moment => moment >= start && moment <= end).Select(moment => (float)(moment - axis.Origin).TotalSeconds));
+        (Instant start, Instant end) = (axis.Moment(axis.Domain.Low), axis.Moment(axis.Domain.High));
+        Offset[] offsets = [.. axis.Zone.GetZoneIntervals(start, end + NodaTime.Duration.Epsilon).Select(static interval => interval.WallOffset)];
+        (Offset least, Offset most) = (offsets.Min(), offsets.Max());
+        int year = start.InZone(axis.Zone, _calendar).Year;
+        LocalDateTime epoch = step.Unit switch {
+            PeriodUnits.Milliseconds => start.WithOffset(least).LocalDateTime.With(TimeAdjusters.TruncateToSecond),
+            PeriodUnits.Seconds or PeriodUnits.Minutes or PeriodUnits.Hours => start.WithOffset(least).Date.AtMidnight(),
+            PeriodUnits.Days => s_epoch,
+            PeriodUnits.Weeks => s_epoch.With(DateAdjusters.PreviousOrSame(axis.WeekStart)),
+            _ => new LocalDate(int.Max(_calendar.MinYear, year - (step.Unit is PeriodUnits.Years ? Euclid.Modulus(year, step.Count) : 0)), 1, 1, _calendar).AtMidnight(),
+        };
+        return toSeq(ScaleTicks.Ranks(Math.Ceiling(Elapsed(start, least) / step.Count), Math.Floor(Elapsed(end, most) / step.Count))
+            .Select(rank => epoch.Plus(Stride(step.Unit, (long)rank * step.Count)))
+            .Select(axis.Zone.MapLocal)
+            .SelectMany<ZoneLocalMapping, ZonedDateTime>(static mapping => mapping.Count switch {
+                2 => [mapping.First(), mapping.Last()],
+                _ => [Resolvers.LenientResolver(mapping)],
+            })
+            .Select(static at => at.ToInstant()).Where(moment => moment >= start && moment <= end).Select(axis.At));
 
-        IEnumerable<long> Offsets(long low, long high)
-            => ScaleTicks.Ranks(Math.Ceiling((double)low / step.Count), Math.Floor((double)high / step.Count)).Select(rank => (long)rank * step.Count);
-
-        IEnumerable<Instant> Subsecond() {
-            Instant anchor = Instant.FromUnixTimeSeconds(start.ToUnixTimeSeconds());
-            (long low, long high) = ((long)Math.Floor((start - anchor).TotalMilliseconds), (long)Math.Ceiling((end - anchor).TotalMilliseconds));
-            return Offsets(low, high).Select(milliseconds => anchor + NodaTime.Duration.FromMilliseconds(milliseconds));
-        }
-
-        IEnumerable<Instant> WallClock() {
-            Offset[] offsets = [.. axis.Zone.GetZoneIntervals(start, end + NodaTime.Duration.Epsilon).Select(static interval => interval.WallOffset)];
-            (Offset minOffset, Offset maxOffset) = (offsets.Min(), offsets.Max());
-            LocalDateTime epoch = step.Unit switch {
-                PeriodUnits.Seconds or PeriodUnits.Minutes or PeriodUnits.Hours => start.WithOffset(minOffset).Date.AtMidnight(),
-                PeriodUnits.Weeks => s_epoch.With(DateAdjusters.PreviousOrSame(axis.WeekStart)),
-                _ => s_epoch,
-            };
-            long Elapsed(Instant at, Offset offset) => Period.Between(epoch, at.WithOffset(offset).LocalDateTime, step.Unit).ToBuilder()[step.Unit];
-            return Offsets(Elapsed(start, minOffset), Elapsed(end, maxOffset))
-                .Select(count => epoch.Plus(Stride(step.Unit, count)))
-                .Select(axis.Zone.MapLocal)
-                .SelectMany<ZoneLocalMapping, ZonedDateTime>(static mapping => mapping.Count switch {
-                    2 => [mapping.First(), mapping.Last()],
-                    _ => [Resolvers.LenientResolver(mapping)],
-                })
-                .Select(static at => at.ToInstant());
-        }
+        double Elapsed(Instant at, Offset offset) => Period.Between(epoch, at.WithOffset(offset, epoch.Calendar).LocalDateTime, step.Unit).ToBuilder()[step.Unit];
     }
 
     private Instant Placing(LocalDateTime local) => local.InZoneLeniently(axis.Zone).ToInstant();
-
-    private Instant Moment(float seconds) => axis.Origin + NodaTime.Duration.FromSeconds(seconds);
 
     private static Period Stride(PeriodUnits units, long count) => new PeriodBuilder { [units] = count }.Build();
 
     // --- [TEXT]
 
     internal Func<float, string> Written(QuantityFormat format, float least) {
-        string longTime = format.Culture.DateTimeFormat.LongTimePattern;
+        CultureInfo named = Named(format.Culture);
+        string longTime = named.DateTimeFormat.LongTimePattern;
         PeriodUnits units = Intervals(least).Major.Unit;
         LocalDateTimePattern pattern = LocalDateTimePattern.Create(units switch {
             PeriodUnits.Milliseconds => longTime.Contains("ss", StringComparison.Ordinal)
                 ? longTime.Replace("ss", "ss.fff", StringComparison.Ordinal) : "HH:mm:ss.fff",
             PeriodUnits.Seconds => longTime,
-            PeriodUnits.Minutes or PeriodUnits.Hours => format.Culture.DateTimeFormat.ShortTimePattern,
-            PeriodUnits.Days or PeriodUnits.Weeks => format.Culture.DateTimeFormat.MonthDayPattern,
-            PeriodUnits.Months => format.Culture.DateTimeFormat.YearMonthPattern,
+            PeriodUnits.Minutes or PeriodUnits.Hours => named.DateTimeFormat.ShortTimePattern,
+            PeriodUnits.Days or PeriodUnits.Weeks => named.DateTimeFormat.MonthDayPattern,
+            PeriodUnits.Months => named.DateTimeFormat.YearMonthPattern,
             _ => "uuuu",
-        }, format.Culture);
-        return value => float.IsFinite(value) ? Label(Moment(axis.Constrained(value)).InZone(axis.Zone)) : format.Culture.Figure(value);
+        }, named);
+        return value => float.IsFinite(value) ? Label(axis.Moment(axis.Constrained(value)).InZone(axis.Zone, _calendar)) : format.Culture.Figure(value);
 
         string Label(ZonedDateTime at) {
             string label = pattern.Format(at.LocalDateTime);
@@ -315,4 +320,12 @@ internal sealed class CalendarTicks(Axis.Time axis) {
                 && axis.Zone.MapLocal(at.LocalDateTime).Count is 2 ? string.Create(format.Culture, $"{label} {at.Offset}") : label);
         }
     }
+
+    private CultureInfo Named(CultureInfo culture)
+        => Axis.Time.CalendarOf(culture) == _calendar ? culture
+            : toSeq(culture.OptionalCalendars).Find(held => Axis.Time.CalendarOf(held) == _calendar).Map(held => {
+                CultureInfo named = (CultureInfo)culture.Clone();
+                named.DateTimeFormat.Calendar = held;
+                return named;
+            }).IfNone(culture);
 }
