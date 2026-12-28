@@ -104,16 +104,18 @@ public sealed class SheetsTests {
         => Assert.Equal(Some("B4"), new Sheet(SheetSize.AnsiB, SheetOrientation.Landscape).Locate(UnitsNet.Length.FromInches(1), UnitsNet.Length.FromInches(10)));
 
     [Fact]
-    public void EveryZoneContainsThePointsItsReferenceNames()
-        => Assert.All(Seq(SheetSize.A3, SheetSize.AnsiB, SheetSize.ArchD), static size => {
+    public void EveryZoneContainsThePointsItsReferenceNames() {
+        Seq<string> malformed = ["", "A0", "A01", "AB1"];
+        Assert.All(Seq(SheetSize.A3, SheetSize.AnsiB, SheetSize.ArchD), size => {
             Sheet sheet = new(size, SheetOrientation.Landscape);
 
             Assert.All(sheet.Zones, zone => {
                 Assert.Equal(Some(zone.Reference), sheet.Locate(zone.Bounds.Center.X, zone.Bounds.Center.Y));
                 Assert.Equal(Some(zone.Bounds), sheet.ZoneBounds(zone.Reference));
             });
-            Assert.All(new[] { "", "A0", "A01", "AB1" }, malformed => Assert.True(sheet.ZoneBounds(malformed).IsNone));
+            Assert.All(malformed, reference => Assert.True(sheet.ZoneBounds(reference).IsNone));
         });
+    }
 
     [Fact]
     public void ARepeatedRowLetterWouldNameTwoZones()
