@@ -195,7 +195,7 @@ auto planned(const imaging_flare_scene& scene, const scheduling_request& request
             const auto output = index + 1U == parts ? as_role(imaging_flare_role_light, light) : light;
             return index < lit ? flared(before, index, output) : index < lit + cast ? barred(before, index - lit, output) : mirrored(before, output);
         };
-        const auto _ = added(std::ranges::fold_left(std::views::indices(parts - 1U), plan.supplied(imaging_flare_role_before), added), parts - 1U);
+        plan.deliver(imaging_flare_role_light, added(std::ranges::fold_left(std::views::indices(parts - 1U), plan.supplied(imaging_flare_role_before), added), parts - 1U));
         return plan;
     });
 }
