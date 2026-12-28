@@ -104,7 +104,7 @@ public record HostEvent<TArgs>(string Label, Func<Action<TArgs>, IO<Unit>> Subsc
                 from live in Scopes.Acquired(atomIO(value: true), static held => held.SwapIO(static _ => false).Map(unit))
                 from subscribed in Subscribe(args => {
                     IO<Unit> reaction = live.ValueIO.Bind(active => active ? react(args) : unitIO).Scoped(Some(scope))
-                        .Catch(error => error.Is(Errors.Cancelled) && !live.Value, static _ => unitIO).As();
+                        | @catch(error => error.Is(Errors.Cancelled) && !live.Value, static _ => unitIO);
                     IO<Unit> run = delivery is Delivery.Started
                         ? IO.lift(() => ignore(Session.StartAsync(reaction, Label, owner: owner)))
                         : IO.lift(() => ignore(Session.Run(reaction, Label, owner: owner)));
@@ -176,6 +176,6 @@ public static class HostEvent {
         => new(label, deliver =>
             from live in atomIO(value: true)
             let handler = adapt(args => ignore(Try.lift(() => Conversions.Present(live.Value, args).Iter(deliver)).Run().IfFail(error => Session.Failed(error, label))))
-            from attached in Scopes.Acquired(place(IO.lift(() => add(handler))), _ => live.SwapIO(static _ => false) >> place(IO.lift(() => remove(handler))))
+            from attached in Scopes.Acquired(place(IO.lift(() => add(handler))), _ => live.SwapIO(static _ => false).Bind(_ => place(IO.lift(() => remove(handler)))))
             select unit);
 }
