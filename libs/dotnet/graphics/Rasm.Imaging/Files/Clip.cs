@@ -91,7 +91,7 @@ public sealed partial record Clip([property: Description("The movie, or any one 
             : [path];
 
         static Option<(string File, int Number)> Number(string file, string name)
-            => Numbering.Match(Path.GetFileNameWithoutExtension(file)) is { Success: true } found && found.Groups["name"].Value == name
+            => Numbering.Match(Path.GetFileNameWithoutExtension(file)) is { Success: true } found && string.Equals(found.Groups["name"].Value, name, StringComparison.Ordinal)
                 && int.TryParse(found.Groups["number"].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out int number) ? Some((file, number)) : None;
 
         static ImmutableArray<string> Filled((string File, int Number)[] rows)
