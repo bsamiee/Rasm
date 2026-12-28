@@ -653,7 +653,7 @@ auto each_row(Rows&& rows, Check check) -> std::expected<void, scheduling_refusa
 }
 
 template <typename Settings>
-auto planner_of(std::size_t (*plan)(const Settings*, const scheduling_request*, void* _Nullable, std::size_t, scheduling_refusal* _Nullable)) -> scheduling_planner {
+auto planner_of(std::size_t (*plan)(const Settings* _Nonnull, const scheduling_request*, void* _Nullable, std::size_t, scheduling_refusal* _Nullable)) -> scheduling_planner {
     return std::bit_cast<scheduling_planner>(plan);
 }
 
