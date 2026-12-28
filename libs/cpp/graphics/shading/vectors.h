@@ -133,7 +133,7 @@ MATRIX_TYPES(double, 4)
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#define VECTOR_FUNCTION static inline __attribute__((__always_inline__, __const__, __overloadable__))
+#define VECTOR_FUNCTION static inline __attribute__((__overloadable__))
 
 // --- [CONSTRUCTION]
 
@@ -204,8 +204,8 @@ VECTOR_CONVERSIONS(double, 4)
 // --- [LANES]
 
 #define VECTOR_LANES(element, type, lesser, greater) \
-    VECTOR_FUNCTION type simd_min(type a, type b) { return lesser(a, b); } \
-    VECTOR_FUNCTION type simd_max(type a, type b) { return greater(a, b); } \
+    VECTOR_FUNCTION type simd_min(type left, type right) { return lesser(left, right); } \
+    VECTOR_FUNCTION type simd_max(type left, type right) { return greater(left, right); } \
     VECTOR_FUNCTION type simd_clamp(type held, type least, type most) { return simd_min(simd_max(held, least), most); } \
     VECTOR_FUNCTION element simd_reduce_min(type held) { return __builtin_reduce_min(held); } \
     VECTOR_FUNCTION element simd_reduce_max(type held) { return __builtin_reduce_max(held); }
@@ -253,10 +253,10 @@ VECTOR_SUMS(double)
 
 #define VECTOR_GEOMETRY(element, type) \
     VECTOR_FUNCTION type simd_abs(type held) { return __builtin_elementwise_abs(held); } \
-    VECTOR_FUNCTION element simd_dot(type a, type b) { return simd_reduce_add(a * b); } \
+    VECTOR_FUNCTION element simd_dot(type left, type right) { return simd_reduce_add(left * right); } \
     VECTOR_FUNCTION element simd_length_squared(type held) { return simd_dot(held, held); } \
     VECTOR_FUNCTION element simd_length(type held) { return __builtin_elementwise_sqrt(simd_length_squared(held)); } \
-    VECTOR_FUNCTION element simd_distance(type a, type b) { return simd_length(a - b); }
+    VECTOR_FUNCTION element simd_distance(type left, type right) { return simd_length(left - right); }
 
 VECTOR_GEOMETRY(float, simd_float2)
 VECTOR_GEOMETRY(float, simd_float3)
@@ -269,9 +269,9 @@ VECTOR_GEOMETRY(double, simd_double8)
 
 #undef VECTOR_GEOMETRY
 
-VECTOR_FUNCTION simd_float3 simd_cross(simd_float3 a, simd_float3 b) { return a.yzx * b.zxy - a.zxy * b.yzx; }
+VECTOR_FUNCTION simd_float3 simd_cross(simd_float3 left, simd_float3 right) { return left.yzx * right.zxy - left.zxy * right.yzx; }
 
-VECTOR_FUNCTION simd_double3 simd_cross(simd_double3 a, simd_double3 b) { return a.yzx * b.zxy - a.zxy * b.yzx; }
+VECTOR_FUNCTION simd_double3 simd_cross(simd_double3 left, simd_double3 right) { return left.yzx * right.zxy - left.zxy * right.yzx; }
 
 // --- [MATRICES]
 
@@ -298,12 +298,14 @@ MATRIX_FUNCTIONS(4)
 
 #undef MATRIX_FUNCTIONS
 
-VECTOR_FUNCTION simd_float2x2 simd_mul(simd_float2x2 a, simd_float2x2 b) { return simd_matrix(simd_mul(a, b.columns[0]), simd_mul(a, b.columns[1])); }
+VECTOR_FUNCTION simd_float2x2 simd_mul(simd_float2x2 left, simd_float2x2 right) { return simd_matrix(simd_mul(left, right.columns[0]), simd_mul(left, right.columns[1])); }
 
-VECTOR_FUNCTION simd_float3x3 simd_mul(simd_float3x3 a, simd_float3x3 b) { return simd_matrix(simd_mul(a, b.columns[0]), simd_mul(a, b.columns[1]), simd_mul(a, b.columns[2])); }
+VECTOR_FUNCTION simd_float3x3 simd_mul(simd_float3x3 left, simd_float3x3 right) {
+    return simd_matrix(simd_mul(left, right.columns[0]), simd_mul(left, right.columns[1]), simd_mul(left, right.columns[2]));
+}
 
-VECTOR_FUNCTION simd_float4x4 simd_mul(simd_float4x4 a, simd_float4x4 b) {
-    return simd_matrix(simd_mul(a, b.columns[0]), simd_mul(a, b.columns[1]), simd_mul(a, b.columns[2]), simd_mul(a, b.columns[3]));
+VECTOR_FUNCTION simd_float4x4 simd_mul(simd_float4x4 left, simd_float4x4 right) {
+    return simd_matrix(simd_mul(left, right.columns[0]), simd_mul(left, right.columns[1]), simd_mul(left, right.columns[2]), simd_mul(left, right.columns[3]));
 }
 
 // --- [QUATERNIONS]
