@@ -135,7 +135,7 @@ inline auto material_mixture::operator()(const Surface_state held, const Surface
             shifted, metal::fdim(shifted.variance, shared * offset.variance), shifted.slope_covariance + shared * (crossing + metal::transpose(crossing) - offset.slope_covariance));
     };
     const Dual<2> centered = relief > 0.0F ? raised() : offset;
-    const float width = metal::max(metal::length(float2(1.0F - contrast, metal::length(centered.slope))), metal::sqrt(FLT_MIN));
+    const float width = metal::max(metal::length(float3(1.0F - contrast, metal::length(centered.slope), metal::sqrt(12.0F * area.variance))), metal::sqrt(FLT_MIN));
     const Dual<2> taken = saturate(centered * (1.0F / width) + 0.5F);
     const float occupancy = taken.value * (1.0F - taken.value);
     return blended(held, second, with<&Dual<2>::variance>(taken, metal::mix(taken.variance, occupancy, contrast)));

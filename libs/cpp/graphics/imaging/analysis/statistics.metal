@@ -1,4 +1,3 @@
-#include "graphics/imaging/color/dither.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
@@ -11,7 +10,6 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr constant uint palette_capacity = 256U;
 constexpr constant uint tone_bins = 64U;
 constexpr constant float display_gamma = 2.2F;
 
@@ -196,28 +194,6 @@ INSTANTIATE("reduced_value", kernel, measured_texels, Reduced_value);
     const bool carried = held.a > 0.0F && metal::isfinite(held.x) && parameters.elapsed > 0.0F && seconds > 0.0F;
     const float level = carried ? metal::mix(wanted, held.x, metal::exp(-parameters.elapsed / seconds)) : wanted;
     output.write(seen.a > 0.0F ? float4(float3(level), 1.0F) : held, position);
-}
-
-// --- [PALETTE_ASSIGNMENT]
-
-[[kernel]] void palette_labels(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> colors [[texture(1)]],
-    metal::texture2d<float, metal::access::read> means [[texture(2)]],
-    const uint index [[thread_index_in_threadgroup]],
-    const uint2 size [[threads_per_threadgroup]]) {
-    threadgroup float4 centers[palette_capacity];
-    const auto center_at = cached_table(centers, means, {index, size.x * size.y});
-    const uint entries = means.get_width();
-    const uint2 position = grid_position();
-    const float4 color = colors.read(position);
-    const auto distance = [&](const uint entry) {
-        const float4 center = center_at(entry);
-        return metal::select(INFINITY, metal::distance_squared(color.rgb, center.rgb), center.a > 0.0F);
-    };
-    const bool covered = color.a > 0.0F && present(color) && entries > 0U;
-    const uint nearest = covered ? nearest_entry(entries, distance) : 0U;
-    const bool found = covered && metal::isfinite(distance(nearest));
-    output.write(found ? float4(float(nearest), shading::sample_position(position) / float2(texture_extent(output)), 1.0F) : float4(-1.0F, 0.0F, 0.0F, 0.0F), position);
 }
 
 // --- [CHART_SAMPLING]

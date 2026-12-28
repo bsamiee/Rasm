@@ -37,17 +37,23 @@ auto Domain::interior(const Window& over, const Window& need) const -> Interior 
 }
 
 auto Domain::region(const Tile& tile, std::uint32_t stride, metal_grid_origin continued) const -> Material_region {
-    auto place = bounds.placement;
+    const auto& place = bounds.placement;
     const auto& turn = place.turn;
-    place.turn = simd_length_squared(simd_float4{turn.x, turn.y, turn.z, turn.w}) > 0.0F ? turn : metal_packed_quaternion{0.0F, 0.0F, 0.0F, 1.0F};
     return {
-        .placement = place,
+        .turn = simd_length_squared(simd_float4{turn.x, turn.y, turn.z, turn.w}) > 0.0F ? turn : metal_packed_quaternion{0.0F, 0.0F, 0.0F, 1.0F},
+        .origin = place.origin,
+        .texel = place.texel,
         .domain = relief,
         .extent = {.x = bounds.width, .y = bounds.height},
         .first = tile.first,
         .continued = continued,
         .stride = stride,
+        .stretch = bounds.stretch,
         .footprint = footprint,
+        .slot = bounds.slot,
+        .object = owner.object,
+        .instance = owner.instance,
+        .face = owner.face,
         .mapped = tile.first,
         .measured = relief,
     };

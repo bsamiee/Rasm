@@ -16,12 +16,17 @@ struct Memory_plan {
     double least{};
 };
 
+struct Plan_cost {
+    double seconds{};
+    std::uint32_t parts{};
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto side_for(const Stages& stages, double budget, std::uint32_t reduction) -> std::uint32_t;
 
 auto plan_memory(const Stages& stages, double budget) -> Memory_plan;
 
-auto seconds_of(const Stages& stages, const Memory_plan& plan) -> double;
+auto cost_of(const Stages& stages, const Memory_plan& plan, Texels piece, float share) -> Plan_cost;
 
 }

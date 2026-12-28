@@ -3,6 +3,7 @@ public import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
 internal import Imaging
+public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import ShadingLayout
@@ -27,47 +28,40 @@ public struct ShardTransition: Equatable, Sendable {
         fileprivate let pieces: [Piece]
 
         public func encode(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) {
-            let (source, destination, output) = (pair.source, pair.destination, pair.output)
-            let device = graph.commandQueue.device
-            try RenderingError.require(self.device === device, .sameDevice)
-            let overlaps = StorageIdentity.overlaps(source, output) || destination.map { StorageIdentity.overlaps($0, output) } == true
-            let target = try overlaps ? graph.effectTexture(like: output, label: "Shatter.Picture") : output
-            switch (pair.progress, pieces.isEmpty) {
-            case (0, _), (1, _), (_, true):
-                var crossfade = shader_order_transition()
-                crossfade.trailing.duration = 1
-                try encodePair(crossfade, frame: pair.settings, from: source, to: destination, into: target, graph: &graph)
-            default: try encode(pair, into: target, graph: &graph)
+            try RenderingError.require(device === graph.commandQueue.device, .sameDevice)
+            switch (pair.stage.changes, pieces.isEmpty) {
+            case (true, false): try shatter(pair, into: &graph)
+            case (false, _), (_, true): try PictureTransition<FlatGeometry>.crossfade.encode(pair, into: &graph)
             }
-            try graph.encode(overlaps ? ImagePresentation.copy(target, into: output) : [])
         }
 
-        private func encode(_ pair: TransitionPair, into output: any MTLTexture, graph: inout PassGraph) throws(RenderingError) {
-            let device = graph.commandQueue.device
+        private func shatter(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) {
+            let overlaps = [pair.source, pair.destination].compactMap(\.self).contains { image in StorageIdentity.overlaps(image, pair.output) }
+            let output = try overlaps ? graph.effectTexture(like: pair.output, label: "Shatter.Picture") : pair.output
             let extent = SIMD2(Float(output.width), Float(output.height))
-            let tile = Int(shader_transition_limit.tile.rawValue)
-            let side = min(extent.x, extent.y)
-            let formed = pieces.map { settings.shard($0, scale: extent / side, side: side) }
-            let parameters = settings.record(frame: pair.settings, side: side, count: formed.count, in: pair.frame)
-            let record = Pass.Argument.value(parameters)
+            let tile = Int(effect_transition_limit.tile.rawValue)
+            let formed = pieces.map { piece in settings.shard(piece, scale: extent / extent.min(), side: Float(pair.stage.extent.min())) }
+            let scene = settings.scene(of: pair)
+            let records: [Pass.Argument] = [.value(scene), .value(settings.record(count: formed.count))]
             let words = (formed.count + UInt32.bitWidth - 1) / UInt32.bitWidth
             let tiles = MTLSize(width: (output.width + tile - 1) / tile, height: (output.height + tile - 1) / tile, depth: words)
             let piecesGrid = Pass.Grid.threads(MTLSize(width: formed.count, height: 1, depth: 1))
             let shards = try device.buffer(copying: formed.map(\.shard).span)
             let poses = try device.buffer(copying: formed.map(\.pose).span)
-            let moved = try device.buffer(of: shader_shard_pose.self, count: formed.count)
-            let geometry = try device.buffer(of: shader_shard_geometry.self, count: formed.count)
-            let listed = try device.buffer(of: UInt32.self, count: tiles.width * tiles.height * words * (parameters.light.shadow > 0 ? 2 : 1))
+            let moved = try device.buffer(of: effect_transition_shard_pose.self, count: formed.count)
+            let geometry = try device.buffer(of: effect_transition_shard_geometry.self, count: formed.count)
+            let listed = try device.buffer(of: UInt32.self, count: tiles.width * tiles.height * words * (scene.light.shadow > 0 ? 2 : 1))
             [shards, poses, moved, geometry, listed].forEach { graph.residency.retain($0) }
-            let step = EffectLibrary.pass("fracture_step", buffers: [.buffer(moved), .buffer(poses), record, .buffer(shards), .value(UInt32.zero)], grid: piecesGrid)
-            let bounds = EffectLibrary.pass("fracture_geometry", buffers: [.buffer(geometry), .buffer(moved), record, .buffer(shards), .value(extent)], grid: piecesGrid)
-            let bin = EffectLibrary.pass("fracture_tiles", buffers: [.buffer(listed), .buffer(geometry), record, .value(extent)], grid: .threads(tiles))
-            let bindings = Pass.bindings([output, pair.source, pair.destination, nil, nil, nil], buffers: [record, .buffer(shards), .buffer(moved), .buffer(listed), .buffer(geometry)])
-            let scratch = formed.count * MemoryLayout<shader_shard_layer>.stride
+            let step = EffectLibrary.pass("effect_shatter_step", buffers: [.buffer(moved), .buffer(poses), .buffer(shards)] + records + [.value(UInt32.zero)], grid: piecesGrid)
+            let bounds = EffectLibrary.pass("effect_shatter_geometry", buffers: [.buffer(geometry), .buffer(moved), .buffer(shards)] + records + [.value(extent)], grid: piecesGrid)
+            let bin = EffectLibrary.pass("effect_shatter_tiles", buffers: [.buffer(listed), .buffer(geometry)] + records + [.value(extent)], grid: .threads(tiles))
+            let bindings = Pass.bindings([output, pair.source, pair.destination], buffers: [.buffer(shards), .buffer(moved), .buffer(listed), .buffer(geometry)] + records)
+            let scratch = formed.count * MemoryLayout<effect_transition_shard_layer>.stride
             let draw = Pass(
-                "transition_shatter", bindings: bindings.merging([.threadgroupMemory(0): .threadgroupMemory(scratch)]) { _, length in length }, library: .bundle(EffectLibrary.bundle),
+                "effect_shatter_picture", bindings: bindings.merging([.threadgroupMemory(0): .threadgroupMemory(scratch)]) { _, length in length }, library: .bundle(EffectLibrary.bundle),
                 constants: [0: .bool(!device.supports32BitFloatFiltering)], grid: .cooperative(MTLSize(width: output.width, height: output.height, depth: 1), simdgroups: 1))
             try EffectLibrary.encode([step, bounds, bin, draw], into: &graph)
+            try graph.encode(overlaps ? ImagePresentation.copy(output, into: pair.output) : [])
         }
     }
 
@@ -87,13 +81,13 @@ public struct ShardTransition: Equatable, Sendable {
     public let glint: Float
     public let reveal: CGFloat
     public let ambient: Float
-    public let shutter: ImageTransition.Shutter
+    public let shutter: imaging_shutter
     public let shadow: Float
 
     public init(
         count: Int = 48, impact: UnitPoint = .center, spin: Angle = .degrees(105), gravity: CGFloat = 360, spread: CGFloat = 170, edge: Color = .white.opacity(0.4), seed: UInt32 = 1,
         density: Varying = 1, evenness: Double = 0.25, concentration: Double = 0.58, fade: ClosedRange<CGFloat> = 0.65...1, tilt: Float = 0.7, rimWidth: CGFloat = 1.75, glint: Float = 0.28,
-        reveal: CGFloat = 0.12, ambient: Float = 0.65, shutter: ImageTransition.Shutter = .init(interval: 0...0), shadow: Float = 0
+        reveal: CGFloat = 0.12, ambient: Float = 0.65, shutter: imaging_shutter = .init(), shadow: Float = 0
     ) {
         self.count = min(max(2, count), 256)
         self.impact = impact
@@ -114,6 +108,12 @@ public struct ShardTransition: Equatable, Sendable {
         self.shadow = shadow
     }
 
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        identical(lhs.shutter, rhs.shutter) && (lhs.count, lhs.impact, lhs.spin, lhs.gravity, lhs.spread, lhs.edge) == (rhs.count, rhs.impact, rhs.spin, rhs.gravity, rhs.spread, rhs.edge)
+            && (lhs.pieces, lhs.concentration, lhs.fade, lhs.tilt, lhs.rimWidth, lhs.glint) == (rhs.pieces, rhs.concentration, rhs.fade, rhs.tilt, rhs.rimWidth, rhs.glint)
+            && (lhs.reveal, lhs.ambient, lhs.shadow) == (rhs.reveal, rhs.ambient, rhs.shadow)
+    }
+
     @concurrent public func prepare(on device: any MTLDevice, image: (any MTLTexture)? = nil, context: EffectContext = EffectContext(destination: .sRGB)) async throws(RenderingError) -> Prepared {
         try RenderingError.require(!pieces.readsPicture && !pieces.needsLight || image != nil, .requiredInput)
         let points = try device.buffer(of: SIMD4<Float>.self, count: count, options: .storageModeShared)
@@ -128,25 +128,29 @@ public struct ShardTransition: Equatable, Sendable {
         return Prepared(settings: self, device: device, pieces: broken(draws))
     }
 
-    private func record(frame: EffectsLayout.shader_transition_frame, side: Float, count: Int, in drawn: EffectFrame) -> shader_shatter_transition {
+    fileprivate func scene(of pair: TransitionPair) -> effect_transition_scene {
+        let (frame, context) = (pair.stage.frame, pair.stage.frame.context)
         let positive = { (value: Float) in value.isFinite ? max(0, value) : 0 }
-        let lamp = MaterialLighting.Light.key.record(in: drawn.context)
-        var record = shader_shatter_transition()
-        record.frame = frame
-        record.frame.shutter = shutter.parameters(exposing: drawn.budget.sampleScale)
-        record.frame.taps = UInt32(drawn.reads())
-        record.frame.seed = pieces.seed
-        record.light = shader_transition_light(
-            direction: lamp.direction, color: lamp.color * positive(glint), ambient: transitionProgress(CGFloat(ambient)), roughness: 0.2, ior: 1.5, shadow: transitionProgress(CGFloat(shadow)))
-        record.edge = drawn.context.resolveLinearSRGB(edge)
+        let lamp = MaterialLighting.Light.key.record(in: context)
+        var scene = effect_transition_scene()
+        (scene.frame.source, scene.frame.destination, scene.frame.output) = pair.pixels
+        (scene.frame.taps, scene.frame.seed, scene.frame.index) = (UInt32(frame.reads()), pieces.seed, pair.stage.frameNumber)
+        (scene.timing.progress, scene.timing.rate) = (Float(pair.stage.progress), Float(pair.stage.rate ?? 1))
+        (scene.timing.shutter, scene.timing.seconds) = (shutter, 1)
+        scene.camera.dissolve.leaving = SIMD2(transitionProgress(fade.lowerBound), transitionProgress(fade.upperBound))
+        scene.camera.dissolve.arriving = SIMD2(0, transitionProgress(reveal))
+        (scene.stock.edge, scene.stock.roughness, scene.stock.ior) = (context.resolveLinearSRGB(edge), 0.2, 1.5)
+        scene.stock.bevel = positive(Float(rimWidth)) / Float(pair.stage.extent.min())
+        (scene.light.direction, scene.light.color) = (lamp.direction, lamp.color * positive(glint))
+        (scene.light.ambient, scene.light.shadow) = (transitionProgress(CGFloat(ambient)), transitionProgress(CGFloat(shadow)))
+        return scene
+    }
+
+    fileprivate func record(count: Int) -> effect_transition_shatter {
+        var record = effect_transition_shatter()
         record.impact = SIMD2(transitionProgress(impact.x), transitionProgress(impact.y))
         record.rupture = Self.crackPace * simd_length(simd_max(record.impact, 1 - record.impact))
-        record.side = side
-        record.bevel = positive(Float(rimWidth))
-        record.fade = SIMD2(transitionProgress(fade.lowerBound), transitionProgress(fade.upperBound))
-        record.reveal = transitionProgress(reveal)
-        record.steps = 1
-        record.shards = UInt32(count)
+        (record.steps, record.shards) = (1, UInt32(count))
         return record
     }
 
@@ -169,7 +173,7 @@ public struct ShardTransition: Equatable, Sendable {
             let distance = hypot(travel.x, travel.y)
             let velocity = SIMD2<Float>(travel / max(0.025, distance) * (0.48 + 0.78 * Double(draws[index].z))) + SIMD2<Float>(0, -0.56)
             let delay = Float(min(0.55, distance * Double(Self.crackPace) + 0.04 * Double(draws[index].w)))
-            let corners = Int(shader_transition_limit.corners.rawValue)
+            let corners = Int(effect_transition_limit.corners.rawValue)
             return stride(from: 1, to: max(polygon.count - 1, 1), by: corners - 2).map { start in
                 let outline = polygon.prefix(1) + polygon.dropFirst(start).prefix(corners - 1)
                 let last = UInt32(1) << (outline.count - 1)
@@ -179,7 +183,7 @@ public struct ShardTransition: Equatable, Sendable {
         }
     }
 
-    private func shard(_ piece: Prepared.Piece, scale: SIMD2<Float>, side: Float) -> (shard: shader_shard, pose: shader_shard_pose) {
+    private func shard(_ piece: Prepared.Piece, scale: SIMD2<Float>, side: Float) -> (shard: effect_transition_shard, pose: effect_transition_shard_pose) {
         let home = (piece.center - 0.5) * scale
         let outline = piece.outline.map { point in (point - 0.5) * scale - home }
         let left: Float = 1 - piece.delay
@@ -188,7 +192,7 @@ public struct ShardTransition: Equatable, Sendable {
         let velocity: SIMD2<Float> = piece.velocity * (Float(max(0, spread)) / (side * left))
         let weight = Float(gravity)
         let pull: Float = weight.isFinite ? max(0, weight) : 0
-        var shard = shader_shard()
+        var shard = effect_transition_shard()
         withUnsafeMutableBytes(of: &shard.outline) { bytes in outline.withUnsafeBytes { source in unsafe bytes.copyMemory(from: source) } }
         shard.home = home
         shard.radius = outline.lazy.map { simd_length($0) }.max() ?? 0
@@ -196,7 +200,7 @@ public struct ShardTransition: Equatable, Sendable {
         shard.fall = 2 * pull / (side * left * left)
         shard.corners = UInt32(outline.count)
         shard.rim = piece.rim
-        let pose = shader_shard_pose(position: .init(SIMD3(home, 0)), velocity: .init(SIMD3(velocity, 0)), spin: .init(x: 0, y: max(0, tilt) * turn, z: turn), attitude: SIMD4(0, 0, 0, 1))
+        let pose = effect_transition_shard_pose(position: .init(SIMD3(home, 0)), velocity: .init(SIMD3(velocity, 0)), spin: .init(x: 0, y: max(0, tilt) * turn, z: turn), attitude: SIMD4(0, 0, 0, 1))
         return (shard, pose)
     }
 

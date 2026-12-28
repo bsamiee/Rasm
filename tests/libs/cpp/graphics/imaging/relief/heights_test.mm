@@ -4,24 +4,39 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <limits>
 #include <numbers>
 #include <ranges>
-#include <utility>
 #include <vector>
 
+#include "metal/operation.hpp"
 #include "passes.hpp"
 #include "testing/tolerance.hpp"
 
 extern "C" {
-#include "graphics/imaging/relief/heights.h"
+#include "graphics/imaging/relief/measurement.h"
 }
 
 namespace imaging {
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+namespace {
+
+auto level_of(const Image& image, const imaging_relief& relief, imaging_relief_role role, id<MTLTexture> heights, NSUInteger level) -> std::vector<std::array<float, 4>> {
+    MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float width:heights.width height:heights.height mipmapped:YES];
+    descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+    const id<MTLTexture> levels = [image.gpu.device() newTextureWithDescriptor:descriptor];
+    const test::metal::Operation_stage stage{static_cast<std::uint32_t>(heights.width), static_cast<std::uint32_t>(heights.height)};
+    stage.run(imaging_relief_plan, relief, {.role = role, .object = levels}, {{.role = imaging_relief_role_heights, .object = heights}});
+    return checked(image.gpu.read_texture<std::array<float, 4>>(levels, MTLRegionMake2D(0U, 0U, heights.width >> level, heights.height >> level), level));
+}
+
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -35,36 +50,14 @@ TEST_CASE("Heights return from the normals they shaded on a tile of any size, an
             return 0.003 * (std::sin(u + v) + (0.5 * std::cos((2.0 * u) - v)) + (0.25 * std::sin(3.0 * v)));
         };
         const Relief_passes passes{image};
-        const Relief_domain domain{.texel_size = {pitch, pitch}, .across = metal_wrap_mode_code_periodic, .down = metal_wrap_mode_code_periodic};
-        const std::vector<test::metal::Buffer_binding> metric{{.index = 1U, .buffer = image.uniform(domain)}};
+        const test::metal::Operation_stage stage{static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)};
+        const imaging_relief relief{
+            .domain = {.texel_size = {pitch, pitch}, .across = metal_wrap_mode_code_periodic, .down = metal_wrap_mode_code_periodic}, .relaxation = {.relaxation = 0.8F, .passes = 8U}
+        };
         const auto normals = passes.target();
         const auto heights = image.plane(width, height, [&](std::size_t x, std::size_t y) { return std::array{static_cast<float>(signal(x, y)), 0.0F, 0.0F, 1.0F}; });
-        std::vector rises{passes.target()};
-        std::vector steps{
-            step("height_normals", image.extent, {{.index = 0U, .texture = normals}, {.index = 1U, .texture = heights}, {.index = 2U, .texture = passes.target()}}, metric),
-            step("relief_rises", image.extent, {{.index = 0U, .texture = rises.front()}, {.index = 1U, .texture = normals}, {.index = 2U, .texture = nil}}, metric)
-        };
-        std::ranges::for_each(std::views::indices(std::bit_width(std::max(width, height) - 1U)), [&](auto) {
-            const auto extent = MTLSizeMake((rises.back().width + 1U) / 2U, (rises.back().height + 1U) / 2U, 1U);
-            const auto reduced = passes.target(extent);
-            steps.push_back(step("relief_rises", extent, {{.index = 0U, .texture = reduced}, {.index = 1U, .texture = nil}, {.index = 2U, .texture = rises.back()}}, metric));
-            rises.push_back(reduced);
-        });
-        auto solved = image.solid({});
-        std::ranges::for_each(rises | std::views::reverse, [&](id<MTLTexture> rise) {
-            const auto extent = MTLSizeMake(rise.width, rise.height, 1U);
-            const auto coarse = std::exchange(solved, passes.target(extent));
-            steps.push_back(step("relief_heights", extent, {{.index = 0U, .texture = solved}, {.index = 1U, .texture = rise}, {.index = 2U, .texture = coarse}}));
-        });
-        const auto relaxation = image.uniform(Relief_relaxation{.relaxation = 0.8F, .passes = 8U});
-        std::ranges::for_each(std::views::indices(8), [&](int) {
-            const auto held = std::exchange(solved, passes.target());
-            steps.push_back(step("relief_relaxation",
-                image.extent,
-                {{.index = 0U, .texture = solved}, {.index = 1U, .texture = rises.front()}, {.index = 2U, .texture = held}},
-                {{.index = 0U, .buffer = relaxation}, metric.front()}));
-        });
-        const auto observed = image.read(solved, steps);
+        stage.run(imaging_relief_plan, relief, {.role = imaging_relief_role_normals, .object = normals}, {{.role = imaging_relief_role_heights, .object = heights}});
+        const auto observed = stage.picture(imaging_relief_plan, relief, imaging_relief_role_heights, {{.role = imaging_relief_role_normals, .object = normals}});
         const auto mean = std::ranges::fold_left(observed, 0.0, [](double sum, const auto& texel) static { return sum + double{texel[0]}; }) / static_cast<double>(observed.size());
         const auto missed = std::views::transform([&](std::size_t at) { return std::abs(double{observed[at][0]} - mean - signal(at % width, at / width)); });
         const auto worst = std::ranges::max(std::views::indices(observed.size()) | missed);
@@ -73,25 +66,32 @@ TEST_CASE("Heights return from the normals they shaded on a tile of any size, an
     });
 }
 
-TEST_CASE("Normals report the slope variance a coarser texel hides", "[gpu][relief]") {
+TEST_CASE("A mip level of normals keeps the mean slope and states the variance its texels hide", "[gpu][relief]") {
+    with_image(16U, 16U, [](const Image& image) static {
+        constexpr double lean = 0.5;
+        const auto ridged = image.plane(
+            16U, 16U, [](std::size_t x, std::size_t y) static { return std::array{0.0F, ((x / 2U) % 2U == 0U ? 0.0F : 0.5F) + (static_cast<float>(lean) * static_cast<float>(y)), 0.0F, 1.0F}; });
+        const imaging_relief relief{.domain = {.texel_size = {1.0F, 1.0F}, .across = metal_wrap_mode_code_periodic, .down = metal_wrap_mode_code_clamp}, .channel = 1U};
+        const double length = std::hypot(lean, 1.0);
+        const auto holds = [&](imaging_relief_role role, const std::array<double, 4>& expected) {
+            const auto found = level_of(image, relief, role, ridged, 2U);
+            REQUIRE(found.size() == 16UZ);
+            std::ranges::for_each(found, [&](const auto& texel) { CHECK_THAT(texel, Catch::Matchers::RangeEquals(expected, test::Tolerance{1e-3})); });
+        };
+        holds(imaging_relief_role_spread_levels, {0.0625, 0.0, 0.0, 1.0});
+        holds(imaging_relief_role_normal_levels, {0.0, lean / length, 1.0 / length, 1.0});
+    });
+}
+
+TEST_CASE("The last mip level of heights with holes is the mean of the heights there are", "[gpu][relief]") {
     with_image(4U, 4U, [](const Image& image) static {
-        constexpr auto side = 16UZ;
-        const Relief_passes passes{image};
-        const auto ridged = image.plane(side, side, [](std::size_t x, std::size_t) static { return std::array{(x / 2U) % 2U == 0U ? 0.0F : 0.5F, 0.0F, 0.0F, 1.0F}; });
-        const Relief_domain settings{.texel_size = {1.0F, 1.0F}, .across = metal_wrap_mode_code_periodic, .down = metal_wrap_mode_code_periodic};
-        const auto normals = passes.target();
-        const auto moments = passes.target();
-        const std::array steps{step("height_normals",
-            image.extent,
-            {{.index = 0U, .texture = normals}, {.index = 1U, .texture = ridged}, {.index = 2U, .texture = moments}},
-            {{.index = 1U, .buffer = image.uniform(settings)}})};
-        const auto variance = image.read(moments, steps);
-        const auto facing = checked(image.gpu.read_texture<std::array<float, 4>>(normals));
-        image.each_pixel(variance, [&](std::size_t x, std::size_t y, const auto& observed) {
-            CAPTURE(x, y);
-            CHECK_THAT(observed, Catch::Matchers::RangeEquals(std::array{0.0625, 0.0, 0.0, 1.0}, test::Tolerance{1e-6}));
-            CHECK_THAT(facing[(y * 4U) + x], Catch::Matchers::RangeEquals(std::array{0.0, 0.0, 1.0, 1.0}, test::Tolerance{1e-6}));
+        const auto patchy = image.plane(4U, 4U, [](std::size_t x, std::size_t y) static {
+            const bool dense = x < 2U && y < 2U;
+            return std::array{dense ? 1.0F : x == 3U && y == 0U ? 6.0F : std::numeric_limits<float>::quiet_NaN(), 0.0F, 0.0F, 1.0F};
         });
+        const imaging_relief relief{.domain = {.texel_size = {1.0F, 1.0F}, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp}};
+        const auto whole = level_of(image, relief, imaging_relief_role_levels, patchy, 2U);
+        CHECK(std::abs(double{whole.front()[0]} - 2.0) < 1e-3);
     });
 }
 

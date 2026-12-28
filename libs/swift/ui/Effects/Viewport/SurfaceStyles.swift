@@ -74,9 +74,9 @@ extension viewport_marks: CameraRecord {
     public static let function = "viewport_marked"
 
     public static let drawn = Self(
-        camera: .init(), frame: viewport_plane(origin: .init(), across: packed_float3(x: 1, y: 0, z: 0), up: packed_float3(x: 0, y: 1, z: 0)), paper: .model, unit: 1e-6, least: 6, growth: 2, aspect: 0.2,
-        sharpness: 0, softness: 0, weights: packed_float3(x: 0.2126, y: 0.7152, z: 0.0722), tone: SIMD2(1, 0), gamma: 1, ground: SIMD4(0.96, 0.94, 0.9, 1), outline: .zero, outline_width: 0, reach: .infinity,
-        count: 0, seed: 0)
+        camera: .init(), frame: viewport_plane(origin: .init(), across: packed_float3(x: 1, y: 0, z: 0), up: packed_float3(x: 0, y: 1, z: 0)), paper: .model, unit: 1e-6, least: 6, growth: 2,
+        aspect: 0.2, sharpness: 0, softness: 0, weights: packed_float3(x: 0.2126, y: 0.7152, z: 0.0722), tone: SIMD2(1, 0), gamma: 1, ground: SIMD4(0.96, 0.94, 0.9, 1), outline: .zero,
+        outline_width: 0, reach: .infinity, count: 0, seed: 0)
 
     public static let hidden = Self.drawn.with { marks in
         marks.weights = packed_float3(x: 1, y: 0, z: 0)
@@ -105,9 +105,8 @@ extension viewport_marks: CameraRecord {
     ) throws(RenderingError) -> Pass {
         try RenderingError.require(paper != .cut || !cuts.isEmpty, .parameters)
         let planes = cuts.isEmpty ? [frame] : cuts.map(\.uniforms)
-        return try laying(rows, from: camera, in: target)
-            .pass(
-                into: target, reading: [surface.places.position], tables: [tone, surface.worldNormal, surface.identity, surface.places.depth], arguments: [.array(rows), .array(planes)])
+        return try laying(rows, from: camera, in: target).pass(
+            into: target, reading: [surface.places.position], tables: [tone, surface.worldNormal, surface.identity, surface.places.depth], arguments: [.array(rows), .array(planes)])
     }
 
     public func pass(_ rows: [viewport_mark], on plane: ViewportPlane, behind positions: any MTLTexture, camera: Camera, into target: any MTLTexture) throws(RenderingError) -> Pass {
@@ -116,39 +115,6 @@ extension viewport_marks: CameraRecord {
 }
 
 // --- [ANALYSIS] ------------------------------------------------------------------------
-
-@MemberwiseInit(.public) public struct IsolineMap: Sendable {
-    public static let standard = Self()
-
-    public var interval: Float = 0.1
-    public var indexEvery: Int = 5
-    public var origin: Float = 0
-    public var width: Float = 1
-    public var indexWidth: Float = 1.8
-    public var banding: Float = 0.5
-    public var range: ClosedRange<Float> = 0...1
-    public var ink: SIMD4<Float> = SIMD4(0.08, 0.08, 0.1, 1)
-    public var lane: field_lane = .x
-
-    public func with(_ change: (inout Self) -> Void) -> Self {
-        var changed = self
-        change(&changed)
-        return changed
-    }
-
-    public func pass(_ scalar: any MTLTexture, ramp: VisualizationRamp, labels: (any MTLTexture)? = nil, into target: any MTLTexture) throws(RenderingError) -> Pass {
-        try RenderingError.require(interval > 0 && indexEvery > 0, .parameters)
-        try target.requireExtent(of: [scalar] + [labels].compactMap(\.self))
-        var scale = try range.scale()
-        (scale.origin, scale.interval, scale.banding) = (origin, interval, held(banding, in: 0...1))
-        return unsafe ScaledPicture(scalar, on: scale, into: target).with { picture in
-            unsafe picture.record.lines = chart_isolines(
-                origin: origin, interval: interval, every: Float(indexEvery), widths: SIMD2(width, indexWidth), ink: ink)
-            unsafe picture.record.value = lane
-            unsafe picture.labels = labels
-        }.pass(ramp)
-    }
-}
 
 extension viewport_normal_fit: CameraRecord {
     public static let function = "viewport_normals_fitted"
@@ -164,8 +130,7 @@ extension viewport_normal_fit: CameraRecord {
 extension viewport_measure: CameraRecord {
     public static let function = "viewport_measured"
 
-    public static let standard = Self(
-        camera: .init(), reading: .angle, axis: packed_float3(x: 0, y: 0, z: 1), north: packed_float3(x: 0, y: 1, z: 0), origin: .init(), tolerance: 0.005, reach: 0.01)
+    public static let standard = Self(camera: .init(), reading: .angle, axis: packed_float3(x: 0, y: 0, z: 1), north: packed_float3(x: 0, y: 1, z: 0), origin: .init(), tolerance: 0.005, reach: 0.01)
 
     public func pass(_ surface: ViewportSurfaces, behind scene: (any MTLTexture)? = nil, camera: Camera, into target: any MTLTexture) throws(RenderingError) -> Pass {
         let direction = try viewportDirection(axis)
@@ -180,8 +145,8 @@ extension viewport_light: CameraRecord {
 
     public func pass(_ surface: ViewportSurfaces, lamps lights: [metal_light], camera: Camera, into target: any MTLTexture) throws(RenderingError) -> Pass {
         try RenderingError.require(1...Int(metal_most_lamps) ~= lights.count, .capacity(lights.count, limit: Int(metal_most_lamps)))
-        return try seen(from: camera, in: target).with { $0.lamps = UInt32(lights.count) }
-            .pass(into: target, reading: surface.textures + [surface.places.depth, surface.identity], arguments: [.array(lights)])
+        return try seen(from: camera, in: target).with { $0.lamps = UInt32(lights.count) }.pass(
+            into: target, reading: surface.textures + [surface.places.depth, surface.identity], arguments: [.array(lights)])
     }
 }
 

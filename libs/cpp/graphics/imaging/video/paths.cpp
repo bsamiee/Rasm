@@ -269,6 +269,7 @@ auto planned(const Video_path& path, const scheduling_request& request) -> Plan 
 
 }
 
-size_t imaging_video_plan(const Video_path* const path, const scheduling_request* const request, void* _Nullable const storage, const size_t size, scheduling_refusal* _Nullable const refusal) {
+size_t imaging_video_plan(
+    const Video_path* const path, const scheduling_request* const request, void* _Nullable const storage, const size_t size, scheduling_refusal* _Nullable const refusal) noexcept {
     return stated([&] { return accepted(*path).transform([&] { return planned(*path, *request); }); }, storage, size, refusal);
 }

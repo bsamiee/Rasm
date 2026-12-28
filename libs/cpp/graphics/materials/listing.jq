@@ -2,7 +2,7 @@ include "declarations";
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-def claimed: ["chains", "deliveries", "profiles"];
+def claimed: ["chains", "deliveries", "file_names", "packed_letters", "profiles"];
 
 def joined: .notes.role[0].symbol == "material_role_field";
 
@@ -46,11 +46,17 @@ def deliveries($book): $book.claims.deliveries[0].value // {} | . as $deliveries
     | ([.[].properties | keys_unsorted[]] | unique - [$book.enumerations.material_property.cases[]?.name]) as $strangers
     | if $strangers != [] then error("deliveries name \($strangers | join(", ")), no material_property") else $deliveries end;
 
+def pictures($book): ["profiles", "file_names", "packed_letters"] | map(. as $key | {$key: ($book.claims[$key][0].value // {})}) | add | . as $pictures
+    | ([$book.enumerations.material_property.cases[]? | .notes.channel[1].value as $lanes | (.name, (.notes.exchange[0]? // empty)) | {key: ., value: $lanes}] | from_entries) as $lanes
+    | ([(.profiles[][], .file_names[] | .channels[], .assumed[]?), .packed_letters[]] | unique | map(select(capture("^-?(?<name>\\w+)(\\.(?<lane>\\d+))?$") | ($lanes[.name] // 0) <= (.lane // "0" | tonumber)))) as $strangers
+    | ([.file_names[] | .names[], (.letter // empty)] | group_by(.) | map(select(length > 1)[0])) as $twice
+    | if $strangers != [] then error("texture files hold \($strangers | join(", ")), no lane of a material_property") elif $twice != [] then error("\($twice | join(", ")) names two kinds of texture file") else $pictures end;
+
 def chains($book): [$book.claims.chains // [] | .[] | .path as $path | .value | to_entries[] | .key as $name | .value |= (
     [(if type == "array" then .[] else .stages[] end) | .stage? | strings | $book.records[.].notes.role // error("chain \($name) lays \(.), no stage of a header") | {role: (.[0].symbol | ltrimstr("material_role_")), width: .[1].value}] as $roles
     | ([$roles[] | select(.role == "substance")]) as $formed
     | {title: ($name | titled), family: ($path | family($book)), role: (if $formed == [] then $roles[-1].role else "substance" end), width: ($formed + $roles | map(.width) | max)} + (if type == "array" then {stages: .} else . end)
     | with_entries(select(.value != null)))] | from_entries;
 
-def extended($book): (if $book.enumerations.material_property == null then {} else {state: "const material_texel unformed = material_texel_unformed();", channels: channels($book), deliveries: deliveries($book)} end)
-    + {chains: chains($book), profiles: ($book.claims.profiles[0].value // {})} + interface($book);
+def extended($book): (if $book.enumerations.material_property == null then {} else {state: "const material_texel unformed = material_texel_unformed();", channels: channels($book), deliveries: deliveries($book)} + pictures($book) end)
+    + {chains: chains($book)} + interface($book);

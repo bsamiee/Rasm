@@ -108,14 +108,16 @@ template <typename Channel>
 [[kernel]] void chart_padding(metal::array<metal::texture2d<Channel, metal::access::write>, relief_planes> outputs [[texture(0)]],
     metal::array<metal::texture2d<Channel, metal::access::read>, relief_planes> sources [[texture(8)]],
     const device packed_ushort2* sites [[buffer(0)]],
-    constant uint& squared_radius [[buffer(1)]]) {
-    const uint2 pixel = grid_position();
+    constant Chart_padding& settings [[buffer(1)]]) {
+    const uint2 place = grid_position();
+    const uint2 pixel = place + uint2(settings.first.x, settings.first.y);
     const uint2 site = uint2(ushort2(sites[pixel.y * sources[0].get_width() + pixel.x]));
     const uint2 reach = metal::absdiff(pixel, site);
-    const uint2 donor = site.x != USHRT_MAX && reach.x * reach.x + reach.y * reach.y <= squared_radius ? site : pixel;
+    const uint2 donor = site.x != USHRT_MAX && reach.x * reach.x + reach.y * reach.y <= settings.squared_radius ? site : pixel;
     each(Steps<relief_planes>(), [&](const uint plane) {
         const bool bound = !metal::is_null_texture(outputs[plane]) && !metal::is_null_texture(sources[plane]);
-        bound ? outputs[plane].write(sources[plane].read(donor), pixel) : void();
+        const auto kept = (settings.kept >> (4U * plane + uint4(0U, 1U, 2U, 3U)) & 1U) != 0U;
+        bound ? outputs[plane].write(metal::select(sources[plane].read(donor), sources[plane].read(pixel), kept), place) : void();
     });
 }
 

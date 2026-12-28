@@ -202,33 +202,6 @@ struct Elongated_norm {
 
 // --- [STATISTICS]
 
-struct Cell_distances {
-    float2 mean;
-    float2 deviation;
-    float width;
-    float falloff;
-};
-
-constexpr constant metal::array<Cell_distances, 4> nearest_samples{
-    {{{0.5014F, 0.0800F}, {0.2892F, 0.1117F}, 0.060F, 1.00F},
-        {{0.6771F, 0.0844F}, {0.2528F, 0.0837F}, 0.062F, 1.05F},
-        {{0.7740F, 0.0655F}, {0.2246F, 0.0528F}, 0.083F, 1.80F},
-        {{0.8352F, 0.0454F}, {0.2031F, 0.0293F}, 0.081F, 1.80F}}
-};
-
-constexpr constant metal::array<Cell_distances, 4> second_samples{
-    {{{1.4986F, 0.0007F}, {0.2892F, 0.2104F}, 0.062F, 0.50F},
-        {{1.2409F, -0.0033F}, {0.1828F, 0.1295F}, 0.070F, 0.45F},
-        {{1.1329F, 0.0213F}, {0.1277F, 0.1025F}, 0.051F, 0.35F},
-        {{1.0823F, 0.0340F}, {0.1068F, 0.0761F}, 0.070F, 1.10F}}
-};
-
-constexpr constant metal::array<float2, 4> border_samples{{{0.031F, 1.00F}, {0.022F, 0.50F}, {0.030F, 1.10F}, {0.035F, 1.25F}}};
-
-constexpr constant metal::array<float2, 4> radius_samples{{{0.1255F, 0.1431F}, {0.1680F, 0.1066F}, {0.1686F, 0.0878F}, {0.1582F, 0.0764F}}};
-
-constexpr constant float4 smoothing_samples(0.50F, 1.35F, 2.48F, 3.76F);
-
 constexpr constant float2 level_samples{0.30F, 0.50F};
 
 // --- [CELLS]
@@ -288,25 +261,31 @@ struct Cells {
     }
 };
 
-template <int L>
-struct Cell_site {
-    uint4 words;
-    metal::vec<int, L> cell;
-    metal::vec<int, L> offset;
-    metal::vec<float, L> from;
-    float weight;
-    float order;
-};
-
 template <typename Norm, typename At, uint Ranked>
 struct Cellular {
     static constexpr constant int Rank = At::rank;
     static constexpr constant int L = At::lanes;
     static constexpr constant int N = At::variables;
 
+    struct Site {
+        uint4 words;
+        metal::vec<int, L> cell;
+        metal::vec<int, L> offset;
+        metal::vec<float, L> from;
+        float weight;
+        float order;
+    };
+
+    struct Distances {
+        float2 mean;
+        float2 deviation;
+        float width;
+        float falloff;
+    };
+
     struct Wall {
         Dual<L> gap;
-        Cell_site<L> beyond;
+        Site beyond;
     };
 
     struct Section {
@@ -390,8 +369,8 @@ struct Cellular {
     Cells<Norm, Ranked> cells;
     At at;
     Lattice<Rank> lattice;
-    Cell_site<L> first;
-    Cell_site<L> other;
+    Site first;
+    Site other;
 
     Cellular(const Cells<Norm, Ranked>& field, const At& place, const Lattice<Rank>& origin)
         : cells(field), at(place), lattice(origin) {
@@ -403,7 +382,7 @@ struct Cellular {
 
     // --- [SEARCH]
 
-    auto site(const metal::vec<int, L> offset) const -> Cell_site<L> {
+    auto site(const metal::vec<int, L> offset) const -> Site {
         const auto cell = lattice.template neighbor<At::repeats>(offset);
         const uint4 words = hashed(cell, at.stream);
         const float4 draw = unit_draws(words);
@@ -513,29 +492,46 @@ struct Cellular {
 
     [[gnu::always_inline]] auto lifted(const Dual<L>& level) const -> Dual<N> { return composed<Rank>(level, at.at); }
 
-    [[gnu::always_inline]] auto away(const Cell_site<L> found, const metal::vec<float, L> place = 0.0F) const -> Dual<L> {
+    [[gnu::always_inline]] auto away(const Site found, const metal::vec<float, L> place = 0.0F) const -> Dual<L> {
         const Dual<L> level = cells.norm.level(found.from - place, unit_draws(found.words).w);
         return {level.value, -level.slope, level.curvature};
     }
 
-    auto spectrum(const Cell_distances sampled, const float smoothing = 0.0F) const -> Spectrum {
+    static constexpr auto nearest_samples() -> Distances {
+        constexpr metal::array<Distances, 4> samples{
+            {{{0.5014F, 0.0800F}, {0.2892F, 0.1117F}, 0.060F, 1.00F},
+                {{0.6771F, 0.0844F}, {0.2528F, 0.0837F}, 0.062F, 1.05F},
+                {{0.7740F, 0.0655F}, {0.2246F, 0.0528F}, 0.083F, 1.80F},
+                {{0.8352F, 0.0454F}, {0.2031F, 0.0293F}, 0.081F, 1.80F}}
+        };
+        return samples[Rank - 1];
+    }
+
+    auto spectrum(const Distances sampled, const float smoothing = 0.0F) const -> Spectrum {
+        constexpr float4 smoothed(0.50F, 1.35F, 2.48F, 3.76F);
         const float size = metal::powr(cells.norm.volume(Rank), -1.0F / float(Rank));
         const float deviation = size * (sampled.deviation.x + cells.jitter * sampled.deviation.y);
-        const float mean = size * (sampled.mean.x + cells.jitter * sampled.mean.y) - smoothing_samples[Rank - 1] * smoothing * smoothing / size;
+        const float mean = size * (sampled.mean.x + cells.jitter * sampled.mean.y) - smoothed[Rank - 1] * smoothing * smoothing / size;
         return {mean, deviation * deviation, sampled.width, sampled.falloff};
     }
 
     [[gnu::always_inline]] auto distance() const -> Dual<N> {
-        return at.resolved(spectrum(nearest_samples[Rank - 1]), [&]() __attribute__((always_inline)) { return lifted(away(first)); });
+        return at.resolved(spectrum(nearest_samples()), [&]() __attribute__((always_inline)) { return lifted(away(first)); });
     }
 
     [[gnu::always_inline]] auto second_distance() const -> Dual<N> {
-        return at.resolved(spectrum(second_samples[Rank - 1]), [&]() __attribute__((always_inline)) { return lifted(away(other)); });
+        constexpr metal::array<Distances, 4> samples{
+            {{{1.4986F, 0.0007F}, {0.2892F, 0.2104F}, 0.062F, 0.50F},
+                {{1.2409F, -0.0033F}, {0.1828F, 0.1295F}, 0.070F, 0.45F},
+                {{1.1329F, 0.0213F}, {0.1277F, 0.1025F}, 0.051F, 0.35F},
+                {{1.0823F, 0.0340F}, {0.1068F, 0.0761F}, 0.070F, 1.10F}}
+        };
+        return at.resolved(spectrum(samples[Rank - 1]), [&]() __attribute__((always_inline)) { return lifted(away(other)); });
     }
 
     // --- [WALLS]
 
-    [[gnu::always_inline]] auto wall(const Cell_site<L> beyond, const float nearest, const metal::vec<float, L> frequency = 1.0F) const -> Dual<L> {
+    [[gnu::always_inline]] auto wall(const Site beyond, const float nearest, const metal::vec<float, L> frequency = 1.0F) const -> Dual<L> {
         const metal::vec<float, L> toward = beyond.from - first.from;
         const float apart = metal::length(toward * frequency);
         constexpr float tolerance = 0x1p-8F;
@@ -616,7 +612,8 @@ struct Cellular {
 
     [[gnu::always_inline]] auto border() const -> Dual<N> {
         const float mean = 0.5F * cells.norm.roundness() / float(Rank + 1);
-        const float2 sampled = border_samples[Rank - 1];
+        constexpr metal::array<float2, 4> samples{{{0.031F, 1.00F}, {0.022F, 0.50F}, {0.030F, 1.10F}, {0.035F, 1.25F}}};
+        constexpr float2 sampled = samples[Rank - 1];
         return at.resolved({mean, mean * mean * float(Rank) / float(Rank + 2), sampled.x, sampled.y}, [&]() __attribute__((always_inline)) { return lifted(max(nearest_wall().gap, 0.0F)); });
     }
 
@@ -674,12 +671,13 @@ struct Cellular {
     }
 
     [[gnu::always_inline]] auto level() const -> Dual<N> {
-        return per_cell(0.5F, 1.0F / 12.0F, [](const Cell_site<L> found) { return unit_draws(pcg(found.words)).y; });
+        return per_cell(0.5F, 1.0F / 12.0F, [](const Site found) { return unit_draws(pcg(found.words)).y; });
     }
 
     [[gnu::always_inline]] auto radius() const -> Dual<N> {
-        const float2 sampled = cells.jitter * radius_samples[Rank - 1];
-        return per_cell(0.5F - sampled.x, sampled.y * sampled.y, [&](const Cell_site<L> middle) {
+        constexpr metal::array<float2, 4> samples{{{0.1255F, 0.1431F}, {0.1680F, 0.1066F}, {0.1686F, 0.0878F}, {0.1582F, 0.0764F}}};
+        const float2 sampled = cells.jitter * samples[Rank - 1];
+        return per_cell(0.5F - sampled.x, sampled.y * sampled.y, [&](const Site middle) {
             const auto apart = [&](const Batch sites) { return squared_length(collected<uint(L)>([&](const uint axis) { return sites.from[axis] - middle.from[int(axis)]; })); };
             return 0.5F * metal::sqrt(ranked<1U>(lattice.local + middle.from, middle.offset, apart, [](const float held) { return Reach{metal::sqrt(held), 2.0F}; }).level.x);
         });
@@ -718,7 +716,7 @@ struct Cellular {
     }
 
     [[gnu::always_inline]] auto soft_distance(const float width) const -> Dual<N> {
-        return at.resolved(spectrum(nearest_samples[Rank - 1], width), [&]() __attribute__((always_inline)) { return lifted(away(first).value - log(softened_mass(width)) * width); });
+        return at.resolved(spectrum(nearest_samples(), width), [&]() __attribute__((always_inline)) { return lifted(away(first).value - log(softened_mass(width)) * width); });
     }
 
     [[gnu::always_inline]] auto softened_mass(const float width) const -> Dual<L> {

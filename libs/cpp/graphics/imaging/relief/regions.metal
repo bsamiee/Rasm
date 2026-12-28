@@ -357,50 +357,47 @@ inline auto gram_determinant(const long3 moments) -> float {
     whole ? shaped() : void();
 }
 
-[[kernel]] void imaging_region_texels(
-    metal::texture2d<uint, metal::access::write> output [[texture(0)]], metal::texture2d<uint, metal::access::read> labels [[texture(2)]], const device Region_piece* pieces [[buffer(3)]]) {
+[[kernel]] void imaging_region_texels(metal::texture2d<uint, metal::access::write> output [[texture(0)]],
+    metal::texture2d<uint, metal::access::read> labels [[texture(2)]],
+    const device Region_piece* pieces [[buffer(3)]],
+    const device Region* regions [[buffer(5)]]) {
     const uint2 pixel = grid_position();
     const uint number = piece_number(labels, labels.read(pixel).x);
     const auto placed = [&] {
         const Region_link region = region_place(pieces, number);
-        return uint4(region.piece, as_type<uint2>(int2(region.across, region.down)), 0U);
+        return uint4(region.piece, as_type<uint2>(int2(region.across, region.down)), regions != nullptr ? regions[region.piece].key + 1U : 0U);
     };
     output.write(number != 0U ? placed() : uint4(0U), pixel);
 }
 
-[[kernel]] void region_frames(metal::texture2d<uint, metal::access::write> charts [[texture(0)]],
-    metal::texture2d<float, metal::access::write> locals [[texture(1)]],
-    metal::texture2d<uint, metal::access::read> labels [[texture(2)]],
-    metal::texture2d<float, metal::access::write> positions [[texture(3)]],
-    metal::texture2d<float, metal::access::write> lifts [[texture(4)]],
-    constant Region_stock& stock [[buffer(0)]],
-    constant Relief_domain& domain [[buffer(1)]],
-    const device Region_piece* pieces [[buffer(3)]],
-    const device Region* regions [[buffer(5)]]) {
+[[kernel]] void region_frames(metal::texture2d<float, metal::access::write> places [[texture(0)]],
+    metal::texture2d<float, metal::access::write> cuts [[texture(1)]],
+    metal::texture2d<float, metal::access::write> lifts [[texture(2)]],
+    metal::texture2d<uint, metal::access::read> numbers [[texture(3)]],
+    const device Region* regions [[buffer(0)]],
+    constant Region_stock& stock [[buffer(1)]],
+    constant Relief_domain& domain [[buffer(2)]]) {
     struct Frame {
-        uint2 region;
-        float4 local;
-        float4 point;
+        float4 place;
+        float4 cut;
         float3 lift;
     };
 
     const uint2 pixel = grid_position();
-    const uint number = piece_number(labels, labels.read(pixel).x);
+    const uint4 entry = numbers.read(pixel);
     const auto framed = [&]() -> Frame {
-        const Region_link whole = region_place(pieces, number);
-        const Region region = regions[whole.piece];
-        const float2 at = shading::sample_position(pixel) + float2(int2(whole.across, whole.down) * int2(texture_extent(labels)));
+        const Region region = regions[entry.x];
+        const float2 at = shading::sample_position(pixel) + float2(as_type<int2>(entry.yz) * int2(texture_extent(numbers)));
         const float2 offset = at * float2(domain.texel_size) - float2(region.centroid);
         const float2 local = offset * rotation(float2(region.axis));
         const float4 draws = normal_draws(int4(int(region.key), 0, 0, 0), stock.seed);
         const float3 cut = float3(rotation(stock.turn * draws.w) * local, 0.0F) + draws.xyz * float3(stock.spread);
         const float3 laid = normal_draws(int4(int(region.key), 1, 0, 0), stock.seed).xyz;
         const float2 lean = stock.tilt * laid.xy;
-        return {uint2(whole.piece, region.key + 1U), float4(local, local / float2(region.half_extent)), float4(cut, 1.0F), float3(metal::dot(offset, lean) + stock.rise * laid.z, lean)};
+        return {float4(local, local / float2(region.half_extent)), float4(cut, 1.0F), float3(metal::dot(offset, lean) + stock.rise * laid.z, lean)};
     };
-    const Frame frame = number != 0U ? framed() : Frame{};
-    charts.write(uint4(frame.region, 0U, 0U), pixel);
-    write_bound(locals, frame.local, pixel);
+    const Frame frame = entry.x != 0U ? framed() : Frame{};
+    write_bound(places, frame.place, pixel);
+    write_bound(cuts, frame.cut, pixel);
     write_bound(lifts, float4(frame.lift, 1.0F), pixel);
-    write_bound(positions, frame.point, pixel);
 }

@@ -30,11 +30,11 @@ target_interface(${PROJECT_NAME})
 target_sources(${PROJECT_NAME} INTERFACE FILE_SET documents TYPE SOURCES BASE_DIRS ../.. FILES ${listing_documents} listing.jq)
 target_link_libraries(
     ${PROJECT_NAME}
-    PUBLIC rasm-imaging rasm-scheduling-abi rasm-shading rasm-vector
-    PRIVATE glaze::glaze magic_enum::magic_enum rasm-outcomes rasm-reconstruction rasm-scheduling utf8proc::utf8proc
+    PUBLIC rasm-imaging rasm-meshes rasm-scheduling-abi rasm-shading rasm-vector rasm-viewport
+    PRIVATE glaze::glaze magic_enum::magic_enum rasm-outcomes rasm-reconstruction-frames rasm-scheduling utf8proc::utf8proc
 )
 target_exports(${PROJECT_NAME} material_)
-target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal MetalFX)
+target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal)
 
 # --- [SHADERS]
 
@@ -43,9 +43,9 @@ material_stages(stages ${kernels})
 target_metallib(
     ${PROJECT_NAME}
     LISTING material_listing
-    INTERFACE materials.h preview.h ${stages}
+    INTERFACE interface.h ${stages}
     SOURCES ${kernels} ${relief} ${preparation}
-    INCLUDE_TARGETS ${PROJECT_NAME} rasm-imaging
+    INCLUDE_TARGETS ${PROJECT_NAME} rasm-imaging rasm-viewport
     OPTIONS -mllvm -inline-threshold=1000000
 )
 

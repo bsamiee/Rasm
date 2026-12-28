@@ -19,6 +19,7 @@
 
 extern "C" {
 #include "graphics/imaging/analysis/measurement.h"
+#include "graphics/imaging/analysis/palettes.h"
 #include "graphics/imaging/analysis/scopes.h"
 #include "graphics/imaging/analysis/statistics.h"
 }
@@ -92,8 +93,11 @@ auto texture_digest(const test::metal::Compute_harness& harness, const benchmark
 
 auto palette_labels(const test::metal::Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, test::metal::Compute_error> {
     const auto clusters = static_cast<std::uint32_t>(state.range(2));
-    return ramp_of(harness, clusters, 0U).and_then([&](id<MTLTexture> means) {
-        return filter_of(harness, extent_of(state), {.entry = "palette_labels", .textures = {{.index = 2, .texture = means}}});
+    const imaging_palette palette{.count = clusters, .turns = 1U, .samples = 0U, .perceived = 0U, .gamut = rec709_gamut};
+    return harness.upload(std::views::single(palette)).and_then([&](id<MTLBuffer> settings) {
+        return ramp_of(harness, clusters, 0U).and_then([&](id<MTLTexture> means) {
+            return filter_of(harness, extent_of(state), {.entry = "imaging_palette_labels", .buffers = {{.index = 0, .buffer = settings}}, .textures = {{.index = 2, .texture = means}}});
+        });
     });
 }
 

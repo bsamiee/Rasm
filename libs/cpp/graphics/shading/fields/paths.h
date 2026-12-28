@@ -44,7 +44,7 @@ typedef struct field_tree {
     uint32_t node_count;
     uint32_t level_count;
     uint32_t waypoint_count MEANING("0 for the outline of a shape, whose inside lies on its left");
-    float seam MEANING("Distance within which two ends count as one");
+    float seam MEANING("Distance within which two ends count as one, and the edges of two shapes as a border they share");
     uint32_t first_node MEANING("First node of each level, from the one over the leaves to the root")[field_tree_levels];
 } field_tree;
 
@@ -109,6 +109,8 @@ struct Path_place {
     static auto beyond(const float reach) -> Path_place { return {reach, INFINITY, 0.0F, 0.0F, field_none}; }
 
     auto found() const -> bool { return leaf != field_none; }
+
+    auto ended() const -> bool { return parameter <= 0.0F || parameter >= 1.0F; }
 };
 
 struct Space_arc {
@@ -144,6 +146,21 @@ struct Space_arc {
         const auto speed = [&](const float at) { return metal::length(metal::mix(control - start, end - control, at)); };
         const auto until = [&](const float last) { return last * metal::dot(weights, float3(speed(last * nodes.x), speed(last * nodes.y), speed(last * nodes.z))); };
         return safe_div(until(t), until(1.0F), t);
+    }
+};
+
+struct Path_end {
+    float3 place;
+    float3 reach;
+    float3 far;
+    float onward;
+
+    static auto of(const Space_arc arc, const float t, const float3 point) -> Path_end {
+        const bool leaving = t < 0.5F;
+        const float3 end = leaving ? arc.start : arc.end;
+        const float3 far = (leaving ? arc.end : arc.start) - end;
+        const float3 reach = arc.control - end;
+        return {end - point, metal::length_squared(reach) > FLT_EPSILON * metal::length_squared(far) ? reach : 0.5F * far, far, leaving ? 1.0F : -1.0F};
     }
 };
 
@@ -231,6 +248,49 @@ struct Path_tree {
         return metal::sqrt(squared(0U) + squared(1U) + squared(2U)) - body * float4(node.width);
     }
 
+    auto preferred(const float3 point, const Path_place place, const Path_place best) const -> Path_place {
+        constexpr float rounding = 0x1p-20F;
+        const float seam = held->seam;
+        const field_tree_leaf leaf = leaves()[place.leaf];
+        const field_tree_leaf rival = leaves()[best.leaf];
+        const Space_arc arc = Space_arc::of(leaf);
+        const Space_arc other = Space_arc::of(rival);
+        const float3 at = arc.at(place.parameter, point).position;
+        const float apart = metal::distance(at, other.at(best.parameter, point).position);
+        const float3 up = facing(leaf, metal::mix(leaf.shares.x, leaf.shares.y, place.parameter));
+        const bool own = held->waypoint_count > 0U || leaf.source == rival.source;
+        const bool joined = apart <= seam;
+        const bool closer = place.distance < best.distance;
+        const auto leaner = [&] {
+            const float gone = metal::length(at);
+            const float lead = best.leaning - place.leaning;
+            const bool tied = !joined || metal::abs(lead) * gone <= apart + rounding * gone;
+            const bool shared = !own && (joined || metal::max(place.leaning, best.leaning) == 0.0F) && place.side != best.side;
+            return (!tied ? lead > 0.0F : shared ? place.side < best.side : closer) ? place : best;
+        };
+        const auto cornered = [&] {
+            const Path_end one = Path_end::of(arc, place.parameter, point);
+            const Path_end two = Path_end::of(other, best.parameter, point);
+            const auto turn = [&](const float3 from, const float3 to) { return metal::dot(metal::cross(from, to), up); };
+            const float2 reaches(metal::length(one.reach), metal::length(two.reach));
+            const float2 shares = safe_div(float2(metal::min(reaches.x, reaches.y)), reaches);
+            const float opening = safe_div(turn(one.reach, two.reach), metal::max(reaches.x, reaches.y));
+            const float2 bends = 0.25F * safe_div(shares * shares * float2(turn(one.reach, one.far), turn(two.reach, two.far)), reaches);
+            const float2 aside = safe_div(float2(turn(one.reach, one.place), turn(two.reach, two.place)), reaches);
+            const auto parted = [&] { return (aside.x < 0.0F ? opening < 0.0F : opening > 0.0F) ? place : best; };
+            const auto along = [&] {
+                const float side = aside.x + aside.y < 0.0F ? -1.0F : 1.0F;
+                const float spread = opening + bends.y - bends.x;
+                const float offset = safe_div(turn(two.reach, two.place - one.place), reaches.y);
+                const float lead = side * (own ? spread + offset : metal::abs(spread) > seam ? spread : 0.0F);
+                const bool first = lead != 0.0F ? lead > 0.0F : own ? closer : side * one.onward < side * two.onward;
+                return with<&Path_place::side>(first ? place : best, side * (first ? one : two).onward);
+            };
+            return metal::abs(opening) <= seam && metal::dot(one.reach, two.reach) > 0.0F ? along() : aside.x * aside.y > 0.0F ? parted() : leaner();
+        };
+        return joined && place.ended() && best.ended() && metal::any(up != 0.0F) ? cornered() : leaner();
+    }
+
     auto nearer(const float3 point, const Path_search search, const field_tree_leaf leaf, const uint index, const Path_place best) const -> Path_place {
         const float seam = held->seam;
         const Space_arc arc = Space_arc::of(leaf);
@@ -242,14 +302,11 @@ struct Path_tree {
         const auto compared = [&] {
             const float3 up = facing(leaf, metal::mix(leaf.shares.x, leaf.shares.y, t));
             const float3 heading = arc.heading(place.tangent);
-            const float leaning = safe_div(metal::abs(metal::dot(heading, place.position)), gone);
-            const float side = metal::sign(metal::dot(metal::cross(heading, place.position), up));
+            const Path_place reached{distance, 0.0F, metal::sign(metal::dot(metal::cross(heading, place.position), up)), t, index};
+            const Path_place found = reached.ended() ? with<&Path_place::leaning>(reached, safe_div(metal::abs(metal::dot(heading, place.position)), gone)) : reached;
             const bool hidden = metal::any(up != 0.0F) && metal::dot(up, search.facing) < 0.0F;
-            constexpr float even = 0x1p-10F;
-            const bool alike = metal::abs(leaning - best.leaning) <= even;
-            const bool better = alike ? side < best.side || (side == best.side && gap < 0.0F) : leaning < best.leaning;
-            const bool closer = metal::abs(gap) <= seam ? better : gap < 0.0F;
-            return closer && !hidden ? Path_place{distance, leaning, side, t, index} : best;
+            const bool contested = best.found() && metal::abs(gap) <= seam;
+            return hidden ? best : contested ? preferred(point, found, best) : gap < 0.0F ? found : best;
         };
         return gap <= seam && leaf.source != field_none ? compared() : best;
     }
@@ -326,8 +383,8 @@ typedef struct field_stroke {
                 const int2 step = int2(uint2(middle % 3U, middle / 3U)) - 1;
                 const auto image = [&]() __attribute__((always_inline)) {
                     const float3 point(cell + float2(step) * repeat, at.point.z);
-                    const Path_place place = tree.nearest(point, search, held.place);
-                    return place.distance < held.place.distance ? Image{point, place} : held;
+                    const Path_place place = tree.nearest(point, search, Path_place::beyond(held.place.distance));
+                    return place.found() ? Image{point, place} : held;
                 };
                 return metal::any(step != 0 && !repeated) ? held : image();
             });
@@ -392,7 +449,8 @@ extern "C" {
 
 [[gnu::nothrow]] MEANING("Bytes of the tree over the outline of a shape") size_t field_outline_tree_size(uint32_t leaf_count);
 
-[[gnu::nothrow]] MEANING("Writes the tree over the pieces of an outline, in any order with the inside on their left. Two leaves hold the halves of each piece and stay neighbors in the "
+[[gnu::nothrow]] MEANING("Writes the tree over the pieces of an outline, in any order with the inside on their left, none of them lying on another of its own shape. Two leaves hold the halves of "
+                         "each piece and stay neighbors in the "
                          "tree") void field_outline_tree_write(const field_tree_leaf* _Nullable leaves, uint32_t leaf_count, float seam, field_tree* _Nonnull tree);
 
 #ifdef __cplusplus

@@ -17,7 +17,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { shader_foil_orders = 2, shader_coat_directions = 16, shader_most_gather_rays = 32, shader_most_gather_steps = 32, shader_outline_taps = 16 };
+enum { shader_foil_orders = 2, shader_coat_directions = 16, shader_outline_taps = 16 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -152,26 +152,12 @@ typedef struct shader_backlit_tile {
     float rounding;
 } shader_backlit_tile;
 
-typedef struct shader_gathered_light {
-    float reach MEANING("Points a ray travels");
-    float intensity;
-    float falloff MEANING("Share of light lost per point, as an exponent");
-    float threshold MEANING("Linear light from which a neighbor emits");
-    float relative PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light at the pixel added to that threshold, 1 for brighter neighbors alone");
-    float knee MEANING("Linear light over which the threshold is crossed");
-    float occlusion PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light kept from a pixel by more opaque neighbors");
-    float spill PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light that shows where the layer is clear");
-    uint32_t rays PARAMETER(parameter_unit_one, 1.0F, shader_most_gather_rays, "Directions around a pixel");
-    uint32_t steps PARAMETER(parameter_unit_one, 1.0F, shader_most_gather_steps, "Reads along a ray, which ends at the first light");
-} shader_gathered_light;
-
 static_assert(sizeof(shader_light_source) == 64U && alignof(shader_light_source) == 16U);
 static_assert(sizeof(shader_light_spread) == 112U && alignof(shader_light_spread) == 16U);
 static_assert(__builtin_offsetof(shader_light_spread, join) == 64U && __builtin_offsetof(shader_light_spread, shares) == 84U);
 static_assert(sizeof(shader_god_rays) == 288U && alignof(shader_god_rays) == 16U && __builtin_offsetof(shader_god_rays, march) == 64U);
 static_assert(sizeof(shader_rim_light) == 16U && alignof(shader_rim_light) == 8U);
 static_assert(sizeof(shader_backlit_tile) == 32U && alignof(shader_backlit_tile) == 8U);
-static_assert(sizeof(shader_gathered_light) == 40U && alignof(shader_gathered_light) == 4U);
 
 // --- [LAYER_STYLES]
 

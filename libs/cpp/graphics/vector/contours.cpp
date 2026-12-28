@@ -101,7 +101,7 @@ auto traceable(const vector_contours& contours, const scheduling_request& reques
 
 auto traced(Plan plan, const vector_contours& contours, const scheduling_request& request) -> Plan {
     const auto picture = plane(scheduling_format_any, request.width, request.height);
-    const auto field = plan.supplied(vector_contours_role_field, picture);
+    const auto field = plan.required(vector_contours_role_field, picture);
     const auto slopes = plan.supplied(vector_contours_role_slopes, picture);
     const auto ruled = plan.holds(vector_contours_role_slopes);
     const auto levels = scheduling::listed(contours.levels, contours.level_count);

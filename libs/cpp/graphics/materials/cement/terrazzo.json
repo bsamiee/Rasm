@@ -45,9 +45,9 @@
         "zinc_strip": { "source": "Reflectance of conductor_zinc", "color": [0.81048, 0.84637, 0.86509], "roughness": 0.2, "ior": 1.5, "metalness": 1.0, "hardness": 0.25 }
     },
     "material_matrix": {
-        "white_terrazzo_paste": { "source": "Mottling estimated", "body": "white_terrazzo_cement", "mottle": 0.045, "patch": 0.12, "marbling": 0.55, "seed": 3 },
+        "white_terrazzo_paste": { "source": "Mottling estimated", "body": "white_terrazzo_cement", "mottle": 0.045, "patch": 0.12, "mottle_hurst": 0.86, "seed": 3 },
         "grey_terrazzo_paste": { "base": "white_terrazzo_paste", "body": "grey_terrazzo_cement", "mottle": 0.06 },
-        "terrazzo_resin_paste": { "source": "Mottling estimated", "body": "terrazzo_resin", "mottle": 0.03, "patch": 0.2, "marbling": 0.55, "seed": 21 }
+        "terrazzo_resin_paste": { "source": "Mottling estimated", "body": "terrazzo_resin", "mottle": 0.03, "patch": 0.2, "mottle_hurst": 0.86, "seed": 21 }
     },
     "material_terrazzo_mix": {
         "standard_marble_mix": {
@@ -143,7 +143,7 @@
         },
         "rustic_mix": {
             "source": "NTMA, Terrazzo Specifications and Design Guide: crushed stone of 9.5 to 12.7 mm, 200 lb to a bag of cement, so 0.53 of the body. Colors and paste estimated",
-            "matrix": { "base": "white_terrazzo_paste", "body": { "base": "white_terrazzo_cement", "roughness": 0.85 }, "pitch": 0.002, "relief": 0.0002, "persistence": 0.6, "porosity": 0.1 },
+            "matrix": { "base": "white_terrazzo_paste", "body": { "base": "white_terrazzo_cement", "roughness": 0.85 }, "pitch": 0.002, "relief": 0.0002, "hurst": 0.74, "porosity": 0.1 },
             "pigments": [{ "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.012 }],
             "chips": {
                 "packing": { "grading": "chip_3", "shape": "marble_chip", "volume": 0.53, "film": 0.0003, "alignment": 0.35, "patch": 0.3, "segregation": 0.15, "seed": 17 },

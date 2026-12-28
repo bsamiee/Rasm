@@ -12,7 +12,7 @@
                 "turns": 4,
                 "seed": 1
             },
-            "body": { "body": { "color": [0.76, 0.755, 0.73], "roughness": 0.92, "ior": 1.5 }, "porosity": 0.6, "relief": 0.00018, "pitch": 0.006, "persistence": 0.55, "mottle": 0.015, "patch": 0.1, "marbling": 0.6, "seed": 2 },
+            "body": { "body": { "color": [0.76, 0.755, 0.73], "roughness": 0.92, "ior": 1.5 }, "porosity": 0.6, "relief": 0.00018, "pitch": 0.006, "hurst": 0.86, "mottle": 0.015, "patch": 0.1, "mottle_hurst": 0.74, "seed": 2 },
             "fissures": { "color": [0.24, 0.23, 0.21], "dark": [0.1, 0.095, 0.085], "opacity": 0.75, "size": 0.0032, "share": 0.055, "relief": -1.2, "raggedness": 0.35, "grading": 0.15, "running": 5.0, "roughness": 0.95, "halvings": 2, "seed": 3 },
             "pinholes": { "color": [0.09, 0.085, 0.08], "dark": [0.05, 0.048, 0.045], "opacity": 0.9, "size": 0.0014, "share": 0.03, "relief": -2.0, "grading": 0.1, "roughness": 0.95, "halvings": 1, "seed": 4 },
             "rail": { "color": [0.8, 0.8, 0.79], "roughness": 0.35, "ior": 1.5 }, "rail_rise": 0.0005
@@ -33,7 +33,7 @@
             "base": "fissured",
             "source": "studies/evidence/masonry/cement.md, Wood wool in strands of 1.0 mm, panel 600 mm wide. Strand length, curl and color are estimates",
             "tiles": { "tolerance": { "tilt": [0.001, 0.001] }, "edge": { "width": 0.005, "depth": 0.005 }, "seed": 21 },
-            "body": { "body": { "color": [0.2, 0.18, 0.15], "roughness": 0.95 }, "porosity": 0.7, "relief": 0.0012, "pitch": 0.012, "persistence": 0.6, "seed": 22 },
+            "body": { "body": { "color": [0.2, 0.18, 0.15], "roughness": 0.95 }, "porosity": 0.7, "relief": 0.0012, "pitch": 0.012, "hurst": 0.74, "seed": 22 },
             "fissures": { "share": 0.0 },
             "pinholes": { "share": 0.0 },
             "wool": {

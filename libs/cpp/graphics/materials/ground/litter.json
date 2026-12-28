@@ -177,7 +177,7 @@
     "material_debris": {
         "scots_pine_needle": {
             "piece": "needle_pair",
-            "matrix": { "body": { "color": [0.269, 0.153, 0.083], "roughness": 0.55, "ior": 1.5 }, "porosity": 0.5, "relief": 3e-5, "pitch": 0.0012, "persistence": 0.6, "mottle": 0.12, "patch": 0.006, "marbling": 0.6 },
+            "matrix": { "body": { "color": [0.269, 0.153, 0.083], "roughness": 0.55, "ior": 1.5 }, "porosity": 0.5, "relief": 3e-5, "pitch": 0.0012, "hurst": 0.74, "mottle": 0.12, "patch": 0.006, "mottle_hurst": 0.74 },
             "heap": { "share": 1.6, "least": 0.66, "depth": 0.018, "draping": 0.25, "blades": 1, "disorder": 3.1416, "seed": 11 },
             "color": [
                 [0, [0.269, 0.153, 0.083]],
@@ -205,10 +205,10 @@
                 "porosity": 0.5,
                 "relief": 0.0002,
                 "pitch": 0.004,
-                "persistence": 0.6,
+                "hurst": 0.74,
                 "mottle": 0.25,
                 "patch": 0.02,
-                "marbling": 0.6,
+                "mottle_hurst": 0.74,
                 "grit": { "color": [0.3, 0.27, 0.21], "dark": [0.16, 0.14, 0.11], "opacity": 0.7, "size": 0.0012, "share": 0.05, "relief": 0.3, "raggedness": 0.2, "roughness": 0.85, "halvings": 1, "seed": 3 }
             },
             "heap": { "share": 0.06, "least": 0.15, "depth": 0.01, "draping": 0.05, "blades": 1, "disorder": 3.1416, "seed": 13 },
@@ -218,7 +218,7 @@
         },
         "oat_straw": {
             "piece": "straw",
-            "matrix": { "body": { "color": [0.397, 0.295, 0.196], "roughness": 0.45, "ior": 1.5 }, "porosity": 0.5, "relief": 4e-5, "pitch": 0.0015, "persistence": 0.6, "mottle": 0.15, "patch": 0.02, "marbling": 0.6 },
+            "matrix": { "body": { "color": [0.397, 0.295, 0.196], "roughness": 0.45, "ior": 1.5 }, "porosity": 0.5, "relief": 4e-5, "pitch": 0.0015, "hurst": 0.74, "mottle": 0.15, "patch": 0.02, "mottle_hurst": 0.74 },
             "heap": { "share": 0.2, "least": 0.3, "depth": 0.006, "draping": 0.12, "blades": 1, "disorder": 3.1416, "clustering": { "reach": [0.3, 0.3, 0.0], "contrast": 1.0 }, "seed": 14 },
             "color": [
                 [0, [0.397, 0.295, 0.196]],
@@ -231,7 +231,7 @@
         },
         "pine_chip": {
             "piece": "chip",
-            "matrix": { "body": { "color": [0.7232, 0.4634, 0.2153], "roughness": 0.8, "ior": 1.5 }, "porosity": 0.5, "relief": 0.00025, "pitch": 0.0025, "persistence": 0.6, "mottle": 0.12, "patch": 0.003, "marbling": 0.6 },
+            "matrix": { "body": { "color": [0.7232, 0.4634, 0.2153], "roughness": 0.8, "ior": 1.5 }, "porosity": 0.5, "relief": 0.00025, "pitch": 0.0025, "hurst": 0.74, "mottle": 0.12, "patch": 0.003, "mottle_hurst": 0.74 },
             "heap": { "share": 5.0, "least": 0.3, "depth": 0.02, "draping": 0.1, "blades": 1, "disorder": 3.1416, "seed": 15 },
             "color": [
                 [0, [0.7232, 0.4634, 0.2153]],
@@ -245,7 +245,7 @@
         },
         "pine_bark": {
             "piece": "bark_scrap",
-            "matrix": { "body": { "color": [0.2258, 0.1938, 0.1666], "roughness": 0.85, "ior": 1.5 }, "porosity": 0.5, "relief": 0.0004, "pitch": 0.004, "persistence": 0.6, "mottle": 0.3, "patch": 0.006, "marbling": 0.6 },
+            "matrix": { "body": { "color": [0.2258, 0.1938, 0.1666], "roughness": 0.85, "ior": 1.5 }, "porosity": 0.5, "relief": 0.0004, "pitch": 0.004, "hurst": 0.74, "mottle": 0.3, "patch": 0.006, "mottle_hurst": 0.74 },
             "heap": { "share": 5.0, "least": 0.25, "depth": 0.02, "draping": 0.1, "blades": 1, "disorder": 3.1416, "seed": 16 },
             "color": [
                 [0, [0.2258, 0.1238, 0.0686]],
@@ -258,7 +258,7 @@
         },
         "moss_shoot": {
             "piece": "moss_leaf",
-            "matrix": { "body": { "color": [0.11, 0.18, 0.02], "roughness": 0.6, "ior": 1.5 }, "porosity": 0.5, "pitch": 0.001, "persistence": 0.6, "mottle": 0.35, "patch": 0.02, "marbling": 0.6 },
+            "matrix": { "body": { "color": [0.11, 0.18, 0.02], "roughness": 0.6, "ior": 1.5 }, "porosity": 0.5, "pitch": 0.001, "hurst": 0.74, "mottle": 0.35, "patch": 0.02, "mottle_hurst": 0.74 },
             "heap": { "share": 4.0, "least": 0.5, "depth": 0.004, "draping": 0.6, "blades": 11, "disorder": 3.1416, "clustering": { "reach": [0.05, 0.05, 0.0], "contrast": 0.7 }, "seed": 17 },
             "grain": 4.0,
             "variety": 0.25,
@@ -266,7 +266,7 @@
         },
         "reindeer_lichen": {
             "piece": "lichen_branch",
-            "matrix": { "body": { "color": [0.36, 0.38, 0.29], "roughness": 0.9, "ior": 1.5 }, "porosity": 0.5, "relief": 4e-5, "pitch": 0.001, "persistence": 0.6, "mottle": 0.2, "patch": 0.02, "marbling": 0.6 },
+            "matrix": { "body": { "color": [0.36, 0.38, 0.29], "roughness": 0.9, "ior": 1.5 }, "porosity": 0.5, "relief": 4e-5, "pitch": 0.001, "hurst": 0.74, "mottle": 0.2, "patch": 0.02, "mottle_hurst": 0.74 },
             "heap": { "share": 4.0, "least": 0.4, "depth": 0.012, "draping": 0.4, "blades": 20, "disorder": 3.1416, "clustering": { "reach": [0.07, 0.07, 0.0], "contrast": 1.3 }, "seed": 18 },
             "grain": 2.0,
             "variety": 0.15

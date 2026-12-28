@@ -8,7 +8,7 @@
         "pebbles": { "color": [0.42, 0.33, 0.24], "dark": [0.02, 0.02, 0.022], "opacity": 1.0, "size": 0.0042, "share": 0.3, "relief": 0.12, "raggedness": 0.2, "roughness": 0.75, "halvings": 2, "seed": 14 }
     },
     "material_matrix": {
-        "pointing": { "porosity": 0.28, "pitch": 0.016, "persistence": 0.6, "mottle": 0.12, "patch": 0.05, "marbling": 0.75, "body": { "roughness": 0.86, "ior": 1.5 } },
+        "pointing": { "porosity": 0.28, "pitch": 0.016, "hurst": 0.74, "mottle": 0.12, "patch": 0.05, "mottle_hurst": 0.42, "body": { "roughness": 0.86, "ior": 1.5 } },
         "clay_buff": {
             "sand": { "base": "clay", "color": [0.63, 0.4323, 0.29700002], "dark": [0.168, 0.1048, 0.07260001], "share": 0.2, "seed": 3 },
             "grit": "grog",
@@ -16,11 +16,11 @@
             "porosity": 0.22,
             "relief": 0.0003,
             "pitch": 0.006,
-            "persistence": 0.55,
-            "skin": 0.68,
+            "hurst": 0.86,
+            "skin": { "leveling": 0.68, "thickness": 0.0002 },
             "mottle": 0.045,
             "patch": 0.04,
-            "marbling": 0.75,
+            "mottle_hurst": 0.42,
             "seed": 1
         },
         "clay_ironstone": {
@@ -30,14 +30,14 @@
             "porosity": 0.22,
             "relief": 0.0008,
             "pitch": 0.012,
-            "persistence": 0.55,
-            "skin": 0.4,
+            "hurst": 0.86,
+            "skin": { "leveling": 0.4, "thickness": 0.0002 },
             "mottle": 0.08,
             "patch": 0.04,
-            "marbling": 0.75,
+            "mottle_hurst": 0.42,
             "seed": 1
         },
-        "clay_red": { "base": "clay_buff", "sand": { "base": "clay", "color": [0.213, 0.09900001, 0.0648], "dark": [0.056800004, 0.024, 0.01584], "share": 0.2, "seed": 3 }, "body": { "color": [0.142, 0.06, 0.036], "roughness": 0.8 }, "skin": 0.5, "mottle": 0.16 },
+        "clay_red": { "base": "clay_buff", "sand": { "base": "clay", "color": [0.213, 0.09900001, 0.0648], "dark": [0.056800004, 0.024, 0.01584], "share": 0.2, "seed": 3 }, "body": { "color": [0.142, 0.06, 0.036], "roughness": 0.8 }, "skin": { "leveling": 0.5 }, "mottle": 0.16 },
         "clay_shale": {
             "base": "clay_buff",
             "sand": { "base": "clay", "color": [0.435, 0.211, 0.142], "dark": [0.116, 0.051, 0.035], "size": 0.0016, "share": 0.18, "relief": 0.1, "roughness": 0.75, "seed": 3 },
@@ -46,8 +46,8 @@
             "patch": 0.014,
             "relief": 0.00024,
             "pitch": 0.008,
-            "persistence": 0.46,
-            "skin": 0.66
+            "hurst": 1,
+            "skin": { "leveling": 0.66 }
         },
         "clay_terracotta": {
             "sand": { "base": "clay", "color": [0.4275, 0.1815, 0.12060001], "dark": [0.114, 0.044, 0.029480003], "share": 0.2, "seed": 3 },
@@ -56,11 +56,11 @@
             "porosity": 0.22,
             "relief": 0.0005,
             "pitch": 0.012,
-            "persistence": 0.55,
-            "skin": 0.7,
+            "hurst": 0.86,
+            "skin": { "leveling": 0.7, "thickness": 0.0002 },
             "mottle": 0.12,
             "patch": 0.04,
-            "marbling": 0.75,
+            "mottle_hurst": 0.42,
             "seed": 1
         }
     },
@@ -299,11 +299,11 @@
                 "porosity": 0.22,
                 "relief": 0.0006,
                 "pitch": 0.012,
-                "persistence": 0.55,
-                "skin": 0.88,
+                "hurst": 0.86,
+                "skin": { "leveling": 0.88, "thickness": 0.0002 },
                 "mottle": 0.06,
                 "patch": 0.04,
-                "marbling": 0.75,
+                "mottle_hurst": 0.42,
                 "seed": 1
             },
             "forming": "dragged",
@@ -323,10 +323,10 @@
                     "porosity": 0.28,
                     "relief": 0.0003,
                     "pitch": 0.016,
-                    "persistence": 0.6,
+                    "hurst": 0.74,
                     "mottle": 0.12,
                     "patch": 0.05,
-                    "marbling": 0.75,
+                    "mottle_hurst": 0.42,
                     "seed": 4
                 },
                 "joint": { "recess": 0.003, "hollow": 0.0008, "fullness": 2.0, "shed": 1.5708, "feather": 3.0, "splay": 0.0045 },
@@ -368,7 +368,7 @@
                 "seed": 5,
                 "stagger": 0.016
             },
-            "pointing": { "base": "cement", "mortar": { "body": { "color": [0.302, 0.28, 0.248], "roughness": 0.8 }, "sand": { "size": 0.0016, "relief": 0.18 }, "persistence": 0.52 }, "joint": { "recess": 0.00245, "hollow": 0.0009, "splay": 0.0016, "feather": 1.8 }, "tooling": 0.52 }
+            "pointing": { "base": "cement", "mortar": { "body": { "color": [0.302, 0.28, 0.248], "roughness": 0.8 }, "sand": { "size": 0.0016, "relief": 0.18 }, "hurst": 0.94 }, "joint": { "recess": 0.00245, "hollow": 0.0009, "splay": 0.0016, "feather": 1.8 }, "tooling": 0.52 }
         },
         "waterstruck": {
             "clay": "clay_terracotta",
@@ -393,10 +393,10 @@
                     "porosity": 0.28,
                     "relief": 0.0003,
                     "pitch": 0.016,
-                    "persistence": 0.6,
+                    "hurst": 0.74,
                     "mottle": 0.12,
                     "patch": 0.05,
-                    "marbling": 0.75,
+                    "mottle_hurst": 0.42,
                     "seed": 4
                 },
                 "joint": { "recess": 0.003, "fullness": 2.0, "shed": 1.5708, "feather": 1.5 },
@@ -429,11 +429,11 @@
                 "porosity": 0.22,
                 "relief": 0.0005,
                 "pitch": 0.012,
-                "persistence": 0.55,
-                "skin": 0.6,
+                "hurst": 0.86,
+                "skin": { "leveling": 0.6, "thickness": 0.0002 },
                 "mottle": 0.1,
                 "patch": 0.04,
-                "marbling": 0.75,
+                "mottle_hurst": 0.42,
                 "seed": 1
             },
             "forming": "sandfaced",
@@ -446,10 +446,10 @@
                     "porosity": 0.28,
                     "relief": 0.0005,
                     "pitch": 0.016,
-                    "persistence": 0.6,
+                    "hurst": 0.74,
                     "mottle": 0.12,
                     "patch": 0.05,
-                    "marbling": 0.75,
+                    "mottle_hurst": 0.42,
                     "seed": 4
                 },
                 "joint": { "recess": 0.002, "hollow": 0.001, "fullness": 2.0, "shed": 1.5708, "feather": 1.5, "splay": 0.0036 },
@@ -462,7 +462,7 @@
         "handmade": { "clay": "clay_red", "forming": "handmade", "firing": "clamp", "units": { "cell": "flemish", "tolerance": "molded", "edge": "handled", "size": [0.225, 0.0703], "joint": [0.013, 0.013], "depth": 0.02, "cut": [1.0, 1.0, 1.0], "turns": 2, "seed": 5, "stagger": 0.1 }, "pointing": "lime" },
         "flush_pointed": {
             "base": "handmade",
-            "clay": { "body": { "color": [0.3, 0.095, 0.047], "roughness": 0.83 }, "sand": { "color": [0.47, 0.22, 0.13], "dark": [0.14, 0.045, 0.022], "relief": 0.12 }, "mottle": 0.115, "pitch": 0.011, "persistence": 0.47 },
+            "clay": { "body": { "color": [0.3, 0.095, 0.047], "roughness": 0.83 }, "sand": { "color": [0.47, 0.22, 0.13], "dark": [0.14, 0.045, 0.022], "relief": 0.12 }, "mottle": 0.115, "pitch": 0.011, "hurst": 1 },
             "forming": {
                 "marks": { "width": 0.0011, "depth": -0.000085 },
                 "creases": { "width": 0.0042, "depth": -0.00065, "density": 0.065 },
@@ -484,7 +484,7 @@
                 "edge": { "base": "handled", "width": 0.005, "depth": 0.0026, "corner": 0.006, "chips": { "share": 0.32, "size": 0.025, "slope": 0.27 } }
             },
             "pointing": {
-                "mortar": { "body": { "color": [0.32, 0.27, 0.207], "roughness": 0.83 }, "sand": { "size": 0.0014, "relief": 0.14 }, "relief": 0.00032, "persistence": 0.47 },
+                "mortar": { "body": { "color": [0.32, 0.27, 0.207], "roughness": 0.83 }, "sand": { "size": 0.0014, "relief": 0.14 }, "relief": 0.00032, "hurst": 1 },
                 "joint": { "recess": 0.00052, "hollow": 0.00036, "splay": 0.00042, "feather": 0.34 },
                 "missing": 0.045,
                 "cavity": 0.004,
@@ -503,11 +503,11 @@
                 "porosity": 0.22,
                 "relief": 0.0005,
                 "pitch": 0.012,
-                "persistence": 0.55,
-                "skin": 0.55,
+                "hurst": 0.86,
+                "skin": { "leveling": 0.55, "thickness": 0.0002 },
                 "mottle": 0.16,
                 "patch": 0.04,
-                "marbling": 0.75,
+                "mottle_hurst": 0.42,
                 "seed": 1
             },
             "forming": "waterstruck",
@@ -520,10 +520,10 @@
                     "porosity": 0.28,
                     "relief": 0.0006,
                     "pitch": 0.016,
-                    "persistence": 0.6,
+                    "hurst": 0.74,
                     "mottle": 0.12,
                     "patch": 0.05,
-                    "marbling": 0.75,
+                    "mottle_hurst": 0.42,
                     "seed": 4
                 },
                 "joint": { "recess": 0.008, "fullness": 2.0, "shed": 1.5708, "feather": 1.5 },
@@ -543,11 +543,11 @@
                 "porosity": 0.22,
                 "relief": 0.0008,
                 "pitch": 0.012,
-                "persistence": 0.55,
-                "skin": 0.3,
+                "hurst": 0.86,
+                "skin": { "leveling": 0.3, "thickness": 0.0002 },
                 "mottle": 0.15,
                 "patch": 0.04,
-                "marbling": 0.75,
+                "mottle_hurst": 0.42,
                 "seed": 1
             },
             "forming": "handmade",
@@ -561,10 +561,10 @@
                     "porosity": 0.28,
                     "relief": 0.0004,
                     "pitch": 0.016,
-                    "persistence": 0.6,
+                    "hurst": 0.74,
                     "mottle": 0.12,
                     "patch": 0.05,
-                    "marbling": 0.75,
+                    "mottle_hurst": 0.42,
                     "seed": 4
                 },
                 "joint": { "recess": 0.0005, "fullness": 2.0, "shed": 1.5708, "feather": 0.5 },
@@ -582,11 +582,11 @@
                 "porosity": 0.22,
                 "relief": 0.0007,
                 "pitch": 0.012,
-                "persistence": 0.55,
-                "skin": 0.2,
+                "hurst": 0.86,
+                "skin": { "leveling": 0.2, "thickness": 0.0002 },
                 "mottle": 0.3,
                 "patch": 0.04,
-                "marbling": 0.75,
+                "mottle_hurst": 0.42,
                 "seed": 1
             },
             "forming": "handmade",
@@ -599,10 +599,10 @@
                     "porosity": 0.28,
                     "relief": 0.0008,
                     "pitch": 0.016,
-                    "persistence": 0.6,
+                    "hurst": 0.74,
                     "mottle": 0.12,
                     "patch": 0.05,
-                    "marbling": 0.75,
+                    "mottle_hurst": 0.42,
                     "seed": 4
                 },
                 "joint": { "recess": 0.012, "hollow": 0.003, "fullness": 2.0, "shed": 1.5708, "feather": 0.8 },

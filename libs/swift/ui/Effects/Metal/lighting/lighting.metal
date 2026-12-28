@@ -5,6 +5,7 @@
 #include "callable.h"
 #include "graphics/effects/blur.h"
 #include "graphics/effects/coverage.h"
+#include "graphics/effects/layers/indirect_light.h"
 #include "graphics/effects/light.h"
 #include "graphics/imaging/camera/aperture.h"
 #include "graphics/imaging/camera/flares.h"
@@ -121,30 +122,14 @@ struct Backlit_tile {
     }
 };
 
-struct Gathered_light {
-    shader_gathered_light record;
+struct Indirect_light {
+    effect_indirect_light record;
 
     template <typename Layer>
     [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
         const float4 base = at.site.linear(at.center());
-        const float threshold = record.relative * metal::max3(base.r, base.g, base.b);
-        const float2 start = pixel_bearing(at.site.position, at.site.pixel);
-        const Steps<shader_most_gather_rays> rays(record.rays);
-        const Steps<shader_most_gather_steps> steps(record.steps);
-        const auto traced = [&](const float2 heading, const float) {
-            const auto stepped = [&](const uint step, const float4 held) {
-                const float distance = record.reach * float(step + 1U) / float(steps.count);
-                const float4 tap = at.site.linear(at.tap(heading * distance));
-                const float kept = metal::exp(-record.falloff * distance);
-                const float3 light = kept * bright_light(tap.rgb, metal::fma(record.threshold, tap.a, threshold), record.knee * tap.a);
-                return float4(light, metal::max(held.a, kept * metal::saturate(tap.a - base.a)));
-            };
-            return fold(steps, float4(0.0F), stepped, [](const float4 held) { return metal::all(held.rgb == 0.0F); });
-        };
-        const float count = float(metal::max(rays.count, 1U));
-        const float4 gathered = radial_sum(rays, float4(0.0F), start, math_tau / count, traced) / count;
-        const float4 shaded(base.rgb * (1.0F - record.occlusion * gathered.a), base.a);
-        return lit_matter(at.site.encoding, shaded, gathered.rgb * (record.intensity * metal::mix(base.a, 1.0F, record.spill)));
+        const auto matter = [&](const float2 offset) { return record.matter(at.site.linear(at.tap(offset)), 1.0F, 0.0F, base.a); };
+        return at.site.shown(record.joined(base, indirect_light_around(record, at.site.draw(), matter), 0.0F));
     }
 };
 
@@ -157,5 +142,5 @@ INSTANTIATE_NAMED_VIEW("rim_light", Rim_light);
 INSTANTIATE_NAMED_EFFECT("image_rim_light", Rim_light);
 INSTANTIATE_NAMED_VIEW("backlit_tile", Backlit_tile);
 INSTANTIATE_NAMED_EFFECT("image_backlit_tile", Backlit_tile);
-INSTANTIATE_NAMED_VIEW("gathered_light", Gathered_light);
-INSTANTIATE_NAMED_EFFECT("image_gathered_light", Gathered_light);
+INSTANTIATE_NAMED_VIEW("indirect_light", Indirect_light);
+INSTANTIATE_NAMED_EFFECT("image_indirect_light", Indirect_light);

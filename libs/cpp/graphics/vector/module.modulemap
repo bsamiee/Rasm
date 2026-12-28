@@ -5,6 +5,7 @@ module VectorLayout {
     exclude header "chains.hpp"
     exclude header "contours.hpp"
     exclude header "interface_digest.h"
+    exclude header "paths.hpp"
     exclude header "picture.h"
     export *
 }

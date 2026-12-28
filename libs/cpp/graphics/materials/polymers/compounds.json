@@ -40,7 +40,7 @@
         "nylon": { "source": "MERL nylon", "body": "nylon", "haze": 0.994, "haze_spread": 0.229 },
         "nylon_powder": { "body": "nylon_powder", "diffuse_roughness": 0.4 },
         "vinyl": { "source": "MERL pvc", "body": "vinyl", "haze": 0.915, "haze_spread": 0.148 },
-        "acrylic": { "body": "acrylic" },
+        "acrylic": { "synonyms": ["plexiglass", "PMMA"], "body": "acrylic" },
         "polycarbonate": { "body": "polycarbonate" },
         "polystyrene_clear": { "body": "polystyrene_clear" },
         "polystyrene_amber": { "base": "polystyrene_clear", "body": "polystyrene_amber" },

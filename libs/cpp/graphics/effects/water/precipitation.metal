@@ -247,9 +247,10 @@ static inline auto lamplight(const constant metal_light* const lamps, const uint
         const float heading = sight.direction[face];
         const bool ahead = heading > 0.0F;
         const float inside = ahead ? drops.place[face][2] : 1.0F - drops.place[face][2];
-        const float number = metal::floor(float(frame.sheets) + 0.5F + inside) + float(group % sheets);
+        const float straight = facing[face];
+        const float number = metal::floor(float(frame.sheets) * straight + 0.5F + inside) + float(group % sheets);
         const float away = (number - inside) * drops.pitch;
-        const float2 ends = float2(away - drops.start, metal::min(2.0F * drops.start, frame.farthest) - away) / drops.pitch + 0.5F;
+        const float2 ends = float2(away - drops.start * straight, metal::min(2.0F * drops.start, frame.farthest) * straight - away) / drops.pitch + 0.5F;
         const float opacity = metal::saturate(ends.x) * metal::saturate(ends.y);
         const float distance = (metal::copysign(away, heading) - sight.offset[face]) / heading;
         const auto met = [&]() __attribute__((always_inline)) {
@@ -272,7 +273,7 @@ static inline auto lamplight(const constant metal_light* const lamps, const uint
             const int sheet = drops.cells[face][2] + (ahead ? int(number) : 1 - int(number));
             return Drop_sheet{window, gust, place, shear, metal::copysign(away, heading), distance, opacity, sheet, population, face, window.count()};
         };
-        const bool reached = opacity > 0.0F && distance > 0.0F && away - 0.5F * drops.pitch < far * facing[face];
+        const bool reached = opacity > 0.0F && distance > 0.0F && away - 0.5F * drops.pitch < far * straight;
         return reached ? met() : Drop_sheet{};
     };
 

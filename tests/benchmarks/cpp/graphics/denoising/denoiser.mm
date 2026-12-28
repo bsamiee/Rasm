@@ -170,8 +170,8 @@ template <auto Operation>
 auto call(std::string_view fallback, auto... arguments) -> std::expected<void, std::string> {
     void* error = nullptr;
     const auto status = Operation(arguments..., &error);
-    const NSError* const reason = (__bridge_transfer NSError*)error;
-    return status == scheduling_status_done ? std::expected<void, std::string>{} : std::unexpected{reason != nil ? std::string{reason.localizedDescription.UTF8String} : std::string{fallback}};
+    NSError* const reason = (__bridge_transfer NSError*)error;
+    return test::metal::require(status == scheduling_status_done, test::metal::Compute_failure::command, fallback, reason).transform_error(described);
 }
 
 struct Session {
@@ -369,7 +369,7 @@ auto session_of(id<MTLDevice> _Nonnull device) -> std::expected<Session, std::st
 
 auto denoised_of(const Scene& scene, const Frame& frame) -> std::expected<Denoised, std::string> {
     const auto bytes = bytes_of<const std::byte>(scene.planes.front());
-    const auto format = frame.request.output.format;
+    const auto format = frame.request.output.pixelFormat;
     const auto read = [&] -> std::expected<Denoised, std::string> {
         std::vector<simd_float4> output(scene.clean.size());
         const auto widen = [&] {

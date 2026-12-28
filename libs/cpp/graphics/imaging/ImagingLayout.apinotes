@@ -2,10 +2,7 @@
 Name: ImagingLayout
 Tags:
     - { Name: Print_limit, EnumKind: CFClosedEnum }
-    - { Name: Imaging_blur_edge, EnumKind: CFClosedEnum }
-    - { Name: Imaging_blur_opening, EnumKind: CFClosedEnum }
     - { Name: defocus_role, EnumKind: CFClosedEnum }
-    - { Name: Imaging_blur_role, EnumKind: CFClosedEnum }
     - { Name: Diffusion_tile, EnumKind: CFClosedEnum }
     - { Name: Screen_tile, EnumKind: CFClosedEnum }
     - { Name: Mark_outline, EnumKind: CFClosedEnum }
@@ -109,7 +106,7 @@ Enumerators:
     - { Name: fourier_samples_per_lane, SwiftName: Fourier_tiles.samplesPerLane }
     - { Name: fourier_lines_per_group, SwiftName: Fourier_tiles.linesPerGroup }
     - { Name: convolution_tap_limit, SwiftName: Convolution.tapLimit }
-    - { Name: imaging_blur_most_reads, SwiftName: Imaging_blur_frame.mostReads }
+    - { Name: imaging_blur_most_reads, SwiftName: imaging_blur_frame.mostReads }
     - { Name: warp_sample_limit, SwiftName: Warped_parameters.sampleLimit }
     - { Name: warp_map_limit, SwiftName: Warped_parameters.mapLimit }
     - { Name: warp_axis_limit, SwiftName: Warped_parameters.axisLimit }
@@ -366,6 +363,10 @@ Globals:
 Functions:
     - { Name: film_frame_index, SwiftName: 'Film_gauge.index(self:at:)' }
     - { Name: film_frame_shown, SwiftName: 'Film_gauge.frame(self:width:height:at:)' }
+    - { Name: imaging_film_gauge_covering, SwiftName: 'Film_gauge.covering(self:picture:)' }
+    - { Name: imaging_film_draws, SwiftName: 'Film_frame.draws(self:stream:)' }
+    - { Name: imaging_film_drift, SwiftName: 'Film_frame.drift(self:stream:pace:)' }
+    - { Name: imaging_film_frame_printed, SwiftName: 'Film_frame.printed(self:on:enlargement:)' }
     - { Name: pixel_format_layout, SwiftName: 'pixel_layout.init(format:options:)' }
     - { Name: pixel_transfer_footprint, SwiftName: 'pixel_transfer.init(block:extent:rowStride:imageStride:)' }
     - { Name: pixel_texture_maximum_width, SwiftName: 'pixel_block.maximumTextureWidth(on:type:)' }

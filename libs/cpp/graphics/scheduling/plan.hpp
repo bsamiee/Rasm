@@ -623,8 +623,14 @@ auto within(std::string_view control, auto value, auto least, auto most, std::ui
     return stated.value >= stated.least && stated.value <= stated.most ? std::expected<void, scheduling_refusal>{} : std::unexpected{stated};
 }
 
+template <typename Result>
+concept Written_result = requires(const Result& made, std::span<std::byte> room) {
+    { made->write(room) } -> std::same_as<std::size_t>;
+    { made.error() } -> std::same_as<const scheduling_refusal&>;
+};
+
 template <std::invocable Operation>
-    requires std::same_as<std::invoke_result_t<Operation>, std::expected<Plan, scheduling_refusal>>
+    requires Written_result<std::invoke_result_t<Operation>>
 auto stated(Operation operation, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept -> std::size_t {
 #pragma clang unsafe_buffer_usage begin
     const std::span room{static_cast<std::byte*>(storage), storage != nullptr ? size : 0U};
@@ -635,8 +641,8 @@ auto stated(Operation operation, void* _Nullable storage, std::size_t size, sche
         return 0UZ;
     };
     try {
-        const auto plan = std::invoke(std::move(operation));
-        return plan ? plan->write(room) : refused(plan.error());
+        const auto made = std::invoke(std::move(operation));
+        return made ? made->write(room) : refused(made.error());
     } catch (const std::exception&) {
         return refused({});
     }

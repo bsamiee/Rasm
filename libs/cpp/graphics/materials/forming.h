@@ -6,7 +6,7 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
-#include "bake.h"
+#include "baking/region.h"
 #include "graphics/imaging/relief/domain.h"
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/site.h"
@@ -82,6 +82,14 @@ struct Stage_controls {
     }
 
     auto carried() const -> uint { return material_is_carried ? following.followed.count : 0U; }
+
+    auto hidden_share() const -> float {
+        return fold(Steps<field_controls_limit>(following.controls.count), 0.0F, [&](const uint index, const float held) {
+            const field_control control = following.controls.first[index];
+            const auto found = [&] { return control.hidden(following.followed.first[control.field - 1U].samples[texel], [&](const uint knot) { return control.response.knots.first[knot]; }); };
+            return control.offset == __builtin_offsetof(Stage, share) && control.rows == 0U ? found() : held;
+        });
+    }
 
     [[gnu::always_inline]] auto at(const uint moved, const float step) const -> Stage {
         Stage own = record;
@@ -218,7 +226,8 @@ template <typename Stage, bool Loses = false, auto... Part>
         const auto form = [&](const Stage& own) __attribute__((always_inline)) {
             const Stage whole = stated<Part...>(own);
             if constexpr (Stage::surfaces == 2U) {
-                return formed_after<Loses>(whole, held, past, second[index]);
+                const float hidden = material_is_varied ? Stage_controls<Stage>{record, following, index}.hidden_share() : 0.0F;
+                return formed_after<Loses>(whole, held, past, second[index], with<&Dual<2>::variance>(Dual<2>(whole.share), hidden));
             } else {
                 return formed_after<Loses>(whole, held, past);
             }
@@ -256,7 +265,7 @@ template <typename... Type>
     const Bake_pixel texel{region};
     const Surface_state held = before[texel.index];
     const bool whole = reach == field_reach_piece && present(float3(held.unit.half_extent));
-    const float2 extent = float2(region.extent.x, region.extent.y) * region.placement.texel;
+    const float2 extent = float2(region.extent.x, region.extent.y) * region.texel;
     const Material_host host{held, surfaces, region, {pictures, extent}, texel};
     const Field_site at(whole ? whole_piece(held) : held.site);
     fields_read(chain, Field_types<Type...>{}, at, host, 0U, [&](const uint count, const auto read, const Field_sample found) __attribute__((always_inline)) {

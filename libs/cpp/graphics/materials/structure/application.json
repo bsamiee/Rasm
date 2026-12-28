@@ -21,8 +21,7 @@
         },
         "notches": {
             "source": "tal.co.za/trowel-size-counts: a trowel with square notches of 10 mm, held upright, gives ribs with spaces as wide as they are, which press down to a bed of 5 mm. How far their sides slump is an estimate",
-            "length": 0.7,
-            "length_spread": 0.2,
+            "length": 3.0,
             "width": 0.0115,
             "width_spread": 0.05,
             "flat": 0.8,
@@ -31,12 +30,15 @@
             "density": 1.0,
             "pitch": 0.02,
             "wander": 0.03,
-            "taper": 0.03,
+            "taper": 0.01,
             "seed": 5
         },
         "pressed_ribs": {
             "source": "tal.co.za/bed-thickness-explained: contact over about 60% of a small wall tile, here from notches of 6 mm. What tore away with the tile is an estimate",
             "base": "notches",
+            "length": 0.15,
+            "length_spread": 0.12,
+            "taper": 0.2,
             "width": 0.0078,
             "width_spread": 0.3,
             "flat": 0.85,

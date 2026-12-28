@@ -1,6 +1,7 @@
 internal import Concurrency
 public import MaterialsLayout
 internal import MemberwiseInit
+public import Meshes
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import SchedulingLayout
@@ -9,178 +10,308 @@ public import ShadingLayout
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum MaterialSurface: Sendable {
-    case uniform(material_texel, extent: SIMD2<Float>)
+    case uniform(material_texel)
     case baked(MaterialMaps)
-    case program(MaterialProgram, extent: SIMD2<Float>, corner: SIMD2<Float> = .zero, texels: Int = Int(material_sheet.quick.texels))
+    case program(MaterialProgram, extent: SIMD2<Float> = .zero, corner: SIMD2<Float> = .zero, texels: Int = 0, environment: MaterialProgram.Environment? = nil)
 
     fileprivate var library: MaterialLibrary? {
         switch self {
         case .uniform, .baked: nil
-        case .program(let program, _, _, _): program.library
+        case .program(let program, _, _, _, _): program.library
         }
     }
 
-    @unsafe fileprivate func record(in library: MaterialLibrary) throws(RenderingError) -> material_maps {
+    @unsafe fileprivate func record(in library: MaterialLibrary, identity: UInt32, arena: Arena) throws(RenderingError) -> material_surface {
+        var surface = unsafe material_surface()
+        unsafe surface.identity = identity
         switch self {
-        case .uniform(let texel, let extent): return unsafe material_maps(uniform_texel: texel, rows: nil, row_mask: 0, extent: extent, program: nil, corner: .zero, texels: 0)
+        case .uniform(let texel): unsafe surface.texel = texel
         case .baked(let maps):
-            return try unsafe material_maps(
-                uniform_texel: maps.uniform, rows: maps.rows.map(library.opaque), row_mask: .init(truncatingIfNeeded: maps.rowMask), extent: maps.extent, program: nil, corner: .zero, texels: 0)
-        case .program(let program, let extent, let corner, let texels):
+            unsafe surface.texel = maps.uniform
+            unsafe surface.rows = try maps.rows.map(library.opaque)
+            unsafe surface.row_mask = maps.rowMask
+            unsafe surface.extent = maps.extent
+        case .program(let program, let extent, let corner, let texels, let environment):
             try library.require(program.library)
-            return unsafe material_maps(uniform_texel: material_texel_unformed(), rows: nil, row_mask: 0, extent: extent, program: program.handle, corner: corner, texels: UInt32(clamping: texels))
+            unsafe surface.program = program.handle
+            unsafe surface.environment = try arena.stored(environment.map { environment throws(RenderingError) in try unsafe environment.record(in: library, arena: arena) })
+            unsafe surface.extent = extent
+            unsafe surface.corner = corner
+            unsafe surface.texels = UInt32(clamping: texels)
         }
+        return unsafe surface
     }
 }
 
 // --- [LIGHTING]
 
 @safe public final class Studio: Sendable {
-    @MemberwiseInit(.public) public struct Light: Sendable {
-        @Init(label: "_") public var record: metal_light
-        public var picture: (any MTLTexture)? = nil
-        public var profile: (any MTLTexture)? = nil
-        public var mask: (any MTLTexture)? = nil
-    }
-
     @MemberwiseInit(.public) public struct Surroundings: Sendable {
-        public var backdrop: metal_studio = unsafe material_lighting.photographic.backdrop
+        public var backdrop: metal_studio = unsafe material_light_rig.photographic.backdrop
         public var panorama: (any MTLTexture)? = nil
-        public var turn: metal_packed_quaternion = unsafe material_lighting.photographic.turn
-        public var gain: SIMD3<Float> = {
-            let gain = unsafe material_lighting.photographic.gain
-            return SIMD3(gain.x, gain.y, gain.z)
-        }()
-        public var size: Float = unsafe material_lighting.photographic.size
-        public var side: UInt32 = unsafe material_lighting.photographic.side
-        public var filteredSide: UInt32 = unsafe material_lighting.photographic.filtered_side
+        public var turn: metal_packed_quaternion = unsafe material_light_rig.photographic.turn
+        public var gain: SIMD3<Float> = SIMD3(repeating: 1)
+        public var size: Float = 0
+        public var side: UInt32 = 0
+        public var filteredSide: UInt32 = 0
     }
 
-    fileprivate let library: MaterialLibrary
-    fileprivate let handle: material_studio
+    @MemberwiseInit(.public) public struct Mask: Sendable {
+        @Init(label: "_") public var record: light_mask
+        public var picture: any MTLTexture
+    }
 
-    public init(_ lights: [Light], in surroundings: Surroundings = Surroundings(), library: MaterialLibrary) throws(RenderingError) {
+    @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Lamp: Sendable {
+        @Init(label: "_") public var record: metal_light
+        public var picture: (any MTLTexture)?
+        public var profile: (any MTLTexture)?
+        public var masks: [Mask] = []
+        public var emitter: lamp_emitter?
+    }
+
+    public struct Environment: Sendable {
+        public let record: metal_environment
+        public let radiance: any MTLTexture
+        public let filtered: any MTLTexture
+    }
+
+    let library: MaterialLibrary
+    let handle: material_lighting
+
+    private init(_ rig: UnsafePointer<material_light_rig>?, in library: MaterialLibrary) throws(RenderingError) {
+        self.library = library
+        unsafe handle = try library.runtime.made { lighting, error in unsafe library.runtime.lighting_create(library.handle, rig, lighting, error) }
+    }
+
+    public convenience init(_ lamps: [Lamp], in surroundings: Surroundings = Surroundings(), library: MaterialLibrary) throws(RenderingError) {
         let arena = Arena()
-        defer { withExtendedLifetime((library, arena, lights, surroundings)) {} }
-        let textured = lights.contains { $0.picture != nil || $0.profile != nil || $0.mask != nil } ? lights : []
-        let textures = try unsafe textured.map { light throws(RenderingError) in
-            try unsafe material_light_textures(picture: light.picture.map(library.opaque), profile: light.profile.map(library.opaque), mask: light.mask.map(library.opaque))
+        defer { withExtendedLifetime((library, arena, lamps, surroundings)) {} }
+        let emitters = lamps.compactMap(\.emitter)
+        let places = lamps.reductions((emitter: 0, mask: 0)) { place, lamp in (place.emitter + (lamp.emitter == nil ? 0 : 1), place.mask + lamp.masks.count) }
+        let masks = try unsafe lamps.flatMap(\.masks).map { mask throws(RenderingError) in
+            var record = mask.record
+            record.picture = try unsafe metal_filtered_texture(handle: UInt64(UInt(bitPattern: library.opaque(mask.picture))))
+            return record
         }
-        let lighting = try unsafe material_lighting(
-            lights: arena.buffer(lights.lazy.map(\.record)), textures: arena.buffer(textures), light_count: lights.count, panorama: surroundings.panorama.map(library.opaque),
-            backdrop: surroundings.backdrop, turn: surroundings.turn, gain: packed_float3(surroundings.gain), size: surroundings.size, side: surroundings.side, filtered_side: surroundings.filteredSide
-        )
-        self.library = library
-        unsafe handle = try library.runtime.made { studio, error in unsafe library.runtime.studio_create(library.handle, arena.stored(lighting), studio, error) }
-    }
-
-    public init(photographicIn library: MaterialLibrary) throws(RenderingError) {
-        defer { withExtendedLifetime(library) {} }
-        self.library = library
-        unsafe handle = try library.runtime.made { studio, error in unsafe library.runtime.studio_create(library.handle, nil, studio, error) }
-    }
-
-    deinit { withExtendedLifetime(library) { unsafe library.runtime.studio_destroy(handle) } }
-
-    @concurrent public func show(_ surface: MaterialSurface, _ shot: material_shot = .quick, on output: any MTLTexture, pace: scheduling_pace = scheduling_pace_frame) async throws(RenderingError) {
-        try RenderingError.checkCancellation()
-        defer { withExtendedLifetime((self, surface, output)) {} }
-        let destination = try unsafe library.opaque(output)
-        let maps = try unsafe surface.record(in: library)
-        try withUnsafePointer(to: maps) { maps throws(RenderingError) in
-            try withUnsafePointer(to: shot) { shot throws(RenderingError) in
-                try unsafe library.runtime.settled { error in unsafe library.runtime.maps_show(library.handle, maps, handle, shot, destination, pace, error) }
+        let records = try unsafe zip(lamps, places).map { entry throws(RenderingError) in
+            let (lamp, place) = entry
+            func handle(_ image: (any MTLTexture)?) throws(RenderingError) -> metal_filtered_texture {
+                try unsafe metal_filtered_texture(handle: image.map { image throws(RenderingError) in UInt64(UInt(bitPattern: try unsafe library.opaque(image))) } ?? 0)
             }
+            var record = lamp.record
+            (record.picture, record.profile) = (try handle(lamp.picture), try handle(lamp.profile))
+            (record.masks, record.mask_count) = (UInt64(place.mask), UInt32(lamp.masks.count))
+            record.emitter = lamp.emitter == nil ? 0 : UInt32(place.emitter + 1)
+            return record
+        }
+        let rig = try unsafe material_light_rig(
+            lights: arena.buffer(records), light_count: records.count, masks: arena.buffer(masks), mask_count: masks.count, emitters: arena.buffer(emitters), emitter_count: emitters.count, panorama: surroundings.panorama.map(library.opaque),
+            backdrop: surroundings.backdrop, turn: surroundings.turn, gain: packed_float3(surroundings.gain), size: surroundings.size, side: surroundings.side, filtered_side: surroundings.filteredSide)
+        try unsafe self.init(arena.stored(rig), in: library)
+    }
+
+    public convenience init(_ lamps: [metal_light], in surroundings: Surroundings = Surroundings(), library: MaterialLibrary) throws(RenderingError) {
+        try self.init(lamps.map { lamp in Lamp(lamp) }, in: surroundings, library: library)
+    }
+
+    public convenience init(photographicIn library: MaterialLibrary) throws(RenderingError) { try unsafe self.init(nil, in: library) }
+
+    public convenience init(sunlitIn library: MaterialLibrary) throws(RenderingError) {
+        let arena = Arena()
+        defer { withExtendedLifetime(arena) {} }
+        try unsafe self.init(arena.stored(material_light_rig.sunlit), in: library)
+    }
+
+    deinit { withExtendedLifetime(library) { unsafe library.runtime.lighting_destroy(handle) } }
+
+    public var lamps: [metal_light] {
+        withExtendedLifetime(self) {
+            let rig = unsafe library.runtime.lighting_rig_read(handle)
+            return unsafe Array(UnsafeBufferPointer(start: rig.lights, count: rig.light_count))
+        }
+    }
+
+    public var environment: Environment {
+        withExtendedLifetime(self) {
+            var radiance: UnsafeMutableRawPointer?
+            var filtered: UnsafeMutableRawPointer?
+            let record = unsafe library.runtime.lighting_environment_read(handle, &radiance, &filtered)
+            func map(_ held: UnsafeMutableRawPointer?) -> any MTLTexture {
+                switch unsafe held {
+                case let held?: unsafe Unmanaged<any MTLTexture>.fromOpaque(held).takeUnretainedValue()
+                case nil: preconditionFailure("A lighting holds both of its maps")
+                }
+            }
+            return unsafe Environment(record: record, radiance: map(radiance), filtered: map(filtered))
         }
     }
 }
 
-// --- [BODIES]
+// --- [SCENES]
 
 @safe public final class MaterialScene: Sendable {
-    @MemberwiseInit(.public) public struct Shape: Sendable {
-        @Init(label: "_") public var surface: MaterialSurface
-        @Init(label: "as") public var relief: material_relief
-        public var positions: (any MTLTexture)? = nil
-    }
-
     @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Strands: Sendable {
-        @Init(label: "_") public var surface: MaterialSurface
-        public var points: any MTLBuffer
-        public var pointCount: Int?
-        public var segments: any MTLBuffer
-        public var segmentCount: Int?
+        @Init(label: "_") public var points: [material_strand_point]
+        public var segments: [UInt32]
         public var fiber: metal_fiber = .hair
     }
 
-    @MemberwiseInit(.public) public struct Guides: Sendable {
-        public var normals: any MTLTexture
-        public var diffuse: any MTLTexture
-        public var specular: any MTLTexture
-        public var depths: any MTLTexture
-        public var motions: any MTLTexture
-        public var roughness: any MTLTexture
-        public var reflections: any MTLTexture
+    @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Mesh: Sendable {
+        @Init(label: "_") public var positions: [packed_float3]
+        public var triangles: [UInt32]
+        public var normals: [packed_float3]?
+        public var coordinates: [packed_float2]?
+        public var slots: [UInt32]?
+        public var parts: [UInt32]?
+        public var frame: mesh_frame?
+
+        @unsafe fileprivate func record(in arena: Arena) -> mesh_body {
+            unsafe mesh_body(
+                positions: arena.buffer(positions), vertex_count: positions.count, triangles: arena.buffer(triangles), triangle_count: triangles.count / 3,
+                normals: normals.flatMap(arena.buffer), coordinates: coordinates.flatMap(arena.buffer), slots: slots.flatMap(arena.buffer), parts: parts.flatMap(arena.buffer),
+                frame: arena.stored(frame))
+        }
     }
 
-    private let library: MaterialLibrary
+    public struct Shape: Sendable {
+        public enum Form: Sendable {
+            case plane
+            case sphere
+            case cube
+            case positions(any MTLTexture)
+            case mesh(Mesh)
+            case strands(Strands)
+        }
+
+        public var surfaces: [MaterialSurface]
+        public var identities: [UInt32]
+        public var form: Form
+        public var cells: UInt32 = 0
+        public var origin: SIMD2<Float> = .zero
+        public var size: SIMD2<Float> = .zero
+        public var thickness: Float = 0
+        public var rounding: Float = 0.1
+        public var center: SIMD3<Float> = .zero
+        public var turn: metal_packed_quaternion = .zero
+        public var object: UInt32 = 0
+        public var cut: UInt32 = 0
+        public var contents: UInt64 = 0
+
+        public init(_ surfaces: [MaterialSurface], as form: Form, identities: [UInt32] = []) {
+            self.surfaces = surfaces
+            self.form = form
+            self.identities = identities
+        }
+
+        public init(_ surface: MaterialSurface, as form: Form) { self.init([surface], as: form) }
+
+        fileprivate var library: MaterialLibrary? { surfaces.lazy.compactMap(\.library).first }
+
+        @unsafe fileprivate func record(in library: MaterialLibrary, arena: Arena) throws(RenderingError) -> material_shape {
+            let records = try unsafe surfaces.enumerated().map { entry throws(RenderingError) in
+                try unsafe entry.element.record(in: library, identity: identities.indices.contains(entry.offset) ? identities[entry.offset] : 0, arena: arena)
+            }
+            var shape = unsafe material_shape()
+            unsafe shape.surfaces = arena.buffer(records)
+            unsafe shape.surface_count = records.count
+            unsafe shape.cells = cells
+            unsafe shape.origin = origin
+            unsafe shape.size = size
+            unsafe shape.thickness = thickness
+            unsafe shape.rounding = rounding
+            unsafe shape.center = packed_float3(center)
+            unsafe shape.turn = turn
+            unsafe shape.object = object
+            unsafe shape.cut = cut
+            unsafe shape.contents = contents
+            switch form {
+            case .plane: unsafe shape.form = .plane
+            case .sphere: unsafe shape.form = .sphere
+            case .cube: unsafe shape.form = .cube
+            case .positions(let positions):
+                unsafe shape.form = .positions
+                unsafe shape.positions = try library.opaque(positions)
+            case .mesh(let mesh):
+                unsafe shape.form = .mesh
+                unsafe shape.mesh = arena.stored(mesh.record(in: arena))
+            case .strands(let strands):
+                unsafe shape.form = .strands
+                unsafe shape.points = arena.buffer(strands.points)
+                unsafe shape.point_count = strands.points.count
+                unsafe shape.segments = arena.buffer(strands.segments)
+                unsafe shape.segment_count = strands.segments.count
+                unsafe shape.fiber = strands.fiber
+            }
+            return unsafe shape
+        }
+    }
+
+    @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Picture: Sendable {
+        public var radiance: any MTLTexture
+        public var normals: (any MTLTexture)?
+        public var diffuse: (any MTLTexture)?
+        public var specular: (any MTLTexture)?
+        public var depths: (any MTLTexture)?
+        public var motions: (any MTLTexture)?
+        public var roughness: (any MTLTexture)?
+        public var reflections: (any MTLTexture)?
+        public var changes: (any MTLTexture)?
+        public var identities: (any MTLTexture)?
+
+        @unsafe fileprivate func record(in library: MaterialLibrary) throws(RenderingError) -> material_picture {
+            try unsafe material_picture(
+                radiance: library.opaque(radiance), normals: normals.map(library.opaque), diffuse: diffuse.map(library.opaque), specular: specular.map(library.opaque), depths: depths.map(library.opaque),
+                motions: motions.map(library.opaque), roughness: roughness.map(library.opaque), reflections: reflections.map(library.opaque), changes: changes.map(library.opaque),
+                identities: identities.map(library.opaque))
+        }
+    }
+
+    let library: MaterialLibrary
     private let handle: material_scene
 
-    public init(_ shapes: [Shape], strands: [Strands] = [], in owner: MaterialLibrary? = nil) throws(RenderingError) {
+    public init(_ shapes: [Shape], in owner: MaterialLibrary? = nil) throws(RenderingError) {
         let library =
-            switch owner ?? shapes.lazy.compactMap(\.surface.library).first ?? strands.lazy.compactMap(\.surface.library).first {
+            switch owner ?? shapes.lazy.compactMap(\.library).first {
             case let library?: library
             case nil: throw RenderingError.unmet(.requiredInput)
             }
-        defer { withExtendedLifetime((library, shapes, strands)) {} }
-        let surfaces = try unsafe shapes.map { shape throws(RenderingError) in
-            try unsafe material_shape(maps: shape.surface.record(in: library), relief: shape.relief, positions: shape.positions.map(library.opaque))
-        }
-        let fibers = try unsafe strands.map { strand throws(RenderingError) in
-            try unsafe material_strand_set(
-                maps: strand.surface.record(in: library), points: library.opaque(strand.points), point_count: strand.pointCount ?? strand.points.length / MemoryLayout<material_strand_point>.stride,
-                segments: library.opaque(strand.segments), segment_count: strand.segmentCount ?? strand.segments.length / MemoryLayout<UInt32>.stride, fiber: strand.fiber)
-        }
+        let arena = Arena()
+        defer { withExtendedLifetime((library, arena, shapes)) {} }
+        let records = try unsafe shapes.map { shape throws(RenderingError) in try unsafe shape.record(in: library, arena: arena) }
         self.library = library
-        unsafe handle = try library.runtime.made { scene, error in
-            surfaces.withUnsafeBufferPointer { surfaces in
-                fibers.withUnsafeBufferPointer { fibers in
-                    var body = unsafe material_body(shapes: surfaces.baseAddress, shape_count: surfaces.count, strands: fibers.baseAddress, strand_count: fibers.count)
-                    return unsafe library.runtime.scene_create(library.handle, &body, scene, error)
-                }
-            }
-        }
+        unsafe handle = try library.runtime.made { scene, error in unsafe library.runtime.scene_create(library.handle, arena.buffer(records), records.count, scene, error) }
     }
 
     deinit { withExtendedLifetime(library) { unsafe library.runtime.scene_destroy(handle) } }
 
-    public var showsDirectly: Bool { withExtendedLifetime(library) { unsafe library.runtime.scene_show_supports(Unmanaged.passUnretained(library.device as AnyObject).toOpaque()) } }
+    public func edit(_ shapes: [Shape]) throws(RenderingError) {
+        let arena = Arena()
+        defer { withExtendedLifetime((self, arena, shapes)) {} }
+        let records = try unsafe shapes.map { shape throws(RenderingError) in try unsafe shape.record(in: library, arena: arena) }
+        try unsafe library.runtime.settled { error in unsafe library.runtime.scene_edit(handle, arena.buffer(records), records.count, error) }
+    }
 
-    @concurrent public func light(
-        _ shot: material_shot = .quick, by studio: Studio, into radiance: any MTLTexture, guides: Guides? = nil, pace: scheduling_pace = scheduling_pace_shared
-    ) async throws(RenderingError) {
-        try RenderingError.checkCancellation()
-        try library.require(studio.library)
-        defer { withExtendedLifetime((self, radiance, guides, studio)) {} }
-        let picture = try unsafe material_picture(
-            radiance: library.opaque(radiance), normals: (guides?.normals).map(library.opaque), diffuse: (guides?.diffuse).map(library.opaque), specular: (guides?.specular).map(library.opaque),
-            depths: (guides?.depths).map(library.opaque), motions: (guides?.motions).map(library.opaque), roughness: (guides?.roughness).map(library.opaque), reflections: (guides?.reflections).map(library.opaque))
-        try withUnsafePointer(to: shot) { shot throws(RenderingError) in
-            try withUnsafePointer(to: picture) { picture throws(RenderingError) in
-                try unsafe library.runtime.settled { error in unsafe library.runtime.scene_light(handle, studio.handle, shot, picture, pace, error) }
-            }
+    public var bounds: BoundingBox {
+        withExtendedLifetime(self) {
+            let bounds = unsafe library.runtime.scene_bounds_read(handle)
+            return BoundingBox(
+                minimum: SIMD3(Double(bounds.least.x), Double(bounds.least.y), Double(bounds.least.z)), maximum: SIMD3(Double(bounds.most.x), Double(bounds.most.y), Double(bounds.most.z)))
         }
     }
 
-    @concurrent public func show(
-        _ shot: material_shot = .quick, by studio: Studio, on output: any MTLTexture, scale: Float = 1, pace: scheduling_pace = scheduling_pace_frame
-    ) async throws(RenderingError) {
+    public func shot(_ view: material_view, aspect: Float = 1) -> material_shot { withExtendedLifetime(self) { unsafe library.runtime.scene_shot_read(handle, view, aspect) } }
+
+    public func samples(in radiance: any MTLTexture) -> UInt32 {
+        withExtendedLifetime((self, radiance)) { unsafe library.runtime.scene_samples_read(handle, Unmanaged.passUnretained(radiance as AnyObject).toOpaque()) }
+    }
+
+    @concurrent public func render(_ shots: [material_shot], by studio: Studio? = nil, into picture: Picture, pace: scheduling_pace = scheduling_pace()) async throws(RenderingError) {
         try RenderingError.checkCancellation()
-        try library.require(studio.library)
-        defer { withExtendedLifetime((self, studio, output)) {} }
-        let destination = try unsafe library.opaque(output)
-        try withUnsafePointer(to: shot) { shot throws(RenderingError) in
-            try unsafe library.runtime.settled { error in unsafe library.runtime.scene_show(handle, studio.handle, shot, destination, scale, pace, error) }
+        try studio?.library.require(library)
+        defer { withExtendedLifetime((self, studio, picture)) {} }
+        let record = try unsafe picture.record(in: library)
+        try withUnsafePointer(to: record) { record throws(RenderingError) in
+            try unsafe library.runtime.settled { error in unsafe library.runtime.scene_render(handle, studio?.handle, shots, shots.count, record, pace, error) }
         }
     }
 }
@@ -188,48 +319,5 @@ public enum MaterialSurface: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MaterialLibrary {
-    @MemberwiseInit(.public) public struct Layer: Sendable {
-        @Init(label: "_") public var program: MaterialProgram
-        public var center: SIMD3<Float> = .zero
-        public var turn: metal_packed_quaternion = metal_packed_quaternion(0, 0, 0, 1)
-    }
-
-    public func camera(from eye: SIMD3<Float>, toward target: SIMD3<Float>, perspective: Float = 1, reach: Float, aspect: Float = 1) -> material_camera {
-        withExtendedLifetime(self) { runtime.camera_aim(packed_float3(eye), packed_float3(target), perspective, reach, aspect) }
-    }
-
-    @concurrent public static func preview(_ layers: [Layer], on sheet: material_sheet = .quick, by studio: Studio? = nil, pixels: Int? = nil) async throws(RenderingError) -> any MTLTexture {
-        try RenderingError.checkCancellation()
-        let library =
-            switch layers.first {
-            case let first? where !sheet.views.isEmpty: first.program.library
-            case nil, .some: throw RenderingError.unmet(.requiredInput)
-            }
-        try studio?.library.require(library)
-        let records = try layers.map { layer throws(RenderingError) in
-            try library.require(layer.program.library)
-            return unsafe material_sheet_layer(program: layer.program.handle, center: packed_float3(layer.center), turn: layer.turn)
-        }
-        let device = library.device
-        let side = pixels ?? Int(sheet.texels)
-        let columns = sheet.views.rawValue.nonzeroBitCount
-        let limit = device.maximumTexture2DExtent / columns
-        try RenderingError.require(side > 0 && side <= limit, .capacity(side, limit: limit))
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float, width: side * columns, height: side, mipmapped: false)
-        descriptor.usage = [.shaderRead, .shaderWrite]
-        descriptor.storageMode = .private
-        let picture = try device.texture(descriptor)
-        defer { withExtendedLifetime((library, layers, studio, picture)) {} }
-        let destination = try unsafe library.opaque(picture)
-        try withUnsafePointer(to: sheet) { sheet throws(RenderingError) in
-            try unsafe library.runtime.settled { error in unsafe library.runtime.sheet_preview(records, records.count, sheet, studio?.handle, destination, error) }
-        }
-        return picture
-    }
-}
-
-extension MaterialProgram {
-    @concurrent public func preview(_ sheet: material_sheet = .quick, by studio: Studio? = nil, pixels: Int? = nil) async throws(RenderingError) -> any MTLTexture {
-        try await MaterialLibrary.preview([.init(self)], on: sheet, by: studio, pixels: pixels)
-    }
+    public func supports(_ method: material_method) -> Bool { withExtendedLifetime(self) { unsafe runtime.method_supports(handle, method) } }
 }

@@ -26,9 +26,9 @@ typedef enum __attribute__((enum_extensibility(closed))) field_operation : uint3
 
 typedef struct field_combination {
     field_operation operation SUBJECT(pattern);
-    uint32_t first MEANING("Field it starts from, counted from 1");
-    uint32_t second MEANING("Field joined to it, counted from 1, 0 for the plain value below");
-    uint32_t mask MEANING("Field from 0 to 1 that says where the answer holds, counted from 1, 0 for everywhere");
+    uint32_t first FIELD("Field it starts from, counted from 1");
+    uint32_t second FIELD("Field joined to it, counted from 1, 0 for the plain value below");
+    uint32_t mask FIELD("Field from 0 to 1 that says where the answer holds, counted from 1, 0 for everywhere");
     field_lane first_lane;
     field_lane second_lane;
     field_lane mask_lane;
@@ -120,7 +120,8 @@ template <typename Read>
     const float4 agreeing = a.slope[0] * b.slope[0] + a.slope[1] * b.slope[1];
     const float4 shared = read.linked() ? metal::select(float4(1.0F), float4(-1.0F), agreeing < 0.0F) * metal::sqrt(a.variance * b.variance) : float4(0.0F);
     const auto steps = a.slope - b.slope;
-    const float4 apart = a.variance + b.variance - 2.0F * shared + (steps[0] * steps[0] + steps[1] * steps[1]) / 12.0F;
+    const float4 sloping = (steps[0] * steps[0] + steps[1] * steps[1]) / 12.0F;
+    const float4 apart = a.variance + b.variance - 2.0F * shared + sloping;
     const Joined_rates found = rates(a.value, b.value, metal::max(apart, 0.0F));
     const float4 taken = share * veil.value;
     const float4 change = found.level - a.value;
@@ -132,7 +133,7 @@ template <typename Read>
     const float4 mixed = taken * found.mixed;
     const bool measured = operation == field_operation_above;
     const float4 spread = metal::max(by_first * by_first * a.variance + by_second * by_second * b.variance + 2.0F * by_first * by_second * shared, 0.0F) + mixed * mixed * a.variance * b.variance;
-    const float4 kept = (1.0F - taken) * (1.0F - taken) * a.variance + taken * taken * found.hidden;
+    const float4 kept = (1.0F - taken) * (1.0F - taken) * a.variance + taken * taken * metal::fdim(found.hidden, found.first * found.first * sloping);
     const auto together = [](const float2 left, const float2 right) {
         const auto product = Dual<2>::outer(left, right);
         return product + metal::transpose(product);

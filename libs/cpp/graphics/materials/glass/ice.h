@@ -163,7 +163,7 @@ inline auto material_ice_growth::frame() const -> metal::float3x3 {
         const float span = deepest - shallowest;
         const float passed = float(layers) * metal::min(safe_div(body, span, float(INFINITY)), 1.0F / metal::max(metal::abs(way.z), FLT_EPSILON));
         const float ratio = diameter / spacing;
-        const float filled = 1.0F - metal::exp(-M_PI_4_F * passed * across_view * ratio * ratio * widened);
+        const float filled = -expm1(-M_PI_4_F * passed * across_view * ratio * ratio * widened);
         const float middle = metal::clamp((0.5F * (shallowest + deepest) - front) / metal::max(way.z, level), 0.0F, 0.5F * body);
         return Embedded_body{}.over(drawn, seen).behind(float3(1.0F), (1.0F - seen) * filled * frosting, middle).seen_in(held, uint(material_solid_constituent_inclusion));
     };

@@ -36,6 +36,7 @@
 #define SHARE(meaning) ANNOTATED("share", meaning)
 #define SEED(meaning) ANNOTATED("seed", meaning)
 #define ENTRY(list, meaning) ANNOTATED("entry", list, meaning)
+#define FIELD(meaning) ANNOTATED("field", meaning)
 #define SURFACE(meaning) ANNOTATED("surface", meaning)
 #define WORD(meaning) ANNOTATED("word", meaning)
 #define SUPPLIED(meaning) ANNOTATED("supplied", meaning)

@@ -961,7 +961,7 @@
                     "base": "hairlines",
                     "fractures": {
                         "network": { "walls": { "reach": 0.15 }, "attitude": { "strike": -1.27 }, "across": 0.42, "along": 1.5, "down": 1.275, "turn": 0.13, "aperture": 0.005, "zoning": 0.3, "seed": 9 },
-                        "motion": { "slip": 1.0 },
+                        "motion": { "slip": 1.0, "offset": 0.01 },
                         "filling": { "body": { "base": "calcite", "color": [0.5, 0.5, 0.48] }, "batter": 0.4, "feathering": 0.3, "bead": 0.02, "beading": 0.5 }
                     },
                     "after": 1
@@ -1259,7 +1259,8 @@
                             "feathering": 0.8,
                             "bead": 0.012,
                             "beading": 0.6
-                        }
+                        },
+                        "motion": { "offset": 0.015 }
                     }
                 },
                 {
@@ -1464,7 +1465,8 @@
                             "beading": 0.6,
                             "margin_width": 0,
                             "margin_spread": 0
-                        }
+                        },
+                        "motion": { "offset": 0.012 }
                     },
                     "grain": { "size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.14 }
                 },
@@ -1605,7 +1607,8 @@
                     "base": "hairlines",
                     "fractures": {
                         "network": { "walls": { "amplitude": 0.008 }, "attitude": { "strike": 0.9 }, "across": 0.38, "along": 2.4, "down": 2.04, "turn": 0.12, "share": 0.8, "aperture": 0.0032, "aperture_spread": 0.5, "seed": 14 },
-                        "filling": { "body": { "color": [0.72, 0.71, 0.69] }, "batter": 0.5, "bead": 0.03, "beading": 0.3 }
+                        "filling": { "body": { "color": [0.72, 0.71, 0.69] }, "batter": 0.5, "bead": 0.03, "beading": 0.3 },
+                        "motion": { "offset": 0.006 }
                     }
                 }
             ]

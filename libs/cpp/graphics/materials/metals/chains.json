@@ -1091,7 +1091,7 @@
                 { "stage": "material_alloy", "base": "zinc" },
                 { "stage": "material_metal_finish", "base": "hot_dipped" },
                 { "stage": "material_grain_structure", "base": "regular_spangle" },
-                { "stage": "material_dents", "base": "hail" }
+                { "stage": "material_marks", "base": "hail" }
             ]
         },
         "trapezoidal_roof": {
@@ -1102,8 +1102,8 @@
                 { "stage": "material_alloy", "base": "zinc" },
                 { "stage": "material_metal_finish", "base": "hot_dipped" },
                 { "stage": "material_grain_structure", "base": "minimized_spangle" },
-                { "stage": "material_dents", "base": "hail" },
-                { "stage": "material_dents", "base": "footfall" }
+                { "stage": "material_marks", "base": "hail" },
+                { "stage": "material_marks", "base": "footfall" }
             ]
         },
         "seamed_zinc_roof": {
@@ -1114,8 +1114,8 @@
                 { "stage": "material_alloy", "base": "zinc" },
                 { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120 },
                 { "stage": "material_grain_structure", "base": "coarse", "slope": 0.005 },
-                { "stage": "material_dents", "base": "hail" },
-                { "stage": "material_dents", "base": "footfall" }
+                { "stage": "material_marks", "base": "hail" },
+                { "stage": "material_marks", "base": "footfall" }
             ]
         },
         "perforated_cladding": {

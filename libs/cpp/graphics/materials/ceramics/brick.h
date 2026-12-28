@@ -11,6 +11,7 @@
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/texel.h"
 #include "graphics/shading/fields/filtered.h"
+#include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
@@ -162,7 +163,7 @@ inline auto material_forming::shaped(const Surface_state held, const Dual<2> wea
     const Dual<2> exposed = skin > 0.0F ? mix(wear, 1.0F, unit_coverage(displaced + skin)) : wear;
     const Surface_state face_clay = held.with<&Surface_state::wear>(exposed.value).raised(displaced + swell_relief);
     const auto sanded = [&] {
-        const Dual<2> patch = (1.0F - exposed) * exceeding(ruggedness(held.stock, reach, raggedness, branch(seed, 5U)), -0.4F, 1.5F);
+        const Dual<2> patch = (1.0F - exposed) * positive_share(ruggedness(held.stock, reach, raggedness, branch(seed, 5U)) + 0.4F, 1.5F);
         return sand.settled(face_clay, patch);
     };
     return {pores.settled(sand.share > 0.0F && sand.size > 0.0F ? sanded() : face_clay, formed), exposed};
@@ -195,10 +196,10 @@ inline auto material_kiln::fired(const Surface_state held, const Kiln_exposure k
     const float across = drift > 0.0F ? drift * ruggedness(held.stock, season, raggedness, branch(seed, 1U)).value : 0.0F;
     const auto licked = [&] {
         const float from = front / season;
-        return flash * exceeding(ruggedness(held.stock, season, raggedness, branch(seed, 2U)), 0.5F * from - normal_quantile(kiln.face.y), from).value;
+        return flash * positive_share(ruggedness(held.stock, season, raggedness, branch(seed, 2U)) + (normal_quantile(kiln.face.y) - 0.5F * from), from).value;
     };
     const auto scorched = [&] {
-        const float reach_in = margin * uneven(undulation(held.stock, farthest_deviation * margin, branch(seed, 3U)))(raggedness);
+        const float reach_in = margin * uneven(undulation(held.stock, farthest_deviation * margin, branch(seed, 3U)), raggedness).value;
         return rim * metal::exp(metal::min(held.edge.value, 0.0F) / reach_in);
     };
     const auto covered = [&] {
@@ -285,7 +286,7 @@ inline auto material_brick::operator()(const Surface_state held) const -> Surfac
     const Kiln_exposure kiln = firing.exposure(unit.element, float3(unit.unit.center).xy, float2(unit.unit.period));
     const Dual<2> hole = perforations.opening(unit);
     const Dual<2> wear = mix(unit.unit.broken.field(), 1.0F, hole);
-    const Formed_clay piece = forming.shaped(clay.formed(unit, {.wear = wear}).surface(), wear);
+    const Formed_clay piece = forming.shaped(clay.formed(unit, {.lost = hole * perforations.depth}).surface(), wear);
     const Surface_state wall = firing.fired(piece.state, kiln) >> pointing;
     return pierced(wall.raised(-hole * perforations.depth), 1.0F - hole.value);
 }

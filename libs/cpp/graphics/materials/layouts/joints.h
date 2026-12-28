@@ -6,6 +6,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
 #include "graphics/materials/structure/relief.h"
+#include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -112,7 +113,7 @@ typedef struct ROLE(finish, 0.5F) material_pointing {
     const auto worked = [&] {
         const auto fallen = [&] {
             const Dual<2> detached = parting > 0.0F ? smootherstep(saturate(held.edge * (1.0F / parting))) : Dual<2>(1.0F);
-            const Dual<2> failed = exceeding(ruggedness(held.site, crumble, raggedness, branch(seed, 1U)), normal_quantile(1.0F - missing), 1.0F / farthest_deviation);
+            const Dual<2> failed = positive_share(ruggedness(held.site, crumble, raggedness, branch(seed, 1U)) + normal_quantile(missing), 1.0F / farthest_deviation);
             return failed * detached * cavity;
         };
         const Dual<2> hole = missing * crumble > 0.0F ? fallen() : Dual<2>();
@@ -128,7 +129,7 @@ typedef struct ROLE(finish, 0.5F) material_pointing {
             return gradient_noise(branch(seed, 3U))(path) * pressure * (grain * mortar.sand.share * mortar.sand.relief / noise_deviation);
         };
         const Dual<2> drag = pressure.value * mortar.sand.size * mortar.sand.share > 0.0F ? tooled() : Dual<2>();
-        const Surface_state filling = mortar.formed(recessed, {.openness = 1.0F - pressure, .standing = 1.0F - pressure}).surface().raised(drag);
+        const Surface_state filling = mortar.formed(recessed, {.pressed = pressure, .openness = 1.0F - pressure, .standing = 1.0F - pressure}).surface().raised(drag);
         const auto smeared = [&] {
             const Dual<2> thickness = max(ruggedness(held.site, 2.0F * reach, raggedness, seed) - bare + min(held.edge, 0.0F) * (1.0F / reach), 0.0F);
             const Dual<2> share = -expm1(thickness * -farthest_deviation);

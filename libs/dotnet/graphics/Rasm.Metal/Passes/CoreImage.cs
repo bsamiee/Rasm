@@ -117,11 +117,13 @@ internal static class CoreImageRendering {
         return PixelExtent.Validated(width, int.Min(extent.Height, samples / width));
     }
 
+    internal static KernelDispatch Labels(int count) => Parameters.Of(new imaging_palette { count = (uint)count }).Called("imaging_palette_labels") with { WorkUnits = count };
+
     private static IO<Unit> Cluster(CommandScope scope, MPSImage colors, PixelExtent extent, MPSTemporaryImage seeds, int count, MPSImage means)
         => from moments in IO.lift(PixelExtent.Validated(count, 2))
            from labels in scope.Scratch(extent)
            from settled in Range(0, ClusterPasses).FoldM(seeds, (prior, _) => scope.Chain(moments, prior, (current, next) =>
-               scope.Dispatch("palette_labels", labels, [colors, current], count).Bind(_ => scope.Execute(new ClusterMoments(extent, count), [colors, labels], [next]))))
+               scope.Dispatch(Labels(count), labels, [colors, current]).Bind(_ => scope.Execute(new ClusterMoments(extent, count), [colors, labels], [next]))))
            from copied in scope.Copy(means, [(settled, new Rectangle(0, 0, count, 1), Point.Empty)])
            select copied;
 

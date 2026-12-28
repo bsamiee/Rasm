@@ -32,7 +32,7 @@ typedef struct field_ramp {
     field_basis basis;
     packed_float3 start PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Place it starts at, in the lengths of its basis") SUBJECT(pattern);
     packed_float3 end PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Place it reaches its whole length at") SUBJECT(pattern);
-    uint32_t clock MEANING("Field whose seconds a ramp over time reads, counted from 1, 0 for the time of the picture");
+    uint32_t clock FIELD("Field whose seconds a ramp over time reads, counted from 1, 0 for the time of the picture");
     float begin PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Moment a ramp over time begins") SUBJECT(motion);
     float duration PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time it takes from start to end") USUAL(0.0F, 10.0F) SUBJECT(motion);
 #ifdef __METAL_VERSION__
@@ -87,8 +87,7 @@ template <typename Read>
         const Blur blur = Blur::of(periods.slope, periods.variance);
         const auto seen =
             past == field_repeat_held ? Profile<Ramp_shape>{}.averaged(periods.value, blur) : wave_form(mirrored ? 0.5F : 1.0F, 0.0F, mirrored ? 0.5F : 0.0F).averaged(periods.value, blur);
-        const Dual<2> found = seen.applied(periods);
-        return with<&Dual<2>::variance>(found, metal::fdim(found.variance, metal::length_squared(found.slope) / 12.0F));
+        return beyond_slope(seen.applied(periods));
     };
     const Dual<2> passed = past == field_repeat_continued ? share : cycled();
     return Field_sample(past == field_repeat_continued || whole <= 0.0F ? level : passed * whole, passed);

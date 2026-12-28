@@ -104,7 +104,7 @@ auto answer(std::invocable<const material_error* _Nullable* _Nonnull> auto call)
     const material_error* error = nullptr;
     const material_status status = std::invoke(call, &error);
     const std::unique_ptr<const material_error, std::constant_wrapper<material_error_destroy>> held{error};
-    return {.status = status, .message = material_error_message_read(held.get())};
+    return {.status = status, .message = held ? held->message : ""};
 }
 
 auto note_stall(std::string_view message) -> void;

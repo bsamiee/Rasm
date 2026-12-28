@@ -101,7 +101,7 @@ typedef struct ROLE(substance, 0.5F) material_terrazzo {
         const float cut = exposure.cut + worn.value;
         const Dual<2> room = min(-ground.edge, (inside ? -border : border) - 0.5F * outline);
         const Aggregate_sample voids = air.volume > 0.0F ? air.pores(section) : Aggregate_sample{};
-        const Particle_bed bed = paste.formed(ground.with<&Surface_state::stock>(section), {.diameter = batch.chips.packing.grading.diameter(), .wear = float(cut > 0.0F)});
+        const Particle_bed bed = paste.formed(ground.with<&Surface_state::stock>(section), {.diameter = batch.chips.packing.grading.diameter(), .pressed = float(cut <= 0.0F)});
         const Surface_state set = bed.state.with<&Surface_state::stock, &Surface_state::constituent, &Surface_state::pores, &Surface_state::pore_depth>(
             cast, 0U, mix(bed.state.pores, 1.0F, voids.occupied_share()), max(bed.state.pore_depth, voids.hollow));
         const Surface_state filled = batch.chips(with<&Particle_bed::state, &Particle_bed::grains>(bed, set, bed.grains + voids.relief),

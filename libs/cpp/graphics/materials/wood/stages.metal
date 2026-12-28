@@ -28,5 +28,4 @@ MATERIAL_LOSS(material_greying);
 MATERIAL_STAGE(material_grain_filling);
 MATERIAL_STAGE(material_oiling);
 MATERIAL_STAGE(material_nailing);
-MATERIAL_STAGE(material_strand_board);
-MATERIAL_STAGE(material_plywood);
+MATERIAL_STAGE(material_panel);

@@ -88,11 +88,8 @@ struct Nail_marks {
                 const float size = metal::exp2(strength_spread * triangular_quantile(draw.z));
                 const Dual<2> down = x * fall.x + y * fall.y;
                 const Dual<2> aside = y * fall.x - x * fall.y;
-                const Dual<2> fallen = max(down, 0.0F);
-                const Dual<2> reach = fallen * run.spreading + run.width;
-                const auto streaked = [&] { return exp(-(squared(aside) + squared(min(down, 0.0F))) / squared(reach) - fallen * (1.0F / (run.length * size))) * (washed * run.width) / reach; };
                 const auto soaked = [&] { return exp((squared(x) + squared(y * narrowing)) * (-1.0F / (halo * halo))); };
-                const Dual<2> iron = (beside && halo > 0.0F ? soaked() : Dual<2>()) + (washed > 0.0F ? streaked() : Dual<2>());
+                const Dual<2> iron = (beside && halo > 0.0F ? soaked() : Dual<2>()) + (washed > 0.0F ? run.below(down, aside, size) * washed : Dual<2>());
                 return {beside ? max(before.cover, coverage(length(x, y) - radius)) : before.cover, before.iron + iron * size};
             };
             return standing ? bled() : before;

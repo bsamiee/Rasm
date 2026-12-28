@@ -222,8 +222,8 @@ auto Stages::form(const Tile& tile, metal_grid_origin continued, std::size_t cou
     std::ranges::for_each(start ? std::nullopt : std::optional{recorder.domain.region(tile, side, continued)}, [&](const Material_region& settings) {
         recorder.enqueue(Recorder::pass({.name = "material_placed"},
             tile,
-            {borrowed(bounds.positions), borrowed(bounds.charts), maps.relief, maps.distances, maps.units, maps.cuts, maps.lifts, borrowed(environment.given.mesh)},
-            {{4U, state(0U)}},
+            {borrowed(bounds.positions), borrowed(bounds.charts), maps.relief, maps.distances, maps.units, borrowed(environment.given.mesh)},
+            {{3U, maps.stock}, {4U, state(0U)}, {5U, maps.rows}, {6U, maps.outlines}},
             settings));
         apply(0U);
     });

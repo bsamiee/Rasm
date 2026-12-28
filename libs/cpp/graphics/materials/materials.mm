@@ -1,26 +1,24 @@
 #include "materials.h"
 
-#import <Metal/MTLCommandBuffer.h>
 #import <Metal/MTLTexture.h>
 #include <simd/vector_types.h>
 
 #include <cmath>
 #include <cstddef>
 
+#include "baking/bake.hpp"
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "graphics/materials/interface_digest.h"
 #include "graphics/scheduling/transients.hpp"
+#include "interface.h"
 #include "library.hpp"
-#include "preview.h"
 #include "weathering/exposure.h"
 
 using data::outcomes::each;
 using graphics::materials::answered;
-using graphics::materials::baked;
 using graphics::materials::borrowed;
 using graphics::materials::Built;
-using graphics::materials::encoded;
 using graphics::materials::got;
 using graphics::materials::Library;
 using graphics::materials::Node;
@@ -117,14 +115,6 @@ auto material_design_compile(const material_design* design,
 
 auto material_program_graph_read(const material_program* program) noexcept -> const material_graph* { return &program->state->surfaces.graph; }
 
-auto material_program_bake(material_program* program, const material_bake* bake, const material_error* _Nullable* _Nullable error) noexcept -> material_status {
-    return answered(data::outcomes::borrowed(error), contain([&] { return baked(*program, *bake); }));
-}
-
-auto material_program_encode(material_program* program, void* command_buffer, const material_bake* bake, const material_error* _Nullable* _Nullable error) noexcept -> material_status {
-    return answered(data::outcomes::borrowed(error), contain([&] { return encoded(*program, *bake, (__bridge id<MTLCommandBuffer>)command_buffer); }));
-}
-
 auto material_program_sample(
     material_program* program, const packed_float3* points, size_t count, float footprint, material_property property, packed_float4* values, const material_error* _Nullable* _Nullable error) noexcept
     -> material_status {
@@ -136,31 +126,28 @@ auto material_program_sample(
         const auto image = [&] { return texture(program->state->library->device(), {.format = MTLPixelFormatRGBA32Float, .extent = MTLSizeMake(width, height, 1U)}, MTLResourceStorageModeShared); };
         const auto measured = [&](id<MTLTexture> positions, id<MTLTexture> output) {
             std::vector<simd_float4> held(width * height);
-            const auto whole = MTLRegionMake2D(0U, 0U, width, height);
-            const auto row = width * sizeof(simd_float4);
             void* const destination = values;
             const auto result = viewed(static_cast<std::byte*>(destination), count * sizeof(packed_float4));
-            const material_plane plane{.texture = (__bridge void*)output, .property = property};
-            const material_bake bake{
-                .domain =
-                    {.positions = (__bridge void*)positions,
-                        .width = static_cast<std::uint32_t>(width),
-                        .height = static_cast<std::uint32_t>(height),
-                        .across = metal_wrap_mode_code_clamp,
-                        .down = metal_wrap_mode_code_clamp},
-                .planes = &plane,
-                .plane_count = 1U,
+            const material_domain domain{
+                .positions = (__bridge void*)positions,
+                .width = static_cast<std::uint32_t>(width),
+                .height = static_cast<std::uint32_t>(height),
+                .across = metal_wrap_mode_code_clamp,
+                .down = metal_wrap_mode_code_clamp
             };
-            return each(std::views::indices(1U + (count - 1U) / held.size()), [&](std::size_t index) {
-                const auto first = index * held.size();
-                const auto size = std::min(held.size(), count - first);
-                const auto batch = viewed(points, count).subspan(first, size);
-                std::ranges::transform(batch, held.begin(), [](const packed_float3& point) static { return simd_float4{point.x, point.y, point.z, 1.0F}; });
-                std::ranges::fill(std::span{held}.subspan(size), simd_float4{});
-                [positions replaceRegion:whole mipmapLevel:0U withBytes:held.data() bytesPerRow:row];
-                return baked(*program, bake, footprint).transform([&] {
-                    [output getBytes:held.data() bytesPerRow:row fromRegion:whole mipmapLevel:0U];
-                    std::ranges::copy(std::as_bytes(std::span{held}.first(size)), result.subspan(first * sizeof(packed_float4)).begin());
+            const material_plane plane{.texture = (__bridge void*)output, .lanes = {{.property = property}}};
+            const material_window window{.planes = &plane, .plane_count = 1U};
+            return material_bake::create(*program, {}, domain, {}, 1.0F, scheduling_pace_shared, footprint).and_then([&](const auto& bake) {
+                return each(std::views::indices(1U + (count - 1U) / held.size()), [&](std::size_t index) {
+                    const auto first = index * held.size();
+                    const auto size = std::min(held.size(), count - first);
+                    std::ranges::transform(viewed(points, count).subspan(first, size), held.begin(), [](const packed_float3& point) static { return simd_float4{point.x, point.y, point.z, 1.0F}; });
+                    std::ranges::fill(std::span{held}.subspan(size), simd_float4{});
+                    graphics::materials::fill(positions, std::as_bytes(std::span{held}));
+                    return bake->write(window).transform([&] {
+                        graphics::materials::read(output, std::as_writable_bytes(std::span{held}));
+                        std::ranges::copy(std::as_bytes(std::span{held}.first(size)), result.subspan(first * sizeof(packed_float4)).begin());
+                    });
                 });
             });
         };

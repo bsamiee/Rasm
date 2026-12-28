@@ -141,6 +141,7 @@ private struct StyleFrame {
     let sphere: any MTLTexture
     let ramp: any MTLTexture
     let colors: VisualizationRamp
+    let contours: ColorScale
     let camera: Camera
     let plane: ViewportPlane
     let rotation: Float
@@ -166,10 +167,10 @@ private let stylePasses: [NamedPass<StyleFrame>] = [
         return [try viewport_marks.grid.with { $0.reach = 30 }.pass(rows, on: view.plane, behind: view.surface.worldPosition, camera: view.camera, into: target)]
     },
     NamedPass(name: "isolineBands", tags: ["labels": "off"], answer: drawing(on: 0.01...1)) { view, target throws(RenderingError) in
-        [try IsolineMap.standard.with { $0.interval = 0.08 }.pass(view.scalar, ramp: view.colors, into: target)]
+        [try view.contours.pass(view.scalar, into: target)]
     },
     NamedPass(name: "isolineBands", tags: ["labels": "on"], answer: drawing(on: 0.01...1)) { view, target throws(RenderingError) in
-        [try IsolineMap.standard.with { $0.interval = 0.08 }.pass(view.scalar, ramp: view.colors, labels: view.labels, into: target)]
+        [try view.contours.pass(view.scalar, around: view.labels, into: target)]
     },
     NamedPass(name: "capturedTones", answer: drawing(on: 0.9...1)) { view, target throws(RenderingError) in
         [try viewport_tone_table.captured.with { $0.turn = view.rotation }.pass(view.surface, table: view.sphere, object: view.shade, camera: view.camera, into: target)]
@@ -296,12 +297,13 @@ private func registerSurfaces() {
             let sphere = try naturalTexture(device: surfaces.device, width: 256, height: 256, frame: 0)
             let ramp = try makeRampTexture(device: surfaces.device)
             let colors = try defaultVisualizationRamp()
+            let contours = ColorScale(0...1, colors: colors.stops).contoured(every: 0.08)
             let camera = try defaultViewportCamera(width: resolution.width, height: resolution.height)
             let plane = try defaultViewportPlane()
             return Workload(from: surfaces.natural, into: surfaces.output, answer: pass.answer) { source, step, graph throws(RenderingError) in
                 let view = StyleFrame(
                     surface: ViewportSurfaces(worldPosition: positions[cycling: step], worldNormal: normals[cycling: step]), shade: source, angles: angles, scalar: scalars[cycling: step],
-                    labels: labels, sphere: sphere, ramp: ramp, colors: colors, camera: camera, plane: plane, rotation: Float(step % 2) * 0.4)
+                    labels: labels, sphere: sphere, ramp: ramp, colors: colors, contours: contours, camera: camera, plane: plane, rotation: Float(step % 2) * 0.4)
                 try graph.encode(pass.passes(view, surfaces.output))
             }
         }

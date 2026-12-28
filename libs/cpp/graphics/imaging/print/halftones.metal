@@ -146,7 +146,7 @@ inline auto rank_in_row(const Source orders, const uint2 position, const float l
         const auto printed = [&] {
             const device Print_plate& plate = print_plates(process)[index];
             const Screen_bend followed{bend.shift, bend.rates, screen_rows(plate.screen, stripes, waves, float2(process.size), pictured)};
-            return exposed_edge(plate, thresholds, index, toned, point, texel, branch(seeded(process.screen), index), followed);
+            return exposed_edge(plate, thresholds, index, toned, point, texel, branch(seeded(process.screen), index), followed, process.separation.gain_compensation);
         };
         return index < metal::min(process.count, uint(plate_limit_count)) ? printed() : 0.5F;
     };

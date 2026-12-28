@@ -16,7 +16,8 @@ public enum ImageSampling: Sendable {
     public static func paletteLabels(of source: any MTLTexture, means: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([source], target, sampling: [means])
         try RenderingError.require(target.pixelFormat == .rgba32Float, .pixelFormat(.rgba32Float))
-        return [ImageGPU.kernel("palette_labels", into: target, reading: [source, means])]
+        let palette = imaging_palette(count: UInt32(means.width), turns: 1, samples: 0, perceived: 0, gamut: rec709_gamut)
+        return [ImageGPU.kernel("imaging_palette_labels", into: target, reading: [source, means], buffers: [.value(palette)])]
     }
 
     public static func skyKey(of source: any MTLTexture, profile: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
