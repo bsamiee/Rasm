@@ -78,7 +78,7 @@ public closed record ComparisonMode {
             float level = color.a > 0.0 ? max(color.r, max(color.g, color.b)) / color.a : 0.0;
             return ramp.eval(float2(clamp(level, 0.0, 1.0) * size.x, 0.0)) * color.a;
         }
-        """, children: [("ramp", new Paint.Gradient(ramp, new GradientShape.Linear(90f)))]).ThrowIfFail());
+        """, children: [("ramp", new Paint.Gradient(ramp, new GradientShape.Linear(0f)))]).ThrowIfFail());
 
     public PhysicalAxis Along { get; init; } = PhysicalAxis.Horizontal;
 }
