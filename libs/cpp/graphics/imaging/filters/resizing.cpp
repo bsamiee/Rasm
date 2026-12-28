@@ -108,7 +108,7 @@ auto resized(Plan& plan, Resource picture, const imaging_resizing& resizing, con
                     {constant(resizing_constant_filter, axis.shape.filter),
                         constant(resizing_constant_reads_color, colored && &axis == &steps.front()),
                         constant(resizing_constant_writes_color, colored && last)},
-                .reach = std::vector(output.step == scheduling::stands_whole ? 0UZ : 1UZ, axis.upright != 0U ? Reach{.down = pixels} : Reach{.across = pixels})});
+                .reach = {axis.upright != 0U ? Reach{.down = pixels} : Reach{.across = pixels}}});
     });
 }
 

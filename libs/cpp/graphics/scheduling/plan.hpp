@@ -153,10 +153,12 @@ public:
         return added(content);
     }
 
+    auto result(const scheduling_resource& content) -> Resource { return placed(content).written; }
+
     auto result(std::uint32_t role, scheduling_resource content) -> Resource {
         content.source = scheduling_source_caller;
         content.role = role;
-        return placed(content).written;
+        return result(content);
     }
 
     auto deliver(std::uint32_t role, Resource made) -> void {

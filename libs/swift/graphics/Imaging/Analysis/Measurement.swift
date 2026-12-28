@@ -30,6 +30,7 @@ public import simd
         public let weight: Float
         public let count: Float
         public let share: Float
+        public let coverage: Float
         public let place: SIMD2<Float>
         public let spread: SIMD2<Float>
         public let peak: SIMD2<Float>
@@ -37,7 +38,8 @@ public import simd
         fileprivate init(_ columns: ArraySlice<SIMD4<Float>>) {
             func column(_ column: Measured_column) -> SIMD4<Float> { columns[columns.startIndex + Int(column.rawValue)] }
             (mean, deviation, least, greatest) = (column(.measured_column_mean), column(.measured_column_deviation), column(.measured_column_least), column(.measured_column_greatest))
-            (weight, count, share) = (column(.measured_column_amount).x, column(.measured_column_amount).y, column(.measured_column_amount).z)
+            let amount = column(.measured_column_amount)
+            (weight, count, share, coverage) = (amount.x, amount.y, amount.z, amount.w)
             (place, spread, peak) = (column(.measured_column_place).lowHalf, column(.measured_column_place).highHalf, column(.measured_column_peak).lowHalf)
         }
     }
@@ -68,6 +70,8 @@ public import simd
     public var tiles: imaging_tiles? = nil
     public var patches: imaging_patches? = nil
     public var sum: imaging_running_sum? = nil
+    public var samples: UInt32 = 0
+    public var part = imaging_part()
 
     // --- [PLANS]
 
@@ -137,7 +141,7 @@ public import simd
                                         rows: rows.baseAddress.unsafelyUnwrapped, row_count: rows.count, single: isSingleColumn ? 1 : 0, followed: followed == nil ? nil : parts.pointer(to: \.followed),
                                         ranks: ranks == nil ? nil : ranked.baseAddress, palette: palette == nil ? nil : parts.pointer(to: \.palette), scope: scope == nil ? nil : view,
                                         tiles: tiles == nil ? nil : parts.pointer(to: \.tiles), patches: patches == nil ? nil : parts.pointer(to: \.patches),
-                                        sum: sum == nil ? nil : parts.pointer(to: \.sum)), body)
+                                        sum: sum == nil ? nil : parts.pointer(to: \.sum), samples: samples, part: part), body)
                             }
                         }
                     }
@@ -155,7 +159,7 @@ extension RasterRevision {
     ) async throws(RenderingError) -> PictureMeasurement.Answers {
         let color = PixelContract(keeping: layout)
         let texture = try await renderer.imageContext(color: color).picture(of: self, longestSide: longestSide).texture
-        var pixels = Imaging_measured(.channels, of: texture, light: color.drawableColorSpace.gamut.luminanceWeights)
+        var pixels = Imaging_measured(.channels, light: color.drawableColorSpace.gamut.luminanceWeights)
         pixels.coverage = 1
         return try await question(pixels).answers(of: texture, using: renderer)
     }
@@ -167,10 +171,9 @@ extension imaging_measures {
 }
 
 extension Imaging_measured {
-    public init(_ measures: imaging_measures, of picture: any MTLTexture, light: SIMD3<Float> = Gamut.sRGB.luminanceWeights, alpha: metal_pixel_alpha = .premultiplied) {
+    public init(_ measures: imaging_measures, light: SIMD3<Float> = Gamut.sRGB.luminanceWeights, alpha: metal_pixel_alpha = .premultiplied) {
         self.init()
         (self.measures, self.light, self.alpha) = (measures, Light_weights(light), alpha)
-        region = Sample_region(left: 0, top: 0, right: Int32(picture.width), bottom: Int32(picture.height))
     }
 }
 
