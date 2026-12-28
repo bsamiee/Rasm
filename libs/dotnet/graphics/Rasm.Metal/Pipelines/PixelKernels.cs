@@ -45,22 +45,22 @@ internal static class PixelKernels {
                 from levels in Fault.Unless(contours.Step is > 0f and < float.PositiveInfinity && contours.ReferenceLight is > 0f and < float.PositiveInfinity,
                     ImagingReason.Range, (contours.Step, contours.ReferenceLight))
                 from hatched in Hatched(contours.Hatch, contours.HatchPitch, contours.Burn, contours.BurnOpacity)
-                select Parameters.Of(bind => hatched(bind, new Overlay {
+                select Parameters.Of(bind => hatched(bind, new imaging_overlay {
                     field = bind(contours.Light), above = bind(ColorKernels.Lit(contours.Above)), below = bind(ColorKernels.Lit(contours.Below)),
-                    luminance = contours.Working.Luminance, reference = contours.ReferenceLight, spacing = contours.Step,
+                    measure = imaging_measure.light, light = new Light_weights { rgb = contours.Working.Luminance }, reference = contours.ReferenceLight, spacing = contours.Step,
                     origin_width = contours.ZeroWidth, line_width = contours.LineWidth,
                     above_opacity = contours.LineOpacity * contours.Above.Linear.W, below_opacity = contours.LineOpacity * contours.Below.Linear.W,
                     kept_from = float.PositiveInfinity, saturation = contours.Saturation, dim = contours.Dim, hatched_from = contours.BurnStops.IfNone(float.PositiveInfinity),
-                })).Called(PixelKernel.DefaultEntry<Overlay>()),
+                })).Called("imaging_overlaid"),
             PositionalOperation.Isolation isolation =>
                 from hatched in isolation.Hatch.Traverse(static held => Hatched(held.Geometry, held.Pitch, held.Color, held.Opacity)).As()
                 select Parameters.Of(bind => hatched.Fold(
-                    new Overlay {
-                        field = bind(isolation.Mask), below = bind(ColorKernels.Lit(isolation.Outline)), luminance = isolation.Working.Luminance,
+                    new imaging_overlay {
+                        field = bind(isolation.Mask), below = bind(ColorKernels.Lit(isolation.Outline)), measure = imaging_measure.red, light = new Light_weights { rgb = isolation.Working.Luminance },
                         origin = (float)isolation.Boundary, origin_width = isolation.LineWidth, below_opacity = isolation.OutlineOpacity * isolation.Outline.Linear.W,
                         kept_from = (float)isolation.Boundary, saturation = isolation.Saturation, dim = isolation.Dim, hatched_from = (float)isolation.Boundary,
                     },
-                    (overlay, hatch) => hatch(bind, overlay))).Called(PixelKernel.DefaultEntry<Overlay>()),
+                    (overlay, hatch) => hatch(bind, overlay))).Called("imaging_overlaid"),
             PositionalOperation.Pull pull => pull.Field switch {
                 PullField.Illumination illumination => Parameters.Of(bind => new Lens_vignette {
                     color = bind(ColorKernels.Lit(pull.Color)), lens = new Lens { projection = illumination.Lens.Parameters() },
@@ -162,10 +162,10 @@ internal static class PixelKernels {
     internal static metal_scatter_parameters Scattering(PointScatter scatter, Func<PixelPass, metal_table_texture> bind)
         => scatter.Parameters(bind);
 
-    private static Fin<Func<Func<TextureBinding, metal_table_texture>, Overlay, Overlay>> Hatched(HatchGeometry geometry, float pitch, SignalLight ink, float opacity)
+    private static Fin<Func<Func<TextureBinding, metal_table_texture>, imaging_overlay, imaging_overlay>> Hatched(HatchGeometry geometry, float pitch, SignalLight ink, float opacity)
         => Fault.Unless(pitch is >= 0f and < float.PositiveInfinity && geometry.FilterWidth is >= 0f and < float.PositiveInfinity
                 && double.IsFinite((double)geometry.Normal.Radians), ImagingReason.Range, (pitch, geometry.FilterWidth, geometry.Normal))
-            .Map(Func<Func<TextureBinding, metal_table_texture>, Overlay, Overlay> (_) => (bind, overlay) => pitch is 0f ? overlay : overlay with {
+            .Map(Func<Func<TextureBinding, metal_table_texture>, imaging_overlay, imaging_overlay> (_) => (bind, overlay) => pitch is 0f ? overlay : overlay with {
                 hatch = bind(ColorKernels.Lit(ink)),
                 hatch_opacity = opacity * ink.Linear.W,
                 hatch_phase = (float)geometry.Phase,
