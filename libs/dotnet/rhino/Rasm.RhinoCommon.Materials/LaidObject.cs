@@ -82,15 +82,16 @@ internal sealed record LaidObject {
     // --- [LAYING]
 
     [Description("The reach is that of the measuring. A distance to something farther away counts as that far")]
-    internal static IO<LaidObject> Of(RhinoDoc doc, MaterialFinish finish, MeasuredObject measured, UnitsNet.Length reach, Option<WallSetting> stated = default)
+    internal static IO<LaidObject> Of(RhinoDoc doc, MaterialFinish finish, MeasuredObject measured, UnitsNet.Length reach, Option<WallSetting> stated = default, Guid material = default)
         => from units in DocumentUnits.Read(doc)
-           from design in DesignMaterial.Resolve(finish.Design, doc)
            from rows in new ObjectTarget.At(Seq(measured.Path)).Placed(doc).Bind(MaterialOverrides.Read)
            from held in IO.lift(rows.Head.ToFin(Fault.Of(RhinoReason.Missing, measured.Path)))
            let standing = held.Placed with { Placement = measured.Placement }
            let setting = stated.IfNone(static () => new WallSetting())
            from wall in setting.Wall.Traverse(static found => MaterialOverrides.Read([found]).Map(static read => read.Head)).As()
            let overrides = wall.Bind(identity).Map(row => held.Overrides.Within(row.Overrides, measured.Mesh.GetBoundingBox(measured.Placement))).IfNone(held.Overrides)
+           from worn in IO.lift(() => overrides.In(material, finish.Design))
+           from design in DesignMaterial.Resolve(worn, doc)
            from placement in (from laid in TexturePlacement.Of(standing, finish.MappingChannel) from digest in laid.Traverse(static found => found.Digest).As() select digest.IfNone(default(UInt128))).Bracket()
            let points = measured.Mesh.Vertices.ToPoint3dArray()
            let triangles = measured.Mesh.Faces.ToIntArray(asTriangles: true)

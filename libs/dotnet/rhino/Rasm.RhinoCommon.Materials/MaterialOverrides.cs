@@ -4,6 +4,7 @@ using System.IO.Hashing;
 using System.Numerics;
 using LanguageExt.Traits.Domain;
 using Rasm.Imaging.Shading;
+using Rasm.Materials.Designs;
 using Rasm.Materials.Layouts;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents.Attachments;
@@ -58,6 +59,8 @@ public sealed record MaterialOverrides([property: Description("Number the ids of
     private static readonly PlacedRecord<MaterialSeed> s_seeds = PlacedRecord.Text(
         "MaterialSeed", static text => Fin.Succ(MaterialSeed.Named(text)), static seed => seed.To().ToString(CultureInfo.InvariantCulture), MaterialSeed.Of);
 
+    private static readonly PlacedRecord<HashMap<Guid, Option<string>>> s_states = PlacedRecord.Of(DictionaryCodec.Json<HashMap<Guid, Option<string>>>("MaterialStates", 1), static _ => HashMap<Guid, Option<string>>());
+
     private static readonly PlacedRecord<Seq<LayoutChoice>> s_units = PlacedRecord.Of(DictionaryCodec.Json<Seq<LayoutChoice>>("KeptUnits", 1), static _ => Seq<LayoutChoice>());
 
     private static readonly PlacedRecord<Seq<LayoutLot>> s_lots = PlacedRecord.Of(DictionaryCodec.Json<Seq<LayoutLot>>("WeighedLots", 1), static _ => Seq<LayoutLot>());
@@ -71,6 +74,9 @@ public sealed record MaterialOverrides([property: Description("Number the ids of
 
     [Description("Number a person gave the object. Without one the ids decide")]
     public Option<MaterialSeed> Stated { get; init; }
+
+    [Description("State worn for each shared material, none for the base design. A material absent here follows the shared choice")]
+    public HashMap<Guid, Option<string>> States { get; init; }
 
     [Description("Units that stay as they lie, whatever the number, or lie where another did")]
     public Seq<LayoutChoice> Units { get; init; }
@@ -88,6 +94,7 @@ public sealed record MaterialOverrides([property: Description("Number the ids of
 
     [Description("One number for all of it, to tell whether an object needs forming again")]
     public UInt128 Digest => ContentKeys.Of("MaterialOverrides", hash => hash.Integer(Seed.To())
+        .Rows(toSeq(States.AsIterable().OrderBy(static row => row.Key)), static (rows, row) => rows.Id(row.Key).Optional(row.Value, static (held, name) => held.Text(name)))
         .Rows(Units, static (rows, unit) => Placed(rows, unit.Place).Optional(unit.Drawn, static (draws, drawn) => Placed(draws, drawn.Place).Integer(drawn.Object))
             .Optional(unit.Lot, static (lots, lot) => lots.Integer(lot.Number).Text(Conversions.Unset(lot.Name))))
         .Rows(Lots, static (rows, lot) => rows.Integer(lot.Lot.Number).Text(Conversions.Unset(lot.Lot.Name)).Number(lot.Weight))
@@ -132,10 +139,19 @@ public sealed record MaterialOverrides([property: Description("Number the ids of
 
     // --- [FORMING]
 
+    [Description("The state this object wears, following the shared choice when a state has been removed")]
+    public Fin<MaterialDesign> In(Guid material, MaterialDesign design)
+        => States.Find(material).Match(
+            Some: state => state.Match<Fin<MaterialDesign>>(
+                Some: name => design.States.Exists(row => string.Equals(row.Name, name, StringComparison.Ordinal)) ? design.In(name) : design,
+                None: () => design.Whole()),
+            None: () => Fin.Succ(design));
+
     [Description("What a stone set into a wall takes of it: the draw, the kept units, the lots, and the strokes that come near the stone")]
     internal MaterialOverrides Within(MaterialOverrides wall, BoundingBox stone)
         => this with {
             Stated = Some(wall.Seed),
+            States = wall.States + States,
             Units = wall.Units,
             Lots = wall.Lots,
             Strokes = wall.Strokes.Filter(row => row.Stroke.Points.Exists(point => stone.ClosestPoint(point.At).DistanceTo(point.At) <= point.Width)) + Strokes,
@@ -161,6 +177,8 @@ public sealed record MaterialOverrides([property: Description("Number the ids of
 
     // --- [DOCUMENTS]
 
+    private Option<HashMap<Guid, Option<string>>> Chosen => Conversions.Present(!States.IsEmpty, States);
+
     private Option<Seq<LayoutChoice>> Held => Conversions.Present(!Units.IsEmpty, Units);
 
     private Option<Seq<LayoutLot>> Weighed => Conversions.Present(!Lots.IsEmpty, Lots);
@@ -170,18 +188,19 @@ public sealed record MaterialOverrides([property: Description("Number the ids of
     private Option<Seq<PaintedStroke>> Marked => Conversions.Present(!Strokes.IsEmpty, Strokes);
 
     [Description("Gives them to an object as it is added, or to a member of a block before its definition is")]
-    public Seq<Step<ObjectAttributes>> Attributes => [s_seeds.Store("", Stated), s_units.Store("", Held), s_lots.Store("", Weighed), s_drawings.Store("", Drawn), s_strokes.Store("", Marked)];
+    public Seq<Step<ObjectAttributes>> Attributes => [s_seeds.Store("", Stated), s_states.Store("", Chosen), s_units.Store("", Held), s_lots.Store("", Weighed), s_drawings.Store("", Drawn), s_strokes.Store("", Marked)];
 
     [Description("What each piece states, once however many of its faces are named")]
     public static IO<Seq<(PlacedObject Placed, MaterialOverrides Overrides)>> Read(Seq<PlacedObject> pieces) {
         Seq<PlacedObject> placed = toSeq(pieces.DistinctBy(static piece => piece.Path)).Strict();
         return from seeds in s_seeds.Read(placed)
+               from states in s_states.Read(placed)
                from units in s_units.Read(placed)
                from lots in s_lots.Read(placed)
                from drawings in s_drawings.Read(placed)
                from strokes in s_strokes.Read(placed)
                select placed.Map((piece, index) => (piece, Overrides: new MaterialOverrides(seeds[index].Usual) {
-                   Stated = seeds[index].Kept, Units = units[index].Value, Lots = lots[index].Value, Drawings = drawings[index].Value, Strokes = strokes[index].Value,
+                   Stated = seeds[index].Kept, States = states[index].Value, Units = units[index].Value, Lots = lots[index].Value, Drawings = drawings[index].Value, Strokes = strokes[index].Value,
                })).Strict();
     }
 
@@ -190,11 +209,12 @@ public sealed record MaterialOverrides([property: Description("Number the ids of
         RhinoDoc doc, Seq<PlacedObject> pieces, Func<PlacedObject, MaterialOverrides, MaterialOverrides> change, Option<ObjectModes> modes = default) {
         return Read(pieces).Map(rows => rows.Map(row => (row.Placed, Held: row.Overrides, Next: change(row.Placed, row.Overrides))).Strict()).Bind(rows => Commits.Write(doc,
             from seeds in Written(rows, s_seeds, static row => row.Stated)
+            from states in Written(rows, s_states, static row => row.Chosen)
             from units in Written(rows, s_units, static row => row.Held)
             from lots in Written(rows, s_lots, static row => row.Weighed)
             from drawings in Written(rows, s_drawings, static row => row.Drawn)
             from strokes in Written(rows, s_strokes, static row => row.Marked)
-            let refused = toHashSet(seeds + units + lots + drawings + strokes)
+            let refused = toHashSet(seeds + states + units + lots + drawings + strokes)
             select rows.Filter(row => !refused.Contains(row.Placed.Path)).Map(static row => (row.Placed, Overrides: row.Next)).Strict()));
 
         IO<Seq<Seq<Guid>>> Written<T>(Seq<(PlacedObject Placed, MaterialOverrides Held, MaterialOverrides Next)> rows, PlacedRecord<T> record, Func<MaterialOverrides, Option<T>> part) {
@@ -211,10 +231,11 @@ public sealed record MaterialOverrides([property: Description("Number the ids of
     [Description("Explodes blocks and gives each piece what its instance stated for it, which Rhino's own Explode drops")]
     public static IO<Seq<Guid>> Explode(RhinoDoc doc, ObjectTarget instances, bool nested = false, Func<PlacedObject, bool>? filter = null, bool deleteInstances = true)
         => from seeds in s_seeds.Carried(doc, instances)
+           from states in s_states.Carried(doc, instances)
            from units in s_units.Carried(doc, instances)
            from lots in s_lots.Carried(doc, instances)
            from drawings in s_drawings.Carried(doc, instances)
            from strokes in s_strokes.Carried(doc, instances)
-           from made in Instances.Explode(doc, instances, nested, filter, deleteInstances, piece => seeds(piece) + units(piece) + lots(piece) + drawings(piece) + strokes(piece))
+           from made in Instances.Explode(doc, instances, nested, filter, deleteInstances, piece => seeds(piece) + states(piece) + units(piece) + lots(piece) + drawings(piece) + strokes(piece))
            select made;
 }

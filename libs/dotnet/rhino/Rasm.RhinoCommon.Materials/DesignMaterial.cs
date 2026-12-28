@@ -241,6 +241,10 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
             ContentField.Of<MaterialFinish, string>("origin", static finish => Conversions.Unset(finish.Design.Origin),
                 static (finish, directory) => finish with { Reading = finish.Reading with { Origin = Conversions.Present(directory) } }),
             ContentField.Of<MaterialFinish, string>(Design, static finish => finish.Design.To(), Reconstructed),
+            ContentField.Of<MaterialFinish, string>("state", static finish => Conversions.Unset(finish.Design.State),
+                static (finish, state) => Conversions.Present(state).Match<Fin<MaterialFinish>>(
+                    Some: name => finish.Design.In(name).Map(design => finish with { Design = design }),
+                    None: () => finish with { Design = finish.Design.Whole() })),
             ContentField.Of<MaterialFinish, double>("scale", static finish => finish.Scale, static (finish, value) => finish with { Scale = value }),
             ContentField.Of<MaterialFinish, double>("placed", static finish => finish.Placed.Map(static width => width.Meters.ToDouble()).IfNone(0d),
                 static (finish, value) => finish with { Placed = Conversions.Present(value > 0d, value).Map(static meters => UnitsNet.Length.FromMeters(Quantities.Exact(meters))) }),
