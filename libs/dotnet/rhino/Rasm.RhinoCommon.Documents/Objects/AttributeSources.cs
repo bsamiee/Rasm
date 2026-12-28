@@ -121,7 +121,7 @@ public sealed record HatchAppearance(
                 return unit;
             }).As();
 
-    private static bool Filled(Option<Color> wanted, Color held) => wanted.Match(Some: color => !held.IsEmpty && Conversions.Same(held, color), None: () => held.IsEmpty);
+    private static bool Filled(Option<Color> wanted, Color held) => wanted.Map(static color => color.ToArgb()) == Conversions.Present(held).Map(static color => color.ToArgb());
 
     private static (ItemColorSource, Color) Display(ObjectAttributes row) => (row.HatchBoundaryColorSource, row.HatchBoundaryColor);
 

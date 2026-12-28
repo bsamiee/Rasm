@@ -26,6 +26,8 @@ public enum BlockEntry {
 }
 
 public sealed record PlacedObject(RhinoObject Object, Transform Placement, Seq<InstanceObject> Within) {
+    public static implicit operator PlacedObject(RhinoObject standing) => new(standing, Transform.Identity, []);
+
     public Option<ComponentIndex> Part { get; internal init; }
 
     public Seq<Guid> Path => Within.Map(static outer => outer.Id).Add(Object.Id).Strict();
@@ -39,9 +41,7 @@ public sealed record PlacedObject(RhinoObject Object, Transform Placement, Seq<I
             && Optional(item.Document?.Layers.FindIndex(item.Attributes.LayerIndex)).Exists(layer => layer.PerViewportIsVisible(id)));
 
     public IO<ObjectAttributes> Attributes(RhinoDoc doc, Option<Guid> viewport = default)
-        => Scopes.Acquired(Calls.Of(Object.Attributes.Duplicate)).Bind(held =>
-            Within.Rev().Strict().IterM(outer => ResolvedStyles.Inherit(held, outer.Attributes, doc.Layers[outer.Attributes.LayerIndex], viewport))
-                >> IO.lift(() => { _ = held.Transform(Placement); return held; })).OnMainThread;
+        => ResolvedStyle.Inherited(doc, Object, Within, viewport).Bind(held => IO.lift(() => { _ = held.Own.Transform(Placement); return held.Own; })).OnMainThread;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -96,7 +96,7 @@ public static partial class Instances {
             });
         }
 
-        internal Seq<PlacedObject> Of(RhinoObject item) => Entered(new PlacedObject(item, Transform.Identity, []), 0);
+        internal Seq<PlacedObject> Of(RhinoObject item) => Entered(item, 0);
 
         internal Seq<PlacedObject> Of(InstanceObject block, int part) => Part(new PlacedObject(block, Transform.Identity, []), block, 0, part);
 

@@ -1,108 +1,152 @@
+using System.Collections.Generic;
 using System.Drawing;
+using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Tables;
 using Rhino;
 using Rhino.DocObjects;
-using Rhino.FileIO;
+using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Documents.Objects;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record ResolvedStyle(
-    Color DrawColor,
-    Color PlotColor,
-    double PlotWeightMillimeters,
-    Option<SectionStyle> SectionStyle,
-    bool Visible,
-    int LinetypeIndex,
-    Option<Guid> RenderMaterialId);
+public sealed record ResolvedStyle(Color DrawColor, Color PlotColor, PlotWeight PlotWeight, Linetype Linetype, Material Material, SectionStyle Section) {
+    public double LinetypeScale { get; init; }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+    public Option<SectionStyle> Hatch { get; init; }
 
-public static unsafe class ResolvedStyles {
-    public static IO<ResolvedStyle> Of(RhinoDoc doc, RhinoObject obj, Option<Guid> viewport = default, Option<ClippingPlaneObject> clipper = default)
-        => Scopes.Acquired(
-            IO.lift(() => Snapshot(doc, obj, obj.Attributes, viewport, clipper)),
-            static style => IO.lift(() => style.SectionStyle.Iter(static section => section.Dispose()))).OnMainThread;
+    public bool Visible { get; init; }
 
-    public static IO<ResolvedStyle> Of(
-        RhinoDoc doc, RhinoObject obj, ObjectAttributes parentAttributes, Layer parentLayer, Option<Guid> viewport = default, Option<ClippingPlaneObject> clipper = default,
-        uint controlLimits = uint.MaxValue)
-        => Scopes.Acquired(
-            use(Calls.Of(obj.Attributes.Duplicate)).Bind(effective => Inherit(effective, parentAttributes, parentLayer, viewport, controlLimits)
-                >> IO.lift(() => Snapshot(doc, obj, effective, viewport, clipper))).Bracket(),
-            static style => IO.lift(() => style.SectionStyle.Iter(static section => section.Dispose()))).OnMainThread;
+    public static IO<ResolvedStyle> Of(RhinoDoc doc, PlacedObject piece, Option<Guid> viewport = default, Option<ClippingPlaneObject> clipper = default)
+        => Scopes.Captured(
+            Inherited(doc, piece.Object, piece.Within, viewport).Bind(held => IO.lift(() => Resolved(doc, piece, viewport, clipper, held.Own, held.Around))).Bracket(),
+            static style => [style.Linetype, style.Section, .. style.Hatch.ToSeq()]).OnMainThread;
 
     // --- [INHERITANCE]
 
-    internal static IO<Unit> Inherit(ObjectAttributes held, ObjectAttributes parent, Layer layer, Option<Guid> viewport = default, uint controlLimits = uint.MaxValue)
-        => (from parentSection in Scopes.Acquired(IO.lift(() => Optional(parent.GetCustomSectionStyle())))
-            from layerSection in Scopes.Acquired(IO.lift(() => Optional(layer.GetCustomSectionStyle())))
-            from inherited in IO.lift(() => Inherited(held, parent, layer, Conversions.Unset(viewport), controlLimits, parentSection, layerSection))
-            select inherited).Bracket();
+    internal static IO<(ObjectAttributes Own, Option<ObjectAttributes> Around)> Inherited(RhinoDoc doc, RhinoObject item, Seq<InstanceObject> within, Option<Guid> viewport)
+        => from own in Scopes.Acquired(Calls.Of(item.Attributes.Duplicate))
+           from around in within.Last.Traverse(outer => Inherited(doc, outer, within.Init, viewport)
+               .Bind(held => Inherit(doc, own, held.Own, outer.Attributes, viewport).Map(_ => held.Own))).As()
+           select (own, around);
 
-    private static Unit Inherited(ObjectAttributes held, ObjectAttributes parent, Layer layer, Guid viewport, uint limits, Option<SectionStyle> parentSection, Option<SectionStyle> layerSection) {
-        bool Follows(uint bit, bool byParent) => byParent && (limits & bit) is not 0u;
+    internal static IO<Unit> Inherit(RhinoDoc doc, ObjectAttributes own, ObjectAttributes parent, ObjectAttributes lined, Option<Guid> viewport)
+        => (from layer in IO.lift(() => doc.Layers[parent.LayerIndex])
+            from line in when(own.LinetypeSource is ObjectLinetypeSource.LinetypeFromParent, Scopes.Acquired(IO.lift(() =>
+                    parent.LinetypeSource is ObjectLinetypeSource.LinetypeFromObject ? Optional(lined.GetCustomLinetype()) : None))
+                .Bind(custom => IO.lift(() => own.SetCustomLinetype(custom.ValueUnsafe())))).As()
+            from section in when(own.SectionAttributesSource is ObjectSectionAttributesSource.FromParent, Scopes.Acquired(IO.lift(() =>
+                    Optional(parent.SectionAttributesSource is ObjectSectionAttributesSource.FromLayer ? layer.GetCustomSectionStyle() : parent.GetCustomSectionStyle())))
+                .Bind(custom => IO.lift(() => own.SetCustomSectionStyle(custom.ValueUnsafe())))).As()
+            let view = Conversions.Unset(viewport)
+            from taken in IO.lift(() => {
+                (own.Visible, own.DisplayOrder) = (own.Visible && parent.Visible, parent.DisplayOrder);
+                (own.ColorSource, own.ObjectColor) = Followed((own.ColorSource, own.ObjectColor), (parent.ColorSource, parent.ObjectColor),
+                    ObjectColorSource.ColorFromParent, ObjectColorSource.ColorFromLayer, (ObjectColorSource.ColorFromObject, layer.PerViewportColor(view)));
+                (own.PlotColorSource, own.PlotColor) = Followed((own.PlotColorSource, own.PlotColor), (parent.PlotColorSource, parent.PlotColor),
+                    ObjectPlotColorSource.PlotColorFromParent, ObjectPlotColorSource.PlotColorFromLayer, (ObjectPlotColorSource.PlotColorFromObject, layer.PerViewportPlotColor(view)));
+                (own.PlotWeightSource, own.PlotWeight) = Followed((own.PlotWeightSource, own.PlotWeight), (parent.PlotWeightSource, parent.PlotWeight),
+                    ObjectPlotWeightSource.PlotWeightFromParent, ObjectPlotWeightSource.PlotWeightFromLayer, (ObjectPlotWeightSource.PlotWeightFromObject, layer.PerViewportPlotWeight(view)));
+                (own.LinetypeSource, own.LinetypeIndex) = Followed((own.LinetypeSource, own.LinetypeIndex), (parent.LinetypeSource, parent.LinetypeIndex),
+                    ObjectLinetypeSource.LinetypeFromParent, ObjectLinetypeSource.LinetypeFromLayer, (ObjectLinetypeSource.LinetypeFromObject, layer.LinetypeIndex));
+                (own.MaterialSource, own.MaterialIndex) = Followed((own.MaterialSource, own.MaterialIndex), (parent.MaterialSource, parent.MaterialIndex),
+                    ObjectMaterialSource.MaterialFromParent, ObjectMaterialSource.MaterialFromLayer, (ObjectMaterialSource.MaterialFromObject, layer.RenderMaterialIndex));
+                (own.SectionAttributesSource, own.SectionStyleIndex) = Followed((own.SectionAttributesSource, own.SectionStyleIndex), (parent.SectionAttributesSource, parent.SectionStyleIndex),
+                    ObjectSectionAttributesSource.FromParent, ObjectSectionAttributesSource.FromLayer, (ObjectSectionAttributesSource.FromObject, layer.SectionStyleIndex));
+            })
+            select taken).Bracket();
 
-        held.Visible = held.Visible && (parent.Visible || !Follows(0x01u, byParent: true));
-        held.DisplayOrder = Follows(0x40u, byParent: true) ? parent.DisplayOrder : held.DisplayOrder;
-        (held.ColorSource, held.ObjectColor) = (Follows(0x02u, held.ColorSource is ObjectColorSource.ColorFromParent), parent.ColorSource) switch {
-            (false, _) => (held.ColorSource, held.ObjectColor),
-            (true, ObjectColorSource.ColorFromLayer) => (ObjectColorSource.ColorFromObject, layer.PerViewportColor(viewport)),
-            (true, var source) => (source, parent.ObjectColor),
+    private static (TSource Source, T Value) Followed<TSource, T>(
+        (TSource Source, T Value) own, (TSource Source, T Value) parent, TSource byParent, TSource byLayer, (TSource Source, T Value) ofLayer) where TSource : struct, Enum
+        => (EqualityComparer<TSource>.Default.Equals(own.Source, byParent), EqualityComparer<TSource>.Default.Equals(parent.Source, byLayer)) switch {
+            (false, _) => own,
+            (true, true) => ofLayer,
+            (true, false) => parent,
         };
-        (held.MaterialSource, held.MaterialIndex) = (Follows(0x04u, held.MaterialSource is ObjectMaterialSource.MaterialFromParent), parent.MaterialSource) switch {
-            (false, _) => (held.MaterialSource, held.MaterialIndex),
-            (true, ObjectMaterialSource.MaterialFromLayer) => (ObjectMaterialSource.MaterialFromObject, layer.RenderMaterialIndex),
-            (true, var source) => (source, parent.MaterialIndex),
-        };
-        (held.PlotColorSource, held.PlotColor) = (Follows(0x08u, held.PlotColorSource is ObjectPlotColorSource.PlotColorFromParent), parent.PlotColorSource) switch {
-            (false, _) => (held.PlotColorSource, held.PlotColor),
-            (true, ObjectPlotColorSource.PlotColorFromLayer) => (ObjectPlotColorSource.PlotColorFromObject, layer.PerViewportPlotColor(viewport)),
-            (true, var source) => (source, parent.PlotColor),
-        };
-        (held.PlotWeightSource, held.PlotWeight) = (Follows(0x10u, held.PlotWeightSource is ObjectPlotWeightSource.PlotWeightFromParent), parent.PlotWeightSource) switch {
-            (false, _) => (held.PlotWeightSource, held.PlotWeight),
-            (true, ObjectPlotWeightSource.PlotWeightFromLayer) => (ObjectPlotWeightSource.PlotWeightFromObject, layer.PerViewportPlotWeight(viewport)),
-            (true, var source) => (source, parent.PlotWeight),
-        };
-        (held.LinetypeSource, held.LinetypeIndex) = (Follows(0x20u, held.LinetypeSource is ObjectLinetypeSource.LinetypeFromParent), parent.LinetypeSource) switch {
-            (false, _) => (held.LinetypeSource, held.LinetypeIndex),
-            (true, ObjectLinetypeSource.LinetypeFromLayer) => (ObjectLinetypeSource.LinetypeFromObject, layer.LinetypeIndex),
-            (true, var source) => (source, parent.LinetypeIndex),
-        };
-        Option<SectionStyle> custom;
-        (custom, held.SectionAttributesSource, held.SectionStyleIndex)
-            = (Follows(0x100u, held.SectionAttributesSource is ObjectSectionAttributesSource.FromParent), parent.SectionAttributesSource) switch {
-                (false, _) => (None, held.SectionAttributesSource, held.SectionStyleIndex),
-                (true, ObjectSectionAttributesSource.FromLayer) => (layerSection, ObjectSectionAttributesSource.FromObject, layer.SectionStyleIndex),
-                (true, var source) => (parentSection, source, parent.SectionStyleIndex),
-            };
-        return custom.Iter(style => held.SetCustomSectionStyle(style));
-    }
 
-    public static Color DrawColor(File3dm archive, ObjectAttributes attributes, Option<Guid> viewport = default)
-        => viewport.Match(Some: id => attributes.DrawColor(archive, id), None: () => attributes.DrawColor(archive));
+    // --- [RESOLUTION]
 
-    private static Fin<ResolvedStyle> Snapshot(
-        RhinoDoc doc, RhinoObject obj, ObjectAttributes effective, Option<Guid> viewport, Option<ClippingPlaneObject> clipper) {
+    private static unsafe Fin<ResolvedStyle> Resolved(
+        RhinoDoc doc, PlacedObject piece, Option<Guid> viewport, Option<ClippingPlaneObject> clipper, ObjectAttributes own, Option<ObjectAttributes> around) {
+        ObjectAttributes stated = piece.Object.Attributes;
+        Layer layer = doc.Layers[stated.LayerIndex];
+        Guid view = Conversions.Unset(viewport);
+        Linetype linetype = Lined(doc, Worn(own.LinetypeSource is ObjectLinetypeSource.LinetypeFromParent));
+        PlotWeight weight = PlotWeight.FromHost(Worn(stated.PlotWeightSource is ObjectPlotWeightSource.PlotWeightFromParent).ComputedPlotWeight(doc, view));
+        Color drawn = Worn(stated.ColorSource is ObjectColorSource.ColorFromParent).DrawColor(doc, view);
+        (own.ColorSource, own.ObjectColor) = (ObjectColorSource.ColorFromObject, drawn);
+        Color plotted = Worn(stated.PlotColorSource is ObjectPlotColorSource.PlotColorFromParent).ComputedPlotColor(doc, view);
+        (own.PlotColorSource, own.PlotColor) = (ObjectPlotColorSource.PlotColorFromObject, plotted);
         Fin<bool> visible = Native.Available
-            ? Native.Value<bool>(obj.Id, shown => DocumentNative.rhino_object_per_viewport_visible(
-                doc.RuntimeSerialNumber, obj.RuntimeSerialNumber, Conversions.Unset(viewport), shown))
-            : !obj.IsHidden && Optional(doc.Layers.FindIndex(effective.LayerIndex)).Exists(layer =>
-                viewport.Match(Some: id => layer.PerViewportIsVisible(id) && !effective.HasHideInDetailOverrideSet(id), None: () => layer.IsVisible));
-        return visible.Map(shown => new ResolvedStyle(
-            viewport.Match(Some: id => effective.DrawColor(doc, id), None: () => effective.DrawColor(doc)),
-            viewport.Match(Some: id => effective.ComputedPlotColor(doc, id), None: () => effective.ComputedPlotColor(doc)),
-            viewport.Match(Some: id => effective.ComputedPlotWeight(doc, id), None: () => effective.ComputedPlotWeight(doc)),
-            Optional(effective.ComputedSectionStyle(
-                doc, clipper.Map(static plane => plane.Attributes).ValueUnsafe(), computeColors: true, Conversions.Unset(viewport))),
-            shown,
-            effective.LinetypeSource switch {
-                ObjectLinetypeSource.LinetypeFromObject => effective.LinetypeIndex,
-                ObjectLinetypeSource.LinetypeFromLayer or ObjectLinetypeSource.LinetypeFromParent =>
-                    Optional(doc.Layers.FindIndex(effective.LayerIndex)).Map(static layer => layer.LinetypeIndex).IfNone(effective.LinetypeIndex),
-            },
-            Optional(obj.GetRenderMaterial(ComponentIndex.Unset, Guid.Empty, effective)).Map(static material => material.Id)));
+            ? Native.Value<bool>(piece.Owner.Id, shown => DocumentNative.rhino_object_per_viewport_visible(doc.RuntimeSerialNumber, piece.Owner.RuntimeSerialNumber, view, shown))
+            : true;
+        return from section in Sectioned()
+               from shown in visible
+               select new ResolvedStyle(drawn, plotted, weight, linetype, piece.Object.GetMaterial(ComponentIndex.Unset, Utilities.DefaultRenderPlugInId, own), section) {
+                   LinetypeScale = stated.LinetypePatternScale,
+                   Hatch = piece.Object is HatchObject { HatchGeometry: { } hatch } ? Some(Filled(hatch)) : None,
+                   Visible = shown && piece.Shows(viewport),
+               };
+
+        ObjectAttributes Worn(bool byParent) => byParent ? around.IfNone(own) : own;
+
+        double Weighed(double millimeters) => PlotWeight.FromSection(millimeters).IfNone(weight).ToHost();
+
+        Fin<SectionStyle> Sectioned() {
+            Option<ObjectAttributes> sectioner = clipper.Filter(_ => own.SectionAttributesSource is ObjectSectionAttributesSource.FromSectioner).Map(static plane => plane.Attributes);
+            ObjectAttributes cut = sectioner.IfNone(own);
+            return Conversions.Required(own.SectionAttributesSource is ObjectSectionAttributesSource.FromParent
+                ? new SectionStyle { BoundaryColor = drawn, BoundaryPrintColor = plotted, HatchPatternColor = drawn, HatchPatternPrintColor = plotted }
+                : cut.ComputedSectionStyle(doc, cut, computeColors: true, view), subject: piece.Object.Id).Map(section => {
+                    Seq<Linetype> edges = (Optional(section.GetBoundaryLinetype()) || Optional(doc.Linetypes.FindIndex(section.BoundaryLinetypeIndex))
+                        || sectioner.Map(attributes => Lined(doc, attributes))).ToSeq();
+                    section.SetBoundaryLinetype(edges.Head.IfNone(linetype));
+                    Calls.Disposed(edges);
+                    (section.BoundaryPlotWeightMillimeters, section.HatchPatternPlotWeightMillimeters) =
+                        (Weighed(section.BoundaryPlotWeightMillimeters), Weighed(section.HatchPatternPlotWeightMillimeters));
+                    (section.HatchIndex, section.BackgroundFillMode) = section.SectionFillRule is ObjectSectionFillRule.SolidObjects && !piece.Object.IsSolid
+                        ? (RhinoMath.UnsetIntIndex, SectionBackgroundFillMode.None)
+                        : (section.HatchIndex, section.BackgroundFillMode);
+                    return section;
+                });
+        }
+
+        SectionStyle Filled(Hatch hatch) {
+            SectionStyle filled = new() {
+                HatchIndex = hatch.PatternIndex,
+                HatchScale = hatch.PatternScale,
+                HatchRotationRadians = hatch.PatternRotation,
+                HatchPatternColor = drawn,
+                HatchPatternPrintColor = plotted,
+                HatchPatternPlotWeightMillimeters = weight.ToHost(),
+                BackgroundFillMode = Conversions.Present(stated.HatchBackgroundFillColor).IsSome || Conversions.Present(stated.HatchBackgroundFillPrintColor).IsSome
+                    ? SectionBackgroundFillMode.SolidColor
+                    : SectionBackgroundFillMode.None,
+                BackgroundFillColor = stated.HatchBackgroundFillColor,
+                BackgroundFillPrintColor = stated.HatchBackgroundFillPrintColor,
+                BoundaryVisible = stated.HatchBoundaryVisible,
+                BoundaryWidthScale = 1d,
+                BoundaryColor = Edged(stated.HatchBoundaryColorSource, stated.HatchBoundaryColor, drawn, layer.PerViewportColor(view), parent => parent.DrawColor(doc, view)),
+                BoundaryPrintColor = Edged(stated.HatchBoundaryPlotColorSource, stated.HatchBoundaryPlotColor, plotted, layer.PerViewportPlotColor(view), parent => parent.ComputedPlotColor(doc, view)),
+                BoundaryPlotWeightMillimeters = Weighed(stated.HatchBoundaryPlotWeightMillimeters),
+            };
+            filled.SetBoundaryLinetype(linetype);
+            return filled;
+        }
+
+        Color Edged(ItemColorSource source, Color custom, Color ofObject, Color ofLayer, Func<ObjectAttributes, Color> ofParent)
+            => source switch {
+                ItemColorSource.ColorFromLayer => ofLayer,
+                ItemColorSource.ColorFromObject => ofObject,
+                ItemColorSource.ColorFromParent => around.Map(ofParent).IfNone(ofLayer),
+                ItemColorSource.ColorCustom => Conversions.Present(custom).IfNone(ofObject),
+            };
     }
+
+    private static Linetype Lined(RhinoDoc doc, ObjectAttributes attributes)
+        => (attributes.LinetypeSource switch {
+            ObjectLinetypeSource.LinetypeFromObject => Optional(attributes.GetCustomLinetype()) || Optional(doc.Linetypes.FindIndex(attributes.LinetypeIndex)),
+            ObjectLinetypeSource.LinetypeFromLayer or ObjectLinetypeSource.LinetypeFromParent => Optional(doc.Linetypes.FindIndex(doc.Layers[attributes.LayerIndex].LinetypeIndex)),
+        }).IfNone(static () => Linetype.Continuous);
 }

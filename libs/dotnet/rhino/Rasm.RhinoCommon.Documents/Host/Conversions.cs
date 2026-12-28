@@ -71,7 +71,7 @@ public static class Conversions {
 
     public static Option<ComponentIndex> Present(ComponentIndex index) => Present(!index.IsUnset(), index);
 
-    public static Option<Color> Present(Color color) => Present(!color.IsEmpty, color);
+    public static Option<Color> Present(Color color) => Present(color.A is not 0, color);
 
     public static Option<uint> Serial(RhinoDoc? document) => Optional(document).Bind(static value => Present(value.RuntimeSerialNumber));
 

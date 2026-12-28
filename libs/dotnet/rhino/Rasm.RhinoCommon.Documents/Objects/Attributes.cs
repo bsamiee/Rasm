@@ -190,6 +190,9 @@ public static unsafe class AttributeSteps {
     public static Step<ObjectAttributes> Material(RhinoDoc doc, ObjectMaterial material)
         => Step.Write<ObjectAttributes>(staged => material.Apply(doc, staged));
 
+    public static Step<ObjectAttributes> FromParent(RhinoDoc doc, ObjectAttributes parent, Option<Guid> viewport = default)
+        => Step.Write<ObjectAttributes>(staged => ResolvedStyle.Inherit(doc, staged, parent, parent, viewport));
+
     public static Step<ObjectAttributes> ClearRendering()
         => Step.Write<ObjectAttributes>(static staged => IO.lift(staged.ClearRenderingAttributes));
 
