@@ -181,7 +181,9 @@ auto varies_inside_a_piece(Surface_field kind, std::span<const std::byte> record
     __builtin_verbose_trap("fields", "a field that reads a surface is of a kind no case names");
 }
 
-auto reads_the_tile_alone(Surface_field kind) -> bool { return kind == Surface_field::material_lift_joints || kind == Surface_field::material_wheel_paths; }
+auto holds_on_a_bare_surface(Surface_field kind) -> bool {
+    return kind == Surface_field::material_setting || kind == Surface_field::material_lift_joints || kind == Surface_field::material_wheel_paths;
+}
 
 auto united(const std::vector<std::uint32_t>& held, const std::vector<std::uint32_t>& more) -> std::vector<std::uint32_t> {
     std::vector<std::uint32_t> both{};
@@ -192,6 +194,7 @@ auto united(const std::vector<std::uint32_t>& held, const std::vector<std::uint3
 auto merged(const Surface_reads& one, const Surface_reads& other) -> Surface_reads {
     return {
         .reader = one.reader != 0U ? one.reader : other.reader,
+        .formed = one.formed != 0U ? one.formed : other.formed,
         .uneven = one.uneven != 0U ? one.uneven : other.uneven,
         .following = one.following || other.following,
         .named = united(one.named, other.named),
@@ -213,10 +216,13 @@ auto reads_of(std::span<const Surface_reads> earlier, const field_node& node) ->
         case field_member_kind_field:
             return stated != 0U ? merged(held, earlier[stated - 1U]) : held;
         case field_member_kind_basis:
-            return merged(held, {.reader = in_piece ? number : 0U, .following = in_piece});
+            return merged(held, {.reader = in_piece ? number : 0U, .formed = in_piece ? number : 0U, .following = in_piece});
         case field_member_kind_surface:
-            return merged(
-                held, {.reader = stated == 0U && kind && reads_the_tile_alone(*kind) ? 0U : number, .following = stated == 0U, .named = std::vector<std::uint32_t>(stated != 0U ? 1U : 0U, stated)});
+            return merged(held,
+                {.reader = number,
+                    .formed = stated == 0U && kind && holds_on_a_bare_surface(*kind) ? 0U : number,
+                    .following = stated == 0U,
+                    .named = std::vector<std::uint32_t>(stated != 0U ? 1U : 0U, stated)});
         case field_member_kind_picture:
         case field_member_kind_rows:
         case field_member_kind_authored:

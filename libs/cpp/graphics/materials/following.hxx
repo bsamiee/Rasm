@@ -21,6 +21,7 @@ namespace graphics::materials {
 
 struct Surface_reads {
     std::uint32_t reader{};
+    std::uint32_t formed MEANING("First that reads what was formed on a surface, which a bare one cannot answer"){};
     std::uint32_t uneven{};
     bool following{};
     std::vector<std::uint32_t> named{};

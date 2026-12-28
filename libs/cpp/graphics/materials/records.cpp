@@ -1187,8 +1187,8 @@ struct Writer {
             const auto guide = [&](const Guide& slot) {
                 const auto bare = [&](std::uint32_t number) -> std::expected<std::uint32_t, Refusal> {
                     const auto laid = numbering.get().fields();
-                    const auto reader = reads_of(laid, number).reader;
-                    return reader != 0U ? refused(material_refusal_unfit, spot, std::format("is drawn before there is a surface, and {} reads one or its pieces", laid[reader - 1U].place))
+                    const auto formed = reads_of(laid, number).formed;
+                    return formed != 0U ? refused(material_refusal_unfit, spot, std::format("is drawn before there is a surface, and {} reads one or its pieces", laid[formed - 1U].place))
                                         : std::expected<std::uint32_t, Refusal>{number};
                 };
                 return field(slot.source, joined(spot, "field")).and_then(bare).and_then([&](std::uint32_t number) {
