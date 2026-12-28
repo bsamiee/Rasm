@@ -91,7 +91,10 @@ public sealed record CellEditor<T>(Bound<CellGrid<T>> Value, Bound<CellPen<T>> P
                     pen: Offered("Cells.Pen", Regular.Pencil), line: Offered("Cells.Line", Regular.Slash), box: Offered("Cells.Box", Regular.Square),
                     fill: Offered("Cells.Fill", Regular.PaintBucket), part: Offered("Cells.Part", Regular.SquareDashedMousePointer)) },
             new Field<CellPen<T>, T>(Property.Of(static (CellPen<T> pen) => pen.Kind) with { Domain = _ => new Domain<T>.Offered(kinds) }) {
-                Name = Said("Cells.Kind"), Face = (_, kind) => Pictured(kind),
+                Name = Said("Cells.Kind"),
+                Face = (_, kind) => Color.Bind(color => color(kind)).Match(
+                    Some: color => Face(kind).Styled(picture: new ItemPicture.Drawn(ColorPicker.Patch(color))),
+                    None: () => Face(kind)),
             },
             new Group<CellPen<T>>(
                 Row.Of(static (CellPen<T> pen) => pen.Repeats) with { Name = Said("Cells.Repeats") },
@@ -119,11 +122,6 @@ public sealed record CellEditor<T>(Bound<CellGrid<T>> Value, Bound<CellPen<T>> P
 
     private Toolbar<CellPen<T>> Bar(CultureInfo culture)
         => new(Rows(culture), new Snapshot<CellPen<T>>(Pen.Value.ToSeq(), (_, edit) => Pen.Edited(edit)) { Format = Pen.Format }) { Axis = PhysicalAxis.Horizontal };
-
-    private Item<T> Pictured(T kind)
-        => Color.Bind(color => color(kind)).Match(
-            Some: color => Face(kind).Styled(picture: new ItemPicture.Drawn(ColorPicker.Patch(color))),
-            None: () => Face(kind));
 
     private static Icon Lucide(string outline) => new Icon.Outlined(new Shape.Icon(IconGrid.Lucide, Shape.Outlined.Validated(outline).ThrowIfFail()));
 

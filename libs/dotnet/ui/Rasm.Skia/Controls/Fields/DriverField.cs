@@ -98,15 +98,13 @@ public sealed record ResponseTrack<T>(Bound<Response<T>> Value, Scale Along) : V
     private View Painted(Response<T> response, Scale along)
         => (response, response.Knots) switch {
             (_, []) => Bound.Blank,
-            (Response<Unicolour> colors, _) => ColorPicker.Patched(new Paint.Gradient(Ramped(colors, along), new GradientShape.Linear(0f))),
+            (Response<Unicolour> colors, _) => ColorPicker.Patched(new Paint.Gradient(colors.Blend == ResponseBlend.Step
+                ? new ColorRamp.Stepped(colors.Knots.Map(knot => new RampStop(knot.Value, along.Share(knot.At))))
+                : new ColorRamp.Smooth(Fraction.Partition(33).Choose(at => colors.At(along.AtShare((float)at)).Map(color => new RampStop(color, at)))) { Space = ColourSpace.RgbLinear },
+                new GradientShape.Linear(0f))),
             (_, var knots) => new SegmentTrack(knots.Map(static (knot, index) => new TrackSegment(Grips.Keyed(index), Item.Of(knot.Value).Name, 1f))) {
                 Boundaries = Some(0f.Cons(knots.Tail.Map(knot => (float)along.Share(knot.At))).Add(1f)),
                 ShowCaptions = false,
             },
         };
-
-    private ColorRamp Ramped(Response<Unicolour> colors, Scale along)
-        => colors.Blend == ResponseBlend.Step
-            ? new ColorRamp.Stepped(colors.Knots.Map(knot => new RampStop(knot.Value, along.Share(knot.At))))
-            : new ColorRamp.Smooth(Fraction.Partition(33).Choose(at => colors.At(along.AtShare((float)at)).Map(color => new RampStop(color, at)))) { Space = ColourSpace.RgbLinear };
 }
