@@ -54,7 +54,7 @@ typedef struct rhino_loft {
     rhino_loft_end start;
     rhino_loft_end end;
     double tolerance;
-    double angle_tolerance;
+    double angle_tolerance_radians;
     double refit_tolerance;
     int32_t rebuild_points;
     rhino_loft_kind kind;
@@ -74,7 +74,7 @@ typedef enum rhino_multi_blend_center_kind : uint32_t {
 
 typedef struct rhino_multi_blend {
     double tolerance;
-    double angle_tolerance;
+    double angle_tolerance_radians;
     int32_t spans;
     int32_t continuity;
     rhino_multi_blend_center_kind kind;
@@ -97,15 +97,12 @@ typedef struct rhino_unroll_result {
 typedef struct rhino_surface_limits {
     rhino_interval u;
     rhino_interval v;
-    bool restrict_u;
-    bool restrict_v;
-    uint8_t reserved[6];
 } rhino_surface_limits;
 
 typedef struct rhino_surface_intersection {
     double tolerance;
-    double overlap;
-    double fitting;
+    double overlap_tolerance;
+    double fitting_tolerance;
     rhino_surface_limits a;
     rhino_surface_limits b;
 } rhino_surface_intersection;
@@ -131,16 +128,16 @@ typedef struct rhino_surface_crossing {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] rhino_status rhino_loft_create(const rhino_loft* loft, const rhino_loft_section* _Nullable sections, size_t count, void* geometries, int32_t* refused);
+[[gnu::nothrow]] rhino_status rhino_loft_create(const rhino_loft* loft, const rhino_loft_section* _Nullable sections, size_t count, rhino_rows breps, int32_t* refused);
 
-[[gnu::nothrow]] rhino_status rhino_multi_blend_create(const void* boundaries, const rhino_multi_blend* blend, void* surfaces);
+[[gnu::nothrow]] rhino_status rhino_multi_blend_create(const void* _Nonnull const* _Nullable boundaries, size_t count, const rhino_multi_blend* blend, rhino_rows surfaces);
 
 [[gnu::nothrow]] rhino_status rhino_fit_create(const void* geometry, rhino_fit_kind kind, double tolerance, void* _Nullable* _Nonnull fit);
 
 [[gnu::nothrow]] rhino_status rhino_unroll_create(
-    const void* source, const void* _Nonnull const* _Nullable marks, size_t mark_count, double absolute_tolerance, double relative_tolerance, rhino_owned_rows results, int32_t* refused);
+    const void* source, const void* _Nonnull const* _Nullable marks, size_t mark_count, double absolute_tolerance, double relative_tolerance, rhino_rows results, int32_t* refused);
 
-[[gnu::nothrow]] rhino_status rhino_surface_crossings_read(const void* first, const void* second, const rhino_surface_intersection* options, rhino_rows crossings, void* curves);
+[[gnu::nothrow]] rhino_status rhino_surface_crossings_read(const void* first, const void* second, const rhino_surface_intersection* options, rhino_rows crossings, rhino_rows curves);
 
 #pragma clang assume_nonnull end
 

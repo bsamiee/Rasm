@@ -19,14 +19,13 @@ internal sealed class Bidi {
     internal ReadOnlyMemory<byte> Levels => _levels;
     internal bool IsLeftToRight { get; }
     internal byte BaseLevel => _bases[0];
-    internal TextDirection BaseDirection => Direction(BaseLevel);
 
     internal Bidi(string text, TextDirection requested, CultureInfo culture, Seq<(int Start, int Length, TextStyle Style)> styles = default) {
         (_text, _levels) = (text, new byte[text.Length]);
         Seq<(int Start, int End, TextDirection Direction)> isolates = toSeq(styles
-            .Filter(run => run.Style.TextDirection is not TextDirection.Auto && run.Style.TextDirection != requested).AsEnumerable()
-            .Segment(static (run, before, _) => run.Start != before.Start + before.Length || run.Style.TextDirection != before.Style.TextDirection || run.Style.Group != before.Style.Group)
-            .Select(static joined => (joined[0].Start, joined[^1].Start + joined[^1].Length, joined[0].Style.TextDirection))).Strict();
+            .Filter(run => run.Style.Direction is not TextDirection.Auto && run.Style.Direction != requested).AsEnumerable()
+            .Segment(static (run, before, _) => run.Start != before.Start + before.Length || run.Style.Direction != before.Style.Direction || run.Style.Group != before.Style.Group)
+            .Select(static joined => (joined[0].Start, joined[^1].Start + joined[^1].Length, joined[0].Style.Direction))).Strict();
         _ends = [.. Enumerable.Range(1, int.Max(0, text.Length - 1))
             .Where(end => IsSeparator(text[end - 1]) && (text[end - 1] is not '\r' || text[end] is not '\n')), text.Length];
         _bases = [.. _ends.Prepend(0).Zip(_ends, (first, end) => Resolved(first, end, isolates, requested, culture))];

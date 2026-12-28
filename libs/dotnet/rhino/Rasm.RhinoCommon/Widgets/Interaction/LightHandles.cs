@@ -87,7 +87,7 @@ public static class LightHandles {
                 Primitives = [new Primitive.Grip(ScalarPoint.Origin) { Marker = Some(marker) }],
                 Tooltip = Some(bound.Name),
                 Style = grip.Style with {
-                    Stroke = Some<WidgetPaint>(new ColorBinding.Set(light.Value.Spec.Color.Light).With(new ColorModifier.Legible(new ThemeKey.Ground(), 3d))),
+                    Stroke = Some<WidgetPaint>(new ColorBinding.Set(light.Value.Spec.Color.Light).With(new ColorModifier.Legible(3d))),
                     PickboxRadius = 9d,
                     OccludedOpacity = 0.9d,
                     Opacity = Some<Scalar>(light.Value.Spec.Enabled ? 1d : 0.62d),

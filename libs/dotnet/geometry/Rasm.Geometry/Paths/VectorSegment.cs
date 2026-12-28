@@ -136,7 +136,7 @@ public closed record VectorSegment(Complex End) {
         => this switch {
             Line or Cubic => [this],
             Quadratic => [Elevated(start)],
-            Arc arc => arc.Centered(start).Match<Seq<VectorSegment>>(Some: held => held.Cubics(End, tolerance), None: () => [new Line(End)]),
+            Arc arc => arc.Centered(start).Match(Some: held => held.Cubics(End, tolerance), None: () => [new Line(End)]),
         };
 
     private Cubic Elevated(Complex start)

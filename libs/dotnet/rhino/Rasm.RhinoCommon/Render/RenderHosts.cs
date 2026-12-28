@@ -46,7 +46,7 @@ public abstract class RenderWindowFrame : HostFrame, IHelp {
     private readonly HostView _view;
 
     private protected RenderWindowFrame(HostView view, RhinoDoc document, Func<object, Fin<Option<Guid>>> session)
-        : base(() => view.Open(new RowScope(view.Identity, Some(document), new CommitMode.Immediate())).Bind(static mounted => mounted.Styled).Map(static mounted => mounted with {
+        : base(() => view.Open(Some(document)).Bind(static mounted => mounted.Styled).Map(static mounted => mounted with {
             Listen = mounted.Listen >> RhinoTheme.Changed.Within(_ => mounted.Reread.OnMainThread),
         })) {
         _view = view;
@@ -104,7 +104,7 @@ public static class RenderHosts {
         => IO.lift(() => views.Filter(static view => view.Presentation.Platforms.IsCurrent).Iter(view => into.Add(new DefinedSection(view, held =>
             SectionModels.Read(held, Provider.RhinoSettings, static settings =>
                     IO.lift(() => Conversions.Required(Optional(settings.ActiveView()).Map(static active => active.Document))))
-                .Bind(document => view.Open(new RowScope(view.Identity, Some(document), new CommitMode.Immediate())))))));
+                .Bind(document => view.Open(Some(document)))))));
 
     private static IO<Unit> Registered<T>(Seq<T> views, Func<T, PlugIn, IO<Unit>> register) where T : RenderWindowView
         => when(!views.IsEmpty, IO.lift(static () => Session.PlugIn).Bind(plugIn => Calls.Each(views.Filter(static row => row.View.Presentation.Platforms.IsCurrent)

@@ -216,6 +216,6 @@ public sealed class WidgetTests(Fixtures fixtures) {
     }
 
     private static unsafe IO<rhino_input_state_flags> InputState(RhinoDoc doc)
-        => IO.lift(() => Native.Value<rhino_input_state_flags>(doc, state => HostNative.rhino_input_state_read(doc.RuntimeSerialNumber, state)));
+        => IO.lift(() => Native.Value<rhino_input_state>(doc, state => HostNative.rhino_input_state_read(doc.RuntimeSerialNumber, state)).Map(static state => state.flags));
 }
 #endif

@@ -43,7 +43,7 @@ public sealed record GradingPrimary(
             linear: static state => {
                 Vector3 stops = state.Self.Exposure.Sum;
                 return state.Self.Corrected(state.Self.Offset.Sum, 0f, new(float.Exp2(stops.X), float.Exp2(stops.Y), float.Exp2(stops.Z)),
-                    0f, Metering.MiddleGray * float.Exp2(state.Self.Pivot), state.Self.Contrast.Product(LowerBound));
+                    0f, Metering.Light(state.Self.Pivot), state.Self.Contrast.Product(LowerBound));
             },
             video: static state => {
                 Vector3 lift = state.Self.Lift.Sum;

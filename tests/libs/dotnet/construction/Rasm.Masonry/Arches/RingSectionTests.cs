@@ -70,10 +70,10 @@ public sealed class RingSectionTests {
             Assert.Equal(count, units.Map(static unit => unit.Element).Distinct().Count);
             Assert.All(units, (unit, stone) => {
                 double angle = double.Pi / count - ((stone is 0 ? 0d : 1d) + (stone == count - 1 ? 0d : 1d)) * joint;
-                Assert.Equal(4, unit.Outline.Vertices.Count);
-                Assert.Equal((outer * outer - 0.25) * angle / 2d, unit.Outline.Area, 1e-9);
+                Assert.Equal(4, unit.Face.Shell.Count);
+                Assert.Equal((outer * outer - 0.25) * angle / 2d, unit.Face.Area, 1e-9);
                 Assert.Equal(stone - count / 2, unit.Address.Place);
-                Assert.True(unit.Outline.Contains(Complex.FromPolarCoordinates((0.5 + outer) / 2d, double.Pi * (1d - (stone + 0.5) / count))));
+                Assert.True(unit.Face.Contains(Complex.FromPolarCoordinates((0.5 + outer) / 2d, double.Pi * (1d - (stone + 0.5) / count))));
             });
         }, iter: 64);
 
@@ -81,10 +81,10 @@ public sealed class RingSectionTests {
     public void ABrickAcrossTheBackOfARingKeepsTheClayOutsideOneWallJoint() {
         RingSection section = new(ArchShape.First(ArchType.Semicircular), new ArchRing(0.1, 0.2));
         const double Reach = 0.5 + 0.1 + 0.01;
-        ArcPolygon cut = Assert.Single(ArcPolygon.Rectangle(0d, 0d, 1d, 1d).Less(section.Opening(0.01), 1e-7));
+        ArcPolygon cut = Assert.Single(ArcPolygon.Rectangle(0d, 0d, 1d, 1d).Difference(section.Opening(0.01), 1e-7));
         Assert.Equal(1d - double.Pi * Reach * Reach / 4d, cut.Area, 1e-9);
-        ArcVertex sawn = Assert.Single(cut.Vertices, static corner => corner.IsCut);
-        Expect.Close(new Complex(0d, Reach), sawn.Place, 1e-9);
+        ArcVertex sawn = Assert.Single(cut.Shell, static corner => corner.IsCut);
+        Expect.Close(new Complex(0d, Reach), sawn.Position, 1e-9);
         Assert.Equal(-double.Tan(double.Pi / 8d), sawn.Bulge, 1e-9);
     }
 
@@ -102,7 +102,7 @@ public sealed class RingSectionTests {
                 int joints = (stone is 0 ? 0 : 1) + (stone == row.Count - 1 ? 0 : 1);
                 double angle = double.Pi / row.Count - joints * Joint / (2d * row.Radius);
                 double outer = row.Radius + Thick;
-                Assert.Equal(rough ? row.Radius * Thick * double.Sin(angle) : (outer * outer - row.Radius * row.Radius) * angle / 2d, unit.Outline.Area, 1e-6);
+                Assert.Equal(rough ? row.Radius * Thick * double.Sin(angle) : (outer * outer - row.Radius * row.Radius) * angle / 2d, unit.Face.Area, 1e-6);
                 Assert.Equal((row.Ring - 1) * 0.05, unit.Kind.Projection, 1e-12);
             });
         });

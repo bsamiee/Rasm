@@ -7,7 +7,7 @@ internal static class ViewComparison {
         => ReferenceEquals(prior, next) || (ReferenceEquals(prior.Behavior, next.Behavior) && prior.Spoken == next.Spoken
             && (prior, next) switch {
                 (View.Component, View.Component) => false,
-                (View.Text a, View.Text b) => a.Spans.Count == b.Spans.Count && a.Spans.Zip(b.Spans).ForAll(static pair => SameReference(pair.First.Part, pair.Second.Part)),
+                (View.Text a, View.Text b) => a.Spans.Count == b.Spans.Count && a.Spans.Zip(b.Spans).ForAll(static pair => SameReference(pair.First.Interaction, pair.Second.Interaction)),
                 (View.List a, View.List b) => ReferenceEquals(a.Element, b.Element) && SameReference(a.Estimate, b.Estimate) && SameReference(a.ExactExtent, b.ExactExtent),
                 (View.Overflowing a, View.Overflowing b) => ReferenceEquals(a.Rest, b.Rest),
                 (View.Opening a, View.Opening b) => ReferenceEquals(a.Opened, b.Opened) && SameReference(a.Dismissed, b.Dismissed) && SameReference(a.Matching, b.Matching),
@@ -37,7 +37,7 @@ internal static class ViewComparison {
                     && a.Views.Count == b.Views.Count && ReferenceEquals(a.Rest, b.Rest),
                 (View.Opening a, View.Opening b) => a.Trigger == b.Trigger && a.Tier == b.Tier && a.Side == b.Side && a.Gap == b.Gap && a.Flips == b.Flips,
                 (View.Plotted a, View.Plotted b) => a.Plane == b.Plane && a.Guides == b.Guides && a.Views.Count == b.Views.Count
-                    && a.Views.Zip(b.Views).ForAll(static pair => pair.First.At == pair.Second.At && pair.First.Span == pair.Second.Span && pair.First.Align == pair.Second.Align),
+                    && a.Views.Zip(b.Views).ForAll(static pair => pair.First.At == pair.Second.At && pair.First.Covers == pair.Second.Covers && pair.First.Span == pair.Second.Span && pair.First.Align == pair.Second.Align),
                 _ => false,
             });
 

@@ -3,9 +3,9 @@ using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance.Buffers;
 using Rasm.Editing.Values;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Plotting;
 using SkiaSharp;
 
 namespace Rasm.Skia.Rendering;
@@ -138,7 +138,8 @@ internal static class Marks {
         => points.At.Map((at, index) => new Sprite(frame.Point(at), Degrees: 0f, points.Diameter(index, pen.Stroke, pen.Icon),
             from values in points.Values
             from value in values.At(index)
-            select values.Reach.Fraction(value),
+            from range in values.Extent.Range
+            select ((Axis)range).Fraction(value),
             points.OpacityAt(index)));
 
     private static Option<SKPicture> Sprites(PaintPass pass, LayoutNode layout, MarkKey geometry, SKColorF color, Option<Marker> marker, Seq<Sprite> placed) {

@@ -1,8 +1,11 @@
 using System.Collections.Specialized;
 using System.Globalization;
+using System.Text.Json;
 using System.Text.Json.Nodes;
+using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Content;
+using Rasm.RhinoCommon.Render.Materials;
 using Rasm.Storage.Digests;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -14,7 +17,7 @@ namespace Rasm.Grasshopper.Solutions;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record BakedContent(Guid Shape, Guid Dress, Guid Stored, ObjectMode Mode) {
+internal sealed record BakedContent(Guid Shape, Guid Dress, Guid Sheet, Guid Stored, ObjectMode Mode) {
 
     // --- [OBJECTS]
 
@@ -76,6 +79,9 @@ internal sealed record BakedContent(Guid Shape, Guid Dress, Guid Stored, ObjectM
         => ContentKeys.Of(nameof(RenderContent), hash => hash.Rows(Contents.Tree(content), static (tree, part) => tree.Id(part.TypeId).Text(part.ChildSlotName ?? "")
             .Rows(toSeq(part.Fields.Cast<Field>().Select(static field => (field.Name, Value: Stated(field.ValueAsObject()))).OrderBy(static row => row.Name, StringComparer.Ordinal)).Strict(),
                 static (held, row) => held.Text(row.Name).Text(row.Value)))).Id;
+
+    internal static Guid Of(MaterialPlacement placement)
+        => ContentKeys.Of(placement.GetType().Name, JsonSerializer.SerializeToUtf8Bytes(placement, placement.GetType(), DictionaryCodec.Options)).Id;
 
     private static string Stated(object? value)
         => value switch {

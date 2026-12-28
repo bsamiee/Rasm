@@ -1,4 +1,6 @@
+using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Objects;
+using Rasm.RhinoCommon.Documents.Tables;
 using Rhino.DocObjects;
 using Xunit;
 
@@ -27,4 +29,29 @@ public sealed class ObjectTargetTests {
         Assert.Equal<Guid>(expected.Order(), edited.Order());
         Assert.Equal<Guid>(expected.Order(), hidden.Order());
     }
+
+    [Fact]
+    public async Task FormerMembersOfADeletedOrEditedBlockAreFoundOnlyAmongDeletedObjects()
+        => await RhinoHost.RunAsync(RhinoHost.Headless(static doc => {
+            Guid Member(Guid definition) => Assert.Single(Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.FindId(definition)).GetObjects()).Id;
+            return from first in use(static () => new Point(new Point3d(2, 3, 5)))
+                   from second in use(static () => new Point(new Point3d(7, 11, 13)))
+                   let standing = doc.Objects.AddPoint(Point3d.Origin)
+                   from edited in Definitions.Add(doc, new DefinitionMetadata("Edited"), Point3d.Origin, [new GeometryPair(first, None)])
+                   from deleted in Definitions.Add(doc, new DefinitionMetadata("Deleted"), Point3d.Origin, [new GeometryPair(first, None)])
+                   let former = Seq(Member(edited), Member(deleted)).Strict()
+                   from reshaped in Definitions.ModifyGeometry(doc, edited, [new GeometryPair(second, None)])
+                   from removed in Definitions.Remove(doc, deleted, Prune.Delete)
+                   from every in ObjectTarget.All.Every(ObjectType.Point).IdList(doc)
+                   from inside in new ObjectTarget.All(new ObjectEnumeratorSettings { NormalObjects = false, LockedObjects = false, IdefObjects = true }).Count(doc)
+                   from kept in new ObjectTarget.All(new ObjectEnumeratorSettings {
+                       NormalObjects = false, LockedObjects = false, IdefObjects = true, DeletedObjects = true,
+                   }).IdList(doc)
+                   from compared in IO.lift(() => {
+                       Assert.Equal<Guid>(Seq(standing, Member(edited)).Order(), every.Order());
+                       Assert.Equal(1, inside);
+                       Assert.Empty(former.Except(kept));
+                   })
+                   select unit;
+        }));
 }

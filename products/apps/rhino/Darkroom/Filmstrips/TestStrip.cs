@@ -21,7 +21,7 @@ internal closed record StripContent {
     internal sealed record Strengths(StripSource.Strengths Source) : StripContent;
     internal sealed record Views : StripContent;
     internal sealed record Levels : StripContent;
-    internal sealed record Night : StripContent;
+    internal sealed record Run : StripContent;
 }
 
 internal closed record StripSource {
@@ -55,7 +55,7 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0,
     internal static IO<Unit> Open(Workspace workspace, StripSource source, Option<Guid> look = default)
         => Workspace.Write(workspace.Document, view => {
             Workspace live = workspace with { View = view };
-            return (live.Walled ? live.ShutWall() : live).Tooled(Some<PictureTool>(new PictureTool.Strip(new TestStrip(source).AtLook(live, look)))).View;
+            return (live.ShowsSheet ? live.CloseSheet() : live).Tooled(Some<PictureTool>(new PictureTool.Strip(new TestStrip(source).AtLook(live, look)))).View;
         });
 
     private TestStrip AtLook(Workspace workspace, Option<Guid> look)
@@ -77,7 +77,7 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0,
             StripSource.LookSettings selected => workspace.Looks.FindStack(selected.Look).Map(look => SettingsBands(workspace, look, format)).IfNone([]),
             StripSource.Family family => new TestBand(new Key.Named(nameof(EffectChain)), Wording.Write(format.Culture, "Strip.AsItIs"), Current: true, Some(workspace.Stack), static _ => unitIO)
                 .Cons(EffectGallery.Available(workspace.Stack).Filter(kind => kind.Family == family.Kind).Map(kind =>
-                    EffectGallery.Tried(workspace.Stack, kind).ToOption().Map(trial =>
+                    workspace.Stack.TryInsert(kind.First).ToOption().Map(trial =>
                         new TestBand(new Key.Named(kind.Key), kind.Name, Current: false, Some(trial.Stack), state => state.Apply(trial.Edit)))).Somes()),
             StripSource.Strengths strengths => workspace.Stack.Find(strengths.Effect)
                 .Bind(effect => Strength(effect, strengths.Setting).Bind(property => Around(workspace.Stack, effect, property, format)))

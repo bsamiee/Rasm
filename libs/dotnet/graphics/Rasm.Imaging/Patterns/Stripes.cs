@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
@@ -15,15 +14,11 @@ namespace Rasm.Imaging.Patterns;
 public sealed record Stripes(
     WaveProfile Profile,
     FieldPlacement Placement,
-    ShortSideLength Wavelength,
+    [property: Usual(0.02d, 0.5d)] ShortSideLength Wavelength,
     [property: Description("Angle folding the stripes into chevrons about the vertical axis of their placement")] Angle Bend,
     [property: Description("Start of the first wave in turns")] float Phase,
     [property: Description("Waves passing per second")] float Speed,
-    ColorRamp Colors) : IEffect<Stripes>, IDomains<Stripes> {
-    public static Seq<DomainRule<Stripes>> Domains { get; } = [
-        DomainRule.Of(static (Stripes state) => state.Wavelength, static _ => Scale.Free with { Usual = Some((0.02d, 0.5d)) }),
-    ];
-
+    ColorRamp Colors) : IEffect<Stripes> {
     public static Stripes Default { get; } = new(WaveProfile.Sine, FieldPlacement.Default, ShortSideLength.Create(float.Tau / 20f), Angle.Zero, 0f, 0f,
         Ramps.Threshold(new Unicolour(ColourSpace.Rgb, 1d, 1d, 1d, 0.4d), Fraction.MinValue, Fraction.MaxValue));
 

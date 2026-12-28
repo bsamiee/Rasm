@@ -19,19 +19,15 @@ public sealed class ConduitTests(Fixtures fixtures) {
         Atom<Seq<Guid>> drawn = Atom(Seq<Guid>());
         await RhinoHost.RunAsync(RhinoHost.Native(
             from view in RhinoHost.View(doc, nameof(ConduitTests), DefinedViewportProjection.Top, new Size(240, 180))
-            let bound = new ConduitBinding(doc, new ViewportTarget.Serial(view.RuntimeSerialNumber))
+            let conduit = new ViewConduit(doc) { Views = [new ViewportTarget.Serial(view.RuntimeSerialNumber)] }
             from placed in IO.lift(() => (Selected: doc.Objects.AddPoint(new Point3d(-2, 0, 0)), Unselected: doc.Objects.AddPoint(new Point3d(2, 0, 0))))
             from framed in IO.lift(() => {
                 Assert.True(doc.Objects.Select(placed.Selected));
                 Assert.True(view.ActiveViewport.ZoomBoundingBox(new BoundingBox(new Point3d(-4, -3, -1), new Point3d(4, 3, 1))));
             })
-            from culled in new ViewConduit {
-                Binding = bound,
-                ObjectCulling = [static args => args.CullObject = true],
-                Scope = new ObjectScope { Selection = SelectionFilter.Unselected },
-            }.Enable(new Redraw.Silent())
-            from recorded in new ViewConduit { Binding = bound, PostDrawObject = [args => drawn.Swap(held => held.Add(args.RhinoObject.Id))] }
+            from culled in (conduit with { ObjectCulling = [static args => args.CullObject = true], Scope = new ObjectScope { Selection = SelectionFilter.Unselected } })
                 .Enable(new Redraw.Silent())
+            from recorded in (conduit with { PostDrawObject = [args => drawn.Swap(held => held.Add(args.RhinoObject.Id))] }).Enable(new Redraw.Silent())
             from observed in IO.lift(() => {
                 using Bitmap image = view.CaptureToBitmap(view.ActiveViewport.Size, grid: false, worldAxes: false, cplaneAxes: false);
                 Assert.Contains(placed.Selected, drawn.Value);

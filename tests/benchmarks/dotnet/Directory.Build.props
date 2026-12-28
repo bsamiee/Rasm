@@ -7,20 +7,10 @@
         <DebugType>portable</DebugType>
     </PropertyGroup>
 
-    <Choose>
-        <When Condition="$([System.IO.Path]::GetFileName($([System.IO.Path]::GetDirectoryName('$(MSBuildProjectDirectory)'))).Equals('.bdn'))">
-            <PropertyGroup Label="BenchmarkDotNet Generated Project">
-                <UseCurrentRuntimeIdentifier>true</UseCurrentRuntimeIdentifier>
-                <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
-                <RestoreLockedMode>false</RestoreLockedMode>
-                <CheckForOverflowUnderflow>false</CheckForOverflowUnderflow>
-            </PropertyGroup>
-        </When>
-        <Otherwise>
-            <ItemGroup Label="Testing">
-                <PackageReference Include="BenchmarkDotNet;BenchmarkDotNet.Annotations" />
-                <ProjectReference Include="$(RepositoryRoot)tests/support/dotnet/Rasm.Benchmarking/Rasm.Benchmarking.csproj" />
-            </ItemGroup>
-        </Otherwise>
-    </Choose>
+    <PropertyGroup Label="BenchmarkDotNet Generated Project" Condition="$([System.IO.Path]::GetFileName($([System.IO.Path]::GetDirectoryName('$(MSBuildProjectDirectory)'))).Equals('.bdn'))">
+        <UseCurrentRuntimeIdentifier>true</UseCurrentRuntimeIdentifier>
+        <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
+        <RestoreLockedMode>false</RestoreLockedMode>
+        <CheckForOverflowUnderflow>false</CheckForOverflowUnderflow>
+    </PropertyGroup>
 </Project>

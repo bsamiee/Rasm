@@ -7,7 +7,6 @@ using System.Text.Json.Serialization.Metadata;
 using System.Text.Json;
 using System.Threading.Channels;
 using Rasm.RhinoCommon.Host;
-using Rasm.Sqlite;
 using Rasm.Storage.Files;
 using Rasm.Storage.Records;
 using Rasm.Storage.Serialization;
@@ -115,7 +114,7 @@ internal sealed class Desktop : IDisposable {
 
     // --- [RUNS]
 
-    public async Task<string> RenderAsync(string mode, string? job, CancellationToken cancellation) {
+    public async Task<string> RenderAsync(string mode, bool replay, CancellationToken cancellation) {
         string contents = Path.Combine(s_application, "Contents");
         ProcessStartInfo plist = StartInfo("/usr/bin/plutil", ["-convert", "json", "-o", "-", Path.Combine(contents, "Info.plist")], Root);
         JsonElement bundle = JsonElement.Parse(await CheckedAsync(plist, cancellation).ConfigureAwait(false));
@@ -143,7 +142,9 @@ internal sealed class Desktop : IDisposable {
         start.Environment["DARKROOM_TEST_FIRST_SHELL"] = first;
         start.Environment["DARKROOM_TEST_SECOND_SHELL"] = second;
         start.Environment["DARKROOM_TEST_DEFERRED"] = held;
-        Optional(job).Iter(path => start.Environment["DARKROOM_RENDER_JOB"] = path);
+        string queue = Path.Combine(Root, replay ? Scene.ReplayFolder : Scene.QueueFolder);
+        if (replay)
+            start.Environment["DARKROOM_RENDER_QUEUE"] = queue;
 
         using Process host = Process.Start(start) ?? throw new InvalidOperationException("Rhino did not start.");
         Task<string> stdout = host.StandardOutput.ReadToEndAsync(CancellationToken.None);
@@ -154,23 +155,20 @@ internal sealed class Desktop : IDisposable {
             _ = await ObserveAsync(() => CommandReceipt(report), host, cancellation).ConfigureAwait(false);
             string[] receipt = await File.ReadAllLinesAsync(hostReceipt, cancellation).ConfigureAwait(false);
             Assert.Equal(host.Id, int.Parse(receipt[0], CultureInfo.InvariantCulture));
-            string store = receipt[1];
-            Assert.True(Scene.DirectoryUnder(support, store), $"Queue store escaped the scratch profile at {store}");
-            Assert.Equal(Scene.QueueStore, Path.GetFileName(store));
+            Assert.True(Scene.DirectoryUnder(support, receipt[1]), $"Darkroom's settings escaped the scratch profile at {receipt[1]}");
 
             string timing = await ObserveAsync(() => {
                 _ = CommandReceipt(report);
-                return new SqliteAddress(FilePath.From(store).ToOption())
+                return new FolderAddress(FolderPath.From(queue).ThrowIfFail())
                     .Use(IO.lift(TimeProvider.System.GetCurrentInstant),
-                        static queue => queue.Run(Work.Inspect("renders", s_record, s_record, new WorkFilter(Status: Some(WorkStatus.Completed)))))
+                        static store => store.Run(Work.Inspect("renders", s_record, s_record, new WorkFilter(Status: Some(WorkStatus.Completed)))))
                     .RunSafe()
                     .ToOption()
                     .Bind(static items => items.Head)
                     .Bind(static item => item.Checkpoint)
                     .Match<string?>(
                         Some: static progress => {
-                            JsonElement take = Assert.Single(progress.GetProperty("Batch").GetProperty("Takes").EnumerateArray());
-                            JsonElement[] receipts = [.. take.GetProperty("Receipts").EnumerateArray()];
+                            JsonElement[] receipts = [.. progress.GetProperty("Progress").GetProperty("Receipts").EnumerateArray()];
                             Assert.Equal(Scene.FrameCount, receipts.Length);
                             Assert.Equal(Scene.FrameCount - 1, receipts[^1].GetProperty("Number").GetInt32());
                             return $"[{string.Join(',', receipts.Select(static receipt => receipt.GetProperty("Timing").GetRawText()))}]";
@@ -181,7 +179,7 @@ internal sealed class Desktop : IDisposable {
             Assert.Equal(Scene.FrameCount, sessions.Length);
             Assert.Equal(sessions.Length, sessions.Distinct().Count());
             Assert.DoesNotContain(Guid.Empty, sessions);
-            await (job is null ? File.WriteAllTextAsync(Path.Combine(Root, $"{mode}.quit"), contents: "quit", cancellation) : Task.CompletedTask).ConfigureAwait(false);
+            await (!replay ? File.WriteAllTextAsync(Path.Combine(Root, $"{mode}.quit"), contents: "quit", cancellation) : Task.CompletedTask).ConfigureAwait(false);
             _ = await ObserveAsync(() => {
                 string? command = CommandReceipt(report);
                 return host.HasExited ? command : null;
@@ -193,20 +191,17 @@ internal sealed class Desktop : IDisposable {
             Assert.Empty(conflicts);
             Assert.False(Directory.Exists(Path.Combine(home, "McNeel")), $"Rhino used a relative application data path in {home}");
             string render = Scene.ProfileRequested
-                ? ProfileReceipts(mode, await stdout.WaitAsync(cancellation).ConfigureAwait(false), sessions, job is null)
+                ? ProfileReceipts(mode, await stdout.WaitAsync(cancellation).ConfigureAwait(false), sessions, !replay)
                 : $"{mode} frame durations {timing}";
             string run = $"{string.Join(Environment.NewLine, receipt.Skip(2))}\n{mode} saved render sessions {string.Join(", ", sessions)}\n{render}";
-            return job is not null
+            return replay
                 ? run
                 : $"{run}\n{mode} viewport display technology {await File.ReadAllTextAsync(Path.Combine(Root, mode + ".viewport"), cancellation).ConfigureAwait(false)}";
         } catch (Exception error) {
             await StopAsync(host).ConfigureAwait(false);
             string? outText = stdout.IsCompletedSuccessfully ? await stdout.ConfigureAwait(false) : null;
             string? errText = stderr.IsCompletedSuccessfully ? await stderr.ConfigureAwait(false) : null;
-            string? queue = Diagnostic(hostReceipt)?.Split('\n') is [_, var path, ..] && Scene.DirectoryUnder(support, path)
-                ? $"Queue store {path} exists: {File.Exists(path)}"
-                : null;
-            throw new InvalidOperationException($"{mode} Rhino run failed.\n{error.Message}\n{Diagnostic(report)}\n{queue}\n{outText}\n{errText}", error);
+            throw new InvalidOperationException($"{mode} Rhino run failed.\n{error.Message}\n{Diagnostic(report)}\nQueue folder {queue} exists: {Directory.Exists(queue)}\n{outText}\n{errText}", error);
         }
     }
 
@@ -326,7 +321,7 @@ internal sealed class Desktop : IDisposable {
             executable, .. arguments,
         ], home);
         toSeq(start.Environment.Keys.Where(static name => name switch {
-            RhinoProfile.SourceVariable or "DARKROOM_RENDER_JOB" or "DARKROOM_RENDER_PARENT" or "DOTNET_CLI_HOME"
+            RhinoProfile.SourceVariable or "DARKROOM_RENDER_QUEUE" or "DOTNET_CLI_HOME"
                 or "NUGET_HTTP_CACHE_PATH" or "NUGET_PACKAGES" or "NUGET_PLUGINS_CACHE_PATH" or "NUGET_SCRATCH" => true,
             Scene.CyclesProfiling => !Scene.ProfileRequested,
             _ => name.StartsWith("XDG_", StringComparison.Ordinal) && name.EndsWith("_HOME", StringComparison.Ordinal),

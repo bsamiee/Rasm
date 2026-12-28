@@ -35,7 +35,7 @@ public sealed partial class ControlKind {
     public static readonly ControlKind Radial = new(s_offered);
     public static readonly ControlKind Wheel = new(s_color);
     public static readonly ControlKind Swatches = new(s_color);
-    public static readonly ControlKind Text = new(static shape => CalendarField(shape) || Measured(shape) || s_text(shape));
+    public static readonly ControlKind Text = new(static shape => CalendarField(shape) || s_offered(shape));
     public static readonly ControlKind Paragraph = new(s_text);
     public static readonly ControlKind Search = new(s_text);
     public static readonly ControlKind Secret = new(s_text);

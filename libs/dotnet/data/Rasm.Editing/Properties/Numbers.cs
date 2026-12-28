@@ -1,5 +1,4 @@
 using System.Runtime.CompilerServices;
-using Rasm.Editing.Quantities;
 
 namespace Rasm.Editing.Properties;
 
@@ -26,30 +25,12 @@ public sealed record Numbers<T>(Func<T, Seq<double>> Read, Func<T, Seq<double>, 
 
     // --- [EDITS]
 
-    public Fin<T> Parsed(T value, Scale scale, QuantityFormat format, string text)
-        => Scanned(scale, format, Read(value), text).Bind(held => held.Limits.Choose(static item => item.Stop.Refusal).Head.Match(
-            Some: static error => error,
-            None: () => Rebuilt(value, held.Limits, held.Exact)));
-
-    public Fin<T> Rebuilt(T value, Seq<(double Number, Limit Stop)> limits, Option<T> exact)
-        => exact.Filter(_ => limits.ForAll(static item => item.Number.Equals(item.Stop.At))).Match(
-            Some: static literal => literal,
-            None: () => Written(value, limits.Map(static item => item.Stop.At)));
-
     public Fin<T> Linked(T before, T after) {
         Seq<double> was = Read(before);
         return was.Zip(Read(after))
             .Find(static pair => pair.First != pair.Second)
             .Bind(static pair => pair.First is not 0d && double.IsFinite(pair.Second / pair.First) ? Some(pair.Second / pair.First) : None)
             .Match(Some: ratio => Written(after, was.Map(held => held * ratio)), None: () => after);
-    }
-
-    public Fin<(Seq<(double Number, Limit Stop)> Limits, Option<T> Exact)> Scanned(Scale scale, QuantityFormat format, Seq<double> basis, string text) {
-        Seq<(double, Limit)> Limits(Seq<double> values) => values.Map(number => (number, scale.Nearest(number))).Strict();
-        string input = QuantityFormat.DecimalDigits(text);
-        return Domain<T>.Literal(scale.Notation, format.Culture, input)
-            .Map(exact => exact.Map(value => (Limits(Read(value)), Some(value))))
-            .IfNone(() => format.Read(scale, basis, input, expand: typeof(T) == typeof(Seq<double>)).Map(values => (Limits(values), Option<T>.None)));
     }
 
     // --- [SHAPES]

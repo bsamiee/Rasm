@@ -1,8 +1,10 @@
 using System.Collections.Generic;
+using System.IO.Hashing;
 using System.Text.Json;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
+using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 
 namespace Rasm.Imaging.Effects;
@@ -50,6 +52,11 @@ public sealed record EffectChain {
                 Unread.Map((entry, index) => (Entry: entry, Before: entry.At - index))
                     .TakeWhile(held => held.Before < end.Count).Map(static held => held.Entry).Strict()));
 
+    public EffectChain Supplied(Seq<PlaneRole> guides) {
+        FrozenSet<PlaneRole> held = guides.ToFrozenSet();
+        return new(Effects.Map(effect => effect.Needs.Guides.ForAll(held.Contains) ? effect : effect with { On = false }), Unread);
+    }
+
     public Fin<EffectChain> Applied(params Seq<EffectEdit> edits)
         => Apply(edits).Map(static stack => new EffectChain(toSeq(stack.Effects), stack.Unread));
 
@@ -69,6 +76,9 @@ public sealed record EffectChain {
                select ordered;
     }
 
+    public Fin<(EffectEdit.Insert Edit, EffectChain Stack)> TryInsert(Effect effect)
+        => TryInsert(effect, Enumerable.InfiniteSequence(0, 1).Select(at => at is 0 ? effect.Id : new Guid(XxHash128.Hash(effect.Id.ToByteArray(), at), bigEndian: true)));
+
     public Fin<(EffectEdit.Insert Edit, EffectChain Stack)> TryInsert(Effect effect, IEnumerable<Guid> candidates) {
         FrozenSet<Guid> occupied = (Effects.Map(static held => held.Id) + Unread.Map(static held => held.Id)).ToFrozenSet();
         return from id in toSeq(candidates).Find(candidate => candidate != Guid.Empty && !occupied.Contains(candidate))
@@ -77,6 +87,13 @@ public sealed record EffectChain {
                from applied in Applied(edit)
                select (edit, applied);
     }
+
+    public static Property<EffectChain, T> Setting<T>(Property<Effect, T> setting, Effect first, Func<Effect, bool> matches) where T : notnull
+        => setting.Under<EffectChain>(
+            chain => chain.Effects.Find(matches) || Some(first),
+            (chain, next) => chain.Effects.Find(matches).Match(
+                Some: held => chain.Applied(new EffectEdit.Replace(next with { Id = held.Id })),
+                None: () => chain.TryInsert(next).Map(static inserted => inserted.Stack)));
 
     private Fin<(ImmutableList<Effect> Effects, Seq<StoredEffect> Unread)> Apply(Seq<EffectEdit> edits)
         => edits.FoldM((Effects: Effects.ToImmutableList(), Unread), Apply).As();
@@ -160,11 +177,14 @@ public sealed record EffectChain {
             from assets in files.Read(Needs with {
                 Images = Needs.Images.Filter(path => !context.Images.ContainsKey(path)),
                 Luts = Needs.Luts.Filter(path => !context.Luts.ContainsKey(path)),
+                Clips = Needs.Clips.Filter(path => !context.Clips.ContainsKey(path)),
             })
             select context with {
                 Images = context.Images.Union(assets.Images),
                 Luts = context.Luts.Union(assets.Luts),
+                Clips = context.Clips.Union(assets.Clips),
                 SourceColor = Some(context.SourceColor.IfNone((input, context.Encoding))),
+                Shot = Some(context.Shot.IfNone(() => new Shot(Clip.PicturesPerSecond, static _ => UInt128.Zero, _ => (input, context)))),
             })
             .Bind(start => IO.lift(EffectGraph.Stepped(new EffectGraph(start, [], input, start) { Chain = Effects }, Effects)));
 
@@ -244,7 +264,7 @@ file sealed record EffectOrder : Difference<EffectChain> {
     public override (Option<string> From, Option<string> To) Values(QuantityFormat format) {
         return (Listed(_before), Listed(_after));
 
-        string Listed(Seq<EffectPair> pairs) => format.Culture.TextInfo.Listed(pairs.Map(static pair => pair.After.Kind.Name));
+        string Listed(Seq<EffectPair> pairs) => format.Listed(pairs.Map(static pair => pair.After.Kind.Name));
     }
 
     public override Option<double> Share(EffectChain state)

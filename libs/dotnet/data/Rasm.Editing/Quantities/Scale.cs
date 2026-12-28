@@ -28,6 +28,8 @@ public sealed record Scale(Notation Notation) {
     public static Scale Length { get; } = new(new Notation.Spatial());
     public static Scale Angle { get; } = new Scale(new Notation.Angle()).Stepped(1d);
 
+    private static readonly Seq<Scale> s_presets = [Free, Count, Percent, Length, Angle];
+
     private Notation BaseNotation { get; init; } = Notation;
     private Option<double> CustomOrigin { get; init; }
     private double Rescaling { get; init; } = 1d;
@@ -59,6 +61,13 @@ public sealed record Scale(Notation Notation) {
     }
 
     public ScaleCurve Curve { get; init; } = new ScaleCurve.Linear();
+
+    public static Scale Of(Notation notation)
+        => s_presets.Find(preset => preset.Notation == notation with { Stored = None }).Map(preset => notation.Stored.IsNone ? preset
+            : new Scale(notation).Within(notation.Kept(preset.Low), notation.Kept(preset.High)) with { Step = notation.Kept(preset.Step) })
+            .IfNone(() => new Scale(notation));
+
+    public static Scale Storing(UnitKey unit) => Of(Notation.Storing(unit));
 
     public static Scale Of<TUnit>(TUnit unit, double step = 0d) where TUnit : struct, Enum
         => new Scale(Notation.Of(unit)).Stepped(step);
@@ -182,7 +191,7 @@ public sealed record Scale(Notation Notation) {
 
     private double Reached(double value, double direction) {
         double at = Curve.Warped(value);
-        double span = Curve.Warped(value + (Grid.IsSome ? Magnitude(value) : Grain(value)) * (Gear.Coarse.Factor / Gear.Fine.Factor)) - at;
+        double span = Curve.Warped(value + (Grid.IsSome ? Magnitude(value) : Grain(value)) * (StepSize.Coarse.Factor / StepSize.Fine.Factor)) - at;
         double end = Curve.Unwarped(at + direction * span);
         return double.Clamp(double.IsFinite(end) ? end : value, double.Max(double.MinValue, Stated.Low), double.Min(double.MaxValue, Stated.High));
     }
@@ -192,7 +201,7 @@ public sealed record Scale(Notation Notation) {
     private double Grain(double value) => Pitch.IfNone(() => Endless ? Magnitude(value) : 0d);
 
     private static double Magnitude(double value)
-        => double.Abs(value) is > 0d and < double.PositiveInfinity and var size ? double.Pow(10d, double.Floor(double.Log10(size)) - 1d) : Gear.Fine.Factor;
+        => double.Abs(value) is > 0d and < double.PositiveInfinity and var size ? double.Pow(10d, double.Floor(double.Log10(size)) - 1d) : StepSize.Fine.Factor;
 
     // --- [LANDMARKS]
 
@@ -215,22 +224,22 @@ public sealed record Scale(Notation Notation) {
             .Map(value => centered ? Bounded(value) : Caught(Settled(value, grain)))).IfNone([]);
     }
 
-    public double Moved(double value, double share, Gear gear) {
-        double grid = Endless && Grasped.IsSome ? Grain(Ends) * Gear.Fine.Factor : Grain(value);
+    public double Moved(double value, double share, StepSize size) {
+        double grid = Endless && Grasped.IsSome ? Grain(Ends) * StepSize.Fine.Factor : Grain(value);
         return double.IsFinite(value)
             ? Projected(Ends).Filter(static axis => axis.Span is not 0d)
-                .Map(axis => Caught(Settled(Curve.Unwarped(Curve.Warped(value) + share * gear.Factor * axis.Span), grid * gear.Factor)))
+                .Map(axis => Caught(Settled(Curve.Unwarped(Curve.Warped(value) + share * size.Factor * axis.Span), grid * size.Factor)))
                 .IfNone(value)
             : value;
     }
 
-    public double Nudged(double value, int steps, Gear gear)
+    public double Nudged(double value, int steps, StepSize size)
         => !double.IsFinite(value)
             ? value
             : (steps, Grain(value)) switch {
                 (0, _) => value,
-                (_, > 0d and var grain) when double.IsFinite(Coordinate(value)) => Settled(value, grain * double.Min(1d, gear.Factor), steps * double.Max(1d, gear.Factor)),
-                _ => Moved(value, steps * Percent.Step, gear),
+                (_, > 0d and var grain) when double.IsFinite(Coordinate(value)) => Settled(value, grain * double.Min(1d, size.Factor), steps * double.Max(1d, size.Factor)),
+                _ => Moved(value, steps * Percent.Step, size),
             };
 
     public bool HasStep => Pitch.IsSome || Endless;
@@ -250,8 +259,8 @@ public sealed record Scale(Notation Notation) {
     public double AtShare(double share)
         => Projected(Ends).Map(axis => Unprojected(axis, share)).IfNone(double.NaN);
 
-    public double Positioned(double share, Gear gear)
-        => Projected(Ends).Map(axis => Settled(Unprojected(axis, share), Grain(Ends) * (Endless ? Gear.Fine.Factor : 1d) * gear.Factor)).IfNone(double.NaN);
+    public double Positioned(double share, StepSize size)
+        => Projected(Ends).Map(axis => Settled(Unprojected(axis, share), Grain(Ends) * (Endless ? StepSize.Fine.Factor : 1d) * size.Factor)).IfNone(double.NaN);
 
     private Option<(double Start, double End, double Span)> Projected((double Low, double High) range) {
         (double start, double end) = (Curve.Warped(range.Low), Curve.Warped(range.High));
@@ -286,41 +295,11 @@ public sealed record Scale(Notation Notation) {
     }
 }
 
-public closed record ScaleCurve {
-    public sealed record Linear : ScaleCurve;
-
-    public sealed record Log(double Base = 10d) : ScaleCurve;
-
-    public sealed record SymmetricLog(double Threshold) : ScaleCurve;
-
-    public sealed record Power(double Exponent) : ScaleCurve;
-
-    public sealed record Periodic(double Period) : ScaleCurve;
-
-    public double Warped(double value)
-        => this switch {
-            Linear or Periodic => value,
-            Log { Base: > 0d and not 1d and < double.PositiveInfinity and var radix } => double.Log(value, radix),
-            SymmetricLog { Threshold: > 0d and < double.PositiveInfinity and var threshold } => double.CopySign(SpecialFunctions.Log1p(double.Abs(value) / threshold), value),
-            Power { Exponent: > 0d and < double.PositiveInfinity and var exponent } => double.CopySign(double.Pow(double.Abs(value), exponent), value),
-            Log or SymmetricLog or Power => double.NaN,
-        };
-
-    public double Unwarped(double warped)
-        => this switch {
-            Linear or Periodic => warped,
-            Log { Base: > 0d and not 1d and < double.PositiveInfinity and var radix } => double.Pow(radix, warped),
-            SymmetricLog { Threshold: > 0d and < double.PositiveInfinity and var threshold } => double.CopySign(threshold * SpecialFunctions.Expm1(double.Abs(warped)), warped),
-            Power { Exponent: > 0d and < double.PositiveInfinity and var exponent } => double.CopySign(double.Pow(double.Abs(warped), 1d / exponent), warped),
-            Log or SymmetricLog or Power => double.NaN,
-        };
-}
-
 [SmartEnum]
-public sealed partial class Gear {
-    public static readonly Gear Fine = new(factor: 0.1);
-    public static readonly Gear Normal = new(factor: 1d);
-    public static readonly Gear Coarse = new(factor: 10d);
+public sealed partial class StepSize {
+    public static readonly StepSize Fine = new(factor: 0.1);
+    public static readonly StepSize Normal = new(factor: 1d);
+    public static readonly StepSize Coarse = new(factor: 10d);
 
     public double Factor { get; }
 }

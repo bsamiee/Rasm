@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
 using Darkroom.Grading;
@@ -15,15 +14,16 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Charts;
+using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using SkiaSharp;
-using SuperLinq;
 using Wacton.Unicolour;
 
 namespace Darkroom.Pictures;
@@ -180,22 +180,22 @@ internal static class ToneScope {
             ? s_channels.Choose(signal => levels.PictureHistogram.At(signal.Key).Map(counts => (
                 signal.Key, Wording.Write(culture, signal.Caption), counts, signal.Color))).Strict()
             : [];
-        float peak = rgb ? channels.Map(static channel => Peak(channel.Counts.Reach)).DefaultIfEmpty(1f).Max()
-            : Peak(picture.Reach.Joined(reference.Reach));
+        float peak = rgb ? channels.Map(static channel => Peak(channel.Counts.Extent)).DefaultIfEmpty(1f).Max()
+            : Peak(picture.Extent.Joined(reference.Extent));
         AxisRange heights = AxisRange.Validated(0f, peak).ThrowIfFail();
-        PlotPlane.Cartesian plane = new(new Axis.Linear(stops) { Notation = s_stops },
-            new Axis.Linear(heights) { Exponent = Factor.Clamped(0.5f), Notation = s_count });
+        PlotPlane.Cartesian plane = new(new Axis.Continuous(stops, s_stops),
+            Axis.Continuous.Validated(heights, Scale.Count with { Curve = new ScaleCurve.Power(0.5d) }).ThrowIfFail());
         Scale light = ExposureScale(exposure.Domain);
         Figure density = compact
             ? new Figure.Bars(centers, picture) { MinimumPixels = Factor.Clamped(1.4f) }
             : new Figure.Curve(centers, picture) { Fill = new Floor.Baseline(0f), Interpolation = Interpolation.Monotone };
-        Seq<Series> series = rgb ? channels.Map(channel => new Series(new Key.Ordinal((uint)channel.Index), channel.Name, new Figure.Curve(centers, channel.Counts) {
+        Seq<Series> series = rgb ? channels.Map(channel => new Series(channel.Name, new Figure.Curve(centers, channel.Counts) {
             Interpolation = Interpolation.Monotone,
-        }) { Role = s_channel, Color = channel.Color, Keys = s_bins }) : [
-            new Series(s_picture, Wording.Write(culture, "Levels.Current"), density) { Role = s_density, Keys = s_bins },
-            new Series(s_source, Wording.Write(culture, "Levels.Formation"), new Figure.Curve(centers, reference) {
+        }) { Key = new Key.Ordinal((uint)channel.Index), Role = s_channel, Color = channel.Color, Keys = s_bins }) : [
+            new Series(Wording.Write(culture, "Levels.Current"), density) { Key = s_picture, Role = s_density, Keys = s_bins },
+            new Series(Wording.Write(culture, "Levels.Formation"), new Figure.Curve(centers, reference) {
                 Interpolation = Interpolation.Monotone,
-            }) { Role = s_sourceLine, Keys = s_bins },
+            }) { Key = s_source, Role = s_sourceLine, Keys = s_bins },
         ];
         return new Chart(series) {
             Plane = plane,
@@ -209,30 +209,21 @@ internal static class ToneScope {
                 ],
             })),
             PlotStyle = new(s_plot) { Rules = s_styles },
-            ShowLegend = false,
-            Probe = Some<Func<PlotPlane, Nearest, View>>((frame, nearest) =>
+            Legend = None,
+            Readout = Some<Func<PlotPlane, Nearest, View>>((frame, nearest) =>
                 (nearest.Position || series.Choose(line => nearest.Data.Find(line.Key).Map(static sample => sample.Value)).Head)
                 .Map(at => int.Clamp(int.CreateSaturating((at.X - stops.Low) * ScopeKind.BinsPerStop), 0, bins - 1))
                 .Map(bin => Readout(frame, new Vector2(centers.Low + (float)bin / ScopeKind.BinsPerStop, 0f), Reading(bin), horizontal: false))
                 .IfNone(static () => new View.Layers())),
-            Interaction = new Part.Drag<float>(exposure with { Domain = new Domain<float>.Measured(light) }, new Grips<float>(
-                _ => [new Grip(Slots.Handle, new Vector2(0f, heights.Mid))],
-                (value, moved, _) => (moved.Head.Map(grip => (float)light.Nearest(value + grip.At.X).At).IfNone(value), [])) {
-                Placed = Some<Func<float, Vector2, Option<Key>, KeyModifiers, Option<(float Value, Key Key)>>>(static (value, _, _, _) => Some((value, Slots.Handle))),
-                Incremented = Some<Func<float, Key, int, Gear, KeyModifiers, Option<float>>>((value, _, steps, gear, _) => Some((float)light.Nudged(value, steps, gear))),
-                Assigned = Some<Func<float, Key, double, Option<float>>>((_, _, value) => Some((float)light.Nearest(value).At)),
-            }) {
-                Activated = activated.Map<Func<SKRect, IO<Unit>>>(run => _ => run),
-                Ground = CursorShape.Resizing(PhysicalAxis.Horizontal),
-                Face = (_, _) => new View.Layers {
-                    Spoken = Accessible.Derived with {
-                        Role = AccessRole.Slider,
-                        Value = exposure.Value.Map<AccessValue>(value => new AccessValue.Ranged(value, light.Low.At, light.High.At) {
-                            Description = exposure.Format.Write(light.Notation, value),
-                        }),
-                    }
-                },
-            },
+            Tools = (exposure with { Domain = new Domain<float>.Measured(light) }).Measured().Map<ChartTool>(held => {
+                double start = held.Values.Bind(static numbers => numbers.Head).IfNone(light.Origin);
+                Interaction.Drag<float> drag = held.Drag(stop => new Vector2((float)(stop - start), heights.Mid), (at, _) => start + at.X);
+                return drag with {
+                    Grips = drag.Grips.Grasped(),
+                    Activated = activated.Map<Func<SKRect, IO<Unit>>>(run => _ => run),
+                    Ground = CursorShape.Resizing(PhysicalAxis.Horizontal),
+                };
+            }).ToSeq(),
         };
 
         View Reading(int bin) => new View.Flex(PhysicalAxis.Vertical, [
@@ -260,9 +251,7 @@ internal static class ToneScope {
         Samples counts = new(values);
         return Figure.Field.Validated(columns, rows, counts)
             .Map(field => field with {
-                Intensity = new Axis.Linear(AxisRange.Validated(0f, Peak(counts.Reach)).ThrowIfFail()) {
-                    Exponent = Factor.Clamped(0.3f), Notation = s_count,
-                }
+                Intensity = Axis.Continuous.Validated(AxisRange.Validated(0f, Peak(counts.Extent)).ThrowIfFail(), Scale.Count with { Curve = new ScaleCurve.Power(0.3d) }).ThrowIfFail(),
             });
     }
 
@@ -274,7 +263,7 @@ internal static class ToneScope {
             Behavior = Behavior.None with { Help = new View.Text(Wording.Write(culture, rgb ? "Levels.RgbHint" : "Levels.HistogramHint")) },
         }
             : levels.ScopePlot.Filter(held => held.Kind == scope).Bind(held => held.Fields
-                .At(held.Specification is Rasm.Imaging.Analysis.Scope.Waveform ? workspace.View.Waveform.Key : 0)
+                .At(held.Specification is VideoScope.Waveform ? workspace.View.Waveform.Key : 0)
                 .Map<View>(plot => FieldChart(workspace, levels, held.Specification, plot, exposure.Format)))
                 .IfNone(() => Status(workspace.Picture, culture));
         Seq<View> info = [new View.Text(Title(culture, (scope, workspace.View.Waveform))) {
@@ -289,47 +278,44 @@ internal static class ToneScope {
         };
     }
 
-    private static Chart FieldChart(Workspace workspace, LevelsReading levels, Rasm.Imaging.Analysis.Scope scope, Figure.Field plot, QuantityFormat format) {
+    private static Chart FieldChart(Workspace workspace, LevelsReading levels, VideoScope scope, Figure.Field plot, QuantityFormat format) {
         Notation signed = new Notation.Number { Signed = true };
         Notation chroma = new Notation.Number(2);
         WaveformSignal signal = workspace.View.Waveform;
         (PlotPlane.Cartesian Plane, string X, string Y) read = scope switch {
-            Rasm.Imaging.Analysis.Scope.Waveform => (new PlotPlane.Cartesian(new Axis.Linear(AxisRange.Unit) { Notation = Scale.Percent.Notation },
-                new Axis.Linear(AxisRange.Unit) { Notation = Scale.Percent.Notation }), "Levels.Position", signal.Caption),
-            Rasm.Imaging.Analysis.Scope.Vectorscope vector => (
-                new PlotPlane.Cartesian(new Axis.Linear(Symmetric(vector.Reach)) { Notation = signed }, new Axis.Linear(Symmetric(vector.Reach)) { Notation = signed }),
+            VideoScope.Waveform => (new PlotPlane.Cartesian(new Axis.Continuous(AxisRange.Unit, Scale.Percent.Notation),
+                new Axis.Continuous(AxisRange.Unit, Scale.Percent.Notation)), "Levels.Position", signal.Caption),
+            VideoScope.Vectorscope vector => (
+                new PlotPlane.Cartesian(new Axis.Continuous(Symmetric(vector.Reach), signed), new Axis.Continuous(Symmetric(vector.Reach), signed)),
                 "Levels.Cb", "Levels.Cr"),
-            Rasm.Imaging.Analysis.Scope.Chromaticity xy => (
-                new PlotPlane.Cartesian(new Axis.Linear(AxisRange.Unit) { Notation = chroma }, new Axis.Linear(AxisRange.Unit) { Notation = chroma }),
+            VideoScope.Chromaticity xy => (
+                new PlotPlane.Cartesian(new Axis.Continuous(AxisRange.Unit, chroma), new Axis.Continuous(AxisRange.Unit, chroma)),
                 "Levels.CieX", "Levels.CieY"),
-            Rasm.Imaging.Analysis.Scope.Histogram => (PlotPlane.Cartesian.Unit, "Levels.Histogram", "Levels.Signal"),
         };
         string Words(string key) => Wording.Write(format.Culture, key);
-        PlotPlane.Cartesian axes = scope is Rasm.Imaging.Analysis.Scope.Waveform ? read.Plane : read.Plane with { FrameAspect = Factor.Unit };
-        Seq<Pinned> reference = scope switch {
-            Rasm.Imaging.Analysis.Scope.Vectorscope vector => Targets(vector, axes),
-            Rasm.Imaging.Analysis.Scope.Chromaticity xy => Primaries(xy.Signal.Gamut).Map(shape => Pin(axes, shape)),
-            Rasm.Imaging.Analysis.Scope.Histogram or Rasm.Imaging.Analysis.Scope.Waveform => [],
+        PlotPlane.Cartesian axes = scope is VideoScope.Waveform ? read.Plane : read.Plane with { FrameAspect = Factor.Unit };
+        Seq<Positioned> reference = scope switch {
+            VideoScope.Vectorscope vector => Targets(vector),
+            VideoScope.Chromaticity xy => Primaries(xy.Signal.Gamut).Map(Reference),
+            VideoScope.Waveform => [],
         };
-        ColorValue ink = signal.Color.Filter(_ => scope is Rasm.Imaging.Analysis.Scope.Waveform).IfNone(() => PanelInterface.Inked(Fraction.Create(0.74f)));
+        ColorValue ink = signal.Color.Filter(_ => scope is VideoScope.Waveform).IfNone(() => PanelInterface.Inked(Fraction.Create(0.74f)));
         PlotChannel channel = new(new Key.Named(signal.Caption).Under(s_field), PhysicalAxis.Horizontal);
-        Option<MeasuredValue.ScopeCells> membership = levels.ScopeCells.Filter(cells => cells.Plot.Width == plot.Columns && cells.Plot.Height == plot.Rows);
-        Option<PlotProbe> linked = from selected in workspace.View.ScopeColumn.Filter(static cell => cell.FromPicture)
-                                   where !workspace.Picture.LevelsPending && selected.Signal == signal
-                                   from cell in WaveformAt(levels, signal, workspace.View.Spot, includeFootprints: false)
-                                   let place = new Vector2((cell.Index % plot.Columns + 0.5f) / plot.Columns, (cell.Index / plot.Columns + 0.5f) / plot.Rows)
-                                   select new PlotProbe(place, channel, new SampleIdentity(s_field, cell.Index, place) { Key = cell.Key });
-        return new Chart(new Series(s_field, Words(read.X) + " / " + Words(read.Y), plot) { Role = s_signal, Color = ink }) {
+        Option<ScopeCells> membership = levels.ScopeCells.Filter(cells => cells.Plot.Width == plot.Columns && cells.Plot.Height == plot.Rows);
+        Option<LinkedCursor> linked = from selected in workspace.View.ScopeColumn.Filter(static cell => cell.FromPicture)
+                                      where !workspace.Picture.LevelsPending && selected.Signal == signal
+                                      from cell in WaveformAt(levels, signal, workspace.View.Spot, includeFootprints: false)
+                                      let place = new Vector2((cell.Index % plot.Columns + 0.5f) / plot.Columns, (cell.Index / plot.Columns + 0.5f) / plot.Rows)
+                                      select new LinkedCursor(place) { Channel = channel, Point = new SeriesPoint(s_field, new DataPoint(cell.Index, place)) { Key = cell.Key } };
+        return new Chart(new Series(Words(read.X) + " / " + Words(read.Y), plot) { Key = s_field, Role = s_signal, Color = ink }) {
             Plane = axes,
-            Channel = scope is Rasm.Imaging.Analysis.Scope.Waveform ? channel : None,
-            LinkedProbe = linked.Map(probe => Bound.ReadOnly(channel.Id, Words("Levels.Waveform"), Some(probe))),
-            Readout = Some<Func<PlotPlane, PlotProbe, View>>((plane, probe) =>
-                probe.Sample.Map(sample => Reading(plane, sample.SampleIndex, probe.Data)).IfNone(View.Empty)),
+            Channel = scope is VideoScope.Waveform ? channel : None,
+            Cursor = linked.Map(cursor => Bound.ReadOnly(channel.Id, Words("Levels.Waveform"), Some(cursor))),
             Guides = Some(Seq(Guided(PhysicalAxis.Horizontal, read.X), Guided(PhysicalAxis.Vertical, read.Y))),
-            Annotations = reference,
+            Backgrounds = reference,
             PlotStyle = new(s_plot) { Rules = s_styles },
-            ShowLegend = false,
-            Pointed = Conversions.Present<Func<Option<Nearest>, IO<Unit>>>(scope is Rasm.Imaging.Analysis.Scope.Waveform, nearest =>
+            Legend = None,
+            Pointed = Conversions.Present<Func<Option<Nearest>, IO<Unit>>>(scope is VideoScope.Waveform, nearest =>
                 Workspace.Write(workspace.Document, view => view.Scope == ScopeKind.Waveform && view.Waveform == signal && view.Held<PictureTool.Stops>().IsSome
                     ? view with {
                         ScopeColumn = workspace.Picture.LevelsPending ? None
@@ -337,18 +323,18 @@ internal static class ToneScope {
                             .Filter(static cell => cell.Count > 0f) || view.ScopeColumn.Filter(static cell => cell.FromPicture)
                     }
                     : view)),
-            Probe = Some<Func<PlotPlane, Nearest, View>>((plane, nearest) =>
+            Readout = Some<Func<PlotPlane, Nearest, View>>((plane, nearest) =>
                 nearest.Data.Find(s_field).Map(sample => Reading(plane, sample.Index, sample.Value)).IfNone(View.Empty)),
         };
 
         Guide Guided(PhysicalAxis along, string title) => new(along) {
             Title = Words(title),
-            References = scope is Rasm.Imaging.Analysis.Scope.Vectorscope ? [new ReferenceLine(0f) { Role = s_reference, Label = "" }] : [],
+            References = scope is VideoScope.Vectorscope ? [new ReferenceLine(0f) { Role = s_reference, Label = "" }] : [],
         };
 
         View Reading(PlotPlane plane, int index, Vector2 at) => plot.Cell(index)
             .Map(count => Readout(plane, at, new View.Text(Wording.Write(format.Culture, "Levels.Cell",
-                ("coordinates", (from cell in scope is Rasm.Imaging.Analysis.Scope.Waveform ? Waveform(levels, signal, plot, index, None) : None
+                ("coordinates", (from cell in scope is VideoScope.Waveform ? Waveform(levels, signal, plot, index, None) : None
                                  from along in Interval(cell.Left, cell.Right)
                                  from across in Interval(cell.Lower, cell.Upper)
                                  select $"{along}, {across}").IfNone(() => plane.Spoken(at, format))),
@@ -367,25 +353,19 @@ internal static class ToneScope {
     // --- [WAVEFORMS]
 
     internal static Option<WaveformCell> WaveformAt(LevelsReading levels, WaveformSignal signal, UnitPoint at, bool includeFootprints = true)
-        => WaveformInput(levels, signal).Bind(held => {
-            Vector2 pixel = at.Vector * new Vector2(held.Cells.Cells.Width, held.Cells.Cells.Height);
-            int x = int.Min(held.Cells.Cells.Width - 1, (int)pixel.X);
-            int y = int.Min(held.Cells.Cells.Height - 1, (int)pixel.Y);
-            int index = (int)held.Cells.Cells.Span[y, x][signal.Key];
-            return Waveform(levels, signal, held.Plot, index, includeFootprints ? Some(held.Cells) : None)
-                .Map(static cell => cell with { FromPicture = true });
-        });
+        => WaveformInput(levels, signal).Bind(held => Waveform(levels, signal, held.Plot, held.Cells.At(at, signal.Key), includeFootprints ? Some(held.Cells) : None))
+            .Map(static cell => cell with { FromPicture = true });
 
     internal static Option<WaveformCell> WaveformAt(LevelsReading levels, WaveformSignal signal, int index, bool includeFootprints = true)
         => WaveformInput(levels, signal).Bind(held => Waveform(levels, signal, held.Plot, index, includeFootprints ? Some(held.Cells) : None));
 
-    private static Option<(MeasuredValue.ScopeCells Cells, Figure.Field Plot)> WaveformInput(LevelsReading levels, WaveformSignal signal)
+    private static Option<(ScopeCells Cells, Figure.Field Plot)> WaveformInput(LevelsReading levels, WaveformSignal signal)
         => from cells in levels.ScopeCells
-           from scopes in levels.ScopePlot.Filter(static scope => scope.Specification is Rasm.Imaging.Analysis.Scope.Waveform)
+           from scopes in levels.ScopePlot.Filter(static scope => scope.Specification is VideoScope.Waveform)
            from plot in scopes.Fields.At(signal.Key).Filter(field => field.Columns == cells.Plot.Width && field.Rows == cells.Plot.Height)
            select (cells, plot);
 
-    private static Option<WaveformCell> Waveform(LevelsReading levels, WaveformSignal signal, Figure.Field plot, int index, Option<MeasuredValue.ScopeCells> membership) {
+    private static Option<WaveformCell> Waveform(LevelsReading levels, WaveformSignal signal, Figure.Field plot, int index, Option<ScopeCells> membership) {
         int width = membership.Map(static cells => cells.Cells.Width).IfNone(levels.ProxyExtent.Width);
         return from count in plot.Cell(index)
                let column = index % plot.Columns
@@ -395,24 +375,17 @@ internal static class ToneScope {
                select new WaveformCell(new Key.Ordinal((uint)index).Under(new Key.Named(signal.Caption)), index, signal, Share(first, width), Share(last, width),
                    row is 0 ? None : Some(Share(row, plot.Rows)),
                    row == plot.Rows - 1 ? None : Some(Share(row + 1, plot.Rows)), count) {
-                   Footprints = membership.Map(cells => toSeq(Enumerable.Range(0, cells.Cells.Height).SelectMany(y => Runs(cells, y, first, last))).Strict()).IfNone([]),
+                   Footprints = membership.Map(cells => cells.Parts(index, signal.Key, (first, last))).IfNone([]),
                };
 
         int Pixel(int column) => (int)(((long)column * width + plot.Columns - 1) / plot.Columns);
-
-        IEnumerable<UnitRect> Runs(MeasuredValue.ScopeCells cells, int y, int start, int last)
-            => Enumerable.Range(start, last - start).Where(x => cells.Cells.Span[y, x][signal.Key] == index)
-                .Select(static (x, position) => (Gap: x - position, X: x))
-                .GroupAdjacent(static hit => hit.Gap, (_, hits) => new UnitRect(
-                    new UnitPoint(Share(hits[0].X, width), Share(y, cells.Cells.Height)),
-                    new UnitPoint(Share(hits[^1].X + 1, width), Share(y + 1, cells.Cells.Height))));
 
         static Fraction Share(int at, int length) => Fraction.Clamped((float)((double)at / length));
     }
 
     // --- [MARKS]
 
-    private static Seq<Pinned> Targets(Rasm.Imaging.Analysis.Scope.Vectorscope scope, PlotPlane.Cartesian plane) {
+    private static Seq<Positioned> Targets(VideoScope.Vectorscope scope) {
         const float ReferenceSignal = 0.75f;
         Seq<(Vector2 At, string Label)> points = Seq(
             (Vector3.UnitX, "R"), (Vector3.One - Vector3.UnitZ, "Ye"), (Vector3.UnitY, "G"), (Vector3.One - Vector3.UnitX, "Cy"),
@@ -421,9 +394,9 @@ internal static class ToneScope {
                 return (new Vector2(encoded.Y, encoded.Z), target.Item2);
             }).Strict();
         return [
-            Pin(plane, new View.Mark(new Figure.Path(points.Map(static target => target.At)) { Closed = true }) { Style = s_targetGamut, Inspect = false }),
-            Pin(plane, new Figure.Points(points.Map(static target => target.At).Add(Vector2.Zero))),
-            .. points.Map(static target => new Pinned(target.At, new View.Text(target.Label) { Role = TypeRole.Note, Style = s_target }) {
+            new View.Mark(new Figure.Path(points.Map(static target => target.At)) { Closed = true }) { Style = s_targetGamut, Inspect = false },
+            Reference(new Figure.Points(points.Map(static target => target.At).Add(Vector2.Zero))),
+            .. points.Map(static target => new Positioned(target.At, new View.Text(target.Label) { Role = TypeRole.Note, Style = s_target }) {
                 Align = target.At.X >= 0f ? UnitPoint.BottomTrailing : UnitPoint.BottomLeading,
             }),
         ];
@@ -445,23 +418,20 @@ internal static class ToneScope {
         bool trailing = x.Fraction(at.X) < 0.5f;
         Vector2 corner = new(x.Value(trailing ? 0.98f : 0.02f), y.Value(0.94f));
         return new View.Plotted(plane, [
-            Pin(plane, Grid(PhysicalAxis.Horizontal, at.X, s_probe)),
-            .. horizontal ? Seq(Pin(plane, Grid(PhysicalAxis.Vertical, at.Y, s_probe))) : [],
-            new Pinned(corner, value) {
+            Grid(PhysicalAxis.Horizontal, at.X, s_probe),
+            .. horizontal ? Seq<Positioned>(Grid(PhysicalAxis.Vertical, at.Y, s_probe)) : [],
+            new Positioned(corner, value) {
                 Align = trailing ? UnitPoint.TopTrailing : UnitPoint.Start,
             },
         ]) { Style = new(None) { Rules = s_styles } }.Grown();
     }
 
-    private static Pinned Pin(PlotPlane plane, Figure shape)
-        => new(plane.Center, new View.Mark(shape) { Style = s_reference, Inspect = false });
-
-    private static Pinned Pin(PlotPlane plane, View.Mark mark) => new(plane.Center, mark);
+    private static Positioned Reference(Figure shape) => new View.Mark(shape) { Style = s_reference, Inspect = false };
 
     private static View.Mark Grid(PhysicalAxis axis, float at, StyleRole role)
         => new(Figure.Grid.At(axis, at)) { Style = role, Inspect = false };
 
-    private static float Peak(Reach reach) => reach.Range.Map(static range => range.High).Filter(static high => high > 0f).IfNone(1f);
+    private static float Peak(DataExtent extent) => extent.Range.Map(static range => range.High).Filter(static high => high > 0f).IfNone(1f);
 
     private static AxisRange Symmetric(float span) => AxisRange.Validated(-span, span).ThrowIfFail();
 

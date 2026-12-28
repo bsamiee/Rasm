@@ -20,7 +20,6 @@ namespace Rasm.Grasshopper.Tests.Canvases;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-[Collection(typeof(Grasshopper2PlugIn))]
 public sealed class LayoutTests {
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]

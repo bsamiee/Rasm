@@ -12,13 +12,14 @@ namespace Rasm.Imaging.Filters;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public closed record EdgeSource {
-    public sealed record Color : EdgeSource;
-    public sealed record Hue : EdgeSource;
-    public sealed record Saturation : EdgeSource;
-    public sealed record Value : EdgeSource;
-    public sealed record Alpha : EdgeSource;
-    public sealed record Luma(Gamut Working) : EdgeSource;
+[SmartEnum<string>]
+public sealed partial class EdgeChannel {
+    public static readonly EdgeChannel Luma = new("luma");
+    public static readonly EdgeChannel Color = new("color");
+    public static readonly EdgeChannel Hue = new("hue");
+    public static readonly EdgeChannel Saturation = new("saturation");
+    public static readonly EdgeChannel Value = new("value");
+    public static readonly EdgeChannel Alpha = new("alpha");
 }
 
 public closed record ContourMarks {
@@ -82,8 +83,8 @@ public sealed partial class EdgeOperator {
     private EdgeOperator(string key, Seq<ImageFilter.Correlation> kernels, bool strongest)
         : this(key, kernels, strongest, 1f / kernels.Map(static kernel => kernel.Weights.Sum(static weight => float.Max(weight, 0f))).Max(0f)) { }
 
-    public Picture Detected(Picture input, EdgeSource source, double sigma, ImageFilter.Canny? canny = null) {
-        Picture plane = new Picture.Positional(new Picture.Positional(input, new PositionalOperation.Unpremultiply()), new PositionalOperation.EdgeSource(source)).Opaque;
+    public Picture Detected(Picture input, EdgeChannel channel, Gamut working, double sigma, ImageFilter.Canny? canny = null) {
+        Picture plane = new Picture.Positional(new Picture.Positional(input, new PositionalOperation.Unpremultiply()), new PositionalOperation.EdgeSource(channel, working)).Opaque;
         return this == Canny
             ? new Picture.Filtered(plane, canny ?? new ImageFilter.Canny(Sigma: Some((float)sigma)))
             : Convolved();
@@ -91,7 +92,7 @@ public sealed partial class EdgeOperator {
         Picture Convolved() {
             Picture field = sigma > 0d ? new Picture.Filtered(plane, new ImageFilter.Gaussian(sigma, WrapMode.Clamp)) : plane;
             Picture response = new Picture.Filtered(field, new ImageFilter.EdgeResponse(this));
-            return source is EdgeSource.Hue ? new Picture.Point(response, s_hueMagnitude) : response;
+            return channel == EdgeChannel.Hue ? new Picture.Point(response, s_hueMagnitude) : response;
         }
     }
 }

@@ -23,7 +23,7 @@ public sealed class SettingDefaultTests {
             select unit).Ensuring(SettingsNode.Application.Delete(scope)));
 
         IO<Unit> Defaulted<T>(Key key, T fallback) where T : notnull
-            => from registered in Preference.Of(new PreferenceSource.Node(node), key, fallback).Read
+            => from registered in Preference.Of(node, key, fallback).Read
                from held in node.Default<T>(key)
                from read in IO.lift(() => Assert.Equal(fallback, Assert.Single(held.ToSeq())))
                select unit;

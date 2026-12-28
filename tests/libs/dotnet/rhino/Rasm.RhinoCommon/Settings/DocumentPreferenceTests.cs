@@ -19,7 +19,7 @@ public sealed class DocumentPreferenceTests(Fixtures fixtures) {
         Key.Named contrast = new("Contrast");
         await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from seeded in IO.lift(() => doc.Strings.SetString(Section, exposure.Identifier, "19"))
-            let source = new PreferenceSource.Document(doc, KeyName.Validated(Section).ThrowIfFail())
+            let source = PreferenceSource.Of(doc, KeyName.Validated(Section).ThrowIfFail())
             from changed in Preference.Of(source, contrast, 0).Write(-7)
             from reset in Preference.Of(source, exposure, 0).Write(0)
             from saved in RhinoHost.Write(doc, path)
@@ -37,7 +37,7 @@ public sealed class DocumentPreferenceTests(Fixtures fixtures) {
         Key.Named exposure = new("Exposure");
         Fault<RhinoReason> failure = await Expect.FailReasonAsync(RhinoHost.Headless(doc =>
             from seeded in IO.lift(() => doc.Strings.SetString(Section, exposure.Identifier, "{"))
-            let source = new PreferenceSource.Document(doc, KeyName.Validated(Section).ThrowIfFail())
+            let source = PreferenceSource.Of(doc, KeyName.Validated(Section).ThrowIfFail())
             from value in Preference.Of(source, exposure, 0).Read
             select value), RhinoReason.Unreadable);
         Assert.Equal(exposure.Identifier, failure.Subject);

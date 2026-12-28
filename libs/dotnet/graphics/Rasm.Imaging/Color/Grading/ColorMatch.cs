@@ -7,6 +7,7 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using UnitsNet.Units;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Color.Grading;
@@ -15,21 +16,16 @@ namespace Rasm.Imaging.Color.Grading;
 
 public sealed record ColorMatch(
     Option<string> Reference,
-    [property: Range(0f, 1f)] float Strength = 0.65f,
-    [property: Description("Share of light and contrast matched from the reference")][property: Range(0f, 1f)] float Tone = 1f,
-    [property: Description("Share of color cast and palette matched from the reference")][property: Range(0f, 1f)] float Color = 1f,
-    [property: Description("How strongly whites, grays, and blacks resist taking on a tint")][property: Range(0f, 1f)] float NeutralProtection = 0.75f,
-    [property: Description("How strongly the protected color resists shifting toward the reference")][property: Range(0f, 1f)] float Protection = 0.75f)
+    [property: Unit(RatioUnit.DecimalFraction), Range(0f, 1f)] float Strength = 0.65f,
+    [property: Description("Share of light and contrast matched from the reference")][property: Unit(RatioUnit.DecimalFraction), Range(0f, 1f)] float Tone = 1f,
+    [property: Description("Share of color cast and palette matched from the reference")][property: Unit(RatioUnit.DecimalFraction), Range(0f, 1f)] float Color = 1f,
+    [property: Description("How strongly whites, grays, and blacks resist taking on a tint")][property: Unit(RatioUnit.DecimalFraction), Range(0f, 1f)] float NeutralProtection = 0.75f,
+    [property: Description("How strongly the protected color resists shifting toward the reference")][property: Unit(RatioUnit.DecimalFraction), Range(0f, 1f)] float Protection = 0.75f)
     : IEffect<ColorMatch>, IDomains<ColorMatch> {
     public static ColorMatch Default { get; } = new(None);
 
     public static Seq<DomainRule<ColorMatch>> Domains { get; } = [
         DomainRule.Of(static (ColorMatch state) => state.Reference, static _ => EffectFiles.Picture),
-        DomainRule.Of(static (ColorMatch state) => state.Strength, static _ => Scale.Percent),
-        DomainRule.Of(static (ColorMatch state) => state.Tone, static _ => Scale.Percent),
-        DomainRule.Of(static (ColorMatch state) => state.Color, static _ => Scale.Percent),
-        DomainRule.Of(static (ColorMatch state) => state.NeutralProtection, static _ => Scale.Percent),
-        DomainRule.Of(static (ColorMatch state) => state.Protection, static _ => Scale.Percent),
     ];
 
     [Description("More pictures of the same look. The match follows all of them")]

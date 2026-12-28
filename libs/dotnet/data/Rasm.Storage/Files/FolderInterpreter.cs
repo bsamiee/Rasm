@@ -3,20 +3,19 @@ using Rasm.Storage.Digests;
 using Rasm.Storage.Documents;
 using Rasm.Storage.Records;
 using Rasm.Storage.Serialization;
+using Rasm.Storage.Watching;
 using Rasm.Traversals;
 
 namespace Rasm.Storage.Files;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed partial class FolderInterpreter : StoreInterpreter {
+internal sealed class FolderInterpreter : StoreInterpreter {
     private readonly record struct BlobDestination(string Key, FolderPath Folder, Option<FilePath> Named, DigestKind Digest);
 
-    private sealed record PinnedFile(FileStream Stream, SidecarEntry Entry, Option<(ulong VolumeId, ulong FileId)> FileId);
-
-    private static readonly Atom<HashMap<string, (Lazy<SemaphoreSlim> Gate, int Users)>> s_gates = Atom(HashMap<string, (Lazy<SemaphoreSlim> Gate, int Users)>());
-
     private readonly FolderAddress _address;
+    private readonly FolderEntries _entries;
+    private readonly FolderListing _listing;
     private readonly FolderQueues _queues;
     private readonly AtomHashMap<FilePath, StageLock> _stages;
     private readonly Option<Atom<(HashSet<FolderPath> Folders, Seq<object> Receipts)>> _batch;
@@ -24,8 +23,10 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
     internal FolderInterpreter(IO<Instant> now, FolderAddress address, AtomHashMap<FilePath, StageLock> stages, Option<Atom<(HashSet<FolderPath> Folders, Seq<object> Receipts)>> batch)
         : base(now) {
         (_address, _stages, _batch) = (address, stages, batch);
+        _entries = new FolderEntries(address, now, batch);
+        _listing = new FolderListing(_entries);
         _queues = new FolderQueues(address, now);
-        Staging = new FolderStaging(this);
+        Staging = new FolderStaging(_entries, stages);
     }
 
     protected internal override StageBackend Staging { get; }
@@ -42,14 +43,6 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
             | StoreCapabilities.Maintain
             | StoreCapabilities.Watch
             | StoreCapabilities.ReadyWatch;
-
-    private Durability Contained
-        => _address.Durability switch {
-            Durability.Atomic => Durability.Atomic,
-            Durability.Content or Durability.ContentAndDirectory => Durability.Content,
-        };
-
-    private Durability Flushing => _batch.IsSome ? Contained : _address.Durability;
 
     public override ValueTask DisposeAsync() {
         _ = _batch.IsNone ? _stages.Values.Iter(static gate => gate.Dispose()) : unit;
@@ -70,10 +63,6 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
                 .Ensuring(touched.ValueIO.Bind(held => _address.Durability.Flush(toSeq(held.Folders))
                     .MapFail(error => StorageFailure.After(held.Receipts, error)))));
 
-    private IO<Unit> Touched(FolderPath folder, object? receipt = null)
-        => _batch.Traverse(held => held.SwapIO(state => (state.Folders.TryAdd(folder), receipt is null ? state.Receipts : state.Receipts.Add(receipt))))
-            .As().Map(static _ => unit);
-
     // --- [DOCUMENTS]
 
     protected internal override Fin<Execution<Option<Stored<EncodedBytes>>>> GetDocument(string collection, string key)
@@ -82,30 +71,30 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
                 Option<Stored<EncodedBytes>>.None,
                 (found, row) => found.IsSome
                     ? IO.pure(found)
-                    : Pinned(row.Path, held => ReadDocument(key, row.Kind, row.Path, held.Stream, held.Entry)))
+                    : _entries.Pinned(row.Path, held => ReadDocument(key, row.Kind, row.Path, held.Stream, held.Entry)))
             | @catch(NativeFiles.Missing, static _ => IO.pure(Option<Stored<EncodedBytes>>.None)))));
 
     protected internal override Fin<Execution<Revision>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
         => from rows in _address.Documents(collection, key)
            let target = rows.First(row => row.Kind == content.Kind).Path
-           let current = Probed(rows.Map(static row => row.Path))
-           select Execution.Direct(NativeFiles.Answered(target, Digested(
+           let current = _entries.Probed(rows.Map(static row => row.Path))
+           select Execution.Direct(NativeFiles.Answered(target, _entries.Digested(
                        target.Folder,
                        DigestKind.Xxh128,
                        BlobSource.Writing(content.Bytes),
-                       staged => Placed(staged, target, current, when, version, new BlobHeaders())))
+                       staged => _entries.Placed(staged, target, current, when, version, new BlobHeaders())))
                    .Map(static entry => entry.Revision),
                revision => (Key: key, Revision: revision));
 
     protected internal override Fin<Execution<bool>> DeleteDocument(string collection, string key, Option<Precondition> when)
         => _address.Documents(collection, key).Map(rows => Execution.Direct(
-            NativeFiles.Answered(key, Removed(rows[0].Path.Folder, Probed(rows.Map(static row => row.Path)), when)), _ => (collection, key)));
+            NativeFiles.Answered(key, _entries.Removed(rows[0].Path.Folder, _entries.Probed(rows.Map(static row => row.Path)), when)), _ => (collection, key)));
 
     protected internal override Fin<Execution<Seq<Stored<Unit>>>> ListDocuments(string collection, Page page)
-        => _address.ResolvedFolder(collection).Map(folder => Execution.Direct(Documents(folder, page, static (key, _, _, _, held) => IO.pure(held.Describe(key, unit)))));
+        => _address.ResolvedFolder(collection).Map(folder => Execution.Direct(_listing.Documents(folder, page, static (key, _, _, _, held) => IO.pure(held.Describe(key, unit)))));
 
     protected internal override Fin<Execution<Seq<Stored<EncodedBytes>>>> ListDocumentValues(string collection, Page page)
-        => _address.ResolvedFolder(collection).Map(folder => Execution.Direct(Documents(folder, page, ReadDocument)));
+        => _address.ResolvedFolder(collection).Map(folder => Execution.Direct(_listing.Documents(folder, page, ReadDocument)));
 
     private static IO<Stored<EncodedBytes>> ReadDocument(string key, CodecKind kind, FilePath path, FileStream content, SidecarEntry entry)
         => from reset in IO.lift(() => content.Position = 0)
@@ -119,11 +108,11 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
     // --- [BLOBS]
 
     protected internal override Fin<Execution<Option<BlobMeta>>> HeadBlob(string key)
-        => _address.ResolvedFile(key).Map(path => Execution.Direct(NativeFiles.Answered(key, Entry(path).Map(found => found.Map(held => held.Describe(key))))));
+        => _address.ResolvedFile(key).Map(path => Execution.Direct(NativeFiles.Answered(key, _entries.Entry(path).Map(found => found.Map(held => held.Describe(key))))));
 
     protected internal override Fin<Execution<Option<(BlobMeta Meta, Stream Content)>>> ReadBlob(string key, BlobRead read, Option<Revision> revision = default)
-        => _address.ResolvedFile(key).Map(path => Execution.Direct(NativeFiles.Answered(key, OpenPinned(path)
-            .Transferring(found => found.Traverse(held => OpenStream(key, read, revision, held.Stream, held.Entry)).As(), ReleasePinned)
+        => _address.ResolvedFile(key).Map(path => Execution.Direct(NativeFiles.Answered(key, _entries.OpenPinned(path)
+            .Transferring(found => found.Traverse(held => OpenStream(key, read, revision, held.Stream, held.Entry)).As(), FolderEntries.ReleasePinned)
             | @catch(NativeFiles.Missing, static _ => IO.pure(Option<(BlobMeta Meta, Stream Content)>.None)))));
 
     internal Fin<Execution<bool>> ConfirmBlob(FileReceipt receipt)
@@ -135,7 +124,7 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
 
     private static IO<(BlobMeta Meta, Stream Content)> OpenStream(string key, BlobRead read, Option<Revision> revision, FileStream content, SidecarEntry held)
         => from matched in IO.lift(Fault.Unless(revision.ForAll(expected => expected == held.Revision), StorageReason.Conflict, (Key: key, Expected: revision, held.Revision)))
-           from current in revision.IsNone ? unitIO : HashedStream(content, held.Digest.Kind)
+           from current in revision.IsNone ? unitIO : FolderEntries.HashedStream(content, held.Digest.Kind)
                .Bind(actual => IO.lift(Fault.Unless(actual.Digest == held.Digest && actual.ByteCount == held.ByteCount, StorageReason.Conflict, (Key: key, Revision: revision))))
            from offset in IO.lift(Fin<long> () => read switch {
                BlobRead.Range { Offset: var start } when start >= held.ByteCount => Fault.Of(StorageReason.RangeNotSatisfiable, (Key: key, Offset: start, held.ByteCount)),
@@ -157,12 +146,12 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
 
     private Fin<IO<WriteOutcome<FileReceipt>>> PlanWrite(BlobDestination destination, BlobSource source, BlobHeaders headers, Option<Precondition> when) {
         return source switch {
-            BlobSource.Stored stored => _address.ResolvedFile(stored.Key).Map(path => ReadCopy(path, stored.Key, (encode, inherited) => Write(encode, headers.Over(inherited)))),
+            BlobSource.Stored stored => _address.ResolvedFile(stored.Key).Map(path => _entries.ReadCopy(path, stored.Key, (encode, inherited) => Write(encode, headers.Over(inherited)))),
             BlobSource.Bytes or BlobSource.Writer or BlobSource.File or BlobSource.Input or BlobSource.PathWriter => source.Encoder.Map(encode => Write(encode, headers)),
         };
 
         IO<WriteOutcome<FileReceipt>> Write(Func<Stream, IO<Unit>> encode, BlobHeaders effective)
-            => NativeFiles.Answered(destination.Folder, Digested(destination.Folder, destination.Digest, encode, staged =>
+            => NativeFiles.Answered(destination.Folder, _entries.Digested(destination.Folder, destination.Digest, encode, staged =>
                 destination.Named.Match(
                     Some: path => At(destination.Key, path, staged, when, effective),
                     None: () => {
@@ -175,13 +164,32 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
 
         IO<WriteOutcome<FileReceipt>> At(string key, FilePath path, (FilePath Path, ContentDigest Digest, long ByteCount) staged,
             Option<Precondition> condition, BlobHeaders effective)
-            => Placed(staged, path, Probed(Seq(path)), condition, None, effective, key: key)
+            => _entries.Placed(staged, path, _entries.Probed(Seq(path)), condition, None, effective, key: key)
                 .Map<WriteOutcome<FileReceipt>>(entry => new WriteOutcome<FileReceipt>.Created(entry.Receipt(key)));
     }
 
+    private IO<WriteOutcome<FileReceipt>> Deduplicated(FilePath path, string key, (FilePath Path, ContentDigest Digest, long ByteCount) staged, Error error)
+        => _entries.Pinned(path, pinned =>
+                from size in IO.lift(Fault.Unless(pinned.Entry.ByteCount == staged.ByteCount, StorageReason.Corrupt, key))
+                from actual in FolderEntries.HashedStream(pinned.Stream, staged.Digest.Kind)
+                from after in FilePublication.Identity(path)
+                from stable in IO.lift(Fault.Unless(pinned.FileId.IsSome && pinned.FileId == after, StorageReason.PreconditionFailed, key))
+                from outcome in IO.lift(Fault.Unless(actual.Digest == staged.Digest && actual.ByteCount == staged.ByteCount, StorageReason.Corrupt, key))
+                select (WriteOutcome<FileReceipt>)new WriteOutcome<FileReceipt>.Deduplicated(pinned.Entry.Receipt(key) with { Digest = actual.Digest }))
+            .Bind(found => IO.lift(found.ToFin(Fault.Of(StorageReason.PreconditionFailed, key, inner: error))));
+
     protected internal override Fin<Execution<bool>> DeleteBlob(string key, Option<Precondition> when)
         => _address.ResolvedFile(key).Map(path => Execution.Direct(
-            NativeFiles.Answered(key, Removed(path.Folder, Probed(Seq(path)), when)), _ => key));
+            NativeFiles.Answered(key, _entries.Removed(path.Folder, _entries.Probed(Seq(path)), when)), _ => key));
+
+    protected internal override Fin<Execution<Seq<BlobMeta>>> ListBlobs(Page page) => Execution.Direct(_listing.Blobs(page));
+
+    protected internal override Fin<Execution<long>> ScanBlobs(Page page, Func<BlobMeta, IO<bool>> continueAfter)
+        => page.Validated().Map(valid => Execution.Direct(_listing.Scan(valid, continueAfter, ordered: true)));
+
+    internal Fin<Execution<long>> ScanBlobsUnordered(Option<string> prefix, Func<BlobMeta, IO<bool>> continueAfter, Option<int> limit)
+        => Fault.Unless(limit.ForAll(static count => count >= 0), StorageReason.Invalid, limit)
+            .Map(_ => Execution.Direct(_listing.Scan(new Page(Prefix: prefix, Limit: limit), continueAfter, ordered: false)));
 
     // --- [QUEUES]
 
@@ -200,217 +208,15 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
 
     protected internal override Fin<Execution<Seq<MaintenanceStep>>> Maintain(MaintenanceMode mode, Retention retention) => _queues.Maintain(mode, retention);
 
-    // --- [ENTRIES]
+    // --- [NOTICES]
 
-    private static Fin<Unit> Tested(Option<Precondition> when, Option<SidecarEntry> current, object subject)
-        => when.Traverse(stated => stated.Met(current.Map(static entry => entry.Revision), subject)).As().Map(static _ => unit);
-
-    private static Fin<FilePath> Beside(FilePath path, string suffix) => FilePath.From(path.To() + suffix);
-
-    internal static IO<(ContentDigest Digest, long ByteCount)> HashedStream(FileStream stream, DigestKind digest)
-        => from reset in IO.lift(() => stream.Position = 0)
-           from hash in ContentDigest.Compute(digest, stream)
-           let length = stream.Position
-           from rewound in IO.lift(() => stream.Position = 0)
-           select (Digest: hash, ByteCount: length);
-
-    private IO<Option<PinnedFile>> OpenPinned(FilePath path)
-        => (from confined in IO.lift(() => _address.Confined(path))
-            from opened in NativeFiles.OffUi(IO.lift(path.OpenRead)).Transferring(stream =>
-                from fileId in FilePublication.Identity(stream.SafeFileHandle, path)
-                from entry in Metadata(path, stream, RandomAccess.GetLength(stream.SafeFileHandle), File.GetLastWriteTimeUtc(stream.SafeFileHandle), fileId)
-                select new PinnedFile(stream, entry, fileId))
-            select Some(opened))
-            | @catch(NativeFiles.Missing, static _ => IO.pure(Option<PinnedFile>.None));
-
-    private IO<Option<T>> Pinned<T>(FilePath path, Func<PinnedFile, IO<T>> read)
-        => OpenPinned(path).Using(found => found.Traverse(read).As(), ReleasePinned);
-
-    private static IO<Unit> ReleasePinned(Option<PinnedFile> file)
-        => file.Match(Some: held => IO.liftVAsync(() => held.Stream.DisposeAsync().ToUnit()), None: static () => unitIO);
-
-    private IO<Option<SidecarEntry>> Entry(FilePath path) => Pinned(path, static held => IO.pure(held.Entry));
-
-    private IO<SidecarEntry> Metadata(FilePath path, FileStream stream, long bytes, DateTime at, Option<(ulong VolumeId, ulong FileId)> fileId)
-        => from meta in IO.lift(Beside(path, FolderAddress.Meta))
-           from confined in IO.lift(() => _address.Confined(meta))
-           from found in Recorded(meta)
-           from matched in found.Match(Some: sidecar => sidecar.Match(stream, bytes, at.Ticks, fileId), None: static () => IO.pure(Option<SidecarEntry>.None))
-           from entry in matched.Map(static held => IO.pure(held)).IfNone(() => HashedStream(stream, DigestKind.Xxh128).Map(hashed =>
-               new SidecarEntry(Revision.Of(hashed.Digest), None, at.ToInstant(), hashed.ByteCount, at.Ticks, hashed.Digest, new BlobHeaders()) { FileId = fileId }))
-           select entry;
-
-    private IO<Option<Sidecar>> Recorded(FilePath meta)
-        => _address.Owner switch {
-            FolderOwner.Store => FilePublication.Read(meta, Sidecar.Codec),
-            FolderOwner.Caller => IO.pure(Option<Sidecar>.None),
-        };
-
-    private IO<Unit> Record(FilePath meta, Sidecar sidecar)
-        => _address.Owner switch {
-            FolderOwner.Store => FilePublication.Write(meta, sidecar, Sidecar.Codec, FileWriteMode.Overwrite, Contained),
-            FolderOwner.Caller => unitIO,
-        };
-
-    private IO<Unit> Unrecorded(FilePath meta)
-        => _address.Owner switch {
-            FolderOwner.Store => IO.lift(() => File.Delete(meta)),
-            FolderOwner.Caller => unitIO,
-        };
-
-    private Revision Revised(ContentDigest digest, Instant stamp)
-        => _address.Owner switch {
-            FolderOwner.Store => Revision.Next(stamp),
-            FolderOwner.Caller => Revision.Of(digest),
-        };
-
-    private IO<bool> Landed(FileReceipt receipt, FilePath destination)
-        => _address.Owner switch {
-            FolderOwner.Store => IO.lift(Beside(destination, FolderAddress.Meta)).Bind(Recorded).Map(sidecar =>
-                sidecar.Exists(meta => receipt.Revision == Some(meta.Current.Revision) && receipt.FileId == meta.Current.FileId)),
-            FolderOwner.Caller => IO.pure(value: true),
-        };
-
-    private IO<Option<(FilePath Path, SidecarEntry Entry)>> Probed(Seq<FilePath> paths)
-        => paths.FoldWhileM(Option<(FilePath Path, SidecarEntry Entry)>.None, (absent, path) => Entry(path).Map(found => found.Match(
-            Some: entry => Next.Done<Option<(FilePath Path, SidecarEntry Entry)>, Option<(FilePath Path, SidecarEntry Entry)>>(Some((path, entry))),
-            None: () => Next.Loop<Option<(FilePath Path, SidecarEntry Entry)>, Option<(FilePath Path, SidecarEntry Entry)>>(absent))));
-
-    // --- [WRITES]
-
-    internal IO<Unit> WriteStaged(StageEntry entry, BlobSource source, BlobHeaders headers)
-        => from path in IO.lift(FilePath.From(Path.Join(_address.Root.To(), entry.StagedKey)))
-           from confined in IO.lift(() => _address.Confined(path))
-           from written in source switch {
-               BlobSource.Stored stored => IO.lift(_address.ResolvedFile(stored.Key))
-                   .Bind(existing => ReadCopy(existing, stored.Key, (encode, inherited) => WithHeaders(path, encode, headers.Over(inherited)))),
-               BlobSource.PathWriter native when headers != new BlobHeaders() => FileStage.Use(path, stage => stage.Write(path, native)
-                   .Bind(staged => WithHeaders(path, BlobSource.Copy(() => IO.lift(staged.OpenRead)), headers))),
-               BlobSource.Bytes or BlobSource.Writer or BlobSource.File or BlobSource.Input or BlobSource.PathWriter
-                   => headers == new BlobHeaders() ? source.WriteTo(path, FileWriteMode.Overwrite, Contained)
-                       : IO.lift(source.Encoder).Bind(encode => WithHeaders(path, encode, headers)),
-           }
-           select written;
-
-    private IO<Unit> WithHeaders(FilePath path, Func<Stream, IO<Unit>> encode, BlobHeaders headers)
-        => Digested(path.Folder, DigestKind.Xxh128, encode, staged => Placed(
-            staged, path, IO.pure(Option<(FilePath Path, SidecarEntry Entry)>.None), None, None, headers)).Map(static _ => unit);
-
-    private IO<T> ReadCopy<T>(FilePath path, string key, Func<Func<Stream, IO<Unit>>, BlobHeaders, IO<T>> consume)
-        => Pinned(path, held => consume(CopiedVerified(held.Stream, held.Entry), held.Entry.Headers))
-            .Bind(opened => IO.lift(opened.ToFin(Fault.Of(StorageReason.NotFound, key))));
-
-    private static Func<Stream, IO<Unit>> CopiedVerified(FileStream source, SidecarEntry pinned)
-        => destination => IO.lift(() => DigestStream.Verifying(source, pinned.Digest, pinned.ByteCount))
-            .Using(verified => IO.lift(() => source.Position = 0)
-                .Bind(_ => IO.liftAsync(env => verified.CopyToAsync(destination, env.Token).ToUnit()))
-                .Bind(_ => IO.lift(verified.Complete()))
-                .Map(static _ => unit));
-
-    private IO<Unit> Deleted(FilePath path)
-        => NativeFiles.OffUi(IO.lift(() => File.Delete(path)).Bind(_ => FilePublication.AfterClaim(
-            IO.lift(Beside(path, FolderAddress.Meta)).Bind(meta => Unrecorded(meta)), path)));
-
-    private IO<T> Digested<T>(FolderPath folder, DigestKind digest, Func<Stream, IO<Unit>> encode, Func<(FilePath Path, ContentDigest Digest, long ByteCount), IO<T>> publish)
-        => IO.lift(() => _address.Confined(folder)).Bind(_ => NativeFiles.Answered(folder, FileStage.Use(folder, stage => stage.Encoded(folder, _address.Durability,
-                stream => IO.lift(() => new DigestStream(stream, digest, leaveOpen: true)).Using(hashing =>
-                    from written in encode(hashing)
-                    from verified in hashing.Finish()
-                    select (Digest: verified, ByteCount: hashing.Position)))
-            .Bind(staged => publish((staged.Path, staged.Value.Digest, staged.Value.ByteCount))))));
-
-    private IO<SidecarEntry> Placed((FilePath Path, ContentDigest Digest, long ByteCount) staged, FilePath target, IO<Option<(FilePath Path, SidecarEntry Entry)>> current,
-        Option<Precondition> when, Option<int> schemaVersion, BlobHeaders headers, Option<FileReceipt> seal = default,
-        Func<SidecarEntry, IO<Unit>>? accepted = null, string? key = null, bool durable = false)
-        => Locked(
-            target.Folder,
-            _address,
-            from found in current
-            let prior = found.Map(static held => held.Entry)
-            from tested in IO.lift(Tested(when, prior, target))
-            from written in IO.lift(() => File.GetLastWriteTimeUtc(staged.Path).Ticks)
-            from fileId in FilePublication.Identity(staged.Path)
-            from valid in IO.lift(Fault.Unless(seal.ForAll(receipt => fileId.IsSome && receipt.FileId == fileId), StorageReason.Corrupt, staged.Path))
-            from stamp in Now
-            let revision = seal.Bind(static receipt => receipt.Revision).IfNone(() => Revised(staged.Digest, stamp))
-            let entry = new SidecarEntry(revision, schemaVersion, stamp, staged.ByteCount, written, staged.Digest, headers) { FileId = fileId }
-            let receipt = entry.Receipt(key ?? target.To())
-            from meta in IO.lift(Beside(target, FolderAddress.Meta))
-            from previousSidecar in Recorded(meta)
-            from touched in Touched(target.Folder)
-            from sidecar in Record(meta, new Sidecar(entry, prior))
-            from content in FilePublication.PublishReady(
-                    staged.Path,
-                    target,
-                    when.Exists(static held => held is Precondition.Absent) ? FileWriteMode.CreateNew : FileWriteMode.Overwrite,
-                    durable || seal.IsSome ? _address.Durability : Flushing,
-                    previousSidecar.Match(
-                        Some: kept => Record(meta, kept),
-                        None: () => NativeFiles.OffUi(Unrecorded(meta) | @catch(NativeFiles.Missing, static _ => IO.pure(unit)))),
-                    Touched(target.Folder, receipt).Bind(_ => accepted?.Invoke(entry) ?? unitIO),
-                    receipt)
-            from superseded in FilePublication.AfterClaim(found.Filter(held => held.Path != target)
-                .Traverse(held => Deleted(held.Path).Bind(_ => Flushing.Flush(target.Folder))).As(), receipt)
-            select entry);
-
-    private IO<WriteOutcome<FileReceipt>> Deduplicated(FilePath path, string key, (FilePath Path, ContentDigest Digest, long ByteCount) staged, Error error)
-        => Pinned(path, pinned =>
-                from size in IO.lift(Fault.Unless(pinned.Entry.ByteCount == staged.ByteCount, StorageReason.Corrupt, key))
-                from actual in HashedStream(pinned.Stream, staged.Digest.Kind)
-                from after in FilePublication.Identity(path)
-                from stable in IO.lift(Fault.Unless(pinned.FileId.IsSome && pinned.FileId == after, StorageReason.PreconditionFailed, key))
-                from outcome in IO.lift(Fault.Unless(actual.Digest == staged.Digest && actual.ByteCount == staged.ByteCount, StorageReason.Corrupt, key))
-                select (WriteOutcome<FileReceipt>)new WriteOutcome<FileReceipt>.Deduplicated(pinned.Entry.Receipt(key) with { Digest = actual.Digest }))
-            .Bind(found => IO.lift(found.ToFin(Fault.Of(StorageReason.PreconditionFailed, key, inner: error))));
-
-    private IO<bool> Removed(FolderPath folder, IO<Option<(FilePath Path, SidecarEntry Entry)>> current, Option<Precondition> when) {
-        return IO.lift(() => _address.Confined(folder)).Bind(_ => Locked(folder, _address,
-            from found in current
-            from tested in IO.lift(Tested(when, found.Map(static held => held.Entry), folder))
-            from deleted in found.Traverse(Remove).As()
-            select found.IsSome));
-
-        IO<Unit> Remove((FilePath Path, SidecarEntry Entry) held)
-            => Deleted(held.Path).Bind(_ => FilePublication.AfterClaim(Touched(folder, held.Path).Bind(_ => Flushing.Flush(folder)), held.Path));
-    }
-
-    // --- [LOCKS]
-
-    internal static IO<T> Locked<T>(FolderPath folder, FolderAddress address, IO<T> body)
-        => Serialized(folder.To(),
-            (from created in NativeFiles.OffUi(IO.lift(() => Directory.CreateDirectory(folder)))
-             from lockPath in IO.lift(FilePath.From(Path.Join(folder.To(), FolderAddress.Lock)))
-             from value in StageLock.WaitAcquire(lockPath, unlinkOnDispose: address.Owner is FolderOwner.Caller).Using(_ => body, static (lease, result) => Released(IO.lift(lease.Dispose), result))
-             select value).Ensuring(Vacated(address, folder)));
-
-    internal static IO<Unit> Vacated(FolderAddress address, FolderPath folder)
-        => address.Owner switch {
-            FolderOwner.Store => unitIO,
-            FolderOwner.Caller => NativeFiles.OffUi(IO.lift(() => toSeq(SuperLinq.SuperEnumerable.Generate(folder.To(), static held => Path.GetDirectoryName(held) ?? held)
-                        .TakeWhile(held => FolderPath.IsWithin(address.Staging, held))
-                        .TakeWhile(static held => !Directory.EnumerateFileSystemEntries(held).Any()))
-                    .Iter(static held => Directory.Delete(held)))
-                | @catch(static error => error.HasException<IOException>() || error.HasException<UnauthorizedAccessException>(), static _ => unitIO)),
-        };
-
-    private static IO<T> Serialized<T>(string key, IO<T> body)
-        => IO.lift(() => s_gates.Swap(held => held.AddOrUpdate(key, static lease => (lease.Gate, Users: lease.Users + 1),
-                (Gate: new Lazy<SemaphoreSlim>(static () => new SemaphoreSlim(1, 1)), Users: 1)))[key].Gate.Value)
-            .Using(
-                gate => IO.liftAsync(env => gate.WaitAsync(env.Token).ToUnit())
-                    .Using(_ => body, (_, result) => Released(IO.lift(() => ignore(gate.Release())), result)),
-                (gate, result) => Released(Left(key, gate), result));
-
-    private static IO<Unit> Released<T>(IO<Unit> release, Fin<T> result)
-        => result switch {
-            Fin<T>.Succ(StageManifest { State: StageState.Published } manifest) => FilePublication.AfterClaim(release, manifest),
-            Fin<T>.Succ(SidecarEntry entry) => FilePublication.AfterClaim(release, entry),
-            _ => release,
-        };
-
-    private static IO<Unit> Left(string key, SemaphoreSlim gate)
-        => s_gates.SwapIO(held => held[key] switch {
-            { Users: 1 } => held.Remove(key),
-            var lease => held.SetItem(key, (lease.Gate, Users: lease.Users - 1)),
-        }).Bind(remaining => when(!remaining.ContainsKey(key), IO.lift(gate.Dispose)).As());
+    protected internal override Fin<Execution<WatchSubscription>> OpenWatch(string channel, Option<string> prefix)
+        => _address.ResolvedFolder(channel).Map(folder => Execution.Direct(WatchSubscription.FromSource(channel, prefix,
+            from _ in NativeFiles.OffUi(NativeFiles.Answered(folder, IO.lift(() => _address.Confined(folder)).Bind(_ => IO.lift(() => Directory.CreateDirectory(folder)))))
+            from watcher in use(() => new FileWatcher(folder, prefix))
+            from started in IO.lift(watcher.Started)
+            select new Source<ChangeNotice>(
+                from notice in started.Notices.runSource
+                from at in Now
+                select new ChangeNotice(channel, notice.Key, notice.Kind, notice.Data, at)))));
 }

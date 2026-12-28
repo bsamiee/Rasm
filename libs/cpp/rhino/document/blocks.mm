@@ -14,6 +14,8 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "documents.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
@@ -25,6 +27,9 @@
 #include "rhino/pixels.hpp"
 #include "rhino/text.hpp"
 
+using data::outcomes::borrowed;
+using data::outcomes::traverse;
+
 namespace rhino::document {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -33,7 +38,7 @@ namespace {
 
 template <auto Count, typename Table, typename Row = std::remove_cvref_t<decltype(std::declval<const Table&>()[0])>>
 auto live_row(const Table& table [[clang::lifetimebound]], int index) -> std::optional<const Row&> {
-    const auto found = values::borrowed(index >= 0 && index < std::invoke(Count, table) ? &table[index] : nullptr);
+    const auto found = borrowed(index >= 0 && index < std::invoke(Count, table) ? &table[index] : nullptr);
     return found && found->Index() == index && !found->IsDeleted() ? found : std::nullopt;
 }
 
@@ -53,17 +58,17 @@ auto builtin_linetype(int index) -> std::optional<const ON_Linetype&> {
     return found == builtins.end() ? std::nullopt : std::optional<const ON_Linetype&>{**found};
 }
 
-auto look_of(const CRhinoDoc& doc, const ON_Layer& layer, values::Text_rows& texts) -> std::expected<rhino_layer_look, values::Rhino_error> {
+auto settings_of(const CRhinoDoc& doc, const ON_Layer& layer, values::Text_rows& texts) -> std::expected<rhino_layer_settings, values::Rhino_error> {
     const bool has_plot = layer.m_plot_color != ON_Color::UnsetColor;
     const auto material = live_row<&CRhinoMaterialTable::MaterialCount>(doc.m_material_table, layer.RenderMaterialIndex());
     const int index = layer.LinetypeIndex();
     const std::optional<const ON_Linetype&> linetype = index < 0 ? builtin_linetype(index) : live_row<&CRhinoLinetypeTable::LinetypeCount>(doc.m_linetype_table, index);
-    const auto section = values::borrowed(layer.CustomSectionStyle()).or_else([&] -> std::optional<const ON_SectionStyle&> {
-        return values::borrowed(layer.SectionStyleIndex() < 0 ? nullptr : doc.SectionStyleTable().SectionStyleFromIndex(layer.SectionStyleIndex(), false));
+    const auto section = borrowed(layer.CustomSectionStyle()).or_else([&] -> std::optional<const ON_SectionStyle&> {
+        return borrowed(layer.SectionStyleIndex() < 0 ? nullptr : doc.SectionStyleTable().SectionStyleFromIndex(layer.SectionStyleIndex(), false));
     });
     return values::build_from(
         [&](rhino_text line_name, rhino_text section_name) {
-            return rhino_layer_look{
+            return rhino_layer_settings{
                 .color = {.argb = values::argb_of(layer.Color())},
                 .plot_color = has_plot ? rhino_color{.argb = values::argb_of(layer.m_plot_color)} : rhino_color{},
                 .plot_weight_mm = layer.PlotWeight(),
@@ -90,8 +95,8 @@ auto definition_index(const CRhinoInstanceDefinitionTable& table, rhino_uuid id)
 }
 
 auto reference_settings(const CRhinoInstanceDefinition& definition, std::span<const rhino_uuid> path) -> std::optional<const ON_ReferencedComponentSettings&> {
-    return std::ranges::fold_left(path, values::borrowed(definition.LinkedIdefReferenceComponentSettings()), [](auto parent, rhino_uuid id) static {
-        return parent.and_then([id](const ON_ReferencedComponentSettings& held) { return values::borrowed(held.NestedLinkedIdefSettings(std::bit_cast<ON_UUID>(id))); });
+    return std::ranges::fold_left(path, borrowed(definition.LinkedIdefReferenceComponentSettings()), [](auto parent, rhino_uuid id) static {
+        return parent.and_then([id](const ON_ReferencedComponentSettings& held) { return borrowed(held.NestedLinkedIdefSettings(std::bit_cast<ON_UUID>(id))); });
     });
 }
 
@@ -102,21 +107,21 @@ auto linked_layers(const CRhinoDoc& doc, std::span<const rhino_uuid> path, rhino
             const auto& layers = doc.m_layer_table;
             const auto current_layer = [&layers](int index) {
                 const auto& layer = layers[index];
-                return values::borrowed(layer.Index() == index && !layer.IsDeleted() ? &layer : nullptr);
+                return borrowed(layer.Index() == index && !layer.IsDeleted() ? &layer : nullptr);
             };
             auto paired = std::views::indices(layers.LayerCount()) | std::views::transform(current_layer) | std::views::join | std::views::transform([&settings](const ON_Layer& current) {
-                return values::borrowed(settings.FindReferenceFileLayer(current.Id())).transform([&current](const ON_Layer& original) {
+                return borrowed(settings.FindReferenceFileLayer(current.Id())).transform([&current](const ON_Layer& original) {
                     return std::pair<const ON_Layer&, const ON_Layer&>{original, current};
                 });
             }) | std::views::join;
-            return values::traverse(paired, [&](const auto& pair) {
+            return traverse(paired, [&](const auto& pair) {
                 const auto& [original, current] = pair;
                 return values::build_from(
-                    [&current](const rhino_layer_look& authored, const rhino_layer_look& installed) {
-                        return rhino_linked_layer{.id = std::bit_cast<rhino_uuid>(current.Id()), .authored = authored, .current = installed};
+                    [&current](const rhino_layer_settings& stored, const rhino_layer_settings& installed) {
+                        return rhino_linked_layer{.id = std::bit_cast<rhino_uuid>(current.Id()), .reference_file = stored, .current = installed};
                     },
-                    look_of(doc, original, texts),
-                    look_of(doc, current, texts));
+                    settings_of(doc, original, texts),
+                    settings_of(doc, current, texts));
             });
         };
         const auto settings = reference_settings(definition, path);
@@ -124,16 +129,16 @@ auto linked_layers(const CRhinoDoc& doc, std::span<const rhino_uuid> path, rhino
     });
 }
 
-auto edit_definition(std::uint32_t document, rhino_uuid definition, std::optional<const rhino_text&> name, auto edit) {
+auto edit_definition(std::uint32_t document, rhino_uuid definition, const rhino_text& name, auto edit) {
     return document_at(document).and_then([&](CRhinoDoc& doc) {
         auto& table = doc.m_instance_definition_table;
-        return values::build_from(std::bind_front(edit, std::ref(table)), definition_index(table, definition), values::decode_optional(name, values::terminated_text));
+        return values::build_from(std::bind_front(edit, std::ref(table)), definition_index(table, definition), values::optional_text(name));
     });
 }
 
 }
 
-extern "C" rhino_status rhino_linked_layers_read(uint32_t document, rhino_uuid definition, const rhino_uuid* _Nullable nested, size_t count, rhino_rows layers) noexcept {
+extern "C" rhino_status rhino_block_linked_layers_read(uint32_t document, rhino_uuid definition, const rhino_uuid* _Nullable nested, size_t count, rhino_rows layers) noexcept {
     return values::boundary(
         [=](const rhino_rows& receiver) {
             values::Text_rows texts;
@@ -144,30 +149,30 @@ extern "C" rhino_status rhino_linked_layers_read(uint32_t document, rhino_uuid d
         values::receiver_of(layers));
 }
 
-extern "C" rhino_status rhino_block_keep(uint32_t document, rhino_uuid definition, const rhino_text* _Nullable name) noexcept {
+extern "C" rhino_status rhino_block_promote(uint32_t document, rhino_uuid definition, rhino_text name) noexcept {
     return values::boundary([=] {
-        return edit_definition(document, definition, values::borrowed(name), [](CRhinoInstanceDefinitionTable& table, int index, const std::optional<ON_wString>& kept) static {
+        return edit_definition(document, definition, name, [](CRhinoInstanceDefinitionTable& table, int index, const std::optional<ON_wString>& kept) static {
             return values::require(table.PromoteTenuousInstanceDefinition(index, kept ? kept->Array() : nullptr), values::Rhino_error::declined);
         });
     });
 }
 
-extern "C" rhino_status rhino_block_copy_linked_reference(uint32_t document, rhino_uuid definition, const rhino_text* _Nullable name, bool update, rhino_uuid* copied_id) noexcept {
-    return values::boundary(values::borrowed(copied_id), [name, definition, document, update] {
-        return edit_definition(document, definition, values::borrowed(name), [document, update](CRhinoInstanceDefinitionTable& table, int index, const std::optional<ON_wString>& copied_name) {
-            const int created = table.CopyLinkedReferenceStyleBlockDefinition(index, copied_name ? copied_name->Array() : nullptr, update);
+extern "C" rhino_status rhino_block_linked_copy(uint32_t document, rhino_uuid definition, rhino_text name, bool update, rhino_uuid* copy) noexcept {
+    return values::boundary(borrowed(copy), [=] {
+        return edit_definition(document, definition, name, [document, update](CRhinoInstanceDefinitionTable& table, int index, const std::optional<ON_wString>& stated) {
+            const int created = table.CopyLinkedReferenceStyleBlockDefinition(index, stated ? stated->Array() : nullptr, update);
             return values::require(created >= 0, values::Rhino_error::declined).and_then([&] { return document_at(document); }).and_then([created](const CRhinoDoc& live) {
-                const auto* const copy = live.IsClosing() ? nullptr : live.m_instance_definition_table[created];
-                return values::present(copy != nullptr && copy->Index() == created && !copy->IsDeleted() ? copy : nullptr, values::Rhino_error::missing)
+                const auto* const made = live.IsClosing() ? nullptr : live.m_instance_definition_table[created];
+                return values::present(made != nullptr && made->Index() == created && !made->IsDeleted() ? made : nullptr, values::Rhino_error::missing)
                     .transform([](const CRhinoInstanceDefinition& block) static { return std::bit_cast<rhino_uuid>(block.Id()); });
             });
         });
     });
 }
 
-extern "C" rhino_status rhino_block_purge_cyclic(uint32_t document, int32_t* purged) noexcept {
-    return values::boundary(values::borrowed(purged),
-        [document] { return document_at(document).and_then([](CRhinoDoc& found) static { return values::bounded_count<std::int32_t>(found.PurgeCyclicInstanceReferences()); }); });
+extern "C" rhino_status rhino_block_cyclic_purge(uint32_t document, int32_t* purged) noexcept {
+    return values::boundary(
+        borrowed(purged), [document] { return document_at(document).and_then([](CRhinoDoc& found) static { return values::bounded_count<std::int32_t>(found.PurgeCyclicInstanceReferences()); }); });
 }
 
 }

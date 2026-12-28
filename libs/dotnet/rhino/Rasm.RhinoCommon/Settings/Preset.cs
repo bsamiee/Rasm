@@ -1,10 +1,7 @@
 using System.Text.Json;
 using MathNet.Numerics;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
-using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Files;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Storage;
 using Rasm.Storage.Files;
 using Rhino;
@@ -13,52 +10,29 @@ namespace Rasm.RhinoCommon.Settings;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[ValueObject<string>(SkipIParsable = true)]
-[KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
-[KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
-[ValidationError<Fault<RhinoReason>>]
-public sealed partial class PresetName {
-    [MethodShape]
-    public static Fin<PresetName> Validated(string value) => TryCreate(value, out PresetName? name, out Fault<RhinoReason>? fault) ? name : fault;
+public closed record PresetLocation {
+    public sealed record Document(Func<RhinoDoc, DictionaryOwner> Open, Func<ArchiveHeader, DictionaryOwner> Saved) : PresetLocation;
 
-    static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref string value)
-        => (validationError, value) = value.Trim() switch {
-            { Length: > 0 } trimmed => (default(Fault<RhinoReason>?), trimmed),
-            _ => (Fault.Of(RhinoReason.Unqualified, value), value),
-        };
+    public sealed record User : PresetLocation;
+
+    public sealed record Shared(FolderPath Folder) : PresetLocation;
 }
 
-public sealed record DocumentDictionary(Func<RhinoDoc, DictionaryOwner> Open, Func<ArchiveHeader, DictionaryOwner> Saved, Func<RhinoDoc, HostEvent<Unit>> Changed);
+public sealed record Preset<T>(Guid Id, string Name, Fin<T> Value) where T : notnull {
+    public Option<PresetLocation> Location { get; init; }
 
-public closed record PresetLocation<T> where T : notnull {
-    public sealed record Stock(Seq<Preset<T>> Presets) : PresetLocation<T>;
-
-    public sealed record Document(DocumentDictionary Storage) : PresetLocation<T>;
-
-    public sealed record User : PresetLocation<T>;
-
-    public sealed record Shared(FolderPath Folder) : PresetLocation<T>;
-
-    internal bool InFolder => this is User or Shared;
-}
-
-public sealed record Preset<T>(Guid Id, PresetName Name, Fin<T> Value) where T : notnull {
-    public Option<PresetLocation<T>> Location { get; init; }
-
-    internal Option<PresetOrigin<T>> Origin { get; init; }
+    internal Option<PresetCopy> Origin { get; init; }
 
     internal Option<(string Key, Revision Revision)> File => Origin.Bind(static origin => origin.File);
 }
 
-internal sealed record PresetOrigin<T>(PresetLocation<T> Location, Option<PresetRecord> Record, Option<(string Key, Revision Revision)> File) where T : notnull;
+internal sealed record PresetCopy(PresetLocation Location, Option<PresetRecord> Record, Option<(string Key, Revision Revision)> File = default);
 
 internal sealed record PresetRecord(Guid Id, string Name, JsonElement Value) {
     public bool Equals(PresetRecord? other)
         => other is not null && Id == other.Id && string.Equals(Name, other.Name, StringComparison.Ordinal) && JsonElement.DeepEquals(Value, other.Value);
 
     public override int GetHashCode() => HashCode.Combine(Id, StringComparer.Ordinal.GetHashCode(Name));
-
-    internal bool Rivals(Guid id, string name) => Id != id && string.Equals(Name, name, StringComparison.Ordinal);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

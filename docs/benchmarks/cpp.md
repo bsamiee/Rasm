@@ -112,7 +112,7 @@ Each case group names the production change that turns it red:
 - `widgets/pick`, `widgets/attract/*`: picking or attraction testing parts past their bounds, or a list per query (`cpu_ns`)
 - `meshes/{shape,clusters}`: mesh preparation or its curvature tree passing over the triangles once more, or copying rows it could keep (`wall_ns`, `alloc_bytes`)
 - `meshes/{sites,curvature,openness,drainage}`: search opening more clusters, casting more rays or following drops past their end per texel (`wall_ns`)
-- `modeling/{morph_apply,cage_refine}/*`: cage evaluated per point, or control points copied per call (`cpu_ns`, `alloc_bytes`)
+- `modeling/{morph_points,morph_mesh}`: a chain of morphs evaluating a point more than once, or copying a cage or a mesh per call (`cpu_ns`, `alloc_bytes`)
 - `modeling/{mesh_difference,subd_copies}/workers:*`: cuts or edits of separate pieces waiting for each other (`wall_ns` at 4 workers), or a piece copied more than once per call (`cpu_ns`)
 - `render/channel_{read,write}`: channel transfer converting or copying per pixel in place of one span (`cpu_ns`, `alloc_bytes`)
 - `viewport/depth_scene_render`: depth scene rendering rebuilding its meshes or buffers per frame (`wall_ns`, `cpu_ns`, `alloc_bytes`)

@@ -24,7 +24,7 @@ public sealed class OperationTests : IProgress<double> {
         using PolylineCurve last = new([Point3d.Origin, new(4, 0, 0), new(4, 7, 0), new(8, 7, 0)]);
         using Batch<Shapes<Curve>> batch = await RhinoHost.RunAsync(
             new CurveEdit.ChamferCorners(1d, 1d).Each(Reporting, [touching, first, touching, last]));
-        Assert.Equal(Seq(0, 2), batch.Refused.Map(static row => row.Source));
+        Assert.Equal(Seq(Seq(0), Seq(2)), batch.Refused.Map(static row => row.At));
         Assert.All(batch.Refused, static row => Assert.Equal(Some(RhinoReason.OutOfRange), row.Error.Single<Fault<RhinoReason>>().Reason));
         Assert.Equal(Seq(1, 3), batch.Made.Map(static row => row.Source));
         Assert.All(batch.Made, static row => Assert.Equal(
@@ -75,8 +75,8 @@ public sealed class OperationTests : IProgress<double> {
         FormatException cause = new();
         Deformed<Curve> move = new(new Morph.Function(point => point.X < 0d ? throw cause : point + Vector3d.ZAxis));
         using Batch<Shapes<Curve>> batch = await RhinoHost.RunAsync(move.Each(ModelGrid.Model, [bad, good]));
-        (int source, Error error) = Assert.Single(batch.Refused);
-        Assert.Equal(0, source);
+        (Seq<int> at, Error error) = Assert.Single(batch.Refused);
+        Assert.Equal(Seq(0), at);
         Assert.Same(cause, error.ToException());
         (int index, Shapes<Curve> shapes) = Assert.Single(batch.Made);
         Assert.Equal(1, index);

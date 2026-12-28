@@ -1,3 +1,4 @@
+using System.Globalization;
 using Darkroom.Pictures;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -50,7 +51,7 @@ internal static class CoverageControls {
 
     private static UnitPoint Inside(UnitPoint at) => UnitPoint.Clamped(System.Numerics.Vector2.Lerp(UnitPoint.Center.Vector, at.Vector, (float)Fraction.Half));
 
-    internal static Widget RampAxis(Rectangle3d sheet, Bound<UnitLine> line, UnitLine place, bool firstStrong) {
+    private static Widget RampAxis(Rectangle3d sheet, Bound<UnitLine> line, UnitLine place, bool firstStrong) {
         Point3d first = sheet.PointAt(place.From);
         Point3d last = sheet.PointAt(place.To);
         Seq<Fraction> divisions = Fraction.Partition(9);
@@ -82,20 +83,6 @@ internal static class CoverageControls {
                 Style = new WidgetStyle { Stroke = Some<WidgetPaint>(Outline) },
             }));
 
-    internal static CoverageLayer LightEnded(CoverageLayer layer, CoverageSource.Light light, int index, double stops) {
-        float moved = LightAt(stops);
-        (float, float) ends = (index, light.LuminanceRamp) switch {
-            (0, true) => (float.Min(moved, light.Levels.High * float.Exp2(-(float)LightStops.Step)), light.Levels.High),
-            (_, true) => (light.Levels.Low, float.Max(moved, light.Levels.Low * float.Exp2((float)LightStops.Step))),
-            (0, false) => (moved, light.Levels.High),
-            (_, false) => (light.Levels.Low, moved),
-        };
-        return layer with {
-            Source = light with { Levels = new LevelRange(float.Min(ends.Item1, ends.Item2), float.Max(ends.Item1, ends.Item2)) },
-            Inverted = layer.Inverted != (ends.Item1 > ends.Item2),
-        };
-    }
-
     internal static Widget LightBar(Rectangle3d sheet, params Seq<Bound<double>> values) {
         LineCurve rail = new(sheet.PointAt(0.22d, 0.2d), sheet.PointAt(0.78d, 0.2d));
         Seq<Graduation> graduations = [new Graduation(1d, Stops)];
@@ -103,31 +90,41 @@ internal static class CoverageControls {
             + Monoid.combine(values.Map(value => (Widget)Handles.Along(value, rail)));
     }
 
-    internal static Widget Distances(GradedFrame frame, Bound<(UnitsNet.Length Near, UnitsNet.Length Far)> span, Func<UnitsNet.Length, bool, string> label)
-        => new DepthSpan(frame.Camera, span) {
-            Names = (Wording.Write(LocalText.Culture, "Part.Near"), Wording.Write(LocalText.Culture, "Part.Far")),
-            Label = label,
-            Farthest = frame.DepthRange.Map(static range => range.Far),
+    // --- [LAYERS]
+
+    internal static Property<CoverageLayer, T> Setting<TSource, T>(string name, Scale scale, Func<TSource, Option<T>> read, Func<TSource, T, Fin<TSource>> write, Option<Key> key = default)
+        where TSource : CoverageSource where T : notnull
+        => new(key.IfNone(() => new Key.Named(name)), name, layer => layer.Source is TSource source ? read(source) : None) {
+            Domain = _ => new Domain<T>.Measured(scale),
+            Write = Some<Func<CoverageLayer, T, Fin<CoverageLayer>>>((layer, value) => layer.Source is TSource source
+                ? write(source, value).Map(next => layer with { Source = next }) : Fault.Of(SkiaReason.Unfit, name)),
         };
 
-    internal static bool IsDistanceEdge(UnitsNet.Length near, UnitsNet.Length far) => (float)far.Meters <= float.BitIncrement((float)near.Meters);
+    internal static Widget Lights(WidgetState<CoverageLayer> layer, Rectangle3d sheet, (string First, string Last) names)
+        => LightBar(sheet, Seq(true, false).Map(first => layer.Of(Setting<CoverageSource.Light, double>(first ? names.First : names.Last, LightStops,
+            light => Some(first ? light.Levels.Low : light.Levels.High).Filter(float.IsFinite).Map(StopsAt), (light, stops) => light with { Levels = Ended(light, first, Metering.Light(stops)) },
+            new Key.Ordinal(first ? 0u : 1u)))).Filter(static end => end.Value.IsSome));
 
-    internal static CoverageSource.Distance DistanceEdge(UnitsNet.Length near) => new(near, UnitsNet.Length.FromMeters(float.BitIncrement((float)near.Meters)));
-
-    internal static (UnitsNet.Length Near, UnitsNet.Length Far) DistanceEnds(CoverageLayer layer)
-        => layer.Source is CoverageSource.Distance held ? (held.Near, held.Far) : (CoverageSource.Distance.Default.Near, CoverageSource.Distance.Default.Far);
-
-    internal static CoverageLayer DistanceEnded(CoverageLayer layer, (UnitsNet.Length Near, UnitsNet.Length Far) pair)
-        => layer with {
-            Source = pair.Near.CompareTo(pair.Far) switch {
-                < 0 => new CoverageSource.Distance(pair.Near, pair.Far),
-                > 0 => new CoverageSource.Distance(pair.Far, pair.Near),
-                _ => DistanceEdge(pair.Near),
-            },
-            Inverted = layer.Inverted != (pair.Near > pair.Far),
+    private static LevelRange Ended(CoverageSource.Light light, bool first, float moved) {
+        float held = first ? light.Levels.High : light.Levels.Low;
+        return (light.LuminanceRamp, first) switch {
+            (true, true) => new LevelRange(float.Min(moved, held * float.Exp2(-(float)LightStops.Step)), held),
+            (true, false) => new LevelRange(held, float.Max(moved, held * float.Exp2((float)LightStops.Step))),
+            (false, _) => new LevelRange(float.Min(moved, held), float.Max(moved, held)),
         };
+    }
 
-    internal static float LightAt(double stops) => Metering.MiddleGray * float.Exp2((float)stops);
+    internal static Widget Distances(WidgetState<CoverageLayer> layer, GradedFrame frame, Func<UnitsNet.Length, bool, string> label, bool joined = false) {
+        CultureInfo culture = LocalText.Culture;
+        return frame.Camera.Depths(layer.Of(Setting<CoverageSource.Distance, (UnitsNet.Length Near, UnitsNet.Length Far)>(Wording.Write(culture, "Pill.Distance"), DistanceScale,
+                static range => Some((range.Near, range.Far)), (range, ends) => new CoverageSource.Distance(ends.Near, joined && range.Near == range.Far ? ends.Near : ends.Far))),
+            (Wording.Write(culture, "Part.Near"), Wording.Write(culture, "Part.Far")), label, frame.DepthRange.Map(static range => range.Far));
+    }
 
-    internal static double StopsAt(float light) => double.Clamp(double.Log2(light / Metering.MiddleGray), LightStops.Low.At, LightStops.High.At);
+    internal static Widget Gradient(WidgetState<CoverageLayer> layer, Rectangle3d sheet, string name, bool firstStrong, Func<UnitLine, Widget> ends) {
+        Bound<UnitLine> line = layer.Of(Setting<CoverageSource.Ramp, UnitLine>(name, Scale.Free, static ramp => Some(ramp.Along), static (_, along) => new CoverageSource.Ramp(along)));
+        return line.Value.Map(place => RampAxis(sheet, line, place, firstStrong) + ends(place)).IfNone(Widget.Empty);
+    }
+
+    internal static double StopsAt(float light) => double.Clamp(Metering.Stops(light), LightStops.Low.At, LightStops.High.At);
 }

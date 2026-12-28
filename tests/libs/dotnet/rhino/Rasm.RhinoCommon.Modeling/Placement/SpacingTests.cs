@@ -1,6 +1,7 @@
 using CsCheck;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rhino;
 using Xunit;
@@ -65,23 +66,34 @@ public sealed class SpacingTests {
             Assert.NotNull(rail);
             rail.Domain = new Interval(0d, 1d);
             double fraction = percent / 100d;
-            Spacing.Lengths spacing = new([1d, fraction, 0d, fraction]) { Within = Some(new Interval(0.25d, 0.75d)) };
-            Seq<(double Parameter, double Normalized)> stations = spacing.Normalized(ModelGrid.Model, rail).ThrowIfFail();
+            Spacing.Stations spacing = new(CurveMeasure.NormalizedLength, [1d, fraction, 0d, fraction]) { Within = Some(new Interval(0.25d, 0.75d)) };
+            Seq<(double Parameter, double Coordinate)> stations = spacing.Coordinates(ModelGrid.Model, rail, CurveMeasure.NormalizedLength).ThrowIfFail();
 
             Assert.Equal(3, stations.Count);
             Assert.Equal(0.25d, stations[0].Parameter, RhinoMath.SqrtEpsilon);
             Assert.Equal(0.75d, stations[2].Parameter, RhinoMath.SqrtEpsilon);
             double t = stations[1].Parameter;
             Assert.Equal(1.5d + 6d * fraction, 4d * t + 8d * t * t, ModelGrid.Model.Absolute);
-            Assert.Equal(fraction, stations[1].Normalized, ModelGrid.Model.Absolute / 6d);
+            Assert.Equal(fraction, stations[1].Coordinate, ModelGrid.Model.Absolute / 6d);
         }, iter: 32);
+
+    [Fact]
+    public void FittedStationsMeetTheEndOfTheSpanTheyStartFrom() {
+        using PolylineCurve wall = new([Point3d.Origin, new(5, 0, 0), new(5, 13, 0)]);
+        double corner = wall.Parameter(new Point3d(5, 0, 0)).ThrowIfFail();
+        Spacing.Distance spacing = new(2.5d) { Fitted = true, Within = Some(new Interval(corner, wall.Domain.T1)) };
+        Seq<(double Parameter, double Coordinate)> stations = spacing.Coordinates(ModelGrid.Model, wall, CurveMeasure.Length).ThrowIfFail();
+
+        Assert.All(stations, (station, index) => Assert.Equal(2.6d * index, station.Coordinate, ModelGrid.Model.Absolute));
+        RhinoHost.PointsClose(wall.PointAtEnd, wall.PointAt(stations[5].Parameter), ModelGrid.Model.Absolute);
+    }
 
     [Theory]
     [InlineData(6.999d)]
     [InlineData(17.001d)]
     public void AnOutOfDomainParameterReportsItsPositionBeforeSorting(double outside) {
         using LineCurve rail = new(Point3d.Origin, new Point3d(20d, 0d, 0d)) { Domain = new Interval(7d, 17d) };
-        Spacing.Parameters spacing = new([17d, outside, 7d]);
+        Spacing.Stations spacing = new(CurveMeasure.Parameter, [17d, outside, 7d]);
 
         Assert.Equal(Some(1), Expect.FailedReason(spacing.On(ModelGrid.Model, rail), RhinoReason.OutOfRange).Index);
     }

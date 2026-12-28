@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Globalization;
 using HarfBuzzSharp;
 using SkiaSharp;
 
@@ -20,15 +22,9 @@ public enum TextCase {
 public enum UnderlineStyle {
     None,
     Solid,
-    Gapped,
-    ImeInput,
-    ImeConverted,
-    ImeTargetConverted,
-}
-
-public enum StrikeThroughStyle {
-    None,
-    Solid,
+    SkipInk,
+    Dashed,
+    Thick,
 }
 
 public sealed record FontPalette {
@@ -46,7 +42,8 @@ public sealed record TextFace : Monoid<TextFace> {
     public Option<string> Family { get; init; }
     public Seq<string> FallbackFamilies { get; init; }
     public Option<float> Size { get; init; }
-    public Option<SKFontStyleWeight> Weight { get; init; }
+    [Description("1 to 1000, where 400 is regular and 700 bold. A variable font takes any weight between its limits, and any other family its nearest")]
+    public Option<int> Weight { get; init; }
     public Option<SKFontStyleWidth> Width { get; init; }
     public Option<bool> Italic { get; init; }
     public HashMap<Tag, float> Variations { get; init; }
@@ -54,7 +51,7 @@ public sealed record TextFace : Monoid<TextFace> {
     public Option<int> Tab { get; init; }
     public Option<float> LineHeight { get; init; }
     public Option<UnderlineStyle> Underline { get; init; }
-    public Option<StrikeThroughStyle> StrikeThrough { get; init; }
+    public Option<bool> StrikeThrough { get; init; }
     public Option<FontVariant> Variant { get; init; }
     public Option<TextCase> Case { get; init; }
     public HashMap<Tag, uint> Features { get; init; }
@@ -87,4 +84,42 @@ public sealed record TextFace : Monoid<TextFace> {
                 Replacement = rhs.Replacement | Replacement,
                 Direction = rhs.Direction | Direction,
             };
+}
+
+internal sealed record TextStyle(TextFace Face) {
+    internal string FontFamily => Face.Family.IfNone(static () => SKTypeface.Default.FamilyName);
+    internal float FontSize => Face.Size.Filter(static size => size > 0f).IfNone(16f);
+    internal SKFontStyleWeight Weight => (SKFontStyleWeight)Face.Weight.IfNone((int)SKFontStyleWeight.Normal);
+    internal SKFontStyleWidth Width => Face.Width.IfNone(SKFontStyleWidth.Normal);
+    internal SKFontStyleSlant Slant => Face.Italic.IfNone(noneValue: false) ? SKFontStyleSlant.Italic : SKFontStyleSlant.Upright;
+    internal float LineHeight => Face.LineHeight.IfNone(1f);
+    internal TextDirection Direction => Face.Direction.IfNone(TextDirection.Auto);
+    internal TextCase Case => Face.Case.IfNone(TextCase.Written);
+    internal FontPalette Palette => Face.Palette.IfNone(FontPalette.Default);
+    internal Option<char> Mask => Face.Replacement.Filter(static mask => mask is not '\0');
+    internal Option<CultureInfo> Language { get; init; }
+    internal Option<Script> Script { get; init; }
+    internal Option<float> Cell { get; init; }
+    internal Option<(int Columns, float Column)> Tab { get; init; }
+    internal Option<int> Source { get; init; }
+    internal Option<int> Group { get; init; }
+
+    internal static TextStyle Of(FontCollection fonts, TextFace face) {
+        using FontCollection.Scope scope = fonts.Borrow();
+        TextStyle style = new(face);
+        SKTypeface primary = fonts.Instance(fonts.Typeface(style), style);
+        Font font = fonts.HarfBuzzFont(primary);
+        return style with {
+            Cell = primary.IsFixedPitch ? Advance('0') : None,
+            Tab = from columns in face.Tab.Filter(static columns => columns > 0)
+                  from space in Advance(' ')
+                  let column = space + face.LetterSpacing.IfNone(0f)
+                  where column > 0f
+                  select (columns, column),
+        };
+
+        Option<float> Advance(char symbol)
+            => (font.TryGetGlyph(symbol, out uint glyph) ? Some(font.GetHorizontalGlyphAdvance(glyph) * TextRuns.PerUnit(primary, style.FontSize)) : None)
+                .Filter(static width => width > 0f);
+    }
 }

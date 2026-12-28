@@ -19,6 +19,7 @@
 
     <PropertyGroup Label="Unhosted Library" Condition="'$(NETCoreSdkRuntimeIdentifier)' != '$(MacOSRuntimeIdentifier)'">
         <OutputType>Library</OutputType>
+        <EmbedMetalLibrary />
         <RuntimeIdentifier />
         <IsTestApplication>false</IsTestApplication>
         <IsTestProject>false</IsTestProject>
@@ -37,8 +38,9 @@
         <Compile Include="$(MSBuildThisFileDirectory)MainRunLoop.cs;$(MSBuildThisFileDirectory)MacOSTestHost.cs" Link="Host/%(Filename)%(Extension)" />
     </ItemGroup>
 
-    <ItemGroup Label="Benchmark Host" Condition="'$(MacOSHostTargets)' != '' and '$(BenchHost)' != ''"> <!-- The app bundle resolves every assembly BenchmarkDotNet references -->
-        <PackageReference Include="Microsoft.Bcl.HashCode;System.Drawing.Common;System.Formats.Nrbf;System.Security.Permissions" IncludeAssets="runtime" />
+    <ItemGroup Label="Benchmark Host" Condition="'$(MacOSHostTargets)' != '' and '$(BenchHost)' != ''">
+        <Compile Include="$(MSBuildThisFileDirectory)MacOSBenchHost.cs" Link="Host/MacOSBenchHost.cs" />
+        <PackageReference Include="Microsoft.Bcl.HashCode;System.Drawing.Common;System.Formats.Nrbf;System.Security.Permissions" IncludeAssets="runtime" /> <!-- The app bundle resolves every assembly BenchmarkDotNet references -->
     </ItemGroup>
 
     <ItemGroup Label="Unhosted Library" Condition="'$(MacOSHostTargets)' == ''">

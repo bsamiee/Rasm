@@ -64,7 +64,7 @@ internal static class Construction {
         WidgetPart right = WidgetPart.Anchored(face.PointAt(span / 2d, 0d));
         WidgetPart foot = WidgetPart.Anchored(face.Origin);
         WidgetPart head = WidgetPart.Anchored(face.PointAt(0d, span));
-        ArchIncrements increments = held.Increments;
+        ArchSnap increments = held.Snap;
         Scalar width = ScalarPoint.OnScreen(left).Distance(ScalarPoint.OnScreen(right));
         Scalar upright = ScalarPoint.OnScreen(foot).Distance(ScalarPoint.OnScreen(head));
         Scalar spacious = (width >= 105d) * (upright >= 56d);
@@ -84,7 +84,7 @@ internal static class Construction {
         Option<Line> plumb = aids.Bind(grid => grid.Lattice(arch.Span.Frame.YAxis));
         Scalar free = Scalar.Held(KeyModifiers.Option).Max(increments.Enabled || plumb.IsSome ? 0d : 1d - Scalar.Held(KeyModifiers.Shift));
         Readout mode = plumb.Map(line => Readout.Of($"Grid {Readout.Length(line.Length)}")).IfNone(() =>
-            increments.PartsOfSpan ? "Parts of span" : "Document increments");
+            increments.SnapSize is SnapSize.Span ? "Parts of span" : "Document increments");
         Readout precision = ((Readout)"Free").Shown(free) + mode.Shown(1d - free);
         Readout follows = state.Held ? proportions + " · " + precision
             : crown.Grip.Click.IsSome ? proportions + " · Click for profiles" : proportions;
@@ -142,7 +142,7 @@ internal static class Construction {
     }
 
     private static Widget Field(WidgetState<ArchState> state, Bound<double> width, double anchor, Bound<double> rise, double factor, double extent, double top,
-        Option<DraftingAids> aids, ArchIncrements increments) {
+        Option<DraftingAids> aids, ArchSnap increments) {
         Arch arch = state.Value.Arch;
         double span = arch.Length;
         Rhino.Geometry.Plane plane = arch.Facing;
@@ -155,7 +155,7 @@ internal static class Construction {
             Seq<Graduation> ticks = lattice.Map(line => {
                 double step = line.Length * double.Abs(pace);
                 double reach = 2d * (extent + top);
-                return step > 0d && step <= reach ? ArchIncrements.Dyadic(step, 0, double.ILogB(reach) - double.ILogB(step))
+                return step > 0d && step <= reach ? ArchSnap.Dyadic(step, 0, double.ILogB(reach) - double.ILogB(step))
                     .Filter(tick => tick.Step <= reach) : [];
             }).IfNone(divisions);
             return new(rail, ticks) {

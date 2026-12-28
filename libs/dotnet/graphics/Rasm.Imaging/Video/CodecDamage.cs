@@ -1,6 +1,6 @@
 using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
@@ -13,11 +13,10 @@ namespace Rasm.Imaging.Video;
 public sealed record CodecDamage(
     int Quality,
     [property: Description("Color layout the codec stores, chroma subsampling among them")] JpegColor ColorType,
-    [property: Description("Times the picture passes through the codec, 0 resizing it to its coded size alone")] int Generations = 1) : IEffect<CodecDamage>,
+    [property: Description("Times the picture passes through the codec, 0 resizing it to its coded size alone")][property: Range(0d, double.PositiveInfinity)] int Generations = 1) : IEffect<CodecDamage>,
     IDomains<CodecDamage> {
     public static Seq<DomainRule<CodecDamage>> Domains { get; } = [
         DomainRule.Of(static (CodecDamage state) => state.Quality, static _ => JpegCodec.Qualities with { Usual = Some((5d, 95d)) }),
-        DomainRule.Of(static (CodecDamage state) => state.Generations, static _ => Scale.Count.Above(0d)),
     ];
 
     public static CodecDamage Default { get; } = new(75, JpegColor.Ratio420);

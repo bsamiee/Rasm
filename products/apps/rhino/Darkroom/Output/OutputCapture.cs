@@ -108,23 +108,14 @@ internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Fol
                 error => IO.pure((Print: print, Written: Fin.Fail<Seq<FilePath>>(error)))));
 
     public static CommandDefinition Command { get; } = new("DarkroomOutput", static run =>
-        from queue in RenderQueue.Read(run.Document)
+        from queue in ViewList.Read(run.Document)
         from capture in (Stages.Edit(new OutputEdit(queue.Output, 0), Wording.Write(LocalText.Culture, "Files.Targets"), static edit => edit.Capture)
-            with { PropertiesAt = Some(OutputEdit.Properties), Commands = OutputEdit.Commands(run.Document) }).Ask(run.Document)
-        from written in RenderQueue.Of(run.Document).Write(new Commit<RenderQueue>(nameof(RenderQueue.Output), held => held with { Output = capture }))
+            with { PropertiesAt = Some(OutputEdit.Properties), Rows = [.. OutputEdit.Commands(run.Document)] }).Ask(run.Document)
+        from written in ViewList.Of(run.Document).Write(new Commit<ViewList>(nameof(ViewList.Output), held => held with { Output = capture }))
         select written);
 }
 
 internal sealed record OutputEdit(OutputCapture Capture, int Current) {
-    private sealed class CaseProperties : IShapeReader<Seq<Property<OutputEdit>>> {
-        internal static CaseProperties Instance { get; } = new();
-
-        public Seq<Property<OutputEdit>> Read<T>() where T : notnull
-            => Property.Derived<T>().Map(static property => property.Under<OutputEdit>(
-                static edit => edit.Target.Bind(static target => target is T held ? Some(held) : None),
-                static (edit, held) => Conversions.Cast<OutputTarget>(held).Bind(target => edit.Edited(_ => target))));
-    }
-
     private Option<OutputTarget> Target => Capture.Targets.At(Current);
 
     private Fin<OutputEdit> Edited(Func<OutputTarget, Option<OutputTarget>> change)
@@ -138,7 +129,8 @@ internal sealed record OutputEdit(OutputCapture Capture, int Current) {
         Property.Of(static (OutputEdit held) => held.Capture.Overwrite),
         Property.Of(static (OutputEdit held) => held.Capture.ExportLut),
         Property.Of(static (OutputEdit held) => held.Capture.ExportStMap),
-        .. edit.Target.Map(static target => StateShape.Of(target.GetType()).Read(CaseProperties.Instance)).IfNone([]),
+        .. edit.Target.ToSeq().Bind(static target => Property.Derived(target))
+            .Map(static property => property.Under<OutputEdit>(static held => held.Target, static (held, target) => held.Edited(_ => target))),
     ];
 
     private static Item<OutputTarget> Worded(OutputEdit edit, OutputTarget target)
@@ -146,11 +138,11 @@ internal sealed record OutputEdit(OutputCapture Capture, int Current) {
 
     public static Seq<Command<OutputEdit>> Commands(RhinoDoc doc)
         => [
-        new Offer<OutputEdit, OutputTarget>(static _ => OutputTarget.Offered, static (edit, target) => new OutputEdit(edit.Capture.Added(target), edit.Capture.Targets.Count)) {
+        new Command<OutputEdit>.Choose<OutputTarget>(static _ => OutputTarget.Offered, static (edit, target) => new OutputEdit(edit.Capture.Added(target), edit.Capture.Targets.Count)) {
             Name = "Add", Face = Worded,
         },
-        new Offer<OutputEdit, int>(static edit => toSeq(Range(1, edit.Capture.Targets.Count)), static (edit, index) => edit with { Current = index - 1 }) { Name = "Target" },
-        new Offer<OutputEdit, NameField>(static _ => toSeq(NameField.Items), static (edit, field) => edit with {
+        new Command<OutputEdit>.Choose<int>(static edit => toSeq(Range(1, edit.Capture.Targets.Count)), static (edit, index) => edit with { Current = index - 1 }) { Name = "Target" },
+        new Command<OutputEdit>.Choose<NameField>(static _ => toSeq(NameField.Items), static (edit, field) => edit with {
             Capture = edit.Capture with {
                 Naming = edit.Capture.Naming.Exists(held => held == field) switch {
                     true => edit.Capture.Naming.Filter(held => held != field),
@@ -158,12 +150,11 @@ internal sealed record OutputEdit(OutputCapture Capture, int Current) {
                 },
             },
         }) { Name = "Name" },
-        new Offer<OutputEdit, OutputTarget>(static _ => OutputTarget.Offered,
+        new Command<OutputEdit>.Choose<OutputTarget>(static _ => OutputTarget.Offered,
             static (edit, kind) => edit.Edited(target => target.Retyped(kind))) { Name = "Format", Face = Worded },
-        new Update<OutputEdit>(static edit => edit.Edited(static _ => None)) { Name = "Remove" },
+        new Command<OutputEdit>.Change(static edit => edit.Edited(static _ => None)) { Name = "Remove" },
         Row.Run<OutputEdit>("Deliver", edit =>
-            from workspaces in Workspace.Of(doc).Read
-            from workspace in IO.lift(workspaces.Head.ToFin(Fault.Of(FinishingReason.Missing, nameof(Workspace))))
+            from workspace in Workspace.Read(doc)
             from plan in DeliveryPlan.Of(workspace with { Queue = workspace.Queue with { Output = edit.Capture } })
             from delivered in DeliveryReading.Publish(doc, plan)
             from told in DeliveryReading.Reported(doc, delivered)

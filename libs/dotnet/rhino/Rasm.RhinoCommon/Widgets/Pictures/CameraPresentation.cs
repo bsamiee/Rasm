@@ -8,6 +8,7 @@ using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal;
 using Rasm.Metal.Frames;
 using Rasm.Metal.Textures;
 using Rasm.RhinoCommon.Display.Drawing;
@@ -20,8 +21,7 @@ using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Widgets.Hosts;
-using Rasm.Skia.Mounting;
-using Rasm.Skia.Styling;
+using Rasm.Skia.Motion;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
@@ -51,7 +51,7 @@ internal sealed class CameraPresentation(
     }
 
     private sealed record Request(CameraPicture.Slot Slot, HashSet<CameraPicture.FrameKey> Content, Size Size, NativeHandle Device) {
-        internal Option<IO<Option<TextureLease>>> Depth => Slot.Projection is PictureProjection.Worn worn ? Some(worn.Depth) : None;
+        internal Option<IO<Option<CameraFrame>>> Depth => Slot.Projection is PictureProjection.Worn worn ? Some(worn.Depth) : None;
     }
 
     private sealed record Frame(Option<VisibleFrame> Fallback, Option<Fin<CameraFrame>> Result) {
@@ -62,7 +62,7 @@ internal sealed class CameraPresentation(
 
     private sealed record Resident(Request Request, Resources Resources) {
         internal Ref<HashMap<CameraPicture.FrameKey, Frame>> Frames { get; } = Ref(toHashMap(Request.Content.Map(static key => (key, Frame.Pending))));
-        internal Ref<Option<TextureLease>> Depth { get; } = Ref(Option<TextureLease>.None);
+        internal Ref<Option<CameraFrame>> Depth { get; } = Ref(Option<CameraFrame>.None);
 
         internal Ref<HashMap<CameraPicture.ReadinessKey, CameraPicture.Availability>> Availability { get; } = Ref(HashMap<CameraPicture.ReadinessKey, CameraPicture.Availability>());
 
@@ -106,15 +106,15 @@ internal sealed class CameraPresentation(
 
     private sealed record Layer(CameraPicture.Placement Placement, Resident Resident, HashMap<CameraPicture.FrameKey, VisibleFrame> Frames);
 
-    private sealed record Pass(IMTLRenderCommandEncoder Encoder, FramePresenter Presenter, NativeHandle Device, PresentTarget Target, MetalFrameInfo Facts);
+    private sealed record Pass(IMTLRenderCommandEncoder Encoder, FramePresenter Presenter, NativeHandle Device, PassAttachments Attachments, MetalFrameInfo Facts);
 
-    private static readonly ColorMetadata s_srgb = ColorMetadata.FromContent(new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.Srgb));
+    private static readonly ColorMetadata s_viewport = ColorMetadata.FromContent(new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.Srgb));
 
     private readonly Ref<HashMap<SlotKey, Page>> _pages = Ref(HashMap<SlotKey, Page>());
     private readonly Ref<HashMap<CameraPicture.ReadinessKey, uint>> _outside = Ref(HashMap<CameraPicture.ReadinessKey, uint>());
-    private readonly Atom<HashMap<NativeHandle, FramePresenter>> _presenters = Atom(HashMap<NativeHandle, FramePresenter>());
-    private readonly Atom<HashMap<CropKey, (TimeProvider Clock, TimingCurve Curve, Morph<UnitRect> Motion, NodaTime.Duration Viewed)>> _clips
-        = Atom(HashMap<CropKey, (TimeProvider, TimingCurve, Morph<UnitRect>, NodaTime.Duration)>());
+    private readonly Atom<HashMap<NativeHandle, MetalRenderer>> _renderers = Atom(HashMap<NativeHandle, MetalRenderer>());
+    private readonly Atom<HashMap<CropKey, (TimeProvider Clock, TimingCurve Curve, Animation<UnitRect> Motion, NodaTime.Duration Viewed)>> _clips
+        = Atom(HashMap<CropKey, (TimeProvider, TimingCurve, Animation<UnitRect>, NodaTime.Duration)>());
 
     internal static IO<Ref<HashMap<uint, CameraSample>>> Shown(
         Atom<Seq<CameraPicture>> pictures, Atom<HashMap<CameraPicture.ReadinessKey, CameraPicture.Availability>> ready, RhinoDoc document)
@@ -127,10 +127,9 @@ internal sealed class CameraPresentation(
 
     private IO<Unit> Enabled
         => Scopes.Released((_pages.Exchange(static _ => []).Map(unit) >> Observations(static (_, _) => true)).OnMainThread)
-            >> new ViewConduit {
-                PostDrawObjects = [new(args => Draw(args, DrawFrameStages.PostDrawObjects))],
-                DrawForeground = [new(args => Draw(args, DrawFrameStages.DrawForeGround))],
-                DrawOverlay = [new(args => Draw(args, DrawFrameStages.DrawOverlay))],
+            >> new ViewConduit(document) {
+                Figures = Atom(Seq(FigureStage.AfterObjects, FigureStage.Overlay).Map(Figure (stage) =>
+                    new Figure.Custom(static () => BoundingBox.Empty, pipeline => Draw(pipeline, stage)) { Stage = stage }).Strict()),
             }.Enable(new Redraw.Overlays())
             >> HostEvent.Of(pictures).Within(_ => pictures.ValueIO.Bind(Trimmed).OnMainThread)
             >> HostEvent.Of<ViewEventArgs>(static h => RhinoView.Destroy += h, static h => RhinoView.Destroy -= h)
@@ -177,13 +176,11 @@ internal sealed class CameraPresentation(
 
     // --- [DRAWING]
 
-    private void Draw(DrawEventArgs args, DrawFrameStages stage) {
-        if (args.Viewport is not { } viewport) return;
-        RhinoView? view = viewport.ParentView;
-        DisplayPipeline pipeline = args.Display;
+    private Unit Draw(DisplayPipeline pipeline, FigureStage layer) {
         bool complete = pipeline.IsCapturing;
-        if (stage == (complete ? DrawFrameStages.DrawOverlay : DrawFrameStages.DrawForeGround) || (!complete && view is null)
-            || (args.RhinoDoc ?? view?.Document)?.RuntimeSerialNumber != document.RuntimeSerialNumber) return;
+        if (pipeline.Viewport is not { } viewport || (!complete && viewport.ParentView is null)) return unit;
+        RhinoView? view = viewport.ParentView;
+        DrawFrameStages stage = layer is FigureStage.AfterObjects ? DrawFrameStages.PostDrawObjects : complete ? DrawFrameStages.DrawForeGround : DrawFrameStages.DrawOverlay;
         Seq<CameraPicture> adopted = pictures.Value;
         LengthUnit unit = Viewports.Units(document, viewport);
         bool metal = pipeline.Technology is DisplayTechnology.Metal;
@@ -193,13 +190,13 @@ internal sealed class CameraPresentation(
                 ? unitIO : Outdated(view.RuntimeSerialNumber, viewport.Id, stage) >> Sampled(viewport, view, stage, None)
                     >> Apertures(adopted, pipeline, stage, [])
                     >> (metal && active.IsEmpty ? Status(Some((view.RuntimeSerialNumber, viewport.Id, stage, pipeline))) : unitIO));
-        _ = Session.Run(active switch {
+        return ignore(Session.Run(active switch {
             [] => absent,
             _ => IO.lift(environment => new DrawState { DepthMode = Conversions.Present(stage == DrawFrameStages.PostDrawObjects, DepthMode.Neutral) }.Around(
-                    _ => MetalFrame.Draw(args, tolerances.Absolute,
+                    _ => MetalFrame.Draw(pipeline, tolerances.Absolute,
                         frame => Paint(pipeline, viewport, frame, view, unit, active, stage).Bracket().RunSafe(environment)))(pipeline))
                 | @catch(static error => error.Only(RhinoReason.Unsupported) || error.Only(RhinoReason.Missing), _ => absent),
-        });
+        }));
     }
 
     private Seq<CameraPicture> Visible(Seq<CameraPicture> adopted, DisplayPipeline pipeline, RhinoViewport viewport, RhinoView? view, LengthUnit unit, DrawFrameStages stage, bool complete) {
@@ -227,17 +224,17 @@ internal sealed class CameraPresentation(
         MetalFrameInfo facts = frame.Facts;
         IMTLRenderCommandEncoder encoder = frame.Encoder;
         NativeHandle device = frame.Device.Handle;
-        PresentTarget target = new(facts.ColorFormats.First, facts.ColorFormats.Second, facts.DepthFormat, facts.StencilFormat, facts.SampleCount, Blend: true);
+        PassAttachments attachments = new([facts.ColorFormats.First, facts.ColorFormats.Second], facts.DepthFormat, facts.StencilFormat, facts.SampleCount);
         return facts.Viewport != viewport.Id || facts.Auxiliary ? unitIO
-            : _presenters.Value.Find(device).Match(Some: IO.pure, None: () => Presenting(device))
-                .Bind(presenter => Passed(pipeline, viewport, view, unit, active, stage, new Pass(encoder, presenter, device, target, facts)));
+            : _renderers.Value.Find(device).Match(Some: IO.pure, None: () => Rendering(device))
+                .Bind(renderer => Passed(pipeline, viewport, view, unit, active, stage, new Pass(encoder, renderer.Presenter, device, attachments, facts)));
     }
 
-    private IO<FramePresenter> Presenting(NativeHandle handle)
+    private IO<MetalRenderer> Rendering(NativeHandle handle)
         => Scopes.Owned(Scopes.Acquired(Calls.Of(() => Runtime.GetINativeObject<IMTLDevice>(handle, owns: false)))
-                .Bind(static retained => use(() => new FramePresenter(retained))))
+                .Bind(static retained => use(MetalRenderer.For(retained))))
             .Scoped(Some(scope))
-            .Bind(held => _presenters.SwapIO(cache => cache.TryAdd(handle, held.Value))
+            .Bind(held => _renderers.SwapIO(cache => cache.TryAdd(handle, held.Value))
                 .Bind(cache => ReferenceEquals(cache[handle], held.Value) ? IO.pure(held.Value) : held.Release.Map(_ => cache[handle])));
 
     private IO<Unit> Passed(DisplayPipeline pipeline, RhinoViewport viewport, RhinoView? view, LengthUnit length, Seq<CameraPicture> active, DrawFrameStages stage, Pass pass) {
@@ -326,7 +323,7 @@ internal sealed class CameraPresentation(
                     .Map(prior => ReferenceEquals(prior.Clock, transition.Clock)
                         ? prior.Motion.Retargeted(target, now, transition.Curve, retime: prior.Curve != transition.Curve)
                         : prior.Motion.Retargeted(target, prior.Viewed, transition.Curve, retime: true) with { Start = now })
-                    .IfNone(() => new Morph<UnitRect>(target, target, now, transition.Curve)), now)))
+                    .IfNone(() => new Animation<UnitRect>(target, target, now, transition.Curve)), now)))
                     .Map(held => held[key].Motion).Map(motion => !motion.Settled(now)
                         ? (picture with { Clip = Some(motion.At(now)) }, true) : (picture, false)))
                 .IfNone(() => IO.pure((picture, false)));
@@ -370,41 +367,46 @@ internal sealed class CameraPresentation(
            select result;
 
     private static Fin<bool> Presented(CameraPicture picture, LengthUnit unit, Pass pass, CameraPicture.Placement placement, CameraFrame frame,
-        Option<TextureLease> depth, UnitRect clip) {
-        using TextureLease? retained = depth.Bind(static held => held.Retain()).ValueUnsafe();
-        IMTLTexture source = frame.Texture.Reading();
-        Option<IMTLTexture> under = picture.Projection is PictureProjection.Worn ? Optional(retained?.Reading()) : None;
-        Option<(ColorMetadata Source, ColorMetadata Destination)> mapping = frame.Color || frame.ColorSpace.Filter(static space => space.IsSrgb)
-            .Map(static _ => (Source: s_srgb, Destination: s_srgb));
-        Option<HalfPlane> cut = picture.Side.Map(static edge => new HalfPlane(edge, LineSide.Left));
+        Option<CameraFrame> depth, UnitRect clip) {
+        using CameraFrame? scene = depth.Bind(static held => held.Retain()).ValueUnsafe();
+        PresentedPicture shown = new(frame.Texture, (placement.First, placement.Last)) {
+            Opacity = picture.Opacity, Crop = Some(clip), Edge = picture.Side, Color = frame.ColorSpace.Bind(space => Encoded(space, frame.EdrHeadroom)).Map(static source => (source, s_viewport)),
+        };
         return picture.Projection switch {
-            PictureProjection.Matched or PictureProjection.Screen => Flat(),
-            PictureProjection.Standing => Projected(None),
-            PictureProjection.Worn worn => Projected(Some(worn)),
+            PictureProjection.Matched or PictureProjection.Screen => Drawn(shown).Map(static _ => true),
+            PictureProjection.Standing => Standing(1f),
+            PictureProjection.Worn worn => Optional(scene).Match(
+                Some: under => Projected((under.Texture, worn.GridWidth, worn.GridHeight, UnitsNet.Length.FromMeters(worn.JumpThreshold))).Map(static _ => false),
+                None: () => Standing(worn.FallbackOpacity)),
         };
 
-        Fin<bool> Flat()
-            => pass.Presenter.Draw(pass.Encoder, pass.Target, source, picture.Opacity,
-                halfPlane: cut, clip: clip, color: mapping, destinationClip: Some(placement.Destination)).Map(static _ => true);
+        Fin<Unit> Drawn(PresentedPicture placed) => pass.Presenter.Draw(pass.Encoder, pass.Attachments, placed);
 
-        Fin<bool> Projected(Option<PictureProjection.Worn> worn)
+        Fin<bool> Standing(float opacity)
+            => Projected(UnitsNet.Length.FromMeters(picture.Camera.TargetDepth * LengthUnit.Scale(picture.Camera.Unit, in LengthUnit.Meters)), opacity).Map(_ => opacity > 0f);
+
+        Fin<Unit> Projected(Either<UnitsNet.Length, (IMTLTexture Depth, int Columns, int Rows, UnitsNet.Length Jump)> surface, float opacity = 1f)
             => from camera in picture.Camera.Imaging
                from world in pass.Facts.WorldToClip.ToFin(Fault.Of(RhinoReason.Missing, pass.Facts.Viewport))
                from sections in pass.Facts.MetalClipping
                let metersPerUnit = LengthUnit.Scale(in unit, in LengthUnit.Meters)
-               let worldToClip = world * Transform.Scale(Point3d.Origin, 1d / metersPerUnit)
-               let metal = FrameScreenPort.RhinoToMetalClip
-               let grid = worn.Map(static held => (Columns: held.GridWidth, Rows: held.GridHeight, Jump: held.JumpThreshold, Fallback: held.FallbackOpacity))
-                   .IfNone((1, 1, 0f, 1f))
-               from drawn in pass.Presenter.DrawProjected(pass.Encoder, pass.Target, source, under,
-                   new ProjectedFrame(MemoryMarshal.Cast<float, Matrix4x4>((metal * worldToClip).ToFloatArray(rowDominant: false))[0],
-                       camera, (float)(picture.Camera.TargetDepth * LengthUnit.Scale(picture.Camera.Unit, in LengthUnit.Meters)), grid.Columns, grid.Rows, grid.Jump) {
-                       ClipPlanes = sections,
-                   },
-                   picture.Opacity * (under.IsNone ? grid.Fallback : 1f), halfPlane: cut,
-                   clip: clip, color: mapping)
-               select under.IsNone && grid.Fallback > 0f;
+               let worldToClip = FrameScreenPort.RhinoToMetalClip * (world * Transform.Scale(Point3d.Origin, 1d / metersPerUnit))
+               from drawn in Drawn(shown with {
+                   Opacity = picture.Opacity * opacity,
+                   Place = new PictureView(MemoryMarshal.Cast<float, Matrix4x4>(worldToClip.ToFloatArray(rowDominant: false))[0], camera, surface) { Sections = sections },
+               })
+               select drawn;
     }
+
+    private static Option<ColorMetadata> Encoded(SKColorSpace space, float headroom)
+        => from gamut in space.ToColorSpaceXyz() switch {
+            var matrix when matrix == SKColorSpaceXyz.Srgb => Some(Gamut.StandardRgb),
+            var matrix when matrix == SKColorSpaceXyz.DisplayP3 => Some(Gamut.DisplayP3),
+            _ => Option<Gamut>.None,
+        }
+           from transfer in space.GammaIsLinear ? Some<Transfer>(new Transfer.Linear()) : Conversions.Present<Transfer>(space.GammaIsCloseToSrgb, Transfer.Gamma.Srgb)
+           from color in ColorMetadata.Validated(new PixelContent.Colors(AlphaConvention.Associated, new ColorEncoding(gamut, transfer)), headroom).ToOption()
+           select color;
 
     private static Option<CameraSample> Sample(Guid viewport, Seq<CameraPicture> drawn, CameraPicture.Placement placement, Option<VisibleFrame> shown)
         => from visible in shown
@@ -412,8 +414,7 @@ internal sealed class CameraPresentation(
                && drawn is [{ Projection: PictureProjection.Matched, Opacity: >= 1f, Clip.IsNone: true, Side.IsNone: true }]
            let frame = visible.Frame
            let sample = new CameraSample(viewport, visible.Source, frame.Tones.Map(field => field with { Bounds = placement.Located })) {
-               Surface = frame.ColorSpace.Filter(space => frame.Color.ForAll(mapping => space.IsSrgb && mapping.Source == s_srgb && mapping.Destination == s_srgb))
-                   .Map(colors => (frame.Texture, colors, placement.Surface)),
+               Surface = frame.ColorSpace.Filter(_ => frame.EdrHeadroom <= 1f).Map(colors => (frame, colors, placement.Surface)),
            }
            where sample.Tones.IsSome || sample.Surface.IsSome
            select sample;
@@ -481,9 +482,9 @@ internal sealed class CameraPresentation(
 
     private static IO<Unit> ReadDepth(Resident resident)
         => resident.Request.Depth.Filter(_ => resident.Depth.Value.IsNone).Map(read =>
-            (from offered in Scopes.Acquired(read | @catch(static error => !error.IsCancellation, static _ => IO.pure(Option<TextureLease>.None)))
-             let compatible = offered.Filter(texture => texture.Texture.Supports(resident.Request.Device, MTLTextureUsage.ShaderRead))
-             from declined in IO.lift(() => offered.Filter(_ => compatible.IsNone).Iter(static texture => texture.Dispose()))
+            (from offered in Scopes.Acquired(read | @catch(static error => !error.IsCancellation, static _ => IO.pure(Option<CameraFrame>.None)))
+             let compatible = offered.Filter(scene => scene.Texture.Supports(resident.Request.Device, MTLTextureUsage.ShaderRead))
+             from declined in IO.lift(() => offered.Filter(_ => compatible.IsNone).Iter(static scene => scene.Dispose()))
              from stored in resident.Depth.Exchange(_ => compatible)
              select unit).Scoped(resident.Resources)).IfNone(unitIO);
 
@@ -491,7 +492,7 @@ internal sealed class CameraPresentation(
         => prior.Map(held =>
             (from offered in IO.lift(() => held.Reused(resident.Request, visible))
              from frames in resident.Changed(_ => offered)
-             from depth in Scopes.Acquired(IO.lift(() => held.Depth.Value.Bind(static texture => texture.Retain())))
+             from depth in Scopes.Acquired(IO.lift(() => held.Depth.Value.Bind(static scene => scene.Retain())))
              from stored in resident.Depth.Exchange(_ => depth)
              select unit).Scoped(resident.Resources).Uninterrupted).IfNone(unitIO);
 
@@ -506,6 +507,6 @@ internal sealed class CameraPresentation(
 
     private static IO<CameraFrame> Rendered(CameraPicture picture, Request request)
         => (from frame in Scopes.Acquired(IO.lift(() => picture.Render(request.Size)).Bind(identity))
-            from drawable in IO.lift(Fault.Unless(frame.Texture.Texture.Supports(request.Device, MTLTextureUsage.ShaderRead), RhinoReason.Unsupported, frame.Texture.Shape))
+            from drawable in IO.lift(Fault.Unless(frame.Texture.Supports(request.Device, MTLTextureUsage.ShaderRead), RhinoReason.Unsupported, (frame.Texture.PixelFormat, frame.Texture.Usage)))
             select frame).BracketFail();
 }

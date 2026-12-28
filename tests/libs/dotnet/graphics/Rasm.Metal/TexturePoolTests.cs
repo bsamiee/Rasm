@@ -20,25 +20,27 @@ public sealed class TexturePoolTests(TestHost host) {
     // --- [LEASES]
 
     [Theory]
-    [InlineData(TexturePool.MaximumExtent + 1, 2)]
-    [InlineData(2, TexturePool.MaximumExtent + 1)]
-    public void LeasingRefusesEitherAxisBeyondTheTextureLimit(int width, int height) {
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LeasingRefusesEitherAxisBeyondTheTextureLimitOfTheGpu(bool tall) {
         using TexturePool pool = new(host.Device);
-        TextureShape shape = new(PixelExtent.Validated(width, height).ThrowIfFail(), MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead);
+        PixelExtent wide = PixelExtent.Validated(pool.LargestSide + 1, 2).ThrowIfFail();
+        TextureShape shape = new(tall ? wide.Transposed : wide, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead);
 
         Expect.FailedReason(pool.Leased(shape), MetalReason.Oversize);
     }
 
     [Theory]
-    [InlineData(TexturePool.MaximumExtent, 2)]
-    [InlineData(2, TexturePool.MaximumExtent)]
-    public void LeasingAcceptsEitherAxisAtTheTextureLimit(int width, int height) {
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LeasingAcceptsEitherAxisAtTheTextureLimitOfTheGpu(bool tall) {
         using TexturePool pool = new(host.Device);
-        TextureShape shape = new(PixelExtent.Validated(width, height).ThrowIfFail(), MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead);
+        PixelExtent wide = PixelExtent.Validated(pool.LargestSide, 2).ThrowIfFail();
+        TextureShape shape = new(tall ? wide.Transposed : wide, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead);
 
         using TextureLease lease = pool.Leased(shape).ThrowIfFail();
 
-        Assert.Equal(((nuint)width, (nuint)height), (lease.Texture.Width, lease.Texture.Height));
+        Assert.Equal(((nuint)shape.Extent.Width, (nuint)shape.Extent.Height), (lease.Texture.Width, lease.Texture.Height));
     }
 
     [Fact]
@@ -144,6 +146,17 @@ public sealed class TexturePoolTests(TestHost host) {
         pool.Budget = whole;
         using TextureLease granted = pool.Leased(shape).ThrowIfFail();
         Assert.NotEqual(held.Texture.Handle, granted.Texture.Handle);
+    }
+
+    [Fact]
+    public unsafe void ANativeLibraryIsToldHowMuchItMayAllocate() {
+        using TexturePool pool = new(host.Device);
+        (nint function, nint context) = pool.NativeRoom;
+        ulong Asked(ulong bytes) => ((delegate* unmanaged[Cdecl]<void*, ulong, ulong>)function)((void*)context, bytes);
+
+        Assert.InRange(Asked(1), 1ul, (ulong)pool.Budget);
+        pool.Budget = 0L;
+        Assert.Equal(0ul, Asked(1));
     }
 
     // --- [ROWS]

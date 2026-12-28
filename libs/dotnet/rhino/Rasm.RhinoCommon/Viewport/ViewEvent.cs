@@ -17,8 +17,8 @@ public closed record ViewEvent {
             DisplayModeWritten => None,
             BeforePostReadViewUpdate { Document: var document } => Some(document.RuntimeSerialNumber),
         },
-        EventRow.Of<ViewEvent, DisplayModeWritten>(rhino_event_kind.display_mode_written, static raised => Some(new DisplayModeWritten(raised.Id))),
-        EventRow.Of<ViewEvent, BeforePostReadViewUpdate>(
-            rhino_event_kind.before_post_read_view_update,
-            static raised => raised.Document.Map(document => new BeforePostReadViewUpdate(document, raised.Flag))));
+        EventRow.Of<ViewEvent, RaisedEvent.OfId, DisplayModeWritten>(rhino_event_flags.display_mode_written, static raised => Some(new DisplayModeWritten(raised.Id))),
+        EventRow.Of<ViewEvent, RaisedEvent.OfDocument, BeforePostReadViewUpdate>(
+            rhino_event_flags.before_post_read_view_update,
+            static raised => raised.Document.Map(document => new BeforePostReadViewUpdate(document, raised.Merge))));
 }

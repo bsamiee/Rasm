@@ -1,16 +1,23 @@
 using System.Drawing;
 using System.Globalization;
+using System.Net.Mime;
 using Darkroom.Grading;
 using Darkroom.Output.Formats;
+using Darkroom.Queue.Planning;
+using Darkroom.Queue.Runs;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
+using Rasm.RhinoCommon.UI.Notices;
 using Rasm.Storage.Files;
+using Rasm.Storage.Serialization;
 using Rasm.Traversals;
 using Rhino;
 
@@ -33,6 +40,9 @@ internal sealed record KeptGeneration(Guid Entry, SequenceNumber Moment, long Ge
 internal static class KeptFrames {
     private static readonly FileExtension s_attempt = FileExtension.Create(".receipt");
     private static readonly FileExtension s_layers = FileExtension.Create(".exr");
+    private static readonly FileExtension s_chosen = FileExtension.Create(".chosen");
+    private static readonly NamePart s_kept = NamePart.Create("Kept");
+    private static readonly StoreCodec<ViewFrames> s_choices = DictionaryCodec.Info<ViewFrames>();
     private static readonly Atom<HashMap<Guid, KeptGeneration>> s_latest = Atom(HashMap<Guid, KeptGeneration>());
     private static readonly FileCache<FrameMetadata> s_metadata = new(static path => IO.lift(FilePath.From(path)).Bind(static file => FrameMetadata.Read(file)));
 
@@ -45,33 +55,45 @@ internal static class KeptFrames {
     internal static Option<long> Revision(Guid entry) => s_latest.Value.Find(entry).Map(static frame => frame.Generation);
 
     public static IO<FolderPath> Folder
-        => IO.lift(static () => Session.PlugIn.Bind(static plugin => FolderPath.From(Path.Join(plugin.SettingsDirectory, "Kept"))));
+        => QueueSettings.Read.Bind(static settings => settings.Location).Bind(static folder => IO.lift(() => folder.Subfolder([s_kept])));
+
+    public static IO<long> Bytes
+        => Scanned(static folder => new DirectoryInfo(folder.To()) switch {
+            { Exists: true } held => held.EnumerateFiles("*", SearchOption.AllDirectories).Sum(static file => file.Length),
+            _ => 0L,
+        });
+
+    public static IO<Unit> Clear(HashSet<Guid> except)
+        => Scanned(static folder => Directories(folder.To()).Choose(static path =>
+                Guid.TryParseExact(Path.GetFileName(path), "N", out Guid entry) ? Some(entry) : None).Strict())
+            .Bind(entries => Drop(entries.Filter(entry => !except.Contains(entry))));
 
     public static IO<Unit> Keep(Guid entry, int moment, GradedFrame frame, int side, Option<DocumentStamp> stamp = default)
         => IO.lift(SequenceNumber.From(moment)).Bind(number => Save(entry, number, frame, side, stamp)).Map(unit);
 
     internal static IO<KeptGeneration> Capture(RenderedView view, Guid entry, SequenceNumber moment, int side, EffectChain grade, Option<DocumentStamp> stamp = default, Option<Guid> attempt = default)
-        => (from captured in stamp.Map(IO.pure).IfNone(() => DocumentStamp.Of(view.Document))
-            from run in GradeEffect.Definition.Run(Some(view.Document), grade)
-            from frame in use(GradedFrame.Open(run, view, Some(captured)))
-            from kept in Save(entry, moment, frame, side, Some(captured), attempt)
-            select kept).Bracket();
+        => from captured in stamp.Map(IO.pure).IfNone(() => DocumentStamp.Of(view.Document))
+           from run in GradeEffect.Definition.Run(Some(view.Document), grade)
+           from kept in Save(entry, moment, view, run.Working, side, Some(captured), attempt)
+           select kept;
 
-    internal static IO<KeptGeneration> Save(Guid entry, SequenceNumber moment, GradedFrame frame, int side, Option<DocumentStamp> stamp = default, Option<Guid> attempt = default) {
+    internal static IO<KeptGeneration> Save(Guid entry, SequenceNumber moment, GradedFrame frame, int side, Option<DocumentStamp> stamp = default)
+        => IO.lift(() => frame.Rendered).Bind(view => Save(entry, moment, view, frame.Working, side, stamp || frame.Stamp));
+
+    private static IO<KeptGeneration> Save(Guid entry, SequenceNumber moment, RenderedView view, Gamut working, int side, Option<DocumentStamp> stamp, Option<Guid> attempt = default) {
         IO<KeptGeneration> Staged(FolderPath folder)
             => IO.lift(() => FolderPath.From(Directory.CreateDirectory(Path.Join(folder.To(), $".{Guid.CreateVersion7():N}")).FullName))
-                .Using(staging => {
-                    int longSide = int.Max(frame.Extent.Width, frame.Extent.Height);
-                    return from kept in frame.Keep(DarkroomPlugIn.Clock, staging[KeptSize.Print.File, s_layers], longSide, stamp,
-                               Conversions.Present(side < longSide, (staging[KeptSize.Picture.File, s_layers], side)).ToSeq())
-                           from recorded in attempt.Traverse(id => IO.lift(NamePart.From(id.ToString("N")))
-                               .Bind(name => FilePublication.Write(staging[name, s_attempt], static _ => unitIO))).As()
-                           from scope in IO.lift(NamePart.From(entry.ToString("N")))
-                           from published in FilePublication.Serialized(new FolderAddress(folder), scope,
-                               Matched(folder, entry, moment, stamp, attempt).Bind(existing =>
-                                   existing.Match(Some: IO.pure, None: () => Publish(folder, staging, entry, moment))).Uninterrupted)
-                           select published;
-                }, static staging => IO.lift(() => DeleteFolder(staging.To())));
+                .Using(staging =>
+                    from size in view.Frame.Size
+                    from kept in FrameArchive.Keep(view, working, DarkroomPlugIn.Clock, (Layers: staging[KeptSize.Print.File, s_layers], LongSide: Option<int>.None)
+                        .Cons(Conversions.Present(side < int.Max(size.Width, size.Height), (Layers: staging[KeptSize.Picture.File, s_layers], LongSide: Some(side))).ToSeq()), stamp)
+                    from recorded in attempt.Traverse(id => IO.lift(NamePart.From(id.ToString("N")))
+                        .Bind(name => FilePublication.Write(staging[name, s_attempt], static _ => unitIO))).As()
+                    from scope in IO.lift(NamePart.From(entry.ToString("N")))
+                    from published in FilePublication.Serialized(new FolderAddress(folder), scope,
+                        Matched(folder, entry, moment, stamp, attempt).Bind(existing =>
+                            existing.Match(Some: IO.pure, None: () => Publish(folder, staging, entry, moment))).Uninterrupted)
+                    select published, static staging => IO.lift(() => DeleteFolder(staging.To())));
 
         return from valid in IO.lift(Fault.Unless(side > 0, RhinoReason.OutOfRange, side))
                from folder in Folder
@@ -119,6 +141,41 @@ internal static class KeptFrames {
         IO.lift(NamePart.From(entry.ToString("N"))).Bind(scope => FilePublication.Serialized(new FolderAddress(folder), scope,
             IO.lift(() => DeleteFolder(EntryFolder(folder, entry))) >> s_latest.SwapIO(frames => frames.Remove(entry)).Map(unit)))));
 
+    // --- [CHOICES]
+
+    internal static IO<KeptGeneration> Restore(KeptGeneration kept)
+        => from folder in Folder
+           from print in Scanned(held => Located(held, kept, KeptSize.Print)).Bind(found => IO.lift(found.ToFin(Fault.Of(FinishingReason.Missing, kept))))
+           from scope in IO.lift(NamePart.From(kept.Entry.ToString("N")))
+           from restored in IO.lift(() => FolderPath.From(Directory.CreateDirectory(Path.Join(folder.To(), $".{Guid.CreateVersion7():N}")).FullName))
+               .Using(staging => IO.lift(() => toSeq(KeptSize.Items).Map(static size => size.File)
+                       .Filter(name => File.Exists(print.Folder[name, s_layers].To()))
+                       .Iter(name => File.Copy(print.Folder[name, s_layers].To(), staging[name, s_layers].To())))
+                   >> FilePublication.Serialized(new FolderAddress(folder), scope, Publish(folder, staging, kept.Entry, kept.Moment).Uninterrupted),
+                   static staging => IO.lift(() => DeleteFolder(staging.To())))
+           select restored;
+
+    internal static IO<Unit> Choose(Guid job, KeptGeneration frame)
+        => from folder in Folder
+           from scope in IO.lift(NamePart.From(frame.Entry.ToString("N")))
+           from file in IO.lift(Choices(folder, job, frame.Entry))
+           from written in FilePublication.Serialized(new FolderAddress(folder), scope,
+               FilePublication.Read(file, s_choices).Bind(held => FilePublication.Write(file, held.IfNone(static () => new ViewFrames([])).With(frame), s_choices)).Uninterrupted)
+           from notified in s_published.SwapIO(_ => Some(frame))
+           select unit;
+
+    internal static IO<HashMap<int, KeptGeneration>> Chosen(Guid job, Guid entry)
+        => from folder in Folder
+           from file in IO.lift(Choices(folder, job, entry))
+           from held in FilePublication.Read(file, s_choices)
+           select held.Map(static choices => choices.Frames).IfNone([]);
+
+    private static Fin<FilePath> Choices(FolderPath folder, Guid job, Guid entry)
+        => from scope in NamePart.From(entry.ToString("N"))
+           from name in NamePart.From(job.ToString("N"))
+           from place in folder.Subfolder([scope])
+           select place[name, s_chosen];
+
     private static Unit DeleteFolder(string path) => Conversions.Present(Directory.Exists(path), path).Iter(static dir => Directory.Delete(dir, recursive: true));
 
     // --- [GENERATIONS]
@@ -139,10 +196,7 @@ internal static class KeptFrames {
         FolderPath folder, Guid entry, Option<int> moment = default) {
         Seq<string> locations = moment.Map(at => Seq(MomentFolder(folder, entry, at))).IfNone(() => Directories(MomentsFolder(folder, entry)));
         return locations.AsEnumerable().SelectMany(parent => (moment || IndexNumber(Path.GetFileName(parent))).ToSeq().Bind(number =>
-                Directories(parent).Choose(path => Generation(path, number, Path.GetFileName(path)))))
-            .Concat(Directories(EntryFolder(folder, entry), moment.Map(static at => string.Create(CultureInfo.InvariantCulture, $"{at}.*")).IfNone("*"))
-                .Choose(path => Path.GetExtension(path) is ['.', .. var suffix]
-                    ? IndexNumber(Path.GetFileNameWithoutExtension(path)).Bind(number => Generation(path, number, suffix)) : None));
+            Directories(parent).Choose(path => Generation(path, number, Path.GetFileName(path)))));
 
         static Option<int> IndexNumber(string name) => int.TryParse(name, NumberStyles.None, CultureInfo.InvariantCulture, out int index) ? Some(index) : None;
 
@@ -153,25 +207,20 @@ internal static class KeptFrames {
                   where File.Exists(located[KeptSize.Print.File, s_layers].To())
                   select (number, generation, located)
                 : None;
-
-        static Seq<string> Directories(string directory, string pattern = "*")
-            => Directory.Exists(directory) ? toSeq(Directory.EnumerateDirectories(directory, pattern)) : [];
     }
+
+    private static Seq<string> Directories(string directory) => Directory.Exists(directory) ? toSeq(Directory.EnumerateDirectories(directory)) : [];
 
     private static Seq<KeptGeneration> Frames(FolderPath folder, Guid entry, int moment, Option<KeptGeneration> before = default)
         => toSeq(Rows(folder, entry, Some(moment)).Where(row => before.ForAll(kept => row.Generation < kept.Generation))
             .OrderByDescending(static row => row.Generation).Select(row => Reference(entry, row.Moment, row.Generation, row.Folder)));
 
-    private static Option<FilePath> Located(FolderPath folder, KeptGeneration kept, KeptSize size) {
-        string suffix = Suffix(kept.Generation);
-        string path = Path.Join(MomentFolder(folder, kept.Entry, kept.Moment.To()), suffix);
-        string legacy = Path.Join(EntryFolder(folder, kept.Entry), string.Create(CultureInfo.InvariantCulture, $"{kept.Moment.To()}.{suffix}"));
-        return from held in FolderPath.From(Directory.Exists(path) ? path : legacy).ToOption()
-               let print = held[KeptSize.Print.File, s_layers]
-               where File.Exists(print.To()) && File.GetLastWriteTimeUtc(print.To()) == kept.Written
-               let requested = held[size.File, s_layers]
-               select size == KeptSize.Picture && File.Exists(requested.To()) ? requested : print;
-    }
+    private static Option<FilePath> Located(FolderPath folder, KeptGeneration kept, KeptSize size)
+        => from held in FolderPath.From(Path.Join(MomentFolder(folder, kept.Entry, kept.Moment.To()), Suffix(kept.Generation))).ToOption()
+           let print = held[KeptSize.Print.File, s_layers]
+           where File.Exists(print.To()) && File.GetLastWriteTimeUtc(print.To()) == kept.Written
+           let requested = held[size.File, s_layers]
+           select size == KeptSize.Picture && File.Exists(requested.To()) ? requested : print;
 
     private static IO<T> Scanned<T>(Func<FolderPath, T> scan)
         => Folder.Bind(folder => IO.liftAsync(env => Task.Run(() => scan(folder), env.Token)));
@@ -195,6 +244,10 @@ internal static class KeptFrames {
     internal static IO<Option<GradedFrame>> Find(RhinoDoc doc, KeptGeneration kept, KeptSize size)
         => Scanned(folder => Located(folder, kept, size)).Bind(located => located.Traverse(path =>
             GradeEffect.Definition.Run(Some(doc), EffectChain.Empty).Bind(run => GradedFrame.Read(run, path))).As());
+
+    internal static IO<T> Reading<T>(RhinoDoc doc, KeptGeneration kept, KeptSize size, Func<RenderedView, IO<T>> read)
+        => Scanned(folder => Located(folder, kept, size)).Bind(located => IO.lift(located.ToFin(Fault.Of(FinishingReason.Missing, kept))))
+            .Bind(path => FrameArchive.Open(path, archive => read(archive.Rendered(doc)), document: Some(doc)));
 
     public static IO<Option<GradedFrame>> Find(RhinoDoc doc, Guid entry, int moment, KeptSize size, bool previous = false)
         => At(entry, moment, previous).Bind(found => found.Traverse(kept => Find(doc, kept, size)).As().Map(static read => read.Flatten()));
@@ -233,7 +286,7 @@ internal static class KeptFrames {
         => use(prior.Patched(patch, region, feather, stamp))
             .Bind(frame => Save(source.Entry, source.Moment, frame, side, stamp)).Bracket();
 
-    public static IO<Option<(string Filename, ReadOnlyMemory<byte> Picture)>> PhonePicture(RhinoDoc doc, KeptGeneration print, EffectChain stack)
+    public static IO<Option<PushAttachment>> PhonePicture(RhinoDoc doc, KeptGeneration print, EffectChain stack)
         => Find(doc, print, KeptSize.Picture).Bind(found => found.Traverse(frame =>
             (from kept in use(() => frame)
              from run in GradeEffect.Definition.Run(Some(doc), stack)
@@ -242,5 +295,5 @@ internal static class KeptFrames {
              from metadata in OutputTarget.Metadata(doc, Some(frame.Camera))
              from bytes in use(static () => new MemoryStream())
              from written in new ImageFile.Jpeg(pixels, codec).Write(metadata, bytes)
-             select (Filename: $"{print.Entry:N}{ImageFormat.Jpeg.Extension}", Picture: new ReadOnlyMemory<byte>(bytes.ToArray()))).Bracket()).As());
+             select new PushAttachment($"{print.Entry:N}{ImageFormat.Jpeg.Extension}", MediaTypeNames.Image.Jpeg, bytes.ToArray())).Bracket()).As());
 }

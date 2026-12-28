@@ -6,7 +6,7 @@ using Rasm.Imaging.Warping;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
 using Rasm.Metal.Textures;
-using static Rasm.Metal.Pipelines.KernelPrograms;
+using static Rasm.Metal.Pictures.KernelRecord;
 
 namespace Rasm.Metal.Passes;
 
@@ -23,13 +23,13 @@ internal static class Tilings {
                     from size in IO.lift(source.Dimensions)
                     from strip in IO.lift(PixelExtent.Validated(state.Extent.Width, size.Height))
                     from rows in scope.Scratch(strip)
-                    from across in scope.Dispatch(Named(state.Means), rows, [source], Resampling.FootprintReads(size, strip))
-                    from averaged in scope.Dispatch(Named(state.Means), destination, [rows], Resampling.FootprintReads(strip, state.Extent))
+                    from across in scope.Dispatch(new KernelRecord(ShaderFunction.CellMeans), rows, [source])
+                    from averaged in scope.Dispatch(new KernelRecord(ShaderFunction.CellMeans), destination, [rows])
                     select averaged).Bracket()),
             Tiling.MosaicCells mosaic =>
                 from means in Tiling.CellMeans.Fit(mosaic.Input, extent, mosaic.Cell, mosaic.Cell)
                 select (Work)new Work.Kernel(
-                    Parameters.Of(mosaic.Finish()).Called(mosaic),
+                    KernelRecord.Of(mosaic.Finish()).Called(ShaderFunction.MosaicCells),
                     [mosaic.Input, means, ColorKernels.Table(mosaic.Encoding, mosaic.GroutColor)]),
             Tiling.MosaicSites mosaic => Sites(mosaic, extent),
             Tiling.GlyphTiles tiles =>
@@ -43,9 +43,9 @@ internal static class Tilings {
                 let atlas = new Picture.Generated(tiles.Atlas.Extent, tiles.Atlas)
                 from atlasMeans in Tiling.CellMeans.Fit(atlas, atlas.Extent, tiles.Atlas.Side, tiles.Atlas.Side)
                 from ranks in PixelExtent.Validated(tiles.Atlas.Elements.Count, 1)
-                let alignment = new Picture.Kernel(new PixelKernel<Glyph_alignment>(new Glyph_alignment {
+                let alignment = PixelKernel.Of(new Glyph_alignment {
                     luminance = tiles.Encoding.Gamut.Luminance, follow = tiles.FollowEdges,
-                }), [means], means.Extent)
+                }).Drawn(means.Extent, [means])
                 select (Work)Dispatch(
                     bind => new Glyph_tiles {
                         luminance = tiles.Encoding.Gamut.Luminance,
@@ -54,7 +54,7 @@ internal static class Tilings {
                         seed = tiles.Seed.Parameters(), alignment = tiles.FollowEdges > 0f ? bind(alignment) : default,
                     },
                     [
-                        tiles.Input, atlas, means, new Picture.Sorted(new Picture.Kernel(Unary("glyph_inks"), [atlasMeans], ranks), s_byInk),
+                        tiles.Input, atlas, means, new Picture.Sorted(Kernel(ShaderFunction.GlyphInks).Drawn(ranks, atlasMeans), s_byInk),
                         ColorKernels.Table(tiles.Encoding, tiles.Text, tiles.Background),
                     ]),
             Tiling.Glyphs glyphs => Fault.Unless(extent == glyphs.Extent, MetalReason.Mismatch, (extent, glyphs.Extent))
@@ -70,24 +70,18 @@ internal static class Tilings {
             NoiseBasis.Voronoi { Noise: { Smoothness: 0f, Octaves.Detail: 0f } sites }
                 when mosaic.Pitch >= 1f && sites.Dimensions == NoiseDimensions.Two && sites.Feature == VoronoiFeature.F1 => SiteMeans(sites),
             NoiseBasis.Perlin or NoiseBasis.Voronoi or NoiseBasis.Gabor or NoiseBasis.Magic or NoiseBasis.Wave or NoiseBasis.White or NoiseBasis.Shard =>
-                Tiling.CellMeans.Fit(mosaic.Input, extent, mosaic.Pitch, mosaic.Pitch).Map(static mean => (Mean: (Picture)mean, Search: 1L)),
-        }).Map<Work>(averages => Dispatch(parameters, [mosaic.Input, averages.Mean, ColorKernels.Table(mosaic.Encoding, mosaic.GroutColor)], averages.Search));
+                Tiling.CellMeans.Fit(mosaic.Input, extent, mosaic.Pitch, mosaic.Pitch).Map(static mean => (Picture)mean),
+        }).Map<Work>(averages => Dispatch(parameters, [mosaic.Input, averages, ColorKernels.Table(mosaic.Encoding, mosaic.GroutColor)]));
 
-        Fin<(Picture Mean, long Search)> SiteMeans(VoronoiNoise sites) {
+        Fin<Picture> SiteMeans(VoronoiNoise sites) {
             double reach = sites.NearestSiteReach;
             int margin = (int)double.Ceiling(reach + sites.Randomness) + 1;
-            long searchSide = (long)double.Ceiling(2d * reach + sites.Randomness) + 1L;
-            long search = sites.Randomness is 0f ? 1L : 9L + searchSide * searchSide;
             double finePitch = mosaic.Pitch / 4d;
             return from grid in PixelExtent.Validated(Count(extent.Width), Count(extent.Height))
                    from fine in Tiling.CellMeans.Fit(mosaic.Input, extent, finePitch, finePitch)
-                   let samples = Samples(fine.Extent.Width, extent.Width) * Samples(fine.Extent.Height, extent.Height)
-                   select ((Picture)new Picture.Kernel(new PixelKernel<Mosaic_sites>(parameters) with { Entry = "mosaic_site_means", Taps = samples * (4L + search) },
-                       [mosaic.Input, fine.Extent == extent ? mosaic.Input : fine], grid), 3L + search);
+                   select Kernel(parameters, ShaderFunction.MosaicSiteMeans).Drawn(grid, mosaic.Input, fine.Extent == extent ? mosaic.Input : fine);
 
             int Count(int pixels) => (int)float.Ceiling(1f / (mosaic.Pitch / pixels)) + 2 * margin;
-
-            long Samples(int fine, int pixels) => long.Clamp((long)double.Ceiling(2d * reach * mosaic.Pitch / pixels * fine), 1L, 10L);
         }
     }
 }

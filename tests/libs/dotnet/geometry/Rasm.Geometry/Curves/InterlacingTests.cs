@@ -8,7 +8,7 @@ namespace Rasm.Geometry.Tests.Curves;
 public sealed class InterlacingTests {
     private const double Tolerance = 1e-4d;
 
-    private static ParametricCurve Closed(params Seq<Vector3D<double>> corners) => ParametricCurve.Spline.Polyline(corners.Add(corners[0])).ThrowIfFail();
+    private static ParametricCurve.Spline Closed(params Seq<Vector3D<double>> corners) => ParametricCurve.Spline.Polyline(corners.Add(corners[0])).ThrowIfFail();
 
     [Fact]
     public void AStrandPassesOverAndUnderInTurnAlongATrefoil() {

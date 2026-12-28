@@ -1,10 +1,10 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
+using UnitsNet.Units;
 using Wacton.Unicolour;
 using Wacton.Unicolour.Datasets;
 
@@ -21,20 +21,13 @@ public sealed partial class GlyphColoring {
 
 public sealed record GlyphCells(
     [property: Description("Graphemes drawn, each cell taking the one whose rank by ink matches its brightness")] string Characters,
-    [property: Description("Side of each glyph cell")] ShortSideLength Size,
+    [property: Description("Side of each glyph cell")][property: Usual(0.01d, 0.08d)] ShortSideLength Size,
     GlyphColoring Coloring,
     [property: Description("Glyph color under text coloring")] Unicolour Text,
     [property: Description("Color behind each glyph")] Unicolour Background,
-    [property: Description("0 draws gray glyphs under per-cell coloring, 1 glyphs of fully random color")] float Saturation,
-    [property: Description("Span of the random shift of each cell's brightness before it picks a glyph")] float Jitter,
-    int Seed) : IEffect<GlyphCells>, IDomains<GlyphCells> {
-    public static Seq<DomainRule<GlyphCells>> Domains { get; } = [
-        DomainRule.Of(static (GlyphCells state) => state.Size, static _ => Scale.Free with { Usual = Some((0.01d, 0.08d)) }),
-        DomainRule.Of(static (GlyphCells state) => state.Saturation, static _ => Scale.Percent),
-        DomainRule.Of(static (GlyphCells state) => state.Jitter, static _ => Scale.Free.Above(0d) with { Usual = Some((0d, 1d)) }),
-        DomainRule.Of(static (GlyphCells state) => state.FollowEdges, static _ => Scale.Percent),
-    ];
-
+    [property: Description("0 draws gray glyphs under per-cell coloring, 1 glyphs of fully random color")][property: Unit(RatioUnit.DecimalFraction)] float Saturation,
+    [property: Description("Span of the random shift of each cell's brightness before it picks a glyph")][property: Range(0d, double.PositiveInfinity), Usual(0d, 1d)] float Jitter,
+    int Seed) : IEffect<GlyphCells> {
     public static GlyphCells Default { get; } =
         new(" .:-=+*#%@", ShortSideLength.Create(1f / 29f), GlyphColoring.Input, Css.White, new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d, 0.65d), 1f, 0f, 0) {
             Aspect = Some(Factor.Unit),
@@ -46,7 +39,7 @@ public sealed record GlyphCells(
     [Description("Ratio of glyph cell width to height, and none uses the font's advance and line height")]
     public Option<Factor> Aspect { get; init; }
 
-    [Range(0f, 1f)]
+    [Unit(RatioUnit.DecimalFraction), Range(0f, 1f)]
     [Description("Share of the local edge angle by which the characters rotate")]
     public float FollowEdges { get; init; }
 

@@ -4,9 +4,9 @@ using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.Skia;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Text;
 using Rasm.Typography;
@@ -39,10 +39,9 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
     private static readonly StyleRole s_lettered = new();
 
     internal static SKSize LetterSize(TextLayout text) {
-        SKSize advance = text.Size;
-        SKRect ink = text.InkBounds;
-        return ink.IsEmpty ? SKSize.Empty : new SKSize(advance.Width + 2f * float.Max(0f, float.Max(-ink.Left, ink.Right - advance.Width)),
-            advance.Height + 2f * float.Max(0f, float.Max(-ink.Top, ink.Bottom - advance.Height)));
+        (SKSize advance, SKRect painted) = (text.Size, text.Bounds);
+        return text.InkBounds.IsEmpty ? SKSize.Empty : new SKSize(advance.Width + 2f * float.Max(-painted.Left, painted.Right - advance.Width),
+            advance.Height + 2f * float.Max(-painted.Top, painted.Bottom - advance.Height));
     }
 
     // --- [DRAWING]
@@ -55,14 +54,14 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
            from pins in drafted.Filter(static mark => mark is not DetailMark.Label).Traverse(Pin).As()
            from labels in toSeq(drafted.Choose(static mark => mark is DetailMark.Label label ? Some(label) : None)
                    .OrderByDescending(static label => label.Priority))
-               .FoldM(Seq<(Pinned Pin, OrientedBox Bounds)>(),
+               .FoldM(Seq<(Positioned Pin, OrientedBox Bounds)>(),
                    (held, label) => Color(label.Ink).Map(ink => Lettered(label, ink, ground, held).Fold(held, static (all, placed) => all.Add(placed)))).As()
-           select (View)new View.Plotted(new PlotPlane.Cartesian(new Axis.Linear(range), new Axis.Linear(range)), pins.Somes() + labels.Map(static label => label.Pin)) {
+           select (View)new View.Plotted(new PlotPlane.Cartesian(range, range), pins.Somes() + labels.Map(static label => label.Pin)) {
                BoxSizing = new BoxSizing(new Sizing.Fixed(side), new Sizing.Fixed(side)),
                Style = Styled(s_paper, groundShown ? ViewStyle.Unpainted with { Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Fixed(ground))) } : ViewStyle.Unpainted),
            };
 
-    private Fin<Option<Pinned>> Pin(DetailMark mark)
+    private Fin<Option<Positioned>> Pin(DetailMark mark)
         => mark switch {
             DetailMark.Path path when !path.Through.IsEmpty && path.Through.ForAll(static point => point.IsValid)
                 && path.Width is >= 0d and < double.PositiveInfinity
@@ -100,12 +99,12 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
                        Strokes = Seq(new Stroke(new ColorValue.Fixed(color))),
                        Lengths = [(LengthProperty.Stroke, diameter)],
                    })),
-            DetailMark.Path or DetailMark.Dot or DetailMark.Label or DetailMark.Dimension or DetailMark.Angular or DetailMark.Graduated or DetailMark.Grid => Option<Pinned>.None,
+            DetailMark.Path or DetailMark.Dot or DetailMark.Label or DetailMark.Dimension or DetailMark.Angular or DetailMark.Graduated or DetailMark.Grid => Option<Positioned>.None,
         };
 
     // --- [LETTERING]
 
-    private Option<(Pinned Pin, OrientedBox Bounds)> Lettered(DetailMark.Label mark, Unicolour ink, Unicolour paper, Seq<(Pinned Pin, OrientedBox Bounds)> occupied) {
+    private Option<(Positioned Pin, OrientedBox Bounds)> Lettered(DetailMark.Label mark, Unicolour ink, Unicolour paper, Seq<(Positioned Pin, OrientedBox Bounds)> occupied) {
         string text = mark.Text.Written(Format, Scope);
         SolvedType type = Theme.Typed(TypeRole.Note);
         TextFace authored = TextFace.Tabular.Combine(Face).Combine(mark.Face);
@@ -116,7 +115,7 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
             ? Placed()
             : None;
 
-        Option<(Pinned Pin, OrientedBox Bounds)> Placed() {
+        Option<(Positioned Pin, OrientedBox Bounds)> Placed() {
             float stem = Theme.Stem;
             float halo = float.Max(0f, lettering.Halo.Map(static halo => halo.Width + halo.Blur).IfNone(stem));
             TextFace measured = face with { Size = size, LetterSpacing = face.LetterSpacing.IfNone(0f) + type.Tracking * size };
@@ -163,7 +162,7 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
                 float Scale(Vector2d origin) => (float)outline.BoxScale(origin, along * (width / Radius), normal * (height / Radius), stem / Radius);
             }
 
-            Pinned Built(Point2d center, float scale) => new(At(center), new View.Text(new Span(text) { Language = Format.Culture }) {
+            Positioned Built(Point2d center, float scale) => new(At(center), new View.Text(new Span(text) { Language = Format.Culture }) {
                 Role = TypeRole.Note,
                 MaxLines = 1,
                 Style = Styled(s_lettered, ViewStyle.Unpainted with {
@@ -177,7 +176,7 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
         }
     }
 
-    private static Pinned Traced(Figure figure, ViewStyle style) => new(Vector2.Zero, new View.Mark(figure) { Style = Styled(s_traced, style) });
+    private static Positioned Traced(Figure figure, ViewStyle style) => new(Vector2.Zero, new View.Mark(figure) { Style = Styled(s_traced, style) });
 
     private static ElementStyle Styled(StyleRole role, ViewStyle style) => new(role) { Rules = new StyleSheet(HashMap((role, style))) };
 

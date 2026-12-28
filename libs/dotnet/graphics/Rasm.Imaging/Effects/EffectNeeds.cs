@@ -1,5 +1,7 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using Rasm.Editing.Properties;
+using Rasm.Imaging.Files;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
@@ -16,15 +18,19 @@ public sealed record EffectNeeds {
 
     public static EffectNeeds None { get; } = new();
 
-    public Seq<GuideRole> Guides { get; init; }
-    public Seq<GuideRole> OptionalGuides { get; init; }
-    public Seq<GuideRole> RequestedGuides => (Guides + OptionalGuides).Distinct();
+    public Seq<PlaneRole> Guides { get; init; }
+    public Seq<PlaneRole> OptionalGuides { get; init; }
+    public Seq<PlaneRole> RequestedGuides => (Guides + OptionalGuides).Distinct();
     public Seq<Guid> Lights { get; init; }
     public Seq<Guid> Owners { get; init; }
     public Seq<string> Images { get; init; }
     public Seq<string> Luts { get; init; }
+    public Seq<string> Clips { get; init; }
     public bool Subject { get; init; }
     public bool Time { get; init; }
+
+    [Description("Whether it reads frames of the shot other than the one drawn")]
+    public bool Shot { get; init; }
 
     internal static EffectNeeds FromSettings(object state) => Read(state, ImmutableHashSet.Create<object>(ReferenceEqualityComparer.Instance));
 
@@ -34,6 +40,7 @@ public sealed record EffectNeeds {
             CoverageLayer layer => layer.Source.Needs,
             CoverageSource source => source.Needs,
             Scatter scatter => scatter.Needs,
+            Clip clip => new EffectNeeds { Clips = [clip.Path] } + clip.Clock.Needs,
             _ when ancestors.Contains(state) => None,
             _ => Read(StateShape.Of(state.GetType()), state, ancestors.Add(state)),
         };
@@ -63,7 +70,9 @@ public sealed record EffectNeeds {
                 Owners = (left.Owners + right.Owners).Distinct(),
                 Images = (left.Images + right.Images).Distinct(),
                 Luts = (left.Luts + right.Luts).Distinct(),
+                Clips = (left.Clips + right.Clips).Distinct(),
                 Subject = left.Subject || right.Subject,
                 Time = left.Time || right.Time,
+                Shot = left.Shot || right.Shot,
             };
 }

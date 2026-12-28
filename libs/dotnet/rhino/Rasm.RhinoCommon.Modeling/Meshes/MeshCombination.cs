@@ -18,7 +18,9 @@ public closed record MeshCombination : IOperation<Seq<Mesh>, Shapes<Mesh>> {
         public bool Join { get; init; }
     }
 
-    public sealed record Cleaned : MeshCombination;
+    public static MeshCombination Cleaned { get; } = new Plain(nameof(Cleaned));
+
+    private sealed record Plain(string Name) : MeshCombination { public override string ToString() => Name; }
 
     public sealed record Unwrapped(MeshUnwrapMethod Method) : MeshCombination { public Option<Plane> Symmetry { get; init; } }
 
@@ -49,7 +51,7 @@ public closed record MeshCombination : IOperation<Seq<Mesh>, Shapes<Mesh>> {
                     (false, var count) when count == meshes.Count => Shapes<Mesh>.Corresponding(matched),
                     _ => new Shapes<Mesh>(matched),
                 }),
-            Cleaned =>
+            Plain =>
                 (from results in Scopes.Captured(() => Mesh.CreateFromIterativeCleanup(meshes, conditions.Tolerances.Absolute) ?? new Mesh?[meshes.Count], static rows => rows)
                  from aligned in IO.lift(Fault.Unless(results.Length == meshes.Count, RhinoReason.Mismatched, (results.Length, meshes.Count)))
                  from made in Calls.Each(copies.Map((copy, index) => results[index] is { } cleaned ? Calls.Of(() => cleaned) : Scopes.Acquired(copy)))

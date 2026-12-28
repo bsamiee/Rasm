@@ -14,7 +14,7 @@ public sealed class RailTests {
         BrepLoop loop = unfinished.Loops.Add(BrepLoopType.Outer);
         BrepTrim trim = unfinished.Trims.Add(rev3d: false, loop, curve2dIndex: unfinished.AddTrimCurve(guide));
         Assert.Null(trim.Face);
-        Rail rail = new(guide) { Alignment = new Alignment.Surface(trim) };
+        Rail rail = new Rail.Surface(guide, trim);
 
         Fault<RhinoReason> fault = Expect.FailedReason(new FrameArray.Along(rail, new Spacing.Count(2)).Stations(ModelGrid.Model), RhinoReason.Missing);
 

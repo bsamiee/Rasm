@@ -24,7 +24,6 @@ namespace Rasm.Grasshopper.Tests.Files;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-[Collection(typeof(Grasshopper2PlugIn))]
 public sealed class SourceTests(Fixtures fixtures) {
 
     // --- [STARTUP]
@@ -39,8 +38,8 @@ public sealed class SourceTests(Fixtures fixtures) {
             Plugins plugins = Plugins.Empty.AddScopedLocation(FailedLocation).AddScopedLocation(PendingLocation)
                 .AddFailedLocation(FailedLocation, new FailureInfo(FailedLocation, "Geometry could not load its types", FailureKind.VersioningMismatch, dependency));
             Seq<Fin<Type>> registrations = PluginShell.Registered([
-                new Hosted.Data(typeof(PlaneSurface), IO.fail<(Type Host, Guid Id)>(Error.New(declaration))),
-                new Hosted.Data(typeof(NurbsSurface), IO.fail<(Type Host, Guid Id)>(Error.New("The definition has no serialization identity"))),
+                new Hosted.Data(typeof(PlaneSurface), IO.fail<(Type Host, Guid Id)>(Error.New(declaration)), static () => unit),
+                new Hosted.Data(typeof(NurbsSurface), IO.fail<(Type Host, Guid Id)>(Error.New("The definition has no serialization identity")), static () => unit),
             ]);
             Fin<Unit> startup = IO.lift(() => GrasshopperHost.Startup(unit, plugins, LoadState.Core, registrations)).RunSafe(environment);
 
@@ -68,7 +67,7 @@ public sealed class SourceTests(Fixtures fixtures) {
         => RhinoHost.RunAsync(IO.lift(static () => {
             InvalidOperationException thrown = new("Host construction failed");
             Seq<Fin<Type>> rows = PluginShell.Registered([
-                new Hosted.Data(typeof(PlaneSurface), IO.fail<(Type Host, Guid Id)>(Error.New("The definition has no serialization identity"))),
+                new Hosted.Data(typeof(PlaneSurface), IO.fail<(Type Host, Guid Id)>(Error.New("The definition has no serialization identity")), static () => unit),
                 new Hosted.Object(typeof(NurbsSurface), () => throw thrown),
                 Hosting.Object<Subtraction>(),
             ]);

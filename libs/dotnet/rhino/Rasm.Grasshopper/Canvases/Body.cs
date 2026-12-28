@@ -10,46 +10,58 @@ using Grasshopper2.UI;
 using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Flex;
 using Grasshopper2.UI.Skinning;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Grasshopper.Documents;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Skia.Layout;
+using Rasm.Skia.Panels;
 
 namespace Rasm.Grasshopper.Canvases;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record BodyFace(Func<(SizeF Minimum, SizeF Maximum)> Measure, Action<IDocumentObject, Context, Skin, Shade, RectangleF> Paint) {
+public sealed record Body(Func<(SizeF Minimum, SizeF Maximum)> Measure, Action<IDocumentObject, Context, Skin, Shade, RectangleF> Paint) {
+    public Option<SizeF> InitialSize { get; init; }
     public Option<IResponsive> Responder { get; init; }
     public Func<PointF, Cursor?> CursorAt { get; init; } = static _ => null;
     public Func<PointF, bool> ShowTooltipAt { get; init; } = static _ => false;
     public IO<Unit> Released { get; init; } = unitIO;
-}
 
-public sealed record Body(params Seq<Func<IDocumentObject, BodyFace>> Parts) {
-    public bool Resizable { get; init; } = true;
-    public Option<SizeF> InitialSize { get; init; }
+    // --- [INTERFACES]
 
-    public Body Then(Body next) => new(Parts + next.Parts) {
-        Resizable = Resizable && next.Resizable,
-        InitialSize = InitialSize || next.InitialSize,
-    };
+    public static Func<IDocumentObject, Body> Of<TState>(TimeProvider clock, Interface<TState> declaration, Func<IDocumentObject, Fin<StateSource<TState>>>? state = null)
+        where TState : notnull
+        => owner => Session.Run(Scopes.Transfer(
+            () => new HostedInterface<TState>(clock, owner, () => (state ?? (static held => held.Source<TState>()))(owner), declaration),
+            static host => IO.pure(new Body(
+                static () => (new SizeF(StandardLayout.LargeObjectWidth, StandardLayout.LargeObjectHeight), new SizeF(float.MaxValue, float.MaxValue)),
+                (_, context, skin, shade, box) => host.Draw(context, skin, shade, box)) {
+                Responder = host,
+                CursorAt = host.CursorAt,
+                ShowTooltipAt = host.ShowTooltipAt,
+                Released = IO.lift(host.Dispose),
+            }))).ThrowIfFail();
 
-    internal static Option<Body> Compose(Option<Body> before, Option<Body> after)
-        => before.Map(body => after.Fold(body, static (first, next) => first.Then(next))) || after;
+    public static Func<IDocumentObject, Body> Of<TState>(TimeProvider clock, Seq<Group<TState>> groups, Func<IDocumentObject, Fin<StateSource<TState>>>? state = null)
+        where TState : notnull
+        => owner => Of(clock, new Interface<TState>(new Tool<TState>(owner.Nomen.Name, groups)) { Collapsed = None }, state)(owner);
 }
 
 internal sealed class BodyLayout {
-    private sealed record Layout(SizeF Minimum, SizeF Maximum, SizeF Size, Seq<(BodyFace Face, RectangleF Box)> Slots);
+    private sealed record Layout(SizeF Minimum, SizeF Maximum, SizeF Size, Seq<(Body Face, RectangleF Box)> Slots) {
+        internal bool Resizable => Minimum != Maximum;
+    }
 
     private const string SizeKey = "Attr.Size";
     private readonly IAttributes _attributes;
-    private readonly Body _body;
+    private readonly Seq<Func<IDocumentObject, Body>> _bodies;
     private readonly Func<RectangleF> _capsule;
-    private readonly Func<Response>? _cancelResize;
+    private readonly Func<Response> _cancelResize;
     private readonly Ref<Option<Owned<Unit>>> _watch = Ref(Option<Owned<Unit>>.None);
-    private Lazy<Seq<BodyFace>> _faces;
+    private Lazy<Seq<Body>> _faces;
     private Lazy<Layout> _layout;
     private Option<Responses> _focused;
     private Option<(Responses Target, MouseButtons Buttons)> _captured;
@@ -58,20 +70,20 @@ internal sealed class BodyLayout {
     private Canvas? _canvas;
     private bool _layingOut;
 
-    public BodyLayout(IAttributes attributes, Body body, Responses responder, Func<RectangleF> capsule) {
-        (_attributes, _body, _capsule) = (attributes, body, capsule);
+    public BodyLayout(IAttributes attributes, Seq<Func<IDocumentObject, Body>> bodies, Responses responder, Func<RectangleF> capsule) {
+        (_attributes, _bodies, _capsule) = (attributes, bodies, capsule);
         _faces = new(Faces);
         _layout = new(Measure);
-        _cancelResize = body.Resizable ? CanvasDrag.Capture(responder, () => _canvas, args => Resizing(args.ContentLocation)).Cancel : null;
+        _cancelResize = CanvasDrag.Capture(responder, () => _canvas, args => Resizing(args.ContentLocation)).Cancel;
         _ = Respond(responder);
         _ = ObjectDefinition.InDocument(attributes.Owner, () => when(_faces.IsValueCreated, Release).As() >> Scopes.Released(Release));
     }
 
-    private Seq<BodyFace> Faces() => _body.Parts.Map(face => face(_attributes.Owner)).Map(Redrawn).Strict();
+    private Seq<Body> Faces() => _bodies.Map(face => face(_attributes.Owner)).Map(Redrawn).Strict();
 
-    private BodyFace Redrawn(BodyFace face) => face.Responder.Match(Some: held => Redrawing(face, held.Responder), None: () => face);
+    private Body Redrawn(Body face) => face.Responder.Match(Some: held => Redrawing(face, held.Responder), None: () => face);
 
-    private BodyFace Redrawing(BodyFace face, Responses response) {
+    private Body Redrawing(Body face, Responses response) {
         void Redraw(object? sender, EventArgs e) => _canvas?.ScheduleRedraw();
         response.RedrawRequired += Redraw;
         return face with { Released = IO.lift(() => { response.RedrawRequired -= Redraw; }) >> face.Released };
@@ -81,8 +93,8 @@ internal sealed class BodyLayout {
         => Calls.Each(Seq(Scopes.Clear(_watch),
             IO.lift(Refaced).Bind(static prior => Calls.Each(prior.Map(static face => face.Released)).Map(unit)))).Map(unit);
 
-    private Seq<BodyFace> Refaced() {
-        Seq<BodyFace> prior = _faces.IsValueCreated ? _faces.Value : [];
+    private Seq<Body> Refaced() {
+        Seq<Body> prior = _faces.IsValueCreated ? _faces.Value : [];
         _faces = new(Faces);
         _ = Invalidate();
         return prior;
@@ -138,20 +150,20 @@ internal sealed class BodyLayout {
         static SizeF Stack(SizeF above, SizeF below) => new(float.Max(above.Width, below.Width), (float)double.Min(float.MaxValue, (double)above.Height + below.Height));
         static float Extent(float value) => value > 0f ? float.Min(value, float.MaxValue) : 0f;
 
-        Seq<(BodyFace Face, SizeF Min, SizeF Max)> measured = _faces.Value.Map(static face => {
+        Seq<(Body Face, SizeF Min, SizeF Max)> measured = _faces.Value.Map(static face => {
             (SizeF minimum, SizeF maximum) = face.Measure();
             SizeF floor = new(Extent(minimum.Width), Extent(minimum.Height));
             SizeF ceiling = new(Extent(maximum.Width), Extent(maximum.Height));
             return (face, floor, SizeF.Max(floor, ceiling));
         }).Strict();
-        (SizeF min, SizeF max) = measured.Fold((Min: SizeF.Empty, Max: SizeF.Empty),
-            static (held, row) => (Stack(held.Min, row.Min), Stack(held.Max, row.Max)));
-        SizeF requested = _preview.IfNone(() => _attributes.Owner.CustomValues.Get(SizeKey,
-            _body.InitialSize.IfNone(new SizeF(StandardLayout.LargeObjectWidth, StandardLayout.LargeObjectHeight))));
+        (SizeF min, SizeF max, SizeF initial) = measured.Fold((Min: SizeF.Empty, Max: SizeF.Empty, Initial: SizeF.Empty),
+            static (held, row) => (Stack(held.Min, row.Min), Stack(held.Max, row.Max), Stack(held.Initial, row.Face.InitialSize.IfNone(row.Min))));
+        SizeF requested = _preview.IfNone(() => _attributes.Owner.CustomValues.Get(SizeKey, measured.Exists(static row => row.Face.InitialSize.IsSome)
+            ? initial : new SizeF(StandardLayout.LargeObjectWidth, StandardLayout.LargeObjectHeight)));
         SizeF size = Fit(new SizeF(Extent(requested.Width), Extent(requested.Height)), min, max);
         Seq<float> heights = Sizing.Shared(measured.Map(static row =>
             (row.Min.Height, row.Max.Height, row.Min.Height > 0f ? row.Min.Height : 1f)), size.Height);
-        Seq<(BodyFace Face, RectangleF Box)> slots = measured.Zip(heights.Zip(heights.Scan(0f, static (top, height) => top + height)),
+        Seq<(Body Face, RectangleF Box)> slots = measured.Zip(heights.Zip(heights.Scan(0f, static (top, height) => top + height)),
             (row, extent) => (row.Face, Slot(row.Max.Width, size.Width, extent.Second, extent.First))).Strict();
         return new Layout(min, max, size, slots);
     }
@@ -178,7 +190,7 @@ internal sealed class BodyLayout {
         => Scopes.Clear(_watch) >> Scopes.Replace(_watch,
             from bound in IO.lift(() => { _canvas = canvas; })
             from released in Scopes.Released(IO.lift(LoseFocus) >> IO.lift(() => { _canvas = null; }))
-            from moved in CanvasEvents.DocumentChanged(canvas)
+            from moved in CanvasOperations.DocumentChanged(canvas)
                 .Choose(_ => Conversions.Present(canvas.Document != _attributes.Owner.Document, unit))
                 .Subscribe(_ => ignore(Session.Run(Scopes.Clear(_watch))))
             from lost in HostEvent.Of<EventArgs>(handler => canvas.LostFocus += handler, handler => canvas.LostFocus -= handler)
@@ -186,7 +198,7 @@ internal sealed class BodyLayout {
             select unit);
 
     private Unit LoseFocus() {
-        _ = _cancelResize?.Invoke();
+        _ = _cancelResize();
         _ = Blurred();
         return Optional(_attributes as IResponsive).Iter(target => _canvas?.PopFocus(target));
     }
@@ -198,7 +210,7 @@ internal sealed class BodyLayout {
         return unit;
     }
 
-    private Option<(BodyFace Face, PointF Local)> Hit(PointF point) {
+    private Option<(Body Face, PointF Local)> Hit(PointF point) {
         RectangleF box = Bounds;
         PointF local = new(point.X - box.Left, point.Y - box.Top);
         return _layout.Value.Slots.Find(row => row.Box.Width > 0f && row.Box.Height > 0f && row.Box.Contains(local))
@@ -267,7 +279,7 @@ internal sealed class BodyLayout {
     internal Option<Cursor> CursorAt(PointF point) {
         Layout layout = _layout.Value;
         RectangleF bounds = Bounds;
-        return (_body.Resizable && point.Y > bounds.Top && bounds.Contains(point)
+        return (layout.Resizable && point.Y > bounds.Top && bounds.Contains(point)
             ? Optional(new ResizingFrame(bounds, layout.Minimum, layout.Maximum).CursorAt(point, Bands(layout)))
             : None) || Hit(point).Bind(static hit => Optional(hit.Face.CursorAt(hit.Local)));
     }
@@ -278,7 +290,7 @@ internal sealed class BodyLayout {
     }
 
     private Option<CanvasDrag> Resizing(PointF point)
-        => Optional(_attributes.Owner.Document).Filter(_ => point.Y > Bounds.Top && Bounds.Contains(point)).Bind(document => {
+        => Optional(_attributes.Owner.Document).Filter(_ => _layout.Value.Resizable && point.Y > Bounds.Top && Bounds.Contains(point)).Bind(document => {
             Layout layout = _layout.Value;
             IDocumentObject owner = _attributes.Owner;
             SizeF EdgeLimits(SizeF size) => new(float.Lerp(layout.Size.Width, size.Width, 0.5f), size.Height);
@@ -321,10 +333,10 @@ internal sealed class BodyAttributes : IAttributes, IResponsive, IResizableAttri
 
     public Responses Responder { get; }
 
-    public BodyAttributes(IAttributes inner, Body body) {
+    public BodyAttributes(IAttributes inner, Seq<Func<IDocumentObject, Body>> bodies) {
         _inner = inner;
         Responder = (inner as IResponsive)?.Responder ?? new ResponseHooks();
-        _body = new(this, body, Responder, () => inner.Bounds);
+        _body = new(this, bodies, Responder, () => inner.Bounds);
     }
 
     public IDocumentObject Owner => _inner.Owner;
@@ -371,7 +383,7 @@ internal sealed class BodyAttributes : IAttributes, IResponsive, IResizableAttri
 internal sealed class VariableBodyAttributes : ComponentAttributes, IAttributes, IResizableAttributes, ICursorAwareAttributes {
     private readonly BodyLayout _body;
 
-    public VariableBodyAttributes(Component owner, Body body) : base(owner) => _body = new(this, body, Responder, () => Bounds);
+    public VariableBodyAttributes(Component owner, Seq<Func<IDocumentObject, Body>> bodies) : base(owner) => _body = new(this, bodies, Responder, () => Bounds);
 
     SizeF IResizableAttributes.Size { get => _body.Size; set => _ = _body.Resize(value); }
 

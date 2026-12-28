@@ -1,6 +1,7 @@
 using System.Numerics;
 using Metal;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Frames;
 using Rasm.Testing;
 using Xunit;
 
@@ -16,8 +17,8 @@ public sealed class ReliefTests(TestHost host) {
         using IMTLTexture heights = TextureSamples.Texture(host.Device, s_extent, PixelSamples.Create(s_extent.Width, s_extent.Height,
             sample => new Vector4(sample.X * rise.X + sample.Y * rise.Y)));
         using IMTLTexture normals = TextureSamples.Texture(host.Device, s_extent, new Vector4[s_extent.Width * s_extent.Height]);
-        MetalRenderer renderer = await MetalRenderer.For(host.Device).RunAsync(token);
-        _ = await renderer.HeightNormals(heights, texel, normals, (edges, edges)).RunAsync(token);
+        using Submission drawn = await TestHost.Renderer.HeightNormals(heights, texel, normals, (edges, edges)).RunAsync(token);
+        _ = await drawn.Completed.RunAsync(token);
         return [.. TextureSamples.Read(normals).Select(static normal => normal.AsVector3())];
     }
 

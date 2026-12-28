@@ -21,8 +21,9 @@ public static class PixelFrameEffects {
         public IO<PixelFrame> With(EffectChain chain, EffectContext context, IRenderer renderer) {
             ColorEncoding stated = picture.Content.Encoding.IfNone(ColorEncoding.Srgb);
             return from graph in chain.Graph(new Picture.Point(Picture.Of(picture), stated.To(context.Encoding)), context, EffectFiles.Create())
-                   from drawn in renderer.Rendered(new Picture.Point(graph.Root, graph.Context.Encoding.To(stated)), picture)
-                   select drawn.As(drawn.Content.Encoded(Some(stated)));
+                   let ended = graph.Context.DisplayReferred && !context.DisplayReferred ? graph.Context.Encoding : stated
+                   from drawn in renderer.Rendered(graph.Root.Converted(graph.Context.Encoding, ended), picture)
+                   select drawn.As(drawn.Content.Encoded(Some(ended)));
         }
     }
 }

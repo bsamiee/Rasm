@@ -12,7 +12,7 @@ using Rasm.Skia;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
-using Rasm.Skia.Parts;
+using Rasm.Skia.Interactions;
 using Rasm.Traversals;
 
 namespace Darkroom.Output.Delivery;
@@ -55,7 +55,7 @@ internal static class CompanionRows {
             }, static option => option.Key) {
             Arrangement = PanelLayout.Thumbnails(54f, 36f),
             Chosen = Some(new Bound<Selection>(key, title, Some(selection), static _ => unitIO)),
-            Ordered = false, Removable = false, Pictures = form.Pictures,
+            Ordered = false, Removable = false,
             Activated = Conversions.Present<Func<Bound<bool>, IO<Unit>>>(editable, static option => option.Write(EditPhase.Commit, !option.Value.Exists(static on => on))),
         }]);
     }

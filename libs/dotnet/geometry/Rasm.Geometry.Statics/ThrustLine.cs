@@ -32,14 +32,13 @@ public sealed record JointThrust {
     internal Seq<JointThrust> Contacts => this.Cons(Faces);
     internal bool IsCompressed => Normal is > 0d and < double.PositiveInfinity && Complex.IsFinite(At) && Complex.IsFinite(Force);
 
-    public double RequiredFriction => Faces.IsEmpty ? Normal > 0d ? double.Abs(Shear) / Normal : double.PositiveInfinity
-        : Faces.Max(static face => face.RequiredFriction);
+    public double RequiredFriction => Contacts.Max(static contact => contact.Normal > 0d ? double.Abs(contact.Shear) / contact.Normal : double.PositiveInfinity);
     public double EccentricOffset => Eccentricity * HalfSpan;
     public Complex At => Joint.At(Eccentricity);
     public double EdgeClearance => HalfSpan - double.Abs(EccentricOffset);
 
-    public JointThrust Governing() => Faces.IsEmpty ? this
-        : Faces.MaxBy(static face => (face.Normal <= 0d, face.Normal <= 0d ? -face.Normal : double.Abs(face.Eccentricity))) ?? this;
+    public JointThrust Governing()
+        => Contacts.MaxBy(static contact => (contact.Normal <= 0d, contact.Normal <= 0d ? -contact.Normal : double.Abs(contact.Eccentricity))) ?? this;
 }
 
 [ValueObject<double>]

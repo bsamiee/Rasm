@@ -1,6 +1,7 @@
+using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Numerics;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
@@ -10,13 +11,9 @@ namespace Rasm.Imaging.Warping;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record Panorama : IEffect<Panorama>, IDomains<Panorama> {
-    public static Seq<DomainRule<Panorama>> Domains { get; } = [
-        DomainRule.Of(static (Panorama state) => state.Heading, static _ => Scale.Angle with { Usual = Some((-double.Pi, double.Pi)) }),
-    ];
-
+public sealed record Panorama : IEffect<Panorama> {
     public PanoramaProjection Output { get; init; } = new PanoramaProjection.Rectilinear();
-    public Angle Heading { get; init; } = Angle.Zero;
+    [Usual(-double.Pi, double.Pi)] public Angle Heading { get; init; } = Angle.Zero;
     public Angle Elevation { get; init; } = Angle.Zero;
     public Angle Roll { get; init; } = Angle.Zero;
     public Sampler Sampler { get; init; } = Sampler.Default;
@@ -28,9 +25,12 @@ public sealed record Panorama : IEffect<Panorama>, IDomains<Panorama> {
             from rendering in camera.Rectilinear
             where Output is not PanoramaProjection.Rectilinear || (Heading, Elevation, Roll) != (Angle.Zero, Angle.Zero, Angle.Zero)
             select (Camera: camera, Rendering: rendering))
-            .Traverse(view => Output.Of(view.Rendering).Map(EffectResult (projection) => new EffectResult.Movement(CoordinateMap.Reprojection.Panorama(
-                view.Camera, projection, new PanoramaView(Heading, Elevation, Roll), Sampler))))
-            .As();
+            .Traverse(view => Output.Of(view.Rendering).Map(shown => {
+                Vector3 up = Vector3.Transform(Vector3.UnitZ, Quaternion.Conjugate(view.Camera.Orientation));
+                Quaternion turn = new PanoramaView(Heading, Elevation, Roll).Rotation;
+                Quaternion level = Quaternion.CreateFromYawPitchRoll(0f, float.Atan2(-up.Z, float.Hypot(up.X, up.Y)), float.Atan2(up.X, up.Y));
+                return new Warp(new WarpMap.Lens(shown, view.Rendering, Quaternion.Conjugate(shown.Upright ? turn * level : turn))) { Sampler = Sampler }.Result;
+            })).As().Map(static found => found.Flatten());
 }
 
 public closed record PanoramaProjection {
@@ -38,16 +38,12 @@ public closed record PanoramaProjection {
 
     public sealed record Equirectangular : PanoramaProjection;
 
-    public sealed record Cylindrical(float Height = 0f) : PanoramaProjection, IDomains<Cylindrical> {
-        public Angle Sweep { get; init; } = Angle.FromDegrees(180);
-
-        public static Seq<DomainRule<Cylindrical>> Domains { get; } = [DomainRule.Of(static (Cylindrical held) => held.Sweep, static _ => Scale.Angle.Above(0d))];
+    public sealed record Cylindrical(float Height = 0f) : PanoramaProjection {
+        [Range(0d, double.PositiveInfinity)] public Angle Sweep { get; init; } = Angle.FromDegrees(180);
     }
 
-    public sealed record Equidistant : PanoramaProjection, IDomains<Equidistant> {
-        public Angle Sweep { get; init; } = Angle.FromDegrees(180);
-
-        public static Seq<DomainRule<Equidistant>> Domains { get; } = [DomainRule.Of(static (Equidistant held) => held.Sweep, static _ => Scale.Angle.Above(0d))];
+    public sealed record Equidistant : PanoramaProjection {
+        [Range(0d, double.PositiveInfinity)] public Angle Sweep { get; init; } = Angle.FromDegrees(180);
     }
 
     public sealed record Equisolid(float FullTurn = 2f * 10.5f / 12f) : PanoramaProjection {
@@ -56,30 +52,26 @@ public closed record PanoramaProjection {
         public static Equisolid MirrorBall { get; } = new(FullTurn: 1f) { Sweep = Angle.FromDegrees(360) };
     }
 
-    public sealed record Stereographic : PanoramaProjection, IDomains<Stereographic> {
-        public Angle Sweep { get; init; } = Angle.FromDegrees(180);
-
-        public static Seq<DomainRule<Stereographic>> Domains { get; } = [DomainRule.Of(static (Stereographic held) => held.Sweep, static _ => Scale.Angle.Within(0d, double.Tau))];
+    public sealed record Stereographic : PanoramaProjection {
+        [Range(0d, double.Tau)] public Angle Sweep { get; init; } = Angle.FromDegrees(180);
     }
 
-    public sealed record Panini([property: Range(0f, float.MaxValue)] float Distance = 1f, float Compression = 0f) : PanoramaProjection, IDomains<Panini> {
-        public Angle Field { get; init; } = Angle.FromDegrees(60);
-
-        public static Seq<DomainRule<Panini>> Domains { get; } = [DomainRule.Of(static (Panini held) => held.Field, static _ => Scale.Angle.Within(0d, double.Tau))];
+    public sealed record Panini([property: Range(0f, float.MaxValue)] float Distance = 1f, float Compression = 0f) : PanoramaProjection {
+        [Range(0d, double.Tau)] public Angle Field { get; init; } = Angle.FromDegrees(60);
     }
 
-    public Fin<Projection> Of(Projection.Rectilinear rendering)
-        => this switch {
+    public Fin<Projection> Of(Projection.Rectilinear rendering) {
+        PixelExtent extent = rendering.Extent;
+        return this switch {
             Rectilinear => rendering,
-            Equirectangular => new Projection.Equirectangular(rendering.Extent),
-            Cylindrical cylindrical => ViewWindow.Centered((float)cylindrical.Sweep.Radians, rendering.Extent)
-                .Bind(window => window.Raised(cylindrical.Height))
-                .Map(Projection (window) => new Projection.Cylindrical(rendering.Extent, window)),
-            Equidistant equidistant => Projection.Equidistant.Validated(rendering.Extent, equidistant.Sweep).Map(static Projection (projection) => projection),
-            Equisolid equisolid => Projection.Equisolid.Validated(
-                    rendering.Extent, equisolid.Sweep, equisolid.FullTurn * Projection.Equisolid.MirrorBall(rendering.Extent).FocalRatio)
+            Equirectangular => new Projection.Equirectangular(extent),
+            Cylindrical cylindrical => ViewWindow.Centered((float)cylindrical.Sweep.Radians, extent).Bind(window => window.Raised(cylindrical.Height))
+                .Map(Projection (window) => new Projection.Cylindrical(extent, window)),
+            Equidistant equidistant => Projection.Equidistant.Validated(extent, equidistant.Sweep).Map(static Projection (projection) => projection),
+            Equisolid equisolid => Projection.Equisolid.Validated(extent, equisolid.Sweep, equisolid.FullTurn * Projection.Equisolid.MirrorBall(extent).FocalRatio)
                 .Map(static Projection (projection) => projection),
-            Stereographic stereographic => Projection.Stereographic.Validated(rendering.Extent, stereographic.Sweep).Map(static Projection (projection) => projection),
-            Panini panini => Projection.Panini.Validated(rendering.Extent, panini.Field, panini.Distance, panini.Compression).Map(static Projection (projection) => projection),
+            Stereographic stereographic => Projection.Stereographic.Validated(extent, stereographic.Sweep).Map(static Projection (projection) => projection),
+            Panini panini => Projection.Panini.Validated(extent, panini.Field, panini.Distance, panini.Compression).Map(static Projection (projection) => projection),
         };
+    }
 }

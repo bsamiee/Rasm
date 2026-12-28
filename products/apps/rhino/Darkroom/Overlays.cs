@@ -23,12 +23,12 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
+using Rasm.Skia.Figures;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Mounting;
 using Rasm.Skia.Panels;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
+using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
 using Rhino;
 using Rhino.Render;
@@ -164,8 +164,8 @@ internal static class Overlays {
         Vector2 run = side == UnitPoint.Top || side == UnitPoint.Bottom ? new(0f, end.Y - start.Y) : new(end.X - start.X, 0f);
         Figure.Path path = new(Seq(start, start + 0.36f * run, end - 0.36f * run, end).Map(Unit)) { Interpolation = Interpolation.Natural };
         PlotPlane.Cartesian plane = PlotPlane.Cartesian.Unit;
-        Pinned StrokeOf(StyleRole role) => new(plane.Center, new View.Mark(path) { Style = role });
-        Pinned Ring(StyleRole role) => new(Unit(target), new View.Layers {
+        Positioned StrokeOf(StyleRole role) => new View.Mark(path) { Style = role };
+        Positioned Ring(StyleRole role) => new(Unit(target), new View.Layers {
             Style = role,
             BoxSizing = new BoxSizing(PanelInterface.Fixed(2f * radius), PanelInterface.Fixed(2f * radius)),
         }) { Align = UnitPoint.Center };
@@ -180,8 +180,8 @@ internal static class Overlays {
     public static Pane<Workspace> Words { get; } = Overlay(nameof(Words), new Place.Floating(UnitPoint.Bottom) { Region = Region.Active },
         static (workspace, state, session, theme) => Some<View>(new View.Flex(PhysicalAxis.Horizontal,
             Pill(workspace, state, session, theme).Filter(row => row.Shown(workspace)).Map(row => row is Display<Workspace>
-                ? new View.Layers(Form.Button(row, state)) { Align = UnitPoint.Center, Style = s_caption }
-                : Form.Button(row, state))) {
+                ? new View.Layers(row.Button(state)) { Align = UnitPoint.Center, Style = s_caption }
+                : row.Button(state))) {
             Align = UnitPoint.Center, Wraps = true, Style = new(s_words) { Rules = s_buttons },
             Spoken = Accessible.Derived with { Role = AccessRole.Toolbar, Orientation = PhysicalAxis.Horizontal },
         })) with {
@@ -204,12 +204,12 @@ internal static class Overlays {
     };
 
     public static Pane<Workspace> Files { get; } = Veiled(nameof(Files), ProofRows.Exploded,
-        static (workspace, session) => !workspace.Walled && session.Tool == PanelInterface.Files && ProofRows.HasProof(workspace, session));
+        static (workspace, session) => !workspace.ShowsSheet && session.Tool == PanelInterface.Files && ProofRows.HasProof(workspace, session));
 
-    public static Pane<Workspace> Wall { get; } = Veiled(nameof(Wall), new Group<Workspace>(),
-        static (workspace, _) => !workspace.View.PlacingCamera && workspace.Walled) with {
+    public static Pane<Workspace> Sheet { get; } = Veiled(nameof(Sheet), new Group<Workspace>(),
+        static (workspace, _) => !workspace.View.PlacingCamera && workspace.ShowsSheet) with {
         Groups = [],
-        Composed = Some<Func<Snapshot<Workspace>, SessionView, SolvedTheme, Seq<Group<Workspace>>>>(static (snapshot, session, theme) => [QueueSession.Wall(snapshot, session, theme)]),
+        Composed = Some<Func<Snapshot<Workspace>, SessionView, SolvedTheme, Seq<Group<Workspace>>>>(static (snapshot, session, theme) => [QueueSession.Sheet(snapshot, session, theme)]),
     };
 
     private static Pane<Workspace> Veiled(string name, Group<Workspace> content, Func<Workspace, SessionView, bool> visible)
@@ -227,7 +227,7 @@ internal static class Overlays {
         Tier = Tier.Card,
         Width = s_lens,
         Height = s_lens,
-        Shown = static (workspace, session) => workspace.View.Loupe && !workspace.Walled && !workspace.Walking && !session.Hidden && session.Panel != PanelState.Closed
+        Shown = static (workspace, session) => workspace.View.Loupe && !workspace.ShowsSheet && !workspace.Walking && !session.Hidden && session.Panel != PanelState.Closed
             && session.Tool != PanelInterface.Files,
     };
 
@@ -256,8 +256,8 @@ internal static class Overlays {
             { Plain: true } => Some(Wording.Write(culture, "Picture.AsRhinoMadeIt")),
             _ when workspace.StoppedBanner => workspace.Picture.Stopped.Map(stopped => Wording.Write(culture,
                 "Picture.StoppedElapsed", ("span", Wording.FormatSpan(stopped.State.Elapsed, culture)))),
-            _ when workspace.Run.Running && workspace.Now is { Frames: > 1 } current => workspace.Run.TakeOf(current.Id)
-                .Map(take => Wording.Write(culture, "Run.RowFrame", ("current", int.Min(take.Frames.Count + 1, current.Frames)), ("total", current.Frames))),
+            _ when workspace.Run.Running && workspace.Now is { Frames: > 1 } current => workspace.Run.JobOf(current.Id)
+                .Map(job => Wording.Write(culture, "Run.RowFrame", ("current", int.Min(job.Job.Saved + 1, current.Frames)), ("total", current.Frames))),
             _ when ModelReference(workspace, session) && workspace.View.Proof.IsNone => Some(Wording.Write(culture, "Strip.Model")),
             _ when SceneLighting.HasOlderPicture(workspace) => Some(Wording.Write(culture, "SceneLight.RenderEarlier")),
             _ => None,
@@ -287,7 +287,7 @@ internal static class Overlays {
             new View.Flex(PhysicalAxis.Vertical, words) { Align = UnitPoint.Bottom }.Grown()) {
             Behavior = Behavior.None with {
                 Help = new View.Text(help),
-                Part = new Part.Press(static _ => unitIO) {
+                Interaction = new Interaction.Press(static _ => unitIO) {
                     Held = Some<Func<bool, IO<Unit>>>(held => Workspace.Write(workspace.Document, view => view with { CornerHeld = held })),
                     Activated = Some<Func<SKRect, IO<Unit>>>(_ => FinishingPanel.Interface.Show(workspace.Document, expand: true).Map(static _ => unit)),
                 },
@@ -357,7 +357,7 @@ internal static class Overlays {
         float length = (tools.Count + 2) * theme.Control + (tools.Count - 1) * theme.Points(Gap.Inner) + 2f * separation;
         float floatingHeight = session.Stage.Active.Map(static region => region.Frame.Height).IfNone(session.Stage.Bounds.Height);
         PhysicalAxis axis = floatingHeight < length + 2f * theme.Points(Gap.Float) ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical;
-        Rasm.Editing.Fields.Operation<Workspace> render = RenderRows.Primary(workspace, culture);
+        Command<Workspace>.Run render = RenderRows.Primary(workspace, culture);
         Seq<Command<Unit>> renderMenu = workspace.Picture.Frame.IsSome ? [
             Row.Run<Unit>(Wording.Write(culture, "Rail.Plain"),
                 _ => Workspace.Write(workspace.Document, view => view with { Plain = !view.Plain, ModelReference = None })),
@@ -385,7 +385,7 @@ internal static class Overlays {
     }
 
     internal static WorkspaceView OpenTool<TTool>(Workspace workspace, TTool tool) where TTool : PictureTool
-        => (workspace.Walled ? workspace.ShutWall() : workspace).Tooled(workspace.View.Held<TTool>().IsSome ? None : Some<PictureTool>(tool)).View;
+        => (workspace.ShowsSheet ? workspace.CloseSheet() : workspace).Tooled(workspace.View.Held<TTool>().IsSome ? None : Some<PictureTool>(tool)).View;
 
     private static IO<Unit> ToggleBare(RhinoDoc doc) => FinishingPanel.Interface.Show(doc).Bind(static shown => shown.Session.Show(static state => state with { Hidden = !state.Hidden }));
 
@@ -396,7 +396,7 @@ internal static class Overlays {
             Align = UnitPoint.Center,
             BoxSizing = new BoxSizing(new Sizing.Fixed(new StyleLength { Controls = 1f }), new Sizing.Fixed(new StyleLength { Controls = 1f })),
             Style = new ElementStyle(s_tile) { Rules = s_buttons, States = run.IsSome ? states : states.TryAdd(StyleState.Disabled) },
-            Behavior = Behavior.None with { Part = run.Map<Part>(held => new Part.Press(_ => held)), Menu = menu, Help = new View.Text(help.IfNone(label)) },
+            Behavior = Behavior.None with { Interaction = run.Map<Interaction>(held => new Interaction.Press(_ => held)), Menu = menu, Help = new View.Text(help.IfNone(label)) },
             Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = label, Help = help },
         };
 
@@ -413,8 +413,8 @@ internal static class Overlays {
                 ],
                 (false, true) => [
                     Said(Wording.Write(culture, "Pill.Stopped"), Wording.Write(culture, "Pill.StoppedHint")),
-                    Row.Run<Workspace>(Wording.Write(culture, "Pill.Continue"), static held => QueueRun.Act(held.Document, new RunAct.Now(held.Now))),
-                    new Rasm.Editing.Fields.Operation<Workspace>(held => held.Picture.Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(PictureReading.Frame)))
+                    Row.Run<Workspace>(Wording.Write(culture, "Pill.Continue"), static held => QueueRun.Act(held.Document, new RunAct.RenderView(held.Now))),
+                    new Command<Workspace>.Run(held => held.Picture.Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(PictureReading.Frame)))
                         .Map(frame => RenderRows.Keep(held, frame, culture))) { Name = Wording.Write(culture, "Pill.Keep") },
                 ],
                 (false, false) => workspace.View.Tool.Filter(_ => session.Tool == PanelInterface.Picture && workspace.Picture.Active.IsNone).Bind(tool => tool switch {
@@ -424,8 +424,8 @@ internal static class Overlays {
                     PictureTool.Vary vary => workspace.Stack.Find(vary.Effect).Map(effect => VariationTool.Rows(workspace, vary, effect)),
                     PictureTool.HuePick pick => Some(Seq<Row<Workspace>>(Said(Wording.Write(culture, "Picture.PickHue"),
                         workspace.Stack.Find(pick.Effect).Map(static effect => effect.Kind.Name)), Done(culture))),
-                    PictureTool.Compare compare => Some(CompareControls.Rows(workspace, compare, state)),
-                    PictureTool.Frame frame => Some(FrameControls.Rows(workspace, frame, state)),
+                    PictureTool.Compare compare => Some(CompareControls.Rows(workspace, compare, culture)),
+                    PictureTool.Frame frame => Some(FrameControls.Rows(workspace, frame, culture)),
                     PictureTool.Light or PictureTool.Stops or PictureTool.Layers => None,
                 }).IfNone(() => RenderRows.ActiveRender(workspace, culture)),
             });
@@ -437,24 +437,5 @@ internal static class Overlays {
             Align = UnitPoint.Center, Gap = Gap.Inset,
         });
 
-    internal static Display<Workspace> MenuFor(Key key, string label, Seq<Row<Workspace>> choices, Snapshot<Workspace> state,
-        Option<string> detail = default)
-        => Row.Show<Workspace>(key.Identifier, _ => new View.Opening(
-            new View.Flex(PhysicalAxis.Horizontal, [
-                new View.Text(label) { Role = TypeRole.Label, MaxLines = 1 },
-                .. detail.Map<View>(static note => new View.Text(note) { Role = TypeRole.Body, Style = StyleRole.Caption, MaxLines = 1 }).ToSeq(),
-                new View.Layers {
-                    Style = new(StyleRole.Chevron) { Transform = SKMatrix.CreateRotationDegrees(90f) },
-                    BoxSizing = new BoxSizing(PanelInterface.Fixed(10f), PanelInterface.Fixed(10f)),
-                },
-            ]) {
-                Style = StyleRole.Button, Align = UnitPoint.Center, Gap = Gap.Inner,
-                Spoken = Accessible.Derived with { Role = AccessRole.PopUpButton, Label = label },
-            },
-            new Lazy<View>(() => new Menu<Workspace>(choices, state))) {
-            Side = UnitPoint.Top,
-            Spoken = Accessible.Derived with { Role = AccessRole.PopUpButton, Label = label },
-        });
-
-    internal static Update<Workspace> Done(CultureInfo culture) => Row.Change<Workspace>(Wording.Write(culture, "Pill.Done"), static workspace => workspace.Tooled(None));
+    internal static Command<Workspace>.Change Done(CultureInfo culture) => Row.Change<Workspace>(Wording.Write(culture, "Pill.Done"), static workspace => workspace.Tooled(None));
 }

@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using System.Numerics;
 using BenchmarkDotNet.Attributes;
-using Metal;
 using Rasm.Benchmarking;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
@@ -48,7 +47,7 @@ public class SortingBenchmarks : FramePassBenchmarks {
         };
 
     [Benchmark]
-    public MTLCommandBufferStatus Sort() => SubmitNextFrame();
+    public Unit Sort() => SubmitNextFrame();
 
     private protected override void RequireResult(FrameTextures frame, Vector4[] pixels)
         => DigestValidator.Require(nameof(Sort), Regime switch {

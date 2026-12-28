@@ -1,3 +1,4 @@
+using Darkroom.Cameras;
 using Darkroom.Grading;
 using Darkroom.Looks;
 using Darkroom.Output.Formats;
@@ -23,8 +24,8 @@ internal abstract class DarkroomPlugIn : IDefined<PlugInDefinition> {
 
     public static PlugInDefinition Definition { get; } = new() {
         Views = [FinishingPanel.Definition, PlugInSettings.Page],
-        Commands = [FinishingPanel.Interface.Open, .. GradeCommands.All, OutputCapture.Command, .. OutputExport.Commands, .. QueueCommands.All],
+        Commands = [FinishingPanel.Interface.Open, .. GradeCommands.All, OutputCapture.Command, OutputExport.Command, ReferenceSetups.Command, CameraCommands.Camera, QueueCommands.Queue],
         Logger = PlugInTelemetry.Logger(MetalRenderer.InstrumentationName),
-        Startup = [GradeEffect.Snapshots, GradeEffect.Requested, LookLibrary.Follow, FinishingPanel.Interface.Follow(QueueInspection.Observe), QueueRun.Offered],
+        Startup = [GradeEffect.Snapshots, GradeEffect.Requested, LookLibrary.Follow, FinishingPanel.Interface.Follow(QueueInspection.Observe), QueueRun.Follow],
     };
 }

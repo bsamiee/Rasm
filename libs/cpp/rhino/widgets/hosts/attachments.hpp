@@ -17,13 +17,40 @@
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"
 #include "rhino/viewport/displays.hpp"
-#include "rhino/widgets/drawing/evaluations.hpp"
-#include "rhino/widgets/drawing/formats.hpp"
-#include "rhino/widgets/drawing/model.hpp"
+#include "rhino/widgets/lists/lists.hpp"
+#include "rhino/widgets/lists/rows.hpp"
+#include "rhino/widgets/lists/scenes.hpp"
+#include "rhino/widgets/styles/transitions.hpp"
+#include "rhino/widgets/text/formats.hpp"
+
+namespace rhino::viewport {
+
+struct Pick_filters;
+
+}
 
 namespace rhino::widgets {
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+struct Widgets;
+struct Grips;
+struct Overlays;
+
+struct State {
+    static constexpr std::uint32_t pool_count{3U};
+
+    State(const ON_UUID& product, const std::shared_ptr<viewport::Displays>& viewport, std::uint32_t first_pool);
+    ~State();
+
+    auto release(rhino_handle handle) const -> std::expected<void, values::Rhino_error>;
+
+    std::shared_ptr<Widgets> widgets;
+    std::shared_ptr<Grips> grips;
+    std::shared_ptr<Scene> scene;
+    std::shared_ptr<Overlays> overlays;
+    std::unique_ptr<viewport::Pick_filters> filters;
+};
 
 struct Focused_input {
     bool focused;

@@ -36,21 +36,32 @@ public sealed record ContentData<T>(Guid Key, JsonTypeInfo<T> Format) where T : 
 
     public IO<Unit> Register => Keyed.Bind(key => IO.lift(() => Native.Value<byte>(Key, _ => HostNative.rhino_content_data_register(key))).OnMainThread).Map(static _ => unit);
 
-    public unsafe IO<Option<T>> Read(RenderContent content)
+    public IO<Option<T>> Read(RenderContent content)
         => from key in Keyed
-           from bytes in IO.lift(() => Native.Rows<byte, byte>(Key, identity, rows => HostNative.rhino_content_data_read((void*)content.CppPointer, key, *rows), content).Found)
-               .OnMainThread
+           from bytes in Held(content, key)
            from value in IO.lift(() => bytes.Traverse(held => DictionaryCodec.Decoded(Format.Type.Name, () => JsonSerializer.Deserialize(held.AsSpan(), Format))).As())
            select value;
 
-    public unsafe IO<Unit> Write(RenderContent content, T value)
-        => from key in Keyed
-           from bytes in IO.lift(() => JsonSerializer.SerializeToUtf8Bytes(value, Format))
-           from written in IO.lift(() => Native.Value<byte>(Key, _ => {
-               fixed (byte* text = bytes)
-                   return HostNative.rhino_content_data_write((void*)content.CppPointer, key, text, (nuint)bytes.Length);
-           }, content)).OnMainThread
-           select unit;
+    public IO<Unit> Write(RenderContent content, T value) => IO.lift(() => toSeq(JsonSerializer.SerializeToUtf8Bytes(value, Format))).Bind(bytes => Stored(content, Some(bytes)));
+
+    public IO<Unit> Remove(RenderContent content) => Stored(content, None);
+
+    private IO<Unit> Stored(RenderContent content, Option<Seq<byte>> bytes)
+        => (from key in Keyed
+            from owner in IO.lift(() => Optional(content.DocumentOwner))
+            from stored in owner.Match(
+                Some: doc => Contents.Restorable(doc, content, Held(content, key), Put(content, key, bytes), (target, prior) => Put(target, key, prior)),
+                None: () => Put(content, key, bytes))
+            select stored).OnMainThread;
+
+    private static unsafe IO<Option<Seq<byte>>> Held(RenderContent content, rhino_content_data_key key)
+        => IO.lift(() => Native.Rows<byte, byte>(key.key, identity, rows => HostNative.rhino_content_data_read((void*)content.CppPointer, key, *rows), content).Map(static bytes => Some(bytes))
+            .BindFail(static error => error.Only(RhinoReason.Missing) ? Option<Seq<byte>>.None : error)).OnMainThread;
+
+    private static unsafe IO<Unit> Put(RenderContent content, rhino_content_data_key key, Option<Seq<byte>> bytes)
+        => IO.lift(() => Native.Value<byte>(key.key, _ => bytes.Match(
+            Some: held => Native.Pinned<byte, rhino_status>(held.ToArray(), data => HostNative.rhino_content_data_write((void*)content.CppPointer, key, data, (nuint)held.Count)),
+            None: () => HostNative.rhino_content_data_remove((void*)content.CppPointer, key)), content)).Map(static _ => unit).OnMainThread;
 }
 
 internal sealed class DefinedContentSerializer(ContentSerializer row)

@@ -15,9 +15,10 @@ namespace Rasm.RhinoCommon.Modeling.Drawings;
 public enum SectionView { Direct, Reflected }
 
 public closed record CloudSection {
-    public sealed record Points : CloudSection;
+    public static CloudSection Points { get; } = new Plain(nameof(Points));
+    public static CloudSection Connected { get; } = new Plain(nameof(Connected));
 
-    public sealed record Connected : CloudSection;
+    private sealed record Plain(string Name) : CloudSection { public override string ToString() => Name; }
 
     public sealed record Fitted(double Slab, double Spacing) : CloudSection {
         public bool Open { get; init; }
@@ -64,7 +65,7 @@ public sealed record SectionShapes : Shapes {
             ? _drawing.Run(conditions, subjects).Bind(made => IO.lift(Dispose).Map(_ => made))
             : _drawing.Hosted(subjects, IO.env.Bind(parent => (
                 from valid in IO.lift(() => DrawingSubject.Valid(subjects))
-                let held = DrawingSubject.Matched(_subjects, subjects)
+                let held = Matched(_subjects, subjects)
                 let stations = Cuts.Map(static cut => cut.Station).Strict()
                 from fresh in held.Map(static (old, index) => (Old: old, Index: index)).Filter(static row => row.Old.IsNone).MapM(row =>
                     _drawing.Profiled(conditions.Tolerances, stations, subjects[row.Index], row.Index).Map(made => (row.Index, Made: made))).Scoped(Some(parent))
@@ -90,7 +91,7 @@ public sealed record SectionShapes : Shapes {
 public sealed record Section(FrameArray Planes) : IOperation<Seq<DrawingSubject>, SectionShapes> {
     public bool Join { get; init; } = true;
 
-    public CloudSection Clouds { get; init; } = new CloudSection.Points();
+    public CloudSection Clouds { get; init; } = CloudSection.Points;
 
     public Option<RhinoDoc> Definitions { get; init; }
 
@@ -177,7 +178,7 @@ public sealed record Section(FrameArray Planes) : IOperation<Seq<DrawingSubject>
             _ =>
                 from cache in use(static () => new PlaneIntersectionCache())
                 select new Func<Plane, (bool, Curve[], Point3d[])>(plane => (
-                    Intersection.GeometryPlane(subject.Geometry, plane, tolerance, Join, Clouds is CloudSection.Points,
+                    Intersection.GeometryPlane(subject.Geometry, plane, tolerance, Join, Clouds == CloudSection.Points,
                         HiddenObjects, Definitions.ValueUnsafe(), subject.Xform, cache, token, out Curve[] curves, out Point3d[] points), curves, points)),
         };
 

@@ -8,13 +8,12 @@ namespace Rasm.Grasshopper.Tests.PlugIns;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-[Collection(typeof(Grasshopper2PlugIn))]
 public sealed class SettingsTests(Fixtures fixtures) {
     [Fact]
     public async Task ANameGrasshopperRefusesInASettingsFileStoresAndANewerValueIsNeverReplaced() {
         string path = await fixtures.PathAsync("studio.ghs");
-        DocumentValueKey<int> current = new("Façade & roof", "Row height (mm)", Version: 1);
-        DocumentValueKey<int> newer = current with { Version = 2 };
+        StoredValueKey<int> current = new("Façade & roof: row height (mm)");
+        StoredValueKey<int> newer = current with { Form = current.Form with { Version = 2 } };
         await RhinoHost.RunAsync(
             from written in new SettingsFile(path).Write(current, 75)
             from read in new SettingsFile(path).Read(current)

@@ -12,6 +12,8 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "documents.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
@@ -24,6 +26,9 @@
 #include "rhino/identities.h"
 #include "rhino/threads.hpp"
 #include "rhino/viewport/views.hpp"
+
+using data::outcomes::borrowed;
+using data::outcomes::each;
 
 namespace rhino::document {
 
@@ -61,8 +66,8 @@ auto subd_component_of(const CRhinoGripObject& grip) -> unsigned int { return gr
 auto drag_grips(std::uint32_t document, const rhino_uuid& viewport, const rhino_line& pointer, const rhino_vector& delta, std::span<const std::uint32_t> serials) {
     return values::build_from(
         [&](const CRhinoViewport& view, const ON_Line& ray, const ON_3dVector& displacement) {
-            return values::each(serials, [document](std::uint32_t serial) { return values::all(live_grip(document, serial)); }).and_then([&, viewport_serial = view.RuntimeSerialNumber()] {
-                return values::each(serials, [&](std::uint32_t serial) {
+            return each(serials, [document](std::uint32_t serial) { return values::all(live_grip(document, serial)); }).and_then([&, viewport_serial = view.RuntimeSerialNumber()] {
+                return each(serials, [&](std::uint32_t serial) {
                     return values::build_from([&](CRhinoGripObject& grip, CRhinoViewport& live) { grip.DragGrip(live, ray, displacement); },
                         live_grip(document, serial),
                         values::present(CRhinoViewport::FromRuntimeSerialNumber(viewport_serial), values::Rhino_error::missing));
@@ -131,7 +136,7 @@ auto cvs_of(const CRhinoGripObject& grip) -> std::vector<rhino_grip_cv> {
 }
 
 extern "C" rhino_status rhino_grip_find(rhino_object owner, rhino_grip_cv cv, uint32_t* grip) noexcept {
-    return values::boundary(values::borrowed(grip), [&owner, &cv] {
+    return values::boundary(borrowed(grip), [&owner, &cv] {
         return values::all(values::enumerator_of(cv.kind), values::require(cv.i >= 0 && cv.j >= 0 && cv.k >= 0, values::Rhino_error::out_of_range))
             .and_then([&] { return object_at(owner); })
             .and_then(grips_of)
@@ -165,7 +170,7 @@ extern "C" rhino_status rhino_grip_neighbors_read(uint32_t document, uint32_t gr
 // --- [TRANSFORMS]
 
 extern "C" rhino_status rhino_grip_xform_read(uint32_t document, uint32_t grip, rhino_grip_xform* xform) noexcept {
-    return values::boundary(values::borrowed(xform), [=] {
+    return values::boundary(borrowed(xform), [=] {
         return installed_grip(document, grip).transform([](const CRhinoGripObject& live) static {
             ON_Xform value{ON_Xform::IdentityTransformation};
             const bool full = live.GetGripPointXform(value);

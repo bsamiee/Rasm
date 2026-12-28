@@ -19,15 +19,23 @@
 #include <span>
 #include <utility>
 
+#include "data/outcomes/borrowed.hpp"
+#include "holds.hpp"
+#include "pointers.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/callbacks.hpp"
 #include "rhino/errors.hpp"
-#include "rhino/widgets/drawing/evaluations.hpp"
-#include "rhino/widgets/drawing/model.hpp"
 #include "rhino/widgets/lists.h"
-#include "solvers.hpp"
-#include "transforms.hpp"
+#include "rhino/widgets/lists/lists.hpp"
+#include "rhino/widgets/lists/readers.hpp"
+#include "rhino/widgets/lists/rows.hpp"
+#include "rhino/widgets/motion/motions.hpp"
+#include "rhino/widgets/motion/scalars.hpp"
+#include "rhino/widgets/styles/transitions.hpp"
+#include "steps.hpp"
+
+using data::outcomes::borrowed;
 
 namespace rhino::widgets {
 
@@ -99,7 +107,7 @@ auto advance_gesture(Trackpad& gesture, const std::shared_ptr<Trackpad::Tracking
     const auto restore = boost::scope::make_scope_exit([&tracking] noexcept { tracking->sampling = false; });
     Holding& held = *tracking->held;
     const Drag& captured = *held.drag;
-    const auto viewport = values::borrowed(CRhinoViewport::FromRuntimeSerialNumber(captured.guide.viewport));
+    const auto viewport = borrowed(CRhinoViewport::FromRuntimeSerialNumber(captured.guide.viewport));
     const bool scoped = held.authority->active() && viewport && std::invoke(gesture.shows, *viewport)
                         && held.part().transform([&](std::uint32_t part) { return belongs_to(held.list->rows->parts[part], viewport->ViewportId()); }).value_or(false);
     const NSEventPhase phase = event.phase;
@@ -163,7 +171,7 @@ auto handle_event(Trackpad& gesture, NSEvent* event, Clock::time_point now) -> b
     const auto admit = [&] {
         const auto part = list && !list->interaction.pressed ? list->interaction.hovered : std::nullopt;
         const auto selected = [&](std::uint32_t index) {
-            const auto viewport = values::borrowed(CRhinoViewport::FromRuntimeSerialNumber(list->interaction.hover_viewport));
+            const auto viewport = borrowed(CRhinoViewport::FromRuntimeSerialNumber(list->interaction.hover_viewport));
             const bool scoped = viewport && std::invoke(gesture.shows, *viewport) && belongs_to(list->rows->parts[index], viewport->ViewportId());
             const auto numeric = [&](std::uint32_t component) { return format_of(*list, component).kind != rhino_format_kind_item; };
             const bool offered = presses ? event.stage == 2 && std::isgreater(event.stageTransition, 0.0) && stepped_component(*list, index).transform(numeric).value_or(false)

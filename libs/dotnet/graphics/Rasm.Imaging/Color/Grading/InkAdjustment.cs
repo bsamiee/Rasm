@@ -1,17 +1,15 @@
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
+using UnitsNet.Units;
 
 namespace Rasm.Imaging.Color.Grading;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record InkAdjustment(InkFamilies Inks, [property: Range(0f, 1f)] float Amount = 1f) : IEffect<InkAdjustment>, IDomains<InkAdjustment> {
+public sealed record InkAdjustment(InkFamilies Inks, [property: Unit(RatioUnit.DecimalFraction), Range(0f, 1f)] float Amount = 1f) : IEffect<InkAdjustment> {
     public static InkAdjustment Default { get; } = new(new InkFamilies(toSeq(Range(0, 6)).Map(static family => (family / 6f, default(InkChange)))));
-
-    public static Seq<DomainRule<InkAdjustment>> Domains { get; } = [DomainRule.Of(static (InkAdjustment state) => state.Amount, static _ => Scale.Percent)];
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         InkChange Shared(InkChange change) => new(Amount * change.Ink, Amount * change.Black);

@@ -2,11 +2,13 @@ using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Rasm.Editing;
+using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
+using Rasm.Skia.Figures;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Media;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Rendering;
+using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Text;
 using Rasm.Typography;
@@ -22,7 +24,7 @@ internal sealed partial class NodeTrait {
     public static readonly NodeTrait Timed = new(1u << 0, static layout => layout.Timed);
     public static readonly NodeTrait Expiring = new(1u << 1, static layout => layout.View.Behavior.Expires.IsSome);
     public static readonly NodeTrait Pointing = new(1u << 2, static layout => layout.View is View.Plotted { Pointed.IsSome: true } or View.Plotted { Crosshair.IsSome: true });
-    public static readonly NodeTrait Watching = new(1u << 3, static layout => layout.View is { Behavior.Part.IsSome: true }
+    public static readonly NodeTrait Watching = new(1u << 3, static layout => layout.View is { Behavior.Interaction.IsSome: true }
         or View.Plotted { Hovered.IsSome: true } or View.Plotted { Pointed.IsSome: true });
     public static readonly NodeTrait Highlighted = new(1u << 4, static layout => layout.View.Style.States.Contains(StyleState.Highlighted));
     public static readonly NodeTrait Scrolling = new(1u << 5, static layout => layout.View.Case<View.Scroll>().IsSome);
@@ -49,6 +51,7 @@ internal sealed record LayoutPass(HashMap<Seq<Key>, LayoutNode> Prior,
     internal HashMap<Seq<Key>, SKRect> Shown { get; init; }
     internal HashSet<Seq<Key>> Changed { get; init; }
     internal Option<Seq<Key>> Hovered { get; init; }
+    internal Option<Bound<SessionLayout>> Layout { get; init; }
     internal HashMap<Key, HashMap<int, float>> SharedColumns { get; init; }
     internal bool Mirrors { get; init; } = Format.Culture.TextInfo.IsRightToLeft;
     internal float Height { get; init; } = float.PositiveInfinity;
@@ -82,10 +85,9 @@ internal closed record LayoutNode {
                 : Joined(box, StraightInk());
 
             SKRect StraightInk() {
-                SKRect set = SKRect.Create(Frame.Location + Origin, Typeset.Size);
-                SKRect painted = Typeset.Overhang;
-                return new SKRect(set.Left - float.Max(Overhang, painted.Left), set.Top - float.Max(Overhang, painted.Top),
-                    set.Right + float.Max(Overhang, painted.Right), set.Bottom + float.Max(Overhang, painted.Bottom));
+                SKRect painted = SKRect.Union(SKRect.Inflate(SKRect.Create(Typeset.Size), Overhang, Overhang), Typeset.Bounds);
+                painted.Offset(Frame.Location + Origin);
+                return painted;
             }
         }
     }
@@ -103,7 +105,7 @@ internal closed record LayoutNode {
     internal Option<(float CrossExtent, VirtualExtentIndex Index)> Virtual { get; init; }
     internal bool Mirrors { get; init; }
     internal SKSize Offer { get; init; }
-    internal Option<Context.Measurement> Scope { get; init; }
+    internal Option<BuildContext.Measurement> Scope { get; init; }
     internal SKSize Intrinsic { get; init; }
     internal SKRect Frame { get; init { field = value; Settled = None; } }
     internal SKRect Data { get; init { field = value; Settled = None; } }
@@ -255,11 +257,11 @@ internal closed record LayoutNode {
 
     internal Seq<LayoutNode> Preorder => toSeq(SuperEnumerable.TraverseDepthFirst(this, static held => held.Children));
 
-    internal bool IsHandle => Path.Last == Some(Slots.Handle);
+    internal bool IsHandle => Path.Last == Some(View.Handle);
 
     internal Option<Text> TextNode => this is Text text ? Some(text) : None;
 
-    internal Option<Seq<Key>> Lead => View.Behavior.Part.Bind(part => part.Revealed(this));
+    internal Option<Seq<Key>> Lead => View.Behavior.Interaction.Bind(part => part.Revealed(this));
 
     internal bool SameStructure(LayoutNode other) => ReferenceEquals(_structure, other._structure);
 

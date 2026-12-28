@@ -1,91 +1,90 @@
 #pragma once
 
 #import <Metal/Metal.h>
+#include <magic_enum/magic_enum.hpp>
 #include <simd/vector_types.h>
 
 #include <array>
-#include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <functional>
 #include <memory>
-#include <optional>
 #include <span>
-#include <variant>
 #include <vector>
 
-#include "effects.hpp"
-#include "evaluations.hpp"
-#include "rhino/viewport/frames.h"
+#include "graphics/shading/primitives.h"
+#include "rhino/errors.hpp"
+#include "rhino/viewport/passes.hpp"
+#include "rhino/widgets/primitives/stroke_uniforms.hpp"
+#include "rhino/widgets/primitives/surface_vertices.hpp"
 
 namespace rhino::widgets {
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-inline constexpr std::size_t inline_buffer_limit = 4096UZ;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Shaders;
+struct Scene;
+struct View;
 
-enum class Fragment : std::uint8_t { stroke_fragment, burst_fragment, inset_fragment };
+struct Stroke_buffers {
+    struct Piece {
+        struct Node {
+            simd_float4 clip;
+            ON_3dPoint at;
+            double reach;
+            float along;
+        };
 
-struct Piece {
-    struct Node {
-        simd_float4 clip;
-        ON_3dPoint at;
-        double reach;
-        float along;
+        Node head;
+        Node tail;
     };
 
-    Node head;
-    Node tail;
+    std::vector<Piece> pieces;
+    std::vector<rhino_widget_stroke_point> points;
+    std::vector<rhino_widget_gradient_stop> stops;
+    std::vector<rhino_widget_dash_gap> dashes;
 };
 
-struct Render_pass {
-    struct Format {
-        NSUInteger samples;
-        std::array<MTLPixelFormat, 2> colors;
-        MTLPixelFormat depth;
-        MTLPixelFormat stencil;
+class Shaders {
+public:
+    static auto open(id<MTLDevice> _Nonnull device) -> std::expected<std::shared_ptr<Shaders>, values::Rhino_error>;
 
-        auto operator==(const Format&) const -> bool = default;
+    auto pipelines() -> viewport::Pass_pipelines& { return pipelines_; }
+
+    auto strokes() -> Stroke_buffers& { return strokes_; }
+
+    auto stroke(MTLBlendFactor destination) const -> viewport::Stage;
+
+    auto burst() const -> viewport::Stage;
+
+    auto surface(id<MTLFunction> _Nullable fragment) const -> viewport::Stage;
+
+    auto inset() const -> viewport::Stage;
+
+private:
+    enum class Entry : std::uint8_t {
+        rhino_widget_stroke_vertex,
+        rhino_widget_stroke_fragment,
+        rhino_widget_burst_vertex,
+        rhino_widget_burst_fragment,
+        rhino_widget_surface_vertex,
+        rhino_widget_inset_fragment
     };
 
-    struct Stroke_buffers {
-        std::vector<Piece> pieces;
-        std::vector<Stroke_point> points;
-        std::vector<Gradient_stop> stops;
-        std::vector<Dash_gap> dashes;
-    };
+    Shaders(id<MTLDevice> _Nonnull device, std::array<id<MTLFunction>, magic_enum::enum_count<Entry>()> functions);
 
-    std::shared_ptr<Shaders> shaders;
-    __unsafe_unretained id<MTLRenderCommandEncoder> encoder;
-    Format format;
-    std::reference_wrapper<const rhino_frame> frame;
-    std::reference_wrapper<const rhino_frame_pass> metadata;
+    auto at(Entry entry) const -> id<MTLFunction> _Nonnull;
 
-    Render_pass(std::shared_ptr<Shaders> owner, const rhino_frame& active [[clang::lifetimebound]], const rhino_frame_pass& pass [[clang::lifetimebound]]);
-
-    Render_pass(const Render_pass&) = delete;
-    auto operator=(const Render_pass&) -> Render_pass& = delete;
-
-    auto stroke() const [[clang::lifetimebound]] -> Stroke_buffers&;
-
-    auto projection() const -> std::optional<ON_Xform>;
-
-    auto bound(std::variant<Fragment, id<MTLFunction>> source, Occlusion occlusion = Occlusion::front, MTLBlendFactor destination = MTLBlendFactorOneMinusSourceAlpha) const
-        -> std::optional<id<MTLRenderCommandEncoder>>;
+    std::array<id<MTLFunction>, magic_enum::enum_count<Entry>()> functions_;
+    viewport::Pass_pipelines pipelines_;
+    Stroke_buffers strokes_{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto draw_in_pass(Scene& state, CRhinoDisplayPipeline& pipeline, const std::function<bool(const Render_pass&)>& draw) -> bool;
+auto draw_shaded(Scene& state, CRhinoDisplayPipeline& pipeline, const std::function<std::expected<void, values::Rhino_error>(Shaders&, const viewport::Pass&)>& draw)
+    -> std::expected<void, values::Rhino_error>;
 
-auto bind_rows(id<MTLRenderCommandEncoder> encoder, std::span<const std::byte> bytes, NSUInteger index) -> std::optional<id<MTLRenderCommandEncoder>>;
-
-auto draw_surface(id<MTLRenderCommandEncoder> encoder, const std::array<Surface_vertex, 4>& corners) -> void;
-
-auto draw_surface(id<MTLRenderCommandEncoder> encoder, std::span<const Surface_vertex> triangles) -> bool;
+auto draw_surface(id<MTLRenderCommandEncoder> _Nonnull encoder, MTLPrimitiveType type, std::span<const rhino_widget_surface_vertex> vertices) -> std::expected<void, values::Rhino_error>;
 
 auto packed(const ON_3dPoint& point) -> packed_float3;
 

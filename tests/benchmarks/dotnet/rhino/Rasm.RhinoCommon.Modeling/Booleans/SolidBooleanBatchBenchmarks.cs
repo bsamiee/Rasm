@@ -44,7 +44,7 @@ public class SolidBooleanBatchBenchmarks {
             from broken in IO.lift(() => _broken.Iter(index => ignore(bricks[index].Faces.Add(0))))
             from back in use(static () => Brep.CreateFromCylinder(
                 new Cylinder(new Circle(new Plane(new Point3d(0d, 2d * Width, 0d), -Vector3d.YAxis), Radius), 3d * Width), capBottom: true, capTop: true))
-            select new SolidBoolean(SetOperation.Difference).Run(ModelGrid.Model, new Operands<Brep>(bricks, Seq(back))), cancellationToken: Cancellation);
+            select new SolidBoolean(SetOperation.Difference).Attempt(ModelGrid.Model, new Operands<Brep>(bricks, Seq(back))), cancellationToken: Cancellation);
     }
 
     [Benchmark]
@@ -54,8 +54,8 @@ public class SolidBooleanBatchBenchmarks {
     public void Verify() {
         using SolidBooleanShapes cut = DigestValidator.Required(Interlocked.Exchange(ref _cut, value: null));
         Seq<int> whole = toSeq(Range(0, Bricks)).Filter(index => !_broken.Exists(index.Equals) && Reach(_bricks[index]) > Radius).Strict();
-        DigestValidator.Require(nameof(Difference), cut.Refusals.Map(static row => row.Source) == _broken
-            && toSeq(cut.Sources.Zip(cut.Cutters).Filter(static row => row.Second.IsEmpty).Bind(static row => row.First).Order()) == whole
+        DigestValidator.Require(nameof(Difference), cut.Refused.Bind(static row => row.At) == _broken
+            && toSeq(cut.Pieces.Filter(static piece => piece.Cutters.IsEmpty).Bind(static piece => piece.Sources).Order()) == whole
             && cut.Values.ForAll(static piece => piece.IsSolid)
             && double.Abs(cut.Values.Sum(static piece => piece.GetVolume()) - _volume) <= _volume * 1e-4d);
     }

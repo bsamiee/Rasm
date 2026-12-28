@@ -36,13 +36,13 @@ public sealed class FrameFile(FilePath path, Size size, Seq<EffectEntry> effects
 
     public HashMap<Guid, HashMap<string, string>> Parameters { get; private init; }
 
-    private HashMap<Guid, long> Planes { get; init; }
+    private HashMap<Guid, (long At, int PixelBytes)> Planes { get; init; }
 
     // --- [CHANNELS]
 
     public Seq<RenderWindow.StandardChannels> Available
         => RenderChannel.Standards
-            .Filter(channel => !channel.Wireframe && channel.ComponentIds.ForAll(Planes.ContainsKey))
+            .Filter(channel => Located(channel).IsSucc)
             .Map(static channel => channel.Channel)
             .Strict();
 
@@ -54,33 +54,37 @@ public sealed class FrameFile(FilePath path, Size size, Seq<EffectEntry> effects
         => OnFile(file => IO.lift(() => {
             RenderChannel.Standard row = new(channel);
             return from area in RenderRegion.Within(Size, region)
-                   from supported in Fault.Unless(!row.Wireframe && !row.Components.IsEmpty, RhinoReason.Unsupported, channel)
-                   from planes in row.ComponentIds.Traverse(id =>
-                       Planes.Find(id).ToFin(Fault.Of(RhinoReason.Missing, id)).Map(at => (Id: id, At: at))).As()
-                   from pixels in Samples(file, planes, area)
+                   from planes in Located(row)
+                   from pixels in row.Wireframe
+                       ? Plane(file, planes[0], area, 4, GC.AllocateUninitializedArray<float>(checked(4 * area.Width * area.Height)))
+                       : Samples(file, planes, area)
                    select pixels;
         }));
+
+    private Fin<Seq<(Guid Id, long At)>> Located(RenderChannel.Standard channel)
+        => Fault.Unless(!channel.Components.IsEmpty, RhinoReason.Unsupported, channel).Bind(_ => channel.ComponentIds.Traverse(id =>
+            Planes.Find(id).Filter(plane => plane.PixelBytes == channel.PixelBytes / channel.Components.Count).ToFin(Fault.Of(RhinoReason.Missing, id)).Map(plane => (Id: id, plane.At))).As());
 
     private Fin<Memory2D<float>> Samples(FileStream file, Seq<(Guid Id, long At)> planes, Rectangle region) {
         int count = checked(region.Width * region.Height);
         using MemoryOwner<float> samples = MemoryOwner<float>.Allocate(checked(planes.Count * count));
-        return Calls.Each(planes, (plane, index) => Plane(file, plane, region, samples.Memory.Slice(index * count, count)))
+        return Calls.Each(planes, (plane, index) => Plane(file, plane, region, 1, samples.Memory.Slice(index * count, count)))
             .Bind(read => RenderChannel.Interleaved(region.Width, read));
     }
 
-    private Fin<Memory2D<float>> Plane(FileStream file, (Guid Id, long At) plane, Rectangle region, Memory<float> samples) {
+    private Fin<Memory2D<float>> Plane(FileStream file, (Guid Id, long At) plane, Rectangle region, int lanes, Memory<float> samples) {
         Span<byte> lead = stackalloc byte[PlaneMark.Length + Unsafe.SizeOf<Guid>()];
         file.Position = plane.At;
         file.ReadExactly(lead);
         long start = file.Position;
-        (int rows, int run) = region.Width == Size.Width ? (1, samples.Length) : (region.Height, region.Width);
+        (int rows, int run) = region.Width == Size.Width ? (1, samples.Length) : (region.Height, region.Width * lanes);
         return Fault.Unless(Ascii.Equals(lead[..PlaneMark.Length], PlaneMark) && new Guid(lead[PlaneMark.Length..]) == plane.Id, RhinoReason.Mismatched, plane)
             .Map(_ => {
                 toSeq(Range(0, rows)).Iter(row => {
-                    file.Position = checked(start + ((long)(region.Y + row) * Size.Width + region.X) * sizeof(float));
+                    file.Position = checked(start + ((long)(region.Y + row) * Size.Width + region.X) * lanes * sizeof(float));
                     file.ReadExactly(MemoryMarshal.AsBytes(samples.Span.Slice(row * run, run)));
                 });
-                return samples.AsMemory2D(region.Height, region.Width);
+                return samples.AsMemory2D(region.Height, region.Width * lanes);
             });
     }
 
@@ -134,10 +138,10 @@ public sealed class FrameFile(FilePath path, Size size, Seq<EffectEntry> effects
            let body = file.Position
            from planes in Calls.Each(
                toSeq(xml.Element("channels")?.Elements("channel")),
-               (channel, index) => (Value<Guid>(channel, "uuid"), Value<long>(channel, "start"))
-                   .Apply(static (id, start) => (Id: id, Start: start)).As()
+               (channel, index) => (Value<Guid>(channel, "uuid"), Value<long>(channel, "start"), Value<int>(channel, "pixel-size"))
+                   .Apply(static (id, start, bytes) => (Id: id, Start: start, Bytes: bytes)).As()
                    .Bind(plane => Fault.Unless(plane.Start >= 0 && plane.Start <= long.MaxValue - body, RhinoReason.OutOfRange, plane, index)
-                       .Map(_ => (plane.Id, At: body + plane.Start))))
+                       .Map(_ => (plane.Id, (At: body + plane.Start, PixelBytes: plane.Bytes)))))
            select new FrameFile(path, size, effects.Map(static row => row.Effect)) {
                Source = file, Written = written,
                Parameters = toHashMap(effects.Map(static row => (row.Effect.Id, row.Fields))),

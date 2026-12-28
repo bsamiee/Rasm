@@ -35,6 +35,32 @@ public sealed class PagePrintTests {
             OnA3(margin).Fitted(ScaleSeries.Iso5455, s_a1.Field).Map(static print => print.Scale));
 
     [Fact]
+    public void AFrameThatOnlyJustFitsIsLostOnceAShortPrinterNeedsItStretched() {
+        PagePrint print = OnA3(margin: 4.2d);
+        PrinterStretch stretch = PrinterStretch.Measured((UnitsNet.Length.FromMillimeters(200), UnitsNet.Length.FromMillimeters(200)),
+            (UnitsNet.Length.FromMillimeters(198), UnitsNet.Length.FromMillimeters(200))).ThrowIfFail();
+        SheetBounds frame = s_a1.Field;
+        Assert.True(print.Keeps(frame));
+        Assert.False((print with { Stretch = stretch }).Keeps(frame));
+        Assert.Equal(print.OnPaper(frame), (print with { Stretch = stretch }).OnPaper(frame));
+    }
+
+    [Theory]
+    [InlineData(true, 210d, 297d)]
+    [InlineData(false, 297d, 210d)]
+    public void ASheetTurnsTheFormItsOwnWayAndTakesTheSmallestPaperAtTheLargestScale(bool upright, double width, double height) {
+        PrinterMargins margins = PrinterMargins.None;
+        Seq<PrinterForm> forms = Seq((Name: "A3", Short: 297d, Long: 420d), (Name: "A4", Short: 210d, Long: 297d)).Map(form => new PrinterForm(form.Name,
+            UnitsNet.Length.FromMillimeters(form.Short), UnitsNet.Length.FromMillimeters(form.Long),
+            HashMap((SheetOrientation.Portrait, margins), (SheetOrientation.Landscape, margins))));
+        Sheet sheet = SheetSize.Standard.A4.Sheet(upright ? SheetOrientation.Portrait : SheetOrientation.Landscape);
+        ScaleSeries reductions = ScaleSeries.Validated([DrawingScale.Full, DrawingScale.FromTerms(1, 2).ThrowIfFail()], static scale => Some(scale.ToString())).ThrowIfFail();
+        PagePrint print = Assert.Single(PagePrint.Fitted(sheet.Extent, sheet.Field, forms.Choose(form => form.Turned(sheet.Extent)), reductions, density: 600d).ToSeq());
+        Assert.Equal(DrawingScale.Full, print.Scale);
+        Assert.Equal((width, height), (print.Paper.Width.Millimeters.ToDouble(), print.Paper.Height.Millimeters.ToDouble()));
+    }
+
+    [Fact]
     public void ADotOnAHalfSizePrintCoversFortyDotsOfWallInATwentiethScaleDetail()
         => Assert.Equal(40d * 25.4d / 600d, OnA3(margin: 4.2d).Dot(DrawingScale.FromTerms(1, 20).ThrowIfFail()).Millimeters.ToDouble(), 9);
 

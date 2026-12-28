@@ -10,8 +10,8 @@ namespace Rasm.RhinoCommon.Modeling.Benchmarks.Clouds;
 public class CloudEditBenchmarks {
     private RhinoBenchHost.Scope? _scope;
     private ImmutableArray<Point3d> _points;
-    private IO<Shapes<PointCloud>>? _estimate;
-    private Shapes<PointCloud>? _oriented;
+    private IO<PointCloud>? _estimate;
+    private PointCloud? _oriented;
     private ulong _expected;
 
     [Params(4_096, 16_384, 65_536)]
@@ -35,33 +35,33 @@ public class CloudEditBenchmarks {
         }).Items;
         _scope = RhinoBenchHost.OpenSession(use(() => new PointCloud(_points)), (scan, cancellation) => {
             _estimate = new CloudEdit.Normals(Neighbors).Run(ModelGrid.Model, scan);
-            using Shapes<PointCloud> probe = RhinoBenchHost.Run(_estimate, cancellation);
+            using PointCloud probe = RhinoBenchHost.Run(_estimate, cancellation);
             _expected = Digest(probe);
         }, Cancellation).Scope;
     }
 
     [Benchmark]
-    public Shapes<PointCloud> Normals() => _oriented = DigestValidator.Required(_scope).Run(DigestValidator.Required(_estimate));
+    public PointCloud Normals() => _oriented = DigestValidator.Required(_scope).Run(DigestValidator.Required(_estimate));
 
     [IterationCleanup]
     public void Verify() {
-        using Shapes<PointCloud> result = DigestValidator.Required(Interlocked.Exchange(ref _oriented, value: null));
+        using PointCloud result = DigestValidator.Required(Interlocked.Exchange(ref _oriented, value: null));
         DigestValidator.RequireEqual(nameof(Normals), _expected, Digest(result));
     }
 
     [GlobalCleanup]
     public void Release() {
-        using Shapes<PointCloud>? remaining = Interlocked.Exchange(ref _oriented, value: null);
+        using PointCloud? remaining = Interlocked.Exchange(ref _oriented, value: null);
         RhinoBenchHost.CloseSession(ref _scope);
     }
 
-    private ulong Digest(Shapes<PointCloud> result) {
-        DigestValidator.Require(nameof(Normals), result.Values is [var cloud] && cloud.Count == Points && cloud.ContainsNormals);
-        Vector3d[] normals = result.Values[0].GetNormals();
+    private ulong Digest(PointCloud result) {
+        DigestValidator.Require(nameof(Normals), result.Count == Points && result.ContainsNormals);
+        Vector3d[] normals = result.GetNormals();
         int sign = double.Sign(normals[0].Z);
         Vector3d[] surface = [.. _points.Select(static point => new Vector3d(-0.2d * double.Cos(0.1d * point.X), 0.15d * double.Sin(0.15d * point.Y), 1d))
             .Select(static gradient => gradient / gradient.Length)];
-        DigestValidator.Require(nameof(Normals), sign is not 0 && _points.AsSpan().SequenceEqual(result.Values[0].GetPoints())
+        DigestValidator.Require(nameof(Normals), sign is not 0 && _points.AsSpan().SequenceEqual(result.GetPoints())
             && System.Array.TrueForAll(normals, normal => normal.IsUnitVector && double.Sign(normal.Z) == sign)
             && Tracks(static normal => normal.X) && Tracks(static normal => normal.Y));
 

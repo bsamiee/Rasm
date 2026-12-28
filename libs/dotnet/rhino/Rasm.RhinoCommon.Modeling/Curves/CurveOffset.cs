@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
@@ -98,8 +99,8 @@ public closed record CurveOffset : IOperation<Curve, OffsetCurves> {
             InPlane => [curve],
         };
 
-        IO<OffsetCurves> Sides(Func<double, Curve[]?> offset)
-            => Scopes.Transfer(signs.Map(sign => Calls.Many(() => offset(sign))))
+        IO<OffsetCurves> Sides(Func<double, Curve[]?> offset, [CallerArgumentExpression(nameof(offset))] string expression = "")
+            => Scopes.Transfer(signs.Map(sign => Calls.Many(() => offset(sign), expression: expression)))
                 .Map(static sides => new OffsetCurves(sides[0]) { Opposite = sides.Tail.Flatten().Strict() });
 
         IO<Seq<(double Parameter, double Value)>> Heights((Law Height, Spacing Sampling) profile)
@@ -128,9 +129,9 @@ public closed record CurveOffset : IOperation<Curve, OffsetCurves> {
             => (from heights in Heights(profile)
                 from path in curve.Nurbs
                 from parameters in IO.lift(() => (curve is NurbsCurve ? CurveMeasure.Parameter : CurveMeasure.NurbsForm)
-                    .Read(curve, curve.Domain, heights.Map(static row => row.Parameter)))
+                    .Coordinates(curve, heights.Map(static row => row.Parameter)))
                 let stations = heights.Zip(parameters, static (height, parameter) =>
-                    new rhino_height { parameter = parameter.Coordinate, distance = height.Value }).Strict()
+                    new rhino_height { parameter = parameter, distance = height.Value }).Strict()
                 let limit = controlPoints.IfNone((nuint)(path.Points.Count + int.Clamp(path.SpanCount * 32, 256, 8192)))
                 from token in cancelToken
                 from made in Scopes.Transfer(IO.lift(() => Native.Cancelable(cancellation => {

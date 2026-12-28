@@ -136,8 +136,8 @@ public static class StagedSet {
     private static Operation<Unit> StageWrite(StageEntry entry, BlobSource source, Option<BlobHeaders> headers) {
         BlobHeaders content = headers.IfNone(static () => new BlobHeaders());
         return new Operation<Unit>(Replay.Once, (target, scope, _) => Scope.Writable(scope).Bind(_ => source.SingleFile).Bind(_ =>
-            target is FolderInterpreter folder
-                ? Execution.Direct(folder.WriteStaged(entry, source, content))
+            target.Staging is FolderStaging folder
+                ? Execution.Direct(folder.Write(entry, source, content))
                 : Blob.PlanWrite(target, scope, new BlobTarget.Named(entry.StagedKey), source, content, None)
                     .Map(static write => write.Map(static _ => unit))));
     }
@@ -153,7 +153,7 @@ public static class StagedSet {
            from receipt in (
                from stream in use(path.OpenRead)
                from fileId in FilePublication.Identity(stream.SafeFileHandle, path)
-               from hashed in FolderInterpreter.HashedStream(stream, digest)
+               from hashed in FolderEntries.HashedStream(stream, digest)
                select new FileReceipt(item.DestinationKey, hashed.ByteCount, hashed.Digest, fileId) { Headers = item.Headers }).Bracket()
            select (Path: path, Receipt: receipt);
 }

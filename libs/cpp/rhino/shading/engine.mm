@@ -6,12 +6,10 @@
 
 #include <array>
 #include <cstddef>
-#include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <memory>
 #include <mutex>
-#include <span>
 #include <utility>
 
 #include "graphics/scheduling/outcome.hpp"
@@ -24,12 +22,6 @@
 namespace rhino::shading {
 
 namespace {
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr auto archive = std::to_array<std::uint8_t>({
-#embed "rasm-rhino-shading.metallib"
-});
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -70,6 +62,8 @@ auto refusal_of(const graphics::scheduling::Failure& failure) -> values::Rhino_e
         return values::Rhino_error::unsupported;
     case graphics::scheduling::Cause::out_of_memory:
         return values::Rhino_error::out_of_memory;
+    case graphics::scheduling::Cause::cancelled:
+        return values::Rhino_error::declined;
     case graphics::scheduling::Cause::failed:
     case graphics::scheduling::Cause::timed_out:
     case graphics::scheduling::Cause::diverged:
@@ -86,7 +80,7 @@ Engine::Engine(std::shared_ptr<graphics::scheduling::Queue> queue, id<MTLLibrary
     : queue_{std::move(queue)}, library_{library}, raster_{raster}, nearest_{nearest}, pipelines_{library.device}, place_{[library newFunctionWithName:@"rhino_shading_place"]} {}
 
 auto Engine::open(id<MTLDevice> device) -> std::expected<std::shared_ptr<Engine>, values::Rhino_error> {
-    return viewport::load_library(device, archive).and_then([device](id<MTLLibrary> library) {
+    return viewport::library_of(device).and_then([device](id<MTLLibrary> library) {
         return graphics::scheduling::required<id<MTL4CommandQueue>>([device newMTL4CommandQueue], nil, "the device opened no command queue")
             .and_then([&](id<MTL4CommandQueue> commands) { return graphics::scheduling::Queue::open(commands, {.libraries = std::span{&library, 1UZ}}); })
             .and_then([&](std::shared_ptr<graphics::scheduling::Queue> queue) {

@@ -45,7 +45,7 @@ public sealed class Fixtures : INotifyTestLifecycleAsync {
         (ITest test, ConcurrentStack<Func<TestResult, IO<Unit>>> settlements) = context.Test is { } running && _taken.TryGetValue(running, out ConcurrentStack<Func<TestResult, IO<Unit>>>? held)
             ? (running, held)
             : throw new InvalidOperationException(
-                $"{typeof(T).Name} fixture taken outside a running test: register [assembly: AssemblyFixture(typeof(Fixtures))] and take it inside the test body");
+                $"{typeof(T).Name} fixture taken outside a running test. Take it inside the test body.");
         Fixture<T> opened = await open(context.CancellationToken).ConfigureAwait(false);
         settlements.Push(opened.Settle);
         if (!_taken.ContainsKey(test))

@@ -39,26 +39,15 @@ public sealed partial class Scheme {
 
     public string FolderName => NamePart.Create(Prefix + _value).To();
 
-    public Fin<FolderPath> Folder(SettingsLocation location)
-        => FolderPath.From(Path.Join(
-            location switch {
-                SettingsLocation.User { PlugIn: var plugIn } => plugIn.SettingsDirectory,
-                SettingsLocation.AllUsers { PlugIn: var plugIn } => plugIn.SettingsDirectoryAllUsers,
-                SettingsLocation.Skinned { Skin: var skin } => skin.SettingsDirectory,
-            },
-            FolderName));
+    public Fin<FolderPath> Folder(PlugIn plugIn, bool allUsers = false) => Under(allUsers ? plugIn.SettingsDirectoryAllUsers : plugIn.SettingsDirectory);
+
+    public Fin<FolderPath> Folder(Skin skin) => Under(skin.SettingsDirectory);
+
+    private Fin<FolderPath> Under(string settings) => FolderPath.From(Path.Join(settings, FolderName));
 
     static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref string value)
         => (value, validationError) = value.TrimOrNullify() switch {
             { } trimmed => (trimmed, default(Fault<RhinoReason>)),
             null => (value, Fault.Of(RhinoReason.Invalid, value)),
         };
-}
-
-public closed record SettingsLocation {
-    public sealed record User(PlugIn PlugIn) : SettingsLocation;
-
-    public sealed record AllUsers(PlugIn PlugIn) : SettingsLocation;
-
-    public sealed record Skinned(Skin Skin) : SettingsLocation;
 }

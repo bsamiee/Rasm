@@ -22,6 +22,8 @@ namespace Rasm.Grasshopper.Parameters;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal interface IModelParts {
+    public bool Shades { get; }
+
     public Option<Seq<ModelPart>> PartsOf(IPear pear);
 }
 
@@ -140,15 +142,16 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<
 
     // --- [GEOMETRY]
 
-    public override void Draw(Pear<T> pear, DisplayBag bag)
+    public override void Draw(Pear<T> pear, DisplayBag bag) => _ = Drawn(pear, bag, shaded: false);
+
+    internal Unit Drawn(Pear<T> pear, DisplayBag bag, bool shaded)
         => definition.Geometry.Bind(static role => role.Draw).Match(
-            Some: draw => draw(pear, bag),
-            None: () => PartsOf(pear).Match(
-                Some: static parts => parts.Bind(static part => TypeDefinition.Placed(part, Rhino.Geometry.Transform.Identity)),
-                None: () => definition.Shapes(pear).Map(static shape => (Shape: shape, HasMaterial: false)))
-                .Iter(row => ignore(row.HasMaterial && row.Shape is Brep or Surface or SubD or Mesh
-                    ? fun(() => bag.AddCurves(Wires(row.Shape).Map(curve => Garden.Pear(curve, pear.Meta))))()
-                    : Assistant(row.Shape).Filter(static assistant => assistant.ZupportsDraw).Iter(assistant => assistant.Draw(Garden.IPear(row.Shape, pear.Meta), bag)))));
+            Some: draw => fun(() => draw(pear, bag))(),
+            None: () => PartsOf(pear).Map(PlacedShape.Of)
+                .IfNone(() => definition.Shapes(pear).Map(static shape => new PlacedShape(shape, Rhino.Geometry.Transform.Identity)).Strict())
+                .Iter(shape => shape.Drawn(pear.Meta, bag, shaded)));
+
+    public bool Shades => definition.HasParts && definition.Geometry.ForAll(static role => role.Draw.IsNone);
 
     public Option<Seq<ModelPart>> PartsOf(IPear pear) => definition.HasParts && pear is Pear<T> held ? Some(definition.Parts(held)) : None;
 
@@ -227,18 +230,6 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<
     bool ITypeAssistant.ZupportsFurthestPoint => definition.HasGeometry;
 
     // --- [PARTS]
-
-    private static Seq<Curve> Wires(GeometryBase shape)
-        => shape switch {
-            Brep brep => toSeq(brep.DuplicateEdgeCurves()),
-            SubD subD => toSeq(subD.DuplicateEdgeCurves()),
-            Mesh mesh => toSeq(Enumerable.Range(0, mesh.TopologyEdges.Count)).Map(Curve (edge) => new LineCurve(mesh.TopologyEdges.EdgeLine(edge))).Strict(),
-            Surface surface => Optional(surface.ToBrep()).Map(static converted => {
-                using Brep brep = converted;
-                return toSeq(brep.DuplicateEdgeCurves()).Strict();
-            }).IfNone([]),
-            _ => [],
-        };
 
     private Option<ITypeAssistant> Assistant(GeometryBase part)
         => Optional(TypeAssistantServer.FindByValue(part)).Filter(assistant => !ReferenceEquals(assistant, this));

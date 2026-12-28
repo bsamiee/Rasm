@@ -29,7 +29,7 @@ public sealed record CanvasCommand {
     public Option<IIcon> Icon { get; init; }
     public bool Menu { get; init; }
     public Option<Func<SelectionResult, bool>> Context { get; init; }
-    public Seq<CanvasAllowance> Requires { get; init; }
+    public Func<CanvasActions, bool> Requires { get; init; } = static _ => true;
     public Func<Canvas, bool> Enabled { get; init; } = static _ => true;
     public Func<SelectionResult, bool> EnabledAt { get; init; } = static _ => true;
 
@@ -59,7 +59,7 @@ public sealed record CanvasCommand {
     // --- [EXECUTION]
 
     public bool Available(Canvas canvas, Option<SelectionResult> pick = default)
-        => Requires.ForAll(allowance => allowance.Allowed(canvas.AllowedActions)) && Enabled(canvas)
+        => Requires(canvas.AllowedActions) && Enabled(canvas)
             && Action switch {
                 CanvasAction.Picked => pick.IsSome,
                 CanvasAction.Run or CanvasAction.Number or CanvasAction.Toggle or CanvasAction.Group or CanvasAction.Choice => true,
@@ -75,7 +75,7 @@ public sealed record CanvasCommand {
 
     internal CanvasCommand Under(CanvasCommand parent)
         => this with {
-            Requires = parent.Requires + Requires,
+            Requires = actions => parent.Requires(actions) && Requires(actions),
             Enabled = canvas => parent.Enabled(canvas) && Enabled(canvas),
             EnabledAt = pick => parent.EnabledAt(pick) && EnabledAt(pick),
         };
@@ -139,7 +139,7 @@ public sealed record CanvasCommand {
             from edited in canvas.Document.Edit((placement.Nomen.Name, "Objects"), DocumentEdit.Arrange(ObjectQuery.Selected(), placement))
             select unit) with {
             Menu = true,
-            Requires = [CanvasAllowance.Drag],
+            Requires = static actions => actions.AllowDrag,
             Enabled = static canvas => canvas.Document is { Objects.SelectedCount: > 0 },
         }).Strict();
 

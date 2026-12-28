@@ -1,4 +1,4 @@
-using MathNet.Numerics;
+using System.ComponentModel;
 
 namespace Rasm.Editing.Values;
 
@@ -15,6 +15,8 @@ public sealed record Shares : IInterpolated<Shares> {
     public Seq<Share> Rows { get; }
 
     public Seq<double> Weights => Rows.Map(static row => row.Weight);
+
+    public Seq<double> Edges => Rows.Scan(0d, static (sum, row) => double.Min(1d, sum + row.Part)).Strict();
 
     private Shares(Seq<Share> rows, double total) => (Rows, _total) = (rows.Strict(), total);
 
@@ -51,11 +53,13 @@ public sealed record Shares : IInterpolated<Shares> {
            from place in Row(to)
            select new Shares(Rows.Relocated(index, to), _total);
 
-    public Fin<Shares> Traded(int boundary, double amount)
+    [Description("Moves the boundary between two neighbors by a share of the whole. Each keeps a stated least share, or what the smaller one has where that is less")]
+    public Fin<Shares> Traded(int boundary, double amount, double least = 0d)
         => from before in Free(boundary)
            from after in Free(boundary + 1)
            from finite in Fault.Unless(double.IsFinite(amount), EditingReason.Range, amount)
-           let moved = double.Clamp(amount * _total, -before.Weight, after.Weight)
+           let kept = double.Min(least * _total, double.Min(before.Weight, after.Weight))
+           let moved = double.Clamp(amount * _total, kept - before.Weight, after.Weight - kept)
            select new Shares(Rows.Map((row, at) => (at - boundary) switch {
                0 => Weighed(row, row.Weight + moved),
                1 => Weighed(row, row.Weight - moved),
@@ -88,7 +92,7 @@ public sealed record Shares : IInterpolated<Shares> {
 
     private Share Weighed(Share row, double weight) => row with { Weight = weight, Part = weight / _total, Proportion = weight };
 
-    private double Left(Seq<double> taken) => _total - taken.Sum(identity) is var left && left > _total * Precision.SinglePrecision ? left : 0d;
+    private double Left(Seq<double> taken) => _total - taken.Sum(identity) is var left && left > _total * 1e-12d ? left : 0d;
 
     private Fin<Share> Row(int index)
         => Fault.Unless(index >= 0 && index < Rows.Count, EditingReason.Missing, index).Map(_ => Rows[index]);

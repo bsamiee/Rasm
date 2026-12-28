@@ -382,7 +382,7 @@ public sealed class RingSection {
     public ArcPolygon Opening(double joint, double floor = 0d) {
         Complex sill = floor < 0d ? JambAt(floor) : ArchProfile.Foot;
         return new ArcPolygon((Seq(new ArcVertex(sill), new ArcVertex(-Complex.Conjugate(sill)))
-            + RoofParts.Rev().Bind(part => Back(RimStation(part.To, part.Raised), RimStation(part.From, part.Raised), part.Raised))).Strict()).Grown(joint);
+            + RoofParts.Rev().Bind(part => Back(RimStation(part.To, part.Raised), RimStation(part.From, part.Raised), part.Raised))).Strict()).Inflated(joint);
     }
 
     private MasonryUnit Voussoir(int stone) {
@@ -404,7 +404,7 @@ public sealed class RingSection {
         Seq<MasonryUnit> Laid(double from, double to, int below, Func<int, int> first) {
             (double start, double end) = (RimStation(from, low), RimStation(to, low));
             double length = Measured(ExtradosBetween(start, end, low));
-            int nearest = int.Max(1, (int)double.Round(below * length / Measured(Profile.Line.Sampled(from, to))));
+            int nearest = int.Max(1, (int)double.Round(below * length / Measured(Profile.Line.Sampled(from, to)), MidpointRounding.ToEven));
             int count = Profile.Pointed && !Ring.Keystone ? nearest | 1 : nearest;
             double half = Ring.Joint / (2d * length);
             return toSeq(Range(0, count)).Map(stone => {
@@ -428,8 +428,8 @@ public sealed class RingSection {
     private static double Measured(Seq<Complex> points) => points.Zip(points.Tail, static (from, to) => Complex.Abs(to - from)).Sum(static length => length);
 
     private MasonryUnit Shaped(bool key, UnitAddress address, Seq<ArcVertex> front, Seq<ArcVertex> back) {
-        (Complex left, Complex right) = (front[0].Place, front[^1].Place);
-        (Complex first, Complex last) = (back[^1].Place - left, back[0].Place - right);
+        (Complex left, Complex right) = (front[0].Position, front[^1].Position);
+        (Complex first, Complex last) = (back[^1].Position - left, back[0].Position - right);
         Complex sum = first / Complex.Abs(first) + last / Complex.Abs(last);
         Complex along = sum / Complex.Abs(sum);
         Complex reach = along * double.Min((Complex.Conjugate(along) * first).Real, (Complex.Conjugate(along) * last).Real);
@@ -443,7 +443,7 @@ public sealed class RingSection {
         return faces.Map((face, index) => {
             bool left = int.IsEvenInteger(index);
             Seq<ArcVertex> corners = face.Init.Map(static at => new ArcVertex(at)).Strict();
-            return MasonryUnit.Of(UnitKind.Jamb, new UnitAddress(left ? -1 : 1, index / 2 - courses), new ArcPolygon(left ? corners : corners.Rev().Strict()), Complex.One);
+            return MasonryUnit.Of(UnitKind.Jamb, new UnitAddress(left ? -1 : 1, index / 2 - courses), new ArcPolygon(corners), Complex.One);
         });
     }
 

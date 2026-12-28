@@ -94,7 +94,7 @@ internal sealed class FileTypes<TOptions>(PlugInBody body, Seq<FileFormat<TOptio
 
     internal void DisplayOptionsDialog(nint parentWindowHandle, string description, string extension)
         => ignore(PlugIn.Owner.Run(
-            (from attended in HostLifecycle.Interactive
+            (from attended in RhinoProcess.Interactive
              from wanted in IO.lift(extension.StartsWith('.') ? FileExtension.From(extension) : FileExtension.Named(extension))
              from format in IO.lift(Fin<FileFormat<TOptions>> () => formats.Filter(item => item.HasOptions
                      && string.Equals(LocalText.Of(item.Description).Local, description, StringComparison.Ordinal)

@@ -2,7 +2,6 @@ using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using BenchmarkDotNet.Attributes;
-using Metal;
 using Rasm.Benchmarking;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
@@ -17,7 +16,7 @@ namespace Rasm.Metal.Benchmarks.Passes;
 
 [BenchmarkCategory("Statistics")]
 public class StatisticsBenchmarks : FramePassBenchmarks {
-    private static readonly Scope.Histogram s_histogram = Scope.Histogram.Validated(binsPerStop: 16, topStop: 8, Gamut.Acescg).ThrowIfFail();
+    private static readonly HistogramScale s_scale = HistogramScale.Highlights.Validated(binsPerStop: 16, topStop: 8, Gamut.Acescg).ThrowIfFail();
     private static readonly PixelExtent s_histogramExtent = PixelExtent.Validated(s_histogram.Bins, 1).ThrowIfFail();
 
     [Params(false, true)]
@@ -27,7 +26,7 @@ public class StatisticsBenchmarks : FramePassBenchmarks {
 
     private protected override int ExpectedStages => 3;
 
-    private protected override Picture PassAt(int slot) => new Picture.Measured(new Picture.Frame(), new Measurement.Scope(s_histogram));
+    private protected override Picture PassAt(int slot) => new Picture.Measured(new Picture.Frame(), new Measurement.Histogram(s_scale));
 
     private protected override FramePixels Source(uint seed)
         => FlatExposure
@@ -42,7 +41,7 @@ public class StatisticsBenchmarks : FramePassBenchmarks {
                 }));
 
     [Benchmark]
-    public MTLCommandBufferStatus Measure() => SubmitNextFrame();
+    public Unit Measure() => SubmitNextFrame();
 
     private protected override void RequireResult(FrameTextures frame, Vector4[] pixels) {
         Vector4[] source = ReadPixels(frame.Read);

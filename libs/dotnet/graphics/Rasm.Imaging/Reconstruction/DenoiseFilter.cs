@@ -1,3 +1,5 @@
+using System.ComponentModel;
+
 namespace Rasm.Imaging.Reconstruction;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -12,6 +14,17 @@ public enum DenoiseColorEncoding {
     HdrLinear,
     LdrLinear,
     LdrSrgb,
+}
+
+public enum GuidePrefilter {
+    [Description("The guides hold no noise")]
+    None,
+
+    [Description("Cleaned together with the picture")]
+    Fast,
+
+    [Description("Cleaned on their own before the picture, which costs a filter each")]
+    Accurate,
 }
 
 public closed record DenoiseFilter<T> {
@@ -30,9 +43,9 @@ public closed record DenoiseFilter<T> {
         };
 }
 
-public sealed record DenoiseGuides<T>(T Albedo, Option<T> Normal, bool Clean) {
+public sealed record DenoiseGuides<T>(T Albedo, Option<T> Normal, GuidePrefilter Prefilter) {
     internal IO<DenoiseGuides<U>> MapM<U>(Func<T, IO<U>> read)
         => from albedo in read(Albedo)
            from normal in Normal.TraverseM(read).As()
-           select new DenoiseGuides<U>(albedo, normal, Clean);
+           select new DenoiseGuides<U>(albedo, normal, Prefilter);
 }

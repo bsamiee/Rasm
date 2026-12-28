@@ -9,6 +9,7 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using UnitsNet;
+using UnitsNet.Units;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Cameras;
@@ -16,38 +17,31 @@ namespace Rasm.Imaging.Cameras;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record Vignette : IEffect<Vignette> {
-    public sealed record Natural : Vignette, IDomains<Natural> {
-        public static Seq<DomainRule<Natural>> Domains { get; } = [
-            DomainRule.Of(static (Natural state) => state.Reach, static _ => Scale.Free.Above(0d) with { Usual = Some((0d, 2d)) }),
-        ];
-
+    public sealed record Natural : Vignette {
         [Description("Scale on the squared slope of a ray, with 1 for the calibrated lens")]
-        [Range(0d, double.PositiveInfinity)] public float Reach { get; init; } = 1f;
+        [Range(0d, double.PositiveInfinity), Usual(0d, 2d)] public float Reach { get; init; } = 1f;
     }
 
     public sealed record Outline(
-        [property: Range(0f, 2f)] float Width = 0.8f,
-        [property: Range(0f, 2f)] float Height = 0.8f,
+        [property: Range(0f, 2f), Usual(0.2d, 1.4d)] float Width = 0.8f,
+        [property: Range(0f, 2f), Usual(0.2d, 1.4d)] float Height = 0.8f,
         [property: Description("Corner radius as a share of the shorter half-extent")][property: Range(0f, 1f)] float Roundness = 1f) : Vignette, IDomains<Outline> {
         public static Seq<DomainRule<Outline>> Domains { get; } = [
-            DomainRule.Of(static (Outline state) => state.Width, static _ => Scale.Free.Within(0d, 2d) with { Usual = Some((0.2d, 1.4d)) }),
-            DomainRule.Of(static (Outline state) => state.Height, static _ => Scale.Free.Within(0d, 2d) with { Usual = Some((0.2d, 1.4d)) }),
-            DomainRule.Of(static (Outline state) => state.Feather, static _ => Scale.Percent with { High = double.PositiveInfinity, Usual = Some((0d, 0.5d)) }),
             DomainRule.Of(static (Outline state) => state.Roundness,
                 static state => state.Elliptical ? Scale.Percent.Within(state.Roundness, state.Roundness) : Scale.Percent),
         ];
 
         public bool Elliptical { get; init; }
         public UnitPoint Center { get; init; } = UnitPoint.Center;
-        public ShortSideLength Feather { get; init; } = ShortSideLength.Create(0.2f * float.Sqrt(float.Tau) / 3f);
+        [Unit(RatioUnit.DecimalFraction), Range(0d, double.PositiveInfinity), Usual(0d, 0.5d)] public ShortSideLength Feather { get; init; } = ShortSideLength.Create(0.2f * float.Sqrt(float.Tau) / 3f);
         public Unicolour Pull { get; init; } = new(ColourSpace.RgbLinear, 0d);
 
         public Fin<DistanceField.Placed> Boundary(PixelExtent canvas) {
             Vector2 half = canvas.Point(new Vector2(Width, Height) / 2f);
-            Fin<DistanceField> field = Elliptical && half is { X: > 0f, Y: > 0f }
-                ? DistanceField.Ellipse.Validated(half, 2f).Map<DistanceField>(static ellipse => ellipse)
-                : new DistanceField.Box(half, Elliptical ? 0f : Roundness);
-            return field.Map(shape => new DistanceField.Placed(shape, canvas.Point(Center.Vector), Angle.Zero));
+            Fin<DistanceField.Shape> outline = Elliptical && half is { X: > 0f, Y: > 0f }
+                ? ShapePrimitive.Default.Sized(half)
+                : DistanceField.Shape.Box(half, Elliptical ? 0f : Roundness);
+            return outline.Map(shape => new DistanceField.Placed(shape, canvas.Point(Center.Vector), Angle.Zero));
         }
     }
 

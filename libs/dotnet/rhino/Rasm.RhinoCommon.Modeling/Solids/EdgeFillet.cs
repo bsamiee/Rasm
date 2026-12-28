@@ -1,9 +1,12 @@
 using System.Collections.Generic;
 using MathNet.Numerics;
+using Rasm.Editing.Values;
+using Rasm.Geometry;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Analysis;
+using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Placement;
 
 namespace Rasm.RhinoCommon.Modeling.Solids;
@@ -17,7 +20,9 @@ public sealed record EdgeFillet : IOperation<EdgeRadii, Shapes<Brep>> {
         internal double Reach { get; } = Stations.Map(static station => station.FilletDistance).Max(0d);
     }
 
-    private sealed record Rounding(Seq<Arris> Edges, Seq<Brep> Pieces, Seq<(int Source, Error Error)> Refused);
+    private sealed record Rounding(Seq<Arris> Edges, Seq<Brep> Pieces, Seq<(Seq<int> At, Error Error)> Refused);
+
+    public Option<ScalarField> Scale { get; init; }
 
     public Option<Spacing> Sampling { get; init; }
 
@@ -27,7 +32,9 @@ public sealed record EdgeFillet : IOperation<EdgeRadii, Shapes<Brep>> {
 
     public bool Setback { get; init; }
 
-    public IO<Shapes<Brep>> Run(Conditions conditions, EdgeRadii subject)
+    public IO<Shapes<Brep>> Run(Conditions conditions, EdgeRadii subject) => Attempt(conditions, subject).Bind(static made => made.Whole);
+
+    public IO<Shapes<Brep>> Attempt(Conditions conditions, EdgeRadii subject)
         => IO.lift((Conversions.Known(Blend), Conversions.Known(Rail)).Apply(static (_, _) => unit).As())
             >> Operations.Abandonable(Seq(subject.Brep), held => Rounded(conditions, held[0], subject.Radii));
 
@@ -37,12 +44,8 @@ public sealed record EdgeFillet : IOperation<EdgeRadii, Shapes<Brep>> {
             let worn = toSeq(read.Made.Map(static row => row.Made).Filter(static arris => arris.Reach > 0d).OrderBy(static arris => arris.Reach / arris.Length)).Strict()
             let sharp = new Rounding([], [], read.Refused)
             from rounding in worn.IsEmpty ? IO.pure(sharp) : Fitted(edges => Cut(conditions.Tolerances, brep, edges), sharp, worn)
-            from pieces in rounding switch {
-                { Edges.IsEmpty: false } => IO.pure(rounding.Pieces),
-                { Refused.IsEmpty: true } => Calls.Copied(brep).Map(static copy => Seq(copy)),
-                _ => IO.fail<Seq<Brep>>(rounding.Refused.Joined),
-            }
-            select new Shapes<Brep>(pieces) { Refusals = rounding.Refused }).BracketFail();
+            from pieces in rounding.Edges.IsEmpty ? Calls.Copied(brep).Map(static copy => Seq(copy)) : IO.pure(rounding.Pieces)
+            select new Shapes<Brep>(pieces) { Refused = toSeq(rounding.Refused.OrderBy(static row => row.At[0])).Strict() }).BracketFail();
 
     private static IO<Rounding> Fitted(Func<Seq<Arris>, IO<Seq<Brep>>> cut, Rounding held, Seq<Arris> more)
         => (Scopes.Acquired(cut(held.Edges + more)).Map(static pieces => Fin.Succ(pieces))
@@ -51,7 +54,7 @@ public sealed record EdgeFillet : IOperation<EdgeRadii, Shapes<Brep>> {
                 Succ: pieces => IO.lift(() => Calls.Disposed(held.Pieces)).Map(_ => held with { Edges = held.Edges + more, Pieces = pieces }),
                 Fail: error => more switch {
                     [var only] => IO.pure(held with {
-                        Refused = held.Refused.Add((only.Edge, Fault.Of(only.Reach > only.Length ? RhinoReason.OutOfRange : RhinoReason.Declined,
+                        Refused = held.Refused.Add((Seq(only.Edge), Fault.Of(only.Reach > only.Length ? RhinoReason.OutOfRange : RhinoReason.Declined,
                             Seq<Finding>(new Finding.Located(DefectKind.UnroundedEdges, [only.Middle])), only.Edge, error))),
                     }),
                     _ => Fitted(cut, held, more.Take(more.Count / 2)).Bind(half => Fitted(cut, half, more.Skip(more.Count / 2))),
@@ -72,11 +75,12 @@ public sealed record EdgeFillet : IOperation<EdgeRadii, Shapes<Brep>> {
 
     // --- [STATIONS]
 
-    private Fin<Arris> Read(Tolerances tolerances, Brep brep, int index, Law radius)
+    private Fin<Arris> Read(Tolerances tolerances, Brep brep, int index, Law law)
         => from bounded in Conversions.Within(index, brep.Edges.Count)
            let edge = brep.Edges[index]
+           let radius = Scale.Map(field => new Law(along => law.At(along) * field.Distance(edge.PointAtNormalizedLength(along).ToVector3D()))).IfNone(law)
            let length = edge.GetLength()
-           from sampled in radius.Sampled(tolerances, edge, Sampling.IfNone(() => new Spacing.Lengths(Followed(tolerances.Absolute, length, radius))))
+           from sampled in radius.Sampled(tolerances, edge, Sampling.IfNone(() => new Spacing.Stations(CurveMeasure.NormalizedLength, Followed(tolerances.Absolute, length, radius))))
            from present in Fault.Unless(!sampled.IsEmpty, RhinoReason.Missing, Sampling, index)
            from stations in Calls.Each(sampled, (station, _) => station.Value is >= 0d and < double.PositiveInfinity
                ? Fin.Succ(new BrepEdgeFilletDistance(station.Parameter, station.Value))
@@ -84,7 +88,7 @@ public sealed record EdgeFillet : IOperation<EdgeRadii, Shapes<Brep>> {
            select new Arris(index, edge.PointAt(edge.Domain.Mid), length, radius, stations);
 
     private static Seq<double> Followed(double tolerance, double length, Law radius) {
-        Seq<double> keys = radius is Law.Through through ? through.Keys.Map(static key => key.At).Strict() : [0d, 1d];
+        Seq<double> keys = radius is Response<double> response ? [0d, .. response.Knots.Map(static knot => knot.At).Filter(static at => at is > 0d and < 1d), 1d] : [0d, 1d];
         return radius is double or ValueTuple<double, double> ? keys : keys[0].Cons(keys.Zip(keys.Tail).Bind(span => Between(span.First, span.Second))).Strict();
 
         Seq<double> Between(double from, double to) {

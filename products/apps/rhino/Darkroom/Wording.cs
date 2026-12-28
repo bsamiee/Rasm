@@ -11,10 +11,11 @@ using NodaTime.Text;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Imaging;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Masks;
-using Rasm.Imaging.Measurements;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -63,12 +64,12 @@ internal static class Wording {
             LookEdit.Deleted { Look: var id } => Write(culture, "Undo.Look.Deleted", ("name", Name(looks, id, culture))),
         };
 
-    public static string Undo(RenderQueue before, RenderQueue after, Option<EffectChain> stack, string fallback) {
+    public static string Undo(ViewList before, ViewList after, Option<EffectChain> stack, string fallback) {
         CultureInfo culture = LocalText.Culture;
         return before.Output != after.Output
             ? OutputUndo(before.Output.Primary, after.Output.Primary, stack.IfNone(EffectChain.Empty), fallback, culture)
             : before.Starts != after.Starts
-                ? Write(culture, "Undo.Night.Start", ("start", StartText(after.Starts, culture)))
+                ? Write(culture, "Undo.Queue.Start", ("start", StartText(after.Starts, culture)))
                 : (after.Entries.Find(entry => !before.Entries.Exists(kept => kept.Id == entry.Id))
                         .Map(entry => Write(culture, "Undo.View.Added", ("view", entry.Label)))
                     || before.Entries.Find(entry => !after.Entries.Exists(kept => kept.Id == entry.Id))
@@ -79,7 +80,7 @@ internal static class Wording {
     }
 
     public static string StartText(Option<LocalTime> at, CultureInfo culture)
-        => at.Map(time => Write(culture, "Night.Start.At", ("clock", time.ToString("t", culture)))).IfNone(() => Write(culture, "Night.Start.Now"));
+        => at.Map(time => Write(culture, "Queue.Start.At", ("clock", time.ToString("t", culture)))).IfNone(() => Write(culture, "Queue.Start.Now"));
 
     public static string AppliedLook(string name, CultureInfo culture) => Write(culture, "Undo.Look.Applied", ("name", name));
 
@@ -158,13 +159,82 @@ internal static class Wording {
         string name = next.Kind.Name;
         return (prior.On != next.On, prior.Where != next.Where, prior.Blend != next.Blend) switch {
             (true, _, _) => Write(culture, next.On ? "Undo.Effect.On" : "Undo.Effect.Off", ("name", name)),
-            (_, true, _) => Write(culture, WherePhrase(next.Where), ("name", name), ("where", next.Where.Title(
-                id => OwnerName(doc, id),
-                length => format.Write(new Notation.Spatial(), (double)length.Meters), culture: Some(culture)))),
+            (_, true, _) => Write(culture, WherePhrase(next.Where), ("name", name), ("where", Where(next.Where, id => OwnerName(doc, id), format))),
             (_, _, true) => Write(culture, "Undo.Effect.Blend", ("effect", name), ("blend", next.Blend.ToString())),
             _ => ChangedFile(prior, next).Map(path => Write(culture, "Undo.Effect.File", ("name", name), ("file", Path.GetFileName(path))))
                 .IfNone(() => next.Read(new SettingWords(prior, format)).IfNone(() => Write(culture, "Undo.Effect.Changed", ("name", name)))),
         };
+    }
+
+    // --- [COVERAGE]
+
+    public static string Where(Coverage coverage, Func<Guid, Option<string>> owner, QuantityFormat format, bool brief = false)
+        => coverage.Layers.Map(layer => (layer.Operation, Text: Phrase(layer, owner, format, brief))).Strict() switch {
+            [] => brief ? "" : Write(format.Culture, "Where.Whole"),
+            [var first, .. var rest] when brief => rest.Map(static layer => layer.Operation).Distinct().Fold(first.Text, (held, operation) =>
+                Write(format.Culture, operation.Map(add: "Where.More", subtract: "Where.Exceptions", multiply: "Where.Part"), ("place", held))),
+            [var first, .. var rest] => rest.Fold(first.Text, (held, layer) =>
+                Write(format.Culture, layer.Operation.Map(add: "Where.And", subtract: "Where.Except", multiply: "Where.In"), ("place", held), ("next", layer.Text))),
+        };
+
+    private static string Phrase(CoverageLayer layer, Func<Guid, Option<string>> owner, QuantityFormat format, bool brief) {
+        CultureInfo culture = format.Culture;
+        return layer.Source switch {
+            CoverageSource.Objects { Ids: var ids } => Named(Owners(ids, 2, "Where.Object", "Part.Objects")),
+            CoverageSource.Materials { Ids: var ids } => Named(Owners(ids, 1, "Where.Material", "Part.Materials")),
+            CoverageSource.Image { Path: var path } => Named(path.Map(static file => Path.GetFileNameWithoutExtension(file)).IfNone(() => Write(culture, "Where.Image"))),
+            CoverageSource.Distance { Near: var near, Far: var far } => Span(near, far, 0d, layer.Inverted, ("Part.WithinDistance", "Part.BeyondDistance", "Vary.Range")),
+            CoverageSource.Elevation { Low: var low, High: var high } => Span(low, high, double.NegativeInfinity, layer.Inverted, ("Where.Below", "Where.Above", "Where.Heights")),
+            CoverageSource.Light { LuminanceRamp: true } => Either("Where.TowardShadows", "Where.TowardHighlights"),
+            CoverageSource.Light { Levels: var levels } => (float.IsFinite(levels.Low), float.IsFinite(levels.High)) switch {
+                (true, false) => Either("Where.Darker", "Where.Brighter"),
+                (false, true) => Either("Where.Brighter", "Where.Darker"),
+                _ => Either("Where.Ends", "Where.Midtones"),
+            },
+            CoverageSource.Color => Either("Where.OtherColors", "Where.OneColor"),
+            CoverageSource.Ramp { Along: var along } => Write(culture, ((along.To.Vector - along.From.Vector) * (layer.Inverted ? -1f : 1f)) switch {
+                var d when float.Abs(d.Y) >= float.Abs(d.X) => d.Y >= 0f ? "Where.TowardBottom" : "Where.TowardTop",
+                { X: >= 0f } => "Where.TowardRight",
+                _ => "Where.TowardLeft",
+            }),
+            CoverageSource.Shape { Region: var region } => Either("Where.Edges", region.Placement.Center == UnitPoint.Center ? "Where.Center" : "Where.Spot"),
+            CoverageSource.Clouds => Either("Where.BetweenPatches", "Where.Patches"),
+            CoverageSource.Scattered => Either("Where.BetweenClusters", "Where.Clusters"),
+            CoverageSource.Facing { Toward: var toward } => Write(culture, (layer.Inverted ? -toward.Z : toward.Z) switch {
+                > 0f => "Where.Upward",
+                < 0f => "Where.Downward",
+                _ => "Where.Vertical",
+            }),
+            CoverageSource.Subject => Either("Where.Background", "Where.Subject"),
+            CoverageSource.Sky => Either("Where.Ground", "Where.Sky"),
+            CoverageSource.Peaks => Either("Where.OutsideHighlights", "Where.Highlights"),
+        };
+
+        string Either(string inverted, string plain) => Write(culture, layer.Inverted ? inverted : plain);
+
+        string Named(string name) => layer.Inverted ? Write(culture, "Where.Outside", ("name", name)) : brief ? Write(culture, "Where.On", ("name", name)) : name;
+
+        string Owners(Seq<Guid> ids, int most, string unnamed, string counted) {
+            Seq<Guid> owners = ids.Distinct().Strict();
+            return owners.IsEmpty || (brief && owners.Count > most)
+                ? Write(culture, counted, ("count", owners.Count))
+                : FormatList([
+                    .. owners.Take(2).Map(id => owner(id).Filter(static name => !string.IsNullOrWhiteSpace(name)).IfNone(() => Write(culture, unnamed))),
+                    .. Conversions.Present(owners.Count > 2, Write(culture, "Where.Others", ("count", owners.Count - 2))).ToSeq(),
+                ], culture);
+        }
+
+        string Span(UnitsNet.Length start, UnitsNet.Length end, double floor, bool inverted, (string Under, string Over, string Between) keys)
+            => start > end ? Span(end, start, floor, !inverted, keys)
+                : (start != end && start.Meters.ToDouble() <= floor, start == end || double.IsPositiveInfinity(end.Meters.ToDouble())) switch {
+                    (true, _) => Reach(inverted ? keys.Over : keys.Under, end),
+                    (_, true) => Reach(inverted ? keys.Under : keys.Over, start),
+                    _ => Write(culture, keys.Between, ("low", Said(inverted ? end : start)), ("high", Said(inverted ? start : end))),
+                };
+
+        string Reach(string key, UnitsNet.Length at) => Write(culture, key, ("distance", Said(at)));
+
+        string Said(UnitsNet.Length length) => format.Write(Scale.Length.Notation, length.Meters.ToDouble());
     }
 
     private static string WherePhrase(Coverage coverage)

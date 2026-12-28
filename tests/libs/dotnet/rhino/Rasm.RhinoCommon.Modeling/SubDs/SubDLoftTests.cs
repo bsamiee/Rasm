@@ -12,7 +12,7 @@ public sealed class SubDLoftTests {
     public async Task ASubDSweepRefusesFrenetFrames() {
         using ArcCurve path = new(new Arc(Plane.WorldXY, 8d, double.Pi));
         using LineCurve profile = new(path.PointAtStart, path.PointAtStart + Vector3d.ZAxis);
-        SubDLoft.OnRail sweep = new(new Rail(path) { Alignment = new Alignment.Frenet() });
+        SubDLoft.OnRail sweep = new(new Rail.Frenet(path));
         _ = await Expect.FailReasonAsync(sweep.Run(ModelGrid.Model, [profile]), RhinoReason.Unsupported);
     }
 }

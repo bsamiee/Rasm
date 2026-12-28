@@ -15,8 +15,6 @@ public sealed record ShellShapes(params Seq<Brep> Values) : Shapes<Brep>(Values)
 
     public Seq<Brep> Walls { get; init; }
 
-    public bool IsPartial => !Blends.IsEmpty || !Walls.IsEmpty || Findings.Exists(static finding => finding is Finding.Located);
-
     public override Seq<GeometryBase> Geometry => [.. Values, .. Blends, .. Walls];
 }
 
@@ -49,7 +47,13 @@ public closed record Shell : IOperation<Brep, ShellShapes> {
         public bool Loose { get; init; }
     }
 
-    public IO<ShellShapes> Run(Conditions conditions, Brep brep) => Operations.Abandonable(Seq(brep), held => Made(conditions.Tolerances, held[0]));
+    public IO<ShellShapes> Run(Conditions conditions, Brep brep) => Attempt(conditions, brep).Bind(static made => made.Whole);
+
+    public IO<ShellShapes> Attempt(Conditions conditions, Brep brep)
+        => Operations.Abandonable(Seq(brep), held => Made(conditions.Tolerances, held[0]).Map(static made => made with {
+            Findings = [],
+            Refused = made.Findings.IsEmpty && made.Blends.IsEmpty && made.Walls.IsEmpty ? [] : [(Seq(0), Fault.Of(RhinoReason.Declined, made.Findings))],
+        }));
 
     private IO<ShellShapes> Made(Tolerances tolerances, Brep brep)
         => this switch {
@@ -84,7 +88,7 @@ public closed record Shell : IOperation<Brep, ShellShapes> {
             Thicken { Face: var face, Distance: var distance, Solid: var solid } thicken =>
                 from held in IO.lift(() => brep.Within(ComponentIndexType.BrepFace, [face]))
                 from parts in Scopes.Acquired(Calls.Of(() => Brep.CreateFromOffsetFace(brep.Faces[face], distance, thicken.Loose ? 0d : tolerances.Absolute, thicken.BothSides, solid)))
-                    .Bind(BrepPartition.Disjoint.Parted).Bracket()
+                    .Bind(BrepCut.Shells).Bracket()
                 select new ShellShapes(parts.Values) { Findings = Opened(tolerances, parts.Values, solid) },
         };
 

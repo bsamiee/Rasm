@@ -119,7 +119,7 @@ public static class Groups {
            from index in EditTransaction.Created(
                IO.lift(() => Conversions.Present(doc.Groups.Add()).ToFin(Fault.Of(RhinoReason.Declined, source))), added => Dropped(doc, [added]))
            from copy in Find(doc, index)
-           from written in Texts(copy, original.ToSeq().Bind(static group => Texts(group).ToSeq()).Map(static entry => (entry.Key, Some(entry.Value))))
+           from written in Texts(copy, original.ToSeq().Bind(static known => Texts(known).ToSeq()).Map(static entry => (entry.Key, Some(entry.Value))))
            select index;
 
     public static IO<int> Act(RhinoDoc doc, ComponentRef<Group> address, GroupAct act)

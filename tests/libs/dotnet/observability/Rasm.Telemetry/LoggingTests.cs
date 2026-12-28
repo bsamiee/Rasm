@@ -6,8 +6,6 @@ using OpenTelemetry.Resources;
 using Rasm.Testing;
 using Xunit;
 
-[assembly: AssemblyFixture(typeof(Fixtures))]
-
 namespace Rasm.Telemetry.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------

@@ -8,22 +8,24 @@ namespace Rasm.Imaging.Effects;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record EffectFiles(FileCache<PixelFrame> Images, FileCache<ColorTransform> Luts) {
+public sealed record EffectFiles(FileCache<PixelFrame> Images, FileCache<ColorTransform> Luts, FileCache<PictureSequence> Clips) {
     internal static FileRules Picture { get; } = new(FileChoice.Open) { Kinds = [("Image", toSeq(ImageFile.Extensions).Strict())] };
 
     public Func<string, IO<string>> Resolve { get; init; } = static path => IO.pure(path);
 
     public static EffectFiles Create(int capacity = 16, Option<Func<string, IO<PixelFrame>>> image = default)
-        => new(new FileCache<PixelFrame>(image.IfNone(static path => ImageFile.Read(path)), capacity), new FileCache<ColorTransform>(LutFormat.Read, capacity));
+        => new(new FileCache<PixelFrame>(image.IfNone(static path => ImageFile.Read(path)), capacity), new FileCache<ColorTransform>(LutFormat.Read, capacity),
+            new FileCache<PictureSequence>(Clip.Open, capacity));
 
     public IO<Unit> Check(EffectNeeds needs) => Read(needs).Map(unit);
 
-    internal IO<(HashMap<string, PixelFrame> Images, HashMap<string, ColorTransform> Luts)> Read(EffectNeeds needs)
-        => from paths in (needs.Images + needs.Luts).Distinct().MapM(path => Resolve(path).Map(resolved => (path, resolved)))
+    internal IO<(HashMap<string, PixelFrame> Images, HashMap<string, ColorTransform> Luts, HashMap<string, PictureSequence> Clips)> Read(EffectNeeds needs)
+        => from paths in (needs.Images + needs.Luts + needs.Clips).Distinct().MapM(path => Resolve(path).Map(resolved => (path, resolved)))
            let resolved = toHashMap(paths)
            from images in Read(Images, needs.Images, resolved)
            from luts in Read(Luts, needs.Luts, resolved)
-           select (images, luts);
+           from clips in Read(Clips, needs.Clips, resolved)
+           select (images, luts, clips);
 
     private static IO<HashMap<string, T>> Read<T>(FileCache<T> cache, Seq<string> paths, HashMap<string, string> resolved) where T : notnull {
         Seq<(string Stored, string Resolved)> entries = paths.Choose(path => resolved.Find(path).Map(target => (Stored: path, Resolved: target))).Strict();

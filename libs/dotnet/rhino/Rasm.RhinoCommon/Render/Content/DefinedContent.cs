@@ -35,15 +35,20 @@ public sealed record ContentDefinition<TState>(string Caption, string Help, Icon
 }
 
 public static class ContentDefinition {
-    public static StateSource<TState> Selected<TState>(RowScope scope) where TState : notnull
-        => StateSource.Of(
+    public static StateSource<TState> Selected<TState>(RowScope scope) where TState : notnull {
+        return StateSource.Of(
             Held<TState>(scope).Bind(static held => IO.lift(() => held.Traverse(static defined => defined.Read()).As()).OnMainThread),
-            scope.Document.Fold<DocumentEvent<ContentEvent.Changed>>(ContentEvent.Family.Of<ContentEvent.Changed>(), static (changes, doc) => changes.In(doc))
-                .Choose(static changed => Conversions.Present(changed.Content is IDefinedContent<TState>, changed)).Signal().Feed,
+            (HostEvent.Of<RenderContentChangedEventArgs>(static h => RenderContent.ContentChanged += h, static h => RenderContent.ContentChanged -= h).Choose(args => Shown(args.Content))
+                + HostEvent.Of<RenderContentFieldChangedEventArgs>(static h => RenderContent.ContentFieldChanged += h, static h => RenderContent.ContentFieldChanged -= h)
+                    .Choose(args => Shown(args.Content))).Feed,
             commit => {
                 IO<Unit> edit = Held<TState>(scope).Bind(held => held.IterM(defined => defined.Change(commit.Change).Map(unit)));
                 return scope.Document.Match(Some: doc => Commits.Commit(doc, commit.Name, edit).Map(unit), None: () => edit);
             });
+
+        Option<Unit> Shown(RenderContent? content)
+            => Conversions.Present(content is IDefinedContent<TState> && scope.Document.ForAll(doc => content.DocumentAssoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber), unit);
+    }
 
     private static IO<Seq<ContentBinding<TState>>> Held<TState>(RowScope scope) where TState : notnull
         => scope.Mode switch {

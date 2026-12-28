@@ -1,4 +1,5 @@
 using Rasm.Editing;
+using Rasm.Skia.Accessibility;
 using Rasm.Skia.Hosting;
 using Rasm.Testing;
 using SkiaSharp;
@@ -12,7 +13,6 @@ public sealed class PlacedControlsTests {
 
     [Fact]
     public async Task AClipChangeKeepsTheSurvivingControlAndReleasesItsNeighbourFirst() {
-        Key pane = new Key.Ordinal(0);
         Key kept = new Key.Ordinal(1);
         Key gone = new Key.Ordinal(2);
         SKRect frame = SKRect.Create(10f, 0f, 40f, 20f);
@@ -23,11 +23,12 @@ public sealed class PlacedControlsTests {
             Added: static (_, _, _) => IO.lift(static () => new object()),
             Moved: (control, at) => moves.SwapIO(prior => prior.Add((control, at.Frame, at.Clip))).Map(_ => control),
             Removed: control => removed.SwapIO(prior => prior.Add(control)).Map(static _ => unit));
-        PaneChange.Placed initial = new(pane, HashMap((kept, (frame, frame)), (gone, (frame, frame))));
-        PaneChange.Placed clipped = new(pane, HashMap((kept, (frame, clip))));
+        HashMap<Key, (SKRect Frame, SKRect Clip)> initial = HashMap((kept, (frame, frame)), (gone, (frame, frame)));
+        HashMap<Key, (SKRect Frame, SKRect Clip)> clipped = HashMap((kept, (frame, clip)));
         CancellationToken token = TestContext.Current.CancellationToken;
-        (PlacedControls<object> both, _) = await controls.Settled(initial, None).RunAsync(token);
-        (PlacedControls<object> survivor, _) = await both.Settled(initial, None).Bind(repeated => repeated.Next.Settled(clipped, None)).RunAsync(token);
+        (PlacedControls<object> both, _) = await controls.Settled(initial, (SKPoint.Empty, None), AccessibilityTree.Empty).RunAsync(token);
+        (PlacedControls<object> survivor, _) = await both.Settled(initial, (SKPoint.Empty, None), AccessibilityTree.Empty)
+            .Bind(repeated => repeated.Next.Settled(clipped, (SKPoint.Empty, None), AccessibilityTree.Empty)).RunAsync(token);
 
         object original = both.Controls[kept].Control;
         Assert.Equal((original, frame, clip), Assert.Single(moves.Value));
@@ -47,9 +48,9 @@ public sealed class PlacedControlsTests {
             Moved: static (key, _) => IO.pure(key),
             Removed: key => removed.SwapIO(keys => keys.Add(key)).Map(static _ => unit));
         SKRect frame = SKRect.Create(40f, 20f);
-        PaneChange.Placed pair = new(new Key.Ordinal(0), [(new Key.Ordinal(1), (frame, frame)), (new Key.Ordinal(2), (frame, frame))]);
+        HashMap<Key, (SKRect Frame, SKRect Clip)> pair = [(new Key.Ordinal(1), (frame, frame)), (new Key.Ordinal(2), (frame, frame))];
 
-        Fault<SkiaReason> failure = await Expect.FailReasonAsync(controls.Settled(pair, None), SkiaReason.Refused);
+        Fault<SkiaReason> failure = await Expect.FailReasonAsync(controls.Settled(pair, (SKPoint.Empty, None), AccessibilityTree.Empty), SkiaReason.Refused);
 
         Assert.Equal(requests.Value[1], failure.Subject);
         Assert.Equal(requests.Value[0], Assert.Single(removed.Value));

@@ -46,8 +46,8 @@ internal sealed record ArchGround(Point3d Point, ViewFrame View, Option<(Point3d
     internal Fin<ArchSpan> Baseline(Line line, ArchPlane placement) {
         (Vector3d along, Vector3d normal, _) = placement.Laid(this);
         Vector3d direction = line.UnitTangent;
-        Vector3d preferred = placement == ArchPlane.Plumb ? Vector3d.CrossProduct(direction, Vector3d.ZAxis) : normal;
-        return ArchSpan.Validated(line.From, line.To, preferred).BindFail(_ => ArchSpan.Validated(line.From, line.To, placement == ArchPlane.Plumb
+        Vector3d preferred = placement == ArchPlane.Vertical ? Vector3d.CrossProduct(direction, Vector3d.ZAxis) : normal;
+        return ArchSpan.Validated(line.From, line.To, preferred).BindFail(_ => ArchSpan.Validated(line.From, line.To, placement == ArchPlane.Vertical
             ? normal : Vector3d.CrossProduct(direction, Vector3d.CrossProduct(normal, along))));
     }
 
@@ -67,7 +67,7 @@ internal sealed record ArchGround(Point3d Point, ViewFrame View, Option<(Point3d
 [SmartEnum]
 internal sealed partial class ArchPlane {
     public static readonly ArchPlane Facing = new(static ground => ground.Facing);
-    public static readonly ArchPlane Plumb = new(static ground => ground.Upright);
+    public static readonly ArchPlane Vertical = new(static ground => ground.Upright);
     public static readonly ArchPlane CPlane = new(static ground => (ground.Construction.XAxis, ground.Construction.ZAxis, None));
 
     [UseDelegateFromConstructor]

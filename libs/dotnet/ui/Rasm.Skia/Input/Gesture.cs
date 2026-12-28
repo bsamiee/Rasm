@@ -2,10 +2,10 @@ using System.Numerics;
 using MathNet.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
+using Rasm.Skia.Figures;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Mounting;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
+using Rasm.Skia.Sessions;
 using SkiaSharp;
 
 namespace Rasm.Skia.Input;
@@ -26,8 +26,8 @@ internal closed record Gesture(KeyModifiers Modifiers = KeyModifiers.None) {
         internal bool Bypasses => Convention.Bypasses(Modifiers);
 
         internal Press Updated(SKPoint at, Option<Stylus> stylus, float slop, NodaTime.Duration now) {
-            bool present = InputCoordinates.IsFinite(at);
-            bool dragging = Dragged.IsSome || (present && at != From && InputCoordinates.IsFinite(From)
+            bool present = Figure.Placeable(at);
+            bool dragging = Dragged.IsSome || (present && at != From && Figure.Placeable(From)
                 && (slop is not > 0f || double.Hypot((double)at.X - From.X, (double)at.Y - From.Y) >= slop));
             Option<SKPoint> dragged = dragging ? Some(at) : None;
             Vector2 position = at;
@@ -80,7 +80,7 @@ internal closed record Gesture(KeyModifiers Modifiers = KeyModifiers.None) {
         public float Rotation { get; init => field = InputCoordinates.Finite(value); } = InputCoordinates.Finite(Rotation);
     }
 
-    internal sealed record Perform(Act Act) : Gesture;
+    internal sealed record Perform(InputAction Action) : Gesture;
 
     internal sealed record Text(InputEvent.TextInput Input) : Gesture(Input.Modifiers);
 
@@ -113,50 +113,24 @@ internal sealed record Track(Func<Gesture, Reply> Moved, Func<Gesture, Seq<IO<Un
     internal CursorShape Cursor { get; init; } = CursorShape.Default;
     internal Option<Vector2> Detent { get; init; }
     internal Option<Figure> Preview { get; init; }
-    internal Option<IO<Transfer>> Lifted { get; init; }
+    internal Option<IO<DataTransfer>> Lifted { get; init; }
     internal Option<TextSession> Entering { get; init; }
 }
 
-internal sealed record HitTarget(PaneTree Tree, PartOwner Owner, Seq<Key> Hit) {
+internal sealed record HitTarget(PaneTree Tree, InteractionOwner Owner, Seq<Key> Hit) {
     internal Option<PlotFrame> Frame
         => from placed in Tree.At(Owner.Path)
            from frame in placed.Layout.Plotted(placed.Frame.Location)
-               || (Owner.Part is Part.Drag ? Some(PlotPlane.Cartesian.Unit.In(placed.Frame)) : None)
+               || (Owner.Interaction is Interaction.Drag ? Some(PlotPlane.Cartesian.Unit.In(placed.Frame)) : None)
            select placed.Place.Transform.IsIdentity ? frame : frame with { Matrix = frame.Matrix.PostConcat(placed.Place.Transform) };
 
     internal bool Hits(SKPoint at)
-        => InputCoordinates.IsFinite(at)
+        => Figure.Placeable(at)
             && HitMap.Unclipped(Tree, Owner.Path, at)
-            && Tree.At(Owner.Path).Exists(placed => placed.Place.Local(at).Filter(InputCoordinates.IsFinite)
+            && Tree.At(Owner.Path).Exists(placed => placed.Place.Local(at).Filter(static point => Figure.Placeable(point))
                 .Exists(local => HitMap.HitAt(Tree, placed.Layout, placed.Place, local).Exists(path => path.StartsWith(Owner.Path))));
 
-    internal Option<CursorShape> Cursor(SKPoint at) => InputCoordinates.IsFinite(at) ? Owner.Part.Cursor(this, at) : None;
-
-    internal Option<Reply> Began(Gesture gesture)
-        => (Owner.Part, gesture) switch {
-            (Part.Press press, Gesture.Press) => press.Holding(Owner.Bounds, Hits),
-            (Part.Choose choose, Gesture.Press press) => choose.Grasped(press, this),
-            (Part.Trace trace, Gesture.Press press) => trace.Traced(press, this),
-            (Part.Select select, Gesture.Press press) => select.Spanned(press, this),
-            (Part.Enter enter, Gesture.Press press) => enter.Pressed(press, this),
-            (Part.Chord or Part.Browse, Gesture.Press) => new Reply([], None),
-            (Part.Drag drag, _) => drag.Grasped(gesture, this),
-            (Part.Navigate navigate, _) => navigate.Grasped(gesture, this),
-            (Part.Press or Part.Choose or Part.Trace or Part.Select or Part.Enter or Part.Chord or Part.Browse, _) => None,
-        };
-
-    internal Option<Reply> Performed(Part part, Gesture gesture)
-        => (part, gesture) switch {
-            (Part.Press press, Gesture.Perform perform) => press.Acted(perform.Act, Owner.Bounds).Map(static effect => new Reply([effect], None)),
-            (Part.Choose choose, Gesture.Perform perform) => choose.Acted(perform, this),
-            (Part.Select select, Gesture.Perform or Gesture.EditText) => select.Acted(gesture, this),
-            (Part.Chord chord, Gesture.Perform { Act: var act }) when act == Act.Cancel => new Reply(chord.Dropped, None),
-            (Part.Browse, Gesture.Perform { Act.Activates: true }) => new Reply([], None),
-            (Part.Drag drag, _) => drag.Acted(gesture, this),
-            (Part.Navigate navigate, _) => navigate.Acted(gesture, this),
-            (Part.Enter enter, _) => enter.Edited(gesture, this),
-            (Part.Press or Part.Choose or Part.Select or Part.Chord or Part.Browse or Part.Trace, _) => None,
-        };
+    internal Option<CursorShape> Cursor(SKPoint at) => Figure.Placeable(at) ? Owner.Interaction.Cursor(this, at) : None;
 }
 
 internal sealed record HoverState(PaneTree Tree, LayoutNode Layout, Seq<Seq<Key>> Hover, Option<SKPoint> Pointer, Option<Nearest> Nearest) {
@@ -168,7 +142,7 @@ internal sealed record HoverState(PaneTree Tree, LayoutNode Layout, Seq<Seq<Key>
         => from pointer in Pointer
            where Hover.Exists(path => path.StartsWith(Layout.Path))
            from placed in Tree.At(Layout.Path)
-           from local in placed.Place.Local(pointer).Filter(InputCoordinates.IsFinite)
+           from local in placed.Place.Local(pointer).Filter(static point => Figure.Placeable(point))
            from frame in Layout.Plotted(placed.Frame.Location)
            from at in frame.At(local)
            select at;

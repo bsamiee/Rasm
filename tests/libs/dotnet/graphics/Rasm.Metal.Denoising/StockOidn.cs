@@ -75,7 +75,7 @@ internal static unsafe class StockOidn {
 
     private static void ApplyParameters(OIDNFilterImpl* filter, DenoiseFilter<Picture> mode, DenoiseQuality quality) {
         (byte[] Name, bool State)[] flags = mode switch {
-            DenoiseFilter<Picture>.Beauty beauty => [("hdr\0"u8.ToArray(), true), ("cleanAux\0"u8.ToArray(), beauty.Guides.Exists(static guide => guide.Clean))],
+            DenoiseFilter<Picture>.Beauty beauty => [("hdr\0"u8.ToArray(), true), ("cleanAux\0"u8.ToArray(), beauty.Guides.Exists(static guide => guide.Prefilter is GuidePrefilter.None))],
             DenoiseFilter<Picture>.Lightmap lightmap => [("directional\0"u8.ToArray(), lightmap.Directional)],
             DenoiseFilter<Picture>.Albedo or DenoiseFilter<Picture>.Normal => [],
         };

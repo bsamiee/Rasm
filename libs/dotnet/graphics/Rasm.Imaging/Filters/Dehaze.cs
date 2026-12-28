@@ -33,14 +33,15 @@ public closed record Dehaze : IEffect<Dehaze> {
     [Description("Difference from the air's color below which a pixel is sky and keeps its light")]
     [Range(0f, 1f)] public float AirTolerance { get; init; } = 0.25f;
 
-    public EffectNeeds Needs => this is Depth { Density: not 0f } && Strength is not 0f ? new EffectNeeds { Guides = [GuideRole.Depth] } : EffectNeeds.None;
+    public EffectNeeds Needs => this is Depth { Density: not 0f } && Strength is not 0f ? new EffectNeeds { Guides = [PlaneRole.Depth] } : EffectNeeds.None;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         return this switch { { Strength: 0f } or Depth { Density: 0f } => Option<EffectResult>.None,
             Measured measured => Removed(new HazeRemoval(Strength) { Selectivity = measured.Selectivity, Spread = measured.Spread }),
             Depth depth =>
-                from distances in context.Required(GuideRole.Depth)
-                let veil = (Picture)new Picture.Generated(context.Extent, new Enhancement.Veil(distances, depth.Density))
+                from distances in context.Required(PlaneRole.Depth)
+                from valid in Fault.Unless(depth.Density is >= 0f and < float.PositiveInfinity, ImagingReason.Range, depth.Density)
+                let veil = context.Field(new ProceduralField.DepthVeil(distances, depth.Density))
                 let radius = (int)double.Round(double.Min(int.Max(context.Extent.Width, context.Extent.Height), depth.RefinementRadius.Pixels(context.Canvas)), MidpointRounding.ToEven)
                 from removed in Removed(new HazeRemoval(Strength, Some(context.Working.Linear(depth.Air).AsVector3())) {
                     Veil = Some(radius is 0 ? veil : new Picture.Filtered(veil, new ImageFilter.Guided(input, radius, depth.EdgeTolerance, context.Working) { Scalar = true })),

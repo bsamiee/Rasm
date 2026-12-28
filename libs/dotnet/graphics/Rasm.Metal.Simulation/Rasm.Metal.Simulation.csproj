@@ -4,27 +4,35 @@
 
     <PropertyGroup>
         <Version>0.1.0</Version>
-        <Description>Simulate fluids, fire, smoke, waves and particles in physical units on a Metal GPU and draw them as textures</Description>
+        <Description>Simulate fluids, fire, smoke, waves and particles in physical units on a Metal GPU, fed by drawn masks and moving pictures</Description>
         <InterfaceLibrary>rasm-simulation</InterfaceLibrary>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Packages">
+        <PackageReference Include="CommunityToolkit.HighPerformance" />
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
         <PackageReference Include="NodaTime" />
+        <PackageReference Include="System.Numerics.Tensors" />
+        <PackageReference Include="UnitsNet" />
     </ItemGroup>
 
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+        <ProjectReference Include="../../data/Rasm.Traversals/Rasm.Traversals.csproj" />
         <ProjectReference Include="../Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../Rasm.Metal/Rasm.Metal.csproj" />
     </ItemGroup>
 
+    <ItemGroup Label="Usings">
+        <Using Include="Rasm.Metal.Commands" />
+    </ItemGroup>
+
     <ItemGroup Label="Bindings">
-        <BindingHeader Include="$(NativeSources)scheduling/status.h" MethodClassName="StatusTypes" />
-        <BindingHeader Include="$(NativeSources)simulation/**/*.h" LibraryPath="$(InterfaceLibrary)"
+        <BindingHeader Include="$(NativeSources)effects/volumes/froxels.h;$(NativeSources)effects/water/surface.h" MethodClassName="EffectTypes" Access="Public" />
+        <BindingHeader Include="$(NativeSources)simulation/**/*.h" LibraryPath="$(InterfaceLibrary)" Access="Public"
             Using="Rasm.Imaging.Skies;Rasm.Imaging.Shading;Rasm.Metal.Commands" />
     </ItemGroup>
 </Project>

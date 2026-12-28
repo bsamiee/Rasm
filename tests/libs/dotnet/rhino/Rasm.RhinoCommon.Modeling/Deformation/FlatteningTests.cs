@@ -24,7 +24,7 @@ public sealed class FlatteningTests {
         Assert.All(original.Vertices.ToPoint3dArray(), point => Assert.Equal(frame.OriginX, point.X, ModelGrid.Model.Absolute));
         Mesh flat = Assert.IsType<Mesh>(Assert.Single(pattern.Values));
         Point transferred = Assert.IsType<Point>(Assert.Single(pattern.Marks).Mark);
-        using FlatShapes restored = await RhinoHost.RunAsync(new Flattening.Restored()
+        using FlatShapes restored = await RhinoHost.RunAsync(Flattening.Restored
             .Run(ModelGrid.Model, new FlatteningSubject(flat) { Marks = [transferred] }));
         RhinoHost.PointsClose(frame.PointAt(3.5, 6.25), Assert.IsType<Point>(Assert.Single(restored.Marks).Mark).Location, ModelGrid.Model.Absolute);
     }
@@ -33,7 +33,7 @@ public sealed class FlatteningTests {
     public async Task APlanarMeshWithoutASavedSquishMappingCannotRestoreMarks() {
         using Mesh sheet = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 10), new Interval(0, 8), 5, 4);
         using Point mark = new(new Point3d(3, 2, 0));
-        _ = await Expect.FailReasonAsync(new Flattening.Restored().Run(ModelGrid.Model, new FlatteningSubject(sheet) { Marks = [mark] }), RhinoReason.Mismatched);
+        _ = await Expect.FailReasonAsync(Flattening.Restored.Run(ModelGrid.Model, new FlatteningSubject(sheet) { Marks = [mark] }), RhinoReason.Mismatched);
     }
 
     // --- [UNROLLED_MARKS]

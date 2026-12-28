@@ -161,8 +161,13 @@ internal sealed record Outlet(Seq<Port> Ports, Func<EnvIO, object?, Fin<Iteratio
         public Outlet Read<T>() where T : notnull
             => Wire.For<T>(Side.Output).Map(wire => Single<T>(slot, wire, Access.Twig, static held => Conversions.Cast<Seq<Option<object>>>(held, typeof(T))
                 .Bind(static cells => cells.Traverse(static cell => cell.Traverse(static value => Conversions.Cast<T>(value)).As()).As())
-                .Map(static object? (items) => items))).IfNone(() => Failed(slot.Missing(typeof(T))));
+                .Map(static object? (items) => items))).IfNone(() => StateShape.Of<T>() is StateShape.Sequence sequence
+                    ? Celled(sequence.Element.Read(new Branches(slot)), typeof(T))
+                    : Failed(slot.Missing(typeof(T))));
     }
+
+    private static Outlet Celled(Outlet branches, Type type)
+        => branches with { Solved = (environment, value) => Conversions.Cast<Seq<Option<object>>>(value, type).Bind(cells => branches.Solved(environment, cells.Somes().Strict())) };
 
     private sealed class Failures(Slot slot) : IShapeReader<Outlet> {
         public Outlet Read<T>() where T : notnull
@@ -230,23 +235,23 @@ internal sealed record Outlet(Seq<Port> Ports, Func<EnvIO, object?, Fin<Iteratio
 
     private static Outlet Shaping<T>(Slot slot, StateShape shape) where T : notnull {
         Port<GeometryBase> port = slot.Under(typeof(Shapes), nameof(Shapes.Geometry)).Leaf<GeometryBase>(Access.Twig, Requirement.MayBeMissing, new Wire<GeometryBase>());
-        Outlet named = Members(slot.Within(typeof(T)), shape switch {
-            StateShape.Record { Source: PolyType.Abstractions.IObjectTypeShape source, Members: var members } when Slot.Argument(typeof(T), typeof(Batch<>)).IsNone
-                => toSeq(source.Properties)
-                    .Filter(static property => (property.MemberInfo switch {
-                        PropertyInfo { GetMethod: { } getter } => getter.GetBaseDefinition().DeclaringType,
-                        var member => member?.DeclaringType,
-                    } ?? property.DeclaringType.Type) == typeof(T) && property.Name is not nameof(Shapes<>.Only))
-                    .Choose(property => members.Find(member => member.Key == new Key.Named(property.Name))).Strict(),
-            StateShape.Value or StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => [],
-        });
+        Outlet named = Members(slot.Within(typeof(T)), shape is StateShape.Record { Source: PolyType.Abstractions.IObjectTypeShape source, Members: var declared }
+            && Slot.Argument(typeof(T), typeof(Batch<>)).IsNone
+            ? toSeq(source.Properties)
+                .Filter(static property => (property.MemberInfo switch {
+                    PropertyInfo { GetMethod: { } getter } => getter.GetBaseDefinition().DeclaringType,
+                    var member => member?.DeclaringType,
+                } ?? property.DeclaringType.Type) == typeof(T) && property.Name is not nameof(Shapes<>.Only))
+                .Choose(property => declared.Find(member => member.Key == new Key.Named(property.Name))).Strict()
+            : []);
         return named with {
             Ports = port.Cons(named.Ports),
             Solved = (environment, value) =>
                 from shapes in Conversions.Cast<Shapes>(value, slot.Named(typeof(T)))
-                let notices = (shapes.Findings.Map(static finding => SolveNotice.Remark(finding.ToString() ?? nameof(Finding)))
-                    + shapes.Refusals.Map(static row => SolveNotice.Warning(row.Error.Message, row.Source.ToString(CultureInfo.InvariantCulture)))).Strict()
-                from result in IterationResult.Reported(named.Solved(environment, shapes), notices)
+                from result in IterationResult.Reported(named.Solved(environment, shapes),
+                    shapes.Findings.Map(static finding => SolveNotice.Remark(finding.ToString() ?? nameof(Finding))).Strict()
+                    + shapes.Refused.Map(static row => SolveNotice.Warning(row.Error.Message,
+                        string.Join(';', row.At.Map(static at => at.ToString(CultureInfo.InvariantCulture))))).Strict())
                 select result.With(at => at.Assigned(port, shapes.Geometry)),
         };
     }

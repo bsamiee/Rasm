@@ -33,7 +33,7 @@ using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.RhinoCommon.Widgets.Pictures;
-using Rasm.Skia.Mounting;
+using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
 using Rhino;
 using Rhino.DocObjects;
@@ -115,7 +115,7 @@ internal static class ViewportHandles {
 
     public static Widget Of(WidgetState<Workspace> workspace)
         => workspace.Session.Filter(session => !workspace.Value.View.PlacingCamera && (workspace.Value.View.CornerHeld || (session.Panel != PanelState.Closed &&
-                (session.Hidden || ((session.Tool != PanelInterface.Files || !ProofRows.HasProof(workspace.Value, session)) && !workspace.Value.Walled)))))
+                (session.Hidden || ((session.Tool != PanelInterface.Files || !ProofRows.HasProof(workspace.Value, session)) && !workspace.Value.ShowsSheet)))))
             .Map(session => workspace.Value.View.ViewportComparison.Filter(_ => !session.Hidden && !workspace.Value.View.CornerHeld)
                 .Match(
                     Some: styles => ComparisonStrip.Shown(workspace, styles).IfNone(Widget.Empty),
@@ -159,7 +159,8 @@ internal static class ViewportHandles {
         CameraPicture active = new(frame.Camera, typeof(ViewportHandles), (state.Picture.SourceId, state.Picture.Revision, kind, state.Picture.Previous),
             RenderPicture.Shown(cache, state, frame, kind)) {
             Projection = screen.IfNone(() => walking
-                ? s_projections.GetValue(frame, static held => new PictureProjection.Worn(IO.lift(() => held.GuideTexture(GuideRole.Depth)), 0.35f, 128, 96, 0.08f))
+                ? s_projections.GetValue(frame, static held => new PictureProjection.Worn(
+                    IO.lift(() => held.GuideTexture(PlaneRole.Depth).Map(static depth => new CameraFrame(depth.Detached(), depth))), 0.35f, 128, 96, 0.08f))
                 : new PictureProjection.Matched()),
             Opacity = view.CornerHeld ? 0.9f : 1f,
         };
@@ -291,8 +292,8 @@ internal static class ViewportHandles {
     private static Widget Hue(WidgetState<Workspace> workspace, GradedFrame frame, PictureTool.HuePick pick) {
         CultureInfo culture = LocalText.Culture;
         string name = Wording.Write(culture, "Part.SampleHue");
-        Widget surface = PickSurface(workspace, frame, pick.Setting.Under(PanelInterface.KeyOf(pick.Effect)), name, (state, at) =>
-            SceneHue(frame, at).Map(rgb => state.Edited(pick.Effect, effect => EffectParameters.AppliedHue(effect, rgb))
+        Widget surface = PickSurface(workspace, frame, new Key.Named(nameof(PictureTool.HuePick)).Under(PanelInterface.KeyOf(pick.Effect)), name, (state, at) =>
+            SceneHue(frame, at).Map(rgb => state.Edited(pick.Effect, effect => effect.AroundHue().ToFin(Fault.Of(FinishingReason.Missing, effect.Kind.Key)).Bind(around => around(rgb)))
                 .Map(static updated => updated.Tooled(None))).IfNone(state));
         return surface + (from session in workspace.Session
                           from at in session.Spot.Bind(workspace.Value.Picture.Projected)
@@ -327,7 +328,7 @@ internal static class ViewportHandles {
                 CompareSide.Model => Wording.Write(culture, "Pill.Model"),
                 CompareSide.Channel channel => CompareControls.ChannelName(channel.Source, culture).IfNone(() => Wording.Write(culture, "Pill.Model")),
             };
-            return new PictureDivider(sheet, Keyed<FrameKey.Line>().Of(static key => key.Across)) { Labels = (name, side) }.In(workspace);
+            return sheet.Divider(workspace, Keyed<FrameKey.Line>().Of(static key => key.Across), (name, side));
         }
 
         Widget Light(FrameKey.Light light) {
@@ -356,20 +357,16 @@ internal static class ViewportHandles {
         UnitRect bounds = tool.Ratio.Area(camera.Pixels).IfNone(UnitRect.Unit);
         Bound<UnitRect> crop = workspace.Of(Property.Of(static (Workspace state) => state.View.Region)
             .Mapped(value => value.IfNone(bounds), static value => Some(value)));
-        return new PictureCrop(camera.Sheet, tool.Ratio is FrameRatio.Whole ? Bound.ReadOnly(crop.Key, crop.Name, bounds) : crop) {
-            Resized = (prior, anchor, moved) => tool.Ratio.Resized(prior, anchor, moved, camera.Pixels),
-            Guides = tool.SafeFrames ? SafeAreas(workspace.Document, camera.Pixels) : [],
-        };
+        return camera.Sheet.Crop(tool.Ratio is FrameRatio.Whole ? Bound.ReadOnly(crop.Key, crop.Name, bounds) : crop, new Vector2(camera.Pixels.Width, camera.Pixels.Height),
+            tool.Ratio.Aspect, tool.SafeFrames ? SafeAreas(workspace.Document, camera.Pixels) : []);
     }
 
     private static Seq<UnitRect> SafeAreas(RhinoDoc doc, System.Drawing.Size pixels) {
         using RenderSettings settings = doc.RenderSettings;
         using SafeFrame configured = settings.SafeFrame;
         using SafeFrame safe = new(configured) { Enabled = true, ActionFrameOn = true, TitleFrameOn = true };
-        return Seq<RenderRegion>(new RenderRegion.Action(), new RenderRegion.Title()).Choose(region => region.Of(pixels, safe).ToOption())
-            .Map(area => new UnitRect(Share(area.Left, area.Top), Share(area.Right, area.Bottom))).Strict();
-
-        UnitPoint Share(int x, int y) => UnitPoint.Clamped(new Vector2((float)x / pixels.Width, (float)y / pixels.Height));
+        return PixelExtent.Validated(pixels.Width, pixels.Height).ToOption().ToSeq().Bind(extent => Seq<RenderRegion>(new RenderRegion.Action(), new RenderRegion.Title())
+            .Choose(region => region.Of(pixels, safe).ToOption()).Map(extent.Area)).Strict();
     }
 
     private static Widget Brackets(WidgetState<Workspace> workspace, GradedFrame frame)

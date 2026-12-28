@@ -129,42 +129,9 @@ public record AnalysisMode(Guid Id) {
 }
 
 public sealed record AnalysisMode<TSettings> : AnalysisMode where TSettings : class {
-    private sealed record Layer(Atom<TSettings> Shown, TSettings Applied, TSettings Prior);
-
-    private readonly Func<TSettings, TSettings, bool> _same;
-    private readonly Ref<Seq<Layer>> _layers = Ref(Seq<Layer>());
-
     public Preference<TSettings> Settings { get; }
 
-    public AnalysisMode(Guid id, Func<TSettings> read, Action<TSettings> write, Func<TSettings, object> values) : base(id) {
-        _same = (left, right) => values(left).Equals(values(right));
-        Settings = Preference.Of(Calls.Of(read).OnMainThread, state => IO.lift(() => write(state)).OnMainThread);
-    }
-
-    public IO<Unit> Hold(Atom<TSettings> shown)
-        => Scopes.Acquired(Written(shown, shown.Value, claim: true).Map(_ => shown), Released)
-            .Bind(held => HostEvent.Of(held).Within(value => Written(held, value, claim: false)));
-
-    private IO<Unit> Written(Atom<TSettings> shown, TSettings value, bool claim)
-        => Settings.Read.Bind(live => {
-            Seq<Layer> held = _layers.Value;
-            Seq<Layer> active = held.Last.Exists(layer => _same(live, layer.Applied)) ? held : [];
-            bool top = active.Last.Exists(layer => ReferenceEquals(layer.Shown, shown));
-            return when(top || claim, (_same(live, value) ? IO.pure(live) : Settings.Write(value) >> Settings.Read)
-                .Bind(applied => _layers.Exchange(_ => top
-                    ? active.Init.Add(active[^1] with { Applied = applied })
-                    : Without(active, shown).Add(new Layer(shown, applied, live))).Map(unit))).As();
-        }).OnMainThread;
-
-    private IO<Unit> Released(Atom<TSettings> shown)
-        => _layers.Exchange(held => Without(held, shown)).Bind(prior => prior.Last.Filter(top => ReferenceEquals(top.Shown, shown)).Traverse(top =>
-            Settings.Read.Bind(live => _same(live, top.Applied)
-                ? _same(live, top.Prior) ? unitIO : Settings.Write(top.Prior)
-                : _layers.Exchange(static _ => []).Map(unit))).As().Map(unit)).OnMainThread.Uninterrupted;
-
-    private static Seq<Layer> Without(Seq<Layer> layers, Atom<TSettings> shown)
-        => layers.Map(static (layer, index) => (Layer: layer, Index: index)).Filter(row => ReferenceEquals(row.Layer.Shown, shown)).Head.Match(
-            Some: row => layers.Take(row.Index).Concat(layers.Skip(row.Index + 1)
-                .Map((layer, position) => position is 0 ? layer with { Prior = row.Layer.Prior } : layer)).Strict(),
-            None: () => layers);
+    public AnalysisMode(Guid id, Func<TSettings> read, Action<TSettings> write, Func<TSettings, object> values) : base(id)
+        => Settings = Preference.Of(Calls.Of(read).OnMainThread, state => IO.lift(() => write(state)).OnMainThread,
+            same: Some<Func<TSettings, TSettings, bool>>((left, right) => values(left).Equals(values(right))));
 }

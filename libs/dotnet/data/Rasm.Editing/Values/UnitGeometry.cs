@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 
 namespace Rasm.Editing.Values;
@@ -28,7 +29,14 @@ public readonly record struct UnitPoint(Fraction X, Fraction Y) : IInterpolated<
 }
 
 public readonly record struct UnitLine(UnitPoint From, UnitPoint To) : IInterpolated<UnitLine> {
+    public bool IsUpright => float.Abs(To.Vector.Y - From.Vector.Y) >= float.Abs(To.Vector.X - From.Vector.X);
+
     public UnitPoint At(Fraction at) => From.Interpolate(To, at);
+
+    public UnitLine Shifted(Vector2 by) {
+        Vector2 kept = Vector2.Clamp(by, -Vector2.Min(From.Vector, To.Vector), Vector2.One - Vector2.Max(From.Vector, To.Vector));
+        return new(UnitPoint.Clamped(From.Vector + kept), UnitPoint.Clamped(To.Vector + kept));
+    }
 
     public Option<UnitLine> Toward(UnitLine to, float progress)
         => float.IsFinite(progress) ? Some(new UnitLine(From.Interpolate(to.From, progress), To.Interpolate(to.To, progress))) : None;
@@ -47,6 +55,50 @@ public readonly record struct UnitRect(UnitPoint Low, UnitPoint High) : IInterpo
         Vector2 extent = Vector2.Abs(High.Vector - Low.Vector);
         Vector2 start = Vector2.Clamp(center.Vector - extent / 2f, Vector2.Zero, Vector2.One - extent);
         return new(UnitPoint.Clamped(start), UnitPoint.Clamped(start + extent));
+    }
+
+    [Description("Moves a corner or the middle of an edge and keeps the one across from it, at a proportion of width to height where one is given. The center moves the whole")]
+    public UnitRect Moved(UnitPoint anchor, UnitPoint to, Option<Factor> aspect = default)
+        => anchor == UnitPoint.Center ? Centered(to)
+            : aspect.Map(ratio => Proportioned(anchor.Vector, to.Vector, (float)ratio)).IfNone(() => Stretched(anchor.Vector, to.Vector)) switch {
+                var (low, high) when low.X < high.X && low.Y < high.Y => new UnitRect(UnitPoint.Clamped(low), UnitPoint.Clamped(high)),
+                _ => this,
+            };
+
+    private (Vector2 Low, Vector2 High) Stretched(Vector2 anchor, Vector2 to) {
+        Vector2 first = Vector2.ConditionalSelect(Vector2.Equals(anchor, Vector2.Zero), to, Low.Vector);
+        Vector2 last = Vector2.ConditionalSelect(Vector2.Equals(anchor, Vector2.One), to, High.Vector);
+        return (Vector2.Min(first, last), Vector2.Max(first, last));
+    }
+
+    private (Vector2 Low, Vector2 High) Proportioned(Vector2 anchor, Vector2 to, float aspect) {
+        Vector2 ratio = new(aspect, 1f);
+        Vector2 fixedAt = Vector2.Lerp(High.Vector, Low.Vector, anchor);
+        Vector2 outward = 2f * anchor - Vector2.One;
+        Vector2 room = Vector2.MinNumber(fixedAt / (Vector2.One - anchor), (Vector2.One - fixedAt) / anchor);
+        float height = Vector2.Dot((to - fixedAt) * outward, ratio) / Vector2.Dot(outward * outward, ratio * ratio);
+        Vector2 size = float.Clamp(height, 0f, float.Min(room.Y, room.X / aspect)) * ratio;
+        return (fixedAt - (Vector2.One - anchor) * size, fixedAt + anchor * size);
+    }
+
+    public static UnitRect Fitted(Factor proportion, Vector2 pixels) {
+        float share = (float)proportion * pixels.Y / pixels.X;
+        Vector2 extent = share > 1f ? new(1f, 1f / share) : new(share, 1f);
+        return new(UnitPoint.Clamped((Vector2.One - extent) / 2f), UnitPoint.Clamped((Vector2.One + extent) / 2f));
+    }
+
+    public UnitRect Resized(UnitPoint anchor, UnitPoint pointer, Vector2 pixels, Option<Factor> proportion = default) {
+        Vector2 direction = new(anchor.X == Low.X ? 1f : -1f, anchor.Y == Low.Y ? 1f : -1f);
+        Vector2 requested = (pointer.Vector - anchor.Vector) * direction;
+        return requested.X * pixels.X >= 1f && requested.Y * pixels.Y >= 1f ? Reaching(proportion.Map(held => Fitted(held, pixels)).Map(fitted => {
+            Vector2 span = fitted.High.Vector - fitted.Low.Vector;
+            return span * float.Min(requested.X / span.X, requested.Y / span.Y);
+        }).IfNone(requested)) : this;
+
+        UnitRect Reaching(Vector2 extent) {
+            Vector2 moved = anchor.Vector + extent * direction;
+            return new(UnitPoint.Clamped(Vector2.Min(anchor.Vector, moved)), UnitPoint.Clamped(Vector2.Max(anchor.Vector, moved)));
+        }
     }
 
     public Option<UnitRect> Toward(UnitRect to, float progress)

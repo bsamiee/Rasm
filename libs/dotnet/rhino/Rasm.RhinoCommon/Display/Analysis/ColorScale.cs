@@ -6,8 +6,8 @@ using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Media;
-using Rasm.Skia.Plotting;
 using Rhino;
 
 namespace Rasm.RhinoCommon.Display.Analysis;
@@ -34,13 +34,17 @@ public closed record ColorScale {
     // --- [RANGE]
 
     public ColorScale Fitted(params Seq<Interval> domains)
-        => this is Continuous { Values: var scale } held && !domains.IsEmpty
-            ? held with { Values = Around(scale, domains.Aggregate(Interval.FromUnion)) with { Usual = None } }
+        => this is Continuous { Values: { Endless: true } scale } held && !domains.IsEmpty
+            ? held with { Values = Around(scale, domains.Aggregate(Interval.FromUnion)) }
             : this;
 
     private static Scale Around(Scale scale, Interval span) {
-        double room = span.IsSingleton ? double.Max(double.Abs(span.T0) / 2d, 0.5d) : 0d;
-        return scale.Within(span.Min - room, span.Max + room);
+        (double least, double most) = scale.Signed ? (0d, double.Max(double.Abs(span.Min), double.Abs(span.Max))) : (span.Min, span.Max);
+        (bool below, bool above) = (!double.IsFinite(scale.Low.At), !double.IsFinite(scale.High.At));
+        double low = below ? double.Min(least, scale.High.At) : scale.Low.At;
+        double high = above ? double.Max(most, low) : scale.High.At;
+        double room = high > low ? 0d : double.Max(double.Abs(low) / 2d, 0.5d);
+        return scale.Within(below ? low - room : low, above ? high + room : high);
     }
 
     internal static Option<Interval> Spanned<T>(Option<Interval> held, ReadOnlySpan<T> values) where T : unmanaged, IFloatingPointIeee754<T> {
@@ -98,10 +102,10 @@ public closed record ColorScale {
 
     public Fin<Legend> Legend
         => this switch {
-            Continuous graded => Graded(graded).Bind(_ => Axis.Over(graded.Values with { Origin = graded.Ends.Low })(Reach.Empty))
+            Continuous graded => Graded(graded).Bind(_ => Axis.Over(graded.Values)(DataExtent.Empty))
                 .Map<Legend>(axis => new Legend.Ramp(new ColorAxis(axis, graded.Ramp))),
             Categorical { Distinct: var distinct } => distinct.Map<Legend>(static rows => new Legend.Swatches(rows.Map(static row =>
-                new Series(new Key.Ordinal(unchecked((uint)row.Code)), row.Label, new Figure.Region()) {
+                new LegendEntry(new Key.Ordinal(unchecked((uint)row.Code)), row.Label) {
                     Color = new ColorValue.Fixed(RhinoTheme.ToUnicolour(row.Color)),
                 }).Strict())),
         };

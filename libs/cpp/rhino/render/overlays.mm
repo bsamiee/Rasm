@@ -12,6 +12,7 @@
 #include <span>
 #include <utility>
 
+#include "data/outcomes/borrowed.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/enumerations.hpp"
@@ -22,6 +23,8 @@
 #include "rhino/pixels.hpp"
 #include "rhino/threads.hpp"
 #include "windows.hpp"
+
+using data::outcomes::borrowed;
 
 namespace rhino::render {
 
@@ -99,7 +102,7 @@ auto draw_lines(const CRhinoDoc& document,
 }
 
 extern "C" rhino_status rhino_render_overlay_combine(const rhino_render_overlay* overlay, const rhino_pixels* pixels) noexcept {
-    return values::boundary(combine_overlay, values::borrowed(overlay), values::borrowed(pixels));
+    return values::boundary(combine_overlay, borrowed(overlay), borrowed(pixels));
 }
 
 }

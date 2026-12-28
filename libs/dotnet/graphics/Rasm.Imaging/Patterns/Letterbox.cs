@@ -37,7 +37,7 @@ public sealed record Letterbox(ShapeStyle Style, int Seed = 0) : IEffect<Letterb
         return Some<EffectResult>(new EffectResult.Layer(Style.Drawn(
             (Aspect.Map(static aspect => (float)aspect).Map(aspect => Vector2.Min(frame, new Vector2(frame.Y * aspect, frame.X / aspect)))
                 .IfNone(frame) / 2f - new Vector2(Inset.Share)) switch {
-                    var half when Vector2.GreaterThanAll(half, Vector2.Zero) => new DistanceField.Box(half, float.Min(Radius.Share / float.Min(half.X, half.Y), 1f)),
+                    var half when Vector2.GreaterThanAll(half, Vector2.Zero) => DistanceField.Shape.Box(half, float.Min(Radius.Share / float.Min(half.X, half.Y), 1f)),
                     _ => new DistanceField.Empty(),
                 },
             context,

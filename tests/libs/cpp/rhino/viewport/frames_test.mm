@@ -211,6 +211,7 @@ struct Frame {
         .projection = nullptr,
         .lights = nullptr,
         .clipping = nullptr,
+        .side = nullptr,
         .flags = static_cast<rhino_frame_push_flags>(rhino_frame_push_flags_clears_depth | rhino_frame_push_flags_saves_back_buffer | rhino_frame_push_flags_disables_color_write),
         .reserved = 0U
     };

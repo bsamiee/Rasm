@@ -40,15 +40,13 @@ public sealed record PlugInDefinition : IPlugInDefinition {
     public Seq<IO<Unit>> Startup { get; init; }
     public Seq<IO<Unit>> Load { get; init; }
     public Option<Func<RenderTexture, bool>> IsTextureSupported { get; init; }
-    public Seq<ComputeEndpoint> Endpoints { get; init; }
-    public Seq<DocumentFrame> Frames { get; init; }
-    public Seq<ChunkFrame> Chunks { get; init; }
+    public Seq<DocumentData> Stored { get; init; }
     public Option<HelpTopic> Help { get; init; }
     public Option<Func<nint, IO<Unit>>> HelpWindow { get; init; }
     public Option<object> Published { get; init; }
 
     public IO<Unit> Apply(Seq<Registration> registered)
-        => from valid in IO.lift(() => Fault.Unless(Frames.IsEmpty || Chunks.IsEmpty, RhinoReason.Invalid, nameof(Chunks)))
+        => from valid in IO.lift(() => Conversions.Unique(Stored, static data => data.Name))
            from session in IO.lift(static () => Session.Current)
            from plugIn in IO.lift(session.PlugIn)
            let body = session.Assembly
@@ -62,7 +60,6 @@ public sealed record PlugInDefinition : IPlugInDefinition {
            }))
            from searched in IO.lift(() => toSeq(folders.Distinct()).Iter(static folder => AssemblyResolver.AddSearchFolder(folder.To())))
            from scanned in Registrations.Register(plugIn, registered + Registered)
-           from endpoints in ComputeEndpoint.Register(Endpoints)
            from commands in CommandDefinition.Register(session, plugIn, Commands)
            from views in ViewCatalog.Load(new ViewCatalog(Views) { Help = Help })
            from toolbars in Toolbars.Filter(static file => !file.Menus.IsEmpty || !file.Extensions.IsEmpty).Traverse(static file => file.Register).As()

@@ -3,6 +3,7 @@ using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI.Styling;
@@ -10,22 +11,24 @@ using Rasm.RhinoCommon.UI.Views;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.RhinoCommon.Widgets.Interaction;
-using Rasm.Skia.Mounting;
 using Rasm.Skia.Panels;
+using Rasm.Skia.Sessions;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Commands;
 using Rhino.Display;
+using Rhino.UI;
 
 namespace Rasm.RhinoCommon.UI;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record PanelDefinition<TState>(Type Identity, Interface<TState> Interface, Func<RhinoDoc, StateSource<TState>> State) where TState : notnull {
+public sealed record PanelDefinition<TState>(Interface<TState> Interface, Func<RhinoDoc, StateSource<TState>> State) where TState : notnull {
+    public Type Identity { get; init; } = typeof(TState);
+    public PanelType Kind { get; init; } = PanelType.PerDoc;
     public Func<WidgetState<TState>, Widget> Model { get; init; } = static _ => Widget.Empty;
     public Option<Func<RhinoDoc, Option<(Option<HashSet<Key>> Selection, TState Value)>, IO<Unit>>> Drafted { get; init; }
     public Func<RhinoDoc, StateReading<Option<SessionView>>, IO<Unit>> Observe { get; init; } = static (_, _) => unitIO;
-    public WidgetNeeds ModelRequirements { get; init; }
     public Func<RhinoView, bool> Viewports { get; init; } = static _ => true;
     public Func<TState, Seq<BoundingBox>> Subjects { get; init; } = static _ => [];
     public bool PointerDepth { get; init; }
@@ -40,6 +43,7 @@ public sealed record PanelDefinition<TState>(Type Identity, Interface<TState> In
     public HostView.Panel Panel
         => new() {
             Identity = Identity,
+            Kind = Kind,
             Placement = Placement,
             Presentation = Presentation with { Icon = Presentation.Icon | IconResource.PlugIn(Identity.Assembly) },
             Children = [scope => scope.DocumentIO.Bind(doc => Show(doc)).Map(static shown => new Mounted(shown.Control) { Fills = true })],
@@ -67,9 +71,8 @@ public sealed record PanelDefinition<TState>(Type Identity, Interface<TState> In
 
     private string Named => Interface.Tools.Head.Map(static tool => tool.Name).IfNone(Identity.Name);
 
-    internal IO<Preference<SessionLayout>> Layout
-        => IO.lift(() => Preference.Current(
-            new Key.Named(Identity.FullName ?? Identity.Name), new SessionLayout(Interface.Start.IfNone(() => new Key.Named(Identity.Name)))));
+    internal Preference<SessionLayout> Layout
+        => Preference.Current(new SessionLayout(Interface.Start.IfNone(() => new Key.Named(Identity.Name))), Some<Key>(new Key.Named(Identity.FullName ?? Identity.Name)));
 
     // --- [SESSIONS]
 
@@ -104,8 +107,8 @@ public sealed record PanelDefinition<TState>(Type Identity, Interface<TState> In
 
     private IO<Option<TState>> Asked(RhinoDoc doc, StateSource<TState> held, TState initial)
         => (use(ShownInterface<TState>.Opened(this, doc, held, None))
-                .Bind(_ => new WidgetRequest<TState>(new WidgetDefinition<TState>(static _ => Widget.Empty) { Clock = Clock },
-                    initial) { Source = held }.Asked(doc).Map(static answer => Some(answer)))
+                .Bind(_ => Prompt.Of("Press Enter when done", new WidgetRequest<TState>(
+                    new WidgetDefinition<TState>(static _ => Widget.Empty) { Clock = Clock }, held)).Ask(doc).Map(static answer => Some(answer)))
             | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(Option<TState>.None)))
             .Bracket();
 }

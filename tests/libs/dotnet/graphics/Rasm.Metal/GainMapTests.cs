@@ -1,15 +1,14 @@
 using System.Numerics;
 using CoreImage;
 using ImageIO;
+using ObjCRuntime;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
-using Rasm.Metal.Frames;
 using Rasm.Testing;
+using UniformTypeIdentifiers;
 using Xunit;
-
-[assembly: AssemblyFixture(typeof(Fixtures))]
 
 namespace Rasm.Metal.Tests;
 
@@ -50,20 +49,22 @@ public sealed class GainMapTests(Fixtures fixtures, GainMapReader reader) : ICla
     private static readonly PixelFrame s_scene = new(default, s_extent, s_extent, new PixelContent.Colors(AlphaConvention.Associated, s_linearSrgb),
         PixelSamples.Fill(s_extent.Width, s_extent.Height, static sample => sample.X < s_extent.Width / 2 ? s_shadow : s_highlight));
 
-    public static TheoryData<GainMapContainer> Containers => [GainMapContainer.Heic, GainMapContainer.Jpeg];
+    public static TheoryData<ImageFormat> Containers => [ImageFormat.Heic, ImageFormat.Jpeg];
 
     [Theory]
     [MemberData(nameof(Containers), DisableDiscoveryEnumeration = true)]
-    public async Task ExportedHighlightsStayVisibleInBothStandardAndExpandedDecodes(GainMapContainer container) {
+    public async Task ExportedHighlightsStayVisibleInBothStandardAndExpandedDecodes(ImageFormat container) {
         string path = await fixtures.PathAsync(nameof(ExportedHighlightsStayVisibleInBothStandardAndExpandedDecodes) + container.Extension);
-        await WriteAsync(path, new GainMapImage(s_scene, container, 100), FileMetadata.Empty with { Software = Some("Studio") });
+        await WriteAsync(path, new ImageFile.GainMap(s_scene, container, 100), FileMetadata.Empty with { Software = Some("Studio") });
         using NSUrl address = NSUrl.FromFilename(path);
         using CGImageSource? source = CGImageSource.FromUrl(address);
         Assert.NotNull(source);
         using CGImage? baseImage = source.CreateImage((int)source.GetPrimaryImageIndex(), new CGImageOptions());
         Assert.NotNull(baseImage);
         using CIImage standard = new(baseImage);
-        using NSMutableDictionary expand = new() { [ColorPixels.ExpandToHdr.Value.ThrowIfFail()] = NSNumber.FromBoolean(value: true) };
+        using NSString? expandToHdr = Dlfcn.GetStringConstant(Dlfcn.dlopen(Constants.CoreImageLibrary, Dlfcn.Mode.Lazy), "kCIImageExpandToHDR");
+        Assert.NotNull(expandToHdr);
+        using NSMutableDictionary expand = new() { [expandToHdr] = NSNumber.FromBoolean(value: true) };
         using CIImage? expanded = CIImage.FromUrl(address, expand);
         Assert.NotNull(expanded);
 
@@ -80,11 +81,11 @@ public sealed class GainMapTests(Fixtures fixtures, GainMapReader reader) : ICla
 
     [Theory]
     [MemberData(nameof(Containers), DisableDiscoveryEnumeration = true)]
-    public async Task GainMapReopenExpandsLightInTheDeclaredLinearEncoding(GainMapContainer container) {
+    public async Task GainMapReopenExpandsLightInTheDeclaredLinearEncoding(ImageFormat container) {
         string path = await fixtures.PathAsync(nameof(GainMapReopenExpandsLightInTheDeclaredLinearEncoding) + container.Extension);
-        await WriteAsync(path, new GainMapImage(s_scene, container, 100), FileMetadata.Empty with { Software = Some("Studio") });
+        await WriteAsync(path, new ImageFile.GainMap(s_scene, container, 100), FileMetadata.Empty with { Software = Some("Studio") });
 
-        PixelFrame decoded = await ImageDecoding.Read(path).RunAsync(TestContext.Current.CancellationToken);
+        PixelFrame decoded = await ImageFile.Read(path).RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(s_extent, decoded.Extent);
         Assert.Equal(Some(s_linearSrgb), decoded.Content.Encoding);
@@ -94,11 +95,11 @@ public sealed class GainMapTests(Fixtures fixtures, GainMapReader reader) : ICla
 
     [Theory]
     [MemberData(nameof(Containers), DisableDiscoveryEnumeration = true)]
-    public async Task CaptureTimeAndCreditSurviveExportWithoutASoftwareTag(GainMapContainer container) {
+    public async Task CaptureTimeAndCreditSurviveExportWithoutASoftwareTag(ImageFormat container) {
         DateTimeOffset capture = new(2026, 4, 3, 10, 9, 8, TimeSpan.Zero);
         FileMetadata metadata = new(None, Some(capture), None, Map(("Credit", "North: Studio")));
         string path = await fixtures.PathAsync(nameof(CaptureTimeAndCreditSurviveExportWithoutASoftwareTag) + container.Extension);
-        await WriteAsync(path, new GainMapImage(s_scene, container, 100), metadata);
+        await WriteAsync(path, new ImageFile.GainMap(s_scene, container, 100), metadata);
 
         using NSUrl address = NSUrl.FromFilename(path);
         using CGImageSource? reopened = CGImageSource.FromUrl(address);
@@ -113,16 +114,16 @@ public sealed class GainMapTests(Fixtures fixtures, GainMapReader reader) : ICla
 
     [Fact]
     public async Task MetadataFallbackReadsTheTagFromANativeHeifFile() {
-        string path = await fixtures.PathAsync(nameof(MetadataFallbackReadsTheTagFromANativeHeifFile) + GainMapContainer.Heic.Extension);
+        string path = await fixtures.PathAsync(nameof(MetadataFallbackReadsTheTagFromANativeHeifFile) + ImageFormat.Heic.Extension);
         const string Software = "Field camera";
         using NSUrl address = NSUrl.FromFilename(path);
         using CGImage image = reader.ConstantImage(s_extent);
-        using CGImageDestination? destination = CGImageDestination.Create(address, GainMapContainer.Heic.Key, 1);
+        using CGImageDestination? destination = CGImageDestination.Create(address, UTTypes.Heic.Identifier, 1);
         Assert.NotNull(destination);
         destination.AddImage(image, new CGImageDestinationOptions { TiffDictionary = new CGImagePropertiesTiff { Software = Software } });
         Assert.True(destination.Close());
 
-        FileMetadata metadata = await ImageDecoding.Metadata(path).RunAsync(TestContext.Current.CancellationToken);
+        FileMetadata metadata = await ImageFile.Metadata(path).RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(Some(Software), metadata.Software);
     }
@@ -132,14 +133,14 @@ public sealed class GainMapTests(Fixtures fixtures, GainMapReader reader) : ICla
     [InlineData(101)]
     public async Task OutOfRangeQualityIsRefusedBeforeAnyBytesAreWritten(int quality) {
         await using MemoryStream stream = new();
-        GainMapImage image = new(s_scene, GainMapContainer.Jpeg, quality);
+        ImageFile image = new ImageFile.GainMap(s_scene, ImageFormat.Jpeg, quality);
 
         await Expect.FailReasonAsync(image.Write(FileMetadata.Empty, stream), ImagingReason.Range);
 
         Assert.Equal(0L, stream.Length);
     }
 
-    private static async Task WriteAsync(string path, GainMapImage image, FileMetadata metadata) {
+    private static async Task WriteAsync(string path, ImageFile image, FileMetadata metadata) {
         await using FileStream output = File.Create(path);
         await image.Write(metadata, output).RunAsync(TestContext.Current.CancellationToken);
     }

@@ -63,7 +63,6 @@ internal sealed class Brace(Line first, Line second) : IDefined<TypeDefinition>,
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-[Collection(typeof(Grasshopper2PlugIn))]
 public sealed class AssistantTests {
     public static TheoryData<Func<Line, Line, ICurvePair>> CurvePairs
         => new() {

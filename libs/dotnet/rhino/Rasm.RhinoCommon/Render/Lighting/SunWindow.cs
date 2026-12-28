@@ -63,7 +63,7 @@ public sealed partial class SunWindow {
             End: new LocalDateTime(held.EndYear, held.EndMonth, held.EndDay, held.EndHour, held.EndMinutes, held.EndSeconds)))
             .Run().Bind(times => Validated(times.Start, times.End, step)).Map(Some);
 
-    internal Unit Write(AnimationProperties properties)
+    public Unit Write(AnimationProperties properties)
         => ignore((
             (properties.StartYear, properties.StartMonth, properties.StartDay, properties.StartHour, properties.StartMinutes, properties.StartSeconds) =
                 (Start.Year, Start.Month, Start.Day, Start.Hour, Start.Minute, Start.Second),

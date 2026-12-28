@@ -35,7 +35,7 @@ public static class HotReload {
 
     // --- [RESTART]
 
-    public static IO<Unit> EvictGrasshopperComplianceCache(FilePath rhpPath)
+    private static IO<Unit> EvictGrasshopperComplianceCache(FilePath rhpPath)
         => IO.lift(() => {
             string profile = OperatingSystem.IsMacOS()
                 ? Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Application Support")

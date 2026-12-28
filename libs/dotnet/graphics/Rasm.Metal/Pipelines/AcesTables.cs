@@ -5,6 +5,7 @@ using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Pictures;
 
 namespace Rasm.Metal.Pipelines;
 
@@ -19,16 +20,16 @@ internal static class AcesTables {
     private static readonly PixelExtent s_extent = PixelExtent.Validated(Hues + 1, 2).ThrowIfFail();
     private static readonly ConditionalWeakTable<AcesRendering, StrongBox<(Aces_rendering Record, Picture Texture)>> s_rendering = [];
 
-    internal static KernelDispatch Encode(ColorTransform.Aces aces) {
+    internal static KernelRecord Encode(ColorTransform.Aces aces) {
         (Aces_rendering record, Picture texture) = s_rendering.GetValue(aces.Rendering, static rendering => {
             Aces_rendering coefficients = Coefficients(rendering);
-            return new((coefficients, new Picture.Kernel(new PixelKernel<Aces_rendering>(coefficients), [], s_extent)));
+            return new((coefficients, PixelKernel.Of(coefficients).Drawn(s_extent)));
         }).Value;
-        return Parameters.Of(bind => new Aces_parameters {
+        return KernelRecord.Of(bind => new Aces_parameters {
             tables = bind(texture),
             rendering = record,
             inverted = aces.Inverted.Flag,
-        }).Called(aces);
+        });
     }
 
     private static Aces_rendering Coefficients(AcesRendering rendering) {

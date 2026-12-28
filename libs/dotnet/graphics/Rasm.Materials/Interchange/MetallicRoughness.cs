@@ -14,11 +14,16 @@ internal readonly record struct CoatFinish(Vector3 Tint, float Weight, float Ind
     internal static CoatFinish Of(material_texel texel)
         => new(texel.surface.coat.AsVector3(), texel.surface.coat[3], texel.surface.coat_ior, texel.surface.coat_darkening);
 
+    internal static Option<CoatFinish> Stated(MaterialValues values)
+        => Some(Of(values.Texel)).Filter(_ => values.Includes(material_property.coat_ior) && values.Includes(material_property.coat_darkening) && material_property.coat.Lanes.Take(3).All(values.Lanes.Contains));
+
     internal static CoatFinish Plain(float weight) => new(Vector3.One, weight, UsualIndex, 0f);
 
     internal float Trapped => surface_coat_trap(Index);
 
     internal float Cover(float index) => surface_coat_cover(Weight, Index, index);
+
+    internal CoatFinish Covering(float cover, float index) => float.Abs(Cover(index) - cover) < 1e-3f ? this : this with { Weight = cover >= 1f ? 1f : surface_coat_cover(cover, index, Index) };
 
     internal Vector3 Veil(Vector3 substrate) {
         (float weight, float darkening, float trapped) = (Weight, Darkening, Trapped);
@@ -29,7 +34,7 @@ internal readonly record struct CoatFinish(Vector3 Tint, float Weight, float Ind
 
     internal Vector3 Unveiled(Vector3 seen) {
         (float weight, float darkening, float trapped) = (Weight, Darkening, Trapped);
-        return new Vector3(At(seen.X, Tint.X), At(seen.Y, Tint.Y), At(seen.Z, Tint.Z));
+        return weight is 0f || (darkening is 0f && Tint == Vector3.One) ? seen : new Vector3(At(seen.X, Tint.X), At(seen.Y, Tint.Y), At(seen.Z, Tint.Z));
 
         float At(float light, float tint) => surface_coat_unveil(light, tint, weight, darkening, trapped);
     }
@@ -127,7 +132,7 @@ internal readonly record struct MetallicRoughness {
     public material_texel Texel(bool known) {
         CoatFinish coat = Coat;
         Vector3 seen = Color;
-        Vector3 own = coat.Unveiled(seen);
+        Vector3 own = Vector3.Min(coat.Unveiled(seen), Vector3.One);
         Vector3 veil = new(Ratio(seen.X, own.X, 1f), Ratio(seen.Y, own.Y, 1f), Ratio(seen.Z, own.Z, 1f));
         float facing = surface_index_reflect(known ? surface_index_cover(Index, coat.Weight, coat.Index) : Index);
         Vector3 specular = new(Ratio(Reflectance.X, veil.X * facing, 1f), Ratio(Reflectance.Y, veil.Y * facing, 1f), Ratio(Reflectance.Z, veil.Z * facing, 1f));
@@ -141,20 +146,20 @@ internal readonly record struct MetallicRoughness {
         bool sheet = Passed > 0f;
         return material_texel.Unformed with {
             surface = material_texel.Unformed.surface with {
-                @base = Vector128.Create(own.X, own.Y, own.Z, 1f),
+                @base = own.AsVector128().WithElement(3, 1f),
                 conductor = Vector128.Create(own.X, own.Y, own.Z, Metalness),
                 specular = Tint(specular, strongest),
                 roughness = roughness,
-                ior = strongest > 1f ? surface_reflectance_index(facing * strongest) : Index,
+                ior = float.Min(!known && strongest > 1f ? surface_reflectance_index(facing * strongest) : Index, material_property.specular_ior.Channel.Most),
                 anisotropy = Vector64.Create(stretch.X, stretch.Y),
                 retroreflection = Retroreflection,
                 opacity = Opacity,
-                transmission = (Transmission > 0f && Depth <= 0f ? own : Attenuation).AsVector128().WithElement(3, Transmission),
+                transmission = Vector3.Min(Transmission > 0f && Depth <= 0f ? own : Attenuation, Vector3.One).AsVector128().WithElement(3, Transmission),
                 transmission_depth = Depth,
-                dispersion = Dispersion,
+                dispersion = float.Min(Dispersion, material_property.dispersion.Channel.Most),
                 thickness = Thickness,
                 thin_wall = float.Max(ThinWall, sheet ? 1f : 0f),
-                subsurface = (sheet ? PassedColor / filter : Vector3.One).AsVector128().WithElement(3, Passed),
+                subsurface = Vector3.Min(sheet ? PassedColor / filter : Vector3.One, Vector3.One).AsVector128().WithElement(3, Passed),
                 subsurface_radius = material_texel.Unformed.surface.subsurface_radius.WithElement(3, sheet ? 1f : 0f),
                 coat = Vector128.Create(coat.Tint.X, coat.Tint.Y, coat.Tint.Z, coat.Weight),
                 coat_roughness = CoatRoughness,

@@ -42,7 +42,7 @@ public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) :
         => Sources.Strict() switch {
             [] when Paper.IsNone => EffectNeeds.None,
             var sources => sources.Fold(
-                new EffectNeeds { Guides = GuideRole.Depth.Cons(sources.Map(static item => item.Source.Role)).Distinct() },
+                new EffectNeeds { Guides = PlaneRole.Depth.Cons(sources.Map(static item => item.Source.Role)).Distinct() },
                 (needs, item) => needs + Drawn(item.Line).Stroke.Width.Needs),
         };
 
@@ -61,9 +61,9 @@ public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) :
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         Seq<(OutlineSource Source, LineClass Line)> sources = Sources.Strict();
         return sources.IsEmpty && Paper.IsNone ? Option<EffectResult>.None :
-            from depth in context.Required(GuideRole.Depth)
+            from depth in context.Required(PlaneRole.Depth)
             from marks in sources.Traverse(item =>
-                from guide in item.Source.Role == GuideRole.Depth ? depth : context.Required(item.Source.Role)
+                from guide in item.Source.Role == PlaneRole.Depth ? depth : context.Required(item.Source.Role)
                 from mark in Marks(item.Source, context).ToFin(Fault.Of(ImagingReason.Missing, nameof(context.Camera)))
                 select (item.Line, Mark: (mark, guide))).As()
             from taper in Taper.Filter(_ => !sources.IsEmpty).Traverse(held =>
@@ -117,10 +117,10 @@ public sealed partial class LineClass {
 
 [SmartEnum<string>]
 public sealed partial class OutlineSource {
-    public static readonly OutlineSource Silhouette = new("silhouette", GuideRole.Depth);
-    public static readonly OutlineSource Crease = new("crease", GuideRole.Normal);
-    public static readonly OutlineSource Object = new("object", GuideRole.ObjectId);
-    public static readonly OutlineSource Material = new("material", GuideRole.MaterialId);
+    public static readonly OutlineSource Silhouette = new("silhouette", PlaneRole.Depth);
+    public static readonly OutlineSource Crease = new("crease", PlaneRole.Normal);
+    public static readonly OutlineSource Object = new("object", PlaneRole.ObjectId);
+    public static readonly OutlineSource Material = new("material", PlaneRole.MaterialId);
 
-    public GuideRole Role { get; }
+    public PlaneRole Role { get; }
 }

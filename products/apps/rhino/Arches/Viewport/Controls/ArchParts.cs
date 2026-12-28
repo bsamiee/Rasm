@@ -46,7 +46,7 @@ internal static class ArchParts {
             .Map(handle => ArchParameters.Incremented(state, handle)));
 
     private static Handle<ArchState, T> RingPart<T>(Property<ArchState, T> value, Func<Bound<T>, Arch, RingSection, WidgetState<ArchState>, Seq<Handle>> placed) where T : notnull
-        => Part(value, (bound, arch, state) => (from bay in arch.Stood.Head
+        => Part(value, (bound, arch, state) => (from bay in arch.Standard
                                                 from section in bay.Section.Filter(static section => section.JointsFit)
                                                 select placed(bound, bay, section, state)).IfNone([]))
             with { Offered = static state => state.Arch.Ring.IsSome };
@@ -70,7 +70,7 @@ internal static class ArchParts {
 
     internal static Option<Key> Field(WidgetState<ArchState> widget)
         => widget.Field.Map(static held => held.Target).Filter(key => key.Within(widget.Of(ArchParameters.Joint).Key)
-            || key.Within(widget.Of(ArchParameters.Count).Key));
+            || key.Within(widget.Of(ArchParameters.StoneCount).Key));
 
     internal static Option<Key> Target(WidgetState<ArchState> widget)
         => Field(widget) || (widget.Held ? widget.Captured : widget.Hovered || widget.Focus.Map(static held => held.Target));
@@ -83,12 +83,12 @@ internal static class ArchParts {
         Option<int> Bed(Key key, int selected, int count) => key switch {
             _ when key.Within(widget.Of(ArchParameters.Foot).Key) => Some(selected is 0 ? 0 : count),
             _ when key.Within(widget.Of(ArchParameters.KeyWidth).Key) || key.Within(widget.Of(ArchParameters.Joint).Key) => selected > 0 && selected < count ? Some(selected) : None,
-            _ when count > 1 && key.Within(widget.Of(ArchParameters.Count).Key) => Moved(selected, count),
+            _ when count > 1 && key.Within(widget.Of(ArchParameters.StoneCount).Key) => Moved(selected, count),
             _ => None,
         };
 
         Option<int> Moved(int selected, int count) {
-            int prior = widget.Holds(ArchParameters.Count) ? widget.Value.Placed.Ring.Map(static ring => ring.Count).IfNone(count) : count;
+            int prior = widget.Holds(ArchParameters.StoneCount) ? widget.Value.Placed.Ring.Map(static ring => ring.Count).IfNone(count) : count;
             bool left = selected <= prior / 2;
             int carried = left ? selected : count - (prior - selected);
             return (left ? carried > 0 && carried <= count / 2 : carried > count / 2 && carried < count) ? Some(carried) : None;
@@ -252,10 +252,10 @@ internal static class ArchParts {
             handle.Drawn(new PartFrame.Model(Plane.WorldXY with { Origin = gripOrigin }), edge).Gripped(grip => grip with {
                 Rank = 6, Role = WidgetRole.Edge,
                 Style = grip.Style with { PickboxRadius = section.IsSome ? 7d : 8d, Reveal = WidgetReveal.Near(18d) },
-                Scroll = state.Value.Arch.Ring.Map<Bound>(_ => state.Of(ArchParameters.Count)),
+                Scroll = state.Value.Arch.Ring.Map<Bound>(_ => state.Of(ArchParameters.StoneCount)),
                 Tooltip = section.IsSome ? "Drag to size the ring · Scroll for stones · N types count" : "Pull outward to add stones",
                 Readout = grip.Readout.Map(readout => section.IsSome
-                    ? readout + new Readout(new ReadoutRun.Text("   "), StoneCount(state.Of(ArchParameters.Count))) : readout),
+                    ? readout + new Readout(new ReadoutRun.Text("   "), StoneCount(state.Of(ArchParameters.StoneCount))) : readout),
                 Shown = Some(section.Map(held => Fits(grip, arch, held.Ring.Crown, 6d)).IfNone(() => Fits(grip, arch, 1d, 30d))),
             }),
         ];
@@ -337,7 +337,7 @@ internal static class ArchParts {
 
     private static readonly Handle<ArchState> s_stones = RingPart(ArchParameters.Thrust, static (_, arch, section, state) => {
         Seq<(Seq<System.Numerics.Complex> Inner, Seq<System.Numerics.Complex> Outer)> outlines = section.StoneOutlines;
-        Bound<int> count = state.Of(ArchParameters.Count);
+        Bound<int> count = state.Of(ArchParameters.StoneCount);
         Seq<(int Index, Handle Handle)> joints = Joints(count, state.Of(ArchParameters.Joint), arch, section, HoveredBed(state));
         Seq<Handle> sides = section.Ring.Keystone ? KeySides(state.Of(ArchParameters.KeyWidth), count, arch, section) : [];
         HashMap<int, WidgetPart> beds = toHashMap(joints.Map(static row => (row.Index, row.Handle.Grip)));
@@ -454,7 +454,7 @@ internal static class ArchParts {
             Alongside = static state => GuideDrawing.SettingOutBeside(state.Arch),
             Follows = static state => Readout.Of($"joints meet {Readout.Length(state.Span / 2d * double.Tan(state.Stone.Slope))} below"),
         },
-        Typed(ArchParameters.Count) with {
+        Typed(ArchParameters.StoneCount) with {
             Offered = static state => state.Arch.Ring.IsSome,
             Explanation = static state => GuideDrawing.Joints(state.Arch),
         },
@@ -476,6 +476,7 @@ internal static class ArchParts {
             Offered = static state => state.Arch.Span.Tilt.IsSome,
         },
         Part(ArchParameters.Bays, Row) with { Follows = static state => state.Bays > 1 ? Readout.Of($"pier {Readout.Length(state.Pier)}") : new Readout() },
+        Typed(ArchParameters.Piers) with { Offered = static state => state.Bays > 1 },
         Part(ArchParameters.Pier, static (pier, arch, _) =>
             (arch.Row.Rail.IsNone ? Some(Handles.Along(pier, ArchGuides.PierRay(arch)))
                 : ArchGuides.RowTracks(arch).Pier.Map(curve => Handles.Of(new Motion.Along(pier, curve))))

@@ -1,6 +1,5 @@
 using System.ComponentModel.DataAnnotations;
 using System.Drawing;
-using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents.Host;
 
 namespace Rasm.RhinoCommon.Display.Modes;
@@ -87,14 +86,6 @@ public sealed record PaintingTreatment {
 }
 
 public sealed record ViewportPainting {
-    private static readonly Option<string> s_section = "Objects";
-    private static readonly ModeKey s_enabled = new(s_section, "StylizeEnabled");
-    private static readonly ModeKey s_medium = new(s_section, "PaintMedium");
-    private static readonly ModeKey s_tone = new(s_section, "StylizeTone");
-    private static readonly ModeKey s_toneFirst = new(s_section, "StylizeToneFirst");
-    private static readonly ModeKey s_burnOnly = new(s_section, "StylizeBurnOnly");
-    private static readonly ModeKey s_styles = new(s_section, "StylizeStyles");
-
     public Option<bool> Enabled { get; init; }
     public Option<PaintingMedium> Medium { get; init; }
     public Option<PaintingTone> Tone { get; init; }
@@ -116,63 +107,15 @@ public sealed record ViewportPainting {
     public CharcoalPainting Charcoal { get; init; } = new();
     public PastelPainting Pastel { get; init; } = new();
 
-    private static readonly Seq<(int Bit, Func<ViewportPainting, Option<bool>> Held, Func<ViewportPainting, Option<bool>, ViewportPainting> With)> s_features = [
-        (1, static paint => paint.Details, static (paint, on) => paint with { Details = on }),
-        (1 << 1, static paint => paint.Outlines, static (paint, on) => paint with { Outlines = on }),
-        (1 << 2, static paint => paint.Color, static (paint, on) => paint with { Color = on }),
-        (1 << 8, static paint => paint.Bands, static (paint, on) => paint with { Bands = on }),
-        (1 << 9, static paint => paint.Grayscale, static (paint, on) => paint with { Grayscale = on }),
-        (1 << 10, static paint => paint.Tinted, static (paint, on) => paint with { Tinted = on }),
-        (1 << 12, static paint => paint.Paint, static (paint, on) => paint with { Paint = on }),
-        (1 << 13, static paint => paint.Ink, static (paint, on) => paint with { Ink = on }),
-        (1 << 14, static paint => paint.Burn, static (paint, on) => paint with { Burn = on }),
-        (1 << 15, static paint => paint.Comic, static (paint, on) => paint with { Comic = on }),
-    ];
+    internal ViewportPainting Implied() {
+        Option<PaintingMedium> medium = Medium || Stated(Watercolor, PaintingMedium.Watercolor) || Stated(Oil, PaintingMedium.Oil)
+            || Stated(Charcoal, PaintingMedium.Charcoal) || Stated(Pastel, PaintingMedium.Pastel);
+        return this with {
+            Enabled = Enabled || Conversions.Present(this != new ViewportPainting(), value: true),
+            Medium = medium,
+            Paint = Paint || medium.Map(static _ => true),
+        };
 
-    internal static ViewportPainting Read(ModeTable rows) {
-        Option<int> styles = rows.Rows.Find(s_styles).Bind(ModeValue.Number<int>);
-        return s_features.Fold(new ViewportPainting {
-            Enabled = rows.Rows.Find(s_enabled).Bind(ModeValue.ReadFlag), Medium = rows.Rows.Find(s_medium).Bind(ModeValue.Choice<PaintingMedium>),
-            Tone = rows.Rows.Find(s_tone).Bind(ModeValue.Choice<PaintingTone>), ToneBeforePaint = rows.Rows.Find(s_toneFirst).Bind(ModeValue.ReadFlag),
-            BurnOnly = rows.Rows.Find(s_burnOnly).Bind(ModeValue.ReadFlag), Treatment = Read<PaintingTreatment>("Stylize", rows),
-            Watercolor = Read<WatercolorPainting>("WC", rows), Oil = Read<OilPainting>(nameof(Oil), rows),
-            Charcoal = Read<CharcoalPainting>(nameof(Charcoal), rows), Pastel = Read<PastelPainting>(nameof(Pastel), rows),
-        }, (paint, feature) => feature.With(paint, styles.Map(held => (held & feature.Bit) is not 0)));
+        static Option<PaintingMedium> Stated<T>(T controls, PaintingMedium medium) where T : notnull, new() => Conversions.Present(!controls.Equals(new T()), medium);
     }
-
-    internal ViewportPainting Implied() => this with { Paint = Paint || Medium.Map(static _ => true) };
-
-    internal HashMap<ModeKey, ModeValue> Rows() {
-        Seq<(int Bit, Func<ViewportPainting, Option<bool>> Held, Func<ViewportPainting, Option<bool>, ViewportPainting> With)> stated =
-            s_features.Filter(feature => feature.Held(this).IsSome).Strict();
-        return toHashMap(Seq(
-                Enabled.Map(static on => (s_enabled, (ModeValue)on)), BurnOnly.Map(static on => (s_burnOnly, (ModeValue)on)),
-                ToneBeforePaint.Map(static on => (s_toneFirst, (ModeValue)on)),
-                Medium.Map(static medium => (s_medium, (ModeValue)(int)medium)), Tone.Map(static tone => (s_tone, (ModeValue)(int)tone)),
-                Conversions.Present(!stated.IsEmpty, (s_styles, (ModeValue)new ModeValue.Bits(
-                    stated.Filter(feature => feature.Held(this) == Some(value: true)).Sum(static feature => feature.Bit), stated.Sum(static feature => feature.Bit)))))
-            .Somes() + Rows("Stylize", Treatment) + Rows("WC", Watercolor) + Rows(nameof(Oil), Oil) + Rows(nameof(Charcoal), Charcoal) + Rows(nameof(Pastel), Pastel));
-    }
-
-    // --- [CONTROLS]
-
-    private static Seq<(ModeKey Key, Property<T> Field)> Controls<T>(string prefix) where T : notnull
-        => Property.Derived<T>().Map(field => (new ModeKey(s_section, $"{prefix}{field.Key.Identifier}"), field));
-
-    private static T Read<T>(string prefix, ModeTable rows) where T : notnull, new()
-        => Controls<T>(prefix).Fold(new T(), (held, row) => row.Field switch {
-            Property<T, Option<float>> number => Written(number, held, rows.Rows.Find(row.Key).Bind(ModeValue.Number<float>)),
-            Property<T, Option<Color>> color => Written(color, held, rows.Rows.Find(row.Key).Bind(ModeValue.ReadColor)),
-            _ => held,
-        });
-
-    private static T Written<T, TValue>(Property<T, Option<TValue>> field, T held, Option<TValue> value) where T : notnull
-        => field.Write.Filter(_ => value.IsSome).Map(write => write(held, value).ThrowIfFail()).IfNone(held);
-
-    private static Seq<(ModeKey, ModeValue)> Rows<T>(string prefix, T held) where T : notnull
-        => Controls<T>(prefix).Choose(row => row.Field switch {
-            Property<T, Option<float>> number => number.Read(held).Flatten().Map(value => (row.Key, (ModeValue)value)),
-            Property<T, Option<Color>> color => color.Read(held).Flatten().Map(value => (row.Key, (ModeValue)value)),
-            _ => Option<(ModeKey, ModeValue)>.None,
-        });
 }

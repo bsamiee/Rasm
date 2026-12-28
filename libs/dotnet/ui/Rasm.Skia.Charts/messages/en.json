@@ -1,0 +1,8 @@
+{
+    "Chart.Missing": "no values",
+    "Chart.InRange": "{count, plural, =0 {no values in range} one {{count, number, integer} value in range} other {{count, number, integer} values in range}}",
+    "Chart.Underflow": "{count, plural, =0 {no values below range} one {{count, number, integer} value below range} other {{count, number, integer} values below range}}",
+    "Chart.Overflow": "{count, plural, =0 {no values above range} one {{count, number, integer} value above range} other {{count, number, integer} values above range}}",
+    "Chart.Invalid": "{count, plural, =0 {no invalid values} one {{count, number, integer} invalid value} other {{count, number, integer} invalid values}}",
+    "Chart.Cursor": "Cursor at \u2068{position}\u2069"
+}

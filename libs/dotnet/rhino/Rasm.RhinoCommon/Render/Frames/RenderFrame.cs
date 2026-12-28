@@ -1,7 +1,7 @@
+using System.ComponentModel;
 using System.Drawing;
 using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
-using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Capture;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -34,8 +34,22 @@ public interface IRenderedFrame {
     public IO<FrameChannels> Channels { get; }
     public IRenderedFrame Source => this;
     public Option<CameraView> View => None;
+    [Description("What the numbers in its object and material channels stand for, once the picture is captured or saved with them")]
+    public Option<Seq<RenderOwnerId>> Owners => None;
     public IO<Memory2D<float>> Read(RenderWindow.StandardChannels channel, Option<Rectangle> region = default);
-    public IO<Unit> Write(FrameSave save, FilePath path);
+    public IO<Unit> Write(FrameSave save, FilePath path) => save.Written(this, path);
+}
+
+[Description("A finished picture with the model and the camera it shows")]
+public sealed record RenderedView(IRenderedFrame Frame, RhinoDoc Document, CameraView Camera) {
+    public Option<NodaTime.Duration> Time { get; init; }
+    public Option<CameraView> PreviousCamera { get; init; }
+    public Option<Rectangle> Window { get; init; }
+
+    internal static IO<RenderedView> Of(RhinoDoc doc, RenderJob job, RenderSession session)
+        => from camera in session.Camera
+           from previous in IO.lift(job.PreviousCamera.Traverse(view => session.Reframe(view, camera)).As())
+           select new RenderedView(session.Frame, doc, camera) { Time = job.Time, PreviousCamera = previous, Window = Some(session.DataWindow) };
 }
 
 public sealed record EffectRun(Rectangle Region, Guid Showing, RenderChannel Output) {
@@ -54,7 +68,7 @@ public closed record FrameSave(FileExtension Extension) {
     public sealed record Frame() : FrameSave(FileExtension.Create(".rimage"));
     public sealed record Encoded(FileExtension Extension, Func<IRenderedFrame, Stream, IO<Unit>> Encode) : FrameSave(Extension);
 
-    internal IO<Unit> Written(IRenderedFrame frame, FilePath path)
+    public IO<Unit> Written(IRenderedFrame frame, FilePath path)
         => this is Encoded encoded
             ? FilePublication.Write(path, stream => encoded.Encode(frame, stream), FileWriteMode.CreateNew)
             : IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (this, path)));
@@ -62,6 +76,30 @@ public closed record FrameSave(FileExtension Extension) {
     public Seq<NamePart> Parts { get; init; }
 
     public StagedFile Staged(IRenderedFrame frame) => new(Parts, Extension, path => frame.Write(this, path));
+}
+
+[Description("Channels of one render window, to read into memory the caller owns while the call lasts")]
+public readonly struct ChannelReader {
+    private readonly RenderWindow _window;
+
+    internal ChannelReader(RenderWindow window) => _window = window;
+
+    public Size Size => _window.Size();
+
+    public bool Holds(RenderChannel channel) => _window.IsChannelAvailable(channel.Id);
+
+    [Description("Reads each pixel's samples side by side, row after row from the top")]
+    public Fin<Unit> Read(RenderChannel.Standard channel, Rectangle region, Span2D<float> target)
+        => Native.Available && _window.SessionId != Guid.Empty
+            ? RenderChannel.Exact(channel, RenderFrame.ChannelSource(_window, channel.Id), region, target)
+            : Copied(RenderFrame.Samples(_window, channel.Channel, region), target);
+
+    private static Fin<Unit> Copied(Fin<Memory2D<float>> read, Span2D<float> target)
+        => read switch {
+            Fin<Memory2D<float>>.Succ(var samples) when samples.Span.TryCopyTo(target) => unit,
+            Fin<Memory2D<float>>.Succ(var samples) => Fault.Of(RhinoReason.Mismatched, (samples.Width, samples.Height, target.Width, target.Height)),
+            _ => read.Map(static _ => unit),
+        };
 }
 
 public sealed class RenderFrame : IRenderedFrame {
@@ -153,8 +191,6 @@ public sealed class RenderFrame : IRenderedFrame {
             from added in Calls.Each(missing.Filter(channel => wired.IsNone || !channel.Wireframe), (channel, index) => Added(window, channel, index))
             select unit).OnMainThread;
 
-    public IO<bool> Has(RenderChannel channel) => Use(window => Fin.Succ(window.IsChannelAvailable(channel.Id)));
-
     public IO<Unit> Show(RenderChannel channel)
         => Use(window => Native.Value<byte>(channel, _ => HostNative.rhino_render_window_channel_show(window.SessionId, channel.Id), window).Map(static _ => unit))
             .OnMainThread;
@@ -164,24 +200,9 @@ public sealed class RenderFrame : IRenderedFrame {
     // --- [PIXELS]
 
     public IO<Memory2D<float>> Read(RenderWindow.StandardChannels channel, Option<Rectangle> region = default)
-        => Use(window => Interleaved(window, channel, region.IfNone(() => new Rectangle(System.Drawing.Point.Empty, window.Size()))));
+        => Use(window => RenderRegion.Within(window.Size(), region).Bind(area => Samples(window, channel, area).Bind(exact => RenderChannel.Interleaved(area.Width, [exact]))));
 
-    public IO<Memory2D<float>> ReadSamples(RenderWindow.StandardChannels channel, Option<Rectangle> region = default)
-        => Use(window => Samples(window, channel, region.IfNone(() => new Rectangle(System.Drawing.Point.Empty, window.Size()))));
-
-    internal IO<(PixelFrame Light, Seq<(GuideRole Role, PixelFrame Frame)> Guides)> Capture(PixelContent content, Seq<GuideRole> requested, Option<Rectangle> region)
-        => Use(live => RenderRegion.Within(live.Size(), region).Bind(area => {
-            Fin<PixelFrame> ReadPlane(RenderChannel.Standard channel, PixelContent format, PixelExtent extent)
-                => Native.Available && live.SessionId != Guid.Empty
-                    ? Try.lift(() => RenderChannel.Read(channel, ChannelSource(live, channel.Id), area, format, extent)).Run()
-                    : Interleaved(live, channel.Channel, area).Map(read => FrameLayers.Framed(read, format, extent, extent));
-
-            return from extent in PixelExtent.Validated(area.Width, area.Height)
-                   from light in ReadPlane(RenderChannel.Rgba, content, extent)
-                   from guides in requested.Filter(role => live.IsChannelAvailable(role.Channel.Id)).Traverse(role =>
-                       ReadPlane(role.Channel, new PixelContent.Values(), extent).Map(frame => (role, frame))).As()
-                   select (light, guides);
-        }));
+    public IO<T> Read<T>(Func<ChannelReader, Fin<T>> read) => Use(window => read(new ChannelReader(window)));
 
     public IO<Memory2D<byte>> Read(RenderChannel.Custom channel, Option<Rectangle> region = default)
         => Use(window => RenderChannel.Pixels(channel, ChannelSource(window, channel.Id), region.IfNone(() => new Rectangle(System.Drawing.Point.Empty, window.Size()))));
@@ -267,15 +288,12 @@ public sealed class RenderFrame : IRenderedFrame {
         return (least, most);
     }
 
-    private static Fin<Memory2D<float>> Samples(RenderWindow window, RenderWindow.StandardChannels channel, Rectangle region)
+    internal static Fin<Memory2D<float>> Samples(RenderWindow window, RenderWindow.StandardChannels channel, Rectangle region)
         => Native.Available && window.SessionId != Guid.Empty
             ? RenderChannel.Exact(new RenderChannel.Standard(channel), ChannelSource(window, RenderWindow.ChannelId(channel)), region)
             : Opened(window, channel, opened => RenderChannel.Exact(opened, region));
 
-    private static Fin<Memory2D<float>> Interleaved(RenderWindow window, RenderWindow.StandardChannels channel, Rectangle region)
-        => Samples(window, channel, region).Bind(exact => RenderChannel.Interleaved(region.Width, [exact]));
-
-    private static rhino_channel_source ChannelSource(RenderWindow window, Guid channel)
+    internal static rhino_channel_source ChannelSource(RenderWindow window, Guid channel)
         => new() { session = window.SessionId, channel = channel, kind = rhino_channel_source_kind.window };
 
     private static IO<Unit> Destroy(Guid session) => unitIO.Bind(_ => Native.Available ? IO.lift(() => HostNative.rhino_render_window_destroy(session)) : IO.fail<Unit>(Native.Unavailable));

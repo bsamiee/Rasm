@@ -1,4 +1,6 @@
+using System.ComponentModel;
 using System.Drawing;
+using System.IO.Hashing;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -6,6 +8,7 @@ using System.Runtime.Intrinsics;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
 using CommunityToolkit.HighPerformance.Helpers;
+using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Shading;
@@ -28,6 +31,26 @@ public sealed partial class PixelExtent {
     public PixelExtent Transposed => new(Height, Width);
 
     public Vector2 Point(Vector2 position) => position * new Vector2(Width, Height);
+
+    public Rectangle Pixels(UnitRect area, int least = 0) {
+        Vector2 low = Vector2.Round(Point(area.Low.Vector), MidpointRounding.ToEven);
+        Vector2 high = Vector2.Round(Point(area.High.Vector), MidpointRounding.ToEven);
+        int left = int.Clamp((int)low.X, 0, int.Max(0, Width - least));
+        int top = int.Clamp((int)low.Y, 0, int.Max(0, Height - least));
+        return Rectangle.FromLTRB(left, top, int.Min(int.Max((int)high.X, left + least), Width), int.Min(int.Max((int)high.Y, top + least), Height));
+    }
+
+    public UnitRect Area(Rectangle pixels) {
+        Vector2 whole = new(Width, Height);
+        return new(UnitPoint.Clamped(new Vector2(pixels.Left, pixels.Top) / whole), UnitPoint.Clamped(new Vector2(pixels.Right, pixels.Bottom) / whole));
+    }
+
+    public Rectangle Around(UnitPoint center, Vector2 pixels) {
+        Vector2 whole = new(Width, Height);
+        Vector2 size = Vector2.Clamp(Vector2.Round(pixels * float.Min(1f, float.Min(Width / pixels.X, Height / pixels.Y)), MidpointRounding.AwayFromZero), Vector2.One, whole);
+        Vector2 start = Vector2.Clamp(Vector2.Truncate(Point(center.Vector)) - Vector2.Truncate(size / 2f), Vector2.Zero, whole - size);
+        return new((int)start.X, (int)start.Y, (int)size.X, (int)size.Y);
+    }
 
     public float Share(double pixels) => (float)(pixels / ShortSide);
 
@@ -135,7 +158,10 @@ public sealed class PixelFrame {
                 : new(curve.Signal(curve.Light(source.AsVector3()) * source.W), 1f);
     }
 
+    private const int BandPixels = 1 << 21;
+
     private readonly Vector4[] _pixels;
+    private readonly Lazy<UInt128> _digest;
 
     public Point Origin { get; }
     public PixelExtent Size { get; }
@@ -152,7 +178,18 @@ public sealed class PixelFrame {
             : throw Fault.Of(ImagingReason.Oversize, (size.Width, size.Height)).ToErrorException()) { }
 
     internal PixelFrame(Point origin, PixelExtent size, PixelExtent extent, PixelContent content, Vector4[] pixels, Option<ReadOnlyMemory2D<uint>> uint32Samples = default)
-        => (Origin, Size, Extent, Content, _pixels, UInt32Samples) = (origin, size, extent, content, pixels, uint32Samples);
+        => (Origin, Size, Extent, Content, _pixels, UInt32Samples, _digest) = (origin, size, extent, content, pixels, uint32Samples, new Lazy<UInt128>(Digested));
+
+    [Description("Digest of the pixels, of where they stand and of what their colors mean, so equal frames have equal digests. Worked out at the first read")]
+    public UInt128 Digest => _digest.Value;
+
+    private UInt128 Digested() {
+        XxHash128 digest = new XxHash128().Integer(Origin.X).Integer(Origin.Y).ExtentValue(Size).ExtentValue(Extent);
+        ColorMetadata.FromContent(Content).AppendDigest(digest);
+        for (int y = 0; y < Size.Height; y++)
+            digest.Append(MemoryMarshal.AsBytes(View.Span.GetRowSpan(y)));
+        return digest.GetCurrentHashAsUInt128();
+    }
 
     public ReadOnlySpan<float> Block => MemoryMarshal.Cast<Vector4, float>(_pixels.AsSpan());
     public Vector4 this[int index] => _pixels[index];
@@ -250,7 +287,7 @@ public sealed class PixelFrame {
 
     public IO<Unit> Save(string path, OutputDepth depth, Option<FileMetadata> metadata = default) => ((PixelStream)this).Save(path, depth, metadata);
 
-    public void CopyTo(Memory<Vector4> canvas, AlphaConvention alpha) => CopyCanvas(canvas, alpha);
+    public void CopyTo(Memory<Vector4> canvas, AlphaConvention alpha) => CopyRows(0, canvas[..(Extent.Width * Extent.Height)], alpha);
 
     public void CopyTo<TPixel>(Span<byte> bytes, int stride, AlphaConvention alpha) where TPixel : unmanaged, IPixel<TPixel> {
         long offset = (Extent.Height - 1L) * long.Abs(stride);
@@ -276,14 +313,52 @@ public sealed class PixelFrame {
     }
 
     public Fin<Unit> CopyTo(Memory<Vector4> canvas, AlphaConvention alpha, ColorEncoding encoding)
-        => Content.Encoding.ToFin(Fault.Of(ImagingReason.Missing, Content)).Map(stated => {
-            Encoding convert = new(stated, encoding, alpha == AlphaConvention.Associated);
-            return CopyCanvas(canvas, alpha, stated == encoding ? null : colors => colors.Into(colors, convert));
-        });
+        => Converting(alpha, encoding).Map(convert => CopyRows(0, canvas[..(Extent.Width * Extent.Height)], alpha, convert.ValueUnsafe()));
 
-    private Unit CopyCanvas(Memory<Vector4> canvas, AlphaConvention alpha, Action<Span<Vector4>>? convert = null)
-        => ignore(Parallel.For(0, Extent.Height, y => {
-            Span<Vector4> colors = Scanline(y, canvas.Slice(y * Extent.Width, Extent.Width).Span, alpha);
+    private Fin<Option<Action<Span<Vector4>>>> Converting(AlphaConvention alpha, Option<ColorEncoding> encoding)
+        => encoding.Match(
+            Some: target => Content.Encoding.ToFin(Fault.Of(ImagingReason.Missing, Content)).Map(stated => {
+                Encoding convert = new(stated, target, alpha == AlphaConvention.Associated);
+                return stated == target ? Option<Action<Span<Vector4>>>.None : Some<Action<Span<Vector4>>>(colors => colors.Into(colors, convert));
+            }),
+            None: static () => Option<Action<Span<Vector4>>>.None);
+
+    private bool Holds(AlphaConvention alpha, Option<ColorEncoding> encoding)
+        => Origin.IsEmpty && Size == Extent && Content switch {
+            PixelContent.Values => encoding.IsNone,
+            PixelContent.Colors colors => colors.Alpha == alpha && encoding.ForAll(stated => colors.Stated == Some(stated)),
+        };
+
+    [Description("Hands over whole rows from the top, many at a time, with the index of the first. What has to be converted is converted a few megabytes at a time")]
+    public Fin<Unit> Read(AlphaConvention alpha, Action<int, ReadOnlySpan<Vector4>> rows, Option<ColorEncoding> encoding = default) {
+        return Holds(alpha, encoding) ? fun(() => rows(0, _pixels))() : Converting(alpha, encoding).Map(convert => Banded(convert.ValueUnsafe()));
+
+        Unit Banded(Action<Span<Vector4>>? convert) {
+            int height = int.Clamp(BandPixels / Extent.Width, 1, Extent.Height);
+            using MemoryOwner<Vector4> band = MemoryOwner<Vector4>.Allocate(height * Extent.Width);
+            for (int top = 0; top < Extent.Height; top += height) {
+                Memory<Vector4> filled = band.Memory[..(int.Min(height, Extent.Height - top) * Extent.Width)];
+                ignore(CopyRows(top, filled, alpha, convert));
+                rows(top, filled.Span);
+            }
+
+            return unit;
+        }
+    }
+
+    public Fin<T> Read<T>(AlphaConvention alpha, Func<ReadOnlySpan<Vector4>, T> consume, Option<ColorEncoding> encoding = default)
+        => Holds(alpha, encoding)
+            ? consume(_pixels)
+            : Fault.Unless((long)Extent.Width * Extent.Height <= PixelExtent.MaximumPixels, ImagingReason.Oversize, (Extent.Width, Extent.Height)).Bind(_ => Copied(alpha, consume, encoding));
+
+    private Fin<T> Copied<T>(AlphaConvention alpha, Func<ReadOnlySpan<Vector4>, T> consume, Option<ColorEncoding> encoding) {
+        using MemoryOwner<Vector4> canvas = MemoryOwner<Vector4>.Allocate(Extent.Width * Extent.Height);
+        return Converting(alpha, encoding).Map(convert => CopyRows(0, canvas.Memory, alpha, convert.ValueUnsafe())).Map(_ => consume(canvas.Span));
+    }
+
+    private Unit CopyRows(int top, Memory<Vector4> rows, AlphaConvention alpha, Action<Span<Vector4>>? convert = null)
+        => ignore(Parallel.For(0, rows.Length / Extent.Width, y => {
+            Span<Vector4> colors = Scanline(top + y, rows.Slice(y * Extent.Width, Extent.Width).Span, alpha);
             convert?.Invoke(colors);
         }));
 

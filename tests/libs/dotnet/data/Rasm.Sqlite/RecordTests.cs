@@ -7,8 +7,6 @@ using Rasm.Storage.Tests.Contracts;
 using Rasm.Testing;
 using Xunit;
 
-[assembly: AssemblyFixture(typeof(Fixtures))]
-
 namespace Rasm.Sqlite.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------

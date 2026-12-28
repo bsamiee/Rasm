@@ -1,5 +1,8 @@
+using System.Text.Json.Nodes;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Blocks;
+using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.Traversals;
 using Rhino;
@@ -63,7 +66,8 @@ public sealed class DictionaryCodecTests(Fixtures fixtures) {
             from id in IO.lift(() => Placed(doc))
             let wall = new ObjectTarget.Ids([id])
             from painted in s_bricks.Save(doc, wall, s_painted)
-            from copies in ObjectEdits.Duplicate(doc, wall)
+            from copies in ObjectEdits.Each(doc, wall, found => Some(IO.lift(() =>
+                Conversions.Present(doc.Objects.Duplicate(found)).ToFin(Fault.Of(RhinoReason.Declined, found.Id)))))
             let copy = new ObjectTarget.Ids(copies)
             from changed in s_bricks.Edit(doc, copy, static held => held.Map(static brick => brick with { Identity = "W-18" }))
             from kept in s_bricks.Read(doc, wall)
@@ -141,6 +145,43 @@ public sealed class DictionaryCodecTests(Fixtures fixtures) {
         Assert.Equal(3, rows.Count);
     }
 
+    [Fact]
+    public async Task PiecesOfAnEditedBlockKeepTheirStrokesAndStandWithThemAfterExploding() {
+        using Point mark = new(Point3d.Origin);
+        Transform outer = Transform.Scale(Plane.WorldXY, 2, 4, 8) * Transform.Translation(7, 11, 13);
+        Seq<(Seq<Guid> Path, Fin<Brick> Value)> pieces = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            (from attributes in use(static () => new ObjectAttributes())
+             from painted in s_bricks.Save<ObjectAttributes>(s_painted).Run(attributes)
+             from definition in Definitions.Add(doc, new DefinitionMetadata("Brick"), Point3d.Origin, [new GeometryPair(mark, Some(attributes))])
+             from renamed in Definitions.EditMembers(doc, definition, static _ => [
+                 Step.Set<ObjectAttributes, string>(static held => held.Name, static (held, name) => held.Name = name, "Repaired"),
+             ])
+             from placed in Instances.Place(doc, definition, [outer])
+             from exploded in Instances.Explode(doc, new ObjectTarget.Ids(placed))
+             from read in s_bricks.Read(doc, new ObjectTarget.Ids(exploded))
+             select read).Bracket()));
+
+        Follows(s_painted, outer, Assert.Single(pieces).Value);
+    }
+
+    [Fact]
+    public async Task ExplodingGivesEachPieceWhatTheInstanceKeptForItInTheSameUndoStep() {
+        using Point mark = new(Point3d.Origin);
+        (Seq<int> given, int steps) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from definition in Definitions.Add(doc, new DefinitionMetadata("Brick"), Point3d.Origin, [new GeometryPair(mark, None)])
+            from placed in Instances.Place(doc, definition, [Transform.Identity, Transform.Translation(7, 11, 13)])
+            from first in s_count.Save(doc, new ObjectTarget.Ids([placed[0]]), 18)
+            from second in s_count.Save(doc, new ObjectTarget.Ids([placed[1]]), 37)
+            let before = doc.GetUndoRecords().Length
+            from exploded in Instances.Explode(doc, new ObjectTarget.Ids(placed), attributes: static piece =>
+                s_count.Read(piece.Owner).Map(static kept => kept.ToSeq().Map(static value => s_count.Save<ObjectAttributes>(value)).Strict()))
+            from read in s_count.Read(doc, new ObjectTarget.Ids(exploded))
+            select (read.Map(static row => row.Value.ThrowIfFail()).Strict(), doc.GetUndoRecords().Length - before)));
+
+        Assert.Equal([18, 37], given);
+        Assert.Equal(1, steps);
+    }
+
     // --- [OWNERSHIP]
 
     [Fact]
@@ -157,6 +198,17 @@ public sealed class DictionaryCodecTests(Fixtures fixtures) {
                  Assert.Equal(count, owner.UserData.Count);
              }))
              select unit).Bracket()));
+
+    [Fact]
+    public void AnOlderRecordIsBroughtForwardFromTheVersionThatWroteIt() {
+        using Point geometry = new(Point3d.Origin);
+        ArchivableDictionary past = new() { Version = 2, Name = "Survey" };
+        Assert.True(past.Set("Json", "3"u8.ToArray()) && geometry.UserDictionary.Set("Survey", past));
+        DictionaryCodec<int> current = DictionaryCodec.Json<int>("Survey", 4,
+            static _ => Fault.Of(RhinoReason.Unreadable, 1), static node => JsonValue.Create(node.GetValue<int>() + 4), static node => JsonValue.Create(node.GetValue<int>() * 10));
+
+        Assert.Equal(Some(70), current.Read(geometry).ThrowIfFail());
+    }
 
     [Theory]
     [InlineData(true)]

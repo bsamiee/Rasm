@@ -7,6 +7,7 @@
 #include "rhino/errors.h"
 #include "rhino/geometry.h"
 #include "rhino/identities.h"
+#include "rhino/sdk.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -16,76 +17,17 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct rhino_override {
-    rhino_uuid object_id;
-    rhino_uuid viewport;
-    rhino_uuid mode;
-} rhino_override;
+typedef enum rhino_captive_change : uint32_t { rhino_captive_change_capture, rhino_captive_change_release, rhino_captive_change_show_grips } rhino_captive_change;
 
-typedef struct rhino_display_mode_entry {
-    rhino_uuid viewport;
-    rhino_uuid mode;
-} rhino_display_mode_entry;
-
-typedef enum rhino_decal_edit_kind : uint32_t {
-    rhino_decal_edit_kind_update,
-    rhino_decal_edit_kind_transform,
-    rhino_decal_edit_kind_show,
-    rhino_decal_edit_kind_order,
-    rhino_decal_edit_kind_cull
-} rhino_decal_edit_kind;
-
-typedef union rhino_decal_edit_data {
-    const void* _Nullable decal;
-    rhino_xform transform;
-    bool visible;
-    int32_t position;
-} rhino_decal_edit_data;
-
-typedef struct rhino_decal_edit {
-    rhino_decal_edit_kind kind;
-    uint32_t crc;
-    rhino_decal_edit_data data;
-} rhino_decal_edit;
-
-typedef enum rhino_captive_change_kind : uint32_t { rhino_captive_change_kind_capture, rhino_captive_change_kind_release, rhino_captive_change_kind_show_grips } rhino_captive_change_kind;
-
-typedef struct rhino_captive_change {
-    rhino_object control;
-    rhino_captive_change_kind kind;
-    const rhino_uuid* _Nullable captives;
-    size_t count;
-} rhino_captive_change;
-
-typedef struct rhino_captive_link {
+typedef struct rhino_captive {
     rhino_uuid id;
     bool live;
     uint8_t reserved[3];
-} rhino_captive_link;
+} rhino_captive;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [ATTRIBUTES]
-
-[[gnu::nothrow]] rhino_status rhino_object_attributes_crc(uint32_t document, uint32_t serial, uint32_t seed, uint32_t* crc);
-
-[[gnu::nothrow]] rhino_status rhino_overrides_read(uint32_t document, const rhino_uuid* _Nullable ids, size_t count, rhino_rows overrides);
-
-[[gnu::nothrow]] rhino_status rhino_default_override_remove(rhino_archive staged, rhino_rows edited);
-
-[[gnu::nothrow]] rhino_status rhino_attributes_decal_edit(void* attributes, const rhino_decal_edit* edit, uint32_t* crc);
-
-[[gnu::nothrow]] rhino_status rhino_attributes_display_modes_read(const void* attributes, rhino_rows entries);
-
-[[gnu::nothrow]] rhino_status rhino_attributes_display_mode_set(void* attributes, rhino_uuid viewport, rhino_uuid mode, bool remove_default);
-
-[[gnu::nothrow]] rhino_status rhino_attributes_apply_parental_control(void* attributes, const void* parent_attributes, const void* parent_layer, uint32_t control_limits);
-
-[[gnu::nothrow]] rhino_status rhino_attributes_markup_id_set(void* attributes, rhino_uuid markup_id);
-
 // --- [DISPLAY]
-
-[[gnu::nothrow]] rhino_status rhino_page_view_groups_sort(uint32_t document, const int32_t* _Nullable indices, size_t count);
 
 [[gnu::nothrow]] rhino_status rhino_object_per_viewport_visible(uint32_t document, uint32_t serial, rhino_uuid viewport, bool* visible);
 
@@ -95,17 +37,15 @@ typedef struct rhino_captive_link {
 
 // --- [TABLE]
 
-[[gnu::nothrow]] rhino_status rhino_object_replace_keep_grips(uint32_t document, rhino_uuid id, const void* geometry, bool ignore_modes, bool keep_grips);
+[[gnu::nothrow]] rhino_status rhino_object_replace(rhino_object object, const ON_Geometry* geometry, bool ignore_modes, bool keep_grips);
 
 // --- [CAGES]
 
-[[gnu::nothrow]] rhino_status rhino_control_set(rhino_object object, const void* control, const void* _Nullable attributes, rhino_uuid* id);
+[[gnu::nothrow]] rhino_status rhino_cage_object_set(rhino_object object, const ON_Geometry* cage, const ON_3dmObjectAttributes* _Nullable attributes, rhino_uuid* id);
 
 [[gnu::nothrow]] rhino_status rhino_captives_read(rhino_object object, rhino_uuid* control, rhino_rows captives);
 
-[[gnu::nothrow]] rhino_status rhino_captive_links_read(rhino_object object, rhino_uuid* control, rhino_rows links);
-
-[[gnu::nothrow]] rhino_status rhino_captive_change_apply(const rhino_captive_change* change, rhino_rows changed);
+[[gnu::nothrow]] rhino_status rhino_captives_change(rhino_object control, rhino_captive_change change, const rhino_uuid* _Nullable captives, size_t count, rhino_rows changed);
 
 #pragma clang assume_nonnull end
 

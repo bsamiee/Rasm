@@ -24,9 +24,9 @@ public sealed class Submission : IDisposable {
     public IO<Unit> Completed
         => IO.liftAsync(environment => CommandStream.SubmitAsync(_command, environment.Token)).Bind(static outcome => IO.lift(outcome));
 
-    [Description("Values measured in the frame, once it has ended. Commands a renderer did not record measure none")]
-    public IO<HashMap<Picture.Measured, MeasuredValue>> Readings
-        => Completed.Bind(_ => IO.lift(() => _command is CommandStream stream ? stream.Measured() : HashMap<Picture.Measured, MeasuredValue>()));
+    [Description("The value of a reading the frame was encoded with, once it has ended. Commands a renderer did not record measure none")]
+    public IO<T> Measured<T>(Reading<T> reading)
+        => Completed.Bind(_ => IO.lift(() => _command is CommandStream stream ? stream.Measured(reading) : reading.From(static _ => None)));
 
     [Description("Time from the first command starting on the GPU to the last one ending")]
     public IO<NodaTime.Duration> Took

@@ -1,10 +1,9 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
-using System.Runtime.InteropServices;
 using Darkroom.Queue.Runs;
 using Rasm.Editing;
-using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
+using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Views;
@@ -14,7 +13,6 @@ namespace Darkroom;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Guid("6ee5c6bf-6d11-4e52-83e0-5f1b0d840ed5")]
 internal sealed record PlugInSettings : IDomains<PlugInSettings> {
     public static Seq<DomainRule<PlugInSettings>> Domains { get; } = [DomainRule.Of(static (PlugInSettings settings) => settings.Looks,
         static _ => new FileRules(FileChoice.Folder))];
@@ -24,16 +22,12 @@ internal sealed record PlugInSettings : IDomains<PlugInSettings> {
     [DisplayName("Denoise completed renders")] public bool DenoiseCompleted { get; init; } = true;
     [DisplayName("Studio looks folder")] public Option<FolderPath> Looks { get; init; }
 
-    private static IO<Preference<PlugInSettings>> Opened
-        => IO.lift(static () => Preference.Current(new Key.Named(nameof(PlugInSettings)), new PlugInSettings()));
+    public static Preference<PlugInSettings> Stored { get; } = Preference.Current(new PlugInSettings());
 
-    public static Preference<PlugInSettings> Stored { get; } =
-        Preference.Of(Opened.Bind(static preference => preference.Read), static settings => Opened.Bind(preference => preference.Write(settings)));
+    internal static StateReading<Seq<PresetLocation>> Locations { get; } = new(
+        Stored.Read.Map(static settings => Seq<PresetLocation>(RenderSettingsSource.Stored, new PresetLocation.User())
+            + settings.Looks.Map<PresetLocation>(static folder => new PresetLocation.Shared(folder)).ToSeq()),
+        Stored.State.Changed);
 
-    public static HostView.Page Page { get; } = new() {
-        Identity = typeof(PlugInSettings),
-        Presentation = new(nameof(Darkroom)),
-        Kind = PageDialog.Options,
-        Children = [Group.Derived<PlugInSettings>().In(DarkroomPlugIn.Clock, static _ => Stored.State)],
-    };
+    public static HostView.Page Page { get; } = HostedGroups.Page(Stored, nameof(Darkroom), DarkroomPlugIn.Clock);
 }

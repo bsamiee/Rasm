@@ -104,7 +104,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
 
     [Fact]
     public void NamingALancetForbidsADropRiseThatTheFreeCrownCanReach() {
-        PlacementSession stage = ArchPlacement.Type.Written(PlacementSession.First(ArchFamily.Gothic), ArchType.Lancet).ThrowIfFail() with {
+        PlacementSession stage = ArchPlacement.Type.Written(PlacementSession.First(ArchType.Drop), ArchType.Lancet).ThrowIfFail() with {
             Plane = ArchPlane.CPlane,
             Site = new PlacementSite.Springing(new ArchGround(Point3d.Origin,
                 new ViewFrame(new ViewportTarget.Active(), Plane.WorldXY) { Direction = -Vector3d.ZAxis }, None)),
@@ -142,7 +142,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
         Assert.Equal(6.25, section.Outer(1d, section.Raised(2)).Imaginary * keyed.Span, 1e-9);
         ArchState removed = ArchParameters.Keystone.Written(keyed, value: false).ThrowIfFail();
         Assert.False(removed.Stone.Keystone);
-        ArchState even = ArchParameters.Count.Written(removed, 4).ThrowIfFail();
+        ArchState even = ArchParameters.StoneCount.Written(removed, 4).ThrowIfFail();
         Assert.Equal(plain.Arch, even.Arch);
     }
 
@@ -151,10 +151,10 @@ public sealed class InterfaceTests(Fixtures fixtures) {
         ArchState state = new(new Arch(ArchShape.First(ArchType.Flat), Springings.Span) {
             Ring = new ArchRing(1d, 2d) { Count = 5, Joint = 0.5, Keystone = true, KeyWidth = 2d },
         }, [], 1d);
-        Expect.FailedReason(ArchParameters.Count.Written(state, 8), MasonryReason.StonesThin);
-        Expect.FailedReason(ArchParameters.Count.Written(state, 1), MasonryReason.KeystoneAlone);
+        Expect.FailedReason(ArchParameters.StoneCount.Written(state, 8), MasonryReason.StonesThin);
+        Expect.FailedReason(ArchParameters.StoneCount.Written(state, 1), MasonryReason.KeystoneAlone);
         RingSection section = state.Arch.Section.ToFin().ThrowIfFail();
-        Scale scale = Assert.IsType<Domain<int>.Measured>(ArchParameters.Count.Domain(state)).Scale;
+        Scale scale = Assert.IsType<Domain<int>.Measured>(ArchParameters.StoneCount.Domain(state)).Scale;
         Seq<(int Index, Rail Rail, Line Bed)> guides = ArchGuides.JointGuides(state.Arch, section, scale);
         Assert.Equal(2, guides.Count);
         Assert.All(guides, guide => RhinoHost.PointsClose(guide.Bed.PointAt(0.5), guide.Rail.At(section.Ring.Count).ThrowIfFail().Origin, 1e-8));
@@ -181,7 +181,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
         ArchState automatic = new(arch, [], 1d);
         Arch wider = ArchParameters.Foot.Written(automatic, 1.5).ThrowIfFail().Arch;
         RhinoHost.PointsClose(new(8d, 0d, 0d), wider.Stood[1].Span.Start, 1e-9);
-        ArchState fixedPier = new(arch with { Row = new Arcade(2) { Pier = Some(2d) } }, [], 1d);
+        ArchState fixedPier = new(arch with { Row = new Arcade(2) { Piers = [2d] } }, [], 1d);
         Expect.FailedReason(ArchParameters.Foot.Written(fixedPier, 1.5), ArchReason.RingsOverlap);
     }
 

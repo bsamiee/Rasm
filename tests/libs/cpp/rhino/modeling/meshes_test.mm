@@ -30,13 +30,13 @@ struct Taken_meshes {
     std::vector<std::vector<int>> sources{};
     unsigned deliveries{};
 
-    auto receiver() [[clang::lifetimebound]] -> rhino_owned_rows {
-        return {.context = this, .receive = [](void* context, const void* rows, std::size_t count, const void* batch, rhino_take_row take) static {
+    auto receiver() [[clang::lifetimebound]] -> rhino_rows {
+        return {.context = this, .receive = [](void* context, const void* rows, std::size_t count, ON_Geometry** geometry) static {
                     auto& taken = *static_cast<Taken_meshes*>(context);
                     ++taken.deliveries;
                     std::ranges::for_each(std::views::indices(count), [&](std::size_t index) {
                         const auto& row = static_cast<const rhino_mesh_boolean_result*>(rows)[index];
-                        taken.pieces.emplace_back(static_cast<ON_Mesh*>(static_cast<ON_Geometry*>(take(batch, index))));
+                        taken.pieces.emplace_back(static_cast<ON_Mesh*>(std::exchange(geometry[index], nullptr)));
                         taken.sources.emplace_back(std::from_range, std::views::counted(row.sources, static_cast<std::ptrdiff_t>(row.source_count)));
                     });
                     return rhino_status_done;
@@ -118,13 +118,12 @@ TEST_CASE("A mesh boolean of two overlapping boxes counts their overlap volume o
 
 TEST_CASE("Cancelling the boolean of one pair of bricks hands over nothing and leaves the pairs on other threads whole", "[modeling][mesh]") {
     const auto [lower, upper] = overlapping_boxes();
-    constexpr rhino_cancellation stopped{.context = nullptr, .requested = [](void*) static noexcept { return true; }};
-    constexpr std::size_t cancelled = 2U;
+    constexpr std::size_t stopped = 2U;
     std::array<Boolean_answer, 6> answers;
     {
         const auto workers = answers | std::views::enumerate | std::views::transform([&](auto entry) {
             auto& [index, answer] = entry;
-            return std::jthread{[&, &out = answer, cancellation = std::cmp_equal(index, cancelled) ? stopped : rhino_cancellation{}] {
+            return std::jthread{[&, &out = answer, cancellation = std::cmp_equal(index, stopped) ? test::cancelled : rhino_cancellation{}] {
                 out = combine(lower, upper, rhino_mesh_boolean_kind_difference, cancellation);
             }};
         }) | std::ranges::to<std::vector>();
@@ -132,7 +131,7 @@ TEST_CASE("Cancelling the boolean of one pair of bricks hands over nothing and l
     const auto alone = volume_of(combine(lower, upper, rhino_mesh_boolean_kind_difference).meshes);
     std::ranges::for_each(answers | std::views::enumerate, [&](const auto& entry) {
         const auto& [index, answer] = entry;
-        const bool stops = std::cmp_equal(index, cancelled);
+        const bool stops = std::cmp_equal(index, stopped);
         CAPTURE(index);
         CHECK(answer.status == (stops ? rhino_status_declined : rhino_status_done));
         CHECK(answer.meshes.pieces.empty() == stops);
@@ -211,12 +210,11 @@ TEST_CASE("The closest pair is the perpendicular foot inside the other triangle 
 TEST_CASE("A cancelled tree build leaves no cached search state", "[modeling][mesh]") {
     const auto mesh = test::unwelded_mesh(std::array{ON_3dPoint::Origin, ON_3dPoint{4.0, 0.0, 0.0}, ON_3dPoint{0.0, 5.0, 0.0}});
     REQUIRE(mesh.MeshTree(false) == nullptr);
-    const rhino_cancellation cancelled{.context = nullptr, .requested = [](void*) static noexcept { return true; }};
-    CHECK(rhino_search_tree_build(&mesh, cancelled) == rhino_status_declined);
+    CHECK(rhino_search_tree_build(&mesh, test::cancelled) == rhino_status_declined);
     CHECK(mesh.MeshTree(false) == nullptr);
     REQUIRE(rhino_search_tree_build(&mesh, {}) == rhino_status_done);
     const auto* tree = mesh.MeshTree(false);
     REQUIRE(tree != nullptr);
-    CHECK(rhino_search_tree_build(&mesh, cancelled) == rhino_status_declined);
+    CHECK(rhino_search_tree_build(&mesh, test::cancelled) == rhino_status_declined);
     CHECK(mesh.MeshTree(false) == tree);
 }

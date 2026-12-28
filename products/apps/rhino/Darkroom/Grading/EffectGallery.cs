@@ -31,18 +31,10 @@ internal static class EffectGallery {
         },
     ];
 
-    public static Fin<(EffectEdit.Insert Edit, EffectChain Stack)> Tried(EffectChain stack, EffectKind kind) => Trial(stack, kind.First);
-
-    private static Fin<(EffectEdit.Insert Edit, EffectChain Stack)> Trial(EffectChain stack, Effect effect)
-        => stack.TryInsert(effect, Enumerable.InfiniteSequence(0, 1)
-            .Select(at => ContentKeys.Of(nameof(EffectEdit.Insert), hash => hash.Text(effect.Kind.Key).Integer(at)).Id));
-
     internal static Seq<EffectKind> Available(EffectChain stack)
         => stack.Effects.Exists(static effect => effect is Effect<ImageFormation>)
             ? EffectCatalog.Standard.Kinds.Filter(static kind => kind is not EffectKind<ImageFormation>)
             : EffectCatalog.Standard.Kinds;
-
-    public static Fin<EffectChain> Inserted(EffectChain stack, EffectKind kind) => Tried(stack, kind).Map(static trial => trial.Stack);
 
     private static (Seq<Looks.Look.Stack> Looks, Seq<Looks.Look.Single> Presets, Seq<(EffectFamily Family, Seq<EffectKind> Members)> Families)
         Searched(Workspace workspace, string text, CultureInfo culture) {
@@ -81,7 +73,7 @@ internal static class EffectGallery {
     private static IO<Unit> Add(Workspace workspace, Effect effect)
         => Commits.Commit(workspace.Document, Wording.Write(LocalText.Culture, "Undo.Effect.Added", ("name", effect.Kind.Name)),
                from stack in EffectList.State<GradeEffect, EffectChain>(workspace.Document)
-               from trial in IO.lift(Trial(stack, effect))
+               from trial in IO.lift(stack.TryInsert(effect))
                from saved in StackEffect.Write<GradeEffect>(workspace.Document, trial.Stack)
                select trial.Edit.Effect.Id, echo: true).Bind(added => Workspace.Write(workspace.Document, view => view with { Open = view.Open.Add(added) }));
 
@@ -143,11 +135,11 @@ internal static class EffectGallery {
                 Note = missing || summary,
             }.Styled(picture: state.Picture.Frame.Filter(_ => missing.IsNone).Map<ItemPicture>(frame =>
                 new ItemPicture.Live((frame, state.Picture.Revision, state.Stack, item, state.View.Spot), size =>
-                    RenderPicture.GalleryTile(PictureCache.Of(state.Document), state, Trial(state.Stack, effect), size))));
+                    RenderPicture.GalleryTile(PictureCache.Of(state.Document), state, state.Stack.TryInsert(effect), size))));
         }
 
         static Option<PicturePreview> TrialPreview(Workspace state, Effect effect)
             => Some(effect).Filter(held => state.Picture.Frame.IsSome && EffectRows.MissingGuides(state, held).IsEmpty)
-                .Bind(held => Trial(state.Stack, held).ToOption()).Map<PicturePreview>(static trial => new PicturePreview.Chain(trial.Stack));
+                .Bind(held => state.Stack.TryInsert(held).ToOption()).Map<PicturePreview>(static trial => new PicturePreview.Chain(trial.Stack));
     }
 }

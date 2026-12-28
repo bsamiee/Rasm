@@ -8,10 +8,10 @@ namespace Rasm.RhinoCommon.Documents.Editing;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class AttributeContent {
-    internal static bool SameManaged(ObjectAttributes left, ObjectAttributes right)
+    internal static bool Same(ObjectAttributes left, ObjectAttributes right)
         => string.Equals(left.ToJSON(options: null), right.ToJSON(options: null), StringComparison.Ordinal);
 
-    internal static UInt128 HashManaged(ObjectAttributes attributes)
+    internal static UInt128 Hash(ObjectAttributes attributes)
         => ContentKeys.Of(nameof(ObjectAttributes), hash => {
             using Linetype? customLinetype = attributes.GetCustomLinetype();
             using SectionStyle? customSection = attributes.GetCustomSectionStyle();

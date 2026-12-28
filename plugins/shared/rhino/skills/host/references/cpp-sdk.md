@@ -139,6 +139,9 @@ Rhino states where plug-in code changes a document:
 - Rhino calls user interface objects and widgets on its main thread
 - Rhino for Mac writes a saved document on a background queue while its main thread waits, and asks plug-ins for their document data there
 - Watchers registered for headless documents or a headless application can run on another thread
+- Rhino walks its watchers without a lock. Registering is safe inside an event, and unregistering frees an entry another thread can be reading
+- Keep an event watcher registered and allocated for the life of the process, and switch it with `Enable`
+- RhinoCommon's object and attribute event arguments keep raw pointers. Take the serial number while the event is raised
 - Renderers call `IRhRdkRenderSession` from their own thread, except `SdkRender()`, whose stack object an asynchronous render outlives
 
 ## [07]-[INTEROP]

@@ -31,13 +31,15 @@ public abstract record Property<TState>(Key Key, string Name) where TState : not
 
     public abstract Option<Fin<TState>> Changed(TState state, Func<double, double> change);
 
+    public abstract Option<Func<TState, Fin<TState>>> Reset { get; }
+
     public abstract TResult Open<TResult>(IShapeReader<TResult> reader);
 
     public abstract Property<TOuter> Under<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write) where TOuter : notnull;
 
     public abstract Property<TOuter> Under<TOuter>(Property<TOuter, TState> owner) where TOuter : notnull;
 
-    public abstract Seq<Difference<TState>> Differences(TState from, TState to);
+    public abstract Seq<Difference<TState>> Differences(TState start, TState end);
 }
 
 public sealed record Property<TState, T> : Property<TState> where TState : notnull where T : notnull {
@@ -126,10 +128,13 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
                 None: () => write(target, at));
         });
 
+    public override Option<Func<TState, Fin<TState>>> Reset
+        => Write.Bind(_ => Default).Map<Func<TState, Fin<TState>>>(rest => state => rest(state).Match(Some: value => Written(state, value), None: () => state));
+
     public override string Said(TState state, QuantityFormat format)
         => Read(state).Map(value => {
             Domain<T> domain = Domain(state);
-            return format.Culture.TextInfo.Listed([$"{Name} {domain.Written(format, value)}",
+            return format.Listed([$"{Name} {domain.Written(format, value)}",
                 .. domain.LandmarkAt(value).Map(static mark => mark.Name).Filter(static name => name.Length > 0).ToSeq()]);
         }).IfNone(Name);
 
@@ -198,20 +203,20 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
 
     public override TResult Open<TResult>(IShapeReader<TResult> reader) => reader.Read<T>();
 
-    public override Seq<Difference<TState>> Differences(TState from, TState to)
-        => (from start in Write.Bind(_ => Read(from))
-            from end in Read(to)
-            where !EqDefault<T>.Equals(start, end)
+    public override Seq<Difference<TState>> Differences(TState start, TState end)
+        => (from first in Write.Bind(_ => Read(start))
+            from last in Read(end)
+            where !EqDefault<T>.Equals(first, last)
             let parts = (Shape switch {
                 StateShape.Maybe { Inner: var inner } => inner.Read(new Inside()),
-                StateShape.Record or StateShape.Cases when start.GetType() == end.GetType() => Property.Derived(start),
+                StateShape.Record or StateShape.Cases when first.GetType() == last.GetType() => Property.Derived(first),
                 StateShape.Record or StateShape.Cases or StateShape.Value or StateShape.Choice or StateShape.Sequence or StateShape.Mapping => [],
-            }).Bind(part => part.Under(this).Differences(from, to)).Strict()
-            let items = (Shape is StateShape.Sequence { Set: false, Element: var element } ? element.Read(new Items(start, end)) : [])
-                .Bind(item => item.Differences(start, end)).Strict()
+            }).Bind(part => part.Under(this).Differences(start, end)).Strict()
+            let items = (Shape is StateShape.Sequence { Set: false, Element: var element } ? element.Read(new Items(first, last)) : [])
+                .Bind(item => item.Differences(first, last)).Strict()
             select parts.IsEmpty
-                ? Seq<Difference<TState>>(new ValueDifference<TState, T>(this, from, to,
-                    new Travel<T>(start, end, Measure(to), items.ForAll(static item => item.Divides) ? items : [])))
+                ? Seq<Difference<TState>>(new ValueDifference<TState, T>(this, start, end,
+                    new Travel<T>(first, last, Measure(end), items.ForAll(static item => item.Divides) ? items : [])))
                 : parts).IfNone([]);
 }
 
@@ -226,7 +231,7 @@ public static class Property {
         internal Seq<string> Section { get; init; }
         internal Option<string> Help { get; init; }
         internal Option<TOwner> Default { get; init; }
-        internal Option<(double Low, double High)> Range { get; init; }
+        internal Option<StateMember> Measuring { get; init; }
 
         internal Property<TState> Property
             => Rest.Head.Match(
@@ -235,15 +240,14 @@ public static class Property {
                     .IfNone(() => Fault.Of(EditingReason.Missing, (Shape.Type, next)).Throw<Property<TState>>()),
                 None: () => {
                     Lazy<Domain<TOwner>> fallback = new(() => Shape switch {
-                        StateShape.Value { Notation: var quantity }
-                            => (quantity.Map(static held => s_presets.Find(preset => preset.Notation == held).IfNone(() => new Scale(held))) || Range.Map(static _ => Scale.Free))
-                                .Map(scale => Range.Map(ends => scale.Within(ends.Low, ends.High)).IfNone(scale))
-                                .Map<Domain<TOwner>>(static scale => new Domain<TOwner>.Measured(scale))
-                                .IfNone(static () => new Domain<TOwner>.Any()),
+                        StateShape.Value { Notation: var quantity } => Measured(Measuring.Match(Some: member => member.Measured(quantity), None: () => quantity.Map(Scale.Of))),
                         StateShape.Choice { Items: var items } => new Domain<TOwner>.Offered(toSeq(items.Map(static item => item.Item).OfType<TOwner>())),
                         StateShape.Cases { Instances: var instances } => new Domain<TOwner>.Offered(toSeq(instances.OfType<TOwner>())),
-                        StateShape.Record or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => new Domain<TOwner>.Any(),
+                        StateShape.Maybe { Inner: StateShape.Value { Notation: var quantity } } => Measured(Measuring.Bind(member => member.Measured(quantity))),
+                        StateShape.Record or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => Measured(Measuring.Bind(static member => member.Measured(None))),
                     });
+                    static Domain<TOwner> Measured(Option<Scale> scale)
+                        => scale.Map<Domain<TOwner>>(static held => new Domain<TOwner>.Measured(held)).IfNone(static () => new Domain<TOwner>.Any());
                     return new Property<TState, TOwner>(Key, Name.IfNone(() => StateShape.Worded(typeof(TState).Name)), Read) {
                         Section = Section,
                         Help = Help,
@@ -275,7 +279,7 @@ public static class Property {
                 Section = Name.Filter(_ => led.IsNone).Map(name => Section.Add(name)).IfNone(Section),
                 Help = led.Bind(static from => from.Help) || member.Help,
                 Default = Default.Bind(member.Get) || member.Default,
-                Range = led.Bind(static from => from.Range) || member.Range,
+                Measuring = led.Bind(static from => from.Measuring) || Some<StateMember>(member).Filter(static held => held.Measures) || Measuring,
             }.Property;
         }
     }
@@ -289,7 +293,16 @@ public static class Property {
                 static (_, value) => value is TState held ? held : Fault.Of(EditingReason.Unfit, typeof(TState)))).Strict();
     }
 
-    private static readonly Seq<Scale> s_presets = [Scale.Free, Scale.Count, Scale.Percent, Scale.Length, Scale.Angle];
+    // --- [OPTIONS]
+
+    extension<TState, T>(Property<TState, Option<T>> property) where TState : notnull where T : notnull {
+        public Property<TState, T> Inside() {
+            Property<TState, T> inside = Of<T, T>([]).Under<Option<T>>(static held => held, static (_, inner) => Some(inner)).Under(property);
+            return inside with {
+                Domain = state => property.Domain(state) is Domain<Option<T>>.Offered { Items: var items } ? new Domain<T>.Offered(items.Somes()) : inside.Domain(state),
+            };
+        }
+    }
 
     // --- [MEMBERS]
 

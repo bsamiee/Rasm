@@ -1,43 +1,68 @@
 using System.Text.Json;
+using Rasm.Imaging.Patterns;
 
 namespace Rasm.Imaging.Pixels;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[SmartEnum<string>]
+[ValueObject<string>]
+[ValidationError<Fault<ImagingReason>>]
+[KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
+[KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
 public sealed partial class PlaneRole {
-    public static readonly PlaneRole Beauty = new(nameof(Beauty), ["rgba", "color", "combined"], isColor: true);
-    public static readonly PlaneRole Raw = new(nameof(Raw), [], isColor: true);
-    public static readonly PlaneRole Depth = new(nameof(Depth), ["z", "distance", "zdepth"]);
-    public static readonly PlaneRole InverseDepth = new(nameof(InverseDepth), []);
-    public static readonly PlaneRole Normal = new(nameof(Normal), ["normals", "n", "normalxyz", "nworld", "ncamera"]);
-    public static readonly PlaneRole Albedo = new(nameof(Albedo), [], isColor: true);
-    public static readonly PlaneRole DiffuseAlbedo = new(nameof(DiffuseAlbedo), ["diffuse", "diffcol"], isColor: true);
-    public static readonly PlaneRole SpecularAlbedo = new(nameof(SpecularAlbedo), ["specular"], isColor: true);
-    public static readonly PlaneRole Roughness = new(nameof(Roughness), []);
-    public static readonly PlaneRole Motion = new(nameof(Motion), ["velocity", "mv", "vector"]);
-    public static readonly PlaneRole Position = new(nameof(Position), ["p", "world-position", "world_position", "pworld", "pcamera"]);
-    public static readonly PlaneRole ObjectId = new(nameof(ObjectId), ["indexob"]);
-    public static readonly PlaneRole MaterialId = new(nameof(MaterialId), ["indexma"]);
-    public static readonly PlaneRole Alpha = new(nameof(Alpha), ["a"]);
-    public static readonly PlaneRole Mask = new(nameof(Mask), ["matte"]);
-    public static readonly PlaneRole Reactive = new(nameof(Reactive), []);
-    public static readonly PlaneRole Exposure = new(nameof(Exposure), []);
-    public static readonly PlaneRole SpecularHitDistance = new(nameof(SpecularHitDistance), []);
-    public static readonly PlaneRole TransparencyOverlay = new(nameof(TransparencyOverlay), [], isColor: true);
-    public static readonly PlaneRole GainMap = new(nameof(GainMap), []);
+    public static readonly PlaneRole Beauty = Create(nameof(Beauty));
+    public static readonly PlaneRole Raw = Create(nameof(Raw));
+    public static readonly PlaneRole Depth = Create(nameof(Depth));
+    public static readonly PlaneRole InverseDepth = Create(nameof(InverseDepth));
+    public static readonly PlaneRole Normal = Create(nameof(Normal));
+    public static readonly PlaneRole Albedo = Create(nameof(Albedo));
+    public static readonly PlaneRole DiffuseAlbedo = Create(nameof(DiffuseAlbedo));
+    public static readonly PlaneRole SpecularAlbedo = Create(nameof(SpecularAlbedo));
+    public static readonly PlaneRole Roughness = Create(nameof(Roughness));
+    public static readonly PlaneRole Motion = Create(nameof(Motion));
+    public static readonly PlaneRole Position = Create(nameof(Position));
+    public static readonly PlaneRole ObjectId = Create(nameof(ObjectId));
+    public static readonly PlaneRole MaterialId = Create(nameof(MaterialId));
+    public static readonly PlaneRole Alpha = Create(nameof(Alpha));
+    public static readonly PlaneRole Mask = Create(nameof(Mask));
+    public static readonly PlaneRole Reactive = Create(nameof(Reactive));
+    public static readonly PlaneRole Exposure = Create(nameof(Exposure));
+    public static readonly PlaneRole SpecularHitDistance = Create(nameof(SpecularHitDistance));
+    public static readonly PlaneRole DenoiseStrength = Create(nameof(DenoiseStrength));
+    public static readonly PlaneRole TransparencyOverlay = Create(nameof(TransparencyOverlay));
+    public static readonly PlaneRole GainMap = Create(nameof(GainMap));
 
-    private static readonly Lazy<FrozenDictionary<string, PlaneRole>> s_names = new(static () => Items
-        .SelectMany(static role => (role._aliases + Seq(role.Key, role.Key.Replace('-', '_'), role.Key.Replace("-", "", StringComparison.Ordinal))).Distinct()
-            .Map(name => (Name: name, Role: role)))
-        .ToFrozenDictionary(static row => row.Name, static row => row.Role, StringComparer.OrdinalIgnoreCase));
+    private static readonly Seq<(PlaneRole Role, Seq<string> Aliases)> s_colors = [
+        (Beauty, ["rgba", "color", "combined"]), (Raw, []), (Albedo, []), (DiffuseAlbedo, ["diffuse", "diffcol"]), (SpecularAlbedo, ["specular"]), (TransparencyOverlay, []),
+    ];
 
-    public bool IsColor { get; }
+    private static readonly Seq<(PlaneRole Role, Seq<string> Aliases)> s_values = [
+        (Depth, ["z", "distance", "zdepth"]), (InverseDepth, []), (Normal, ["normals", "n", "normalxyz", "nworld", "ncamera"]), (Roughness, []),
+        (Motion, ["velocity", "mv", "vector"]), (Position, ["p", "worldposition", "pworld", "pcamera"]), (ObjectId, ["indexob"]), (MaterialId, ["indexma"]),
+        (Alpha, ["a"]), (Mask, ["matte"]), (Reactive, []), (Exposure, []), (SpecularHitDistance, []), (DenoiseStrength, []), (GainMap, []),
+    ];
 
-    private readonly Seq<string> _aliases;
+    private static readonly FrozenDictionary<string, PlaneRole> s_names = (s_colors + s_values)
+        .Bind(static row => Letters(row.Role._value).Cons(row.Aliases).Map(name => (Name: name, row.Role)))
+        .ToFrozenDictionary(static row => row.Name, static row => row.Role, StringComparer.OrdinalIgnoreCase);
 
-    private PlaneRole(string name, Seq<string> aliases, bool isColor = false) : this(JsonNamingPolicy.KebabCaseLower.ConvertName(name), isColor, aliases) { }
+    public static Seq<PlaneRole> Known { get; } = (s_colors + s_values).Map(static row => row.Role).Strict();
+
+    public bool IsColor => s_colors.Exists(row => row.Role == this);
 
     public static Option<PlaneRole> Find(string name)
-        => string.IsNullOrWhiteSpace(name) ? Beauty : s_names.Value.TryGetValue(name.Trim(), out PlaneRole? role) ? role : Option<PlaneRole>.None;
+        => string.IsNullOrWhiteSpace(name) ? Beauty : s_names.TryGetValue(Letters(name), out PlaneRole? role) ? role : Option<PlaneRole>.None;
+
+    public Picture Measured(Picture plane, PixelExtent extent, Option<float> meters)
+        => this == Depth ? meters.Fold(plane, (distances, scale) => new Picture.Generated(extent, new ProceduralField.DepthMeters(distances, scale)))
+            : this == Normal ? new Picture.Generated(extent, new ProceduralField.UnitNormals(plane))
+            : plane;
+
+    static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref string value)
+        => (validationError, value) = JsonNamingPolicy.KebabCaseLower.ConvertName(value.Trim()) switch {
+            "" => (Fault.Of(ImagingReason.Missing, nameof(PlaneRole)), value),
+            var name => (null, name),
+        };
+
+    private static string Letters(string name) => string.Concat(name.Where(char.IsLetterOrDigit));
 }

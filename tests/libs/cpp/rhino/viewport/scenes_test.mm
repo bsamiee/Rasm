@@ -59,7 +59,7 @@ struct Image {
     auto check_sample(const Sample& sample, double eye) const -> void { check_pixel(std::size_t{sample.row} * width + sample.column, sample.id, eye - sample.elevation); }
 };
 
-auto band_of(unsigned top, unsigned rows, double* depths, std::uint32_t* ids, std::size_t count, rhino_cancellation cancellation = {}) -> rhino_depth_band {
+auto band_of(unsigned top, unsigned rows, double* depths, std::uint32_t* ids, std::size_t count, rhino_cancellation cancellation = {}) -> rhino_depth_request {
     return {
         .area = {.x = 0, .y = static_cast<int>(top), .width = static_cast<int>(width), .height = static_cast<int>(rows)},
         .comparison = rhino_depth_comparison_nearer,
@@ -67,7 +67,9 @@ auto band_of(unsigned top, unsigned rows, double* depths, std::uint32_t* ids, st
         .depths = depths,
         .ids = ids,
         .count = count,
-        .cancellation = cancellation
+        .cancellation = cancellation,
+        .workers = 0U,
+        .bands_per_worker = 2U
     };
 }
 

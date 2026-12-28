@@ -107,25 +107,25 @@ public sealed record LayerState(StateName Name) : NamedState(LayerStates.Table, 
 
     public Seq<(ComponentRef<Layer> Layer, Seq<Step<Layer>> Edits)> Edits { get; init; }
 
-    protected internal override IO<DocumentHold> Save(RhinoDoc doc) {
-        IO<DocumentHold> save = LayerStates.Saved(doc, Name, Viewport);
-        if (Edits.IsEmpty) return save;
-        HoldScope scope = new(Viewport.Map(static id => Seq(id)), Some<HoldMode>(new HoldMode.Transient(PreserveModified: false)));
-        return Edits.MapM(edit => Layers.Table.Find(doc, edit.Layer).Map(layer => (layer.Id, edit.Edits)))
-            .Map(static resolved => resolved.Fold(HashMap<Guid, Seq<Step<Layer>>>(), static (grouped, item) =>
-                grouped.AddOrUpdate(item.Id, grouped.Find(item.Id).IfNone(Seq<Step<Layer>>()) + item.Edits)))
-            .Bind(grouped => DocumentHold.Run(doc, scope, StyleHolds.Acquire(doc, new StyleOverride(Layers: grouped), scope.Viewports), save))
-            .OnMainThread;
-    }
-}
+    public Option<LayerStateMask> Mask { get; init; }
 
-public sealed record LayerStateRestore(StateName Name, Option<LayerStateMask> Mask = default, Option<Seq<Guid>> Viewports = default) : NamedRestore(LayerStates.Table, Name) {
-    protected internal override IO<DocumentHold> Restore(RhinoDoc doc)
-        => from mask in Mask.Map(IO.pure).IfNone(() => LayerStateMask.Read(doc))
-           let effective = mask.Effective
-           from restored in Viewports.Map(static ids => ids.Distinct().Map(static id => Some(id))).IfNone([None])
-               .MapM(viewport => LayerStates.Restored(doc, Name, effective, viewport))
-           select DocumentHold.Empty;
+    protected internal override IO<Unit> Save(RhinoDoc doc) {
+        IO<Unit> save = LayerStates.Written(doc, Seq((string)Name), Calls.Accepted(() => doc.NamedLayerStates.Save(Name, Conversions.Unset(Viewport)) >= 0));
+        return Edits.IsEmpty
+            ? save
+            : Edits.MapM(edit => Layers.Table.Find(doc, edit.Layer).Map(layer => (layer.Id, edit.Edits)))
+                .Map(static resolved => resolved.Fold(HashMap<Guid, Seq<Step<Layer>>>(), static (grouped, item) =>
+                    grouped.AddOrUpdate(item.Id, grouped.Find(item.Id).IfNone(Seq<Step<Layer>>()) + item.Edits)))
+                .Bind(grouped => StyleHolds.Within(doc, new StyleOverride(Layers: grouped),
+                    new HoldScope(Viewport.Map(static id => Seq(id)), Some<HoldMode>(new HoldMode.Transient(PreserveModified: false))), save))
+                .OnMainThread;
+    }
+
+    protected internal override IO<DocumentHold> Hold(RhinoDoc doc) => Table.Hold(doc, Viewport.Map(static id => Seq(id)));
+
+    protected internal override IO<Unit> Restore(RhinoDoc doc)
+        => Mask.Map(IO.pure).IfNone(() => LayerStateMask.Read(doc))
+            .Bind(mask => Calls.Accepted(() => doc.NamedLayerStates.Restore(Name, mask.Effective, Conversions.Unset(Viewport))));
 }
 
 public sealed class LayerStates : NamedTable {
@@ -136,11 +136,11 @@ public sealed class LayerStates : NamedTable {
     // --- [ROWS]
 
     public override IO<Seq<NamedEntry>> Entries(RhinoDoc doc)
-        => IO.lift(() => Conversions.Rows(doc.NamedLayerStates.Names).Map(static name => new NamedEntry(Table, name, None)).Strict()).OnMainThread;
+        => IO.lift(() => Conversions.Rows(doc.NamedLayerStates.Names).Filter(Shown).Map(static name => new NamedEntry(Table, name, None)).Strict()).OnMainThread;
 
-    protected internal override IO<DocumentHold> Rename(RhinoDoc doc, NamedEntry entry, StateName name) => Reversible(doc, entry, name, Renamed);
+    protected internal override IO<Unit> Rename(RhinoDoc doc, NamedEntry entry, StateName name) => Reversible(doc, entry, name, Renamed);
 
-    protected internal override IO<DocumentHold> Delete(RhinoDoc doc, NamedEntry entry) => Aside(doc, entry.Name);
+    protected internal override IO<Unit> Delete(RhinoDoc doc, NamedEntry entry) => Removed(doc, entry.Name);
 
     protected internal override IO<DocumentHold> Hold(RhinoDoc doc, Option<Seq<Guid>> viewports)
         => (from serial in IO.lift(() => doc.RuntimeSerialNumber)
@@ -160,24 +160,19 @@ public sealed class LayerStates : NamedTable {
                 None: static () => unitIO))
             select currentHold.Combine(styleHold)).OnMainThread;
 
-    protected internal override Option<Func<RhinoDoc, FilePath, Option<Seq<StateName>>, IO<DocumentHold>>> Import
+    protected internal override Option<Func<RhinoDoc, FilePath, Option<Seq<StateName>>, IO<Unit>>> Import
         => Some(Imported);
 
     // --- [WRITES]
 
-    internal static IO<DocumentHold> Saved(RhinoDoc doc, string name, Option<Guid> viewport)
-        => from aside in IO.lift(() => Conversions.Present(doc.NamedLayerStates.FindName(name))).Bind(found => found.Traverse(_ => Aside(doc, name)).As())
-           let held = aside.IfNone(DocumentHold.Empty)
-           from stored in held.OrRevert(Calls.Accepted(() => doc.NamedLayerStates.Save(name, Conversions.Unset(viewport)) >= 0))
-           select held.Combine(new DocumentHold(Deleted(doc, name)));
+    internal static IO<Unit> Written(RhinoDoc doc, Seq<string> names, IO<Unit> write)
+        => names.IterM(name => when(IO.lift(() => Present(doc, name)), Removed(doc, name)).As())
+            >> EditTransaction.Held(IO.pure(new DocumentHold(names.IterM(name => when(IO.lift(() => Present(doc, name)), Deleted(doc, name)).As()))), write);
 
-    internal static IO<Unit> Restored(RhinoDoc doc, string name, RestoreLayerProperties properties, Option<Guid> viewport)
-        => Calls.Accepted(() => doc.NamedLayerStates.Restore(name, properties, Conversions.Unset(viewport)));
-
-    private static IO<DocumentHold> Imported(RhinoDoc doc, FilePath path, Option<Seq<StateName>> names) {
+    private static IO<Unit> Imported(RhinoDoc doc, FilePath path, Option<Seq<StateName>> names) {
         return names.Match(
             Some: wanted => wanted.IsEmpty
-                ? IO.pure(DocumentHold.Empty)
+                ? unitIO
                 : IO.lift(static () => Path.Join(Path.GetTempPath(), $"{Guid.NewGuid():N}.3dm")).Bind(staged =>
                     new DocumentSource.Headless().Use(headless => Read(headless).Bind(filed => Stage(headless, filed, wanted, staged)))
                         .Bind(chosen => ImportFile(doc, staged, chosen, path))
@@ -203,19 +198,12 @@ public sealed class LayerStates : NamedTable {
                 });
     }
 
-    private static IO<DocumentHold> ImportFile(RhinoDoc doc, string source, Seq<string> expected, FilePath origin)
-        => from live in IO.lift(() => toHashSet(Conversions.Rows(doc.NamedLayerStates.Names)))
-           from held in DocumentHold.Sequence(expected.Filter(live.Contains), name => Aside(doc, name))
-           let undo = Monoid.combine(held.Cons(expected.Map(name => new DocumentHold(DeleteIfPresent(doc, name)))))
-           from imported in undo.OrRevert(IO.lift(() => Fault.Unless(doc.NamedLayerStates.Import(source) == expected.Count, RhinoReason.Declined, origin)))
-           select undo;
+    private static IO<Unit> ImportFile(RhinoDoc doc, string source, Seq<string> expected, FilePath origin)
+        => Written(doc, expected, IO.lift(() => Fault.Unless(doc.NamedLayerStates.Import(source) == expected.Count, RhinoReason.Declined, origin)));
 
-    private static IO<DocumentHold> Aside(RhinoDoc doc, string name)
-        => from held in IO.lift(static () => Guid.NewGuid().ToString())
-           from renamed in Renamed(doc, name, held)
-           select new DocumentHold(Renamed(doc, held, name), DeleteIfPresent(doc, held));
+    private static IO<Unit> Removed(RhinoDoc doc, string name) => Removed(name, held => Present(doc, held), (from, to) => Renamed(doc, from, to), held => Deleted(doc, held));
 
-    private static IO<Unit> DeleteIfPresent(RhinoDoc doc, string name) => when(IO.lift(() => doc.NamedLayerStates.FindName(name) >= 0), Deleted(doc, name)).As();
+    private static bool Present(RhinoDoc doc, string name) => doc.NamedLayerStates.FindName(name) >= 0;
 
     private static IO<Unit> Renamed(RhinoDoc doc, string name, string newName) => Calls.Accepted(() => doc.NamedLayerStates.Rename(name, newName));
 
