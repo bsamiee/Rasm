@@ -80,7 +80,7 @@ class FractalNoise(CompositorRecord, frozen=True, kw_only=True):
             light = switch(self.glow.use, (0.0, 0.0, 0.0), vector_math("SCALE", color, density))
             return set_alpha(light + vector_math("SCALE", self.smoke.color, coverage), coverage)
 
-        return self.glow.emitter(inputs.config).map(lambda emit: lit(emit(tone)))
+        return self.glow.emitter(inputs.context.config).map(lambda emit: lit(emit(tone)))
 
     requested = PassRequest(precise=True)
 

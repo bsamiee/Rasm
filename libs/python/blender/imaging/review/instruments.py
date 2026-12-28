@@ -73,7 +73,7 @@ class ExposureContours(CompositorRecord, frozen=True, kw_only=True):
             line = antialiased(centered_stroke(crossing, math("MAXIMUM", frame.pixels(self.width), 1.0)))
             return mix(line, self.zebra.over(source, level > self.zebra.threshold, frame), self.color)
 
-        return luminance(inputs.config, source).map(contoured)
+        return luminance(inputs.context.config, source).map(contoured)
 
     requested = PassRequest(precise=True)
 
@@ -104,7 +104,7 @@ class MatteView(CompositorRecord, frozen=True, kw_only=True):
             covered = self.hatch.over(vector_math("SCALE", source, math("SUBTRACT", 1.0, self.dim)), outside, frame)
             return set_alpha(mix(line, mix(outside, source, covered), self.outline_color), 1.0)
 
-        return self.mask.coverage(source, inputs.frame.aspect, inputs.frame.scale, inputs.config).map(shown)
+        return self.mask.coverage(source, inputs.frame.aspect, inputs.frame.scale, inputs.context.config).map(shown)
 
     requested = PassRequest(precise=True)
 

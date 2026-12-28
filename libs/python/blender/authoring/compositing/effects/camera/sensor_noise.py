@@ -53,7 +53,7 @@ class SensorNoise(CompositorRecord, frozen=True, kw_only=True):
             scatter = vector_math("SCALE", combine_xyz(red, green, blue), own) * channels + common * shared * brightness
             return vector_math("ADD", source, scatter)
 
-        return luminance(inputs.config, source).map(noisy)
+        return luminance(inputs.context.config, source).map(noisy)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

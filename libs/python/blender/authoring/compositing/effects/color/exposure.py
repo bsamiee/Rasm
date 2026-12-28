@@ -97,7 +97,7 @@ class LocalExposure(CompositorRecord, frozen=True, kw_only=True):
             detail = (log - base) * math("SUBTRACT", self.clarity, 1.0)
             return exposed(source, math("MULTIPLY_ADD", base - gray, where(base > gray, self.highlights, self.shadows) - 1.0, detail))
 
-        return luminance(inputs.config, source).map(built)
+        return luminance(inputs.context.config, source).map(built)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

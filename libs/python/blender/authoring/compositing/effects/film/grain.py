@@ -94,7 +94,7 @@ class FilmGrain(CompositorRecord, frozen=True, kw_only=True):
             strength = math("MULTIPLY", self.strength, math("MAXIMUM", density / inputs.space.greater, 1.0) ** -fading(plane))
             return vector_math("POWER", (numpy.e,) * 3, vector_math("MULTIPLY_ADD", normal, strength, strength * strength * -0.5))
 
-        return combined(luminance(inputs.config, inputs.color), combined(self.field(inputs), space_item(inputs.config, PyOpenColorIO.ROLE_DATA)).map(developed)).map(
+        return combined(luminance(inputs.context.config, inputs.color), combined(self.field(inputs), space_item(inputs.context.config, PyOpenColorIO.ROLE_DATA)).map(developed)).map(
             lambda level, factor: mix(self.tones.share(level), inputs.color, factor, blend="MULTIPLY")
         )
 
@@ -108,9 +108,9 @@ class FilmGrain(CompositorRecord, frozen=True, kw_only=True):
                 key = content_hash(FilmGrain, path.encode())
                 scores = (
                     TILES
-                    .find(inputs.namespace, content=key)
-                    .map(lambda image: read_image(image, inputs.config).map(lambda file: file.pixels))
-                    .default_with(lambda: read_file(Path(bpy.path.abspath(path)), inputs.config, colorspace=PyOpenColorIO.ROLE_DATA).map(lambda file: scanned_field(file.pixels)))
+                    .find(inputs.context.namespace, content=key)
+                    .map(lambda image: read_image(image, inputs.context.config).map(lambda file: file.pixels))
+                    .default_with(lambda: read_file(Path(bpy.path.abspath(path)), inputs.context.config, colorspace=PyOpenColorIO.ROLE_DATA).map(lambda file: scanned_field(file.pixels)))
                 )
                 return scores.map(lambda plane: (plane, key, f"Film Grain {Path(path).name}", self.scan_width))
 

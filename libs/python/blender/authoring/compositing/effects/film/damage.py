@@ -46,7 +46,7 @@ class Dust(msgspec.Struct, frozen=True, kw_only=True):
     def covered(self, raster: Raster, precision: Precision, pattern: int, *, seed: int) -> Outcome[NDArray[numpy.float64]]:
         """Returns coverage and white coverage of each pixel, one plane per error replicate."""
         draws = stream(Dust, pattern, seed)
-        return accumulated(self.specks.sampled(raster, precision=precision, stream=draws, paint=lambda tone: float(tone < self.white))).map(numpy.stack)
+        return accumulated(self.specks.sampled(raster, precision=precision, stream=draws, paint=lambda tone: float(tone < self.white))).map(lambda planes: numpy.stack(planes, dtype=numpy.float64))
 
 
 class Scratches(msgspec.Struct, frozen=True, kw_only=True):

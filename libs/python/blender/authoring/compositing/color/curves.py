@@ -59,7 +59,7 @@ def periodic(shape: Input[CurvePoints], turn: Expr, /) -> Expr:
 # --- [EDITING]
 
 
-def mark_curves(owner: GroupUser, namespace: str, places: Mapping[Identifier, Sequence[Sequence[float]]], /) -> Outcome[bool]:
+def mark_curves(owner: GroupUser | bpy.types.CompositorNodeGroup, namespace: str, places: Mapping[Identifier, Sequence[Sequence[float]]], /) -> Outcome[bool]:
     """Adds a point at each place of each curve an owner shows, on the curve as it stands, so the picture stays until a point moves.
 
     `places` holds one row of positions per curve of a control. A place beside a point gets none.
