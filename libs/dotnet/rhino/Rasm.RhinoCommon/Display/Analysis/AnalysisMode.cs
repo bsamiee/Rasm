@@ -21,35 +21,25 @@ public record AnalysisMode(Guid Id) {
         VisualAnalysisMode.RhinoEdgeAnalysisModeId,
         EdgeAnalysisSettings.GetCurrentState,
         EdgeAnalysisSettings.UpdateFromState,
-        static (left, right) => left.ShowEdgeColor.ToArgb() == right.ShowEdgeColor.ToArgb() && left.ShowEdges == right.ShowEdges);
+        static state => (state.ShowEdgeColor.ToArgb(), state.ShowEdges));
 
     public static AnalysisMode<ZebraAnalysisSettingsState> Zebra { get; } = new(
         VisualAnalysisMode.RhinoZebraStripeAnalysisModeId,
         ZebraAnalysisSettings.GetCurrentState,
         ZebraAnalysisSettings.UpdateFromState,
-        static (left, right) => left.VerticalStripes == right.VerticalStripes
-            && left.ShowIsoCurves == right.ShowIsoCurves
-            && left.StripeColor.ToArgb() == right.StripeColor.ToArgb()
-            && left.StripeThickness == right.StripeThickness);
+        static state => (state.VerticalStripes, state.ShowIsoCurves, state.StripeColor.ToArgb(), state.StripeThickness));
 
     public static AnalysisMode<CurvatureAnalysisSettingsState> CurvatureColor { get; } = new(
         VisualAnalysisMode.RhinoCurvatureColorAnalyisModeId,
         CurvatureAnalysisSettings.GetCurrentState,
         CurvatureAnalysisSettings.UpdateFromState,
-        static (left, right) => left.GaussRange == right.GaussRange
-            && left.MeanRange == right.MeanRange
-            && left.MinRadiusRange == right.MinRadiusRange
-            && left.MaxRadiusRange == right.MaxRadiusRange
-            && left.Style == right.Style
-            && left.ShowIsoCurves == right.ShowIsoCurves);
+        static state => (state.GaussRange, state.MeanRange, state.MinRadiusRange, state.MaxRadiusRange, state.Style, state.ShowIsoCurves));
 
     public static AnalysisMode<DraftAngleAnalysisSettingsState> DraftAngle { get; } = new(
         VisualAnalysisMode.RhinoDraftAngleAnalysisModeId,
         DraftAngleAnalysisSettings.GetCurrentState,
         DraftAngleAnalysisSettings.UpdateFromState,
-        static (left, right) => left.AngleRange == right.AngleRange
-            && left.ShowIsoCurves == right.ShowIsoCurves
-            && left.UpDirection == right.UpDirection);
+        static state => (state.AngleRange, state.ShowIsoCurves, state.UpDirection));
 
     public static AnalysisMode<ThicknessAnalysisSettingsState> Thickness { get; } = new(
         VisualAnalysisMode.RhinoThicknessAnalysisModeId,
@@ -59,37 +49,28 @@ public record AnalysisMode(Guid Id) {
             return state;
         },
         ThicknessAnalysisSettings.UpdateFromState,
-        static (left, right) => left.DistanceRange == right.DistanceRange && left.ShowIsoCurves == right.ShowIsoCurves);
+        static state => (state.DistanceRange, state.ShowIsoCurves));
 
     public static AnalysisMode<EmapAnalysisSettingsState> EnvironmentMap { get; } = new(
         VisualAnalysisMode.RhinoEmapAnalysisModeId,
         EmapAnalysisSettings.GetCurrentState,
         static state => (EmapAnalysisSettings.FileName, EmapAnalysisSettings.BlendWithObjectColor, EmapAnalysisSettings.ShowIsoparams) =
             (state.FileName, state.BlendWithObjectColor, state.ShowIsoparams),
-        static (left, right) => string.Equals(left.FileName, right.FileName, StringComparison.Ordinal)
-            && left.BlendWithObjectColor == right.BlendWithObjectColor
-            && left.ShowIsoparams == right.ShowIsoparams);
+        static state => (state.FileName, state.BlendWithObjectColor, state.ShowIsoparams));
 
     public static AnalysisMode<DirectionAnalysisSettingsState> Direction { get; } = new(
         VisualAnalysisMode.RhinoDirectionAnalysisModeId,
         DirectionAnalysisSettings.GetCurrentState,
         static state => (DirectionAnalysisSettings.Direction, DirectionAnalysisSettings.U, DirectionAnalysisSettings.V, DirectionAnalysisSettings.Color) =
             (state.Direction, state.U, state.V, state.Color),
-        static (left, right) => left.Color.ToArgb() == right.Color.ToArgb()
-            && left.Direction == right.Direction
-            && left.U == right.U
-            && left.V == right.V);
+        static state => (state.Direction, state.U, state.V, state.Color.ToArgb()));
 
     public static AnalysisMode<EndAnalysisSettingsState> End { get; } = new(
         VisualAnalysisMode.RhinoEndAnalysisModeId,
         EndAnalysisSettings.GetCurrentState,
         static state => (EndAnalysisSettings.OpenStarts, EndAnalysisSettings.OpenEnds, EndAnalysisSettings.ClosedSeams, EndAnalysisSettings.PolycurveJoints, EndAnalysisSettings.Color) =
             (state.OpenStarts, state.OpenEnds, state.ClosedSeams, state.PolycurveJoints, state.Color),
-        static (left, right) => left.Color.ToArgb() == right.Color.ToArgb()
-            && left.OpenStarts == right.OpenStarts
-            && left.OpenEnds == right.OpenEnds
-            && left.ClosedSeams == right.ClosedSeams
-            && left.PolycurveJoints == right.PolycurveJoints);
+        static state => (state.OpenStarts, state.OpenEnds, state.ClosedSeams, state.PolycurveJoints, state.Color.ToArgb()));
 
     public static AnalysisMode CurvatureGraph { get; } = new(VisualAnalysisMode.RhinoCurvatureGraphAnalysisModeId);
     public static AnalysisMode EdgeContinuity { get; } = new(VisualAnalysisMode.RhinoEdgeContinuityAlalysisModeId);
@@ -100,33 +81,44 @@ public record AnalysisMode(Guid Id) {
     // --- [OBJECTS]
 
     public IO<AnalysisChange> Set(RhinoDoc doc, ObjectTarget target, Func<RhinoObject, bool> enabled, Redraw redraw)
-        => Switched(doc, target, enabled, redraw).Map(static row => row.Change);
+        => (from mode in Calls.Of(() => VisualAnalysisMode.Find(Id))
+            from found in target switch {
+                ObjectTarget.Ids { Values: var ids } => IO.lift(() => ids.Distinct()
+                    .Map(id => (Id: id, Object: Optional(doc.Objects.FindId(id)).Filter(static held => !held.IsDeleted))).Strict()),
+                _ => target.In(doc).Map(static objects => toSeq(objects.DistinctBy(static obj => obj.Id)).Map(static obj => (obj.Id, Object: Some(obj))).Strict()),
+            }
+            let switched = IO.lift(() => found.Fold(new AnalysisChange([], [], [], []), (change, row) => row.Object.Match(
+                Some: obj => (Wanted: enabled(obj), Shown: obj.InVisualAnalysisMode(mode)) switch {
+                    var (wanted, shown) when wanted == shown => change with { Unchanged = change.Unchanged.Add(row.Id) },
+                    var (wanted, _) when (!wanted || mode.ObjectSupportsAnalysisMode(obj)) && obj.EnableVisualAnalysisMode(mode, wanted)
+                        => change with { Changed = change.Changed.Add(row.Id) },
+                    _ => change with { Unsupported = change.Unsupported.Add(row.Id) },
+                },
+                None: () => change with { Missing = change.Missing.Add(row.Id) })))
+            from drawn in redraw is Redraw.Suppressed ? Commits.Drawn(doc, redraw, switched)
+                : switched.Bind(change => change.Changed.IsEmpty ? IO.pure(change) : Commits.Drawn(doc, redraw, IO.pure(change)))
+            select drawn).OnMainThread;
 
-    public IO<AnalysisChange> Enable(RhinoDoc doc, ObjectTarget target, Redraw redraw)
-        => (from closed in IO.lift(static () => Ref(value: false))
-            from watched in DocumentEvents.Closing.WithHeadless(HeadlessSources.All).In(doc).Within(_ => closed.Exchange(static _ => true).Map(unit))
-            let document = doc.RuntimeSerialNumber
-            from switched in Scopes.Acquired(Switched(doc, target, static _ => true, new Redraw.Silent()),
-                held => IO.lift(() => Optional(RhinoDoc.FromRuntimeSerialNumber(document)).Filter(_ => !closed.Value && !held.Serials.IsEmpty))
-                    .Bind(open => open.Traverse(live => Disabled(live, held.Serials, redraw)).As().Map(unit)).OnMainThread.Uninterrupted)
-            from drawn in when(!switched.Serials.IsEmpty, Commits.Drawn(doc, redraw, unitIO)).As()
-            select switched.Change).OnMainThread.BracketFail();
-
-    private IO<Unit> Disabled(RhinoDoc doc, Seq<uint> serials, Redraw redraw)
-        => Applied(doc, redraw, mode => IO.lift(() => Calls.Each(serials, (serial, index) =>
-            RhinoObject.FromRuntimeSerialNumber(serial) is { IsDeleted: false } current
-                && current.Document?.RuntimeSerialNumber == doc.RuntimeSerialNumber && current.InVisualAnalysisMode(mode)
-                ? Fault.Unless(current.EnableVisualAnalysisMode(mode, enable: false), RhinoReason.Declined, current.Id, index)
-                : unit)).Map(unit));
+    public IO<AnalysisChange> Enable(RhinoDoc doc, ObjectTarget target, Redraw redraw, Option<HostEvent<Unit>> changed = default)
+        => (from document in IO.lift(() => doc.RuntimeSerialNumber)
+            from switched in Scopes.Acquired(Set(doc, target, static _ => true, redraw),
+                held => IO.lift(() => RhinoDoc.Live(document).Filter(_ => !held.Changed.IsEmpty))
+                    .Bind(open => open.Traverse(live => Set(live, new ObjectTarget.Ids(held.Changed), static _ => false, redraw)).As().Map(unit)).OnMainThread.Uninterrupted)
+            let shown = switched.Changed.ToFrozenSet()
+            from kept in (DocumentEvents.ObjectReplaced.In(doc).Choose(args => Conversions.Present(shown.Contains(args.Added.Id), unit))
+                    + DocumentEvents.ObjectUndeleted.In(doc).Choose(args => Conversions.Present(shown.Contains(args.ObjectId), unit)))
+                .PerTurn().Within(_ => Set(doc, new ObjectTarget.Ids(switched.Changed), static _ => true, redraw).Map(unit))
+            from followed in changed.Traverse(signal => signal.PerTurn().Within(_ => Commits.Drawn(doc, redraw, unitIO))).As()
+            select switched).OnMainThread.BracketFail();
 
     public IO<Seq<Guid>> Active(RhinoDoc doc)
         => Calls.Of(() => VisualAnalysisMode.Find(Id)).Bind(mode => IO.lift(() => ActiveObjects(doc, mode).Map(static obj => obj.Id).Strict())).OnMainThread;
 
     public IO<Seq<Guid>> Refresh(RhinoDoc doc, Redraw redraw)
-        => Applied(doc, redraw, mode => IO.lift(() => Calls.Each(
+        => Calls.Of(() => VisualAnalysisMode.Find(Id)).Bind(mode => Commits.Drawn(doc, redraw, IO.lift(() => Calls.Each(
             ActiveObjects(doc, mode),
             (obj, index) => Fault.Unless(obj.EnableVisualAnalysisMode(mode, enable: false) && obj.EnableVisualAnalysisMode(mode, enable: true),
-                RhinoReason.Declined, obj.Id, index).Map(_ => obj.Id))));
+                RhinoReason.Declined, obj.Id, index).Map(_ => obj.Id))))).OnMainThread;
 
     public IO<Unit> AdjustMeshes(RhinoDoc doc) => Calls.Accepted(() => VisualAnalysisMode.AdjustAnalysisMeshes(doc, Id)).OnMainThread;
 
@@ -134,35 +126,6 @@ public record AnalysisMode(Guid Id) {
         => Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings { HiddenObjects = true, LockedObjects = true, ReferenceObjects = true }))
             .Filter(obj => obj.InVisualAnalysisMode(mode))
             .Strict();
-
-    private IO<(AnalysisChange Change, Seq<uint> Serials)> Switched(RhinoDoc doc, ObjectTarget target, Func<RhinoObject, bool> enabled, Redraw redraw) {
-        return (from mode in Calls.Of(() => VisualAnalysisMode.Find(Id))
-                from found in target switch {
-                    ObjectTarget.Ids { Values: var ids } => IO.lift(() => ids.Distinct()
-                        .Map(id => (Id: id, Object: Optional(doc.Objects.FindId(id)).Filter(static held => !held.IsDeleted))).Strict()),
-                    _ => target.In(doc).Map(static objects => toSeq(objects.DistinctBy(static obj => obj.Id)).Map(static obj => (obj.Id, Object: Some(obj))).Strict()),
-                }
-                let switched = IO.lift(() => found.Fold(
-                    (Change: new AnalysisChange([], [], [], []), Serials: Seq<uint>()),
-                    (state, row) => row.Object.Match(
-                        Some: obj => !mode.ObjectSupportsAnalysisMode(obj) ? Refused(state, row.Id) : enabled(obj) switch {
-                            var wanted when obj.InVisualAnalysisMode(mode) == wanted
-                                => (state.Change with { Unchanged = state.Change.Unchanged.Add(row.Id) }, state.Serials),
-                            var wanted when obj.EnableVisualAnalysisMode(mode, wanted)
-                                => (state.Change with { Changed = state.Change.Changed.Add(row.Id) }, state.Serials.Add(obj.RuntimeSerialNumber)),
-                            _ => Refused(state, row.Id),
-                        },
-                        None: () => (state.Change with { Missing = state.Change.Missing.Add(row.Id) }, state.Serials))))
-                from drawn in redraw is Redraw.Suppressed ? Commits.Drawn(doc, redraw, switched)
-                    : switched.Bind(result => result.Serials.IsEmpty ? IO.pure(result) : Commits.Drawn(doc, redraw, IO.pure(result)))
-                select drawn).OnMainThread;
-
-        static (AnalysisChange Change, Seq<uint> Serials) Refused((AnalysisChange Change, Seq<uint> Serials) state, Guid id)
-            => (state.Change with { Unsupported = state.Change.Unsupported.Add(id) }, state.Serials);
-    }
-
-    private IO<T> Applied<T>(RhinoDoc doc, Redraw redraw, Func<VisualAnalysisMode, IO<T>> apply)
-        => Calls.Of(() => VisualAnalysisMode.Find(Id)).Bind(mode => Commits.Drawn(doc, redraw, apply(mode))).OnMainThread;
 }
 
 public sealed record AnalysisMode<TSettings> : AnalysisMode where TSettings : class {
@@ -173,12 +136,10 @@ public sealed record AnalysisMode<TSettings> : AnalysisMode where TSettings : cl
 
     public Preference<TSettings> Settings { get; }
 
-    public AnalysisMode(Guid id, Func<TSettings> read, Action<TSettings> write, Func<TSettings, TSettings, bool> same) : base(id) {
-        _same = same;
+    public AnalysisMode(Guid id, Func<TSettings> read, Action<TSettings> write, Func<TSettings, object> values) : base(id) {
+        _same = (left, right) => values(left).Equals(values(right));
         Settings = Preference.Of(Calls.Of(read).OnMainThread, state => IO.lift(() => write(state)).OnMainThread);
     }
-
-    public AnalysisMode(Guid id, Func<TSettings> read, Action<TSettings> write) : this(id, read, write, Conversions.Same) { }
 
     public IO<Unit> Hold(Atom<TSettings> shown)
         => Scopes.Acquired(Written(shown, shown.Value, claim: true).Map(_ => shown), Released)

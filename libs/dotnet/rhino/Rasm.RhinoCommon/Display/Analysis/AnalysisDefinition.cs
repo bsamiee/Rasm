@@ -1,10 +1,10 @@
-using System.Drawing;
+using System.Globalization;
 using System.Runtime.CompilerServices;
-using BitFaster.Caching.Lru;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
+using Rhino.Render;
 using Rhino.UI;
 
 namespace Rasm.RhinoCommon.Display.Analysis;
@@ -12,14 +12,9 @@ namespace Rasm.RhinoCommon.Display.Analysis;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record AnalysisDefinition(LocalizeStringPair Name) {
-    public sealed record FalseColor(
-        LocalizeStringPair Name, Func<RhinoObject, int, Mesh, Fin<AnalysisSamples>> Sample, Func<AnalysisPalette> Palette) : AnalysisDefinition(Name) {
-        public Option<Func<RhinoObject, string>> CacheKey { get; init; }
-        public int CachedObjects { get; init; } = 64;
-        public Option<Action<RhinoObject, DisplayPipelineAttributes>> PrepareAttributes { get; init; }
-    }
+    public sealed record FalseColor(LocalizeStringPair Name, Func<RhinoObject, Option<MeshMeasure>> Measure) : AnalysisDefinition(Name);
 
-    public sealed record Texture(LocalizeStringPair Name, Action<RhinoObject, DisplayPipelineAttributes> SetUp) : AnalysisDefinition(Name);
+    public sealed record Texture(LocalizeStringPair Name, Func<RhinoObject, Option<MeasuredPlane>> Measure) : AnalysisDefinition(Name);
 
     public sealed record Wireframe(LocalizeStringPair Name) : AnalysisDefinition(Name) {
         public Option<Action<RhinoObject, DisplayPipeline>> DrawObject { get; init; }
@@ -27,37 +22,44 @@ public closed record AnalysisDefinition(LocalizeStringPair Name) {
     }
 
     public Option<Func<RhinoObject, bool>> Supports { get; init; }
+    public Option<Action<RhinoObject, DisplayPipelineAttributes>> SetUp { get; init; }
     public Option<bool> ShowIsoCurves { get; init; }
     public Option<Func<bool, IO<Unit>>> UserInterface { get; init; }
-
-    public VisualAnalysisMode.AnalysisStyle Style
-        => this switch {
-            FalseColor => VisualAnalysisMode.AnalysisStyle.FalseColor,
-            Texture => VisualAnalysisMode.AnalysisStyle.Texture,
-            Wireframe => VisualAnalysisMode.AnalysisStyle.Wireframe,
-        };
 }
 
 public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSelf : DefinedAnalysisMode<TSelf>, IDefined<AnalysisDefinition> {
-    private readonly record struct SampleKey(uint Object, uint Geometry, int Parts, int Vertices, LengthUnit Units, string Request);
+    private sealed record Painted(MeshMeasure Measure, Seq<double[]> Samples, MappingTag Tag);
+
+    private sealed record Pictured(MeasuredPlane Plane, Option<string> Texture);
 
     private readonly AnalysisDefinition _definition = TSelf.Definition;
-    private readonly ClassicLru<SampleKey, ImmutableArray<double[]>> _samples;
-    private readonly Atom<Option<(AnalysisPalette Palette, LengthUnit Units, Lazy<Fin<Func<double, Color>>> Colors)>> _colors =
-        Atom(Option<(AnalysisPalette Palette, LengthUnit Units, Lazy<Fin<Func<double, Color>>> Colors)>.None);
+    private readonly AtomHashMap<(uint Document, Guid Object), Painted> _painted = AtomHashMap<(uint Document, Guid Object), Painted>();
+    private readonly AtomHashMap<(uint Document, Guid Object), Pictured> _pictured = AtomHashMap<(uint Document, Guid Object), Pictured>();
+    private readonly Atom<uint> _loaded = Atom(0u);
 
-    protected DefinedAnalysisMode()
-        => _samples = new(int.Max(3, _definition is AnalysisDefinition.FalseColor { CachedObjects: var kept } ? kept : 0));
+    protected DefinedAnalysisMode() {
+        RhinoObject.AnalysisModeChanged += (_, change) => Forget(key => !change.Enabled && change.AnalysisModeId == Id && key == (change.DocumentSerialNumber, change.ObjectId));
+        RhinoDoc.CloseDocument += (_, closed) => Forget(key => key.Document == closed.DocumentSerialNumber);
+    }
 
     public sealed override string Name => _definition.Name.Local;
-    public sealed override AnalysisStyle Style => _definition.Style;
+
+    public sealed override AnalysisStyle Style
+        => _definition switch {
+            AnalysisDefinition.FalseColor => AnalysisStyle.FalseColor,
+            AnalysisDefinition.Texture => AnalysisStyle.Texture,
+            AnalysisDefinition.Wireframe => AnalysisStyle.Wireframe,
+        };
+
     public sealed override bool ShowIsoCurves => _definition.ShowIsoCurves.IfNone(base.ShowIsoCurves);
 
     public sealed override void EnableUserInterface(bool on)
         => Contain(() => _definition.UserInterface.Iter(show => ignore(Session.StartAsync(show(on).OnMainThread, nameof(EnableUserInterface)))));
 
     public sealed override bool ObjectSupportsAnalysisMode(RhinoObject obj)
-        => Try.lift(() => obj is not null && _definition.Supports.Match(Some: accept => accept(obj), None: () => base.ObjectSupportsAnalysisMode(obj)))
+        => Try.lift(() => obj is not null && _definition.Supports.Match(
+                Some: accept => accept(obj),
+                None: () => obj is SubDObject || base.ObjectSupportsAnalysisMode(obj)))
             .Run().IfFail(static error => Session.Failed(error, nameof(ObjectSupportsAnalysisMode)).Return(anything: false));
 
     // --- [APPEARANCE]
@@ -67,41 +69,49 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
             if (_definition is not AnalysisDefinition.Wireframe && obj.UsePreviewMesh)
                 attributes.MeshSpecificAttributes.ShowMeshWires = true;
 
-            if (_definition is AnalysisDefinition.FalseColor mode) {
-                attributes.ShadeVertexColors = true;
-                mode.PrepareAttributes.Iter(configure => configure(obj, attributes));
-            } else if (_definition is AnalysisDefinition.Texture texture)
-                texture.SetUp(obj, attributes);
+            if (_definition is AnalysisDefinition.FalseColor numbers)
+                attributes.ShadeVertexColors = numbers.Measure(obj).IsSome;
+            else if (_definition is AnalysisDefinition.Texture picture)
+                picture.Measure(obj).Iter(plane => Shade(obj, plane, attributes));
+
+            _definition.SetUp.Iter(configure => configure(obj, attributes));
         });
 
-    protected sealed override void UpdateVertexColors(RhinoObject obj, Mesh[] meshes) {
-        if (_definition is AnalysisDefinition.FalseColor mode)
-            _ = Try.lift(Fin<Unit> () => Painted(mode)).Run().IfFail(static error => Session.Failed(error, nameof(UpdateVertexColors)));
-
-        Fin<Unit> Painted(AnalysisDefinition.FalseColor mode) {
-            LengthUnit units = obj.Document?.ModelUnits ?? LengthUnit.None;
-            Seq<Mesh> parts = toSeq(meshes);
-            Fin<ImmutableArray<double[]>> Measured()
-                => Calls.Each(parts, (mesh, index) => AnalysisField.Values(mesh, index, (part, at) => mode.Sample(obj, at, part), units))
-                    .Map(static samples => samples.ToImmutableArray());
-
-            Fin<ImmutableArray<double[]>> Kept(string request) {
-                SampleKey key = new(obj.RuntimeSerialNumber, parts.Fold(obj.Geometry.DataCRC(0u), static (crc, mesh) => mesh.DataCRC(crc)),
-                    parts.Count, parts.Sum(static mesh => mesh.Vertices.Count), units, request);
-                return _samples.TryGet(key, out ImmutableArray<double[]> held) ? held : Measured().Map(fresh => _samples.GetOrAdd(key, _ => fresh));
-            }
-
-            return from colors in Tabulated(mode.Palette(), units)
-                   from samples in mode.CacheKey.Match(Some: request => Kept(request(obj)), None: Measured)
-                   from painted in AnalysisField.Paint(parts, samples, colors)
-                   select painted;
-        }
+    private void Shade(RhinoObject obj, MeasuredPlane plane, DisplayPipelineAttributes attributes) {
+        (uint Document, Guid Object) key = KeyOf(obj);
+        Pictured shown = _pictured.Find(key).Filter(held => held.Plane == plane with {
+            Channel = held.Plane.Channel,
+            FollowsMaterial = held.Plane.FollowsMaterial,
+            Placement = held.Plane.Placement,
+        }).IfNone(() => {
+            Pictured fresh = new(plane, plane.Load(string.Create(CultureInfo.InvariantCulture, $"{Id:N}-{_loaded.Swap(static count => unchecked(count + 1))}")).Match(
+                Succ: static name => Some(name),
+                Fail: static error => Session.Failed(error, nameof(SetUpDisplayAttributes)).Return(Option<string>.None)));
+            return Discard(key).Return(_pictured.AddOrUpdate(key, fresh)).Return(fresh);
+        });
+        _ = shown.Texture.Iter(name => ignore(plane.Shade(obj, attributes, name).ThrowIfFail()));
     }
 
-    private Fin<Func<double, Color>> Tabulated(AnalysisPalette palette, LengthUnit units)
-        => _colors.Swap(held => held.Exists(row => row.Palette == palette && row.Units == units)
-                ? held : Some((palette, units, new Lazy<Fin<Func<double, Color>>>(() => palette.Tabulate(units)))))
-            .Match(Some: static row => row.Colors.Value, None: () => palette.Tabulate(units));
+    protected sealed override void UpdateVertexColors(RhinoObject obj, Mesh[] meshes)
+        => Contain(() => Optional(_definition as AnalysisDefinition.FalseColor).Bind(mode => mode.Measure(obj)).Iter(measure => Paint(obj, toSeq(meshes), measure)));
+
+    private void Paint(RhinoObject obj, Seq<Mesh> meshes, MeshMeasure measure) {
+        (uint Document, Guid Object) key = KeyOf(obj);
+        Option<Painted> held = _painted.Find(key).Filter(last =>
+            last.Samples.Count == meshes.Count && meshes.ForAll(mesh => mesh.VertexColors.Tag.CompareTo(last.Tag) is 0));
+        if (held.Exists(last => last.Measure == measure))
+            return;
+
+        Seq<double[]> samples = held.Filter(last => last.Measure == measure with { Colors = last.Measure.Colors }).Map(static last => last.Samples)
+            .IfNone(() => Session.Run(measure.Read(meshes)).IfFail(error => Session.Failed(error, nameof(UpdateVertexColors))
+                .Return(meshes.Map(static mesh => Enumerable.Repeat(double.NaN, mesh.Vertices.Count).ToArray()).Strict())));
+        MappingTag tag = new() {
+            Id = Id, MappingCRC = unchecked((uint)HashCode.Combine(obj.RuntimeSerialNumber, measure)), MeshTransform = Transform.Identity,
+        };
+        _ = _painted.AddOrUpdate(key, new Painted(measure, samples, tag));
+        _ = measure.Colors.Paint(meshes.Zip(samples, static (mesh, values) => (mesh, values)).Strict()).IfFail(static error => Session.Failed(error, nameof(UpdateVertexColors)));
+        _ = meshes.Iter(mesh => { mesh.VertexColors.Tag = tag; });
+    }
 
     // --- [DRAWING]
 
@@ -127,6 +137,19 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
                     base.DrawCurveObject(curve, pipeline);
             }
         }, operation);
+
+    // --- [RELEASE]
+
+    private static (uint Document, Guid Object) KeyOf(RhinoObject obj) => (Conversions.Unset(Conversions.Serial(obj.Document)), obj.Id);
+
+    private void Forget(Func<(uint Document, Guid Object), bool> leaves)
+        => Contain(() => (toSeq(_painted.Keys) + toSeq(_pictured.Keys)).Filter(leaves).Strict().Iter(Discard));
+
+    private Unit Discard((uint Document, Guid Object) key) {
+        _ = _pictured.Find(key).Bind(static held => held.Texture).Iter(static name => ignore(TextureCache.Remove(name)));
+        _ = _pictured.Remove(key);
+        return _painted.Remove(key);
+    }
 
     private static void Contain(Action call, [CallerMemberName] string operation = "")
         => _ = Try.lift(call).Run().IfFail(error => Session.Failed(error, operation));
