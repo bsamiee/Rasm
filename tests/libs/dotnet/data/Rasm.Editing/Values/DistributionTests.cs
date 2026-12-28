@@ -8,7 +8,7 @@ namespace Rasm.Editing.Tests.Values;
 public sealed class DistributionTests {
     [Fact]
     public void AShareCountsTheWeightOfTheSamplesItCovers() {
-        Distribution exposed = Distribution.Of([(0d, 3d), (10d, 1d)]).ThrowIfFail();
+        EmpiricalDistribution exposed = EmpiricalDistribution.Of([(0d, 3d), (10d, 1d)]).ThrowIfFail();
 
         Assert.Equal(0.75d, exposed.ShareBelow(0d));
         Assert.Equal(4d, exposed.ValueAt(0.85d), tolerance: 1e-12d);

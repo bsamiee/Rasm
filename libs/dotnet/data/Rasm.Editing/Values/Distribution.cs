@@ -12,23 +12,23 @@ public interface IDistribution {
     public double ValueAt(double share);
 }
 
-public sealed class Distribution : IDistribution {
+public sealed class EmpiricalDistribution : IDistribution {
     private readonly Seq<(double Value, double Place)> _rows;
 
     public double Least => _rows[0].Value;
 
     public double Most => _rows[^1].Value;
 
-    private Distribution(Seq<(double Value, double Place)> rows) => _rows = rows;
+    private EmpiricalDistribution(Seq<(double Value, double Place)> rows) => _rows = rows;
 
-    public static Fin<Distribution> Of(Seq<double> values) => Of(values.Map(static value => (value, 1d)));
+    public static Fin<EmpiricalDistribution> Of(Seq<double> values) => Of(values.Map(static value => (value, 1d)));
 
-    public static Fin<Distribution> Of(Seq<(double Value, double Weight)> samples) {
+    public static Fin<EmpiricalDistribution> Of(Seq<(double Value, double Weight)> samples) {
         Seq<(double Value, double Weight)> held = toSeq(samples.Filter(static sample => double.IsFinite(sample.Value) && sample.Weight is > 0d and < double.PositiveInfinity)
             .OrderBy(static sample => sample.Value)).Strict();
         Seq<double> sums = held.Scan(0d, static (sum, sample) => sum + sample.Weight).Tail.Strict();
         return Fault.Unless(!held.IsEmpty, EditingReason.Missing, nameof(samples))
-            .Map(_ => new Distribution(held.Zip(sums, (sample, sum) => (sample.Value, sum / sums[^1])).Strict()));
+            .Map(_ => new EmpiricalDistribution(held.Zip(sums, (sample, sum) => (sample.Value, sum / sums[^1])).Strict()));
     }
 
     // --- [SHARES]
