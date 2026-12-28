@@ -461,19 +461,19 @@ private:
     };
 
 public:
-    const material_units& units;
-    Unit_module grid;
-    material_unit_object wall;
     Surface_location solid MEANING("Place in the frame the pattern is stated in, with its depth");
     Surface_location ruled MEANING("The same place before its courses strayed");
-    int2 lanes MEANING("Axes of the face in view: along and up on the face of the wall, through and up on a return, along and through on its top");
     Surface_location at MEANING("Place on that face");
-    float margin;
+    Unit_module grid;
+    const material_units& units;
+    int2 lanes MEANING("Axes of the face in view: along and up on the face of the wall, through and up on a return, along and through on its top");
+    float2 start;
     Distort distorted;
     Dual_vector<2, 2> variation MEANING("Stray of an outline there, in deviations");
+    material_unit_object wall;
+    float margin;
     uint object MEANING("Number its draws take in, of the object and the instance");
     uint instance;
-    float2 start;
     float vault = 0.0F;
 
     struct Projection {
@@ -735,17 +735,14 @@ public:
                 const Surface_location inside = view.local.shifted(float3(-0.5F * (piece.xy + piece.zw), 0.0F));
                 const auto cut = [&](const float2 side) { return side.x != 0.0F ? sawn[side.x > 0.0F ? 2 : 0] : sawn[side.y > 0.0F ? 3 : 1]; };
                 const auto inset = [&](const Dual_vector<2, 2> normal) __attribute__((always_inline)) { return cut(normal.value()) ? dot(normal, view.pose.shift) : fired(normal); };
-                const auto facing = [&](const Surface_corner edge, const uint side) { return Unit_outline{edge, sawn[side], side < 2U ? before[side] : after[side - 2U]}; };
-                const auto tapered = [&] {
-                    const float4 face(-half_box, half_box);
-                    const auto point_at = [&](const uint index) { return float3(unit.corner(face, piece, bool2(index == 1U || index == 2U, index >= 2U)), 0.0F); };
-                    const Closed_outline outline = Closed_outline::traced(Steps<4U>(), point_at, view.local.point.xy);
-                    return facing(unit_corner(outline.corner(view.local, 4U, inset), view.pose.words.xy, half_box), outline.first.index);
-                };
+                const bool tapered = lanes.x == 0 && lanes.y == 1 && metal::abs(unit.taper) > 0.0F;
+                const auto point_at = [&](const uint index) { return float3(unit.corner(float4(-half_box, half_box), piece, bool2(index == 1U || index == 2U, index >= 2U)), 0.0F); };
+                const Closed_outline outline = tapered ? Closed_outline::traced(Steps<4U>(), point_at, view.local.point.xy) : Closed_outline{};
                 const float2 past = metal::abs(inside.point.xy) - left;
                 const uint lane = uint(past.y > past.x);
-                const uint side = lane + 2U * uint(inside.point[lane] >= 0.0F);
-                return lanes.x == 0 && lanes.y == 1 && metal::abs(unit.taper) > 0.0F ? tapered() : facing(unit_box(inside, left, inset, view.pose.words.xy), side);
+                const uint side = tapered ? outline.first.index : lane + 2U * uint(inside.point[lane] >= 0.0F);
+                const Surface_corner nearest = tapered ? unit_corner(outline.corner(view.local, 4U, inset), view.pose.words.xy, half_box) : unit_box(inside, left, inset, view.pose.words.xy);
+                return Unit_outline{nearest, sawn[side], side < 2U ? before[side] : after[side - 2U]};
             };
             const int through = 3 - lanes.x - lanes.y;
             const float middle = 0.5F * (low[through] + high[through]);
@@ -1384,19 +1381,19 @@ template <typename Distort>
             const Surface_location at = facing == 0U ? solid : solid.mapped(seen_on, 1.0F);
             const float reach = widest() + straying() + metal::min(metal::max(at.span().x, at.span().y), coursed() ? metal::min(grid.pitch.x, grid.pitch.y) : metal::max(grid.pitch.x, grid.pitch.y));
             const Unit_layout<Distort> base{
-                *this,
-                grid,
-                belongings,
                 solid,
                 part.unrolled(turned_by(grid.tile.stated, still.shifted(float3(-part.place, 0.0F)))),
-                lanes,
                 at,
-                reach,
+                grid,
+                *this,
+                lanes,
+                first + part.place,
                 distorted,
                 Unit_layout<Distort>::outline_variation(*this, grid.tile.period, facing == 0U ? wall : at, branch(seed, 3U)),
+                belongings,
+                reach,
                 named(held.object.object, held.object.instance),
                 held.object.instance,
-                first + part.place,
                 part.vault
             };
 
@@ -1440,7 +1437,7 @@ template <typename Distort>
                 const auto local = [&](const Surface_location& place) { return turned_by(laid_in.grid.tile.stated, place.shifted(float3(-laid_in.place, 0.0F))); };
                 const Surface_location site = local(upright);
                 const auto stray = Unit_layout<Distort>::outline_variation(*this, 0.0F, upright.shifted(float3(-laid_in.place, 0.0F)), branch(seed, 3U));
-                return {*this, laid_in.grid, belongings, site, local(still), lanes, site, reach, distorted, stray, base.object, base.instance, first + laid_in.place};
+                return {site, local(still), site, laid_in.grid, *this, lanes, first + laid_in.place, distorted, stray, belongings, reach, base.object, base.instance};
             };
             const Unit_layout<Distort> layout = filled ? inside() : base;
             const auto searched = [&]() __attribute__((always_inline)) { return coursed() || filled ? layout.courses(set_out(laid_in), max(trim, tiles.rim)) : tiles.tiles; };

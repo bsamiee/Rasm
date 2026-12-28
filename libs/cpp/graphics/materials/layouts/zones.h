@@ -405,13 +405,13 @@ inline auto material_zone::bedded(const Curve_station at) const -> Curve_station
     return {at.place, aim > 0.0F ? safe_div(ray, float2(metal::dot(ray, at.outward)), at.outward) : at.outward};
 }
 
-inline auto material_zone::homed(const float2 near, const float2 period, const float2 pitch) const -> Placed_zone {
+[[gnu::always_inline]] inline auto material_zone::homed(const float2 near, const float2 period, const float2 pitch) const -> Placed_zone {
     const uint2 count = copies();
     const auto wider = [&](const uint index, const float4 held) {
         const float2 at = along_side(index / 2U, 0.5F * float(index % 2U)).place;
         return float4(metal::min(held.xy, at), metal::max(held.zw, at));
     };
-    const auto moved = [&]() -> Placed_zone {
+    const auto moved = [&]() __attribute__((always_inline)) -> Placed_zone {
         const float2 last = along_side(sides() - 1U, 1.0F).place;
         const float4 soffit = fold(Steps<field_rows_limit>(2U * sides()), float4(last, last), wider);
         const float2 down = rotation(turn) * float2(0.0F, -jamb);

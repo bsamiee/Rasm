@@ -356,7 +356,7 @@ static inline auto outlines_listed(const material_units& laid,
     const Unit_module grid = laid.module(period);
     const float2 middle = frame.low + (float2(frame.square) + 0.5F) * frame.cell - start;
     const Surface_location seen{float3(grid.tile.stated * middle, 0.0F), float3(0.0F), float3(0.0F)};
-    const Unit_layout<Unit_distortion> layout{laid, grid, wall, seen, seen, int2(0, 1), seen, 0.0F, {}, {}, object, rows.instance, start};
+    const Unit_layout<Unit_distortion> layout{seen, seen, seen, grid, laid, int2(0, 1), start, {}, {}, wall, 0.0F, object, rows.instance};
     const float2 scale(metal::length(grid.tile.laid[0]), metal::length(grid.tile.laid[1]));
     const auto visited = [&](const uint held, const auto& unit) __attribute__((always_inline)) {
         const Unit_frame framed = layout.fitted(unit);
@@ -434,7 +434,7 @@ static inline auto zones_listed(const material_units& laid,
     const float2 middle = frame.low + (float2(frame.square) + 0.5F) * frame.cell;
     const uint shared = laid.zones.count;
     const uint count = search.across == 0U && search.up == 1U ? shared + wall.zones.count : 0U;
-    const auto placed = [&](const uint index, const float2 near) { return laid.zone(index, wall, float2(0.0F), near, grid); };
+    const auto placed = [&](const uint index, const float2 near) __attribute__((always_inline)) { return laid.zone(index, wall, float2(0.0F), near, grid); };
     const auto limits = [&](const Zone_rings& rings) {
         const auto& zone = rings.zone;
         const auto reach = [&] {
@@ -473,7 +473,8 @@ static inline auto zones_listed(const material_units& laid,
             };
             each(Steps<4096U>(voussoirs), [&](const uint voussoir) { each(Steps<64U>(own.rings.bricks(ring, voussoir)), [&](const uint brick) { listed(voussoir, brick); }); });
         };
-        const auto cornered = [&](const uint corner) { return placed(index, frame.low + (float2(frame.square) + float2(uint2(corner, corner >> 1U) & 1U)) * frame.cell); };
+        const auto cornered = [&](const uint corner)
+                                  __attribute__((always_inline)) { return placed(index, frame.low + (float2(frame.square) + float2(uint2(corner, corner >> 1U) & 1U)) * frame.cell); };
         each(Steps<4U>(stands ? 4U : 0U), [&](const uint corner) {
             const Placed_zone nearest = cornered(corner);
             const float2 place(nearest.zone().place);
