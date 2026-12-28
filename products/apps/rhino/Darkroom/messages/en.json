@@ -344,6 +344,8 @@
     "Where.OutsideHighlights": "outside the highlights",
     "Where.Dust": "dust and scratches",
     "Where.BesideDust": "outside dust and scratches",
+    "Where.Regions": "separate stones or pieces",
+    "Where.BesideRegions": "between stones or pieces",
     "Part.Prompt": "what you point at",
     "Part.AddOwner": "Add {name}",
     "Part.RemoveOwner": "Remove {name}",

@@ -15,6 +15,7 @@ using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Reconstruction;
+using Rasm.Imaging.Relief;
 using Rasm.Imaging.Shading;
 using Rasm.Imaging.Skies;
 using Rasm.Imaging.Volumes;
@@ -73,6 +74,9 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     [Description("Seas on the graphics card that settings name by number, counted from 1")]
     public Seq<SeaRelief> Seas { get; init; }
+
+    [Description("Regions found in the picture, as the stones of a wall, which CoverageSource.Regions follows")]
+    public Option<RegionMap> Regions { get; init; }
 
     [Description("Light around the scene past the edges of the picture, which water, rain and wet ground mirror: the map a rendered scene is lit by, with the turn that leads from the world to it. A photographic studio without it")]
     public Option<(KernelVolume Radiance, metal_environment Environment)> Surroundings { get; init; }
@@ -196,7 +200,11 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     [Description("This context once the picture has moved. Planes of the scene lie where the picture shows them, for the effects that read them next")]
     internal EffectContext Moved(Warp warp) {
         Warp plain = warp with { Softened = None, Fringe = None, Dispersion = 0f, Earlier = [] };
-        return this with { Guides = Guides.Map((role, plane) => plane.Through(plain, role)), Subject = Subject.Map(plane => plane.Through(plain, PlaneRole.Mask)) };
+        return this with {
+            Guides = Guides.Map((role, plane) => plane.Through(plain, role)),
+            Subject = Subject.Map(plane => plane.Through(plain, PlaneRole.Mask)),
+            Regions = Regions.Filter(held => Window.IsNone && held.Extent == Extent).Map(held => held.Moved(plain)),
+        };
     }
 
     [Description("Names what holds for every frame of a shot at any size: the colors and the files its effects read")]

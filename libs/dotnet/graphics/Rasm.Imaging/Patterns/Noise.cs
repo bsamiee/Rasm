@@ -27,7 +27,10 @@ public readonly record struct HashSeed(
     [Description("The three as one number, for a record that takes a plain seed")]
     public uint Hashed => XxHash32.HashToUInt32(MemoryMarshal.AsBytes([this]));
 
-    public float Swing => 2f * Hashed / uint.MaxValue - 1f;
+    public float Swing => 2f * Share - 1f;
+
+    [Description("The three as a number from 0 to 1")]
+    public float Share => (float)Hashed / uint.MaxValue;
 }
 
 // --- [NOISE]

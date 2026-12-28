@@ -164,21 +164,25 @@ internal sealed class PictureGraph {
 
     private sealed record Walk(Seq<(GraphItem Item, bool Expanded)> Stack, ImmutableHashSet<object> Seen);
 
-    private static Seq<GraphItem> Inputs(GraphItem item)
-        => item switch {
-            KernelRun run => (Read(run) + run.Outputs.Bind(static output => output switch {
+    private static Seq<GraphItem> Inputs(GraphItem item) {
+        return item switch {
+            KernelRun run => Made(Read(run) + run.Outputs.Bind(static output => output switch {
                 KernelOutput.Updated updated => Seq(updated.Prior),
                 KernelOutput.Picture picture => picture.Like.Map(static like => (KernelResource)like).ToSeq(),
                 KernelOutput.Volume or KernelOutput.Rows => [],
-            })).Filter(static read => read is Picture or KernelRows.Written or KernelVolume.Written).Map(static read => new GraphItem(read)),
+            })),
             Picture.Kernel kernel => [kernel.Run],
             Picture.Generated { Field: VectorView } => [],
             Picture.Pattern pattern => pattern.Field.Pictures.Map(static read => new GraphItem(read)),
             KernelRows.Written rows => [rows.Run],
             KernelVolume.Written volume => [volume.Run],
-            Picture pass => PictureDigest.Inputs(pass).Map(static read => new GraphItem(read)),
+            Picture pass => Made(PictureDigest.Inputs(pass).Bind(static read => read.Cons(Rowed(read)))),
             KernelResource => [],
         };
+
+        static Seq<GraphItem> Made(Seq<KernelResource> reads)
+            => reads.Filter(static read => read is Picture or KernelRows.Written or KernelVolume.Written).Map(static read => new GraphItem(read));
+    }
 
     private static Seq<KernelResource> Read(KernelRun run)
         => run.Reads + run.Reads.Bind(static read => Rowed(read)) + (run.Work is PixelKernel { Record: var record } ? Handled(record) : []);

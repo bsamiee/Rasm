@@ -86,7 +86,7 @@ internal static class MaskTool {
                 sample => (Wording.Write(culture, sample.SceneRgb.Exists(HueRange.HasHue) ? "Part.SampleHue" : "Part.NoHue"), Option<string>.None)),
             CoverageSource.Ramp or CoverageSource.Shape or CoverageSource.Clouds or CoverageSource.Scattered or CoverageSource.Soil or CoverageSource.Image or CoverageSource.Light
                 or CoverageSource.Peaks or CoverageSource.Dust or CoverageSource.Sky or CoverageSource.Distance or CoverageSource.Elevation or CoverageSource.Facing
-                or CoverageSource.Subject => (workspace.Under(key, state => state.Stack.Find(tool.Effect).Bind(held => Placed(Held(held.Where, tool), tool)), (state, next) => Edited(state, tool, _ => next))
+                or CoverageSource.Subject or CoverageSource.Regions => (workspace.Under(key, state => state.Stack.Find(tool.Effect).Bind(held => Placed(Held(held.Where, tool), tool)), (state, next) => Edited(state, tool, _ => next))
                 .Map(layer => CoverageControls.Drawn(layer, frame,
                     (at, _) => layer.Value.Source is CoverageSource.Distance ? Wording.Write(culture, layer.Value.Inverted ? "Part.WithinDistance" : "Part.BeyondDistance", ("distance", at)) : at,
                     (at, first) => new WidgetPart(new Primitive.Label(format.Write(Scale.Percent.Notation, (float)layer.Value.At(first ? Fraction.MinValue : Fraction.MaxValue)),
