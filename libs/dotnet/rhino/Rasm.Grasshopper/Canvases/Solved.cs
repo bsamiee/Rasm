@@ -86,20 +86,20 @@ internal static class ObjectState {
                 _ => Optional(value),
             });
 
-        internal Fin<Seq<DocumentEdit>> Assign(Option<object> value)
+        internal Fin<Seq<DocumentEdit>> Assign(Option<object> value, CancellationToken cancellationToken)
             => from writable in Fault.Unless(!Locked, RhinoReason.Declined, Port.Key)
                from held in Field.Write is { } write && value.IsSome ? write(value.ValueUnsafe()) : Fin.Succ(value.ValueUnsafe())
-               from edits in Port.Placement is Placement.Panel ? Port.Stored(Owner, held).Map(static edit => Seq(edit)) : Assigned(held)
+               from edits in Port.Placement is Placement.Panel ? Port.Stored(Owner, held).Map(static edit => Seq(edit)) : Assigned(held, cancellationToken)
                select edits;
 
-        private Fin<Seq<DocumentEdit>> Assigned(object? held)
+        private Fin<Seq<DocumentEdit>> Assigned(object? held, CancellationToken cancellationToken)
             => from data in Port.Codec.Packed(Port.Access, held)
                let targets = Field.Compact && Port.Placement is Placement.Repeated && Targets.Count != data.LeafCount
                    ? Targets.Filter(static target => target.Data is not null).Strict() : Targets
                from matched in Fault.Unless(Port.Placement is not Placement.Repeated || targets.Count == data.LeafCount,
                    RhinoReason.Mismatched, (Port.Key, targets.Count, data.LeafCount))
                from edits in targets.Map((target, index) => target.Written(target.Site.ToSeq()
-                   .Map(at => (Site: at, Data: data, Leaf: index, Preserve: held is not (IPear or ITwig or ITree))), Field.Compact)).Traverse(identity).As()
+                   .Map(at => (Site: at, Data: data, Leaf: index, Preserve: held is not (IPear or ITwig or ITree))), Field.Compact, cancellationToken: cancellationToken)).Traverse(identity).As()
                select edits;
     }
 
@@ -192,7 +192,8 @@ internal static class ObjectState {
                        from edited in document.Edit((commit.Name, owner.Nomen.Name),
                        from current in read
                        from next in IO.lift(commit.Change(current.Shown))
-                       from edits in IO.lift(Assigned(members, current.Inputs, current.Shown.Input, next.Input))
+                       from env in IO.env
+                       from edits in IO.lift(Assigned(members, current.Inputs, current.Shown.Input, next.Input, env.Token))
                        select edits)
                        select unit).OnMainThread) with {
             Atomic = true,
@@ -201,11 +202,11 @@ internal static class ObjectState {
         };
     }
 
-    private static Fin<Seq<DocumentEdit>> Assigned(Seq<Field> members, HashMap<Key, Bound> bindings, object held, object next)
+    private static Fin<Seq<DocumentEdit>> Assigned(Seq<Field> members, HashMap<Key, Bound> bindings, object held, object next, CancellationToken cancellationToken)
         => members.Choose(member => {
             Option<object> value = member.Held(next);
             return value == member.Held(held) ? None : Some((Key: member.Path, Value: value));
-        }).Traverse(change => bindings.Find(change.Key).ToFin(Fault.Of(RhinoReason.Missing, change.Key)).Bind(bound => bound.Assign(change.Value))).As()
+        }).Traverse(change => bindings.Find(change.Key).ToFin(Fault.Of(RhinoReason.Missing, change.Key)).Bind(bound => bound.Assign(change.Value, cancellationToken))).As()
             .Map(static edits => edits.Flatten().Strict());
 
     private static Source<Unit> Changes(IDocumentObject owner)
