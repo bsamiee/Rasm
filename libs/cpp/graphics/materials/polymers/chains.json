@@ -364,6 +364,42 @@
                 { "stage": "material_bloom", "base": "wax", "name": "wax" }
             ]
         },
+        "worn_sole": {
+            "synonyms": ["worn heel", "shoe sole"],
+            "source": "Outsole of 6 mm rubbed through to its foam at the back of the heel. Thickness and place of the wear assumed",
+            "width": 0.12,
+            "fields": { "heel": { "stage": "field_ramp", "shape": "radial", "start": [0.085, 0.09, 0.0], "end": [0.085, 0.02, 0.0] } },
+            "stages": [
+                { "stage": "material_compound", "base": "polyethylene", "body": { "color": [0.72, 0.71, 0.67], "roughness": 0.7 } },
+                { "stage": "material_foaming", "base": "closed_cell_rubber", "name": "midsole" },
+                {
+                    "stage": "material_layer",
+                    "name": "outsole",
+                    "share": 1.0,
+                    "thickness": 0.006,
+                    "leveling": 1.0,
+                    "with": [
+                        { "stage": "material_compound", "base": "styrene_butadiene" },
+                        { "stage": "material_marks", "base": "vdi_30" },
+                        { "stage": "material_tread_face", "tread": "sole_bars" }
+                    ]
+                },
+                {
+                    "stage": "material_abrasion",
+                    "passes": [{ "tool": { "share": 1.0, "removal": 0.0075, "bridging": 0.03 }, "roughness": 0.6 }],
+                    "load": {
+                        "field": "heel",
+                        "knots": [
+                            [0.0, 1.0],
+                            [0.35, 0.8],
+                            [1.0, 0.05]
+                        ],
+                        "blend": "linear"
+                    },
+                    "seed": 25
+                }
+            ]
+        },
         "worn_tire_tread": {
             "synonyms": ["old tire"],
             "width": 0.1,
