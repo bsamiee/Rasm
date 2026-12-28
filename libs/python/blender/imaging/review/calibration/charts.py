@@ -16,7 +16,7 @@ import PyOpenColorIO
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
 from rasm.addons.layout.forms import Form
-from rasm.addons.layout.items import Layout, separator
+from rasm.addons.layout.items import Layout
 from rasm.addons.layout.properties import DataPath, Property
 from rasm.addons.operators.files import SaveFile
 from rasm.addons.operators.operator import Call, Operator
@@ -259,7 +259,7 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def panel(self) -> Panel:
         """Image editor calibration panel: the shown image's chart, the correction and the file command, then the scene's calibration fields."""
         return Panel(
-            key=KEY, items=(*self.charts.rows, Layout(separator("LINE"), Layout.grid(*map(Button, (*self.applying, self.exporting)), align=True)), Form(self.calibrations)), default_closed=True
+            key=KEY, items=(*self.charts.rows, Layout(Layout.separator("LINE"), Layout.grid(*map(Button, (*self.applying, self.exporting)), align=True)), Form(self.calibrations)), default_closed=True
         )
 
     @property

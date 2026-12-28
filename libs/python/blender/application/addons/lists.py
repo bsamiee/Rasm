@@ -21,7 +21,7 @@ from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.modal import Gesture, Modal, Travel
 from rasm.addons.operators.operator import Call, Draw, Operator
 from rasm.addons.panels import StructReader
-from rasm.addons.registration.classes import Interface
+from rasm.addons.registration.classes import Interface, native_class
 from rasm.addons.registration.declarations import Declarations, declared_by, Keyed
 from rasm.addons.settings.attachments import attached_property
 from rasm.addons.settings.definitions import property_definitions, PropertyCallbacks, replaced_keywords
@@ -37,7 +37,6 @@ if TYPE_CHECKING:
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Filter[Item: BpyStruct] = Callable[[Addon, bpy.types.Context, bpy.types.UIList, bpy.types.bpy_prop_collection[Item]], Outcome[Iterable[bool]]]
-type Index = Place | tuple[bpy.types.Region, str, str]
 
 
 @dataclass(slots=True, kw_only=True)
@@ -116,7 +115,7 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
         def read(collection: ResolvedPath[bpy.types.CollectionProperty], active: ResolvedPath | None, context: bpy.types.Context, data: BpyStruct) -> tuple[BpyStruct, ...]:
             for place in collection.at(context, data).to_list():
                 items = getattr(*place)
-                index = region_index(context, name, list_id(place)).map(read_index) if active is None else active.at(context, data).map(lambda held: getattr(*held))
+                index = _selection(context, name, list_id(place)).map(lambda held: held[0]()) if active is None else active.at(context, data).map(lambda held: getattr(*held))
                 chosen: int | BpyStruct | None = index.to_optional()
                 if chosen is not None and not isinstance(chosen, int):
                     return (chosen,)
@@ -256,8 +255,8 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
                 if ui.layout_type != "DEFAULT":
                     return
                 cells(row, context, item, addon)
-                selection = region_index(context, name, ui.list_id) if active is None else Some((active, active_name))
-                if grip is not None and selection.map(read_index).default_value(-1) == index:
+                selection = _selection(context, name, ui.list_id, None if active is None else (active, active_name))
+                if grip is not None and selection.map(lambda held: held[0]()).default_value(-1) == index:
                     row.context_pointer_set(name, data)
                     if active is not None:
                         row.context_pointer_set(f"{name}_active", active)
@@ -288,9 +287,14 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
                     sorts.prop(ui, "use_filter_sort_reverse", toggle=True, icon_only=True, icon="SORT_DESC" if ui.use_filter_sort_reverse else "SORT_ASC")
                 seq.iter(partial(layout.prop, ui))(() if self.filters is None else property_definitions(self.filters))
 
-            filtering = {"filter_items": filter_items} if self.where is not None or order is not None else {}
-            declared = {} if self.filters is None else {"__annotations__": property_definitions(self.filters), "draw_filter": draw_filter}
-            return type(name, (bpy.types.UIList,), {"bl_idname": name, "draw_item": draw_item, **filtering, **declared})
+            return native_class(
+                bpy.types.UIList,
+                name,
+                draw_item=draw_item,
+                filter_items=None if self.where is None and order is None else filter_items,
+                draw_filter=None if self.filters is None else draw_filter,
+                __annotations__=None if self.filters is None else property_definitions(self.filters),
+            )
 
         return combined(_item_property(prop, self.icon_value, bpy.types.IntProperty), _item_property(prop, self.sort_by, bpy.types.Property)).map(classed)
 
@@ -306,7 +310,7 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
     def _dragging(self, addon: Addon, collection: ResolvedPath[bpy.types.CollectionProperty], name: str, /) -> Operator:
         prop = collection.descriptor.prop
 
-        def moved(owner: BpyStruct, size: int, index: Index, shown: frozenset[int], step: int, context: bpy.types.Context, start: int, target: int) -> Outcome[None]:
+        def moved(owner: BpyStruct, size: int, select: Callable[[int], None], shown: frozenset[int], step: int, context: bpy.types.Context, start: int, target: int) -> Outcome[None]:
             """Moves an item between two rows, whose items are found again after each move, as an item can take others along."""
             items = getattr(owner, prop.identifier)
             if len(items) != size:
@@ -316,22 +320,22 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
                 return tuple(row for row, item in enumerate(items) if item.as_pointer() in shown)[::step]
 
             source, end = (rows()[row] for row in (start, target))
-            return (Ok(items.move(source, end)) if self.move is None else self.move(addon, context, source, end)).map(lambda _: write_index(index, rows()[target]))
+            return (Ok(items.move(source, end)) if self.move is None else self.move(addon, context, source, end)).map(lambda _: select(rows()[target]))
 
         def began(call: Call, _travel: Travel) -> Outcome[_Drag]:
             context = call.context
             ui, owner, active = context.ui_list, getattr(context, name, None), getattr(context, f"{name}_active", None)
-            stored: Index | None = None if active is None else (active, str(getattr(context, f"{name}_index")))
-            index = region_index(context, name, "" if ui is None else ui.list_id).to_optional() if stored is None else stored
-            if ui is None or owner is None or index is None:
+            stored = None if active is None else (active, str(getattr(context, f"{name}_index")))
+            selection = _selection(context, name, "" if ui is None else ui.list_id, stored).to_optional()
+            if ui is None or owner is None or selection is None:
                 return Error(Fault.of(Reason.ABSENT, "bpy.context", member="ui_list"))
-            items = getattr(owner, prop.identifier)
-            shown, current = self._rows(addon, context, ui, items, _title(prop)), read_index(index)
+            items, (read, select) = getattr(owner, prop.identifier), selection
+            shown, current = self._rows(addon, context, ui, items, _title(prop)), read()
             step = -1 if ui.use_filter_sort_reverse else 1
             if current not in shown:
                 return Error(Fault.of(Reason.ABSENT, prop.identifier, member=current))
             slot, held = shown[::step].index(current), frozenset(items[row].as_pointer() for row in shown)
-            return Ok(_Drag(move=partial(moved, owner, len(items), index, held, step), rows=len(shown), origin=slot, current=slot, pitch=-float(Metrics.read(context).unit)))
+            return Ok(_Drag(move=partial(moved, owner, len(items), select, held, step), rows=len(shown), origin=slot, current=slot, pitch=-float(Metrics.read(context).unit)))
 
         def drag_item(_call: Call) -> None:
             """Drag the active item to another row. Escape puts it back."""
@@ -353,27 +357,12 @@ def list_id(collection: Place, /) -> str:
     return blake2s(repr((owner_key(owner), name)).encode(), digest_size=16).hexdigest()
 
 
-def region_index(context: bpy.types.Context, name: str, listed: str, /) -> Option[Index]:
-    """Returns the selection a list keeps in its region, the popup's own where nothing else holds one."""
-    return option.of_optional(context.region or context.region_popup).map(lambda region: (region, name, listed))
-
-
-def read_index(index: Index, /) -> int:
-    """Reads the selected index from its property or region."""
-    match index:
-        case (region, name, listed):
-            return region.active_item_index_get(name, listed)
-        case (owner, member):
-            return int(getattr(owner, member))
-
-
-def write_index(index: Index, row: int, /) -> None:
-    """Writes the selected index to its property or region."""
-    match index:
-        case (region, name, listed):
-            region.active_item_index_set(name, listed, row)
-        case (owner, member):
-            setattr(owner, member, row)
+def _selection(context: bpy.types.Context, name: str, listed: str, stored: Place | None = None, /) -> Option[tuple[Callable[[], int], Callable[[int], None]]]:
+    """Returns what reads and what writes the selection a property stores, or the one a list keeps in its region, the popup's own where nothing else holds one."""
+    if stored is not None:
+        return Some((lambda: int(getattr(*stored)), partial(setattr, *stored)))
+    region = option.of_optional(context.region or context.region_popup)
+    return region.map(lambda held: (partial(held.active_item_index_get, name, listed), partial(held.active_item_index_set, name, listed)))
 
 
 def _pointer_index(collection: ResolvedPath[bpy.types.CollectionProperty], active: ResolvedPath, /) -> bpy.props._PropertyDeferred:

@@ -9,7 +9,7 @@ from types import MappingProxyType
 from typing import Final, Literal, overload, TypedDict, Unpack
 
 import bpy
-from expression import Ok, Option, option, Some
+from expression import Ok, Option, Some
 from expression.collections import seq
 from expression.extra.result import catch
 
@@ -292,29 +292,6 @@ def icon_view(layout: bpy.types.UILayout, data: RnaOwner, name: str, _addon: Add
     value_cell(layout, prop.name, text_ctxt=prop.translation_context).template_icon_view(data, name, show_labels=show_labels, scale=scale, scale_popup=scale_popup)
 
 
-def id_preview(
-    layout: bpy.types.UILayout,
-    data: RnaOwner,
-    name: str,
-    _addon: Addon,
-    /,
-    *,
-    show_buttons: bool = True,
-    parent: bpy.types.ID | None = None,
-    slot: bpy.types.TextureSlot | None = None,
-    preview_id: str = "",
-    icon_scale: float = 1.0,
-) -> None:
-    """Draws the data-block a pointer holds, shaded where Blender renders a preview of its type and as its stored preview elsewhere."""
-    match getattr(data, name):
-        case bpy.types.Material() | bpy.types.Texture() | bpy.types.World() | bpy.types.Light() | bpy.types.FreestyleLineStyle() as block:
-            layout.template_preview(block, show_buttons=show_buttons, parent=parent, slot=slot, preview_id=preview_id)
-        case bpy.types.ID() as block:
-            seq.iter(lambda preview: layout.template_icon(preview.icon_id, scale=icon_scale))(option.of_optional(block.preview_ensure()).to_list())
-        case _:
-            pass
-
-
 def template_of(prop: bpy.types.PointerProperty, /) -> Control | None:
     """Returns the template Blender draws a pointer to settings of its own through, nothing where it has none."""
     return next((control for kind, control in TEMPLATES.items() if isinstance(prop.fixed_type, kind)), None)
@@ -338,4 +315,4 @@ TEMPLATES: Final[Mapping[type[BpyStruct], Control]] = MappingProxyType({**CURVES
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["DataPath", "Property", "icon_view", "id_preview", "value_cell"]
+__all__ = ["DataPath", "Property", "icon_view", "value_cell"]

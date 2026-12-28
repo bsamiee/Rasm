@@ -136,17 +136,16 @@ class PreviewKey(msgspec.Struct, frozen=True, kw_only=True):
         """Returns premultiplied RGBA rows, top row first, laid over the checker and opaque."""
         height, width, _ = plane.shape
         rows, columns = numpy.indices((height, width), sparse=True)
-        primary, secondary, cell = self.checker.primary, self.checker.secondary, self.checker.cell
-        output = numpy.empty_like(plane)
-        rgb, alpha = output[..., :3], output[..., 3:]
-        rgb[...] = primary[:3]
-        alternate = numpy.logical_xor((rows // cell) % 2, (columns // cell) % 2)
-        numpy.copyto(rgb, numpy.asarray(secondary[:3], dtype=numpy.float32), where=alternate[..., None])
-        numpy.subtract(1.0, plane[..., 3:], out=alpha)
-        numpy.multiply(rgb, alpha, out=rgb)
-        numpy.add(plane[..., :3], rgb, out=rgb)
-        alpha.fill(1.0)
+        cells = (rows // self.checker.cell + columns // self.checker.cell) % 2
+        primary, secondary = (numpy.asarray(color[:3], dtype=numpy.float32) for color in (self.checker.primary, self.checker.secondary))
+        output = numpy.ones_like(plane)
+        output[..., :3] = plane[..., :3] + numpy.where(cells[..., None], secondary, primary) * (1.0 - plane[..., 3:])
         return output
+
+
+def _redrawn() -> Outcome[None]:
+    AreaQuery().redraw()
+    return Ok(None)
 
 
 class Previews:
@@ -176,7 +175,7 @@ class Previews:
 
     # --- [WRITES]
 
-    def written(self, slot: Hashable, key: Hashable, plane: Option[NDArray[numpy.float32] | NDArray[numpy.uint8]], *, notify: Callable[[], Outcome[None]] | None = None) -> Outcome[Option[int]]:
+    def written(self, slot: Hashable, key: Hashable, plane: Option[NDArray[numpy.float32] | NDArray[numpy.uint8]], *, notify: Callable[[], Outcome[None]] = _redrawn) -> Outcome[Option[int]]:
         """Writes premultiplied RGBA rows, top row first, or drops the icon for no pixels, then calls `notify`, which redraws every editor by default."""
         name = self.held.get(slot, (None, None))[1]
         if not isinstance(plane, Some):
@@ -194,19 +193,17 @@ class Previews:
                 del self.collection[native_key]
             return Error(Fault.of(BlenderReason.REFUSED, slot, error))
         self.held[slot] = key, native_key
-        return _notify(notify).map(lambda _: Some(picture.icon_id))
+        return notify().map(lambda _: Some(picture.icon_id))
 
-    def dropped(self, slot: Hashable, *, notify: Callable[[], Outcome[None]] | None = None) -> Outcome[None]:
+    def dropped(self, slot: Hashable, *, notify: Callable[[], Outcome[None]] = _redrawn) -> Outcome[None]:
         """Forgets a slot, and calls `notify` when it held an icon."""
         return self._released(self.held.pop(slot, (None, None))[1], notify)
 
-    def _released(self, name: str | None, notify: Callable[[], Outcome[None]] | None, /) -> Outcome[None]:
-        match name:
-            case str():
-                del self.collection[name]
-                return _notify(notify)
-            case _:
-                return Ok(None)
+    def _released(self, name: str | None, notify: Callable[[], Outcome[None]], /) -> Outcome[None]:
+        if name is None:
+            return Ok(None)
+        del self.collection[name]
+        return notify()
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -256,13 +253,6 @@ def filled_u8(preview: bpy.types.ImagePreview, rgba_u8: NDArray[numpy.uint8], /)
     preview.image_size = preview.icon_size = width, height
     preview.image_pixels.foreach_set(memoryview(packed))
     preview.icon_pixels.foreach_set(memoryview(packed))
-
-
-def _notify(callback: Callable[[], Outcome[None]] | None, /) -> Outcome[None]:
-    if callback is not None:
-        return callback()
-    AreaQuery().redraw()
-    return Ok(None)
 
 
 @contextmanager

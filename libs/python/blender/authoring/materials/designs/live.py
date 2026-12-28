@@ -241,10 +241,8 @@ class LiveDesigns:
     def _occupied(self) -> bool:
         """Whether a job runs, the scene plays, somebody draws a stroke or the mesh is being edited. Reading an object evaluates it anew, and a brush holds what was evaluated before its stroke."""
         item, manager = bpy.context.active_object, bpy.context.window_manager
-        windows = () if manager is None else tuple(manager.windows)
-        drawing = any("stroke" in operator.properties.bl_rna.properties for window in windows for operator in window.modal_operators)
-        playing = any(window.screen.is_animation_playing for window in windows)
-        return JOBS[self.addon].running is not None or playing or drawing or (item is not None and item.mode == "EDIT" and isinstance(item.data, bpy.types.Mesh))
+        drawing = manager is not None and any("stroke" in operator.properties.bl_rna.properties for window in manager.windows for operator in window.modal_operators)
+        return JOBS[self.addon].running is not None or self.addon.scheduler.playing or drawing or (item is not None and item.mode == "EDIT" and isinstance(item.data, bpy.types.Mesh))
 
     # --- [LIFECYCLE]
 

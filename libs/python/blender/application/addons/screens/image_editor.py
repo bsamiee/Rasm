@@ -115,4 +115,4 @@ def draw_masks(masks: tuple[tuple[gpu.types.GPUTexture, Color], ...], canvas: Ca
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["draw_masks", "image_aspect", "image_editors", "image_rect", "image_shown", "reveal_render", "show_image", "shown_image"]
+__all__ = ["draw_masks", "image_aspect", "image_editors", "image_rect", "image_shown", "show_image", "shown_image"]

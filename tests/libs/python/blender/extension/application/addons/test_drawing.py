@@ -18,7 +18,6 @@ from rasm.addons.drawing.shaders import Geometry
 from rasm.addons.drawing.text import visual_order
 from rasm.addons.rectangles import Rect
 from rasm.addons.screens.areas import AreaQuery
-from rasm.addons.theme import CLEAR
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.pixels import assert_pixels_close
 from rasm.blender_host.plugin import BlendFile
@@ -46,7 +45,7 @@ def test_clip_planes_of_a_view_cut_lines_and_points(window: Window) -> None:
     with surface.opened() as target, pixel_projection(settled(target)) as framebuffer, canvas.drawn(), depth_tested("NONE"):
         gpu.matrix.load_projection_matrix(gpu.matrix.get_projection_matrix() @ view.view_matrix.inverted())
         gpu.matrix.load_matrix(view.view_matrix)
-        framebuffer.clear(color=CLEAR)
+        framebuffer.clear(color=(0.0, 0.0, 0.0, 0.0))
         canvas.draw(Geometry.of("LINES", ((0.0, 2.0), (16.0, 2.0)), width=2.0))
         canvas.draw(Geometry.of("POINTS", ((4.0, 6.0), (12.0, 6.0)), width=2.0))
         drawn = settled(read_pixels(surface.bounds))[..., 3] > 0.5
@@ -67,7 +66,7 @@ def test_image_no_editor_has_shown_is_drawn_with_its_straight_alpha(tmp_path: Pa
     surface = Offscreen(width=4, height=4)
 
     with surface.opened() as target, pixel_projection(settled(target)) as framebuffer, depth_tested("NONE"):
-        framebuffer.clear(color=CLEAR)
+        framebuffer.clear(color=(0.0, 0.0, 0.0, 0.0))
         Canvas.image(image, surface.bounds)
         drawn = settled(read_pixels(surface.bounds))
 

@@ -8,7 +8,7 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 
-from rasm.addons.screens.areas import AreaRef, Edge, EditorArea, open_windows, window_screen
+from rasm.addons.screens.areas import AreaRef, EditorArea, open_windows, window_screen
 from rasm.addons.theme import Metrics
 from rasm.datablocks.operators import OperatorFunction, OperatorValue
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -25,6 +25,8 @@ if TYPE_CHECKING:
 _FINISHED: frozenset["rna_enums.OperatorReturnItems"] = frozenset({"FINISHED"})
 
 # --- [TYPES] ----------------------------------------------------------------------------
+
+type Edge = Literal["LEFT", "RIGHT", "TOP", "BOTTOM"]
 
 
 class EditorState(msgspec.Struct, frozen=True, kw_only=True):

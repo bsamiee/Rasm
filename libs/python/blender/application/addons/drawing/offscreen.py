@@ -18,7 +18,7 @@ from rasm.addons.addon import Addon
 from rasm.addons.drawing.canvas import Canvas
 from rasm.addons.drawing.framebuffer import depth_tested, pixel_projection, read_pixels
 from rasm.addons.drawing.textures import ensure_gpu
-from rasm.addons.lifecycle.resources import bounded_cache, Resource
+from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.rectangles import Rect
 from rasm.addons.screens.areas import EditorArea
 from rasm.addons.theme import CLEAR
@@ -158,7 +158,7 @@ def render_viewport(target: gpu.types.GPUOffScreen, area: EditorArea, /, **optio
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-OFFSCREENS: Final[Resource[LRUCache[Offscreen, tuple[gpu.types.GPUOffScreen, gpu.types.Buffer | None]]]] = bounded_cache(16)
+OFFSCREENS: Final[Resource[LRUCache[Offscreen, tuple[gpu.types.GPUOffScreen, gpu.types.Buffer | None]]]] = Resource.cache(16)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

@@ -5,12 +5,12 @@ from contextlib import nullcontext
 from functools import partial
 from itertools import chain
 from math import isfinite
-from typing import ClassVar, final, Literal, Self, TYPE_CHECKING
+from typing import ClassVar, final, Self, TYPE_CHECKING
 from weakref import WeakValueDictionary
 
 import bpy
 from bpy_extras.view3d_utils import location_3d_to_region_2d, region_2d_to_location_3d, region_2d_to_origin_3d, region_2d_to_vector_3d
-from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
+from expression import Error, NOTHING, Option, option, Some, try_downcast
 from expression.collections import seq
 from mathutils import Vector
 import msgspec
@@ -30,8 +30,6 @@ if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
 # --- [TYPES] ----------------------------------------------------------------------------
-
-type Edge = Literal["LEFT", "RIGHT", "TOP", "BOTTOM"]
 
 
 @final
@@ -137,29 +135,6 @@ class EditorArea(msgspec.Struct, frozen=True, kw_only=True):
         """Switches the area to an editor type, and returns whether it had another."""
         with msgspec.structs.replace(self, region=NOTHING).override:
             return write(self.area, {"ui_type": ui_type}).map(bool)
-
-    def flip_region(self, side: Edge, /) -> Outcome[None]:
-        """Moves the region to a side of the area along the axis it is aligned on."""
-        axis = ("LEFT", "RIGHT") if side in {"LEFT", "RIGHT"} else ("TOP", "BOTTOM")
-
-        def moved(region: bpy.types.Region) -> Outcome[None]:
-            match region.alignment:
-                case aligned if aligned == side:
-                    return Ok(None)
-                case aligned if aligned in axis:
-                    return self.run(bpy.ops.screen.region_flip)
-                case aligned:
-                    return Error(Fault.of(Reason.OUTSIDE, self.area, aligned, member=", ".join(axis)))
-
-        return present(self.area, "region", self.region).bind(moved)
-
-    def show_quad_view(self, *, shown: bool) -> Outcome[None]:
-        """Splits a 3D View into its four views, or joins them."""
-        match self.area.spaces.active:
-            case bpy.types.SpaceView3D(region_quadviews=views):
-                return Ok(None) if bool(len(views)) == shown else self.within().bind(lambda at: at.run(bpy.ops.screen.region_quadview))
-            case _:
-                return Error(Fault.of(Reason.ABSENT, self.area, member=bpy.types.SpaceView3D))
 
     # --- [COORDINATES]
 

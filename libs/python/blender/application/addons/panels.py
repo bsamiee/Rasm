@@ -14,9 +14,9 @@ from rasm.addons.addon import Addon
 from rasm.addons.icons import Icon, icon_declarations, LayoutIcon
 from rasm.addons.layout.items import Content, drawing, host_draw, refusal
 from rasm.addons.layout.properties import DataPath, owner_key, Place, ResolvedPath
-from rasm.addons.operators.calls import PopupClass, PopupKind, PopupTarget
+from rasm.addons.operators.calls import PopupClass, PopupTarget
 from rasm.addons.operators.operator import Draw
-from rasm.addons.registration.classes import Interface
+from rasm.addons.registration.classes import Interface, native_class
 from rasm.addons.registration.declarations import Declarations, declared_by
 from rasm.addons.registration.lifetimes import class_name
 from rasm.addons.theme import display_color, Metrics
@@ -47,23 +47,15 @@ class Headed(Protocol):
         ...
 
 
-class NativePanel(Protocol):
+class _NativePanel(Protocol):
     """Registered panel class that places another beside or under it."""
 
     @property
-    def __name__(self) -> str:
-        """Name of the class."""
-        ...
-
+    def __name__(self) -> str: ...
     @property
-    def bl_space_type(self) -> "rna_enums.SpaceTypeItems":
-        """Editor showing the panel."""
-        ...
-
+    def bl_space_type(self) -> "rna_enums.SpaceTypeItems": ...
     @property
-    def bl_region_type(self) -> "rna_enums.RegionTypeItems":
-        """Region showing the panel."""
-        ...
+    def bl_region_type(self) -> "rna_enums.RegionTypeItems": ...
 
 
 class EditorRegion(msgspec.Struct, frozen=True, kw_only=True):
@@ -73,26 +65,26 @@ class EditorRegion(msgspec.Struct, frozen=True, kw_only=True):
     region: "rna_enums.RegionTypeItems" = "UI"
     category: str = ""
     context: str = ""
-    parent: NativePanel | None = None
+    parent: _NativePanel | None = None
     order: int | None = None
     condition: Condition | None = None
 
     @classmethod
-    def of(cls, panel: NativePanel, /, *, condition: Condition | None = None) -> Self:
+    def of(cls, panel: _NativePanel, /, *, condition: Condition | None = None) -> Self:
         """Returns the place beside one of Blender's panels, in its region, tab and order."""
         category, context, order = (getattr(panel, member, None) for member in ("bl_category", "bl_context", "bl_order"))
         return cls(space=panel.bl_space_type, region=panel.bl_region_type, category=category or "", context=context or "", order=order, condition=condition)
 
     @classmethod
-    def under(cls, parent: NativePanel, /, *, condition: Condition | None = None) -> Self:
+    def under(cls, parent: _NativePanel, /, *, condition: Condition | None = None) -> Self:
         """Returns the place beneath one of Blender's panels."""
         return cls(space=parent.bl_space_type, region=parent.bl_region_type, parent=parent, condition=condition)
 
     @property
     def members(self) -> dict[str, object]:
         """Class members placing a panel here."""
-        stated = {"bl_category": self.category or None, "bl_context": self.context or None, "bl_order": self.order, "bl_parent_id": None if self.parent is None else class_name(self.parent)}
-        return {"bl_space_type": self.space, "bl_region_type": self.region, **{member: value for member, value in stated.items() if value is not None}}
+        parent = None if self.parent is None else class_name(self.parent)
+        return {"bl_space_type": self.space, "bl_region_type": self.region, "bl_category": self.category or None, "bl_context": self.context or None, "bl_order": self.order, "bl_parent_id": parent}
 
     def popover_group(self) -> Draw[BpyStruct]:
         """Returns a draw of one popover button per panel registered here."""
@@ -137,9 +129,9 @@ class Panel(PopupClass, frozen=True, kw_only=True):
 
     @property
     @override
-    def kind(self) -> PopupKind:
+    def target(self) -> PopupTarget:
         """Opens as a popover."""
-        return PopupKind.PANEL
+        return PopupTarget(bpy.types.Panel, self.key)
 
     @property
     @override
@@ -164,7 +156,7 @@ class Panel(PopupClass, frozen=True, kw_only=True):
             return f"{place.space} {'' if place.region == 'UI' else place.region} {place.category} {place.context}" if place.parent is None else place.parent.__name__
 
         keys = ("_".join((self.key, *re.findall(r"\w+", words(place).lower()))) if index else self.key for index, place in enumerate(self.at))
-        return tuple(PopupTarget.panel(key).idname(addon) for key in keys)
+        return tuple(addon.name(bpy.types.Panel, key) for key in keys)
 
     # --- [REGISTRATION]
 
@@ -181,12 +173,16 @@ class Panel(PopupClass, frozen=True, kw_only=True):
 
     def _classes(self, addon: Addon, icon: LayoutIcon, /) -> tuple[type[bpy.types.Panel], ...]:
         parent, *children = (panel.draws(addon) for panel in (self, *self.subpanels))
-        tab = {} if icon.value is None else {"bl_icon": icon.name} if isinstance(icon.source, str) else {"bl_icon_value": icon.value(display_color(Metrics.read().theme.user_interface.wcol_tab.text))}
+        stock = isinstance(icon.source, str)
+        tab = {
+            "bl_ui_units_x": self.ui_units_x,
+            "bl_icon": icon.name if stock else None,
+            "bl_icon_value": None if stock or icon.value is None else icon.value(display_color(Metrics.read().theme.user_interface.wcol_tab.text)),
+        }
 
         def placed(place: EditorRegion, name: str) -> tuple[type[bpy.types.Panel], ...]:
-            location = {**place.members, "bl_owner_id": addon.package, **({} if self.order is None else {"bl_order": self.order})}
-            width = {} if self.ui_units_x is None else {"bl_ui_units_x": self.ui_units_x}
-            return (parent.registered(name, {**location, **width, **tab}, place.condition), *(child.registered(f"{name}_{child.panel.key}", {**location, "bl_parent_id": name}) for child in children))
+            location = {**place.members, "bl_owner_id": addon.package, "bl_order": place.order if self.order is None else self.order}
+            return (parent.registered(name, {**location, **tab}, place.condition), *(child.registered(f"{name}_{child.panel.key}", {**location, "bl_parent_id": name}) for child in children))
 
         return tuple(cls for place, name in zip(self.at, self.names(addon), strict=True) for cls in placed(place, name))
 
@@ -251,21 +247,18 @@ class _PanelDraws:
         def over(draw: Draw[BpyStruct], *, absent: bool = False) -> Callable[[object, bpy.types.Context], None]:
             return host_draw(panel.label, partial(self._each, draw, absent=absent), self.addon)
 
-        return type(
+        return native_class(
+            bpy.types.Panel,
             name,
-            (bpy.types.Panel,),
-            {
-                **members,
-                "bl_idname": name,
-                "bl_label": panel.label,
-                **({} if panel.description is None else {"bl_description": panel.description}),
-                "bl_translation_context": panel.translation_context,
-                "bl_options": {*panel.options, *(("DEFAULT_CLOSED",) if panel.default_closed else ())},
-                **({"poll": classmethod(poll)} if conditions or panel.data is not None else {}),
-                "draw": over(self._folding if self.repeated else self._body, absent=True),
-                **({} if self.repeated or self.switch is None else {"draw_header": over(self._checkbox)}),
-                **({} if self.repeated or self.header is None else {"draw_header_preset": over(self._tools)}),
-            },
+            bl_label=panel.label,
+            bl_description=panel.description,
+            bl_translation_context=panel.translation_context,
+            bl_options={*panel.options, *(("DEFAULT_CLOSED",) if panel.default_closed else ())},
+            poll=classmethod(poll) if conditions or panel.data is not None else None,
+            draw=over(self._folding if self.repeated else self._body, absent=True),
+            draw_header=None if self.repeated or self.switch is None else over(self._checkbox),
+            draw_header_preset=None if self.repeated or self.header is None else over(self._tools),
+            **members,
         )
 
     # --- [LAYOUT]

@@ -51,7 +51,7 @@ class MaterialRegistration(msgspec.Struct, frozen=True, kw_only=True):
         starts = (
             Property(DataPath(QUERY, "show")),
             Button(open_material_design, text="Design File..."),
-            Button(PopupTarget.menu(self.processes.key), text="Processes"),
+            Button(PopupTarget(key=self.processes.key), text="Processes"),
             Button(repeating_material(self.photographs), text="Photograph or Scan..."),
             Button(import_texture_set, text="Texture Set..."),
             Button(import_materialx, text="MaterialX..."),
