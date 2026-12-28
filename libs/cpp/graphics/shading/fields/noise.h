@@ -875,18 +875,6 @@ static inline auto white(const Point point, const uint field) -> float4 {
     return unit_draws(lattice_at(point).cell, field);
 }
 
-template <int Columns, int Rows>
-static inline auto noise_footprint(const metal::matrix<float, Columns, Rows> frame) -> float {
-    const float scale = metal::max(metal::length(frame[0]), metal::length(frame[1]));
-    const auto singular = [&] {
-        const auto a = frame[0] / scale;
-        const auto b = frame[1] / scale;
-        const float2 widths(metal::length_squared(a), metal::length_squared(b));
-        return scale * metal::sqrt(0.5F * (widths.x + widths.y + metal::length(float2(widths.x - widths.y, 2.0F * metal::dot(a, b)))));
-    };
-    return scale > 0.0F ? singular() : 0.0F;
-}
-
 static inline auto white_noise(const uint seed) {
     return field_of([](const auto at) {
 #pragma METAL fp math_mode(safe)
@@ -896,7 +884,7 @@ static inline auto white_noise(const uint seed) {
         const auto steps = at.footprint();
         const auto lattice = Lattice<rank>::at(at.at.value(), at.period, at.slant);
         const auto reach = 0.5F * (metal::abs(steps[0]) + metal::abs(steps[1]));
-        const float seen = frequency_clamp(0.5F * noise_footprint(steps));
+        const float seen = frequency_clamp(0.5F * footprint_width(steps));
         const auto low = metal::vec<int, L>(metal::floor(lattice.local - reach));
         const auto high = metal::vec<int, L>(metal::ceil(lattice.local + reach)) - 1;
         const auto cells = Cell_window<L>::between(low, metal::max(low, high), 4U);
@@ -1025,7 +1013,7 @@ static inline auto shot_noise(const metal::vec<float, L> point,
     const float left = metal::min(variance * metal::rsqrt((1.0F + metal::length_squared(right)) * (1.0F + metal::length_squared(down)) - met * met), most);
     const auto strayed = [&]() -> Shot_noise {
         const float narrow = unrolled<1, L>(extent[0], [&](const int axis, const float least) { return metal::min(least, extent[axis]); });
-        const float octave = metal::max(metal::log2(grain * noise_footprint(steps) / narrow), 0.0F);
+        const float octave = metal::max(metal::log2(grain * footprint_width(steps) / narrow), 0.0F);
         const float finer = metal::floor(octave);
         const auto drawn = [&](const float level) {
             const float pixel = narrow * metal::exp2(level);

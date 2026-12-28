@@ -239,7 +239,7 @@ static inline auto boolean_fold(const Boolean_model law,
     const float widest = 0.5F * volume / area;
     const float2 one = law.element();
     const float whole = law.falloff == 1.0F ? float(levels.count) : (1.0F - metal::powr(law.falloff, float(levels.count))) / (1.0F - law.falloff);
-    const float pixel = noise_footprint(steps);
+    const float pixel = footprint_width(steps);
     const float widened = 1.0F + law.stray;
     const float spread = 0.5F * (metal::length_squared(steps[0]) + metal::length_squared(steps[1]));
     const auto axes = tile_axes(sides);
