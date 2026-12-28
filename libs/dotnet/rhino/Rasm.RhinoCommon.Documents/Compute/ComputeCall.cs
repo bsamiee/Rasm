@@ -206,6 +206,7 @@ public static class ComputeEndpoints {
         => from valid in IO.lift(Fault.Unless(operations is { IsPublic: true, IsInterface: false, IsEnum: false, ContainsGenericParameters: false }, RhinoReason.Invalid, operations))
            from rows in Registered
            let folder = ComputeCall.Prefix(operations, prefix)
+           from routed in IO.lift(Fault.Unless(folder.Length > 0 && !folder.AsSpan().ContainsAny('?', '#') && Uri.TryCreate(folder, UriKind.Relative, out _), RhinoReason.Unqualified, folder))
            from served in rows.Find(row => string.Equals(row.Prefix, folder, StringComparison.OrdinalIgnoreCase)).Match(
                Some: held => IO.lift(Fault.Unless(held.Operations == operations, RhinoReason.Taken, (folder, operations))),
                None: () => IO.lift(() => HostUtils.RegisterComputeEndpoint(folder, operations)))

@@ -8,7 +8,7 @@ namespace Rasm.RhinoCommon.Documents.Pure.Tests.Tables;
 
 public sealed class RowsTests {
     [Fact]
-    public void PruningKeepsTheFirstOfTheRowsWhoseNamesDifferOnlyInCase() {
+    public void PruningKeepsTheFirstMatchingRowAliveWhenNamesDifferOnlyInCase() {
         Seq<(int Id, string Name)> rows = [(0, "Pencil"), (3, "INK"), (2, "Ink"), (1, "ink")];
 
         Seq<RowPlan<(int Id, string Name), string>> plan = RowPlan.Of(
