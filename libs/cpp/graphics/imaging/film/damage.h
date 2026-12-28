@@ -430,10 +430,14 @@ struct Film_mark {
         return metal::isfinite(radius) ? float2(metal::precise::atan2(out.x * side, out.y * side) * radius, radius - side * metal::length(out)) : at;
     }
 
+    MEANING("Um aside from the middle of a line, which strays as it runs") auto strayed(const float2 along, const Film_sight sight) const -> float {
+        return along.y + kind.wander * waver(sight.turns + along.x * sight.pace, 1U);
+    }
+
     auto groove(const float2 along, const float2 drawn, const float2 normal, const Film_sight sight, const Film_layers layers) const -> Film_trace {
         constexpr float bending = 0.5F;
         const float turns = sight.turns + along.x * sight.pace;
-        const float side = along.y + kind.wander * waver(turns, 1U);
+        const float side = strayed(along, sight);
         const float ragged = kind.roughness > 0.0F ? metal::max(1.0F + kind.roughness * waver(along.x / (3.0F * kind.width), 2U), 0.0F) : 1.0F;
         const float width = kind.width * drawn.x * ragged;
         const float pressure = pressed(turns) * drawn.y;
@@ -488,7 +492,7 @@ struct Film_mark {
         return kind.points > 1U ? drawn() : Film_trace{0.0F, float4(1.0F), 0.0F};
     }
 
-    auto fiber(const float2 local, const Film_sight sight, const Film_layers layers) const -> Film_trace {
+    MEANING("Way along a hair and aside from its middle, then the slope of its waves") auto strung(const float2 local) const -> float3 {
         constexpr float waves = 0.7F * math_tau;
         constexpr float hooked = 0.2F;
         const float swing = 0.04F * turn;
@@ -497,12 +501,16 @@ struct Film_mark {
         const float hook = 1.6F * turn * (2.0F * draw.y - 1.0F);
         const float past = metal::max(along - hooked, 0.0F);
         const float2 bent = unrolled(float2(local.x, local.y - size * (swing * (metal::sin(phase) - metal::sin(math_tau * draw.z)) + hook * past * past)));
-        const float slope = swing * waves * metal::cos(phase) + 2.0F * hook * past;
-        const float raised = longest_rise * kind.height * metal::saturate(0.57F + 0.35F * waver(2.5F * along, 2U));
+        return float3(bent, swing * waves * metal::cos(phase) + 2.0F * hook * past);
+    }
+
+    auto fiber(const float2 local, const Film_sight sight, const Film_layers layers) const -> Film_trace {
+        const float3 bent = strung(local);
+        const float raised = longest_rise * kind.height * metal::saturate(0.57F + 0.35F * waver(2.5F * metal::clamp(local.x / size, -0.5F, 0.5F), 2U));
         const float blur = sight.blur(raised);
         const float width = kind.width * (0.8F + 0.1F * waver(bent.x / (8.0F * kind.width), 3U));
         const float pressure = pressed(sight.turns);
-        const Film_trace body = film_section(bent.y * metal::rsqrt(1.0F + slope * slope), width, blur, [&](const float place) {
+        const Film_trace body = film_section(bent.y * metal::rsqrt(1.0F + bent.z * bent.z), width, blur, [&](const float place) {
             return passed(sight, layers, kind.depth * pressure, kind.opacity * pressure * (1.0F - kind.clearness * (1.0F - place * place)));
         });
         return {body.share * shape_coverage(metal::abs(bent.x) - 0.5F * size, blur), body.light, 0.0F};
@@ -605,41 +613,53 @@ struct Film_mark {
 
     // --- [SURROUNDINGS]
 
-    MEANING("Um from the outline of the mark, below 0 on it") auto beside(const float2 local, const Film_rows rows) const -> float {
-        const auto lined = [&](const float width) {
-            const float2 along = unrolled(local);
-            const float2 past(metal::abs(along.x) - 0.5F * size, metal::abs(along.y) - 0.5F * width);
+    MEANING("Um from the outline of the mark, below 0 on it") auto beside(const float2 local, const Film_rows rows, const Film_sight sight) const -> float {
+        const auto lined = [&](const float2 along) {
+            const float2 past(metal::abs(along.x) - 0.5F * size, metal::abs(along.y) - 0.5F * kind.width);
             return metal::length(metal::max(past, 0.0F)) + metal::min(metal::max(past.x, past.y), 0.0F);
+        };
+        const auto stroked = [&] {
+            const float2 along = unrolled(local);
+            return lined(float2(along.x, strayed(along, sight)));
+        };
+        const auto blotted = [&] {
+            const float2 even = local * stretched();
+            return outline(even) * safe_div(metal::length(local), metal::length(even), 1.0F);
+        };
+        const auto drawn = [&] {
+            const Polyline_nearest touch = nearest(local, rows);
+            return metal::abs(strayed(float2(touch.run, touch.side * metal::sqrt(touch.squared)), sight)) - 0.5F * kind.width;
         };
         switch (kind.shape) {
         case film_mark_code_stroke:
+            return stroked();
         case film_mark_code_fiber:
-            return lined(kind.width);
+            return lined(strung(local).xy);
         case film_mark_code_particle:
         case film_mark_code_water:
-            return outline(local * stretched());
+            return blotted();
         case film_mark_code_mold:
             return metal::length(local) - 0.5F * size;
         case film_mark_code_picture:
             return rounded_box(0.5F * size * float2(1.0F, tall), 0.0F)(local.x, local.y).distance;
         case film_mark_code_path:
-            return metal::sqrt(nearest(local, rows).squared) - 0.5F * kind.width;
+            return kind.points > 1U ? drawn() : INFINITY;
         }
     }
 
-    MEANING("Share of the pull of a roll the mark takes off the film there") auto sheltered(const float2 local, const Film_rows rows, const Film_contact contact, const float pixel) const -> float {
+    MEANING("Share of the pull of a roll the mark takes off the film there") auto sheltered(const float2 local, const Film_rows rows, const Film_contact contact, const Film_sight sight) const -> float {
         const float ridge = bridged(kind, contact.roll);
         const float rounding = 2.0F * metal::log(metal::max(2.0F * ridge / size, 1.0F)) - 1.0F;
         const float far = kind.shape == film_mark_code_particle ? ridge * metal::rsqrt(metal::max(0.5F * rounding, 1.0F)) : ridge;
-        const float band = metal::max(contact.softness * far, pixel);
-        return 1.0F - metal::smoothstep(far - 0.5F * band, far + 0.5F * band, beside(local, rows));
+        const float band = metal::max(contact.softness * far, sight.pixel);
+        return 1.0F - metal::smoothstep(far - 0.5F * band, far + 0.5F * band, beside(local, rows, sight));
     }
 
     MEANING("What a liquid left that ran out from the mark: islands beside it, then cracks, then the line where it dried") auto seeped(
         const float2 local, const Film_rows rows, const Film_sight sight, const Film_layers layers) const -> float4 {
         constexpr float widest = 1.5F;
         const Film_seepage wet = kind.seepage;
-        const float away = beside(local, rows);
+        const float away = beside(local, rows, sight);
         const float reach = wet.reach * metal::max(1.0F + wet.lobes * waver(local / (widest * wet.reach), 18U), 0.1F);
         const float inside = away - reach;
         const float wetted = shape_coverage(inside, sight.pixel) * metal::saturate(0.5F + away / sight.pixel);
@@ -746,6 +766,13 @@ struct Film_marked {
 
     [[gnu::always_inline]] auto candidate(const thread Nearby_marks& held, const uint step) const -> Film_candidate { return held.scattered ? scattered(held, step) : set(held, step); }
 
+    auto sight_of(const thread Film_marks& kind) const -> Film_sight {
+        const Film_frame frame = marking.frame;
+        const float seconds = kind.pace / metal::max(metal::abs(frame.gauge.rate), 1.0F);
+        const float turns = kind.place == film_place_code_gate ? float(frame.index) * metal::min(seconds, 1.0F) : 0.0F;
+        return {frame.pixel, marking.defocus, 1.0F, 1.0F, axes() * float2(marking.lamp), marking.wetting, turns, seconds / pitch()};
+    }
+
     [[gnu::always_inline]] auto wear(const Film_found found, const float2 point, const Film_layers layers) const -> float4 {
         const Film_marks kind = rows.marks[found.kind];
         const Film_frame frame = marking.frame;
@@ -753,10 +780,7 @@ struct Film_marked {
         const float2 at = axes() * point;
         const Film_mark mark = Film_mark::dealt(kind, found.key, median(kind), drawings.tall(kind));
         const float2 apart = at - found.at;
-        const float seconds = kind.pace / metal::max(metal::abs(frame.gauge.rate), 1.0F);
-        const Film_sight sight{
-            frame.pixel, marking.defocus, 1.0F, 1.0F, axes() * float2(marking.lamp), marking.wetting, gate ? float(frame.index) * metal::min(seconds, 1.0F) : 0.0F, seconds / pitch()
-        };
+        const Film_sight sight = sight_of(kind);
         const float level = gate ? kind.span.level(float(frame.index)) : kind.size > 0.0F ? 1.0F : kind.span.level(float(frame.index) + at.y / pitch());
         const bool lifted = kind.height > 0.0F && kind.shadow > 0.0F && kind.shape != film_mark_code_stroke && kind.shape != film_mark_code_path;
         const auto shaded = [&] {
@@ -773,7 +797,7 @@ struct Film_marked {
     [[gnu::always_inline]] auto wear(const Film_found found, const float2 point, const Film_contact contact) const -> float4 {
         const Film_marks kind = rows.marks[found.kind];
         const Film_mark mark = Film_mark::dealt(kind, found.key, median(kind), drawings.tall(kind));
-        return float4(kind.height > 0.0F ? mark.sheltered(mark.axes * (axes() * point - found.at), rows, contact, marking.frame.pixel) : 0.0F);
+        return float4(kind.height > 0.0F ? mark.sheltered(mark.axes * (axes() * point - found.at), rows, contact, sight_of(kind)) : 0.0F);
     }
 
     MEANING("What all marks near a place do to it, their density for the layers of the film, the share of touching they prevent for a contact") template <typename Asked>
