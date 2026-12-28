@@ -410,7 +410,7 @@ public static class Session {
                 using JoinableTaskContext.RevertRelevance relevance = s_threading.IsValueCreated ? s_threading.Value.SuppressRelevance() : default;
                 return await RanAsync(Tracking(held, work), linked.Token).ConfigureAwait(false);
             } catch (OperationCanceledException) {
-                return Fin.Fail<T>(Errors.Cancelled);
+                return Errors.Cancelled;
             }
         })));
 
