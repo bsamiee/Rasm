@@ -194,28 +194,7 @@
             "leveling": 1.0,
             "struck": 0.85
         },
-        "skimmed": {
-            "source": "Gypsum skim of 2 mm. The thickness and the trowel's load are estimates, as no source opened gives them",
-            "mix": {
-                "matrix": {
-                    "body": { "color": [0.47, 0.464, 0.442], "roughness": 0.86, "ior": 1.5, "hardness": 0.2 },
-                    "porosity": 0.3,
-                    "relief": 0.00025,
-                    "pitch": 0.3,
-                    "hurst": 0.74,
-                    "mottle": 0.03,
-                    "patch": 0.25,
-                    "mottle_hurst": 0.51,
-                    "seed": 31,
-                    "spots": { "color": [0.2, 0.19, 0.17], "dark": [0.1, 0.095, 0.085], "opacity": 0.7, "marks": { "base": "specks", "share": 0.004008, "size": 0.003, "depth": 0.25, "raggedness": 0.25, "halvings": 1, "seed": 32 }, "roughness": 0.9, "opening": 1.0 }
-                }
-            },
-            "tool": { "base": "trowel", "bead": 0.00015, "load": 0.15, "burnish": 0.35, "darkening": -0.1, "seed": 33 },
-            "thickness": 0.002,
-            "leveling": 1.0,
-            "struck": 1.6,
-            "waves": "troweled_wall"
-        },
+        "skimmed": {"source": "studies/evidence/masonry/coats.md, Takenaka 80, section 2.3.2. The return stroke closes a strip of the skim. A 2 mm coat, pressure, slight lightening and gloss are estimates.", "mix": {"matrix": {"body": {"color": [0.47, 0.464, 0.442], "roughness": 0.86, "ior": 1.5, "hardness": 0.2}, "porosity": 0.3, "relief": 0.00025, "pitch": 0.3, "hurst": 0.74, "mottle": 0.03, "patch": 0.25, "mottle_hurst": 0.51, "seed": 31, "spots": {"color": [0.2, 0.19, 0.17], "dark": [0.1, 0.095, 0.085], "opacity": 0.7, "marks": {"base": "specks", "share": 0.004008, "size": 0.003, "depth": 0.25, "raggedness": 0.25, "halvings": 1, "seed": 32}, "roughness": 0.9, "opening": 1.0}}}, "tool": {"base": "trowel", "bead": 4e-05, "load": 0.085, "burnish": 0.27, "darkening": 0.23, "seed": 33, "spending": 0.12, "stipple": [0.004, 0.004], "relief": 8e-05, "hurst": 0.8}, "thickness": 0.002, "leveling": 1.0, "struck": 1.6, "waves": "troweled_wall"},
         "gypsum_earth": {
             "base": "skimmed",
             "source": "Gach-o-khak, gypsum let down with loam so it sets slowly, laid on the brick. Color and thickness are estimates",

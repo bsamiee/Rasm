@@ -93,7 +93,7 @@ typedef struct ROLE(finish, 0.5F) SUBJECT(relief) material_application {
     float hurst PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Hurst exponent of those lumps, 4 for round ones of one size, 1 for smooth ones and 0.4 for ragged ones") USUAL(0.4F, 4.0F);
     float peaking PARAMETER(parameter_unit_one, -4.0F, 4.0F, "Lumps stand up as peaks above 0 and sink as pits below it");
     float burnish PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the roughness and open pores a pass of mean load closes");
-    float darkening PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Change of tone where the heaviest pass closed the skin, below 0 darker") USUAL(-0.5F, 0.0F);
+    float darkening PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Relative change of linear color at peak pressure, including the return stroke. Below 0 darker, above 0 lighter") USUAL(-0.5F, 0.5F);
     uint32_t seed SEED("Draw of the hand");
 #ifdef __METAL_VERSION__
     auto extent() const -> float2;
@@ -172,7 +172,8 @@ inline auto material_application::spacings() const -> metal::array<shading_patte
     return by_reference([&]() __attribute__((always_inline)) -> Application_sample {
         const float flat = ground.corner < radius ? metal::smoothstep(0.0F, radius, ground.corner) : 1.0F;
         const auto finished = [&](const Application_sample hand, const Dual<2> pressure) __attribute__((always_inline)) {
-            const float heaviest = metal::saturate(pressure.value / (1.0F + load)) * hand.cover.value * flat;
+            const float peak = 1.0F + load + 0.5F * spending + (push > 0.0F ? 2.0F * pressed : 0.0F) + (returned[0] > 0.0F ? returned[1] : 0.0F);
+            const float heaviest = metal::saturate(pressure.value / peak) * hand.cover.value * flat;
             const float3 color = metal::mix(float3(1.0F), float3(tint), hand.second.value * hand.cover.value);
             return with<&Application_sample::closed, &Application_sample::tone>(hand, saturate(pressure * burnish) * hand.cover * flat, color * (1.0F + darkening * heaviest));
         };
