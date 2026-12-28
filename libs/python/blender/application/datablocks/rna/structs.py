@@ -235,8 +235,8 @@ def target_type(prop: bpy.types.CollectionProperty | bpy.types.PointerProperty, 
 
 
 def bpy_type[T: BpyStruct](base: type[T], identifier: str) -> Outcome[type[T]]:
-    """Returns the `base` subclass `bpy.types` names by identifier, building a native class on first read."""
-    kind = getattr(bpy.types, identifier, None)
+    """Finds a native class by name or a registered Python subclass by its RNA identifier."""
+    kind: object = getattr(bpy.types, identifier, None) or base.bl_rna_get_subclass_py(identifier)
     return present(f"bpy.types.{base.__name__}", identifier, kind if isinstance(kind, type) and issubclass(kind, base) and kind is not base else None)
 
 
