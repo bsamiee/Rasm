@@ -1,14 +1,16 @@
 #include <metal_stdlib>
 
 #include "graphics/materials/lit_texel.h"
+#include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/geometry.h"
-#include "graphics/shading/instantiation.h"
+#include "graphics/shading/color/spectra.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/light/sources.h"
+#include "graphics/shading/light/surroundings.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/surfaces/lit_surface.h"
+#include "graphics/shading/surfaces/lobes.h"
 #include "graphics/shading/textures.h"
 #include "pixels.hpp"
 
@@ -42,9 +44,12 @@ using shading::basis;
 using shading::clip_to_ndc;
 using shading::Environment;
 using shading::Light;
+using shading::Lit;
 using shading::Lit_surface;
 using shading::Mirror_lobe;
 using shading::octahedral_position;
+using shading::Received;
+using shading::Seen_lamp;
 using shading::Surroundings;
 using shading::Tangent_plane;
 
@@ -84,18 +89,9 @@ struct Material_plane {
 struct Viewport_room {
     constant rhino_shading_room* held;
 
-    template <typename Around>
-    auto added(const Around around) const -> float3 {
-        const auto surrounded = [&] { return around(Environment{held->environment}); };
+    auto arriving(const Mirror_lobe lobe) const -> float3 {
+        const auto surrounded = [&] { return Environment{held->environment}.arriving(lobe); };
         return float3(held->ambient) + (metal::is_null_texture(held->environment.filtered) ? float3(0.0F) : surrounded());
-    }
-
-    auto reflected(const Mirror_lobe lobe) const -> float3 {
-        return added([&](const Environment around) { return around.reflected(lobe); });
-    }
-
-    auto irradiance(const float3 normal) const -> float3 {
-        return M_PI_F * added([&](const Environment around) { return M_1_PI_F * around.irradiance(normal); });
     }
 };
 
@@ -116,18 +112,14 @@ struct Viewport_lamps {
         return {with<&metal_light::center, &metal_light::radiance>(distant, packed_float3(toward), packed_float3(light * float3(at.color) * float3(distant.radiance)))};
     }
 
-    template <typename Lit>
-    auto summed(const float3 point, const Lit lit) const -> float3 {
-        return fold(Steps<rhino_shading_most_lamps>(room->lamp_count), float3(0.0F), [&](const uint index, const float3 sum) { return sum + lit(lamp(index, point)); });
-    }
-
-    template <typename Sparkle>
-    auto reflected(const float3 point, const Mirror_lobe lobe, const Sparkle sparkle) const -> float3 {
-        return summed(point, [&](const Light light) { return light.reflected(point, lobe, sparkle); });
-    }
-
-    auto irradiance(const float3 point, const float3 normal) const -> float3 {
-        return summed(point, [&](const Light light) { return light.irradiance(point, normal); });
+    template <typename Response>
+    auto received(const float3 point, const Mirror_lobe lobe, const Response response, const fluorescence body = {}) const -> Received {
+        return fold(Steps<rhino_shading_most_lamps>(room->lamp_count), Received{float3(0.0F), float3(0.0F)}, [&](const uint index, const Received sum) {
+            const Light light = lamp(index, point);
+            const Lit lit = light.received(point, lobe, response);
+            const Seen_lamp seen{float3(light.held.radiance), lamp_source{}};
+            return Received{sum.radiance + seen.lit(lit.answered, response.metamerism), sum.glow + seen.fluoresced(body, lit.passed)};
+        });
     }
 };
 
@@ -198,8 +190,8 @@ template <bool Cut>
     return {draws[in.draw].first + triangle};
 }
 
-INSTANTIATE_STAGE("rhino_shading_visible", fragment, rhino_shading_visible, false);
-INSTANTIATE_STAGE("rhino_shading_visible_cut", fragment, rhino_shading_visible, true);
+INSTANTIATE("rhino_shading_visible", fragment, rhino_shading_visible, false);
+INSTANTIATE("rhino_shading_visible_cut", fragment, rhino_shading_visible, true);
 
 // --- [READING]
 
@@ -358,11 +350,11 @@ template <uint... Map>
     const auto lit = [&] {
         const Material_plane plane = Material_plane::of(eye, metal::float2x2(material[0].xy, material[1].xy), normal);
         const Lit_surface at = lit_surface(texel, Tangent_plane{plane.across, plane.down, normal}, toward);
-        return at.lit(Surroundings{Viewport_room{&room}, Viewport_lamps{&room, lamps}, in.eye}, toward, 1.0F, room.white);
+        return at.lit(Surroundings{Viewport_room{&room}, Viewport_lamps{&room, lamps}, in.eye}, toward, 1.0F, room.white).radiance;
     };
     const float3 light = is_finished ? texel.surface.base.rgb : lit();
     const float3 color = room.encoded != 0U ? srgb_encoded(light) : light;
     const float4 passed = texel.surface.transmission;
-    const float held = metal::saturate(texel.surface.opacity * (1.0F - passed.a * rec709_luma(passed.rgb)));
+    const float held = metal::saturate(texel.surface.opacity * (1.0F - passed.a * luminance(passed.rgb)));
     return is_translucent ? float4(color * held, held) : float4(color, 1.0F);
 }
