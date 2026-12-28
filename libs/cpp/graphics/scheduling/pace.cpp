@@ -172,7 +172,7 @@ auto Timing::read(bool direct) const -> scheduling_cost {
     const auto spared = scheduling_cost_scale(trial_, trial_spare, trial_.largest);
     auto guessed = dearness(neighbor_) > dearness(spared) ? neighbor_ : spared;
     guessed.proven = std::fmax(guessed.proven, trial_.proven);
-    return direct ? (cost_.proven >= trial_.proven ? cost_ : spared) : known(cost_) ? cost_ : guessed;
+    return direct ? (cost_.proven >= trial_.proven ? cost_ : trial_) : known(cost_) ? cost_ : guessed;
 }
 
 auto Timings::begun() const -> std::shared_ptr<Timing> {
