@@ -363,7 +363,7 @@ internal sealed class PictureGraph {
 
     // --- [LOWERING]
 
-    private static Work Chained(Picture input, Seq<ColorStep> steps, PixelContent shown, Option<(PixelExtent Extent, Point Origin)> window = default)
+    private static Work.FusedChain Chained(Picture input, Seq<ColorStep> steps, PixelContent shown, Option<(PixelExtent Extent, Point Origin)> window = default)
         => new Work.FusedChain(input, steps, input.Content.Form(), shown.Form(), window);
 
     private Fin<UInt128> Lowering(GraphItem item)
@@ -388,7 +388,7 @@ internal sealed class PictureGraph {
         KernelRecord record = KernelRecord.Of(kernel) with { Grid = run.Grid, GroupBytes = run.GroupBytes };
         Work alone = new Work.Run(run, record);
         return (run is { Outputs: [KernelOutput.Picture { Extent.IsNone: true, Like.IsNone: true, Channels: 4 }], Grid.IsNone: true, GroupBytes: 0 } && kernel.Reads is [Picture input]
-            ? _stitched(record).Map(found => found.Map(constants => Chained(input, [new ColorStep(default, record.Record) {
+            ? _stitched(record).Map(found => found.Map(Work (constants) => Chained(input, [new ColorStep(default, record.Record) {
                 Brought = Some((record.Library, record.Function, input.Content.Form(), constants)),
             }], input.Content)).IfNone(alone)) : alone).Bind(work => Lower(run, work));
     }
