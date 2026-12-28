@@ -102,7 +102,7 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def export(self) -> Operator[ThumbnailExport]:
         """Command writing the active node thumbnail to an image file."""
-        active = Present(descriptor=Descriptor.of(ACTIVE_NODE.root, ACTIVE_NODE.path, bpy.types.PointerProperty))
+        active = Present(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, ACTIVE_NODE.path, bpy.types.PointerProperty))
         return Operator(
             form=ThumbnailExport,
             options=frozenset(),

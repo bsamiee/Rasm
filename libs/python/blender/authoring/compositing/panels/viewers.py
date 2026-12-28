@@ -174,7 +174,7 @@ class ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
 
         return msgspec.structs.replace(rectangle_picker("EYEDROPPER", PickedSpot, picked), icon="EYEDROPPER", options=frozenset())
 
-    def measured(self, measure: Measure, call: Call[Named], *, native: bool = False, region: Option[Rectangle] = NOTHING) -> Outcome[OperatorResult]:
+    def measured[F: Named](self, measure: Measure, call: Call[F], *, native: bool = False, region: Option[Rectangle] = NOTHING) -> Outcome[OperatorResult]:
         """Views the named entry's input, the completed frame read by the measure."""
         title = bpy.path.display_name(measure.__name__)
 
@@ -223,12 +223,9 @@ class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         chosen = call.properties
 
         def viewed(entry: bpy.types.SceneCompositorEffect, keyed_nodes: KeyedTree) -> Outcome[None]:
+            unlinked = partial(Fault.of, Reason.ABSENT, keyed_nodes.tree.links, member=chosen.socket)
             entering = (
-                option
-                .of_optional(keyed_nodes.nodes.get(OUTPUTS))
-                .bind(lambda output: option.of_optional(keyed_nodes.sockets[OUTPUTS].inputs.get(chosen.socket)).bind(lambda identifier: socket_at(output.inputs, identifier).to_option()))
-                .bind(lambda socket: Block.of_seq(links_of(socket)).try_head().map(lambda link: endpoints(link)[1]))
-                .to_result_with(partial(Fault.of, Reason.ABSENT, keyed_nodes.interface.tree.links, member=chosen.socket))
+                keyed_nodes.socket(OUTPUTS, chosen.socket, output=False).bind(lambda socket: Block.of_seq(links_of(socket)).try_head().map(lambda link: endpoints(link)[1]).to_result_with(unlinked))
                 if chosen.node == OUTPUTS
                 else keyed_nodes.socket(chosen.node, chosen.socket, output=True)
             )
@@ -315,7 +312,7 @@ def cleared_viewer(addon: Addon, entry: bpy.types.SceneCompositorEffect) -> Outc
 
 def connected_viewer(addon: Addon, entry: bpy.types.SceneCompositorEffect, keyed_nodes: KeyedTree, source: bpy.types.NodeSocket) -> Outcome[None]:
     """Connects and activates the prepared native source, retaining the old Viewer until linking succeeds."""
-    tree = keyed_nodes.interface.tree
+    tree = keyed_nodes.tree
     viewer = keyed_nodes.nodes.get(VIEWER)
     stale = tuple(link for link in tree.links if link.to_node == viewer) if viewer is not None else ()
     with ExitStack() as rollback:

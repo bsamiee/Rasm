@@ -131,7 +131,7 @@ class RenderHistory:
 
         def confirmed(render: StoredRender) -> Outcome[bool]:
             slot = context_member(context, bpy.types.SpaceImageEditor).to_option().bind(lambda space: shown_slot(context.scene, space))
-            return slot.map(lambda pair: holds_picture(*pair, render.picture)).default_value(Ok(value=True))
+            return slot.map(lambda pair: holds_picture(*pair, render.picture)).default_value(Ok(True))
 
         missing = partial(Fault.of, Reason.ABSENT, context.space_data, member="stored render")
         same = self.shown(context).to_result_with(missing).bind(confirmed)
@@ -239,7 +239,7 @@ class RenderHistory:
 
     def release(self, gone: frozenset[ContentHash], /) -> Outcome[Option[str]]:
         """Lets go of the icon, image and frame of each render that is gone, and redraws what lists the others."""
-        seq.iter(lambda key: self._opened.pop(key, None))(gone)
+        seq.iter(self._opened.__delitem__)(self._opened.keys() & gone)
         images = tuple(image for image, tag in self.images.blocks(self.addon.manifest.id) if tag.content in gone)
         PreviewQueue.invalidate(self.addon, feed=self.pictures)
         return combined(accumulated(PREVIEWS[self.addon].dropped(key.hex()) for key in gone), remove_ids(images), self.changed.fired()).map(lambda *_: NOTHING)
@@ -270,7 +270,7 @@ def _write_picture(render: CompletedRender, path: Path, /) -> Outcome[Path]:
 
 @contextmanager
 def _history(addon: Addon, /) -> Generator[RenderHistory]:
-    def released(gone: frozenset[ContentHash]) -> Outcome[Option[str]]:
+    def released(gone: frozenset[ContentHash], /) -> Outcome[Option[str]]:
         return history.release(gone)
 
     with ExitStack() as scope:

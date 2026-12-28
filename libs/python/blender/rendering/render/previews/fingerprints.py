@@ -17,6 +17,7 @@ from rasm.compositing.effects.inputs import inputs_of
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.descriptors import Descriptor
+from rasm.datablocks.rna.paths import joined
 from rasm.datablocks.rna.structs import bpy_type, BpyStruct, definition_at, RnaOwner, struct_at
 from rasm.datablocks.rna.values import DTYPES, Value
 from rasm.datablocks.snapshots.records import Capture, Snapshot
@@ -66,7 +67,7 @@ def content_fingerprint(
 
         return accumulated(captures).bind(combined_parts)
 
-    def references(struct: RnaOwner, values: Mapping[str, Value]) -> Iterable[bpy.types.ID | None]:
+    def references(struct: RnaOwner, values: Mapping[str, object]) -> Iterable[bpy.types.ID | None]:
         """Returns each block the captured values reference once, in first-seen order, `None` standing for an external file."""
 
         def blocks(path: str, value: object) -> Iterable[bpy.types.ID | None]:
@@ -233,10 +234,14 @@ def content_fingerprint(
                 if isinstance(descriptor.prop, bpy.types.CollectionProperty)
                 else descriptor.read(struct)
             ),
-            valued=Some(valued),
+            valued=valued,
             inactive=True,
         )
-        captured = catch(native.tree, exception=ReferenceError)().map_error(partial(Fault.of, BlenderReason.REFUSED, block)).map(lambda tree: (tree, references(block, tree)))
+        captured = (
+            catch(native.tree, exception=ReferenceError)()
+            .map_error(partial(Fault.of, BlenderReason.REFUSED, block))
+            .map(lambda tree: (tree, references(block, {joined(owner, name): value for owner, held in tree.rows for name, value in held.rows})))
+        )
         bones = (
             (msgspec.msgpack.encode(tuple((bone.path_from_id(), option.of_optional(bone.parent).map(lambda parent: parent.path_from_id()).to_optional()) for bone in block.bones)),)
             if isinstance(block, bpy.types.Armature)

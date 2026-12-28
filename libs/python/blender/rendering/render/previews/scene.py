@@ -105,7 +105,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
                     undone(light, partial(setattr, light, "data", data))
                     return write(light, {"data": held}).map(lambda _: None)
                 case members:
-                    return write(light, members)
+                    return write(light, members).map(lambda _: None)
 
         def surfaced(scene: bpy.types.Scene, shape: PreviewMesh) -> Outcome[None]:
             def shown(pair: tuple[bpy.types.Object, bpy.types.Mesh]) -> Outcome[None]:
