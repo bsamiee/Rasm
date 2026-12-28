@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics/imaging/color/program.h"
+#include "graphics/imaging/painting/glyphs.h"
 #include "graphics/imaging/painting/mosaics.h"
 #include "graphics/imaging/video/displays.h"
 #include "graphics/shading/color/spaces.h"
@@ -42,22 +43,9 @@ typedef struct effect_display {
     Display_view view MEANING("How the display is looked at. Its imaging_display follows the record");
 } effect_display;
 
-typedef struct SUBJECT(pattern) effect_mosaic {
-    float block PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Side of a tile, evened out so whole tiles fill the layer") USUAL(4.0F, 64.0F);
-    imaging_mosaic_setting setting MEANING("Joint, rim and lamp of the tiles. The first color of the effect fills the joints");
-} effect_mosaic;
-
-typedef struct SUBJECT(pattern) effect_glyph_mosaic {
-    float pitch PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Side of the cell of a glyph, evened out so whole cells fill the layer") USUAL(6.0F, 64.0F);
-    float follow PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share in which a glyph turns along the edge it lies on");
-    uint32_t tinted PARAMETER(parameter_unit_one, 0U, 1U, "1 to draw glyphs in the first color of the effect, 0 in the color of the picture under them");
-} effect_glyph_mosaic;
-
 static_assert(sizeof(effect_image) == 4U && alignof(effect_image) == 2U);
 static_assert(sizeof(effect_grade) == 4U && alignof(effect_grade) == 4U);
 static_assert(sizeof(effect_display) == 88U && alignof(effect_display) == 4U);
-static_assert(sizeof(effect_mosaic) == 152U && alignof(effect_mosaic) == 4U);
-static_assert(sizeof(effect_glyph_mosaic) == 12U && alignof(effect_glyph_mosaic) == 4U);
 
 #ifdef __METAL_VERSION__
 
@@ -81,8 +69,8 @@ struct Mosaic_cell {
     float2 pitch;
     float2 local;
 
-    static auto of(const Site at, const float spacing) -> Mosaic_cell {
-        const float2 cells = metal::max(metal::rint(at.extent() / spacing), 1.0F);
+    static auto of(const Site at, const float height, const float proportion) -> Mosaic_cell {
+        const float2 cells = metal::max(metal::rint(at.extent() / (at.side() * height * float2(proportion, 1.0F))), 1.0F);
         const float2 pitch = at.extent() / cells;
         const float2 place = at.uv() * cells;
         const float2 cell = metal::floor(place);
@@ -237,9 +225,9 @@ template <uint Most, typename Layer>
 }
 
 template <typename Layer>
-[[gnu::always_inline]] static inline auto drawn(const thread effect_mosaic& record, const Layer_site<Layer> at) -> float4 {
+[[gnu::always_inline]] static inline auto drawn(const thread imaging_mosaic& record, const Layer_site<Layer> at) -> float4 {
     const Site site = at;
-    const Mosaic_cell cell = Mosaic_cell::of(site, record.block);
+    const Mosaic_cell cell = Mosaic_cell::of(site, record.size, record.proportion);
     const float2 size = cell.pitch / site.pixel;
     const float2 edge = (0.5F - metal::abs(cell.local)) * size;
     const float2 inward = -metal::copysign(float2(1.0F), cell.local);
@@ -257,12 +245,12 @@ template <typename Layer>
 }
 
 template <typename Layer>
-[[gnu::always_inline]] static inline auto drawn(const effect_glyph_mosaic record, const Layer_site<Layer> at) -> float4 {
+[[gnu::always_inline]] static inline auto drawn(const thread imaging_glyph_page& record, const Layer_site<Layer> at) -> float4 {
     const Site site = at;
-    const uint2 atlas(site.image.get_width(), site.image.get_height());
     const auto printed = [&] {
-        const float count = float(atlas.x / atlas.y);
-        const Mosaic_cell cell = Mosaic_cell::of(site, record.pitch);
+        const float count = float(record.count);
+        const float columns = metal::ceil(metal::sqrt(count));
+        const Mosaic_cell cell = Mosaic_cell::of(site, record.size, record.aspect);
         const auto luma = [&](const float2 offset) { return luminance(at.clamped_linear()(cell.center + offset * cell.pitch)); };
         const float4 mean = area_mean<6U>(at, cell.center, cell.pitch);
         const float rank = metal::min(metal::floor(count * metal::saturate(luminance(mean))), count - 1.0F);
@@ -273,17 +261,17 @@ template <typename Layer>
         };
         const float2 within = cell.local * cell.pitch / metal::max(cell.pitch.x, cell.pitch.y);
         const float2 uv = within * rotation(record.follow > 0.0F ? alignment() : 0.0F) + 0.5F;
-        const float inset = 0.5F / float(atlas.y);
-        const float2 tile = metal::clamp(uv, inset, 1.0F - inset);
-        const float mark = metal::all(uv == metal::saturate(uv)) ? site.image.sample(float2((rank + tile.x) / count, tile.y)).a : 0.0F;
+        const float inset = 0.5F / float(record.side);
+        const float2 tile = float2(metal::fmod(rank, columns), metal::floor(rank / columns)) + metal::clamp(uv, inset, 1.0F - inset);
+        const float mark = metal::all(uv == metal::saturate(uv)) ? site.image.sample(tile / float2(columns, metal::ceil(count / columns))).a : 0.0F;
         const float4 tint = site.ink(0U);
         const float4 paper = site.ink(1U);
         const float4 original = unpremultiply(site.linear(site.color));
         const float3 under = metal::mix(original.rgb, paper.rgb, paper.a);
-        const float3 ink = record.tinted != 0U ? tint.rgb : unpremultiply(mean).rgb;
+        const float3 ink = record.coloring == glyph_coloring_code_text ? tint.rgb : unpremultiply(mean).rgb;
         return site.shown(premultiply(float4(metal::mix(under, ink, mark * tint.a), original.a)));
     };
-    return atlas.y > 1U && atlas.x >= atlas.y ? printed() : site.color;
+    return record.count > 0U && site.image.held() ? printed() : site.color;
 }
 
 // --- [DISPLAYS]

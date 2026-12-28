@@ -14,8 +14,8 @@ internal enum PictureFunction: String, EffectFunction {
     case antialias = "effect_antialias"
     case hatching = "effect_hatching"
     case glitch = "effect_glitch"
-    case mosaic = "effect_mosaic"
-    case glyphs = "effect_glyph_mosaic"
+    case mosaic = "imaging_mosaic"
+    case glyphs = "imaging_glyph_page"
 
     var name: String { "\(rawValue)_view" }
 
