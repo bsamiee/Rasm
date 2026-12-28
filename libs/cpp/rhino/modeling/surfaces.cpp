@@ -107,14 +107,8 @@ struct Unroll_results {
     }
 
     auto deliver(const Unroll_marks& marks, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
-        const auto count = std::ranges::fold_left(std::views::zip(curves, points, dots), std::size_t{faces.UnsignedCount()}, [](std::size_t total, const auto& group) static {
-            const auto& [curve_group, point_group, dot_group] = group;
-            return total + curve_group.UnsignedCount() + point_group.UnsignedCount() + dot_group.UnsignedCount();
-        });
         std::vector<rhino_unroll_result> rows;
         std::vector<std::unique_ptr<ON_Geometry>> geometry;
-        rows.reserve(count);
-        geometry.reserve(count);
         std::ranges::for_each(std::views::indices(faces.Count()), [&](int face) {
             const auto append = [&](std::optional<int> input, std::unique_ptr<ON_Geometry> flattened) {
                 rows.push_back({.face_index = face, .source_index = input.value_or(-1)});

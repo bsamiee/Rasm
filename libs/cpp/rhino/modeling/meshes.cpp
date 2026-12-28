@@ -494,7 +494,7 @@ extern "C" rhino_status rhino_edge_slider_create(const void* geometry,
     return values::boundary(borrowed(slider), [geometry, edges, edge_count, vertices, vertex_count, minimum_edge_length] {
         return values::require_main_thread().and_then([&] {
             return values::build_from(
-                create_slider, values::as<ON_Geometry>(geometry), values::elements_of(edges, edge_count), values::elements_of(vertices, vertex_count), values::valid(minimum_edge_length));
+                create_slider, piece_of<ON_Geometry>(geometry), values::elements_of(edges, edge_count), values::elements_of(vertices, vertex_count), values::valid(minimum_edge_length));
         });
     });
 }

@@ -19,13 +19,20 @@
 #include "rhino_host/library_session.hpp"
 #include "testing/string_makers.hpp"
 
-// --- [VALUES] --------------------------------------------------------------------------
-
 namespace {
+
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr double tolerance = 1.0e-6;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto sheet(const ON_Interval& u, const ON_Interval& v) -> ON_PlaneSurface {
+    ON_PlaneSurface surface{ON_Plane::World_xy};
+    REQUIRE(surface.SetExtents(0, u, true));
+    REQUIRE(surface.SetExtents(1, v, true));
+    return surface;
+}
 
 auto through(ON_2dPoint uv, const ON_3dPoint& target) -> rhino_bend_constraint {
     return {.kind = rhino_bend_constraint_kind_point, .trim_or_side = 0, .geometry = nullptr, .uv = {.x = uv.x, .y = uv.y}, .point = std::bit_cast<rhino_point>(target)};
@@ -40,14 +47,11 @@ auto bend_of(std::span<const rhino_bend_constraint> constraints [[clang::lifetim
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("Combining coincident seam marks joins both faces along one shared seam without losing area", "[modeling][brep]") {
-    ON_PlaneSurface first{ON_Plane::World_xy};
     const ON_Interval width{0.0, 2.0};
     const ON_Interval height{0.0, 3.0};
-    REQUIRE(first.SetExtents(0, width, true));
-    REQUIRE(first.SetExtents(1, height, true));
-    ON_PlaneSurface second{first};
     const auto seam = width.Max();
-    REQUIRE(second.SetExtents(0, ON_Interval{seam, 2.0 * width.Length()}, true));
+    const auto first = sheet(width, height);
+    const auto second = sheet(ON_Interval{seam, 2.0 * width.Length()}, height);
     std::unique_ptr<ON_Brep> split{first.BrepForm()};
     const std::unique_ptr<ON_Brep> adjacent{second.BrepForm()};
     REQUIRE(split != nullptr);
@@ -92,9 +96,7 @@ TEST_CASE("Combining coincident seam marks joins both faces along one shared sea
 }
 
 TEST_CASE("Bending a face through an interior point holds the entire boundary in place", "[modeling][brep]") {
-    ON_PlaneSurface patch{ON_Plane::World_xy};
-    REQUIRE(patch.SetExtents(0, ON_Interval{0.0, 4.0}, true));
-    REQUIRE(patch.SetExtents(1, ON_Interval{0.0, 10.0}, true));
+    auto patch = sheet(ON_Interval{0.0, 4.0}, ON_Interval{0.0, 10.0});
     REQUIRE(patch.SetDomain(0, 0.0, 1.0));
     REQUIRE(patch.SetDomain(1, 0.0, 1.0));
     ON_NurbsSurface surface;
@@ -128,10 +130,7 @@ TEST_CASE("Bending a face through an interior point holds the entire boundary in
 }
 
 TEST_CASE("A refused brep edit names the row that caused it", "[modeling][brep]") {
-    ON_PlaneSurface patch{ON_Plane::World_xy};
-    REQUIRE(patch.SetExtents(0, ON_Interval{0.0, 4.0}, true));
-    REQUIRE(patch.SetExtents(1, ON_Interval{0.0, 10.0}, true));
-    const std::unique_ptr<ON_Brep> brep{patch.BrepForm()};
+    const std::unique_ptr<ON_Brep> brep{sheet(ON_Interval{0.0, 4.0}, ON_Interval{0.0, 10.0}).BrepForm()};
     REQUIRE(brep != nullptr);
     SECTION("A bend names the point outside the face") {
         const std::array constraints{through(ON_2dPoint{1.0, 1.0}, ON_3dPoint{1.0, 1.0, 0.5}), through(ON_2dPoint{-1.0, 1.0}, ON_3dPoint{-1.0, 1.0, 0.5})};
