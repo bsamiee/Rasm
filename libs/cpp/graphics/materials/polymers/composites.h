@@ -405,7 +405,7 @@ static inline auto between_tows(const float2 pitch) {
                 return core.cut(before, ply.ply.thickness, layup.adhesive).with<&Surface_state::constituent>(3U);
             }
         };
-        return layup.cut(held, 0U, stacked, below);
+        return layup.cut(held, 0U, stacked, below).with<&Surface_state::stock>(at);
     };
 
     const Dual<2> below(-at.point.z, float2(-at.dx.z, -at.dy.z));
