@@ -49,7 +49,7 @@ typedef struct ROLE(finish, 0.5F) material_pointing {
 // --- [JOINT_PROFILE]
 
 [[gnu::always_inline]] inline auto material_joint::bedded(const Surface_state unit) const -> Surface_state {
-    const Dual<2> facing = dot(unit_normal(unit.site, unit.edge), bearing(shed));
+    const Dual<2> facing = dot(border_normal(unit.site, unit.edge), bearing(shed));
     const Dual<2> across = unit.gap.value > 0.0F ? min(2.0F * max(unit.edge, 0.0F) / unit.gap, 1.0F) : Dual<2>();
     const float profile = metal::max(fullness, 0.1F);
     const Dual<2> hollowed = -hollow * power_cap(1.0F - across, profile, false);

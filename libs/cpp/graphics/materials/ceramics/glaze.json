@@ -54,7 +54,7 @@
         "zellige": {
             "cell": "stack",
             "tolerance": { "shift": [0.0004, 0.0004], "size": [0.0006, 0.0006], "tilt": [0.012, 0.012], "turn": 0.005, "thickness": 0.0008, "wander": 0.0004, "reach": 0.03 },
-            "edge": { "breaks": { "share": 0.2, "size": 0.01, "slope": 0.25, "jag": 0.4, "raggedness": 0.6, "halvings": 3 }, "width": 0.0012, "depth": 0.0006, "fullness": 1.4, "corner": 0.0008 },
+            "edge": { "chips": { "share": 0.2, "size": 0.01, "slope": 0.25, "jag": 0.4, "raggedness": 0.6, "halvings": 3 }, "width": 0.0012, "depth": 0.0006, "fullness": 1.4, "corner": 0.0008 },
             "size": [0.0996, 0.0996],
             "joint": [0.0014, 0.0014],
             "depth": 0.004,

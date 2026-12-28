@@ -20,7 +20,7 @@
         "cladding": {
             "cell": { "corners": [{}, { "reach": [1.0, 0.0, 0.0, 1.0] }], "parts": [{ "sides": 2 }], "along": [1.0, 0.0, 0.0, 0.0], "up": [0.383, 0.0, 0.0, 1.0] },
             "tolerance": { "size": [0.0, 0.0012], "tilt": [0.0, 0.012], "turn": 0.0008, "thickness": 0.0008, "wander": 0.0004, "reach": 0.12, "span": 10.0 },
-            "edge": { "breaks": { "share": 0.15, "size": 0.02, "slope": 0.3, "jag": 0.25, "raggedness": 0.6, "halvings": 2 }, "width": 0.003, "depth": 0.0022, "fullness": 1.8 },
+            "edge": { "chips": { "share": 0.15, "size": 0.02, "slope": 0.3, "jag": 0.25, "raggedness": 0.6, "halvings": 2 }, "width": 0.003, "depth": 0.0022, "fullness": 1.8 },
             "size": [2.397, 0.14],
             "joint": [0.003, 0.005],
             "depth": 0.02,
@@ -36,7 +36,7 @@
         "fence": {
             "cell": "running",
             "tolerance": { "size": [0.0, 0.003], "tilt": [0.0, 0.015], "turn": 0.002, "thickness": 0.001, "wander": 0.0008, "reach": 0.2, "span": 10.0 },
-            "edge": { "breaks": { "share": 0.2, "size": 0.02, "slope": 0.3, "jag": 0.25, "raggedness": 0.6, "halvings": 2 }, "width": 0.004, "depth": 0.003, "fullness": 1.8 },
+            "edge": { "chips": { "share": 0.2, "size": 0.02, "slope": 0.3, "jag": 0.25, "raggedness": 0.6, "halvings": 2 }, "width": 0.004, "depth": 0.003, "fullness": 1.8 },
             "size": [2.4, 0.195],
             "joint": [0.004, 0.03],
             "depth": 0.05,

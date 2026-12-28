@@ -47,8 +47,8 @@ static_assert(sizeof(material_unit_variety) == 72U && alignof(material_unit_vari
         return faces.with<&Surface_state::edge, &Surface_state::corner, &Surface_state::gap>(edge, corner, gap);
     };
     const Surface_state cut = corner.radius > held.corner.radius ? trimmed() : faces;
-    const Unit_damage damage = section.breaks.lost(cut.edge, unit_coverage(cut.edge), cut.stock, cut.element);
-    const Surface_state shaped = damage.opened(cut.with<&Surface_state::gap_depth>(cut.gap_depth + drop).raised(section.fall(cut.edge)));
+    const Chipped chip = section.chips.lost(cut.edge, unit_coverage(cut.edge), cut.stock, cut.element);
+    const Surface_state shaped = broken_off(cut.with<&Surface_state::gap_depth>(cut.gap_depth + drop).raised(section.fall(cut.edge)), chip);
     return held.gap_depth > 0.0F ? shaped : recessed(shaped);
 }
 

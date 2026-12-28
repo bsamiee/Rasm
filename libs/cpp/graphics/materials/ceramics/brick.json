@@ -70,10 +70,10 @@
         "salvaged": { "shift": [0.004, 0.0025], "size": [0.008, 0.004], "tilt": [0.035, 0.045], "turn": 0.03, "thickness": 0.004, "wander": 0.0018, "reach": 0.055, "raggedness": 0.55, "drift": 0.005, "span": 0.8 }
     },
     "material_edge_section": {
-        "crisp": { "breaks": { "share": 0.05, "size": 0.007, "slope": 0.4, "jag": 0.25, "raggedness": 0.6, "halvings": 2 }, "width": 0.0018, "depth": 0.0013, "fullness": 2.0, "corner": 0.0012 },
-        "bevelled": { "breaks": { "share": 0.03, "size": 0.007, "slope": 0.35, "jag": 0.25, "raggedness": 0.6, "halvings": 2 }, "width": 0.005, "depth": 0.002, "fullness": 1.7, "corner": 0.002 },
-        "handled": { "breaks": { "share": 0.1, "size": 0.02, "slope": 0.4, "jag": 0.25, "raggedness": 0.6, "halvings": 3 }, "width": 0.0032, "depth": 0.0023, "fullness": 2.0, "corner": 0.0038 },
-        "worn": { "breaks": { "share": 0.4, "size": 0.034, "slope": 0.32, "jag": 0.22, "raggedness": 0.6, "halvings": 3 }, "width": 0.011, "depth": 0.0075, "fullness": 2.0, "corner": 0.01 }
+        "crisp": { "chips": { "share": 0.05, "size": 0.007, "slope": 0.4, "jag": 0.25, "raggedness": 0.6, "halvings": 2 }, "width": 0.0018, "depth": 0.0013, "fullness": 2.0, "corner": 0.0012 },
+        "bevelled": { "chips": { "share": 0.03, "size": 0.007, "slope": 0.35, "jag": 0.25, "raggedness": 0.6, "halvings": 2 }, "width": 0.005, "depth": 0.002, "fullness": 1.7, "corner": 0.002 },
+        "handled": { "chips": { "share": 0.1, "size": 0.02, "slope": 0.4, "jag": 0.25, "raggedness": 0.6, "halvings": 3 }, "width": 0.0032, "depth": 0.0023, "fullness": 2.0, "corner": 0.0038 },
+        "worn": { "chips": { "share": 0.4, "size": 0.034, "slope": 0.32, "jag": 0.22, "raggedness": 0.6, "halvings": 3 }, "width": 0.011, "depth": 0.0075, "fullness": 2.0, "corner": 0.01 }
     },
     "material_units": { "fan_setts": { "tessellation": "fan", "divisions": 8, "size": [0.872, 0.752], "joint": [0.008, 0.008], "depth": 0.012, "tolerance": "molded", "edge": "handled", "cut": [1.0, 1.0, 1.0], "turns": 4, "seed": 5 } },
     "material_forming": {
@@ -359,7 +359,7 @@
             "units": {
                 "cell": "running",
                 "tolerance": { "base": "machined", "tilt": [0.005, 0.011], "thickness": 0.00065, "wander": 0.00025 },
-                "edge": { "base": "crisp", "width": 0.0021, "depth": 0.0014, "breaks": { "share": 0.09, "size": 0.006 } },
+                "edge": { "base": "crisp", "width": 0.0021, "depth": 0.0014, "chips": { "share": 0.09, "size": 0.006 } },
                 "size": [0.2005, 0.0607],
                 "joint": [0.0075, 0.009],
                 "depth": 0.008,
@@ -481,7 +481,7 @@
                 "stagger": 0.085,
                 "tolerance": { "base": "molded", "tilt": [0.012, 0.021], "turn": 0.013, "thickness": 0.00132, "wander": 0.0013, "drift": 0.0035 },
                 "crown": { "rise": [0.00034, 0.00068], "fullness": 2.0, "share": 1.0, "rolls": 1 },
-                "edge": { "base": "handled", "width": 0.005, "depth": 0.0026, "corner": 0.006, "breaks": { "share": 0.32, "size": 0.025, "slope": 0.27 } }
+                "edge": { "base": "handled", "width": 0.005, "depth": 0.0026, "corner": 0.006, "chips": { "share": 0.32, "size": 0.025, "slope": 0.27 } }
             },
             "pointing": {
                 "mortar": { "body": { "color": [0.32, 0.27, 0.207], "roughness": 0.83 }, "sand": { "size": 0.0014, "relief": 0.14 }, "relief": 0.00032, "persistence": 0.47 },
