@@ -129,6 +129,12 @@ typedef struct rhino_frame_nested {
 
 // --- [SCOPES]
 
+typedef struct rhino_view_side {
+    rhino_uuid viewport;
+    rhino_vector2d through;
+    rhino_vector2d toward;
+} rhino_view_side;
+
 typedef struct rhino_prior_frame rhino_prior_frame;
 
 typedef enum __attribute__((flag_enum)) rhino_frame_push_flags : uint32_t {
@@ -144,6 +150,7 @@ typedef struct rhino_frame_projection {
     const void* _Nullable projection;
     const void* _Nullable lights;
     const bool* _Nullable clipping;
+    const rhino_view_side* _Nullable side;
     rhino_frame_push_flags flags;
     uint32_t reserved;
 } rhino_frame_projection;

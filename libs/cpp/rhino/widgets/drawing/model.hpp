@@ -46,6 +46,7 @@ namespace rhino::viewport {
 struct Displays;
 struct Drawing;
 struct Pick_filters;
+struct Side;
 
 }
 
@@ -399,6 +400,8 @@ public:
     virtual auto overlaid() const noexcept -> bool { return false; }
 
     virtual auto rebind(const rhino_uuid&, const rhino_uuid&) -> std::expected<void, values::Rhino_error> { return std::unexpected{values::Rhino_error::mismatched}; }
+
+    virtual auto split(const viewport::Side&) -> std::expected<void, values::Rhino_error> { return std::unexpected{values::Rhino_error::mismatched}; }
 
     virtual auto redefined(Clock::time_point) -> void {}
 

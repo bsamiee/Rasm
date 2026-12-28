@@ -36,6 +36,7 @@
 #include "rhino/render/holds.hpp"
 #include "rhino/render/realtime.h"
 #include "rhino/render/realtime.hpp"
+#include "rhino/viewport/captures.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/viewport/drawings.h"
 #include "rhino/viewport/picks.h"
@@ -358,6 +359,15 @@ extern "C" rhino_status rhino_host_add(rhino_session* session, rhino_handle list
 extern "C" rhino_status rhino_host_rebind(rhino_session* session, rhino_handle host, rhino_uuid from, rhino_uuid to) noexcept {
     return entry<&Session::widgets, &widgets::State::scene>(
         session, [=](widgets::Scene& scene) { return scene.hosts.copy(host).and_then([&](const std::shared_ptr<widgets::Host>& held) { return held->rebind(from, to); }); });
+}
+
+extern "C" rhino_status rhino_host_split(rhino_session* session, rhino_handle host, const rhino_view_side* side) noexcept {
+    return entry<&Session::widgets, &widgets::State::scene>(
+        session,
+        [host](widgets::Scene& scene, const rhino_view_side& stated) {
+            return values::build_from([](const std::shared_ptr<widgets::Host>& held, const viewport::Side& next) { return held->split(next); }, scene.hosts.copy(host), viewport::Side::of(stated));
+        },
+        values::borrowed(side));
 }
 
 extern "C" rhino_status rhino_host_focus(rhino_session* session, uint32_t document) noexcept {

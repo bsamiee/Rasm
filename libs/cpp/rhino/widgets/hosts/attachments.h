@@ -8,6 +8,7 @@
 #include "rhino/geometry.h"
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
+#include "rhino/viewport/frames.h"
 #include "rhino/widgets/lists.h"
 
 #ifdef __cplusplus
@@ -138,6 +139,7 @@ typedef struct rhino_conduit {
     const rhino_object_look* _Nullable looks;
     const rhino_plane* _Nullable clipping;
     const rhino_interval* _Nullable depth;
+    const rhino_view_side* _Nullable side;
     const void* _Nullable lights;
     size_t viewport_count;
     size_t look_count;
@@ -167,6 +169,8 @@ typedef struct rhino_host {
 [[gnu::nothrow]] rhino_status rhino_host_add(rhino_session* session, rhino_handle list, const rhino_host* host, rhino_handle* handle);
 
 [[gnu::nothrow]] rhino_status rhino_host_rebind(rhino_session* session, rhino_handle host, rhino_uuid from, rhino_uuid to);
+
+[[gnu::nothrow]] rhino_status rhino_host_split(rhino_session* session, rhino_handle host, const rhino_view_side* side);
 
 [[gnu::nothrow]] rhino_status rhino_host_focus(rhino_session* session, uint32_t document);
 

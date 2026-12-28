@@ -13,6 +13,7 @@ namespace Rasm.RhinoCommon.Display.Drawing;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class ConduitHandlers(ViewConduit owner, Func<Guid, uint, ActiveSpace, bool> contains, IO<Unit> redraw) {
+    private readonly DrawState _half = new() { Side = owner.Side };
 
     // --- [REGISTRATION]
 
@@ -28,10 +29,10 @@ internal sealed class ConduitHandlers(ViewConduit owner, Func<Guid, uint, Active
            let bounds = (before + transparent + after + shown + foreground + overlay).Choose(static row => row.Bounds)
                .Map(static read => act((CalculateBoundingBoxEventArgs args) => Conversions.Present(read()).Iter(args.IncludeBoundingBox))).Strict()
            from started in when(!owner.InitFrameBuffer.IsEmpty, Started()).As()
-           from pretransparent in Joined(Draws(transparent), nameof(ViewConduit.PreDrawTransparentObjects)).Traverse(draw =>
+           from pretransparent in Joined(Kept(Draws(transparent)), nameof(ViewConduit.PreDrawTransparentObjects)).Traverse(draw =>
                HostEvent.Of<DrawEventArgs>(static h => DisplayPipeline.PreDrawTransparentObjects += h, static h => DisplayPipeline.PreDrawTransparentObjects -= h)
                    .Choose(args => Conversions.Present(Shows(args), args)).Subscribe(draw)).As()
-           from drawn in Joined(owner.PostDrawObject, nameof(ViewConduit.PostDrawObject)).Traverse(draw =>
+           from drawn in Joined(Kept(owner.PostDrawObject), nameof(ViewConduit.PostDrawObject)).Traverse(draw =>
                IO.lift(owner.Scope.Compile).Bind(matches =>
                    HostEvent.Of<DrawObjectEventArgs>(static h => DisplayPipeline.PostDrawObject += h, static h => DisplayPipeline.PostDrawObject -= h)
                        .Choose(args => Conversions.Present(Shows(args) && args.RhinoObject is { } obj && matches(obj), args)).Subscribe(draw))).As()
@@ -39,11 +40,11 @@ internal sealed class ConduitHandlers(ViewConduit owner, Func<Guid, uint, Active
                Joined(owner.CalculateBoundingBox + bounds, nameof(ViewConduit.CalculateBoundingBox)),
                Joined(owner.CalculateBoundingBoxZoomExtents + (owner.ZoomExtents ? bounds : []), nameof(ViewConduit.CalculateBoundingBoxZoomExtents)),
                Joined(owner.ObjectCulling.Map(cull => act((CullObjectEventArgs args) => (Serves(args.RhinoObject) ? cull : null)?.Invoke(args))), nameof(ViewConduit.ObjectCulling)),
-               Joined(owner.PreDrawObject.Map(draw => act((DrawObjectEventArgs args) => (Serves(args.RhinoObject) ? draw : null)?.Invoke(args))), nameof(ViewConduit.PreDrawObject)),
-               Joined(Draws(before), nameof(ViewConduit.PreDrawObjects)),
-               Joined(Draws(after + shown), nameof(ViewConduit.PostDrawObjects)),
-               Joined(Draws(foreground) + (owner.InCaptures ? Draws(overlay).Map(During(captures: true)) : []), nameof(ViewConduit.DrawForeground)),
-               Joined(Draws(overlay).Map(During(captures: false)), nameof(ViewConduit.DrawOverlay)),
+               Joined(Kept(owner.PreDrawObject).Map(draw => act((DrawObjectEventArgs args) => (Serves(args.RhinoObject) ? draw : null)?.Invoke(args))), nameof(ViewConduit.PreDrawObject)),
+               Joined(Kept(Draws(before)), nameof(ViewConduit.PreDrawObjects)),
+               Joined(Kept(Draws(after + shown)), nameof(ViewConduit.PostDrawObjects)),
+               Joined(Kept(Draws(foreground)) + (owner.InCaptures ? Kept(Draws(overlay)).Map(During(captures: true)) : []), nameof(ViewConduit.DrawForeground)),
+               Joined(Kept(Draws(overlay)).Map(During(captures: false)), nameof(ViewConduit.DrawOverlay)),
                Joined(owner.PostProcessFrameBuffer.Map(static reading => act((PostProcessFrameBufferEventArgs args) => Read(reading, args))), nameof(ViewConduit.PostProcessFrameBuffer))));
 
     private IO<(Action<DrawEventArgs> Draw, Option<Func<BoundingBox>> Bounds)> Compiled(StageDrawing drawing)
@@ -62,6 +63,9 @@ internal sealed class ConduitHandlers(ViewConduit owner, Func<Guid, uint, Active
                 _ = Try.lift(() => handler(args)).Run().IfFail(error => Session.Failed(error, stage));
         });
     }
+
+    private Seq<Action<T>> Kept<T>(Seq<Action<T>> draws) where T : DrawEventArgs
+        => owner.Side.IsNone ? draws : draws.Map(draw => act((T args) => ignore(_half.Around(_ => Try.lift(() => draw(args)).Run())(args.Display).ThrowIfFail())));
 
     private static Seq<Action<DrawEventArgs>> Draws(Seq<(Action<DrawEventArgs> Draw, Option<Func<BoundingBox>> Bounds)> rows) => rows.Map(static row => row.Draw);
 

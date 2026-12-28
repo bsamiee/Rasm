@@ -32,6 +32,7 @@ public sealed record ViewConduit {
     public Seq<Plane> ClippingPlanes { get; init; }
     public Option<Interval> DepthRange { get; init; }
     public Option<Atom<Seq<ObjectLook>>> Looks { get; init; }
+    public Option<ViewSide> Side { get; init; }
     public Seq<ConduitContent> Contents { get; init; }
 
     public Seq<Action<CalculateBoundingBoxEventArgs>> CalculateBoundingBox { get; init; }
@@ -55,6 +56,7 @@ public sealed record ViewConduit {
 
     public IO<Unit> Enable(Redraw redraw)
         => Exclusive && !InCaptures ? IO.fail<Unit>(Fault.Of(RhinoReason.Invalid, Binding))
+            : Side.IsSome && !Native.Available ? IO.fail<Unit>(Native.Unavailable)
             : Binding.Match(Some: target => target.Document.Follow(Registered(redraw)), None: () => Scopes.Owned(Registered(redraw))).Map(unit).OnMainThread;
 
     private IO<Unit> Registered(Redraw redraw) => IO.env.Bind(scope => new Registration(this, redraw, scope).Open());
@@ -74,6 +76,7 @@ public sealed record ViewConduit {
                    conduit.SpaceFilter = owner.Space;
                    owner.Scope.ApplyTo(conduit);
                }))
+               from split in owner.Side.Traverse(side => HostEvent.Of(side.Line).PerTurn().Within(_ => owner.Redrawn(redraw, Split(side)))).As()
                from bound in Refresh(plan)
                from observed in owner.Binding.Traverse(target => Changes(target.Document).PerTurn().Within(_ => Refresh(plan).Scoped(Some(scope)))).As()
                from styled in owner.Looks.Traverse(Watch).As()
@@ -116,6 +119,13 @@ public sealed record ViewConduit {
             => owner.Looks.Traverse(looks => Scopes.Replace(_styles,
                 IO.lift(() => looks.Value.Filter(static look => !look.Effects.IsEmpty).Strict())
                     .Bind(active => owner.Attached(ports, active.IsEmpty ? [] : [(default, owner.Plain, active)])))).As().Map(unit);
+
+        private unsafe IO<Unit> Split(ViewSide side)
+            => IO.lift(() => (_hosts.Value.ToSeq() + _styles.Value.ToSeq()).Bind(static held => held.Value).Strict())
+                .Bind(hosts => hosts.MapM(host => Native.Call<Unit>(side, (session, _) => {
+                    rhino_view_side row = side.Row;
+                    return HostNative.rhino_host_split(session, host, &row);
+                }))).Map(unit);
 
         private static IO<Unit> Disabled(Seq<DisplayConduit> managed)
             => Calls.Each(managed.Map(static conduit => IO.lift(() => { conduit.Enabled = false; }).Ensuring(IO.lift(conduit.UnbindAll)))).Map(unit);
@@ -170,6 +180,7 @@ public sealed record ViewConduit {
                 fixed (Guid* viewports = ports.AsSpan())
                 fixed (Plane* cuts = settings.ClippingPlanes.AsSpan())
                 fixed (Interval* depth = settings.DepthRange.ToSeq().AsSpan())
+                fixed (rhino_view_side* side = settings.Side.Map(static held => held.Row).ToSeq().AsSpan())
                 fixed (rhino_object_look* entries = rows) {
                     rhino_host host = new() {
                         kind = rhino_host_kind.conduit,
@@ -182,6 +193,7 @@ public sealed record ViewConduit {
                                 clipping = cuts,
                                 clipping_count = (nuint)settings.ClippingPlanes.Count,
                                 depth = depth,
+                                side = side,
                                 lights = (void*)lightsPointer,
                                 lighting = settings.Lighting.Map(static value => value.Scheme).IfNone(default(DisplayPipelineAttributes.LightingSchema)),
                                 document = Conversions.Unset(settings.Binding.Map(static target => target.Document.RuntimeSerialNumber)),

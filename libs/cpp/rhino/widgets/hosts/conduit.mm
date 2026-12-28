@@ -211,6 +211,7 @@ struct Conduit_settings {
     std::vector<Object_display_attributes> looks;
     std::vector<ON_ClippingPlaneInfo> clipping;
     std::optional<ON_Interval> depth;
+    std::optional<viewport::Side> side;
     std::optional<Lighting> lighting;
     unsigned int document;
     ON::active_space space;
@@ -225,7 +226,8 @@ auto channels_of(const Conduit_settings& spec, bool draws) -> UINT {
     const bool extends =
         spec.has(rhino_conduit_flags_extents) && (exclusive || std::ranges::any_of(spec.looks, [](const Object_display_attributes& look) static { return look.pose.motion.has_value(); }));
     const UINT bounds = (exclusive ? CSupportChannels::SC_CALCBOUNDINGBOX : 0U) | (extends ? CSupportChannels::SC_VIEWEXTENTS : 0U);
-    return std::ranges::fold_left(spec.looks | std::views::transform(&Object_display_attributes::channels), (draws ? draw_channels : 0U) | modes | bounds, std::bit_or{});
+    const UINT halves = spec.side && !spec.looks.empty() ? CSupportChannels::SC_DRAWOBJECT | CSupportChannels::SC_POSTOBJECTDRAW : 0U;
+    return std::ranges::fold_left(spec.looks | std::views::transform(&Object_display_attributes::channels), (draws ? draw_channels : 0U) | modes | bounds | halves, std::bit_or{});
 }
 
 constexpr auto invalidate = [](const CRhinoViewport& port) static { std::ranges::for_each(values::borrowed(port.DisplayPipeline()), &CRhinoDisplayPipeline::ForceFrameBufferUpdate); };
@@ -279,9 +281,15 @@ public:
             return true;
         };
         const auto object = [&] {
+            static constexpr values::Correspondence handlers{
+                values::Row{.encoded = CSupportChannels::SC_OBJECTCULLING, .decoded = &Conduit::place},
+                values::Row{.encoded = CSupportChannels::SC_OBJECTDISPLAYATTRS, .decoded = &Conduit::restyle},
+                values::Row{.encoded = CSupportChannels::SC_DRAWOBJECT, .decoded = &Conduit::part},
+                values::Row{.encoded = CSupportChannels::SC_POSTOBJECTDRAW, .decoded = &Conduit::rejoin}
+            };
             return deliver([&](std::optional<const CRhinoViewport&>, CChannelAttributes& attrs) {
-                const auto work = channel == CSupportChannels::SC_OBJECTCULLING ? &Conduit::place : &Conduit::restyle;
-                std::ranges::for_each(values::borrowed(attrs.m_pObject), [&](const CRhinoObject& held) { std::invoke(work, this, pipeline, attrs, held); });
+                return handlers.decode(channel).transform(
+                    [&](auto work) { std::ranges::for_each(values::borrowed(attrs.m_pObject), [&](const CRhinoObject& held) { std::invoke(work, *this, pipeline, attrs, held); }); });
             });
         };
         const auto frame = [&](Clock::time_point now) {
@@ -310,10 +318,18 @@ public:
         return values::build_from(replace, viewport::resolve_viewport(settings_.document, prior), viewport::resolve_viewport(settings_.document, next));
     }
 
+    auto split(const viewport::Side& side) -> std::expected<void, values::Rhino_error> override {
+        return values::require(settings_.side.has_value(), values::Rhino_error::mismatched).transform([&] {
+            settings_.side = side;
+            invalidate_ports();
+        });
+    }
+
 private:
     std::weak_ptr<Scene> state_;
     rhino_handle host_;
     Conduit_settings settings_;
+    ON_UUID withheld_{ON_CreateId()};
 
     auto invalidate_ports() const -> void {
         ON_SimpleArray<unsigned int> serials;
@@ -350,15 +366,56 @@ private:
         return std::ranges::fold_left(looks_at(object, &Object_display_attributes::places) | std::views::transform(&Object_display_attributes::pose), Pose{}, &Pose::then);
     }
 
-    auto restyle(CRhinoDisplayPipeline&, CChannelAttributes&, const CRhinoObject& object) -> void {
-        std::ranges::for_each(values::borrowed(m_pDisplayAttrs), [&](CDisplayPipelineAttributes& display) {
-            std::ranges::for_each(looks_at(object, &Object_display_attributes::restyles) | std::views::transform(&Object_display_attributes::attributes) | std::views::join,
-                [&display](const Attribute& attribute) { attribute.apply(display); });
+    auto splits(const CRhinoDisplayPipeline& pipeline) const -> bool {
+        return settings_.side.transform([&pipeline](const viewport::Side& side) { return side.splits(pipeline); }).value_or(false);
+    }
+
+    auto kept(const CRhinoDisplayPipeline& pipeline) const -> std::optional<ON_PlaneEquation> {
+        return settings_.side.and_then([&pipeline](const viewport::Side& side) { return side.kept(pipeline); });
+    }
+
+    auto apply_looks(CDisplayPipelineAttributes& display, const CRhinoObject& object) const -> void {
+        std::ranges::for_each(looks_at(object, &Object_display_attributes::restyles) | std::views::transform(&Object_display_attributes::attributes) | std::views::join,
+            [&display](const Attribute& attribute) { attribute.apply(display); });
+    }
+
+    auto restyle(CRhinoDisplayPipeline& pipeline, CChannelAttributes&, const CRhinoObject& object) -> void {
+        std::ranges::for_each(values::borrowed(splits(pipeline) ? nullptr : m_pDisplayAttrs), [&](CDisplayPipelineAttributes& display) { apply_looks(display, object); });
+    }
+
+    auto part(CRhinoDisplayPipeline& pipeline, CChannelAttributes& attrs, const CRhinoObject& object) -> void {
+        const bool looked = attrs.m_bDrawObject && std::ranges::any_of(settings_.looks, [&object](const Object_display_attributes& look) { return look.scope.includes(object); });
+        const auto divided = looked ? kept(pipeline) : std::nullopt;
+        std::ranges::for_each(divided, [&](const ON_PlaneEquation& half) {
+            const Pose pose = pose_of(object);
+            std::ranges::for_each(values::borrowed(pose.visible ? m_pDisplayAttrs : nullptr),
+                [&](CDisplayPipelineAttributes& display) { viewport::clip_to(pipeline, half, [&] { draw_looked(pipeline, display, object, attrs.m_nObjectIndex, pose.motion); }); });
+            viewport::Clipping::of(pipeline).with(withheld_, half).apply(pipeline);
         });
     }
 
+    auto rejoin(CRhinoDisplayPipeline& pipeline, CChannelAttributes&, const CRhinoObject&) -> void {
+        const auto clipping = viewport::Clipping::of(pipeline);
+        const bool withheld = std::ranges::any_of(clipping.planes, [this](const ON_ClippingPlaneInfo& plane) { return plane.m_plane_id == withheld_; });
+        std::ranges::for_each(values::borrowed(withheld ? &clipping : nullptr), [&](const viewport::Clipping& held) { held.without(withheld_).apply(pipeline); });
+    }
+
+    auto draw_looked(CRhinoDisplayPipeline& pipeline, CDisplayPipelineAttributes& display, const CRhinoObject& object, int index, const std::optional<ON_Xform>& motion) const -> void {
+        const CDisplayPipelineAttributes plain{display};
+        pipeline.PushModelTransform(pipeline.ModelTransform() * motion.value_or(ON_Xform::IdentityTransformation));
+        const boost::scope::scope_exit restored{[&] noexcept {
+            values::contain([&] {
+                pipeline.FlushPipeline();
+                pipeline.PopModelTransform();
+                display = plain;
+            });
+        }};
+        apply_looks(display, object);
+        pipeline.DrawObject(index, pipeline.DrawingWires() || !pipeline.DrawingSurfaces(), pipeline.DrawingSurfaces());
+    }
+
     auto place(CRhinoDisplayPipeline& pipeline, CChannelAttributes& attrs, const CRhinoObject& object) -> void {
-        const Pose pose = pose_of(object);
+        const Pose pose = splits(pipeline) ? Pose{} : pose_of(object);
         attrs.m_bDrawObject = attrs.m_bDrawObject && pose.visible;
         const auto placed = [&](const ON_Xform& motion) -> std::optional<const ON_Xform&> {
             return values::borrowed(attrs.m_bDrawObject && !pipeline.ViewInDynamicDisplay() && motion.IsValid() && !motion.IsIdentity() ? &motion : nullptr);
@@ -383,7 +440,9 @@ private:
 
     template <Depth Depth>
     auto draw(CRhinoDisplayPipeline& pipeline, std::optional<const CRhinoViewport&>, CChannelAttributes&, Clock::time_point now) const -> void {
-        std::ranges::for_each(access_of(state_, list()), [&](const List_access& shown) { shown.draw(pipeline, {.depth = Depth}, now); });
+        const auto drawn = [&] { std::ranges::for_each(access_of(state_, list()), [&](const List_access& shown) { shown.draw(pipeline, {.depth = Depth}, now); }); };
+        const auto half = kept(pipeline);
+        half ? viewport::clip_to(pipeline, *half, drawn) : drawn();
     }
 
     auto bound(CRhinoDisplayPipeline& pipeline, std::optional<const CRhinoViewport&> viewport, CChannelAttributes& attrs, Clock::time_point now) const -> void {
@@ -399,13 +458,15 @@ private:
     }
 
     auto include_bounds(CRhinoDisplayPipeline& pipeline, std::optional<const CRhinoViewport&> viewport, CChannelAttributes& attrs) const -> void {
-        const auto moved = [&](int index) {
+        const auto moved = [&, split = splits(pipeline)](int index) {
             return values::borrowed(pipeline.GetObject(index)).and_then([&](const CRhinoObject& object) -> std::optional<ON_BoundingBox> {
                 const Pose pose = pose_of(object);
-                const auto motion = values::borrowed(pose.visible && pose.motion ? pipeline.GetObjectTransform(index) : nullptr);
-                return motion.and_then([&](const ON_Xform& installed) {
+                const auto installed = values::borrowed(pose.visible && pose.motion ? pipeline.GetObjectTransform(index) : nullptr);
+                const auto beyond = [&](const ON_Xform& motion) { return motion * installed.value_or(ON_Xform::IdentityTransformation); };
+                const auto motion = split && pose.visible ? pose.motion.transform(beyond) : installed.transform([](const ON_Xform& held) static { return held; });
+                return motion.and_then([&](const ON_Xform& placed) {
                     auto box = object.BoundingBox(viewport ? &*viewport : nullptr);
-                    return box.IsValid() && box.Transform(installed) ? std::optional{box} : std::nullopt;
+                    return box.IsValid() && box.Transform(placed) ? std::optional{box} : std::nullopt;
                 });
             });
         };
@@ -550,11 +611,12 @@ auto conduit_settings_of(const rhino_conduit& spec) -> std::expected<Conduit_set
         [&spec](std::vector<Object_display_attributes> looks,
             std::vector<ON_ClippingPlaneInfo> clipping,
             std::optional<ON_Interval> depth,
+            std::optional<viewport::Side> side,
             std::optional<Lighting> lighting,
             ON::active_space space,
             rhino_conduit_flags flags) {
             return Conduit_settings{
-                .looks = std::move(looks), .clipping = std::move(clipping), .depth = depth, .lighting = std::move(lighting), .document = spec.document, .space = space, .flags = flags
+                .looks = std::move(looks), .clipping = std::move(clipping), .depth = depth, .side = side, .lighting = std::move(lighting), .document = spec.document, .space = space, .flags = flags
             };
         },
         values::elements_of(spec.looks, spec.look_count).and_then([](auto rows) { return values::traverse(rows, object_display_attributes_of); }),
@@ -564,6 +626,7 @@ auto conduit_settings_of(const rhino_conduit& spec) -> std::expected<Conduit_set
                 const auto depth = std::bit_cast<ON_Interval>(packed);
                 return values::require(depth.IsValid() && depth.IsIncreasing(), values::Rhino_error::out_of_range).transform([depth] { return depth; });
             }),
+        values::decode_optional(values::borrowed(spec.side), &viewport::Side::of),
         lighting_of(spec),
         space_of(spec.space),
         values::flag_set_of(spec.flags));

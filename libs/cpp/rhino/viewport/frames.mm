@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <concepts>
 #include <cstdint>
 #include <expected>
@@ -110,26 +111,33 @@ auto draw_mask(CRhinoDisplayPipeline& pipeline, CRhinoDib& drawn, const CDisplay
     });
 }
 
-auto pass_of(const CRhinoDisplayPipeline& pipeline) -> rhino_frame_pass {
-    struct Layout {
-        ON_2iSize full;
-        ON_4iRect tile;
-    };
+namespace {
 
+struct Layout {
+    ON_2iSize full;
+    ON_4iRect tile;
+
+    static auto of(const CRhinoDisplayPipeline& pipeline) -> Layout {
+        const auto tiled = [&pipeline](Layout layout) {
+            pipeline.GetTiledFrameInfo(layout.full, layout.tile);
+            return layout;
+        };
+        const Layout whole{.full = pipeline.GetFrameSize(), .tile = ON_4iRect::Zero};
+        return pipeline.m_nLayoutWidth > 0 && pipeline.m_nLayoutHeight > 0 ? tiled(whole) : whole;
+    }
+};
+
+}
+
+auto pass_of(const CRhinoDisplayPipeline& pipeline) -> rhino_frame_pass {
     const auto size = pipeline.GetFrameSize();
     const auto& view = pipeline.VP();
-    const auto viewport = active_viewport_of(pipeline).transform(&CRhinoViewport::ViewportId);
     const auto port = screen_port_of(view);
-    const auto tiled = [&pipeline](Layout layout) {
-        pipeline.GetTiledFrameInfo(layout.full, layout.tile);
-        return layout;
-    };
-    const Layout whole{.full = size, .tile = ON_4iRect::Zero};
-    const auto [full, tile] = pipeline.m_nLayoutWidth > 0 && pipeline.m_nLayoutHeight > 0 ? tiled(whole) : whole;
+    const auto [full, tile] = Layout::of(pipeline);
     ON_Xform world_to_clip;
     const bool projected = view.GetXform(ON::world_cs, ON::clip_cs, world_to_clip);
     return {
-        .viewport = std::bit_cast<rhino_uuid>(viewport.value_or(view.ViewportId())),
+        .viewport = std::bit_cast<rhino_uuid>(drawn_viewport_of(pipeline)),
         .frame_width = size.cx,
         .frame_height = size.cy,
         .channel = values::borrowed(pipeline.ChannelAttrs()).transform(&CChannelAttributes::m_nActiveChannel).value_or(0U),
@@ -339,6 +347,76 @@ extern "C" rhino_status rhino_frame_draw_captured(void* pipeline, const void* de
         values::borrowed(static_cast<const ON_Viewport*>(destination)));
 }
 
+// --- [CLIPPING]
+
+auto Clipping::of(const CRhinoDisplayPipeline& pipeline) -> Clipping {
+    return values::borrowed(pipeline.Engine())
+        .transform([](const CRhinoDisplayEngine& engine) static { return Clipping{.planes = engine.ClippingPlanes(), .enabled = engine.UseClipPlanes() || engine.ClipPlaneCount() == 0}; })
+        .value_or(Clipping{});
+}
+
+auto Clipping::with(const ON_UUID& id, const ON_PlaneEquation& removed) const -> Clipping {
+    Clipping next{.planes = planes, .enabled = true};
+    std::ranges::for_each(next.planes, [this](ON_ClippingPlaneInfo& plane) { plane.m_bEnabled = plane.m_bEnabled && enabled; });
+    auto& added = next.planes.AppendNew();
+    added.m_plane_equation = removed;
+    added.m_plane_id = id;
+    added.m_bEnabled = true;
+    return next;
+}
+
+auto Clipping::without(const ON_UUID& id) const -> Clipping {
+    Clipping next{.enabled = enabled};
+    std::ranges::for_each(
+        planes | std::views::filter([&id](const ON_ClippingPlaneInfo& plane) { return plane.m_plane_id != id; }), [&next](const ON_ClippingPlaneInfo& plane) { next.planes.Append(plane); });
+    return next;
+}
+
+auto Clipping::apply(CRhinoDisplayPipeline& pipeline) const -> void {
+    std::ranges::for_each(values::borrowed(pipeline.Engine()), [&](CRhinoDisplayEngine& engine) {
+        pipeline.FlushPipeline();
+        engine.SetClippingPlanes(planes);
+        pipeline.EnableClippingPlanes(enabled);
+    });
+}
+
+auto Side::of(const rhino_view_side& side) -> std::expected<Side, values::Rhino_error> {
+    Side decoded{.viewport = std::bit_cast<ON_UUID>(side.viewport), .through = {side.through.x, side.through.y}, .toward = {side.toward.x, side.toward.y}};
+    return values::require(decoded.through.IsValid() && decoded.toward.IsValid() && decoded.toward.Unitize(), values::Rhino_error::invalid).transform([&] { return decoded; });
+}
+
+auto Side::splits(const CRhinoDisplayPipeline& pipeline) const -> bool { return drawn_viewport_of(pipeline) == viewport; }
+
+auto Side::kept(const CRhinoDisplayPipeline& pipeline) const -> std::optional<ON_PlaneEquation> {
+    struct Extent {
+        ON_2dPoint origin;
+        ON_2dVector size;
+    };
+
+    const auto* const detail = pipeline.InDetailViewDraw();
+    const ON_Viewport& camera = detail != nullptr ? detail->Viewport().VP() : pipeline.VP();
+    const auto extent = [&](const rhino_frame_screen_port& port) {
+        const Extent whole{.origin = ON_2dPoint(port.left, port.top), .size = ON_2dVector(port.right - port.left, port.bottom - port.top)};
+        const auto [full, tile] = Layout::of(pipeline);
+        const bool tiled = detail == nullptr && (camera.ScreenPortWidth() != full.cx || camera.ScreenPortHeight() != full.cy);
+        return tiled ? Extent{.origin = ON_2dPoint(-tile.left, -tile.top), .size = ON_2dVector(full.cx, full.cy)} : whole;
+    };
+    const auto divided = [&](const Extent& frame) -> std::optional<ON_PlaneEquation> {
+        const ON_2dPoint place{frame.origin.x + (through.x * frame.size.x), frame.origin.y + (through.y * frame.size.y)};
+        const double reach = std::max(std::abs(frame.size.x), std::abs(frame.size.y));
+        const auto ray = [&](const ON_2dVector& shift) {
+            ON_Line line = ON_Line::NanLine;
+            camera.GetFrustumLine(place.x + (shift.x * reach), place.y + (shift.y * reach), line);
+            return line;
+        };
+        const ON_Line on = ray(ON_2dVector::ZeroVector);
+        const auto plane = ON_PlaneEquation::CreateFromPointAndNormal(on.from, ON_CrossProduct(on.Direction(), ray({-toward.y, toward.x}).from - on.from));
+        const double inside = plane.ValueAt(ray(toward).from);
+        return plane.IsValid() && ON_IsValid(inside) && inside != 0.0 ? std::optional{inside > 0.0 ? plane : plane.NegatedPlaneEquation()} : std::nullopt;
+    };
+    return splits(pipeline) ? screen_port_of(camera).transform(extent).and_then(divided) : std::nullopt;
+}
+
 // --- [SCOPES]
 
 namespace {
@@ -347,6 +425,18 @@ auto replace_lights(CRhinoDisplayEngine& engine, const std::ranges::sized_range 
     engine.ClearLights();
     std::ranges::for_each(lights, [&engine](const ON_Light& light) { engine.AddLight(light); });
     return values::require(std::cmp_equal(engine.LightCount(), std::ranges::size(lights)), values::Rhino_error::unsupported);
+}
+
+auto keep_side(rhino_prior_frame& frame, CRhinoDisplayPipeline& pipeline, const Side& side) -> std::expected<void, values::Rhino_error> {
+    std::ranges::for_each(side.kept(pipeline), [&](const ON_PlaneEquation& kept) {
+        const auto prior = Clipping::of(pipeline);
+        frame.remember([&pipeline, prior] {
+            prior.apply(pipeline);
+            return values::all();
+        });
+        prior.with(drawn_viewport_of(pipeline), kept.NegatedPlaneEquation()).apply(pipeline);
+    });
+    return values::all();
 }
 
 auto set_clipping(CRhinoDisplayPipeline& pipeline, const CRhinoDisplayEngine& engine, bool enabled) -> std::expected<void, values::Rhino_error> {
@@ -372,7 +462,7 @@ auto push_frame(CRhinoDisplayPipeline& pipeline, const rhino_frame_projection& c
     const bool saves_depth = set(rhino_frame_push_flags_clears_depth);
     const bool clears_in_place = set(rhino_frame_push_flags_clears_depth_in_place);
     return values::build_from(
-        [&](CRhinoDisplayEngine& engine, const auto& replacement) {
+        [&](CRhinoDisplayEngine& engine, const auto& replacement, const std::optional<Side>& side) {
             auto frame = std::make_unique<rhino_prior_frame>(pipeline);
             frame->saves_back = saves_back;
             frame->saves_depth = saves_depth;
@@ -431,6 +521,7 @@ auto push_frame(CRhinoDisplayPipeline& pipeline, const rhino_frame_projection& c
                         return set_clipping(pipeline, engine, enabled);
                     });
                 })
+                .and_then([&] { return apply_when(side, [&](const Side& stated) { return keep_side(*frame, pipeline, stated); }); })
                 .and_then([&] {
                     return apply_when(
                         set(rhino_frame_push_flags_disables_color_write), [&] { return frame->acquire([&engine] { engine.PushColorWriting(false); }, [&engine] { engine.PopColorWriting(); }); });
@@ -446,7 +537,8 @@ auto push_frame(CRhinoDisplayPipeline& pipeline, const rhino_frame_projection& c
         values::all(values::flag_set_of(change.flags), values::require(!saves_depth || !clears_in_place, values::Rhino_error::invalid))
             .and_then([&] { return values::require(!saves_depth || pipeline.CanSaveDepthBuffer(), values::Rhino_error::unsupported); })
             .and_then([&] { return values::present(pipeline.Engine(), values::Rhino_error::declined); }),
-        values::decode_optional(lights, values::light_list_of));
+        values::decode_optional(lights, values::light_list_of),
+        values::decode_optional(values::borrowed(change.side), &Side::of));
 }
 
 }

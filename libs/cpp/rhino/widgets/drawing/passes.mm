@@ -54,14 +54,14 @@ auto with_depth(CRhinoDisplayPipeline& pipeline, Occlusion pass, std::invocable 
     const auto above = [&] {
         const auto engine = values::borrowed(pass == Occlusion::front ? pipeline.Engine() : nullptr);
         const auto enabled = engine
-                                 .transform([](const CRhinoDisplayEngine& target) static {
+                                 .transform([split = viewport::drawn_viewport_of(pipeline)](const CRhinoDisplayEngine& target) {
                                      const auto& planes = target.ClippingPlanes();
-                                     const auto on = [&](int index) { return planes[index].m_bEnabled; };
+                                     const auto on = [&](int index) { return planes[index].m_bEnabled && planes[index].m_plane_id != split; };
                                      return std::views::indices(planes.Count()) | std::views::filter(on) | std::ranges::to<std::vector>();
                                  })
                                  .value_or(std::vector<int>{});
         const boost::scope::scope_exit clipped{[&] noexcept { std::ranges::for_each(enabled, [&](int index) { engine->EnableClipPlanes(true, index); }); }};
-        std::ranges::for_each(engine, [](CRhinoDisplayEngine& target) static { target.EnableClipPlanes(false); });
+        std::ranges::for_each(enabled, [&](int index) { engine->EnableClipPlanes(false, index); });
         pipeline.PushDepthWriting(false);
         const boost::scope::scope_exit written{[&pipeline] noexcept { pipeline.PopDepthWriting(); }};
         return std::invoke(drawn);

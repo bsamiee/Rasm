@@ -1,7 +1,9 @@
 #pragma once
 
+#include <boost/scope/scope_exit.hpp>
 #include <rhinoSdkChannelAttributes.h>
 
+#include <concepts>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -12,6 +14,7 @@
 
 #include "frames.h"
 #include "rhino/arguments.hpp"
+#include "rhino/boundary.hpp"
 #include "rhino/buffers.h"
 #include "rhino/errors.hpp"
 
@@ -38,6 +41,31 @@ struct Frame_pass {
           engine{pipeline.Engine()} {}
 
     auto operator==(const Frame_pass&) const noexcept -> bool = default;
+};
+
+struct Clipping {
+    ON_SimpleArray<ON_ClippingPlaneInfo> planes{};
+    bool enabled{true};
+
+    static auto of(const CRhinoDisplayPipeline& pipeline) -> Clipping;
+
+    auto with(const ON_UUID& id, const ON_PlaneEquation& removed) const -> Clipping;
+
+    auto without(const ON_UUID& id) const -> Clipping;
+
+    auto apply(CRhinoDisplayPipeline& pipeline) const -> void;
+};
+
+struct Side {
+    ON_UUID viewport;
+    ON_2dPoint through;
+    ON_2dVector toward;
+
+    static auto of(const rhino_view_side& side) -> std::expected<Side, values::Rhino_error>;
+
+    auto splits(const CRhinoDisplayPipeline& pipeline) const -> bool;
+
+    auto kept(const CRhinoDisplayPipeline& pipeline) const -> std::optional<ON_PlaneEquation>;
 };
 
 struct Offscreen_shot {
@@ -76,7 +104,16 @@ inline auto screen_port_of(const ON_Viewport& viewport) -> std::optional<rhino_f
     return viewport.GetScreenPort(&port.left, &port.right, &port.bottom, &port.top, &port.near_depth, &port.far_depth) ? std::optional{port} : std::nullopt;
 }
 
+inline auto drawn_viewport_of(const CRhinoDisplayPipeline& pipeline) -> ON_UUID { return active_viewport_of(pipeline).transform(&CRhinoViewport::ViewportId).value_or(pipeline.VP().ViewportId()); }
+
 auto pass_of(const CRhinoDisplayPipeline& pipeline) -> rhino_frame_pass;
+
+auto clip_to(CRhinoDisplayPipeline& pipeline, const ON_PlaneEquation& kept, std::invocable auto drawn) -> void {
+    const auto prior = Clipping::of(pipeline);
+    const boost::scope::scope_exit restored{[&] noexcept { values::contain([&] { prior.apply(pipeline); }); }};
+    prior.with(drawn_viewport_of(pipeline), kept.NegatedPlaneEquation()).apply(pipeline);
+    std::invoke(drawn);
+}
 
 auto seen(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> places) -> std::vector<bool>;
 
