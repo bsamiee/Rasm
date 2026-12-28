@@ -278,7 +278,7 @@ static inline auto held(const Site site, const Layer layer, const float2 at) -> 
     return layer.sample(site.within(at));
 }
 
-static inline auto held(const Site site, const Texture_layer layer, const float2 at) -> float4 { return layer.held(layer.texture, site, at); }
+static inline auto held(const Site site, const Texture_layer layer, const float2 at) -> float4 { return metal::is_null_texture(layer.texture) ? site.color : layer.held(layer.texture, site, at); }
 
 template <typename Layer>
 struct Layer_site {
@@ -374,15 +374,16 @@ struct Followed_effect {
     [[gnu::always_inline]] auto rows(const float2 place, const uint first, const uint size) const -> Field_answers<Most> {
         constexpr uint row = sizeof(parameter_step);
         if constexpr (Varied) {
-            return fields.template answered<Most>(chain, place, controls_before(placed) + sizeof(effect_placement) + (sizeof(Effect) + row - 1U) / row * row + first, size);
+            constexpr uint after = sizeof(effect_placement) + (sizeof(Effect) + row - 1U) / row * row;
+            return fields.template answered<Most>(chain, place, controls_before(placed) + after + first, size);
         } else {
             return {};
         }
     }
 
-    auto scatter(const uint first, const float2 center, const metal::float2x2 axes) const {
+    [[gnu::always_inline]] auto scatter(const uint first, const float2 center, const metal::float2x2 axes) const {
         if constexpr (Varied) {
-            return fields.scattered(chain, center, axes, controls_before(placed) + sizeof(effect_placement) + first);
+            return fields.scattered(chain, center, axes, controls_before(placed) + uint(sizeof(effect_placement)) + first);
         } else {
             return Scatter_plain{};
         }

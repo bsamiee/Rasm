@@ -20,6 +20,7 @@
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/field.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 
@@ -41,21 +42,14 @@ struct Effect_look {
     Effect_kernels kernels{};
     effect_placement placement{};
     scheduling::Record record{};
-    std::vector<scheduling::Handle> handles{};
+    std::span<const Effect_table> tables{};
     std::span<const simd_half4> colors{};
-    const void* fields{};
     std::uint32_t followed{};
     scheduling::Resource beneath{};
     scheduling::Resource levels{};
     scheduling::Resource own{};
     scheduling::Reach reach{};
     float weight{1.0F};
-};
-
-struct Canvas_roles {
-    std::uint32_t picture;
-    std::uint32_t scene;
-    std::uint32_t followed;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -84,8 +78,6 @@ inline auto follower_of(std::span<const std::byte> chain, std::size_t control) -
     }).found;
 }
 
-inline auto follows(const effect_canvas& canvas, std::size_t control) -> bool { return follower_of(scheduling::chain_of(canvas.fields).bytes, control).has_value(); }
-
 // --- [RECORDS]
 
 template <typename Effect>
@@ -108,16 +100,15 @@ auto with_tables(const Effect& effect, std::span<const Effect_table> tables, con
 
 inline auto tables_of(scheduling::Plan& plan, std::span<const Effect_table> tables) -> std::vector<scheduling::Handle> {
     return tables | std::views::filter([&](const Effect_table& each) { return plan.holds(each.role); }) | std::views::transform([&](const Effect_table& each) {
-        return scheduling::Handle{.record = 0U, .offset = each.offset, .texture = table(plan, each.role)};
+        return scheduling::Handle{.record = 1U, .offset = each.offset, .texture = table(plan, each.role)};
     }) | std::ranges::to<std::vector>();
 }
 
 // --- [PASSES]
 
-inline auto draw(scheduling::Plan& plan, std::uint32_t picture, Effect_look look) -> void {
+inline auto draw(scheduling::Plan& plan, std::uint32_t picture, Effect_look look, const scheduling::Field_chain& chain = {}) -> void {
     constexpr auto images_place = 3UZ;
-    const auto chain = scheduling::chain_of(look.fields);
-    const bool varies = read_at<field_chain_header>(chain.bytes, 0UZ).steps > 0U;
+    const bool varies = !chain.bytes.empty() && read_at<field_chain_header>(chain.bytes, 0UZ).steps > 0U;
     const auto own = look.own == scheduling::Resource::none ? 0U : 1U;
     const auto count = chain.pictures + own;
     const auto length = sizeof(effect_placement) + (count * sizeof(effect_picture_part));
@@ -126,9 +117,7 @@ inline auto draw(scheduling::Plan& plan, std::uint32_t picture, Effect_look look
     look.placement.chain = varies ? static_cast<std::uint32_t>(start) : 0U;
     const std::vector parts(count, effect_picture_part{.area = {0.0F, 0.0F, 1.0F, 1.0F}, .lanes = 4U});
     const auto image = [](std::uint32_t slot, scheduling::Resource held) static { return scheduling::Handle{.record = images_place, .offset = slot * sizeof(std::uint64_t), .texture = held}; };
-    auto handles = look.handles
-                   | std::views::transform([](const scheduling::Handle& handle) static { return scheduling::Handle{.record = 1UZ, .offset = handle.offset, .texture = handle.texture}; })
-                   | std::ranges::to<std::vector>();
+    auto handles = tables_of(plan, look.tables);
     handles.append_range(std::views::indices(chain.pictures) | std::views::transform([&](std::uint32_t slot) { return image(slot, table(plan, look.followed + slot)); }));
     handles.append_range(std::views::repeat(image(chain.pictures, look.own), own));
     plan.output({.function = varies ? look.kernels.varied : look.kernels.even, .weight = look.weight},
@@ -145,40 +134,51 @@ inline auto draw(scheduling::Plan& plan, std::uint32_t picture, Effect_look look
 
 // --- [CANVAS]
 
-inline auto canvas_fits(const effect_canvas& canvas, const scheduling_request& request, std::uint32_t followed, std::uint32_t colors) -> std::expected<void, scheduling_refusal> {
-    const auto whole = scheduling::whole_of(canvas, request);
-    const auto most = double{std::numeric_limits<std::uint64_t>::digits} - followed;
-    return scheduling::every(scheduling::sized(request),
-        scheduling::within("canvas.origin.x", canvas.origin.x, 0.0, static_cast<double>(whole.x) - request.width),
-        scheduling::within("canvas.origin.y", canvas.origin.y, 0.0, static_cast<double>(whole.y) - request.height),
-        scheduling::within("canvas.color_count", canvas.color_count, colors, canvas.colors == nullptr ? 0.0 : scheduling::greatest_finite),
-        scheduling::within("canvas.fields", scheduling::chain_of(canvas.fields).pictures, 0.0, most),
-        scheduling::within("canvas.reach", canvas.reach, 0.0, std::numeric_limits<double>::infinity()));
-}
+struct Canvas {
+    const effect_canvas& canvas;
+    const scheduling_request& request;
+    std::uint32_t picture;
+    std::uint32_t scene;
+    std::uint32_t followed;
+    shading_kernel_origin whole = scheduling::whole_of(canvas, request);
+    scheduling::Field_chain chain = scheduling::chain_of(canvas.fields);
 
-inline auto draw_on(scheduling::Plan& plan, const effect_canvas& canvas, const scheduling_request& request, const Canvas_roles& roles, effect_backing backing, Effect_look look) -> void {
-    const auto whole = scheduling::whole_of(canvas, request);
-    const packed_float2 first{static_cast<float>(canvas.origin.x), static_cast<float>(canvas.origin.y)};
-    look.placement = {
-        .mix = 1.0F,
-        .reads = 1U,
-        .blending = {.white = 1.0F},
-        .margin = {-first.x, -first.y, first.x + static_cast<float>(request.width) - static_cast<float>(whole.x), first.y + static_cast<float>(request.height) - static_cast<float>(whole.y)},
-        .time = canvas.time,
-        .shutter = canvas.shutter,
-        .pixel = 1.0F,
-        .encoding = canvas.encoding,
-        .across = shading_texture_wrap_clamp,
-        .down = shading_texture_wrap_clamp,
-        .backing = backing,
-        .apart = 1U
-    };
-    look.beneath = plan.supplied(roles.scene);
-    look.colors = data::outcomes::borrowed(canvas.colors, canvas.color_count);
-    look.fields = canvas.fields;
-    look.followed = roles.followed;
-    look.reach = std::isfinite(canvas.reach) ? scheduling::around(scheduling::texels(canvas.reach)) : scheduling::everywhere;
-    draw(plan, roles.picture, std::move(look));
-}
+    auto follows(std::size_t control) const -> bool { return follower_of(chain.bytes, control).has_value(); }
+
+    auto fits(std::size_t colors) const -> std::expected<void, scheduling_refusal> {
+        const auto most = double{std::numeric_limits<std::uint64_t>::digits} - followed;
+        return scheduling::every(scheduling::sized(request),
+            scheduling::within("canvas.origin.x", canvas.origin.x, 0.0, static_cast<double>(whole.x) - request.width),
+            scheduling::within("canvas.origin.y", canvas.origin.y, 0.0, static_cast<double>(whole.y) - request.height),
+            scheduling::within("canvas.color_count", canvas.color_count, colors, canvas.colors == nullptr ? 0.0 : scheduling::greatest_finite),
+            scheduling::within("canvas.fields", chain.pictures, 0.0, most),
+            scheduling::within("canvas.reach", canvas.reach, 0.0, std::numeric_limits<double>::infinity()));
+    }
+
+    auto drawn(effect_backing backing, Effect_look look) const -> scheduling::Plan {
+        scheduling::Plan plan{request, picture};
+        const packed_float2 first{static_cast<float>(canvas.origin.x), static_cast<float>(canvas.origin.y)};
+        look.placement = {
+            .mix = 1.0F,
+            .reads = 1U,
+            .blending = {.white = 1.0F},
+            .margin = {-first.x, -first.y, first.x + static_cast<float>(request.width) - static_cast<float>(whole.x), first.y + static_cast<float>(request.height) - static_cast<float>(whole.y)},
+            .time = canvas.time,
+            .shutter = canvas.shutter,
+            .pixel = 1.0F,
+            .encoding = canvas.encoding,
+            .across = shading_texture_wrap_clamp,
+            .down = shading_texture_wrap_clamp,
+            .backing = backing,
+            .apart = 1U
+        };
+        look.beneath = plan.supplied(scene);
+        look.colors = data::outcomes::borrowed(canvas.colors, canvas.color_count);
+        look.followed = followed;
+        look.reach = std::isfinite(canvas.reach) ? scheduling::around(scheduling::texels(canvas.reach)) : scheduling::everywhere;
+        draw(plan, picture, std::move(look), chain);
+        return plan;
+    }
+};
 
 }

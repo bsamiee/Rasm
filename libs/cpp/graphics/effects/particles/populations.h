@@ -123,7 +123,7 @@ typedef struct SUBJECT(form) effect_population_sprite {
     effect_population_style style MEANING("Feather, outline and rough edge of an element, and whether the elements cut holes into the fill");
     effect_population_lens lens;
     effect_population_wind wind;
-    float radius PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Radius of that outline in its own units");
+    float radius PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Radius of that outline in its own units, positive where a program is given");
     float softness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a disc's radius over which its rim fades");
     float thinness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Thickness over width, the least an element narrows to when edge-on");
     float additivity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "0 covers what is behind, 1 adds light to it");
@@ -482,7 +482,7 @@ struct Sprite {
         const effect_population_style style = drawn.style;
         const Facing facing(stamp.attitude, drawn.thinness);
         const float size = metal::max(stamp.element.size, pixel);
-        const float scale = size / drawn.radius;
+        const float scale = drawn.program.count == 0U ? 1.0F : size / drawn.radius;
         const auto sampled = [&](const float2 offset) {
             const float2 local = facing.local(offset);
             const Shape_sample<float> shape =
