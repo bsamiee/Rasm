@@ -98,9 +98,10 @@ struct Fallen {
 
     auto dryness() const -> float { return 1.0F - moisture; }
 
-    auto years(const material_heap heap, const Heaped piece) const -> float { return age * (1.0F - safe_div(piece.foot, heap.depth)); }
+    [[gnu::always_inline]] auto years(const material_heap heap, const Heaped piece) const -> float { return age * (1.0F - safe_div(piece.foot, heap.depth)); }
 
-    auto laid(const Surface_state beneath, const Surface_state top, const Heaped piece, const material_heap heap, const Heaped_section lying, const float body) const -> Surface_state {
+    [[gnu::always_inline]] auto laid(const Surface_state beneath, const Surface_state top, const Heaped piece, const material_heap heap, const Heaped_section lying, const float body) const
+        -> Surface_state {
         const Dual<2> outline = shape_coverage(lying.edge);
         const Dual<2> area = spread > 0.0F ? Dual<2>(spread) : with<&Dual<2>::value>(outline, metal::min(outline.value, top.surface.opacity)) * seen;
         const Surface_state solid = top.with<&Surface_state::surface, &Surface_state::moisture, &Surface_state::age, &Surface_state::constituent>(
@@ -128,7 +129,7 @@ inline auto material_fallen_leaf::reach(const float beyond) const -> Heap_reach 
     return {behind() + form.length, form.width + 2.0F * (metal::max3(form.length * spread.x, metal::abs(form.bow), metal::abs(form.stalk_end().y)) + form.tooth), area, form.tooth, beyond};
 }
 
-inline auto material_fallen_leaf::rested(const Heaped piece, const Dual<2> along, const Dual<2> across, const float dryness) const -> Fallen_shape {
+[[gnu::always_inline]] inline auto material_fallen_leaf::rested(const Heaped piece, const Dual<2> along, const Dual<2> across, const float dryness) const -> Fallen_shape {
     struct Rolled {
         Dual<2> across MEANING("Meters over the blade itself");
         Dual<2> rise;
@@ -179,7 +180,7 @@ inline auto material_fallen_leaf::section(const Heaped piece, const Dual<2> alon
     return rested(piece, along, across, dryness).lying;
 }
 
-inline auto material_fallen_leaf::over(const Surface_state beneath, const Heaped piece, const Fallen fallen) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_fallen_leaf::over(const Surface_state beneath, const Heaped piece, const Fallen fallen) const -> Surface_state {
     constexpr float damp = 0.005F;
     const Surface_location at = beneath.stock;
     const float dryness = fallen.dryness();
@@ -200,7 +201,7 @@ inline auto material_fallen_leaf::over(const Surface_state beneath, const Heaped
 
 // --- [DEBRIS]
 
-inline auto material_debris::over(const Surface_state beneath, const Heaped own, const Fallen fallen) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_debris::over(const Surface_state beneath, const Heaped own, const Fallen fallen) const -> Surface_state {
     constexpr float apart = 10.0F;
     constexpr float thinnest = 0.0002F;
     const Surface_location at = beneath.stock;
@@ -219,7 +220,7 @@ inline auto material_debris::over(const Surface_state beneath, const Heaped own,
 
 // --- [LITTER]
 
-inline auto material_litter::operator()(const Surface_state ground) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_litter::operator()(const Surface_state ground) const -> Surface_state {
     struct Laying {
         Surface_state state;
         float covered;

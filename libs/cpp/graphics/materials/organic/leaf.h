@@ -312,9 +312,9 @@ struct Leaf_veins {
     Dual<2> rise = 0.0F;
     Dual<2> nearest = INFINITY;
 
-    auto ending(const Dual<2>& beyond) const -> Leaf_veins { return {cover * shape_coverage(beyond), rise * shape_coverage(beyond), nearest}; }
+    [[gnu::always_inline]] auto ending(const Dual<2>& beyond) const -> Leaf_veins { return {cover * shape_coverage(beyond), rise * shape_coverage(beyond), nearest}; }
 
-    friend auto operator+(const Leaf_veins& large, const Leaf_veins& small) -> Leaf_veins {
+    [[gnu::always_inline]] friend auto operator+(const Leaf_veins& large, const Leaf_veins& small) -> Leaf_veins {
         const Dual<2> open = 1.0F - large.cover;
         return {large.cover + small.cover * open, large.rise + small.rise * open, min(large.nearest, small.nearest)};
     }
@@ -354,7 +354,7 @@ static inline auto along_arc(const Dual<2>& along, const Dual<2>& across, const 
     return {{{turn(ahead, aside) * (math_tau / bend), (2.0F * across - (squared(along) + squared(across)) * bend) / (length(ahead, aside) + 1.0F)}}};
 }
 
-static inline auto vein(const Dual<2>& away, const Dual<2>& diameter, const float pixel, const Dual<2>& gap = INFINITY, const Dual<2>& span = INFINITY) -> Leaf_veins {
+[[gnu::always_inline]] static inline auto vein(const Dual<2>& away, const Dual<2>& diameter, const float pixel, const Dual<2>& gap = INFINITY, const Dual<2>& span = INFINITY) -> Leaf_veins {
     const Dual<2> radius = 0.5F * diameter;
     const Dual<2> seen = frequency_clamp(pixel / span);
     const float steepness = safe_div(metal::sqrt(M_PI_2_F), radius.value * gap.value);
@@ -412,7 +412,7 @@ inline auto material_leaf_form::stalk_end() const -> float2 { return arc_point(s
 
 // --- [VENATION]
 
-inline auto material_venation::coursed(const Leaf_place& blade) const -> Vein_run {
+[[gnu::always_inline]] inline auto material_venation::coursed(const Leaf_place& blade) const -> Vein_run {
     const uint stream = branch(seed, blade.sector);
     const float abreast = metal::max(blade.breadth / spacing, 1.0F);
     const auto leaving = [&]() -> Vein_run {
@@ -450,7 +450,7 @@ inline auto material_venation::coursed(const Leaf_place& blade) const -> Vein_ru
     }
 }
 
-inline auto material_venation::sampled(const Surface_location at, const Leaf_place& blade) const -> Leaf_net {
+[[gnu::always_inline]] inline auto material_venation::sampled(const Surface_location at, const Leaf_place& blade) const -> Leaf_net {
     const float pixel = at.footprint();
     const Vein_run sides = coursed(blade);
     const Dual<2> share = sides.between.share();
