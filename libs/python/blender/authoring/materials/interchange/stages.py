@@ -16,6 +16,7 @@ import msgspec
 from rasm.addons.addon import Addon
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.values import length_scale
+from rasm.datablocks.rna.writes import write
 from rasm.image_data.settings import ImageSettings
 from rasm.materials.interchange.materials import install_material, material_document, material_plan, MaterialPlan, THICKNESS
 from rasm.materials.interchange.meshes import bound_meshes, CANDELA, mesh_charts
@@ -201,7 +202,10 @@ def author_document(prim: object, document: Document, /) -> None:
             usd.Prim.SetCustomDataByKey(prim, _RECORD, {"blender_displacement_method": method})
     if (thickness := document.getOutput(THICKNESS)) is not None:
         port = material.CreateOutput(f"{_RECORD}:{THICKNESS}", sdf.ValueTypeNames.Float)
-        wired(port, authored(name), thickness) if (name := thickness.getNodeName()) else port.Set(thickness.getValue())
+        if name := thickness.getNodeName():
+            wired(port, authored(name), thickness)
+        else:
+            port.Set(thickness.getValue())
 
 
 # --- [IMPORT]
@@ -263,11 +267,12 @@ def import_hook(addon: Addon, scene: bpy.types.Scene, settings: Mapping[str, obj
         def relit(path: object, material: bpy.types.Material, /) -> None:
             """Restates the light of a Preview Surface Blender read itself, where the file states what 1 stands for."""
             surface, *_ = shade.Material(usd.Stage.GetPrimAtPath(stage, path)).ComputeSurfaceSource()
-            light = surface.GetInput("emissiveColor") if surface else None
+            light, tree, strength = surface.GetInput("emissiveColor") if surface else None, material.node_tree, 'inputs["Emission Strength"].default_value'
             candela = light.GetAttr().GetCustomDataByKey(CANDELA) if light else None
-            for node in material.node_tree.nodes if candela is not None and material.node_tree is not None else ():
+            for node in () if candela is None or tree is None else tree.nodes:
                 if isinstance(node, bpy.types.ShaderNodeBsdfPrincipled):
-                    node.inputs["Emission Strength"].default_value *= candela / REFERENCE_WHITE
+                    (held,) = float_values(node.path_resolve(strength))
+                    write(node, {strength: held * float(candela) / REFERENCE_WHITE})
 
         seq.iter(lambda held: relit(*held))((path, material) for path, materials in created.items() if path not in installed for material in materials)
         seq.iter(lambda path: report(str(path), outcome(path)))(created.keys() | installed.keys())
@@ -398,7 +403,10 @@ def stage_document(material: object, /) -> tuple[Document, bool]:
         raise MaterialXError(prim.GetPath(), f"has no {SURFACE_SHADER_TYPE_STRING} for MaterialX")
     if port := connected.GetOutput(f"{_RECORD}:{THICKNESS}"):
         output, (held, feed) = document.addOutput(THICKNESS, "float"), source(port.GetAttr())
-        output.setValue(float(usd.Attribute.Get(held))) if feed is None else output.setConnectedNode(placed(held))
+        if feed is None:
+            output.setValue(float(usd.Attribute.Get(held)))
+        else:
+            output.setConnectedNode(placed(held))
     worn.setAttribute("blender_displacement_method", (prim.GetCustomDataByKey(_RECORD) or {}).get("blender_displacement_method", ""))
     return document, any(native) and not prim.GetCustomDataByKey(_LOSSES)
 

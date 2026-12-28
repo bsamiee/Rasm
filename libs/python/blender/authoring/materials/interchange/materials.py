@@ -75,7 +75,7 @@ class ImportedMaterial(Struct, frozen=True):
     losses: tuple[Fault, ...] = ()
 
 
-class _Pictures(Struct, frozen=True):
+class _Pictures(Struct):
     """Images a document names in a folder beside it, each with the function that writes its files."""
 
     folder: str

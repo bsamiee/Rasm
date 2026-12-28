@@ -42,7 +42,7 @@ from rasm.materials.surfaces.inputs import arithmetic, lanes, product, value_or
 from rasm.materials.surfaces.normals import bump, geometry_normal, shading_vector, tangent_normal, uv_frame
 from rasm.materials.texture_maps.sampling import ADDRESS_MODES, IMAGE_INTERPOLATION, image_texture, MATERIALX_ADDRESS
 from rasm.nodes.expressions.simplification import simplified
-from rasm.nodes.expressions.values import combine_color, combine_xyz, Component, Expr, Input, math, mix, socket_type_of, vector_math, vector_rotate
+from rasm.nodes.expressions.values import broadcast, combine_color, combine_xyz, Component, Expr, Input, math, mix, socket_type_of, vector_math, vector_rotate
 from rasm.nodes.geometry.fields import shader_attribute
 from rasm.nodes.settings.images import FileImage
 from rasm.rasters.color.processors import named_space, REC709_SCENE, space_processor
@@ -439,7 +439,7 @@ def _octaves(expr: Expr, /) -> int | None:
     settings = expr.members
     plain = settings["noise_type"] == "FBM" and settings["noise_dimensions"] in {"2D", "3D"} and settings["normalize"] is False
     match tuple(term for _, term in expr.inputs)[-4:]:
-        case (float() as detail, _, _, 0.0) if plain and detail.is_integer():
+        case (float(detail), _, _, 0.0) if plain and detail.is_integer():
             return int(detail) + 1
         case _:
             return None
@@ -852,7 +852,7 @@ def calculated(node: ReadNode, /) -> PortValue:
             if isinstance(term, Expr) and (size <= 3 <= width or (width == 2 and size == 3 and term.kind in _FLAT)):
                 return PortValue(term, source.components[:size] if size < width else ())
             return packed(tuple(source.channel(0 if width == 1 else index) if width == 1 or index < width else float(index == 3) for index in range(size)), color=node.is_colored)
-        case "dotproduct", {"in1": Expr() as whole, "in2": tuple() as weights} if any(numpy.allclose(float_values(weights[:3]), usual, atol=1e-6) for usual in (luma(), (1.0 / 3.0,) * 3)):
+        case "dotproduct", {"in1": Expr() as whole, "in2": tuple(weights)} if any(numpy.allclose(float_values(weights[:3]), usual, atol=1e-6) for usual in (luma(), (1.0 / 3.0,) * 3)):
             return PortValue(whole, (vector_math("DOT_PRODUCT", whole, weights),))
         case "texcoord", {"index": 0}:
             return PortValue(uv_frame("")[0])
@@ -879,7 +879,7 @@ def calculated(node: ReadNode, /) -> PortValue:
         rows = (row for row in OPERATIONS if row.category == category and row.returns == returns and (returns == kind or row.kind is bpy.types.ShaderNodeVectorMath))
         if (row := next((row for row in rows if _answers(row, node)), None)) is not None:
             given = (terms[name] for name in row.ports if name in terms)
-            operands = (term[:3] if isinstance(term, tuple) and returns == "vector3" else term for term in given)
+            operands = (broadcast(term, bpy.types.NodeSocketVector) if isinstance(term, tuple) and returns == "vector3" else term for term in given)
             return PortValue(Expr.of(row.kind, *operands, *row.constants, members=row.members, socket=row.socket or 0, socket_type=SOCKET_TYPES[returns]))
     if size > 1:
         rows = ({name: PortValue(held.channel(index) if node.width(name) > 1 else held.term) for name, held in inputs.items()} for index in range(size))

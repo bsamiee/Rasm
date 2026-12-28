@@ -502,15 +502,6 @@ SCALAR_MODES: Final[Mapping[str, str]] = MappingProxyType({
     "exp": "EXPONENT",
     "modulo": "FLOORED_MODULO",
 })
-VECTOR_MODES: Final[Mapping[str, str]] = MappingProxyType({
-    **{name: mode for name, mode in SCALAR_MODES.items() if is_vector_operation(mode)},
-    "fract": "FRACTION",
-    "normalize": "NORMALIZE",
-    "distance": "DISTANCE",
-    "dotproduct": "DOT_PRODUCT",
-    "crossproduct": "CROSS_PRODUCT",
-    "magnitude": "LENGTH",
-})
 _MEASURES: Final = frozenset(("DISTANCE", "DOT_PRODUCT", "LENGTH"))
 _PLAIN: Final[Mapping[str, Value]] = MappingProxyType({"blend_type": "MIX", "clamp_factor": False, "clamp_result": False})
 
@@ -525,7 +516,15 @@ OPERATIONS: Final[tuple[Operation, ...]] = (
             reads=("vector3",),
             socket="Value" if mode in _MEASURES else "Vector",
         )
-        for name, mode in VECTOR_MODES.items()
+        for name, mode in {
+            **{name: mode for name, mode in SCALAR_MODES.items() if is_vector_operation(mode)},
+            "fract": "FRACTION",
+            "normalize": "NORMALIZE",
+            "distance": "DISTANCE",
+            "dotproduct": "DOT_PRODUCT",
+            "crossproduct": "CROSS_PRODUCT",
+            "magnitude": "LENGTH",
+        }.items()
     ),
     Operation(category="multiply", kind=bpy.types.ShaderNodeVectorMath, returns="vector3", members={"operation": "SCALE"}, reads=("vector3", "float"), socket="Vector"),
     Operation(category="ifgreater", kind=bpy.types.ShaderNodeMath, returns="float", members={"operation": "GREATER_THAN", "use_clamp": False}, fixed={"in1": 1.0, "in2": 0.0}, socket="Value"),

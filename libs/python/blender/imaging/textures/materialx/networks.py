@@ -80,6 +80,21 @@ class Network(msgspec.Struct, frozen=True):
         return held
 
     @staticmethod
+    def port(node: Node, name: str, /) -> Input:
+        """Finds an input as a node states it, or as its definition does.
+
+        Returns:
+            The input.
+
+        Raises:
+            MaterialXError: The node has none of that name.
+        """
+        found = (port for owner in (node, node.getNodeDef()) if owner is not None and (port := owner.getActiveInput(name)) is not None)
+        if (held := next(found, None)) is None:
+            raise MaterialXError(node.getNamePath(), "has no input", name)
+        return held
+
+    @staticmethod
     def measure(port: Input, unit: str, /) -> Input:
         """States the unit of a length."""
         port.setUnitType("distance")
