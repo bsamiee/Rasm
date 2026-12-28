@@ -6,6 +6,7 @@ using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Materials;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Relief;
 using Rasm.Imaging.Shading;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Textures;

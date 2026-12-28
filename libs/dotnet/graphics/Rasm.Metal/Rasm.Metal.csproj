@@ -52,7 +52,7 @@
         <BindingHeader Include="$(NativeSources)effects/particles/populations.h" MethodClassName="PopulationTypes" Namespace="$(RootNamespace).Pipelines" Using="Rasm.Imaging.Procedural;Rasm.Imaging.Shading" />
         <BindingHeader Include="$(NativeSources)effects/coverage.h;$(NativeSources)effects/transitions.h" MethodClassName="TransitionTypes" Layout="true" Namespace="$(RootNamespace)" Using="Rasm.Imaging.Shading" />
         <BindingHeader Include="$(NativeSources)imaging/**/*.h;$(NativeSources)viewport/**/*.h;$(NativeSources)effects/environment/stars.h" Exclude="@(ImageRecord)"
-            MethodClassName="InternalMetalTypes" Access="Internal" Layout="true" Namespace="$(RootNamespace).Pipelines" Using="Rasm.Imaging.Effects.Atmosphere;Rasm.Imaging.Materials;Rasm.Imaging.Media;Rasm.Imaging.Procedural;Rasm.Imaging.Shading" Presets="false" />
+            MethodClassName="InternalMetalTypes" Access="Internal" Layout="true" Namespace="$(RootNamespace).Pipelines" Using="Rasm.Imaging.Effects.Atmosphere;Rasm.Imaging.Media;Rasm.Imaging.Procedural;Rasm.Imaging.Relief;Rasm.Imaging.Shading" Presets="false" />
         <BindingHeader Include="$(NativeSources)pacing/pace.h" MethodClassName="PaceTypes" Namespace="$(RootNamespace).Commands" />
         <BindingHeader Include="$(NativeSources)denoising/denoiser.h" Access="Internal" Namespace="$(RootNamespace).Pipelines" LibraryPath="$(InterfaceLibrary)" />
     </ItemGroup>
