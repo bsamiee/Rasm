@@ -4,34 +4,103 @@
         "reference": "Interlocking Concrete Roof Tile, Warm Gray_11991_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_units", "base": "plain_tiles", "size": [0.36, 0.415], "bond": "stack", "lap": [0, 0.045], "crown": "ribbed" },
-            { "stage": "material_concrete", "base": "poured", "matrix": { "body": { "color": [0.175, 0.141, 0.112] } } }
+            { "stage": "material_units", "base": "plain_tiles", "size": [0.36, 0.415], "bond": "stack", "lap": [0, 0.045], "crown": { "base": "ribbed", "rise": [0, 0.007], "rolls": 2, "share": 0.18 } },
+            { "stage": "material_concrete", "base": "washed_sand", "matrix": { "body": { "color": [0.175, 0.141, 0.112] }, "pitch": 0.005, "speckle": 0.23, "mottle": 0.018 } }
         ]
     },
-    { "name": "terracotta-tiles", "reference": "Roofing Terracotta 2_Textures", "width": 2.0, "formed": [{ "stage": "material_fired_clay", "base": "plain_tile", "clays": { "red": { "body": { "matrix": { "body": { "color": [0.135, 0.064, 0.036] } } } } }, "kiln": { "arris": 55.0 } }] },
+    {
+        "name": "terracotta-tiles",
+        "reference": "Roofing Terracotta 2_Textures",
+        "width": 2.0,
+        "formed": [
+            {
+                "stage": "material_fired_clay",
+                "base": "plain_tile",
+                "clays": { "red": { "body": { "matrix": { "body": { "color": [0.155, 0.077, 0.038] }, "mottle": 0.065, "relief": 0.00027 } } } },
+                "kiln": { "arris": 45, "base": "even" },
+                "units": { "size": [0.164, 0.333], "lap": [0, 0.034], "bond": "running", "lots": ["red", "salmon"] }
+            },
+            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.26, 0.24, 0.25] } } }
+        ]
+    },
     {
         "name": "polyhaven-bitumen",
         "reference": "Bitumen_Poly Haven",
         "width": 3,
         "source": "Width estimated from three laps of a meter each. The supplier lists 20 m",
         "formed": [
-            { "stage": "material_units", "base": "sheets", "size": [3, 1.045], "lap": [0, 0.045], "depth": 0.004 },
-            { "stage": "material_bed", "base": "new_asphalt", "stones": { "film": 3e-5 } },
-            { "stage": "material_application", "base": "masonry_roller" },
-            { "stage": "material_rind", "base": "bitumen" }
+            { "stage": "material_units", "base": "sheets", "size": [3, 1.067], "lap": [0, 0.045], "depth": 0.0005 },
+            { "stage": "material_mix", "matrix": { "body": { "color": [0.041, 0.034, 0.031], "roughness": 0.84, "ior": 1.55 }, "relief": 0.00004, "pitch": 0.006, "mottle": 0.066, "patch": 0.22, "speckle": 0.05 } },
+            { "stage": "material_application", "base": "brush", "direction": 0, "swing": 0.012, "pass": [2.8, 0.25], "bead": 0.00004, "load": 0.09 },
+            {
+                "stage": "material_adjustment",
+                "property": "base",
+                "operation": "over",
+                "value": [0.075, 0.067, 0.065, 1],
+                "share": {
+                    "field": { "stage": "field_ramp", "start": [0, 0, 0], "end": [0, 1.067, 0], "past": "repeated" },
+                    "knots": [
+                        [0, 0.02],
+                        [0.09, 0.06],
+                        [0.18, 0.35],
+                        [0.39, 0.61],
+                        [0.44, 0.12],
+                        [0.46, 0.03],
+                        [1.067, 0]
+                    ]
+                }
+            },
+            {
+                "stage": "material_adjustment",
+                "property": "base",
+                "operation": "over",
+                "value": [0.02, 0.017, 0.016, 1],
+                "share": {
+                    "field": { "stage": "material_patches", "size": 0.019, "stretch": 100, "share": 0.4, "hurst": 0.87, "border": 0.003, "seed": 469 },
+                    "knots": [
+                        [0, 0],
+                        [1, 0.22]
+                    ]
+                }
+            }
         ]
     },
-    { "name": "ambientcg-solar-panel-003", "reference": "Solar Panel 003_ambientCG#procedural", "width": 1.3, "formed": [{ "stage": "material_photovoltaic", "base": "monocrystalline" }] },
+    {
+        "name": "ambientcg-solar-panel-003",
+        "reference": "Solar Panel 003_ambientCG#procedural",
+        "width": 1.27,
+        "formed": [
+            {
+                "stage": "material_photovoltaic",
+                "base": "monocrystalline",
+                "modules": { "size": [0, 0], "joint": [0, 0] },
+                "columns": 0,
+                "rows": 0,
+                "busbars": { "count": 2, "width": 0.0018 },
+                "fingers": { "count": 12, "width": 0.00046 },
+                "wafer": { "film": 0.1, "film_drift": 0.024 },
+                "backing": { "color": [0.45, 0.45, 0.44] },
+                "cells": {
+                    "joint": [0.0036, 0.0036],
+                    "size": [0.1552, 0.1552],
+                    "bond": {
+                        "base": "pseudo_square",
+                        "tiling": { "outlines": [{ "corners": [{ "place": [0.115, 0, 0, 0] }, { "place": [0.885, 0, 0, 0] }, { "place": [1, 0, 0, 0.115] }, { "place": [1, 0, 0, 0.885] }, { "place": [0.885, 0, 0, 1] }, { "place": [0.115, 0, 0, 1] }, { "place": [0, 0, 0, 0.885] }, { "place": [0, 0, 0, 0.115] }] }] }
+                    }
+                }
+            }
+        ]
+    },
     {
         "name": "asphalt-shingle",
         "reference": "Weathered Asphalt Shingle Roofing, Warm Grey_11967_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_units", "base": "grid", "turns": 1, "size": [0.5, 0.312], "joint": [0.004, 0], "depth": 0.005, "bond": "running", "lap": [0, 0.02], "tolerance": "machined", "edge": { "base": "chamfered", "corner": 0.05 } },
+            { "stage": "material_units", "base": "grid", "turns": 1, "size": [0.5, 0.312], "joint": [0.004, 0], "depth": 0.005, "bond": "running", "lap": [0, 0.02], "tolerance": "machined", "edge": { "base": "chamfered", "corner": 0.039 } },
             {
                 "stage": "material_bed",
                 "base": "surface_dressing",
-                "fines": { "body": { "color": [0.216, 0.188, 0.168] } },
+                "fines": { "body": { "color": [0.2, 0.192, 0.173] }, "mottle": 0.057, "patch": 0.36, "speckle": 0.32, "pitch": 0.005, "skin": { "tint": [0.65, 0.68, 0.7], "burnish": 0.15 } },
                 "stones": {
                     "aggregate": {
                         "packing": {
@@ -46,10 +115,11 @@
                         }
                     },
                     "exposure": { "recess": 0.0013 },
-                    "roughness": 0.82
+                    "roughness": 0.82,
+                    "film": 0.000004
                 }
             },
-            { "stage": "material_abrasion", "base": "weathered_binder", "years": 13 }
+            { "stage": "material_abrasion", "base": "weathered_binder", "years": 6 }
         ]
     },
     {
@@ -57,10 +127,20 @@
         "reference": "Slate Roofing 1_Textures",
         "width": 1.5,
         "formed": [
-            { "stage": "material_units", "base": "fish_scale_slates" },
-            { "stage": "material_rock", "base": "slate", "slabs": { "dip": 1.5708 }, "splitting": { "walls": { "amplitude": 0 } } },
-            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.35, 0.35, 0.35] } } },
-            { "stage": "material_growth", "base": "lichen" }
+            { "stage": "material_units", "base": "fish_scale_slates", "angle": 3.141593, "size": [0.185, 0.234] },
+            {
+                "stage": "material_rock",
+                "base": "slate",
+                "slabs": { "dip": 0.06 },
+                "splitting": { "walls": { "amplitude": 0 } },
+                "minerals": { "mica": { "body": { "color": [0.084, 0.078, 0.07] } }, "quartz": { "body": { "color": [0.115, 0.108, 0.093] } } },
+                "veins": [],
+                "strata": { "slate": { "lamination": 0.26 } },
+                "mottle": { "size": 0.091, "contrast": 0.63, "stretch": 2.2 }
+            },
+            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.22, 0.22, 0.22] } } },
+            { "stage": "material_growth", "base": "verrucaria", "years": { "age": 4 }, "cover": { "thickness": 0.00003 } },
+            { "stage": "material_stain", "base": "rained" }
         ]
     },
     {
@@ -71,18 +151,19 @@
             {
                 "stage": "material_units",
                 "base": "slender_culms",
-                "size": [0.22, 0.006],
-                "joint": [0, 0.0004],
+                "size": [0.068, 0.0045],
+                "joint": [0, 0],
                 "depth": 0.006,
                 "bond": { "base": "raking", "divisions": { "stretchers": { "scatter": [0.25, 0, 0] } } },
-                "tolerance": { "size": [0.045, 0.0007], "shift": [0.028, 0.001], "tilt": [0.03, 0.15], "turn": 0.08, "thickness": 0.003, "reach": 0.03, "span": 0.6 },
+                "tolerance": { "size": [0.018, 0.0008], "shift": [0.016, 0.0004], "tilt": [0.03, 0.15], "turn": 0.13, "thickness": 0.003, "reach": 0.015, "span": 0.17, "drift": 0.004 },
                 "edge": "square",
-                "lap": [0.045, 0],
+                "lap": [0.021, 0.0012],
                 "angle": 1.5708
             },
             { "stage": "material_sawing", "base": "sheared", "radius": 0.003 },
             { "stage": "material_culm", "base": "reed", "radius": 0.003, "skin": [0.17, 0.123, 0.062] },
-            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.3, 0.32, 0.36], "roughness": 0.05 } } }
+            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.3, 0.32, 0.36], "roughness": 0.05 } } },
+            { "stage": "material_pointing", "mortar": { "matrix": { "body": { "color": [0.075, 0.039, 0.017], "roughness": 0.91 } } }, "joint": { "recess": 0.004 } }
         ]
     },
     {
@@ -90,15 +171,24 @@
         "reference": "Mossy Shakes Wood Roofing_10415_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_units", "base": "plank_floor", "size": [0.1, 0.622], "joint": [0.003, 0], "depth": 0.012, "bond": { "base": "stack", "divisions": { "courses": { "scatter": [0, 0.01, 0] }, "stretchers": { "scatter": [0.3, 0, 0] } } }, "lap": [0, 0.03] },
+            {
+                "stage": "material_units",
+                "base": "plank_floor",
+                "size": [0.1, 0.622],
+                "joint": [0.003, 0],
+                "depth": 0.012,
+                "bond": { "base": "stack", "divisions": { "courses": { "scatter": [0, 0.01, 0] }, "stretchers": { "scatter": [0.3, 0, 0] } } },
+                "lap": [0, 0.03],
+                "tolerance": { "shift": [0.001, 0.006], "turn": 0.014, "wander": 0.0009, "reach": 0.024, "span": 0.36 }
+            },
             { "stage": "material_sawing", "base": "rift" },
             { "stage": "material_log", "base": "cedar", "drying": 0.04 },
             { "stage": "material_tooling", "base": "planed" },
             { "stage": "material_greying", "base": "silver" },
             { "stage": "material_oiling", "base": "hardwax" },
             { "stage": "material_pointing", "base": "floor_dirt" },
-            { "stage": "material_growth", "base": "algae" },
-            { "stage": "material_growth", "base": "moss" }
+            { "stage": "material_growth", "base": "algae", "years": { "age": 0.45 } },
+            { "stage": "material_growth", "base": "moss", "years": { "age": 3.5 }, "cover": { "fronts": { "preference": { "seam": 0.85, "reach": 0.005 } }, "thickness": 0.002 } }
         ]
     },
     {
@@ -106,9 +196,20 @@
         "reference": "Weathered Riven Wood Shingle Roofing, Silver Grey_9236_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_units", "base": "cladding", "size": [0.05, 0.227], "joint": [0.002, 0], "depth": 0.008, "bond": { "base": "stack", "divisions": { "courses": { "scatter": [0, 0.03, 0] }, "stretchers": { "scatter": [0.35, 0, 0] } } }, "lap": [0, 0.03] },
+            {
+                "stage": "material_units",
+                "base": "cladding",
+                "size": [0.05, 0.227],
+                "joint": [0.001, 0],
+                "depth": 0.008,
+                "bond": { "base": "stack", "divisions": { "courses": { "scatter": [0, 0.03, 0] }, "stretchers": { "scatter": [0.35, 0, 0] } } },
+                "lap": [0, 0.03],
+                "tolerance": { "shift": [0.001, 0.003], "thickness": 0.0015, "turn": 0.022, "tilt": [0.015, 0.012], "wander": 0.00062, "reach": 0.022, "span": 0.3 },
+                "edge": { "base": "handled", "chips": { "share": 0.12, "size": 0.008 }, "width": 0.0012, "depth": 0.001 }
+            },
             { "stage": "material_sawing", "base": "quarter" },
             { "stage": "material_log", "base": "larch", "riven": 1.0 },
+            { "stage": "material_tooling", "base": "bandsawn", "proud": 0.00025 },
             { "stage": "material_greying", "base": "silver" },
             { "stage": "material_pointing", "base": "cladding_dirt" }
         ]

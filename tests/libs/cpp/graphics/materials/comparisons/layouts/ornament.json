@@ -3,23 +3,18 @@
         "name": "moorish-panel",
         "reference": "Moorish Panel_Textures",
         "width": 1,
-        "source": "Width estimated for a meter of carved interlace. The supplier gives no color, so the raised bands are brass over gypsum",
-        "fields": { "stars": { "stage": "field_ornament", "base": "octagon_stars", "size": 0.205, "strap": { "width": 0.19 } } },
+        "source": "One metre of carved gypsum with interlaced octagons and smaller incised stars. Scale, depth and finish are estimates.",
+        "fields": { "stars": { "stage": "field_ornament", "base": "octagon_stars", "size": 0.1657, "strap": { "width": 0.088, "gap": 0, "weave": 0, "dip": 0 } } },
         "formed": [
-            { "stage": "material_plaster", "base": "gypsum" },
-            { "stage": "material_engraving", "base": "carved_leaves" },
+            { "stage": "material_plaster", "base": "gypsum_skim", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.51, 0.51, 0.5] }, "mottle": 0.007, "pitch": 0.007, "relief": 0.0001, "spots": { "opacity": 0 } } }, "tool": { "darkening": 0 } } } },
+            { "stage": "material_adjustment", "property": "height", "operation": "sum", "value": [0.004, 0, 0, 0], "share": { "field": "stars" } },
+            { "stage": "material_adjustment", "property": "height", "operation": "sum", "value": [0.002, 0, 0, 0], "share": { "field": "stars", "lane": "y" } },
             {
-                "stage": "material_layer",
-                "share": { "field": "stars" },
-                "thickness": 0.007,
-                "leveling": 0.86,
-                "with": [
-                    { "stage": "material_alloy", "base": "brass" },
-                    { "stage": "material_metal_finish", "base": "hand_rub", "roughness": 0.42 },
-                    { "stage": "material_tarnish", "base": "aged_brass" }
-                ]
-            },
-            { "stage": "material_adjustment", "property": "height", "operation": "sum", "value": [0.002, 0, 0, 0], "share": { "field": "stars", "lane": "y" } }
+                "stage": "material_engraving",
+                "base": "carved_leaves",
+                "tools": { "knife": { "removal": 0.003 }, "gouge": { "removal": 0.002 } },
+                "lay": { "path": { "period": [0.2, 0.2], "waypoints": "M.1 .1C.145 .07 .11 .035 .1 .057C.09 .035 .055 .07 .1 .1C.07 .055 .035 .09 .057 .1C.035 .11 .07 .145 .1 .1C.055 .13 .09 .165 .1 .143C.11 .165 .145 .13 .1 .1C.13 .145 .165 .11 .143 .1C.165 .09 .13 .055 .1 .1" } }
+            }
         ]
     }
 ]

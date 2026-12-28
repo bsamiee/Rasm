@@ -4,11 +4,11 @@
         "reference": "Facade 001_ambientCG#procedural",
         "width": 20,
         "formed": [
-            { "stage": "material_units", "base": "panes", "turns": 1, "size": [1.23, 1.98], "joint": [0.02, 0.02], "depth": 0.02, "bond": "stack", "tolerance": { "base": "machined", "tilt": [0.004, 0.004] }, "edge": "square" },
-            { "stage": "material_glass", "base": "mirror_plate" },
-            { "stage": "material_glass_coating", "base": "silver" },
-            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.3, 0.28, 0.25] } } },
-            { "stage": "material_pointing", "base": "glazing_gasket" }
+            { "stage": "material_units", "base": "panes", "turns": 1, "size": [1.207, 1.917], "joint": [0.043, 0.083], "depth": 0.02, "bond": "stack", "tolerance": { "base": "machined", "tilt": [0.004, 0.004] }, "edge": "square" },
+            { "stage": "material_glass", "base": "grey", "sheet": { "thickness": 0.018 } },
+            { "stage": "material_glass_coating", "body": { "color": [0.053, 0.067, 0.085], "roughness": 0.14, "metalness": 0.23 }, "share": 1, "thickness": 50, "depth": 1 },
+            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.19, 0.18, 0.18] } } },
+            { "stage": "material_pointing", "base": "glazing_gasket", "joint": { "recess": 0.003 }, "mortar": { "matrix": { "body": { "color": [0.004, 0.004, 0.008] } } } }
         ]
     },
     {
@@ -23,12 +23,12 @@
             "mullion": { "stage": "field_combination", "first": "across", "operation": "greatest", "share": 1, "second": "sill" }
         },
         "formed": [
-            { "stage": "material_fired_clay", "base": "pressed", "clays": { "red": { "body": { "matrix": { "body": { "color": [0.204, 0.131, 0.106] } } } } } },
+            { "stage": "material_fired_clay", "base": "pressed", "clays": { "red": { "body": { "matrix": { "body": { "color": [0.204, 0.131, 0.106] } } } } }, "units": { "size": [0.174, 0.045], "joint": [0.014, 0.014] } },
             {
                 "stage": "material_pointing",
                 "base": "cement",
                 "mortar": {
-                    "matrix": { "body": { "color": [0.3, 0.26, 0.22] } },
+                    "matrix": { "body": { "color": [0.41, 0.345, 0.304] } },
                     "aggregate": {
                         "base": "mortar_sand",
                         "packing": {
@@ -41,7 +41,7 @@
                             "volume": 0.5
                         }
                     },
-                    "exposure": { "recess": 7.2e-5 }
+                    "exposure": { "recess": 0.000072 }
                 },
                 "joint": { "recess": 0.0024, "splay": 0.0016, "feather": 1.8 },
                 "tooling": 0.52
@@ -61,7 +61,7 @@
                 "name": "frame",
                 "with": [
                     { "stage": "material_alloy", "base": "aluminum" },
-                    { "stage": "material_paint", "base": "powder" }
+                    { "stage": "material_paint", "base": "powder", "coats": { "color": { "pigments": { "colorants": [{ "pigment": { "color": [0.094, 0.098, 0.104], "scattering": 60000 }, "share": 1 }] } } } }
                 ]
             },
             {
@@ -78,7 +78,7 @@
                 "leveling": 1,
                 "name": "panes",
                 "with": [
-                    { "stage": "material_glass", "base": "grey" },
+                    { "stage": "material_glass", "base": "grey", "sheet": { "thickness": 0.01, "matrix": { "absorption": [145, 130, 113] } } },
                     { "stage": "material_glass_coating", "base": "silver" },
                     { "stage": "material_displacement", "height": -0.092 }
                 ]
@@ -93,12 +93,12 @@
                     ],
                     "blend": "linear"
                 },
-                "thickness": 0.008,
+                "thickness": 0.012,
                 "leveling": 1,
                 "name": "mullion",
                 "with": [
                     { "stage": "material_alloy", "base": "aluminum" },
-                    { "stage": "material_paint", "base": "powder" }
+                    { "stage": "material_paint", "base": "powder", "coats": { "color": { "pigments": { "colorants": [{ "pigment": { "color": [0.094, 0.098, 0.104], "scattering": 60000 }, "share": 1 }] } } } }
                 ]
             }
         ]
