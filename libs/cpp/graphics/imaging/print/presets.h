@@ -242,7 +242,7 @@ PRESET Print_press print_press_offset = {
     .rim = 1.5e-5F,
     .rim_gain = 0.08F,
     .starvation = 0.002F,
-    .misregistration = 2.5e-5F,
+    .misregistration = 2.8e-5F,
     .skew = 5e-5F,
     .mottle = {.amount = 0.02F, .width = 0.0006F, .length = 0.0006F}
 };
