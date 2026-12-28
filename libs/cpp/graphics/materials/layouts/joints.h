@@ -208,7 +208,8 @@ inline auto material_pointing::batched(const Surface_state& held) const -> float
         const float2 own = float3(held.unit.center).xy;
         const float2 other = float3(held.unit.neighbor_center).xy;
         const float2 way = other - own;
-        const float level = float3(held.unit.half_extent).y;
+        const auto rise = [](const float3 half_extent, const float3 along) { return metal::dot(metal::abs(along.yx), half_extent.xy); };
+        const float level = 0.5F * (rise(held.unit.half_extent, held.unit.along) + rise(held.unit.neighbor_half_extent, held.unit.neighbor_along));
         const bool later = held.unit.neighbor.element != 0U && (way.y > level || (metal::abs(way.y) <= level && way.x > 0.0F));
         const float draw = correlated_draw(0.5F, later ? other : own, float2(batch), 1.0F, held.period.length, branch(seed, 7U), 1.0F);
         return lognormal(batch_spread, normal_quantile(draw));
