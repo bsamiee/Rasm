@@ -142,7 +142,7 @@ inline auto material_fallen_leaf::reach(const float beyond) const -> Heap_reach 
         return float2(metal::max(held.x, metal::abs(lobe.y)), held.y + metal::length_squared(lobe));
     });
     const float area = Blade_profile{form.widest, form.slimness}.mean_width() * form.width * form.length * spread.y;
-    const float span = form.length * spread.x;
+    const float span = metal::max(form.length * spread.x, heap.blades > 1U ? 0.5F * form.width : 0.0F);
     const float stray = metal::max3(span, metal::abs(form.bow), metal::abs(form.stalk_end().y)) - span;
     return {behind() + form.length, form.width + 2.0F * span, area, form.tooth + stray, beyond};
 }
@@ -212,7 +212,9 @@ inline auto material_fallen_leaf::section(const Heaped& piece, const Dual<2> alo
         const float pace_of_leaf = blended ? 1.0F : lognormal(variety, normal_quantile(piece.drawn(2U).x));
         const float exposed = hurried * fallen.years(heap, piece) * pace_of_leaf * (1.0F + low);
         const auto veins = with<&material_venation::seed>(leaf.veins, branch(leaf.veins.seed, piece.name));
-        const float youth = heap.blades > 1U ? leaf.youth * (blended ? 0.5F : piece.drawn(2U).z) : leaf.youth;
+        const float run = metal::saturate(rest.own[0].value / rest.form.length);
+        const float growth = blended ? 0.5F : metal::saturate(piece.drawn(2U).z + 0.5F - run);
+        const float youth = heap.blades > 1U ? leaf.youth * growth : leaf.youth;
         const auto own = with<&material_leaf::form, &material_leaf::veins, &material_leaf::beneath, &material_leaf::youth>(leaf, rest.form, veins, uint(rest.under), youth);
         const Surface_state top =
             own.grown(beneath.with<&Surface_state::height, &Surface_state::coat, &Surface_state::age, &Surface_state::part, &Surface_state::pores>(Dual<2>(), Dual<2>(), exposed, 0U, porosity),
