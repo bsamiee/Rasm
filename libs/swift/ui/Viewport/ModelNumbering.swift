@@ -83,5 +83,10 @@ final class ModelNumbering: Equatable, Sendable {
         order = counts.indices.filter { row in counts[row] > 0 }.sorted { former, latter in (counts[former], former) < (counts[latter], latter) }.map { row in UInt32(row) }
     }
 
+    func reside(in graph: inout PassGraph) {
+        graph.commandBuffer.useResidencySet(meshes.set)
+        graph.retain(object: self)
+    }
+
     static func == (lhs: ModelNumbering, rhs: ModelNumbering) -> Bool { lhs === rhs }
 }
