@@ -31,7 +31,7 @@ from rasm.rasters.files.images import ImageFile, read_file
 from rasm.records.faults import accumulated, combined, completed, converted_value, Fault, keyed, Outcome, Reason
 from rasm.records.files import atomic_write, RecordFile
 from rasm.records.hashes import file_hash
-from rasm.solvers.simulations import SolverLibrary
+from rasm.solvers.library import SolverLibrary
 from rasm.visual_effects.library import EffectLibrary
 from rasm.visual_effects.operations import Catalog
 from rasm.visual_effects.scenes import changed, Layer, Playback, Scene, SolverField, Supplied
