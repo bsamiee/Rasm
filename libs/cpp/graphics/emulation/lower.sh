@@ -16,7 +16,7 @@ case ${output} in
     *.ii)
         source=$1
         shift
-        "${compiler[@]}" -x c++ "-isystem${folder}" "$@" -E "${source}" | sed -E -f "${folder}/lower.sed" >"${work}/output"
+        "${compiler[@]}" -x c++ "-isystem${folder}" "$@" -E "${source}" | awk -f "${folder}/kernels.awk" | sed -E -f "${folder}/lower.sed" >"${work}/output"
         ;;
     *)
         runtime=()
