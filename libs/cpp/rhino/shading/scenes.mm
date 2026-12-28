@@ -96,8 +96,6 @@ struct Placement {
 
 // --- [TRIANGLES]
 
-auto strided(const double& first, std::size_t stride, std::size_t index) -> ON_3dPoint { return ON_3dPoint{std::next(&first, static_cast<std::ptrdiff_t>(stride * index))}; }
-
 auto fragments_of(const ON_SubDMesh& mesh) -> std::vector<std::reference_wrapper<const ON_SubDMeshFragment>> {
     std::vector<std::reference_wrapper<const ON_SubDMeshFragment>> fragments;
     fragments.reserve(mesh.FragmentCount());
@@ -129,8 +127,8 @@ auto Triangulation::add(const ON_Mesh& mesh, const ON_Xform& to_object, bool by_
 auto Triangulation::add(const ON_SubDMeshFragment& fragment) -> void {
     const auto base = static_cast<std::uint32_t>(positions.size());
     const auto points = std::views::indices(fragment.PointCount());
-    positions.append_range(points | std::views::transform([&](unsigned int index) { return strided(*fragment.m_P, fragment.m_P_stride, index); }));
-    normals.append_range(points | std::views::transform([&](unsigned int index) { return ON_3fVector{ON_3dVector{strided(*fragment.m_N, fragment.m_N_stride, index)}}; }));
+    positions.append_range(points | std::views::transform([&](unsigned int index) { return fragment.VertexPoint(index); }));
+    normals.append_range(points | std::views::transform([&](unsigned int index) { return ON_3fVector{fragment.VertexNormal(index)}; }));
     std::ranges::for_each(std::views::indices(static_cast<std::size_t>(fragment.m_grid.m_F_count)), [&](std::size_t index) {
         std::array<std::uint32_t, 4> quad{};
         std::ranges::copy_n(std::next(fragment.m_grid.m_F, static_cast<std::ptrdiff_t>(index * fragment.m_grid.m_F_stride)), 4, quad.begin());
@@ -182,21 +180,26 @@ struct Extruded_side {
     ON_Xform to_profile;
     ON_3dVector path;
     double slack;
+    int caps;
 
-    static auto of(const ON_Extrusion& beam) -> std::expected<Extruded_side, values::Rhino_error> {
+    static auto of(const ON_Extrusion& beam, const ON_Mesh& mesh) -> std::expected<Extruded_side, values::Rhino_error> {
         ON_Plane bottom;
         ON_Plane top;
         ON_Xform to_profile;
         const bool found = beam.GetProfilePlane(0.0, bottom) && beam.GetProfilePlane(1.0, top) && beam.GetProfileTransformation(0.0, to_profile) && to_profile.Invert();
         return require(found, values::Rhino_error::invalid).transform([&] {
-            const double rounded = double{std::numeric_limits<float>::epsilon()} * beam.BoundingBox().MaximumDistanceTo(ON_3dPoint::Origin);
+            const double epsilon = mesh.HasDoublePrecisionVertices() ? std::numeric_limits<double>::epsilon() : double{std::numeric_limits<float>::epsilon()};
             return Extruded_side{
-                .ends = {bottom.plane_equation, top.plane_equation}, .to_profile = to_profile, .path = beam.PathTangent(), .slack = rounded + 1.0e-3 * beam.PathStart().DistanceTo(beam.PathEnd())
+                .ends = {bottom.plane_equation, top.plane_equation},
+                .to_profile = to_profile,
+                .path = beam.PathTangent(),
+                .slack = ON_ZERO_TOLERANCE + epsilon * beam.BoundingBox().MaximumDistanceTo(ON_3dPoint::Origin),
+                .caps = beam.IsCapped()
             };
         });
     }
 
-    auto covers(const ON_Extrusion& beam, ON_COMPONENT_INDEX side, std::span<const ON_3dPoint> corners) const -> bool {
+    auto part(const ON_Extrusion& beam, std::span<const ON_3dPoint> corners) const -> ON_COMPONENT_INDEX {
         const auto capped = [&](const ON_PlaneEquation& plane) { return std::ranges::all_of(corners, [&](const ON_3dPoint& corner) { return std::abs(plane.ValueAt(corner)) < slack; }); };
         const auto wall = [&] {
             const ON_3dPoint& corner = corners.front();
@@ -212,30 +215,31 @@ struct Extruded_side {
             };
             return std::ranges::min(std::views::indices(beam.ProfileCount()), {}, distance);
         };
-        const auto end = std::ranges::find_if(ends, capped);
-        return end != ends.end() ? side.m_type == ON_COMPONENT_INDEX::extrusion_cap_surface && side.m_index == std::ranges::distance(ends.begin(), end)
-                                 : side.m_type == ON_COMPONENT_INDEX::extrusion_wall_surface && side.m_index == (beam.ProfileCount() > 1 ? wall() : 0);
+        const auto indices = std::views::indices(ends.size());
+        const auto cap = std::ranges::find_if(indices, [&](std::size_t end) { return (caps & (1 << end)) != 0 && capped(ends[end]); });
+        return cap != indices.end() ? ON_COMPONENT_INDEX{ON_COMPONENT_INDEX::extrusion_cap_surface, static_cast<int>(*cap)}
+                                    : ON_COMPONENT_INDEX{ON_COMPONENT_INDEX::extrusion_wall_surface, beam.ProfileCount() > 1 ? wall() : 0};
     }
 };
 
-auto triangles_of(const ON_Extrusion& beam, const ON_Mesh& mesh, ON_COMPONENT_INDEX side) -> std::expected<std::vector<rhino_range>, values::Rhino_error> {
-    const bool capped = side.m_type == ON_COMPONENT_INDEX::extrusion_cap_surface && (side.m_index == 0 || side.m_index == 1);
-    const bool walled = side.m_type == ON_COMPONENT_INDEX::extrusion_wall_surface && side.m_index >= 0 && side.m_index < beam.ProfileCount();
-    return require(capped || walled, values::Rhino_error::mismatched).and_then([&] { return Extruded_side::of(beam); }).and_then([&](const Extruded_side& sides) {
+auto triangles_of(const ON_Extrusion& beam, const ON_Mesh& mesh, std::span<const ON_COMPONENT_INDEX> sides) -> std::expected<std::vector<rhino_range>, values::Rhino_error> {
+    const auto valid = [&beam](ON_COMPONENT_INDEX side) {
+        return side.m_type == ON_COMPONENT_INDEX::extrusion_cap_surface ? side.m_index == 0 || side.m_index == 1
+                                                                        : side.m_type == ON_COMPONENT_INDEX::extrusion_wall_surface && side.m_index >= 0 && side.m_index < beam.ProfileCount();
+    };
+    return require(std::ranges::all_of(sides, valid), values::Rhino_error::mismatched).and_then([&] { return Extruded_side::of(beam, mesh); }).and_then([&](const Extruded_side& profile) {
+        const std::set<ON_COMPONENT_INDEX> requested{sides.begin(), sides.end()};
+        auto missing = requested;
         std::vector<rhino_range> found;
         std::uint32_t first{};
-        std::ranges::for_each(mesh.m_F, [&](const ON_MeshFace& face) {
-            const bool drawn = face.IsValid(mesh.VertexCount());
-            const std::uint32_t count = !drawn ? 0U : face.IsTriangle() ? 1U : 2U;
-            const auto covered = [&] {
-                const std::array corners{mesh.Vertex(face.vi[0]), mesh.Vertex(face.vi[1]), mesh.Vertex(face.vi[2]), mesh.Vertex(face.vi[3])};
-                return sides.covers(beam, side, corners);
-            };
-            found.push_back({.first = first, .count = drawn && covered() ? count : 0U});
+        std::ranges::for_each(mesh.m_F | std::views::filter([&](const ON_MeshFace& face) { return face.IsValid(mesh.VertexCount()); }), [&](const ON_MeshFace& face) {
+            const std::uint32_t count = face.IsTriangle() ? 1U : 2U;
+            const auto side = profile.part(beam, std::array{mesh.Vertex(face.vi[0]), mesh.Vertex(face.vi[1]), mesh.Vertex(face.vi[2]), mesh.Vertex(face.vi[3])});
+            missing.erase(side);
+            found.push_back({.first = first, .count = requested.contains(side) ? count : 0U});
             first += count;
         });
-        auto runs = merged(std::move(found));
-        return require(!runs.empty(), values::Rhino_error::missing).transform([&] { return std::move(runs); });
+        return require(missing.empty(), values::Rhino_error::missing).transform([&] { return merged(std::move(found)); });
     });
 }
 
@@ -413,9 +417,7 @@ auto Mesh::triangles(const CRhinoObject& object, std::span<const ON_COMPONENT_IN
         const auto mesh = source.visit<std::shared_ptr<const ON_Mesh>>(Overloaded{
             [](const Render_meshes& held) static { return held.meshes.size() == 1UZ ? held.meshes.front() : nullptr; }, [](const auto&) static { return std::shared_ptr<const ON_Mesh>{}; }
         });
-        return require(mesh != nullptr, values::Rhino_error::unsupported)
-            .and_then([&] { return traverse(faces, [&](ON_COMPONENT_INDEX face) { return triangles_of(beam, *mesh, face); }); })
-            .transform([](const std::vector<std::vector<rhino_range>>& rows) static { return merged(rows | std::views::join | std::ranges::to<std::vector>()); });
+        return require(mesh != nullptr, values::Rhino_error::unsupported).and_then([&] { return triangles_of(beam, *mesh, faces); });
     };
     const auto rows_of = [this](ON_COMPONENT_INDEX face) {
         return source.visit<std::expected<std::vector<std::size_t>, values::Rhino_error>>(Overloaded{
@@ -459,7 +461,7 @@ auto Mesh::coordinates(const graphics::scheduling::Memory& memory, const ON_Text
     const auto of_fragment = [&](const ON_SubDMeshFragment& fragment) {
         return traverse(std::views::indices(fragment.PointCount()), [&](unsigned int index) {
             return filled(ON_3dPoint{}, values::Rhino_error::declined, [&](ON_3dPoint& at) {
-                return mapping.Evaluate(strided(*fragment.m_P, fragment.m_P_stride, index), ON_3dVector{strided(*fragment.m_N, fragment.m_N_stride, index)}, &at) != 0;
+                return mapping.Evaluate(fragment.VertexPoint(index), fragment.VertexNormal(index), &at) != 0;
             }).transform(viewport::packed);
         });
     };
