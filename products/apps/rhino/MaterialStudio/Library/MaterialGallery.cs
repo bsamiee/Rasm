@@ -51,11 +51,6 @@ internal sealed record GalleryContents {
     internal Option<Photo> Photo => Opening.Bind(static held => held.Opened).Bind(static opened => opened.ToOption());
 }
 
-internal sealed record FoundTiles(Seq<MaterialTile> Tiles) {
-    internal HashMap<Key, MaterialMatch> Matches { get; init; }
-    internal Option<string> Note { get; init; }
-}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class MaterialGallery {
@@ -231,13 +226,8 @@ internal static class MaterialGallery {
         MaterialSearch asked = new() { Words = words, Look = query.Look(state.Gallery.Photo).ToOption().Bind(identity), Likeness = query.Likeness };
         FoundTiles offered = new(Offered(state));
         return state.Gallery.Catalog.Filter(_ => asked.Words.Length > 0 || asked.Look.IsSome)
-            .Map(made => made.Bind(catalog => catalog.Find(asked, offered.Tiles, state.Gallery.Looks)).Match(
-                Succ: static found => new FoundTiles(found.Map(static row => row.Tile).Strict()) {
-                    Matches = toHashMap(found.Map(static row => (row.Tile.Key, row.Match))),
-                    Note = found.Head.Map(static row => row.Match.Missed).Filter(static missed => !missed.IsEmpty)
-                        .Map(static missed => $"Nothing answers {string.Join(", ", missed)}. These come closest."),
-                },
-                Fail: error => offered with { Note = Some(error.Message) }))
+            .Map(made => made.Bind(catalog => catalog.Find(asked, offered.Tiles, state.Gallery.Looks, state.Finish.Map(held => (state.Identity, state.Title, held.Design))))
+                .IfFail(error => offered with { Note = Some(error.Message) }))
             .IfNone(offered);
     }
 
@@ -275,7 +265,7 @@ internal static class MaterialGallery {
         => new Item<MaterialTile>(tile.Name) {
             Section = tile.Source,
             Note = tile is MaterialTile.Stored { Entry.Finish: var finish } ? finish.Map(held => state.Units.Format(held.Width)) : None,
-            Progress = Conversions.Present(state.Bench.Gallery.Query.IsVisual && tile.Given.IsNone, tile).Bind(held => state.Gallery.Looks.Find(held).Match(
+            Progress = Conversions.Present(state.Bench.Gallery.Query.IsVisual && tile.Given.IsNone && tile is not MaterialTile.Layered, tile).Bind(held => state.Gallery.Looks.Find(held).Match(
                 Some: static look => look.Match(Succ: static _ => Option<Progress>.None, Fail: static error => Some<Progress>(new Progress.Failed(error))),
                 None: static () => Some<Progress>(new Progress.Waiting()))),
             Actions = [

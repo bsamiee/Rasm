@@ -30,26 +30,26 @@ internal closed record MaterialTile {
         internal Lazy<Fin<MaterialDesign>> Read { get; } = new(() => SavedDesigns.Read(Preset));
     }
 
-    internal sealed record Stock(MaterialCandidate Material, string Shelf, Seq<string> Words, Func<Fin<MaterialDesign>> Made) : MaterialTile {
-        internal static Seq<MaterialTile> All { get; } = MaterialCandidate.Of(MaterialListing.Current).Choose(Of).Strict();
+    internal sealed record Stock(MaterialCandidate Material) : MaterialTile {
+        internal static Seq<MaterialTile> All { get; } = MaterialCandidate.Of(MaterialListing.Current).Filter(static material => RoleOf(material) == Some(material_role.substance))
+            .Map(static MaterialTile (material) => new Stock(material)).Strict();
 
         internal Guid Id { get; } = Guid.NewGuid();
-        internal Lazy<Fin<MaterialDesign>> Read { get; } = new(Made);
+        internal Key Place { get; } = KeyOf(Material);
+        internal Lazy<Fin<MaterialDesign>> Read { get; } = new(() => Designed(Material));
+        internal string Shelf => Material is MaterialCandidate.Preset { Record.Title: var title } ? title : "Several Layers";
 
-        private static Option<MaterialTile> Of(MaterialCandidate material)
-            => material switch {
-                MaterialCandidate.Preset { Record: var record, Look: var look } when record.Role == Some(material_role.substance) =>
-                    Some<MaterialTile>(new Stock(material, record.Title, record.Title.Cons(look.Synonyms + look.Source.ToSeq()), () => MaterialDesign.Of(record, look))),
-                MaterialCandidate.Chain { Name: var chain, Stages: { Role: material_role.substance } stages } =>
-                    Some<MaterialTile>(new Stock(material, "Several Layers", stages.Synonyms + stages.Source.ToSeq(), () => MaterialDesign.Empty().Bind(design => design.Edit(MaterialEdit.Chain(chain))))),
-                MaterialCandidate.Preset or MaterialCandidate.Chain or MaterialCandidate.Own => None,
+        internal Seq<string> Words
+            => Material switch {
+                MaterialCandidate.Preset { Record.Title: var title, Look: { Synonyms: var synonyms, Source: var source } } => title.Cons(synonyms + source.ToSeq()),
+                MaterialCandidate.Chain { Stages: { Synonyms: var synonyms, Source: var source } } => synonyms + source.ToSeq(),
+                MaterialCandidate.Own { Terms: var terms } => terms,
             };
     }
 
-    internal sealed record Layered(MaterialTile Under, string Text, Seq<string> Layers) : MaterialTile {
+    internal sealed record Layered(Key Over, string Title, string Shelf, object Held, Seq<string> Layers, Func<Fin<MaterialDesign>> Made) : MaterialTile {
         internal Guid Id { get; } = Guid.NewGuid();
-        internal Lazy<Fin<MaterialDesign>> Read { get; } = new(() => MaterialDesign.From(Text)
-            .Map(design => Under.Design.Bind(static held => held.ToOption()).Bind(static held => held.Origin).Map(design.At).IfNone(design)));
+        internal Lazy<Fin<MaterialDesign>> Read { get; } = new(Made);
     }
 
     private const int LookPixels = 512;
@@ -59,8 +59,8 @@ internal closed record MaterialTile {
         => this switch {
             Stored { Entry: var entry } => entry.Key,
             Saved { Preset.Id: var id } => new Key.Named(id.ToString("D", CultureInfo.InvariantCulture)),
-            Stock { Material: var material } => KeyOf(material),
-            Layered { Under.Key: var under, Layers: var layers } => layers.Fold(under, static (key, layer) => new Key.Named(layer).Under(key)),
+            Stock { Place: var place } => place,
+            Layered { Over: var over, Layers: var layers } => layers.Fold(over, static (key, layer) => new Key.Named(layer).Under(key)),
         };
 
     internal static Key KeyOf(MaterialCandidate material)
@@ -70,12 +70,41 @@ internal closed record MaterialTile {
             MaterialCandidate.Chain { Name: var chain } => new Key.Named(chain),
         };
 
+    // --- [LAYERS]
+
+    private static Option<material_role> RoleOf(MaterialCandidate material)
+        => material switch {
+            MaterialCandidate.Preset { Record.Role: var role } => role,
+            MaterialCandidate.Chain { Stages.Role: var role } => Some(role),
+            MaterialCandidate.Own => None,
+        };
+
+    internal static Option<StageList> Laying(MaterialCandidate material)
+        => RoleOf(material).Bind(static role => role switch {
+            material_role.finish => Some(StageList.Formed),
+            material_role.wear => Some(StageList.Weathered),
+            material_role.part or material_role.substance or material_role.join or material_role.field => None,
+        });
+
+    internal static Option<MaterialTile> Laid((Key Key, string Title, MaterialDesign Design) body, MaterialCandidate finish)
+        => Laying(finish).Map<MaterialTile>(list => new Layered(body.Key, body.Title, "On the material in hand", (body.Design, KeyOf(finish)), [finish.Title],
+            () => Designed(finish).Bind(part => body.Design.Edit(MaterialEdit.Lay(part, list)))));
+
+    private static Fin<MaterialDesign> Designed(MaterialCandidate material)
+        => material switch {
+            MaterialCandidate.Preset { Record: var record, Look: var look } => MaterialDesign.Of(record, look),
+            MaterialCandidate.Chain { Name: var chain } => MaterialDesign.Empty().Bind(design => design.Edit(MaterialEdit.Chain(chain))),
+            MaterialCandidate.Own { Title: var title, Design: var text } => text.ToFin(Fault.Of(RhinoReason.Missing, title)).Bind(MaterialDesign.From),
+        };
+
+    // --- [READS]
+
     internal string Name
         => this switch {
             Stored { Entry.Name: var name } => name,
             Saved { Preset.Name: var name } => (string)name,
             Stock { Material.Title: var title } => title,
-            Layered { Under.Name: var name, Layers: var layers } => string.Join(", ", name.Cons(layers)),
+            Layered { Title: var title, Layers: var layers } => string.Join(", ", title.Cons(layers)),
         };
 
     internal string Source
@@ -83,7 +112,7 @@ internal closed record MaterialTile {
             Stored => "In this model",
             Saved { Preset: var preset } => SavedDesigns.Source(preset),
             Stock { Shelf: var shelf } => $"Library: {shelf}",
-            Layered { Under.Source: var source } => source,
+            Layered { Shelf: var shelf } => shelf,
         };
 
     internal Seq<string> Terms
@@ -91,7 +120,7 @@ internal closed record MaterialTile {
             Stored { Entry: { Kind: var kind, Tags: var tags } } => [kind, tags],
             Saved => [Source],
             Stock { Words: var words } => words,
-            Layered { Under.Terms: var terms, Layers: var layers } => layers + terms,
+            Layered { Layers: var layers } => layers,
         };
 
     internal Option<Appearance> Given => this is Stock { Material.Appearance: var look } ? look : None;
@@ -111,7 +140,7 @@ internal closed record MaterialTile {
             Stored { Entry: var entry } => entry.Finish.Match<object>(Some: static finish => finish.Design, None: () => (entry.Id, entry.Hash)),
             Saved { Preset: var preset } => (preset.Id, preset.Value.Map(static saved => saved.Text).IfFail(static error => error.Message)),
             Stock => Key,
-            Layered { Under.Content: var content, Text: var text } => (content, text),
+            Layered { Held: var held } => held,
         };
 
     internal Fin<Subject> Offered
