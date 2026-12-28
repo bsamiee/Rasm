@@ -14,6 +14,7 @@
 #include "glare.h"
 #include "graphics/imaging/filters/downsampling.h"
 #include "graphics/imaging/filters/downsampling.hxx"
+#include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "lens.h"
@@ -71,7 +72,8 @@ auto focal_length(const imaging_lens_prescription& glass, float stated) -> float
         const auto slope = held.slope - held.height * (double{face.index} - held.index) * double{face.curvature};
         return Ray{.height = held.height + double{face.thickness} * slope / double{face.index}, .slope = slope, .index = double{face.index}};
     });
-    return ray.slope == 0.0 ? stated : static_cast<float>(-1.0 / ray.slope);
+    const auto power = std::abs(ray.slope);
+    return power >= 1.0 / scheduling::greatest_finite && power <= 1.0 / scheduling::least_normal ? static_cast<float>(-1.0 / ray.slope) : stated;
 }
 
 auto is_cylindrical(const imaging_lens_prescription& glass) -> bool {
