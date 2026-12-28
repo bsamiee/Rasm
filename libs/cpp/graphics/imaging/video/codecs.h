@@ -3,188 +3,202 @@
 #include "graphics/shading/motion.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/textures.h"
+#include "graphics/shading/random/hash.h"
 #include "jpeg.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/random/hash.h"
+#include "graphics/shading/fields/sample.h"
+#include "graphics/shading/fields/site.h"
+#else
+#include <stddef.h>
+
+#include "graphics/scheduling/plan.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Codec_limit : uint32_t { codec_limit_cell = 8U, codec_limit_macroblock = 16U, codec_limit_block = 64U, codec_limit_references = 4U } Codec_limit;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_codec_limit : uint32_t {
+    imaging_codec_limit_cell = 8U,
+    imaging_codec_limit_macroblock = 16U,
+    imaging_codec_limit_block = 64U
+} imaging_codec_limit;
 
-// --- [MOMENTS]
+// --- [ENCODING]
 
-typedef enum __attribute__((flag_enum)) Codec_moment_flags : uint32_t {
-    codec_moment_flags_none = 0U,
-    codec_moment_flags_withheld MEANING("Whole pictures are lost, so the old picture runs on through a cut") = 1U << 0U,
-    codec_moment_flags_sent MEANING("Every block is sent whole and arrives, which heals the picture") = 1U << 1U,
-    codec_moment_flags_repeated MEANING("Blocks move by the vectors of the picture before once more, which makes a bloom") = 1U << 2U
-} Codec_moment_flags;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_codec_unknown_motion : uint32_t {
+    imaging_codec_unknown_motion_still MEANING("The block stands still"),
+    imaging_codec_unknown_motion_kept MEANING("It keeps the vector its place had in the picture before, which carries a movement through a cut"),
+    imaging_codec_unknown_motion_neighboring MEANING("It takes the motion of the blocks around it")
+} imaging_codec_unknown_motion;
 
-typedef struct Codec_moment {
-    uint32_t first MEANING("Frame it starts at");
-    uint32_t length MEANING("Frames it lasts");
-    Codec_moment_flags flags;
-} Codec_moment;
-
-// --- [MOTION]
-
-typedef enum Codec_unknown_motion : uint32_t {
-    codec_unknown_motion_still MEANING("The block stands still"),
-    codec_unknown_motion_kept MEANING("It keeps the vector its place had in the picture before"),
-    codec_unknown_motion_neighboring MEANING("It takes the motion of the blocks around it")
-} Codec_unknown_motion;
-
-typedef struct Codec_motion {
-    motion_field field MEANING("Motion the blocks follow: of this clip, another clip, a renderer, a simulation or a drawn stroke");
-    float interval PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time from the picture before to this one");
-    float spread PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Pixels the motion inside a block may stray from its mean before the block divides in four") USUAL(0.25F, 4.0F);
+typedef struct imaging_codec_motion {
+    motion_field field MEANING("What its stored vectors mean, and how its picture lies on this one");
+    float pace PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Seconds of its clip that pass for each second shown, 0 where it stands and below 0 where it runs back") USUAL(-2.0F, 2.0F);
     float known PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Least confidence of a motion a block follows");
-    float precision PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Steps a pixel divides into for a vector, 0 to keep it exact") USUAL(1.0F, 16.0F);
+    imaging_codec_unknown_motion unknown MEANING("What a block does where no motion is known");
+} imaging_codec_motion;
+
+typedef struct imaging_codec_partition {
     uint32_t largest MEANING("Side of the widest block in pixels: 8, 16, 32 or 64");
     uint32_t smallest MEANING("Side of the narrowest, at most the widest");
-    Codec_unknown_motion unknown MEANING("What a block does where no motion is known");
-    Codec_moment_flags moment MEANING("Flags of every moment that holds this frame");
-} Codec_motion;
+    float spread PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "Distance the motion inside a block may stray from its mean before the block divides in four") USUAL(0.25F, 4.0F);
+    float precision PARAMETER(
+        parameter_unit_one, 0.0F, 64.0F, "Steps a pixel divides into for a vector, 0 to keep it exact. The next picture adds what a step leaves over, so a slow motion comes in jumps")
+        USUAL(1.0F, 16.0F);
+    float form PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of color against place in choosing the block a pixel goes with. 0 cuts straight along the blocks, 1 along the edges of what they carry")
+        USUAL(0.0F, 0.9F);
+} imaging_codec_partition;
 
 // --- [DAMAGE]
 
-typedef struct Codec_damage {
-    metal_varying_parameters keys MEANING("Share of the blocks sent whole that are lost. 1 leaves the picture before in place through a cut");
-    metal_varying_parameters vectors MEANING("Share of blocks whose motion is lost");
-    metal_varying_parameters luma MEANING("Share of blocks whose light is lost. 1 drags the old picture along the new motion");
-    metal_varying_parameters chroma MEANING("Share of blocks whose color is lost. 1 leaves old color under new light");
-    metal_varying_parameters holds MEANING("Share of blocks that stay as they stood");
-    metal_varying_parameters heals MEANING("Share of blocks sent whole in every frame, which arrive whatever else is lost and heal what broke before");
-    metal_varying_parameters stale MEANING("Share of blocks that follow a picture older than the one before");
-    metal_varying_parameters arrives MEANING("Mean change of a macroblock in code values, 0 to 255, past which it is sent whole and arrives whatever else is lost. 0 for never");
-    float stray PARAMETER(parameter_unit_one, 0.0F, 4096.0F, "Pixels a lost vector may point away, 0 for a block that stands still") USUAL(0.0F, 128.0F);
-    float drift PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the full range by which a lost correction shifts light and color, which adds up from frame to frame until the block heals")
-        USUAL(0.0F, 0.2F);
-    float slowest PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Pixels a frame a block has to move before it can break");
-    float fastest PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Pixels a frame past which a block no longer breaks, 0 for no limit");
-} Codec_damage;
+typedef struct imaging_codec_damage {
+    packed_float2 pictures MEANING("Share of the light and of the color lost where a whole picture is sent. 1 carries the old picture through a cut");
+    packed_float2 blocks MEANING("Share lost where the encoder sends one block whole, as motion explains nothing there. 0 lets the new picture in where it changes most");
+    packed_float2 corrections MEANING("Share lost where a block corrects what was there. 1 drags the old picture along the motion, and 1 for color alone leaves old color under new light");
+    float vectors PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of blocks whose motion is lost");
+    float repeats PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of blocks that move by the vector of the picture before once more. 1 for a few pictures makes a bloom");
+    float holds PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of blocks that stay as they stood");
+    float stale PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of blocks that follow one of the older pictures");
+    float heals PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of blocks sent whole that arrive whatever else is lost");
+    float recovery PARAMETER(parameter_unit_per_second, 0.0F, INFINITY, "Rate at which each pixel returns to the clean picture, so a break fades with no block to see") USUAL(0.0F, 10.0F);
+    float overshoot PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Share of its motion a block moves beyond it") USUAL(-2.0F, 2.0F);
+    float stray PARAMETER(parameter_unit_pixel, 0.0F, 4096.0F, "Distance a lost vector may point away, 0 for a block that stands still") USUAL(0.0F, 128.0F);
+    float drift PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the full range by which a lost correction shifts light and color, which adds up until the block heals") USUAL(0.0F, 0.2F);
+    uint32_t slice MEANING("Macroblocks from one mark a decoder recovers at to the next. A broken block takes the rest of its slice with it, 0 or 1 breaking blocks alone");
+    float likeness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How alike the draws of neighboring blocks are. 0 scatters what befalls them, 1 breaks and heals whole patches");
+    float patch PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "Size of those patches") USUAL(32.0F, 512.0F);
+    metal_seed_parameters seed;
+} imaging_codec_damage;
 
-typedef struct Codec_prediction {
-    Codec_damage damage;
-    Jpeg_parameters correction MEANING("Quality and planes of what a frame adds to the one before");
-    float overshoot PARAMETER(parameter_unit_one, -1.0F, 8.0F, "Share of its motion each block moves beyond it");
-    float expected PARAMETER(
-        parameter_unit_one, 0.0F, 1.0F, "Confidence in its motion below which a block is sent whole, as an encoder does where motion explains nothing. 0 never sends one for that");
+typedef struct imaging_codec_stream {
+    imaging_codec_motion motion MEANING("Motion of the picture itself, which the encoder codes it by");
+    imaging_codec_motion drag MEANING(
+        "Motion of another clip, a simulation or a stroke. Where one is given the decoder moves what it showed by this, while the encoder still goes by the picture's own");
+    imaging_codec_partition partition;
+    imaging_codec_damage damage MEANING("What breaks and heals. Each of its controls can follow a field, read once a block, or once for every 8 pixels where its reach is a texel");
+    Jpeg_parameters correction MEANING("Quality and planes of what is sent");
+    float tolerance PARAMETER(parameter_unit_one, 0.0F, 255.0F, "Code values by which the change of a block may pass its own detail before the encoder sends it whole. 255 never sends one for that")
+        USUAL(0.0F, 32.0F);
     float smoothing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Largest step between neighboring blocks that is smoothed away before the next picture follows this one, 0 for hard edges")
         USUAL(0.0F, 0.15F);
-    uint32_t slice MEANING("Macroblocks from one mark a decoder recovers at to the next. A broken block takes the rest of its slice with it, 0 or 1 breaking blocks alone");
-    uint32_t interval MEANING("Frames from one whole picture to the next, 0 for none after the first");
-    uint32_t frame MEANING("Frames since the start");
-    uint32_t seed MEANING("Draw of the damage");
-    Codec_moment_flags moment MEANING("Flags of every moment that holds this frame");
+    float interval PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time since the picture shown before this one");
+    float time PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Time of this picture, which its fields read");
+    uint32_t group MEANING("Pictures from one whole picture to the next, 0 for none after the first");
+    uint32_t frame MEANING("Pictures since the shot began. 0 at a cut, which sends the whole picture");
+} imaging_codec_stream;
 
+// --- [FIELDS]
+
+typedef enum __attribute__((enum_extensibility(closed))) imaging_codec_quantity : uint32_t {
+    imaging_codec_quantity_motion MEANING("Pixels a block moves from picture to picture, the same right and down, and the confidence in it"),
+    imaging_codec_quantity_change MEANING("Code values by which a block differs from what the encoder expects there, those of its own detail, its light from 0 to 1 and the pixels of its side")
+} imaging_codec_quantity;
+
+typedef struct imaging_codec_measurement {
+    imaging_codec_quantity quantity MEANING("What a field takes from the block under it, so damage follows the motion of the other clip or gathers where the picture changes");
 #ifdef __METAL_VERSION__
-    auto block(const uint2 position, const uint2 extent, const float4 motion) const -> struct Codec_block;
+    template <typename Read>
+    auto operator()(const Field_site, const Read read) const -> Field_sample {
+        return read.measured(quantity, float4(0.0F));
+    }
 #endif
-} Codec_prediction;
+} imaging_codec_measurement;
 
-static_assert(sizeof(Codec_moment) == 12U && alignof(Codec_moment) == 4U);
-static_assert(sizeof(Codec_motion) == 64U && alignof(Codec_motion) == 4U);
-static_assert(sizeof(Codec_damage) == 144U && alignof(Codec_damage) == 8U);
-static_assert(sizeof(Codec_prediction) == 312U && alignof(Codec_prediction) == 8U && __builtin_offsetof(Codec_prediction, overshoot) == 280U);
+static_assert(sizeof(imaging_codec_motion) == 44U && sizeof(imaging_codec_partition) == 20U && sizeof(imaging_codec_measurement) == 4U);
+static_assert(sizeof(imaging_codec_damage) == 84U && alignof(imaging_codec_damage) == 4U && __builtin_offsetof(imaging_codec_damage, seed) == 72U);
+static_assert(sizeof(imaging_codec_stream) == 416U && alignof(imaging_codec_stream) == 4U && __builtin_offsetof(imaging_codec_stream, correction) == 192U);
 
 #ifndef __METAL_VERSION__
 
+#pragma clang assume_nonnull begin
+
+// --- [ROLES]
+
+typedef enum imaging_codec_role : uint32_t {
+    imaging_codec_role_picture MEANING("Picture the encoder is given, in display code values from 0 to 1"),
+    imaging_codec_role_motion MEANING("Motion of that picture"),
+    imaging_codec_role_drag MEANING("Motion that moves what was shown, in place of the picture's own"),
+    imaging_codec_role_older MEANING("Pictures stale blocks follow, a plane for each: some shown earlier, or any others"),
+    imaging_codec_role_shown MEANING("Picture the decoder shows"),
+    imaging_codec_role_clean MEANING("Picture the encoder believes it shows"),
+    imaging_codec_role_followed MEANING("First picture the fields read. The others take the roles after it, by their number in the chain")
+} imaging_codec_role;
+
+typedef enum __attribute__((enum_extensibility(closed))) imaging_codec_pair : uint32_t { imaging_codec_pair_shown, imaging_codec_pair_clean, imaging_codec_pair_blocks } imaging_codec_pair;
+
+typedef struct imaging_codec {
+    imaging_codec_stream stream;
+    const void* _Nullable fields MEANING("Chain of the fields its controls follow, as field_graph_lower writes it for the stream with imaging_codec_measurement_type as its first added type");
+} imaging_codec;
+
 // --- [VALUES] --------------------------------------------------------------------------
 
-PRESET Codec_prediction codec_prediction_stream = {.correction = {.quality = 40, .color = jpeg_color_code_ratio420}, .expected = 0.25F, .slice = 40U, .interval = 48U};
+PRESET imaging_codec_motion imaging_codec_motion_picture = {
+    .field = {.across = {1.0F, 0.0F}, .down = {0.0F, 1.0F}, .span = -1.0F, .confident = 1U}, .pace = 1.0F, .known = 0.25F, .unknown = imaging_codec_unknown_motion_neighboring
+};
 
-PRESET Codec_prediction codec_prediction_packet_loss = {
-    .damage = {.keys = {.value = 0.004F}, .vectors = {.value = 0.002F}, .luma = {.value = 0.002F}, .chroma = {.value = 0.004F}, .heals = {.value = 0.02F}, .stray = 24.0F, .drift = 0.05F},
-    .correction = {.quality = 30, .color = jpeg_color_code_ratio420},
-    .expected = 0.25F,
+PRESET imaging_codec_motion imaging_codec_motion_clip = {
+    .field = {.across = {1.0F, 0.0F}, .down = {0.0F, 1.0F}, .span = -1.0F, .confident = 1U, .fit = picture_fit_covering}, .pace = 1.0F, .known = 0.25F, .unknown = imaging_codec_unknown_motion_kept
+};
+
+PRESET imaging_codec_partition imaging_codec_partition_quadtree = {.largest = imaging_codec_limit_block, .smallest = imaging_codec_limit_cell, .spread = 1.0F, .precision = 4.0F};
+
+PRESET imaging_codec_partition imaging_codec_partition_macroblock = {.largest = imaging_codec_limit_macroblock, .smallest = imaging_codec_limit_macroblock, .precision = 2.0F};
+
+PRESET imaging_codec_stream imaging_codec_stream_clean = {
+    .motion = imaging_codec_motion_picture,
+    .drag = imaging_codec_motion_clip,
+    .partition = imaging_codec_partition_quadtree,
+    .correction = {.quality = 40, .color = jpeg_color_code_ratio420},
+    .tolerance = 4.0F,
     .smoothing = 0.04F,
-    .slice = 40U,
-    .interval = 48U
+    .group = 48U
 };
 
-PRESET Codec_prediction codec_prediction_stale_color = {.damage = {.chroma = {.value = 1.0F}}, .correction = {.quality = 40, .color = jpeg_color_code_ratio420}};
-
-PRESET Codec_prediction codec_prediction_datamosh = {.damage = {.luma = {.value = 1.0F}, .chroma = {.value = 1.0F}}, .correction = {.quality = 40, .color = jpeg_color_code_ratio420}};
-
-PRESET Codec_prediction codec_prediction_datamosh_arriving = {
-    .damage = {.luma = {.value = 1.0F}, .chroma = {.value = 1.0F}, .arrives = {.value = 24.0F}}, .correction = {.quality = 60, .color = jpeg_color_code_ratio420}
+PRESET imaging_codec_stream imaging_codec_stream_packet_loss = {
+    .motion = imaging_codec_motion_picture,
+    .drag = imaging_codec_motion_clip,
+    .partition = imaging_codec_partition_macroblock,
+    .damage = {.pictures = {0.004F, 0.008F}, .blocks = {0.004F, 0.008F}, .corrections = {0.002F, 0.004F}, .vectors = 0.002F, .heals = 0.02F, .stray = 24.0F, .drift = 0.05F, .slice = 40U},
+    .correction = {.quality = 30, .color = jpeg_color_code_ratio420},
+    .tolerance = 4.0F,
+    .smoothing = 0.04F,
+    .group = 48U
 };
 
-PRESET Codec_prediction codec_prediction_datamosh_bloom = {
-    .damage = {.luma = {.value = 1.0F}, .chroma = {.value = 1.0F}}, .correction = {.quality = 40, .color = jpeg_color_code_ratio420}, .overshoot = 1.0F
+PRESET imaging_codec_stream imaging_codec_stream_stale_color = {
+    .motion = imaging_codec_motion_picture,
+    .drag = imaging_codec_motion_clip,
+    .partition = imaging_codec_partition_quadtree,
+    .damage = {.pictures = {0.0F, 1.0F}, .blocks = {0.0F, 1.0F}, .corrections = {0.0F, 1.0F}},
+    .correction = {.quality = 40, .color = jpeg_color_code_ratio420},
+    .tolerance = 4.0F
 };
 
-PRESET Codec_motion codec_motion_blocks = {
-    .field = {.across = {1.0F, 0.0F}, .down = {0.0F, 1.0F}, .span = -1.0F, .confident = 1U},
-    .interval = 1.0F,
-    .spread = 1.0F,
-    .known = 0.25F,
-    .precision = 4.0F,
-    .largest = codec_limit_block,
-    .smallest = codec_limit_cell,
-    .unknown = codec_unknown_motion_neighboring
-};
-
-PRESET Codec_motion codec_motion_macroblocks = {
-    .field = {.across = {1.0F, 0.0F}, .down = {0.0F, 1.0F}, .span = -1.0F, .confident = 1U},
-    .interval = 1.0F,
-    .precision = 2.0F,
-    .largest = codec_limit_macroblock,
-    .smallest = codec_limit_macroblock,
-    .unknown = codec_unknown_motion_still
-};
-
-#else
-
-struct Codec_block {
-    float2 vector;
-    float2 age;
-    bool3 arrives;
-    float3 shift;
-    float change;
-    bool sent;
-    bool forced;
-    bool held;
+PRESET imaging_codec_stream imaging_codec_stream_datamosh = {
+    .motion = imaging_codec_motion_picture,
+    .drag = imaging_codec_motion_clip,
+    .partition = imaging_codec_partition_macroblock,
+    .damage = {.pictures = {1.0F, 1.0F}, .corrections = {1.0F, 1.0F}},
+    .correction = {.quality = 60, .color = jpeg_color_code_ratio420},
+    .tolerance = 8.0F
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto Codec_prediction::block(const uint2 position, const uint2 extent, const float4 motion) const -> Codec_block {
-    const uint side = uint(motion.w);
-    const uint2 corner = position / side;
-    const uint2 macroblock = position / uint(codec_limit_macroblock);
-    const uint order = macroblock.y * ((extent.x + codec_limit_macroblock - 1U) / codec_limit_macroblock) + macroblock.x;
-    const uint2 own(corner.y << 16U | corner.x, side);
-    const uint2 torn = slice > 1U ? uint2(order / slice, 0U) : own;
-    const float reached = slice > 1U ? float(order % slice + 1U) : 1.0F;
-    const float2 center = (float2(corner) + 0.5F) * float(side) / float2(extent);
-    const auto drawn = [&](const uint2 identity, const uint stream) { return unit_draws(pcg(uint4(identity, frame, seed + stream * golden_ratio))); };
-    const float speed = metal::length(motion.xy);
-    const float breaks = float(speed >= damage.slowest && (damage.fastest <= 0.0F || speed <= damage.fastest));
-    const auto lost = [&](const metal_varying_parameters share, const float draw) { return draw < 1.0F - metal::powr(1.0F - breaks * metal::saturate(varied(share, center)), reached); };
-    const float4 losses = drawn(torn, 0U);
-    const float4 strays = drawn(torn, 1U);
-    const float4 shifts = drawn(torn, 2U);
-    const float4 fates = drawn(own, 3U);
-    const bool cut = motion.z < 0.0F || (interval > 0U && frame % interval == 0U);
-    const bool healed = (moment & codec_moment_flags_sent) != 0U || fates.y < metal::saturate(varied(damage.heals, center));
-    const bool sent = healed || cut || motion.z < expected;
-    const bool missing = sent && ((moment & codec_moment_flags_withheld) != 0U || lost(damage.keys, losses.x));
-    const bool3 gone(missing || lost(damage.luma, losses.z), bool2(missing || lost(damage.chroma, losses.w)));
-    return {
-        lost(damage.vectors, losses.y) ? damage.stray * (2.0F * strays.xy - 1.0F) : (1.0F + overshoot) * motion.xy,
-        float2(fates.z < breaks * metal::saturate(varied(damage.stale, center)), fates.w),
-        !gone,
-        damage.drift * float3(gone) * (2.0F * shifts.xyz - 1.0F),
-        cut ? 0.0F : varied(damage.arrives, center),
-        sent,
-        healed,
-        !healed && fates.x < breaks * metal::saturate(varied(damage.holds, center))
-    };
+[[gnu::nothrow]] MEANING("Type of imaging_codec_measurement, for the graph of the fields a stream follows") const struct field_type* imaging_codec_measurement_type(void);
+
+[[gnu::nothrow]] MEANING("Passes that code a picture as a stream does, break the stream and show what a decoder makes of it") size_t
+    imaging_codec_plan(const imaging_codec* clip, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#pragma clang assume_nonnull end
+
+#ifdef __cplusplus
 }
+#endif
 
 #endif

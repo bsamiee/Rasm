@@ -21,7 +21,6 @@
 extern "C" {
 #include "graphics/imaging/color/dither.h"
 #include "graphics/imaging/film/grain.h"
-#include "graphics/imaging/video/jpeg.h"
 #include "graphics/imaging/video/signals.h"
 #include "graphics/imaging/video/tapes.h"
 #include "graphics/shading/fields/noise.h"
@@ -76,12 +75,6 @@ auto diffusion(const Compute_harness& harness, const benchmark::State& state, bo
 auto palette_mapped(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     return ramp_of(harness, static_cast<std::uint32_t>(state.range(2)), 0U).and_then([&](id<MTLTexture> palette) {
         return quantizing(harness, extent_of(state), {.entry = "palette_mapped"}, palette, {.doublings = 3U, .source = threshold_code_dispersed, .cell = 1.0F});
-    });
-}
-
-auto jpeg(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
-    return harness.upload(std::views::single(Jpeg_parameters{.quality = 25, .color = jpeg_color_code_ratio420})).and_then([&](id<MTLBuffer> record) {
-        return filter_of(harness, extent_of(state), {.entry = "imaging_jpeg", .buffers = {{.index = 0, .buffer = record}}}, {.alpha = metal_pixel_alpha_premultiplied});
     });
 }
 
@@ -140,7 +133,6 @@ auto register_finish(const std::expected<std::shared_ptr<Bench_context>, std::st
     register_workload(context, "imaging/finish/uniform_diffusion", std::bind_back(diffusion, false));
     register_workload(context, "imaging/finish/palette/diffusion", std::bind_back(diffusion, true), colors);
     register_workload(context, "imaging/finish/palette/dispersed", palette_mapped, colors);
-    register_workload(context, "imaging/video/jpeg", jpeg);
     register_workload(context, "imaging/film/grain", film_grain);
     register_workload(context, "imaging/video/tape_play", signal("imaging_tape_play", video_tape_vhs));
     register_workload(context, "imaging/video/demodulate", signal("imaging_video_demodulate", video_decoder_trap));
