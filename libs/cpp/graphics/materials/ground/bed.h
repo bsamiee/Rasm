@@ -62,18 +62,15 @@ typedef struct material_binder {
     float stripping PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the stones it never held to") USUAL(0.0F, 0.05F);
     float weathering PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Thickness sun, air and rain take off it in a year, the highest faces first") USUAL(0.0000003F, 0.000003F);
     float age PARAMETER(parameter_unit_year, 0.0F, 200.0F, "Years since it was laid") USUAL(0.0F, 25.0F);
-    packed_float3 faded COLOR("Color it bleaches to as air hardens it, linear Rec.709");
     float flushing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the gaps between stones it rose to fill where the most wheels ran");
     uint32_t seed SEED("Draw of the film");
 #ifdef __METAL_VERSION__
-    auto aged(const material_matrix fines) const -> material_matrix;
-
     auto over(const Particle_bed& bed, const Particle_mineral& mineral, const Aggregate_sample& found, const Dual<2>& profile, const float amplitude, const float gap) const -> Particle_finish;
 #endif
 } material_binder;
 
 typedef struct ROLE(substance, 1.0F) material_bed {
-    material_matrix fines MEANING("Sand, silt and clay, or the mastic of asphalt");
+    material_matrix fines MEANING("Sand, silt and clay, or the mastic of asphalt, its skin the film of binder that is black until weather and wheels take it");
     material_terrain terrain;
     material_stones stones MEANING("Gravel, crumbs or crushed rock in the fines, none for a bed of sand");
     material_binder binder MEANING("Bitumen or resin that holds the stones, none for loose ground");
@@ -167,14 +164,6 @@ template <typename Finish>
 
 // --- [BINDER]
 
-inline auto material_binder::aged(const material_matrix fines) const -> material_matrix {
-    const auto bleached = [&] {
-        const float hardened = -expm1(-age * weathering / film);
-        return with<&material_matrix::body>(fines, with<&material_constituent::color>(fines.body, packed_float3(metal::mix(float3(fines.body.solved().color), float3(faded), hardened))));
-    };
-    return age * weathering * film > 0.0F ? bleached() : fines;
-}
-
 [[gnu::always_inline]] inline auto material_binder::over(
     const Particle_bed& bed, const Particle_mineral& mineral, const Aggregate_sample& found, const Dual<2>& profile, const float amplitude, const float gap) const -> Particle_finish {
     constexpr float translucent = 3.0e-6F;
@@ -197,7 +186,6 @@ inline auto material_binder::aged(const material_matrix fines) const -> material
 
 [[gnu::always_inline]] inline auto material_bed::operator()(const Surface_state substrate) const -> Surface_state {
     constexpr float swelling = 0.3F;
-    constexpr float smoothed = 0.6F;
     const Surface_location at = substrate.stock;
     const auto exposed = [&] { return wander(at.point, fines.patch, brownian, 1.0F, at.footprint(), branch(fines.seed, 5U)).uneven(0, at)(evaporation); };
     const Dual<2> dry = saturate((1.0F - fines.moisture) * (evaporation * fines.patch > 0.0F ? exposed() : Dual<2>(1.0F)));
@@ -205,15 +193,15 @@ inline auto material_binder::aged(const material_matrix fines) const -> material
     const Dual<2> skinned = sqrt(dry);
     const Dual<2> wet = 1.0F - (capillary > 0.0F ? dry * exp(-max(substrate.surroundings.water, 0.0F) / capillary) : dry);
     const float grain = stones.aggregate.packing.grading.diameter();
-    const material_matrix ground = binder.aged(fines);
     const Terrain_shape shape = terrain.shaped(at, substrate.period, wet, fines.seed);
     const Dual<2> pressed = shape.traffic.pressed;
     const Dual<2> flushed = binder.flushing > 0.0F ? terrain.busy(at, substrate.period) * binder.flushing : Dual<2>();
 
     const auto laid = [&](const Surface_state plate, const Dual<2>& loosened) {
-        const Particle_bed spread = ground.formed(plate, {.diameter = grain, .openness = shape.closing, .standing = (1.0F - pressed) * (1.0F - wet)});
+        const Dual<2> aged = (1.0F - flushed) * (binder.age * binder.weathering);
+        const Particle_bed spread = fines.formed(plate, {.diameter = grain, .lost = aged, .openness = shape.closing, .standing = (1.0F - pressed) * (1.0F - wet)});
         const Surface_state& set = spread.state;
-        const auto even = recolored(set.surface, set.surface.base.rgb * shape.tone, smoothed * flushed.value);
+        const auto even = recolored(set.surface, set.surface.base.rgb * shape.tone);
         const Surface_state level =
             set.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::moisture, &Surface_state::hardness, &Surface_state::wear>(
                    even, 0U, max(plate.moisture.field(), wet), terrain.strength.pressure > 0.0F ? terrain.strength.hardness(wet, pressed) : set.hardness, metal::max(set.wear, pressed.value))
