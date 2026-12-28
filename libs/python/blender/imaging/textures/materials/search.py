@@ -1,16 +1,20 @@
-"""Materials found by the words people use for them, those of a library beside a person's own."""
+"""Materials found by the words people use for them or by what they look like, those of a library beside a person's own."""
 
 from collections.abc import Iterable, Mapping
 import ctypes
 from enum import auto, StrEnum
 from functools import partial
+from pathlib import Path
 from typing import Self
 
-from expression import Error
+from expression import Error, Ok
 import msgspec
+import numpy
 
 from rasm.bindings.library import Handle
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, xyz_to_oklab
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.files import RecordFile
 from rasm.textures.materials.designs import Design
 from rasm.textures.materials.library import MaterialLibrary
 from rasm.textures.materials.listing import Preset, Stage
@@ -59,12 +63,31 @@ class Answer(msgspec.Struct, frozen=True, kw_only=True):
     worth: float
 
 
+class Look(msgspec.Struct, frozen=True, eq=False):
+    """What a material shows once it is formed, as the build of the library measured it.
+
+    - `colors`: Lightness, green to red and blue to yellow in Oklab, then the share of the picture near that color, by falling share
+    - `picture`: Image of one repeat, or of a part of a material that never repeats
+    - `extent`: Meters it spans across and down
+    """
+
+    colors: tuple[tuple[float, float, float, float], ...]
+    picture: Path
+    extent: tuple[float, float]
+
+    def apart(self, color: tuple[float, float, float], /) -> float:
+        """Measures how far its colors lie from one in linear Rec.709, each by its share. A person tells two colors apart from about 0.02."""
+        held, sought = numpy.array(self.colors, numpy.float64), xyz_to_oklab(numpy.array(color, numpy.float64) @ BT709_RGB_TO_XYZ.T)
+        return float(numpy.average(numpy.linalg.norm(held[:, :3] - sought, axis=1), weights=held[:, 3]))
+
+
 class Match(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """A look, a chain or a material of one's own that answers a search.
 
     - `text`: Its design, with every layer that answers a word, as rain laid on slate. `None` for a material that has a name alone
     - `stage`, `preset`: Stage and look it stands on
     - `chain`: Name in the listing of a whole material or history that comes with the library
+    - `look`: What it shows bare, `None` where the search was given no measured looks or they leave it out
     - `entry`: Material of one's own it is, `None` for those of the library
     - `width`: Meters a picture spans to show it, 0 where nothing states it
     - `score`: 1 where every word names it
@@ -76,6 +99,7 @@ class Match(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     stage: Stage | None
     preset: Preset | None
     chain: str | None
+    look: Look | None
     entry: SearchEntry | None
     source: str
     width: float
@@ -95,11 +119,21 @@ class MaterialSearch(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     library: MaterialLibrary
     entries: tuple[SearchEntry, ...]
+    looks: Mapping[tuple[str, str], Look]
     handle: Handle
 
     @classmethod
-    def of(cls, library: MaterialLibrary, entries: Iterable[SearchEntry] = (), /) -> Outcome[Self]:
-        """Gathers the words of a library, on a machine that can form no material too, and those of one's own materials."""
+    def of(cls, library: MaterialLibrary, entries: Iterable[SearchEntry] = (), /, *, looks: Path | None = None) -> Outcome[Self]:
+        """Gathers the words of a library, on a machine that can form no material too, and those of one's own materials.
+
+        Args:
+            library: Library to search.
+            entries: Materials of one's own.
+            looks: File of measured looks a build of the library writes, `rasm-materials-looks.json` with its pictures in a folder of the same name beside it.
+
+        Returns:
+            The search, or a fault for an entry or a file it cannot read.
+        """
         own, native = tuple(entries), library.native
 
         def stated(entry: SearchEntry, /) -> Outcome[ctypes.Structure]:
@@ -110,7 +144,8 @@ class MaterialSearch(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             listed = (native.records.types.structure("material_search_entry") * len(rows))(*rows)
             return native.create("search_create", "search", library.handle, listed, len(rows))
 
-        return accumulated(map(stated, own)).bind(gathered).map(lambda handle: cls(library=library, entries=own, handle=handle))
+        handle = accumulated(map(stated, own)).bind(gathered)
+        return combined(handle, Ok({}) if looks is None else _looks(looks)).map(lambda held, seen: cls(library=library, entries=own, looks=seen, handle=held))
 
     def find(self, text: str = "", /, *, least: float = 0.0) -> Outcome[tuple[Match, ...]]:
         """Finds what answers the words of a text by name, look, control, source or meaning, a misspelled word too.
@@ -133,7 +168,39 @@ class MaterialSearch(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         return tuple(map(partial(_match, self, stages, kinds, words), found.matches[: found.count]))
 
 
+# --- [LOOKS]
+
+
+class _Appearance(msgspec.Struct, frozen=True):
+    colors: tuple[float, ...]
+
+
+class _Seen(msgspec.Struct, frozen=True):
+    appearance: _Appearance
+    picture: str
+    extent: tuple[float, float]
+
+
+class _Looks(msgspec.Struct, frozen=True):
+    stages: Mapping[str, Mapping[str, _Seen]]
+    chains: Mapping[str, _Seen]
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _looks(path: Path, /) -> Outcome[Mapping[tuple[str, str], Look]]:
+    """Reads the looks of presets by stage and name, and those of chains by name alone."""
+
+    def look(seen: _Seen, /) -> Look:
+        lanes = seen.appearance.colors
+        return Look(tuple(zip(lanes[::4], lanes[1::4], lanes[2::4], lanes[3::4], strict=True)), path.with_suffix("") / seen.picture, seen.extent)
+
+    def named(held: _Looks, /) -> Mapping[tuple[str, str], Look]:
+        presets = {(stage, name): look(seen) for stage, group in held.stages.items() for name, seen in group.items()}
+        return presets | {(name, ""): look(seen) for name, seen in held.chains.items()}
+
+    return RecordFile(path=path, decoder=msgspec.json.Decoder(_Looks)).read().map(named)
 
 
 def _match(search: MaterialSearch, stages: Mapping[str, Stage], kinds: Mapping[int, AnswerKind], words: tuple[str, ...], held: ctypes.Structure, /) -> Match:
@@ -143,15 +210,16 @@ def _match(search: MaterialSearch, stages: Mapping[str, Stage], kinds: Mapping[i
     def answer(word: str, row: ctypes.Structure, /) -> Answer:
         return Answer(word=word, kind=kinds[row.kind], text=read(row.text), place=read(row.place), closeness=row.closeness, worth=row.worth)
 
-    record = read(held.record)
+    record, preset = read(held.record), read(held.preset)
     stage = stages.get(record)
     return Match(
         library=search.library,
         title=read(held.title),
         text=None if held.text is None else read(held.text),
         stage=stage,
-        preset=None if stage is None else stage.bases.get(read(held.preset)),
+        preset=None if stage is None else stage.bases.get(preset),
         chain=record if record and stage is None else None,
+        look=search.looks.get((record, preset)),
         entry=search.entries[held.entry - 1] if held.entry else None,
         source=read(held.source),
         width=held.width,
@@ -162,4 +230,4 @@ def _match(search: MaterialSearch, stages: Mapping[str, Stage], kinds: Mapping[i
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["AnswerKind", "Match", "MaterialSearch", "SearchEntry"]
+__all__ = ["AnswerKind", "Look", "Match", "MaterialSearch", "SearchEntry"]
