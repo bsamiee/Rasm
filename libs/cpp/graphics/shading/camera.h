@@ -109,6 +109,7 @@ static_assert(__builtin_offsetof(shading_camera_view, depth) == 136U && __builti
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wfloat-equal"
 #pragma clang diagnostic ignored "-Wold-style-cast"
 
 // --- [DISTORTION]
