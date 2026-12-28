@@ -57,8 +57,7 @@ typedef struct SUBJECT(pattern) effect_background_points {
     effect_background_grain grain;
     shading_color_mixing mixing;
     float falloff PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Rate at which a color fades from its point, per square of the shorter side") USUAL(1.0F, 16.0F);
-    packed_float2 streak PARAMETER(parameter_unit_short_side, -INFINITY, INFINITY, "Direction and extra Gaussian radius of the colors here, in short sides. Zero keeps them round")
-        LANES("right", "down") USUAL(-1.0F, 1.0F);
+    packed_float2 streak PARAMETER(parameter_unit_short_side, -INFINITY, INFINITY, "Vector added in quadrature to the Gaussian radius") LANES("right", "down") USUAL(-1.0F, 1.0F);
     uint32_t points PARAMETER(parameter_unit_one, 0, effect_background_most_points, "effect_background_point rows after the record, one color each");
 } effect_background_points;
 
@@ -219,12 +218,12 @@ struct Grained_site {
 
     const device effect_background_point* const points = at.items<effect_background_point>();
     const float2 aspect = at.extent() / at.side();
-    const float2 streak = float2(record.streak) * metal::sqrt(record.falloff);
-    const float stretch = metal::sqrt(1.0F + metal::length_squared(streak));
-    const float2 projection = streak / (stretch * (1.0F + stretch));
+    const float2 streak(record.streak);
+    const float precision = 1.0F / metal::fma(record.falloff, metal::length_squared(streak), 1.0F);
     const Sum sum = fold(Steps<effect_background_most_points>(record.points), Sum{float4(0.0F), 0.0F, MAXFLOAT}, [&](const uint index, const Sum held) {
         const float2 delta = (at.uv() - float2(points[index].position)) * aspect;
-        const float distance = metal::length_squared(delta - metal::dot(delta, projection) * streak);
+        const float across = wedge(delta, streak);
+        const float distance = precision * metal::fma(record.falloff, across * across, metal::length_squared(delta));
         const float nearest = metal::min(held.nearest, distance);
         const float2 kept = metal::exp(-record.falloff * (float2(held.nearest, distance) - nearest));
         const float4 ink = at.ink(index);
