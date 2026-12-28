@@ -40,10 +40,8 @@ static_assert(sizeof(Sheet_light) == 28U && alignof(Sheet_light) == 4U);
 
 // --- [SURFACE]
 
-MEANING("Thin sheet a renderer lights, from the planes of a finished one at a place: the light it turns back without its coverage, what it mirrors with its roughness, what it passes with the metal "
-        "in its "
-        "face, and what its inks give off, held in the first too, with the wavelength that excites them") [[gnu::always_inline]] static inline auto
-printed_surface(const float3 color, const float4 specular, const float4 transmission, const float4 emission = float4(0.0F)) -> metal_surface_properties {
+MEANING("Thin sheet a renderer lights, from what the planes of a finished one hold at a place. The first holds the light of its inks too") [[gnu::always_inline]] static inline auto printed_surface(
+    const float3 color, const float4 specular, const float4 transmission, const float4 emission = float4(0.0F)) -> metal_surface_properties {
     const metal_surface_properties bare = dielectric_surface();
     const float plated = metal::saturate(transmission.a);
     const float open = 1.0F - plated;
