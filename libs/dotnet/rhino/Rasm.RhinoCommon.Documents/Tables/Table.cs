@@ -98,7 +98,7 @@ public abstract class Table<T> where T : ModelComponent {
 
     protected virtual Option<Func<RhinoDoc, int>> Unused => None;
 
-    protected virtual Func<T, bool> InUse(RhinoDoc doc) => static _ => false;
+    protected internal virtual Func<T, bool> InUse(RhinoDoc doc) => static _ => false;
 
     protected virtual Option<Guid> Parent(T row) => None;
 

@@ -35,7 +35,7 @@ public sealed class SectionStyles : Table<SectionStyle> {
 
     protected override bool Write(RhinoDoc doc, SectionStyle row, int index) => doc.SectionStyles.Modify(row, index, quiet: true);
 
-    protected override Func<SectionStyle, bool> InUse(RhinoDoc doc) => static row => row.InUse;
+    protected internal override Func<SectionStyle, bool> InUse(RhinoDoc doc) => static row => row.InUse;
 
     protected override bool Delete(RhinoDoc doc, SectionStyle row) {
         using SectionStyle released = new(row) { HatchIndex = RhinoMath.UnsetIntIndex };

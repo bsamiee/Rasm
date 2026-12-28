@@ -47,7 +47,7 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
 
     protected override Option<Func<RhinoDoc, int>> Unused => Some<Func<RhinoDoc, int>>(static doc => doc.DimStyles.PurgeUnused());
 
-    protected override Func<DimensionStyle, bool> InUse(RhinoDoc doc) {
+    protected internal override Func<DimensionStyle, bool> InUse(RhinoDoc doc) {
         HashSet<Guid> used = toHashSet(ObjectTarget.All.Every(ObjectType.Annotation | ObjectType.ClipPlane).Settings
             .Bind(settings => Conversions.Rows(doc.Objects.GetObjectList(settings)))
             .Choose(static user => user switch {
