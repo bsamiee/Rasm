@@ -17,7 +17,7 @@ from rasm.compositing.effects.declaration import CompositorEffect, Entry
 from rasm.compositing.effects.locks import ENTRY_LOCKS
 from rasm.compositing.panels.layer_stack import LayerStackEditor
 from rasm.compositing.stacks.layers import filled, LayerStack, structure, TITLE, values
-from rasm.compositing.stacks.looks import bring, Look, SceneLook
+from rasm.compositing.stacks.looks import keep_look, Look, SceneLook
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.nodes.settings.contents import EditorSettings
@@ -121,7 +121,7 @@ class SharedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         recipe = following if arranged else {name: following[name] for name in dict.fromkeys((*own, *following)) if name in following}
         dropped = tuple(name for name, value in own.items() if name not in theirs.effects and value == before.effects.get(name))
         enables = joined_flags(before.enables, theirs.enables, mine.enables)
-        look, came = (wanted, theirs.brought) if shown == picked else (shown, mine.brought)
+        look, came = (wanted, theirs.last) if shown == picked else (shown, mine.last)
         rewritten = any(value != own.get(name) for name, value in recipe.items()) or tuple(filter(own.__contains__, recipe)) != tuple(filter(recipe.__contains__, own))
         restacked = stack is not None and (stack != mine.stack or enables != mine.enables)
         with ExitStack() as rollback:
@@ -130,7 +130,7 @@ class SharedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 .read(addon, scene)
                 .bind(lambda locks: effects.write(recipe, locks=locks.held, scope=rollback) if rewritten else Ok(False))
                 .bind(lambda _: stacks.write(stack, enables=enables, scope=rollback) if stack is not None and restacked else Ok(False))
-                .bind(lambda _: bring(effects, came, scope=rollback))
+                .bind(lambda _: keep_look(effects, came, scope=rollback))
             )
             placed = commit(wrote, rollback)
         kept = (*(name for name, value in recipe.items() if value != theirs.effects[name]), *((TITLE,) if stack is not None and theirs.stack is not None and stack != theirs.stack else ()))

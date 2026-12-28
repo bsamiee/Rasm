@@ -1,6 +1,6 @@
 """Preview input images and routed compositor effect instances."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from contextlib import ExitStack
 from typing import Final, Self
 
@@ -50,13 +50,13 @@ class RoutedEntry(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     values: Mapping[Identifier, Value | EditorSettings] | None = None
 
     @classmethod
-    def of(cls, source: bpy.types.Scene, enabled: Enabled) -> tuple[Self, ...]:
-        """Returns enabled source entries with groups reading no scene render."""
+    def of(cls, source: bpy.types.Scene, enabled: Enabled, *, also: Collection[str] = ()) -> tuple[Self, ...]:
+        """Returns enabled source entries, and those of the names in `also`, with groups reading no scene render."""
         return tuple(
             cls(entry=entry, group=group)
             for entry in source.compositor_effects
             for group in option.of_optional(entry.node_group).to_list()
-            if enabled.descriptor.read(entry) is True and not any(reads_render(node) for tree in nested((group,)) for node in tree.nodes)
+            if (enabled.descriptor.read(entry) is True or entry.name in also) and not any(reads_render(node) for tree in nested((group,)) for node in tree.nodes)
         )
 
 

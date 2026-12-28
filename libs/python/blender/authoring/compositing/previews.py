@@ -30,7 +30,7 @@ from rasm.compositing.effects.declaration import CompositorEffect, EffectScale, 
 from rasm.compositing.effects.entries import PlacedEffect
 from rasm.compositing.operations.motion import rate
 from rasm.compositing.stacks.layers import LayerStack, RenderPass
-from rasm.compositing.stacks.looks import brought, Look, SceneLook
+from rasm.compositing.stacks.looks import LastLook, Look, SceneLook
 from rasm.compositing.stacks.recombination import Recombined
 from rasm.compositing.stacks.store import SceneStacks
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
@@ -233,9 +233,9 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
             opening = Ok(()) if self.catalog.closing is None else opened(self.catalog.closing, entries, kept)
             return opening.map(lambda first: TilePlan(routed=kept, offered=(*first, *entries), stack=stack))
 
-        def unstacked() -> tuple[RoutedEntry, ...]:
-            stacked = frozenset(held.owner for held in SceneStacks(effects).entries())
-            return tuple(item for item in routed if item.entry not in stacked)
+        def unstacked(held: tuple[RoutedEntry, ...]) -> tuple[RoutedEntry, ...]:
+            stacked = frozenset(stack.owner for stack in SceneStacks(effects).entries())
+            return tuple(item for item in held if item.entry not in stacked)
 
         match record:
             case TileEdit(name=name, values=values):
@@ -269,11 +269,16 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
             case Look() as look:
                 return look.converted().bind(lambda content: self.planned_tile(addon, scene, content, routed)).map(lambda plan: msgspec.structs.replace(plan, pictures=look.pictures))
             case SceneLook(stack=stack) as look:
-                placed = look.seated(effects).effects
-                shown = tuple(entry for entry in placed.values() if entry.enables is None or Enabled.PREVIEW in entry.enables)
-                return brought(effects).bind(lambda names: offered(shown, tuple(item for item in unstacked() if item.entry.name not in {*names, *placed}), stack))
+
+                def joined(last: LastLook, wanted: SceneLook) -> Outcome[TilePlan]:
+                    shown = tuple(entry for entry in wanted.effects.values() if entry.enables is None or Enabled.PREVIEW in entry.enables)
+                    back = frozenset(name for name, flags in last.aside.items() if Enabled.PREVIEW in flags and name not in wanted.last.aside)
+                    kept = routed if self.isolated or not back else RoutedEntry.of(scene, Enabled.PREVIEW, also=back)
+                    return offered(shown, tuple(item for item in unstacked(kept) if item.entry.name not in {*last.brought, *wanted.last.aside}), stack)
+
+                return look.joining(effects).bind(lambda pair: joined(*pair))
             case LayerStack() as stack:
-                return offered((), unstacked(), stack)
+                return offered((), unstacked(routed), stack)
             case entries:
                 return offered(entries, ())
 

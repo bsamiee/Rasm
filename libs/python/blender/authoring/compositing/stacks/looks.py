@@ -2,7 +2,8 @@
 
 from collections.abc import Collection, Mapping
 from contextlib import ExitStack
-from functools import partial
+from functools import partial, reduce
+from itertools import chain, count
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -18,7 +19,8 @@ import PyOpenColorIO
 
 from rasm.compositing.color.working_space import converted
 from rasm.compositing.effects.catalog import EffectCatalog, SceneEffects
-from rasm.compositing.effects.declaration import CompositorRecord, Entry
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry
+from rasm.compositing.effects.entries import PlacedEffect
 from rasm.compositing.preparation.render import StagedRender
 from rasm.compositing.stacks.layers import IMAGE_OUTPUT, LayerStack, NodeSource, RenderPass, StackLayer, stored
 from rasm.compositing.stacks.recombination import Recombined
@@ -33,11 +35,11 @@ from rasm.image_data.packed import PackedImage
 from rasm.rasters.color.processors import space_processor
 from rasm.rasters.files.buffers import pixels
 from rasm.rasters.files.images import ImageFile
-from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason, typed
+from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, present, Reason, typed
 from rasm.records.fields import Name
 from rasm.records.transactions import commit, unwrap
 from rasm.render.capture.color_origins import origin_space, output_origin
-from rasm.render.compositor_effects import Enabled, render_effects
+from rasm.render.compositor_effects import Enabled, move_effect, render_effects
 from rasm.render.execution.render import private, RenderCall
 from rasm.render.execution.replay import COLOR_PASS, LayerPasses, Tile
 from rasm.render.formats import OutputFormat
@@ -52,18 +54,25 @@ PICTURE: Final = "Picture"
 type Finish = SceneLook | LayerStack | StackLayer | Entry
 
 
+class LastLook(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
+    """What the look a scene took last did to its effects: the names of those that came with it, and those of the artist it stands in for, with the evaluations they ran in."""
+
+    brought: tuple[Name, ...] = ()
+    aside: Mapping[Name, frozenset[Enabled]] = {}
+
+
 @final
 class SceneLook[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid_unknown_fields=True):
     """Everything that finishes a scene: its effects by name in stack order, and the layer stack that runs with the evaluations it runs in.
 
-    `None` for the evaluations leaves those a scene runs its stack in. `brought` names the effects that came with a look the scene took, which go with the next one.
+    `None` for the evaluations leaves those a scene runs its stack in. `last` is what the last look it took did to its effects.
     A file that states anything else is refused, as one of a layer stack alone would read as a look that takes every layer away.
     """
 
     effects: Final[Mapping[Name, Entry[R]]] = {}
     stack: Final[LayerStack[R] | None] = None
     enables: frozenset[Enabled] | None = None
-    brought: tuple[Name, ...] = ()
+    last: LastLook = LastLook()
 
     @property
     def entries(self) -> tuple[Entry, ...]:
@@ -76,62 +85,124 @@ class SceneLook[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=T
         """Reads what finishes a scene, as the artist left it."""
         stack = SceneStacks(effects).find().to_option().to_optional()
         layers: Outcome[LayerStack | None] = Ok(None) if stack is None else stack.read()
-        return combined(effects.read(), layers, brought(effects)).map(
-            lambda held, found, names: SceneLook(effects=held, stack=found, enables=None if stack is None else Enabled.read(stack.owner), brought=tuple(name for name in names if name in held))
+        return combined(effects.read(), layers, last_look(effects)).map(
+            lambda held, found, last: SceneLook(effects=held, stack=found, enables=None if stack is None else Enabled.read(stack.owner), last=last)
         )
 
-    def write(self, effects: SceneEffects, /, *, replaced: Collection[Name] | None = None, files: bool = True, scope: ExitStack | None = None) -> Outcome[bool]:
+    def write(self, effects: SceneEffects, /, *, files: bool = True, scope: ExitStack | None = None) -> Outcome[bool]:
         """Gives a scene this finish in place of its own, answering whether anything changed.
 
         An effect or a layer that keeps its name or key keeps its keyframes. Effects the look lacks go once the rest is in place, which no scope takes back.
 
         Args:
             effects: Effects of the scene.
-            replaced: Names of the effects that go where the look lacks them, every one while `None`.
             files: Whether a new layer stack writes its layers to a file.
             scope: Scope that undoes a success too when it closes.
 
         Returns:
             Whether anything changed, or a fault that leaves the scene as it was.
         """
-        stacks, stack = SceneStacks(effects), LayerStack() if self.stack is None else self.stack
         with ExitStack() as rollback:
-            layered = partial(stacks.write, stack, enables=self.enables, files=files, scope=rollback) if stack.layers or stacks.entries() else lambda: Ok(False)
-            placed = effects.write(self.effects, scope=rollback).bind(lambda wrote: layered().map(lambda changed: wrote or changed))
-            done = commit(placed.bind(lambda wrote: bring(effects, self.brought, scope=rollback).map(lambda _: wrote)), rollback, scope)
-        names = tuple(held.owner.name for held in effects.entries())
-        leaving = tuple(name for name in names if name not in self.effects and (replaced is None or name in replaced))
-        return done.bind(lambda wrote: effects.clear(leaving).map(lambda gone: wrote or gone))
+            done = commit(self._laid(effects, files=files, scope=rollback), rollback, scope)
+        return done.bind(lambda wrote: self._alone(effects, tuple(held.owner.name for held in effects.entries())).map(lambda gone: wrote or gone))
 
     def take(self, effects: SceneEffects, /, *, scope: ExitStack | None = None) -> Outcome[bool]:
         """Gives a scene this look in place of the last one it took, answering whether anything changed.
 
-        Its layers become those of the stack. Its effects join those of the scene, one of the same name taking the values, and go again with the next look. Every other effect stays,
-        and so does the one that forms the picture for a display, which comes with any effect that reads the finished picture.
+        Its layers become those of the stack. Its effects join those of the scene under names of their own, and go again with the next look. Every effect of the artist keeps its values.
+        One the look stands in for is off meanwhile and runs again with the next look, as `joining` tells. The effect that forms the picture for a display stays once an effect
+        that reads the finished picture brought it.
 
         Returns:
             Whether anything changed, or a fault that leaves the scene as it was.
         """
-        look = self.seated(effects)
-        return brought(effects).bind(lambda names: msgspec.structs.replace(look, brought=tuple(look.effects)).write(effects, replaced=names, scope=scope))
 
-    def seated(self, effects: SceneEffects, /) -> Self:
-        """Returns the look with each effect that runs one at a time under the name of the one a scene has in its place."""
+        def taken(last: LastLook, look: Self) -> Outcome[bool]:
+            back = {name: flags for name, flags in last.aside.items() if name not in look.last.aside}
+            owners = effects.scene.compositor_effects
+            with ExitStack() as rollback:
+                again = (Enabled.write(owners[name], flags, scope=rollback) for name, flags in back.items() if name in owners and not Enabled.read(owners[name]))
+                flagged = accumulated((*(Enabled.write(owners[name], frozenset(), scope=rollback) for name in look.last.aside), *again))
+                laid = flagged.bind(lambda ran: look._laid(effects, files=True, scope=rollback).bind(lambda wrote: look._ahead(effects, rollback).map(lambda moved: wrote or moved or any(ran))))
+                done = commit(laid, rollback, scope)
+            return done.bind(lambda wrote: look._alone(effects, last.brought).map(lambda gone: wrote or gone))
+
+        return self.joining(effects).bind(lambda pair: taken(*pair))
+
+    def joining(self, effects: SceneEffects, /) -> Outcome[tuple[LastLook, Self]]:
+        """Returns what the last look did to a scene, and this look as the scene takes it next.
+
+        Each effect goes by a name that none of the artist's effects has. It stands in for one of theirs that holds the same controls, or that runs where one effect runs at a time.
+        """
         catalog = effects.catalog
-        names = {catalog.rank(held.effect): held.owner.name for held in effects.entries() if catalog.exclusive(held.effect)}
 
-        def seat(name: Name, entry: Entry) -> Name:
-            return catalog.find(type(entry.record)).to_option().filter(catalog.exclusive).map(lambda effect: names.get(catalog.rank(effect), name)).default_value(name)
+        def joined(last: LastLook, kinds: tuple[CompositorEffect, ...]) -> Outcome[tuple[LastLook, Self]]:
+            own = tuple(held for held in effects.entries() if held.owner.name not in last.brought)
+            stated = tuple(zip(kinds, self.effects.values(), strict=True))
+            alone = frozenset(catalog.rank(effect) for effect in kinds if catalog.exclusive(effect))
 
-        return msgspec.structs.replace(self, effects={seat(name, entry): entry for name, entry in self.effects.items()})
+            def stood_for(held: PlacedEffect) -> Outcome[bool]:
+                if catalog.rank(held.effect) in alone:
+                    return Ok(True)
+                alike = tuple(entry.record for effect, entry in stated if effect.kind == held.effect.kind)
+                return held.read().map(lambda found: any(stored(Entry(record)) == stored(Entry(found.record)) for record in alike)) if alike else Ok(False)
+
+            def ran(owner: bpy.types.SceneCompositorEffect) -> frozenset[Enabled]:
+                return Enabled.read(owner) or last.aside.get(owner.name, frozenset())
+
+            def seated(found: tuple[bool, ...]) -> tuple[LastLook, Self]:
+                names = self.seats(effects, last)
+                trace = LastLook(brought=names, aside={held.owner.name: ran(held.owner) for held, aside in zip(own, found, strict=True) if aside})
+                return last, msgspec.structs.replace(self, effects=dict(zip(names, self.effects.values(), strict=True)), last=trace)
+
+            return accumulated(map(stood_for, own)).map(seated)
+
+        return combined(last_look(effects), accumulated(catalog.find(type(entry.record)) for entry in self.effects.values())).bind(joined)
+
+    def seats(self, effects: SceneEffects, last: LastLook, /) -> tuple[Name, ...]:
+        """Returns the name each effect of the look has in a scene after its last look: its own, or with a number where an effect of the artist holds that."""
+        taken = frozenset(effects.scene.compositor_effects.keys()).difference(last.brought)
+
+        def seated(names: tuple[Name, ...], name: Name) -> tuple[Name, ...]:
+            numbers = chain((name,), (f"{name}.{number:03}" for number in count(1)))
+            return (*names, next(found for found in numbers if found not in taken and found not in names))
+
+        return reduce(seated, self.effects, ())
+
+    def _laid(self, effects: SceneEffects, /, *, files: bool, scope: ExitStack) -> Outcome[bool]:
+        """Writes the effects, the layers and the trace of the look, answering whether an effect or a layer changed."""
+        stacks, stack = SceneStacks(effects), LayerStack() if self.stack is None else self.stack
+        layered = partial(stacks.write, stack, enables=self.enables, files=files, scope=scope) if stack.layers or stacks.entries() else lambda: Ok(False)
+        placed = effects.write(self.effects, scope=scope).bind(lambda wrote: layered().map(lambda changed: wrote or changed))
+        return placed.bind(lambda wrote: keep_look(effects, self.last, scope=scope).map(lambda _: wrote))
+
+    def _ahead(self, effects: SceneEffects, scope: ExitStack, /) -> Outcome[bool]:
+        """Puts each effect right ahead of the first one it stands in for, so that whatever reads the first of its kind reads the one that runs."""
+        scene, catalog, placed = effects.scene, effects.catalog, {held.owner.name: held for held in effects.entries()}
+
+        def moved(name: Name) -> Outcome[bool]:
+            order, owner, rank = scene.compositor_effects, placed[name].owner, catalog.rank(placed[name].effect)
+            index, target = order.find(name), min((order.find(other) for other in self.last.aside if catalog.rank(placed[other].effect) == rank), default=len(order))
+            if index <= target:
+                return Ok(False)
+            scope.callback(move_effect, scene, owner, index)
+            return move_effect(scene, owner, target)
+
+        return completed(map(moved, self.effects)).map(any)
+
+    def _alone(self, effects: SceneEffects, leaving: Collection[Name], /) -> Outcome[bool]:
+        """Removes those of the named effects the look lacks."""
+        return effects.clear(tuple(held.owner.name for held in effects.entries() if held.owner.name in leaving and held.owner.name not in self.effects))
 
     def mixed(self, share: float, /) -> Self:
         """Returns the look with every effect mixed at a share of its opacity."""
         return msgspec.structs.replace(self, effects={name: entry.mixed(share) for name, entry in self.effects.items()}, stack=None if self.stack is None else self.stack.mixed(share))
 
-    def within(self, look: "SceneLook", /) -> Self:
-        """Returns the part of this finish a look speaks of, to compare the two: the layers, its effects and those of the look before it, and the evaluations where it states them."""
-        spoken = {name: entry for name, entry in self.effects.items() if name in look.effects or name in self.brought}
+    def within(self, look: "SceneLook", effects: SceneEffects, /) -> Self:
+        """Returns the part of this finish a look speaks of, to compare the two: the layers, its effects and those of the last look, and the evaluations where it states them."""
+        brought, seats = self.last.brought, look.seats(effects, self.last)
+        names = {*brought, *(seat if seat in brought else name for name, seat in zip(look.effects, seats, strict=True))}
+        spoken = {name: entry for name, entry in self.effects.items() if name in names}
         return msgspec.structs.replace(self, effects=spoken, enables=None if look.enables is None else self.enables)
 
 
@@ -222,26 +293,31 @@ class Look[T: Finish](msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def brought(effects: SceneEffects, /) -> Outcome[tuple[Name, ...]]:
-    """Reads the names of the effects that came with the look a scene took last. One that has another name since then is the artist's own."""
-    return _brought(effects).read(effects.scene).map(lambda held: held.default_value(()))
+def last_look(effects: SceneEffects, /) -> Outcome[LastLook]:
+    """Reads what the look a scene took last did to its effects, as far as they are there. One that has another name since then is the artist's own."""
+    names = effects.scene.compositor_effects.keys()
+
+    def present_ones(last: LastLook) -> LastLook:
+        return LastLook(brought=tuple(name for name in last.brought if name in names), aside={name: flags for name, flags in last.aside.items() if name in names})
+
+    return _last_look(effects).read(effects.scene).map(lambda held: held.map(present_ones).default_with(LastLook))
 
 
-def bring(effects: SceneEffects, names: tuple[Name, ...], /, *, scope: ExitStack) -> Outcome[None]:
-    """Has a scene keep which of its effects came with its look, until the scope takes it back."""
-    record, scene = _brought(effects), effects.scene
+def keep_look(effects: SceneEffects, last: LastLook, /, *, scope: ExitStack) -> Outcome[None]:
+    """Has a scene keep what its look did to its effects, until the scope takes it back."""
+    record, scene = _last_look(effects), effects.scene
 
-    def kept(before: tuple[Name, ...]) -> Outcome[None]:
-        if before == names:
+    def kept(before: LastLook) -> Outcome[None]:
+        if before == last:
             return Ok(None)
         scope.callback(record.write, scene, before)
-        return record.write(scene, names)
+        return record.write(scene, last)
 
-    return brought(effects).bind(kept)
+    return last_look(effects).bind(kept)
 
 
-def _brought(effects: SceneEffects, /) -> RecordProperty[tuple[Name, ...]]:
-    return RecordProperty.of(effects.namespace, "look_effects", msgspec.msgpack.Decoder(tuple[Name, ...]))
+def _last_look(effects: SceneEffects, /) -> RecordProperty[LastLook]:
+    return RecordProperty.of(effects.namespace, "last_look", msgspec.msgpack.Decoder(LastLook))
 
 
 def stack_of(content: Finish, /) -> LayerStack:
@@ -355,4 +431,4 @@ def _graded(image: ImageFile, catalog: EffectCatalog, config: PyOpenColorIO.Conf
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Look", "SceneLook", "bring", "brought"]
+__all__ = ["LastLook", "Look", "SceneLook"]

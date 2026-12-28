@@ -34,7 +34,7 @@ from rasm.compositing.panels.effects import draw_inputs
 from rasm.compositing.panels.layer_commands import Edit, LayerCommands, selected_layer
 from rasm.compositing.stacks import documents
 from rasm.compositing.stacks.layers import duplicated, LayerStack, OWNERSHIP, StackLayer, StackPlace
-from rasm.compositing.stacks.looks import Look, SceneLook
+from rasm.compositing.stacks.looks import LastLook, Look, SceneLook
 from rasm.compositing.stacks.store import PlacedStack, SceneStacks
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.enums import EnumItem
@@ -111,8 +111,8 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         catalog = self.commands.catalog
 
         def held(finish: SceneLook) -> SceneLook:
-            effects = {name: entry for name, entry in finish.effects.items() if name in finish.brought or catalog.reads_display(item_key(type(entry.record)))}
-            return msgspec.structs.replace(finish, effects=effects, brought=())
+            effects = {name: entry for name, entry in finish.effects.items() if name not in finish.last.aside and (name in finish.last.brought or catalog.reads_display(item_key(type(entry.record))))}
+            return msgspec.structs.replace(finish, effects=effects, last=LastLook())
 
         looked = self._finish(addon, context).map(held)
         return looked.filter_with(lambda look: look.stack is not None or bool(look.effects), lambda _: Fault.of(Reason.ABSENT, context.scene, member="a layer or an effect on the finished picture"))
@@ -160,7 +160,7 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def looking(addon: Addon, context: bpy.types.Context, looks: tuple[Look[SceneLook], ...]) -> Outcome[tuple[bool, ...]]:
             def compared(scene: bpy.types.Scene, held: SceneLook) -> Outcome[tuple[bool, ...]]:
                 effects = self.commands.on(addon, scene)
-                return accumulated(look.matches(held.within(look.content.seated(effects))) for look in looks)
+                return accumulated(look.matches(held.within(look.content, effects)) for look in looks)
 
             return combined(context_member(context, bpy.types.Scene), self._finish(addon, context)).bind(compared)
 
