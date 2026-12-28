@@ -5,6 +5,7 @@ rule:
     pattern: $FUNCTION
     kind: 'identifier, qualified_identifier'
     inside: { kind: call_expression, field: function, not: { has: { field: arguments, regex: '\bhalf[234]?\b' } } }
+    not: { inside: { stopBy: end, kind: preproc_ifdef, has: { field: name, regex: '^__METAL_VERSION__$' }, regex: '^#\s*ifndef' } }
     any:
         - regex: '^(?:metal::)?(?:atan2|tanh)$'
         - regex: '^(?:metal::)?fast::tanh$'

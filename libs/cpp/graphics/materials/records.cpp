@@ -15,6 +15,7 @@
 #include "data/outcomes/overloaded.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "following.hpp"
+#include "graphics/shading/fields/paths.h"
 
 using data::outcomes::borrowed;
 using data::outcomes::each;
@@ -632,7 +633,26 @@ auto response_members(Response& held, const material_parameter& parameter, std::
     };
 }
 
-auto spelled(const Definition& part, const glz::generic& value) -> std::optional<glz::generic> {
+auto traced(const std::string& path, const std::string& place) -> std::expected<glz::generic, Refusal> {
+    std::vector<field_waypoint> rows(field_path_read(path.data(), path.size(), nullptr, 0U).count);
+    const auto reading = field_path_read(path.data(), path.size(), rows.data(), static_cast<std::uint32_t>(rows.size()));
+    const auto lanes = [](packed_float3 at) static { return glz::generic(glz::generic::array_t{glz::generic(double{at.x}), glz::generic(double{at.y}), glz::generic(double{at.z})}); };
+    const auto listed = [&](const field_waypoint& row) {
+        glz::generic::object_t made{};
+        made["position"] = lanes(row.position);
+        made["facing"] = lanes(row.facing);
+        made["pressure"] = glz::generic(double{row.pressure});
+        made["from"] = glz::generic(static_cast<double>(row.from));
+        made["smoothness"] = glz::generic(double{row.smoothness});
+        return glz::generic(std::move(made));
+    };
+    return reading.stopped == 0U
+               ? std::expected<glz::generic, Refusal>{glz::generic(rows | std::views::transform(listed) | std::ranges::to<glz::generic::array_t>())}
+               : refused(material_refusal_unfit, place, std::format("is no SVG path data from letter {} on, {}", reading.stopped, quoted(path.substr(reading.stopped - 1U, longest_offer))));
+}
+
+auto spelled(const Definition& part, const glz::generic& value, const std::string& place) -> std::optional<std::expected<glz::generic, Refusal>> {
+    const auto* const path = part.name == "field_waypoint" ? value.get_if<std::string>() : nullptr;
     const auto* const rows = value.get_if<glz::generic::array_t>();
     const bool alone = rows != nullptr && !rows->empty() && part.parameters.size() == 1U;
     const bool drawn = alone && part.parameters.front().kind == material_parameter_kind_entry && std::ranges::all_of(*rows, &glz::generic::is_string);
@@ -646,8 +666,16 @@ auto spelled(const Definition& part, const glz::generic& value) -> std::optional
             return entry(glz::generic(letter | std::ranges::to<std::string>()));
         }) | std::ranges::to<glz::generic::array_t>();
     };
-    return drawn ? std::optional{glz::generic(*rows | std::views::transform(letters) | std::views::join | std::ranges::to<glz::generic::array_t>())}
-           : alone && std::ranges::all_of(*rows, &glz::generic::is_number) ? std::optional{glz::generic(*rows | std::views::transform(entry) | std::ranges::to<glz::generic::array_t>())}
+    const auto numbers = [&] {
+        const auto size = std::max(std::size_t{part.parameters.front().lanes}, 1UZ) * std::max(std::size_t{part.parameters.front().count}, 1UZ);
+        return std::views::stride(std::views::indices(rows->size()), static_cast<std::ptrdiff_t>(size)) | std::views::transform([&, size](std::size_t first) {
+            const auto held = std::span{*rows}.subspan(first, std::min(size, rows->size() - first));
+            return entry(size == 1UZ ? held.front() : glz::generic(held | std::ranges::to<glz::generic::array_t>()));
+        }) | std::ranges::to<glz::generic::array_t>();
+    };
+    return path != nullptr ? std::optional{traced(*path, place)}
+           : drawn         ? std::optional{std::expected<glz::generic, Refusal>{glz::generic(*rows | std::views::transform(letters) | std::views::join | std::ranges::to<glz::generic::array_t>())}}
+           : alone && std::ranges::all_of(*rows, &glz::generic::is_number) ? std::optional{std::expected<glz::generic, Refusal>{glz::generic(numbers())}}
                                                                            : std::nullopt;
 }
 
@@ -823,8 +851,8 @@ struct Record_decoder {
 
     auto entries(Value& owner, const material_parameter& parameter, const Definition& part, const glz::generic& stated, const std::string& place, const Value* _Nullable standing) const
         -> std::expected<void, Refusal> {
-        const auto drawing = spelled(part, stated);
-        const glz::generic& value = drawing ? *drawing : stated;
+        const auto drawing = spelled(part, stated, place);
+        const glz::generic& value = drawing && *drawing ? **drawing : stated;
         auto& held = std::get<std::vector<Record>>(owner.held);
         const auto* const usual = standing != nullptr ? std::get_if<std::vector<Record>>(&standing->held) : nullptr;
         const auto most = parameter.count > 0U ? std::size_t{parameter.count} : std::size_t{field_rows_limit};
@@ -856,7 +884,8 @@ struct Record_decoder {
             const auto twice = std::ranges::find_if(named, [&](const std::string& name) { return std::ranges::count(named, name) > 1; });
             return twice == named.end() ? accepted() : refused(material_refusal_repeated, joined(place, *twice), std::format("is named {} twice", quoted(*twice)));
         };
-        const auto outcome = value.is_null() ? restored(held, usual, place)
+        const auto outcome = drawing && !*drawing ? std::expected<void, Refusal>{std::unexpected{drawing->error()}}
+                             : value.is_null()    ? restored(held, usual, place)
                              : row != nullptr && row->size() > most
                                  ? refused(material_refusal_outside, place, std::format("has {} entries and {} fit", row->size(), most), {0.0, static_cast<double>(most)})
                              : row != nullptr    ? replaced()
