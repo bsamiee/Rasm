@@ -243,8 +243,9 @@ inline auto material_fallen_leaf::section(const Heaped& piece, const Dual<2> alo
     const float dryness = 1.0F - moisture;
     const uint species = leaves.count;
     const Steps<field_rows_limit> kinds(species + debris.count);
-    const auto chosen = [&](const uint kind, const auto read) { return kind < species ? read(leaves.first[kind]) : read(debris.first[kind - species]); };
-    const auto heap_of = [&](const uint kind) __attribute__((always_inline)) { return chosen(kind, [](const device auto& matter) { return material_heap(matter.heap); }); };
+    const auto chosen = [&](const uint kind, const auto read) __attribute__((always_inline)) { return kind < species ? read(leaves.first[kind]) : read(debris.first[kind - species]); };
+    const auto heap_of = [&](const uint kind)
+                             __attribute__((always_inline)) { return chosen(kind, [](const device auto& matter) __attribute__((always_inline)) { return material_heap(matter.heap); }); };
     const auto reach_of = [&](const uint kind) { return chosen(kind, [&](const device auto& matter) { return matter.reach(beyond); }); };
     const float lit = daylight * ground.surroundings.visibility.value * ground.local_visibility;
     const auto kept = [&](const uint kind) {
@@ -256,7 +257,7 @@ inline auto material_fallen_leaf::section(const Heaped& piece, const Dual<2> alo
         return with<&Heaped_section::lies>(shape, piece.drawn(3U).x >= 1.0F - kept(piece.kind));
     };
     const auto left = [&](const uint kind) { return heap_of(kind).unseen(ground.stock, reach_of(kind)) * kept(kind); };
-    const Heap heap = fold(kinds, Heap{}, [&](const uint kind, const Heap& held) { return heap_of(kind).laid(held, ground.stock, reach_of(kind), kind, section); });
+    const Heap heap = fold(kinds, Heap{}, [&](const uint kind, const Heap& held) __attribute__((always_inline)) { return heap_of(kind).laid(held, ground.stock, reach_of(kind), kind, section); });
     const uint count = heap.shown();
     const float load = fold(kinds, 0.0F, [&](const uint kind, const float held) { return held + left(kind); });
     const float hidden_area = -expm1(-load);
@@ -271,7 +272,9 @@ inline auto material_fallen_leaf::section(const Heaped& piece, const Dual<2> alo
         const Heaped piece = spread ? heap_of(index).typical(ground.stock, reach_of(index), index) : heap.pieces[count + spreads - 1U - index];
         const float portion = spread ? hidden_area * left(index) / load : 0.0F;
         const Fallen fallen{moisture, age, reach_of(piece.kind).seen(ground.stock), portion / metal::max(1.0F - hidden_area + held.covered + portion, FLT_MIN)};
-        const auto laid = [&] { return chosen(piece.kind, [&](const device auto& matter) { return matter.over(held.state, piece, fallen); }); };
+        const auto laid = [&]() __attribute__((always_inline)) {
+            return chosen(piece.kind, [&](const device auto& matter) __attribute__((always_inline)) { return matter.over(held.state, piece, fallen); });
+        };
         return Laying{spread && portion <= 0.0F ? held.state : laid(), held.covered + portion};
     };
     return age < 0.0F ? ground : fold(Steps<field_rows_limit>(spreads + count), Laying{damp, 0.0F}, laying).state;
