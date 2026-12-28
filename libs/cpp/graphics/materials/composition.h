@@ -425,6 +425,7 @@ MEANING("One property stated without a second surface, an identity by its name")
             &Surface_state::spread,
             &Surface_state::local_visibility,
             &Surface_state::fold,
+            &Surface_state::sheet,
             &Surface_state::flakes MATERIAL_PROPERTIES(HELD_POINTER, NOTHING, NOTHING),
             &Surface_state::coat>(phase_mixed(first.surface, second.surface, share.value),
             around,
@@ -438,6 +439,7 @@ MEANING("One property stated without a second surface, an identity by its name")
             spread_of(first, second, float4(float3(share.value), heated.weights.y), float4(float3(share.variance), heated.weights.x * heated.weights.y)),
             area(first.local_visibility, second.local_visibility),
             seen.fold.stated() ? seen.fold : first.fold,
+            first.sheet.mixed(second.sheet, share.value),
             first.flakes.mixed(second.flakes, share.value) MATERIAL_PROPERTIES(HELD_MIXED, NOTHING, NOTHING),
             mix(first.coat, second.coat, share, carried));
         return together.with<&Surface_state::soaked>(first.soaked_beside(second.surface, second.soaked, second.water(), share.value, together));
@@ -480,14 +482,15 @@ MEANING("One property stated without a second surface, an identity by its name")
         const Surface_state over = second.surroundings.loose.value > 0.0F ? whole : lying();
         const auto suspended = [&]() __attribute__((always_inline)) {
             const auto& face = over.surface;
-            const float4 tint(present(float3(backing)) ? float3(backing) : float3(1.0F), 1.0F);
+            const float4 tint(metal::any(float3(backing) > 0.0F) ? float3(backing) : float3(1.0F), 1.0F);
             const auto back = with<&shading_surface_properties::base, &shading_surface_properties::conductor>(face, face.base * tint, face.conductor * tint);
             const float top = clearance + lift.value + over.coat.value;
             const float span = metal::max(thickness + over.coat.value - held.surroundings.worn.value, 0.0F);
             return held.supporting(face, back, top, span, area.value * second.surface.opacity * float(span > 0.0F));
         };
-        return clearance > 0.0F ? suspended() : gives.count > 0U ? contributed(gives, held, over, with<&Dual<2>::variance>(covering, covering.value * (1.0F - covering.value)), lift)
-                                : covered(held, over.raised(lift), covering, carried);
+        return clearance > 0.0F   ? suspended()
+               : gives.count > 0U ? contributed(gives, held, over, with<&Dual<2>::variance>(covering, covering.value * (1.0F - covering.value)), lift)
+                                  : covered(held, over.raised(lift), covering, carried);
     });
 }
 

@@ -160,7 +160,7 @@
     SEEN(reverse_roughness, 195U, 1, (0.0F), suspended, held.sheet.roughness, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness on the underside of the sheet")) \
     SEEN(sheet_height, 196U, 1, (0.0F), suspended, held.sheet.top, TRANSFORM(height) PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Height of the sheet above the reference plane, independently of the continuous surface")) \
     SEEN(reverse_height, 197U, 1, (0.0F), suspended, held.sheet.bottom, TRANSFORM(height) PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Height of the underside of the sheet")) \
-    SEEN(sheet_coverage, 198U, 1, (0.0F), area, held.sheet.cover, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share under the sheet, 0 at an opening and where no sheet hangs over the relief")) \
+    SEEN(sheet_coverage, 198U, 1, (0.0F), footprint, held.sheet.cover, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share under the sheet, 0 at an opening and where no sheet hangs over the relief")) \
     SEEN(sheet_roughness, 199U, 1, (0.0F), suspended, held.sheet.finish, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the top face of the sheet")) \
     SEEN(sheet_color, 200U, 3, (0.0F, 0.0F, 0.0F), suspended, held.sheet.face.rgb, COLORED PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Color of the sheet from above, linear Rec.709")) \
     SEEN(sheet_metalness, 203U, 1, (0.0F), suspended, held.sheet.face.a, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Metal share of the sheet face")) \
@@ -423,24 +423,26 @@ static inline auto flakes_of(const material_texel& texel) -> graphics::shading::
         return with<&material_texel::surface, &material_texel::coverage>(shown, surface, covered);
     };
     const auto together = [&]() __attribute__((always_inline)) -> material_texel {
-        const float share = safe_div(visible, retained + visible, next.coverage / covered);
+        const float fraction = next.coverage / covered;
+        const float share = safe_div(visible, retained + visible, fraction);
         const auto front = [nearer = visible > largest](const auto a, const auto b) { return nearer ? b : a; };
         const auto area = [&](const auto a, const auto b) { return metal::mix(a, b, share); };
         const auto summed = [](const float a, const float b) { return a + b; };
         const auto deeper = [&](const float2 a, const float2 b) { return (1.0F - share) * a.x < share * b.x ? b : a; };
-        const auto carried = [&](const float a, const float b) { return [weight = Mixture::of(share, {a, b})](const auto x, const auto y) { return weight.mean(x, y); }; };
-        const auto suspended = carried(mean.sheet_coverage, next.sheet_coverage);
-        const auto open = carried(mean.open_pores, next.open_pores);
-        const auto porous = carried(mean.pores, next.pores);
-        const auto gathered = carried(mean.loose, next.loose);
-        const auto fired = [heated = Mixture::of(0.5F, {fired_area, hot})](const float a, const float b) { return heated.mean(a, b); };
+        const auto carried = [](const float part, const float a, const float b) { return [weight = Mixture::of(part, {a, b})](const auto x, const auto y) { return weight.mean(x, y); }; };
+        const auto footprint = [&](const float a, const float b) { return metal::mix(a, b, fraction); };
+        const auto suspended = carried(fraction, mean.sheet_coverage, next.sheet_coverage);
+        const auto open = carried(share, mean.open_pores, next.open_pores);
+        const auto porous = carried(share, mean.pores, next.pores);
+        const auto gathered = carried(share, mean.loose, next.loose);
+        const auto fired = carried(0.5F, fired_area, hot);
         const auto solid = area;
         const auto own = area;
         const auto parted = [&](const float2 d) { return share * (1.0F - share) * float3(metal::dot(d, d), d.x * d.x - d.y * d.y, 2.0F * d.x * d.y); };
         const float3 base = parted(float2(next.slope) - float2(mean.slope));
         const float3 coat = parted(float2(next.coat_slope) - float2(mean.coat_slope));
         const auto flakes = flakes_of(mean).mixed(flakes_of(next), share);
-        const material_texel texel = {.surface = phase_mixed(mean.surface, next.surface, next.coverage / covered, true), MATERIAL_PROPERTIES(AVERAGE_ROW, AVERAGE_ROW, AVERAGE_ROW)};
+        const material_texel texel = {.surface = phase_mixed(mean.surface, next.surface, fraction, true), MATERIAL_PROPERTIES(AVERAGE_ROW, AVERAGE_ROW, AVERAGE_ROW)};
         return with<&material_texel::slope_variance,
             &material_texel::slope_covariance,
             &material_texel::coat_slope_variance,
@@ -460,7 +462,8 @@ static inline auto flakes_of(const material_texel& texel) -> graphics::shading::
             flakes.roughness.y,
             flakes.coarse);
     };
-    return {mean.coverage == 0.0F ? next : (retained > 0.0F) == (visible > 0.0F) ? together() : alone(), metal::max(largest, visible), fired_area + hot};
+    const bool both = (retained > 0.0F) == (visible > 0.0F) || mean.sheet_coverage + next.sheet_coverage > 0.0F;
+    return {mean.coverage == 0.0F ? next : both ? together() : alone(), metal::max(largest, visible), fired_area + hot};
 }
 
 #endif

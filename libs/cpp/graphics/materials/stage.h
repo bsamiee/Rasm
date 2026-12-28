@@ -345,6 +345,20 @@ struct Surface_sheet {
     float finish = 0.0F;
     float roughness = 0.0F;
     float ior = 1.0F;
+
+    auto mixed(const Surface_sheet& other, const float share) const -> Surface_sheet {
+        const Mixture visible = Mixture::of(share, {cover, other.cover});
+        return {
+            visible.mean(face, other.face),
+            visible.mean(back, other.back),
+            visible.mean(top, other.top),
+            visible.mean(bottom, other.bottom),
+            metal::mix(cover, other.cover, share),
+            visible.mean(finish, other.finish),
+            visible.mean(roughness, other.roughness),
+            visible.mean(ior, other.ior)
+        };
+    }
 };
 
 struct Surface_state {
@@ -394,11 +408,10 @@ struct Surface_state {
         return ::with<Member...>(*this, values...);
     }
 
-    [[gnu::always_inline]] auto supporting(const shading_surface_properties& face, const shading_surface_properties& back, const float top, const float thickness, const float cover) const -> Surface_state {
-        const auto color = [](const shading_surface_properties& side) {
-            return float4(metal::mix(side.base.rgb, side.conductor.rgb, side.conductor.a), side.conductor.a);
-        };
-        return with<&Surface_state::sheet>(Surface_sheet{color(face), color(back), top, top - thickness, metal::saturate(cover), face.roughness, back.roughness, face.ior});
+    [[gnu::always_inline]] auto supporting(const shading_surface_properties& face, const shading_surface_properties& back, const float top, const float thickness, const float cover) const
+        -> Surface_state {
+        const auto color = [](const shading_surface_properties& side) { return float4(metal::mix(side.base.rgb, side.conductor.rgb, side.conductor.a), side.conductor.a); };
+        return with<&Surface_state::sheet>(sheet.mixed({color(face), color(back), top, top - thickness, 1.0F, face.roughness, back.roughness, face.ior}, metal::saturate(cover)));
     }
 
     auto shape(float reach) const -> Surface_shape;
