@@ -309,7 +309,7 @@
             "width": 1.5,
             "synonyms": ["a night of frost", "black ice", "refrozen meltwater", "ice in a joint"],
             "source": "A clear night after a thaw: a film of ice where the face was wet and 5 mm where water gathered in joints and hollows. The depths are choices. It is ice as snow holds it, so later snow lies on it and a later thaw takes it. Hand the chain other hollows, as the level of a puddle, or a freezing of 1 to leave whatever is dry without ice",
-            "fields": { "hollows": { "stage": "material_curvature", "base": "unit" }, "age": { "stage": "field_value", "value": 0.0, "unit": "year" }, "up": { "stage": "field_value", "value": [0.0, 0.0, 1.0] }, "freezing": { "stage": "field_value", "value": 0.0, "least": 0.0, "most": 1.0 } },
+            "fields": { "hollows": { "stage": "material_curvature", "base": "unit" }, "age": { "stage": "field_value", "value": 0.0, "unit": "year" }, "up": { "stage": "field_value", "value": [0.0, 0.0, 1.0, 0.0] }, "freezing": { "stage": "field_value", "value": 0.0, "least": 0.0, "most": 1.0 } },
             "stages": [
                 {
                     "stage": "material_snow",
@@ -387,7 +387,7 @@
                 "today": { "stage": "field_value", "value": 1.0, "least": 0.0, "most": 30.0 },
                 "day": { "stage": "field_value", "value": 0.0, "least": 0.0, "most": 30.0 },
                 "depth": { "stage": "field_value", "value": 0.12, "unit": "meter", "least": 0.0, "most": 0.6 },
-                "up": { "stage": "field_value", "value": [0.0, 0.0, 1.0] },
+                "up": { "stage": "field_value", "value": [0.0, 0.0, 1.0, 0.0] },
                 "age": { "stage": "field_combination", "operation": "product", "first": { "stage": "field_combination", "operation": "difference", "first": "today", "second": "day", "share": 1.0 }, "other": 0.00273785, "share": 1.0 }
             },
             "stages": [{ "stage": "material_snow", "base": "fresh", "name": "snow", "fall": "depth", "age": "age", "up": "up" }]
@@ -469,7 +469,7 @@
             "fields": {
                 "today": { "stage": "field_value", "value": 1.0, "least": 0.0, "most": 30.0 },
                 "day": { "stage": "field_value", "value": 0.0, "least": 0.0, "most": 30.0 },
-                "up": { "stage": "field_value", "value": [0.0, 0.0, 1.0] },
+                "up": { "stage": "field_value", "value": [0.0, 0.0, 1.0, 0.0] },
                 "age": { "stage": "field_combination", "operation": "product", "first": { "stage": "field_combination", "operation": "difference", "first": "today", "second": "day", "share": 1.0 }, "other": 0.00273785, "share": 1.0 }
             },
             "stages": [
@@ -481,7 +481,7 @@
             "width": 3.0,
             "synonyms": ["snow, thaw and frost", "roof, step and yard in snow", "frozen footprints"],
             "source": "Snow falls on leaves in the morning, people cross it at noon, a mild afternoon wets it and it freezes at night. The next day is sunny, bares what faces the sun first and drips from the eave, and that water freezes in turn. The order, the depths and the hours are choices. Lay it on a roof, a step and a yard with one today, and give each its sun, its eave and its up",
-            "fields": { "today": { "stage": "field_value", "value": 2.4, "least": 0.0, "most": 3.0 }, "up": { "stage": "field_value", "value": [0.0, 0.0, 1.0] }, "sun": { "stage": "field_value", "value": 0.47, "least": -1.0, "most": 1.0 }, "eave": { "stage": "field_value", "value": 1.0, "unit": "meter" } },
+            "fields": { "today": { "stage": "field_value", "value": 2.4, "least": 0.0, "most": 3.0 }, "up": { "stage": "field_value", "value": [0.0, 0.0, 1.0, 0.0] }, "sun": { "stage": "field_value", "value": 0.47, "least": -1.0, "most": 1.0 }, "eave": { "stage": "field_value", "value": 1.0, "unit": "meter" } },
             "stages": [
                 { "stage": "material_litter", "base": "wet_leaves", "name": "leaves", "blown": 0.5 },
                 { "chain": "snowfall", "fields": { "today": "today", "day": { "stage": "field_value", "value": 0.0 }, "depth": { "stage": "field_value", "value": 0.06, "unit": "meter" }, "up": "up" } },
