@@ -76,7 +76,7 @@ internal static class SourceText {
                 }).Strict();
             ViewStyle mark = styles.Resolve(StyleRole.Mark);
             return (parts.Map(static part => part.Span), new StyleSheet(toHashMap(parts.Choose(static part => part.Shaded).Distinct()
-                .Map(role => (role, ViewStyle.Empty with { Face = mark.Face, States = mark.States })))));
+                .Map(role => (role, ViewStyle.Empty with { Face = mark.Face, TextPaint = mark.TextPaint, States = mark.States })))));
         }
     }
 }
