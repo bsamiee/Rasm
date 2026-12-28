@@ -138,7 +138,7 @@ internal static class MaterialFiles {
     private static IO<Unit> Repeat(StudioState state, OfferedFile offered)
         => offered.Format.Match(
             None: () => Library(state.Document, Physical(state.Document, offered.Finish, state.Name)),
-            Some: format => from file in Ask(state.Document, FileChoice.Save, $"Save {format.Name}", format.Extensions)
+            Some: format => from file in Ask(state.Document, FileChoice.Save, $"Save {format.Name}", format.Written)
                             from saved in (format, offered.Finish.Width == offered.Finish.Formed) switch {
                                 (MaterialExr, true) => Streamed(state.Document, offered.Finish, state.Bench.Delivery.Texels, file),
                                 _ => Tiled(state.Document, offered.Finish, state.Bench.Delivery.Texels, format, file),
@@ -175,7 +175,7 @@ internal static class MaterialFiles {
 
     private static IO<Unit> Baked(StudioState state, OfferedFile offered, RhinoObject found, ComponentIndex part)
         => from format in IO.lift(offered.Format.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFormat))))
-           from file in Ask(state.Document, FileChoice.Save, $"Save {format.Name}", format.Extensions)
+           from file in Ask(state.Document, FileChoice.Save, $"Save {format.Name}", format.Written)
            from maps in ObjectMaps.Read(state.Document, found, part, state.Bench.Delivery)
            from saved in MaterialBake.InBackground(format.Write(maps, file.To()))
            from told in Notice.Tell($"{Path.GetFileName(file.To())} holds the maps of this object, in its own texture space.")
