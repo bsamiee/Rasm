@@ -8,7 +8,6 @@ from expression import Option, Some
 import msgspec
 import numpy
 import OpenImageIO
-from rasm.rasters.frames import Homography
 
 from rasm.compositing.color.transforms import AXES, with_alpha
 from rasm.datablocks.rna.values import Value
@@ -18,6 +17,7 @@ from rasm.nodes.geometry.matrices import cell, composed, inverted, matrix, trans
 from rasm.nodes.graphs.topology import End
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
 from rasm.nodes.interfaces.ports import Socket
+from rasm.rasters.frames import Homography
 from rasm.records.fields import Identifier
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -72,6 +72,10 @@ class PixelGrid(msgspec.Struct, frozen=True, kw_only=True):
     def at(self, offset: Scalar | tuple[float, ...], scale: Scalar | tuple[float, ...]) -> Expr:
         """Builds Map UV coordinate `offset * scale + base`."""
         return vector("MULTIPLY_ADD", offset, scale, self.base)
+
+    def neighbor(self, image: Expr, step: tuple[int, int], /) -> Expr:
+        """Reads the pixel a whole number of steps away, the edge pixel standing in for those outside."""
+        return uv_mapped(image, self.at((*map(float, step), 0.0), self.inverse), interpolation="Nearest", extension=("Extend", "Extend"), socket_type=image.socket_type)
 
 
 class FrameSpace(msgspec.Struct, frozen=True, kw_only=True):

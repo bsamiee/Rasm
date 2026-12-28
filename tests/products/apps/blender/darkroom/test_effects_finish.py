@@ -18,6 +18,7 @@ from rasm.blender_host.plugin import Extension
 from rasm.compositing.effects.inputs import entered
 from rasm.compositing.effects.records import Stage
 from rasm.compositing.effects.registration import SceneEffects
+from rasm.compositing.operations.halftones import Dot
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import assigned
 from rasm.nodes.interfaces.menus import MenuItem
@@ -62,9 +63,8 @@ def test_pixelate_posterize_and_halftone_keep_means_levels_hues_and_tones(extens
     assert rounded_error > 0.01
     assert kept_error < 2e-3
 
-    halftone_mod = extension.module("effects.finish.halftone")
-    halftone, screen = halftone_mod.halftone, {"ruling": 25.4, "print_width": 8.0, "inks": "Mono"}
-    for dot in halftone_mod.Dot:
+    halftone, screen = extension.module("effects.finish.halftone").halftone, {"ruling": 25.4, "print_width": 8.0, "inks": "Mono"}
+    for dot in extension.vendored(Dot):
         entry = place_effect(camera_scene, halftone, values={**screen, "dot": extension.vendored(MenuItem).of(dot).name})
         for tone in (0.0, 0.25, 0.5, 0.75, 1.0):
             printed = sampler((entry,), numpy.full((64, 64, 4), (tone, tone, tone, 1.0), dtype=numpy.float32))[..., 0]

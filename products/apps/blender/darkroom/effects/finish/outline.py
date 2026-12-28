@@ -14,6 +14,7 @@ from rasm.compositing.effects.camera_inputs import FRAME_SCALE
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix
+from rasm.compositing.operations.contours import creases, depth_contours, identity_changes, tone_contours, world_scale
 from rasm.compositing.operations.coordinates import PixelGrid
 from rasm.compositing.operations.filters import blurred
 from rasm.compositing.operations.masks import centered_stroke, stroke_field
@@ -28,7 +29,6 @@ from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative, Unit
 from rasm.render.view_layers.passes import CryptomatteKind, DEPTH, PassRequest
 
-from ..operations.contours import creases, depth_contours, identity_changes, tone_contours, world_scale
 from ..operations.filters import antialiased
 from ..operations.masks import grayscale
 from ..operations.nodes import color_ramp, menu_switch, PanelToggle
