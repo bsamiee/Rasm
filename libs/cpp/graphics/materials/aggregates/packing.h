@@ -6,7 +6,8 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
-#include "graphics/materials/structure/relief.h"
+#include "graphics/materials/structure/roughness.h"
+#include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -268,7 +269,7 @@ struct Aggregate_sample {
 
     auto occupied_share() const -> Dual<2> { return mix(fines, 1.0F, share + vacancy); }
 
-    auto textured(const material_fracture_walls face) const -> Dual<2>;
+    auto textured(const material_roughness& face) const -> Dual<2>;
 };
 
 struct Particle_finish {
@@ -857,7 +858,7 @@ template <bool Pores, typename Finish>
         const float draw = unit_draws(site.depths.w, 1U).x;
         const Dual<2> needed = wash.hold + exposure.hold_spread * (2.0F * draw - 1.0F);
         const Dual<2> reserve = buried - needed;
-        const Dual<2> kept = reserve.variance > 0.0F ? exceeding(reserve, 0.0F) : metal::length_squared(reserve.slope) > 0.0F ? coverage(-reserve) : Dual<2>(float(reserve.value >= 0.0F));
+        const Dual<2> kept = reserve.variance > 0.0F ? positive_share(reserve) : metal::length_squared(reserve.slope) > 0.0F ? coverage(-reserve) : Dual<2>(float(reserve.value >= 0.0F));
         return Grip{kept, exposure.loosening > 0.0F ? immersed(1.0F - reserve / exposure.loosening) : Dual<2>()};
     };
     const auto graded = [&](const uint index, const Contacts& previous) __attribute__((always_inline)) {
@@ -1097,19 +1098,8 @@ template <bool Pores, typename Finish>
 
 // --- [MINERAL_COMPOSITION]
 
-static inline auto granular_field(const material_fracture_walls walls, const Surface_location at, const metal::float3x3 bend, const uint seed, const float3 origin = 0.0F) {
-    const Dual<2> blur = at.footprint(bend);
-    const Wander field = wander(at.point, walls.reach, walls.hurst, walls.ductility, blur.value, seed, origin);
-    return [=](const int lane) {
-        const Dual<3> relief = field.relief(lane);
-        const Dual<2> surface = along(relief, at) + blur.mapped(0.0F, field.blur_rate[lane]);
-        const float3 change = relief.slope * bend;
-        return with<&Dual<2>::curvature>(surface, surface.curvature + metal::float2x2(change.xy, change.yz)) * walls.amplitude;
-    };
-}
-
-inline auto Aggregate_sample::textured(const material_fracture_walls face) const -> Dual<2> {
-    return share.value > 0.0F && face.amplitude * face.reach > 0.0F ? granular_field(face, stock, metal::float3x3(0.0F), element, origin)(0) : Dual<2>();
+inline auto Aggregate_sample::textured(const material_roughness& face) const -> Dual<2> {
+    return share.value > 0.0F && face.active() ? face.fields(stock, element, 0.0F, origin)[0] * face.amplitude : Dual<2>();
 }
 
 [[gnu::always_inline]] static inline auto mixed(const material_particle_kind& first, const material_particle_kind& second, const float share) -> material_particle_kind {
@@ -1151,17 +1141,17 @@ inline auto material_aggregate::mineral(const uint element, const uint grade, co
 }
 
 [[gnu::always_inline]] inline auto material_aggregate::surface(const Aggregate_sample& found, const material_particle_kind& stone) const -> Particle_mineral {
-    constexpr material_fracture_walls pattern{.amplitude = 1.0F, .reach = 1.0F, .hurst = 0.7F, .ductility = 0.6F};
+    constexpr material_roughness pattern{.wavelength = 1.0F, .hurst = 0.7F, .ductility = 0.6F};
     constexpr float2 plates(0.6F, 1.4F);
     const uint4 words = pcg(uint4(found.element, 5U, 6U, 7U));
     const float4 draw = unit_draws(words);
     const float2 standard = normal_quantile(unit_draws(pcg(words)).xy);
     const auto figured = [&] {
         const float3 frequency = 1.0F / (stone.pitch * float3(metal::max(stone.stretch, 1.0F), 1.0F, 1.0F));
-        const auto field = granular_field(pattern, found.stock * frequency, metal::float3x3(0.0F), words.y, found.origin * frequency);
+        const auto field = pattern.fields(found.stock * frequency, words.y, 0.0F, found.origin * frequency);
         const float width = stone.veining * draw.y;
-        const Dual<2> vein = width > 0.0F ? band_coverage(field(0), width * max(0.5F + field(2), 0.0F)) : Dual<2>();
-        return max(saturate(2.0F * stone.clouding * draw.z + 2.0F * metal::sqrt(stone.clouding * (1.0F - stone.clouding)) * field(1)), vein);
+        const Dual<2> vein = width > 0.0F ? band_coverage(field[0], width * max(1.0F + field[2], 0.0F)) : Dual<2>();
+        return max(saturate(2.0F * stone.clouding * draw.z + metal::sqrt(stone.clouding * (1.0F - stone.clouding)) * field[1]), vein);
     };
     const Dual<2> share = stone.pitch > 0.0F ? figured() : Dual<2>();
     const auto drawn = with<&material_particle_kind::body>(stone, share.value > 0.0F ? mixed<Mixing::intimate>(stone.body, stone.figure, share.value) : stone.body);
