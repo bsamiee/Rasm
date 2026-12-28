@@ -304,7 +304,7 @@ template <typename Layer, typename Read>
             const float2 way = bilinear(headings, place * cells).xy;
             return shading::Motion{way, metal::length(way), 0.0F};
         };
-        return spans.walked(shading::sample_position(uint2(pixel)), uint(sort_walk_taps), ordered, heading);
+        return spans.walked(shading::sample_position(uint2(pixel)), ordered, heading);
     };
     const bool moves = mask.amount != 0.0F && metal::all(pixel >= 0 && pixel < int2(picture));
     const float2 way = !moves ? float2(0.0F) : record.headings.width > 0U ? walked() : lined();

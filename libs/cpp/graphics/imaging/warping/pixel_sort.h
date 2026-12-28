@@ -259,7 +259,7 @@ struct Spans {
     }
 
     template <typename Order, typename Heading>
-    [[gnu::always_inline]] auto walked(const float2 center, const uint taps, const Order ordered, const Heading heading) const -> float2 {
+    [[gnu::always_inline]] auto walked(const float2 center, const Order ordered, const Heading heading) const -> float2 {
         struct Walk {
             float2 at;
             float2 way;
@@ -268,7 +268,7 @@ struct Spans {
         };
 
         constexpr uint middle = uint(sort_walk_taps) / 2U;
-        const float side = 0.5F * float(metal::clamp(taps, 2U, uint(sort_walk_taps)));
+        constexpr float side = float(middle);
         const float reach = record.length > 0U ? 0.5F * float(record.length) : side;
         const float stride = metal::max(reach / side, 1.0F);
         const Steps<middle - 1U> steps(metal::min(reach / stride, side - 1.0F));
