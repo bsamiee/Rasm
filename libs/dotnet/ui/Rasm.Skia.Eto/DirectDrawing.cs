@@ -56,7 +56,7 @@ internal sealed class DirectDrawing : IDisposable {
             return draw(canvas).Bind(_ => IO.lift(() => {
                 SKImageInfo format = RasterSurface.Format(data, new Size(area.Width, area.Height));
                 int row = data.Flipped ? target.Height - area.Bottom : area.Top;
-                nint first = data.Data + row * data.ScanWidth + area.Left * format.BytesPerPixel;
+                nint first = data.Data + (nint)row * data.ScanWidth + (nint)area.Left * format.BytesPerPixel;
                 return Fault.Unless(held.ReadPixels(format, first, data.ScanWidth, 0, 0), SkiaReason.Unreadable, area).Map(static _ => false);
             })).Bracket().RunSafe();
         });
