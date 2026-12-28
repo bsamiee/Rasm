@@ -100,7 +100,8 @@ typedef enum __attribute__((enum_extensibility(closed))) material_edit_kind : ui
 } material_edit_kind;
 
 typedef struct material_edit {
-    const char* place MEANING("As formed[1].kiln.heat, fields.heat.value or chains.storms.stages[0]. The name of a stage, or else of a field, opens one too, as wall.kiln.heat, wherever the stage "
+    const char* place MEANING("As formed[1].kiln.heat, fields.heat.value, chains.storms.stages[0] or given.material_place[0]. The name of a stage, or else of a field, opens one too, as "
+                              "wall.kiln.heat, wherever the stage "
                               "lies. One past the end of "
                               "a list appends, and [] writes that place, as formed[]. Names and [] are read against the design as the edits before left it");
     const void* _Nullable value;

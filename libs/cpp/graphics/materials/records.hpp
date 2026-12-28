@@ -152,6 +152,8 @@ struct Decoder {
     auto step(Step& held, const glz::generic& value, const std::string& place) const -> std::expected<void, Refusal>;
 
     auto steps(std::vector<Step>& held, const glz::generic& value, const std::string& place) const -> std::expected<void, Refusal>;
+
+    auto rows(std::vector<Step>& held, const std::string& record, const glz::generic& value, const std::string& place) const -> std::expected<void, Refusal>;
 };
 
 struct Importer {
