@@ -34,6 +34,13 @@ typedef struct ROLE(substance, 0.1F) material_translucent {
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/light/optics.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/properties.h"
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto material_pearl::operator()(const Surface_state held) const -> Surface_state {

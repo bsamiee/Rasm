@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/shading/primitives.h"
 #include "hash.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

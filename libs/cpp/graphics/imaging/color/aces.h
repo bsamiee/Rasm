@@ -5,6 +5,9 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
+
+#include "graphics/shading/numerics/iteration.h"
+
 constexpr constant float aces_hue_turn = 360.0F;
 constexpr constant float aces_reference_luminance = 100.0F;
 constexpr constant float aces_cone_exponent = 0.42F;

@@ -38,6 +38,11 @@ typedef struct ROLE(finish, 0.05F) material_calendering {
 
 #include "graphics/materials/structure/strands.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/surfaces/diffuse.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
 #include "optics.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

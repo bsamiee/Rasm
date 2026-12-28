@@ -1,8 +1,12 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/geometry.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/textures.h"
 #include "lighting.h"
 
 namespace {

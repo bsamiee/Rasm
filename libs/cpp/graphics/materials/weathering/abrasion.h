@@ -40,6 +40,13 @@ static_assert(sizeof(material_abrasive) == 36U && alignof(material_abrasive) == 
 #include "graphics/materials/structure/relief.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/filtered.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
 
 struct Tool_contact {
     Dual<2> hardness MEANING("Mohs over 10 of the matter under the tool, 0 taken as marble");

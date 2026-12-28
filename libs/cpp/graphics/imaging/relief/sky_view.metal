@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "domain.h"
 #include "graphics/shading/kernel.h"
 #include "sky_view.h"
 

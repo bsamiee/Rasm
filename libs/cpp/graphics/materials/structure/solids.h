@@ -10,8 +10,17 @@
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/light/optics.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/diffuse.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
+#include "relief.h"
 #include "strands.h"
 #endif
 

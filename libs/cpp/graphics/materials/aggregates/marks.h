@@ -9,7 +9,11 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/gathering.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/surfaces/location.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

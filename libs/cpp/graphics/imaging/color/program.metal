@@ -7,6 +7,7 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 #include "keying.h"
 #include "luts.h"

@@ -8,6 +8,9 @@
 enum { metal_spectral_bands = 8, metal_spectral_visible_wavelengths = 16, metal_spectral_most_wavelengths = 256, metal_spectral_most_bundles = 256, metal_film_most_layers = 64 };
 
 #ifdef __METAL_VERSION__
+
+#include "graphics/shading/numerics/iteration.h"
+
 #define SPECTRUM \
     auto operator()(const Wavelengths at) const->float4; \
     auto operator()(const Wavelengths at) const constant->float4 { \

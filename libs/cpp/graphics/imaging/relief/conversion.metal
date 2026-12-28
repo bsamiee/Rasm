@@ -1,7 +1,11 @@
 #include <metal_stdlib>
 
 #include "conversion.h"
+#include "domain.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/textures.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

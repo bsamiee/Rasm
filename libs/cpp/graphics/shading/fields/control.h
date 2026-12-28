@@ -25,6 +25,10 @@ typedef struct field_control {
     uint32_t rows MEANING("Place in the record of the list the control lies in, counted from 1, 0 for the record itself");
     uint32_t row;
 #ifdef __METAL_VERSION__
+
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+
     template <typename Knots>
     auto operator()(Field_sample followed, Knots knots, float moved = 0.0F) const -> float4;
     auto store(float4 answer, thread uchar* record) const -> void;

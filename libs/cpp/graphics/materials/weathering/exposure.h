@@ -18,6 +18,8 @@ typedef struct ROLE(wear, 0.3F) material_weathering {
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/shading/surfaces/properties.h"
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto material_weathering::operator()(const Surface_state substrate) const -> Surface_state {

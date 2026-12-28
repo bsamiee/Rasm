@@ -16,6 +16,8 @@ static_assert(sizeof(Relief_sky_view) == 12U && alignof(Relief_sky_view) == 4U);
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/shading/numerics/iteration.h"
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Horizon>

@@ -1,3 +1,4 @@
+#include "graphics/shading/textures.h"
 #include "pyramids.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

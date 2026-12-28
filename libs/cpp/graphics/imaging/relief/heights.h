@@ -14,6 +14,8 @@ static_assert(sizeof(Relief_curvature) == 4U && alignof(Relief_curvature) == 4U)
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/shading/numerics/dual.h"
+
 struct Principal_curvature {
     float2 convexity;
     float2 axis;

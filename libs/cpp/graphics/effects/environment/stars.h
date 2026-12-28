@@ -5,6 +5,7 @@
 #include "graphics/shading/stars.h"
 #ifdef __METAL_VERSION__
 #include "graphics/effects/particles/populations.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #endif
 

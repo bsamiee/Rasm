@@ -5,6 +5,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/surfaces/location.h"
 #include "sample.h"
 #include "site.h"
 #endif
@@ -12,7 +13,8 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct field_pressing {
-    packed_float2 pitch PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Distance from seam to seam across the ribs and along them, in the unit of the place. A second distance of 0 runs the ribs on without end")
+    packed_float2 pitch PARAMETER(
+        parameter_unit_drawing, 0.0F, INFINITY, "Distance from seam to seam across the ribs and along them, in the unit of the place. A second distance of 0 runs the ribs on without end")
         SUBJECT(pattern);
     packed_float2 origin PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Place where two seams cross") SUBJECT(pattern);
     float turn PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction across the ribs") SUBJECT(pattern);
@@ -70,7 +72,9 @@ inline auto field_pressing::section(const Dual<2> across, const float distance) 
         const float3 lens = 4.0F * crown * (inset < rounding ? rounded(rounding, inset) : inset > ridge ? rounded(ridge, widest - inset) : flank(inset));
         const float rise = inset / shoulder_width;
         const float3 fallen =
-            inset < shoulder_width ? standing * float3(rise * rise * (3.0F - 2.0F * rise) - 1.0F, 6.0F * rise * (1.0F - rise) / shoulder_width, 6.0F * (1.0F - 2.0F * rise) / (shoulder_width * shoulder_width)) : float3(0.0F);
+            inset < shoulder_width
+                ? standing * float3(rise * rise * (3.0F - 2.0F * rise) - 1.0F, 6.0F * rise * (1.0F - rise) / shoulder_width, 6.0F * (1.0F - 2.0F * rise) / (shoulder_width * shoulder_width))
+                : float3(0.0F);
         const float3 made = lens + fallen + float3(1.0F - crown, 0.0F, 0.0F);
         const float leaning = side * made.y;
         return {float3(made.x, made.x * made.x, made.z), float3(leaning, leaning * leaning, leaning * made.x)};
@@ -87,7 +91,8 @@ inline auto field_pressing::section(const Dual<2> across, const float distance) 
             const float span = metal::min(end, bounds[index + 1U]) - from;
             const float middle = from + 0.5F * span;
             const auto sampled = [&] {
-                return (pressed(middle - nodes.x * span) + pressed(middle + nodes.x * span)) * (weights.x * span) + (pressed(middle - nodes.y * span) + pressed(middle + nodes.y * span)) * (weights.y * span);
+                return (pressed(middle - nodes.x * span) + pressed(middle + nodes.x * span)) * (weights.x * span)
+                       + (pressed(middle - nodes.y * span) + pressed(middle + nodes.y * span)) * (weights.y * span);
             };
             return span > 0.0F ? held + sampled() : held;
         });
@@ -106,11 +111,7 @@ inline auto field_pressing::section(const Dual<2> across, const float distance) 
         const Pressed_moments whole = cells > 1.0F ? averaged(0.0F, 1.0F) : Pressed_moments{};
         const Pressed_moments trailing = cells > 0.0F ? averaged(0.0F, reached - cells) : Pressed_moments{};
         const float share = 1.0F / span;
-        return Pressed_section{
-            (leading + whole * (cells - 1.0F) + trailing) * share,
-            (leading + whole * (odd - 1.0F) + trailing * (1.0F - 2.0F * odd)) * (sense * share),
-            place.slope
-        };
+        return Pressed_section{(leading + whole * (cells - 1.0F) + trailing) * share, (leading + whole * (odd - 1.0F) + trailing * (1.0F - 2.0F * odd)) * (sense * share), place.slope};
     };
     const auto touched = [&] {
         const Pressed_moments found = pressed(from);
@@ -140,8 +141,9 @@ inline auto field_pressing::operator()(const Dual<2> across, const Dual<2> along
         const float twist = joint * x.level.slope.x * y.level.slope.x + woven * x.alternating.slope.x * y.alternating.slope.x;
         const float2 energy = float2(x.level.slope.y, y.level.slope.y) * (each_way * each_way + 2.0F * each_way * joint * height.yx + power * square.yx)
                               + float2(x.alternating.slope.y, y.alternating.slope.y) * (2.0F * each_way * woven * turned.yx + crossed * turned_square.yx);
-        const float shared = each_way * (each_way * x.level.slope.x * y.level.slope.x + joint * (x.level.slope.z * y.level.slope.x + x.level.slope.x * y.level.slope.z)
-                                            + woven * (x.alternating.slope.z * y.alternating.slope.x + x.alternating.slope.x * y.alternating.slope.z))
+        const float shared = each_way
+                                 * (each_way * x.level.slope.x * y.level.slope.x + joint * (x.level.slope.z * y.level.slope.x + x.level.slope.x * y.level.slope.z)
+                                     + woven * (x.alternating.slope.z * y.alternating.slope.x + x.alternating.slope.x * y.alternating.slope.z))
                              + power * x.level.slope.z * y.level.slope.z + crossed * x.alternating.slope.z * y.alternating.slope.z;
         const float mean_square = base * base + each_way * each_way * (square.x + square.y + 2.0F * height.x * height.y) + power * square.x * square.y + crossed * turned_square.x * turned_square.y
                                   + 2.0F * base * (each_way * (height.x + height.y) + joint * height.x * height.y + woven * turned.x * turned.y)

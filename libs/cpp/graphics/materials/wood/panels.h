@@ -6,6 +6,7 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "log.h"
+#include "sawing.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -42,6 +43,15 @@ typedef struct ROLE(substance, 0.5F) material_plywood {
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/structure/layering.h"
+#include "graphics/shading/color/pigment.h"
+#include "graphics/shading/fields/guides.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/distributions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -1,3 +1,4 @@
+#include "graphics/shading/kernel.h"
 #include "neighbors.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

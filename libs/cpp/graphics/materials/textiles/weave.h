@@ -21,6 +21,17 @@ typedef struct material_draft {
     uint32_t ends PARAMETER(parameter_unit_one, 1, material_draft_crossings, "Warp yarns in the repeat");
     uint32_t picks PARAMETER(parameter_unit_one, 1, material_draft_crossings, "Weft yarns in the repeat, constrained by the capacity of the crossing grid");
 #ifdef __METAL_VERSION__
+
+#include "graphics/materials/structure/strands.h"
+#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/distributions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/properties.h"
+
     auto repeat() const -> uint2 {
         const uint width = metal::clamp(ends, 1U, uint(material_draft_crossings));
         return uint2(width, metal::clamp(picks, 1U, uint(material_draft_crossings) / width));

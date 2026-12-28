@@ -79,7 +79,17 @@ typedef struct ROLE(substance, 0.1F) material_paper {
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/structure/relief.h"
+#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/diffuse.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
 #include "optics.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

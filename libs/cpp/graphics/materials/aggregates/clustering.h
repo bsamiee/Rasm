@@ -7,6 +7,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/gradient_noise.h"
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #endif

@@ -1,5 +1,6 @@
 #include "engraving.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

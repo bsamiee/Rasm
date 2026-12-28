@@ -1,4 +1,6 @@
 #include "gradients.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/simulation/domain.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

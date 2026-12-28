@@ -22,6 +22,10 @@ typedef struct ROLE(substance, 1.0F) material_snow {
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/materials/aggregates/packing.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/surfaces/properties.h"
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto material_snow::operator()(const Surface_state substrate) const -> Surface_state {

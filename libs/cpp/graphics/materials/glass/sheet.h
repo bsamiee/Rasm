@@ -11,6 +11,15 @@
 #include "graphics/materials/structure/relief.h"
 #include "graphics/materials/structure/strands.h"
 #include "graphics/shading/fields/cellular.h"
+#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/fields/guides.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

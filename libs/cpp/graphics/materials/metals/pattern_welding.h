@@ -24,6 +24,9 @@ typedef struct ROLE(substance, 0.08F) material_pattern_welded_steel {
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/surfaces/properties.h"
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto material_pattern_weld::operator()(const Surface_state substrate) const -> Surface_state {

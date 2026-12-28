@@ -2,6 +2,7 @@
 
 #include "graphics/shading/parameter.h"
 #ifdef __METAL_VERSION__
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/simulation/domain.h"
 #endif
 

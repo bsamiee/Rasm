@@ -10,6 +10,10 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/metals/treated.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/random/distributions.h"
+#include "graphics/shading/surfaces/location.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

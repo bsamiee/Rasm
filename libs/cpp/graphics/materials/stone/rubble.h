@@ -6,6 +6,9 @@
 #include "graphics/materials/stage.h"
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/constituents.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/distributions.h"
+#include "graphics/shading/random/hash.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

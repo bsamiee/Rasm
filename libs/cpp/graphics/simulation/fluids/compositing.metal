@@ -1,7 +1,13 @@
 #include "compositing.h"
 #include "fire.h"
+#include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/light/media.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/simulation/domain.h"
 #include "graphics/simulation/particles/system.h"
 
 namespace {

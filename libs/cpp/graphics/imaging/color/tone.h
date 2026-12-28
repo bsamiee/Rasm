@@ -5,6 +5,8 @@
 #include "transfers.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "luts.h"
 #endif
 

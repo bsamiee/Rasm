@@ -32,6 +32,12 @@ typedef struct ROLE(substance, 0.5F) material_terrazzo {
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto material_terrazzo::operator()(const Surface_state substrate) const -> Surface_state {

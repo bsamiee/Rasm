@@ -5,6 +5,7 @@
 #include "textures.h"
 #ifdef __METAL_VERSION__
 #include "geometry.h"
+#include "graphics/shading/numerics/iteration.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

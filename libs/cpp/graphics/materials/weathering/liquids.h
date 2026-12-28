@@ -51,6 +51,11 @@ typedef struct ROLE(wear, 1.0F) material_liquid {
 #include "fronts.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/surfaces/properties.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

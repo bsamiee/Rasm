@@ -52,6 +52,13 @@ typedef struct ROLE(substance, 0.1F) material_pile {
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/random/distributions.h"
+#include "graphics/shading/random/hash.h"
+
 struct Pile_canopy {
     Cloth_sample cloth;
     Dual<2> height;

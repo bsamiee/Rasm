@@ -10,6 +10,9 @@ enum { field_rows_limit = 1U << 16U };
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
+
+#include "graphics/shading/numerics/iteration.h"
+
 #define ROWS_OF(record) const device record*
 #else
 #define ROWS_OF(record) const record* _Nullable

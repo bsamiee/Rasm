@@ -1,6 +1,8 @@
 #include <metal_stdlib>
 
+#include "domain.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/primitives.h"
 #include "heights.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

@@ -1,4 +1,10 @@
 #include "flow.h"
+#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/simulation/domain.h"
 
 namespace {
 

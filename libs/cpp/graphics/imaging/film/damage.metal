@@ -1,7 +1,13 @@
 #include <metal_stdlib>
 
 #include "damage.h"
+#include "emulsions.h"
+#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/random/hash.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

@@ -5,10 +5,12 @@
 #include "graphics/materials/layouts/joints.h"
 #include "graphics/materials/layouts/units.h"
 #include "graphics/materials/stage.h"
+#include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/materials/structure/strands.h"
 #include "graphics/materials/wood/finishing.h"
 #include "graphics/materials/wood/log.h"
+#include "graphics/materials/wood/sawing.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -138,6 +140,18 @@ typedef struct ROLE(substance, 1.5F) material_concrete {
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/aggregates/matrix.h"
+#include "graphics/materials/structure/relief.h"
+#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/fields/guides.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/distributions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
 
 struct Lift {
     Dual<2> below;

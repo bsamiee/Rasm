@@ -1,7 +1,10 @@
 #include "graphics/shading/instantiation.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/fourier.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reduction.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/simulation/domain.h"
 #include "poisson.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

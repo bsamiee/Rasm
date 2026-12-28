@@ -1,7 +1,10 @@
 #include <metal_stdlib>
 
 #include "glitch.h"
+#include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/textures.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

@@ -18,6 +18,9 @@ static_assert(sizeof(material_mounting) == 16U);
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/composition.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/surfaces/diffuse.h"
+#include "graphics/shading/surfaces/properties.h"
 #include "optics.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

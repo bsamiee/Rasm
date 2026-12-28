@@ -5,9 +5,11 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/gathering.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
 #include "sections.h"
 #endif
 

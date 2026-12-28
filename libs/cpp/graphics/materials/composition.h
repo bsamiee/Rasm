@@ -25,6 +25,9 @@ static_assert(sizeof(material_mixture) == 16U && sizeof(material_layer) == 16U);
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/surfaces/properties.h"
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::always_inline]] static inline auto blended(const Surface_state first, const Surface_state second, const Dual<2> share, const float carried = 0.0F) -> Surface_state {

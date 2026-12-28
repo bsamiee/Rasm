@@ -39,6 +39,14 @@ typedef struct ROLE(finish, 0.3F) material_gilding {
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/shading/fields/guides.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/distributions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto material_metal_leaf::operator()(const Surface_state held) const -> Surface_state {

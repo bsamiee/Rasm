@@ -2,6 +2,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/pigment.h"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/surfaces/diffuse.h"
 #include "graphics/shading/surfaces/properties.h"
 

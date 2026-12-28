@@ -1,4 +1,6 @@
 #include "combustion.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/simulation/domain.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

@@ -3,7 +3,10 @@
 #include "coverage.h"
 #include "drawings.h"
 #include "graphics/shading/color/blending.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/primitives.h"
 #include "paints.h"
 #include "paths.h"
 #include "tiles.h"
@@ -18,7 +21,9 @@ struct Vector_quad_vertex_out {
 
 namespace {
 
-[[gnu::noinline]] auto paint_over(const Blending_mode_code mode, const float4 backdrop, const float4 source) -> float4 { return composite(signal_blending(mode), pixel_alpha_composition_mode_code_src_over, backdrop, packed_layer(source), 1.0F); }
+[[gnu::noinline]] auto paint_over(const Blending_mode_code mode, const float4 backdrop, const float4 source) -> float4 {
+    return composite(signal_blending(mode), pixel_alpha_composition_mode_code_src_over, backdrop, packed_layer(source), 1.0F);
+}
 
 struct Mask_product {
     float opacity;

@@ -7,6 +7,7 @@
 #include "filtered.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
