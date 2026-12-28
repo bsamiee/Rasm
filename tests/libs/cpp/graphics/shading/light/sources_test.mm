@@ -24,7 +24,7 @@ using Catch::Matchers::WithinRel;
 
 struct Rig {
     std::array<metal_light, 2> lamps;
-    lamp_emitter sodium;
+    lamp_source sodium;
 };
 
 struct Half_plane {
@@ -49,7 +49,7 @@ auto lit(float daylight, float sodium) -> Rig {
     };
     lamp_emitter emitter{.spectrum = lamp_spectrum_sampled, .temperature = 0, .sampled = {.shortest = 0.582F, .interval = 0.001F, .values = {}}};
     emitter.sampled.values[7] = 1;
-    return {.lamps = {lamp(daylight, 0), lamp(sodium, 1)}, .sodium = emitter};
+    return {.lamps = {lamp(daylight, 0), lamp(sodium, 1)}, .sodium = {.emitter = emitter, .rendering = shading_lamp_rendering(emitter)}};
 }
 
 auto placed(Half_plane passing, float distance) -> light_mask {

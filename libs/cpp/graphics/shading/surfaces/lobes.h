@@ -295,7 +295,7 @@ struct Microfacets {
 
     auto widened(const float added) const -> Microfacets { return {(variance + float3(added, added, 0.0F)) / metal::max(mean_variance() + added, 1.0F)}; }
 
-    auto scaled(const float factor) const -> Microfacets { return Microfacets{variance * factor}.widened(smoothest_variance); }
+    auto scaled(const float factor, const float added = 0.0F) const -> Microfacets { return Microfacets{variance * factor}.widened(smoothest_variance + added); }
 
     static auto leaned(const float cosine, const float roughness) -> float {
         const float away = 1.0F - cosine;
@@ -401,6 +401,7 @@ struct Cosine_response {
     enum : uint { fewest = 1U };
 
     float3 color = float3(1.0F);
+    float4 metamerism = float4(0.0F);
     Steady flashing = {};
 
     auto operator()(const Incidence at) const -> float3 { return at.density * color; }
@@ -411,6 +412,7 @@ struct Light_response {
     enum : uint { fewest = Fewest };
 
     float3 color;
+    float4 metamerism;
     Flash flashing;
     Value value;
 
@@ -420,8 +422,8 @@ struct Light_response {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <uint Fewest, typename Flash, typename Value>
-static inline auto responding(const float3 color, const Flash flashing, const Value value) -> Light_response<Fewest, Flash, Value> {
-    return {color, flashing, value};
+static inline auto responding(const float3 color, const float4 metamerism, const Flash flashing, const Value value) -> Light_response<Fewest, Flash, Value> {
+    return {color, metamerism, flashing, value};
 }
 
 // --- [FRESNEL_WEIGHTS]
@@ -479,7 +481,7 @@ struct Hazy_facets {
 
     auto drawn(const float draw) const -> Microfacets { return draw < share() ? broad : core; }
 
-    auto scaled(const float factor) const -> Hazy_facets { return {core.scaled(factor), broad.scaled(factor), float3(share())}; }
+    auto scaled(const float factor, const float added = 0.0F) const -> Hazy_facets { return {core.scaled(factor, added), broad.scaled(factor, added), float3(share())}; }
 
     auto alpha() const -> float {
         return mean([](const Microfacets lobe) { return lobe.alpha(); });

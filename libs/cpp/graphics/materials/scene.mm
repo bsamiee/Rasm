@@ -82,8 +82,10 @@ namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr auto wanted_rows = (material_stored_rows(material_property_pores) - 1U)
-                             | material_stored_rows(material_property_glint_density, material_property_coarse_glint_density, material_property_slope_covariance, material_property_sky);
+constexpr auto wanted_rows =
+    (material_stored_rows(material_property_pores) - 1U)
+    | material_stored_rows(
+        material_property_glint_density, material_property_coarse_glint_density, material_property_slope_covariance, material_property_sky, material_property_piece_depth, material_property_wall);
 constexpr auto coat_row = material_row(material_property_coat_height);
 constexpr auto usual_texels = 1024U;
 constexpr auto most_usual_cells = 1024U;
@@ -130,6 +132,7 @@ struct Lighting {
     std::vector<light_mask> stated_masks;
     std::vector<light_mask> masks;
     std::vector<lamp_emitter> emitters;
+    std::vector<lamp_source> sources;
     std::vector<Leveled_texture> textures;
     std::vector<id<MTLAllocation>> reached;
     Surrounding_maps maps;
@@ -1257,6 +1260,9 @@ auto make_lighting(const Library& library, const material_light_rig& wanted, std
             .stated_masks = masks | std::ranges::to<std::vector>(),
             .masks = masks | std::ranges::to<std::vector>(),
             .emitters = viewed(rig.emitters, rig.emitter_count) | std::ranges::to<std::vector>(),
+            .sources = viewed(rig.emitters, rig.emitter_count) | std::views::transform([](const lamp_emitter& emitter) static {
+                return lamp_source{.emitter = emitter, .rendering = shading_lamp_rendering(emitter)};
+            }) | std::ranges::to<std::vector>(),
             .textures = {},
             .reached = {maps.radiance, maps.filtered},
             .maps = maps,
@@ -1405,7 +1411,7 @@ auto lamps_of(const Lighting& lighting, const material_bounds& bounds, id<MTLDev
         };
         const auto lamps = lighting.lights.empty() ? std::vector<metal_light>(1U) : lighting.lights | std::views::transform(lit) | std::ranges::to<std::vector>();
         auto records = std::as_bytes(std::span{lamps}) | std::ranges::to<std::vector>();
-        records.append_range(std::as_bytes(std::span{lighting.emitters}));
+        records.append_range(std::as_bytes(std::span{lighting.sources}));
         return Lamps{.records = std::move(records), .masks = table};
     });
 }
