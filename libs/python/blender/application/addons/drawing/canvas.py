@@ -8,7 +8,7 @@ from typing import Final, Literal, Self
 
 import blf
 import bpy
-from expression import NOTHING, Option, Some
+from expression import NOTHING, Option
 import gpu
 import mathutils
 import msgspec
@@ -91,7 +91,7 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     extent: Rect
     space: bpy.types.Space
     region: bpy.types.Region
-    clipping: Option[bpy.types.RegionView3D] = NOTHING
+    clipping: bpy.types.RegionView3D | None = None
     pointer: Option[tuple[int, int]] = NOTHING
 
     @classmethod
@@ -117,9 +117,9 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         left, bottom, right, top = reduce(inset, siblings, (region.x, region.y, region.x + region.width - 1, region.y + region.height - 1))
         match draw_type, area.spaces.active, region.data:
             case "PRE_VIEW" | "POST_VIEW", bpy.types.SpaceView3D(shading=bpy.types.View3DShading(type="WIREFRAME" | "SOLID")) as space, bpy.types.RegionView3D(use_clip_planes=True) as view:
-                clipping: Option[bpy.types.RegionView3D] = Some(view)
+                clipping: bpy.types.RegionView3D | None = view
             case _, bpy.types.Space() as space, _:
-                clipping = NOTHING
+                clipping = None
             case _:
                 raise TypeError(area)
         extent = Rect(float(left - region.x), float(bottom - region.y), float(max(0, right - left + 1)), float(max(0, top - bottom + 1)))
@@ -171,14 +171,14 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         if (held := on_gpu(geometry)) is None:
             return
         vertices, count = held
-        program, quad = geometry_program(geometry.primitive, clipped=self.clipping.is_some())
+        program, quad = geometry_program(geometry.primitive, clipped=self.clipping is not None)
         with nullcontext() if within is None else mapped(within), blended(geometry.blend):
             program.storage_block("vertices", vertices)
             program.uniform_float("ink", CLEAR if color is None else color)
             program.uniform_bool("oneInk", (color is not None,))
             program.uniform_float("viewportSize", gpu.state.viewport_get()[2:])
             program.uniform_float("thickness", self.metrics.line(geometry.width if width is None else width))
-            planes = self.clipping.map(_local_planes).to_optional()
+            planes = None if self.clipping is None else _local_planes(self.clipping)
             if planes is not None:
                 program.uniform_block("clipping", planes)
             quad.draw_instanced(program, instance_count=count)
