@@ -46,8 +46,7 @@ public closed partial record StateShape {
 
         internal Cases(ITypeShape root, Seq<(string Name, string Identifier, ITypeShape Shape)> cases,
             Option<(Func<int, object, Option<object>> Marshal, Func<object, Option<(int Index, object Payload)>> Unmarshal)> marshaling = default) {
-            _types = cases.Map(static held => held.Identifier).Distinct().Count == cases.Count
-                ? cases : cases.Map(static held => (held.Name, held.Shape.Type.FullName ?? held.Identifier, held.Shape)).Strict();
+            _types = cases;
             _typed = new(() => _types.Map(static held => Of(held.Shape)).Strict());
             _members = new(() => ClosedRecord.Members(root.Type));
             _variants = new(() => (_types.Map((held, index) => (held.Name, held.Identifier, Shape: Typed[index]))
@@ -214,7 +213,7 @@ public closed partial record StateShape {
 
         private static Cases Cased(ITypeShape shape, Seq<Type> below)
             => new(shape, below.Filter(held => ClosedRecord.Offers(shape.Type, held)).Map(held => Related(shape, held))
-                .Map(static held => (Titled([held.AttributeProvider], held.Type.Name), held.Type.Name, held)).Strict()) { Source = shape };
+                .Map(held => (Titled([held.AttributeProvider], held.Type.Name), ClosedRecord.Identifier(shape.Type, held.Type), held)).Strict()) { Source = shape };
     }
 
     private sealed record Optioning(ITypeShape Shape, ITypeShape Inner) : IShapeReader<StateShape> {

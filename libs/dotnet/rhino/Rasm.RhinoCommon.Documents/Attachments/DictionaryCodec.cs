@@ -1,10 +1,10 @@
 using System.Drawing;
 using System.Globalization;
-using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
+using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -224,22 +224,11 @@ public static class DictionaryCodec {
 
     // --- [JSON]
 
-    public static JsonSerializerOptions Options { get; } = new(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver { Modifiers = { Cased } })) {
+    public static JsonSerializerOptions Options { get; } = new JsonSerializerOptions(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver())) {
         Converters = { new ColorJson(), new UnicolourJson(), new LengthUnitJson(), new GeoCoordinateJson() },
-    };
+    }.WithCases();
 
     public static JsonTypeInfo<T> Info<T>() => (JsonTypeInfo<T>)Options.GetTypeInfo(typeof(T));
-
-    private static void Cased(JsonTypeInfo info) {
-        Seq<Type> cases = info is { Kind: JsonTypeInfoKind.Object, Type: { IsAbstract: true, IsValueType: false }, PolymorphismOptions: null }
-            ? toSeq(info.Type.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic))
-                .Filter(nested => nested is { IsClass: true, IsSealed: true } && nested.GetGenericArguments().Length == info.Type.GenericTypeArguments.Length)
-                .Map(nested => nested.IsGenericTypeDefinition ? nested.MakeGenericType(info.Type.GenericTypeArguments) : nested)
-                .Filter(nested => nested.IsAssignableTo(info.Type))
-                .Strict()
-            : [];
-        _ = cases.Iter(nested => (info.PolymorphismOptions ??= new JsonPolymorphismOptions()).DerivedTypes.Add(new JsonDerivedType(nested, nested.Name)));
-    }
 
     public static Fin<T> Decoded<T>(string name, Func<T?> read)
         => Try.lift(read).Run()
