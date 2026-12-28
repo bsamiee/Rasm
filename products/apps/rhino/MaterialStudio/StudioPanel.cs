@@ -96,7 +96,7 @@ internal static class StudioPanel {
         Collapsed = None,
         WhileHeld = Some(Fraction.MinValue),
         Panes = [MaterialBar.Overlay],
-        Commands = [MaterialBar.Apply, MaterialBar.ApplyTo, MaterialBar.Material, MaterialBar.Original, Comparison.Flick],
+        Commands = [MaterialBar.Apply, MaterialBar.ApplyTo, MaterialBar.Material, StateEditor.States, MaterialBar.Original, Comparison.Flick],
         Hide = Some<Shortcut>(new Shortcut.Pressed('/')),
         Search = Some<Shortcut>(new Shortcut.Pressed('f')),
         SearchArrangement = Some<Arrangement>(MaterialGallery.Tiles),

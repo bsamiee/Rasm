@@ -1,3 +1,5 @@
+using MaterialStudio.Library;
+using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Materials;
 using Rasm.Materials.Designs;
@@ -7,13 +9,16 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Materials;
 using Rasm.RhinoCommon.Panels;
 using Rasm.RhinoCommon.Render.Content;
+using Rasm.RhinoCommon.Render.Materials;
+using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Controls.Images;
 
 namespace MaterialStudio.Editing;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class StateEditor {
-    private const string Built = "As built";
+    internal const string Built = "As built";
 
     // --- [LIBRARY]
 
@@ -67,19 +72,62 @@ internal static class StateEditor {
         => error.FindFault(MaterialReason.Approved).Bind(static fault => fault.SubjectAs<MaterialRefusal>()).Bind(static refusal => refusal.Approved)
             .Map<Error>(date => Error.New(error.Code, ApprovedOn(date), error)).IfNone(error);
 
+    private static Option<string> Approval(StudioState state)
+        => state.Finish.Bind(static finish => finish.Design.States.Find(row => Some(row.Name) == finish.Design.State).Bind(static row => row.Approved)).Map(ApprovedOn);
+
+    private static Item<T> Tile<T>(StudioState state, Option<string> name, Item<T> item) where T : notnull
+        => item.Styled(picture: from finish in state.Finish
+                                from design in name.Match<Fin<MaterialDesign>>(Some: finish.Design.In, None: () => finish.Design.Whole()).ToOption()
+                                from picture in MaterialTile.Picture(state, new Candidate { Appearance = Some<MaterialAppearance>(finish with { Design = design }) })
+                                select (ItemPicture)picture);
+
+    private static Fin<StudioState> Changed(StudioState state, MaterialDesign design)
+        => StudioState.Designed.Written(state, design).Map(next => (
+            from entry in state.Stored
+            from name in state.Finish.Bind(static finish => finish.Design.State)
+            where !design.States.Exists(row => string.Equals(row.Name, name, StringComparison.Ordinal))
+            select next.With((_, wall) => wall.States.Find(entry.Id).Exists(held => held == Some(name))
+                ? wall with { States = design.State.IsSome ? wall.States.AddOrUpdate(entry.Id, design.State) : wall.States.Remove(entry.Id) }
+                : wall, everywhere: true)).IfNone(next));
+
+    private sealed record Choice(Guid Material, Seq<SurfaceTarget> Walls, Option<string> Name, bool Shared = false) {
+        internal static Seq<Choice> Offered(StudioState state)
+            => (from entry in state.Stored
+                from finish in state.Finish
+                where state.Worn.Exists(worn => worn.Id == entry.Id) && !state.Laid.IsEmpty
+                let choice = new Choice(entry.Id, state.Targets, None)
+                select choice.Cons(finish.Design.States.Map(row => choice with { Name = Some(row.Name) }))
+                    .Add(choice with { Shared = true })).IfNone([]);
+
+        internal StudioState Applied(StudioState state)
+            => state.With((_, wall) => wall with { States = Shared ? wall.States.Remove(Material) : wall.States.AddOrUpdate(Material, Name) });
+    }
+
     internal static Group<StudioState> States { get; } = new([
-        .. MaterialEditor.States(Built, TimeProvider.System, ApprovedOn).Under(StudioState.Designed).Rows,
+        StudioTools.Note("Approval", Approval),
+        .. MaterialEditor.States(Built, TimeProvider.System, ApprovedOn).Under(StudioState.Designed.Read, Changed).Rows
+            .Rewritten<Field<StudioState, Option<string>>>(static field => field with { Face = (state, name) => Tile(state, name, field.Face(state, name)) }),
+        Row.Change<StudioState>("Unlock", static state => StudioState.Designed.Changed(state, design =>
+            design.State.Match(Some: name => design.Whole().Edit(MaterialEdit.Approve(name, None)).Bind(whole => whole.In(name)), None: () => Fin.Succ(design)))) with {
+            Shown = static state => Approval(state).IsSome,
+        },
+        Row.Choose<StudioState, Choice>("This wall only", Choice.Offered, static (state, choice) => choice.Applied(state)) with {
+            Face = static (state, choice) => choice.Shared ? new Item<Choice>("Follow the material") : Tile(state, choice.Name, new Item<Choice>(choice.Name.IfNone(Built))),
+            Shown = static state => !Choice.Offered(state).IsEmpty,
+            Help = "Keep a state on the selected walls as the shared material changes, or let them follow it again.",
+        },
         Row.Choose<StudioState, Option<string>>("Compare with",
             static state => state.Finish.ToSeq().Bind(static finish => Option<string>.None.Cons(finish.Design.States.Map(static held => Some(held.Name))).Filter(held => held != finish.Design.State)),
             static (state, other) => from finish in state.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish)))
                                      from design in other.Match<Fin<MaterialDesign>>(Some: finish.Design.In, None: () => finish.Design.Whole())
                                      from compared in Against(state, design, other.IfNone(Built))
                                      select compared) with {
-            Face = static (_, held) => new Item<Option<string>>(held.IfNone(Built)),
+            Face = static (state, held) => Tile(state, held, new Item<Option<string>>(held.IfNone(Built))),
             Shown = static state => state.Finish.Exists(static finish => !finish.Design.States.IsEmpty),
         },
     ]) {
         Name = nameof(States),
+        Key = new Key.Named(nameof(States)),
         Folded = true,
         Shown = static state => state.Finish.IsSome,
     };

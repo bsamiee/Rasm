@@ -1,3 +1,4 @@
+using MaterialStudio.Editing;
 using MaterialStudio.Library;
 using MaterialStudio.Surfaces;
 using Rasm.Editing;
@@ -87,6 +88,9 @@ internal static class MaterialBar {
             (Material with { Name = string.Join(", ", title.Cons(standing.ToSeq())) }).Button(snapshot, face: Faced(Swatch(state), title, standing)) with {
                 Width = new Sizing.Grow(Factor.Clamped(1_000f)) { Max = new StyleLength { Controls = 7f } },
             },
+            .. state.Finish.Map<View>(finish => StateEditor.States.Button(snapshot, face: Faced([], finish.Design.State.IfNone(StateEditor.Built), None)) with {
+                Width = Sizing.Content with { Max = new StyleLength { Controls = 5f } },
+            }).ToSeq(),
             View.Divider(PhysicalAxis.Horizontal),
             new Toolbar<StudioState>(StudioTools.All.Map<Row<StudioState>>(tool => Row.Run<StudioState>(tool.Name, held =>
                 session.Panel == PanelState.Undocked && session.Tool == tool.Key ? StudioPanel.Close(held.Document) : StudioPanel.Open(held.Document, tool.Key)) with {
