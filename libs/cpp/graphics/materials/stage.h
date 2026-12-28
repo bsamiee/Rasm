@@ -219,6 +219,7 @@ struct Surface_state {
     Dual<2> recess MEANING("Meters the face lies below the ground a groove, a scratch or an engraving was cut into"){};
     Band_spectrum conductor MEANING("Reflectance of the metal in 8 bands, 0 where only its color is known"){};
     float taken MEANING("Meters events took off here so far") = 0.0F;
+    Differential leveled MEANING("Meters the line of the face came down under tools that plane it, as a grind, a polish or feet, which a chip or a dent leaves alone"){};
     Differential strain{};
     Surface_corner corner{};
     Dual<2> hardness MEANING("Mohs over 10") = material_texel_unformed().hardness;
