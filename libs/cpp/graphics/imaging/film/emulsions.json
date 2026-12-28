@@ -18,26 +18,14 @@
         "slide": { "camera": { "base": "metered", "stock": "ektachrome_100d" }, "printing": "timed", "projection": "xenon" },
         "kodachrome": { "base": "slide", "camera": { "stock": "kodachrome_64" } },
         "instant": { "base": "slide", "camera": { "stock": "instant" } },
-        "kodachrome_copy": {
-            "base": "kodachrome",
-            "title": "Kodachrome copied on Kodachrome",
-            "source": "Six gray steps of the Calvin Company stock tests of 1958, record 202087, against the first Kodachrome print. Flash, grade and exposure fitted to 0.05 of density",
-            "print": { "base": "metered", "stock": "kodachrome_64", "stops": 0.2, "flash": 0.2 },
-            "printing": { "grade": 0.9 }
-        },
+        "kodachrome_copy": { "base": "kodachrome", "title": "Kodachrome copied on Kodachrome", "source": "Estimated. A copy timed to the original on the same film, whose contrast a light flash holds down", "print": { "base": "metered", "stock": "kodachrome_64", "flash": 0.1 } },
         "silver_copy": {
             "base": "kodachrome",
             "title": "Kodachrome copied in black and white",
-            "source": "Six gray steps of the Calvin Company stock tests of 1958, record 202087, against the first Kodachrome print. Grade and exposure fitted to 0.02 of density. The stock is a stand-in, Tri-X developed as a reversal with the crystals of a paper",
-            "print": { "base": "metered", "stock": { "base": "tri_x_400", "grain": "silver_paper" }, "stops": 1.85, "development": { "image": "unexposed" } },
-            "printing": { "grade": 1.5 }
+            "source": "Estimated. The grade brings the slope of 0.6 Kodak F-4017 states for Tri-X to 1, and a stop more light keeps whites clear. The stock is a stand-in, Tri-X developed as a reversal with the crystals of a paper",
+            "print": { "base": "metered", "stock": { "base": "tri_x_400", "grain": "silver_paper" }, "stops": 1.0, "development": { "image": "unexposed" } },
+            "printing": { "grade": 1.6 }
         },
-        "television_copy": {
-            "base": "silver_copy",
-            "title": "Black and white copy for television",
-            "source": "Six gray steps of the Calvin Company stock tests of 1958, record 202087, against the first Kodachrome print, flat on purpose. Grade and exposure fitted to 0.02 of density. The stock is a stand-in, Tri-X developed as a reversal with the crystals of a paper",
-            "print": { "stops": 1.75 },
-            "printing": { "grade": 1.2 }
-        }
+        "television_copy": { "base": "silver_copy", "title": "Black and white copy for television", "source": "Estimated. As the copy for a projector, flatter by the contrast of about 1.2 a television adds", "printing": { "grade": 1.3 } }
     }
 }
