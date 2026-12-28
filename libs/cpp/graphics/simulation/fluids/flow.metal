@@ -53,15 +53,15 @@ MEANING("Velocity a source gives at a point: held back along its rim, and carryi
     const float3 velocity(source.velocity);
     const float speed = metal::length(velocity);
     const float3 way = metal::abs(shading::inverse_rotated(float4(shape.turn), velocity));
-    const bool3 along = axis_unit(way.x >= metal::max(way.y, way.z) ? 0U : way.y >= way.z ? 1U : 2U) > 0;
+    const bool3 open = axis_unit(way.x >= metal::max(way.y, way.z) ? 0U : way.y >= way.z ? 1U : 2U) > 0 || grid.cells <= 1;
     const float3 extent(shape.extent);
     const auto risen = [&] {
-        const simulation_shape across = with<&simulation_shape::extent>(shape, packed_float3(metal::select(extent, float3(FLT_MAX), along)));
+        const simulation_shape across = with<&simulation_shape::extent>(shape, packed_float3(metal::select(extent, float3(FLT_MAX), open)));
         const float left = 1.0F - metal::saturate(-box_distance(across, point) / mouth.rim);
         return 1.0F - left * left;
     };
     const auto unsettled = [&] {
-        const float3 beside = metal::select(extent, float3(0.0F), along);
+        const float3 beside = metal::select(extent, float3(0.0F), open);
         const float width = mouth.eddy > 0.0F ? mouth.eddy : 2.0F * metal::max3(beside.x, beside.y, beside.z);
         const float3 place = (point - time * velocity) / metal::max(width, 2.0F * grid.narrowest());
         return speed * mouth.unsteadiness * float3(grid.cells > 1) * along_axes([&](const uint axis) { return gradient_noise<float>(place, branch(mouth.seed, axis)); });
