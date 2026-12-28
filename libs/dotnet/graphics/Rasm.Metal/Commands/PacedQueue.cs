@@ -8,7 +8,7 @@ namespace Rasm.Metal.Commands;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal readonly record struct WorkKey(string Function, UInt128 Settings = default);
+internal readonly record struct WorkKey(Either<string, Type> Function, UInt128 Settings = default);
 
 internal sealed class WorkTimings {
     private const double UnmeasuredSeconds = 1e-8;
@@ -16,7 +16,7 @@ internal sealed class WorkTimings {
     private const int RecentSettings = 32;
 
     private readonly Lock _gate = new();
-    private readonly Dictionary<string, Seq<(UInt128 Settings, double Seconds)>> _functions = [with(StringComparer.Ordinal)];
+    private readonly Dictionary<Either<string, Type>, Seq<(UInt128 Settings, double Seconds)>> _functions = [];
 
     internal double Predicted(WorkKey work, double threads) {
         lock (_gate)

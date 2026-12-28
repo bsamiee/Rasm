@@ -155,7 +155,7 @@ internal static unsafe class ReconstructedPicture {
                FrozenDictionary<KernelResource, IMTLTexture> textures = read.ToFrozenDictionary(static row => row.Input, static row => row.Texture);
                IMTLTexture output = destination.Texture;
                CommandStream stream = scope.Stream.Settled();
-               ignore(stream.Spent(new WorkKey(pass.Method.GetType().Name), (double)pass.Extent.Width * pass.Extent.Height));
+               ignore(stream.Spent(new WorkKey(pass.Method.GetType()), (double)pass.Extent.Width * pass.Extent.Height));
                ignore(stream.Resources.Lent(read.Map(static row => row.Texture).Add(output)));
                return held.State.Retained(scaler => {
                    reconstruction_guides surfaces = guides.Map(stated => new reconstruction_guides {
