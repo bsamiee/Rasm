@@ -27,7 +27,6 @@ from rasm.render_sessions.queues.plans import ranged, scene_of
 from rasm.render_sessions.queues.preferences import QueuePreferences
 from rasm.render_sessions.queues.records import no_trailing
 from rasm.render_sessions.staging.raw import RawStore
-from rasm.render_sessions.staging.render import StagedRender
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -59,12 +58,12 @@ def render_frames(
 ) -> Outcome[None]:
     """Renders a movie as one output or delivers an image sequence frame by frame."""
     call = RenderCall(animation=True, layer=layer, review=False, raw=raw)
-    renderer = dispatcher.render.rendered if isinstance(dispatcher.render, StagedRender) else dispatcher.render
 
     def render(request: RenderCall, batch: tuple[int, ...]) -> Outcome[None]:
         started = time.monotonic()
         return (
-            renderer(dispatcher.identity, scene, request)
+            dispatcher.render
+            .rendered(dispatcher.identity, scene, request)
             .filter_with(lambda status: "FINISHED" in status, lambda status: Fault.of(Reason.FAILED, scene, sorted(status), member="animation render"))
             .bind(lambda _: consumed(batch, datetime.timedelta(seconds=time.monotonic() - started)))
         )

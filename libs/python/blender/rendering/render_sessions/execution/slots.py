@@ -1,5 +1,6 @@
 """Render slots, scene overrides, and commands for interactive renders."""
 
+from collections.abc import Callable
 from contextlib import ExitStack
 import datetime
 from enum import auto, Enum
@@ -52,7 +53,7 @@ from rasm.render_outputs.framing.overscan import Framed, FrameSize
 from rasm.render_outputs.paths.templates import OutputPath, today
 from rasm.render_outputs.view_layers.selection import layer_of
 from rasm.render_sessions.capture.results import added_slot, RENDER_ORIGINS
-from rasm.render_sessions.execution.render import native, Render, render_scope, RenderCall
+from rasm.render_sessions.execution.render import NativeRenderer, render_scope, RenderCall, Renderer
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -117,7 +118,7 @@ class RenderBinding(msgspec.Struct, frozen=True):
 class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Render operators with temporary scene overrides, each render running through `render`."""
 
-    render: Render = native
+    render: Renderer = NativeRenderer()
     override: ClassVar[Attachment[RenderOverride]] = Attachment(key="render_override", form=RenderOverride, owner=bpy.types.Scene)
     presets: ClassVar[Preset[Snapshot]] = Preset(key="render_override", decoder=SNAPSHOT_DECODER)
     bakes: ClassVar[Preset[Snapshot]] = Preset(key="bake", decoder=SNAPSHOT_DECODER)
@@ -151,7 +152,7 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def render_slot(self, bound: RenderBinding, call: Call[Launch]) -> Outcome[Done]:
         """Renders into the chosen slot under temporary scene overrides."""
-        return self.launched(bound, call, self.render, Some(call.properties.layer) if call.properties.use_layer else NOTHING)
+        return self.launched(bound, call, self.render.rendered, Some(call.properties.layer) if call.properties.use_layer else NOTHING)
 
     def render_viewport(self, bound: RenderBinding, call: Call[Launch]) -> Outcome[Done]:
         """Renders the 3D view under temporary scene overrides."""
@@ -162,7 +163,9 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         return self.launched(bound, call, viewport, NOTHING)
 
-    def launched(self, bound: RenderBinding, call: Call[Launch], render: Render, chosen: Option[str]) -> Outcome[Done]:
+    def launched(
+        self, bound: RenderBinding, call: Call[Launch], render: Callable[[Identity, bpy.types.Scene, RenderCall], Outcome[frozenset["rna_enums.OperatorReturnItems"]]], chosen: Option[str]
+    ) -> Outcome[Done]:
         """Renders into chosen slot under temporary overrides, their prior values recorded first, restoring them once the render ends, refusing a scene holding the overrides of an unfinished render."""
         identity, record, day = call.identity, call.properties, today()
 

@@ -31,7 +31,7 @@ from rasm.render_outputs.framing.overscan import FrameSize
 from rasm.render_sessions.capture.passes import capture_passes
 from rasm.render_sessions.capture.results import RENDER_ORIGINS
 from rasm.render_sessions.execution.engine import Engine, engined, Tile
-from rasm.render_sessions.execution.render import native, render_scope, RenderCall
+from rasm.render_sessions.execution.render import NativeRenderer, render_scope, RenderCall
 from rasm.render_sessions.staging.graph import Authored, Preparation, StagedScene
 from rasm.render_sessions.staging.preparation import PreparedStages
 from rasm.render_sessions.staging.replay import Replay
@@ -47,7 +47,7 @@ class _StagedJob:
 
     __slots__ = ("inputs", "prepared", "replay", "staging")
 
-    def __init__(self, identity: Identity, scene: bpy.types.Scene, precision: Precision, rasters: Option[tuple[Raster, Raster]] = NOTHING) -> None:
+    def __init__(self, identity: Identity, scene: bpy.types.Scene, precision: Precision, rasters: Option[tuple[Raster, Raster]]) -> None:
         """Collect the scene, precision and optional raster sizes for a staged render."""
         self.staging = StagedScene(identity, scene)
         self.inputs = PreparedStages(self.staging, precision, rasters)
@@ -130,7 +130,7 @@ class _StagedJob:
                 def completed() -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
                     def framed(_: tuple[None, ...]) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
                         seq.iter(SceneSample(frames[0], subframe).apply)(self.staging.sources)
-                        return native(self.staging.identity, scene, msgspec.structs.replace(call, raw=None))
+                        return NativeRenderer().rendered(self.staging.identity, scene, msgspec.structs.replace(call, raw=None))
 
                     hooks = ((bpy.app.handlers.frame_change_pre, self.selected), (bpy.app.handlers.render_post, self.inputs.freed))
                     return accumulated(rollback.enter_context(SceneHandler(handlers=handlers, body=body).held(self.staging.identity)) for handlers, body in hooks).bind(framed)
@@ -167,6 +167,10 @@ class StagedRender(msgspec.Struct, frozen=True, kw_only=True):
         """Acquires nothing of its own, its prerequisites holding what it reads."""
         return ()
 
+    def prepares(self, identity: Identity, scene: bpy.types.Scene, /) -> Outcome[bool]:
+        """Whether a render-enabled effect of the scene prepares its image outside the compositor."""
+        return self.targets(identity, scene).map(bool)
+
     def targets(self, identity: Identity, scene: bpy.types.Scene, /) -> Outcome[tuple[Preparation, ...]]:
         """Finds render-enabled preparations, including nested stages whose gates can animate."""
 
@@ -186,14 +190,14 @@ class StagedRender(msgspec.Struct, frozen=True, kw_only=True):
 
         return self.stacks.map(lambda bind: bind(identity).map(Some)).default_value(Ok(NOTHING)).bind(discovered) if scene.render.use_compositing else Ok(())
 
-    def rendered(self, identity: Identity, scene: bpy.types.Scene, call: RenderCall, *, rasters: Option[tuple[Raster, Raster]] = NOTHING) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
+    def rendered(self, identity: Identity, scene: bpy.types.Scene, call: RenderCall, /) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
         """Renders a scene through its staged entries, else natively."""
         replay = call.raw is not None and (call.animation or scene.frame_subframe == 0.0)
         held = msgspec.structs.replace(call, camera=NOTHING, values=())
-        direct = partial(native, identity, scene, msgspec.structs.replace(held, raw=None))
+        direct = partial(NativeRenderer().rendered, identity, scene, msgspec.structs.replace(held, raw=None))
 
         def prepared(staged: tuple[Preparation, ...]) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
-            job = _StagedJob(identity, scene, self.precision, rasters)
+            job = _StagedJob(identity, scene, self.precision, call.rasters)
             selected = Ok(staged) if call.animation else job.staging.active(staged)
             return selected.bind(lambda entries: job.rendered(held, entries) if replay or entries else direct())
 

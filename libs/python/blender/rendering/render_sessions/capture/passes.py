@@ -18,7 +18,7 @@ from rasm.render_outputs.view_layers.passes import PassRequest, required
 from rasm.render_outputs.view_layers.selection import used
 from rasm.render_sessions.capture.files import exr_format
 from rasm.render_sessions.capture.results import added_slot, intermediate
-from rasm.render_sessions.execution.render import native, RenderCall
+from rasm.render_sessions.execution.render import NativeRenderer, RenderCall
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -66,7 +66,7 @@ def capture_passes(
                 added_slot(scope, scene)
                 .bind(lambda _: required(scene, bpy.context, requests, scope=Some(scope)))
                 .bind(lambda _: scope.enter_context(exr_format(space.getName(), layered=True).held(settings.image_settings)))
-                .bind(lambda _: native(identity, scene, call))
+                .bind(lambda _: NativeRenderer().rendered(identity, scene, call))
                 .map(lambda _: None)
             )
 

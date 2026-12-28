@@ -105,7 +105,7 @@ _render_sets: Final = RenderSet(
         Category(key="output_format", settings=(("render", "image_settings"),)),
     ),
 )
-_slots: Final = RenderSlots(render=effect_chain.render.rendered)
+_slots: Final = RenderSlots(render=effect_chain.render)
 _batch: Final = QueueRun(sets=_render_sets, render=effect_chain.render, planning=Some(temporal_denoise.planned), temporal=Some(temporal_denoise.blended_frame))
 _queue_sections: Final = (_batch.section, Preflight().section, temporal_denoise.section)
 _exports: Final = tuple(OperatorButton(target=command) for command in (_export.still, _export.linear, *_export.layered))

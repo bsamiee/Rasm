@@ -24,14 +24,13 @@ from rasm.render_jobs.queues.progress import observed, Progress
 from rasm.render_jobs.workers.supervision import LocalMachine, Run
 from rasm.render_jobs.workers.targets import JobFile
 from rasm.render_outputs.framing.overscan import Framed
-from rasm.render_sessions.execution.render import Render
+from rasm.render_sessions.execution.render import Renderer
 from rasm.render_sessions.queues.follow_up import Temporal
 from rasm.render_sessions.queues.plans import Dispatch, Plan, plan_scenes
 from rasm.render_sessions.queues.preferences import Queued, QueuePreferences
 from rasm.render_sessions.queues.progress import Observed, QueueState
 from rasm.render_sessions.queues.records import Refused, REFUSED_DECODER, Sent, SENT_DECODER
 from rasm.render_sessions.setups.members import Members
-from rasm.render_sessions.staging.render import StagedRender
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -45,7 +44,7 @@ class Dispatcher(msgspec.Struct, frozen=True):
     framed: Framed
     routing: PassRouting
     queued: Attached[Queued]
-    render: Render | StagedRender
+    render: Renderer
     planning: Option[Callable[[Identity, Plan], Outcome[Plan]]]
     preparing: Option[Callable[[Identity, Plan], Outcome[Plan]]]
     preference: Preference[QueuePreferences]

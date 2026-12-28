@@ -13,7 +13,6 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.render_sessions.execution.sample_counts import ENGINE_SAMPLES
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
@@ -33,13 +32,13 @@ from rasm.rasters.color.processors import space_processor, WorkingSpace
 from rasm.rasters.files.buffers import applied
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render_outputs.framing.regions import RESOLUTION
-from rasm.render_sessions.capture.results import intermediate, RENDER_ORIGINS
-from rasm.render_sessions.execution.render import native, Render, RenderCall
+from rasm.render_sessions.capture.results import intermediate
+from rasm.render_sessions.execution.render import NativeRenderer, RenderCall, Renderer
+from rasm.render_sessions.execution.sample_counts import ENGINE_SAMPLES
 from rasm.render_sessions.previews.capture import capture, Readback
 from rasm.render_sessions.previews.compositor import compose_preview, RoutedEntry, Staging
 from rasm.render_sessions.previews.lighting import PreviewLighting, White
 from rasm.render_sessions.previews.rig import CAMERA_OBJECT, CameraPose, CAMERAS, PreviewMesh, SUN_OBJECT, SURFACE_OBJECTS
-from rasm.render_sessions.staging.render import StagedRender
 from rasm.scene_editing.cameras.framing import framed
 from rasm.scene_editing.objects.geometry import bound_corners
 
@@ -49,7 +48,7 @@ from rasm.scene_editing.objects.geometry import bound_corners
 class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
     """Owned preview scene and final compositor readback."""
 
-    render: Render | StagedRender = native
+    render: Renderer = NativeRenderer()
     scene: ClassVar[Ownership[bpy.types.Scene]] = Ownership(kind=bpy.types.Scene, key="preview_scene", saved=Saved.NEVER)
     world: ClassVar[Ownership[bpy.types.World]] = Ownership(kind=bpy.types.World, key="preview_world", saved=Saved.NEVER)
     image: ClassVar[Ownership[bpy.types.Image]] = Ownership(kind=bpy.types.Image, key="preview_image", saved=Saved.NEVER)
@@ -209,7 +208,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
         """Stages the scene, renders it, and reads its compositor output."""
 
         def render(scene: bpy.types.Scene) -> Outcome[object]:
-            return self.render.rendered(identity, scene, RenderCall(), rasters=staging.rasters) if isinstance(self.render, StagedRender) else self.render(identity, scene, RenderCall())
+            return self.render.rendered(identity, scene, RenderCall(rasters=staging.rasters))
 
         value = Some(identity.identifier(self.value)) if staging.value else NOTHING
         with intermediate(identity, staging.source), self.staged(identity, staging) as staged:
@@ -272,8 +271,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
 
     def acquisitions(self, _identity: Identity) -> Acquisitions:
         """Registers staging and capture ownership with render tracking."""
-        renderer = self.render if isinstance(self.render, StagedRender) else RENDER_ORIGINS
-        return (renderer, *self.ownerships)
+        return (*self.render.prerequisites, *self.ownerships)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
