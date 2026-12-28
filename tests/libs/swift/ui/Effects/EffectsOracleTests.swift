@@ -61,7 +61,7 @@ struct EffectsOracleTests {
 
     @Test func aCountOfACallerStaysWithinOneFrame() throws {
         let waves = Warp.Waves(count: .max, rate: 1).record(at: 0).count
-        expectNoDifference(EffectBudget(maxBlurTaps: .max).maxBlurTaps, 256)
+        expectNoDifference([1, 16_384].map { side in EffectFrame(size: CGSize(width: side, height: side)).reads() }, [256, 8])
         expectNoDifference(waves, 64)
         #expect(throws: RenderingError.unmet(.capacity(255, limit: 64))) { try FinishingEffect.Stipple(dotCount: 10, radius: 1...2, rounds: 255, ink: .black, paper: .white).validate() }
     }

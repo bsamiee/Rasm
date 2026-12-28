@@ -47,7 +47,7 @@ public struct ShardTransition: Equatable, Sendable {
             let tile = Int(shader_transition_limit.tile.rawValue)
             let side = min(extent.x, extent.y)
             let formed = pieces.map { settings.shard($0, scale: extent / side, side: side) }
-            let parameters = settings.record(frame: pair.settings, side: side, count: formed.count, context: pair.frame.context, budget: pair.frame.budget)
+            let parameters = settings.record(frame: pair.settings, side: side, count: formed.count, in: pair.frame)
             let record = Pass.Argument.value(parameters)
             let words = (formed.count + UInt32.bitWidth - 1) / UInt32.bitWidth
             let tiles = MTLSize(width: (output.width + tile - 1) / tile, height: (output.height + tile - 1) / tile, depth: words)
@@ -127,17 +127,17 @@ public struct ShardTransition: Equatable, Sendable {
         return Prepared(settings: self, device: device, pieces: broken(draws))
     }
 
-    private func record(frame: EffectsLayout.shader_transition_frame, side: Float, count: Int, context: EffectContext, budget: EffectBudget) -> shader_shatter_transition {
+    private func record(frame: EffectsLayout.shader_transition_frame, side: Float, count: Int, in drawn: EffectFrame) -> shader_shatter_transition {
         let positive = { (value: Float) in value.isFinite ? max(0, value) : 0 }
-        let lamp = MaterialLighting.Light.key.record(in: context)
+        let lamp = MaterialLighting.Light.key.record(in: drawn.context)
         var record = shader_shatter_transition()
         record.frame = frame
-        record.frame.shutter = shutter.parameters(exposing: budget.sampleScale)
-        record.frame.taps = UInt32(clamping: max(4, budget.maxBlurTaps))
+        record.frame.shutter = shutter.parameters(exposing: drawn.budget.sampleScale)
+        record.frame.taps = UInt32(drawn.reads())
         record.frame.seed = pieces.seed
         record.light = shader_transition_light(
             direction: lamp.direction, color: lamp.color * positive(glint), ambient: transitionProgress(CGFloat(ambient)), roughness: 0.2, ior: 1.5, shadow: transitionProgress(CGFloat(shadow)))
-        record.edge = context.resolveLinearSRGB(edge)
+        record.edge = drawn.context.resolveLinearSRGB(edge)
         record.impact = SIMD2(transitionProgress(impact.x), transitionProgress(impact.y))
         record.rupture = Self.crackPace * simd_length(simd_max(record.impact, 1 - record.impact))
         record.side = side

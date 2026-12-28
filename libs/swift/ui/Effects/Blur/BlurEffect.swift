@@ -50,18 +50,18 @@ public enum BlurEffect: Sendable {
         public var passes: Int = 2
         public var edge: shader_blur_edge = .normalize
 
-        private func count(in budget: EffectBudget) -> Int { min(max(1, passes), max(1, budget.maxBlurTaps / 2)) }
+        private func count(in frame: EffectFrame) -> Int { min(max(1, passes), frame.reads() / 8) }
 
         public func draw(in frame: EffectFrame) -> EffectDraw {
             let reach = BlurEffect.reach(radius)
             let octaves = 1 + log2(max(1, reach / Float(frame.context.pixelLength))).rounded(.up)
-            let record = shader_kawase_blur(radius: reach, stages: min(Float(count(in: frame.budget)), octaves), karis: applyKarisFilter ? 1 : 0, edge: edge)
+            let record = shader_kawase_blur(radius: reach, stages: min(Float(count(in: frame)), octaves), karis: applyKarisFilter ? 1 : 0, edge: edge)
             return EffectDraw(BlurFunction.kawase, record, reach: .square(record.radius))
         }
 
         public func recipe(in frame: EffectFrame) -> Recipe {
             let reach = BlurEffect.reach(radius)
-            return Recipe(passes: reach < least_blur ? .copy : .kawase(radius: reach, passes: count(in: frame.budget), karis: applyKarisFilter), scalars: [reach], edge: edge)
+            return Recipe(passes: reach < least_blur ? .copy : .kawase(radius: reach, passes: count(in: frame), karis: applyKarisFilter), scalars: [reach], edge: edge)
         }
     }
 
@@ -82,22 +82,22 @@ public enum BlurEffect: Sendable {
 
         private var systemSigma: CGFloat? { axis == .both && edge == .transparent && BlurEffect.reach(radius) >= 2 * deviation ? CGFloat(deviation) : nil }
 
-        private func record(along axis: GaussianAxis, budget: EffectBudget) -> shader_field_blur {
+        private func record(along axis: GaussianAxis, in frame: EffectFrame) -> shader_field_blur {
             let reach = BlurEffect.reach(radius)
             return shader_field_blur(
-                radius: Varying(Double(reach)).record(at: 0), direction: SIMD2(axis.direction), deviation: deviation / max(reach, .leastNormalMagnitude), taps: Float(max(1, budget.maxBlurTaps)),
-                edge: edge)
+                radius: Varying(Double(reach)).record(at: 0), direction: SIMD2(axis.direction), deviation: deviation / max(reach, .leastNormalMagnitude),
+                taps: Float(frame.reads(passes: axis == .both ? 1 : 2)), edge: edge)
         }
 
         public func draw(in frame: EffectFrame) -> EffectDraw {
-            let record = record(along: axis, budget: frame.budget)
+            let record = record(along: axis, in: frame)
             return EffectDraw(BlurFunction.field, record, reach: axis.reach(record.radius.value))
         }
 
         public func recipe(in frame: EffectFrame) -> Recipe {
             let reach = BlurEffect.reach(radius)
             let support = axis == .both ? deviation : 0
-            let passes: Recipe.Passes = reach < least_blur ? .copy : .single(.init(.field, record(along: axis, budget: frame.budget)), support: support)
+            let passes: Recipe.Passes = reach < least_blur ? .copy : .single(.init(.field, record(along: axis, in: frame)), support: support)
             return Recipe(passes: passes, scalars: [reach, deviation])
         }
     }
@@ -116,18 +116,19 @@ public enum BlurEffect: Sendable {
 
         public func draw(in frame: EffectFrame) -> EffectDraw { draw(along: .both, in: frame) }
 
-        private func record(along axis: GaussianAxis, context: EffectContext, budget: EffectBudget) -> shader_field_blur {
+        private func record(along axis: GaussianAxis, in frame: EffectFrame) -> shader_field_blur {
             shader_field_blur(
-                radius: radius.record(at: context.time), direction: SIMD2(axis.direction), deviation: Float(min(max(deviation, 0.01), 1)), taps: Float(max(1, budget.maxBlurTaps)), edge: edge)
+                radius: radius.record(at: frame.context.time), direction: SIMD2(axis.direction), deviation: Float(min(max(deviation, 0.01), 1)),
+                taps: Float(frame.reads(passes: axis == .both ? 1 : 2)), edge: edge)
         }
 
         private func draw(along axis: GaussianAxis, in frame: EffectFrame) -> EffectDraw {
-            let record = record(along: axis, context: frame.context, budget: frame.budget)
+            let record = record(along: axis, in: frame)
             return EffectDraw(BlurFunction.field, record, images: [radius.modulation?.picture(in: frame.bounds.size)?.image], reach: axis.reach(abs(record.radius.value)))
         }
 
         public func recipe(in frame: EffectFrame) -> Recipe {
-            let record = record(along: .both, context: frame.context, budget: frame.budget)
+            let record = record(along: .both, in: frame)
             let (reach, coverage) = (abs(record.radius.value), record.radius.coverage)
             let endpoints = coverage.kind == .light ? [] : [coverage.shape.x, coverage.shape.y]
             return Recipe(
@@ -148,21 +149,21 @@ public enum BlurEffect: Sendable {
         public var degradesOnReduceTransparency: Bool { true }
         public var authoredColors: Set<Color> { .stated(tint) }
 
-        private func record(radius: CGFloat, budget: EffectBudget) -> shader_backdrop_blur {
+        private func record(radius: CGFloat, in frame: EffectFrame) -> shader_backdrop_blur {
             shader_backdrop_blur(
                 radius: BlurEffect.reach(radius), saturation: saturation.isFinite ? Float(max(0, saturation)) : 1, brightness: brightness.isFinite ? Float(max(0, brightness)) : 1,
-                falloff: Float(min(max(falloff, 0.1), 1)), taps: Float(max(1, budget.maxBlurTaps)))
+                falloff: Float(min(max(falloff, 0.1), 1)), taps: Float(frame.reads()))
         }
 
         private func wash(in context: EffectContext) -> SIMD4<Float> { context.resolveColor(tint, fallback: \.surface, opacity: min(max(tintOpacity, 0), 1)) }
 
         public func draw(in frame: EffectFrame) -> EffectDraw {
-            let record = record(radius: frame.context.reduceTransparency ? 0 : radius, budget: frame.budget)
+            let record = record(radius: frame.context.reduceTransparency ? 0 : radius, in: frame)
             return EffectDraw(BlurFunction.backdrop, record, colors: [wash(in: frame.context)], reach: .square(record.radius))
         }
 
         public func recipe(in frame: EffectFrame) -> Recipe {
-            let record = record(radius: radius, budget: frame.budget)
+            let record = record(radius: radius, in: frame)
             let color = EffectContext.convertLinearDisplayP3(wash(in: frame.context), to: .extendedLinearSRGB)
             let neutral = record.radius < least_blur && record.saturation == 1 && record.brightness == 1 && color.w == 0
             return Recipe(
@@ -183,21 +184,21 @@ public enum BlurEffect: Sendable {
         public var dispersion: CGFloat = 0
         public var edge: shader_blur_edge = .clamp
 
-        private func record(in budget: EffectBudget) -> shader_directional_blur {
+        private func record(in frame: EffectFrame) -> shader_directional_blur {
             shader_directional_blur(
                 travel: BlurEffect.signed(travel) * angle.direction, center: SIMD2(Float(center.x), Float(center.y)), zoom: BlurEffect.signed(zoom), spin: BlurEffect.signed(spin),
                 order: Float(min(max(order, 0), 8)), roundness: Float(min(max(roundness, 0), 1)), taper: Float(min(max(taper, 0), 1)), dispersion: Float(min(max(dispersion, 0), 1)),
-                taps: Float(max(1, budget.maxBlurTaps)), edge: edge)
+                taps: Float(frame.reads()), edge: edge)
         }
 
         public func draw(in frame: EffectFrame) -> EffectDraw {
-            let record = record(in: frame.budget)
+            let record = record(in: frame)
             let turned = hypot(record.zoom, record.spin)
             return EffectDraw(BlurFunction.directional, record, reach: CGSize(width: CGFloat(abs(record.travel.x) + turned), height: CGFloat(abs(record.travel.y) + turned)))
         }
 
         public func recipe(in frame: EffectFrame) -> Recipe {
-            let record = record(in: frame.budget)
+            let record = record(in: frame)
             let still = record.travel == .zero && record.zoom == 0 && record.spin == 0
             return Recipe(passes: still ? .copy : .single(.init(.directional, record)), scalars: [record.travel.x, record.travel.y, record.zoom, record.spin, record.center.x, record.center.y])
         }
