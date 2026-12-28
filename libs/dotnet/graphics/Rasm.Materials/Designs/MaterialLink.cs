@@ -48,7 +48,7 @@ internal sealed record StageRow(string List, string Place, Option<string> Name, 
     [Description("Every entry of every list of stages, those of a chain after the entries that lay it")]
     internal static Seq<StageRow> Of(MaterialDesign design) {
         Seq<MaterialStep> steps = toSeq(design.Steps.DistinctBy(static step => step.Place)).Strict();
-        return toSeq((Seq(StageList.Formed.Place, StageList.Weathered.Place) + steps.Map(static step => step.Place[..step.Place.LastIndexOf('[')])).Distinct()
+        return toSeq((Seq(StageList.Formed.Place, StageList.Weathered.Place) + steps.Choose(static step => step.Place.LastIndexOf('[') is >= 0 and var start ? Some(step.Place[..start]) : None)).Distinct()
             .AsEnumerable().OrderBy(static list => list.StartsWith("chains.", StringComparison.Ordinal))).Bind(list => Listed(list)).Strict();
 
         Seq<StageRow> Listed(string list)
