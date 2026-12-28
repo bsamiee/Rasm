@@ -88,6 +88,10 @@ struct Departure {
 
     auto operator()(const float2 own, const float2 level, const float2 second) const -> float2 { return float2((*this)(own.x, level.x, second.x), (*this)(own.y, level.y, second.y)); }
 
+    auto operator()(const float3 own, const float3 level, const float3 second) const -> float3 {
+        return float3((*this)(float2(own.xy), float2(level.xy), float2(second.xy)), (*this)(own.z, level.z, second.z));
+    }
+
     auto operator()(const Dual<2> own, const Dual<2> level, const Dual<2> second) const -> Dual<2> {
         const Dual<2> step = (second.without_unresolved_variance() - level.without_unresolved_variance()).pulled_back(metal::float2x2(rate));
         return present(step.value) ? with<&Dual<2>::value>(own + step, (*this)(own.value, level.value, second.value)) : second;
@@ -138,6 +142,8 @@ static inline auto spread_of(const Surface_state first, const Surface_state seco
 #define HELD_STATED(name, number, lanes, start, weight, type, member, ...) , restored(sample, held.member)
 #define AROUND_POINTER(name, ...) , &Surface_surroundings::name
 #define AROUND_GIVEN(name, number, lanes, start, weight, ...) , weight(material_property_##name, a.name, b.name)
+#define AROUND_BROAD(name, number, lanes, start, weight, type, ...) \
+    , uint(property) == uint(material_property_##name) ? type(departed(held.surroundings.name, held_level.surroundings.name, second_level.surroundings.name)) : taken.surroundings.name
 #define AROUND_STATED(name, ...) , restored(sample, around.name)
 
 inline auto material_contribution::lanes() const -> bool4 {
@@ -166,7 +172,9 @@ inline auto material_contribution::lanes() const -> bool4 {
     };
     const auto stated = [&] {
         const Surface_state taken = relief ? second.with<&Surface_state::recess, &Surface_state::recess_extent>(held.recess, held.recess_extent) : second;
-        return taken.with<&Surface_state::element MATERIAL_PROPERTIES(HELD_POINTER, NOTHING, NOTHING)>(taken.element MATERIAL_PROPERTIES(HELD_BROAD, NOTHING, NOTHING));
+        const auto around =
+            with<&Surface_surroundings::sky MATERIAL_PROPERTIES(NOTHING, AROUND_POINTER, NOTHING)>(taken.surroundings, taken.surroundings.sky MATERIAL_PROPERTIES(NOTHING, AROUND_BROAD, NOTHING));
+        return taken.with<&Surface_state::surroundings MATERIAL_PROPERTIES(HELD_POINTER, NOTHING, NOTHING)>(around MATERIAL_PROPERTIES(HELD_BROAD, NOTHING, NOTHING));
     };
     return named < uint(material_property_height) ? faced() : stated();
 }
