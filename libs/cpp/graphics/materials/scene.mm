@@ -1833,17 +1833,9 @@ auto surround(const Library& library, const material_light_sources& rig, Surroun
     return read.value_or(std::expected<Panorama, Failure>{}).and_then(mapped).transform([&] { return maps; });
 }
 
-auto sized(const material_light_sources& wanted) -> material_light_sources {
-    auto rig = wanted;
-    const auto radiance = filled(borrowed(wanted.radiance));
-    rig.panorama = radiance ? nullptr : wanted.panorama;
-    rig.side = radiance ? static_cast<std::uint32_t>((*radiance).width) : wanted.side != 0U ? wanted.side : usual_side;
-    rig.filtered_side = wanted.filtered_side != 0U ? wanted.filtered_side : usual_filtered_side;
-    return rig;
-}
-
-auto maps_of(const Library& library, const material_light_sources& rig, const std::optional<Surrounding_maps>& former, bool extract_sun) -> std::expected<Surrounding_maps, Failure> {
+auto maps_of(const Library& library, material_light_sources rig, const std::optional<Surrounding_maps>& former, bool extract_sun) -> std::expected<Surrounding_maps, Failure> {
     const auto radiance = filled(borrowed(rig.radiance));
+    rig.side = radiance ? static_cast<std::uint32_t>((*radiance).width) : rig.side;
     const auto surroundings = digest_of(rig.panorama, rig.radiance, rig.backdrop, rig.side, rig.filtered_side).value();
     const auto opened = [&] {
         Storing storing{.memory = library.queue->memory()};
@@ -1859,13 +1851,17 @@ auto maps_of(const Library& library, const material_light_sources& rig, const st
     return accepted(library, rig).and_then([&] { return former && former->key == surroundings ? std::expected<Surrounding_maps, Failure>{*former} : opened(); });
 }
 
-auto make_lighting(const Library& library, const material_light_sources& wanted, const std::shared_ptr<const Lighting>& former) -> std::expected<std::shared_ptr<const Lighting>, Failure> {
-    const auto rig = sized(wanted);
-    const auto key = rig_key(wanted);
+auto make_lighting(const Library& library, material_light_sources rig, const std::shared_ptr<const Lighting>& former) -> std::expected<std::shared_ptr<const Lighting>, Failure> {
+    const auto select_map = [](auto& source) static { source.panorama = source.radiance != nullptr ? nullptr : source.panorama; };
+    select_map(rig);
+    select_map(rig.reflection);
+    select_map(rig.background);
+    rig.side = rig.side != 0U ? rig.side : usual_side;
+    rig.filtered_side = rig.filtered_side != 0U ? rig.filtered_side : usual_filtered_side;
+    const auto key = rig_key(rig);
     const auto alternate = [&](const material_surroundings& scene, std::optional<Surrounding_maps> Lighting::* previous) -> std::expected<std::optional<Surrounding_maps>, Failure> {
         const auto load = [&] {
-            const auto source =
-                sized(material_light_sources{.panorama = scene.panorama, .radiance = scene.radiance, .backdrop = scene.backdrop, .side = wanted.side, .filtered_side = rig.filtered_side});
+            const material_light_sources source{.panorama = scene.panorama, .radiance = scene.radiance, .backdrop = scene.backdrop, .side = rig.side, .filtered_side = rig.filtered_side};
             return maps_of(library, source, former ? (*former).*previous : std::nullopt, false).transform([](const Surrounding_maps& maps) static { return std::optional{maps}; });
         };
         return scene.enabled != 0U ? load() : std::expected<std::optional<Surrounding_maps>, Failure>{};
