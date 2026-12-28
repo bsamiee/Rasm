@@ -97,6 +97,12 @@ extension ColorScale {
     }
 }
 
+extension ColorScale: Ranged {
+    public func refusals(in _: Void) -> [RenderingError.Refusal] {
+        unsafe scale.refusals + (lines?.refusals ?? []) + missing.hatch.refusals + chart_scaled.refusals(of: smoothing, at: \.smoothing)
+    }
+}
+
 extension SIMD4<Float> { func faded(by share: Float) -> Self { Self(x, y, z, w * min(max(share, 0), 1)) } }
 
 extension field_response {

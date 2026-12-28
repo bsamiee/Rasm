@@ -94,7 +94,15 @@ extension MarkLayer.Rows {
     }
 }
 
+extension MarkLayer.Crowding: Ranged { public func refusals(in _: Void) -> [RenderingError.Refusal] { record.refusals + cells.refusals + colors.refusals } }
+
 extension MarkLayer {
+    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] {
+        let scales = ([rows] + [earlier].compactMap(\.self)).flatMap(\.channels).flatMap(\.scale.refusals)
+        let numbers = unsafe chart_marks.refusals(of: outlineWidth, at: \.outline_width) + chart_marks.refusals(of: progress, at: \.progress)
+        return scales + shapes.flatMap(\.refusals) + crowding.refusals + numbers
+    }
+
     public func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
         let states = [rows, earlier ?? rows]
         let count = states.map(\.rows).max() ?? 0
@@ -173,6 +181,12 @@ extension BarLayer.Rows {
 }
 
 extension BarLayer {
+    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] {
+        let scales = ([rows] + [earlier].compactMap(\.self)).flatMap(\.channels).flatMap(\.scale.refusals)
+        let numbers = unsafe chart_bars.refusals(of: outlineWidth, at: \.outline_width) + chart_bars.refusals(of: progress, at: \.progress)
+        return scales + edge.refusals + glow.refusals + numbers + (cushions.map { cushions in unsafe chart_bars.refusals(of: cushions.ambient, at: \.ambient) } ?? [])
+    }
+
     public func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
         let states = [rows, earlier ?? rows]
         let (channels, answers) = try page.channels(states.flatMap(\.channels), graph: graph)

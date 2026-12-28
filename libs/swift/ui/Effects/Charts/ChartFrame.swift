@@ -2,7 +2,7 @@ internal import ChartsLayout
 public import CoreGraphics
 internal import Foundation
 internal import MemberwiseInit
-internal import Rendering
+public import Rendering
 public import ShadingLayout
 public import SwiftUI
 
@@ -55,18 +55,24 @@ extension ChartFrame {
         return SIMD2(Double(values.x) + across.origin, Double(values.y) + up.origin)
     }
 
-    func record(in area: CGRect) -> chart_frame {
+    func record(in area: CGRect) -> chart_frame { stated(in: area).held }
+
+    private func stated(in area: CGRect) -> chart_frame {
         let radius = min(area.width, area.height) / 2
-        let record =
-            switch layout {
-            case .rectangular:
-                chart_frame(
-                    across: across.scale, up: up.scale, origin: SIMD2(Float(area.minX), Float(area.maxY)), extent: SIMD2(Float(area.width), -Float(area.height)), start: 0, sweep: 1, layout: .rectangular)
-            case .round(let inner, let outer, let start, let sweep):
-                chart_frame(
-                    across: across.scale, up: up.scale, origin: SIMD2(Float(area.midX), Float(area.midY)), extent: SIMD2(Float(inner * radius), Float(outer * radius)),
-                    start: Float(start.radians), sweep: Float(sweep.radians), layout: .round)
-            }
-        return record.held
+        return switch layout {
+        case .rectangular:
+            chart_frame(
+                across: across.scale, up: up.scale, origin: SIMD2(Float(area.minX), Float(area.maxY)), extent: SIMD2(Float(area.width), -Float(area.height)), start: 0, sweep: 1, layout: .rectangular)
+        case .round(let inner, let outer, let start, let sweep):
+            chart_frame(
+                across: across.scale, up: up.scale, origin: SIMD2(Float(area.midX), Float(area.midY)), extent: SIMD2(Float(inner * radius), Float(outer * radius)), start: Float(start.radians),
+                sweep: Float(sweep.radians), layout: .round)
+        }
     }
+}
+
+extension ChartFrame: Ranged {
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { stated(in: frame.bounds).refusals }
+
+    public func refusals(of layers: [any ChartLayer], in frame: EffectFrame) -> [RenderingError.Refusal] { refusals(in: frame) + layers.flatMap { layer in layer.refusals(in: frame) } }
 }
