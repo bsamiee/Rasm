@@ -464,7 +464,7 @@ def test_a_live_bake_shown_again_bakes_the_same(addon: Addon, live_receiver: Rec
     """Lose nothing between a live material, its maps and the material made from them."""
     receiver, _, uv = live_receiver
     first = shaded(receiver, uv.name, listing)
-    settled(install_maps(bpy.context, first, receiver, name="Again", namespace=addon.manifest.id))
+    settled(run_steps(install_maps(bpy.context, first, receiver, name="Again", namespace=addon.manifest.id)))
     second = shaded(receiver, uv.name, listing)
     for name in ("base_color", "conductor", "specular_color", "specular_roughness", "specular_ior", "coat_color", "coat_roughness", "geometry_opacity"):
         numpy.testing.assert_allclose(*numpy.broadcast_arrays(second[name], first[name]), rtol=5e-3, atol=2e-3, err_msg=name)
