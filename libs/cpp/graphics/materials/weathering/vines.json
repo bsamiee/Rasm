@@ -34,7 +34,7 @@
             "form": { "length": 0.11, "width": 0.072, "widest": 0.42, "slimness": 0.7, "cup": 0.004, "ripple": 0.002, "wavelength": 0.05, "quilting": 0.0008, "stalk": 0.07, "stalk_bend": -0.3, "lobes": 3, "spread": 0.72, "dwindling": 0.78, "webbing": 0.66, "tooth": 0.002, "teeth": 2, "lesser": 0.5, "hook": 0.4 },
             "veins": { "midrib": 0.0012, "spacing": 0.017, "side": 0.0004, "seed": 47 },
             "living": "summer_green",
-            "turned": "scarlet",
+            "changes": { "autumn": { "tissue": "scarlet" } },
             "mass": 0.06,
             "thickness": 0.00022
         }
@@ -74,6 +74,6 @@
         "corner_ivy": { "leaves": [{ "name": "ivy", "base": "corner_ivy" }] },
         "old_ivy": { "synonyms": ["overgrown ivy"], "leaves": [{ "name": "ivy", "base": "old_ivy" }, { "name": "grown_ivy", "base": "grown_ivy" }] },
         "boston_ivy": { "synonyms": ["creeper leaves"], "leaves": [{ "name": "boston_ivy", "base": "boston_ivy" }] },
-        "boston_ivy_in_autumn": { "base": "boston_ivy", "synonyms": ["red creeper"], "leaves": [{ "name": "boston_ivy", "leaf": { "senescence": { "fading": 0.8, "softness": 0.4, "mottling": 1.0, "mottle": 0.03 } } }] }
+        "boston_ivy_in_autumn": { "base": "boston_ivy", "synonyms": ["red creeper"], "leaves": [{ "name": "boston_ivy", "leaf": { "changes": { "autumn": { "share": 0.8, "softness": 0.4, "mottling": 1.0, "mottle": 0.03 } } } }] }
     }
 }

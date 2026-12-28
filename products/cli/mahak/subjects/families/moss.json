@@ -57,7 +57,7 @@
         "formed": [
             { "chain": "trodden_clay" },
             { "stage": "material_litter", "base": "straw", "debris": { "straw": { "color": [[0, [0.2, 0.17, 0.07]]], "heap": { "share": 2.5, "clustering": { "reach": [0.6, 0.6, 0.0] } } } } },
-            { "stage": "material_litter", "base": "sparse_grass", "leaves": { "blade": { "fading": 0.5, "dying": 0.35, "heap": { "share": 2.5, "clustering": { "reach": [0.6, 0.6, 0.0] } } } } }
+            { "stage": "material_litter", "base": "sparse_grass", "leaves": { "blade": { "leaf": { "changes": { "autumn": { "share": 0.5, "course": [] }, "death": { "share": 0.35 } } }, "heap": { "share": 2.5, "clustering": { "reach": [0.6, 0.6, 0.0] } } } } }
         ]
     }
 ]

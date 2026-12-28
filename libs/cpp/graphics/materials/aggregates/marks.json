@@ -5,6 +5,9 @@
         "grit_blasted": { "share": 3.0, "size": 0.0006, "least": 0.3, "abundance": 0.9, "depth": 0.2, "spread": 0.7, "easing": 1.0, "stretch": 1.0, "turn": 1.5708, "ridge": 5e-6, "nesting": 1.0, "halvings": 3, "seed": 18 },
         "gas_pores": { "clustering": { "reach": [0.02, 0.02, 0.0], "contrast": 2.4 }, "share": 0.0145, "size": 0.0022, "least": 0.15, "abundance": 1.0, "depth": 0.35, "spread": 0.8, "easing": 1.0, "stretch": 0.4, "turn": 1.5708, "ridge": 2e-5, "halvings": 3, "seed": 29 },
         "hail": { "source": "Forty dents to a square meter, estimated", "share": 0.016, "size": 0.035, "least": 0.2, "depth": 0.03, "spread": 0.7, "easing": 2.0, "seed": 1 },
-        "footfall": { "share": 0.02, "size": 0.12, "least": 0.5, "depth": 0.011, "spread": 0.7, "easing": 2.0, "seed": 2 }
+        "footfall": { "share": 0.02, "size": 0.12, "least": 0.5, "depth": 0.011, "spread": 0.7, "easing": 2.0, "seed": 2 },
+        "moth_holes": { "source": "Assumed", "clustering": { "reach": [0.05, 0.05, 0.0], "contrast": 1.8 }, "share": 0.03, "size": 0.007, "least": 0.3, "depth": 1.0, "easing": 0.6, "stretch": 0.3, "turn": 1.5708, "seed": 3 },
+        "wormholes": { "source": "Assumed", "clustering": { "reach": [0.04, 0.04, 0.0], "contrast": 1.2 }, "share": 0.012, "size": 0.002, "least": 0.7, "depth": 1.0, "easing": 0.6, "seed": 4 },
+        "shot_holes": { "source": "Assumed", "clustering": { "reach": [0.25, 0.25, 0.0], "contrast": 1.5 }, "share": 0.004, "size": 0.003, "least": 0.9, "depth": 1.0, "easing": 0.6, "seed": 5 }
     }
 }

@@ -74,15 +74,58 @@
         "clover": { "base": "birch", "midrib": 0.0003, "spacing": 0.0014, "side": 0.0001, "rung": 0.001, "cross": 0.0, "meshes": 0, "seed": 36 },
         "poplar": { "base": "birch", "spacing": 0.011, "midrib": 0.0011, "seed": 34 }
     },
-    "material_leaf_colony": {
-        "powdery_mildew": { "tissue": "yellow", "color": [0.82, 0.82, 0.78], "growth": 0.72, "killing": 0.12, "share": 0.55, "size": 0.026, "least": 0.2, "raggedness": 0.3, "fade": 0.006, "halo": 0.002, "relief": 4e-5, "seed": 3, "source": "Colonies of Erysiphe on lilac, 5 to 25 mm, that spread over veins" },
-        "tar_spot": { "tissue": "tar", "color": [0.02, 0.02, 0.02], "killing": 1.0, "share": 0.16, "size": 0.015, "least": 0.45, "raggedness": 0.16, "fade": 0.0003, "halo": 0.0025, "relief": 0.00025, "seed": 5, "source": "Rhytisma acerinum on maple, black shields of 10 to 15 mm within a yellow rim" },
-        "leaf_spot": { "tissue": "tan", "color": [0.2, 0.13, 0.08], "killing": 0.95, "share": 0.07, "size": 0.0045, "least": 0.25, "raggedness": 0.22, "fade": 0.0003, "halo": 0.0012, "barred": 0.6, "relief": -4e-5, "seed": 9 }
-    },
-    "material_senescence": {
+    "material_leaf_change": {
         "along_veins": { "softness": 0.35, "guard": 0.0016, "inward": 1.4, "mottling": 0.6, "mottle": 0.018 },
         "from_margin": { "softness": 0.22, "guard": 0.0008, "inward": 3.0, "mottling": 0.5, "mottle": 0.025 },
-        "patches": { "softness": 0.3, "guard": 0.0004, "inward": 0.8, "mottling": 1.3, "mottle": 0.02 }
+        "patches": { "softness": 0.3, "guard": 0.0004, "inward": 0.8, "mottling": 1.3, "mottle": 0.02 },
+        "oak_withering": {
+            "base": "from_margin",
+            "tissue": "brown",
+            "share": 0.82,
+            "course": [
+                [0, 0.5],
+                [0.3, 0.95],
+                [1, 1]
+            ]
+        },
+        "maple_turning": {
+            "base": "patches",
+            "tissue": "scarlet",
+            "share": 0.93,
+            "course": [
+                [0, 0.75],
+                [0.04, 0.95],
+                [0.1, 1]
+            ]
+        },
+        "maple_withering": {
+            "base": "patches",
+            "tissue": "brown",
+            "course": [
+                [0, 0.02],
+                [0.08, 0.2],
+                [0.25, 0.85],
+                [0.6, 1]
+            ]
+        },
+        "grass_yellowing": {
+            "base": "along_veins",
+            "tissue": "yellow",
+            "guard": 0.0009,
+            "course": [
+                [0, 0.03],
+                [0.2, 0.15]
+            ]
+        },
+        "pale_margin": { "tissue": "ivory", "origin": "margin", "share": 1.0, "reach": 0.006, "softness": 0.2, "flaming": 0.6 },
+        "pale_midrib": { "tissue": "ivory", "origin": "midrib", "share": 1.0, "reach": 0.032, "softness": 0.2, "flaming": 0.3, "guard": 0.0016 },
+        "scorched_margin": { "tissue": "brown", "origin": "margin", "share": 1.0, "reach": 0.004, "softness": 0.3, "mottling": 0.8, "mottle": 0.02, "source": "Assumed: dry tips and margins after a hot summer" },
+        "browned_bite": { "tissue": "brown", "origin": "bite", "share": 1.0, "reach": 0.0009, "softness": 0.5, "mottling": 0.4, "mottle": 0.004, "source": "Assumed: cork over a wound of some days" }
+    },
+    "material_leaf_colony": {
+        "powdery_mildew": { "tissue": "yellow", "spots": { "share": 0.55, "size": 0.026, "least": 0.2, "depth": -0.0015, "easing": 1.0, "seed": 3 }, "color": [0.82, 0.82, 0.78], "growth": 0.72, "killing": 0.12, "raggedness": 0.3, "fade": 0.006, "halo": 0.002, "source": "Erysiphe on lilac, 5 to 25 mm over the veins" },
+        "tar_spot": { "tissue": "tar", "spots": { "share": 0.16, "size": 0.015, "least": 0.45, "depth": -0.017, "easing": 0.6, "seed": 5 }, "color": [0.02, 0.02, 0.02], "killing": 1.0, "raggedness": 0.16, "fade": 0.0003, "halo": 0.0025, "source": "Rhytisma acerinum on maple, 10 to 15 mm in a yellow rim" },
+        "leaf_spot": { "tissue": "tan", "spots": { "share": 0.07, "size": 0.0045, "least": 0.25, "depth": 0.009, "easing": 0.6, "seed": 9 }, "color": [0.2, 0.13, 0.08], "killing": 0.95, "raggedness": 0.22, "fade": 0.0003, "halo": 0.0012, "barred": 0.6 }
     },
     "material_leaf_face": { "waxen": { "roughness": 0.45, "relief": -0.2, "covering": [0.62, 0.72, 0.76], "source": "Bloom of wax on a hosta, color assumed" } },
     "material_leaf": {
@@ -92,11 +135,11 @@
             "upper": { "roughness": 0.36, "relief": -0.12 },
             "lower": { "roughness": 0.62, "relief": 0.75, "covering": [0.62, 0.66, 0.52], "covered": 0.05, "upright": 1.0 },
             "living": "summer_green",
-            "turned": "yellow",
-            "dead": "brown",
+            "changes": [
+                { "name": "autumn", "base": "along_veins", "tissue": "yellow" },
+                { "name": "death", "base": "along_veins", "tissue": "brown" }
+            ],
             "wood": "pale_wood",
-            "variegation": { "tissue": "ivory" },
-            "senescence": "along_veins",
             "middle": [0.125, 0.125],
             "direction": -1.5708,
             "mass": 0.075,
@@ -106,27 +149,67 @@
             "ior": 1.45,
             "source": "Castanea sativa: blade of 16 to 28 by 5 to 9 cm. Optics fitted to PROSPECT-D"
         },
-        "chestnut_autumn": { "base": "chestnut", "form": { "cup": 0.006, "ripple": 0.0015 }, "senescence": { "fading": 0.62, "dying": 0.14 }, "colonies": ["leaf_spot"], "bites": "caterpillar", "nibbling": 0.35, "source": "Castanea sativa in October, green kept along the veins" },
-        "maple": { "base": "chestnut", "form": "maple", "veins": "maple", "upper": { "roughness": 0.42, "relief": -0.08 }, "lower": { "roughness": 0.58, "relief": 0.6 }, "turned": "scarlet", "senescence": { "base": "patches", "fading": 0.93 }, "mass": 0.055, "thickness": 0.00014, "source": "Acer, reddening" },
-        "maple_tar_spot": { "base": "maple", "turned": "yellow", "senescence": { "fading": 0.18 }, "colonies": ["tar_spot"], "source": "Acer platanoides with Rhytisma acerinum" },
+        "chestnut_autumn": {
+            "base": "chestnut",
+            "form": { "cup": 0.006, "ripple": 0.0015 },
+            "changes": [
+                { "name": "autumn", "share": 0.62 },
+                { "name": "death", "share": 0.14 },
+                { "name": "bitten", "base": "browned_bite" }
+            ],
+            "colonies": ["leaf_spot"],
+            "bites": "caterpillar",
+            "nibbling": 0.35,
+            "source": "Castanea sativa in October, green kept along the veins"
+        },
+        "maple": {
+            "base": "chestnut",
+            "form": "maple",
+            "veins": "maple",
+            "upper": { "roughness": 0.42, "relief": -0.08 },
+            "lower": { "roughness": 0.58, "relief": 0.6 },
+            "changes": [
+                { "name": "autumn", "base": "maple_turning" },
+                { "name": "death", "base": "maple_withering" }
+            ],
+            "mass": 0.055,
+            "thickness": 0.00014,
+            "rotting": 1.1,
+            "source": "Acer, reddening. Red maple rots at 0.91 a year"
+        },
+        "maple_tar_spot": { "base": "maple", "changes": { "autumn": { "tissue": "yellow", "share": 0.18 } }, "colonies": ["tar_spot"], "source": "Acer platanoides with Rhytisma acerinum" },
         "oak": {
             "base": "chestnut",
             "form": "oak",
             "veins": "oak",
             "upper": { "roughness": 0.52, "relief": 0.1 },
             "lower": { "roughness": 0.66, "relief": 0.9 },
-            "turned": "tan",
+            "changes": [
+                { "name": "autumn", "base": "from_margin", "tissue": "tan", "share": 1.0 },
+                { "name": "death", "base": "oak_withering" }
+            ],
             "wood": "dry_wood",
-            "senescence": { "base": "from_margin", "fading": 1.0, "dying": 0.82 },
             "colonies": ["leaf_spot"],
             "mass": 0.085,
             "thickness": 0.00021,
-            "source": "Quercus robur in winter, 7 to 14 cm"
+            "rotting": 2.33,
+            "source": "Quercus robur in winter, 7 to 14 cm. Rots as American beech, 0.43 a year, studies/evidence/masonry/ground.md [07]"
         },
-        "birch": { "base": "chestnut", "form": "birch", "veins": "birch", "upper": { "roughness": 0.4, "relief": -0.05 }, "lower": { "roughness": 0.55, "relief": 0.5 }, "living": "thin_green", "senescence": { "fading": 0.7, "guard": 0.0009 }, "mass": 0.06, "thickness": 0.00013, "source": "Betula pendula, 3 to 7 cm" },
+        "birch": {
+            "base": "maple",
+            "form": "birch",
+            "veins": "birch",
+            "upper": { "roughness": 0.4, "relief": -0.05 },
+            "lower": { "roughness": 0.55, "relief": 0.5 },
+            "living": "thin_green",
+            "changes": { "autumn": { "tissue": "yellow", "share": 0.7, "guard": 0.0009, "inward": 1.4, "mottling": 0.6 } },
+            "mass": 0.06,
+            "thickness": 0.00013,
+            "source": "Betula pendula, 3 to 7 cm"
+        },
         "laurel": { "base": "chestnut", "form": "laurel", "veins": "laurel", "upper": { "roughness": 0.17, "relief": -0.06 }, "lower": { "roughness": 0.48, "relief": 0.4, "covered": 0.0 }, "living": "evergreen", "mass": 0.12, "thickness": 0.00034, "palisade": 0.68, "spongy": 1.0, "source": "Laurus nobilis" },
         "ivy": { "base": "laurel", "form": "ivy", "veins": "ivy", "upper": { "roughness": 0.26, "relief": 0.12 }, "living": "ivy_green", "mass": 0.095, "thickness": 0.00033, "palisade": 0.95, "spongy": 0.535, "source": "Hedera helix: optics within 0.02 of Stuckens et al. 2009, thickness of Metcalfe 2005" },
-        "ivy_variegated": { "base": "ivy", "variegation": { "reach": 0.0065, "flaming": 0.75 }, "source": "Hedera helix with a pallid margin whose border follows the side veins" },
+        "ivy_variegated": { "base": "ivy", "changes": [{ "name": "sectors", "base": "pale_margin" }], "source": "Hedera helix with a pallid margin whose border follows the side veins" },
         "dumb_cane": {
             "base": "laurel",
             "form": "dumb_cane",
@@ -134,7 +217,7 @@
             "upper": { "roughness": 0.3, "relief": -0.1 },
             "lower": { "roughness": 0.45, "relief": 0.5 },
             "living": "summer_green",
-            "variegation": { "origin": "midrib", "reach": 0.034, "flaming": 0.35, "tongues": 0.55 },
+            "changes": [{ "name": "sectors", "base": "pale_midrib" }],
             "mass": 0.06,
             "thickness": 0.0004,
             "palisade": 0.62,
@@ -146,8 +229,7 @@
             "veins": "ginkgo",
             "upper": { "roughness": 0.44, "relief": 0.2 },
             "lower": { "roughness": 0.5, "relief": 0.2 },
-            "turned": "gold",
-            "senescence": { "base": "patches", "fading": 0.96 },
+            "changes": [{ "name": "autumn", "base": "patches", "tissue": "gold", "share": 0.96 }],
             "mass": 0.07,
             "thickness": 0.00028,
             "palisade": 0.55,
@@ -162,7 +244,6 @@
             "upper": { "roughness": 0.6, "relief": 0.45 },
             "lower": { "roughness": 0.6, "relief": 0.45, "covered": 0.0 },
             "living": "tan",
-            "turned": "tan",
             "wood": "dry_wood",
             "skeleton": 0.98,
             "mass": 0.03,
@@ -171,46 +252,59 @@
         },
         "lilac_mildewed": { "base": "chestnut", "form": "lilac", "veins": "lilac", "upper": { "roughness": 0.4, "relief": -0.08 }, "lower": { "roughness": 0.55, "relief": 0.45, "covered": 0.0 }, "colonies": ["powdery_mildew"], "source": "Syringa vulgaris: blade of 5 to 12 cm" },
         "olive_beneath": { "base": "laurel", "form": "olive", "veins": "olive", "upper": { "roughness": 0.4 }, "lower": { "roughness": 0.7, "relief": 0.35, "covering": [0.8, 0.82, 0.76], "covered": 0.5, "upright": 1.0 }, "mass": 0.2, "thickness": 0.00055, "beneath": 1, "source": "Olea europaea, silver beneath" },
-        "beech": { "base": "chestnut", "form": "beech", "veins": "beech", "turned": "tan", "senescence": { "base": "from_margin", "fading": 1.0, "dying": 0.6 }, "mass": 0.05, "thickness": 0.00012, "source": "European beech, 50 to 100 mm, studies/evidence/masonry/ground.md [07]" },
+        "beech": {
+            "base": "oak",
+            "form": "beech",
+            "veins": "beech",
+            "upper": { "roughness": 0.36, "relief": -0.12 },
+            "lower": { "roughness": 0.62, "relief": 0.75 },
+            "changes": { "death": { "share": 0.6 } },
+            "wood": "pale_wood",
+            "colonies": [],
+            "mass": 0.05,
+            "thickness": 0.00012,
+            "source": "European beech, 50 to 100 mm, studies/evidence/masonry/ground.md [07]"
+        },
         "grass_blade": {
-            "base": "birch",
+            "base": "chestnut",
             "form": "grass_blade",
             "veins": "grass_blade",
             "upper": { "roughness": 0.42, "relief": 0.3 },
             "lower": { "roughness": 0.36, "relief": 0.3, "covered": 0.0 },
+            "living": "thin_green",
             "mass": 0.04,
             "thickness": 0.0002,
             "palisade": 0.5,
             "spongy": 0.5,
-            "source": "Perennial ryegrass, masonry/ground.md [07]",
-            "senescence": { "fading": 0.0 }
+            "changes": [{ "name": "autumn", "base": "grass_yellowing" }, { "name": "death" }],
+            "source": "Perennial ryegrass, masonry/ground.md [07]"
         },
         "seed_leaf": { "base": "laurel", "form": "seed_leaf", "veins": "seed_leaf", "living": "thin_green", "mass": 0.035, "thickness": 0.0002, "source": "Assumed: the first leaves of a weed or a tree seedling, by eye" },
         "plantain": {
-            "base": "birch",
+            "base": "chestnut",
             "form": "plantain",
             "veins": "plantain",
             "upper": { "roughness": 0.45, "relief": -0.2 },
             "lower": { "roughness": 0.5, "relief": 0.8 },
             "living": "summer_green",
-            "senescence": { "fading": 0.0 },
             "mass": 0.044,
             "thickness": 0.0003,
             "source": "Plantago major: blade of 3 to 15 by 1 to 12 cm on a stalk a little shorter, 5 to 9 veins (dempstercountry.org, illinoiswildflowers.info, Flora of Iraq). 22.81 mm2 of leaf to the mg (floraveg.eu). Thickness assumed"
         },
         "clover": {
-            "base": "birch",
+            "base": "chestnut",
             "form": "clover",
             "veins": "clover",
+            "upper": { "roughness": 0.4, "relief": -0.05 },
             "lower": { "roughness": 0.4, "relief": 0.2 },
-            "senescence": { "fading": 0.0 },
+            "living": "thin_green",
             "mass": 0.031,
             "thickness": 0.0002,
             "source": "Trifolium repens: leaflets of 8 to 20 by 8 to 16 mm on stalks of 5 to 20 cm (Ohio State weed guide, Baidu Baike). 32.07 mm2 of leaf to the mg (floraveg.eu). Thickness assumed, and its pale chevron is not drawn"
         },
-        "poplar": { "base": "birch", "form": "poplar", "veins": "poplar", "upper": { "roughness": 0.32 }, "lower": { "covering": [0.72, 0.73, 0.68], "covered": 0.55, "upright": 1.0 }, "turned": "yellow", "senescence": { "fading": 0.8, "dying": 0.2 }, "source": "Populus, Kaiserbold cut-outs of 37 leaves" }
+        "poplar": { "base": "birch", "form": "poplar", "veins": "poplar", "upper": { "roughness": 0.32 }, "lower": { "covering": [0.72, 0.73, 0.68], "covered": 0.55, "upright": 1.0 }, "changes": { "autumn": { "share": 0.8 }, "death": { "share": 0.2 } }, "source": "Populus, Kaiserbold cut-outs of 37 leaves" }
     },
-    "material_marks": { "caterpillar": { "share": 0.1, "size": 0.009, "least": 0.5, "abundance": 0.6, "halvings": 1, "depth": 0.5, "easing": 1.0, "ridge": 1e-6, "source": "Assumed: bites of 4 to 9 mm" } },
+    "material_marks": { "caterpillar": { "share": 0.1, "size": 0.009, "least": 0.5, "abundance": 0.6, "halvings": 1, "depth": 0.08, "easing": 0.8, "ridge": 1e-6, "source": "Assumed: bites of 4 to 9 mm" } },
     "material_shoot": {
         "laurel_shoot": {
             "leaf": "laurel",
@@ -236,7 +330,7 @@
         },
         "oak_shoot": {
             "base": "laurel_shoot",
-            "leaf": { "base": "oak", "living": "summer_green", "wood": "pale_wood", "senescence": { "fading": 0.0, "dying": 0.0 }, "colonies": [{ "share": 0.0 }], "bites": "caterpillar", "nibbling": 0.6 },
+            "leaf": { "base": "oak", "living": "summer_green", "wood": "pale_wood", "changes": [{ "name": "bitten", "base": "browned_bite" }], "colonies": [], "bites": "caterpillar", "nibbling": 0.6 },
             "length": 0.16,
             "internode": 0.018,
             "angle": 1.0,
@@ -260,6 +354,33 @@
             ],
             "seed": 2,
             "source": "Quercus robur in June, young leaves shallow in their bays. One leaf eaten"
+        },
+        "beech_shoot": {
+            "base": "laurel_shoot",
+            "leaf": {
+                "base": "beech",
+                "living": "thin_green",
+                "wood": "dry_wood",
+                "upper": { "roughness": 0.3 },
+                "changes": [
+                    { "name": "autumn", "base": "along_veins", "tissue": "tan", "share": 0.45 },
+                    { "name": "death", "base": "from_margin", "tissue": "brown", "share": 0.12 }
+                ]
+            },
+            "bend": -0.8,
+            "length": 0.18,
+            "width": 0.0012,
+            "thickening": 0.006,
+            "internode": 0.024,
+            "angle": 0.95,
+            "disorder": 0.15,
+            "growth": [
+                [0, 0.55],
+                [3, 1]
+            ],
+            "greening": [],
+            "seed": 3,
+            "source": "Fagus sylvatica in October: leaves of 50 to 100 mm by turns in one plane, turning from the margin. Distances and growth assumed"
         }
     }
 }
