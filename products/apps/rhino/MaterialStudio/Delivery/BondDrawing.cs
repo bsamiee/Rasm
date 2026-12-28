@@ -1,4 +1,3 @@
-using System.Numerics;
 using MaterialStudio.Surfaces;
 using NetTopologySuite.Geometries;
 using Rasm.Drafting;
@@ -10,83 +9,36 @@ using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
+using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.UI.Notices;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
-using SuperLinq;
 
 namespace MaterialStudio.Delivery;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record HatchRow(double Angle, Vector2d Base, Vector2d Offset, Seq<double> Dashes) {
-    private const int Steepest = 4;
     private const double Smallest = 1e-9;
 
-    private static readonly Seq<Direction> s_directions = [
-        .. from up in Enumerable.Range(0, Steepest + 1)
-           from along in Enumerable.Range(-Steepest, 2 * Steepest + 1)
-           where BigInteger.GreatestCommonDivisor(along, up).IsOne && (up > 0 || along > 0)
-           select Direction.Of(along, up),
-    ];
+    internal static Fin<Seq<HatchRow>> Of(Seq<LineString> lines, double slack)
+        => lines.Filter(line => line.Length > slack).Traverse(line => JointLine.Of(line, slack)).As()
+            .Map(read => toSeq(read.Map(static line => Lowered(line, (int)double.Floor(line.Across / line.Way.Spacing))).GroupBy(static line => line.Way))
+                .Bind(parallel => Courses(parallel.Key, JointLine.Courses(parallel, slack), slack))
+                .Map(course => Of(course[0].Way, JointLine.Mean(course), Joined(course.Map(static line => (line.From, line.To)), course[0].Way.Period, slack))).Strict());
 
-    private sealed record Direction(Vector2d Along, double Period, double Shift) {
-        internal double Spacing => 1d / Period;
+    private static JointLine Lowered(JointLine line, int courses)
+        => line with { Across = line.Across - courses * line.Way.Spacing, From = line.From - courses * line.Way.Shift, To = line.To - courses * line.Way.Shift };
 
-        internal double Across(Coordinate at) => at.Y * Along.X - at.X * Along.Y;
-
-        internal double Station(Coordinate at) => at.X * Along.X + at.Y * Along.Y;
-
-        internal static Direction Of(int along, int up) {
-            double period = double.Hypot(along, up);
-            (int x, int y) = (from b in Enumerable.Range(-Steepest, 2 * Steepest + 1)
-                              from a in Enumerable.Range(-Steepest, 2 * Steepest + 1)
-                              where along * b - up * a is 1
-                              orderby int.Abs(a) + int.Abs(b)
-                              select (a, b)).First();
-            return new Direction(new Vector2d(along / period, up / period), period, (x * along + y * up) / period);
-        }
-    }
-
-    private sealed record Stroke(Direction Direction, double Across, double From, double To) {
-        internal double Length => To - From;
-
-        internal Stroke Lowered(int courses) => this with { Across = Across - courses * Direction.Spacing, From = From - courses * Direction.Shift, To = To - courses * Direction.Shift };
-
-        internal static Fin<Stroke> Of(Coordinate from, Coordinate to, double slack) {
-            Direction direction = s_directions.Fold(s_directions[0], (nearest, held) => Leaning(held) < Leaning(nearest) ? held : nearest);
-            (double first, double last) = (direction.Station(from), direction.Station(to));
-            double across = (direction.Across(from) + direction.Across(to)) / 2d;
-            return Fault.Unless(Leaning(direction) <= slack, RhinoReason.Unsupported, nameof(HatchPattern))
-                .Map(_ => new Stroke(direction, across, double.Min(first, last), double.Max(first, last)).Lowered((int)double.Floor(across / direction.Spacing)));
-
-            double Leaning(Direction held) => double.Abs(held.Across(to) - held.Across(from));
-        }
-    }
-
-    internal static Fin<Seq<HatchRow>> Of(Seq<LineString> lines, double tolerance) {
-        double slack = 4d * tolerance;
-        return lines.Bind(static line => toSeq(line.Coordinates.Zip(line.Coordinates.Skip(1)))).Filter(pair => pair.First.Distance(pair.Second) > slack)
-            .Traverse(pair => Stroke.Of(pair.First, pair.Second, slack)).As()
-            .Map(strokes => toSeq(strokes.GroupBy(static stroke => stroke.Direction)).Bind(same => Courses(same.Key, toSeq(same.OrderBy(static stroke => stroke.Across)).Strict(), slack))
-                .Map(course => Of(course[0].Direction, course.Sum(static stroke => stroke.Across * stroke.Length) / course.Sum(static stroke => stroke.Length),
-                    Merged(course.Map(static stroke => (stroke.From, stroke.To)), course[0].Direction.Period, slack))).Strict());
-    }
-
-    private static Seq<Seq<Stroke>> Courses(Direction direction, Seq<Stroke> strokes, double slack) {
-        Seq<Seq<Stroke>> courses = toSeq(strokes.Segment((stroke, before, _) => stroke.Across - before.Across > slack)).Map(static course => toSeq(course).Strict()).Strict();
-        return courses.Count > 1 && courses[^1][^1].Across - direction.Spacing + slack >= courses[0][0].Across
-            ? (courses[^1].Map(static stroke => stroke.Lowered(1)) + courses[0]).Strict().Cons(courses.Skip(1).Take(courses.Count - 2)).Strict()
+    private static Seq<Seq<JointLine>> Courses(JointLine.Direction way, Seq<Seq<JointLine>> courses, double slack)
+        => courses.Count > 1 && courses[^1][^1].Across - way.Spacing + slack >= courses[0][0].Across
+            ? (courses[^1].Map(static line => Lowered(line, 1)) + courses[0]).Strict().Cons(courses.Skip(1).Take(courses.Count - 2)).Strict()
             : courses;
-    }
 
-    private static Seq<(double From, double To)> Merged(Seq<(double From, double To)> spans, double period, double gap) {
-        Seq<(double From, double To)> joined = toSeq(spans.Map(span => (From: span.From - Turned(span.From), To: span.To - Turned(span.From))).OrderBy(static span => span.From))
-            .Fold(Seq<(double From, double To)>(), (held, span) => held.Last.Filter(last => span.From <= last.To + gap).Match(
-                Some: last => held.Take(held.Count - 1).Add((last.From, double.Max(last.To, span.To))),
-                None: () => held.Add(span)));
+    private static Seq<(double From, double To)> Joined(Seq<(double From, double To)> spans, double period, double gap) {
+        Seq<(double From, double To)> joined = JointLine.Joined(spans.Map(span => (From: span.From - Turned(span.From), To: span.To - Turned(span.From))), gap);
         return joined.Count > 1 && joined[^1].To - period + gap >= joined[0].From
             ? (joined[^1].From - period, double.Max(joined[0].To, joined[^1].To - period)).Cons(joined.Skip(1).Take(joined.Count - 2)).Strict()
             : joined;
@@ -94,11 +46,10 @@ internal sealed record HatchRow(double Angle, Vector2d Base, Vector2d Offset, Se
         double Turned(double from) => double.Floor(from / period) * period;
     }
 
-    private static HatchRow Of(Direction direction, double across, Seq<(double From, double To)> spans) {
+    private static HatchRow Of(JointLine.Direction way, double across, Seq<(double From, double To)> spans) {
         double start = spans[0].From;
-        Seq<double> dashes = spans.Zip(spans.Tail.Add((start + direction.Period, 0d)), static (span, next) => Seq(span.To - span.From, span.To - next.From)).Flatten().Strict();
-        return new HatchRow(double.Atan2(direction.Along.Y, direction.Along.X), new Vector2d(start * direction.Along.X - across * direction.Along.Y, start * direction.Along.Y + across * direction.Along.X),
-            new Vector2d(direction.Shift, direction.Spacing), dashes.Exists(static dash => dash < -Smallest) ? dashes : []);
+        Seq<double> dashes = spans.Zip(spans.Tail.Add((start + way.Period, 0d)), static (span, next) => Seq(span.To - span.From, span.To - next.From)).Flatten().Strict();
+        return new HatchRow(double.Atan2(way.Along.Y, way.Along.X), way.At(start, across), new Vector2d(way.Shift, way.Spacing), dashes.Exists(static dash => dash < -Smallest) ? dashes : []);
     }
 
     internal IO<HatchLine> Line(double width)
@@ -114,7 +65,7 @@ internal static class BondDrawing {
 
     private static LineWidth Pen { get; } = LineGroup.Group035.Width(LineWeight.Narrow);
 
-    internal static UnitsNet.Length Detail(DrawingScale scale) => scale.ToModel(Pen.Width) / 2;
+    private static UnitsNet.Length Detail(DrawingScale scale) => scale.ToModel(Pen.Width) / 2;
 
     internal static bool OneLine(DeliverySettings asked, UnitsNet.Length joint) => asked.Joints switch {
         JointLines.ByScale => asked.Drawn.ToPaper(joint) < Pen.Width * 2,
@@ -141,19 +92,29 @@ internal static class BondDrawing {
     // --- [JOINTS]
 
     private static IO<Unit> Joints(StudioState state, MaterialFinish finish, MaterialTarget target) {
-        (RhinoDoc doc, DeliverySettings asked) = (state.Document, state.Bench.Delivery);
-        return from read in LaidUnits.Read(doc, finish, Detail(asked.Drawn))
-               from walls in WallSurface.Of(doc, finish, target)
-               let middles = OneLine(asked, read.Laid.Joint)
-               from drawn in MaterialBake.InBackground(IO.lift(() => walls.Map(wall => (wall.Owner, Lines: wall.Flats.Bind(flat => flat.Drawn(read.Laid, middles)).Strict(), Curved: wall.Flats.Count > 1)).Strict()))
+        (RhinoDoc doc, DeliverySettings asked, double formed) = (state.Document, state.Bench.Delivery, finish.Formed.Meters.ToDouble());
+        return from reached in target.Reached(doc).Map(static rows => rows.Filter(static row => row.Placed.Shows()).Strict())
+               from flat in Flat(state, finish, reached)
+               from bent in WallSurface.Of(doc, finish, reached, Detail(asked.Drawn))
+               let widest = (flat.Bind(static wall => wall.Face.Joints) + bent.Bind(static wall => wall.Laid.Joints)).Map(static joint => joint.Width).Max(0d)
+               let middles = OneLine(asked, UnitsNet.Length.FromMeters(Quantities.Exact(widest * finish.Scale)))
+               from drawn in MaterialBake.InBackground(IO.lift(() => (
+                   flat.Map(wall => (wall.Owner, Lines: BondLines.Drawn(wall.Face.Pieces, wall.Face.Joints, middles).Map(line => Standing(line, wall.Face.Standing)).Strict(), Bent: false))
+                   + bent.Map(wall => (wall.Owner, Lines: wall.Drawn(BondLines.Drawn(wall.Laid.Pieces, wall.Laid.Joints, middles, formed)), Bent: true))).Strict()))
                from written in Commits.Commit(doc, $"Joints at {asked.Drawn}", Written(doc, drawn))
                from told in Notice.Tell(middles
                    ? $"{written.Value} joint lines are on the layer Joints, one down the middle of each joint at {asked.Drawn}."
                    : $"{written.Value} joint lines are on the layer Joints, both edges of each joint at {asked.Drawn}.")
                select unit;
+
+        static Polyline Standing(LineString line, Transform standing) => new(line.Coordinates.Select(at => standing * new Point3d(at.X, at.Y, 0d)));
     }
 
-    private static IO<int> Written(RhinoDoc doc, Seq<(Guid Owner, Seq<Polyline> Lines, bool Curved)> walls)
+    private static IO<Seq<(Guid Owner, LaidFace Face)>> Flat(StudioState state, MaterialFinish finish, Seq<ReachedSurface> reached)
+        => toSeq(reached.GroupBy(static row => row.Placed.Owner.Id)).MapM(wall => Placement.Laid(state, finish, toSeq(wall).Strict()).Map(run => run.Faces
+            .Filter(face => wall.Any(row => row.Placed.Object.Id == face.Face.Target.Object)).Map(face => (Owner: wall.Key, Face: face)).Strict())).Map(static walls => walls.Flatten().Strict());
+
+    private static IO<int> Written(RhinoDoc doc, Seq<(Guid Owner, Seq<Polyline> Lines, bool Bent)> walls)
         => from layer in Layers.Table.Put(doc, "Joints", [
                Step.Set(static (Layer held) => held.PlotWeight, PlotWeight.Of(Pen).ToHost()),
            ])
@@ -161,17 +122,17 @@ internal static class BondDrawing {
                .Map(static found => found.Map(static line => line.Id).Strict()))
            let stale = earlier.Flatten().Strict()
            from cleared in unless(stale.IsEmpty, ObjectEdits.Remove(doc, new ObjectTarget.Ids(stale), Prune.Delete, Some(ObjectModes.Ignored)).Map(unit)).As()
-           from added in walls.MapM(wall => Added(doc, layer.Index, wall.Owner, wall.Lines, wall.Curved))
+           from added in walls.MapM(wall => Added(doc, layer.Index, wall.Owner, wall.Lines, wall.Bent))
            select added.Sum(static held => held);
 
-    private static IO<int> Added(RhinoDoc doc, int layer, Guid owner, Seq<Polyline> lines, bool curved)
+    private static IO<int> Added(RhinoDoc doc, int layer, Guid owner, Seq<Polyline> lines, bool bent)
         => (from attributes in use(doc.CreateDefaultAttributes)
             from stated in Calls.Accepted(() => {
                 attributes.LayerIndex = layer;
                 return attributes.SetUserString(Drawn, owner.ToString());
             })
             from curves in Scopes.Acquired(IO.lift(() => lines.Map<Curve>(static line => new PolylineCurve(line)).Strict()))
-            from joined in curved
+            from joined in bent
                 ? Scopes.Acquired(Calls.Many(() => Curve.JoinCurves(curves, doc.ModelAbsoluteTolerance), minimum: 0))
                 : IO.pure(curves)
             from added in ObjectEdits.Add(doc, joined.Map(curve => new GeometryPair(curve, Some(attributes))).Strict())
@@ -180,8 +141,9 @@ internal static class BondDrawing {
     // --- [HATCH]
 
     private static IO<Unit> Pattern(StudioState state, MaterialFinish finish)
-        => from read in LaidUnits.Read(state.Document, finish, Detail(state.Bench.Delivery.Drawn))
-           from rows in IO.lift(() => HatchRow.Of(read.Laid.Middles, (Detail(state.Bench.Delivery.Drawn) / finish.Width).ToDouble()))
+        => from laid in BondLines.Read(finish)
+           let formed = finish.Formed.Meters.ToDouble()
+           from rows in IO.lift(() => HatchRow.Of(BondLines.Middles(laid.Joints, formed), BondLines.SlackOver(formed)))
            from pattern in HatchPatterns.Table.Put(state.Document, state.Title, [
                Step.Write<HatchPattern>(held => (from lines in rows.MapM(row => row.Line(finish.Width.Meters.ToDouble()))
                                                  from stated in IO.lift(() => {
