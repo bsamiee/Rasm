@@ -641,7 +641,7 @@ MATERIAL_LOSS(material_lost_units);
     const Unit_frame frame{middle, 0.5F * float2(seat.size), float2(seat.axis), float2(seat.joint), unit.kind};
     const material_tolerance by = laid.worked<&material_unit_work::tolerance, &material_units::tolerance>(unit.kind);
     const float2 period(seat.period);
-    const float2 home = local * (relative - period * metal::floor(safe_div(relative, period) + 0x1p-14F));
+    const float2 home = Repeating_lattice{.stated = local, .laid = wall, .period = period}.homed(local * relative);
     const auto pose = Unit_layout<Unit_distortion>::Unit_pose::of(by, cell_words(unit.element), frame, laid.course_offset(home, period.x, frame.joint.y));
     const auto fired = [&] {
         const material_kiln kiln = firing->kiln;

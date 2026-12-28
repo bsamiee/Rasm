@@ -50,12 +50,12 @@ typedef struct SUBJECT(pattern) material_fixings {
 
     auto on(const Surface_location at, const Pattern_period period, const Surface_object object = {}, const float2 change = 1.0F) const -> struct Fixing_rows;
 
-    auto rows(const Surface_state held) const -> struct Fixing_rows;
+    auto rows(const Surface_state& held) const -> struct Fixing_rows;
 
-    auto nearest(const Surface_state held) const -> struct Fixing;
+    auto nearest(const Surface_state& held) const -> struct Fixing;
 
     template <typename State, typename Step>
-    auto uphill(const Surface_state held, const float2 fall, const float length, const State initial, const Step step) const -> State;
+    auto uphill(const Surface_state& held, const float2 fall, const float length, const State initial, const Step step) const -> State;
 #endif
 } material_fixings;
 
@@ -194,7 +194,7 @@ struct Fixing_rows {
     };
 }
 
-[[gnu::always_inline]] inline auto material_fixings::rows(const Surface_state held) const -> Fixing_rows {
+[[gnu::always_inline]] inline auto material_fixings::rows(const Surface_state& held) const -> Fixing_rows {
     return by_reference([&]() __attribute__((always_inline)) -> Fixing_rows {
         struct Supports {
             float2 stretch = 1.0F;
@@ -246,10 +246,10 @@ struct Fixing_rows {
     });
 }
 
-[[gnu::always_inline]] inline auto material_fixings::nearest(const Surface_state held) const -> Fixing { return stated(held) ? rows(held).nearest() : Fixing{}; }
+[[gnu::always_inline]] inline auto material_fixings::nearest(const Surface_state& held) const -> Fixing { return stated(held) ? rows(held).nearest() : Fixing{}; }
 
 template <typename State, typename Step>
-[[gnu::always_inline]] inline auto material_fixings::uphill(const Surface_state held, const float2 fall, const float length, const State initial, const Step step) const -> State {
+[[gnu::always_inline]] inline auto material_fixings::uphill(const Surface_state& held, const float2 fall, const float length, const State initial, const Step step) const -> State {
     return stated(held) ? rows(held).uphill(fall, length, initial, step) : initial;
 }
 

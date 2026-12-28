@@ -49,7 +49,7 @@ typedef struct ROLE(wear, 1.5F) SUBJECT(age) material_rising_damp {
 #ifdef __METAL_VERSION__
     struct Risen;
 
-    auto risen(const Surface_state held) const -> Risen;
+    auto risen(const Surface_state& held) const -> Risen;
 #endif
     WEAR
 } material_rising_damp;
@@ -122,7 +122,7 @@ struct material_rising_damp::Risen {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::always_inline]] inline auto material_rising_damp::risen(const Surface_state held) const -> Risen {
+[[gnu::always_inline]] inline auto material_rising_damp::risen(const Surface_state& held) const -> Risen {
     return by_reference([&]() __attribute__((always_inline)) -> Risen {
         constexpr float wettest_year = 5.2F;
         constexpr float highest_place = 4.0F;

@@ -395,19 +395,23 @@ struct Unit_layout {
             const uint4 further = pcg(key);
             const float4 set = normal_quantile(unit_draws(key));
             const float4 leant = unit_draws(further);
-            const float4 taken = unit_draws(pcg(further));
+            const uint4 cut = pcg(further);
+            const float4 taken = unit_draws(cut);
             const float2 slack = 0.5F * metal::max(frame.joint, 0.0F);
             const float2 shift = metal::clamp(set.xy * by.shift + float2(0.0F, offset), -slack, slack);
             const float2 left = slack - metal::abs(shift);
             const float2 growth = metal::min(0.5F * set.zw * by.size, left);
             const float2 free = left - metal::max(growth, 0.0F);
-            const float2 extent = metal::max(spanned(rotation(frame.axis), frame.half_extent) + growth, finest_relief);
+            const metal::float2x2 axes = rotation(frame.axis);
+            const float2 extent = metal::max(spanned(axes, frame.half_extent) + growth, finest_relief);
             const float radius = metal::length(extent);
-            const float bow = metal::min(by.bow, metal::dot(metal::abs(rotation(frame.axis)[1]), free));
-            const float2 room = metal::max(free - bow * metal::abs(rotation(frame.axis)[1]), 0.0F);
+            const float2 across = metal::abs(axes[1]);
+            const float2 limit = safe_div(free, across, float2(by.bow));
+            const float bow = metal::min(by.bow, metal::min(limit.x, limit.y));
+            const float2 room = metal::max(free - bow * across, 0.0F);
             const float rise = metal::min(by.end_rise, metal::min(room.x, room.y));
             const float2 lean = (2.0F * leant.yz - 1.0F) * metal::min(by.lippage, slack) / extent;
-            return {key, taken.xyz, taken.w, shift, growth, lean, normal_quantile(leant.w) * by.thickness, (2.0F * unit_draws(pcg(pcg(further))).w - 1.0F) * bow, rotation((2.0F * leant.x - 1.0F) * rise / radius)};
+            return {key, taken.xyz, taken.w, shift, growth, lean, normal_quantile(leant.w) * by.thickness, (2.0F * unit_draws(pcg(cut)).w - 1.0F) * bow, rotation((2.0F * leant.x - 1.0F) * rise / radius)};
         }
 
         auto setback(const Unit_frame frame, const Unit_distortion distortion, const Dual_vector<2, 2>& normal, const Dual<2> along) const -> Dual<2> {
