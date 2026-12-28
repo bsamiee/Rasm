@@ -9,10 +9,7 @@
 #include "graphics/effects/light.h"
 #include "graphics/imaging/camera/aperture.h"
 #include "graphics/imaging/camera/flares.h"
-#include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/fields/coverage.h"
-#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/filter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
@@ -85,38 +82,6 @@ struct God_rays {
     }
 };
 
-struct Rim_light {
-    shader_rim_light record;
-
-    template <typename Layer>
-    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
-        const float4 center = at.center();
-        const auto rimmed = [&] {
-            const float2 fall = -central_difference([&](const float2 offset) { return float(at.tap(offset).a); }, float2(0.0F), record.width);
-            const float rim = metal::saturate(metal::dot(fall, record.facing));
-            return lit_surface(at.site.encoding, center, at.site.linear(at.site.colors[0U]).rgb * (rim * record.intensity));
-        };
-        return center.a < 1e-4F ? center : rimmed();
-    }
-};
-
-struct Backlit_tile {
-    shader_backlit_tile record;
-
-    auto operator()(const Site at) const -> float4 {
-        const float2 half_size = at.half_size();
-        const float radius = metal::max(record.radius, metal::min(half_size.x, half_size.y) * record.rounding);
-        const Shape_contour edge = Shape_contour::of(Rounded_rectangle{half_size * record.fill, float4(radius), 1.0F}, at.centered());
-        const float d = edge.distance;
-        const float glow = gaussian_weight(metal::max(d, 0.0F) * metal::max(d, 0.0F), record.falloff) * record.strength;
-        const float bevel = metal::saturate(0.5F + 0.5F * metal::dot(edge.slope, record.facing));
-        const float4 tile = float4(at.colors[1]) * shape_coverage(d, at.pixel);
-        const float4 glowing = at.ink(0U);
-        const Lit_layer lit{at.linear(tile), glowing.rgb * (glowing.a * (glow + outline_coverage(d, at.pixel, at.pixel) * bevel))};
-        return source_over(at.shown(lit), at.color);
-    }
-};
-
 struct Indirect_light {
     effect_indirect_light record;
 
@@ -135,9 +100,5 @@ INSTANTIATE_NAMED_VIEW("lens_flare", Lens_flare);
 INSTANTIATE_NAMED_EFFECT("image_lens_flare", Lens_flare);
 INSTANTIATE_NAMED_VIEW("god_rays", God_rays);
 INSTANTIATE_NAMED_EFFECT("image_god_rays", God_rays);
-INSTANTIATE_NAMED_VIEW("rim_light", Rim_light);
-INSTANTIATE_NAMED_EFFECT("image_rim_light", Rim_light);
-INSTANTIATE_NAMED_VIEW("backlit_tile", Backlit_tile);
-INSTANTIATE_NAMED_EFFECT("image_backlit_tile", Backlit_tile);
 INSTANTIATE_NAMED_VIEW("indirect_light", Indirect_light);
 INSTANTIATE_NAMED_EFFECT("image_indirect_light", Indirect_light);

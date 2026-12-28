@@ -114,41 +114,6 @@ struct Glitter {
     }
 };
 
-struct Coat {
-    shader_coat record;
-
-    template <typename Layers>
-    [[gnu::always_inline]] static auto lit(const Illumination illumination, const Layers layers) -> float3 {
-        const auto response = shading::viewed(layers, {float3(0.0F, 0.0F, 1.0F)});
-        const auto room = [&](const float3 toward, const float solid_angle) { return illumination.room(toward, metal::sqrt(M_1_PI_F * solid_angle)); };
-        const float3 surrounded = response.template gathered<shader_coat_directions>(room, sample_sequence(uint2(0U), 0U, 0U, shader_coat_directions));
-        return fold(Steps<shader_most_lamps>(illumination.held.lamps), surrounded, [&](const uint slot, const float3 light) {
-            return light + illumination.lamps[slot].color.rgb * response.evaluate(illumination.lamps[slot].direction.xyz, illumination.lamps[slot].direction.w).value;
-        });
-    }
-
-    auto operator()(const Site at) const -> float4 {
-        const auto coated = [&] {
-            const float2 extent = at.extent();
-            const float side = metal::min(extent.x, extent.y);
-            const float2 local = (at.uv() - float2(record.center)) * extent / side;
-            const metal::float2x2 brushed = rotation(record.angle);
-            const float2 pitch = float2(record.pitch);
-            const float footprint = metal::max(pitch.x, pitch.y) * at.pixel / side;
-            const float grooves = record.brush > 0.0F ? record.brush * fbm(pitch * (local * brushed), {.detail = 1.0F, .roughness = 0.5F, .lacunarity = 2.0F}, record.seed, footprint) : 0.0F;
-            const float3 normal = safe_normalize(float3(record.relief * grooves * brushed[0] - record.dome * local, 1.0F));
-            const float3 tint = at.ink(0U).rgb;
-            const auto polished = with<&metal_surface_properties::conductor, &metal_surface_properties::anisotropy>(
-                dielectric_surface(tint, record.roughness), float4(tint, record.metalness), slope_moment(record.brush, 0.0F));
-            const Illumination illumination{record.room, at.items<shader_finish_light>()};
-            const float4 original = at.linear(at.color);
-            const float3 light = lit(illumination, shading::Base{polished, shading::basis(normal, float3(brushed[0], 0.0F))});
-            return at.shown(float4(metal::mix(original.rgb, light * original.a, metal::saturate(record.intensity)), original.a));
-        };
-        return at.color.a > 0.0F && record.intensity > 0.0F ? coated() : at.color;
-    }
-};
-
 struct Sweep {
     shader_sweep record;
 
@@ -164,7 +129,5 @@ INSTANTIATE_NAMED_VIEW("foil", Foil);
 INSTANTIATE_NAMED_EFFECT("image_foil", Foil);
 INSTANTIATE_NAMED_VIEW("glitter", Glitter);
 INSTANTIATE_NAMED_EFFECT("image_glitter", Glitter);
-INSTANTIATE_NAMED_VIEW("metallic_coat", Coat);
-INSTANTIATE_NAMED_EFFECT("image_metallic_coat", Coat);
 INSTANTIATE_NAMED_VIEW("specular_sweep", Sweep);
 INSTANTIATE_NAMED_EFFECT("image_specular_sweep", Sweep);

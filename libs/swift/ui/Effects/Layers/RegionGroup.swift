@@ -27,7 +27,7 @@ extension RegionGroup {
         let drawn = regions.filter(\.isDrawable)
         let frame = drawn.reduce(CGRect.null) { bounds, region in bounds.union(region.frame) }
         let local = drawn.map { region in region.offset(by: CGSize(width: -frame.minX, height: -frame.minY)) }
-        self.init(frame: frame, outline: .joined(local, flow: flow), style: style, opacity: opacity)
+        self.init(frame: frame, outline: .joined(local, flow: .points(flow)), style: style, opacity: opacity)
     }
 
     public init(_ region: SurfaceRegion, style: RegionStyle, picture: (any MTLTexture)? = nil, opacity: Double = 1) {
@@ -47,9 +47,8 @@ extension RegionGroup {
     private var corner: CGFloat? {
         switch outline {
         case .bounds: 0
-        case .region(let region) where region.hole <= 0 && region.arc == nil && region.frame == CGRect(origin: .zero, size: frame.size):
-            max(region.radii.topLeading, region.radii.topTrailing, region.radii.bottomLeading, region.radii.bottomTrailing)
-        case .content, .region, .joined, .shape: nil
+        case .figures(let figures, _) where figures.count == 1: figures.first.flatMap { figure in figure.corner(covering: frame.size) }
+        case .content, .figures, .shape: nil
         }
     }
 
@@ -58,6 +57,16 @@ extension RegionGroup {
         return switch (corner, style.surface, picture) {
         case (let corner?, nil, nil) where depths.count == style.styles.count: effect_layer_opening(Float(max(corner, 0)), max(depths.max() ?? 0, 0))
         default: -1
+        }
+    }
+}
+
+extension LayerFigure {
+    fileprivate func corner(covering size: CGSize) -> CGFloat? {
+        switch self {
+        case .region(let region) where region.hole <= 0 && region.arc == nil && region.frame == CGRect(origin: .zero, size: size):
+            max(region.radii.topLeading, region.radii.topTrailing, region.radii.bottomLeading, region.radii.bottomTrailing)
+        case .region, .rounded, .drops: nil
         }
     }
 }
