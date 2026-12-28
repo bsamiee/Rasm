@@ -272,7 +272,7 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
                 return (
                     look.converted().bind(lambda content: self.planned_tile(addon, scene, content, routed)).map(lambda plan: msgspec.structs.replace(plan, pictures=look.pictures, blocks=look.blocks))
                 )
-            case SceneLook(stack=stack) as look:
+            case SceneLook(stack=stack) as finish:
 
                 def joined(last: LastLook, wanted: SceneLook) -> Outcome[TilePlan]:
                     shown = tuple(entry for entry in wanted.effects.values() if entry.enables is None or Enabled.PREVIEW in entry.enables)
@@ -280,7 +280,7 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
                     kept = routed if self.isolated or not back else RoutedEntry.of(scene, Enabled.PREVIEW, also=back)
                     return offered(shown, tuple(item for item in unstacked(kept) if item.entry.name not in {*last.brought, *wanted.last.aside}), stack)
 
-                return look.joining(effects).bind(lambda pair: joined(*pair))
+                return finish.joining(effects).bind(lambda pair: joined(*pair))
             case LayerStack() as stack:
                 return offered((), unstacked(routed), stack)
             case entries:

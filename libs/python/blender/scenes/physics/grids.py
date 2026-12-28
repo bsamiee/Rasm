@@ -1,13 +1,11 @@
 """Volumes in OpenVDB files as Blender reads them, and the distance to a mesh over a grid, by the library Blender brings with its Python."""
 
 from collections.abc import Mapping
-from functools import partial
 from itertools import starmap
 from pathlib import Path
 from typing import Final
 
-from expression import Option, option
-from expression.extra.result import catch
+from expression import Error, NOTHING, Ok, Option, option
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -66,16 +64,22 @@ def write_grids(path: Path, grids: Mapping[str, Grid], origin: NDArray[numpy.flo
         return made
 
     def stored(stage: Path) -> Outcome[Path]:
-        write = catch(openvdb.write, exception=(OSError, RuntimeError, ValueError))
-        return write(str(stage), grids=list(starmap(placed, grids.items())), metadata={_MARK: mark}).map(lambda _: stage).map_error(partial(Fault.of, Reason.UNWRITABLE, path))
+        try:
+            openvdb.write(str(stage), grids=list(starmap(placed, grids.items())), metadata={_MARK: mark})
+        except (OSError, RuntimeError, ValueError) as error:
+            return Error(Fault.of(Reason.UNWRITABLE, path, error))
+        return Ok(stage)
 
     return atomic_write(path, stored)
 
 
 def grid_mark(path: Path, /) -> Option[str]:
     """Reads what a frame was solved from, nothing for a file cut short or of somebody else."""
-    read = catch(openvdb.readMetadata, exception=(OSError, RuntimeError, ValueError))
-    return read(str(path)).to_option().bind(lambda held: option.of_optional(held.get(_MARK))).map(str)
+    try:
+        held = openvdb.readMetadata(str(path))
+    except (OSError, RuntimeError, ValueError):
+        return NOTHING
+    return option.of_optional(held.get(_MARK)).map(str)
 
 
 def mesh_distances(
