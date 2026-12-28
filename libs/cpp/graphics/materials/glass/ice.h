@@ -2,7 +2,7 @@
 
 #include "graphics/materials/loss.h"
 #include "graphics/materials/stage.h"
-#include "graphics/materials/structure/embedded.h"
+#include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/solids.h"
 #include "graphics/materials/structure/strands.h"
 #include "graphics/shading/parameter.h"
@@ -66,7 +66,6 @@ typedef struct ROLE(wear, 0.3F) material_ice_candling {
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/fields/cellular.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/guides.h"

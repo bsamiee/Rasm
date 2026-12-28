@@ -70,7 +70,6 @@ typedef struct ROLE(wear, 0.3F) material_impact {
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/structure/constituents.h"
-#include "graphics/materials/structure/embedded.h"
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/cellular.h"
 #include "graphics/shading/fields/guides.h"
