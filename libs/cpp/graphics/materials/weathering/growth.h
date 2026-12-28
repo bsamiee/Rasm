@@ -70,7 +70,12 @@ typedef struct SUBJECT(age) material_growing_years {
     float drying PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Depth of water a year takes from the wet face") USUAL(0.1F, 1.6F);
     float light PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Light on the open face, over 90 Mlx h a year") USUAL(0.0F, 2.0F);
     float fallout PARAMETER(parameter_unit_milligram_per_square_meter_day, 0.0F, 100000.0F, "What settles in a day of the matter a cover is made of, as sulfur dioxide or soot");
-    uint32_t reserved;
+    float damp_season PARAMETER(
+        parameter_unit_one, -1.0F, 1.0F, "Midsummer over the mean of that damp, as a share of it, below 0 where winter is the damp half. A cover that lives in one half of the year needs this")
+        USUAL(-0.5F, 0.0F);
+    float rain_season PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Midsummer over the mean of the rain and of its days, as a share of them");
+    float drying_season PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Midsummer over the mean of the drying, as a share of it") USUAL(0.0F, 0.8F);
+    float light_season PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Midsummer over the mean of the light, as a share of it, the most on a face that looks away from the sun") USUAL(0.0F, 0.8F);
 #ifdef __METAL_VERSION__
     auto vigor(const material_needs needs, const Dual<2> soaked = 0.0F, const Dual<2> open = 1.0F, const float rained = 1.0F) const -> Dual<2>;
 #endif
@@ -154,8 +159,8 @@ typedef struct ROLE(wear, 0.5F) material_community {
     WEAR
 } material_community;
 
-static_assert(sizeof(material_crust) == 52U && sizeof(material_needs) == 20U && sizeof(material_growing_years) == 32U);
-static_assert(sizeof(material_cover) == 592U && sizeof(material_growth) == 624U && sizeof(material_community) == 48U && alignof(material_community) == 8U);
+static_assert(sizeof(material_crust) == 52U && sizeof(material_needs) == 20U && sizeof(material_growing_years) == 44U);
+static_assert(sizeof(material_cover) == 592U && sizeof(material_growth) == 640U && sizeof(material_community) == 64U && alignof(material_community) == 8U);
 
 typedef struct SUBJECT(pattern) material_vine_paths {
     float foot PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Distance of the line the stems start from, from the origin of the material along gravity, where no object states what it stands on");
@@ -203,7 +208,7 @@ typedef struct ROLE(wear, 2.0F) SUBJECT(pattern) material_vines {
     STAGE
 } material_vines;
 
-static_assert(sizeof(material_vine_paths) == 120U && sizeof(material_vine_reading) == 120U);
+static_assert(sizeof(material_vine_paths) == 132U && sizeof(material_vine_reading) == 132U);
 
 #ifdef __METAL_VERSION__
 
@@ -333,11 +338,15 @@ inline auto material_crust::place(const Surface_location at, const uint seed, co
 
 [[gnu::always_inline]] inline auto material_growing_years::vigor(const material_needs needs, const Dual<2> soaked, const Dual<2> open, const float rained) const -> Dual<2> {
     const auto fed = [](const Dual<2> lit) { return lit * exp(1.0F - lit); };
-    const Dual<2> lit = needs.light > 0.0F ? open * (light / needs.light) : Dual<2>(1.0F);
-    const float dried = metal::exp(-safe_div(metal::min(needs.store * rains, rain * rained), drying));
-    const Dual<2> wet = 1.0F - (1.0F - damp * fed(max(lit, 1.0F))) * (1.0F - soaked) * dried;
-    const Dual<2> grown = min(needs.wet > 0.0F ? wet * (1.0F / needs.wet) : Dual<2>(1.0F), 1.0F) * fed(min(lit, 1.0F)) * safe_div(fallout, needs.fallout, 1.0F);
-    return max(grown - needs.upkeep, 0.0F) * (1.0F / (1.0F - needs.upkeep));
+    const auto gained = [&](const float season) {
+        const auto then = [&](const float mean, const float swing) { return mean * metal::max(1.0F + season * swing, 0.0F); };
+        const Dual<2> lit = needs.light > 0.0F ? open * (then(light, light_season) / needs.light) : Dual<2>(1.0F);
+        const float dried = metal::exp(-safe_div(metal::min(needs.store * then(rains, rain_season), then(rain, rain_season) * rained), then(drying, drying_season)));
+        const Dual<2> wet = 1.0F - (1.0F - metal::min(then(damp, damp_season), 1.0F) * fed(max(lit, 1.0F))) * (1.0F - soaked) * dried;
+        const Dual<2> grown = min(needs.wet > 0.0F ? wet * (1.0F / needs.wet) : Dual<2>(1.0F), 1.0F) * fed(min(lit, 1.0F)) * safe_div(fallout, needs.fallout, 1.0F);
+        return max(grown - needs.upkeep, 0.0F);
+    };
+    return (gained(-M_SQRT1_2_F) + gained(M_SQRT1_2_F)) * (0.5F / (1.0F - needs.upkeep));
 }
 
 // --- [GROWTH]

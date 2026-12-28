@@ -53,6 +53,7 @@ typedef struct shading_climate_light {
 
 typedef struct shading_climate_year {
     shading_climate_light light;
+    shading_climate_light swing MEANING("Midsummer over the mean of each part of that light, at the rate of a year");
     float drying MEANING("Meters of water moving air alone takes from a wet face");
     float drying_light MEANING("Meters more for each J/m2 of light on the face");
     float drying_sky MEANING("Meters less where the face radiates to the whole sky");
@@ -60,6 +61,7 @@ typedef struct shading_climate_year {
     float frosts MEANING("Days that freeze and thaw");
     float frosts_wet MEANING("Those of them that find a face wet by the air or by rain, the season of both counted");
     float wet MEANING("Share of the year with humidity over 0.8 and no frost, when the air alone keeps a face wet");
+    float wet_season MEANING("Midsummer over the mean of that share, as a share of it, below 0 where winter is the damp half");
 } shading_climate_year;
 
 typedef struct shading_climate_rain {
@@ -68,7 +70,7 @@ typedef struct shading_climate_rain {
 } shading_climate_rain;
 
 static_assert(sizeof(shading_climate) == 100U && alignof(shading_climate) == 4U && __builtin_offsetof(shading_climate, sunshine) == 60U);
-static_assert(sizeof(shading_climate_light) == 32U && sizeof(shading_climate_year) == 60U && sizeof(shading_climate_rain) == 16U);
+static_assert(sizeof(shading_climate_light) == 32U && sizeof(shading_climate_year) == 96U && sizeof(shading_climate_rain) == 16U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -109,6 +111,20 @@ MEANING("Light of a year on a face, whose normal is stated to the north, up and 
     const float squared = light.across.x * north * north + 2.0F * light.across.y * north * up + light.across.z * up * up + sideways * east * east;
     const float struck = 0.25F * light.beam + 0.5F * straight + 0.15625F * (3.0F * squared - light.beam);
     return (struck > 0.0F ? struck : 0.0F) + 0.5F * (light.sky * (1.0F + up) + light.ground * (1.0F - up));
+}
+
+MEANING("Light at the rate of one time of the year: 1 midsummer, -1 midwinter, 0 their mean") static inline shading_climate_light shading_climate_light_in(
+    const shading_climate_year year, const float season) {
+    const shading_climate_light light = year.light;
+    const shading_climate_light swing = year.swing;
+    const shading_climate_light then = {
+        .beam = light.beam + season * swing.beam,
+        .toward = {light.toward.x + season * swing.toward.x, light.toward.y + season * swing.toward.y},
+        .across = {light.across.x + season * swing.across.x, light.across.y + season * swing.across.y, light.across.z + season * swing.across.z},
+        .sky = light.sky + season * swing.sky,
+        .ground = light.ground + season * swing.ground
+    };
+    return then;
 }
 
 MEANING("Meters of water the air takes in a year from a wet face, whose normal is stated to the north, up and to the east") static inline float shading_climate_drying_on(

@@ -170,18 +170,30 @@ auto shading_climate_year_of(const shading_climate* const climate) noexcept -> s
     constexpr auto midsummer = months / 2U;
     const auto in = [climate](std::size_t month) { return month_of(*climate, month); };
     const auto sum = std::ranges::fold_left(std::views::indices(months) | std::views::transform(in), Sums{}, std::plus{});
-    const auto summer = in(midsummer).upright();
-    const auto winter = in(midwinter).upright();
+    const auto summer = in(midsummer);
+    const auto winter = in(midwinter);
+    const auto turned = climate->latitude < 0.0F ? -1.0 : 1.0;
+    const auto high = summer.light(turned);
+    const auto low = winter.light(turned);
     const auto held = [](double value) static { return static_cast<float>(value); };
+    const auto over = [](float most, float least) static { return 0.5F * static_cast<float>(months) * (most - least); };
+    const auto season = [&](double most, double least) { return held(most + least > 0.0 ? (most - least) / (most + least) : 0.0); };
     return {
-        .light = sum.light(climate->latitude < 0.0F ? -1.0 : 1.0),
+        .light = sum.light(turned),
+        .swing =
+            {.beam = over(high.beam, low.beam),
+                .toward = {over(high.toward.x, low.toward.x), over(high.toward.y, low.toward.y)},
+                .across = {over(high.across.x, low.across.x), over(high.across.y, low.across.y), over(high.across.z, low.across.z)},
+                .sky = over(high.sky, low.sky),
+                .ground = over(high.ground, low.ground)},
         .drying = held(sum.drying),
         .drying_light = held(sum.level > 0.0 ? sum.warming / sum.level : 0.0),
         .drying_sky = held(sum.cooling),
-        .drying_season = held(summer + winter > 0.0 ? (summer - winter) / (summer + winter) : 0.0),
+        .drying_season = season(summer.upright(), winter.upright()),
         .frosts = held(sum.frosts),
         .frosts_wet = held(sum.frosts_wet),
-        .wet = held(sum.wet)
+        .wet = held(sum.wet),
+        .wet_season = season(summer.wet, winter.wet)
     };
 }
 

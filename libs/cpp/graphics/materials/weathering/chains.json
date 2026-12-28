@@ -27,7 +27,19 @@
                 {
                     "stage": "material_community",
                     "base": "town_wall",
-                    "years": { "age": { "field": "years" }, "damp": { "field": "air", "lane": "z" }, "rain": { "field": "rain" }, "rains": { "field": "rain", "lane": "y" }, "drying": { "field": "drying" }, "light": { "field": "growing_light" }, "fallout": { "field": "fallout", "lane": "z" } }
+                    "years": {
+                        "age": { "field": "years" },
+                        "damp": { "field": "air", "lane": "z" },
+                        "rain": { "field": "rain" },
+                        "rains": { "field": "rain", "lane": "y" },
+                        "drying": { "field": "drying" },
+                        "light": { "field": "growing_light" },
+                        "fallout": { "field": "fallout", "lane": "z" },
+                        "damp_season": { "field": "air", "lane": "w" },
+                        "rain_season": { "field": "rain", "lane": "w" },
+                        "drying_season": { "field": "drying", "lane": "z" },
+                        "light_season": { "field": "growing_light", "lane": "z" }
+                    }
                 }
             ]
         },
@@ -58,7 +70,7 @@
                 "on_the_brick": { "stage": "field_combination", "operation": "above", "first": "inward", "other": 0.0, "share": 1.0 },
                 "standing": { "stage": "field_combination", "operation": "product", "first": "years", "second": "on_the_brick", "share": 1.0 }
             },
-            "stages": [{ "stage": "material_growth", "base": "aspicilia", "cover": { "fronts": { "sites": { "spacing": 0.02, "delay": 230.0, "speed": 0.0003 }, "seed": 21 } }, "years": { "age": { "field": "standing" } } }]
+            "stages": [{ "stage": "material_growth", "base": "aspicilia", "cover": { "fronts": { "sites": { "spacing": 0.02, "delay": 140.0, "speed": 0.00034 }, "seed": 21 } }, "years": { "age": { "field": "standing" } } }]
         }
     }
 }

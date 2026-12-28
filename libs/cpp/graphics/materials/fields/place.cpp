@@ -65,7 +65,7 @@ auto brought(const material_standing& stood, material_setting_quantity quantity,
     case material_setting_quantity_years:
         return {1.0F, 0.0F, climate.rain_days, 0.0F};
     case material_setting_quantity_light:
-        return material_standing_light(year.light, climate.filtered, upright(place.bearing));
+        return material_standing_light(year, climate.filtered, upright(place.bearing));
     case material_setting_quantity_drying:
         return material_standing_drying(year, upright(place.bearing), season);
     case material_setting_quantity_rain:
@@ -75,7 +75,7 @@ auto brought(const material_standing& stood, material_setting_quantity quantity,
     case material_setting_quantity_frost:
         return {year.frosts_wet, year.frosts, 0.0F, 0.0F};
     case material_setting_quantity_air:
-        return {climate.temperature + season * climate.temperature_season, std::clamp(climate.humidity + season * climate.humidity_season, 0.0F, 1.0F), year.wet, 0.0F};
+        return {climate.temperature + season * climate.temperature_season, std::clamp(climate.humidity + season * climate.humidity_season, 0.0F, 1.0F), year.wet, year.wet_season};
     case material_setting_quantity_fallout:
         return {climate.sulfur, climate.chloride, climate.dust, climate.sulfide};
     }
