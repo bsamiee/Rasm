@@ -39,7 +39,7 @@ extension DesignCatalog {
     private static let color: Self = ["grade": Grade.self, "gain_map": GainMap.self, "color_match": ColorMatch.self, "field_preview": FieldPreview.self, "scaled_colors": ScaledColors.self]
 
     private static let warping: Self = [
-        "warp": Warp.self, "ripple": Ripple.self, "slit_scan": SlitScan.self, "color_offset": ColorOffset.self, "emboss": Emboss.self, "pixel_sort": PixelSort.self, "warp_radial": Warp.Radial.self,
+        "warp": Warp.self, "ripple": Ripple.self, "slit_scan": SlitScan.self, "pose_hold": PoseHold.self, "color_offset": ColorOffset.self, "emboss": Emboss.self, "pixel_sort": PixelSort.self, "warp_radial": Warp.Radial.self,
         "warp_poles": Warp.Poles.self, "warp_brush": Warp.Brush.self, "warp_drag": Warp.Drag.self, "warp_waves": Warp.Waves.self, "warp_turbulence": Warp.Turbulence.self,
         "warp_edge_curl": Warp.EdgeCurl.self, "warp_lattice": Warp.Lattice.self, "warp_displacement": Warp.Displacement.self, "warp_motion": Warp.Motion.self, "warp_affine": Warp.Affine.self,
         "warp_corner_pin": Warp.CornerPin.self, "warp_tilt": Warp.Tilt.self, "warp_shake": Warp.Shake.self, "warp_panorama": Warp.Panorama.self, "warp_lens": Warp.Lens.self

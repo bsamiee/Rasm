@@ -57,6 +57,7 @@ internal static class Streams {
                 CodedFrame coded => (object)(coded.Motion, coded.Drag, coded.Older),
                 PlayedFrame played => (played.Settings, (played.Time, played.Held, played.Period.IsSome ? NodaTime.Duration.Zero : played.Since, played.Interval), played.Later, played.Drives, (played.Wall, played.Tile, played.Window)),
                 PaneFrame pane => (pane.Settings, (pane.Time, pane.Interval, pane.Passing), pane.Whole, pane.Form, pane.Window),
+                PoseFrame pose => (pose.Poses, pose.Number, pose.Objects, pose.Camera, pose.Plate),
                 SlitFrame scan => (scan.Settings, scan.Time, scan.Interval),
                 PartedFrame parted => (parted.Settings, (parted.Time, parted.Interval, parted.Passing), parted.Motion),
             })),
@@ -103,7 +104,7 @@ internal static class Streams {
                           from placed in scope.Copy(kept, shown)
                           select placed,
             PaneFrame { Passing.IsSome: true } or PartedFrame { Passing.IsSome: true } => scope.Record(operation, extent).Map(static _ => unit),
-            PlayedFrame or PaneFrame or PartedFrame or SlitFrame => scope.Record(operation, extent, shown).Map(static _ => unit),
+            PlayedFrame or PaneFrame or PartedFrame or SlitFrame or PoseFrame => scope.Record(operation, extent, shown).Map(static _ => unit),
         };
 
     private static double Interval(StreamFrame frame) => frame.Interval.Map(static held => held.TotalSeconds).IfNone(0d);
@@ -115,11 +116,20 @@ internal static class Streams {
             CodedFrame coded => Videos.Stated(coded, interval),
             PlayedFrame played => Videos.Stated(played, given.IfNone(extent), interval),
             PaneFrame pane => Storms.Stated(pane, extent, interval),
+            PoseFrame pose => Held(pose, interval),
             SlitFrame scan => PlannedOperation.Of(nameof(Planners.imaging_slit_scan_plan), scan.Settings.Parameters((float)scan.Time.TotalSeconds, (float)interval),
                 imaging_slit_scan_role.shown, [(imaging_slit_scan_role.picture, scan.Picture)]),
             PartedFrame parted => Selections.Stated(parted.Settings, parted.Picture, parted.Motion, interval) with { Size = given },
         };
     }
+
+    private static unsafe PlannedOperation Held(PoseFrame frame, double interval)
+        => PlannedOperation.Of(nameof(Planners.imaging_pose_hold_plan), pins => new imaging_pose_hold {
+            poses = pins.Of<imaging_pose>(frame.Poses.Map(static pose => new imaging_pose { @object = pose.Object, frames = uint.CreateSaturating(pose.Frames) }).ToArray()),
+            count = (uint)frame.Poses.Count, frame = uint.CreateSaturating(frame.Number), interval = (float)interval,
+        }, imaging_pose_role.shown, [
+            (imaging_pose_role.picture, frame.Picture), (imaging_pose_role.objects, frame.Objects), (imaging_pose_role.camera, frame.Camera), (imaging_pose_role.plate, frame.Plate),
+        ]);
 
     [Description("What its plan states of a picture that has the whole state before it at hand, the pictures that decide it among that")]
     internal static Fin<PlannedWindow> Counted(StreamFrame frame, PixelExtent extent)
@@ -132,6 +142,7 @@ internal static class Streams {
             CodedFrame coded => coded.Number,
             PlayedFrame played => (object)(played.Settings, played.Interval),
             PaneFrame pane => (pane.Settings, pane.Interval),
+            PoseFrame pose => (pose.Poses, pose.Number),
             SlitFrame scan => (scan.Settings, scan.Interval),
             PartedFrame parted => (parted.Settings.Edge, parted.Interval),
         }, static (_, asked) => Counted(asked.Frame, asked.Extent), (Frame: frame, Extent: extent));
