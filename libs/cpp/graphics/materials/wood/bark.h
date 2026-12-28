@@ -589,7 +589,8 @@ inline auto material_bark_rings::around(const Strata_point& stem, const uint fie
         const float round = metal::smoothstep(0.3F, 0.7F, facing);
         const Dual<2> share = shape_coverage(-held.edge);
         const float left = metal::mix(1.0F, metal::mix(shape_coverage(air).value, 1.0F, round), share.value);
-        const auto shown = [](const Surface_state& found, const float opacity) { return found.with<&Surface_state::surface>(with<&shading_surface_properties::opacity>(found.surface, opacity)); };
+        const auto shown = [](const Surface_state& found, const float opacity)
+                               __attribute__((always_inline)) { return found.with<&Surface_state::surface>(with<&shading_surface_properties::opacity>(found.surface, opacity)); };
         const Surface_state laid =
             bark.with<&Surface_state::site,
                     &Surface_state::stock,

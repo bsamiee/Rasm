@@ -278,7 +278,7 @@ inline auto material_tension::drawn(const material_constituent body, const float
 }
 
 [[gnu::always_inline]] inline auto material_tension::operator()(const Surface_state held) const -> Surface_state {
-    const auto taut = [&] {
+    const auto taut = [&]() __attribute__((always_inline)) {
         const Taut_sheet found = laid(held.site, held.period, held.surface.thickness);
         const auto filled = [&] { return drawn(material_constituent::of(held.surface), found.strain.value).filling(held.surface, held.surface.thickness * thinned(found.strain.value)); };
         const auto sheet = held.surface.transmission.a > 0.0F ? filled() : held.surface;

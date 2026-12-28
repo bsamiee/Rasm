@@ -49,7 +49,7 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_acoustic_tile {
         return metal::all(place - fittings * metal::floor(place / fittings) < 1.0F);
     };
     const auto frame = [&]() __attribute__((always_inline)) { return rail.stated() ? rail.surface() : held.surface; };
-    const auto covered = [&] {
+    const auto covered = [&]() __attribute__((always_inline)) {
         const auto cover = fitting.stated() ? fitting.surface() : frame();
         const float3 tint = luminance > 0.0F ? safe_div(cover.base.rgb, float3(::luminance(cover.base.rgb)), float3(1.0F)) : cover.base.rgb;
         const auto panel = with<&shading_surface_properties::emission>(cover, float4(tint, luminance));
@@ -66,7 +66,7 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_acoustic_tile {
         return hole.value > 0.0F ? face.replaced(behind, hole, 3U, 1.0F).with<&Surface_state::pore_depth>(face.pore_depth + (bore - face.pore_depth) * hole).raised(-hole * bore) : face;
     };
     const Dual<2> open = unit_coverage(-tile.edge);
-    const auto framed = [&] {
+    const auto framed = [&]() __attribute__((always_inline)) {
         return tile
             .with<&Surface_state::surface, &Surface_state::color_ior, &Surface_state::soaked, &Surface_state::stock, &Surface_state::constituent>(
                 frame(), rail.stated() ? 1.0F : held.color_ior, rail.stated() ? shading::Soaked_face{} : held.soaked, held.site, 1U)

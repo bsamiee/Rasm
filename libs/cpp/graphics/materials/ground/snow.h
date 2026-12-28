@@ -243,7 +243,7 @@ constexpr constant float clinging_water MEANING("Share of the volume of melting 
 [[gnu::always_inline]] inline auto material_thaw::lost(const Surface_state held) const -> Surface_loss {
     constexpr float water_of_ice = 0.917F;
     const Snowpack snow = Snowpack::of(held, held.coat);
-    const auto melted = [&]() -> Surface_loss {
+    const auto melted = [&]() __attribute__((always_inline)) -> Surface_loss {
         const Dual<2> bowls = metal::all(float2(cups.pitch) > 0.0F) ? max(-cups(held.site, seed), 0.0F) : Dual<2>();
         const Dual<2> even = (1.0F - snow.ice * holding) * melt / (snow.ice * water_of_ice);
         const Dual<2> wet = held.moisture.field();
@@ -255,7 +255,9 @@ constexpr constant float clinging_water MEANING("Share of the volume of melting 
         };
         const Uneven_depth::Left left = gathering > 0.0F ? gathered() : Uneven_depth::Left{lain.after(gone_by(wet)), 1.0F};
         const Dual<2> gone = snow.depth - max(left.mean, finest_relief).without_unresolved_variance();
-        const auto lowered_by = [&]() -> Surface_loss { return {gone * (1.0F + snow.pressed / snow.depth) + held.overburden.field(), 1.0F, {}, gathering > 0.0F ? lain.narrowing(left) : 1.0F}; };
+        const auto lowered_by = [&]() __attribute__((always_inline)) -> Surface_loss {
+            return {gone * (1.0F + snow.pressed / snow.depth) + held.overburden.field(), 1.0F, {}, gathering > 0.0F ? lain.narrowing(left) : 1.0F};
+        };
         return gone.value > 0.0F ? lowered_by() : Surface_loss(0.0F);
     };
     return held.ice.value > 0.0F && snow.depth.value > finest_relief ? melted() : Surface_loss(0.0F);

@@ -922,7 +922,7 @@ MEANING("The tuft whose cell holds a point") inline auto material_tufts::over(co
 // --- [SHADE]
 
 [[gnu::always_inline]] inline auto material_nap::operator()(const Surface_state held) const -> Surface_state {
-    const auto raised = [&] {
+    const auto raised = [&]() __attribute__((always_inline)) {
         const Surface_location at = held.stock;
         const Nap_tuft tuft = closing(held.period.on(at)).tufted(Nap_ground::over(held, at));
         const Dual<2> stand = tuft.lie.upright();

@@ -214,7 +214,7 @@ struct Follicle_relief {
         };
         return nodule.value > 0.0F ? swollen() : open;
     };
-    const auto stood = [&] {
+    const auto stood = [&]() __attribute__((always_inline)) {
         const float ring = 0.5F / metal::sin(M_PI_F / metal::max(count, 2.0F)) * float(set.members > 1U);
         const float gathered = set.spacing * (metal::mix(0.5F * (count - 1.0F) * (1.0F + metal::abs(set.arch)), ring, set.gathering) + M_SQRT1_2_F * set.scatter) + metal::abs(set.lag);
         const float extent = metal::max(set.radius * stretch.x + set.lean * set.nodule, faded * set.nodule * stretch.y);
@@ -291,7 +291,7 @@ struct Follicle_relief {
         held.with<&Surface_state::height, &Surface_state::coat, &Surface_state::pores, &Surface_state::wear>(held.height * kept, held.coat * kept, mix(held.pores, 1.0F, sanding), held.wear * kept));
     const Surface_state sleek = napped.with<&Surface_state::surface>(with<&shading_surface_properties::fuzz>(napped.surface, napped.surface.fuzz * float4(float3(sheen), 1.0F)));
     const Nap_ground ground{held.stock};
-    const auto raised = [&] {
+    const auto raised = [&]() __attribute__((always_inline)) {
         constexpr float returning = 1.0F;
         const Strand_guide laid = straight_guide(held.stock, nap.direction, held.period);
         const float2 toward = nap.closing(held.period.on(held.stock)).lying(ground).lean * rotation(nap.direction);

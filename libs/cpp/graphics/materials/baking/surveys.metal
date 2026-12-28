@@ -154,9 +154,9 @@ MEANING("Entry of a piece in the table, taken where nobody has it yet, 0 where i
                 return shapes;
             });
         };
-        const auto opened = [&] {
+        const auto opened = [&]() __attribute__((always_inline)) {
             const auto& around = held.surroundings;
-            const auto over = [&] {
+            const auto over = [&]() __attribute__((always_inline)) {
                 const float4 found = sky.read(nearest(windowed, region.measured, sky));
                 const float2 rate = 0.5F * central_difference([&](const float2 at) { return domain_sample(sky, region.measured, at, 0.0F).w; }, windowed, 1.0F);
                 const auto lanes = held_lanes(float4(raster_up(found.xyz), 0.0F));
@@ -197,7 +197,7 @@ MEANING("Entry of a piece in the table, taken where nobody has it yet, 0 where i
                                                 : held.surroundings.washed,
                 metal::is_null_texture(regions) ? held.surroundings.region : named());
         };
-        const auto weathered = [&] {
+        const auto weathered = [&]() __attribute__((always_inline)) {
             const auto levels = spread(ground);
             const auto formed = [&] { return seat.seen(image_duals(heights, region.measured, windowed)[0]); };
             const Dual<2> worn = max((metal::is_null_texture(unworn) ? formed() : spread(unworn)[0]) - levels[0], 0.0F);
@@ -205,7 +205,7 @@ MEANING("Entry of a piece in the table, taken where nobody has it yet, 0 where i
                 held.with<&Surface_state::surroundings>(surrounded(max(levels[1], 0.0F), max(levels[2], 0.0F), before != nullptr ? worn : held.surroundings.worn, levels[3].value));
             return before != nullptr ? left : lowered(left, worn);
         };
-        const auto wetted = [&](const Surface_state left) {
+        const auto wetted = [&](const Surface_state left) __attribute__((always_inline)) {
             const auto lanes = spread(soil);
             return left.with<&Surface_state::surroundings, &Surface_state::moisture>(with<&Surface_surroundings::matter>(left.surroundings, values_of(lanes).rgb), saturate(lanes[3]));
         };

@@ -369,7 +369,7 @@ struct Tool_contact {
     MEANING("As a later tool meets it, once so much more was taken") [[gnu::always_inline]] auto after(const Worked_relief met, const Dual<2> taken) const -> Tool_contact {
         const Dual<2> left = rind - taken;
         const auto deeper = with<&Tool_contact::relief>(*this, met);
-        const auto lessened = [&] {
+        const auto lessened = [&]() __attribute__((always_inline)) {
             const bool kept = left.value > 0.0F;
             return with<&Tool_contact::hardness, &Tool_contact::body, &Tool_contact::rind>(deeper, kept ? hardness : core, kept ? body : core, kept ? left : Dual<2>(INFINITY));
         };
@@ -984,7 +984,7 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
                 surface.haze_anisotropy * (flashing ? 1.0F : 1.0F - bare),
                 mixed_roughness(metal::min(surface.coat_roughness, roughness), roughness, matte),
                 float2(0.0F));
-            const auto grooved = [&] {
+            const auto grooved = [&]() __attribute__((always_inline)) {
                 const auto body = widened(skin, tilted.slope_covariance * (1.0F / broad));
                 const auto coat = widened(skin, tilted.slope_covariance);
                 const auto met = dull ? body : skin;
@@ -1128,7 +1128,7 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
     const auto scratcher = [&]() __attribute__((always_inline)) -> material_tool_marks { return passes.first[own.scratcher].tool; };
     const material_tool_marks tool = scored ? by_reference(scratcher) : material_tool_marks{};
     const float sinking = scored ? -own.scratch / tool.grit.scored().depth : 0.0F;
-    const auto drawn = [&] {
+    const auto drawn = [&]() __attribute__((always_inline)) {
         const Tool_path path = tool.path(held, held.site, branch(seed, own.scratcher));
         const material_tool_marks::Scratches marks = tool.scratched(path, 0.0F, path.weight, sinking);
         return with<&material_tool_marks::Scratches::relief>(marks, path.gathered(marks.relief, held.site));

@@ -182,7 +182,7 @@ static inline auto grown_past(const Surface_state& held, const float3 along) -> 
 
 [[gnu::always_inline]] inline auto material_ice_candling::operator()(const Surface_state held) const -> Surface_state {
     constexpr float steepest = 0.999F;
-    const auto loosened = [&] {
+    const auto loosened = [&]() __attribute__((always_inline)) {
         const Surface_location at = held.stock * into_body;
         const metal::float3x3 frame = growth_frame(growth);
         const Place<2, 2, true> place{{{{at.along(frame[0]) / breadth, at.along(frame[1]) / breadth}}}, metal::float2x2(1.0F), int2(0), branch(seed, held.element), 0U};

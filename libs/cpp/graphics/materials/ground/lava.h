@@ -88,7 +88,7 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
         const Dual<2> roped = crest * ropes.height() + (ropes.active() && refolding > 0.0F ? refolded() : Dual<2>());
 
         const auto chilled = with<&material_matrix::seed>(color.knots.count > 0U ? crust.colored(color(age * (1.0F + crest.value)).rgb) : crust, branch(crust.seed, piece.name));
-        const auto skinned = [&](const Surface_state& plate) {
+        const auto skinned = [&](const Surface_state& plate) __attribute__((always_inline)) {
             const Surface_state skin = chilled(plate);
             return skin.with<&Surface_state::surface>(
                 with<&shading_surface_properties::film_weight, &shading_surface_properties::film_thickness, &shading_surface_properties::film_ior>(skin.surface, float(sheen > 0.0F), sheen, oxide));

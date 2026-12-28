@@ -125,8 +125,8 @@ struct Strand_texture {
     float tone = 0.0F;
     float drift = 0.0F;
 
-    MEANING("One texture all over a strand, given its place across, along, its breadth and its key as any finish is") auto operator()(const Dual<2>, const Dual<2>, const Dual<2>, const uint) const
-        -> Strand_texture {
+    MEANING("One texture all over a strand, given its place across, along, its breadth and its key as any finish is") [[gnu::always_inline]] auto operator()(
+        const Dual<2>, const Dual<2>, const Dual<2>, const uint) const -> Strand_texture {
         return *this;
     }
 

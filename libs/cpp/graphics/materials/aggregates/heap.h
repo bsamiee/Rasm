@@ -169,7 +169,7 @@ inline auto material_piece::section(const Heaped& piece, const Dual<2> along, co
     const float extent = piece.size * length;
     const float4 draw = piece.drawn(1U);
     const auto barred = [&] { return outline(Dual_vector<2, 2>{{{across, along - 0.5F * extent}}}, extent); };
-    const auto bladed = [&] {
+    const auto bladed = [&]() __attribute__((always_inline)) {
         const float half_width = 0.5F * width * extent;
         const Blade_shape blade = Blade_profile{widest, slimness}(along, across, extent, bow * extent * (2.0F * draw.x - 1.0F));
         return Outline_sample{blade.margin(half_width), blade.fullness, blade.fullness * half_width};
@@ -291,7 +291,7 @@ template <typename Section>
                     };
                     return outside < margin ? met() : so;
                 };
-                const auto rooted = [&] {
+                const auto rooted = [&]() __attribute__((always_inline)) {
                     const uint count = Steps<material_heap_blades>(blades).count;
                     const float step = 2.0F * disorder / float(count);
                     const float distance = metal::length(offset);

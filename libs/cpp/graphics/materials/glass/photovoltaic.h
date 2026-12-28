@@ -214,7 +214,7 @@ inline auto material_wafer::reflected(const float coating, const float etching, 
     const Dual<2> from_last = from_middle - (field.y + 0.5F * parting + collectors.overhang);
     const Dual<2> reaching = mounted && rows > 0U ? shape_coverage(from_last) : Dual<2>(1.0F);
     const Surface_state ribboned = metal::all(inside) ? strung(joined, busbars, busbars.line(x, y, extent) * reaching, 1.0F) : joined;
-    const auto collected = [&] {
+    const auto collected = [&]() __attribute__((always_inline)) {
         const Dual<2> end = outline_coverage(from_last, collectors.width);
         const Dual<2> center = parting > collectors.width ? outline_coverage(from_middle, collectors.width) : Dual<2>();
         return strung(ribboned, collectors, max(end, center) * shape_coverage(abs(plane_axis(middle, float2(1.0F, 0.0F))) - field.x), 1.0F);

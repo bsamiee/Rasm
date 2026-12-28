@@ -581,7 +581,7 @@ struct Bed_reading {
             };
             return Bed_reading{layers, kind, index, lump, with<&Rock_texture::fine>(joint.value < stain.reach ? ringed() : seamed, fraction(3, kind.porosity).share)};
         };
-        const auto bodied = [&](const Bed_reading& bed, const Strata_point& place) {
+        const auto bodied = [&](const Bed_reading& bed, const Strata_point& place) __attribute__((always_inline)) {
             return fold(Steps<field_rows_limit>(inclusions.count), bed.texture, [&](const uint index, const Rock_texture rock) __attribute__((always_inline)) {
                 const material_inclusion kind = inclusions.first[index];
                 const bool draping = kind.draping > 0.0F;

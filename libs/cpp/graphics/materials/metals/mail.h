@@ -478,7 +478,9 @@ inline auto material_mail::rows(const Dual<2> fallen, const float2 spread) const
         const float cover = extent.area * metal::rsqrt(1.0F + extent.area * extent.area);
         constexpr float topped_share = 0.4F;
         const Dual<2> mean = metal::mix(extent.levels.x, topped_share * extent.levels.y, cover) + held.stock.hidden(extent.steep);
-        const auto distant = [&] { return held.raised(mean).with<&Surface_state::surface>(with<&shading_surface_properties::opacity>(held.surface, held.surface.opacity * cover)); };
+        const auto distant = [&]() __attribute__((always_inline)) {
+            return held.raised(mean).with<&Surface_state::surface>(with<&shading_surface_properties::opacity>(held.surface, held.surface.opacity * cover));
+        };
         const Surface_state far = seen < 1.0F ? distant() : held;
         const Surface_state close = seen > 0.0F ? resolved() : held;
         return seen <= 0.0F ? far : seen < 1.0F ? blended(far, close, seen) : close;

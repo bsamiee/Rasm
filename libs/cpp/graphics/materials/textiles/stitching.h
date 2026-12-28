@@ -748,7 +748,9 @@ template <typename State, typename Step>
         const Dual<2> drawn = beyond.value < 0.0F ? across / side : exp(beyond * (-1.0F / fall)) * metal::sign(across.value);
         return stock.moved(float3(-line.heading.y, line.heading.x, 0.0F), drawn * line.within(line.step).pulled_back(steps) * sewn.pull);
     };
-    const auto moved = [&] { return held.with<&Surface_state::stock>(sewn.rows(held.period).visited(held.site.point.xy, sewn.breadth() + 6.0F * fall, held.stock, crowded)); };
+    const auto moved = [&]() __attribute__((always_inline)) {
+        return held.with<&Surface_state::stock>(sewn.rows(held.period).visited(held.site.point.xy, sewn.breadth() + 6.0F * fall, held.stock, crowded));
+    };
     return sewn.pull > 0.0F && sewn.lines.sewn() ? moved() : held;
 }
 

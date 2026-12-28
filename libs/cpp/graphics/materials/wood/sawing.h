@@ -188,7 +188,7 @@ struct Wood_cut {
 [[gnu::always_inline]] inline auto material_sawing::operator()(const Surface_state held) const -> Surface_state {
     const Wood_cut sawn = cut(held);
     const Surface_state flat = held.with<&Surface_state::stock, &Surface_state::element>(sawn.location(), sawn.log);
-    const auto rounded = [&] {
+    const auto rounded = [&]() __attribute__((always_inline)) {
         const auto parted = with<&shading_surface_properties::opacity>(held.surface, held.surface.opacity * shape_coverage(sawn.beyond).value);
         return flat.with<&Surface_state::surface, &Surface_state::edge, &Surface_state::contact>(parted, max(held.edge, sawn.beyond), metal::max(held.gap.value - sawn.beyond.value, 0.0F))
             .raised(sawn.rise);

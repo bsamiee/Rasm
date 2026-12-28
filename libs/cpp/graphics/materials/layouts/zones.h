@@ -284,7 +284,7 @@ inline auto material_zone::placed(const Surface_location at) const -> Curve_plac
 
     const Surface_location local = framed(at);
     const uint count = sides();
-    const auto traced = [&](const uint index, const Nearest held) {
+    const auto traced = [&](const uint index, const Nearest held) __attribute__((always_inline)) {
         const float3 next = corner(index + 1U);
         const float2 chord = next.xy - held.last.xy;
         const float bulge = held.last.z;

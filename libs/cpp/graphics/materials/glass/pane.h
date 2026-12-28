@@ -341,7 +341,7 @@ glazed(const Surface_state held, const Surface_state pane, const float cavity) -
     const auto own = with<&material_glass_forming::seed>(forming, forming.seed ^ piece);
     const float depth = sheet.thickness + (rim > 0.0F ? unit_coverage(-held.edge - rim, 0.5F * rim).value * rim_depth : 0.0F);
     const float share = safe_div(depth, fold(Steps<material_glass_plies>(), depth, [&](const uint index, const float sum) { return sum + plies[index].thickness; }));
-    const auto formed = [&](const Surface_state& at) {
+    const auto formed = [&](const Surface_state& at) __attribute__((always_inline)) {
         const Glass_stack stack = stacked(at, depth);
         const float thickness = stack.body.share;
         const float drawn = forming.radius > 0.0F ? math_tau * own.guide(at.stock).along.value + M_PI_2_F : forming.direction;

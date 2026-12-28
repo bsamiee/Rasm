@@ -241,7 +241,7 @@ struct Cloth_sample {
                     combed,
                     float(mean.flash > 0.0F));
             };
-            const auto drawn = [&] {
+            const auto drawn = [&]() __attribute__((always_inline)) {
                 return with<&shading_surface_properties::opacity>(widened(beneath, metal::float2x2(hidden.x, hidden.z, hidden.z, hidden.y)), beneath.opacity * metal::saturate(cover));
             };
             return mean.solid <= 0.0F ? fibered() : mean.solid >= 1.0F ? drawn() : phase_mixed(fibered(), drawn(), mean.solid);

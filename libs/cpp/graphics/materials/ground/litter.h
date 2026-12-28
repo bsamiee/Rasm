@@ -242,7 +242,7 @@ inline auto material_fallen_leaf::section(const Heaped& piece, const Dual<2> alo
     const uint species = leaves.count;
     const Steps<field_rows_limit> kinds(species + debris.count);
     const auto chosen = [&](const uint kind, const auto read) { return kind < species ? read(leaves.first[kind]) : read(debris.first[kind - species]); };
-    const auto heap_of = [&](const uint kind) { return chosen(kind, [](const device auto& matter) { return material_heap(matter.heap); }); };
+    const auto heap_of = [&](const uint kind) __attribute__((always_inline)) { return chosen(kind, [](const device auto& matter) { return material_heap(matter.heap); }); };
     const auto reach_of = [&](const uint kind) { return chosen(kind, [&](const device auto& matter) { return matter.reach(beyond); }); };
     const auto section = [&](const Heaped& piece, const Dual<2> along, const Dual<2> across) {
         const Heaped_section shape = chosen(piece.kind, [&](const device auto& matter) { return matter.section(piece, along, across, dryness); });

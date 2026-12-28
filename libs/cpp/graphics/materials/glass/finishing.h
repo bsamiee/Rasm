@@ -150,10 +150,10 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(joints) material_spacer {
         const Layer_loss lost = loss.lost(held);
         const float gone = lost.share.value;
         const float bitten = lost.beside(halo).value;
-        const auto matter = [&](const material_constituent made) {
+        const auto matter = [&](const material_constituent made) __attribute__((always_inline)) {
             return with<&shading_surface_properties::fluorescence>(made.surface(held.surface), held.surface.fluorescence * float4(float3(1.0F), depth));
         };
-        const auto painted = [&] {
+        const auto painted = [&]() __attribute__((always_inline)) {
             const auto aged = spoiled.stated() ? phase_mixed(matter(body), matter(spoiled), bitten) : matter(body);
             const auto sulfide = with<&material_tarnish::thickness>(tarnish, tarnish.thickness * metal::mix(veil, 1.0F, bitten));
             const auto reached = with<&Surface_surroundings::worn>(held.surroundings, held.surroundings.worn * (1.0F - depth));
@@ -223,7 +223,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(joints) material_spacer {
 }
 
 [[gnu::always_inline]] inline auto material_spacer::operator()(const Surface_state held) const -> Surface_state {
-    const auto barred = [&] {
+    const auto barred = [&]() __attribute__((always_inline)) {
         const auto& within = held.unit.within;
         const float2 left = float3(held.unit.half_extent).xy - metal::abs(within.point.xy);
         const Dual<2> along = plane_axis(within, left.x < left.y ? float2(0.0F, 1.0F) : float2(1.0F, 0.0F));

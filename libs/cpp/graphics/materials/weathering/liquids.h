@@ -216,7 +216,7 @@ struct material_run::Course {
 // --- [STANDING]
 
 [[gnu::always_inline]] inline auto material_foam::operator()(const Surface_state wet, const Dual<2> depth) const -> Surface_state {
-    const auto floating = [&] {
+    const auto floating = [&]() __attribute__((always_inline)) {
         const Dual<2> dense = min(amount * uneven(wet.site, patch, unevenness, branch(seed, 1U)) * exp(depth * -safe_div(1.0F, reach)), 1.0F);
         const auto laced = [&]() -> Dual<2> {
             const Cells<Euclidean_norm, 1U> holes{{}, 1.0F, sizes};
@@ -363,7 +363,7 @@ MEANING("Drop that hangs by its top from a point that far right and down of here
     const float2 gravity = (surface_axes(at) * float3(held.surroundings.facing.xy, 0.0F)).xy;
     const metal::float2x2 pixels = inverted(metal::float2x2(at.dx.xy, at.dy.xy));
     const float share = run_share * metal::length(gravity);
-    const auto trailed = [&] {
+    const auto trailed = [&]() __attribute__((always_inline)) {
         const auto lanes = repeating(metal::float2x2(float2(2.0F * run_length, 0.0F), float2(0.0F, runs)), held.period, metal::precise::atan2(gravity.y, gravity.x));
         const auto place = lanes.inverse * Dual_vector<2, 2>{{{plane_axis(at, float2(1.0F, 0.0F)), plane_axis(at, float2(0.0F, 1.0F))}}};
         const float span = metal::length(lanes.cell[0]);

@@ -121,7 +121,7 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(light) material_glow {
     constexpr float dimmest = 500.0F;
     const auto surface = held.surface;
     const float hot = heat.kelvin() - chill * (1.0F - surface.conductor.a);
-    const auto glowing = [&] {
+    const auto glowing = [&]() __attribute__((always_inline)) {
         const shading_spectrum_thermal emitter{.temperature = hot, .optical_depth = opaque};
         const float3 black = observed(shading_spectrum_samples_glowing, emitter).light();
         const auto exposed = [&] {

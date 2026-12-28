@@ -295,7 +295,7 @@ static inline auto either(const Dual<2> a, const Dual<2> b) -> Dual<2> { return 
             const material_glass_blow blow = blows.first[index];
             return with<&material_glass_blow::cracks>(blow, with<&field_star_crack::center>(blow.cracks, packed_float2(float2(blow.cracks.center) + glass.strayed)));
         };
-        const auto split = [&](const uint sheet, const Broken_glass& start) {
+        const auto split = [&](const uint sheet, const Broken_glass& start) __attribute__((always_inline)) {
             const uint field = branch(branch(branch(seed, held.unit.own.element), sheet), 10U);
             return fold(landed, start, [&](const uint index, const Broken_glass before) __attribute__((always_inline)) {
                 const material_glass_blow blow = placed(index);

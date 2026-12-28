@@ -378,7 +378,7 @@ template <typename Rich>
 }
 
 [[gnu::always_inline]] inline auto material_marks::operator()(const Surface_state held) const -> Surface_state {
-    const auto struck = [&] {
+    const auto struck = [&]() __attribute__((always_inline)) {
         const float thickness = held.surface.thickness;
         const bool deeper = thickness > 0.0F && depth * size > thickness;
         const Impression marks = landed(held.site, 0.0F, Even_content{}, 1.0F, deeper ? thickness : INFINITY, deeper ? 0.5F * size : 0.0F);
@@ -416,7 +416,7 @@ MEANING("Opened to liquids over a share of the solid face, by pits as deep as th
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const Dual<2> left = penetration > 0.0F ? kept * (1.0F - held.surroundings.pierced(penetration)) : kept;
         const Dual<2> retained = film > 0.0F ? left * smoothstep(0.5F * film, film, laid) : left;
-        const auto spotted = [&] {
+        const auto spotted = [&]() __attribute__((always_inline)) {
             const Impression found = marks.landed(held.stock);
             const Dual<2> area = found.pressed * retained;
             const Dual<2> rise = found.rise * retained * amplitude;

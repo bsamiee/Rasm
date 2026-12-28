@@ -91,7 +91,7 @@ inline auto material_shell_growth::grown(const Surface_location at) const -> Sur
     const auto slanted = [](const float index) { return metal::sqrt(index * index - 1.0F + oblique * oblique); };
     const float3 across = layers.attitude()[0] * surface_axes(held.stock);
     const float facing = across.z;
-    const auto lustrous = [&] {
+    const auto lustrous = [&]() __attribute__((always_inline)) {
         const Dual<2> thickness = evenness.content(layers, layers.restored(held.stock), held.strain.field(), seed) * tablet;
         const Repeated_layers stack{{ior, thickness.value}, {organic_ior, organic}, disorder, metal::sqrt(thickness.variance), tablets};
         const auto returned = [&](const float cosine) __attribute__((always_inline)) {

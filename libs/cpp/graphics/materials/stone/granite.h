@@ -197,7 +197,7 @@ struct Crystal_section {
                            : next;
             });
     };
-    const auto beneath = [&] {
+    const auto beneath = [&]() __attribute__((always_inline)) {
         const Crystal_section rock = grown_at(place.stock);
         const Constituent_stack above = place.above;
         const Dual<2> shown = above.exposed;

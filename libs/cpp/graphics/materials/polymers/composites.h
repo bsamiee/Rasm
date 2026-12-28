@@ -337,7 +337,7 @@ inline auto material_composite::spacings() const -> metal::array<shading_pattern
                     fibrous ? layer.state.element : before.element,
                     metal::mix(before.local_visibility, layer.state.local_visibility, share));
         };
-        const auto crossed = [&] {
+        const auto crossed = [&]() __attribute__((always_inline)) {
             const Dual<2> rise = above + 0.5F * ply.ply.thickness;
             return fold(Steps<2U>(spun ? 2U : 0U), body, [&](const uint side, const Surface_state& around) {
                 const material_yarn yarn = side == 0U ? cloth.warp.yarn : cloth.weft.yarn;

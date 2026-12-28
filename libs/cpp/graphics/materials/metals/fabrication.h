@@ -119,7 +119,7 @@ MEANING("Corner of its section as the bend springs back") inline auto material_p
 }
 
 [[gnu::always_inline]] inline auto material_profile::operator()(const Surface_state held) const -> Surface_state {
-    const auto rolled = [&] {
+    const auto rolled = [&]() __attribute__((always_inline)) {
         const float2 half_extent = float3(held.unit.half_extent).xy;
         const bool laid = present(half_extent);
         const float turn = laid ? angle : angle + M_PI_2_F;
@@ -161,7 +161,7 @@ MEANING("Corner of its section as the bend springs back") inline auto material_p
 inline auto material_mesh::spacings() const -> metal::array<shading_pattern_steps, 1> { return {{strands.step()}}; }
 
 [[gnu::always_inline]] inline auto material_mesh::operator()(const Surface_state held) const -> Surface_state {
-    const auto meshed = [&] {
+    const auto meshed = [&]() __attribute__((always_inline)) {
         const Interlacing_sample seen = strands(held.stock, held.period);
         const float cut = coil * unit_draws(seen.key).x;
         const Strand_guide run = seen.run;
@@ -189,7 +189,7 @@ inline auto material_mesh::spacings() const -> metal::array<shading_pattern_step
 inline auto material_raised_seam::spacings() const -> metal::array<shading_pattern_steps, 1> { return {{grid_steps(float2(0.0F, turns() * spacing), direction)}}; }
 
 [[gnu::always_inline]] inline auto material_raised_seam::operator()(const Surface_state held) const -> Surface_state {
-    const auto joined = [&] {
+    const auto joined = [&]() __attribute__((always_inline)) {
         const auto offset = in_plane(held.site) - float2(center);
         const float2 from = (length > 0.0F ? from_nearest(offset, held.period.on(held.site).length) : offset).value();
         const Surface_location at = with<&Surface_location::point>(held.site, float3(from, held.site.point.z));

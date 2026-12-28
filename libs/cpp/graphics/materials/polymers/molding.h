@@ -204,7 +204,7 @@ struct Melt_front {
         const material_mold_component part = components.first[index];
         const auto offset = from_nearest(place - float2(part.position), copy_steps(held.period, float2(part.pitch)));
         const Dual<2> beyond = length(offset) - part.radius;
-        const auto trailed = [&] {
+        const auto trailed = [&]() __attribute__((always_inline)) {
             const Dual<2> along = dot(offset, toward);
             const float square = part.radius * part.radius;
             const Dual<2> across = offset[1] * toward[0] - offset[0] * toward[1];

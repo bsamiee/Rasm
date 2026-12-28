@@ -196,7 +196,7 @@ static inline auto low_flank(const Crystallite& crystal, const material_crystal_
             share.value > 0.5F ? next.key : before.key
         };
     };
-    const auto formed = [&] {
+    const auto formed = [&]() __attribute__((always_inline)) {
         const material_crystal_phase phase{.habit = habit, .population = {.share = 1.0F, .affinity = 1.0F}};
         const Crystal_face face = grown<2, 1U>(growth, [&](const uint) { return phase; }, at, growth.setting(), Crystal_face{.key = held.element}, met);
         const float2 ridging = slope_moment(anisotropy, 0.0F).x * (1.0F - metal::length(held.surface.anisotropy)) * face.ridges;

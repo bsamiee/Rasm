@@ -146,7 +146,7 @@ MEANING("Breaks the face over a share of the surface, its tufts standing out of 
     constexpr float ragged = 0.5F;
     constexpr float border = 0.4F;
     constexpr float slightest = 0x1p-8F;
-    const auto torn = [&] {
+    const auto torn = [&]() __attribute__((always_inline)) {
         const shading_surface_properties sheet = held.surface;
         const float left = 1.0F - baring;
         const Dual<2> broken = share.value > 0.0F ? patches(rough(held.stock, tuft, ragged, field), share, border) : Dual<2>();

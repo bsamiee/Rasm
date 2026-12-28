@@ -175,7 +175,7 @@ inline auto material_lifts::laid(const Surface_location& at, const Pattern_perio
 }
 
 [[gnu::always_inline]] inline auto material_lifts::operator()(const Surface_state held) const -> Surface_state {
-    const auto placed = [&] {
+    const auto placed = [&]() __attribute__((always_inline)) {
         const Lift lift = laid(held.site, held.period);
         const Dual<2> gap = min(lift.below, lift.above);
         const Dual<2> seen = lift.visibility(held.site);

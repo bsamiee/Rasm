@@ -521,7 +521,7 @@ struct Fracture_frame {
     [[gnu::always_inline]] auto closed(const float3 size) const -> Fracture_frame {
         return by_reference([&]() __attribute__((always_inline)) -> Fracture_frame {
             const auto spaced = [](const metal::float2x2 plane) { return metal::float3x3(float3(plane[0], 0.0F), float3(plane[1], 0.0F), float3(0.0F, 0.0F, 1.0F)); };
-            const auto fitted = [&] {
+            const auto fitted = [&]() __attribute__((always_inline)) {
                 const float2 cells = safe_div(float2(1.0F), size.xy);
                 const Lattice_tiling whole = lattice_tiling(metal::float2x2(sides[0] * cells, sides[1] * cells));
                 const metal::float2x2 drawn(whole.laid[0] * size.xy * cells.x, whole.laid[1] * size.xy * cells.y);

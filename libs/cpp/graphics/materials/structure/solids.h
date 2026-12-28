@@ -300,7 +300,7 @@ template <typename Older>
 }
 
 [[gnu::always_inline]] inline auto material_clefts::operator()(const Surface_state held) const -> Surface_state {
-    return over(held, [](const Surface_state body) { return body; });
+    return over(held, [](const Surface_state body) __attribute__((always_inline)) { return body; });
 }
 
 // --- [LAYERING]

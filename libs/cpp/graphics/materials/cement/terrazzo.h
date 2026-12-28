@@ -72,7 +72,9 @@ struct Terrazzo_floor {
 
     template <typename Face>
     [[gnu::always_inline]] auto joined(const Dual<2> area, const Face laid) const -> Terrazzo_floor {
-        const auto beside = [&] { return with<&Terrazzo_floor::face, &Terrazzo_floor::filled>(*this, filled.value > 0.0F ? covered(face, laid(), area / (filled + area)) : laid(), filled + area); };
+        const auto beside = [&]() __attribute__((always_inline)) {
+            return with<&Terrazzo_floor::face, &Terrazzo_floor::filled>(*this, filled.value > 0.0F ? covered(face, laid(), area / (filled + area)) : laid(), filled + area);
+        };
         return area.value > least ? beside() : *this;
     }
 
@@ -92,13 +94,13 @@ struct Terrazzo_floor {
 
 [[gnu::always_inline]] inline auto material_terrazzo_mix::filled(const Surface_state bed, const Dual<2> border) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
-        const auto poured = [&] {
+        const auto poured = [&]() __attribute__((always_inline)) {
             const Packed holes = air.volume > 0.0F ? air.pores(bed.stock) : Packed{};
             const material_mix stirred{.matrix = with<&material_matrix::body>(matrix, matrix.body.pigmented(pigments)), .aggregate = chips, .exposure = exposure};
             const Surface_state set = stirred.cast(bed.with<&Surface_state::constituent>(0U), {.bubbles = holes.occupied_share(), .sunk = holes.front.relief, .clearance = -border});
             return set.with<&Surface_state::color_ior>(pigments.count > 0U && set.constituent == 0U ? matrix.body.index() : 1.0F);
         };
-        const auto cloven = [&] {
+        const auto cloven = [&]() __attribute__((always_inline)) {
             const uint index = chips.mineral(bed.element);
             const material_particle_kind rock = chips.parts.first[index].kind;
             const Particle_mineral stone = chips.surface({.stock = bed.stock, .element = bed.element}, rock);
@@ -141,7 +143,7 @@ struct Terrazzo_floor {
     const bool slabs = paving < mixes.count && !mixes.first[paving].matrix.body.stated();
     const uint pointing = slabs && !divided ? row_where(mixes, [&](const uint at) { return at > paving && mixes.first[at].matrix.body.stated() && mixes.first[at].fits(own); }) : mixes.count;
 
-    const auto parted = [](const Surface_state& bed) { return bed.with<&Surface_state::pieces>(bed.pieces.parted(bed.unit.piece(bed.edge))); };
+    const auto parted = [](const Surface_state& bed) __attribute__((always_inline)) { return bed.with<&Surface_state::pieces>(bed.pieces.parted(bed.unit.piece(bed.edge))); };
     const auto jointed = [&](const Surface_state& piece) { return material_joint{}.bedded(piece); };
     const auto dated = [&](const uint mix, const Dual<2> edge, const Surface_state face) __attribute__((always_inline)) {
         const float age = mix < mixes.count ? mixes.first[mix].age : 0.0F;

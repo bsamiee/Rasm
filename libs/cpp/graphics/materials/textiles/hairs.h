@@ -147,7 +147,7 @@ template <uint Visits, typename Rooted>
         };
         const Cloth_layer layer = kept > 0.0F && strands.active() ? loose() : Cloth_layer{held, opacity};
         const Surface_state covered = layer.state;
-        const auto fine = [&] {
+        const auto fine = [&]() __attribute__((always_inline)) {
             const float inherited = (1.0F - fuzz) * covered.surface.fuzz.a;
             const float share = fuzz / (inherited + fuzz);
             const float3 dyed = metal::mix(covered.surface.fuzz.rgb, metal::mix(ground, color(0.5F * kept, kept, 0U, 0.0F), paling), share);
@@ -202,7 +202,7 @@ template <uint Visits, typename Rooted>
 [[gnu::always_inline]] inline auto material_pilling::operator()(const Surface_state held) const -> Surface_state {
     constexpr float strands = 3.0F;
     constexpr float relief = 0.3F;
-    const auto rolled = [&] {
+    const auto rolled = [&]() __attribute__((always_inline)) {
         const Surface_location at = held.stock;
         const Impression lumps = pills.landed(at);
         const Dual<2> wound = undulation(at, float3(strands * fiber), branch(pills.seed, 72U)) * relief;

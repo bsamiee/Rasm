@@ -209,7 +209,7 @@ inline auto material_shapes::operator()(const Surface_state& held) const -> Dual
 // --- [STAMPING]
 
 [[gnu::always_inline]] inline auto material_stamping::operator()(const Surface_state held) const -> Surface_state {
-    const auto stamped = [&] {
+    const auto stamped = [&]() __attribute__((always_inline)) {
         const Nearest_shape shape = shapes.nearest(held);
         const float visible = shape.visible;
         const Dual<2> formed = section(shape.outside, gauge) * visible;

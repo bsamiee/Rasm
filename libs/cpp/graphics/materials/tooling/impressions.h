@@ -223,7 +223,7 @@ struct Outline_sample {
                 const Dual<2> share = 1.0F / (1.0F + exp((next.edge - edge) * (1.0F / rounding)));
                 return Outline_sample{-exponential_maximum(-edge, -next.edge, rounding), mix(load, next.load, share), mix(radius, next.radius, share)};
             };
-            const auto nearer = [&] { return next.edge.value < edge.value ? next : *this; };
+            const auto nearer = [&]() __attribute__((always_inline)) { return next.edge.value < edge.value ? next : *this; };
             return metal::abs(edge.value - next.edge.value) < settled * rounding ? run_together() : nearer();
         });
     }
@@ -286,7 +286,7 @@ struct Snowpack {
         return Outline_sample{drawn.edge(page(place, 1.0F / scale)) * scale, 1.0F, 0.5F * scale * metal::min(sides.x, sides.y)};
     };
     const Outline_sample clear{INFINITY, 0.0F, 0.0F};
-    const auto gathered = [&] {
+    const auto gathered = [&]() __attribute__((always_inline)) {
         return fold(Steps<field_rows_limit>(parts.count), clear, [&](const uint index, const Outline_sample& held) __attribute__((always_inline)) {
             const material_silhouette_part part = parts.first[index];
             return part.breadth > 0.0F ? held.joined(barred(part), joining * size) : held;
@@ -423,7 +423,7 @@ inline auto material_tread::operator()(const Dual<2> along, const Dual<2> across
 }
 
 [[gnu::always_inline]] inline auto material_tread_face::operator()(const Surface_state held) const -> Surface_state {
-    const auto molded = [&] {
+    const auto molded = [&]() __attribute__((always_inline)) {
         const float grooves = tread.width[0] != tread.width[1] ? 2.0F : 1.0F;
         const float bent = tread.spacing > 0.0F && tread.swing + tread.notch > 0.0F ? tread.period : 0.0F;
         const float longest = metal::max(tread.inset > 0.0F ? 2.0F * tread.pitch : tread.pitch, bent);
@@ -487,7 +487,7 @@ template <typename Level>
                 const float turned = rolling() ? sides.y * metal::rint(safe_div(place[1].value, sides.y)) : 0.0F;
                 return max(face(material_silhouette::page({{{place[0], place[1] - turned}}}, safe_div(face.extent.y, sides.y, 1.0F))), 0.0F);
             };
-            const auto lugged = [&] {
+            const auto lugged = [&]() __attribute__((always_inline)) {
                 const auto run = outline.around(place, found.edge, float2(print.area / length, length), rim.pitch);
                 return with<&material_tread::pitch>(rim, run.pitch)(run.along, rim_width + found.edge);
             };
@@ -687,7 +687,7 @@ template <typename Press>
                 const auto foot = rotation(hand * splay) * Dual_vector<2, 2>{{{way.across - 0.5F * hand * ways.gauge, along}}};
                 return landed(so, {{{foot[0] * hand, foot[1]}}}, ahead, draw.y, words.w);
             };
-            const auto walked = [&](const Track_lane& way, const Impression& so) {
+            const auto walked = [&](const Track_lane& way, const Impression& so) __attribute__((always_inline)) {
                 const float middle = way.along.value / step - way.draw.w;
                 const float reached = (margin + pixel.value) / step + 0.5F * loose;
                 const float first = metal::ceil(middle - reached);
@@ -695,7 +695,7 @@ template <typename Press>
                     return trodden(way, int(first) + int(order), earlier);
                 });
             };
-            return ways.followed(place, margin, before, [&](const Impression& so, const Track_lane& way) { return stepping ? walked(way, so) : rolled(way, so); });
+            return ways.followed(place, margin, before, [&](const Impression& so, const Track_lane& way) __attribute__((always_inline)) { return stepping ? walked(way, so) : rolled(way, so); });
         };
         const Dual<2> crowd = (1.0F + (2.0F * margin + lanes.spacing + lanes.gauge + pixel) / lanes.spacing) / float(material_track_lanes);
         const Dual<2> seen = frequency_clamp(max(pixel / (stepping ? indenter.length : lanes.spacing), crowd));
@@ -720,7 +720,7 @@ template <typename Press>
 
 [[gnu::always_inline]] inline auto material_imprints::operator()(const Surface_state held) const -> Surface_state {
     const float2 period = held.period.length;
-    return impressed(held, strength, breaking, wetness, [&](const material_bearing& ground, const Dual<2>& damp, const Impression& untouched) {
+    return impressed(held, strength, breaking, wetness, [&](const material_bearing& ground, const Dual<2>& damp, const Impression& untouched) __attribute__((always_inline)) {
         const auto pressed = [&](const uint index, const Impression& before, const Surface_location& at, const auto resting) {
             const material_imprint mark = marks.first[index];
             const float2 ahead = bearing(mark.direction);

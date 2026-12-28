@@ -109,10 +109,10 @@ MEANING("What is given of a surface, over what it holds. Once it is formed, what
             return Drawn_outlines{outlines, raster_up(float3(region.origin)).xy, repeat}.at(own);
         };
         const Drawn_edge edge = pictured ? texels() : outline();
-        const auto laid = [&] {
+        const auto laid = [&]() __attribute__((always_inline)) {
             const material_set_unit row = rows[edge.unit];
             const Drawn_unit unit = Drawn_unit::of(row, *stock, own, edge.copy);
-            const auto on_mesh = [&] {
+            const auto on_mesh = [&]() __attribute__((always_inline)) {
                 const Surface_location middle = placed(Surface_location{float3(found.centroid), float3(found.axis), float3(found.across)}, region);
                 return with<&Surface_unit::center, &Surface_unit::along>(unit.laid, metal::packed_float3(middle.point), metal::packed_float3(middle.dx));
             };

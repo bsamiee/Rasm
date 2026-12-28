@@ -411,7 +411,7 @@ template <size_t Parts>
 MEANING("Shows it wherever wear went through the layer over it, or a grinder that took those meters off equal parts of the face") [[gnu::always_inline]] inline auto material_corium::beneath(
     const Surface_state grown, const uint seed, const metal::array<Dual<2>, Parts> ground) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
-        const auto bared = [&] {
+        const auto bared = [&]() __attribute__((always_inline)) {
             const Dual<2> layer = (1.0F + rough(grown.stock, reach, brownian, seed) * spread) * depth;
             const auto through = [&](const Dual<2> left) { return grown.surroundings.pierced(left, metal::sqrt(12.0F * left.variance)); };
             const Dual<2> crowned = unrolled<0, int(Parts)>(Dual<2>(), [&](const int part, const Dual<2> held) { return held + through(layer - ground[uint(part)]) * (1.0F / float(Parts)); });

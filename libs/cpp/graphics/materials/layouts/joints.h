@@ -146,7 +146,7 @@ MEANING("A joint filled by another surface over the share of the area it takes, 
         const float thickness = unit.gap_depth - metal::max(recess, 0.0F);
         const Dual<2> share = thickness > 0.0F && worn.value > 0.0F ? area * (1.0F - smoothstep(0.9F * thickness, thickness, worn)) : area;
         const Surface_state whole = metal::isfinite(unit.bed.value) ? filled() : unit;
-        const auto opened = [&] {
+        const auto opened = [&]() __attribute__((always_inline)) {
             const Surface_state open = recessed(unit);
             return covered(open, whole, share).with<&Surface_state::edge, &Surface_state::gap_depth>(unit.edge, share.value > 0.5F ? 0.0F : open.gap_depth);
         };

@@ -93,7 +93,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_bloom {
     const auto face = hazed(with<&shading_surface_properties::diffuse_roughness>(body.pigmented(pigments).surface(held.surface), diffuse_roughness), haze, haze_spread);
     const Surface_state plain = held.with<&Surface_state::surface, &Surface_state::color_ior, &Surface_state::soaked, &Surface_state::conductor, &Surface_state::hardness>(
         face, pigments.count > 0U ? body.index() : 1.0F, shading::Soaked_face{}, Band_spectrum(), body.resistance(held.hardness));
-    const auto flaked = [&] {
+    const auto flaked = [&]() __attribute__((always_inline)) {
         const Surface_state laden = flakes.over(plain, held.stock, 1.0F);
         return laden.with<&Surface_state::surface>(
             with<&shading_surface_properties::haze>(overlaid(laden.surface, float3(1.0F), body.index(), body.roughness, 0.0F), shading_surface_properties_dielectric.haze));
@@ -104,7 +104,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_bloom {
 // --- [FOAM]
 
 [[gnu::always_inline]] inline auto material_foaming::operator()(const Surface_state held) const -> Surface_state {
-    const auto opened = [&] {
+    const auto opened = [&]() __attribute__((always_inline)) {
         constexpr float floors = 0.5F;
         constexpr float level = 0.99F;
         const float3 outward = held.site.normal();
@@ -159,7 +159,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_bloom {
 // --- [STRESS]
 
 [[gnu::always_inline]] inline auto material_stress_whitening::operator()(const Surface_state held) const -> Surface_state {
-    const auto pressed = [&] {
+    const auto pressed = [&]() __attribute__((always_inline)) {
         const Dual<2> bent = marks.landed(held.site).rise;
         const auto curvature = metric_relief(held.site, bent).curvature;
         const float mean = 0.5F * (curvature[0][0] + curvature[1][1]);

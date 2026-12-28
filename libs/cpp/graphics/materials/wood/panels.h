@@ -132,7 +132,7 @@ inline auto material_lathe_checks::opened(const Surface_location& sheet, const f
 [[gnu::always_inline]] inline auto material_panel_substance::sheeted(const Laid_ply ply, const Surface_state start) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const Surface_state sheet = wood.grown(start, veneer.cut(start));
-        const auto checked = [&] {
+        const auto checked = [&]() __attribute__((always_inline)) {
             const Lumen_sample crack = checks.opened(start.stock, ply.ply.thickness, start.element);
             const float mouth = lumen_mouth(1.0F - metal::abs(start.stock.normal().z), 1.0F);
             const auto lumened = with_lumens(sheet.surface, lumen_light(sheet.surface.base.rgb, mouth), mouth, crack.share.value);
