@@ -52,7 +52,6 @@ using graphics::shading::Medium;
 using graphics::shading::Microfacets;
 using graphics::shading::Mirror_lobe;
 using graphics::shading::octahedral_direction;
-using graphics::shading::octahedral_wrapped;
 using graphics::shading::Ray_interval;
 using graphics::shading::Received;
 using graphics::shading::sample_position;
@@ -83,8 +82,6 @@ constexpr constant uint certain_bounces = 3U;
 constexpr constant uint lens_draw = 3U * (material_most_bounces + 2U);
 constexpr constant uint clear_panes = 8U;
 constexpr constant float shortest_step = 0x1p-18F;
-constexpr constant uint map_taps = 4U;
-constexpr constant float map_reach = 2.0F;
 
 enum : uint { guide_normals, guide_diffuse, guide_specular, guide_depths, guide_motions, guide_roughness, guide_reflections, guide_changes, guide_planes };
 
@@ -161,9 +158,8 @@ struct Formed_rows {
     auto shows(const uint2 pixel, const uint part) const -> bool { return held != 0UL && parts.read(pixel).x == part; }
 
     [[gnu::always_inline]] auto texel(const device material_part& part, const uint2 pixel) const -> material_texel {
-        const auto found = collected<material_texel_rows>([&](const uint at) {
-            return (held >> at & 1UL) != 0UL ? rows.read(pixel, material_row_slice(held, at)) : reinterpret_cast<const device float4*>(&part.uniform_texel)[at];
-        });
+        const auto found = collected<material_texel_rows>(
+            [&](const uint at) { return (held >> at & 1UL) != 0UL ? rows.read(pixel, material_row_slice(held, at)) : reinterpret_cast<const device float4*>(&part.uniform_texel)[at]; });
         return reinterpret_cast<const thread material_texel&>(found);
     }
 };
@@ -582,7 +578,7 @@ auto triangle_patch(const device material_shape_instance& shape, const device ma
 
 // --- [STRANDS]
 
-auto strand_depth(const device material_strands& grid, const float3 position) -> metal::float3x3 {
+auto strand_depth(const device material_strand_grid& grid, const float3 position) -> metal::float3x3 {
     const uint3 last = uint3(grid.columns, grid.rows, grid.layers) - 1U;
     const float3 place = metal::clamp((position - float3(grid.origin)) / grid.pitch - 0.5F, float3(0.0F), float3(last));
     const float3 share = metal::fract(place);
@@ -1314,17 +1310,6 @@ auto panorama_radiance(const metal::texture2d<float, metal::access::sample> pano
     return panorama.sample(around, at, metal::level(metal::max(metal::log2(breadth * float(panorama.get_height()) * M_1_PI_F), 0.0F))).rgb;
 }
 
-template <typename Radiance>
-auto integrate_environment_texel(const uint2 texel, const float2 size, const Radiance radiance) -> float4 {
-    constexpr float center_weight = map_taps * map_taps / (map_reach * map_reach);
-    return fold(Steps<4U * map_taps * map_taps>(), float4(0.0F), [&](const uint tap, const float4 sum) {
-        const float2 offset = map_reach * ((float2(tap % (2U * map_taps), tap / (2U * map_taps)) + 0.5F) / float(map_taps) - 1.0F);
-        const float2 beside = 1.0F - metal::abs(offset) / map_reach;
-        const float3 light = metal::max(radiance(octahedral_direction(octahedral_wrapped((sample_position(texel) + offset) / size))), 0.0F);
-        return sum + float4(float(metal::all(metal::abs(offset) < 0.5F)) * light, beside.x * beside.y * luminance(light) / (map_reach * map_reach));
-    }) / center_weight;
-}
-
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -1464,14 +1449,15 @@ auto integrate_environment_texel(const uint2 texel, const float2 size, const Rad
     const metal::texture2d<float, metal::access::sample> panorama [[texture(1)]],
     constant shading_light_studio& studio [[buffer(0)]],
     constant material_sky_patch& patch [[buffer(1)]]) {
-    const float tap = metal::sqrt(4.0F * M_PI_F) * map_reach / float(map_taps * map.get_width());
+    const float tap = metal::sqrt(4.0F * M_PI_F) * graphics::shading::map_reach / float(graphics::shading::map_taps * map.get_width());
     const float rim = metal::cos(metal::min(patch.radius + 2.0F * tap, M_PI_F));
-    const auto seen = [&, studio = studio, patch = patch](const float3 direction) {
+    const auto seen = [&, studio = studio, patch = patch](const float2 position) {
+        const float3 direction = octahedral_direction(position);
         const bool patched = patch.radius > 0.0F && metal::dot(direction, float3(patch.toward)) > rim;
         return metal::is_null_texture(panorama) ? Studio{studio}.radiance(direction) : patched ? float3(patch.radiance) : panorama_radiance(panorama, direction, tap);
     };
     const uint2 texel = grid_position();
-    map.write(integrate_environment_texel(texel, float2(texture_extent(map)), seen), texel);
+    map.write(graphics::shading::integrate_environment_texel(texel, float2(texture_extent(map)), seen), texel);
 }
 
 [[kernel]] void material_environment_filter(

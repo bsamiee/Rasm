@@ -200,6 +200,20 @@ static inline auto octahedral_wrapped(const float2 position) -> float2 {
     return mirrored(across.y, across.x).yx;
 }
 
+constexpr constant uint map_taps = 4U;
+constexpr constant float map_reach = 2.0F;
+
+template <typename Radiance>
+static inline auto integrate_environment_texel(const uint2 texel, const float2 size, const Radiance radiance) -> float4 {
+    constexpr float center_weight = map_taps * map_taps / (map_reach * map_reach);
+    return fold(Steps<4U * map_taps * map_taps>(), float4(0.0F), [&](const uint tap, const float4 sum) {
+        const float2 offset = map_reach * ((float2(tap % (2U * map_taps), tap / (2U * map_taps)) + 0.5F) / float(map_taps) - 1.0F);
+        const float2 beside = 1.0F - metal::abs(offset) / map_reach;
+        const float3 light = metal::max(radiance(octahedral_wrapped((sample_position(texel) + offset) / size)), 0.0F);
+        return sum + float4(float(metal::all(metal::abs(offset) < 0.5F)) * light, beside.x * beside.y * luminance(light) / (map_reach * map_reach));
+    }) / center_weight;
+}
+
 // --- [ENVIRONMENT]
 
 struct Studio {

@@ -17,6 +17,7 @@ using Rasm.Imaging.Volumes;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
 
 namespace Rasm.Metal.Passes;
 
@@ -29,22 +30,34 @@ internal static class Atmospheres {
 
     internal static Work Encode(SkyView sky, PixelExtent extent)
         => Work.Draw((Sky: sky, Extent: extent), extent, static (scope, held, destination) =>
-            from curtains in held.Sky.Settings.Aurora.Traverse(aurora => scope.Record(PlannedOperation.Of(nameof(Planners.effect_aurora_plan), pins => Curtained(aurora, held.Sky, pins), effect_aurora_role.light,
-                [(effect_aurora_role.current, held.Sky.Electrons), (effect_aurora_role.energy, held.Sky.Energy)]), held.Extent)).As()
+            from curtains in held.Sky.Settings.Aurora.Traverse(aurora => scope.Record(Curtains(held.Sky, aurora, effect_aurora_role.light), held.Extent)).As()
             from interval in Remembers(held.Sky) ? scope.Elapsed(nameof(effect_cloud_drawing), held.Sky.Time) : IO.pure(0d)
             from drawn in scope.Record(Stated(held.Sky, interval, curtains.Bind(static made => made.Find((uint)effect_aurora_role.light)).Bind(static light => light.As<IMTLTexture>())), held.Extent, destination)
             select unit, stable: !Remembers(sky));
+
+    private static PlannedOperation Curtains(SkyView sky, Aurora aurora, effect_aurora_role role)
+        => PlannedOperation.Of(nameof(Planners.effect_aurora_plan), pins => Curtained(aurora, sky, pins), role, [(effect_aurora_role.current, sky.Electrons), (effect_aurora_role.energy, sky.Energy)]);
+
+    internal static Quaternion SkyTurn => Quaternion.CreateFromRotationMatrix(s_upright);
+
+    internal static KernelRun Radiance(SkyView sky, TextureLease map)
+        => Stated(sky, 0d, effect_sky_role.radiance, sky.Settings.Aurora.Map(aurora =>
+            Curtains(sky, aurora, effect_aurora_role.sphere).Run(map.Shape.Extent, version: None, new KernelOutput.Picture()).Values()))
+            .Run(map.Shape.Extent, version: None, new KernelOutput.Updated(new KernelVolume.Held(map)));
 
     private static bool Remembers(SkyView sky) => !sky.Settings.Clouds.IsEmpty && sky.Drawing.HalfLife > NodaTime.Duration.Zero;
 
     [Description("A sky with the time since it was drawn last and the light of its curtains")]
     internal static PlannedOperation Stated(SkyView sky, double interval = 0d, Option<IMTLTexture> aurora = default)
-        => PlannedOperation.Of(nameof(NativeMethods.effect_sky_plan), pins => Scene(sky, interval, pins), effect_sky_role.picture, [
-            (effect_sky_role.scene, sky.Scene), (effect_sky_role.depth, sky.Depth), (effect_sky_role.galaxy, sky.Galaxy), (effect_sky_role.aurora, aurora),
+        => Stated(sky, interval, effect_sky_role.picture, aurora);
+
+    private static PlannedOperation Stated(SkyView sky, double interval, effect_sky_role role, PlannedSource curtains)
+        => PlannedOperation.Of(nameof(NativeMethods.effect_sky_plan), pins => Scene(sky, interval, pins), role, [
+            (effect_sky_role.scene, sky.Scene), (effect_sky_role.depth, sky.Depth), (effect_sky_role.galaxy, sky.Galaxy), (role == effect_sky_role.radiance ? effect_sky_role.curtains : effect_sky_role.aurora, curtains),
             .. sky.Faces.Map(static (face, body) => (effect_sky_role.faces + (uint)body, new PlannedSource(face))),
             .. Shaped(sky),
             .. sky.Settings.Night.Map(static night => night.Catalog).Filter(static catalog => !catalog.IsEmpty).Map(static catalog => (effect_sky_role.stars, new PlannedSource(Cataloged(catalog)))).ToSeq(),
-        ]).Following(Remembers(sky));
+        ]).Following(role == effect_sky_role.picture && Remembers(sky));
 
     internal static PlannedOperation Stated(Sunlight sunlight)
         => PlannedOperation.Of(nameof(NativeMethods.effect_sky_plan), pins => Scene(sunlight.Above, interval: 0d, pins) with { level = (float)sunlight.Level.Meters }, effect_sky_role.sunlight,

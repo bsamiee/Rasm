@@ -152,16 +152,18 @@ internal import simd
 
     public func plan(
         seen view: shading_camera_view, at time: Double = 0, after interval: Double = 0, size: SIMD2<Int>? = nil, reading given: [effect_sky_role: Pass.Plan.Resource?] = [:],
-        writing: [effect_sky_role: Pass.Plan.Resource] = [:], encoding: shading_color_encoding = shading_color_encoding(), following stream: Pass.Plan.Stream? = nil,
+        writing: [effect_sky_role: Pass.Plan.Resource] = [:], making: Set<effect_sky_role> = [], encoding: shading_color_encoding = shading_color_encoding(), following stream: Pass.Plan.Stream? = nil,
         opening open: (FieldPicture, (any MTLDevice)?) throws(RenderingError) -> Pass.Plan.Resource = { picture, device throws(RenderingError) in .texture(try picture.texture(on: device)) }
     ) throws(RenderingError) -> Pass.Plan {
-        try RenderingError.require(aurora == nil || given[.aurora, default: nil] != nil, .requiredInput)
+        let map = writing[.radiance] != nil || making.contains(.radiance)
+        let picture = !map || writing[.picture] != nil || writing[.sky] != nil || !making.isDisjoint(with: [.picture, .sky])
+        try RenderingError.require(aurora == nil || (!picture || given[.aurora, default: nil] != nil) && (!map || given[.curtains, default: nil] != nil), .requiredInput)
         let device = writing.values.firstNonNil { made in made.texture?.device }
         func held(_ picture: FieldPicture?) throws(RenderingError) -> Pass.Plan.Resource? { try picture.map { picture throws(RenderingError) in try open(picture, device) } }
         var named = SkyTextures(bound: clouds?.textures ?? [])
         let above = try clouds?.bound(at: time, among: &named)
         let veils = try fogs.map { fog throws(RenderingError) in try fog.bound(at: time, among: &named) }
-        let faces = try bodies.prefix(Int(effect_sky_most_bodies)).map { body throws(RenderingError) in try held(body.face) }
+        let faces = try bodies.prefix(picture ? Int(effect_sky_most_bodies) : 0).map { body throws(RenderingError) in try held(body.face) }
         let rows: [effect_sky_role: [Pass.Plan.Resource?]] = [.faces: faces, .cloud_textures: try named.bound.map { picture throws(RenderingError) in try held(picture) }]
         let numbered = rows.flatMap { first, pictures in
             pictures.enumerated().compactMap { index, picture -> (effect_sky_role, Pass.Plan.Resource?)? in effect_sky_role(rawValue: first.rawValue + UInt32(index)).map { role in (role, picture) } }
@@ -169,14 +171,40 @@ internal import simd
         let shaded = try shade.map { shade throws(RenderingError) in try open(shade.depth.holding(.data), device) }
         let cast = try shade.flatMap { shade in shaded.map { depth in (shade, depth) } }.map { shade, depth throws(RenderingError) in try shade.record(over: depth) }
         let stars = night?.stars ?? []
-        let own: [effect_sky_role: Pass.Plan.Resource?] = [.cover: try held(cover?.holding(.data)), .galaxy: try held(night?.galaxy), .stars: stars.isEmpty ? nil : .array(stars), .shade: shaded]
+        let own: [effect_sky_role: Pass.Plan.Resource?] = [.cover: picture ? try held(cover?.holding(.data)) : nil, .galaxy: try held(night?.galaxy), .stars: stars.isEmpty ? nil : .array(stars), .shade: shaded]
         let reading = own.merging(numbered) { _, picture in picture }.merging(given) { own, given in given ?? own }
         let most = writing.values.contains { $0.texture?.pixelFormat == .rgba16Float } ? Float(Float16.greatestFiniteMagnitude) : .infinity
-        return Pass.Plan(size: size, reading: reading, writing: writing, stream: stream, library: .bundle(EffectLibrary.bundle)) { [self] request, storage, bytes, refusal in
+        return Pass.Plan(size: size, reading: reading, writing: writing, making: making, stream: stream, library: .bundle(EffectLibrary.bundle)) { [self] request, storage, bytes, refusal in
             withScene(seen: view, at: time, after: interval, under: above, through: veils, shadedBy: cast, encoding: encoding, most: most) { scene in
                 unsafe effect_sky_plan(scene, request, storage, bytes, refusal)
             }
         }
+    }
+
+    public func lighting(seen view: shading_camera_view, at time: Double = 0, side: Int = 512, using renderer: Renderer) async throws(RenderingError) -> (radiance: any MTLTexture, lamps: [shading_light]) {
+        try RenderingError.require(side > 0 && side.nonzeroBitCount == 1, .parameters)
+        func texture(_ format: MTLPixelFormat, levels: Bool) throws(RenderingError) -> any MTLTexture {
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: side, height: side, mipmapped: levels)
+            descriptor.storageMode = .private
+            descriptor.usage = [.shaderRead, .shaderWrite]
+            return try renderer.device.texture(descriptor)
+        }
+        let curtains = try aurora.map { aurora throws(RenderingError) in
+            let light = try texture(.rgba16Float, levels: false)
+            let sky = aurora.with { curtains in (curtains.exposure, curtains.radius) = (exposure, air.radius) }
+            return (light, try sky.plan(seen: view, at: time, writing: [.sphere: .texture(light)]))
+        }
+        let radiance = try texture(.rgba32Float, levels: true)
+        let count = min(bodies.count, Int(effect_sky_most_bodies))
+        let lights = try count > 0 ? renderer.device.buffer(of: shading_light.self, count: count, options: .storageModeShared) : nil
+        var outputs: [effect_sky_role: Pass.Plan.Resource] = [.radiance: .texture(radiance)]
+        outputs[.lights] = lights.map { .buffer($0) }
+        let sky = try plan(seen: view, at: time, reading: [.curtains: curtains.map { .texture($0.0) }], writing: outputs)
+        _ = try await renderer.run([curtains.map { Pass.plan($0.1) }, .plan(sky)].compactMap(\.self))
+        let lamps = lights.map { buffer in
+            (0..<count).map { index in unsafe buffer.contents().load(fromByteOffset: index * MemoryLayout<shading_light>.stride, as: shading_light.self) }
+        }
+        return (radiance, lamps ?? [])
     }
 
     public func lamps(seen view: shading_camera_view) -> [shading_light] {

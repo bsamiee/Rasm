@@ -9,6 +9,7 @@
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/light/sources.h"
 #include "graphics/shading/light/transport.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
@@ -283,20 +284,30 @@ auto emitted(const float energy, const float kilometers) -> float3 {
 
 [[host_name("effect_aurora")]] [[kernel]] void aurora(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::write> light [[texture(1)]],
-    metal::texture2d<float> footprint [[texture(2)]],
-    metal::texture2d<float> heights [[texture(3)]],
-    metal::texture2d<float, metal::access::read> depth [[texture(4)]],
-    metal::texture2d<float, metal::access::read> scene [[texture(5)]],
+    metal::texture2d<float, metal::access::write> sphere [[texture(2)]],
+    metal::texture2d<float> footprint [[texture(3)]],
+    metal::texture2d<float> heights [[texture(4)]],
+    metal::texture2d<float, metal::access::read> depth [[texture(5)]],
+    metal::texture2d<float, metal::access::read> scene [[texture(6)]],
     constant effect_aurora_drawing& drawing [[buffer(0)]]) {
     constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const uint2 position = grid_position();
     const Aurora aurora{drawing};
-    const Ray ray = world_ray(drawing.view.camera, graphics::shading::sample_position(position) - float2(drawing.view.jitter));
-    const bool open = present(ray.direction) && !metal::isfinite(graphics::shading::surface_distance(drawing.view, ray, depth, position));
     const auto below = [&](const float2 uv) { return table_sample(heights, uv).xyz; };
-    const auto seen = [&] { return aurora.light(ray, [&](const float2 uv) { return footprint.sample(linear, uv); }, below); };
-    const float4 shone = open ? seen() : float4(0.0F);
+    const auto seen = [&](const Ray ray) { return aurora.light(ray, [&](const float2 uv) { return footprint.sample(linear, uv); }, below); };
+    const float2 at = graphics::shading::sample_position(position);
+    const auto all_sky = [&] {
+        const float3 way = graphics::shading::octahedral_direction(at / float2(texture_extent(sphere)));
+        return seen(Ray{transform(drawing.view.camera.view_to_world)[3].xyz, way});
+    };
+    const auto picture = [&] {
+        const Ray ray = world_ray(drawing.view, at);
+        const bool open = present(ray.direction) && !metal::isfinite(graphics::shading::surface_distance(drawing.view, ray, depth, position));
+        return open ? seen(ray) : float4(0.0F);
+    };
+    const float4 shone = metal::is_null_texture(output) && metal::is_null_texture(light) ? float4(0.0F) : picture();
     const float4 base = display_decoded(read_or(scene, position, float4(0.0F)), drawing.source);
+    write_bound(sphere, metal::is_null_texture(sphere) ? float4(0.0F) : all_sky(), position);
     write_bound(light, shone, position);
     write_bound(output, display_encoded(lit_over(base, metal::max(air_seen(shone), 0.0F)), drawing.destination), position);
 }

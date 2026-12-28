@@ -32,7 +32,9 @@ INSTANTIATE_EFFECT(effect_star_field);
     const metal::float3x3 turn = transform(night.turn);
     const metal::float3x3 frame = graphics::shading::basis(turn * float3(star.direction));
     const float3 heading = frame[2];
-    const auto pixel = [&](const float3 toward) { return camera_pixel(lens.view, float4(toward, 0.0F)).point; };
+    const auto pixel = [&](const float3 toward) {
+        return lens.octahedral != 0U ? graphics::shading::octahedral_position(toward) * extent_of(lens.view.camera.lens) : camera_pixel(lens.view, float4(toward, 0.0F)).point;
+    };
     const float2 place = pixel(heading);
     const auto axis = [&](const float3 across) {
         const float2 ahead = pixel(metal::normalize(heading + effect_sky_star_support * night.spread * across)) - place;

@@ -271,6 +271,13 @@ template <typename Standing>
 
 // --- [PICTURES]
 
+[[kernel]] void effect_sky_radiance(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float> sky [[texture(1)]]) {
+    constexpr metal::sampler smooth(metal::filter::linear, metal::address::clamp_to_edge);
+    const uint2 texel = grid_position();
+    const auto light = [&](const float2 uv) { return sky.sample(smooth, uv, metal::level(0.0F)).rgb; };
+    output.write(graphics::shading::integrate_environment_texel(texel, float2(texture_extent(output)), light), texel);
+}
+
 [[kernel]] void effect_sky(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float> depths [[texture(1)]],
     metal::texture2d<float> cover [[texture(2)]],
@@ -284,7 +291,7 @@ template <typename Standing>
     constant effect_sky_lens& lens [[buffer(3)]]) {
     const uint2 position = grid_position();
     const float2 at = graphics::shading::sample_position(position);
-    const float3 ray = world_ray(lens.view, at).direction;
+    const float3 ray = sky_ray(lens, at).direction;
     const Atmosphere atmosphere{&medium, depths, metal::texture2d<float>{}};
     const float4 lit = fold(Steps<effect_sky_most_bodies>(lens.discs != 0U ? sight.count : 0U), sky_light(clear, ray, medium, sight), [&](const uint index, const float4 held) {
         return held + body_light(lens.view, at, ray, sight.bodies[index], faces[sight.bodies[index].body], sight.altitude, atmosphere);
@@ -410,7 +417,7 @@ template <typename Standing>
     const uint2 size = texture_extent(output);
     const float2 at = graphics::shading::sample_position(position);
     const float2 uv = at / float2(size);
-    const Fog_sight sight{world_ray(lens.view, at), world_ray(lens.view, at + float2(1.0F, 0.0F)), world_ray(lens.view, at + float2(0.0F, 1.0F))};
+    const Fog_sight sight{sky_ray(lens, at), sky_ray(lens, at + float2(1.0F, 0.0F)), sky_ray(lens, at + float2(0.0F, 1.0F))};
     const Fog_fields host{Field_textures::behind(fields, float2(size)), uv};
     const float4 color = sampled_or(behind, uv, float4(0.0F));
     const graphics::shading::Ray_interval crossed{fog.start, metal::min(scene_distance(lens, sight.ray, depth, position, size), fog.cutoff > 0.0F ? fog.cutoff : farthest)};

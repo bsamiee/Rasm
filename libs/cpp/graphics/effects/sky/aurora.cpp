@@ -100,7 +100,11 @@ auto planned(const effect_aurora& aurora, const scheduling_request& request) -> 
             return made.run({.function = "effect_aurora_heights", .weight = 64.0F}, as_role(effect_aurora_role_heights, heights_table));
         });
         plan.output({.function = "effect_aurora", .weight = static_cast<float>(aurora.samples)},
-            std::array{output(effect_aurora_role_picture, scheduling_format_any), output(effect_aurora_role_light, scheduling_format_rgba16_float)},
+            std::array{
+                output(effect_aurora_role_picture, scheduling_format_any),
+                output(effect_aurora_role_light, scheduling_format_rgba16_float),
+                output(effect_aurora_role_sphere, scheduling_format_rgba16_float)
+            },
             {.resources = {footprint, heights, plan.supplied(effect_aurora_role_depth), plan.supplied(effect_aurora_role_scene)}, .records = {Record{drawing}}, .reach = {scheduling::Reach{}}});
         return std::move(plan);
     });

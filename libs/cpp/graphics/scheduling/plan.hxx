@@ -86,6 +86,7 @@ struct Reads {
     std::vector<Handle> handles{};
     std::vector<Reach> reach{};
     std::optional<Reach> reached{};
+    std::vector<std::uint32_t> planes{};
 };
 
 struct Kept {
@@ -214,6 +215,7 @@ public:
         std::ranges::for_each(targets, [&](Resource target) { arguments.push_back(bound(arguments, target, access)); });
         std::ranges::for_each(std::views::indices(reads.resources.size()), [&](std::size_t index) {
             auto argument = bound(arguments, reads.resources[index], scheduling_access_read);
+            argument.plane = index < reads.planes.size() ? reads.planes[index] : 0U;
             const auto place = index < reads.reach.size() ? reads.reach[index] : Reach{};
             std::ranges::copy(reads.reach.empty() ? std::array<std::uint16_t, 2>{} : std::array{counted_from_one(place.across), counted_from_one(place.down)}, std::begin(argument.reach));
             arguments.push_back(argument);

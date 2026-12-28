@@ -1,12 +1,16 @@
 using System.ComponentModel;
 using System.Numerics;
+using Metal;
 using Rasm.ClangSharp;
+using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Skies;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Passes;
+using Rasm.Metal.Textures;
+using Rasm.Traversals;
 
 namespace Rasm.Metal;
 
@@ -20,6 +24,24 @@ public static class SkyLamps {
             shading_light[] lights = new shading_light[sky.Lights.Count];
             fixed (shading_light* first = lights)
                 return lights.Length is 0 ? [] : Distant(lights.AsMemory(0, (int)NativeMethods.effect_sky_lights_read(&seen, first)));
+        }
+
+        [Description("The whole sky apart from the discs, in an equal-area octahedral map. Each level holds radiance and sampling weights. Turn takes world directions to the map")]
+        public IO<(TextureLease Map, Quaternion Turn)> Radiance(MetalRenderer renderer, EffectContext context, int side = 512) {
+            Fin<TextureLease> Allocated() {
+                using MTLTextureDescriptor descriptor = new() {
+                    TextureType = MTLTextureType.k2D, PixelFormat = MTLPixelFormat.RGBA32Float, Width = (nuint)side, Height = (nuint)side, MipmapLevelCount = (nuint)(int.Log2(side) + 1),
+                    StorageMode = MTLStorageMode.Private, Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite,
+                };
+                return renderer.Textures.Leased(descriptor);
+            }
+            return from power in IO.lift(Fault.Unless(int.IsPow2(side), ImagingReason.Range, side))
+                   from view in IO.lift((sky with { Discs = false }).Seen(context with { Camera = context.Camera || Some(new Camera(Matrix4x4.Identity, new LensProjection.Equirectangular(context.Extent), None)) }))
+                   from map in IO.lift(Allocated).Transferring(
+                       texture => (from submission in use(renderer.Submit(Atmospheres.Radiance(view with { Shade = None }, texture)))
+                                   from done in submission.Completed
+                                   select texture).Bracket(), static texture => IO.lift(texture.Dispose))
+                   select (map, Atmospheres.SkyTurn);
         }
 
         [Description("Each sun and moon in sky order after air and clouds, at the camera or the origin when no camera is given")]

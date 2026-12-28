@@ -5,6 +5,7 @@
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
 #ifdef __METAL_VERSION__
+#include "graphics/shading/light/sources.h"
 #include "graphics/shading/light/transport.h"
 #include "graphics/shading/textures.h"
 #else
@@ -48,10 +49,13 @@ typedef enum __attribute__((enum_extensibility(open))) effect_sky_role : uint32_
         + effect_sky_most_bodies,
     effect_sky_role_clouds MEANING("The clouds behind the air in front of them, premultiplied and linear"),
     effect_sky_role_cloud_textures
-    MEANING("First of the eight textures that decks, fogs and the fields they follow name by number, counted from 1, which the caller gives. The 34 roles past them hold what the clouds prepare"),
-    effect_sky_role_lights MEANING("shading_light rows of effect_sky_lights_read, dimmed by the clouds that stand between each body and the eye") = effect_sky_role_cloud_textures + 42,
+    MEANING("First of the eight textures that decks, fogs and the fields they follow name by number, counted from 1, which the caller gives. The following roles hold what the clouds prepare"),
+    effect_sky_role_lights MEANING("shading_light rows of effect_sky_lights_read, dimmed by the clouds that stand between each body and the eye") = effect_sky_role_cloud_textures + 35,
     effect_sky_role_shade
-    MEANING("Depth of the scene drawn from a body, which the caller gives with effect_sky_scene.shade. Buildings and hills then cut shafts into the light of the air and shade the ground")
+    MEANING("Depth of the scene drawn from a body, which the caller gives with effect_sky_scene.shade. Buildings and hills then cut shafts into the light of the air and shade the ground"),
+    effect_sky_role_radiance MEANING("Linear sky in world axes without the lamps, with cloud and fog. Equal-area octahedral RGBA32Float with sampling weights in alpha and every mip level. The side "
+                                     "is the largest power of two up to the requested width"),
+    effect_sky_role_curtains MEANING("Light of the curtains over the whole sphere for the radiance map, as effect_aurora_role_sphere holds it")
 } effect_sky_role;
 
 #ifndef __METAL_VERSION__
@@ -86,10 +90,11 @@ typedef struct effect_sky_lens {
     shading_color_encoding encoding;
     float most MEANING("Greatest value the target holds");
     uint32_t discs;
+    uint32_t octahedral;
     float level MEANING("Height of open ground or water");
 } effect_sky_lens;
 
-static_assert(sizeof(effect_sky_lens) == 16U + sizeof(shading_camera_view) && alignof(effect_sky_lens) == 4U && __builtin_offsetof(effect_sky_lens, encoding) == sizeof(shading_camera_view));
+static_assert(sizeof(effect_sky_lens) == 20U + sizeof(shading_camera_view) && alignof(effect_sky_lens) == 4U && __builtin_offsetof(effect_sky_lens, encoding) == sizeof(shading_camera_view));
 
 #ifndef __METAL_VERSION__
 
@@ -119,6 +124,12 @@ effect_sky_scene_read(const effect_sky_place* _Nonnull place, effect_sky_night* 
 #ifdef __METAL_VERSION__
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto sky_ray(constant effect_sky_lens& lens, const float2 pixel) -> Ray {
+    const float2 uv = pixel / extent_of(lens.view.camera.lens);
+    return lens.octahedral != 0U ? Ray{float3(0.0F, lens.view.camera.view_to_world.rows[3].y, 0.0F), graphics::shading::octahedral_direction(graphics::shading::octahedral_wrapped(uv))}
+                                 : world_ray(lens.view, pixel);
+}
 
 template <typename Depth>
 static inline auto scene_distance(const constant effect_sky_lens& lens, const Ray sight, const Depth depth, const uint2 position, const uint2 size) -> float {

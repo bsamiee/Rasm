@@ -204,7 +204,8 @@ public sealed record Sky : IEffect<Sky> {
                };
     }
 
-    private Fin<SkyView> Seen(EffectContext context) {
+    [Description("The sky at this time and camera, with its cloud volumes, night and pictures resolved")]
+    public Fin<SkyView> Seen(EffectContext context) {
         Option<AuroraCurrent> current = Aurora.Bind(static aurora => aurora.Current);
         return (Lighting(context), Faces.Traverse(Pictured).As(), Pictured(Night.Bind(static night => night.Galaxy)), Pictured(current.Map(static held => held.Picture)), Pictured(current.Bind(static held => held.Energy)))
             .Apply((view, faces, galaxy, electrons, energy) => view with { Settings = view.Settings with { Night = Night, Aurora = Aurora }, Faces = faces, Galaxy = galaxy, Electrons = electrons, Energy = energy }).As();

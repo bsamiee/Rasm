@@ -1234,7 +1234,7 @@ auto strand_depths(std::span<const material_strand_point> controls, std::span<co
     std::vector<packed_float3x3> depths(volume);
     std::vector<float> through(volume);
     constexpr auto neighbors = 27;
-    auto directions = std::views::iota(0, neighbors) | std::views::filter([](int direction) static { return direction != neighbors / 2; });
+    auto directions = std::views::indices(neighbors) | std::views::filter([](int direction) static { return direction != neighbors / 2; });
     std::ranges::for_each(directions, [&](int direction) {
         const auto x = direction % 3 - 1;
         const auto y = direction / 3 % 3 - 1;
@@ -1260,7 +1260,7 @@ auto strand_depths(std::span<const material_strand_point> controls, std::span<co
             depth.c2 = stored(loaded(depth.c2) + share * 3.0F * way);
         });
     });
-    return std::pair{material_strands{.origin = bounds.least, .pitch = pitch, .columns = columns, .rows = rows, .layers = layers}, std::move(depths)};
+    return std::pair{material_strand_grid{.origin = bounds.least, .pitch = pitch, .columns = columns, .rows = rows, .layers = layers}, std::move(depths)};
 }
 
 auto pend_strands(const Library& library, const material_shape& shape) -> std::expected<Pending_form, Failure> {
@@ -1655,7 +1655,7 @@ auto usual_rig(const Library& library) -> Placed_rig {
 }
 
 auto rig_key(const material_light_sources& rig) -> std::uint64_t {
-    return digest_of(rig.panorama, rig.backdrop, rig.turn, rig.gain, rig.sun, rig.size, rig.side, rig.filtered_side, rig.lights.count, rig.masks.count)
+    return digest_of(rig.panorama, rig.radiance, rig.backdrop, rig.turn, rig.gain, rig.sun, rig.size, rig.side, rig.filtered_side, rig.lights.count, rig.masks.count)
         .add(std::as_bytes(rows_of(rig.lights)))
         .add(std::as_bytes(rows_of(rig.masks)))
         .add(std::as_bytes(rows_of(rig.emitters)))
@@ -1694,7 +1694,15 @@ auto accepted(const Library& library, const material_light_sources& rig) -> std:
                      {.holds = emitters.size() == rig.emitters.count, .reason = "counts spectra and gives none", .control = "emitters"},
                      {.holds = rig.size >= 0.0F && std::isfinite(rig.size), .reason = "takes a finite length, or 0 for that of the scene", .control = "size"},
                      {.holds = rig.sun >= 0.0F && std::isfinite(rig.sun), .reason = "takes a finite factor, or 0 for that of a clear sky", .control = "sun"},
-                     readable(borrowed(rig.panorama), "panorama")})
+                     readable(borrowed(rig.panorama), "panorama"),
+                     readable(borrowed(rig.radiance), "radiance"),
+                     {.holds = filled(borrowed(rig.radiance))
+                             .transform([&](id<MTLTexture> map) {
+                                 return map.textureType == MTLTextureType2D && map.height == rig.side && map.mipmapLevelCount == static_cast<std::size_t>(std::bit_width(rig.side));
+                             })
+                             .value_or(true),
+                         .reason = "takes a square map with every level",
+                         .control = "radiance"}})
         .and_then([&] { return each(std::views::enumerate(lights), lit); })
         .and_then([&] { return each(std::views::enumerate(masks), pictured); });
 }
@@ -1799,15 +1807,19 @@ auto surround(const Library& library, const material_light_sources& rig, Surroun
         maps.sun = panorama.sun;
         const auto patch = maps.sun.transform([](const Panorama_sun& sun) static { return sun.patch; }).value_or(material_sky_patch{});
         return library.queue->submit([&](Schedule& schedule) {
-            return schedule
-                .run(Pass{
-                    .kernel = {.name = "material_environment_map"},
-                    .grid = square(rig.side),
-                    .textures = {levels_of(maps.radiance, 0U), panorama.image},
-                    .arguments = {{.slot = 0U, .value = bytes(rig.backdrop)}, {.slot = 1U, .value = bytes(patch)}}
-                })
-                .and_then([&] { return schedule.run(halved(maps.radiance)); })
-                .and_then([&] { return each(std::views::indices(filtered_levels), [&](std::size_t level) { return softened(schedule, level); }); });
+            const auto project = [&] {
+                return schedule
+                    .run(Pass{
+                        .kernel = {.name = "material_environment_map"},
+                        .grid = square(rig.side),
+                        .textures = {levels_of(maps.radiance, 0U), panorama.image},
+                        .arguments = {{.slot = 0U, .value = bytes(rig.backdrop)}, {.slot = 1U, .value = bytes(patch)}}
+                    })
+                    .and_then([&] { return schedule.run(halved(maps.radiance)); });
+            };
+            return (rig.radiance != nullptr ? std::expected<void, Failure>{} : project()).and_then([&] {
+                return each(std::views::indices(filtered_levels), [&](std::size_t level) { return softened(schedule, level); });
+            });
         });
     };
     const auto read = filled(maps.panorama).transform([&](id<MTLTexture> image) { return read_panorama(library, image); });
@@ -1816,15 +1828,20 @@ auto surround(const Library& library, const material_light_sources& rig, Surroun
 
 auto make_lighting(const Library& library, const material_light_sources& wanted, const std::shared_ptr<const Lighting>& former) -> std::expected<std::shared_ptr<const Lighting>, Failure> {
     auto rig = wanted;
-    rig.side = wanted.side != 0U ? wanted.side : usual_side;
+    const auto radiance = filled(borrowed(wanted.radiance));
+    rig.panorama = radiance ? nullptr : wanted.panorama;
+    rig.side = radiance ? static_cast<std::uint32_t>((*radiance).width) : wanted.side != 0U ? wanted.side : usual_side;
     rig.filtered_side = wanted.filtered_side != 0U ? wanted.filtered_side : usual_filtered_side;
     const auto key = rig_key(rig);
-    const auto surroundings = digest_of(rig.panorama, rig.backdrop, rig.side, rig.filtered_side).value();
+    const auto surroundings = digest_of(rig.panorama, rig.radiance, rig.backdrop, rig.side, rig.filtered_side).value();
     const auto opened = [&] {
         Storing storing{.memory = library.queue->memory()};
         const auto map = [&](std::uint32_t side, std::size_t levels) { return storing.image({.format = MTLPixelFormatRGBA32Float, .extent = square(side), .levels = levels}); };
         const Surrounding_maps maps{
-            .key = surroundings, .panorama = borrowed(rig.panorama), .radiance = map(rig.side, static_cast<std::size_t>(std::bit_width(rig.side))), .filtered = map(rig.filtered_side, filtered_levels)
+            .key = surroundings,
+            .panorama = borrowed(rig.panorama),
+            .radiance = radiance ? *radiance : map(rig.side, static_cast<std::size_t>(std::bit_width(rig.side))),
+            .filtered = map(rig.filtered_side, filtered_levels)
         };
         return std::move(storing.outcome).and_then([&] { return surround(library, rig, maps); });
     };

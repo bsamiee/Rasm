@@ -69,9 +69,11 @@ typedef struct MEANING("What lights a scene: lamps as they stand in it, what sta
         MEANING("Up to 8 windows, blinds, leaves and dark cards, with places in units of size and MTLTextures in the handles of their pictures. Each hides what lies behind it, "
                 "lights and surroundings alike, in shade and in mirrors, and is itself not in the picture");
     shading_lamp_rows emitters MEANING("Spectra the lights name by their place in this list, counted from 1");
-    void* _Nullable panorama MEANING("Equirectangular map of the surroundings in linear light, its middle row level, null for the backdrop");
-    shading_light_studio backdrop MEANING("Surroundings without a panorama");
-    packed_quaternion turn PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Rotation from the scene to the panorama, all 0 for none");
+    void* _Nullable panorama MEANING("Equirectangular map of the surroundings in linear light, its middle row level");
+    void* _Nullable radiance
+        MEANING("Equal-area octahedral MTLTexture in linear light with sampling weights in alpha and all levels, as effect_sky_role_radiance gives it. Takes the place of a panorama");
+    shading_light_studio backdrop MEANING("Surroundings without a map");
+    packed_quaternion turn PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Rotation from the scene to the map, all 0 for none");
     packed_float3 gain PARAMETER(parameter_unit_one,
         0.0F,
         INFINITY,
@@ -231,7 +233,7 @@ PRESET(material_sampling, quick) = {.method = material_method_traced, .samples =
     REQUEST(lighting_edit, \
         material_status, \
         (material_lighting * lighting, const material_light_sources* _Nullable sources, const material_error* _Nullable* _Nullable error), \
-        MEANING("Takes the sources as they are now. The map of the surroundings stays while the panorama, the backdrop and both sides do, and so do the levels of every texture it holds, so a moved " \
+        MEANING("Takes the sources as they are now. The map of the surroundings stays while its source and both sides do, and so do the levels of every texture it holds, so a moved " \
                 "lamp " \
                 "costs nothing on the GPU. A picture under way keeps the light it began with, and a failure leaves the lighting as it was")) \
     OPERATION(lighting_sources_read, material_light_sources, (const material_lighting* lighting), MEANING("Sources a lighting stands at, whose lists live until its next edit")) \

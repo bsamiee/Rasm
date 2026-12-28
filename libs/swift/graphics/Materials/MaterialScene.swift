@@ -66,6 +66,7 @@ extension MaterialSurface: Equatable {
     @MemberwiseInit(.public) public struct Surroundings: Sendable {
         public var backdrop: shading_light_studio = .photographic
         public var panorama: (any MTLTexture)? = nil
+        public var radiance: (any MTLTexture)? = nil
         public var turn: packed_quaternion = .zero
         public var gain: SIMD3<Float> = SIMD3(repeating: 1)
         public var sun: Float = 0
@@ -120,6 +121,7 @@ extension MaterialSurface: Equatable {
         unsafe (rig.masks.first, rig.masks.count) = (arena.buffer(masks), UInt32(masks.count))
         unsafe (rig.emitters.first, rig.emitters.count) = (arena.buffer(emitters), UInt32(emitters.count))
         unsafe rig.panorama = try surroundings.panorama.map(library.opaque)
+        unsafe rig.radiance = try surroundings.radiance.map(library.opaque)
         unsafe (rig.backdrop, rig.turn, rig.gain) = (surroundings.backdrop, surroundings.turn, packed_float3(surroundings.gain))
         unsafe (rig.sun, rig.size, rig.side, rig.filtered_side) = (surroundings.sun, surroundings.size, surroundings.side, surroundings.filteredSide)
         return unsafe arena.stored(rig)
@@ -133,6 +135,10 @@ extension MaterialSurface: Equatable {
 
     public convenience init(_ lamps: [shading_light], in surroundings: Surroundings = Surroundings(), library: MaterialLibrary) throws(RenderingError) {
         try self.init(lamps.map { lamp in SceneLamp(lamp) }, in: surroundings, library: library)
+    }
+
+    public convenience init(_ sky: (radiance: any MTLTexture, lamps: [shading_light]), library: MaterialLibrary) throws(RenderingError) {
+        try self.init(sky.lamps, in: Surroundings(radiance: sky.radiance), library: library)
     }
 
     public convenience init(in library: MaterialLibrary) throws(RenderingError) { try unsafe self.init(nil, in: library) }

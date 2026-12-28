@@ -9,6 +9,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
+using Rasm.Imaging.Skies;
 using Rasm.Materials.Forming;
 using Rasm.Metal;
 using Rasm.Metal.Textures;
@@ -45,6 +46,14 @@ public closed record SceneSurroundings {
         public static Backdrop Even(Vector3 radiance) => new(LightingSetup.Unlit.Room with { Sky = radiance, Ground = 1f });
     }
 
+    [Description("An equal-area octahedral map in linear light with the sampling weight of each texel in alpha, down to one texel")]
+    public sealed record Radiance : SceneSurroundings {
+        internal Picture Map { get; }
+        public Quaternion Turn { get; init; }
+
+        public Radiance(TextureLease texture, Quaternion turn) => (Map, Turn) = (Picture.Of(texture, new PixelContent.Values()), turn);
+    }
+
     [Description("Photographed surroundings as an equirectangular map, +z at its top, +x in its middle and +y to the left of that")]
     public sealed record Panorama(Picture Map) : SceneSurroundings {
         [Description("From the scene to the map")] public Quaternion Turn { get; init; } = Quaternion.Identity;
@@ -68,7 +77,11 @@ public sealed record SceneLighting(SceneSurroundings Surroundings, params Seq<Sc
     [Description("Texels along each edge of its sharpest filtered level, a power of 2 of at least 32. Omit for 128")] public Option<uint> FilteredSide { get; init; }
 
     internal Seq<Picture> Pictures
-        => (Lamps.Bind(static lamp => lamp.Picture.ToSeq() + lamp.Profile.ToSeq()) + Masks.Choose(static mask => mask.Picture) + (Surroundings is SceneSurroundings.Panorama { Map: var map } ? Seq(map) : [])).Distinct().Strict();
+        => (Lamps.Bind(static lamp => lamp.Picture.ToSeq() + lamp.Profile.ToSeq()) + Masks.Choose(static mask => mask.Picture) + (Surroundings switch {
+            SceneSurroundings.Panorama panorama => Seq(panorama.Map),
+            SceneSurroundings.Radiance sky => Seq(sky.Map),
+            SceneSurroundings.Backdrop => Seq<Picture>(),
+        })).Distinct().Strict();
 
     [Description("Every lamp and mask turned about the middle, under surroundings that stand still. A half turn about +z lights the back of a subject")]
     public SceneLighting Turned(Quaternion turn) {
@@ -80,6 +93,14 @@ public sealed record SceneLighting(SceneSurroundings Surroundings, params Seq<Sc
     }
 
     // --- [SETUPS]
+
+    [Description("Light a scene under the sky at the camera with the discs as separate lamps. Keep the map until drawing ends")]
+    public static IO<T> Under<T>(Sky sky, MetalRenderer renderer, EffectContext context, Func<SceneLighting, IO<T>> draw, int side = 512)
+        => (from lamps in sky.Lamps(renderer, context)
+            from light in sky.Radiance(renderer, context, side)
+            from map in use(() => light.Map)
+            from result in draw(new SceneLighting(new SceneSurroundings.Radiance(map, light.Turn), lamps.Map(static lamp => new SceneLamp(lamp)).Strict()) { White = sky.White })
+            select result).Bracket();
 
     [Description("A named setup around a subject one meter across that stands on +z and faces -y, under the sky or in the room it states. A white card that faces the key sends back a radiance of 1. Its cards hold light back, and what a pale one returns is left out")]
     public static SceneLighting Of(LightingSetup setup) => Of(setup.Placed(Matrix4x4.Create(0.5f * Vector4.UnitX, 0.5f * Vector4.UnitZ, -0.5f * Vector4.UnitY, Vector4.UnitW)));
@@ -172,6 +193,7 @@ internal sealed unsafe class NativeLighting : IDisposable {
         return call(pins.Of<material_light_sources>(new[] {
             rig.Surroundings switch {
                 SceneSurroundings.Backdrop { Light: var light } => shared with { backdrop = light.Parameters() },
+                SceneSurroundings.Radiance sky => shared with { radiance = (void*)(nint)pictures[sky.Map].Texture.Handle, turn = sky.Turn },
                 SceneSurroundings.Panorama { Map: var map, Turn: var turn, Sun: var sun } => shared with { panorama = (void*)(nint)pictures[map].Texture.Handle, turn = turn, sun = sun },
             },
         }));

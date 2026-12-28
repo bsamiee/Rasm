@@ -68,9 +68,11 @@
     const uint2 pixel = grid_position();
     const shading_camera_view camera = frame.lens.view;
     const float2 at = graphics::shading::sample_position(pixel);
-    const Ray view = world_ray(camera, at);
+    const Ray view = sky_ray(frame.lens, at);
+    const auto span = [&](const float2 offset) { return metal::distance(view.direction, sky_ray(frame.lens, at + offset).direction); };
+    const float2 footprint = frame.lens.octahedral != 0U ? float2(0.0F, metal::max(span(float2(1, 0)), span(float2(0, 1)))) : pixel_footprint(camera, view, at);
     const float3 sun(sight.bodies[0].direction);
-    const Cloud_decks clouds = Cloud_decks::around(rows, march.count, medium.radius, march.reach, sun, view.direction, pixel_footprint(camera, view, at));
+    const Cloud_decks clouds = Cloud_decks::around(rows, march.count, medium.radius, march.reach, sun, view.direction, footprint);
     const Cloud_shades shades{rows, march.count, march.bodies, medium.radius, march.reach, stored};
     const Atmosphere atmosphere{&medium, depths, scattered};
     const float2 draws = sample_sequence(pixel, march.frame, 0U)(0U).square;

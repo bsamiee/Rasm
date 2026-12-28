@@ -101,7 +101,8 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_aurora_role : ui
     MEANING("The curtains 100 km up as the eye sees them there, every texel an equal part of the sky: share of the electrons, share of their energy, kilometers to the nearest one, and its breadth in "
             "kilometers"),
     effect_aurora_role_light MEANING("Light of the curtains at 0.45, 0.51, 0.57 and 0.63 um as the exposure states, before the air takes any"),
-    effect_aurora_role_picture MEANING("The picture in that light")
+    effect_aurora_role_picture MEANING("The picture in that light"),
+    effect_aurora_role_sphere MEANING("The same four wavelengths over the whole sky in equal-area octahedral coordinates, without the scene")
 } effect_aurora_role;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
