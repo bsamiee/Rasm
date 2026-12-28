@@ -4,6 +4,26 @@
         "half_drop": { "base": "tiled", "source": "Four columns across a 274 mm swatch. Alternate columns drop by half a repeat.", "shape": { "frame": { "rows": { "[0]": [0.0685, 0.0685], "[1]": [0, 0.137] } } } }
     },
     "chains": {
+        "paired_leaves": {
+            "source": "Original block with 48 pairs in 12 cm. Successive rows start half a pitch later. Two narrow leaves lean 24 degrees apart from upright. Size, sweep, taper and ink are design choices.",
+            "width": 0.12,
+            "fields": {
+                "leaves": {
+                    "stage": "field_shape",
+                    "depth": 2,
+                    "figures": [
+                        { "base": "tiled", "shape": { "frame": { "rows": { "[0]": [0.0025, 0], "[1]": [0.00125, 0.0025] } }, "second": [1, 0, 3, 0] } },
+                        { "base": "oval", "shape": { "frame": { "rows": { "[0]": [0.9135455, 0.4067366], "[1]": [-0.4067366, 0.9135455], "[2]": [0.00042, 0.00019] } }, "first": [0.000412, 0.00109, 2, 0], "second": [0.36, -0.22, 0, 0] } },
+                        { "base": "oval", "shape": { "frame": { "rows": { "[0]": [-0.9135455, -0.4067366], "[1]": [-0.4067366, 0.9135455], "[2]": [0.00042, 0.00019] } }, "first": [0.000412, 0.00109, 2, 0], "second": [0.36, -0.22, 0, 0] } },
+                        { "base": "joined" }
+                    ]
+                }
+            },
+            "stages": [
+                { "stage": "material_paper", "base": "watercolor", "pulp": { "color": [0.006, 0.005, 0.008] } },
+                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.92, 0.89, 0.82, 0], "share": { "field": "leaves", "lane": "w" } }
+            ]
+        },
         "nested_paisley": {
             "width": 0.274,
             "synonyms": ["boteh", "paisley"],
