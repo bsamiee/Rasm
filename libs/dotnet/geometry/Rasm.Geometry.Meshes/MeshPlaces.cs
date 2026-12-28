@@ -27,7 +27,7 @@ public enum MeshRows {
     Parts = 1 << 6,
 }
 
-[Description("The surface under each place, with the rows asked for and none in the others. A texel past a border shows where the surface goes on, with a coverage of -1")]
+[Description("The surface under each place, with the rows asked for and none in the others. A texel whose center lies past a border shows where the surface goes on, with the share a chart still covers of it, or -1 for none")]
 public sealed record MeshSurface(
     ReadOnlyMemory<mesh_site> Sites, ReadOnlyMemory<uint> Charts, ReadOnlyMemory<Vector4> Positions, ReadOnlyMemory<Vector4> Normals, ReadOnlyMemory<Vector4> Tangents, ReadOnlyMemory<Vector4> Facings,
     ReadOnlyMemory<uint> Parts);
