@@ -25,7 +25,7 @@ constexpr constant uint thread_side = tile_side / group_side;
 constexpr constant uint group_size = group_side * group_side;
 constexpr constant uint most_tiles = uint(grid_longest_side) / tile_side;
 constexpr constant uint columns = measured_columns;
-constexpr constant uint part_rows = uint(measured_part_words) / 4U;
+constexpr constant uint part_rows = measured_part_rows;
 constexpr constant uint most_colors = imaging_palette_limit;
 constexpr constant float palette_steps = 0x1p19F;
 constexpr constant uint scope_planes = imaging_scope_planes;
@@ -47,21 +47,43 @@ struct Color_reading {
         return metal::select(value, metal::log2(metal::max(value, settings.floor)), bool4(bool2(logarithmic && !angular), bool2(logarithmic)) && !metal::isnan(value));
     }
 
-    auto operator()(const float4 color) const -> float4 {
-        const float4 held = measured(settings.measures, settings.light, color);
+    template <typename Compared>
+    auto of(const float4 color, const Compared compared) const -> float4 {
+        const auto turned = [&] {
+            const float4 held = measured(settings.measures, settings.light, color);
+            return float4(metal::cospi(2.0F * held.x), metal::sinpi(2.0F * held.x), held.zw);
+        };
         const bool3 clipped = color.rgb < settings.limits[0] || color.rgb >= settings.limits[1];
         switch (settings.reading) {
         case imaging_reading_measures:
-        case imaging_reading_difference:
-        case imaging_reading_slope:
-        case imaging_reading_errors:
-            return scaled(held);
+            return scaled(measured(settings.measures, settings.light, color));
         case imaging_reading_turns:
-            return scaled(float4(metal::cospi(2.0F * held.x), metal::sinpi(2.0F * held.x), held.zw));
+            return scaled(turned());
         case imaging_reading_clipping:
             return scaled(float4(float3(clipped), float(metal::any(clipped))));
+        case imaging_reading_difference:
+        case imaging_reading_errors:
+        case imaging_reading_slope:
+            return scaled(compared());
         }
     }
+
+    auto operator()(const float4 color) const -> float4 {
+        return of(color, [&] { return measured(settings.measures, settings.light, color); });
+    }
+};
+
+struct Pixel_bounds {
+    uint2 first;
+    uint2 end;
+
+    static auto of(const Sample_region region, const uint2 extent) -> Pixel_bounds {
+        const auto inside = [&](const int2 corner) { return metal::min(uint2(metal::max(corner, int2(0))), extent); };
+        const uint2 start = inside(int2(region.left, region.top));
+        return {start, metal::max(inside(int2(region.right, region.bottom)), start)};
+    }
+
+    auto holds(const uint2 at) const -> bool { return metal::all(at >= first && at < end); }
 };
 
 struct Measured_pixel {
@@ -77,14 +99,7 @@ struct Measured_picture {
     Imaging_measured settings;
     uint2 extent;
 
-    static auto inside(const Sample_region region, const uint2 at) -> bool {
-        const int2 place = int2(at);
-        return metal::all(place >= int2(region.left, region.top) && place < int2(region.right, region.bottom));
-    }
-
-    auto first() const -> uint2 { return metal::min(uint2(metal::max(int2(settings.region.left, settings.region.top), int2(0))), extent); }
-
-    auto end() const -> uint2 { return metal::clamp(uint2(metal::max(int2(settings.region.right, settings.region.bottom), int2(0))), first(), extent); }
+    auto bounds() const -> Pixel_bounds { return Pixel_bounds::of(settings.region, extent); }
 
     auto straight(const float4 texel) const -> float4 {
         const float4 color = straight_color(texel, settings.alpha);
@@ -110,18 +125,7 @@ struct Measured_picture {
     }
 
     auto lanes(const float4 color, const uint2 at) const -> float4 {
-        const Color_reading reading{settings};
-        switch (settings.reading) {
-        case imaging_reading_measures:
-        case imaging_reading_turns:
-        case imaging_reading_clipping:
-            return reading(color);
-        case imaging_reading_difference:
-        case imaging_reading_errors:
-            return reading.scaled(difference(color.rgb, at));
-        case imaging_reading_slope:
-            return reading.scaled(slope(at));
-        }
+        return Color_reading{settings}.of(color, [&] { return settings.reading == imaging_reading_slope ? slope(at) : difference(color.rgb, at); });
     }
 
     auto band() const -> float2 {
@@ -146,7 +150,7 @@ struct Measured_picture {
         const float2 power = metal::select(metal::powr(metal::max(float2(level, range.y - range.x), 0.0F), exponent), float2(1.0F), exponent == 0.0F);
         const float even = settings.gain == 0.0F && settings.offset == 0.0F ? 1.0F : metal::max(metal::fma(settings.gain, power.x * power.y, settings.offset), 0.0F);
         const float above = settings.excess != 0U && settings.band != measured_band_none ? metal::max(level - kept.x, 0.0F) : 1.0F;
-        const float placed = inside(settings.center, at) ? 1.0F : 1.0F - settings.surround;
+        const float placed = Pixel_bounds::of(settings.center, extent).holds(at) ? 1.0F : 1.0F - settings.surround;
         const float selected = metal::is_null_texture(selection) ? 1.0F : metal::saturate(selection.sample(linear, shading::sample_position(at) / float2(extent)).r);
         const float covered = settings.coverage != 0U ? metal::saturate(color.a) : 1.0F;
         return within ? even * above * placed * selected * covered : 0.0F;
@@ -260,14 +264,14 @@ struct Measured_part {
     }
 };
 
-static_assert(sizeof(Measured_part) == uint(measured_part_words) * sizeof(uint));
+static_assert(sizeof(Measured_part) == part_rows * sizeof(uint4));
 
 // --- [RANKS]
 
+inline auto counted(const float4 pixel) -> bool { return pixel.a > 0.0F && present(pixel); }
+
 struct Share_search {
     Ranks_turn turn;
-
-    auto counts(const float4 pixel) const -> bool { return pixel.a > 0.0F && present(pixel); }
 
     auto key(const float4 pixel, const uint place) const -> ulong {
         return (ulong(ordered_float(turn.order == imaging_ranks_order_greatest ? metal::max3(pixel.r, pixel.g, pixel.b) : pixel.r)) << 32) | ulong(place);
@@ -281,8 +285,6 @@ struct Share_search {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [PALETTES]
-
-inline auto counted(const float4 pixel) -> bool { return pixel.a > 0.0F && present(pixel); }
 
 inline auto seen(const imaging_palette palette, const float4 color) -> float4 { return palette.perceived != 0U ? float4(rgb_to_oklab(color.rgb, palette.gamut), color.a) : color; }
 
@@ -334,8 +336,10 @@ inline auto scope_bin(const thread imaging_scope& scope, const float4 color, con
     metal::texture2d<float, metal::access::read> other [[texture(2)]],
     metal::texture2d<float, metal::access::sample> selection [[texture(3)]],
     metal::texture2d<float, metal::access::read> ranks [[texture(4)]],
-    constant Imaging_measured& settings [[buffer(0)]],
-    coherent(device) device uint4* const scratch [[buffer(2)]],
+    constant Imaging_measured* const rows [[buffer(0)]],
+    constant Measured_batch& batch [[buffer(1)]],
+    coherent(device) device metal::atomic_uint* const handed [[buffer(2)]],
+    coherent(device) device uint4* const parts [[buffer(3)]],
     const uint2 group [[threadgroup_position_in_grid]],
     const uint2 cell [[thread_position_in_threadgroup]],
     const uint index [[thread_index_in_threadgroup]],
@@ -344,13 +348,13 @@ inline auto scope_bin(const thread imaging_scope& scope, const float4 color, con
     threadgroup Measured_part subtotals[group_size / least_lanes];
     threadgroup Measured_part total;
     threadgroup uint finished;
-    const Measured_picture pixels{picture, other, selection, ranks, settings, texture_extent(picture)};
-    const uint2 first = pixels.first();
-    const uint2 end = pixels.end();
-    const uint2 tiles = metal::max((end - first + tile_side - 1U) / tile_side, 1U);
+    const uint2 extent = texture_extent(picture);
+    const Pixel_bounds whole = Pixel_bounds::of(batch.region, extent);
+    const uint2 tiles = metal::max((whole.end - whole.first + tile_side - 1U) / tile_side, 1U);
     const uint count = tiles.x * tiles.y;
     const uint2 tile = grid_group(group, uint2(group_side));
-    const bool counted = metal::all(tile < tiles);
+    const uint2 origin = whole.first + tile * tile_side;
+    const bool leads = index == 0U && metal::all(tile < tiles);
     const auto joined = [&](const Measured_part own) {
         return group_reduced(
             own,
@@ -361,26 +365,27 @@ inline auto scope_bin(const thread imaging_scope& scope, const float4 color, con
             [](const Measured_part part) { return part.across(); },
             [](const Measured_part held, const Measured_part part) { return held.joined(part); });
     };
-    const uint2 origin = first + tile * tile_side + cell * thread_side;
-    const Measured_part whole = joined(fold(Steps<thread_side * thread_side>(), Measured_part::none(), [&](const uint step, const Measured_part held) {
-        const uint2 at = origin + uint2(step % thread_side, step / thread_side);
-        const Measured_pixel pixel = metal::all(at < end) ? pixels(at) : Measured_pixel{float4(0.0F), 0.0F};
-        return pixel.weight > 0.0F ? held.joined(Measured_part::of(pixel, at)) : held;
-    }));
-    coherent(device) device uint4* const parts = scratch + 1;
-    const auto handed = [&] {
-        whole.keep(parts + part_rows * (tile.y * tiles.x + tile.x));
-        return metal::atomic_fetch_add_explicit(reinterpret_cast<coherent(device) device metal::atomic_uint*>(scratch), 1U, metal::memory_order_acq_rel, metal::mem_flags::mem_device) + 1U;
-    };
-    index == 0U ? void(finished = counted ? handed() : 0U) : void();
+    each(Steps<uint(measured_batch_rows)>(batch.count), [&](const uint row) {
+        const Measured_picture pixels{picture, other, selection, ranks, rows[row], extent};
+        const Pixel_bounds bounds = pixels.bounds();
+        const bool meets = metal::all(origin < bounds.end && origin + tile_side > bounds.first);
+        const Measured_part part = joined(fold(Steps<thread_side * thread_side>(meets ? thread_side * thread_side : 0U), Measured_part::none(), [&](const uint step, const Measured_part held) {
+            const uint2 at = origin + cell * thread_side + uint2(step % thread_side, step / thread_side);
+            const Measured_pixel pixel = bounds.holds(at) ? pixels(at) : Measured_pixel{float4(0.0F), 0.0F};
+            return pixel.weight > 0.0F ? held.joined(Measured_part::of(pixel, at)) : held;
+        }));
+        leads ? part.keep(parts + part_rows * ((row * tiles.y + tile.y) * tiles.x + tile.x)) : void();
+    });
+    index == 0U ? void(finished = leads ? metal::atomic_fetch_add_explicit(handed, 1U, metal::memory_order_acq_rel, metal::mem_flags::mem_device) + 1U : 0U) : void();
     metal::threadgroup_barrier(metal::mem_flags::mem_device | metal::mem_flags::mem_threadgroup);
-    each(Steps<1U>(uint(finished == count)), [&](const uint) {
+    each(Steps<uint(measured_batch_rows)>(finished == count ? batch.count : 0U), [&](const uint row) {
+        const Pixel_bounds bounds = Pixel_bounds::of(rows[row].region, extent);
         const Measured_part result = joined(fold_share<most_tiles * most_tiles>(
-            count, {index, group_size}, Measured_part::none(), [&](const uint part, const Measured_part held) { return held.joined(Measured_part::held(parts + part_rows * part)); }));
-        const float2 span = float2(end - first);
-        const auto column = [&](const Measured_column which) { return result.amount.x > 0.0F ? result.column(which, float2(pixels.extent), span.x * span.y) : float4(0.0F); };
-        const auto written = [&] { return each(Steps<columns>(), [&](const uint at) { table.write(column(Measured_column(at)), uint2(at, settings.row)); }); };
-        const auto single = [&] { table.write(float4(column(settings.column).rgb, result.amount.x), uint2(0U, settings.row)); };
+            count, {index, group_size}, Measured_part::none(), [&](const uint part, const Measured_part held) { return held.joined(Measured_part::held(parts + part_rows * (row * count + part))); }));
+        const float2 span = float2(bounds.end - bounds.first);
+        const auto column = [&](const Measured_column which) { return result.amount.x > 0.0F ? result.column(which, float2(extent), span.x * span.y) : float4(0.0F); };
+        const auto written = [&] { return each(Steps<columns>(), [&](const uint at) { table.write(column(Measured_column(at)), uint2(at, batch.first + row)); }); };
+        const auto single = [&] { table.write(float4(column(rows[row].column).rgb, result.amount.x), uint2(0U, batch.first + row)); };
         index == 0U ? table.get_width() == 1U ? single() : void(written()) : void();
     });
 }
@@ -394,7 +399,7 @@ inline auto scope_bin(const thread imaging_scope& scope, const float4 color, con
     const uint2 position = grid_position();
     const Measured_picture pixels{picture, other, selection, ranks, settings, texture_extent(picture)};
     const uint2 at = (2U * position + 1U) * pixels.extent / (2U * texture_extent(output));
-    const Measured_pixel pixel = metal::all(at >= pixels.first() && at < pixels.end()) ? pixels(at) : Measured_pixel{float4(0.0F), 0.0F};
+    const Measured_pixel pixel = pixels.bounds().holds(at) ? pixels(at) : Measured_pixel{float4(0.0F), 0.0F};
     output.write(float4(pixel.value.rgb, pixel.weight), position);
 }
 
@@ -431,7 +436,7 @@ inline auto scope_bin(const thread imaging_scope& scope, const float4 color, con
     const ulong digits = ranked.key(pixel, position.y * quantities.get_width() + position.x) >> turn.shift;
     const ulong before = digits >> uint(ranks_digit_bits);
     const uint first = ranked.first_alike(found, before);
-    const bool held = ranked.counts(pixel) && first < turn.count && found[metal::min(first, turn.count - 1U)].key == before;
+    const bool held = counted(pixel) && first < turn.count && found[metal::min(first, turn.count - 1U)].key == before;
     static_cast<void>(histogram_vote(counts, held ? first * uint(ranks_digits) + uint(digits) % uint(ranks_digits) : 0U, uint(held)));
 }
 
@@ -693,8 +698,8 @@ inline auto scope_bin(const thread imaging_scope& scope, const float4 color, con
     threadgroup float2 merged;
     const Measured_picture pixels{picture, other, selection, ranks, settings, texture_extent(picture)};
     const uint2 tile = grid_group(group, size);
-    const uint2 first = pixels.first();
-    const auto boundary = [&](const uint2 at) { return first + at * (pixels.end() - first) / uint2(tiles.columns, tiles.rows); };
+    const Pixel_bounds bounds = pixels.bounds();
+    const auto boundary = [&](const uint2 at) { return bounds.first + at * (bounds.end - bounds.first) / uint2(tiles.columns, tiles.rows); };
     const uint2 start = boundary(tile);
     const uint2 span = boundary(tile + 1U) - start;
     const Worker worker{index, size.x * size.y};
@@ -735,8 +740,7 @@ inline auto scope_bin(const thread imaging_scope& scope, const float4 color, con
     constexpr uint most_taps = imaging_patch_most_taps;
     const uint2 position = grid_position();
     const Measured_picture pixels{picture, other, selection, ranks, settings, texture_extent(picture)};
-    const float2 low = float2(pixels.first());
-    const float2 high = float2(pixels.end());
+    const Pixel_bounds bounds = pixels.bounds();
     const float2 wanted = float2(int2(patches.taps_across, patches.taps_down));
     const uint2 taps = uint2(metal::clamp(wanted, 1.0F, float(most_taps)));
     const float2 center = shading::sample_position(position) / float2(uint2(patches.columns, patches.rows));
@@ -745,7 +749,7 @@ inline auto scope_bin(const thread imaging_scope& scope, const float4 color, con
         const float2 share = shading::sample_position(uint2(index % taps.x, index / taps.x)) / float2(taps) - 0.5F;
         const float4 mapped = homography * float4(center + share * wanted / float2(patches.sides), 0.0F, 1.0F);
         const float2 point = mapped.xy / mapped.w;
-        const Measured_pixel pixel = metal::all(point >= low && point < high) ? pixels(uint2(point)) : Measured_pixel{float4(0.0F), 0.0F};
+        const Measured_pixel pixel = shading::inside_extent(point, pixels.extent) && bounds.holds(uint2(point)) ? pixels(uint2(point)) : Measured_pixel{float4(0.0F), 0.0F};
         return held + pixel.weight * float4(pixel.value.rgb, 1.0F);
     });
     output.write(float4(safe_div(sum.rgb, float3(sum.a)), sum.a), position);

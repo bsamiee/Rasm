@@ -173,35 +173,32 @@ auto tile_pixels(const Imaging_measured& pixels, const imaging_tiles& tiles) -> 
 auto carried(const imaging_measurement& measurement, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     constexpr auto most_rows = 16384.0;
     constexpr auto longest = 32768.0;
-    return every(sized(request, longest), within("row_count", measurement.row_count, 1.0, most_rows))
-        .and_then([&] { return each(borrowed(measurement.ranks, 1UZ), [](const imaging_ranks& ranks) static { return within("ranks.count", ranks.count, 1.0, imaging_ranks_limit); }); })
-        .and_then([&] {
-            return each(borrowed(measurement.palette, 1UZ), [](const imaging_palette& palette) static {
+    const auto asked = [](auto wanted, auto check) static { return each(borrowed(wanted, 1UZ), check); };
+    return every(sized(request, longest),
+        within("row_count", measurement.row_count, 1.0, most_rows),
+        asked(measurement.ranks, [](const imaging_ranks& ranks) static { return within("ranks.count", ranks.count, 1.0, imaging_ranks_limit); }),
+        asked(measurement.palette,
+            [](const imaging_palette& palette) static {
                 return every(within("palette.count", palette.count, 1.0, imaging_palette_limit), within("palette.turns", palette.turns, 1.0, imaging_palette_turn_limit));
-            });
-        })
-        .and_then([&] {
-            return each(borrowed(measurement.scope, 1UZ), [](const imaging_scope_view& view) static {
+            }),
+        asked(measurement.scope,
+            [](const imaging_scope_view& view) static {
                 const auto& scope = view.drawing.scope;
                 return every(within("scope.mark_count", view.mark_count, 0.0, imaging_scope_most_marks),
                     within("scope.planes", scope.planes, 1.0, imaging_scope_planes),
                     within("scope.columns", scope.columns, 1.0, imaging_scope_most_bins),
                     within("scope.rows", scope.rows, 1.0, imaging_scope_most_bins));
-            });
-        })
-        .and_then([&] {
-            return each(borrowed(measurement.tiles, 1UZ), [&](const imaging_tiles& tiles) {
+            }),
+        asked(measurement.patches,
+            [](const imaging_patches& patches) static { return every(within("patches.columns", patches.columns, 1.0, longest), within("patches.rows", patches.rows, 1.0, longest)); }),
+        asked(measurement.tiles,
+            [](const imaging_tiles& tiles) static {
                 return every(within("tiles.columns", tiles.columns, 1.0, longest),
                     within("tiles.rows", tiles.rows, 1.0, longest),
                     within("tiles.high", tiles.high, tiles.low, 1.0),
-                    within("tiles.low", tiles.low, 0.0, 1.0))
-                    .and_then([&] { return within("tiles.pixels", tile_pixels(*measurement.rows, tiles), 1.0, imaging_tile_most_pixels); });
-            });
-        })
-        .and_then([&] {
-            return each(borrowed(measurement.patches, 1UZ),
-                [&](const imaging_patches& patches) { return every(within("patches.columns", patches.columns, 1.0, longest), within("patches.rows", patches.rows, 1.0, longest)); });
-        });
+                    within("tiles.low", tiles.low, 0.0, 1.0));
+            }))
+        .and_then([&] { return asked(measurement.tiles, [&](const imaging_tiles& tiles) { return within("tiles.pixels", tile_pixels(*measurement.rows, tiles), 1.0, imaging_tile_most_pixels); }); });
 }
 
 // --- [ANSWERS]
@@ -255,6 +252,11 @@ auto planned(const imaging_measurement& measurement, const scheduling_request& r
         const auto counts = as_role(imaging_measurement_role_tallies, scheduling::buffer(imaging_scope_bytes(&scope), true));
         const auto tallies = plan.holds(imaging_measurement_role_tallies) ? plan.supplied(imaging_measurement_role_tallies, counts) : tallied(plan, pictures, scope, counts);
         drawn(plan, tallies, view, as_role(imaging_measurement_role_drawing, plane(scheduling_format_rgba16_float, view.width, view.height)));
+        const auto counted = made(plan, as_role(imaging_measurement_role_counts, numbers(scope.columns, scope.rows)));
+        plan.add({.function = "imaging_scope_tallies", .grid = {scope.columns, scope.rows, 1U}, .cut = scheduling_axis_flags_all},
+            {texture(0U, counted, scheduling_access_written), storage(2U, tallies)},
+            {.records = {Record{scope}}});
+        plan.output({.function = "imaging_scope_cells"}, as_role(imaging_measurement_role_cells, each_pixel), {.resources = {pictures.picture}, .records = {Record{scope}}});
     });
 
     std::ranges::for_each(borrowed(measurement.tiles, 1UZ), [&](const imaging_tiles& tiles) {
@@ -293,23 +295,32 @@ auto planned(const imaging_measurement& measurement, const scheduling_request& r
 // --- [STEPS]
 
 auto measured_rows(Plan& plan, const Measured_pictures& pictures, std::span<const Imaging_measured> rows, Resource table, std::uint32_t first) -> Resource {
-    std::ranges::for_each(std::views::indices(rows.size()), [&](std::size_t index) {
-        auto row = rows[index];
-        row.row = first + static_cast<std::uint32_t>(index);
-        const auto [width, height] = region_extent(row.region);
-        const auto parts = plan.scratch(scheduling::buffer(measured_scratch_bytes(width, height), true));
+    constexpr auto most = std::size_t{measured_batch_rows};
+    const auto around = [](const Sample_region& held, const Sample_region& next) static {
+        return Sample_region{.left = std::min(held.left, next.left), .top = std::min(held.top, next.top), .right = std::max(held.right, next.right), .bottom = std::max(held.bottom, next.bottom)};
+    };
+    std::ranges::for_each(std::views::indices((rows.size() + most - 1U) / most), [&](std::size_t turn) {
+        const auto read = rows.subspan(turn * most, std::min(most, rows.size() - turn * most));
+        const auto row = first + static_cast<std::uint32_t>(turn * most);
+        const auto region = std::ranges::fold_left(read | std::views::transform(&Imaging_measured::region), read.front().region, around);
+        const auto [width, height] = region_extent(region);
+        const auto tiles = [](std::uint32_t side) static { return std::max((side + measured_tile_side - 1U) / measured_tile_side, 1U); };
+        const auto count = static_cast<std::uint32_t>(read.size());
+        const auto parts = plan.scratch(scheduling::buffer(std::uint64_t{tiles(width)} * tiles(height) * count * measured_part_rows * sizeof(packed_float4)));
         plan.add({.function = "imaging_measured",
-                     .grid = {measured_tiles(width), measured_tiles(height), 1U},
+                     .grid = {tiles(width), tiles(height), 1U},
                      .unit = scheduling_unit_groups,
                      .group = {measured_group_side, measured_group_side, 1U},
-                     .cut = scheduling_axis_flags_all},
-            {texture(0U, table, row.row == 0U ? scheduling_access_written : scheduling_access_updated),
+                     .cut = scheduling_axis_flags_all,
+                     .weight = static_cast<float>(count)},
+            {texture(0U, table, row == 0U ? scheduling_access_written : scheduling_access_updated),
                 texture(1U, pictures.picture),
                 texture(2U, pictures.other),
                 texture(3U, pictures.selection),
                 texture(4U, pictures.ranks),
-                storage(2U, parts, scheduling_access_updated)},
-            {.records = {Record{row}}});
+                storage(2U, plan.scratch(scheduling::buffer(sizeof(std::uint32_t), true)), scheduling_access_updated),
+                storage(3U, parts, scheduling_access_updated)},
+            {.records = {Record{read}, Record{Measured_batch{.region = region, .count = count, .first = row}}}});
     });
     return table;
 }
@@ -347,14 +358,13 @@ auto ranked(Plan& plan, Resource quantities, const scheduling_resource& content,
     return plan.run({.function = "imaging_ranks_values", .grid = {count, 1U, 1U}}, table, {.resources = {quantities, found}, .records = {Record{turn_at(digits)}, shares}});
 }
 
-}
-
 #pragma clang assume_nonnull end
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto imaging_measurement_plan(const imaging_measurement* measurement, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
     -> std::size_t {
-    return graphics::scheduling::stated(
-        [&] { return graphics::imaging::carried(*measurement, *request).transform([&] { return graphics::imaging::planned(*measurement, *request); }); }, storage, size, refusal);
+    return scheduling::stated([&] { return carried(*measurement, *request).transform([&] { return planned(*measurement, *request); }); }, storage, size, refusal);
+}
+
 }
