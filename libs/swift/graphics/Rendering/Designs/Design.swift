@@ -113,7 +113,22 @@ extension Design {
     private func changed(at place: String, knowing catalog: DesignCatalog, _ change: (DesignParts) throws(RenderingError) -> JSONValue?) throws(RenderingError) -> Self {
         try requireOpen(place)
         let parts = parts(knowing: catalog)
-        return settled(try change(parts) ?? .object([:]), by: parts)
+        let next = settled(try change(parts) ?? .object([:]), by: parts)
+        switch (content["variants"], next.content["variants"]) {
+        case let (before, after) where before != after:
+            let locked = variants.first { name in before?[name] != after?[name] && place != "variants.\(name).approved" && approval(of: name) != nil }
+            let invalid = next.variants.first { name in
+                let date = after?[name]?["approved"]
+                return date != nil && date != before?[name]?["approved"] && date?.double.map { $0.isFinite && $0 >= 0 } != true
+            }
+            switch (locked, invalid) {
+            case (let name?, _): try requireOpen("variants.\(name)")
+            case (nil, let name?): throw .refused(.init(.unfit, at: "variants.\(name).approved", stating: "Approval takes seconds since 1970 in UTC, and 0 clears it"))
+            case (nil, nil): ()
+            }
+        case _: ()
+        }
+        return next
     }
 
     public func changes(from earlier: Self) -> [String: JSONValue] { content.changes(from: earlier.content) }
