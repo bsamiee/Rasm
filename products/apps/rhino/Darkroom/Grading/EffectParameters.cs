@@ -5,13 +5,10 @@ using Darkroom.Pictures;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
-using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Painting;
-using Rasm.Imaging.Pixels;
 using Rasm.Metal.Passes;
 using Rasm.RhinoCommon.UI;
 using Rasm.Skia;
@@ -73,7 +70,7 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
                 }),
             });
         Seq<Key> chosen = Room.IsSome && effect is Effect<GlareScene> ? s_glare : [];
-        (Seq<Row<Effect>> first, Seq<Row<Effect>> rest) = chosen.IsEmpty ? ([], []) : derived.Bind(static group => group.Rows).Partition(row => row.Key.Exists(key => chosen.Contains(key)));
+        (Seq<Row<Effect>> first, Seq<Row<Effect>> rest) = chosen.IsEmpty ? ([], []) : derived.Bind(static group => group.Rows).Partition(row => row.Key.Exists(key => chosen.Exists(setting => setting == key)));
         Seq<Group<Effect>> groups = chosen.IsEmpty ? derived : [new Group<Effect>(first)];
         Seq<Group<Effect>> advanced = rest.IsEmpty ? [] : [new Group<Effect>(rest) { Name = Wording.Write(LocalText.Culture, "Picture.Advanced"), Folded = true }];
         Seq<Group<Effect>> hue = Room.Filter(workspace => workspace.Picture.Frame.IsSome && effect.AroundHue().IsSome).ToSeq().Map(workspace => new Group<Effect>(
