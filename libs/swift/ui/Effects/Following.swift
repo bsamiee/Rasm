@@ -31,6 +31,7 @@ public struct FieldPreview: DrawnEffect {
     public init(_ shown: Varying) { self.shown = shown }
 
     public init(_ mask: Following) { self.init(Varying(1, follows: mask)) }
+    public init(_ field: Field) { self.init(Following(field, lane: .each)) }
 
     public var drivers: EffectDriver { shown.drivers }
 
