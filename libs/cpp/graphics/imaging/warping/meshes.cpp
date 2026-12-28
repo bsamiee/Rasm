@@ -78,7 +78,7 @@ auto landings(const Warp_mesh& mesh) {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-extern "C" auto imaging_warp_mesh_plane(const Warp_mesh* mesh, simd_float4* plane) -> void {
+extern "C" auto imaging_warp_mesh_plane(const Warp_mesh* mesh, simd_float4* plane) noexcept -> void {
     const auto field = landings(*mesh);
     const auto columns = std::size_t{mesh->columns};
     const auto rows = std::size_t{mesh->rows};
@@ -95,11 +95,11 @@ extern "C" auto imaging_warp_mesh_plane(const Warp_mesh* mesh, simd_float4* plan
     });
 }
 
-extern "C" auto imaging_warp_mesh_farthest(const Warp_mesh* mesh) -> packed_float2 {
+extern "C" auto imaging_warp_mesh_farthest(const Warp_mesh* mesh) noexcept -> packed_float2 {
     const auto columns = std::size_t{mesh->columns};
     const auto last = simd_make_float2(static_cast<float>(mesh->columns - 1U), static_cast<float>(mesh->rows - 1U));
     const auto moved = [&, field = landings(*mesh)](std::size_t column, std::size_t row) { return field(column, row) - simd_make_float2(static_cast<float>(column), static_cast<float>(row)) / last; };
-    const auto cells = std::views::indices(columns * (mesh->rows - 1UZ)) | std::views::filter([columns](std::size_t index) { return index % columns + 1UZ < columns; });
+    auto cells = std::views::indices(columns * (mesh->rows - 1UZ)) | std::views::filter([columns](std::size_t index) { return index % columns + 1UZ < columns; });
     const auto farthest = std::ranges::fold_left(cells, simd_make_float2(0.0F, 0.0F), [&](simd_float2 held, std::size_t index) {
         const auto patch = Patch::of(moved, *mesh, index % columns, index / columns);
         return simd_max(held, simd_max(patch.high(), -patch.low()));
