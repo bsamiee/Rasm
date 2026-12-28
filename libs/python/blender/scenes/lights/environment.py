@@ -14,8 +14,8 @@ from expression import NOTHING, option, Some
 from mathutils import Color
 import numpy
 
+from rasm.addons.settings.definitions import redeclared
 from rasm.datablocks.ids.references import IdName
-from rasm.datablocks.rna.definitions import redeclared
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.values import Value

@@ -28,7 +28,7 @@ from rasm.addons.screens.node_editor import NodeEditor
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.definitions import PropertyCallbacks
 from rasm.compositing.color.baking import LutFile
-from rasm.datablocks.rna.conditions import AllOf, Equals
+from rasm.datablocks.rna.conditions import Condition, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
@@ -102,7 +102,7 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     actions: tuple[Content, ...] = ()
     ceiling: float = 1e4
     seed: Callable[[Addon], Outcome[Snapshot]] | None = None
-    shader: ClassVar[AllOf] = Equals(
+    shader: ClassVar[Condition] = Equals(
         descriptor=Descriptor(root=bpy.types.SpaceNodeEditor, prop=bpy.types.SpaceNodeEditor.bl_rna.properties["tree_type"]), accepted=(bpy.types.ShaderNodeTree.__name__,)
     ) & Equals(descriptor=Descriptor(root=bpy.types.SpaceNodeEditor, owner="edit_tree", prop=bpy.types.ID.bl_rna.properties["is_editable"]))
 

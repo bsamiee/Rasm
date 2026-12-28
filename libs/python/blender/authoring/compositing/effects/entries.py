@@ -78,7 +78,7 @@ class Pinned(msgspec.Struct, frozen=True, kw_only=True):
 
     def checked(self, context: bpy.types.Context, effect: bpy.types.SceneCompositorEffect) -> Outcome[None]:
         """Checks every condition the group needs against the effect that runs it."""
-        return accumulated(condition.check(context, Some(effect)) for condition in self.conditions).map(lambda _: None)
+        return accumulated(condition.check(context, effect) for condition in self.conditions).map(lambda _: None)
 
 
 class PlacedEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=True, kw_only=True, dict=True):

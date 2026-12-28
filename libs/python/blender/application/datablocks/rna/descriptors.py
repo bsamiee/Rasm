@@ -165,9 +165,9 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
             and where(prop)
         )
 
-    def owner_of(self, context: RnaOwner, item: Option[RnaOwner] = NOTHING, *, inactive: bool = False) -> Option[RnaOwner]:
-        """Returns live property owner from item, root, or context."""
-        match item.filter(lambda value: isinstance(value, self.root)).default_value(context):
+    def owner_of(self, context: RnaOwner, item: RnaOwner | None = None, *, inactive: bool = False) -> Option[RnaOwner]:
+        """Returns the live struct holding the property, reached from the item where that is of the root type, else from the context or root given."""
+        match item if isinstance(item, self.root) else context:
             case start if isinstance(start, self.root):
                 found: Option[RnaOwner] = Some(start)
             case bpy.types.Context() as start:
@@ -216,15 +216,6 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
             case prop:
                 return not prop.is_readonly
 
-    @property
-    def meta(self) -> msgspec.Meta:
-        """Record constraint of the member: hard range of a number."""
-        match self.prop:
-            case bpy.types.IntProperty() | bpy.types.FloatProperty() as number:
-                return msgspec.Meta(ge=number.hard_min, le=number.hard_max)
-            case _:
-                return msgspec.Meta()
-
     @staticmethod
     def dimensions(prop: bpy.types.Property) -> tuple[int, ...]:
         """Returns declared numeric array dimensions, empty for other properties."""
@@ -242,10 +233,6 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
         if not _is_array(held):
             raise TypeError(held)
         return held
-
-    def shape(self, owner: BpyStruct) -> tuple[int, ...]:
-        """Returns live array dimensions, outer length read from the owner's uncoerced array."""
-        return self._shape(owner, self.array(owner))
 
     def _shape(self, owner: BpyStruct, array: "bpy.types.bpy_prop_array[bool | int | float]") -> tuple[int, ...]:
         return (length_hint(array), *self.dimensions(rna_definition(owner).properties[self.prop.identifier])[1:])
@@ -323,7 +310,7 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
                     limits = float_bounds(owner, real)
                     return converted_value(float | tuple[float, ...], real, value).bind(partial(storable_floats, real, limits=limits)).map(lambda target: target if target.ndim else float(target))
                 case bpy.types.IntProperty() as integer, _:
-                    bounded = Annotated[int, self.meta]
+                    bounded = Annotated[int, msgspec.Meta(ge=integer.hard_min, le=integer.hard_max)]
                     return converted_value(bounded | tuple[bounded, ...], integer, value)
                 case bpy.types.StringProperty(subtype="BYTE_STRING") as text, str(encoded):
                     return converted_value(bytes, text, encoded).bind(partial(storable_text, text))

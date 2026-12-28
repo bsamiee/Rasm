@@ -193,7 +193,7 @@ def checked(placed: PlacedEffect[Transform], /) -> Outcome[None]:
         return Ok(None) if quad.convex else Error(Fault.of(Reason.OUTSIDE, item_key(Transform.corner_pin), quad.corners, member="corners of a strictly convex quad"))
 
     def refused(held: Transform) -> Outcome[None]:
-        tilted = Ok(None) if held.perspective == Perspective() else camera_type("PERSP").check(bpy.context, Some(placed.scene))
+        tilted = Ok(None) if held.perspective == Perspective() else camera_type("PERSP").check(bpy.context, placed.scene)
         return accumulated((held.corner_pin.quad.map(convex).default_value(Ok(None)), tilted)).map(lambda _: None)
 
     return placed.read().bind(lambda held: refused(held.record))

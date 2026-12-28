@@ -4,7 +4,7 @@ from functools import partial
 from typing import Annotated, Final, override
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some
+from expression import Ok, Option, option, Some
 import msgspec
 import PyOpenColorIO
 
@@ -62,7 +62,7 @@ class HasViews(Condition, frozen=True, kw_only=True):
     """Holds once there is more than one view to choose from."""
 
     @override
-    def holds(self, context: bpy.types.Context, item: Option[BpyStruct] = NOTHING) -> bool:
+    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
         return len(bpy.data.scenes) > 1
 
     @property

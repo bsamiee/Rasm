@@ -281,7 +281,7 @@ def enable_passes(scene: bpy.types.Scene, requests: Iterable[PassRequest], /, *,
     engine = scene.render.engine
 
     def resolved(request: PassRequest) -> Outcome[dict[bpy.types.ViewLayer, frozenset[str]]]:
-        met = Equals(descriptor=ENGINE, accepted=tuple(sorted(request.accepted))).check(bpy.context, Some(scene)) if request.accepted else Ok(None)
+        met = Equals(descriptor=ENGINE, accepted=tuple(sorted(request.accepted))).check(bpy.context, scene) if request.accepted else Ok(None)
         layers = Ok(rendered_layers(scene)) if request.layer is None else layer_of(scene, request.layer).map(lambda layer: (layer,))
         return combined(met, layers).map(lambda _, held: dict.fromkeys(held, request.written_by(engine)))
 

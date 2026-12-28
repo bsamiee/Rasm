@@ -5,7 +5,7 @@ from math import log
 from typing import Annotated, Final, override
 
 import bpy
-from expression import Ok, Some
+from expression import Ok
 import msgspec
 
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix
@@ -137,7 +137,7 @@ fog: Final = CompositorEffect(
     category="Creative",
     mix=Mix.RESULT,
     synonyms=("atmosphere", "haze", "mist", "smog", "depth fog", "height fog", "ground fog", "aerial perspective", "scattering", "beer-lambert"),
-    check=lambda placed: camera_type("PERSP", "ORTHO").check(bpy.context, Some(placed.scene)),
+    check=lambda placed: camera_type("PERSP", "ORTHO").check(bpy.context, placed.scene),
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------

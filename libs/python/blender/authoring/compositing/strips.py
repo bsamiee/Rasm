@@ -30,7 +30,7 @@ from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.ids.ownership import Ownership
 from rasm.datablocks.operators import call_operator
-from rasm.datablocks.rna.conditions import AllOf, Equals, Present
+from rasm.datablocks.rna.conditions import Condition, Equals, Present
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items, EnumItem
 from rasm.datablocks.rna.structs import BpyStruct, owning_id, struct_at
@@ -228,7 +228,7 @@ class StripCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Offers the effects of a catalog that need no render pass to the active strip, in Blender's own menu of strip modifiers."""
 
     active: ClassVar[Descriptor[bpy.types.PointerProperty]] = Descriptor.of(bpy.types.Context, ACTIVE_STRIP_PATH, bpy.types.PointerProperty)
-    placeable: ClassVar[AllOf] = Present(descriptor=active) & ~Equals(
+    placeable: ClassVar[Condition] = Present(descriptor=active) & ~Equals(
         descriptor=Descriptor(root=bpy.types.Context, owner=ACTIVE_STRIP_PATH, prop=bpy.types.Strip.bl_rna.properties["type"]), accepted=("SOUND",)
     )
     catalog: EffectCatalog

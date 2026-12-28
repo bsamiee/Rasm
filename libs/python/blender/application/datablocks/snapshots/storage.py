@@ -28,10 +28,10 @@ class RecordProperty[T](msgspec.Struct, frozen=True, kw_only=True):
     references_key: ClassVar[str] = ".references"
     name: str
     decoder: msgspec.msgpack.Decoder[T]
-    enc_hook: Option[Callable[[object], object]] = NOTHING
+    enc_hook: Callable[[object], object] | None = None
 
     @staticmethod
-    def of[V](namespace: str, key: Identifier, decoder: msgspec.msgpack.Decoder[V], /, *, enc_hook: Option[Callable[[object], object]] = NOTHING) -> "RecordProperty[V]":
+    def of[V](namespace: str, key: Identifier, decoder: msgspec.msgpack.Decoder[V], /, *, enc_hook: Callable[[object], object] | None = None) -> "RecordProperty[V]":
         """Names the custom property a key takes within a namespace."""
         return RecordProperty(name=property_identifier(namespace, key), decoder=decoder, enc_hook=enc_hook)
 
@@ -70,7 +70,7 @@ class RecordProperty[T](msgspec.Struct, frozen=True, kw_only=True):
     def write(self, host: PropertyOwner | bpy.types.PropertyGroup, record: T) -> Outcome[None]:
         """Encodes a record and replaces the ID property in one native write."""
         references: dict[bpy.types.ID, str] = {}
-        hook = self.enc_hook.to_optional()
+        hook = self.enc_hook
 
         def encoded(value: object) -> object:
             if isinstance(value, bpy.types.ID):

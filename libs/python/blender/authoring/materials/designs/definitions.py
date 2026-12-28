@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from typing import Final, override
 
 import bpy
-from expression import Error, NOTHING, Option
+from expression import Error
 
 from rasm.addons.registration.classes import registered_class
 from rasm.addons.settings.definitions import property_definitions
@@ -102,7 +102,7 @@ class Offered(Condition, frozen=True, kw_only=True):
     """Whether the designs of the open file are of this extension's classes."""
 
     @override
-    def holds(self, context: bpy.types.Context, item: Option[BpyStruct] = NOTHING) -> bool:
+    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
         found = _registered_tree()
         return found is not None and issubclass(found, DesignTree)
 

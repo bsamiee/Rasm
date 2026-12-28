@@ -13,11 +13,11 @@ from expression import Ok
 from mathutils import Matrix
 import numpy
 
+from rasm.addons.settings.definitions import redeclared
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.ownership import Ownership
 from rasm.datablocks.objects.geometry import write_mesh
 from rasm.datablocks.objects.state import ObjectState
-from rasm.datablocks.rna.definitions import redeclared
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write

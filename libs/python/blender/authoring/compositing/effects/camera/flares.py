@@ -70,7 +70,7 @@ class LightSource(msgspec.Struct, frozen=True, kw_only=True):
             case _, None:
                 return Error(Fault.of(Reason.ABSENT, "Source", member="object"))
             case kind, _:
-                return camera_type(*(("PERSP",) if kind is SourceKind.SUN else ("PERSP", "ORTHO"))).check(bpy.context, Some(scene))
+                return camera_type(*(("PERSP",) if kind is SourceKind.SUN else ("PERSP", "ORTHO"))).check(bpy.context, scene)
 
 
 # --- [RAYS]
