@@ -38,10 +38,8 @@
     "material_units": {
         "wall_tile": {
             "bond": "stack",
-            "joints": [
-                { "base": "perpend", "width": 0.002, "least": 0.0014, "most": 0.003, "depth": 0.004 },
-                { "base": "bed", "width": 0.002, "least": 0.0014, "most": 0.003, "depth": 0.004 }
-            ],
+            "joint": [0.002, 0.002],
+            "depth": 0.004,
             "tolerance": { "shift": [0.0002, 0.0002], "size": [0.0002, 0.0002], "tilt": [0.0015, 0.0015], "turn": 0.0008, "thickness": 0.0002 },
             "edge": { "width": 0.0014, "depth": 0.0008, "fullness": 2.0, "corner": 0.0006 },
             "size": [0.123, 0.123],
@@ -51,10 +49,8 @@
         },
         "finger_tile": {
             "bond": "stack",
-            "joints": [
-                { "base": "perpend", "width": 0.003, "least": 0.0021, "most": 0.0045, "depth": 0.004 },
-                { "base": "bed", "width": 0.003, "least": 0.0021, "most": 0.0045, "depth": 0.004 }
-            ],
+            "joint": [0.003, 0.003],
+            "depth": 0.004,
             "tolerance": { "shift": [0.0003, 0.0003], "size": [0.0003, 0.0003], "tilt": [0.004, 0.0015], "turn": 0.001, "thickness": 0.0004, "wander": 0.0001, "reach": 0.05 },
             "edge": { "width": 0.002, "depth": 0.001, "fullness": 2.0, "corner": 0.001 },
             "size": [0.0803, 0.3541],
@@ -64,10 +60,8 @@
         },
         "zellige": {
             "bond": "stack",
-            "joints": [
-                { "base": "perpend", "width": 0.0014, "least": 0.00098, "most": 0.0021, "depth": 0.004 },
-                { "base": "bed", "width": 0.0014, "least": 0.00098, "most": 0.0021, "depth": 0.004 }
-            ],
+            "joint": [0.0014, 0.0014],
+            "depth": 0.004,
             "tolerance": { "shift": [0.0004, 0.0004], "size": [0.0006, 0.0006], "tilt": [0.012, 0.012], "turn": 0.005, "thickness": 0.0008, "wander": 0.0004, "reach": 0.03 },
             "edge": { "chips": { "share": 0.2, "size": 0.01, "slope": 0.25, "jag": 0.4, "hurst": 0.74, "halvings": 3 }, "width": 0.0012, "depth": 0.0006, "fullness": 1.4, "corner": 0.0008 },
             "size": [0.0996, 0.0996],
@@ -87,7 +81,7 @@
         },
         "penny_tile": { "base": "fishscale_tile", "cell": "penny", "size": [0.0485, 0.0485], "seed": 62 },
         "roundel_tile": { "base": "fishscale_tile", "cell": "roundel", "size": [0.3095, 0.3095], "seed": 63 },
-        "large_tile": { "base": "wall_tile", "size": [0.2285, 0.2285], "joints": { "perpend": { "width": 0.0015, "least": 0.00105, "most": 0.00225 }, "bed": { "width": 0.0015, "least": 0.00105, "most": 0.00225 } }, "edge": { "width": 0.0012, "depth": 0.0006 } },
+        "large_tile": { "base": "wall_tile", "size": [0.2285, 0.2285], "joint": [0.0015, 0.0015], "edge": { "width": 0.0012, "depth": 0.0006 } },
         "mosaic": {
             "base": "fishscale_tile",
             "cell": "octagon",
@@ -98,7 +92,7 @@
             "turns": 1,
             "seed": 64
         },
-        "bannai": { "base": "wall_tile", "bond": "bannai", "joints": { "perpend": { "width": 0.004, "least": 0.0028, "most": 0.006 }, "bed": { "width": 0.004, "least": 0.0028, "most": 0.006 } }, "size": [0.2, 0.047], "turns": 1 }
+        "bannai": { "base": "wall_tile", "bond": "bannai", "joint": [0.004, 0.004], "size": [0.2, 0.047], "turns": 1 }
     },
     "material_joint": { "wall_tile": { "recess": 0.0012, "hollow": 0.0003, "fullness": 2.0, "feather": 2.0 }, "finger_tile": { "recess": 0.0012, "hollow": 0.0004, "fullness": 2.0, "feather": 2.0 }, "zellige": { "recess": 0.0008, "fullness": 2.0, "feather": 1.0 } },
     "material_pointing": { "tile_grout": { "mortar": "grout_pale", "joint": "wall_tile" }, "gypsum": { "base": "tile_grout", "mortar": { "matrix": { "body": { "color": [0.68, 0.64, 0.57] } } }, "joint": "zellige" } },
@@ -112,18 +106,10 @@
         "frit_tile": { "base": "wall_tile", "clays": [{ "name": "frit", "body": "clay_frit" }], "units": "finger_tile", "kiln": { "temperature": 1323.0 } },
         "smoked_tile": { "base": "stoneware_tile", "clays": [{ "name": "smoked", "body": "clay_smoked" }], "kiln": { "temperature": 1253.0 } },
         "terracotta_tile": { "base": "wall_tile", "clays": ["red"], "kiln": { "temperature": 1253.0, "gradient": 40.0, "lots": { "tile": { "spread": 25.0, "stray": 0.12, "size": 0.005, "bow": 0.06 } } } },
-        "terracotta_paver": { "base": "terracotta_tile", "formings": ["sandfaced"], "units": { "tolerance": "molded", "edge": "handled", "joints": { "perpend": { "width": 0.01, "least": 0.007, "most": 0.015 }, "bed": { "width": 0.01, "least": 0.007, "most": 0.015 } } } },
+        "terracotta_paver": { "base": "terracotta_tile", "formings": ["sandfaced"], "units": { "tolerance": "molded", "edge": "handled", "joint": [0.01, 0.01] } },
         "zellige_tile": { "base": "terracotta_tile", "formings": ["chiseled"], "units": "zellige", "kiln": { "lots": { "tile": { "size": 0.0045, "bow": 0.08 } } } },
-        "maiolica_tile": {
-            "base": "terracotta_tile",
-            "clays": [{ "name": "maiolica", "body": { "base": "clay_porcelain", "matrix": { "body": { "color": [0.68, 0.585, 0.44] }, "porosity": 0.25 } } }],
-            "units": { "size": [0.1505, 0.1505], "joints": { "perpend": { "width": 0.0015, "least": 0.00105, "most": 0.00225 }, "bed": { "width": 0.0015, "least": 0.00105, "most": 0.00225 } } }
-        },
-        "talavera_tile": {
-            "base": "maiolica_tile",
-            "clays": { "maiolica": { "body": { "matrix": { "body": { "color": [0.41, 0.335, 0.25] } } } } },
-            "units": { "size": [0.17, 0.17], "joints": { "perpend": { "width": 0.0065, "least": 0.00455, "most": 0.00975 }, "bed": { "width": 0.0065, "least": 0.00455, "most": 0.00975 } }, "edge": { "width": 0.002, "depth": 0.001, "fullness": 2.0, "corner": 0.006 } }
-        },
+        "maiolica_tile": { "base": "terracotta_tile", "clays": [{ "name": "maiolica", "body": { "base": "clay_porcelain", "matrix": { "body": { "color": [0.68, 0.585, 0.44] }, "porosity": 0.25 } } }], "units": { "size": [0.1505, 0.1505], "joint": [0.0015, 0.0015] } },
+        "talavera_tile": { "base": "maiolica_tile", "clays": { "maiolica": { "body": { "matrix": { "body": { "color": [0.41, 0.335, 0.25] } } } } }, "units": { "size": [0.17, 0.17], "joint": [0.0065, 0.0065], "edge": { "width": 0.002, "depth": 0.001, "fullness": 2.0, "corner": 0.006 } } },
         "haft_rangi_tile": { "base": "maiolica_tile", "units": "large_tile" },
         "mosaic_pieces": { "base": "maiolica_tile", "units": "mosaic" },
         "bannai_brick": { "base": "terracotta_tile", "clays": ["limy"], "units": "bannai", "kiln": { "temperature": 1363.0 } },

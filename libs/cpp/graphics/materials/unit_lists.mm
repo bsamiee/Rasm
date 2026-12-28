@@ -698,9 +698,10 @@ auto cut_out(const Layout_record& record, const Set_units& whole, std::span<cons
         const auto corners = std::span{whole.corners}.subspan(unit.first_corner, unit.corner_count);
         const auto shapes = parted(corners, std::abs(face.facing.z) > 0.0F ? std::span{lines} : std::span<const cavc::Polyline<double>>{});
         const auto held = [&](const Shape& shape) {
+            constexpr auto inward = 0x1p-13;
             const auto extents = cavc::getExtents(shape.outline);
-            const auto x = std::clamp(double{unit.middle.x}, extents.xMin, extents.xMax);
-            const auto y = std::clamp(double{unit.middle.y}, extents.yMin, extents.yMax);
+            const auto x = std::clamp(double{unit.middle.x}, extents.xMin, std::max(extents.xMin, extents.xMax - inward));
+            const auto y = std::clamp(double{unit.middle.y}, extents.yMin, std::max(extents.yMin, extents.yMax - inward));
             return std::abs(face.facing.z) == 0.0F || (x >= double{face.low.x} && x < double{face.high.x} && y >= double{face.low.y} && y < double{face.high.y});
         };
         return std::ranges::fold_left(std::views::enumerate(shapes | std::views::filter(held)), std::move(made), [&](Set_units next, const auto& entry) {

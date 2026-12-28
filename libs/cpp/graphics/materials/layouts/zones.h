@@ -24,7 +24,7 @@ typedef struct SUBJECT(pattern) material_ring {
     float springing PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Thickness at the springing") USUAL(0.1F, 0.5F);
     float unit PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Width of a voussoir with its joint halfway through the ring, where no count is given") USUAL(0.05F, 0.3F);
     uint32_t voussoirs PARAMETER(parameter_unit_one, 0, 4095, "Voussoirs in the ring, 0 for the odd count nearest to that width, so that a key stands at the crown");
-    uint32_t joint ENTRY("joints", "Joint between its voussoirs");
+    uint32_t joint ENTRY("bond.joints", "Joint between its voussoirs");
     uint32_t inside ENTRY("bond.divisions", "Division a voussoir follows through its depth, none for one whole stone");
 } material_ring;
 

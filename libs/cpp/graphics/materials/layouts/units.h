@@ -105,10 +105,10 @@ typedef struct SUBJECT(variation) material_gathering {
 
 typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_units {
     simd_float2 size PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length and height of a unit, or of one step in a pattern of many sizes, 0 for one undivided piece");
-    simd_float2 joint PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Width of the gap between units beside each other and between units above each other") USUAL(0.0F, 0.02F);
+    simd_float2 joint PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Width of the gap between units beside each other and between units above each other, where a joint of the bond states none")
+        USUAL(0.0F, 0.02F);
     float depth PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth of that gap where nothing fills it") USUAL(0.002F, 0.05F);
     float angle PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Turn of the pattern counterclockwise on its wall, an arch in it staying upright");
-    material_joint_width_rows joints MEANING("Joints a bond names, as perpend and bed, each with its range and depth. Lengths, heights and depths of the bond count the first");
     float breadth PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Depth of a unit into its wall, 0 for half its length less a joint, as a header needs");
     material_bond bond MEANING("Courses, leaves and drawings the units are laid in. Where it states a division it lays the units, and the cell and the tessellation are not read");
     material_cell cell MEANING("Pattern the units interlock in, read where the bond states no division");
@@ -136,10 +136,18 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_units {
 
     auto bonded() const -> bool { return bond.divisions.count > 0U; }
 
-    auto gaps() const -> float2 { return bonded() ? float2(row_at(joints, 1U).width) : joint; }
+    auto gaps() const -> float2 { return bonded() ? float2(bond.between(1U, joint).width) : joint; }
+
+    auto widest() const -> float {
+        const auto wider = [&](const uint index, const float held) {
+            const material_joint_width own = bond.between(index + 1U, float2(metal::max(joint.x, joint.y)));
+            return metal::max(held, own.width * metal::max(own.most, 1.0F));
+        };
+        return fold(Steps<field_rows_limit>(bond.joints.count), metal::max(joint.x, joint.y), wider);
+    }
 
     auto sides(const uint entry = 0U) const -> float3 {
-        return entry - 1U < bond.sizes.count ? float3(bond.sizes.first[entry - 1U].size) : float3(size, breadth > 0.0F ? breadth : 0.5F * (size.x - row_at(joints, 1U).width));
+        return entry - 1U < bond.sizes.count ? float3(bond.sizes.first[entry - 1U].size) : float3(size, breadth > 0.0F ? breadth : 0.5F * (size.x - gaps().x));
     }
 
     auto owner(const uint object) const -> material_unit_object;
@@ -682,7 +690,7 @@ struct Unit_layout {
                 .face = found.turn != 0.0F && facing == 0U                                     ? uint(!on_laid_side(found.turn, local.point.x, found.half_extent.x))
                         : metal::all(found.sides > 0.0F) && metal::all(metal::isfinite(shown)) ? side_made(found.sides, shown)
                                                                                                : facing,
-                .joint = units.bonded() ? row_at(units.joints, found.side).name : 0U,
+                .joint = units.bonded() ? row_at(units.bond.joints, found.side).name : 0U,
                 .broken = opened ? Dual<2>(1.0F) : Dual<2>(),
                 .break_depth = opened ? cut_open() : Dual<2>()
             },
@@ -1293,7 +1301,7 @@ struct Unit_layout {
 // --- [SURFACE_SAMPLING]
 
 inline auto material_units::pitch() const -> float2 {
-    const auto brick = [&] { return metal::max(size + row_at(joints, 1U).width, finest_relief); };
+    const auto brick = [&] { return metal::max(size + gaps(), finest_relief); };
     const float2 asked = metal::max(size + joint, finest_relief);
     const float ratio = tessellation == material_tessellation_cell ? cell.ratio : 0.0F;
     const float height = ratio > 0.0F ? metal::max(asked.y, asked.x / ratio) : asked.y;
@@ -1305,7 +1313,7 @@ inline auto material_units::steps() const -> Pattern_steps {
     const float2 block = loose.pitch * (tessellation == material_tessellation_ashlar ? 2.0F : 1.0F);
     const bool celled = tessellation == material_tessellation_cell;
     const auto courses = [&]() -> Pattern_steps {
-        const float2 repeats = bond.module(sides(), joints, {}).repeats(FLT_MAX);
+        const float2 repeats = bond.module(sides(), joint, {}).repeats(FLT_MAX);
         return {float2(repeats.x, 0.0F), float2(0.0F, repeats.y), angle};
     };
     return bonded() ? courses() : Pattern_steps{celled ? loose.place(float4(cell.along)) : float2(block.x, 0.0F), celled ? loose.place(float4(cell.up)) : float2(0.0F, block.y), angle};
@@ -1339,7 +1347,7 @@ inline auto material_units::spacings() const -> metal::array<Pattern_steps, mate
     const float2 taken = pitch();
     const metal::float2x2 still(1.0F);
     const bool upright = bonded() && angle == 0.0F;
-    const Bond_module set = bonded() ? bond.module(sides(), joints, upright ? period : Pattern_period()) : Bond_module{};
+    const Bond_module set = bonded() ? bond.module(sides(), joint, upright ? period : Pattern_period()) : Bond_module{};
     const float2 closed = metal::select(float2(0.0F), period.length, set.closed > 0.0F);
     const Repeating_lattice tile = upright ? Repeating_lattice{.stated = still, .laid = still, .period = closed} : repeating(steps(), period);
     const auto along_course = [&](const float2 side) {
@@ -1457,10 +1465,7 @@ template <typename Distort>
         const Surface_location still{face.point - float3(first, 0.0F), face.dx, face.dy, face.outward};
         const Surface_location wall = swayed(tolerance, grid.tile.period, seed, still);
         const Surface_location at = turned_by(grid.tile.stated, wall);
-        const float widest =
-            bonded() ? fold(Steps<field_rows_limit>(joints.count), 0.0F, [&](const uint index, const float held) { return metal::max3(held, joints.first[index].width, joints.first[index].most); })
-                     : metal::max(joint.x, joint.y);
-        const float margin = widest + metal::max(grid.spare.x, grid.spare.y) + farthest_deviation * (metal::length(tolerance.shift) + metal::length(tolerance.size) + tolerance.wander)
+        const float margin = widest() + metal::max(grid.spare.x, grid.spare.y) + farthest_deviation * (metal::length(tolerance.shift) + metal::length(tolerance.size) + tolerance.wander)
                              + metal::min(metal::max(at.span().x, at.span().y), bonded() ? metal::min(grid.pitch.x, grid.pitch.y) : metal::max(grid.pitch.x, grid.pitch.y));
         const uint object = named(held.object.object, held.object.instance);
         const Unit_layout<Distort> layout{*this, grid, at, margin, distorted, outline_variation(tolerance, grid.tile.period, wall, branch(seed, 3U)), object, held.object.instance, first};
@@ -1512,6 +1517,7 @@ template <typename Distort>
         const Surface_unit own = with<&Surface_unit::opening>(unit.laid, min(min(opening.aperture, -outside), courses.opening));
         const Surface_unit beside_own = with<&Surface_unit::neighbor, &Surface_unit::neighbor_center, &Surface_unit::neighbor_half_extent, &Surface_unit::neighbor_along>(
             own, neighbor.laid.own, neighbor.laid.center, neighbor.laid.half_extent, neighbor.laid.along);
+        const material_joint_width parting = row_at(bond.joints, pair.first.side);
         const auto chips = with<&material_chipping::share>(edge.chips, metal::min(edge.chips.share / metal::max(pair.first.distortion.soundness, FLT_MIN), 0.9F));
         const Chipped chip = chips.lost(pair.first.corner.distance(), unit_coverage(outline), unit.stock, own.own.element);
         return broken_off(held.with<&Surface_state::stock,
@@ -1530,7 +1536,7 @@ template <typename Distort>
                                   outline,
                                   held.height + rise,
                                   gap,
-                                  bonded() ? row_at(joints, metal::max(pair.first.side, 1U)).depth : depth,
+                                  parting.depth > 0.0F ? parting.depth : depth,
                                   own.own.element,
                                   layout.numbered(own.own.kind),
                                   own.own.lot,

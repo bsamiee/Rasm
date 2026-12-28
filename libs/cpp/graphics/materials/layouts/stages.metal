@@ -89,7 +89,7 @@ static inline auto stands_in(const float4 whole, const float4 piece) -> float2 {
     const constant material_unit_search& search,
     const Search_frame frame,
     const Unit_rows rows) -> void {
-    const Set_out_wall set = laid.set_out(wall, laid.bond.module(laid.sides(), laid.joints, period));
+    const Set_out_wall set = laid.set_out(wall, laid.bond.module(laid.sides(), laid.joint, period));
     const float3 start(laid.start(wall), 0.0F);
     const auto seen = [&](const float3 held) { return float2(held[frame.lanes.x], held[frame.lanes.y]); };
     const auto cornered = [&](const float2 squares) {
@@ -303,9 +303,6 @@ MATERIAL_STAGE(material_shade_variation);
     };
     const float2 cell = fold(Steps<material_cell_corners>(), float2(side), reached);
     const float3 largest = laid.bonded() ? float3(side) : float3(2.0F * metal::max(cell.x, cell.y));
-    const auto wider = [&](const uint index, const float held) { return metal::max3(held, laid.joints.first[index].width, laid.joints.first[index].most); };
-    const float plain = metal::max(laid.joint.x, laid.joint.y) * (1.0F + site.stretch);
-    const float widest = laid.bonded() ? fold(Steps<field_rows_limit>(laid.joints.count), 0.0F, wider) : plain;
     measure = material_unit_measure{
         listing_of(laid, wall),
         float3(laid.pitch(), laid.sides().z),
@@ -313,7 +310,7 @@ MATERIAL_STAGE(material_shade_variation);
         metal::select(float3(-INFINITY, -INFINITY, 0.0F), float3(wall.low), ended),
         metal::select(float3(INFINITY), float3(wall.high), ended),
         metal::select(repeat_of(laid), float2(site.tile), float2(site.tile) > 0.0F),
-        widest
+        laid.widest() * (1.0F + site.stretch)
     };
 }
 
