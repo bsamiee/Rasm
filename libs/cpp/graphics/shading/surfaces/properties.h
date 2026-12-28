@@ -1,8 +1,8 @@
 #pragma once
 
-#include "exchange.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/surfaces/exchange.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
