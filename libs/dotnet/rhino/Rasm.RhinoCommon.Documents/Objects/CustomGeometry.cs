@@ -10,12 +10,18 @@ namespace Rasm.RhinoCommon.Documents.Objects;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public abstract class DefinedCurveObject<TSelf, T> : CustomCurveObject
+internal interface IDefinedObject {
+    Fin<RhinoObject> Renewed(GeometryBase geometry);
+}
+
+public abstract class DefinedCurveObject<TSelf, T> : CustomCurveObject, IDefinedObject
     where TSelf : DefinedCurveObject<TSelf, T>, IDefined<CustomObjectDefinition<T>>, new() where T : notnull {
     protected DefinedCurveObject() { }
 
     protected DefinedCurveObject(Curve curve) : base(curve) { }
 
+    Fin<RhinoObject> IDefinedObject.Renewed(GeometryBase geometry) => TSelf.Definition.Shell(geometry);
+
     protected sealed override void OnTransform(Transform transform) => _ = TSelf.Definition.Moved(this, transform);
 
     protected sealed override void OnSpaceMorph(SpaceMorph morph) => _ = TSelf.Definition.Moved(this, morph);
@@ -35,12 +41,14 @@ public abstract class DefinedCurveObject<TSelf, T> : CustomCurveObject
     protected sealed override void OnSelectionChanged() => TSelf.Definition.SelectionUpdated(this, base.OnSelectionChanged);
 }
 
-public abstract class DefinedMeshObject<TSelf, T> : CustomMeshObject
+public abstract class DefinedMeshObject<TSelf, T> : CustomMeshObject, IDefinedObject
     where TSelf : DefinedMeshObject<TSelf, T>, IDefined<CustomObjectDefinition<T>>, new() where T : notnull {
     protected DefinedMeshObject() { }
 
     protected DefinedMeshObject(Mesh mesh) : base(mesh) { }
 
+    Fin<RhinoObject> IDefinedObject.Renewed(GeometryBase geometry) => TSelf.Definition.Shell(geometry);
+
     protected sealed override void OnTransform(Transform transform) => _ = TSelf.Definition.Moved(this, transform);
 
     protected sealed override void OnSpaceMorph(SpaceMorph morph) => _ = TSelf.Definition.Moved(this, morph);
@@ -60,12 +68,14 @@ public abstract class DefinedMeshObject<TSelf, T> : CustomMeshObject
     protected sealed override void OnSelectionChanged() => TSelf.Definition.SelectionUpdated(this, base.OnSelectionChanged);
 }
 
-public abstract class DefinedBrepObject<TSelf, T> : CustomBrepObject
+public abstract class DefinedBrepObject<TSelf, T> : CustomBrepObject, IDefinedObject
     where TSelf : DefinedBrepObject<TSelf, T>, IDefined<CustomObjectDefinition<T>>, new() where T : notnull {
     protected DefinedBrepObject() { }
 
     protected DefinedBrepObject(Brep brep) : base(brep) { }
 
+    Fin<RhinoObject> IDefinedObject.Renewed(GeometryBase geometry) => TSelf.Definition.Shell(geometry);
+
     protected sealed override void OnTransform(Transform transform) => _ = TSelf.Definition.Moved(this, transform);
 
     protected sealed override void OnSpaceMorph(SpaceMorph morph) => _ = TSelf.Definition.Moved(this, morph);
@@ -85,11 +95,13 @@ public abstract class DefinedBrepObject<TSelf, T> : CustomBrepObject
     protected sealed override void OnSelectionChanged() => TSelf.Definition.SelectionUpdated(this, base.OnSelectionChanged);
 }
 
-public abstract class DefinedPointObject<TSelf, T> : CustomPointObject
+public abstract class DefinedPointObject<TSelf, T> : CustomPointObject, IDefinedObject
     where TSelf : DefinedPointObject<TSelf, T>, IDefined<CustomObjectDefinition<T>>, new() where T : notnull {
     protected DefinedPointObject() { }
 
     protected DefinedPointObject(Point point) : base(point) { }
+
+    Fin<RhinoObject> IDefinedObject.Renewed(GeometryBase geometry) => TSelf.Definition.Shell(geometry);
 
     protected sealed override void OnTransform(Transform transform) => _ = TSelf.Definition.Moved(this, transform);
 

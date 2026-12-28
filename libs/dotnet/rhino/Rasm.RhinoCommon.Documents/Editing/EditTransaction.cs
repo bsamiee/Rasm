@@ -23,9 +23,7 @@ public sealed class EditTransaction {
 
         internal GripSet Grips { get; } = GripSet.Of(found);
 
-        internal bool Replaceable { get; } = found is (CurveObject or BrepObject or ExtrusionObject or SurfaceObject or MeshObject or SubDObject
-                or PointObject or PointCloudObject or AnnotationObjectBase or TextDotObject or HatchObject)
-            and not (CustomCurveObject or CustomBrepObject or CustomMeshObject or CustomPointObject) && !found.HasHistoryRecord();
+        internal Option<RhinoObject> Replaceable { get; } = Optional(found).Filter(static held => !held.HasHistoryRecord());
 
         internal Option<(GeometryBase Geometry, ObjectAttributes Attributes)> Copy { get; set; }
     }
@@ -234,21 +232,39 @@ public sealed class EditTransaction {
                 Some: row => from present in live.Match(
                                  Some: held => held.RuntimeSerialNumber == row.Serial || Replaced(doc, id, row)
                                      ? unit
-                                     : Deleted(doc, held).Bind(_ => Undeleted(doc, id, row)),
+                                     : Deleted(doc, id).Bind(_ => Undeleted(doc, id, row)),
                                  None: () => Undeleted(doc, id, row))
                              from dressed in (row.Attributes || Optional(RhinoObject.FromRuntimeSerialNumber(row.Serial)).Map(static held => held.Attributes) || row.Copy.Map(static copy => copy.Attributes))
                                  .Filter(held => !writes.Restyled.Contains(id) && !Optional(doc.Objects.FindId(id)).Exists(found => ComponentContent.Same(found.Attributes, held)))
                                  .Traverse(held => Fault.Unless(doc.Objects.ModifyAttributes(id, held, quiet: true), RhinoReason.Declined, id)).As()
                              select unit,
-                None: () => live.Traverse(held => Deleted(doc, held)).As().Map(static _ => unit));
+                None: () => live.Traverse(_ => Deleted(doc, id)).As().Map(static _ => unit));
     }
 
     private static bool Replaced(RhinoDoc doc, Guid id, Prior prior)
-        => prior.Replaceable && (Optional(RhinoObject.FromRuntimeSerialNumber(prior.Serial)).Map(static held => held.Geometry) || prior.Copy.Map(static copy => copy.Geometry))
-            .Exists(geometry => doc.Objects.Replace(id, geometry, ignoreModes: true));
+        => (Optional(RhinoObject.FromRuntimeSerialNumber(prior.Serial)).Map(static held => held.Geometry) || prior.Copy.Map(static copy => copy.Geometry))
+            .Exists(geometry => prior.Replaceable.Exists(held => (held, geometry) switch {
+                (IDefinedObject defined, _) => defined.Renewed(geometry).Exists(renewed => Renewed(doc, id, renewed)),
+                (CustomCurveObject or CustomBrepObject or CustomMeshObject or CustomPointObject, _) => false,
+                (_, InstanceReferenceGeometry placed) => Placed(doc, id, placed),
+                (_, not ClippingPlaneSurface and (Curve or Brep or Surface or Mesh or SubD or Point or PointCloud or AnnotationBase or TextDot or Hatch)) =>
+                    doc.Objects.Replace(id, geometry, ignoreModes: true),
+                _ => false,
+            }));
 
-    private static Fin<Unit> Deleted(RhinoDoc doc, RhinoObject live)
-        => Fault.Unless(doc.Objects.Delete(live, quiet: true, ignoreModes: true), RhinoReason.Declined, live.Id);
+    private static bool Renewed(RhinoDoc doc, Guid id, RhinoObject renewed) {
+        using ObjRef target = new(doc, id);
+        using (renewed) return doc.Objects.Replace(target, renewed);
+    }
+
+    private static bool Placed(RhinoDoc doc, Guid id, InstanceReferenceGeometry prior)
+        => Optional(doc.InstanceDefinitions.Find(prior.ParentIdefId, ignoreDeletedInstanceDefinitions: true)).Exists(definition =>
+            doc.Objects.FindId(id) is InstanceObject { InstanceXform: var current } live
+            && (live.InstanceDefinition.Id == definition.Id || doc.Objects.ReplaceInstanceObject(id, definition.Index))
+            && (current == prior.Xform || (current.TryGetInverse(out Transform inverse) && doc.Objects.Transform(id, prior.Xform * inverse, deleteOriginal: true) == id)));
+
+    private static Fin<Unit> Deleted(RhinoDoc doc, Guid id)
+        => Conversions.Required(doc.Objects.FindId(id), subject: id).Bind(live => Fault.Unless(doc.Objects.Delete(live, quiet: true, ignoreModes: true), RhinoReason.Declined, id));
 
     private static Fin<Unit> Undeleted(RhinoDoc doc, Guid id, Prior prior)
         => Fault.Unless(doc.Objects.Undelete(prior.Serial) || prior.Copy.Exists(copy => doc.Objects.Add(copy.Geometry, copy.Attributes) == id), RhinoReason.Declined, id);
