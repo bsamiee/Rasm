@@ -101,9 +101,9 @@ public sealed class DefinedSection : EtoCollapsibleSection3, ICollapsibleSection
 
     // --- [IDENTITY]
 
-    Guid ICollapsibleSection.Id => _view.Identity.GUID;
+    Guid ICollapsibleSection.Id => _view.Id;
 
-    public override string SettingsTag => _view.Identity.GUID.ToString("D");
+    public override string SettingsTag => _view.Id.ToString("D");
 
     public override LocalizeStringPair Caption => _view.Title;
 

@@ -1,15 +1,14 @@
 using System.Drawing;
 using System.Globalization;
-using CsCheck;
 using Darkroom.Output;
 using Darkroom.Queue.Planning;
 using Darkroom.Queue.Runs;
 using NodaTime;
+using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Render;
-using Rasm.RhinoCommon.Viewport.Cameras;
-using Rasm.Storage.Files;
-using Rasm.Storage.Records;
+using Rasm.RhinoCommon.Render.Queues;
 using Xunit;
 
 namespace Darkroom.Tests;
@@ -33,8 +32,8 @@ public sealed class QueueTests {
                 QueuedRender.Of(new RenderView.Named(string.Create(CultureInfo.InvariantCulture, $"Terrace {index}"))) with { Active = false }).Strict();
             QueuedRender named = QueuedRender.Of(new RenderView.Named("Terrace copy"));
             QueuedRender beyond = QueuedRender.Of(new RenderView.Named(string.Create(CultureInfo.InvariantCulture, $"Terrace {occupied + 2}")));
-            RenderQueue queue = new([first, source, named, .. reserved, beyond], OutputCapture.Default);
-            RenderQueue after = queue.Duplicated(source.Id);
+            ViewList queue = new([first, source, named, .. reserved, beyond], OutputCapture.Default);
+            ViewList after = queue.Duplicated(source.Id);
             QueuedRender copy = after.Entries[2];
 
             Assert.Distinct(after.Entries.Map(static shot => shot.Id));
@@ -43,94 +42,52 @@ public sealed class QueueTests {
         });
 
     [Fact]
-    public void OnlyTheSameSavedModelWithTheSameOrderedShotsAndDeliveryCanReuseACheckpoint() {
+    public void AViewAskedForAgainKeepsItsKeyAndAnyChangeToTheViewOrTheModelTakesAnother() {
         QueuedRender roof = QueuedRender.Of(new RenderView.Named("Roof"));
-        QueuedRender yard = QueuedRender.Of(new RenderView.Named("Yard"));
-        QueueJob job = new(Some(FilePath.Create(Path.GetFullPath("Pavilion.3dm"))), 1, [roof, yard], OutputCapture.Default, 9);
-        QueueJob reopened = job with { Document = 2, Priority = 7, Starts = Some(new LocalTime(22, 15)) };
+        DocumentStamp model = new([], 1u);
+        ViewWork work = new(Guid.CreateVersion7(), roof, ViewWork.Encoded(EffectCatalog.Standard.Initial).ThrowIfFail(), OutputCapture.Default) { Date = Some(new LocalDate(2026, 12, 27)) };
 
-        Assert.Equal(job.Partition.ThrowIfFail(), reopened.Partition.ThrowIfFail());
-        QueueJob[] unrelated = [
-            job,
-            reopened with { Entries = [yard, roof] },
-            reopened with { Entries = [roof, yard with { Look = Some(Guid.NewGuid()) }] },
-            reopened with { DeliverOnComplete = true },
-            reopened with { Model = Some(FilePath.Create(Path.GetFullPath("Annex.3dm"))) },
-            job with { Model = None },
-            reopened with { Model = None },
-        ];
-        Assert.Distinct(unrelated.Select(static other => other.Partition.ThrowIfFail()), StringComparer.Ordinal);
+        Assert.Equal(work.Key(model), (work with { Run = Guid.CreateVersion7(), Date = Some(new LocalDate(2026, 12, 28)) }).Key(model));
+        Assert.Distinct(Seq(
+            work.Key(model),
+            work.Key(new DocumentStamp([], 2u)),
+            (work with { Entry = roof with { Look = Some(Guid.NewGuid()) } }).Key(model),
+            (work with { Grade = ViewWork.Encoded(EffectChain.Empty).ThrowIfFail() }).Key(model),
+            (work with { Delivers = true }).Key(model)).Map(static key => key.ThrowIfFail()), StringComparer.Ordinal);
     }
 
     [Fact]
     public void RecheckingThePlanLeavesOutOnlyTheViewWithTheNewRefusal() {
         QueuedRender roof = QueuedRender.Of(new RenderView.Named("Roof"));
         QueuedRender gate = QueuedRender.Of(new RenderView.Named("Gate"));
-        RenderQueue queue = RenderQueue.Empty.Added(roof, gate);
         RenderFinding missing = new(CheckGrade.Refusal, Fault.Of(RhinoReason.Missing, "Zinc.png")) { Job = Some(0) };
-        RunReading first = new(None, Alive: false, None, new RenderFindings([missing]), [roof.Id, gate.Id]);
+        RunReading first = new(None, new RenderFindings([missing]), [roof.Id, gate.Id]);
         RunReading reordered = first with { Planned = [gate.Id, roof.Id] };
         RunReading repaired = reordered with { Findings = new RenderFindings([missing with { Grade = CheckGrade.Caution }]) };
 
-        Assert.Equal(Seq(roof with { Active = false }, gate), first.Passing(queue).Entries);
-        Assert.Equal(Seq(roof, gate with { Active = false }), reordered.Passing(queue).Entries);
-        Assert.Equal(queue.Entries, repaired.Passing(queue).Entries);
+        Assert.Equal([roof.Id], first.Refusals.Keys);
+        Assert.Equal([gate.Id], reordered.Refusals.Keys);
+        Assert.Empty(repaired.Refusals);
     }
 
-    public static TheoryData<WorkStatus, bool, bool, bool, bool, bool> Recovery
-        => new() {
-            { WorkStatus.Leased, true, true, false, true, false },
-            { WorkStatus.Leased, true, true, true, true, true },
-            { WorkStatus.Leased, false, false, false, false, true },
-            { WorkStatus.Leased, false, true, false, false, true },
-            { WorkStatus.Ready, false, false, false, false, false },
-            { WorkStatus.Ready, false, true, false, false, true },
-            { WorkStatus.Cancelled, false, false, false, false, false },
-            { WorkStatus.Cancelled, false, true, false, false, true },
-            { WorkStatus.DeadLettered, false, true, false, false, false },
-            { WorkStatus.Completed, false, true, false, false, false },
-        };
-
-    [Theory]
-    [MemberData(nameof(Recovery))]
-    public void APausedNightKeepsItsLeaseWhileAnAbandonedOrStoppedNightCanBeRecovered(
-        WorkStatus status, bool alive, bool checkpoint, bool paused, bool running, bool interrupted) {
+    [Fact]
+    public void ARunCanBeResumedOnlyWhileNobodyRendersItAndSomethingIsLeft() {
         QueuedRender shot = QueuedRender.Of(new RenderView.Active());
-        QueueProgress saved = new(Instant.FromUnixTimeSeconds(0), new BatchProgress([new JobProgress(shot.Id)]));
-        RunReading reading = new(Some(Studio.Work(status, [shot], checkpoint ? Some(saved) : None)), alive, None, new RenderFindings([]), []) { Paused = paused };
+        Instant at = Instant.FromUnixTimeSeconds(60);
+        Seq<(JobState State, bool Working, bool Running, bool Resumable)> cases = [
+            (Studio.Rendering, false, true, false),
+            (new JobState.Waiting(new JobWait.Person()), true, true, false),
+            (new JobState.Waiting(new JobWait.Turn([])), true, false, false),
+            (new JobState.Waiting(new JobWait.Turn([])), false, false, true),
+            (new JobState.Waiting(new JobWait.Machine("laptop", at)), false, false, true),
+            (new JobState.Cancelled(at), false, false, true),
+            (new JobState.Failed(at, "Out of memory"), false, false, false),
+            (new JobState.Finished(at), false, false, false),
+        ];
 
-        Assert.Equal((running, interrupted), (reading.Running, reading.Interrupted));
-    }
-
-    [Fact]
-    public void SkippedViewsCostNoTimeAndAnUnmeasuredSeriesUsesTheSavedFrameRateAcrossMidnight()
-        => Gen.Int[2, 120].Select(Gen.Int[61, 3600], Gen.Int[1, 200], Gen.Int[1, 120]).Sample(static (count, render, setup, save) => {
-            QueuedRender first = QueuedRender.Of(new RenderView.Active());
-            QueuedRender lost = QueuedRender.Of(new RenderView.Named("Roof"));
-            AnimationSequence sequence = new(new AnimationKind.Turntable([], []), count, "Pool", None, None, AnimationQuality.Rendered);
-            QueuedRender last = QueuedRender.Of(new RenderView.Specific("Pool")) with { Series = Some(new AnimationSeries(sequence)) };
-            QueueJob job = new(None, 1, [first, lost, last], OutputCapture.Default, 9);
-            Instant now = Instant.FromUtc(2026, 12, 16, 23, 59);
-            FrameTiming timing = new(NodaTime.Duration.FromSeconds(setup), NodaTime.Duration.FromSeconds(render), NodaTime.Duration.FromSeconds(save));
-            JobProgress done = new(first.Id, [new FrameReceipt(None, Some(timing))]);
-            JobProgress skipped = new(lost.Id) { PriorFailure = Some("Renderer refused the roof"), SkippedAt = Some(now) };
-            QueueProgress progress = new(now - NodaTime.Duration.FromHours(2), new BatchProgress([done, skipped, new JobProgress(last.Id)]));
-            NodaTime.Duration left = NodaTime.Duration.FromSeconds((long)(setup + render + save) * count);
-
-            QueueEstimate estimate = QueueEstimate.Of(job, progress, now);
-
-            Assert.Equal(Some((left, now + left)), estimate.Prediction);
-            Assert.Equal((1L, count + 2L), (estimate.Completed, estimate.Total));
+        Assert.All(cases, row => {
+            RunReading reading = new(Some(Studio.Run((shot, row.State, 0))), new RenderFindings([]), []) { Working = row.Working };
+            Assert.Equal((row.Running, row.Resumable), (reading.Running, reading.CanResume));
         });
-
-    [Fact]
-    public void ADeferredViewHasNoFinishClockUntilAFrameHasBeenTimed() {
-        QueuedRender entry = QueuedRender.Of(new RenderView.Active());
-        QueueJob job = new(None, 1, [entry], OutputCapture.Default, 9);
-        JobProgress deferred = new(entry.Id) { Attempts = 1, PriorFailure = Some("Out of memory") };
-        Instant now = Instant.FromUtc(2026, 12, 16, 20, 12);
-        QueueProgress progress = new(now - NodaTime.Duration.FromMinutes(7), new BatchProgress([deferred]));
-
-        Assert.True(QueueEstimate.Of(job, progress, now).Prediction.IsNone);
     }
 }

@@ -37,13 +37,15 @@ public closed record Flattening : IOperation<FlatteningSubject, FlatShapes> {
 
     public sealed record Squished(SquishParameters Settings) : Flattening;
 
-    public sealed record Restored : Flattening;
+    public static Flattening Restored { get; } = new Plain(nameof(Restored));
+
+    private sealed record Plain(string Name) : Flattening { public override string ToString() => Name; }
 
     public IO<FlatShapes> Run(Conditions conditions, FlatteningSubject subject)
         => Calls.OnGeometry([subject.Source, .. subject.Marks], this switch {
             Unrolled { Explode: var explode } => Unrolls(conditions.Tolerances, subject, explode),
             Squished { Settings: var settings } => Squishes(settings, subject),
-            Restored => Restores(subject),
+            Plain => Restores(subject),
         });
 
     private static IO<FlatShapes> Unrolls(Tolerances tolerances, FlatteningSubject subject, Option<double> explode)

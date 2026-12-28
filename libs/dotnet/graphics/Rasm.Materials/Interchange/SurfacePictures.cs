@@ -23,10 +23,11 @@ internal sealed record SurfacePicture(string Suffix, Seq<material_property> Sour
 
     internal bool Color { get; init; }
     internal bool Wide { get; init; }
+    internal bool Whole { get; init; }
     internal LaneFit Colors { get; init; }
     internal LaneFit Second { get; init; }
 
-    internal static SurfacePicture Normal { get; } = new("normal", [material_property.slope], static point => Facing(point.Slope));
+    internal static SurfacePicture Normal { get; } = new("normal", [material_property.slope], static point => Facing(point.Slope)) { Whole = true };
 
     internal static Vector4 Facing(Vector2 slope) => new((MetallicRoughness.NormalOf(slope) * 0.5f) + new Vector3(0.5f), 1f);
 
@@ -52,7 +53,7 @@ internal sealed record MeasuredPicture(SurfacePicture Picture, MaterialMaps Maps
 
     internal Vector4 Value => Range.Most;
 
-    internal Vector3 Color => Value.AsVector3();
+    internal Vector3 Color => Picture.Colors is LaneFit.Peak ? Value.AsVector3() : Vector3.Clamp(Value.AsVector3(), Vector3.Zero, Vector3.One);
 
     internal bool ColorVaries => Range.Least.AsVector3() != Range.Most.AsVector3();
 
@@ -76,7 +77,7 @@ internal sealed record MeasuredPicture(SurfacePicture Picture, MaterialMaps Maps
     private Vector4 Stored(Vector4 value) {
         Vector4 fitted = (value - Offset) / Scale;
         Vector3 color = Picture.Color ? ColorVaries ? fitted.AsVector3() : Vector3.One : new Vector3(Lane(0), Lane(1), Lane(2));
-        return new Vector4(color, Lane(3));
+        return Picture.Whole ? value : new Vector4(color, Lane(3));
 
         float Lane(int index) => Range.Varies(index) ? fitted[index] : 1f;
     }

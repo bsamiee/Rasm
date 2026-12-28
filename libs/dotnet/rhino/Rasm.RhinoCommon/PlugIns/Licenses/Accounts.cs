@@ -44,7 +44,7 @@ public static class Accounts {
                 None: () => RhinoAccountsManager.TryGetAuthTokens(clientId, key))).Map(static pair => pair.ToValueTuple())));
 
     public static IO<(IOpenIDConnectToken OpenId, IOAuth2Token OAuth)> GetAuthTokens(string clientId, string clientSecret, Option<Authorization> request = default)
-        => when(request.Exists(static options => options.ShowUI), HostLifecycle.Interactive).As()
+        => when(request.Exists(static options => options.ShowUI), RhinoProcess.Interactive).As()
             >> IO.lift(request.Match(Some: static options => options.Seconds, None: static () => Option<int>.None))
                 .Bind(seconds => Protected((key, token) => request.Match(
                     Some: options => RhinoAccountsManager.GetAuthTokensAsync(clientId, clientSecret, options.Scope, options.Prompt.ValueUnsafe(),

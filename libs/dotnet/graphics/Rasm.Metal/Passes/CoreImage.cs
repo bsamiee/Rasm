@@ -1,5 +1,4 @@
 using System.Drawing;
-using System.Runtime.InteropServices;
 using AppKit;
 using CoreGraphics;
 using CoreImage;
@@ -12,7 +11,7 @@ using Rasm.Imaging.Filters;
 using Rasm.Imaging.Painting;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
-using Rasm.Metal.Frames;
+using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
 using Rasm.Metal.Textures;
 using Rasm.Traversals;
@@ -41,7 +40,10 @@ internal static class CoreImageRendering {
 
     private static readonly Option<int> s_clusters = Clusters();
 
-    private static readonly HeldResource<NSDictionary<NSString, NSObject>> s_tags = new(static () => AppleColorSpaces.LinearSrgb.Value.Map(static space => {
+    private static readonly HeldResource<CGColorSpace> s_linear = new(static () => Optional(CGColorSpace.CreateWithName(CGColorSpaceNames.ExtendedLinearSrgb))
+        .ToFin(Fault.Of(ImagingReason.Unsupported, nameof(CGColorSpaceNames.ExtendedLinearSrgb))));
+
+    private static readonly HeldResource<NSDictionary<NSString, NSObject>> s_tags = new(static () => s_linear.Value.Map(static space => {
         using NSDictionary tags = new CIImageInitializationOptions { ColorSpace = space }.Dictionary;
         return NSDictionary<NSString, NSObject>.FromObjectsAndKeys(tags.Values, tags.Keys, (nint)tags.Count);
     }));
@@ -55,18 +57,16 @@ internal static class CoreImageRendering {
 
     // --- [PALETTES]
 
-    internal static IO<Unit> Palettized(CommandScope scope, Palettized palette, Option<KernelDispatch> dither, MPSImage input, MPSImage destination)
+    internal static IO<Unit> Palettized(CommandScope scope, Palettized palette, Option<KernelRecord> dither, MPSImage input, MPSImage destination)
         => (from extent in input.Colored
             from entries in palette.Source switch {
                 PaletteSource.Reduced reduced => Reduce(scope, input, extent, reduced.Count),
                 PaletteSource.Mapped mapped => scope.Image(mapped.Lights),
             }
             let colors = (long)entries.Width * (long)entries.Height
-            from held in IO.lift(Fault.Unless(colors <= (long)(dither.Exists(static held => held.Collective.IsSome) ? Palette_limit.cached : Palette_limit.entries), ImagingReason.Range, colors))
+            from held in IO.lift(Fault.Unless(colors <= (long)(dither.Exists(static held => held.GroupBytes > 0) ? Palette_limit.cached : Palette_limit.entries), ImagingReason.Range, colors))
             from written in dither.Match(
-                Some: dispatch => scope.Dispatch(dispatch with {
-                    WorkUnits = dispatch.WorkUnits + colors * dispatch.Block.Width * dispatch.Block.Height,
-                }, destination, [input, entries]),
+                Some: dispatch => scope.Dispatch(dispatch, destination, [input, entries]),
                 None: () => Textured(entries.Texture)
                     .Bind(entriesImage => Filter(scope, input, destination, (UInt128)colors,
                         image => new CIPalettize { InputImage = image, PaletteImage = entriesImage, Perceptual = false })))
@@ -78,7 +78,7 @@ internal static class CoreImageRendering {
            from taken in scope.Scratch(covered)
            from seeds in scope.Scratch(strip)
            from means in scope.Scratch(strip)
-           from filled in scope.Dispatch(new Color_samples { region = region, stored = stored.Flag }, taken, [input])
+           from filled in scope.Dispatch(KernelRecord.Of(new Color_samples { region = region, stored = stored.Flag }), taken, [input])
            let samples = long.Min(long.Max(count * (long)Palette_limit.cluster_samples, ClusterVisits / ((long)ClusterPasses * count)),
                count <= (int)Palette_limit.clusters ? (long)Palette_limit.cluster_turns * (long)Palette_limit.cluster_threads : long.MaxValue)
            from extent in IO.lift(() => (long)covered.Width * covered.Height <= samples ? covered : Sampled(covered, (int)samples))
@@ -86,10 +86,8 @@ internal static class CoreImageRendering {
                : scope.Scratch(extent).Bind(image => Filtering.Encode(scope, new ImageFilter.Scale(extent, Sampling.Nearest), taken, image).Map(_ => (MPSImage)image))
            from picked in scope.Execute(new LevelPicks(extent, count), [colors], [seeds])
            from clustered in stored && count <= (int)Palette_limit.clusters
-               ? scope.Dispatch(Parameters.Of((uint)ClusterPasses).Called("palette_centroids") with {
-                   Collective = Some(ThreadgroupShape.AtMost(nint.MaxValue)),
-                   Block = (count, 1),
-                   WorkUnits = (long)ClusterPasses * extent.Width * extent.Height * count,
+               ? scope.Dispatch(KernelRecord.Of((uint)ClusterPasses).Called(ShaderFunction.PaletteCentroids) with {
+                   Grid = KernelGrid.Groups(1),
                }, means, [colors, seeds])
                : s_clusters.Exists(most => count <= most)
                    ? Textured(seeds.Texture).Bind(centers => Filter(scope, colors, means, (UInt128)count, image => new CIKMeans {
@@ -117,7 +115,7 @@ internal static class CoreImageRendering {
         return PixelExtent.Validated(width, int.Min(extent.Height, samples / width));
     }
 
-    internal static KernelDispatch Labels(int count) => Parameters.Of(new imaging_palette { count = (uint)count }).Called("imaging_palette_labels") with { WorkUnits = count };
+    internal static KernelRecord Labels(int count) => KernelRecord.Of(new imaging_palette { count = (uint)count }).Called(ShaderFunction.ImagingPaletteLabels);
 
     private static IO<Unit> Cluster(CommandScope scope, MPSImage colors, PixelExtent extent, MPSTemporaryImage seeds, int count, MPSImage means)
         => from moments in IO.lift(PixelExtent.Validated(count, 2))
@@ -162,7 +160,7 @@ internal static class CoreImageRendering {
     // --- [RENDERING]
 
     internal static Fin<CIContext> Context(IMTLCommandQueue queue)
-        => AppleColorSpaces.LinearSrgb.Value.Map(space => {
+        => s_linear.Value.Map(space => {
             using NSAutoreleasePool pool = new();
             using NSDictionary options = new CIContextOptions {
                 WorkingColorSpace = space, OutputColorSpace = space, WorkingFormatField = (CIFormat?)CIFormat.Rgbaf.GetConstant(), CacheIntermediates = false,

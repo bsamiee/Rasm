@@ -1,5 +1,6 @@
 using System.Globalization;
 using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 
 namespace Rasm.Editing.Fields;
 
@@ -9,6 +10,7 @@ public sealed record StateScope<TOuter, TState>(Func<TOuter, Option<TState>> Rea
     public Option<Func<TOuter, TState, Fin<TOuter>>> Write { get; init; }
     public Option<Key> Key { get; init; }
     public Option<(Messages Messages, CultureInfo Culture)> Language { get; init; }
+    internal Option<Func<TOuter, Option<Scale>>> Measure { get; init; }
 
     public Fin<TOuter> Written(TOuter outer, TState state) => Writer.Bind(write => write(outer, state));
 
@@ -19,12 +21,21 @@ public sealed record StateScope<TOuter, TState>(Func<TOuter, Option<TState>> Rea
         => new(outer => parent.Read(outer).Bind(Read)) {
             Key = Key.Map(parent.Qualify) || parent.Key,
             Language = Language || parent.Language,
+            Measure = Measure.Map<Func<TParent, Option<Scale>>>(measure => outer => parent.Read(outer).Bind(measure)) || (Key.IsNone ? parent.Measure : None),
             Write = parent.Write.Bind(_ => Write.Map<Func<TParent, TState, Fin<TParent>>>(write => (outer, next) => parent.Changed(outer, state => write(state, next)))),
         };
 
     public Property<TOuter, T> Lift<T>(Property<TState, T> member) where T : notnull {
         Property<TOuter, T> lifted = member.Under(Read, Written);
-        return lifted with { Key = Qualify(member.Key), Name = Worded(member.Name), Help = member.Help.Map(Worded), Write = Write.Bind(_ => lifted.Write) };
+        return lifted with {
+            Key = Qualify(member.Key),
+            Name = Worded(member.Name),
+            Help = member.Help.Map(Worded),
+            Write = Write.Bind(_ => lifted.Write),
+            Domain = member.Key is Key.Path { Segments.IsEmpty: true }
+                ? outer => Measure.Bind(measure => measure(outer)).Map<Domain<T>>(static scale => new Domain<T>.Measured(scale)).IfNone(() => lifted.Domain(outer))
+                : lifted.Domain,
+        };
     }
 
     public Snapshot<TState> In(Snapshot<TOuter> snapshot) {
@@ -65,7 +76,7 @@ public sealed record StateScope<TOuter, TState>(Func<TOuter, Option<TState>> Rea
 
 public static class StateScope {
     public static StateScope<TOuter, TState> Of<TOuter, TState>(Property<TOuter, TState> owner) where TOuter : notnull where TState : notnull
-        => new(owner.Read) { Key = owner.Key, Write = owner.Write.Map<Func<TOuter, TState, Fin<TOuter>>>(_ => owner.Written) };
+        => new(owner.Read) { Key = owner.Key, Write = owner.Write.Map<Func<TOuter, TState, Fin<TOuter>>>(_ => owner.Written), Measure = Some<Func<TOuter, Option<Scale>>>(owner.Measure) };
 
     public static StateScope<TOuter, TState> Optional<TOuter, TState>(Property<TOuter, Option<TState>> owner) where TOuter : notnull where TState : notnull
         => new(outer => owner.Read(outer).Flatten()) {

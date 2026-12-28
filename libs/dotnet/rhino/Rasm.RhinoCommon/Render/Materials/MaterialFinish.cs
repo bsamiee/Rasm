@@ -1,5 +1,4 @@
-using Rasm.Materials;
-using Rasm.Materials.Maps;
+using System.Globalization;
 using Rasm.Materials.Metal;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -13,8 +12,6 @@ using Rhino.Render;
 namespace Rasm.RhinoCommon.Render.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-public sealed record FinishMaps(UInt128 Identity, Func<int, Seq<material_property>, IO<MaterialMaps>> Read);
 
 public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance {
     internal (Option<MaterialDesign> Previous, Option<string> Shaders, Option<string> Origin) Reading { get; init; }
@@ -38,12 +35,12 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
     public override Option<UnitsNet.Length> Repeat => Some(Width);
 
     public override string Title => Design.Steps.Head
-        .Map(static step => string.Join(", ", step.Stage.Name.Cons(step.Base.Map(static name => name.Replace('_', ' ')).ToSeq())))
+        .Map(static step => string.Join(", ", step.Title.Cons(step.Base.Bind(step.Stage.Preset).Map(static preset => preset.Title).ToSeq())))
         .IfNone(DesignMaterial.Definition.Caption);
 
     internal (MaterialDesign Design, UnitsNet.Length Width, int Texels) Formation => (Design, Formed, Texels);
 
-    internal TextureProjection Projected(UnitsNet.Length formed) => MappingChannel switch {
+    public TextureProjection Projected(UnitsNet.Length formed) => MappingChannel switch {
         > 0 => new TextureProjection.Mapped(MappingChannel, TextureWrapType.Repeating) {
             Repeat = new Vector3d(1d / MappedScale, 1d / MappedScale, 1d), Offset = new Vector3d(Across, Up, 0d), Rotation = new Vector3d(0d, 0d, Rotation),
         },
@@ -68,8 +65,8 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
 
     public IO<FinishMaps> Maps(Option<RhinoDoc> document = default)
         => from design in document.Match(Some: doc => DesignMaterial.Resolve(Design, doc), None: () => IO.pure(Design))
-           from form in IO.lift(static () => DesignMaterial.Forming.ToFin(Fault.Of(RhinoReason.Unavailable, nameof(FinishMaps))))
-           from maps in form(this with { Design = design })
+           from forming in IO.lift(static () => DesignMaterial.Forming)
+           from maps in forming.Maps(this with { Design = design })
            select maps;
 
     public IO<(DesignMaterial Material, MaterialBake Bake)> Form(
@@ -92,11 +89,22 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
                 material.DefaultPreviewSize = Quantities.As(Width, doc.ModelUnits);
                 material.Tags = string.Join(';', Design.Steps.Map(static step => step.Stage.Name).Distinct());
             })
-            from stated in material.Binding.Change(_ => this)
+            from filed in Filed
+            from stated in material.Binding.Change(_ => filed)
             select (RenderMaterial)material).OnMainThread;
 
     public override IO<Unit> Write(RenderMaterial material)
-        => IO.lift(() => Conversions.Cast<DesignMaterial>(material, material.Id)).Bind(held => held.Binding.Change(_ => this)).Map(static _ => unit);
+        => (from held in IO.lift(() => Conversions.Cast<DesignMaterial>(material, material.Id))
+            from filed in Filed
+            from stated in held.Binding.Change(_ => filed)
+            select unit).OnMainThread;
+
+    private IO<MaterialFinish> Filed
+        => Design.Images.Exists(static image => image.Picture.IsSome)
+            ? MaterialBake.InBackground(from folder in IO.lift(MaterialBake.Store)
+                                        from saved in Design.Save(Path.Join(folder, string.Create(CultureInfo.InvariantCulture, $"{MaterialBake.Stated(this):x32}.json")))
+                                        select this with { Design = saved })
+            : IO.pure(this);
 
     public override MaterialAppearance Mapped(int channel, Option<UnitsNet.Length> width)
         => this with { MappingChannel = channel, MappedScale = 1d, Placed = width || Placed };

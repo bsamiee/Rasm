@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
@@ -12,9 +13,7 @@ namespace Rasm.Imaging;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record WarpSample(CoordinateMap Map, Vector4 Gains);
-
-public closed class Picture {
+public closed class Picture : KernelResource {
     public sealed class Frame : Picture;
 
     public closed class InputPass(Picture input) : Picture {
@@ -23,8 +22,8 @@ public closed class Picture {
 
     public sealed class Retained(Picture input) : InputPass(input);
 
-    public sealed class Guide(GuideRole role) : Picture {
-        public GuideRole Role { get; } = role;
+    public sealed class Guide(PlaneRole role) : Picture {
+        public PlaneRole Role { get; } = role;
     }
 
     public sealed class Image(ImageSource source) : Picture {
@@ -44,17 +43,11 @@ public closed class Picture {
         public ImageFilter Filter { get; } = filter;
     }
 
-    public sealed class Warped(Picture input, Seq<WarpSample> samples) : InputPass(input) {
-        public Seq<WarpSample> Samples { get; } = samples;
-        public VaryingNumber Share { get; init; } = new(1f);
-        public Vector4 Weight { get; init; } = samples.Fold(Vector4.Zero, static (sum, sample) => sum + sample.Gains);
-        public Option<Picture> Before { get; init; }
-    }
+    public sealed class Warped(Picture input, Warp warp) : InputPass(input) {
+        public Warp Warp { get; } = warp;
 
-    public sealed class Placed(Picture frame, CoordinateMap map) : InputPass(frame) {
-        public CoordinateMap Map { get; } = map;
-        public Option<Vector2> Probe { get; init; }
-        public bool Open { get; init; } = true;
+        [Description("Plane of the scene the picture holds, which says whether its numbers mix")]
+        public Option<PlaneRole> Role { get; init; }
     }
 
     public sealed class Generated(PixelExtent extent, ProceduralField procedure) : Picture {
@@ -112,15 +105,14 @@ public closed class Picture {
         public Option<uint> MemoryBudgetMiB { get; init; }
     }
 
-    public sealed class Upscaled(Picture input, PixelExtent extent, UpscaleMethod method) : InputPass(input) {
+    public sealed class Reconstructed(Picture input, PixelExtent extent, ViewReconstruction method) : InputPass(input) {
         public PixelExtent Extent { get; } = extent;
-        public UpscaleMethod Method { get; } = method;
+        public ViewReconstruction Method { get; } = method;
     }
 
-    public sealed class Kernel(PixelKernel function, Seq<Picture> arguments, PixelExtent extent) : Picture {
-        public PixelKernel Function { get; } = function;
-        public Seq<Picture> Arguments { get; } = arguments;
-        public PixelExtent Extent { get; } = extent;
+    public sealed class Kernel(KernelRun run, int output = 0) : Picture {
+        public KernelRun Run { get; } = run;
+        public int Output { get; } = output;
     }
 
     private static readonly PixelContent s_values = new PixelContent.Values();
@@ -130,23 +122,32 @@ public closed class Picture {
 
     public static Picture Of(PixelFrame frame) => new Image(new ImageSource.Frame(frame));
 
+    public static Picture Of(IGpuResource texture, PixelContent content) => new Image(new ImageSource.Held(texture, content));
+
     public static Picture Of(PixelFrame frame, ColorEncoding working)
         => frame.Content.Encoding.Fold(Of(frame), (source, stated) => source.Converted(stated, working));
 
     public Picture Converted(ColorEncoding source, ColorEncoding target)
         => source == target ? this : new Point(this, source.To(target)) { Encoding = target };
 
+    public Reading<T> Read<T>(IMeasurement<T> measurement) where T : notnull {
+        Measured request = measurement.Of(this);
+        return new([request], found => found(request).Bind(static value => value is T held ? Some(held) : None).ToFin(Fault.Of(ImagingReason.Missing, request.Measurement)));
+    }
+
     public static Fin<Picture> Table(ReadOnlySpan<Vector4> texels) => PixelFrame.Row(texels, new PixelContent.Values()).Map(Of);
 
     public PixelContent Content
         => this switch {
-            Frame or Kernel or Measured { Measurement: Measurement.Scope } => s_colors,
+            Frame or Kernel or Measured { Measurement: Measurement.Scope or Measurement.Histogram } => s_colors,
             Measured => s_values,
             Guide guide => guide.Role.IsColor ? s_colors : s_values,
             Image image => image.Source switch {
                 ImageSource.Frame { Data: var frame } when frame.Origin.IsEmpty && frame.Size == frame.Extent => Uploaded(frame.Content),
                 ImageSource.Frame { Data.Content: var content } => content.WithAlpha(AlphaConvention.Associated),
                 ImageSource.File file => file.Content.Map(Uploaded).IfNone(s_colors),
+                ImageSource.Held held => held.Content,
+                ImageSource.Deferred deferred => Uploaded(deferred.Content),
             },
             Point point => point.Encoding.Fold(point.Input.Content, static (content, target) => content.Encoded(target)),
             Composited pass => pass.Backdrop.Content.WithAlpha(AlphaConvention.Associated),
@@ -166,12 +167,12 @@ public closed class Picture {
                 PositionalOperation.Unpremultiply => pass.Input.Content.WithAlpha(AlphaConvention.Straight),
             },
             Generated { Field: ProceduralField.Slice slice } => slice.Table.Content,
-            Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap or (Print.Printing and not Print.Printing.Stage { Wanted: Print.PrintStage.Proof })
+            Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap or (Print.Printing and not (Print.Printing.Stage { Wanted: Print.PrintStage.Proof } or Print.Printing.Overprints))
                 or ProceduralField.Normals or ProceduralField.Surface or ProceduralField.NoiseMask
                 or ProceduralField.FilmTable or ProceduralField.FlickerStops or Filters.Finishing.EncodeGain or Depth.Reprojection.Flow or Depth.Reprojection.Velocity ? s_values : s_colors,
-            Placed or Masked => s_values,
+            Masked => s_values,
             Filtered { Filter: ImageFilter.Film film } => new PixelContent.Colors(AlphaConvention.Associated, Some(film.Output)),
-            InputPass pass when pass is Filtered or Warped or Convolved or Upscaled => pass.Input.Content.WithAlpha(AlphaConvention.Associated),
+            InputPass pass when pass is Filtered or Warped or Convolved or Reconstructed => pass.Input.Content.WithAlpha(AlphaConvention.Associated),
             InputPass pass => pass.Input.Content,
         };
 
@@ -208,5 +209,14 @@ public closed class Picture {
 
     public Picture Recolored(Picture color) => new Positional(color.WithAlpha(this), new PositionalOperation.Premultiply());
 
-    public Picture Through(CoordinateMap map) => new Warped(this, [new WarpSample(map, Vector4.One)]);
+    public Picture Drawn(PixelKernel kernel) => new KernelRun(kernel with { Reads = ((KernelResource)this).Cons(kernel.Reads) }, new KernelOutput.Picture()).Picture();
+
+    public Picture Through(Warp warp, Option<PlaneRole> role = default)
+        => warp.Still ? this
+            : (this switch {
+                Retained { Input: Warped held } => Some(held),
+                Warped held => Some(held),
+                _ => Option<Warped>.None,
+            }).Bind(held => warp.After(held.Warp).Map(Picture (joined) => new Warped(held.Input, joined) { Role = held.Role || role }))
+                .IfNone(() => new Warped(this, warp) { Role = role });
 }

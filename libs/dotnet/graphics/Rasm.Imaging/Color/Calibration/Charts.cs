@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using Rasm.Imaging.Cameras;
@@ -71,32 +72,7 @@ public sealed partial class ChartSamples {
     }
 }
 
-public closed record ChartPlacement {
-    public sealed record Flat : ChartPlacement {
-        private Flat(ColorChart chart, FrameQuad quad, float footprint) : base(chart, quad, footprint) { }
-
-        [MethodShape]
-        public static Fin<Flat> Validated(ColorChart chart, FrameQuad quad, float footprint)
-            => Fault.Unless(footprint is > 0f and <= 1f, ImagingReason.Range, footprint).Map(_ => new Flat(chart, quad, footprint));
-
-        public static Fin<Flat> Centered(ColorChart chart, RectangleF bounds, float share, float footprint)
-            => Fault.Unless(share is > 0f and < float.PositiveInfinity && !bounds.IsEmpty, ImagingReason.Range, (bounds, share))
-                .Bind(_ => {
-                    float aspect = (float)chart.Columns / chart.Rows;
-                    float width = float.Min(float.Min(bounds.Width, bounds.Height * aspect), float.Sqrt(share * bounds.Width * bounds.Height * aspect));
-                    RectangleF area = RectangleF.Inflate(bounds, (width - bounds.Width) / 2f, (width / aspect - bounds.Height) / 2f);
-                    return FrameQuad.Validated(new(area.Left, area.Top), new(area.Right, area.Top), new(area.Right, area.Bottom), new(area.Left, area.Bottom))
-                        .Bind(quad => Validated(chart, quad, footprint));
-                });
-    }
-
-    public sealed record LatLong : ChartPlacement {
-        public LatLong(Flat placed, PanoramaView view, Projection.Rectilinear lens) : base(placed.Chart, placed.Quad, placed.Footprint) => (View, Lens) = (view, lens);
-
-        public PanoramaView View { get; }
-        public Projection.Rectilinear Lens { get; }
-    }
-
+public sealed record ChartPlacement {
     private static readonly Seq<Vector2> s_corners = [Vector2.Zero, Vector2.UnitX, Vector2.One, Vector2.UnitY];
 
     private ChartPlacement(ColorChart chart, FrameQuad quad, float footprint) => (Chart, Quad, Footprint) = (chart, quad, footprint);
@@ -104,6 +80,23 @@ public closed record ChartPlacement {
     public ColorChart Chart { get; }
     public FrameQuad Quad { get; }
     public float Footprint { get; }
+
+    [Description("View the chart is placed in, taken out of a picture that goes all the way around. None places it in the picture itself")]
+    public Option<(PanoramaView View, Projection.Rectilinear Lens)> Panorama { get; init; }
+
+    [MethodShape]
+    public static Fin<ChartPlacement> Validated(ColorChart chart, FrameQuad quad, float footprint)
+        => Fault.Unless(footprint is > 0f and <= 1f, ImagingReason.Range, footprint).Map(_ => new ChartPlacement(chart, quad, footprint));
+
+    public static Fin<ChartPlacement> Centered(ColorChart chart, RectangleF bounds, float share, float footprint)
+        => Fault.Unless(share is > 0f and < float.PositiveInfinity && !bounds.IsEmpty, ImagingReason.Range, (bounds, share))
+            .Bind(_ => {
+                float aspect = (float)chart.Columns / chart.Rows;
+                float width = float.Min(float.Min(bounds.Width, bounds.Height * aspect), float.Sqrt(share * bounds.Width * bounds.Height * aspect));
+                RectangleF area = RectangleF.Inflate(bounds, (width - bounds.Width) / 2f, (width / aspect - bounds.Height) / 2f);
+                return FrameQuad.Validated(new(area.Left, area.Top), new(area.Right, area.Top), new(area.Right, area.Bottom), new(area.Left, area.Bottom))
+                    .Bind(quad => Validated(chart, quad, footprint));
+            });
 
     public Seq<Seq<Vector2>> Footprints {
         get {
@@ -121,25 +114,24 @@ public closed record ChartPlacement {
         }
     }
 
-    public Seq<ChartFinding> Findings(PixelExtent frame, Angle skew) {
+    public ChartFindings Findings(PixelExtent frame, Angle skew) {
         Seq<Vector2> corners = [Quad.TopLeft, Quad.TopRight, Quad.BottomRight, Quad.BottomLeft];
         Seq<Angle> angles = corners
             .Map((corner, index) => (Previous: corners[(index + 3) % 4] - corner, Next: corners[(index + 1) % 4] - corner))
             .Map(static sides => Angle.FromRadians(double.Atan2(float.Abs(Vector2.Cross(sides.Previous, sides.Next)), Vector2.Dot(sides.Previous, sides.Next)))).Strict();
         Angle right = Angle.FromRadians(double.Pi / 2d);
         (Angle smallest, Angle largest) = (angles.Min(right), angles.Max(right));
-        Vector2 limit = frame.Point(Vector2.One);
-        Seq<int> outside = this is Flat flat ? flat.Footprints.Map((points, index) => (points, index))
-            .Filter(row => row.points.Exists(point => Vector2.Clamp(point, Vector2.Zero, limit) != point)).Map(static row => row.index) : [];
-        return Seq<Option<ChartFinding>>(
-            Quad.Mirrored ? new ChartFinding.Reversed() : None,
-            smallest < right - skew || largest > right + skew ? new ChartFinding.Distorted(smallest, largest) : None,
-            outside.IsEmpty ? None : new ChartFinding.PatchesOutside(outside)).Somes();
+        Vector2 limit = Panorama.Map(static held => held.Lens.Extent).IfNone(frame).Point(Vector2.One);
+        return new ChartFindings(
+            Quad.Mirrored,
+            smallest < right - skew || largest > right + skew ? Some((smallest, largest)) : None,
+            Footprints.Map((points, patch) => (points, patch)).Filter(row => row.points.Exists(point => Vector2.Clamp(point, Vector2.Zero, limit) != point))
+                .Map(static row => row.patch).Strict());
     }
 }
 
-public closed record ChartFinding {
-    public sealed record Reversed : ChartFinding;
-    public sealed record Distorted(Angle Smallest, Angle Largest) : ChartFinding;
-    public sealed record PatchesOutside(Seq<int> Patches) : ChartFinding;
-}
+[Description("What speaks against a placement, each on its own")]
+public sealed record ChartFindings(
+    bool Mirrored,
+    [property: Description("Corner angles, where one lies further from a right angle than the skew allowed")] Option<(Angle Smallest, Angle Largest)> Skewed,
+    [property: Description("Patches that reach beyond the frame they are placed in")] Seq<int> Outside);

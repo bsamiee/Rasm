@@ -6,7 +6,9 @@ using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
 using GrasshopperIO;
 using PolyType.Abstractions;
+using Rasm.Editing;
 using Rasm.Editing.Properties;
+using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Typography;
@@ -16,6 +18,10 @@ namespace Rasm.Grasshopper.Components;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record PortSet {
+    private sealed record Argument(Name Name, string Caption, Type State, Seq<Name> Origins) {
+        internal string Id { get; } = new Key.Slot(Name.ToString()).Identifier;
+    }
+
     internal Func<Solving, LanguageExt.Unit> Solve { get; }
 
     public Seq<Port> Inputs { get; private init; }
@@ -34,6 +40,9 @@ public sealed record PortSet {
     private Seq<Error> Conflicts { get; init; }
     internal HashMap<Name, Seq<Seq<(Name Chooser, int Index)>>> CaseInputs { get; private init; }
     internal LanguageExt.HashSet<Name> CaseChoosers { get; private init; }
+    internal Seq<WidgetSeat> Widgets { get; private init; }
+    private Seq<Argument> Arguments { get; init; }
+    private Seq<ViewportWidget> Handles { get; init; }
     private HashMap<(Side Side, Name Key), Port> Bindings { get; init; }
 
     private PortSet(Seq<Port> inputs, Seq<Port> outputs, Func<Solving, LanguageExt.Unit> solve)
@@ -87,6 +96,8 @@ public sealed record PortSet {
             }).Configured(Signature),
         };
 
+    internal PortSet Handled(Seq<ViewportWidget> widgets) => widgets.IsEmpty ? this : (this with { Handles = widgets }).Configured(Signature);
+
     private static Func<Port, bool> Matching(LambdaExpression member, Expression? body = null, Seq<string> path = default)
         => (body ?? member.Body) switch {
             MemberExpression { Expression: { } owner, Member.Name: var name } => Matching(member, owner, name.Cons(path)),
@@ -113,14 +124,22 @@ public sealed record PortSet {
         public override object VisitFunction<TFunction, TArgumentState, TResult>(IFunctionTypeShape<TFunction, TArgumentState, TResult> functionShape, object? state = null) {
             ParameterInfo[] declared = function.Method.GetParameters();
             IReadOnlyList<IParameterShape> parameters = functionShape.Parameters;
-            Seq<Inlet> inlets = toSeq(parameters).Map(parameter => Inlet.Of(parameter.ParameterType.Type,
-                Slot.Parameter(parameter, declared.ElementAtOrDefault(^(parameters.Count - parameter.Position))), expansion.Exists(static side => side is Side.Input))).Strict();
+            Seq<(Slot Slot, Inlet Input)> slots = toSeq(parameters).Map(parameter =>
+                Slot.Parameter(parameter, declared.ElementAtOrDefault(^(parameters.Count - parameter.Position))) switch {
+                    var slot => (slot, Inlet.Of(parameter.ParameterType.Type, slot, expansion.Exists(static side => side is Side.Input))),
+                }).Strict();
+            Seq<Inlet> inlets = slots.Map(static row => row.Input).Strict();
+            Seq<Argument> signature = slots.Zip(toSeq(parameters), static (row, parameter) => row.Input.Iteration.IfNone(parameter.ParameterType.Type) switch {
+                var state => new Argument(row.Slot.Named(state), row.Slot.Category(state), state, row.Input.Ports.Map(static port => port.Origin).Strict()),
+            }).Strict();
             Outlet outlet = Outlet.Of(function, functionShape, inlets.Choose(static inlet => inlet.Iteration).Head, expansion.Exists(static side => side is Side.Output));
             Func<TArgumentState> start = functionShape.GetArgumentStateConstructor();
             MethodInvoker<TFunction, TArgumentState, TResult> invoke = functionShape.GetFunctionInvoker();
-            Seq<(Inlet Input, Setter<TArgumentState, object?> Set)> bindings = inlets.Zip(toSeq(parameters), (input, parameter) =>
-                (input, Conversions.Cast<Setter<TArgumentState, object?>>(parameter.Accept(this), parameter.Name).ThrowIfFail())).Strict();
+            Seq<(Func<Solving, Fin<object?>> Read, Setter<TArgumentState, object?> Set)> bindings = toSeq(parameters).Map((parameter, index) => (
+                Passed(signature[index].Id, inlets[index].Read),
+                Conversions.Cast<Setter<TArgumentState, object?>>(parameter.Accept(this), parameter.Name).ThrowIfFail())).Strict();
             return new PortSet(inlets.Bind(static inlet => inlet.Ports).Strict(), outlet.Ports, SolveAt) {
+                Arguments = signature,
                 Issues = (inlets.Bind(static inlet => inlet.Errors) + outlet.Errors).Strict(),
                 Pins = inlets.Bind(static inlet => inlet.Pins).Strict(),
                 IsWhole = inlets.Exists(static inlet => inlet.Iteration.IsSome),
@@ -132,7 +151,7 @@ public sealed record PortSet {
             };
 
             LanguageExt.Unit SolveAt(Solving at)
-                => Try.lift(() => bindings.Traverse(row => row.Input.Read(at).Map(value => (row.Set, Value: value))).As()).Run().Match(
+                => Try.lift(() => bindings.Traverse(row => row.Read(at).Map(value => (row.Set, Value: value))).As()).Run().Match(
                     Succ: values => at.Solved(() => {
                         TArgumentState arguments = start();
                         try {
@@ -149,6 +168,9 @@ public sealed record PortSet {
                     Fail: error => at.Rejected(error, MessageLevel.Warning));
         }
 
+        private static Func<Solving, Fin<object?>> Passed(string argument, Func<Solving, Fin<object?>> read)
+            => at => read(at).Bind(value => at.Widgets.Find(argument).Match(Some: widget => widget.ReadArgument(at, value), None: () => Fin.Succ(value)));
+
         public override object VisitParameter<TArgumentState, TParameterType>(IParameterShape<TArgumentState, TParameterType> parameterShape, object? state = null) {
             Setter<TArgumentState, TParameterType> set = parameterShape.GetSetter();
             return new Setter<TArgumentState, object?>((ref arguments, value) => set(ref arguments, (TParameterType)value!));
@@ -162,34 +184,50 @@ public sealed record PortSet {
         Seq<Port> inputs = Inputs.Zip(signature.Inputs, (port, original) => port with {
             Cases = original.Cases.Map(branch => branch.Map(row => (keys.Find(row.Chooser).IfNone(row.Chooser), row.Index)).Strict()).Strict(),
         }).Strict();
-        Seq<Port> parameters = Linked(inputs);
+        Seq<WidgetSeat> widgets = Seated(inputs);
+        Seq<Port> parameters = Linked(inputs, widgets);
         Seq<Port> conditional = inputs.Filter(static port => port.CaseVisibility && port.Placement is Placement.Optional).Strict();
         return this with {
             Signature = signature,
             Inputs = inputs,
             Parameters = parameters,
+            Widgets = widgets,
             Variable = parameters.Exists(static port => port.Placement is Placement.Repeated),
             CaseInputs = toHashMap(conditional.Map(static port => (port.Key, port.Cases)).DistinctBy(static row => row.Key)),
             CaseChoosers = toHashSet(conditional.Bind(static port => port.Cases.Bind(static branch => branch.Map(static row => row.Chooser)))),
             Pins = (signature.Pins + (inputs + Outputs).Bind(static port => port.Pins)).Distinct().Strict(),
             Bindings = toHashMap((inputs.Map<((Side, Name), Port)>(static port => ((Side.Input, port.Origin), port))
                 + Outputs.Map<((Side, Name), Port)>(static port => ((Side.Output, port.Origin), port))).DistinctBy(static row => row.Item1)),
-            Conflicts = (Invalid(parameters, inputs, signature.Inputs, Side.Input) + Invalid(Outputs, Outputs, signature.Outputs, Side.Output)).Strict(),
+            Conflicts = (Invalid(parameters, inputs, signature.Inputs, Side.Input) + Invalid(Outputs, Outputs, signature.Outputs, Side.Output) + Unseated).Strict(),
         };
     }
 
-    private static Seq<Port> Linked(Seq<Port> inputs) {
-        ILookup<Name, Port> linked = inputs.SelectMany(static port => port.Placement is Placement.Viewport { Widget: var widget }
-            ? widget.Ports(port).Select(link => (Owner: port.Key, Link: link)) : []).ToLookup(static row => row.Owner, static row => row.Link);
+    private Seq<WidgetSeat> Seated(Seq<Port> inputs) {
+        static Seq<(Key At, Port Port)> Reached(Port port)
+            => port.MemberPaths.IsEmpty ? Seq((WidgetSeat.Whole, port))
+                : port.MemberPaths.Map(path => (Property.Keyed(path.Map(static Key (step) => new Key.Named(step.Member)).Strict()), port));
+
+        return (inputs.Choose(static port => port.Placement is Placement.Viewport { Widget: var widget } ? Some<WidgetSeat>(new WidgetSeat.Input(port, widget)) : None)
+            + Arguments.Bind(argument => Handles.Filter(widget => widget.State == argument.State).Map<WidgetSeat>(widget => new WidgetSeat.Argument(
+                argument.Id, argument.Name, argument.Caption, widget,
+                inputs.Filter(port => argument.Origins.Exists(origin => origin == port.Origin)).Bind(Reached).Strict())))).Strict();
+    }
+
+    private Seq<Error> Unseated
+        => Handles.Filter(widget => !Arguments.Exists(argument => argument.State == widget.State))
+                .Map<Error>(static widget => Fault.Of(RhinoReason.Missing, (nameof(ComponentDefinition.Widgets), widget.State)))
+            + toSeq(Handles.GroupBy(static widget => widget.State)).Filter(static group => group.Skip(1).Any())
+                .Map<Error>(static group => Fault.Of(RhinoReason.Repeated, (nameof(ComponentDefinition.Widgets), group.Key)));
+
+    private static Seq<Port> Linked(Seq<Port> inputs, Seq<WidgetSeat> widgets) {
+        ILookup<Name, Port> linked = widgets.Bind(static seat => seat.Last.ToSeq().Bind(last => seat.Widget.Added(seat).Map(link => (Owner: last, Link: link))))
+            .ToLookup(static row => row.Owner, static row => row.Link);
         FrozenSet<Name> aliases = linked.SelectMany(static links => links.SelectMany(static link => link.Formerly))
             .CountBy(static name => name).Where(static count => count.Value is 1).Select(static count => count.Key)
             .Except(inputs.SelectMany(static input => input.Formerly.Prepend(input.Key)))
             .Except(linked.SelectMany(static links => links.Select(static link => link.Key))).ToFrozenSet();
-        return inputs.Bind(port => port.Placement switch {
-            Placement.Panel or Placement.Pinned => Seq<Port>(),
-            Placement.Viewport => Seq(port) + toSeq(linked[port.Key].Select(link => link with { Formerly = link.Formerly.Filter(aliases.Contains).Strict() })),
-            Placement.Wired or Placement.Optional or Placement.Repeated => Seq(port),
-        }).Strict();
+        return inputs.Bind(port => (port.Placement is Placement.Panel or Placement.Pinned ? [] : Seq(port))
+            + toSeq(linked[port.Key].Select(link => link with { Formerly = link.Formerly.Filter(aliases.Contains).Strict() }))).Strict();
     }
 
     private static Seq<Error> Invalid(Seq<Port> parameters, Seq<Port> ports, Seq<Port> declared, Side side)

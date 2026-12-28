@@ -35,7 +35,7 @@ public class MorphBenchmarks {
                     Point3d center = new(Length * (index + 0.5d) / Points, 0d, 0d);
                     return (index % 16 is 0 ? center : center + offset, next);
                 }).Items);
-                _flow = new Morph.Along(new Rail(path.Guide), new Rail(path.Rail), new Spacing.Count(Stations)).Points(ModelGrid.Model, points);
+                _flow = new Morph.Along(path.Guide, path.Rail, new Spacing.Count(Stations)).Points(ModelGrid.Model, points);
                 ulong expected = Digest(RhinoBenchHost.Run(_flow, cancellation), path.Rail, points);
                 _verify = _flow.Bind(moved => IO.lift(() => DigestValidator.RequireEqual(nameof(Along), expected, Digest(moved, path.Rail, points))));
             }, Cancellation).Scope;

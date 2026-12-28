@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Numerics;
+using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
@@ -19,7 +20,7 @@ public sealed record ColorPoint(UnitPoint Position, Unicolour Color) {
 }
 
 public sealed record ColorField(Seq<ColorPoint> Points,
-    [property: Description("Strength of the Gaussian falloff per squared short side")] float Falloff = 5f,
+    [property: Description("Strength of the Gaussian falloff per squared short side")][property: Usual(0d, 20d)] float Falloff = 5f,
     [property: Description("Dither amplitude in 8-bit code steps")] float Grain = 0.8f,
     int Seed = 0) : IEffect<ColorField> {
     public static ColorField Default { get; } = new([

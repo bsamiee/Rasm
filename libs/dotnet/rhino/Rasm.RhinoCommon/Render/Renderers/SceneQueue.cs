@@ -68,13 +68,9 @@ public sealed class SceneQueue : ChangeQueue {
            }
            from changed in source switch {
                QueueSource.Document { Value: var doc } when policy.NotifyChanges =>
-                   ContentEvent.Family.Of<ContentEvent.Changed>().In(doc)
-                       .Choose(static change => Optional(change.Content as RenderEnvironment ?? change.Content.TopLevelParent as RenderEnvironment))
-                       .Within(queue.Rehashed)
-                   >> (ContentEvent.Family.Of<ContentEvent.Changed>().In(doc)
-                    .Choose(static change => Conversions.Present(change.Content is RenderEnvironment || change.Content.TopLevelParent is RenderEnvironment, unit))
-                    + ContentEvent.Family.Of<ContentEvent.EnvironmentChosen>().In(doc).Signal())
-                   .PerTurn().Within(_ => queue.Drain(environments: true)),
+                   (Contents.Changes.In(doc).Choose(static change => Conversions.Present(change.Kind is RenderContentKind.Environment, unit))
+                       + ContentEvent.Family.Of<ContentEvent.EnvironmentChosen>().In(doc).Signal())
+                   .PerTurn().Within(_ => queue.Rehashed(doc) >> queue.Drain(environments: true)),
                QueueSource.Document or QueueSource.Preview => unitIO,
            }
            select queue;
@@ -98,9 +94,9 @@ public sealed class SceneQueue : ChangeQueue {
            from woken in Signal
            select unit;
 
-    private IO<Unit> Rehashed(RenderEnvironment changed)
+    private IO<Unit> Rehashed(RhinoDoc doc)
         => _environments.SwapIO(held => held.Map(rows => rows.Map(row => row.Map(environment =>
-            environment.Id == changed.Id ? environment with { RenderHash = changed.RenderHash } : environment)))).Map(unit);
+            Optional(doc.RenderEnvironments.Find(environment.Id)).Map(live => environment with { RenderHash = live.RenderHash }).IfNone(environment))))).Map(unit);
 
     private Option<SceneEnvironment> Environment(Guid id)
         => Conversions.Present(id).Bind(instance => Optional(EnvironmentFromOriginalInstanceId(instance)).Map(content => {

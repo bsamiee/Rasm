@@ -29,6 +29,7 @@
         <_BindingTool Include="ClangSharpPInvokeGenerator;ClangSharpPInvokeGenerator.exe;clang++;clang++.exe" />
         <_BindingOption Include="--language=$(_BindingLanguage);--std=$(_BindingStandard);--additional=-Werror;--additional=-ffreestanding;--additional=--target=arm64-apple-macos" />
         <_BindingOption Include="--config=types=unix;--generate=generated-code=type;--generate=enum-member-type-name=false;--generate=funcs-with-body=false;--generate=file-scoped-namespaces;--with-constant-folded-value=%2a;--log=exclusions" />
+        <_BindingOption Include="--additional=-Denum_extensibility(...)=;--additional=-Dswift_attr(...)=;--additional=-Dswift_name(...)=" />
     </ItemGroup>
 
     <ItemGroup Label="Remappings" Condition="'@(BindingHeader)' != ''">
@@ -79,6 +80,7 @@
         <_BindingFunction Include="MaxNumber" Declaration="fmaxf" />
         <_BindingFunction Include="MinNumber" Declaration="fminf" />
         <_BindingFunction Include="Pow" Declaration="powf" />
+        <_BindingFunction Include="Round" Declaration="rintf" />
         <_BindingFunction Include="Round" Declaration="roundevenf" />
         <_BindingFunction Include="ScaleB" Declaration="ldexpf" />
         <_BindingFunction Include="Sin" Declaration="sinf" />
@@ -95,11 +97,8 @@
         <Using Include="System;System.IO;System.Threading" />
     </ItemGroup>
 
-    <ItemGroup Label="Interface Digest" Condition="'@(BindingHeader)' != '' or '@(MetalSource)' != ''">
-        <_InterfaceDigestScript Include="$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '..', 'cmake', 'digest.cmake'))" />
-    </ItemGroup>
-
     <ItemGroup Label="Interface Headers" Condition="'@(BindingHeader->HasMetadata('LibraryPath'))' != ''">
+        <_InterfaceDigestScript Include="$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '..', 'cmake', 'digest.cmake'))" />
         <_InterfaceHeader Include="@(InterfaceHeader)" />
         <_InterfaceHeader Include="@(BindingHeader->HasMetadata('LibraryPath'))" Condition="'@(InterfaceHeader)' == ''" />
     </ItemGroup>
@@ -107,6 +106,7 @@
     <ItemGroup Label="Generated Sources" Condition="'@(BindingHeader)' != '' and '$(_BindingOutputDir)' != ''">
         <NxOutput Include="@(BindingHeader->'$(_BindingOutputDir)%(MethodClassName).g.cs');@(BindingHeader->'$(_BindingOutputDir)%(MethodClassName).Widths.g.cs')" /> <!-- Design-time compiles read the sources a build generated -->
         <NxOutput Include="@(BindingHeader->HasMetadata('LibraryPath')->'$(_BindingOutputDir)%(MethodClassName).InterfaceDigest.g.cs')" />
+        <NxOutput Include="@(BindingHeader->WithMetadataValue('Layout', 'true')->'$(IntermediateOutputPath)layout.digest'->Distinct())" /> <!-- Shader projects read the digest of each reference -->
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
@@ -171,7 +171,8 @@
             <_BindingUsing Include="%(_BindingSet.Using)" MethodClassName="%(_BindingSet.Identity)" />
             <_BindingArgument Include="@(_BindingUsing->'--with-using=*=%(Identity)')" KeepMetadata="MethodClassName" KeepDuplicates="false" />
             <_BindingPreset Include="$([MSBuild]::Unescape($([System.Text.RegularExpressions.Regex]::Replace($([System.IO.File]::ReadAllText('%(BindingHeader.FullPath)')), '(?ms)(?:(?!^PRESET\s).)*(?:^PRESET\s+\w+\s+(\w+))?', '$1;'))))" MethodClassName="%(BindingHeader.MethodClassName)" Condition="'%(BindingHeader.Presets)' == 'false'" />
-            <_BindingArgument Include="@(_BindingPreset->'--exclude=%(Identity)')" KeepMetadata="MethodClassName" KeepDuplicates="false" />
+            <_BindingPlan Include="$([MSBuild]::Unescape($([System.Text.RegularExpressions.Regex]::Replace($([System.IO.File]::ReadAllText('%(BindingHeader.FullPath)')), '(?s)(?:(?!\b\w+_plan\().)*(?:\b(\w+_plan)\()?', '$1;'))))" MethodClassName="%(BindingHeader.MethodClassName)" Plans="%(BindingHeader.Plans)" Condition="'%(BindingHeader.Plans)' != ''" />
+            <_BindingArgument Include="@(_BindingPreset->'--exclude=%(Identity)');@(_BindingPlan->'--%(Plans)=%(Identity)')" KeepMetadata="MethodClassName" KeepDuplicates="false" />
             <_BindingInputs Include="@(_BindingSet->'$(_BindingOutputDir)%(Identity).inputs')" KeepMetadata="MethodClassName" />
             <_BuiltDigestFile Include="@(NativeAsset->WithMetadataValue('Filename', '$(_BoundLibrary)')->WithMetadataValue('Preset', '')->'%(FullPath).digest'->Exists())" />
         </ItemGroup>
@@ -203,6 +204,8 @@
         <PropertyGroup>
             <_BindingClass>%(BindingHeader.MethodClassName)</_BindingClass>
             <_BindingNamespace>@(_BindingSet->WithMetadataValue('MethodClassName', '$(_BindingClass)')->'%(Namespace)')</_BindingNamespace>
+            <_BindingDescription>NativeAnnotation</_BindingDescription>
+            <_BindingDescription Condition="'@(_BindingSet->WithMetadataValue('MethodClassName', '$(_BindingClass)')->'%(Access)')' == 'Public'">System.ComponentModel.Description</_BindingDescription>
             <_BindingFile>$(_BindingOutputDir)$(_BindingClass)</_BindingFile>
             <_BindingScratchDir>$(_BindingFile)/</_BindingScratchDir>
         </PropertyGroup>
@@ -211,7 +214,7 @@
             <Output TaskParameter="Lines" PropertyName="_BindingResources" />
         </ReadLinesFromFile>
         <Exec Command="ClangSharpPInvokeGenerator @$(_BindingClass).inputs --resource-directory=&quot;$(_BindingResources)&quot;" WorkingDirectory="$(_BindingOutputDir)" StandardOutputImportance="low" CustomErrorRegularExpression="^\s*(Error|Warning)\b|: (fatal )?error: |^\s*Info: Excluded .* by (config option|conflicting definition)$|^\s+at ClangSharp\." />
-        <Exec Command="sed -E -f &quot;$(MSBuildThisFileDirectory)ClangSharp.Rewrites.sed&quot; source &gt; rows &amp;&amp; mv rows source" WorkingDirectory="$(_BindingScratchDir)" />
+        <Exec Command="sed -E -e &quot;s/NativeAnnotation\(/$(_BindingDescription)(/g&quot; -f &quot;$(MSBuildThisFileDirectory)ClangSharp.Rewrites.sed&quot; source &gt; rows &amp;&amp; sed -E -e &quot;/^\[GeneratedCode/{&quot; -e N -e N -e N -e &quot;s/^.*\n((public|internal) partial struct [A-Za-z0-9_]+\n\{\n\})$/\1/&quot; -e } rows &gt; source &amp;&amp; rm rows" WorkingDirectory="$(_BindingScratchDir)" />
         <ReadLinesFromFile File="$(_BindingScratchDir)headers">
             <Output TaskParameter="Lines" ItemName="_BindingDeclarationFile" />
         </ReadLinesFromFile>
@@ -300,32 +303,56 @@
 
     <!-- [LAYOUT] -->
 
-    <Target Name="GetLayoutHeaders" Returns="@(_LayoutHeader)">
-        <ItemGroup>
-            <_LayoutHeader Include="@(BindingHeader->WithMetadataValue('Layout', 'true')->'%(FullPath)')" KeepMetadata="Layout" KeepDuplicates="false" StatedBy="$(AssemblyName)" />
-        </ItemGroup>
-    </Target>
+    <UsingTask TaskName="DigestHeaders" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+        <ParameterGroup>
+            <Lists ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+            <Root Required="true" />
+            <Digest Output="true" />
+        </ParameterGroup>
+        <Task>
+            <Using Namespace="System.Security.Cryptography" />
+            <Code Type="Fragment" Language="cs"><![CDATA[
+                using var hash = SHA256.Create();
+                string Hashed(byte[] bytes) => BitConverter.ToString(hash.ComputeHash(bytes)).Replace("-", string.Empty).ToLowerInvariant();
+                var rows = Lists
+                    .SelectMany(list => File.ReadLines(list.GetMetadata("FullPath")))
+                    .Select(header => Path.GetFullPath(header).Replace('\\', '/'))
+                    .Where(header => header.StartsWith(Root, StringComparison.Ordinal))
+                    .Distinct()
+                    .Select(header => $"{header.Substring(Root.Length)} {Hashed(File.ReadAllBytes(header))}")
+                    .OrderBy(row => row, StringComparer.Ordinal);
+                Digest = Hashed(Encoding.UTF8.GetBytes(string.Join("\n", rows))).Substring(0, 16);
+            ]]></Code>
+        </Task>
+    </UsingTask>
 
-    <Target Name="ListLayoutInputs" DependsOnTargets="GetLayoutHeaders">
+    <Target Name="DigestLayout" DependsOnTargets="GenerateBindings" Condition="'@(BindingHeader->WithMetadataValue(`Layout`, `true`))' != '' and '$(DesignTimeBuild)' != 'true'"
+            Inputs="@(BindingHeader->WithMetadataValue('Layout', 'true')->'$(_BindingOutputDir)%(MethodClassName).headers'->Distinct());$(MSBuildAllProjects)" Outputs="$(IntermediateOutputPath)layout.digest">
         <PropertyGroup>
             <_LayoutRoot>@(BindingHeader->WithMetadataValue('Layout', 'true')->'%(IncludeDirectory)'->Distinct())</_LayoutRoot>
         </PropertyGroup>
-        <WriteLinesToFile File="$(IntermediateOutputPath)layout.inputs" Lines="$(_LayoutRoot);$(MACOSX_DEPLOYMENT_TARGET);@(_LayoutHeader)" Overwrite="true" WriteOnlyWhenDifferent="true" />
-        <ReadLinesFromFile File="$(IntermediateOutputPath)layout.headers">
-            <Output TaskParameter="Lines" ItemName="_LayoutInput" />
-        </ReadLinesFromFile>
+        <DigestHeaders Lists="@(BindingHeader->WithMetadataValue('Layout', 'true')->'$(_BindingOutputDir)%(MethodClassName).headers'->Distinct())" Root="$([MSBuild]::NormalizeDirectory('$(_LayoutRoot)').Replace('\', '/'))">
+            <Output TaskParameter="Digest" PropertyName="_LayoutDigest" />
+        </DigestHeaders>
+        <WriteLinesToFile File="$(IntermediateOutputPath)layout.digest" Lines="$(_LayoutDigest)" Overwrite="true" />
         <ItemGroup>
-            <FileWrites Include="$(IntermediateOutputPath)layout.inputs" />
+            <FileWrites Include="$(IntermediateOutputPath)layout.digest" />
         </ItemGroup>
     </Target>
 
-    <Target Name="StampLayout" BeforeTargets="BeforeCompile;CoreCompile" DependsOnTargets="ListLayoutInputs" Condition="'@(BindingHeader->WithMetadataValue(`Layout`, `true`))' != '' and '$(DesignTimeBuild)' != 'true'"
-            Inputs="@(_LayoutHeader);@(_LayoutInput);@(_InterfaceDigestScript);$(MSBuildThisFileFullPath);$(IntermediateOutputPath)layout.inputs;$(IntermediateOutputPath)layout.g.cs" Outputs="$(IntermediateOutputPath)layout.headers">
-        <Exec Command="cmake &quot;-Dinterface_headers:STRING=@(_LayoutHeader)&quot; &quot;-Dinterface_root:PATH=$(_LayoutRoot)&quot; &quot;-Dinterface_output:STRING=layout.g.cs;layout.headers&quot; &quot;-Dinterface_content:STRING=[assembly: System.Reflection.AssemblyMetadata(\&quot;layout\&quot;, \&quot;@digest@\&quot;)];@header_lines@&quot; -P &quot;@(_InterfaceDigestScript)&quot;" WorkingDirectory="$(IntermediateOutputPath)" StandardOutputImportance="low" />
-        <Touch Files="$(IntermediateOutputPath)layout.headers" />
+    <Target Name="GetLayoutDigest" Returns="@(LayoutDigest)" Condition="'@(BindingHeader->WithMetadataValue(`Layout`, `true`))' != ''">
+        <ReadLinesFromFile File="$(IntermediateOutputPath)layout.digest">
+            <Output TaskParameter="Lines" PropertyName="_LayoutDigest" />
+        </ReadLinesFromFile>
+        <Error Condition="'$(_LayoutDigest)' == ''" Text="$(MSBuildProjectName) shares C records with shaders, and its build writes their digest to $([MSBuild]::NormalizePath('$(IntermediateOutputPath)', 'layout.digest')). Build $(MSBuildProjectName) before a project that compiles those shaders" />
         <ItemGroup>
-            <Compile Include="$(IntermediateOutputPath)layout.g.cs" />
-            <FileWrites Include="$(IntermediateOutputPath)layout.g.cs;$(IntermediateOutputPath)layout.headers" />
+            <LayoutDigest Include="$(AssemblyName)" Digest="$(_LayoutDigest)" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="StampLayout" BeforeTargets="GetAssemblyAttributes" DependsOnTargets="DigestLayout;GetLayoutDigest" Condition="'@(BindingHeader->WithMetadataValue(`Layout`, `true`))' != '' and '$(DesignTimeBuild)' != 'true'">
+        <ItemGroup>
+            <AssemblyMetadata Include="layout" Value="$(_LayoutDigest)" />
         </ItemGroup>
     </Target>
 

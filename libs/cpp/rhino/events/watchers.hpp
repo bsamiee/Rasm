@@ -8,7 +8,6 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
-#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -20,27 +19,25 @@
 #include <variant>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/overloaded.hpp"
 #include "events.h"
 #include "rhino/arguments.hpp"
+#include "rhino/buffers.h"
 #include "rhino/callbacks.hpp"
 #include "rhino/events.h"
 #include "rhino/identities.hpp"
 #include "rhino/registrations.hpp"
 #include "rhino/slot_map.hpp"
-#include "rhino/threads.hpp"
 
 namespace rhino::events {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr auto bit_for(rhino_event_kind kind) noexcept -> std::uint64_t {
-    return std::to_underlying(kind) < std::numeric_limits<std::uint64_t>::digits ? std::uint64_t{1U} << std::to_underlying(kind) : 0U;
-}
+constexpr auto kinds_between(rhino_event_flags first, rhino_event_flags last) noexcept -> std::uint64_t { return last | (last - first); }
 
-constexpr auto bits_between(rhino_event_kind first, rhino_event_kind last) noexcept -> std::uint64_t { return bit_for(last) | (bit_for(last) - bit_for(first)); }
-
-inline constexpr auto rendering_kinds = bits_between(rhino_event_kind_lazy_timer, rhino_event_kind_texture_mapping_table_changed) | bit_for(rhino_event_kind_render_window_cloned);
-inline constexpr auto render_window_kinds = bits_between(rhino_event_kind_render_window_channel, rhino_event_kind_render_window_post_effect_on_off);
+inline constexpr auto rendering_kinds = kinds_between(rhino_event_flags_lazy_timer, rhino_event_flags_texture_mapping_table_changed) | rhino_event_flags_render_window_cloned;
+inline constexpr auto render_window_kinds = kinds_between(rhino_event_flags_render_window_channel, rhino_event_flags_render_window_post_effect_on_off);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -61,31 +58,48 @@ struct Document_origin {
     auto combined_with(Document_origin other) const noexcept -> Document_origin;
 };
 
-struct Event_objects {
-    std::vector<rhino_uuid> ids;
-    std::vector<std::uint32_t> serials{};
-    std::size_t split{};
-};
-
 struct Event_text {
-    std::vector<std::uint16_t> units;
-    std::size_t split;
+    std::vector<std::uint16_t> units{};
+    std::size_t split{};
 
     static auto from(const ON_wString& first, const ON_wString& second) -> std::optional<Event_text>;
+
+    auto first() const noexcept -> rhino_text { return {.units = units.data(), .count = split}; }
+
+    auto second() const noexcept -> rhino_text { return {.units = std::span{units}.subspan(split).data(), .count = units.size() - split}; }
+};
+
+struct Event_selection {
+    std::vector<rhino_object_revision> selected{};
+    std::vector<rhino_object_revision> deselected{};
+    std::int32_t cleared{};
+};
+
+struct Event_alias {
+    Event_text previous{};
+    rhino_alias_event alias{};
+};
+
+struct Event_content {
+    rhino_content_event content{};
+    Event_text text{};
+};
+
+struct Event_contents {
+    std::vector<rhino_uuid> contents{};
+    std::vector<rhino_uuid> editable{};
+    std::vector<rhino_uuid> excluded_engines{};
+    rhino_uuid editor{};
+    bool name_loaded{};
 };
 
 struct Event {
-    std::variant<Event_objects, Event_text> rows{};
-    rhino_uuid id{};
+    std::variant<std::monostate, rhino_object_event, Event_selection, Event_alias, rhino_document_event, Event_content, Event_contents, rhino_render_event, rhino_toolbar_event, rhino_uuid> data{};
     Document_origin document{};
-    std::optional<std::uint32_t> reported_document{};
-    std::uint32_t serial{};
-    std::uint32_t value{};
-    std::uint32_t previous{};
-    std::int32_t index{};
-    bool flag{};
 
-    auto encode(rhino_event_kind kind) const -> rhino_event;
+    auto concerns(std::uint32_t serial) const noexcept -> bool;
+
+    auto encode(rhino_event_flags kind) const -> rhino_event;
 };
 
 // --- [WATCHES]
@@ -109,7 +123,7 @@ public:
                 return source;
             };
             auto held = current.lock();
-            return held ? std::move(held) : remember(std::shared_ptr<Source>{new Source(id...), values::Release_on_main_thread<Source>{}});
+            return held ? std::move(held) : remember(std::shared_ptr<Source>{new Source(id...), Release{}});
         });
     }
 
@@ -119,19 +133,23 @@ protected:
         explicit Callback(const Watcher& owner) noexcept;
         ~Callback() noexcept;
 
-        auto owner(this const Callback& self [[clang::lifetimebound]]) noexcept -> std::optional<const Watcher&> { return values::borrowed(self.owner_.get()); }
+        auto owner(this const Callback& self [[clang::lifetimebound]]) noexcept -> std::optional<const Watcher&> { return data::outcomes::borrowed(self.owner_.get()); }
 
     private:
         values::Protected_region region_;
-        const std::shared_ptr<const Watcher> owner_;
         const bool main_;
+        const std::shared_ptr<const Watcher> owner_;
     };
 
-    auto interested(rhino_event_kind kind) const noexcept -> bool { return (wanted_.load(std::memory_order_acquire) & bit_for(kind)) != 0U; }
+    auto interested(rhino_event_flags kind) const noexcept -> bool { return (wanted_.load(std::memory_order_acquire) & kind) != 0U; }
+
+    static auto closing(const CRhinoDoc& document) -> void;
 
     auto ensure_attached() -> std::expected<void, values::Rhino_error>;
 
-    auto attached() const noexcept -> bool { return attachment_ == Attachment::attached; }
+    auto attached() const noexcept -> bool { return attached_; }
+
+    auto keep() -> void { kept_ = shared_from_this(); }
 
     template <std::invocable Work>
     auto protect(Work work) const noexcept -> void {
@@ -140,12 +158,13 @@ protected:
     }
 
     template <std::invocable Make>
-    auto deliver(rhino_event_kind kind, Make make) noexcept -> void {
-        protect([&] {
+    auto deliver(rhino_event_flags kind, Make make) noexcept -> void {
+        const auto raise = [&] {
             auto listeners = receiving(kind);
             auto event = listeners ? std::optional<Event>{std::invoke(std::move(make))} : std::nullopt;
             std::ranges::for_each(event, [&](Event& held) { deliver_to(std::move(listeners), kind, std::move(held)); });
-        });
+        };
+        std::ranges::for_each(interested(kind) ? std::optional{raise} : std::nullopt, [this](const auto& wanted) { protect(wanted); });
     }
 
     auto vote(const CRhinoDoc& document, std::span<std::int32_t> layers, bool quiet) -> std::optional<int>;
@@ -156,13 +175,18 @@ private:
     struct Listeners;
     struct Notice;
     class Queue;
-    enum class Attachment : std::uint8_t { detached, attaching, attached };
+
+    struct Release {
+        static auto operator()(Watcher* _Nullable source) noexcept -> void;
+    };
 
     virtual auto attach() -> std::expected<void, values::Rhino_error> = 0;
 
+    virtual auto detach() noexcept -> void {}
+
     virtual auto unobserved(std::uint64_t) noexcept -> void {}
 
-    auto receiving(rhino_event_kind kind) const noexcept -> std::shared_ptr<const Listeners>;
+    auto receiving(rhino_event_flags kind) const noexcept -> std::shared_ptr<const Listeners>;
 
     auto listeners_with(std::optional<const Subscription&> added) const -> std::shared_ptr<const Listeners>;
 
@@ -170,12 +194,13 @@ private:
 
     auto drop_retired() noexcept -> void;
 
-    static auto deliver_to(std::shared_ptr<const Listeners> listeners, rhino_event_kind kind, Event event) -> void;
+    static auto deliver_to(std::shared_ptr<const Listeners> listeners, rhino_event_flags kind, Event event) -> void;
 
     static inline constinit const values::Unfair_lock publication{};
     std::atomic<std::uint64_t> wanted_{0U};
     std::shared_ptr<const Listeners> listeners_{};
-    Attachment attachment_{};
+    std::shared_ptr<const Watcher> kept_{};
+    bool attached_{};
 };
 
 template <typename Host>
@@ -185,23 +210,20 @@ public:
     explicit Sdk_watcher(const Arguments&... arguments)
         : Host(arguments...) {}
 
-    ~Sdk_watcher() override {
-        constexpr values::Overloaded unregister_sdk{[](CRhinoEventWatcher& sdk) static { sdk.UnRegister(); }, [](CRhinoEventWatcherEx& sdk) static { sdk.Unregister(); }};
-        const auto registered = attached() ? std::optional<Host&>{*this} : std::nullopt;
-        values::contain([&] { std::ranges::for_each(registered, unregister_sdk); });
-    }
-
 private:
     auto attach() -> std::expected<void, values::Rhino_error> final {
         this->Enable(false);
-        constexpr values::Overloaded register_sdk{
+        constexpr data::outcomes::Overloaded register_sdk{
             [](CRhinoEventWatcherEx& sdk) static { return values::require(sdk.Register(), values::Rhino_error::declined); },
             [](CRhinoEventWatcher& sdk) static -> std::expected<void, values::Rhino_error> {
                 sdk.Register();
                 return {};
             }
         };
-        return register_sdk(*this).transform([this] { this->Enable(true); });
+        return register_sdk(*this).transform([this] {
+            keep();
+            this->Enable(true);
+        });
     }
 };
 
@@ -242,13 +264,15 @@ private:
     values::Slot_map<std::shared_ptr<Continuous_main_loop>> loops_;
 };
 
-class Close_observer;
+struct Close_observer;
 
 struct Close_listener {
     std::shared_ptr<const Close_observer> observer{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto revision_of(const CRhinoObject& object) -> rhino_object_revision;
 
 auto watch_sources() noexcept -> std::span<const Watch_source>;
 

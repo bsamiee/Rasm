@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Drawing;
 using System.IO.Hashing;
 using System.Numerics;
@@ -167,6 +168,32 @@ public sealed record MaterialMaps {
         }
     }
 
+    [Description("Finished maps side by side on a larger raster, each at its corner. Where none lies a property takes the mean of the parts, as a far view averages it in, and an identity names nothing")]
+    public static Fin<MaterialMaps> Laid(PixelExtent extent, MapPlacement placement, Seq<(Point Corner, MaterialMaps Part)> parts) {
+        Seq<(Rectangle Window, MaterialMaps Part)> laid = parts.Map(static row => (new Rectangle(row.Corner, row.Part.Window.Size), row.Part)).Strict();
+        Rectangle whole = new(0, 0, extent.Width, extent.Height);
+        Seq<material_property> varying = laid.Bind(static row => toSeq(row.Part.Planes).Map(static plane => plane.Channel.Property)).Distinct().Strict();
+        Seq<material_property> missing = varying.Filter(property => laid.Exists(row => !row.Part.Holds(property))).Strict();
+        return from first in laid.Head.ToFin(Fault.Of(ImagingReason.NoSamples, nameof(parts)))
+               from within in Fault.Unless(laid.ForAll(row => whole.Contains(row.Window)), ImagingReason.Range, (extent, laid.Map(static row => row.Window)))
+               from apart in Fault.Unless(laid.Map(static (row, index) => (row.Window, Index: index)).ForAll(row => !laid.Skip(row.Index + 1).Exists(other => row.Window.IntersectsWith(other.Window))),
+                   ImagingReason.Repeated, laid.Map(static row => row.Window))
+               from known in Fault.Unless(missing.IsEmpty, ImagingReason.Missing, missing)
+               let shared = (varying + laid.Bind(static row => row.Part.Values.Properties)).Distinct().Filter(property => laid.ForAll(row => row.Part.Holds(property))).Strict()
+               select Assembled(extent, whole, laid.Tail.Fold(first.Part.Values, static (held, row) => held.Shared(row.Part.Values)), shared.Map(Merged).Strict(), placement);
+
+        PropertyPlane Merged(material_property property) {
+            LaneRange range = laid.Tail.Fold(laid[0].Part.Range(property), (held, row) => held.Joined(row.Part.Range(property)));
+            Vector4 between = property.Channel.Transform is material_transform.identity ? Vector4.Zero
+                : laid.Fold(Vector4.Zero, (sum, row) => sum + ((float)row.Window.Width * row.Window.Height * row.Part.Covering(property).Mean))
+                    / laid.Sum(static row => (float)row.Window.Width * row.Window.Height);
+            PropertyPlane merged = PropertyPlane.Of(property.Channel, extent, whole, range.IsConstant ? range : range.Joined(new LaneRange(between, between)));
+            merged.Fill(between);
+            _ = laid.Iter(row => row.Part.Covering(property).At(extent, row.Window.Location).CopyTo(merged, row.Window));
+            return merged;
+        }
+    }
+
     private PropertyPlane Covering(material_property property) => Plane(property).IfNone(() => PropertyPlane.Of(property.Channel, Extent, Window, Range(property)));
 
     // --- [STATEMENTS]
@@ -279,6 +306,8 @@ public sealed record MaterialMaps {
     public Fin<MaterialMaps> At(UnitsNet.Length width)
         => Placement switch {
             MapPlacement.Tile tile => tile.Width.Fold(this, (_, held) => Scaled((float)(width.Meters / held.Meters))) with { Placement = tile with { Width = Some(width) } },
+            MapPlacement.Unwrapped { Pitch: { IsSome: true } pitch } map => pitch.Fold(this, (_, held) => Scaled((float)(width.Meters / (held.Meters * Extent.Width))))
+                with { Placement = map with { Pitch = Some(width / Extent.Width) } },
             MapPlacement.Unwrapped or MapPlacement.Constant => Fault.Of(ImagingReason.Unsupported, Placement),
         };
 

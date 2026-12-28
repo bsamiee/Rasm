@@ -11,7 +11,7 @@ namespace Arches.Modeling;
 
 internal static class ArchObjects {
     public static CustomObjectDefinition<Arch> Definition { get; } = new(
-        DictionaryCodec.Json<Arch>(nameof(Arch), version: 2),
+        DictionaryCodec.Json<Arch>(nameof(Arch), version: 3),
         ArchGeometry.Run,
         static (arch, motion) => arch.Moved(motion)) {
         Shell = static geometry => geometry switch {

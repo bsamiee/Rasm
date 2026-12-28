@@ -30,7 +30,7 @@ public static class Manipulators {
         return new WidgetPart(new Primitive.Sector(plane, 0d, far, 0d, double.Tau) {
             Fill = new Gradient(plane.Origin, ScalarPoint.Polar(plane, far, 0d), GradientType.Radial, [
                 new GradientStop(near / far.Number().Max(RhinoMath.ZeroTolerance), WidgetStyleSheet.Falloff),
-                new GradientStop(1d, WidgetStyleSheet.Falloff.With(new ColorModifier.Adjust(ColorChannel.Alpha, 0d))),
+                new GradientStop(1d, WidgetStyleSheet.Falloff.With(new ColorModifier.Adjust { Alpha = 0d })),
             ]),
         }) { Role = WidgetRole.Falloff }
             + Monoid.combine(Seq(near, far).Map(bound => (Widget)Handles.Of(new Motion.Translate(bound, plane, Axes.X))));

@@ -9,6 +9,7 @@ using Grasshopper2.Display;
 using Grasshopper2.Doc;
 using Grasshopper2.Extensions;
 using Grasshopper2.Parameters;
+using Grasshopper2.Types.Assistant;
 using Grasshopper2.UI;
 using Grasshopper2.UI.InputPanel;
 using Grasshopper2.UI.Toolbar;
@@ -46,10 +47,9 @@ internal sealed class ComponentHost {
         (Owner, _definition, Ports) = (owner, definition, ports);
         _kept = definition.Keeps(ports) ? Some(new KeptIterations(owner)) : None;
         _selections = Atom(owner.Parameters is null ? HashMap<GrasshopperIO.Name, int>() : Selections);
-        _widgets = new(() => toHashMap(ports.Inputs
-            .Choose(static port => port.Placement is Placement.Viewport { Widget: var widget } ? Some((Port: port, Widget: widget)) : None)
-            .Map(row => (row.Port.Key.ToString(), row.Widget.Shown(owner, row.Port, _pose)))
-            + (ports.HasPreview ? Seq<(string, WidgetInstances)>((GrasshopperIO.Name.Empty.ToString(), new SolvedPreview(owner))) : [])));
+        _widgets = new(() => toHashMap(ports.Widgets.Map(seat => (seat.Id, seat.Widget.Shown(owner, seat, _pose)))
+            + (ports.HasPreview || ports.Outputs.Exists(static port => TypeAssistantServer.FindByType(port.Wire.Item) is IModelParts { Shades: true })
+                ? Seq<(string, WidgetInstances)>((GrasshopperIO.Name.Empty.ToString(), new SolvedPreview(owner))) : [])));
         _ = created && owner.Parameters is not null ? Initialized() : unit;
         _ = owner is ModularComponent { ModularInputs: not null } modular ? ParameterLayout.Remembered(modular) : unit;
         _ = owner.Parameters is null ? unit : definition.Attach(owner, () =>
@@ -240,6 +240,8 @@ internal sealed class ComponentHost {
     // --- [DISPLAY]
 
     internal bool Displays(bool native) => native || _definition.Display.IsSome || !Widgets.IsEmpty;
+
+    internal bool Shades => toSeq(Widgets.Values).Exists(static widget => widget is SolvedPreview);
 
     internal BoundingBox Bounds(BoundingBox shown)
         => toSeq(Widgets.Values).Fold(BoundingBox.Union(shown, Owner.DisplayCache?.Clipping ?? BoundingBox.Empty),

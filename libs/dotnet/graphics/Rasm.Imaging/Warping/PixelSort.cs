@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Effects;
@@ -15,11 +14,7 @@ namespace Rasm.Imaging.Warping;
 public sealed record PixelSort(
     [property: Description("Measure that bounds each run and orders its pixels")] SortMetric Key,
     [property: Description("Lowest metric a sorted run holds")] float Low,
-    [property: Description("Highest metric a sorted run holds")] float High) : IEffect<PixelSort>, IDomains<PixelSort> {
-    public static Seq<DomainRule<PixelSort>> Domains { get; } = [
-        DomainRule.Of(static (PixelSort state) => state.High, static _ => Scale.Free with { Usual = Some((0d, 1d)) }),
-    ];
-
+    [property: Description("Highest metric a sorted run holds")][property: Usual(0d, 1d)] float High) : IEffect<PixelSort> {
     public static PixelSort Default { get; } = new(SortMetric.Luma, 0f, 0.3f);
 
     [Description("Direction the lines run and their pixels ascend in, 0 to the right and a quarter turn down")]

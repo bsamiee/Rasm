@@ -12,11 +12,6 @@ namespace Darkroom.Lighting;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class SceneLightRows {
-    private static readonly Seq<(string Command, LightStyle Style)> s_commands = [
-        ("PointLight", LightStyle.WorldPoint), ("Spotlight", LightStyle.WorldSpot), ("RectangularLight", LightStyle.WorldRectangular),
-        ("LinearLight", LightStyle.WorldLinear), ("DirectionalLight", LightStyle.WorldDirectional),
-    ];
-
     private static readonly Field<Workspace, Option<Key>> s_focused = new(
         Property.Of(static (Workspace workspace) => workspace.View.SceneLight,
                 static (workspace, light) => workspace with { View = SceneLighting.Focusing(workspace.View, light) })
@@ -37,8 +32,7 @@ internal static class SceneLightRows {
             Identity = Some<Func<LightState, Key>>(static light => PanelInterface.KeyOf(light.Id)),
             Selected = s_focused,
             Added = Row.Run<Workspace>(Word("Add"), static workspace => SceneLighting.Editable(workspace).Map(_ => FinishingPanel.Interface.Ask(workspace.Document,
-                PanelLayout.Choices("SceneLight.Add", s_commands[0], s_commands, static kind => new Item<(string Command, LightStyle Style)>(Word(kind.Style.ToString()))),
-                kind => SceneLighting.Add(workspace, kind.Command)))),
+                PanelLayout.Choices("SceneLight.Add", LightAddition.All[0], LightAddition.All, static addition => addition.Face), addition => SceneLighting.Add(workspace, addition)))),
             Face = Face,
         },
         Note("Empty", static workspace => workspace.SceneLights.IsEmpty),

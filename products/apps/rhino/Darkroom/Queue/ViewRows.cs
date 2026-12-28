@@ -38,6 +38,8 @@ namespace Darkroom.Queue;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ViewRows {
+    private sealed record Formats(Seq<FrameRatio> Ratios, Option<UnitRect> Subject);
+
 
     // --- [ENTRIES]
 
@@ -89,6 +91,12 @@ internal static class ViewRows {
                             return Changed(workspace.Document, held.Id, Wording.Write(LocalText.Culture, "Undo.View.Size", ("view", held.Label), ("size", SizeOf(size))),
                                 current => current with { Size = size });
                         }))),
+                Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Formats"), held => Formatted(workspace, held)),
+                Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Subject"), held => Subjects(workspace, held).Bind(subjects =>
+                    Chosen(workspace, "Views.Subject", held.Subject, subjects, area => Subject(held, area), area => Changed(workspace.Document, held.Id,
+                        Wording.Write(LocalText.Culture, "Undo.View.Subject", ("view", held.Label)), current => current with { Subject = area })))) with {
+                    Shown = static held => held is { Size: RenderSize.Fixed, View: not RenderView.Snapshot },
+                },
                 Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Clay"), held => Asked(workspace, held, "Views.Clay", static item => item.Clay, new Clay())),
                 Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Quality"), held => RenderQuality.Of(workspace.Document)
                     .Bind(quality => Asked(workspace, held, "Views.Quality", static item => item.Quality, quality))),
@@ -118,12 +126,12 @@ internal static class ViewRows {
                                current => current with { Look = id }))),
                 Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Duplicate"), held =>
                     from added in Edited(workspace.Document, Wording.Write(LocalText.Culture, "Undo.View.Added", ("view", held.Label)), queue => queue.Duplicated(held.Id))
-                    from queue in RenderQueue.Read(workspace.Document)
+                    from queue in ViewList.Read(workspace.Document)
                     from selected in queue.Entries.At(queue.Entries.TakeWhile(entry => entry.Id != held.Id).Count + 1).Map(copy => Select(workspace, copy)).IfNone(unitIO)
                     select unit),
                 Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Remove"),
                     held => Edited(workspace.Document, Wording.Write(LocalText.Culture, "Undo.View.Removed", ("view", held.Label)), queue => queue.Removed(held.Id))),
-                Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.RenderAgain"), held => QueueRun.Act(workspace.Document, new RunAct.Now(held))),
+                Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.RenderAgain"), held => QueueRun.Act(workspace.Document, new RunAct.RenderView(held))),
             ],
         };
 
@@ -141,6 +149,36 @@ internal static class ViewRows {
                 .IfNone(() => SizeOf(value, camera(entry)))),
         }.Styled(control: ControlKind.Menu);
     }
+
+    // --- [FORMATS]
+
+    private static IO<Seq<Option<UnitRect>>> Subjects(Workspace workspace, QueuedRender entry)
+        => entry.View is RenderView.Snapshot ? IO.pure(Seq(Option<UnitRect>.None)) : workspace.View.Region.Filter(_ => workspace.View.Entry == Some(entry.Id))
+            .Traverse(area => entry.SourceArea(workspace.Document, area)).As()
+            .Map(marked => toSeq(Seq(marked, entry.Subject).Filter(static area => area.IsSome).Add(Some(UnitRect.Unit)).Add(None).Distinct()).Strict());
+
+    private static Item<Option<UnitRect>> Subject(QueuedRender entry, Option<UnitRect> area)
+        => new(Wording.Write(LocalText.Culture, area.IsNone ? "Views.SubjectNone" : area == Some(UnitRect.Unit) ? "Views.SubjectWhole"
+            : area == entry.Subject ? "Views.SubjectKept" : "Views.SubjectMarked"));
+
+    private static IO<Unit> Formatted(Workspace workspace, QueuedRender entry)
+        => from camera in entry.Camera(workspace.Document, 0)
+           from subjects in Subjects(workspace, entry)
+           let size = entry.Size is RenderSize.Fixed stated ? stated : new RenderSize.Fixed(camera.Pixels)
+           from asked in FinishingPanel.Interface.Ask(workspace.Document,
+               new Question<Formats>(Wording.Write(LocalText.Culture, "Views.Formats"), new Formats([], subjects[0]), new Group<Formats>([
+                   .. FrameRatio.Formats.Map<Row<Formats>>(static ratio => Row.Of<Formats, bool>(ratio.Title(LocalText.Culture), held => Some(held.Ratios.Exists(kept => kept == ratio)),
+                       (held, taken) => held with { Ratios = taken ? held.Ratios.Add(ratio) : held.Ratios.Filter(kept => kept != ratio).Strict() })),
+                   PanelLayout.ChoiceField<Formats, Option<UnitRect>>("Views.Subject", static held => held.Subject, static (held, area) => held with { Subject = area }, subjects,
+                       area => Subject(entry, area)),
+               ])) { Accept = Some(Wording.Write(LocalText.Culture, "Views.Apply")) },
+               formats => when(!formats.Ratios.IsEmpty, Edited(workspace.Document, Wording.Write(LocalText.Culture, "Undo.View.Formats", ("view", entry.Label)),
+                   views => views.Inserted(entry.Id, formats.Ratios.Map(ratio => entry with {
+                       Name = Some(Wording.Write(LocalText.Culture, "Views.FormatOf", ("view", entry.Label), ("format", ratio.Title(LocalText.Culture)))),
+                       Size = size with { Pixels = FrameRatio.Within(int.Max(size.Pixels.Width, size.Pixels.Height), ratio.AspectAt(size.Pixels)) },
+                       Subject = formats.Subject,
+                   }).Strict()))).As())
+           select asked;
 
     private static Field<Size, int> Dimension(string name, Func<Size, int> read, Func<Size, int, Size> write)
         => new(new Property<Size, int>(new Key.Named(name), name, size => Some(read(size))) {
@@ -195,14 +233,14 @@ internal static class ViewRows {
         => Edited(doc, commit, queue => queue.Entries.Find(entry => entry.Id == id)
             .ToFin(Fault.Of(FinishingReason.Missing, id)).Bind(change).Map(queue.Replaced));
 
-    internal static IO<Unit> Edited(RhinoDoc doc, string commit, Func<RenderQueue, Fin<RenderQueue>> change) => RenderQueue.Of(doc).Write(new Commit<RenderQueue>(commit, change));
+    internal static IO<Unit> Edited(RhinoDoc doc, string commit, Func<ViewList, Fin<ViewList>> change) => ViewList.Of(doc).Write(new Commit<ViewList>(commit, change));
 
     internal static CollectionView<QueuedRender> Listed(Form<Workspace> form, Items<Workspace, QueuedRender> rows,
         Func<QueuedRender, Item<QueuedRender>> face, Arrangement.List layout, Option<Guid> selected, Func<QueuedRender, IO<Unit>> select, Option<Func<QueuedRender, IO<Unit>>> open = default) {
         Bound<Seq<QueuedRender>> values = rows.Member.In(form.State);
         return new CollectionView<QueuedRender>(values, face, static entry => PanelInterface.KeyOf(entry.Id)) {
             Arrangement = layout,
-            Find = form.Filter, Pictures = form.Pictures, Hover = form.State.Hovered,
+            Find = form.Filter, Hover = form.State.Hovered,
             Ordered = rows.Ordered, Removable = rows.Removable,
             Activated = open || Some(select),
             Renamed = from workspace in form.State.Targets.Head
@@ -243,7 +281,7 @@ internal static class ViewRows {
         (Wording.Write(LocalText.Culture, "Camera.AddMotion"), None, CameraMotion.Add(workspace, None)),
         .. workspace.Queue.Offered.Map(view => (CameraRows.Source(view), Option<string>.None,
             from id in QueuedRender.Identify(workspace.Document, view)
-            from entry in RenderQueue.Add(workspace.Document, QueuedRender.Of(view) with { SourceId = id })
+            from entry in ViewList.Add(workspace.Document, QueuedRender.Of(view) with { SourceId = id })
             from selected in Select(workspace, entry)
             select unit)),
         .. native.Map(sequence => (Wording.Write(LocalText.Culture, sequence.Kind switch {
@@ -256,7 +294,7 @@ internal static class ViewRows {
         }), Some(sequence.Kind is AnimationKind.Sun { Window: var window }
             ? Wording.Write(LocalText.Culture, "AddView.SunRange", ("start", window.Start.ToString("g", LocalText.Culture)), ("end", window.End.ToString("g", LocalText.Culture)))
             : Wording.Write(LocalText.Culture, "AddView.Frames", ("count", sequence.Frames))),
-            RenderQueue.AddedAnimation(workspace.Document, sequence, QueuedRender.Of(new RenderView.Active())).Bind(entry => Select(workspace, entry)))).ToSeq(),
+            ViewList.AddedAnimation(workspace.Document, sequence, QueuedRender.Of(new RenderView.Active())).Bind(entry => Select(workspace, entry)))).ToSeq(),
     ];
 
     private static IO<(ViewportTarget Source, Point3d Point)> PickedCameraPoint(RhinoDoc doc, string prompt, Option<Point3d> start = default,
@@ -278,7 +316,7 @@ internal static class ViewRows {
            from name in IO.lift(StateName.Validated(NextName(named, basis)))
            let entry = QueuedRender.Of(new RenderView.Named(name)) with { Series = series }
            let label = Wording.Write(LocalText.Culture, "Undo.View.Added", ("view", entry.Label))
-           let view = camera.Map<NamedState>(held => new NamedCameraState(name, held) { Template = Some(source) }).IfNone(() => new NamedViewState(name, source))
+           let view = new NamedViewState(name) { Source = source, Camera = camera }
            from committed in Commits.Commit(workspace.Document, label,
                from namedView in NamedStates.Apply(workspace.Document, [view])
                from id in QueuedRender.Identify(workspace.Document, entry.View)
@@ -300,9 +338,9 @@ internal static class ViewRows {
     internal static IO<Unit> Stand(Workspace workspace, QueuedRender entry, Option<int> frame = default, bool showViewport = false)
         => CameraNavigation.Navigate(workspace.Document,
             from state in Workspace.ViewOf(workspace.Document).Read
-            from queue in RenderQueue.Of(workspace.Document).Read
+            from queue in ViewList.Of(workspace.Document).Read
             let view = state.Head.IfNone(workspace.View)
-            let historical = !showViewport && (workspace.Walking || workspace.Walled || workspace.Run.Running || workspace.Run.Paused)
+            let historical = !showViewport && (workspace.Walking || workspace.ShowsSheet || workspace.Run.Running || workspace.Run.Paused)
             let queued = queue.Head.Bind(held => held.Entries.Find(found => found.Id == entry.Id))
             let run = workspace.Run.Entries.Find(found => found.Id == entry.Id)
             from current in IO.lift((historical ? run || queued : queued || run).ToFin(Fault.Of(FinishingReason.Missing, entry.Id)))
@@ -323,16 +361,18 @@ internal static class ViewRows {
 
     internal static IO<Unit> Land(RhinoDoc doc, CameraView camera, Option<Guid> viewport = default)
         => (from shown in FinishingPanel.Interface.Show(doc)
-            from mount in shown.Session.Mounted
-            from target in Viewports.With(doc, viewport.Map<ViewportTarget>(static id => new ViewportTarget.Id(id)).IfNone(static () => new ViewportTarget.Active()),
-                static row => IO.pure(row.Target))
+            from look in shown.Session.Observed
+            from port in Viewports.With(doc, viewport.Map<ViewportTarget>(static id => new ViewportTarget.Id(id)).IfNone(static () => new ViewportTarget.Active()),
+                static row => IO.pure((row.Target, Redraw: new Redraw.View(row.View))))
+            let target = port.Target
             let timing = PanelInterface.Move
             from here in new CameraSource.Port(target).Read(doc)
             from destination in IO.lift(camera.In(here.Unit).Sized(here.Pixels))
-            from moved in destination.SameProjection(here) ? unitIO : mount.Theme.Motion == MotionLevel.Full
-                ? new CameraMove(target, start => CameraTrack.Between(start, destination, timing.Length, timing.Easing)) { Clock = DarkroomPlugIn.Clock }
-                    .Drive(doc).Bind(static motion => motion.Completed)
-                : destination.Write(doc, target).Map(unit)
+            from moved in destination.SameProjection(here) ? unitIO : look.Theme.Motion == MotionLevel.Full
+                ? new CameraMove(target, destination, timing.Length,
+                    share => timing.Easing.At(Fraction.Clamped((float)share)).Map(static at => at.Progress).IfNone(share),
+                    port.Redraw) { Clock = DarkroomPlugIn.Clock }.Drive(doc).Bind(static motion => motion.Completed)
+                : destination.Write(doc, target, port.Redraw).Map(unit)
             select unit).Bracket().OnMainThread;
 
     internal static IO<Unit> Select(Workspace workspace, QueuedRender entry)
@@ -359,7 +399,7 @@ internal static class ViewRows {
     // --- [PICTURES]
 
     internal static ItemPicture.Live Picture(Workspace workspace, QueuedRender entry)
-        => new((workspace.Stack, workspace.Looks, workspace.View.Preview, entry, workspace.Run.TakeOf(entry.Id),
+        => new((workspace.Stack, workspace.Looks, workspace.View.Preview, entry, workspace.Run.ProgressOf(entry.Id),
             Moment: workspace.View.Entry == Some(entry.Id) ? workspace.View.Moment : 0,
             Revision: workspace.Picture.SourceId == entry.Id ? workspace.Picture.Revision : 0L, Kept: KeptFrames.Revision(entry.Id)),
             size => RenderPicture.Entry(PictureCache.Of(workspace.Document), workspace, entry,

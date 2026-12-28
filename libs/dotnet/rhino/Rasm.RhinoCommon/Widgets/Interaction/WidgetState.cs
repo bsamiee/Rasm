@@ -15,7 +15,8 @@ using Rasm.RhinoCommon.Input.Gumballs;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets.Drawing;
-using Rasm.Skia.Mounting;
+using Rasm.Skia.Motion;
+using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
 using Rasm.Traversals;
 using Rasm.Typography;
@@ -101,11 +102,16 @@ internal sealed class WidgetHistory {
     private readonly Atom<Timeline> _timeline = Atom(new Timeline(default, default, default));
 
     internal IO<Unit> Watch(RhinoDoc document) {
-        IO<Unit> recorded = UndoRecords.Read(document).Bind(records => Change(held => held with { Undoable = records.Undoable }));
-        return recorded >> DocumentEvents.UndoRedone.In(document).Within(change => change switch {
-            _ when change.IsEndRecording || change.IsEndUndo || change.IsEndRedo => recorded,
-            { IsBeginRecording: true } => Change(held => held with { Before = held.Before.AddOrUpdate(change.UndoSerialNumber, held.Current) }),
-            { IsPurgeRecord: true } => Change(held => held with { Before = held.Before.Remove(change.UndoSerialNumber) }) >> recorded,
+        IO<Unit> recorded = from records in UndoRecords.Read(document)
+                            let standing = toHashSet((records.Undoable + records.Redoable).Map(static entry => entry.SerialNumber)
+                                + records.Open.Map(static open => open.SerialNumber).ToSeq())
+                            from changed in Change(held => held with {
+                                Undoable = records.Undoable,
+                                Before = held.Before.Filter((serial, _) => standing.Contains(serial)),
+                            })
+                            select changed;
+        return recorded >> DocumentEvents.UndoRedone.In(document).Within(raised => raised.Change switch { { IsEndRecording: true } or { IsEndUndo: true } or { IsEndRedo: true } or { IsPurgeRecord: true } => recorded,
+            { IsBeginRecording: true } begun => Change(held => held with { Before = held.Before.AddOrUpdate(begun.UndoSerialNumber, held.Current) }),
             _ => unitIO,
         });
 
@@ -118,13 +124,13 @@ internal sealed class WidgetHistory {
             Current = snapshot.Map(current => state.Current.AddOrUpdate(bound.Key, current)).IfNone(() => state.Current.Remove(bound.Key)),
         });
         return timeline.Undoable.Choose(record => timeline.Before.Find(record.SerialNumber).Bind(values => values.Find(bound.Key))
-            .Map(value => (value, record, new StateEdit((_, _) => UndoRecords.Undo(document, record.SerialNumber))))).Strict();
+            .Map(value => (value, record, new StateEdit((_, _) => UndoRecords.Move(document, record).Map(unit))))).Strict();
     }
 }
 
 internal sealed class WidgetMotion(HashMap<Key, object> prior, Option<NodaTime.Duration> time = default, bool keyframed = false) {
     private sealed record RunningCycle(MotionCycle Cycle, NodaTime.Duration Start);
-    private sealed record Transition<T>(TimingCurve Curve, Morph<T> Morph) where T : notnull, IInterpolated<T>;
+    private sealed record Transition<T>(TimingCurve Curve, Animation<T> Motion) where T : notnull, IInterpolated<T>;
     private (HashMap<Key, object> Channels, LanguageExt.HashSet<Key> Moving) _drawn;
 
     internal HashMap<Key, object> Channels => _drawn.Channels;
@@ -137,16 +143,16 @@ internal sealed class WidgetMotion(HashMap<Key, object> prior, Option<NodaTime.D
             Some: now => Retargeted(key, target, now, curve, at.IsNone, accepts),
             None: () => new MotionSample<T>(key, target, NodaTime.Duration.Zero, 0d));
 
-    internal static MotionSample<T> Sample<T>(Key key, Morph<T> motion, NodaTime.Duration at) where T : notnull, IInterpolated<T>
+    internal static MotionSample<T> Sample<T>(Key key, Animation<T> motion, NodaTime.Duration at) where T : notnull, IInterpolated<T>
         => at < motion.Start ? new(key, motion.From, NodaTime.Duration.Zero, 0d)
             : new(key, motion.At(at), motion.Elapsed(at), motion.Velocity(at));
 
     internal Option<T> Destination<T>(Key key) where T : notnull, IInterpolated<T>
-        => Previous<Transition<T>>(key).Map(static held => held.Morph.To);
+        => Previous<Transition<T>>(key).Map(static held => held.Motion.To);
 
     private MotionSample<T> Retargeted<T>(Key key, T target, NodaTime.Duration now, TimingCurve curve, bool followClock, Func<T, bool>? accepts) where T : notnull, IInterpolated<T> {
-        Morph<T> motion = Previous<Transition<T>>(key).Map(held => held.Morph.Retargeted(target, now, curve, retime: held.Curve != curve))
-            .Filter(moved => accepts?.Invoke(Sample(key, moved, now).Value) is not false).IfNone(() => new Morph<T>(target, target, now, curve));
+        Animation<T> motion = Previous<Transition<T>>(key).Map(held => held.Motion.Retargeted(target, now, curve, retime: held.Curve != curve))
+            .Filter(moved => accepts?.Invoke(Sample(key, moved, now).Value) is not false).IfNone(() => new Animation<T>(target, target, now, curve));
         if (followClock)
             Keep(key, new Transition<T>(curve, motion), !motion.Settled(now));
         return Sample(key, motion, now);
@@ -246,7 +252,7 @@ public sealed record WidgetState<TState> where TState : notnull {
 
     public double Width(string text, double size, WidgetStyle style) {
         CultureInfo culture = Theme.Map(static theme => theme.Host.Format.Culture).IfNone(LocalText.Culture);
-        return Fonts.Layout([style.Uppercase.IfNone(noneValue: false) ? text.ToUpper(culture) : text], style.Typeface(WidgetStyle.DefaultFace(Theme)) with { Size = (float)size }, culture).Size.Width;
+        return Fonts.Layout([text], style.Typeface(WidgetStyle.DefaultFace(Theme)) with { Size = (float)size }, culture).Size.Width;
     }
 
     // --- [TRANSITIONS]
@@ -270,7 +276,7 @@ public sealed record WidgetState<TState> where TState : notnull {
             },
             none: TimingCurve.Instant)).IfNone(curve), at, accepts);
 
-    public MotionSample<T> Sample<T>(Key key, Morph<T> track, NodaTime.Duration at) where T : notnull, IInterpolated<T>
+    public MotionSample<T> Sample<T>(Key key, Animation<T> track, NodaTime.Duration at) where T : notnull, IInterpolated<T>
         => WidgetMotion.Sample(TransitionKey(key), track, at);
 
     public Option<T> Destination<T>(Key key) where T : notnull, IInterpolated<T> => Transitions.Destination<T>(TransitionKey(key));

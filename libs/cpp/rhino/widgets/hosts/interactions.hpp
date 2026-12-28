@@ -12,14 +12,20 @@
 #include <variant>
 #include <vector>
 
-#include "rhino/arguments.hpp"
+#include "data/outcomes/overloaded.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"
-#include "rhino/widgets/drawing/evaluations.hpp"
-#include "rhino/widgets/drawing/model.hpp"
-#include "rhino/widgets/interaction/solvers.hpp"
-#include "rhino/widgets/interaction/transforms.hpp"
+#include "rhino/widgets/drawing/views.hpp"
+#include "rhino/widgets/interaction/captures.hpp"
+#include "rhino/widgets/interaction/getters.hpp"
+#include "rhino/widgets/interaction/holds.hpp"
+#include "rhino/widgets/interaction/pointers.hpp"
 #include "rhino/widgets/lists.h"
+#include "rhino/widgets/lists/lists.hpp"
+#include "rhino/widgets/lists/rows.hpp"
+#include "rhino/widgets/lists/scenes.hpp"
+#include "rhino/widgets/primitives/apertures.hpp"
+#include "rhino/widgets/styles/transitions.hpp"
 
 @class NSCursor;
 @class NSEvent;
@@ -223,7 +229,7 @@ struct Gesture : std::variant<std::monostate, Waiting, Running, Pressing, Draggi
 
     template <typename Case>
     auto held() & [[clang::lifetimebound]] -> std::optional<Case&> {
-        return visit<std::optional<Case&>>(values::Overloaded{[](Case& active [[clang::lifetimebound]]) static -> Case& { return active; }, [](auto&) static { return std::nullopt; }});
+        return visit<std::optional<Case&>>(data::outcomes::Overloaded{[](Case& active [[clang::lifetimebound]]) static -> Case& { return active; }, [](auto&) static { return std::nullopt; }});
     }
 
     template <typename Case>

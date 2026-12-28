@@ -190,8 +190,7 @@
           "Microsoft.Diagnostics.NETCore.Client": "[0.2.756701, )",
           "Microsoft.Diagnostics.Tracing.TraceEvent": "[4.0.2, )",
           "Perfolizer": "[0.7.5, )",
-          "System.IO.Hashing": "[11.0.1, )",
-          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
+          "System.IO.Hashing": "[11.0.1, )"
         }
       },
       "rasm.diagnostics": {

@@ -17,6 +17,5 @@
         <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" />
         <PackageReference Include="Perfolizer" />
         <PackageReference Include="System.IO.Hashing" />
-        <PackageReference Include="Thinktecture.Runtime.Extensions" />
     </ItemGroup>
 </Project>

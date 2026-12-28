@@ -103,15 +103,19 @@ private:
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 constexpr auto counting_rows(unsigned& deliveries [[clang::lifetimebound]]) noexcept -> rhino_rows {
-    return {.context = &deliveries, .receive = [](void* context, const void*, std::size_t) static noexcept { ++*static_cast<unsigned*>(context); }};
+    return {.context = &deliveries, .receive = [](void* context, const void*, std::size_t, ON_Geometry**) static noexcept {
+                ++*static_cast<unsigned*>(context);
+                return rhino_status_done;
+            }};
 }
 
 template <typename Row, auto Project = std::identity{}, typename Value>
     requires std::convertible_to<std::invoke_result_t<decltype(Project), const Row&>, Value>
 constexpr auto collecting_rows(std::vector<Value>& output [[clang::lifetimebound]]) noexcept -> rhino_rows {
-    return {.context = &output, .receive = [](void* context, const void* rows, std::size_t count) static {
+    return {.context = &output, .receive = [](void* context, const void* rows, std::size_t count, ON_Geometry**) static {
                 const auto batch = std::views::counted(static_cast<const Row*>(rows), static_cast<std::ptrdiff_t>(count));
                 static_cast<std::vector<Value>*>(context)->append_range(batch | std::views::transform(Project));
+                return rhino_status_done;
             }};
 }
 

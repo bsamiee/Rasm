@@ -47,7 +47,7 @@ public sealed class DocumentTests(Fixtures fixtures) {
     public async Task ThickeningAReopenedArcadeKeepsThePierAndScalesTheKeystonesOfBothBays() {
         string path = await fixtures.PathAsync("Arcade.3dm");
         using LineCurve guide = new(new Point3d(-5d, 0d, 0d), new Point3d(20d, 0d, 0d));
-        Arcade row = new(2) { Pier = Some(5d), Rail = ArcadeRail.Of(guide).ThrowIfFail() };
+        Arcade row = new(2) { Piers = [5d], Rail = ArcadeRail.Of(guide).ThrowIfFail() };
         Arch arch = (Springings.Semicircle with {
             Ring = Some(new ArchRing(1d, 2d) { Count = 5, Keystone = true, KeyWidth = 2d, Projection = 0.5, Corner = ArcCorner.Round }),
         }).Rowed(row).ThrowIfFail();
@@ -82,7 +82,7 @@ public sealed class DocumentTests(Fixtures fixtures) {
 
     [Fact]
     public async Task ALineArcadeKeepsItsOwnerAndEachRemainingBayWhenThePierChanges() {
-        Arch row = Springings.Semicircle.Rowed(new Arcade(3) { Pier = Some(2d) }).ThrowIfFail();
+        Arch row = Springings.Semicircle.Rowed(new Arcade(3) { Piers = [2d] }).ThrowIfFail();
         await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from id in ArchObjects.Definition.Add(doc, row)
             let owner = Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false)
@@ -93,7 +93,7 @@ public sealed class DocumentTests(Fixtures fixtures) {
                 Assert.Equal(row, saved);
                 Assert.All(originals, bay => Assert.IsType<Curve>(doc.Objects.FindId(bay)?.Geometry, exactMatch: false));
             })
-            from edited in ArchObjects.Definition.Edit(doc, owner, state => state.Rowed(state.Row with { Pier = Some(4d) }))
+            from edited in ArchObjects.Definition.Edit(doc, owner, state => state.Rowed(state.Row with { Piers = [4d] }))
             let current = Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false)
             from changed in IO.lift(ArchObjects.Definition.State(current))
             from checkedRow in IO.lift(() => {
@@ -196,12 +196,12 @@ public sealed class DocumentTests(Fixtures fixtures) {
                 Assert.Equal(prior, records.Skip(1).Select(static record => record.SerialNumber));
                 return (records[0].Description, History: RhinoApp.CommandHistoryWindowText[history..]);
             })
-            from undone in UndoRecords.Undo(doc)
+            from undone in UndoRecords.Move(doc, -1)
             from restored in IO.lift(() => {
                 Assert.Equal(4d * double.Sqrt(0.55) * metre, Extent(doc, first).Y, doc.ModelAbsoluteTolerance);
                 Assert.Equal(5d * double.Sqrt(3d) / 6d * metre, Extent(doc, second).Y, doc.ModelAbsoluteTolerance);
             })
-            from redone in UndoRecords.Redo(doc)
+            from redone in UndoRecords.Move(doc, 1)
             from restoredFirst in IO.lift(ArchObjects.Definition.State(Assert.IsType<RhinoObject>(doc.Objects.FindId(first), exactMatch: false)))
             from restoredSecond in IO.lift(ArchObjects.Definition.State(Assert.IsType<RhinoObject>(doc.Objects.FindId(second), exactMatch: false)))
             from replayed in IO.lift(() => {

@@ -53,13 +53,13 @@ internal static class RenderRows {
             };
         }));
 
-    internal static Rasm.Editing.Fields.Operation<Workspace> RenderAction(Workspace workspace, CultureInfo culture)
+    internal static Command<Workspace>.Run RenderAction(Workspace workspace, CultureInfo culture)
         => Row.Run<Workspace>(Wording.Write(culture, workspace.Picture.Frame.IsSome ? "Picture.Again" : "Picture.RenderEmpty"),
-            static state => QueueRun.Act(state.Document, new RunAct.Now(state.Now))).Styled(icon: Overlays.IconFor("Render")) with {
+            static state => QueueRun.Act(state.Document, new RunAct.RenderView(state.Now))).Styled(icon: Overlays.IconFor("Render")) with {
             Shown = static state => state.CanRender,
         };
 
-    internal static Rasm.Editing.Fields.Operation<Workspace> Primary(Workspace workspace, CultureInfo culture)
+    internal static Command<Workspace>.Run Primary(Workspace workspace, CultureInfo culture)
         => (workspace.Run.InProgress, workspace.RenderingPreview) switch {
             (true, _) => Row.Run<Workspace>(Wording.Write(culture, "Run.OpenQueue"), static held => FinishingPanel.Page(held, PanelInterface.Views))
                 .Styled(icon: Overlays.IconFor("Views")),
@@ -72,7 +72,7 @@ internal static class RenderRows {
         QueuedRender entry = workspace.Now;
         Option<string> span = workspace.Run.Time(entry).Map(time => Wording.FormatSpan(time, culture))
             .Map(text => entry.Clay.IsSome ? Wording.Write(culture, "Picture.ClaySpan", ("span", text)) : text);
-        Option<string> clock = workspace.Run.TakeOf(entry.Id).Bind(static take => take.FinishedAt).Map(at => Wording.FormatClock(at, DarkroomPlugIn.Zone, culture));
+        Option<string> clock = workspace.Run.JobOf(entry.Id).Bind(static job => job.FinishedAt).Map(at => Wording.FormatClock(at, DarkroomPlugIn.Zone, culture));
         return (from length in span
                 from at in clock
                 select Wording.Write(culture, "Picture.SpanClock", ("span", length), ("clock", at))) || span || clock;
@@ -116,8 +116,8 @@ internal static class RenderRows {
     internal static IO<Unit> Keep(Workspace workspace, GradedFrame frame, CultureInfo culture)
         => from draft in IO.lift(() => workspace.Now)
            let entry = workspace.Queue.Equivalent(draft).IfNone(() => draft with { Active = false })
-           from saved in KeptFrames.Keep(entry.Id, workspace.View.Moment, frame, workspace.Run.Settings.KeptSide, frame.Stamp)
-           from added in unless(workspace.Queue.Entries.Exists(held => held.Id == entry.Id), RenderQueue.Of(workspace.Document).Write(new Commit<RenderQueue>(
+           from saved in KeptFrames.Keep(entry.Id, workspace.View.Moment, frame, workspace.Run.Settings.PreviewSide, frame.Stamp)
+           from added in unless(workspace.Queue.Entries.Exists(held => held.Id == entry.Id), ViewList.Of(workspace.Document).Write(new Commit<ViewList>(
                Wording.Write(culture, "Undo.View.Added", ("view", entry.Label)),
                queue => queue.Added(entry)))).As()
            from shown in Workspace.Write(workspace.Document, view => view with {
@@ -143,8 +143,8 @@ internal static class RenderRows {
         return [
             Overlays.Said(Wording.Write(culture, "Pill.ChangesTitle", ("count", workspace.Picture.Changes.Count))),
             .. patch.Map<Row<Workspace>>(plan => Row.Run<Workspace>(Wording.Write(culture, "Pill.Patch"), held =>
-                QueueRun.Act(held.Document, new RunAct.Patch(held.Now, plan.Source, plan.Region)))).ToSeq(),
-            Row.Run<Workspace>(All(), static held => QueueRun.Act(held.Document, new RunAct.Now(held.Now with { Region = new RenderRegion.Full() }))),
+                QueueRun.Act(held.Document, new RunAct.Repair(held.Now, plan.Source, plan.Region)))).ToSeq(),
+            Row.Run<Workspace>(All(), static held => QueueRun.Act(held.Document, new RunAct.RenderView(held.Now with { Region = new RenderRegion.Full() }))),
             Row.Change<Workspace>(Wording.Write(culture, "Pill.Leave"), static held => held.Tooled(None)),
         ];
     }

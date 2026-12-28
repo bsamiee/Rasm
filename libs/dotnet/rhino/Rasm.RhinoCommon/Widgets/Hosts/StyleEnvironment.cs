@@ -23,7 +23,7 @@ internal sealed record BoxShadow(double Blur, double Alpha, Option<System.Drawin
 
 [SupportedOSPlatform("macos")]
 internal sealed class StyleEnvironment(
-    Func<ThemeKey, Fin<Unicolour>> palette, Unicolour view, Unicolour alternate, LanguageExt.HashSet<DisplayChoice> choices,
+    HashMap<ThemeKey, Unicolour> palette, Unicolour view, Unicolour alternate, LanguageExt.HashSet<DisplayChoice> choices,
     double pickboxRadius, string face, CultureInfo culture) {
     private sealed class FrameCache<TKey, TValue> where TKey : notnull where TValue : notnull {
         private Dictionary<TKey, TValue> _current = [];
@@ -62,7 +62,7 @@ internal sealed class StyleEnvironment(
 
     private Fin<rhino_color> Color(ColorBinding binding, Unicolour ground, double floor, bool opaque)
         => _colors.At((binding, ground, floor, opaque), key =>
-            from color in RhinoTheme.Resolved(key.Binding, palette, key.On, key.Floor)
+            from color in key.Binding.Resolved(palette, key.On, key.Floor)
             let shown = key.Opaque ? key.On.Mix(new Unicolour(ColourSpace.Rgb, color.Rgb.R, color.Rgb.G, color.Rgb.B), ColourSpace.Rgb, color.Alpha.A) : color
             select Native.Argb(RhinoTheme.ToColor(shown)));
 
@@ -75,7 +75,7 @@ internal sealed class StyleEnvironment(
                     Some: static held => IO.pure(held),
                     None: () => from palette in RhinoTheme.HostPalette
                                 from view in IO.lift(palette.Find(RhinoTheme.ViewportBackground).ToFin(Fault.Of(RhinoReason.Missing, RhinoTheme.ViewportBackground)))
-                                select new StyleEnvironment(key => palette.Find(key).ToFin(Fault.Of(RhinoReason.Missing, key)), view,
+                                select new StyleEnvironment(palette, view,
                                     s_grounds(!ColorModifier.IsDark(view)), choices, current.Pickbox, current.Face, current.Culture)));
     }
 

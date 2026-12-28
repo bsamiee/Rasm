@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
+using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Masks;
@@ -13,7 +14,10 @@ namespace Rasm.Imaging.Patterns;
 
 public sealed record Scatter(
     [property: Description("Distance between places that can each hold one element")] ShortSideLength Spacing,
-    [property: Description("Radius a size of 1 takes")] Varying<ShortSideLength> Size) {
+    [property: Description("Radius a size of 1 takes")] Varying<ShortSideLength> Size) : IDomains<Scatter> {
+    public static Seq<DomainRule<Scatter>> Domains { get; } = [
+        DomainRule.Of(static (Scatter scatter) => scatter.Stream, static scatter => (PlaneRole.Known + scatter.Stream.ToSeq()).Distinct()),
+    ];
 
     // --- [PLACEMENT]
 
@@ -99,7 +103,7 @@ public sealed record Scatter(
     public Attitude Attitude { get; init; } = Attitude.Facing;
 
     [Description("Guide whose first two channels give the direction elements align to")]
-    public Option<GuideRole> Stream { get; init; }
+    public Option<PlaneRole> Stream { get; init; }
 
     [Description("Share of that direction a heading takes")]
     [Range(0d, 1d)]

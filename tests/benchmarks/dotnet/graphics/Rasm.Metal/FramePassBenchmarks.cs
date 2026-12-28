@@ -2,10 +2,10 @@ using System.Diagnostics;
 using System.Numerics;
 using BenchmarkDotNet.Attributes;
 using Metal;
-using MetalPerformanceShaders;
 using Rasm.Benchmarking;
 using Rasm.Graphics.Benchmarks;
 using Rasm.Imaging;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Frames;
 using Rasm.Metal.Pictures;
@@ -33,12 +33,12 @@ public abstract class FramePassBenchmarks {
     private ImmutableArray<(Picture Pass, FrameTextures Textures)> _frames;
     private ImmutableArray<(ulong Digest, Option<ImmutableArray<Vector4>> Reference)> _expected;
 
-    private MPSCommandBuffer? _pending;
+    private Submission? _pending;
     private int _next;
 
     private protected PixelExtent Extent { get; private set; } = PixelExtent.Reference;
     private protected virtual PixelExtent Output => Extent;
-    private protected virtual Seq<Picture.Measured> Readings => [];
+    private protected virtual Reading<Unit> Readings => Reading.Pure(unit).As();
     private protected virtual bool ReusesSource => false;
     private protected virtual bool Approximate => false;
     private protected abstract int ExpectedStages { get; }
@@ -52,7 +52,7 @@ public abstract class FramePassBenchmarks {
     [GlobalSetup]
     public void Prepare() {
         Extent = Plates.Extent(PictureSize.FullHd);
-        _readings = Readings;
+        _readings = Readings.Measured;
         EnvIO scope = EnvIO.New(token: CancellationToken.None);
         _scope = scope;
         try {
@@ -87,16 +87,16 @@ public abstract class FramePassBenchmarks {
 
             _expected = [.. Enumerable.Range(0, RingDepth).Select(slot => {
                 (Picture pass, FrameTextures textures) = _frames[slot];
-                using MPSCommandBuffer buffer = renderer.Encode(pass, textures, readings: _readings).Run();
-                _ = Finished(buffer);
+                using Submission submission = renderer.Submit(pass, textures, _readings).Run();
+                _ = Finished(submission);
                 MetalGpuDiagnoser.ExpectCommandBuffers();
                 DigestValidator.RequireEqual(nameof(ExpectedStages), ExpectedStages, Volatile.Read(ref observedStages));
-                DigestValidator.Require(nameof(Readings), _readings.IsEmpty || MetalRenderer.Measured(buffer).ThrowIfFail().Count == _readings.Count);
+                DigestValidator.Require(nameof(Readings), submission.Measured(Readings).RunSafe().IsSucc);
                 Vector4[] pixels = ReadPixels(textures.Write);
                 RequireResult(textures, pixels);
                 _ = Equivalent(slot).Iter(reference => {
                     FrameTextures twin = textures with { Write = AllocateTarget() };
-                    using MPSCommandBuffer check = renderer.Encode(reference, twin).Run();
+                    using Submission check = renderer.Submit(reference, twin).Run();
                     _ = Finished(check);
                     MetalGpuDiagnoser.ExpectCommandBuffers();
                     Vector4[] expected = ReadPixels(twin.Write);
@@ -112,26 +112,23 @@ public abstract class FramePassBenchmarks {
         }
     }
 
-    private protected MTLCommandBufferStatus SubmitNextFrame() {
+    private protected Unit SubmitNextFrame() {
         (Picture pass, FrameTextures textures) = _frames[_next];
-        MPSCommandBuffer command = DigestValidator.Required(_renderer).Encode(pass, textures, readings: _readings).Run();
-        command.Commit();
+        Submission submission = DigestValidator.Required(_renderer).Submit(pass, textures, _readings).Run();
         MetalGpuDiagnoser.ExpectCommandBuffers();
         _next = (_next + 1) % _frames.Length;
-        return Retire(command);
+        return Retire(submission);
     }
 
-    private MTLCommandBufferStatus Retire(MPSCommandBuffer? submitted) {
-        using MPSCommandBuffer? completed = Interlocked.Exchange(ref _pending, submitted);
-        return Optional(completed).Match(
-            Some: Finished,
-            None: static () => MTLCommandBufferStatus.NotEnqueued);
+    private Unit Retire(Submission? submitted) {
+        using Submission? completed = Interlocked.Exchange(ref _pending, submitted);
+        return Optional(completed).Iter(submission => ignore(Finished(submission)));
     }
 
-    private MTLCommandBufferStatus Finished(MPSCommandBuffer command) {
+    private Unit Finished(Submission submission) {
         _ = _watch.Change(s_patience, Timeout.InfiniteTimeSpan);
         try {
-            return MetalRenderer.Completed(command).Map(_ => command.Status).Run();
+            return submission.Completed.Run();
         } finally {
             _ = _watch.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         }

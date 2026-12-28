@@ -3,6 +3,7 @@ using System.Drawing;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using LanguageExt.ClassInstances;
 using Microsoft.Extensions.Configuration;
 using NodaTime;
@@ -36,7 +37,7 @@ internal sealed record SettingAccess<T>(
             : Option<T>.None;
 }
 
-public closed record SettingsRoot {
+internal closed record SettingsRoot {
     public sealed record ApplicationNode : SettingsRoot;
 
     public sealed record PlugInNode(Guid Id) : SettingsRoot;
@@ -66,17 +67,32 @@ public closed record SettingsRoot {
         };
 }
 
-public sealed record SettingsNode(SettingsRoot Root, Seq<string> Path = default) {
+public sealed record SettingsNode : StoreAddress, IConfigurationSource {
     internal const char ScopeSeparator = '/';
+
+    internal SettingsNode(SettingsRoot root) => Root = root;
+
+    internal SettingsRoot Root { get; }
+
+    public Seq<string> Path { get; private init; }
+
+    public bool Hidden { get; init; }
 
     public static SettingsNode Application { get; } = new(new SettingsRoot.ApplicationNode());
 
+    public static SettingsNode Options => Application.Child(nameof(Options));
+
+    public static SettingsNode Of(Guid plugIn) => new(new SettingsRoot.PlugInNode(plugIn));
+
+    public static SettingsNode Of(Command command) => new(new SettingsRoot.CommandNode(command));
+
+    public static SettingsNode Of(Skin skin) => new(new SettingsRoot.SkinNode(skin));
+
+    public static SettingsNode WindowPositions(Guid plugIn) => new(new SettingsRoot.WindowPositionNode(plugIn));
+
     public static Fin<SettingsNode> Current => Session.Current.Bind(For);
 
-    internal static Fin<SettingsNode> For(HostSession owner)
-        => owner.PlugIn.Bind(_ => owner.Product).Map(static id => new SettingsNode(new SettingsRoot.PlugInNode(id)));
-
-    public static SettingsNode Options => Application.Child(nameof(Options));
+    internal static Fin<SettingsNode> For(HostSession owner) => owner.PlugIn.Bind(_ => owner.Product).Map(Of);
 
     public string Scope => string.Join(ScopeSeparator, Path);
 
@@ -86,8 +102,11 @@ public sealed record SettingsNode(SettingsRoot Root, Seq<string> Path = default)
 
     public IO<PersistentSettings> Created => IO.lift(() => Root.Settings.Map(root => Create(root, Path))).OnMainThread;
 
-    public IO<SettingsAddress> Address
-        => IO.lift(() => Root.Settings.Map(settings => new SettingsAddress(settings, Root.Owner) { Root = Some(Root) })).OnMainThread;
+    protected override IO<StoreInterpreter> Connect(IO<Instant> now)
+        => IO.lift(() => Root.Settings.Map<StoreInterpreter>(settings => new SettingsInterpreter(now, this, settings,
+            Conversions.Present(Root is SettingsRoot.ApplicationNode or SettingsRoot.SkinNode || Root.Owner.IsSome, Saved)))).OnMainThread;
+
+    public IConfigurationProvider Build(IConfigurationBuilder builder) => new SettingsConfigurationProvider(this);
 
     internal static Option<PersistentSettings> Find(PersistentSettings root, Seq<string> path)
         => path.Fold(Some(root), static (held, key) => held.Bind(parent => parent.TryGetChild(key, out PersistentSettings child) ? Some(child) : None));
@@ -109,15 +128,44 @@ public sealed record SettingsNode(SettingsRoot Root, Seq<string> Path = default)
 
     public IO<Seq<SettingsNode>> Children => Existing.Map(found => found.ToSeq().Bind(static node => toSeq(node.ChildKeys)).Map(Child).Strict()).OnMainThread;
 
+    internal Preference<Option<T>> Stored<T>(
+        string name, Option<T> fallback, Option<Func<T, bool>> rule, Seq<Func<JsonNode, Fin<JsonNode>>> migrations = default) where T : notnull {
+        SettingAccess<T> access = SettingAccess.Of(text => Preference.Decoded(name, fallback, text, migrations));
+        ConditionalWeakTable<SettingValue, SettingValue> registered = [];
+        IO<PersistentSettings> opened = fallback.Match(
+            Some: value => Created.Map(settings => {
+                SettingValue? existing = access.Find(settings, name);
+                return registered.GetValue(existing ?? settings.GetValue(name, access.NativeType), entry => {
+                    rule.Iter(accept => access.Guard(settings, name, accept));
+                    access.Write(entry, true, value);
+                    if (existing is null && typeof(T) == typeof(string))
+                        entry.SetValue(isDefault: false, entry.GetValue(isDefault: true), setChangedFlag: false);
+                    Conceal(settings, name);
+                    return entry;
+                }).Parent;
+            }),
+            None: () => Created);
+        IO<Option<PersistentSettings>> read = fallback.IsSome ? opened.Map(static settings => Some(settings)) : Existing;
+        return new(
+            read.Bind(found => IO.lift(() => found.Traverse(settings => access.ReadFrom(settings, name)).As().Map(static value => value.Bind(identity)))).OnMainThread,
+            value => opened.Bind(settings => Write(settings, name, access, value)).OnMainThread,
+            Saved);
+    }
+
     // --- [WRITES]
 
-    internal IO<Unit> Write<T>(PersistentSettings settings, string name, SettingAccess<T> access, Option<T> value, PreferenceSource.Node source) where T : notnull {
+    private void Conceal(PersistentSettings settings, string name) {
+        if (Hidden)
+            settings.HideSettingFromUserInterface(name);
+    }
+
+    private IO<Unit> Write<T>(PersistentSettings settings, string name, SettingAccess<T> access, Option<T> value) where T : notnull {
         IO<Unit> stored = value.Match(
             Some: held => from entry in IO.lift(() => settings.GetValue(name, access.NativeType))
                           from put in IO.lift(() => access.Write(entry, false, held))
                           from read in IO.lift(() => access.Read(entry, false))
                           from landed in IO.lift(Fault.Unless(read.Exists(actual => Preference.Same(actual, held)), RhinoReason.Invalid, name))
-                          from concealed in IO.lift(() => source.Conceal(settings, name))
+                          from concealed in IO.lift(() => Conceal(settings, name))
                           select unit,
             None: () => IO.lift(() => settings.DeleteItem(name)) >>
                 IO.lift(() => Fault.Unless(!settings.TryGetSettingType(name, out _), RhinoReason.Unwritable, name)));
@@ -160,28 +208,29 @@ public sealed record SettingsNode(SettingsRoot Root, Seq<string> Path = default)
             SettingsRoot.SkinNode => HostEvent.Empty<PersistentSettingsSavedEventArgs>(),
             SettingsRoot.PlugInNode or SettingsRoot.CommandNode or SettingsRoot.WindowPositionNode => new(
                 $"{Root}.{nameof(PlugIn.SettingsSaved)}",
-                deliver => IO.lift(() => Root.Owner.ToFin(Fault.Of(RhinoReason.Missing, Root))).Bind(plugIn => SettingsAddress.Saves(plugIn).Subscribe(deliver))),
+                deliver => IO.lift(() => Root.Owner.ToFin(Fault.Of(RhinoReason.Missing, Root))).Bind(plugIn =>
+                    HostEvent.Of<PersistentSettingsSavedEventArgs>(handler => plugIn.SettingsSaved += handler, handler => plugIn.SettingsSaved -= handler).Subscribe(deliver))),
         };
 }
 
-public sealed record SettingsAddress(PersistentSettings Settings, Option<PlugIn> Owner = default) : StoreAddress {
-    internal Option<SettingsRoot> Root { get; init; }
+internal sealed class SettingsConfigurationProvider : ConfigurationProvider, IDisposable {
+    private readonly EnvIO _scope = EnvIO.New(token: CancellationToken.None);
+    private readonly SettingsNode _node;
 
-    internal Option<HostEvent<Unit>> Changed
-        => Root.Filter(static root => root is SettingsRoot.ApplicationNode or SettingsRoot.SkinNode).Map(static root => new SettingsNode(root).Saved)
-            || Owner.Map(static owner => Saves(owner).Signal());
+    internal SettingsConfigurationProvider(SettingsNode node) {
+        _node = node;
+        ignore(node.Saved.Within(_ => IO.lift(() => {
+            Load();
+            OnReload();
+        })).Run(_scope));
+    }
 
-    internal static HostEvent<PersistentSettingsSavedEventArgs> Saves(PlugIn owner)
-        => HostEvent.Of<PersistentSettingsSavedEventArgs>(handler => owner.SettingsSaved += handler, handler => owner.SettingsSaved -= handler);
-
-    protected override IO<StoreInterpreter> Connect(IO<Instant> now) => IO.lift(StoreInterpreter () => new SettingsInterpreter(now, this));
-}
-
-public sealed class SettingsConfigurationProvider(SettingsNode node) : ConfigurationProvider {
-    public IO<Unit> Refresh
-        => node.Existing.Bind(found => IO.lift(() => ignore(Data = new Dictionary<string, string?>(
+    public override void Load()
+        => Data = _node.Existing.Map(static found => new Dictionary<string, string?>(
             HashMap<EqStringOrdinalIgnoreCase, string, string?>().AddOrUpdateRange(found.ToSeq().Bind(static settings => Rows(settings, []))),
-            StringComparer.OrdinalIgnoreCase)))).OnMainThread;
+            StringComparer.OrdinalIgnoreCase)).OnMainThread.Run(_scope);
+
+    public void Dispose() => _scope.Dispose();
 
     private static Seq<(string Key, string? Value)> Rows(PersistentSettings settings, Seq<string> path)
         => toSeq(settings.Keys)
@@ -190,14 +239,14 @@ public sealed class SettingsConfigurationProvider(SettingsNode node) : Configura
                 .Bind(row => Rows(row.Child, path.Add(row.Key)));
 }
 
-internal sealed class SettingsInterpreter(IO<Instant> now, SettingsAddress address) : StoreInterpreter(now) {
+internal sealed class SettingsInterpreter(IO<Instant> now, SettingsNode address, PersistentSettings settings, Option<HostEvent<Unit>> changed) : StoreInterpreter(now) {
     private static readonly UTF8Encoding s_utf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     protected override StoreCapabilities Capabilities
-        => StoreCapabilities.Values | (address.Changed.IsSome ? StoreCapabilities.Watch | StoreCapabilities.ReadyWatch : StoreCapabilities.None);
+        => StoreCapabilities.Values | (changed.IsSome ? StoreCapabilities.Watch | StoreCapabilities.ReadyWatch : StoreCapabilities.None);
 
     protected override Fin<Execution<Option<(EncodedBytes Value, Revision Revision)>>> GetValue(string keyspace, string key)
-        => Execution.Direct(IO.lift(() => SettingsNode.Find(address.Settings, Segments(keyspace))
+        => Execution.Direct(IO.lift(() => SettingsNode.Find(settings, Segments(keyspace))
                 .Bind(node => node.TryGetString(key, out string text) && text is not null ? Some(Encoding.UTF8.GetBytes(text)) : None)
                 .Map(static bytes => (Value: new EncodedBytes(CodecKind.Json, bytes), Revision: Revision.Of(ContentDigest.Compute(DigestKind.Xxh128, bytes)))))
             .OnMainThread);
@@ -212,39 +261,37 @@ internal sealed class SettingsInterpreter(IO<Instant> now, SettingsAddress addre
 
     protected override Fin<Execution<bool>> RemoveValue(string keyspace, string key, Option<Precondition> when)
         => Fault.Unless(when.IsNone, StorageReason.Unsupported, (address, Keyspace: keyspace, Key: key, Precondition: when))
-            .Map(_ => Execution.Direct(IO.lift(() => SettingsNode.Find(address.Settings, Segments(keyspace)).Filter(node => node.TryGetSettingType(key, out Type _)))
+            .Map(_ => Execution.Direct(IO.lift(() => SettingsNode.Find(settings, Segments(keyspace)).Filter(node => node.TryGetSettingType(key, out Type _)))
                 .Bind(found => found.Traverse(node =>
                     from writable in Writable(node, keyspace, key)
                     from deleted in IO.lift(() => node.DeleteItem(key))
                     from absent in IO.lift(() => Fault.Unless(!node.TryGetSettingType(key, out Type _), StorageReason.AccessDenied, (address, keyspace, key)))
-                    from saved in Notify
+                    from saved in address.Notify
                     select unit).As())
                 .Map(static removed => removed.IsSome).OnMainThread));
 
     protected override Fin<Execution<Seq<string>>> ScanValues(string keyspace, Page page)
-        => Execution.Direct(IO.lift(() => SettingsNode.Find(address.Settings, Segments(keyspace))
+        => Execution.Direct(IO.lift(() => SettingsNode.Find(settings, Segments(keyspace))
             .Map(node => page.Over(node.Keys, identity)).IfNone(Seq<string>())).OnMainThread);
 
     private IO<Unit> Writable(PersistentSettings node, string keyspace, string key)
         => IO.lift(() => Fault.Unless(!SettingsNode.ReadOnly(node, key), StorageReason.AccessDenied, (address, keyspace, key)));
 
     private IO<Unit> Written(string keyspace, string key, string text)
-        => from node in IO.lift(() => SettingsNode.Create(address.Settings, Segments(keyspace)))
+        => from node in IO.lift(() => SettingsNode.Create(settings, Segments(keyspace)))
            from writable in Writable(node, keyspace, key)
            from written in IO.lift(() => node.SetString(key, text))
            from landed in IO.lift(() => Fault.Unless(
                node.TryGetString(key, out string held) && string.Equals(held, text, StringComparison.Ordinal), StorageReason.Invalid, (address, keyspace, key)))
-           from saved in Notify
+           from saved in address.Notify
            select landed;
 
-    private IO<Unit> Notify => address.Root.Map(static root => new SettingsNode(root).Notify).IfNone(unitIO);
-
-    private static Seq<string> Segments(string keyspace) => toSeq(keyspace.Split(SettingsNode.ScopeSeparator, StringSplitOptions.RemoveEmptyEntries));
+    private Seq<string> Segments(string keyspace) => address.Path + toSeq(keyspace.Split(SettingsNode.ScopeSeparator, StringSplitOptions.RemoveEmptyEntries));
 
     protected override Fin<Execution<WatchSubscription>> OpenWatch(string channel, Option<string> prefix)
-        => address.Changed.Match<Fin<Execution<WatchSubscription>>>(
-            Some: changed => Execution.Direct(WatchSubscription.FromEvents<Unit>(channel, prefix,
-                deliver => changed.Observe(_ => deliver(None)),
+        => changed.Match<Fin<Execution<WatchSubscription>>>(
+            Some: saved => Execution.Direct(WatchSubscription.FromEvents<Unit>(channel, prefix,
+                deliver => saved.Subscribe(_ => deliver(None)).Map(static _ => unitIO),
                 _ => Now.Map(at => new ChangeNotice(channel, "", ChangeKind.Invalidated, None, at)))),
             None: () => Fault.Of(StorageReason.Unsupported, (address, Channel: channel)));
 }

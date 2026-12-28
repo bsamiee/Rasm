@@ -1,8 +1,10 @@
+using System.IO.Hashing;
 using Metal;
 using MetalPerformanceShaders;
 using ObjCRuntime;
 using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Commands;
 
 namespace Rasm.Metal.Textures;
 
@@ -45,6 +47,25 @@ public static class TextureStorage {
                 (IMTLTexture read, IMTLTexture write) => read.SharesStorage(write),
                 _ => resource.Handle == other.Handle || HeapOverlaps(resource, other),
             };
+    }
+
+    extension(IGpuResource resource) {
+        internal UInt128 Identity
+            => resource.Version.IfNone(() => new XxHash128().Integer((long)(nint)(resource switch {
+                TextureLease lease => lease.Texture.Handle,
+                BufferLease lease => lease.Buffer.Handle,
+                _ => default,
+            })).GetCurrentHashAsUInt128());
+
+        internal Fin<IMTLTexture> Texture(CommandResources resources)
+            => resource is TextureLease lease
+                ? lease.Retain().ToFin(Fault.Of(MetalReason.Missing, lease.Shape)).Map(kept => resources.Hold(kept).Texture)
+                : Fault.Of(ImagingReason.Unsupported, resource.GetType());
+
+        internal Fin<IMTLBuffer> Buffer(CommandResources resources)
+            => resource is BufferLease lease
+                ? lease.Retain().ToFin(Fault.Of(MetalReason.Missing, lease.Length)).Map(kept => resources.Hold(kept).Buffer)
+                : Fault.Of(ImagingReason.Unsupported, resource.GetType());
     }
 
     private static bool HeapOverlaps(IMTLResource read, IMTLResource write)

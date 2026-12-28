@@ -1,4 +1,3 @@
-using System.Drawing;
 using Microsoft.VisualStudio.Threading;
 using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents;
@@ -10,7 +9,6 @@ using Rhino;
 using Rhino.Commands;
 using Rhino.Display;
 using Rhino.DocObjects;
-using Rhino.Runtime;
 using UUIDNext;
 
 namespace Rasm.RhinoCommon.Display.Modes;
@@ -30,41 +28,25 @@ public sealed record DisplayModeInfo(Guid Id, string Name, string EnglishName) {
     public bool HostsRenderer { get; init; }
 }
 
-[Flags]
-internal enum NativeAppearance {
-    None = 0,
-    Rendering = 1,
-    Fade = 1 << 1,
-    Dither = 1 << 2,
-    Hatch = 1 << 3,
-    Iso = 1 << 4,
-}
-
-public sealed record DisplayModeAppearance(Seq<Step<DisplayModeDescription>> Steps, HashMap<ModeKey, ModeValue> Keys) {
-    public static DisplayModeAppearance Empty { get; } = new([], []);
-
-    internal NativeAppearance Runtime { get; init; }
-
-    public static DisplayModeAppearance operator +(DisplayModeAppearance earlier, DisplayModeAppearance later)
-        => new(earlier.Steps + later.Steps, later.Keys.AsIterable().Fold(earlier.Keys, static (keys, row) => keys.AddOrUpdate(row.Key, row.Value.Over(keys.Find(row.Key))))) {
-            Runtime = earlier.Runtime | later.Runtime,
-        };
-}
-
 public sealed record DisplayModeDefinition(string Name, Guid Base) {
     public Option<Guid> Identity { get; init; }
     public Option<DisplayModeBasis> Basis { get; init; }
     public bool InMenu { get; init; } = true;
+    public Option<bool> AllowObjectAssignment { get; init; }
+    public Option<bool> SupportsShadeCommand { get; init; }
     public ViewportStyle Style { get; init; } = new();
-    public DisplayModeAppearance Appearance { get; init; } = DisplayModeAppearance.Empty;
+    public HashMap<ModeKey, ModeValue> Rows { get; init; }
+    public Seq<Step<DisplayModeDescription>> Steps { get; init; }
     public Option<PipelineDefinition> Pipeline { get; init; }
 
-    internal DisplayModeAppearance Stated() => Style.Appearance() + Appearance;
-
-    internal Fin<ModePatch> Overrides(ModeTable current, Option<FolderPath> package = default)
-        => from appearance in ModePatch.Of(Stated().Keys, current, package)
-           from pipeline in ModePatch.Of(toHashMap(Pipeline.Map(static held => (ModeKey.PipelineId, (ModeValue)held.Id)).ToSeq()))
-           select appearance.WithoutRegistration.With(pipeline);
+    internal Fin<ModePatch> Overrides(HashMap<ModeKey, ModeValue> styled, ModeTable current, Option<FolderPath> package = default) {
+        HashMap<ModeKey, ModeValue> offered = toHashMap(Seq(
+            AllowObjectAssignment.Map(static on => (ModeKey.AllowObjectAssignment, (ModeValue)on)),
+            SupportsShadeCommand.Map(static on => (ModeKey.SupportsShadeCommand, (ModeValue)on))).Somes());
+        return from appearance in ModePatch.Of(ModeValue.Overlaid(ModeValue.Overlaid(styled, offered), Rows), current, package)
+               from pipeline in ModePatch.Of(toHashMap(Pipeline.Map(static held => (ModeKey.PipelineId, (ModeValue)held.Id)).ToSeq()))
+               select appearance.WithoutRegistration.With(pipeline);
+    }
 
     internal HashMap<ModeKey, ModeValue> Registration
         => HashMap<ModeKey, ModeValue>((ModeKey.Name, Name), (ModeKey.AddToMenu, InMenu));
@@ -125,6 +107,8 @@ public static class DisplayModes {
 
     public static IO<Guid> Ensure(Guid owner, DisplayModeDefinition mode) => Serialized(ModeRegistry.For(owner).Bind(registry => registry.Ensure(mode)));
 
+    public static IO<Seq<DisplayModeInfo>> Ensured(Guid owner) => ModeRegistry.For(owner).Bind(static registry => registry.Ensured).OnMainThread;
+
     public static IO<Unit> Remove(Guid owner, Guid id)
         => Serialized(ModeRegistry.For(owner).Bind(registry => registry.Remove(id)));
 
@@ -133,28 +117,32 @@ public static class DisplayModes {
     public static IO<ViewportStyle> Style(Guid mode, Option<DisplayModeBasis> basis = default)
         => basis.Match(Some: chosen => ModeStore.WithBasis(mode, chosen, ViewportStyle.Read), None: () => With(mode, ViewportStyle.Read));
 
-    public static IO<Unit> Edit(Seq<Guid> modes, DisplayModeAppearance appearance)
-        => Serialized(Commit(modes.Distinct().Map(id => Edit(id, appearance)), notifyImported: !appearance.Keys.IsEmpty)).Map(static _ => unit);
+    public static IO<DisplayModeDefinition> Definition(Guid mode)
+        => With(mode, draft => from rows in ModeStore.Rows(draft) from style in ModeStore.Style(draft) select (Rows: rows, Style: style))
+            .Bind(read => ModeStore.Defined(mode, read.Rows, read.Style)).OnMainThread;
 
-    private static IO<Option<Guid>> Edit(Guid id, DisplayModeAppearance appearance)
-        => from before in Keys(id)
-           from patch in IO.lift(() => ModePatch.Of(appearance.Keys, before))
-           from changed in ModeStore.Edit(id, appearance.Steps, patch, appearance.Runtime)
-           select changed;
+    public static IO<DisplayModeDefinition> Definition(FilePath file)
+        => (from read in IO.lift(() => ModeTable.Parse(File.ReadAllText(file.To())))
+            from id in IO.lift(read.Mode.ToFin(Fault.Of(RhinoReason.Unreadable, file)))
+            from definition in ModeStore.Defined(id, read.Rows, None)
+            select definition).OnMainThread;
 
-    internal static IO<Seq<Guid>> Commit(Seq<IO<Option<Guid>>> edits, Option<IO<Seq<Guid>>> retire = default, bool notifyImported = true)
+    public static IO<Unit> Edit(Seq<Guid> modes, ViewportStyle style, HashMap<ModeKey, ModeValue> rows = default, Seq<Step<DisplayModeDescription>> steps = default)
+        => Serialized(Commit(modes.Distinct().Map(id => ModeStore.Edit(id, style, rows, steps)))).Map(static _ => unit);
+
+    internal static IO<Seq<Guid>> Commit(Seq<IO<Option<Guid>>> edits, Option<IO<Seq<Guid>>> retire = default)
         => from outcomes in edits.MapM(static edit => edit.Try().runFin.As())
            let changed = outcomes.Choose(static result => result.IfFail(Option<Guid>.None)).Strict()
            from completed in IO.lift(outcomes.Traverse(identity).As())
                .Bind(_ => retire.IfNone(IO.pure(Seq<Guid>())))
-               .Ensuring(removed => Published(changed, removed.IfFail(Seq<Guid>()), notifyImported))
+               .Ensuring(removed => Published(changed, removed.IfFail(Seq<Guid>())))
            select changed;
 
-    internal static IO<Unit> Published(Seq<Guid> imported, Seq<Guid> retired = default, bool notifyImported = true)
+    internal static IO<Unit> Published(Seq<Guid> imported, Seq<Guid> retired = default)
         => when(!imported.IsEmpty || !retired.IsEmpty, IO.lift(() => {
             DisplayModeDescription.SaveDisplayModes();
             Conversions.Rows(RhinoDoc.OpenDocuments()).Iter(static doc => doc.Views.Redraw());
-            Raise(!Native.Available && notifyImported ? imported + retired : retired);
+            Raise(Native.Available ? retired : imported + retired);
         })).As().OnMainThread;
 
     public static IO<ModeTable> Keys(Guid mode) => ModeStore.Keys(mode);
@@ -165,8 +153,7 @@ public static class DisplayModes {
 
     public static IO<T> With<T>(Guid mode, Func<DisplayModeDescription, IO<T>> body) => use(Calls.Of(() => DisplayModeDescription.GetDisplayMode(mode))).Bind(body).Bracket().OnMainThread;
 
-    public static IO<T> Preview<T>(DisplayModeDefinition mode, Func<DisplayModeDescription, IO<T>> body, Option<ModeTable> basis = default)
-        => ModeStore.Preview(mode.Base, mode, basis, body);
+    public static IO<T> Preview<T>(DisplayModeDefinition mode, Func<DisplayModeDescription, IO<T>> body) => ModeStore.Preview(mode.Base, mode, body);
 
     public static IO<T> Preview<T>(Guid owner, DisplayModeDefinition mode, Func<DisplayModeDescription, IO<T>> body)
         => ModeRegistry.For(owner).Bind(registry => registry.Preview(mode, body)).OnMainThread;
@@ -180,78 +167,17 @@ public static class DisplayModes {
     public static Step<DisplayModeDescription> Attributes(Action<DisplayPipelineAttributes> edit)
         => Step.Write<DisplayModeDescription>(mode => IO.lift(() => edit(mode.DisplayAttributes)));
 
-    // --- [RUNTIME]
-
-    internal static unsafe Fin<Option<ModeIsoProfile>> ReadIso(DisplayModeDescription draft)
-        => Native.Rows<rhino_mode_iso, rhino_color, Color>(draft.Id, Native.Argb,
-            (settings, bands) => HostNative.rhino_display_mode_draft_iso_read((void*)ModeStore.Pointer(draft), settings, bands), draft)
-            .Map(static held => Some(ModeIsoProfile.From(held.Value, held.Rows)))
-            .BindFail(static error => error.Only(RhinoReason.Missing) ? Option<ModeIsoProfile>.None : error);
-
-    internal static unsafe Fin<Unit> WriteIso(DisplayModeDescription draft, Option<ModeIsoProfile> effect)
-        => Native.Value<Unit>(draft.Id, _ => effect.Match(
-            Some: held => SentIso(draft, held),
-            None: () => HostNative.rhino_display_mode_draft_iso_write((void*)ModeStore.Pointer(draft), iso: null, bands: null, count: 0)), draft);
-
-    private static unsafe rhino_status SentIso(DisplayModeDescription draft, ModeIsoProfile effect) {
-        rhino_mode_iso settings = new() {
-            mode = (int)effect.Mode,
-            frequency = effect.Frequency,
-            used_band_count = effect.Count,
-            gap_color = Native.Argb(effect.GapColor),
-            gap_size = effect.GapSize,
-            falloff = effect.Falloff,
-            rotation_radians = effect.RotationRadians,
-            discard_gap = effect.DiscardGap,
-            point = effect.Point,
-            direction = effect.Direction,
-        };
-        rhino_color[] colors = [.. effect.Bands.Map(Native.Argb)];
-        fixed (rhino_color* bands = colors)
-            return HostNative.rhino_display_mode_draft_iso_write((void*)ModeStore.Pointer(draft), &settings, bands, (nuint)colors.Length);
-    }
-
-    internal static unsafe Fin<rhino_mode_rendering> ReadRendering(DisplayModeDescription draft)
-        => Native.Value<rhino_mode_rendering>(draft.Id, found => HostNative.rhino_display_mode_draft_rendering_read((void*)ModeStore.Pointer(draft), found), draft);
-
-    internal static unsafe Fin<Unit> WriteRendering(DisplayModeDescription draft, rhino_mode_rendering rendering)
-        => Native.Value<Unit>(draft.Id, _ => HostNative.rhino_display_mode_draft_rendering_write((void*)ModeStore.Pointer(draft), rendering), draft);
-
     // --- [LIGHTS]
 
     public static IO<T> LightRig<T>(DisplayModeDescription draft, Func<Seq<(Guid Id, Light Light)>, IO<T>> body)
-        => Scopes.Captured(IO.lift(() => ReadLights(draft)), static lights => lights.Select(static entry => entry.Light))
+        => Scopes.Captured(IO.lift(() => ModeStore.ReadLights(draft)), static lights => lights.Select(static entry => entry.Light))
             .Bind(body).Bracket().OnMainThread;
 
     public static Step<DisplayModeDescription> LightRig(Seq<Light> lights)
         => Step.Write<DisplayModeDescription>(draft => lights.Map((light, index) => Conversions.Present(light.Id).IsSome
                 ? IO.pure(light)
-                : Scopes.Acquired(Calls.Copied(light, copy => copy.Id = LightId(draft, index))))
-            .MapM(identity).Bind(rig => IO.lift(() => WriteLights(draft, rig))).Bracket());
-
-    internal static Step<DisplayModeDescription> Lit(Seq<ViewportLight> lights)
-        => Step.Write<DisplayModeDescription>(draft => {
-            Seq<ViewportLight> stated = lights.Map((light, index) => light.Id == Guid.Empty ? light with { Id = LightId(draft, index) } : light).Strict();
-            return LightRig(draft, static held => IO.pure(ViewportLight.Read(held))).Bind(current => unless(current == Some(stated),
-                stated.MapM(static light => Scopes.Acquired(IO.lift(light.Geometry))).Bind(rig => IO.lift(() => WriteLights(draft, rig))).Bracket()).As());
-        });
-
-    private static Guid LightId(DisplayModeDescription draft, int index)
-        => Uuid.NewNameBased(draft.Id, index.ToString(System.Globalization.CultureInfo.InvariantCulture));
-
-    private static unsafe Fin<Seq<(Guid Id, Light Light)>> ReadLights(DisplayModeDescription draft)
-        => Native.GeometryRows<Guid, (Guid, Light)>(draft.Id,
-            static (id, geometry) => geometry.ToFin(Fault.Of(RhinoReason.Missing, id)).Bind(value => Conversions.Cast<Light>(value, id)).Map(light => (id, light)),
-            rows => HostNative.rhino_display_mode_draft_lights_read((void*)ModeStore.Pointer(draft), *rows), draft);
-
-    internal static unsafe Fin<Unit> WriteLights(DisplayModeDescription draft, Seq<Light> lights) {
-        nint[] pointers = [.. lights.Map(static light => Interop.NativeGeometryConstPointer(light))];
-        return Native.Pinned<nint, Fin<Unit>>(pointers, held => {
-            nint rows = (nint)held;
-            return Native.Value<Unit>(draft.Id, _ => HostNative.rhino_display_mode_draft_light_geometry_write(
-                (void*)ModeStore.Pointer(draft), (void**)rows, (nuint)pointers.Length), draft, lights);
-        });
-    }
+                : Scopes.Acquired(Calls.Copied(light, copy => copy.Id = ModeStore.LightId(draft, index))))
+            .MapM(identity).Bind(rig => IO.lift(() => ModeStore.WriteLights(draft, rig))).Bracket());
 
     // --- [VIEWPORTS]
 
@@ -266,7 +192,7 @@ public static class DisplayModes {
            from raised in IO.lift(() => Raise([imported]))
            select imported;
 
-    public static IO<Unit> Export(Guid mode, FilePath file) => With(mode, description => Calls.Accepted(() => DisplayModeDescription.ExportToFile(description, file.To())));
+    public static IO<Unit> Export(Guid mode, FilePath file) => With(mode, description => ModeStore.Export(description, file));
 
     // --- [SIGNALS]
 

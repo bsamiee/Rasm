@@ -32,8 +32,7 @@ public enum GumballEdits {
 public closed record GumballPick {
     public sealed record Handle(GumballMode Mode) : GumballPick;
 
-    public sealed record Direction(int Index, Vector3d Along) : GumballPick {
-        public required int Slot { get; init; }
+    public sealed record Direction(int Slot, Vector3d Along) : GumballPick {
         public Option<GumballCompassDirection> Compass { get; init; }
         public Option<uint> EdgeId { get; init; }
     }
@@ -109,16 +108,14 @@ public sealed record GumballMove(Transform Moved, GumballFrame Frame, GumballPic
         GumballAction action = (GumballAction)move.action;
         GumballPick pick = move.direction_kind switch {
             rhino_gumball_direction_kind.none => new GumballPick.Handle(move.mode),
-            rhino_gumball_direction_kind.compass => new GumballPick.Direction(move.direction, move.along) {
-                Slot = move.direction_slot, Compass = Some((GumballCompassDirection)move.direction_slot),
-            },
-            rhino_gumball_direction_kind.edge => new GumballPick.Direction(move.direction, move.along) {
-                Slot = move.direction_slot, EdgeId = directions.Bind(held => held is GumballDirections.Edges edges && move.direction_slot >= 0 && move.direction_slot < edges.EdgeIds.Count
+            rhino_gumball_direction_kind.compass => new GumballPick.Direction(move.direction_slot, move.along) { Compass = Some((GumballCompassDirection)move.direction_slot) },
+            rhino_gumball_direction_kind.edge => new GumballPick.Direction(move.direction_slot, move.along) {
+                EdgeId = directions.Bind(held => held is GumballDirections.Edges edges && move.direction_slot >= 0 && move.direction_slot < edges.EdgeIds.Count
                     ? Some(edges.EdgeIds[move.direction_slot]) : None),
             },
         };
         return new(move.xform, GumballFrames.Raised(move.frame), pick) {
-            Relocating = move.relocating is not 0u,
+            Relocating = move.relocating,
             Baseline = GumballFrames.Raised(move.baseline),
             Prior = move.prior,
             Delta = move.delta,

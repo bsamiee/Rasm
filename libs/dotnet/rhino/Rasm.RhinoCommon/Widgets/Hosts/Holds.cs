@@ -33,7 +33,7 @@ internal static class Holds {
                MouseEventKind.Down => Conversions.Present(mouse.Args.MouseButton is MouseButton.Left && mouse.Args.IsOverGumball(), Began(holder, doc.RuntimeSerialNumber)),
                MouseEventKind.Up or MouseEventKind.EndUp => Some(Ended(holder)),
                MouseEventKind.Move when s_holders.Value.ContainsKey(holder)
-                   => Some(HeldKeys.Current.Bind(keys => unless(keys.HasFlag(HeldKey.LeftButton), Ended(holder)).As())),
+                   => Some(HeldKeys.Read.Bind(keys => unless(keys.HasFlag(HeldKey.LeftButton), Ended(holder)).As())),
                _ => None,
            }).Within(static change => change)
            select followed;

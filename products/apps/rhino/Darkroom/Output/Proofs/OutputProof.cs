@@ -4,12 +4,12 @@ using System.Text;
 using Darkroom.Output.Delivery;
 using Darkroom.Output.Formats;
 using Darkroom.Queue.Frames;
+using Darkroom.Queue.Runs;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
-using Rasm.Metal.Frames;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
@@ -25,6 +25,16 @@ namespace Darkroom.Output.Proofs;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[SmartEnum]
+internal sealed partial class ComparisonLayout {
+    public static readonly ComparisonLayout SideBySide = new("Files.Proof.SideBySide", None);
+    public static readonly ComparisonLayout Wipe = new("Files.Proof.Wipe", Some("Files.Proof.WipeHint"));
+    public static readonly ComparisonLayout Difference = new("Files.Proof.Difference", Some("Files.Proof.DifferenceHint"));
+
+    public string Caption { get; }
+    public Option<string> Hint { get; }
+}
+
 internal closed record OutputProof(FilePath Path) {
     internal sealed record Planned(FilePath Path, FileIdentity File) : OutputProof(Path) {
         internal Option<(LayerKey Layer, float Exposure)> Focus { get; init; }
@@ -34,53 +44,73 @@ internal closed record OutputProof(FilePath Path) {
         internal Option<Detail> Focus { get; init; }
     }
 
-    internal sealed record Beside(FilePath Path, Seq<ComparedPrint> Prints) : OutputProof(Path) {
+    internal sealed record Comparison(FilePath Path, Seq<ComparedPrint> Prints) : OutputProof(Path) {
         internal const int Most = 4;
 
         internal UnitPoint At { get; init; } = UnitPoint.Center;
         internal bool Enlarged { get; init; }
+        internal ComparisonLayout Layout { get; init; } = ComparisonLayout.SideBySide;
+        internal Seq<Fraction> Dividers { get; init; }
+        internal float Gain { get; init; } = 1f;
 
-        internal Seq<(ComparedPrint Version, PlannedFile.Print Print)> Shown(DeliveryPlan plan)
-            => Prints.Choose(version => plan.Files.Find(file => file.Identity == version.File)
-                .Bind(file => file is PlannedFile.Print print ? Some((version, version.Of(print))) : None)).Strict();
+        internal Seq<Fraction> Divided(int count)
+            => Dividers.Count == count - 1 ? Dividers : toSeq(Range(1, count - 1)).Map(index => Fraction.Create((float)index / count)).Strict();
 
-        internal Option<Beside> Toggled(ComparedPrint version)
+        internal Seq<(ComparedPrint Version, PlannedFile.Print Current, PlannedFile.Print Print)> Shown(DeliveryPlan plan)
+            => Prints.Choose(version => toSeq(plan.Files.OfType<PlannedFile.Print>()).Find(print => ComparedPrint.Of(print) == version with { Render = None, Look = None })
+                .Map(print => (version, print, version.Shown(print)))).Strict();
+
+        internal Option<Comparison> Toggled(ComparedPrint version)
             => Prints.Exists(held => held == version)
                 ? Some(this with { Prints = Prints.Filter(held => held != version).Strict() }).Filter(static next => !next.Prints.IsEmpty)
                 : this with { Prints = Prints.Skip(int.Max(0, Prints.Count - Most + 1)).Add(version).Strict() };
 
         internal static IO<Unit> Toggle(Workspace workspace, DeliveryPlan plan, PlannedFile.Print print)
             => Cancel(workspace.Document) >> Workspace.Write(workspace.Document, view => {
-                Beside open = view.OutputProof.Bind(static proof => proof is Beside held ? Some(held) : None).IfNone(() =>
-                    new Beside(print.Destination, view.OutputProof.Bind(proof => proof.Locate(plan))
-                        .Filter(file => file is PlannedFile.Print && file.Identity != print.Identity).Map(static file => new ComparedPrint(file.Identity)).ToSeq()));
-                return view with { OutputProof = open.Toggled(new ComparedPrint(print.Identity)).Map<OutputProof>(static next => next) };
+                Comparison open = view.OutputProof.Bind(static proof => proof is Comparison held ? Some(held) : None).IfNone(() =>
+                    new Comparison(print.Destination, view.OutputProof.Bind(proof => proof.Locate(plan))
+                        .Bind(file => file is PlannedFile.Print other && other.Identity != print.Identity ? Some(ComparedPrint.Of(other)) : None).ToSeq()));
+                return view with { OutputProof = open.Toggled(ComparedPrint.Of(print)).Map<OutputProof>(static next => next) };
             });
 
-        internal static IO<Unit> Change(RhinoDoc doc, Func<Beside, Option<Beside>> change)
+        internal static IO<Unit> Change(RhinoDoc doc, Func<Comparison, Option<Comparison>> change)
             => Workspace.Write(doc, view => view with {
-                OutputProof = view.OutputProof.Bind(proof => proof is Beside held ? change(held).Map<OutputProof>(static next => next) : Some(proof)),
+                OutputProof = view.OutputProof.Bind(proof => proof is Comparison held ? change(held).Map<OutputProof>(static next => next) : Some(proof)),
             });
 
         internal static IO<Unit> AddEarlier(RhinoDoc doc, ComparedPrint version, PlannedFile.Print print)
             => from pair in KeptFrames.Pair(print.View, print.Moment.To(), Some(print.Source))
                from kept in IO.lift(pair.Previous.ToFin(Fault.Of(FinishingReason.NoEarlierRender, print.View)))
-               from metadata in KeptFrames.Metadata(kept, KeptSize.Print)
-               from render in IO.lift((from held in metadata
-                                       from size in held.Region.Map(static region => region.Size) | held.Camera.Map(static camera => camera.Pixels)
-                                       from extent in PixelExtent.Validated(size.Width, size.Height).ToOption()
-                                       select new EarlierRender(kept, extent, held.Channels)).ToFin(Fault.Of(FinishingReason.NoEarlierRender, print.View)))
+               from render in EarlierRender.Read(kept)
                from added in Change(doc, held => held.Toggled(version with { Render = Some(render) }))
                select added;
+
+        internal static IO<Unit> Use(RhinoDoc doc, PlannedFile.Print current, EarlierRender chosen)
+            => from replaced in EarlierRender.Read(current.Source)
+               from used in QueueRun.Act(doc, new RunAct.Use(chosen.Kept))
+               from moved in Change(doc, held => held with {
+                   Prints = held.Prints.Map(row => row.View != current.View || row.Moment != current.Moment ? row
+                       : row with { Render = row.Render == Some(chosen) ? None : row.Render || Some(replaced) }).Strict(),
+               })
+               select moved;
     }
 
-    internal sealed record EarlierRender(KeptGeneration Kept, PixelExtent Extent, Option<Seq<RenderChannel>> Channels);
+    internal sealed record EarlierRender(KeptGeneration Kept, PixelExtent Extent, Option<Seq<RenderChannel>> Channels) {
+        internal static IO<EarlierRender> Read(KeptGeneration kept)
+            => KeptFrames.Metadata(kept, KeptSize.Print).Bind(metadata => IO.lift((
+                from held in metadata
+                from size in held.Region.Map(static region => region.Size) | held.Camera.Map(static camera => camera.Pixels)
+                from extent in PixelExtent.Validated(size.Width, size.Height).ToOption()
+                select new EarlierRender(kept, extent, held.Channels)).ToFin(Fault.Of(FinishingReason.NoEarlierRender, kept.Entry))));
+    }
 
-    internal sealed record ComparedPrint(FileIdentity File) {
+    internal sealed record ComparedPrint(Guid View, SequenceNumber Moment, Guid Recipe) {
         internal Option<EarlierRender> Render { get; init; }
         internal Option<Guid> Look { get; init; }
 
-        internal PlannedFile.Print Of(PlannedFile.Print print)
+        internal static ComparedPrint Of(PlannedFile.Print print) => new(print.View, print.Moment, print.Output.Recipe);
+
+        internal PlannedFile.Print Shown(PlannedFile.Print print)
             => Render.Map(earlier => print with {
                 Source = earlier.Kept,
                 Extent = Some(earlier.Extent),
@@ -167,7 +197,7 @@ internal closed record OutputProof(FilePath Path) {
         Planned planned => plan.Files.Find(file => file.Identity == planned.File),
         Reading reading => reading.Publication.Bind(publication => publication.Locate(plan, Path)),
         Read read => read.Publication.Bind(publication => publication.Locate(plan, Path)),
-        Beside beside => beside.Shown(plan).Head.Map(static shown => (PlannedFile)shown.Print),
+        Comparison comparison => comparison.Shown(plan).Head.Map(static shown => (PlannedFile)shown.Print),
     };
 
     internal static IO<Unit> Open(Workspace workspace, FilePath path) => Inspect(workspace, path);
@@ -213,7 +243,7 @@ internal closed record OutputProof(FilePath Path) {
     private static IO<Inspection> ReadInspection(FilePath path, Option<PublishedFile> published, CultureInfo culture)
         => from stamp in FileStamp.Read(path)
            from accepted in published.Traverse(receipt => receipt.Confirm(path)).As()
-           from metadata in ImageDecoding.Metadata(path.To())
+           from metadata in Rasm.Imaging.Files.ImageFile.Metadata(path.To())
            let camera = metadata.Fields.Find(nameof(CameraView)).Bind(text =>
                s_camera.Decode(new EncodedBytes(CodecKind.Json, Encoding.UTF8.GetBytes(text))).ToOption())
            let units = metadata.Fields.Find(nameof(Rhino.Render.RenderSettings.ImageUnitSystem)).Bind(static text =>
@@ -257,8 +287,8 @@ internal closed record OutputProof(FilePath Path) {
             OutputProof = view.OutputProof.Bind(static proof => proof switch {
                 Planned { Focus.IsSome: true } plan => Some<OutputProof>(plan with { Focus = None }),
                 Read { Focus.IsSome: true } opened => Some<OutputProof>(opened with { Focus = None }),
-                Beside { Enlarged: true } beside => Some<OutputProof>(beside with { Enlarged = false }),
-                Planned or Read or Reading or Beside => None,
+                Comparison { Enlarged: true } comparison => Some<OutputProof>(comparison with { Enlarged = false }),
+                Planned or Read or Reading or Comparison => None,
             })
         });
 }

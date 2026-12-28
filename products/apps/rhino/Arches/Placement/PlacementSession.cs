@@ -80,6 +80,9 @@ internal sealed record PlacementSession(ArchShape Shape, RingProportions Ring) {
     public bool Opening { get; init; } = true;
     public Arcade Row { get; init; } = new();
     public double StiltRatio { get; init; }
+    public double Reach { get; init; }
+    public Option<double> Height { get; init; }
+    public Option<ObjectRevision> Into { get; init; }
 
     public bool Named { get; init; }
     public HashMap<Key, PlacementEdit> Edits { get; init; }
@@ -89,10 +92,7 @@ internal sealed record PlacementSession(ArchShape Shape, RingProportions Ring) {
     public ArchCrown Crown => Shape.Crown;
     public int Lobes => Shape.Lobes;
 
-    public static PlacementSession First(ArchFamily family) {
-        ArchShape shape = ArchShape.First(family.Types[0]);
-        return new PlacementSession(shape, RingProportions.Of(shape.Type));
-    }
+    public static PlacementSession First(ArchType type) => new(ArchShape.First(type), RingProportions.Of(type));
 
     private Option<ArchGround> Ground => Site.Map(static site => site.Ground);
 
@@ -105,7 +105,7 @@ internal sealed record PlacementSession(ArchShape Shape, RingProportions Ring) {
     public (ArchState State, Seq<PlacementRefusal> Refusals) Proportioned(Arch arch) {
         Option<ArchRing> ring = Stones ? Some(Ring.Sized(arch.Length, Metres)) : None;
         ArchState bare = new(new Arch(arch.Shape, arch.Span) {
-            Row = Row,
+            Row = Row with { Piers = Row.Piers.Map(share => share * arch.Length).Strict() },
             Stilt = StiltRatio * arch.Length,
             Ring = ring.Map(stones => PickedWall.Filter(_ => Opening).Map(held => stones with { Depth = held.Depth }).IfNone(stones)),
         }, ArchState.Nearest(arch, Beside), Metres);
@@ -141,13 +141,17 @@ internal sealed record PlacementSession(ArchShape Shape, RingProportions Ring) {
         => this with {
             Shape = arch.Shape.Oriented(1d),
             Stones = arch.Ring.IsSome,
-            Row = arch.Row with { Rail = None },
+            Row = new Arcade(arch.Row.Bays) { Piers = arch.Row.Piers.Map(pier => pier / arch.Length).Strict() },
             StiltRatio = arch.Stilt / arch.Length,
+            Reach = arch.Length * Metres,
             Ring = arch.Ring.Map(ring => Ring.Remembered(ring, arch.Length, Metres,
                 walled: arch.Wall.IsSome, typed: Edits.ContainsKey(ArchParameters.Depth.Key))).IfNone(Ring),
         };
 
     // --- [STAGES]
+
+    public Option<ArchState> Repeated
+        => Reach > 0d ? Begun.Bind(begun => begun.Spanned(BothSides ? 0.5 : 0d, (span, still) => span.Reaching(Reach / Metres, still))).ToOption() : None;
 
     public Fin<ArchState> Begun
         => from ground in Ground.ToFin(Fault.Of(RhinoReason.Missing, nameof(Ground)))

@@ -71,7 +71,7 @@ public closed record Fog : IEffect<Fog> {
 
     public EffectNeeds Needs
         => this is Depth depth && !Clear
-            ? depth.Density.Needs + new EffectNeeds { Guides = [GuideRole.Depth], Time = depth.Variation is not 0f && depth.Noise.Animated && depth.Clock.Needs.Time }
+            ? depth.Density.Needs + new EffectNeeds { Guides = [PlaneRole.Depth], Time = depth.Variation is not 0f && depth.Noise.Animated && depth.Clock.Needs.Time }
             : EffectNeeds.None;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
@@ -86,7 +86,7 @@ public closed record Fog : IEffect<Fog> {
                 from sky in Fault.Unless(depth.SunGlow >= 0f && depth.Forward is > -1f and < 1f && (depth.SunGlow is 0f || depth.Sun.LengthSquared() > 0f),
                     ImagingReason.Range, (depth.SunGlow, depth.Forward, depth.Sun))
                 from camera in context.View
-                from guide in context.Required(GuideRole.Depth)
+                from guide in context.Required(PlaneRole.Depth)
                 from noise in depth.Variation is 0f ? depth.Noise : depth.Noise.Validated()
                 from density in context.Varied(input, depth.Density)
                 from ramp in context.Ramp(depth.Colors)

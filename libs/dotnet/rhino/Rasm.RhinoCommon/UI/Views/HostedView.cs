@@ -59,6 +59,8 @@ internal sealed class HostedView(Panel frame, Func<IO<Mounted>> mount) : IDispos
             return _disposed ? unitIO : Toggled(_listening, visible, Mounting.Bind(made => made.Listen >> when(resume, made.Reread).As()));
         }).Flatten().OnMainThread.Scoped(Scope);
 
+    internal IO<Unit> Reopened => IO.lift(() => _listening.Value.IsSome).Bind(visible => Cleared >> when(visible, Showing(visible: true)).As());
+
     internal Unit Reread() => _listening.Value.Iter(_ => ignore(Run(static made => made.Reread)));
 
     internal bool Run(Func<Mounted, IO<Unit>> step) => Session.Run(Current.Traverse(step).As()).IsSucc;
@@ -126,11 +128,4 @@ internal sealed class PageFrame(Func<IO<Mounted>> mount) : IDisposable {
     internal bool Run(Func<Mounted, IO<Unit>> step) => Opened.ForAll(frame => frame.Hosted.Run(step));
 
     public void Dispose() => Opened.Iter(static frame => frame.Dispose());
-}
-
-public abstract class HostedPanel<TSelf, TView> : HostFrame, IHelp where TSelf : HostedPanel<TSelf, TView>, IDefined<TView> where TView : HostView {
-    private protected HostedPanel(RhinoDoc document)
-        : base(() => TSelf.Definition.Open(new RowScope(TSelf.Definition.Identity, Some(document), new CommitMode.Immediate()))) { }
-
-    public string HelpUrl => TSelf.Definition.HelpUrl;
 }

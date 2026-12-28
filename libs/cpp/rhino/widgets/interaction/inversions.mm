@@ -1,7 +1,8 @@
-#include <magic_enum/magic_enum_flags.hpp>
+#include "inversions.hpp"
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <concepts>
 #include <cstddef>
@@ -14,16 +15,26 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <utility>
 #include <vector>
 
-#include "constraints.hpp"
+#include "data/outcomes/traversal.hpp"
+#include "drags.hpp"
+#include "holds.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/errors.hpp"
-#include "rhino/widgets/drawing/evaluations.hpp"
-#include "rhino/widgets/drawing/model.hpp"
 #include "rhino/widgets/lists.h"
-#include "solvers.hpp"
-#include "transforms.hpp"
+#include "rhino/widgets/lists/evaluations.hpp"
+#include "rhino/widgets/lists/readers.hpp"
+#include "rhino/widgets/lists/rows.hpp"
+#include "rhino/widgets/lists/values.hpp"
+#include "rhino/widgets/motion/motions.hpp"
+#include "rhino/widgets/motion/rails.hpp"
+#include "rhino/widgets/motion/scalars.hpp"
+#include "rhino/widgets/text/lettering.hpp"
+#include "steps.hpp"
+
+using data::outcomes::each;
 
 namespace rhino::widgets {
 
@@ -401,7 +412,7 @@ auto invert(const Reader& reader,
     const std::span<const rhino_motion> motions = drag_motions(reader.rows(), reader.part());
     const ON_Xform into = motion_xform_of(reader, drag.outer, currents).Inverse();
     Carry carry{.pointer = into, .start = into};
-    return values::each(std::views::zip(motions, drag.motions, rail_candidates), [&](auto entry) {
+    return each(std::views::zip(motions, drag.motions, rail_candidates), [&](auto entry) {
         auto&& [motion, pressed, candidate] = entry;
         const Inversion inversion{
             .reader = reader,
@@ -439,6 +450,49 @@ auto outer_of(const Reader& reader) -> std::vector<rhino_motion> {
         return std::ranges::none_of(drag_motions(rows, reader.part()), [&](const rhino_motion& held) { return same(rows, motion, held); })
                && std::ranges::none_of(indices_of(motion.components), [&](std::uint32_t component) { return std::ranges::binary_search(rows.facts[reader.part()].writes, component); });
     }) | std::ranges::to<std::vector>();
+}
+
+auto carriers_of(const Rows& rows [[clang::lifetimebound]], std::uint32_t part) -> std::span<const rhino_motion> {
+    const std::span<const rhino_motion> own = slice(rows.motions, rows.parts[part].motions);
+    const std::span<const rhino_motion> dragged = drag_motions(rows, part);
+    const auto carries = [dragged](const rhino_motion& motion) { return std::ranges::contains(dragged, motion.components.first, [](const rhino_motion& held) { return held.components.first; }); };
+    return dragged.empty() || std::ranges::any_of(own, carries) ? own : dragged;
+}
+
+// --- [STARTS]
+
+auto Motion_start::at(const Reader& reader, const rhino_motion& motion, std::span<const double> initials) -> Motion_start {
+    const auto components = slice(initials, motion.components);
+    const auto held = [&] {
+        const ON_Plane pose = plane_at([components](std::size_t index) { return components[index]; });
+        return turns_about_origin(motion) ? ON_Plane{place_of(reader, motion.origin), pose.xaxis, pose.yaxis} : pose;
+    };
+    const bool local = moves_plane(motion) && motion.kind != rhino_motion_kind_scale;
+    const ON_Plane plane = local ? held() : motion.kind == rhino_motion_kind_outward ? station_of(reader, motion) : frame_at(reader, motion.plane, motion.origin);
+    Motion_axes frame{.plane = plane, .directions = axes_of(plane), .slots = {}, .count = static_cast<std::size_t>(std::popcount(motion.axes))};
+    std::ranges::copy(std::views::indices(frame.slots.size()) | std::views::filter([axes = motion.axes](std::size_t axis) { return (axes & (1U << axis)) != 0U; }), frame.slots.begin());
+    auto track = motion.kind == rhino_motion_kind_along ? track_of(reader, motion.rail).transform([](const Track& rail) static { return rail; }) : std::nullopt;
+    const auto length = track.and_then([](const Track& rail) {
+        double measured{};
+        return rail.by_length && rail.curve->GetLength(&measured) && std::isnormal(measured) ? std::optional{measured} : std::nullopt;
+    });
+    const auto position = track.and_then([&](const Track& rail) {
+        return rail.fraction_of(motion_value_of(reader, motion, 0U, components.front())).and_then([&](double fraction) {
+            const double within = rail.closed ? fraction - std::floor(fraction) : std::clamp(fraction, 0.0, 1.0);
+            const ON_Interval domain = rail.curve->Domain();
+            double parameter = domain.ParameterAt(within);
+            const bool found = !rail.by_length || rail.curve->GetNormalizedArcLengthPoint(within, &parameter);
+            return found && domain.Includes(parameter) ? std::optional{Rail_position{.parameter = parameter, .fraction = rail.closed ? fraction : within}} : std::nullopt;
+        });
+    });
+    return {
+        .frame = frame,
+        .inverse = motion_of(reader, motion, components).Inverse(),
+        .station = position.transform([&](const Rail_position& at) { return track->curve->PointAt(at.parameter); }).value_or(ON_3dPoint::UnsetPoint),
+        .track = std::move(track),
+        .length = length,
+        .rail_position = position
+    };
 }
 
 }

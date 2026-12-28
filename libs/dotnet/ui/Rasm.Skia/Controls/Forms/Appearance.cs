@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using BitFaster.Caching;
@@ -24,6 +25,10 @@ public sealed record RowAppearance : IconAppearance {
     public Option<Arrangement> Arrangement { get; init; }
     public Option<FieldControl> Control { get; init; }
     public Option<FieldSamples> Samples { get; init; }
+    [Description("What a button of the row shows, in place of its icon and name")]
+    public Option<RowFace> Face { get; init; }
+    [Description("Changes to the row a form makes for this field, after those of the form's own style")]
+    public Seq<Func<FieldRow, FieldRow>> Rows { get; init; }
 
     public static RowAppearance Of(Row row)
         => row.Appearance.Map(static held => held switch {
@@ -32,7 +37,8 @@ public sealed record RowAppearance : IconAppearance {
             _ => new RowAppearance(),
         }).IfNone(static () => new RowAppearance());
 
-    public override RowAppearance Under<TOuter, TState>(StateScope<TOuter, TState> scope) => this with { Samples = Samples.Map(held => held.Under(scope)) };
+    public override RowAppearance Under<TOuter, TState>(StateScope<TOuter, TState> scope)
+        => this with { Samples = Samples.Map(held => held.Under(scope)), Face = Face.Map(held => held.Under(scope)) };
 }
 
 public sealed record ItemAppearance : IconAppearance {
@@ -63,6 +69,17 @@ public abstract record FieldSamples {
     internal abstract FieldSamples Under<TOuter, TInner>(StateScope<TOuter, TInner> scope) where TOuter : notnull where TInner : notnull;
 }
 
+public abstract record RowFace {
+    private protected RowFace() { }
+
+    internal abstract RowFace Under<TOuter, TInner>(StateScope<TOuter, TInner> scope) where TOuter : notnull where TInner : notnull;
+}
+
+public sealed record RowFace<TState>(Func<TState, View> Draw) : RowFace where TState : notnull {
+    internal override RowFace Under<TOuter, TInner>(StateScope<TOuter, TInner> scope)
+        => scope is StateScope<TOuter, TState> held ? new RowFace<TOuter>(outer => held.Read(outer).Map(Draw).IfNone(View.Empty)) : this;
+}
+
 public sealed record FieldSamples<TState>(int Count, Func<TState, Option<ItemPicture>> Picture) : FieldSamples(Count) where TState : notnull {
     internal override FieldSamples Under<TOuter, TInner>(StateScope<TOuter, TInner> scope)
         => scope is StateScope<TOuter, TState> held ? new FieldSamples<TOuter>(Count, outer => held.Read(outer).Bind(Picture)) : this;
@@ -91,33 +108,40 @@ public static class Appearances {
         internal Option<FieldSamples> Samples => RowAppearance.Of(row).Samples;
     }
 
-    extension<TRow>(TRow row) where TRow : Row {
-        public TRow Styled(Option<Icon> icon = default, Option<Shortcut> keys = default, Option<Arrangement> arrangement = default, Option<ControlKind> control = default) {
-            RowAppearance held = RowAppearance.Of(row);
-            return row with {
+    extension<TRow>(TRow styled) where TRow : Row {
+        public TRow Styled(Option<Icon> icon = default, Option<Shortcut> keys = default, Option<Arrangement> arrangement = default, Option<ControlKind> control = default,
+            Func<FieldRow, FieldRow>? row = null) {
+            RowAppearance held = RowAppearance.Of(styled);
+            return styled with {
                 Appearance = held with {
                     Icon = icon.IsSome ? Some(icon) : held.Icon,
                     Keys = keys || held.Keys,
                     Arrangement = arrangement || held.Arrangement,
                     Control = control.Map<FieldControl>(static kind => new StandardControl(kind)) || held.Control,
+                    Rows = held.Rows + Optional(row).ToSeq(),
                 },
             };
         }
     }
 
-    extension<TState, T>(Field<TState, T> field) where TState : notnull where T : notnull {
+    extension<TState, T>(Field<TState, T> row) where TState : notnull where T : notnull {
         internal Option<Func<Bound<T>, View>> Drawing
-            => RowAppearance.Of(field).Control.Bind(static control => control is DrawnControl<T> { Draw: var draw } ? Some(draw) : None);
+            => RowAppearance.Of(row).Control.Bind(static control => control is DrawnControl<T> { Draw: var draw } ? Some(draw) : None);
 
         public Field<TState, T> Drawn(Func<Bound<T>, View> draw)
-            => field with { Appearance = RowAppearance.Of(field) with { Control = Some<FieldControl>(new DrawnControl<T>(draw)) } };
+            => row with { Appearance = RowAppearance.Of(row) with { Control = Some<FieldControl>(new DrawnControl<T>(draw)) } };
     }
 
-    extension<TRow, TState>(TRow field) where TRow : Field<TState> where TState : notnull {
+    extension<TRow, TState>(TRow row) where TRow : Field<TState> where TState : notnull {
         public TRow Sampled(Option<(int Count, Func<TState, Option<ItemPicture>> Picture)> samples)
-            => field with {
-                Appearance = RowAppearance.Of(field) with { Samples = samples.Map<FieldSamples>(static held => new FieldSamples<TState>(held.Count, held.Picture)) },
+            => row with {
+                Appearance = RowAppearance.Of(row) with { Samples = samples.Map<FieldSamples>(static held => new FieldSamples<TState>(held.Count, held.Picture)) },
             };
+    }
+
+    extension<TRow, TState>(TRow row) where TRow : Row<TState> where TState : notnull {
+        public TRow Faced(Func<TState, View> face)
+            => row with { Appearance = RowAppearance.Of(row) with { Face = Some<RowFace>(new RowFace<TState>(face)) } };
     }
 
     // --- [ITEMS]

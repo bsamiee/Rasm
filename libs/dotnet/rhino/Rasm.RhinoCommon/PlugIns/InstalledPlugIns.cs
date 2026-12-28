@@ -1,5 +1,6 @@
 using System.Reflection;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.Storage.Files;
@@ -61,6 +62,9 @@ public static class InstalledPlugIns {
                 .Traverse(found => Conversions.Cast<T>(found, plugIn))
                 .As())
             .OnMainThread;
+
+    public static HostEvent<PlugIn.UnknownUserDataEventArgs> UnknownUserData { get; } =
+        HostEvent.Of<PlugIn.UnknownUserDataEventArgs>(static h => PlugIn.UnknownUserData += h, static h => PlugIn.UnknownUserData -= h);
 
     // --- [LOADS]
 

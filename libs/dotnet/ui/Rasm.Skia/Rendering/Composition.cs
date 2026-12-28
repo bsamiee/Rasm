@@ -1,7 +1,7 @@
 using System.Runtime.CompilerServices;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Media;
-using Rasm.Skia.Mounting;
-using Rasm.Skia.Plotting;
+using Rasm.Skia.Sessions;
 using SkiaSharp;
 
 namespace Rasm.Skia.Rendering;
@@ -162,7 +162,7 @@ public sealed record Composition {
         using CanvasScope placed = new(canvas);
         pane.Clip.Iter(clip => canvas.ClipRect(clip, antialias: true));
         canvas.Translate(pane.Frame.Location);
-        return Painter.Painted(canvas, cache, resources, pane.Painting, Some((Behind, SKRect.Create(SKPoint.Empty - pane.Frame.Location, Size))),
+        return PaneRenderer.Painted(canvas, cache, resources, pane.Painting, Some((Behind, SKRect.Create(SKPoint.Empty - pane.Frame.Location, Size))),
             pane.Opacity, requestScale: requestScale);
     }
 }

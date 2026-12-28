@@ -18,8 +18,13 @@
 
 #include "arguments.hpp"
 #include "boundary.hpp"
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "errors.hpp"
 #include "pixels.h"
+
+using data::outcomes::borrowed;
+using data::outcomes::each;
 
 namespace rhino::values {
 

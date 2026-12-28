@@ -1,4 +1,5 @@
 using System.Drawing;
+using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -105,6 +106,26 @@ public sealed class InstancesTests {
                 Assert.Equal(model.South.InstanceDefinition.Id, Assert.IsType<InstanceObject>(doc.Objects.FindId(model.North.Id)).InstanceDefinition.Id);
             })
             select unit));
+
+    [Fact]
+    public async Task EveryPieceOfAWallChangedAloneIsStillKnownByItsFirstId()
+        => await RhinoHost.RunAsync(RhinoHost.Headless(static doc => {
+            IO<Seq<PlacedObject>> Inside(Guid wall) => new ObjectTarget.Ids([wall]).In(doc)
+                .Bind(static walls => Instances.Placed(walls, static _ => BlockEntry.Keep | BlockEntry.Open))
+                .Map(static placed => placed.Filter(static piece => !piece.Within.IsEmpty).Strict());
+            return from model in IO.lift(() => Glazed(doc))
+                   from before in Inside(model.North.Id)
+                   let first = before.Map(static piece => piece.Object.Id).Strict()
+                   from edited in Instances.Edit(doc, before.Filter(piece => piece.Object.Id == model.Pane).Strict(),
+                       static _ => [Step.Set<ObjectAttributes, string>(static held => held.Name, static (held, name) => held.Name = name, "north")])
+                   from after in Inside(model.North.Id)
+                   from known in after.MapM(static piece => IO.lift(() => PlacedRecord.Names(piece.Within[piece.Within.Count - 1].InstanceDefinition)).Map(names => names[piece.Object.Id]))
+                   from compared in IO.lift(() => {
+                       Assert.Empty(after.Map(static piece => piece.Object.Id).Intersect(first));
+                       Assert.Equal(first, known);
+                   })
+                   select unit;
+        }));
 
     [Fact]
     public async Task ABlockAsksForItsOwnFieldsInEitherSpellingAndNotForThoseOfBlocksInside()

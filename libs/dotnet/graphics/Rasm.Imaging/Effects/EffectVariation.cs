@@ -141,8 +141,8 @@ public sealed record EffectVariation {
             || (from layer in Layers.Head
                 from end in Setting.Number(Effect)
                 let floor = Least
-                select (First: end * double.Lerp(floor, 1d, At(layer, Fraction.MinValue)),
-                        Second: end * double.Lerp(floor, 1d, At(layer, Fraction.MaxValue))));
+                select (First: end * double.Lerp(floor, 1d, (float)layer.At(Fraction.MinValue)),
+                        Second: end * double.Lerp(floor, 1d, (float)layer.At(Fraction.MaxValue))));
 
     private bool Moves => Effect.Motions.Exists(motion => motion.Setting == Setting.Key);
 
@@ -198,7 +198,7 @@ public sealed record EffectVariation {
     private Fin<Effect> Timed(Effect still, NodaTime.Duration length)
         => Setting.Number(Effect).ToFin(Fault.Of(ImagingReason.Mismatch, Setting.Key)).Map(value => {
             double least = _slots.Least.Bind(held => held.Read(Effect)).IfNone(() =>
-                Layers.Head.Map(static layer => float.Min(At(layer, Fraction.MinValue), At(layer, Fraction.MaxValue))).IfNone(0f));
+                Layers.Head.Map(static layer => float.Min((float)layer.At(Fraction.MinValue), (float)layer.At(Fraction.MaxValue))).IfNone(0f));
             (double first, double second) = Ends.IfNone((Setting.Measure(Effect).IfNone(Scale.Free).Nearest(value * least).At, value));
             return still with {
                 Motions = still.Motions.Add(new Motion(Setting.Key, new MotionCurve.Keys([
@@ -229,14 +229,9 @@ public sealed record EffectVariation {
 
     // --- [RESPONSES]
 
-    private static float At(CoverageLayer layer, Fraction fraction) {
-        Fraction value = layer.Response.At(fraction);
-        return (float)(layer.Inverted ? value.Complement : value);
-    }
-
     private static Fin<CoverageLayer> Rescaled(CoverageLayer layer, float start, float end) {
-        float before = At(layer, Fraction.MinValue);
-        float after = At(layer, Fraction.MaxValue);
+        float before = (float)layer.At(Fraction.MinValue);
+        float after = (float)layer.At(Fraction.MaxValue);
         return layer.Response.With(layer.Response.Knots.Map(knot => {
             float current = (float)(layer.Inverted ? knot.Y.Complement : knot.Y);
             float progress = before.Equals(after) ? (float)knot.X : (current - before) / (after - before);

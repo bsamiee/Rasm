@@ -21,7 +21,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Mounting;
+using Rasm.Skia.Sessions;
 using Rhino;
 using SkiaSharp;
 using Xunit;
@@ -55,14 +55,12 @@ public sealed class PictureTests(Fixtures fixtures) {
                 Vector2 low = prior.Low.Vector;
                 Vector2 high = prior.High.Vector;
                 Vector2 reach = Vector2.Max((high - low) * new Vector2(across, down), new Vector2(2f / width, 2f / height));
-                UnitRect moved = fromLow
-                    ? new UnitRect(prior.Low, new UnitPoint(Fraction.Clamped(low.X + reach.X), Fraction.Clamped(low.Y + reach.Y)))
-                    : new UnitRect(new UnitPoint(Fraction.Clamped(high.X - reach.X), Fraction.Clamped(high.Y - reach.Y)), prior.High);
+                UnitPoint anchor = fromLow ? prior.Low : prior.High;
 
-                UnitRect resized = ratio.Resized(prior, moved, view);
+                UnitRect resized = prior.Resized(anchor, UnitPoint.Clamped(fromLow ? low + reach : high - reach), new Vector2(width, height), ratio.Aspect);
                 Vector2 size = resized.High.Vector - resized.Low.Vector;
 
-                Assert.Equal(fromLow ? prior.Low : prior.High, fromLow ? resized.Low : resized.High);
+                Assert.Equal(anchor, fromLow ? resized.Low : resized.High);
                 Assert.Equal((double)wide / tall, (double)size.X * width / ((double)size.Y * height), 1e-3 * wide / tall);
                 Assert.True(size.X <= reach.X + 1e-5f && size.Y <= reach.Y + 1e-5f, string.Create(CultureInfo.InvariantCulture, $"{size} exceeds the dragged box {reach}"));
                 Assert.True(float.Abs(size.X - reach.X) < 1e-5f || float.Abs(size.Y - reach.Y) < 1e-5f,
@@ -71,17 +69,16 @@ public sealed class PictureTests(Fixtures fixtures) {
 
     [Fact]
     public void AWholeFrameFollowsTheDragWhileADragBelowOnePixelKeepsThePriorFrame() {
-        System.Drawing.Size view = new(1024, 1024);
-        UnitRect prior = new(UnitPoint.Start, UnitPoint.BottomTrailing);
-        UnitRect free = new(UnitPoint.Start, new UnitPoint(Fraction.Half, Fraction.Clamped(0.75f)));
-        Fraction pixel = Fraction.Clamped(1f / view.Width);
-        Fraction half = Fraction.Clamped(0.5f / view.Width);
-        UnitRect smallest = new(prior.Low, new UnitPoint(pixel, pixel));
+        Vector2 pixels = new(1024f);
+        UnitRect prior = UnitRect.Unit;
+        UnitPoint free = new(Fraction.Half, Fraction.Clamped(0.75f));
+        UnitPoint pixel = UnitPoint.Clamped(Vector2.One / pixels);
+        Fraction half = Fraction.Clamped(0.5f / pixels.X);
 
-        Assert.Equal(free, new FrameRatio.Whole().Resized(prior, free, view));
-        Assert.Equal(smallest, FrameRatio.Square.Resized(prior, smallest, view));
-        Assert.Equal(prior, FrameRatio.SixteenNine.Resized(prior, new UnitRect(prior.Low, new UnitPoint(half, Fraction.Half)), view));
-        Assert.Equal(prior, FrameRatio.SixteenNine.Resized(prior, new UnitRect(prior.Low, new UnitPoint(Fraction.Half, half)), view));
+        Assert.Equal(new UnitRect(prior.Low, free), prior.Resized(prior.Low, free, pixels, new FrameRatio.Whole().Aspect));
+        Assert.Equal(new UnitRect(prior.Low, pixel), prior.Resized(prior.Low, pixel, pixels, FrameRatio.Square.Aspect));
+        Assert.Equal(prior, prior.Resized(prior.Low, new UnitPoint(half, Fraction.Half), pixels, FrameRatio.SixteenNine.Aspect));
+        Assert.Equal(prior, prior.Resized(prior.Low, new UnitPoint(Fraction.Half, half), pixels, FrameRatio.SixteenNine.Aspect));
     }
 
     [Fact]
@@ -121,7 +118,7 @@ public sealed class PictureTests(Fixtures fixtures) {
         EffectKind print = EffectSamples.Entry(Posterize.Default).Kind;
         Effect formation = Assert.Single(EffectCatalog.Standard.Initial.Effects.OfType<Effect<ImageFormation>>());
         EffectChain start = EffectChain.Validated([formation]).ThrowIfFail();
-        EffectChain preview = EffectGallery.Tried(start, light).ThrowIfFail().Stack;
+        EffectChain preview = start.TryInsert(light.First).ThrowIfFail().Stack;
         Assert.Equal(SceneExposure.Default, Assert.Single(preview.Effects.OfType<Effect<SceneExposure>>()).State);
 
         Gen.Bool.Array[1, 16].Sample(choices => {
@@ -129,9 +126,9 @@ public sealed class PictureTests(Fixtures fixtures) {
             EffectChain edited = EffectChain.Validated([held, formation]).ThrowIfFail();
             Seq<bool> clicks = [.. choices, true, false, false];
             EffectChain clicked = clicks.Fold(edited, (stack, scene) =>
-                EffectGallery.Inserted(stack, scene ? light : print).ThrowIfFail());
-            EffectChain hovered = EffectGallery.Tried(clicked, light).ThrowIfFail().Stack;
-            Assert.Equal(EffectGallery.Inserted(clicked, light).ThrowIfFail().Effects, hovered.Effects);
+                stack.TryInsert((scene ? light : print).First).ThrowIfFail().Stack);
+            EffectChain hovered = clicked.TryInsert(light.First).ThrowIfFail().Stack;
+            Assert.Equal(clicked.TryInsert(light.First).ThrowIfFail().Stack.Effects, hovered.Effects);
             Assert.Equal(clicked.Effects, hovered.Effects.Filter(effect => clicked.Find(effect.Id).IsSome));
             Assert.Equal(held, clicked.Effects[0]);
             Assert.Distinct(clicked.Effects.Map(static effect => effect.Id));
@@ -145,7 +142,7 @@ public sealed class PictureTests(Fixtures fixtures) {
     [Fact]
     public void HoveringDefocusPreviewsItsDeclaredAperture() {
         EffectKind blur = EffectSamples.Entry(Defocus.Default).Kind;
-        Effect<Defocus> preview = Assert.Single(EffectGallery.Tried(EffectChain.Empty, blur).ThrowIfFail().Stack.Effects.OfType<Effect<Defocus>>());
+        Effect<Defocus> preview = Assert.Single(EffectChain.Empty.TryInsert(blur.First).ThrowIfFail().Stack.Effects.OfType<Effect<Defocus>>());
         Property<Effect, ShortSideLength> radius = Effect.Setting(static (Defocus state) => state.Radius.Value);
 
         Assert.Equal(Defocus.Default.Radius.Value, preview.State.Radius.Value);

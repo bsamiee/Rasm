@@ -21,6 +21,7 @@
 #include <tuple>
 #include <utility>
 
+#include "data/outcomes/borrowed.hpp"
 #include "realtime.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
@@ -32,8 +33,10 @@
 #include "rhino/identities.h"
 #include "rhino/registrations.hpp"
 #include "rhino/text.hpp"
-#include "windows.h"
+#include "rhino/views.h"
 #include "windows.hpp"
+
+using data::outcomes::borrowed;
 
 namespace rhino::render {
 
@@ -51,7 +54,7 @@ class Realtime_engine final : public RhRdk::Realtime::DisplayMode, public std::e
         Run(std::uint32_t id, std::chrono::system_clock::time_point time, bool capture) noexcept
             : instance{id}, started{time}, captured{capture} {}
 
-        auto window() const -> std::optional<IRhRdkRenderWindow&> { return values::borrowed(RhRdkFindRenderWindow(session.get())); }
+        auto window() const -> std::optional<IRhRdkRenderWindow&> { return borrowed(RhRdkFindRenderWindow(session.get())); }
     };
 
 public:
@@ -99,13 +102,13 @@ public:
                     open_session(document, id_, view, size)
                         .and_then([&](auto session) {
                             run->session = std::move(session);
-                            return read_camera(view, values::borrowed(&port), shown);
+                            return read_camera(view, borrowed(&port), shown);
                         })
                         .transform([&] {
                             return gate_.run([&] { return pending_ == run; }) && raise(*run, rhino_realtime_event_kind_start, [&](rhino_realtime_event& event) {
                                 const auto attributes =
-                                    values::borrowed(CRhinoDisplayPipeline::FromRuntimeSerialNumber(PipelineRuntimeSerialNumber())).and_then([](const CRhinoDisplayPipeline& pipeline) static {
-                                        return values::borrowed(pipeline.DisplayAttrs());
+                                    borrowed(CRhinoDisplayPipeline::FromRuntimeSerialNumber(PipelineRuntimeSerialNumber())).and_then([](const CRhinoDisplayPipeline& pipeline) static {
+                                        return borrowed(pipeline.DisplayAttrs());
                                     });
                                 event.view = &shown;
                                 event.viewport = static_cast<const ON_Object*>(&viewport);
@@ -186,7 +189,7 @@ public:
                 return values::require(run && run->instance == instance, values::Rhino_error::missing).transform([&] {
                     run->state = stated;
                     run->status = std::move(status);
-                    return values::borrowed(run == running_ ? this : nullptr);
+                    return borrowed(run == running_ ? this : nullptr);
                 });
             })
             .transform([](std::optional<Realtime_engine&> visible) static { std::ranges::for_each(visible, &Realtime_engine::SignalUpdate); });
@@ -226,7 +229,7 @@ public:
     auto UnlockRendererFrameBuffer() -> void override {
         values::contain([this] {
             const auto run = gate_.run([this] { return std::exchange(locked_, nullptr); });
-            std::ranges::for_each(values::borrowed(run.get()).and_then(&Run::window), [this](IRhRdkRenderWindow& held) { UnlockRendererFrameBufferImpl(*this, held); });
+            std::ranges::for_each(borrowed(run.get()).and_then(&Run::window), [this](IRhRdkRenderWindow& held) { UnlockRendererFrameBufferImpl(*this, held); });
         });
     }
 
@@ -381,7 +384,7 @@ private:
 
     auto notify(rhino_realtime_event_kind kind, std::invocable<rhino_realtime_event&> auto fill) const noexcept -> void {
         const auto run = running();
-        std::ranges::for_each(values::borrowed(run.get()), [&](const Run& active) { return raise(active, kind, fill); });
+        std::ranges::for_each(borrowed(run.get()), [&](const Run& active) { return raise(active, kind, fill); });
     }
 
     ON_UUID id_;
@@ -480,8 +483,8 @@ auto Realtime_modes::show(const rhino_realtime_state& stated, rhino_handle mode,
 
 extern "C" rhino_status rhino_realtime_copy(const void* source, void* copy) noexcept {
     return values::boundary([](const ON_Object& given, ON_Object& target) static { return values::require(target.CopyFrom(&given), values::Rhino_error::mismatched); },
-        values::borrowed(static_cast<const ON_Object*>(source)),
-        values::borrowed(static_cast<ON_Object*>(copy)));
+        borrowed(static_cast<const ON_Object*>(source)),
+        borrowed(static_cast<ON_Object*>(copy)));
 }
 
 }

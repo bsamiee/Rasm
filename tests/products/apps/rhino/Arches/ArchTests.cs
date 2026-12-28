@@ -112,7 +112,7 @@ public sealed class ArchTests {
     [Fact]
     public void AFlippedCenteredPlacementUsesTheFullTypedSpanAndCapsStoneDepthInMetres()
         => ModelGrid.Point.Select(Gen.Int[1, 12], Gen.OneOf(1d, 0.001, 0.0254)).Sample(static (pick, metres, conversion) => {
-            PlacementSession placing = PlacementSession.First(ArchFamily.Circular) with {
+            PlacementSession placing = PlacementSession.First(ArchType.Semicircular) with {
                 BothSides = true,
                 Flip = true,
                 Stones = true,
@@ -161,7 +161,7 @@ public sealed class ArchTests {
         Plane face = new(Point3d.Origin, -Vector3d.YAxis, Vector3d.ZAxis);
         ViewFrame view = new(new ViewportTarget.Active(), Plane.WorldXY) { Direction = new Vector3d(-1d, 0d, -4d) };
         ArchGround ground = new(Point3d.Origin, view, Some((face.Origin, face)));
-        PlacementSession placing = PlacementSession.First(ArchFamily.Circular) with { Site = new PlacementSite.Springing(ground), Stones = true };
+        PlacementSession placing = PlacementSession.First(ArchType.Semicircular) with { Site = new PlacementSite.Springing(ground), Stones = true };
         Arch arch = ArchParameters.Span.Written(placing.Begun.ThrowIfFail(), 4d).ThrowIfFail().Arch;
         RhinoHost.PointsClose(new(0d, 4d, 0d), arch.Span.End, ModelGrid.Model.Absolute);
         RhinoHost.PointsClose(new(0d, 2d, 2d), arch.Top, ModelGrid.Model.Absolute);
@@ -170,7 +170,7 @@ public sealed class ArchTests {
 
     [Fact]
     public void FlatPlacementKeepsTheMinimumCrownInMetresButHonorsARepeatedCustomThickness() {
-        PlacementSession placing = PlacementSession.First(ArchFamily.Flat) with { Stones = true, Metres = 0.001 };
+        PlacementSession placing = PlacementSession.First(ArchType.Flat) with { Stones = true, Metres = 0.001 };
         Arch arch = new(ArchShape.First(ArchType.Flat), Springings.Span.Reaching(1200d).ThrowIfFail());
         Assert.Equal(220d, placing.Proportioned(arch).State.Ring, 1e-9);
         PlacementSession repeat = placing.Remembered(arch with { Ring = new ArchRing(120d, 300d) });
@@ -179,7 +179,7 @@ public sealed class ArchTests {
 
     [Fact]
     public void RepeatingInAnotherUnitSystemScalesStoneSizesButKeepsMortarInPhysicalUnits() {
-        PlacementSession first = PlacementSession.First(ArchFamily.Circular) with { Stones = true, Metres = 0.001 };
+        PlacementSession first = PlacementSession.First(ArchType.Semicircular) with { Stones = true, Metres = 0.001 };
         Arch prior = new(ArchShape.First(ArchType.Semicircular), ArchSpan.Create(Point3d.Origin, new(10000d, 0d, 0d), Vector3d.ZAxis)) {
             Ring = new ArchRing(700d, 2500d) { Joint = 12d, Taper = 1.4, Count = 7 },
         };
@@ -205,7 +205,7 @@ public sealed class ArchTests {
             Arch arch = new(ArchShape.First(ArchType.Semicircular).Risen(side / 2d), ArchSpan.Create(Point3d.Origin, new(5d, 0d, 0d), -Vector3d.YAxis)) {
                 Ring = new ArchRing(0.25, 0.5),
             };
-            Arcade row = new(bays) { Pier = Some(1d), Rail = ArcadeRail.Of(rail).ThrowIfFail() };
+            Arcade row = new(bays) { Piers = [1d], Rail = ArcadeRail.Of(rail).ThrowIfFail() };
             Arch fitted = arch.Rowed(row).ThrowIfFail();
             double pier = 2d * double.Asin(0.5 / radius);
             double sweep = (double.Pi - (bays - 1) * pier) / bays;
@@ -223,25 +223,39 @@ public sealed class ArchTests {
     public void ARowRefusesARailConsumedEntirelyByItsPiersAndFitsStraightRailsExactly() {
         using LineCurve shortRail = new(Point3d.Origin, new Point3d(6d, 0d, 0d));
         ArcadeRail rail = ArcadeRail.Of(shortRail).ThrowIfFail();
-        Expect.FailedReason(Springings.Semicircle.Rowed(new Arcade(4) { Pier = Some(2d), Rail = rail }), ArchReason.CurveShort);
-        Assert.Equal(6d, rail.Span(0d, 1).ThrowIfFail(), 1e-12);
-        Assert.Equal(2.5, rail.Span(1d, 2).ThrowIfFail(), 1e-12);
-        Expect.FailedReason(rail.Span(1d, 0), ArchReason.NoArch);
+        Expect.FailedReason(Springings.Semicircle.Rowed(new Arcade(4) { Piers = [2d], Rail = rail }), ArchReason.CurveShort);
+        Assert.Equal(6d, rail.Span([None], []).ThrowIfFail(), 1e-12);
+        Assert.Equal(2.5, rail.Span([None, None], [1d]).ThrowIfFail(), 1e-12);
+        Assert.Equal(1.5, rail.Span([None, Some(2d), None], [0.25, 0.75]).ThrowIfFail(), 1e-12);
     }
 
-    [Theory]
-    [InlineData(0d)]
-    [InlineData(1d)]
-    public void TheLastBayMustFitBothFeetInTheStationSequenceEvenOnAStraightRail(double pier) {
-        int capacity = pier is 0d ? System.Array.MaxLength - 1 : System.Array.MaxLength / 2;
-        using LineCurve line = new(Point3d.Origin, new Point3d(capacity + (capacity - 1d) * pier, 0d, 0d));
-        ArcadeRail rail = ArcadeRail.Of(line).ThrowIfFail();
-        Assert.Equal(1d, rail.Span(pier, capacity).ThrowIfFail());
-        Expect.FailedReason(rail.Span(pier, capacity + 1), ArchReason.CurveShort);
-        ArchState state = new(Springings.Semicircle with { Row = new Arcade { Rail = rail, Pier = Some(pier) } }, [], 1d);
+    [Fact]
+    public void ARowStopsAtTheMostArchesItsProfileAndStonesAllow() {
+        ArchState state = new(Springings.Semicircle, [], 1d);
         (int stopped, Option<Error> refusal) = ArchParameters.Bays.Domain(state).Nearest(int.MaxValue);
         Assert.Equal(state.Arch.RowCapacity, stopped);
         Assert.Equal(ArchReason.TooManyBays, Assert.Single(refusal.ToSeq()).Single<Fault<ArchReason>>().Reason.ToFin().ThrowIfFail());
         Expect.FailedReason(state.Arch.Rowed(state.Arch.Row with { Bays = stopped + 1 }), ArchReason.TooManyBays);
+    }
+
+    [Fact]
+    public void UnequalPiersRepeatAlongTheRowAndAnAlteredArchKeepsItsFormUntilItIsMatchedAgain() {
+        Arch row = Springings.Semicircle.Rowed(new Arcade(4) { Piers = [1d, 3d] }).ThrowIfFail();
+        Assert.Equal([-5d, 6d, 19d, 30d], row.Stood.Map(static bay => bay.Span.Start.X));
+
+        Arch altered = row.Varied(1, static bay => bay.Span.Reaching(6d).Map(span => bay with { Span = span, Shape = ArchShape.First(ArchType.Segmental) })).ThrowIfFail();
+        Assert.Equal([-5d, 6d, 15d, 26d], altered.Stood.Map(static bay => bay.Span.Start.X));
+
+        ArchState lancets = new ArchState(altered, [], 1d).Shaped(ArchShape.First(ArchType.Lancet)).ThrowIfFail();
+        Assert.Equal([ArchType.Lancet, ArchType.Segmental, ArchType.Lancet, ArchType.Lancet], lancets.Arch.Stood.Map(static bay => bay.Shape.Type));
+        Assert.True(altered.Matched(1).ThrowIfFail().Coincides(row, ModelGrid.Model.Absolute));
+    }
+
+    [Fact]
+    public void AlteringTheFirstArchLeavesTheRestOfTheRowWhereItStands() {
+        Arch row = Springings.Semicircle.Rowed(new Arcade(3) { Piers = [2d] }).ThrowIfFail();
+        Arch altered = row.Varied(0, static bay => bay.Span.Reaching(4d).Map(span => bay with { Span = span })).ThrowIfFail();
+        Assert.Equal([4d, 10d, 10d], altered.Stood.Map(static bay => bay.Length));
+        Assert.Equal([1d, 7d, 19d], altered.Stood.Map(static bay => bay.Span.Start.X));
     }
 }

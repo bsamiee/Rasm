@@ -51,7 +51,7 @@ public sealed class GripsTests(Fixtures fixtures) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         await RhinoHost.RunAsync(
             from placed in Raised(doc)
-            let group = doc.Groups.Add("Frame", placed.Moved)
+            let frame = doc.Groups.Add("Frame", placed.Moved)
             from published in Grips.Publish(doc, placed.All, GripCommit.GroupedCopies, "Copy points", new Redraw.Silent())
             from observed in IO.lift(() => {
             Assert.True(published.Value.Refusal.IsNone);
@@ -59,8 +59,8 @@ public sealed class GripsTests(Fixtures fixtures) {
             Assert.Equal(2, copies.Count);
             Assert.Empty(copies.Intersect(placed.Moved));
             int added = Assert.Single(copies.Bind(id => toSeq(doc.Objects.FindId(id).GetGroupList())).Distinct());
-            Assert.NotEqual(group, added);
-        Assert.All(placed.Moved, id => Assert.Equal([group], doc.Objects.FindId(id).GetGroupList()));
+            Assert.NotEqual(frame, added);
+        Assert.All(placed.Moved, id => Assert.Equal([frame], doc.Objects.FindId(id).GetGroupList()));
     })
             select unit);
     }

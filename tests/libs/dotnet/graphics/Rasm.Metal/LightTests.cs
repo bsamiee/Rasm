@@ -165,6 +165,22 @@ public sealed class LightTests {
         Assert.All(BehindMask(Spill(14d) with { Where = left }), static pixel => Assert.Equal(Vector4.UnitW, pixel));
     }
 
+    [Fact]
+    public void AFlareOverAPlaceOfThePictureGlowsThereWithoutTheDepthOfTheScene() {
+        PixelExtent extent = PixelExtent.Validated(320, 180).ThrowIfFail();
+        LensFlare glow = LensFlare.Default with { Source = new FlareSource.Point(new Vector2(0.25f, 0.75f)), Starburst = None, Bar = None, Ring = None, Ghosts = None };
+        EffectChain chain = EffectSamples.Chain(glow);
+        Picture dark = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, Vector4.UnitW), extent);
+
+        EffectGraph graph = chain.Graph(dark, new EffectContext(extent, Gamut.StandardRgb, DisplayDevice.Srgb), EffectFiles.Create()).Run();
+        Vector4[] light = [.. TestHost.Renderer.Rendered(graph.Root, extent).Run().View.Span];
+        (int row, int column) = int.DivRem(Enumerable.Range(0, light.Length).MaxBy(at => light[at].Y), extent.Width);
+
+        Assert.True(glow.Source.Occlusion);
+        Assert.Empty(chain.Needs.Guides);
+        Expect.Close(new Vector2(80f, 135f), new Vector2(column + 0.5f, row + 0.5f), 0.8d);
+    }
+
     // --- [ATMOSPHERE]
 
     [Theory]
@@ -196,7 +212,7 @@ public sealed class LightTests {
         EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb) {
             Camera = Some(camera),
             Subject = Some(density),
-            Guides = HashMap((GuideRole.Depth, depth)),
+            Guides = HashMap((PlaneRole.Depth, depth)),
         };
         Fog.Depth fog = new() {
             Start = UnitsNet.Length.FromMeters(2),
@@ -260,6 +276,23 @@ public sealed class LightTests {
         Assert.Equal(2f, row.Sum(static pixel => pixel.Z), 0.02f);
         Assert.All(row[85..], static pixel => Assert.Equal(0f, pixel.X, 1e-5f));
         Assert.Contains(row[85..], static pixel => pixel.Z > 0f);
+    }
+
+    [Theory]
+    [InlineData(2f, 50, 80, 24, 50)]
+    [InlineData(0.5f, 12, 40, 24, 50)]
+    public void FieldCurvatureKeepsAnAreaSharpAsWideAsItsAspectSays(float aspect, int sharpAcross, int blurredAcross, int sharpDown, int blurredDown) {
+        PixelExtent extent = PixelExtent.Validated(320, 180).ThrowIfFail();
+        (int X, int Y)[] points = [(160 + sharpAcross, 90), (160, 90 + sharpDown), (160 + blurredAcross, 90), (160, 90 + blurredDown)];
+        Picture stars = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, p => points.Contains((p.X, p.Y)) ? Vector4.One : Vector4.UnitW), extent);
+        Defocus lens = new Defocus.Curvature(aspect) { Radius = ShortSideLength.Create(0.1f), Extent = ShortSideLength.Create(0.15f), Feather = ShortSideLength.Create(0.25f) };
+
+        EffectGraph graph = EffectSamples.Chain(lens).Graph(stars, new EffectContext(extent, Gamut.StandardRgb, DisplayDevice.Srgb), EffectFiles.Create()).Run();
+        PixelFrame image = TestHost.Renderer.Rendered(graph.Root, extent).Run();
+        float[] light = [.. points.Select(point => image.View.Span[point.Y, point.X].Y)];
+
+        Assert.All(light[..2], static value => Assert.InRange(value, 0.9f, 1f));
+        Assert.All(light[2..], static value => Assert.InRange(value, 0f, 0.2f));
     }
 
     // --- [SIGNALS]

@@ -1,4 +1,5 @@
 using Eto.Drawing;
+using Rasm.Geometry.Paths;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
@@ -26,28 +27,6 @@ public sealed partial class DisplayPixelFormat {
         => Fault.Unless(size is { Width: > 0, Height: > 0 } && stride <= int.MaxValue && length <= int.MaxValue
             && (long)stride % Bytes == 0 && (long)stride / Bytes >= size.Width && (long)stride * size.Height == (long)length,
             RhinoReason.OutOfRange, (size, stride, length)).Map(_ => (int)stride);
-}
-
-public sealed record PathFigure(PointF Start, Seq<PathSegment> Segments, bool Closed = false) {
-    internal Seq<rhino_path_segment> Rows
-        => Seq(Start).Cons(Segments.Map(static segment => segment.Points)).Map((points, index) => {
-            rhino_path_segment row = new() { point_count = (uint)points.Count, starts = index is 0, closes = Closed && index == Segments.Count };
-            points.Map(static point => new Vector2d(point.X, point.Y)).AsSpan().CopyTo(row.points);
-            return row;
-        });
-}
-
-public closed record PathSegment {
-    public sealed record Line(PointF To) : PathSegment;
-    public sealed record Quadratic(PointF Control, PointF To) : PathSegment;
-    public sealed record Cubic(PointF First, PointF Second, PointF To) : PathSegment;
-
-    internal Seq<PointF> Points
-        => this switch {
-            Line { To: var to } => [to],
-            Quadratic { Control: var control, To: var to } => [control, to],
-            Cubic { First: var first, Second: var second, To: var to } => [first, second, to],
-        };
 }
 
 public readonly union PathFill(System.Drawing.Color, ColorGradient, PathFill.Texture) {
@@ -104,9 +83,17 @@ public closed record DisplayImage {
                 }).Run());
     }
 
-    public sealed record Path(params Seq<PathFigure> Figures) : DisplayImage {
+    public sealed record Path(VectorPath Outline) : DisplayImage {
         public Option<PathFill> Fill { get; init; }
         public Option<DisplayPen> Stroke { get; init; }
+
+        internal Seq<rhino_path_segment> Segments
+            => Outline.Cubics(tolerance: 0.05d).Subpaths.Bind(static subpath => Seq(subpath.Start).Cons(subpath.Segments.Map(static segment => segment is VectorSegment.Cubic cubic
+                ? Seq(cubic.StartControl, cubic.EndControl, cubic.End) : Seq(segment.End))).Map((points, index) => {
+                    rhino_path_segment row = new() { point_count = (uint)points.Count, starts = index is 0, closes = subpath.Closed && index == subpath.Segments.Count };
+                    points.Map(static point => new Vector2d(point.Real, point.Imaginary)).AsSpan().CopyTo(row.points);
+                    return row;
+                }));
     }
 
     internal IO<Func<DisplayPipeline, System.Drawing.Rectangle, Fin<Unit>>> Loaded
@@ -159,7 +146,7 @@ public closed record DisplayImage {
         }).RunSafe();
 
     private static unsafe rhino_status Outlined(rhino_session* session, Path path, Option<rhino_handle> texture, rhino_handle* handle) {
-        rhino_path_segment[] segments = [.. path.Figures.Bind(static figure => figure.Rows)];
+        rhino_path_segment[] segments = [.. path.Segments];
         float[] pattern = path.Stroke.Map(static pen => pen.PatternAsArray()).IfNone([]);
         ColorStop[] stops = path.Fill.Bind(static fill => fill switch {
             ColorGradient gradient => Some(gradient.GetColorStops()),

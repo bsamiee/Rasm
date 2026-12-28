@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup>
+        <Version>0.1.0</Version>
+        <Description>Show a drawn interface in an NSView, or floating over the views of a running Mac app, with native glass, text input and accessibility on Metal</Description>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <SupportedPlatforms>macOS</SupportedPlatforms>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Packages">
+        <PackageReference Include="LanguageExt.Core" />
+        <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
+        <PackageReference Include="NodaTime" />
+        <PackageReference Include="SkiaSharp" />
+        <PackageReference Include="Wacton.Unicolour" />
+    </ItemGroup>
+
+    <ItemGroup Label="Projects">
+        <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+        <ProjectReference Include="../../data/Rasm.Editing/Rasm.Editing.csproj" />
+        <ProjectReference Include="../Rasm.Skia/Rasm.Skia.csproj" />
+        <ProjectReference Include="../../data/Rasm.Traversals/Rasm.Traversals.csproj" />
+        <ProjectReference Include="../../typography/Rasm.Typography/Rasm.Typography.csproj" />
+    </ItemGroup>
+
+    <ItemGroup Label="Assemblies">
+        <AssemblyMetadata Include="ObjectiveCClasses" Value="true" />
+    </ItemGroup>
+</Project>

@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Runtime.Versioning;
 using Rasm.Drafting.Sheets;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
@@ -29,6 +30,9 @@ public sealed record PrintPaper(UnitsNet.Length Width, UnitsNet.Length Height) {
 public sealed record PrinterForm(string Name, UnitsNet.Length Width, UnitsNet.Length Height, HashMap<SheetOrientation, PrinterMargins> Margins) {
     public Option<PrintPaper> Paper(SheetOrientation orientation)
         => Margins.Find(orientation).Map(margins => orientation.Map(portrait: new PrintPaper(Width, Height), landscape: new PrintPaper(Height, Width)) with { Margins = margins });
+
+    public Option<PrintPaper> Turned((UnitsNet.Length Width, UnitsNet.Length Height) page)
+        => toSeq(SheetOrientation.Items).Choose(Paper).Find(paper => paper.Width > paper.Height == page.Width > page.Height);
 }
 
 public sealed record PrinterStretch {
@@ -50,12 +54,15 @@ public sealed record PageTile(ViewCaptureSettings Page, Rectangle Area) {
 
     public unsafe IO<T> Read<T>(Func<PixelView, T> read)
         => IO.lift(() => Captures.Pixels(this, read, rows => Native.Sent(Mode, mode =>
-            HostNative.rhino_print_tile_draw((void*)Interop.NativeNonConstPointer(Page), mode, Area, *rows)), Page)).OnMainThread;
+            HostNative.rhino_print_tile_read((void*)Interop.NativeNonConstPointer(Page), mode, Area, *rows)), Page)).OnMainThread;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Printers {
+
+    // --- [CAPABILITIES]
+
     public static IO<Seq<string>> Names => IO.lift(static () => Conversions.Rows(HostUtils.GetPrinterNames()));
 
     public static IO<Seq<PrinterForm>> Forms(string printer)
@@ -76,6 +83,41 @@ public static class Printers {
         });
 
     private static UnitsNet.Length Millimeters(double value) => UnitsNet.Length.FromMillimeters(Quantities.Exact(value));
+
+    // --- [PRINTING]
+
+    public static IO<Unit> Print(RhinoDoc doc, IterableNE<PdfSource> pages, PageText text, string printer, int copies = 1)
+        => (IO.lift(Fault.Unless(copies > 0, RhinoReason.OutOfRange, copies))
+            >> (OperatingSystem.IsMacOS() ? Finished(doc, pages, text, printer, copies) : Hosted(doc, pages, text, printer, copies))).Bracket();
+
+    [SupportedOSPlatform("macos")]
+    private static IO<Unit> Finished(RhinoDoc doc, IterableNE<PdfSource> pages, PageText text, string printer, int copies)
+        => from ink in use(static () => new MemoryStream())
+           from drawn in PdfSource.Written(doc, new CaptureOutput.Pdf(pages, text), ink)
+           from printed in AppKitPrinting.Print(ink.ToArray(), printer, copies)
+           select printed;
+
+    private static IO<Unit> Hosted(RhinoDoc doc, IterableNE<PdfSource> pages, PageText text, string printer, int copies)
+        => from planned in pages.MapM(page => page switch {
+            PdfSource.Captured { Source: var source, Marks.IsEmpty: true } => source.Pages(doc),
+            PdfSource.Captured or PdfSource.Blank => IO.fail<Seq<PrintedPage>>(Fault.Of(RhinoReason.Unsupported, nameof(PageMark))),
+        })
+           let sheets = planned.Flatten().Strict()
+           from present in IO.lift(Fault.Unless(!sheets.IsEmpty, RhinoReason.Missing, printer))
+           let runs = toSeq(sheets.Segment(static (sheet, before, _) => sheet.Print.Map(static print => print.Paper) != before.Print.Map(static print => print.Paper)
+               || Seq(sheet, before).Exists(static either => either.Print.Exists(static print => !print.Scale.IsFull)))).Map(static run => toSeq(run)).Strict()
+           from printed in Collated(runs, copies, (run, each) => Sent(run, [], text, printer, each).Bracket())
+           select printed;
+
+    private static IO<Unit> Sent(Seq<PrintedPage> sheets, Seq<ViewCaptureSettings> ready, PageText text, string printer, int copies)
+        => sheets.Head.Match(
+            Some: sheet => sheet.Drawn(settings => Sent(sheets.Tail, ready.Add(settings), text, printer, copies), text),
+            None: () => Calls.Accepted(() => ViewCapture.SendToPrinter(printer, [.. ready], copies)).OnMainThread);
+
+    internal static IO<Unit> Collated<T>(Seq<T> runs, int copies, Func<T, int, IO<Unit>> job)
+        => runs.Count is 1 ? job(runs[0], copies) : toSeq(Range(0, copies)).IterM(_ => runs.IterM(run => job(run, 1)));
+
+    // --- [FORMS]
 
     public static IO<T> WithCustomPages<T>(Seq<PrintedPageDefinition> pages, IO<T> write)
         => pages.IsEmpty ? write : Scopes.Acquired(

@@ -39,8 +39,7 @@ public closed record CameraSource {
     }
 
     public static IO<CameraView> Read(RhinoDoc doc, ViewportRef row)
-        => use(() => new ViewInfo(row.Viewport)).Bind(view =>
-            IO.lift(Viewed(view.Viewport, row.Viewport.Size, Viewports.Units(doc, Some(row.Viewport)), Some(FocalBlur.Of(view))))).Bracket();
+        => IO.lift(() => Viewed(doc, row.Viewport));
 
     public IO<CameraView> Read(RhinoDoc doc)
         => (this switch {
@@ -52,6 +51,11 @@ public closed record CameraSource {
                 None: () => NamedViews.Read(doc, name, view => IO.lift(() => Viewed(view, doc)))),
             Supplied { Camera: var camera } => camera(doc),
         }).OnMainThread;
+
+    public static Fin<CameraView> Viewed(RhinoDoc doc, RhinoViewport viewport) {
+        using ViewInfo view = new(viewport);
+        return Viewed(view.Viewport, viewport.Size, Viewports.Units(doc, Some(viewport)), Some(FocalBlur.Of(view)));
+    }
 
     public static Fin<CameraView> Viewed(ViewInfo view, RhinoDoc doc) {
         ViewportInfo camera = view.Viewport;

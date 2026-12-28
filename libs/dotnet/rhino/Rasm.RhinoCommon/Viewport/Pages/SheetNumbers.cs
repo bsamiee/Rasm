@@ -59,7 +59,7 @@ public closed record TitleSource {
             PageName or SheetFact => None,
         };
 
-    public Fin<Option<string>> Text(Option<Sheet> sheet)
+    public Fin<Option<FieldText>> Text(Option<Sheet> sheet)
         => this switch {
             DocumentText { Stored: var stored } => FieldText.Of(() => $"{TextFields.DocumentText(stored)}").Map(Some),
             LayoutText { Stored: var stored } => FieldText.Of(() => $"{TextFields.LayoutUserText(stored)}").Map(Some),

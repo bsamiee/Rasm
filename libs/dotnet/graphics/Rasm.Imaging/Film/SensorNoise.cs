@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Patterns;
@@ -13,14 +12,10 @@ namespace Rasm.Imaging.Film;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record SensorNoise(
-    [property: Description("Photon noise deviation at middle gray")] float Shot,
+    [property: Description("Photon noise deviation at middle gray")][property: Range(0d, 1d), Usual(0d, 0.2d)] float Shot,
     [property: Description("Noise floor deviation that no light level changes")] float Read,
     [property: Description("0 draws one noise for every channel, 1 its own noise per channel")][property: Range(0f, 1f)] float Chroma,
-    int Seed) : IEffect<SensorNoise>, IDomains<SensorNoise> {
-    public static Seq<DomainRule<SensorNoise>> Domains { get; } = [
-        DomainRule.Of(static (SensorNoise state) => state.Shot, static _ => Scale.Free.Within(0d, 1d) with { Usual = Some((0d, 0.2d)) }),
-    ];
-
+    int Seed) : IEffect<SensorNoise> {
     public static SensorNoise Default { get; } = new(0.046875f * float.Sqrt(Metering.MiddleGray), 0.0015f, 0.65f, 0);
 
     public EffectClock Clock { get; init; } = EffectClock.Default with { Hold = Hold.MinValue };

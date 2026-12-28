@@ -1,16 +1,18 @@
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.RhinoCommon.UI;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Controls.Navigation;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Panels;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 
 namespace Darkroom;
@@ -71,14 +73,6 @@ internal static class PanelLayout {
         }.Grown();
     }
 
-    internal static View Heading(string title, string summary, params Seq<View> end)
-        => new View.Flex(PhysicalAxis.Horizontal, [
-            new View.Flex(PhysicalAxis.Vertical, new View.Text(title) {
-                Role = TypeRole.Title, MaxLines = 1, Spoken = Accessible.Derived with { Role = AccessRole.Heading },
-            }, Note(summary)) { Gap = new StyleLength(0f) }.Stretched(PhysicalAxis.Horizontal),
-            .. end,
-        ]) { Align = UnitPoint.Leading };
-
     internal static View Line(string caption, View value, TypeRole? role = null, float height = 25f) {
         Key label = new Key.Named(caption).Caption();
         return new View.Flex(PhysicalAxis.Horizontal,
@@ -90,9 +84,8 @@ internal static class PanelLayout {
     }
 
     internal static View Section(string caption, Seq<View> rows, Option<View> reading = default)
-        => new View.Flex(PhysicalAxis.Vertical, [
-            Rule, Line(caption, reading.IfNone(static () => new View.Layers()), TypeRole.Heading, 30f), .. rows,
-        ]) { Gap = new StyleLength(0f) }.Stretched(PhysicalAxis.Horizontal);
+        => new Disclosure(new Heading(caption) { Role = TypeRole.Heading, Actions = reading.ToSeq() },
+            () => new View.Flex(PhysicalAxis.Vertical, rows) { Gap = new StyleLength(0f) }.Stretched(PhysicalAxis.Horizontal)) { Divided = true };
 
     internal static View Rule { get; } = PanelInterface.Rule(PhysicalAxis.Horizontal);
 
@@ -100,7 +93,7 @@ internal static class PanelLayout {
         => new(new View.Text(name) { Role = TypeRole.Body, MaxLines = 1 }) {
             Align = UnitPoint.Center,
             Style = new(StyleRole.Button) { States = run.IsSome ? [] : [StyleState.Disabled] },
-            Behavior = Behavior.None with { Part = run.Map<Part>(work => new Part.Press(_ => work)), Help = help.Map<View>(Note) },
+            Behavior = Behavior.None with { Interaction = run.Map<Interaction>(work => new Interaction.Press(_ => work)), Help = help.Map<View>(Note) },
             Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = name },
         };
 
@@ -108,11 +101,18 @@ internal static class PanelLayout {
         Seq<T> options = choices.Add(current).Distinct().Strict();
         Key key = new Key.Named(name);
         Bound<T> selected = Bound.OnCommit(key, name, current, update) with { Domain = new Domain<T>.Offered(options) };
-        return Line(name, options.Count is 1 ? new View.Text(label(current)) : new ChoiceField<T>(new Chosen<T>.One(selected)) {
+        return Line(name, options.Count is 1 ? new View.Text(label(current)) : new ChoiceField<T>(selected) {
             Kind = ControlKind.Menu,
             Face = value => new Item<T>(label(value)),
         });
     }
+
+    internal static View Number<T>(Key key, string name, T current, Scale scale, Option<Func<T, IO<Unit>>> update) where T : notnull
+        => Line(name, new Slider<T>(new Bound<T>(key, name, Some(current), edit => update
+            .Filter(_ => edit.Phase == EditPhase.Commit || edit.Phase == EditPhase.Step)
+            .Map(write => IO.lift(() => edit.Change(current)).Bind(write)).IfNone(unitIO)) {
+            Settable = update.IsSome, Domain = new Domain<T>.Measured(scale),
+        }) { Kind = ControlKind.Scrub });
 
     internal static Arrangement.List Thumbnails(float width, float height)
         => new() { Thumbnail = Some(new BoxSizing(PanelInterface.Fixed(width), PanelInterface.Fixed(height))), Separators = true };

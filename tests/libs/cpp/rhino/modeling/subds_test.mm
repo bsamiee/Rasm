@@ -11,10 +11,10 @@
 #include <ranges>
 #include <set>
 #include <span>
-#include <thread>
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "geometry.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/buffers.h"
@@ -26,10 +26,7 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto component_of(const auto& component) -> rhino_subd_component {
-    const auto index = std::bit_cast<rhino_component_index>(component.ComponentIndex());
-    return {.type = index.type, .id = index.index, .reversed = false, .reserved = {}};
-}
+auto component_of(const auto& component) -> rhino_subd_component { return {.component = std::bit_cast<rhino_component_index>(component.ComponentIndex()), .reversed = false, .reserved = {}}; }
 
 auto split_at_middle(const rhino_subd_component& edge [[clang::lifetimebound]]) -> rhino_subd_edit {
     return {.kind = rhino_subd_edit_kind_split_edge, .reserved = 0U, .parameters = {.point = std::bit_cast<rhino_point>(ON_3dPoint::UnsetPoint)}, .components = &edge, .count = 1U};
@@ -51,13 +48,13 @@ TEST_CASE("A creased SubD box preserves its face identities through patch conver
         };
 
         std::vector<Patch> patches;
-        const rhino_owned_rows receiver{.context = &patches, .receive = [](void* context, const void* rows, std::size_t count, const void* batch, rhino_take_row take) static {
-                                            const std::span regions{static_cast<const rhino_subd_patch_region*>(rows), count};
-                                            static_cast<std::vector<Patch>*>(context)->append_range(std::views::indices(count) | std::views::transform([&](std::size_t index) {
-                                                return Patch{.face = regions[index].face.component, .surface = std::unique_ptr<ON_Geometry>{static_cast<ON_Geometry*>(take(batch, index))}};
-                                            }));
-                                            return rhino_status_done;
-                                        }};
+        const rhino_rows receiver{.context = &patches, .receive = [](void* context, const void* rows, std::size_t count, ON_Geometry** geometry) static {
+                                      const std::span regions{static_cast<const rhino_subd_patch_region*>(rows), count};
+                                      static_cast<std::vector<Patch>*>(context)->append_range(std::views::indices(count) | std::views::transform([&](std::size_t index) {
+                                          return Patch{.face = regions[index].face.component, .surface = std::unique_ptr<ON_Geometry>{std::exchange(geometry[index], nullptr)}};
+                                      }));
+                                      return rhino_status_done;
+                                  }};
         REQUIRE(rhino_subd_patches_read(&subd, static_cast<std::uint8_t>(ON_SubD::NurbsSurfaceType::Large), receiver) == rhino_status_done);
         const auto faces = patches | std::views::transform(&Patch::face) | std::ranges::to<std::set>();
         CHECK(faces.size() == subd.FaceCount());
@@ -79,7 +76,7 @@ TEST_CASE("A creased SubD box preserves its face identities through patch conver
         const auto original = existing | std::views::transform(&ON_SubDComponentPtr::ComponentIndex) | std::ranges::to<std::vector>();
         auto faces = original
                      | std::views::filter([](ON_COMPONENT_INDEX id) static { return id.m_type == ON_COMPONENT_INDEX::subd_face; })
-                     | std::views::transform([&subd](ON_COMPONENT_INDEX id) { return rhino::values::borrowed(subd.FaceFromComponentIndex(id)); });
+                     | std::views::transform([&subd](ON_COMPONENT_INDEX id) { return data::outcomes::borrowed(subd.FaceFromComponentIndex(id)); });
         std::ranges::for_each(faces, [](const auto& face) static {
             REQUIRE(face);
             REQUIRE(face->SubdivisionPoint().IsValid());
@@ -93,7 +90,7 @@ TEST_CASE("A creased SubD box preserves its face identities through patch conver
         const auto edges = subd.EdgeCount();
         std::vector<rhino_subd_change> changes;
         std::int32_t refused{};
-        REQUIRE(rhino_subd_edit_apply(&subd, &edit, nullptr, test::collecting_rows<rhino_subd_change>(changes), nullptr, &refused) == rhino_status_done);
+        REQUIRE(rhino_subd_edit_apply(&subd, &edit, nullptr, test::collecting_rows<rhino_subd_change>(changes), &refused) == rhino_status_done);
         CHECK(refused == -1);
         const auto added = changes | std::views::filter(&rhino_subd_change::added) | std::views::transform([](const rhino_subd_change& change) static {
             return std::bit_cast<ON_COMPONENT_INDEX>(change.target);
@@ -111,33 +108,7 @@ TEST_CASE("A creased SubD box preserves its face identities through patch conver
         CHECK_THAT(subd.VertexFromComponentIndex(*vertex)->ControlNetPoint().DistanceTo(midpoint), Catch::Matchers::WithinAbs(0.0, ON_ZERO_TOLERANCE));
         CHECK(std::ranges::count_if(added, [&](ON_COMPONENT_INDEX id) { return subd.EdgeFromComponentIndex(id) != nullptr; }) == 1);
     }
-    SECTION("Copies split from one shared box on several threads match the copy split alone") {
-        const auto subject = component_of(*subd.FirstEdge());
-        const auto edit = split_at_middle(subject);
-        const auto split = [&] {
-            std::unique_ptr<ON_Geometry> copy;
-            std::int32_t refused{};
-            const auto status = rhino_subd_edit_apply(&subd, &edit, nullptr, {}, std::out_ptr(copy), &refused);
-            return status == rhino_status_done ? std::move(copy) : nullptr;
-        };
-        const auto vertices = subd.VertexCount();
-        const auto edges = subd.EdgeCount();
-        std::array<std::unique_ptr<ON_Geometry>, 8> copies;
-        {
-            const auto workers =
-                copies | std::views::transform([&split](std::unique_ptr<ON_Geometry>& copy) { return std::jthread{[&split, &out = copy] { out = split(); }}; }) | std::ranges::to<std::vector>();
-        }
-        const auto alone = split();
-        REQUIRE(alone != nullptr);
-        std::ranges::for_each(copies, [&alone](const std::unique_ptr<ON_Geometry>& copy) {
-            const auto* const made = ON_SubD::Cast(copy.get());
-            REQUIRE(made != nullptr);
-            CHECK(made->GeometryHash() == ON_SubD::Cast(alone.get())->GeometryHash());
-        });
-        CHECK(subd.VertexCount() == vertices);
-        CHECK(subd.EdgeCount() == edges);
-    }
-    SECTION("A patch names the first edge that bounds two faces and leaves the shared box as it was") {
+    SECTION("A patch names the first edge that bounds two faces and fills nothing") {
         ON_SubD open{subd};
         const auto& lid = *open.FirstFace();
         const auto& corner = *lid.Vertex(0U);
@@ -156,7 +127,7 @@ TEST_CASE("A creased SubD box preserves its face identities through patch conver
         };
         const auto faces = open.FaceCount();
         std::int32_t refused{};
-        test::expect_geometry_refusal(rhino_status_invalid, [&](void*& output) { return rhino_subd_edit_apply(&open, &edit, nullptr, {}, &output, &refused); });
+        CHECK(rhino_subd_edit_apply(&open, &edit, nullptr, {}, &refused) == rhino_status_invalid);
         CHECK(refused == 2);
         CHECK(open.FaceCount() == faces);
     }

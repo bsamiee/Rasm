@@ -23,7 +23,7 @@ namespace Rasm.Metal.Passes;
 internal sealed record Target(CommandScope Scope, MPSImage Source, MPSImage Destination, PixelExtent Extent) {
     internal IO<MPSTemporaryImage> Scratch => Scope.Scratch(Extent);
 
-    internal IO<Unit> Dispatch(KernelDispatch dispatch, Seq<MPSImage> inputs) => Scope.Dispatch(dispatch, Destination, inputs);
+    internal IO<Unit> Dispatch(KernelRecord record, Seq<Option<MPSImage>> reads) => Scope.Dispatch(record, Destination, reads);
 
     internal IO<MPSImage> Read(Picture pass)
         => from image in Scope.Image(pass)
@@ -61,15 +61,14 @@ internal static class Filtering {
                     : Separate(target, new ImageFilter.Separable([.. Enumerable.Repeat(1d / window.Width, window.Width)],
                         [.. Enumerable.Repeat(1d / window.Height, window.Height)], WrapMode.Clamp)))),
             ImageFilter.Integral integral => Pass(target => Integral(target, integral.Squares)),
-            ImageFilter.Laplacian => Pass(static target => target.Scope.Encode(MPSImageEdgeMode.Clamp, static device => new MPSImageLaplacian(device), target.Source, target.Destination)),
             ImageFilter.Slopes slopes => Pass(target =>
                 IO.lift(Fault.Unless(slopes.Reach > 0f && float.IsNormal(slopes.Reach), ImagingReason.Range, slopes))
-                .Bind(_ => target.Scope.Dispatch(new Relief_slopes { reach = slopes.Reach }, target.Destination, [target.Source], workUnits: 8L))),
+                .Bind(_ => target.Scope.Dispatch(KernelRecord.Of(new Relief_slopes { reach = slopes.Reach }), target.Destination, [target.Source]))),
             ImageFilter.AdaptiveSharpen sharpen => Pass(target =>
                 IO.lift(Fault.Unless(
                     sharpen.Amount is >= 0f and < float.PositiveInfinity && sharpen.Radius is >= 0f and < float.PositiveInfinity
                     && sharpen.Onset >= 0f && sharpen.Ceiling >= sharpen.Onset && float.IsFinite(sharpen.Ceiling), ImagingReason.Range, sharpen))
-                .Bind(_ => target.Dispatch(Parameters.Of(sharpen.Parameters(new Light_weights { rgb = sharpen.Working.Luminance })).Called("imaging_sharpen", 9L), [target.Source]))),
+                .Bind(_ => target.Dispatch(KernelRecord.Of(sharpen.Parameters(new Light_weights { rgb = sharpen.Working.Luminance })).Called(ShaderFunction.ImagingSharpen), [target.Source]))),
             ImageFilter.Dilate dilate => Pass(target =>
                 (from probe in IO.lift(Odd(dilate))
                  from kernel in use(() => new MPSImageDilate(target.Scope.Renderer.Device, (nuint)probe.Width, (nuint)probe.Height, probe.Values))
@@ -109,15 +108,15 @@ internal static class Filtering {
                     IO<(MPSImage Image, float Halo)> Merge((PixelExtent Extent, MPSImage Image) fine, (MPSImage Image, float Halo) coarse, int level)
                         => from output in level is 0 ? IO.pure(target.Destination) : target.Scope.Scratch(fine.Extent).Map<MPSImage>(static image => image)
                            let halo = decay * ((level == count - 1 ? bloom.OutermostWeight : 1f) + coarse.Halo)
-                           from encoded in target.Scope.Dispatch(new Bloom_merge {
+                           from encoded in target.Scope.Dispatch(KernelRecord.Of(new Bloom_merge {
                                weight = halo is 0f ? 0f : halo / (halo + (level is 0 ? bloom.Core : 1f)), tint = level is 0 ? bloom.Tint : Vector3.One,
-                           }, output, [fine.Image, coarse.Image])
+                           }), output, [fine.Image, coarse.Image])
                            select (output, halo);
                 }
 
                 IO<MPSImage> Downsample(MPSImage image, PixelExtent size, int level)
                     => from coarse in target.Scope.Scratch(size)
-                       from encoded in target.Scope.Dispatch(new Bloom_downsample { weighted = (level < bloom.OutlierSuppressionLevels).Flag }, coarse, [image])
+                       from encoded in target.Scope.Dispatch(KernelRecord.Of(new Bloom_downsample { weighted = (level < bloom.OutlierSuppressionLevels).Flag }), coarse, [image])
                        select (MPSImage)coarse;
             }),
             ImageFilter.Residual residual => Pass(target =>
@@ -128,10 +127,10 @@ internal static class Filtering {
                 let denoised = residual.Estimate is Picture.Denoised
                 from fitted in IO.lift(Fault.Unless(!denoised || before == after, MetalReason.Mismatch, (before, after)))
                 from restored in target.Scope.Dispatch(
-                    Parameters.NoArguments.Called("imaging_residual_restored") with { Constants = [((int)InternalMetalTypes.residual_constant_denoised, denoised.Flag)] },
+                    new KernelRecord(ShaderFunction.ImagingResidualRestored) with { Constants = [((int)InternalMetalTypes.residual_constant_denoised, denoised.Flag)] },
                     target.Destination, [target.Source, reference, estimate])
                 select restored),
-            ImageFilter.Ghosts ghosts => Pass(target => target.Scope.Image(ghosts.Wide).Bind(wide => target.Scope.Dispatch(ghosts.Parameters(), target.Destination, [target.Source, wide], ghosts.Count))),
+            ImageFilter.Ghosts ghosts => Pass(target => target.Scope.Image(ghosts.Wide).Bind(wide => target.Scope.Dispatch(KernelRecord.Of(ghosts.Parameters()), target.Destination, [target.Source, wide]))),
             ImageFilter.BokehGather gather => Pass(target => Defocus.Gather(target, gather)),
             ImageFilter.LocalTone tone => Pass(target => LocalContrast.Toned(target, tone)),
             ImageFilter.Extremum extremum => Pass(target => Restoration.Extreme(target, extremum)),
@@ -148,7 +147,7 @@ internal static class Filtering {
             ImageFilter.CoherentLines lines => Pass(target => Inked(target, lines)),
             ImageFilter.EdgeMatte { Matte: var matte } edge => Pass(target =>
                 IO.lift(Fault.Unless(edge.Reach is >= 0f and < float.PositiveInfinity, ImagingReason.Range, edge.Reach))
-                .Bind(_ => target.Dispatch(Parameters.Of(new Edge_matte {
+                .Bind(_ => target.Dispatch(KernelRecord.Of(new Edge_matte {
                     matte = new Threshold_matte {
                         foreground = matte.Foreground, background = matte.Background, threshold = matte.Threshold, softness = matte.Softness, luminance = matte.Working.Luminance,
                     },
@@ -179,16 +178,16 @@ internal static class Filtering {
         return sigmaX == sigmaY && sigmaX is >= 0.5d and <= 4d && border == WrapMode.Clamp
             ? target.Scope.Encode(MPSImageEdgeMode.Clamp, (float)sigmaX, static (device, sigma) => new MPSImageGaussianBlur(device, sigma),
                 target.Source, target.Destination)
-            : (from support in IO.lift(Gaussian.Taps(4d * sigmaX).Bind(_ => Gaussian.Taps(4d * sigmaY)))
+            : (from support in IO.lift(ImageFilter.TapsWithin(4d * sigmaX).Bind(_ => ImageFilter.TapsWithin(4d * sigmaY)))
                from reduced in Reduced(target, levelX, levelY)
                let coarseX = CoarseSigma(sigmaX, target.Extent.Width, reduced.Extent.Width, levelX)
                let coarseY = CoarseSigma(sigmaY, target.Extent.Height, reduced.Extent.Height, levelY)
-               from row in IO.lift(Gaussian.Kernel(coarseX))
-               from column in coarseY == coarseX ? IO.pure(row) : IO.lift(Gaussian.Kernel(coarseY))
+               from row in IO.lift(ImageFilter.Gaussian.Weights(coarseX))
+               from column in coarseY == coarseX ? IO.pure(row) : IO.lift(ImageFilter.Gaussian.Weights(coarseY))
                from blurred in coarse ? target.Scope.Scratch(reduced.Extent, (int)target.Source.FeatureChannels).Map<MPSImage>(static image => image)
                    : IO.pure(target.Destination)
                from filtered in Separate(new Target(target.Scope, reduced.Image, blurred, reduced.Extent), new ImageFilter.Separable(row, column, border))
-               from upsampled in coarse ? target.Scope.Dispatch("imaging_cubic_upsample", target.Destination, [blurred]) : IO.pure(unit)
+               from upsampled in coarse ? target.Scope.Dispatch(new KernelRecord(ShaderFunction.ImagingCubicUpsample), target.Destination, [blurred]) : IO.pure(unit)
                select upsampled).Bracket();
     }
 
@@ -231,8 +230,8 @@ internal static class Filtering {
         => IO.lift(Fault.Unless(kernel.Width > 0 && kernel.Height > 0 && (long)kernel.Width * kernel.Height == kernel.Weights.Length,
                 ImagingReason.Miscounted, (kernel.Width, kernel.Height, kernel.Weights.Length)))
             .Bind(_ => target.Scope.Dispatch(
-                Parameters.Of(Window(kernel)).Called("imaging_correlation") with { WorkUnits = kernel.Weights.Length, Vertical = kernel is { Width: 1, Height: > 1 } },
-                target.Destination, [target.Source], inlineWeights: kernel.Weights.AsMemory()));
+                KernelRecord.Of(Window(kernel)).Called(ShaderFunction.ImagingCorrelation) with { Buffers = [KernelRecord.Rows(kernel.Weights.AsSpan())] },
+                target.Destination, [target.Source]));
 
     private static Fin<(int Width, int Height, float[] Values)> Odd(ImageFilter.Dilate dilation)
         => from counted in Fault.Unless(
@@ -247,21 +246,15 @@ internal static class Filtering {
 
     private static IO<Unit> Resample(Target target, ImageFilter.Scale scale)
         => scale.Sampling.Switch((Target: target, scale.Extent),
-            nearest: static state => Warp(state.Target, state.Extent, Sampling.Nearest),
+            nearest: static state => Resampled(state.Target, Sampling.Nearest),
             linear: static state => Resampling.Bilinear(state.Target.Scope, state.Target.Source, state.Target.Destination),
-            cubic: static state => Warp(state.Target, state.Extent, Sampling.Cubic),
+            cubic: static state => Resampled(state.Target, Sampling.Cubic),
             lanczos: static state => state.Extent.Width < state.Target.Extent.Width || state.Extent.Height < state.Target.Extent.Height
                 ? state.Target.Scope.Encode(MPSImageEdgeMode.Clamp, static d => new MPSImageLanczosScale(d), state.Target.Source, state.Target.Destination)
-                : Warp(state.Target, state.Extent, Sampling.Lanczos));
+                : Resampled(state.Target, Sampling.Lanczos));
 
-    private static IO<Unit> Warp(Target target, PixelExtent extent, Sampling sampling)
-        => IO.lift(WarpMaps.Encode(new Picture.Warped(
-                new Picture.Frame(),
-                [new WarpSample(
-                    new CoordinateMap.Planar(
-                        Matrix3x2.CreateScale(target.Extent.Point(Vector2.One) / extent.Point(Vector2.One)), new(sampling, WrapMode.Clamp, WrapMode.Clamp)),
-                    Vector4.One)])))
-            .Bind(dispatch => target.Dispatch(dispatch, [target.Source]));
+    private static IO<Unit> Resampled(Target target, Sampling sampling)
+        => WarpMaps.Drawn(target.Scope, target.Source, target.Destination, new Warp { Sampler = new(sampling, WrapMode.Clamp, WrapMode.Clamp), Taps = 256 });
 
     // --- [KUWAHARA]
 
@@ -272,20 +265,20 @@ internal static class Filtering {
                 let radius = sectors.Radius with { Value = sectors.Radius.Value * ratio }
                 from tensor in target.Scope.Scratch(reduced.Extent)
                 from structure in target.Scope.Scratch(reduced.Extent)
-                from multiplied in target.Scope.Dispatch("imaging_structure_tensor", tensor, [reduced.Image], 9L)
+                from multiplied in target.Scope.Dispatch(new KernelRecord(ShaderFunction.ImagingStructureTensor), tensor, [reduced.Image])
                 let uniformity = sectors.Uniformity * ratio
                 from smoothed in Blur(new Target(target.Scope, tensor, structure, reduced.Extent), uniformity, uniformity, WrapMode.Clamp)
-                from side in IO.lift(Kuwahara.SectorWidth(radius, sectors.Eccentricity))
+                from side in IO.lift((sectors with { Radius = radius }).Taps)
                 from paint in target.Scope.Scratch(reduced.Extent)
                 from filtered in target.Scope.Dispatch(
-                    Parameters.Of(bind => new Kuwahara_sectors_parameters {
+                    KernelRecord.Of(bind => new Kuwahara_sectors_parameters {
                         radius = radius.Parameters(plane => bind(plane)), sharpness = sectors.Sharpness, eccentricity = sectors.Eccentricity,
-                    }).Called(sectors, taps: side * (side + 1L) / 2L), paint, [reduced.Image, structure])
+                    }), paint, [reduced.Image, structure])
                 from resolved in target.Dispatch(
-                    Parameters.Of(new Brush_resolve_parameters {
+                    KernelRecord.Of(new Brush_resolve_parameters {
                         finish = Finish(sectors.Finish), impasto = sectors.Impasto,
                         length = 2f * (float)sectors.Radius.Magnitude, bristle = float.Max(1f, (float)sectors.Radius.Magnitude / 4f),
-                    }).Called("brush_resolve") with { WorkUnits = 19L },
+                    }).Called(ShaderFunction.BrushResolve),
                     [target.Source, paint, structure])
                 select resolved).Bracket();
     }
@@ -303,9 +296,9 @@ internal static class Filtering {
            let weights = edge.Kernels.SelectMany(static kernel => kernel.Weights).ToArray()
            from bounded in IO.lift(Fault.Unless(weights.Length <= (int)InternalMetalTypes.convolution_tap_limit, ImagingReason.Range, (edge.Key, weights.Length)))
            from responded in target.Scope.Dispatch(
-               Parameters.Of(new imaging_edge_filters {
+               KernelRecord.Of(new imaging_edge_filters {
                    window = Window(first), count = (uint)edge.Kernels.Count, strongest = edge.Strongest.Flag, gain = edge.Gain,
-               }).Called("imaging_edge_response") with { WorkUnits = weights.Length }, target.Destination, [target.Source], inlineWeights: weights)
+               }).Called(ShaderFunction.ImagingEdgeResponse) with { Buffers = [KernelRecord.Rows<float>(weights)] }, target.Destination, [target.Source])
            select responded;
 
     internal static IO<MPSImage> Structure(Target target, double smoothing, Seq<(Structure_source Kind, Picture Picture)> guides = default) {
@@ -319,19 +312,19 @@ internal static class Filtering {
 
         IO<Option<MPSImage>> Followed(Option<MPSImage> under, (Structure_source Kind, MPSImage Picture) guide)
             => from tensor in target.Scratch
-               from measured in target.Scope.DispatchSlots(
-                   Parameters.NoArguments.Called("imaging_structure_tensor", 9L) with { Constants = [((int)MediaTypes.structure_constant_source, (uint)guide.Kind)] }, tensor, [Some(guide.Picture)])
-               from gathered in toSeq(Range(1, levels)).FoldM(Seq((MPSImage)tensor), (held, level) => Leveled("imaging_structure_gather", level, [Some(held[level - 1])]).Map(held.Add)).As()
+               from measured in target.Scope.Dispatch(
+                   new KernelRecord(ShaderFunction.ImagingStructureTensor) with { Constants = [((int)MediaTypes.structure_constant_source, (uint)guide.Kind)] }, tensor, [Some(guide.Picture)])
+               from gathered in toSeq(Range(1, levels)).FoldM(Seq((MPSImage)tensor), (held, level) => Leveled(ShaderFunction.ImagingStructureGather, level, [Some(held[level - 1])]).Map(held.Add)).As()
                from spread in toSeq(Range(0, levels + 1)).Rev().FoldM(Option<MPSImage>.None, (above, level) =>
-                   Leveled("imaging_structure_spread", level, [Some(gathered[level]), above, None, level == 0 ? under : None]).Map(Some)).As()
+                   Leveled(ShaderFunction.ImagingStructureSpread, level, [Some(gathered[level]), above, None, level == 0 ? under : None]).Map(Some)).As()
                select spread;
 
-        IO<MPSImage> Leveled(string entry, int level, Seq<Option<MPSImage>> read)
+        IO<MPSImage> Leveled(ShaderFunction function, int level, Seq<Option<MPSImage>> read)
             => from size in IO.lift(PixelExtent.Validated((width + (1 << level) - 1) >> level, (height + (1 << level) - 1) >> level))
                from image in target.Scope.Scratch(size)
-               from written in target.Scope.DispatchSlots(Parameters.Of(new Imaging_structure_level {
+               from written in target.Scope.Dispatch(KernelRecord.Of(new Imaging_structure_level {
                    structure = new Imaging_structure { deviation = (float)smoothing, faint = Faint }, level = (uint)level, width = (uint)width, height = (uint)height,
-               }).Called(entry, 5L), image, read)
+               }).Called(function), image, read)
                select (MPSImage)image;
     }
 
@@ -345,8 +338,8 @@ internal static class Filtering {
                 from response in target.Scratch
                 from structure in Structure(target, lines.Smoothing)
                 from measured in target.Scope.Dispatch(
-                    Parameters.Of(settings).Called("imaging_line_response", 2L * (long)float.Min(InternalMetalTypes.line_profile_taps, 3f * lines.Width + 6f)), response, [target.Source, structure])
-                from inked in target.Dispatch(Parameters.Of(settings).Called("imaging_coherent_lines", 2L + 2L * (long)float.Min(InternalMetalTypes.line_trace_taps, float.Ceiling(lines.Width * lines.Coherence))), [target.Source, response])
+                    KernelRecord.Of(settings).Called(ShaderFunction.ImagingLineResponse), response, [target.Source, structure])
+                from inked in target.Dispatch(KernelRecord.Of(settings).Called(ShaderFunction.ImagingCoherentLines), [target.Source, response])
                 select inked).Bracket();
     }
 
@@ -354,7 +347,7 @@ internal static class Filtering {
         bool colored = guided.Color > 0f;
         int reduction = guided.Downsample.IfNone(guided.Radius switch { >= 16 => 4, >= 8 => 2, _ => 1 });
         (int moments, int lines) = (guided.Scalar, colored) switch { (true, true) => (4, 1), (true, false) => (2, 1), (false, true) => (7, 4), (false, false) => (3, 2) };
-        Parameters record = Parameters.Of(new Imaging_guided {
+        KernelRecord record = KernelRecord.Of(new Imaging_guided {
             guide = new Guide_measure { light = new Light_weights { rgb = guided.Working.Luminance }, color = guided.Color, black = guided.Black },
             tolerance = guided.Tolerance * guided.Tolerance, radius = (uint)((guided.Radius - 1) / int.Max(reduction, 1) + 1),
         });
@@ -364,24 +357,22 @@ internal static class Filtering {
                 from guide in target.Scope.Image(guided.Guide)
                 from weights in guided.Weights.Traverse(target.Read).As()
                 from grid in IO.lift(PixelExtent.Validated((target.Extent.Width - 1) / reduction + 1, (target.Extent.Height - 1) / reduction + 1))
-                from guidance in IO.lift(guide.Dimensions)
-                let texels = 2L * long.Max(Resampling.FootprintReads(target.Extent, grid), Resampling.FootprintReads(guidance, grid))
                 from held in target.Scope.Scratch(grid, 4 * moments)
-                from prepared in target.Scope.DispatchSlots(Kernel("imaging_guided_moments", texels) with { WritesLayers = true }, held, [Some(target.Source), Some(guide), weights])
-                from across in Averaged(grid, held, moments, moments, down: false)
-                from fitted in Averaged(grid, across, moments, lines, down: true, fits: true)
-                from smoothed in Averaged(grid, fitted, lines, lines, down: false)
-                from finished in Averaged(grid, smoothed, lines, lines, down: true)
-                from restored in target.Dispatch(Kernel("imaging_guided", 1L + lines), [guide, finished])
+                from prepared in target.Scope.Dispatch(Kernel(ShaderFunction.ImagingGuidedMoments) with { Grid = KernelGrid.Threads(grid.Width, grid.Height) }, held, [Some(target.Source), Some(guide), weights])
+                from across in Averaged(grid, held, moments, down: false)
+                from fitted in Averaged(grid, across, lines, down: true, fits: true)
+                from smoothed in Averaged(grid, fitted, lines, down: false)
+                from finished in Averaged(grid, smoothed, lines, down: true)
+                from restored in target.Dispatch(Kernel(ShaderFunction.ImagingGuided), [guide, finished])
                 select restored).Bracket();
 
-        IO<MPSTemporaryImage> Averaged(PixelExtent grid, MPSTemporaryImage prior, int read, int written, bool down, bool fits = false)
+        IO<MPSTemporaryImage> Averaged(PixelExtent grid, MPSTemporaryImage prior, int written, bool down, bool fits = false)
             => target.Scope.Chain(grid, prior, (input, output) => target.Scope.Dispatch(
-                Kernel("imaging_guided_average", read * (long.Min(down ? grid.Height : grid.Width, 2L * guided.Radius / reduction + 1L) / 2L + 2L), down, fits) with { WritesLayers = true, Vertical = down },
+                Kernel(ShaderFunction.ImagingGuidedAverage, down, fits) with { Grid = KernelGrid.Threads(grid.Width, grid.Height) },
                 output, [input]), channels: 4 * written);
 
-        KernelDispatch Kernel(string entry, long taps, bool down = false, bool fits = false)
-            => record.Called(entry, taps) with {
+        KernelRecord Kernel(ShaderFunction function, bool down = false, bool fits = false)
+            => record.Called(function) with {
                 Constants = [
                     ((int)imaging_guided_constant.scalar, guided.Scalar.Flag), ((int)imaging_guided_constant.colored, colored.Flag),
                     ((int)imaging_guided_constant.column, down.Flag), ((int)imaging_guided_constant.fitted, fits.Flag),

@@ -7,6 +7,7 @@
         <Description>Design brick, stone, wood and other surfaces at real size, place them on a model, and export their texture maps</Description>
         <PackageLicenseExpression>GPL-3.0-or-later</PackageLicenseExpression>
         <PlugInId>25ff818a-4ae0-4bd6-9fb9-a967be5518f3</PlugInId>
+        <GenerateRhinoToolbars>true</GenerateRhinoToolbars>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -19,17 +20,23 @@
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
         <PackageReference Include="NetTopologySuite" />
+        <PackageReference Include="NodaTime" />
         <PackageReference Include="SkiaSharp" />
+        <PackageReference Include="SuperLinq" />
         <PackageReference Include="UnitsNet" />
         <PackageReference Include="Wacton.Unicolour" />
+        <PackageReference Include="Wacton.Unicolour.Datasets" />
     </ItemGroup>
 
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Editing/Rasm.Editing.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/ui/Rasm.Skia.AppKit/Rasm.Skia.AppKit.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Drafting/Rasm.Drafting.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Materials/Rasm.Materials.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Materials.Meshes/Rasm.Materials.Meshes.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Materials.Metal/Rasm.Materials.Metal.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />

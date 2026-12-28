@@ -18,7 +18,7 @@ public sealed class QueueReadingTests(Fixtures fixtures) {
     private static readonly WorkerId s_laptop = new("laptop", 1, Instant.FromUnixTimeSeconds(1));
     private static readonly NodaTime.Duration s_minute = NodaTime.Duration.FromMinutes(1);
 
-    private static readonly RenderWork<int, int> s_study = new("Study", 2, DictionaryCodec.Info<int>(), DictionaryCodec.Info<int>(), static (_, _) => IO.fail<BatchJob>(Errors.Cancelled)) { Oldest = 1 };
+    private static readonly RenderProgram<int, int> s_study = new("Study", 2, DictionaryCodec.Info<int>(), DictionaryCodec.Info<int>(), static (_, _) => IO.fail<JobPlan>(Errors.Cancelled)) { Oldest = 1 };
 
     private readonly FakeTimeProvider _clock = new();
 
@@ -29,15 +29,15 @@ public sealed class QueueReadingTests(Fixtures fixtures) {
         CancellationToken token = TestContext.Current.CancellationToken;
         RenderQueue queue = await QueueAsync();
         Instant start = _clock.GetCurrentInstant();
-        WorkId film = await AddedAsync(queue, "Study", 1, frames: 4);
+        Guid film = await AddedAsync(queue, "Study", 1, frames: 4);
         Lease<JsonElement, JsonElement> lease = await LeasedAsync(queue, s_studio, "Study", 1, s_minute * 10);
         FrameTiming timing = new(NodaTime.Duration.FromSeconds(10), NodaTime.Duration.FromSeconds(45), NodaTime.Duration.FromSeconds(5));
-        _ = await queue.Use(store => store.Run(lease.Checkpoint(RenderQueue.Encoded(new JobCheckpoint(start,
-            new JobProgress(film.To(), [new FrameReceipt(Some(SequenceNumber.MinValue), Some(timing))])))))).RunAsync(token);
-        WorkId plan = await AddedAsync(queue, "Study", 2, frames: 2, weight: 2d);
-        WorkId urgent = await AddedAsync(queue, "Study", 2, frames: 1);
-        WorkId night = await AddedAsync(queue, "Study", 2, frames: 1, delay: NodaTime.Duration.FromHours(1));
-        WorkId foreign = await AddedAsync(queue, "Survey", 7, frames: 1);
+        _ = await queue.Use(store => store.Run(lease.Checkpoint(RenderQueue.Encoded(new JobProgress(start,
+            [new FrameReceipt(Some(SequenceNumber.MinValue), Some(timing))]))))).RunAsync(token);
+        Guid plan = await AddedAsync(queue, "Study", 2, frames: 2, weight: 2d);
+        Guid urgent = await AddedAsync(queue, "Study", 2, frames: 1);
+        Guid night = await AddedAsync(queue, "Study", 2, frames: 1, delay: NodaTime.Duration.FromHours(1));
+        Guid foreign = await AddedAsync(queue, "Survey", 7, frames: 1);
         Assert.True(await queue.MoveToFront(urgent).RunAsync(token));
 
         QueueReading reading = await queue.Read(s_study).RunAsync(token);
@@ -59,7 +59,7 @@ public sealed class QueueReadingTests(Fixtures fixtures) {
         CancellationToken token = TestContext.Current.CancellationToken;
         RenderQueue queue = await QueueAsync();
         Instant start = _clock.GetCurrentInstant();
-        WorkId job = await AddedAsync(queue, "Study", 2, frames: 1);
+        Guid job = await AddedAsync(queue, "Study", 2, frames: 1);
         _ = await LeasedAsync(queue, s_laptop, "Study", 2, s_minute);
         _clock.Advance(TimeSpan.FromSeconds(29));
         Assert.Equal(new JobState.Rendering(s_laptop), State(await queue.Read(s_study).RunAsync(token), job));
@@ -73,14 +73,14 @@ public sealed class QueueReadingTests(Fixtures fixtures) {
     public async Task AJobWrittenInAFormThisVersionCannotReadIsNamedAndHidesNoOther() {
         CancellationToken token = TestContext.Current.CancellationToken;
         RenderQueue queue = await QueueAsync();
-        WorkId known = await AddedAsync(queue, "Study", 2, frames: 1);
-        WorkId other = (await queue.Use(store => store.Run(Work.Enqueue(queue.Name, RenderWork.Partition("Study", 9),
-            RenderQueue.Encoded(new { Views = 3 }), RenderQueue.Codec, 1))).RunAsync(token)).Value;
+        Guid known = await AddedAsync(queue, "Study", 2, frames: 1);
+        Guid other = (await queue.Use(store => store.Run(Work.Enqueue(queue.Name, RenderProgram.Partition("Study", 9),
+            RenderQueue.Encoded(new { Views = 3 }), RenderQueue.Codec, 1))).RunAsync(token)).Value.To();
 
         QueueReading reading = await queue.Read(s_study).RunAsync(token);
 
         Assert.Equal(known, Assert.Single(reading.Jobs).Id);
-        Assert.Equal((other, RenderWork.Partition("Study", 9)), Assert.Single(reading.Unreadable.Map(static row => (row.Id, row.Written))));
+        Assert.Equal((other, RenderProgram.Partition("Study", 9)), Assert.Single(reading.Unreadable.Map(static row => (row.Id, row.Written))));
         Assert.True(await queue.Cancel(other).RunAsync(token));
     }
 
@@ -91,19 +91,19 @@ public sealed class QueueReadingTests(Fixtures fixtures) {
         return new RenderQueue(new FolderAddress(folder), folder, Now);
     }
 
-    private static async Task<WorkId> AddedAsync(RenderQueue queue, string program, int version, int frames, double weight = 1d, Option<NodaTime.Duration> delay = default) {
-        JobRecord record = new(Guid.CreateVersion7(), program, version, program, frames, weight, 0u, s_studio, s_study.Work.Encode(frames).ThrowIfFail());
-        return (await queue.Use(store => store.Run(Work.Enqueue(queue.Name, RenderWork.Partition(program, version), RenderQueue.Encoded(record), RenderQueue.Codec, int.MaxValue, delay: delay)))
-            .RunAsync(TestContext.Current.CancellationToken)).Value;
+    private static async Task<Guid> AddedAsync(RenderQueue queue, string program, int version, int frames, double weight = 1d, Option<NodaTime.Duration> delay = default) {
+        QueuedJob job = new(program, version, program, frames, s_study.Work.Encode(frames).ThrowIfFail()) { Weight = weight, Author = Some(s_studio) };
+        return (await queue.Use(store => store.Run(Work.Enqueue(queue.Name, RenderProgram.Partition(program, version), RenderQueue.Encoded(job), RenderQueue.Codec, int.MaxValue, delay: delay)))
+            .RunAsync(TestContext.Current.CancellationToken)).Value.To();
     }
 
     private static async Task<Lease<JsonElement, JsonElement>> LeasedAsync(RenderQueue queue, WorkerId worker, string program, int version, NodaTime.Duration length)
         => Assert.Single(await queue.Use(store => store.Run(Work.Lease(queue.Name, worker, length, RenderQueue.Codec, RenderQueue.Codec,
-            partition: Some(RenderWork.Partition(program, version))))).RunAsync(TestContext.Current.CancellationToken));
+            partition: Some(RenderProgram.Partition(program, version))))).RunAsync(TestContext.Current.CancellationToken));
 
-    private static JobState State(QueueReading reading, WorkId id) => Assert.Single(reading.Jobs, job => job.Id == id).State;
+    private static JobState State(QueueReading reading, Guid id) => Assert.Single(reading.Jobs, job => job.Id == id).State;
 
-    private static (Option<Instant> Starts, Option<Instant> Finishes) Times(QueueReading reading, WorkId id) {
+    private static (Option<Instant> Starts, Option<Instant> Finishes) Times(QueueReading reading, Guid id) {
         QueuedJob found = Assert.Single(reading.Jobs, job => job.Id == id);
         return (found.Starts, found.Finishes);
     }

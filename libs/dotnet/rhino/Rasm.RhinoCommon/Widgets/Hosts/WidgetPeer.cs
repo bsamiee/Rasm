@@ -318,11 +318,11 @@ internal sealed unsafe class WidgetPeer<TState>(
     }
 
     private Unit Pointed(Option<Key> key, Guid viewport = default) {
-        bool changed = key != source.ObservedHover.Value;
+        bool changed = key != source.Hovered.Value;
         return key.IsNone && viewport != Guid.Empty && source.HoverView.Value.Exists(observed => observed != viewport)
             ? unit : ignore(key.IsNone || viewport != Guid.Empty || changed
                 ? source.HoverView.Swap(_ => key.Bind(_ => Conversions.Present(viewport != Guid.Empty, viewport)))
-                : source.HoverView.Value).Return(changed ? ignore(source.ObservedHover.Swap(_ => key)) : unit);
+                : source.HoverView.Value).Return(changed ? ignore(source.Hovered.Swap(_ => key)) : unit);
     }
 
     // --- [LOWERING]
@@ -332,7 +332,7 @@ internal sealed unsafe class WidgetPeer<TState>(
            from environment in StyleEnvironment.Of(held.State.Theme, _environment.Value)
            from kept in _environment.SwapIO(_ => Some(environment))
            from available in readiness.ValueIO
-           from placed in _paintings.Mounted(held.Widget, held.State.Theme, source.Session.Value, available)
+           from placed in _paintings.Mounted(held.Widget, held.State.Theme, source.Session, available)
            let widget = placed.Widget
            from shadows in environment.Rasters(widget.Styles(presence.StyleSheet), Density(widget))
            let images = toHashSet(widget.Parts.Bind(static part => part.Primitives.Choose(static primitive => primitive switch {
@@ -350,7 +350,7 @@ internal sealed unsafe class WidgetPeer<TState>(
            let lookup = toHashMap(handles.Map(static row => (row.Image, row.Handle)))
            from shaded in IO.lift(() => environment.Installed(toHashMap(shadows.Map(shadow => (shadow.Key, lookup.Find(shadow.Image).IfNone(default(rhino_handle)))))))
            from list in IO.lift(() => Interlocked.Exchange(ref _spare, value: null) ?? new DisplayList(_identity))
-           from lowered in IO.lift(() => list.Lowered(widget, held.Widget, presence, source.Host, Stated(held.State), environment, document, source.Controls.Value,
+           from lowered in IO.lift(() => list.Lowered(widget, held.Widget, presence, source.Host, Stated(held.State), environment, document, source.Controls,
                image => lookup.Find(image).IfNone(default(rhino_handle))))
                .Ensuring(outcome => when(outcome.IsFail, IO.lift(() => Recycled(list))).As())
            select new Definition(list, held.Widget, placed.Pictures, images, held.State.Transitions.Keyframed, request, () => adopted(held.Widget, held.State));
@@ -493,7 +493,7 @@ internal sealed unsafe class WidgetPeer<TState>(
     internal override IO<rhino_status> On(rhino_display_event raised)
         => IO.lift(Conversions.Known(raised.kind)).Bind(kind => kind switch {
             rhino_display_event_kind.adopted => IO.lift(() => Adopted(raised.held, raised.definition)),
-            rhino_display_event_kind.scrub => Shown.Bind(shown => IO.lift(shown.Scrubbed(raised.held, raised.point, source.Theme.Value))).Map(value => {
+            rhino_display_event_kind.scrub => Shown.Bind(shown => IO.lift(shown.Scrubbed(raised.held, raised.point, source.Theme))).Map(value => {
                 *raised.scrubbed = value;
                 return rhino_status.done;
             }),

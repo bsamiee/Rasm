@@ -1,15 +1,18 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.Versioning;
 using AppKit;
 using Foundation;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.Storage.Files;
 using Rhino;
 using Rhino.PlugIns;
+using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.PlugIns;
 
@@ -28,10 +31,30 @@ public sealed record RhinoStart {
     public bool BatchMode { get; init; }
 }
 
+file sealed class ProcessEnd(Action<Unit> ended) : IDisposable {
+    public void Dispose() => ended(unit);
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class RhinoProcess {
     private const string PackageDirectoriesVariable = "RHINO_PACKAGE_DIRS";
+    private static readonly Atom<bool> s_initialized = Atom(value: false);
+
+    // --- [LIFETIME]
+
+    [Description("Raised when Rhino closes, and again when its process ends")]
+    public static HostEvent<Unit> Ending { get; } = new(nameof(Ending), static deliver => ApplicationEvents.Closing.Subscribe(deliver)
+        >> IO.lift(() => HostUtils.RegisterStaticIDisposable(new ProcessEnd(deliver))));
+
+    [Description("Fails as canceled when nobody is there to answer")]
+    public static IO<Unit> Interactive => IO.lift(static () => RhinoApp.IsRunningUnattended ? Fin.Fail<Unit>(Errors.Cancelled) : unit);
+
+    public static IO<Unit> WhenInitialized(IO<Unit> work)
+        => IO.lift(static () => RhinoApp.IsRunningUnattended || s_initialized.Value || RhinoDoc.OpenDocuments(includeHeadless: false).Length > 0)
+            .Bind(ready => ready ? work : ApplicationEvents.Initialized.Within(_ => s_initialized.SwapIO(static _ => true) >> work, Delivery.Posted))
+            .Scoped()
+            .OnMainThread;
 
     // --- [PROCESSES]
 

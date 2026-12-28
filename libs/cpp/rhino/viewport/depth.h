@@ -27,17 +27,11 @@ typedef struct rhino_depth_view {
     uint8_t reserved[6];
 } rhino_depth_view;
 
-typedef struct rhino_depth_frame {
+typedef struct rhino_depth_snapshot {
     rhino_xform pixel_to_world;
     rhino_region area;
-    int32_t frame_width;
-    int32_t frame_height;
     const float* bottom_up;
     const rhino_pixels* _Nullable color;
-} rhino_depth_frame;
-
-typedef struct rhino_depth_snapshot {
-    rhino_depth_frame samples;
     rhino_frame_pass pass;
     uint32_t serial;
     uint32_t document;
@@ -57,7 +51,7 @@ typedef struct rhino_depth_hit {
 
 [[gnu::nothrow]] rhino_status rhino_depth_view_sample(uint32_t document, rhino_uuid viewport, const rhino_depth_view* request, rhino_rows snapshots);
 
-[[gnu::nothrow]] rhino_status rhino_depth_seen(void* pipeline, rhino_point place, bool* visible);
+[[gnu::nothrow]] rhino_status rhino_visible_points_read(void* pipeline, const rhino_point* points, bool* visible, size_t count);
 
 #pragma clang assume_nonnull end
 

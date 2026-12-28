@@ -193,9 +193,7 @@ internal static partial class UsdText {
                 return (Some((Option<UsdAttribute>.None, prims)), after);
             }
 
-            if (tokens[index] is "variantSet")
-                return (Some((Some(new UsdAttribute("variantSet", Unquoted(tokens[index + 1])) { Animated = true }), Seq<UsdPrim>())), Skipped(tokens, index + 3));
-            if (tokens[index] is "reorder")
+            if (tokens[index] is "variantSet" or "reorder")
                 return (None, Skipped(tokens, index + 3));
             (UsdAttribute attribute, int end) = Property(tokens, index);
             return (Some((Some(attribute), Seq<UsdPrim>())), end);

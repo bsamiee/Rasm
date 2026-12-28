@@ -108,8 +108,7 @@ public sealed class SortingAndReductionsTests {
         ];
         Picture source = TextureSamples.Pass(pixels, extent);
 
-        MeasuredValue.Levels measured = Assert.IsType<MeasuredValue.Levels>(
-            TestHost.Renderer.Measured(source, new Measurement.Percentiles(low, high, None)).Run());
+        LevelRange measured = TestHost.Renderer.Measured(source.Read(new Measurement.Percentiles(low, high, None))).Run();
 
         Assert.Equal(expectedLow, measured.Low, 1e-5f);
         Assert.Equal(expectedHigh, measured.High, 1e-5f);
@@ -120,6 +119,6 @@ public sealed class SortingAndReductionsTests {
         PixelExtent extent = PixelExtent.Validated(2, 1).ThrowIfFail();
         Picture source = TextureSamples.Pass([Vector4.Zero, Vector4.Zero], extent);
 
-        _ = await Expect.FailReasonAsync(TestHost.Renderer.Measured(source, new Measurement.Percentiles(0f, 1f, None)), ImagingReason.NoSamples);
+        _ = await Expect.FailReasonAsync(TestHost.Renderer.Measured(source.Read(new Measurement.Percentiles(0f, 1f, None))), ImagingReason.NoSamples);
     }
 }

@@ -1,6 +1,6 @@
+using Rasm.Skia.Figures;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Text;
 using Rasm.Typography;
 using SkiaSharp;
@@ -51,40 +51,17 @@ internal static class TextInk {
     private static Unit Paint(SKCanvas canvas, TextLayout set, Inking inking, SKPoint origin, SKColorF tint, PaintCache cache, ResourceLease resources) {
         using CanvasScope restore = new(canvas);
         canvas.Translate(origin);
-        if (inking.Plain.Ground.IsSome || inking.Spans.Exists(static ink => ink.Ground.IsSome))
-            (from line in set.Lines
-             from held in line.Runs
-             where held.Run.Kind is not RunKind.Ellipsis && held.Run.Width > 0f
-             from ground in inking.Of(held.Run).Ground.ToSeq()
-             select (Frame: line.Box(held), Color: ground))
-                .Iter(held => canvas.DrawRect(held.Frame, cache.Solid(resources, held.Color, None)));
-
+        set.Boxes.Iter(held => inking.Of(held.Run).Ground.Iter(ground => canvas.DrawRect(held.Box, cache.Solid(resources, ground, None))));
         inking.Selection.Filter(static selection => selection.Range.Start < selection.Range.End).Iter(selection => {
             SKPaint highlight = cache.Solid(resources, selection.Color, None);
             set.Selection(selection.Range.Start, selection.Range.End).Iter(rect => canvas.DrawRect(rect, highlight));
         });
-        return set.Glyphs.AsIterable().Iter((held, index) => cache.Blob(resources, held.Run).Iter(blob => {
-            GlyphInk ink = inking.Of(held.Run);
-            Inked(canvas, set, index, held.Run, ink, ink.InheritsColor ? tint : ink.Color, blob, held.Origin, cache, resources);
-        }));
-    }
+        if (inking.Plain.Halo.IsSome || inking.Spans.Exists(static ink => ink.Halo.IsSome))
+            set.Draw(canvas, SKPoint.Empty, run => inking.Of(run).Halo.Map(halo => cache.GlyphPaint(resources, halo.Color, halo.Width, halo.Blur)).ValueUnsafe(),
+                surface: cache.Properties);
+        return set.Draw(canvas, SKPoint.Empty, run => cache.Solid(resources, Letters(inking.Of(run)), None),
+            run => cache.Solid(resources, inking.Of(run).UnderlineColor.IfNone(() => Letters(inking.Of(run))), None), cache.Properties);
 
-    private static void Inked(SKCanvas canvas, TextLayout set, int index, GlyphRun run, GlyphInk ink, SKColorF color, SKTextBlob blob, SKPoint at, PaintCache cache, ResourceLease resources) {
-        ink.Halo.Iter(halo => canvas.DrawText(blob, at.X, at.Y, cache.GlyphPaint(resources, halo.Color, halo.Width, halo.Blur)));
-        canvas.DrawText(blob, at.X, at.Y, cache.Solid(resources, color, None));
-        _ = run.Kind is RunKind.Normal && run.Width > 0f && (ink.StrikeThrough is not StrikeThroughStyle.None || ink.Underline is not UnderlineStyle.None)
-            ? Ruled()
-            : unit;
-
-        Unit Ruled()
-            => cache.TextRules.GetOrAdd(resources, (set, index, ink.Underline, ink.StrikeThrough), () => run.Rules(ink.Underline, ink.StrikeThrough)).Iter(rule => {
-                ink.Halo.Iter(halo => Draw(cache.GlyphPaint(resources, halo.Color, halo.Width, halo.Blur)));
-                Draw(cache.Solid(resources, rule.Under ? ink.UnderlineColor.IfNone(color) : color, None));
-
-                void Draw(SKPaint paint) => rule.Strokes.Iter(stroke => {
-                    stroke.Offset(at);
-                    canvas.DrawRect(stroke, paint);
-                });
-            });
+        SKColorF Letters(GlyphInk ink) => ink.InheritsColor ? tint : ink.Color;
     }
 }

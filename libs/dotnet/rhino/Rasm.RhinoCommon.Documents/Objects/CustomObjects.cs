@@ -115,13 +115,13 @@ public sealed class CustomObjectDefinition<T>(
         };
 
     private HostEvent<Func<HashMap<Guid, T>, IO<HashMap<Guid, T>>>> IndexUpdates(RhinoDoc doc) {
-        HostEvent<RhinoObjectEventArgs> lifecycle = Seq(DocumentEvents.ObjectAdded, DocumentEvents.ObjectDeleted,
+        HostEvent<ObjectTableChange> lifecycle = Seq(DocumentEvents.ObjectAdded, DocumentEvents.ObjectDeleted,
             DocumentEvents.ObjectUndeleted, DocumentEvents.ObjectPurged)
-            .Fold(HostEvent.Empty<RhinoObjectEventArgs>(), (events, change) => events + change.In(doc));
+            .Fold(HostEvent.Empty<ObjectTableChange>(), (events, change) => events + change.In(doc));
         HostEvent<Seq<Guid>> changed = lifecycle.Choose(args => Some(Affected(args.TheObject).Add(args.ObjectId)))
             + DocumentEvents.ObjectReplacing.In(doc).Choose(args => Some(Affected(args.OldRhinoObject) + Affected(args.NewRhinoObject)))
             + DocumentEvents.ObjectReplaced.In(doc).Choose(static args => Some(Seq(args.Deleted.Id, args.Added.Id)))
-            + DocumentEvents.UserDataTransformed.In(doc).Choose(args => Some(Affected(args.Owner)))
+            + DocumentEvents.UserDataTransformed.In(doc).Choose(args => Some(args.Revision.Find().Match(Some: Affected, None: () => Seq(args.Revision.Id))))
             + DocumentEvents.AttributesChanged.In(doc).Choose(args => Some(Affected(args.RhinoObject)
                 + Conversions.Rows(args.OldAttributes?.GetGroupList()).Bind(GroupRoots)))
             + DocumentEvents.GroupsChanged.In(doc).Choose(args => Some(GroupRoots(args.GroupIndex)
@@ -343,12 +343,12 @@ public sealed class CustomObjectDefinition<T>(
               from made in Scopes.Acquired(ConstructParts(doc, next))
               select Some(Written(doc, owner, made, assembly.Map(static held => held.Members).IfNone(() => Seq(owner)), assembly.Map(static held => held.Group))));
 
-    private IO<Unit> Written(RhinoDoc doc, RhinoObject owner, Seq<RhinoObject> made, Seq<RhinoObject> previous, Option<Group> group)
+    private IO<Unit> Written(RhinoDoc doc, RhinoObject owner, Seq<RhinoObject> made, Seq<RhinoObject> previous, Option<Group> assembly)
         => from current in IO.lift(() => Fault.Unless(doc.Objects.FindId(owner.Id)?.RuntimeSerialNumber == owner.RuntimeSerialNumber, RhinoReason.Taken, owner.Id))
            let id = owner.Id
            from retired in previous.Skip(made.Count).IterM(part => Calls.Accepted(() => doc.Objects.Delete(part.Id, quiet: true)))
            from replaced in previous.Zip(made).IterM(pair => ReplaceWithGrips(doc, pair.First.Id, pair.Second, GripSet.Of(pair.First)))
-           from grouped in Grouped(doc, id, made.Skip(previous.Count), group)
+           from grouped in Grouped(doc, id, made.Skip(previous.Count), assembly)
            select grouped;
 
     private static IO<Unit> ReplaceWithGrips(RhinoDoc doc, Guid id, RhinoObject made, GripSet priorGrips)

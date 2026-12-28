@@ -2,9 +2,9 @@ using System.Numerics;
 using CsCheck;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
+using Rasm.Skia.Figures;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Testing;
 using Xunit;
 using static Rasm.Testing.DrawnViews;
@@ -24,7 +24,7 @@ public sealed class NodeGraphTests(ViewFixture ui) : IClassFixture<ViewFixture> 
             Seq<Wire> edges = [new(source, new Socket(first, first)), new(source, new Socket(second, second))];
             Graph branches = new([new(parent, "Root"), new(first, "Left"), new(second, "Right")], edges);
             NodeGraph graph = new(new Bound<Graph>(parent, "Branches", Some(branches), static _ => unitIO), new Vector2(width, 16f),
-                new Part.Navigate(new Bound<PlotPlane>(parent, "View", Some<PlotPlane>(PlotPlane.Cartesian.Unit), static _ => unitIO))) {
+                new Interaction.Navigate(new Bound<PlotPlane>(parent, "View", Some<PlotPlane>(PlotPlane.Cartesian.Unit), static _ => unitIO))) {
                 Flow = PhysicalAxis.Vertical,
             };
 
@@ -34,7 +34,7 @@ public sealed class NodeGraphTests(ViewFixture ui) : IClassFixture<ViewFixture> 
 
     [Fact]
     public void DroppingAWireReplacesOnlySingleInputsAndNeverCrossesPortTypes() {
-        Context context = ui.Context;
+        BuildContext context = ui.Context;
         Key n1 = new Key.Named("n1");
         Key n2 = new Key.Named("n2");
         Key n3 = new Key.Named("n3");
@@ -47,7 +47,7 @@ public sealed class NodeGraphTests(ViewFixture ui) : IClassFixture<ViewFixture> 
         Wire originalMany = new(new Socket(n1, outPort), new Socket(n2, inMany));
         Seq<Wire> wires = [originalSingle, originalMany];
         Atom<Seq<Edit<Graph>>> rewired = Atom(Seq<Edit<Graph>>());
-        PlotPlane.Cartesian plane = new(new Axis.Linear(AxisRange.Validated(0f, 400f).ThrowIfFail()), new Axis.Linear(AxisRange.Validated(0f, 300f).ThrowIfFail()));
+        PlotPlane.Cartesian plane = new(AxisRange.Validated(0f, 400f).ThrowIfFail(), AxisRange.Validated(0f, 300f).ThrowIfFail());
         PortType number = new(new Key.Named("number"));
         PortType text = new(new Key.Named("text"));
         Seq<GraphNode> nodes = [
@@ -59,10 +59,10 @@ public sealed class NodeGraphTests(ViewFixture ui) : IClassFixture<ViewFixture> 
         ];
         Graph wired = new(nodes, wires);
         NodeGraph drawn = new(new Bound<Graph>(new Key.Named("graph"), "Graph", Some(wired), Observe(rewired)) { Settable = true }, new Vector2(80f, 24f),
-            new Part.Navigate(new Bound<PlotPlane>(new Key.Named("view"), "View", Some<PlotPlane>(plane), static _ => unitIO)));
+            new Interaction.Navigate(new Bound<PlotPlane>(new Key.Named("view"), "View", Some<PlotPlane>(plane), static _ => unitIO)));
 
-        Seq<View> graph = toSeq(Flattened(drawn.Drawn(context), context).Distinct<View>(System.Collections.Generic.ReferenceEqualityComparer.Instance));
-        Transfer fromN3 = new Transfer.Keys([Seq(n3, outPort)]);
+        Seq<View> graph = toSeq(Flattened(drawn.Build(context), context).Distinct<View>(System.Collections.Generic.ReferenceEqualityComparer.Instance));
+        DataTransfer fromN3 = new DataTransfer.Keys([Seq(n3, outPort)]);
         Drop refused = Assert.Single(graph.Filter(view => view.Key == Some(inOther)).Bind(static view => view.Behavior.Drop.ToSeq()));
         Expect.FailedReason(refused.Accepted(fromN3, None, Placement.Inside), GraphReason.Unfit);
         Seq<IO<Unit>> accepted = graph.Bind(static view => view.Behavior.Drop.ToSeq())
@@ -76,16 +76,16 @@ public sealed class NodeGraphTests(ViewFixture ui) : IClassFixture<ViewFixture> 
 
     [Fact]
     public void AGraphBoundToSomeNodePositionsStillDrawsEveryNode() {
-        Context context = ui.Context;
+        BuildContext context = ui.Context;
         Key placed = new Key.Named("placed");
         Key free = new Key.Named("free");
         Graph pair = new([new(placed, placed.Identifier), new(free, free.Identifier)], []);
         NodeGraph graph = new(new Bound<Graph>(new Key.Named("graph"), "Graph", Some(pair), static _ => unitIO), new Vector2(80f, 24f),
-            new Part.Navigate(new Bound<PlotPlane>(new Key.Named("view"), "View", Some<PlotPlane>(PlotPlane.Cartesian.Unit), static _ => unitIO))) {
+            new Interaction.Navigate(new Bound<PlotPlane>(new Key.Named("view"), "View", Some<PlotPlane>(PlotPlane.Cartesian.Unit), static _ => unitIO))) {
             Positions = new Bound<HashMap<Key, Vector2>>(new Key.Named("positions"), "Positions", Some(HashMap((placed, Vector2.Zero))), static _ => unitIO) { Settable = true },
         };
 
-        Seq<View> drawn = Flattened(graph.Drawn(context), context);
+        Seq<View> drawn = Flattened(graph.Build(context), context);
         Assert.All(Seq(placed, free), key => Assert.Contains(drawn, view => view.Key == Some(key)));
     }
 }

@@ -26,6 +26,8 @@ public enum BlockEntry {
 }
 
 public sealed record PlacedObject(RhinoObject Object, Transform Placement, Seq<InstanceObject> Within) {
+    public static implicit operator PlacedObject(RhinoObject standing) => new(standing, Transform.Identity, []);
+
     public Option<ComponentIndex> Part { get; internal init; }
 
     public Seq<Guid> Path => Within.Map(static outer => outer.Id).Add(Object.Id).Strict();
@@ -39,9 +41,7 @@ public sealed record PlacedObject(RhinoObject Object, Transform Placement, Seq<I
             && Optional(item.Document?.Layers.FindIndex(item.Attributes.LayerIndex)).Exists(layer => layer.PerViewportIsVisible(id)));
 
     public IO<ObjectAttributes> Attributes(RhinoDoc doc, Option<Guid> viewport = default)
-        => Scopes.Acquired(Calls.Of(Object.Attributes.Duplicate)).Bind(held =>
-            Within.Rev().Strict().IterM(outer => ResolvedStyles.Inherit(held, outer.Attributes, doc.Layers[outer.Attributes.LayerIndex], viewport))
-                >> IO.lift(() => { _ = held.Transform(Placement); return held; })).OnMainThread;
+        => ResolvedStyle.Inherited(doc, Object, Within, viewport).Bind(held => IO.lift(() => { _ = held.Own.Transform(Placement); return held.Own; })).OnMainThread;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -78,6 +78,11 @@ public static partial class Instances {
     public static IO<Seq<PlacedObject>> Placed(Seq<RhinoObject> objects, Func<PlacedObject, BlockEntry>? enters = null)
         => IO.lift(() => objects.Bind(new Walk(enters ?? (static _ => BlockEntry.Open)).Of).Strict()).OnMainThread;
 
+    public static Seq<PlacedObject> Placed(InstanceObject block, ComponentIndex part) {
+        Walk walk = new(static _ => BlockEntry.Open);
+        return part.ComponentIndexType is ComponentIndexType.InstanceDefinitionPart ? walk.Of(block, part.Index) : walk.Of(block);
+    }
+
     private sealed class Walk {
         private readonly Func<PlacedObject, BlockEntry> _enters;
         private readonly Func<InstanceDefinition, (Seq<(Option<RhinoObject> Piece, int Index, int Inside)> Pieces, int Count)> _parts;
@@ -91,19 +96,28 @@ public static partial class Instances {
             });
         }
 
-        internal Seq<PlacedObject> Of(RhinoObject item) => Entered(new PlacedObject(item, Transform.Identity, []), 0);
+        internal Seq<PlacedObject> Of(RhinoObject item) => Entered(item, 0);
+
+        internal Seq<PlacedObject> Of(InstanceObject block, int part) => Part(new PlacedObject(block, Transform.Identity, []), block, 0, part);
+
+        private Seq<PlacedObject> Part(PlacedObject at, InstanceObject instance, int start, int part)
+            => Inside(at, instance, start)
+                .Find(child => child.Index == part || Defined(child.Piece.Object).Exists(nested => part >= child.Start && part < child.Start + _parts(nested).Count))
+                .ToSeq().Bind(child => child.Index != part && child.Piece.Object is InstanceObject nested
+                    ? Part(child.Piece, nested, child.Start, part) : Entered(child.Piece, child.Start));
 
         private Seq<PlacedObject> Entered(PlacedObject at, int start) => (_enters(at), at.Object) switch {
             (BlockEntry.Skip, _) => [],
-            (var entry, InstanceObject instance) => (entry.HasFlag(BlockEntry.Keep) ? Seq(at) : []) + (entry.HasFlag(BlockEntry.Open) ? Inside(at, instance, start) : []),
+            (var entry, InstanceObject instance) => (entry.HasFlag(BlockEntry.Keep) ? Seq(at) : []) + (entry.HasFlag(BlockEntry.Open) ? Inside(at, instance, start).Bind(child => Entered(child.Piece, child.Start)) : []),
             _ => Seq(at),
         };
 
-        private Seq<PlacedObject> Inside(PlacedObject at, InstanceObject instance, int start) {
+        private Seq<(PlacedObject Piece, int Index, int Start)> Inside(PlacedObject at, InstanceObject instance, int start) {
             Transform placement = at.Placement * instance.InstanceXform;
             Seq<InstanceObject> within = at.Within.Add(instance);
-            return Defined(instance).ToSeq().Bind(definition => _parts(definition).Pieces).Bind(row => row.Piece.ToSeq().Bind(piece => Entered(
-                new PlacedObject(piece, placement, within) { Part = Some(new ComponentIndex(ComponentIndexType.InstanceDefinitionPart, start + row.Index)) }, start + row.Inside)));
+            return Defined(instance).ToSeq().Bind(definition => _parts(definition).Pieces).Bind(row => row.Piece.ToSeq().Map(piece => (
+                new PlacedObject(piece, placement, within) { Part = Some(new ComponentIndex(ComponentIndexType.InstanceDefinitionPart, start + row.Index)) },
+                start + row.Index, start + row.Inside)));
         }
 
         private static Option<InstanceDefinition> Defined(RhinoObject item) => Optional((item as InstanceObject)?.InstanceDefinition);
@@ -183,7 +197,8 @@ public static partial class Instances {
             from styles in members.MapM(row => row.Change.Exists(static change => change.Edited)
                 ? use(Calls.Of(row.Object.Attributes.Duplicate)).Bind(held => EditStage.InPlace<ObjectAttributes>().Apply(held, edit.Attributes(row.Object)))
                 : IO.pure(row.Object.Attributes))
-            let pairs = shapes.Zip(styles).Map(static row => new GeometryPair(row.First, Some(row.Second))).Strict()
+            from named in Definitions.Named(source, styles)
+            let pairs = shapes.Zip(named).Map(static row => new GeometryPair(row.First, Some(row.Second))).Strict()
             from made in sole
                 ? Definitions.ModifyGeometry(doc, variation.Definition, pairs).Map(_ => variation.Definition)
                 : Definitions.GetUnusedName(doc, Some(source.Name)).Bind(name => Definitions.Add(doc, DefinitionMetadata.Of(source) with { Name = name }, Point3d.Origin, pairs))
@@ -193,7 +208,8 @@ public static partial class Instances {
     // --- [EXPLODING]
 
     public static IO<Seq<Guid>> Explode(
-        RhinoDoc doc, ObjectTarget instances, bool nested = false, Option<PieceVisibility> visibility = default, bool deleteInstances = true)
+        RhinoDoc doc, ObjectTarget instances, bool nested = false, Option<PieceVisibility> visibility = default, bool deleteInstances = true,
+        Func<PlacedObject, Fin<Seq<Step<ObjectAttributes>>>>? attributes = null)
         => (from viewport in IO.lift(() => visibility.Traverse(held => held switch {
             PieceVisibility.Shown => Fin.Succ(Option<Guid>.None),
             PieceVisibility.InViewport { Viewport: var id } => Optional(RhinoViewport.FromId(id))
@@ -208,13 +224,13 @@ public static partial class Instances {
                 (_, _, false) => BlockEntry.Skip,
             })
             from baked in Commits.Write(doc,
-                (from added in pieces.Map(static (piece, index) => (Piece: piece, Index: index)).Strict().MapM(row => Baked(doc, row.Piece, row.Index).Bracket())
+                (from added in pieces.Map(static (piece, index) => (Piece: piece, Index: index)).Strict().MapM(row => Baked(doc, row.Piece, row.Index, attributes ?? (static _ => Seq<Step<ObjectAttributes>>())).Bracket())
                  from removed in when(deleteInstances, ObjectEdits.Remove(doc, new ObjectTarget.Ids(found.Map(static item => item.Id).Strict()), Prune.Delete).Map(unit)).As()
                  select added))
             select baked).OnMainThread;
 
-    private static IO<Guid> Baked(RhinoDoc doc, PlacedObject piece, int index)
-        => piece.Attributes(doc).Bind(attributes => piece.Object switch {
+    private static IO<Guid> Baked(RhinoDoc doc, PlacedObject piece, int index, Func<PlacedObject, Fin<Seq<Step<ObjectAttributes>>>> edits)
+        => IO.lift(() => edits(piece)).Bind(steps => piece.Attributes(doc).Bind(held => EditStage.InPlace<ObjectAttributes>().Apply(held, steps))).Bind(attributes => piece.Object switch {
             InstanceObject { InstanceDefinition: { } definition } instance => IO.lift(() => Conversions.Required(
                 Conversions.Present(doc.Objects.AddInstanceObject(definition.Index, piece.Placement * instance.InstanceXform, attributes)), index, piece.Owner.Id)),
             var item => from shape in IO.lift(() => Conversions.Required(item.Geometry, index, item.Id))

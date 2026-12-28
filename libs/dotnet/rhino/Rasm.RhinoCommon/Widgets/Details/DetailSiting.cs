@@ -8,6 +8,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia.Layout;
+using Rasm.Skia.Motion;
 using Rasm.Skia.Styling;
 using Rhino;
 using Rhino.Display;

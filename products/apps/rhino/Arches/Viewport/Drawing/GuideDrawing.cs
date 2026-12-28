@@ -15,7 +15,7 @@ namespace Arches.Viewport.Drawing;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class GuideDrawing {
-    public static ColorBinding Ground { get; } = new ColorBinding.Inherit(new ThemeKey.Ground(), []);
+    public static ColorBinding Ground { get; } = ColorBinding.Ground;
     public static ColorBinding Ink { get; } = WidgetStyleSheet.Ink;
     public static ColorBinding Active { get; } = Visible(new ColorBinding.Pair(Rgb(0, 104, 102), Rgb(111, 226, 209)), 4.5d);
     public static ColorBinding Caught { get; } = Visible(new ColorBinding.Pair(Rgb(156, 31, 108), Rgb(255, 161, 211)), 4.5d);
@@ -39,11 +39,11 @@ internal static class GuideDrawing {
 
     // --- [PAINT]
 
-    private static ColorBinding.Set Rgb(double red, double green, double blue) => new(new Unicolour(ColourSpace.Rgb255, red, green, blue));
+    private static Unicolour Rgb(double red, double green, double blue) => new(ColourSpace.Rgb255, red, green, blue);
 
-    internal static ColorBinding Visible(ColorBinding color, double ratio = 3d) => color.With(new ColorModifier.Legible(new ThemeKey.Ground(), ratio));
+    internal static ColorBinding Visible(ColorBinding color, double ratio = 3d) => color.With(new ColorModifier.Legible(ratio));
 
-    internal static ColorBinding Faded(ColorBinding color, double alpha) => color.With(new ColorModifier.Adjust(ColorChannel.Alpha, alpha));
+    internal static ColorBinding Faded(ColorBinding color, double alpha) => color.With(new ColorModifier.Adjust { Alpha = alpha });
 
     public static Option<WidgetPaint> Wash(ColorBinding color, double light, double dark)
         => Some<WidgetPaint>(new ColorBinding.Pair(

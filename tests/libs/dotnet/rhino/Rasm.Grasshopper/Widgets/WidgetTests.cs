@@ -64,7 +64,6 @@ internal sealed class KeptLantern : IDefined<ObjectDefinition> {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-[Collection(typeof(Grasshopper2PlugIn))]
 public sealed class WidgetTests(Fixtures fixtures) {
 
     // --- [DISPLAY]

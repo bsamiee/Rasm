@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using SkiaSharp;
 
@@ -7,13 +6,11 @@ namespace Rasm.Typography;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum RunKind {
+internal enum RunKind {
     Normal,
     TrailingWhitespace,
     Ellipsis,
 }
-
-public sealed record TextRule(Seq<SKRect> Strokes, bool Under);
 
 public sealed record GlyphRun {
     private static readonly Comparer<int> s_descending = Comparer<int>.Create(static (first, second) => second.CompareTo(first));
@@ -21,18 +18,17 @@ public sealed record GlyphRun {
     internal GlyphRun(TextStyle style, SKTypeface typeface) => (Style, Typeface) = (style, typeface);
 
     public SKTypeface Typeface { get; }
-    public RunKind Kind { get; internal init; }
     public ReadOnlyMemory<ushort> Glyphs { get; internal init; }
     public ReadOnlyMemory<SKPoint> Positions { get; internal init; }
     public ReadOnlyMemory<float> Advances { get; internal init; }
     public SKFontMetrics Metrics { get; internal init; }
-    public float Rise { get; internal init; }
     public Option<int> Source => Style.Source;
     public float Size => Style.FontSize * Em;
     public TextDirection Direction => Bidi.Direction(BidiLevel);
     public float Width => AdvanceTo(End);
-    public float Origin => Direction is TextDirection.RightToLeft ? Carets.Span[^1] : Carets.Span[0];
-
+    internal RunKind Kind { get; init; }
+    internal float Rise { get; init; }
+    internal float Origin => Direction is TextDirection.RightToLeft ? Carets.Span[^1] : Carets.Span[0];
     internal TextStyle Style { get; }
     internal int Start { get; init; }
     internal int Length { get; init; }
@@ -49,44 +45,34 @@ public sealed record GlyphRun {
     private float Leading => ((Metrics.Descent - Metrics.Ascent) * (Style.LineHeight - 1f) + Metrics.Leading) / 2f;
     private Comparer<int> Order => Direction is TextDirection.RightToLeft ? s_descending : Comparer<int>.Default;
 
-    public bool Equals([NotNullWhen(true)] GlyphRun? other)
-        => other is not null && Equals(Typeface, other.Typeface) && Size.CompareTo(other.Size) is 0 && Glyphs.Equals(other.Glyphs) && Positions.Equals(other.Positions);
-
-    public override int GetHashCode() => HashCode.Combine(Typeface, Size, Glyphs, Positions);
-
     // --- [DRAWING]
 
     public SKFont Font(SKSurfaceProperties? surface = null) => TextRuns.FontAt(Typeface, Size, surface, HasColorBitmaps);
 
-    public Option<SKTextBlob> Blob(SKSurfaceProperties? surface = null) {
+    internal Option<SKTextBlob> Blob(SKSurfaceProperties? surface = null) {
         using SKFont font = Font(surface);
         return Optional(SKTextBlob.CreatePositioned(MemoryMarshal.AsBytes(Glyphs.Span), SKTextEncoding.GlyphId, font, Positions.Span));
     }
 
-    public Seq<TextRule> Rules(UnderlineStyle underline, StrikeThroughStyle strikeThrough) {
+    internal (Seq<SKRect> Through, Seq<SKRect> Under) Lines(TextFace face, SKTextBlob letters) {
         float end = Origin + Width;
         float hairline = float.Min(1f, Size / 10f);
         float thickness = float.Max(hairline, Metrics.UnderlineThickness ?? Size / 20f);
         float beneath = float.Max(thickness, Metrics.UnderlinePosition ?? 0f) - Rise;
-        return (strikeThrough is StrikeThroughStyle.None ? [] : Seq(new TextRule([Stroke(Origin, end,
-                (Metrics.StrikeoutPosition ?? -Metrics.XHeight / 2f) - Rise, float.Max(hairline, Metrics.StrikeoutThickness ?? thickness))], Under: false)))
-            + (underline switch {
+        return (
+            face.StrikeThrough.IfNone(noneValue: false)
+                ? [Stroke(Origin, end, (Metrics.StrikeoutPosition ?? -Metrics.XHeight / 2f) - Rise, float.Max(hairline, Metrics.StrikeoutThickness ?? thickness))] : [],
+            face.Underline.IfNone(UnderlineStyle.None) switch {
                 UnderlineStyle.None => [],
-                UnderlineStyle.Solid or UnderlineStyle.ImeConverted => Seq(new TextRule([Stroke(Origin, end, beneath, thickness)], Under: true)),
-                UnderlineStyle.ImeTargetConverted => Seq(new TextRule([Stroke(Origin, end, beneath, 2f * thickness)], Under: true)),
-                UnderlineStyle.ImeInput => Seq(new TextRule(toSeq(Enumerable.Range(0, (int)float.Ceiling(Width / (4f * thickness))))
+                UnderlineStyle.Solid => [Stroke(Origin, end, beneath, thickness)],
+                UnderlineStyle.Thick => [Stroke(Origin, end, beneath, 2f * thickness)],
+                UnderlineStyle.Dashed => toSeq(Enumerable.Range(0, (int)float.Ceiling(Width / (4f * thickness))))
                     .Map(step => Origin + 4f * thickness * step)
-                    .Map(left => new SKRect(left, beneath - thickness / 2f, float.Min(end, left + 2f * thickness), beneath + thickness / 2f)).Strict(), Under: true)),
-                UnderlineStyle.Gapped => Seq(new TextRule(Between(beneath, thickness).Map(gap => Stroke(gap.Start, gap.End, beneath, thickness)).Strict(), Under: true)),
+                    .Map(left => new SKRect(left, beneath - thickness / 2f, float.Min(end, left + 2f * thickness), beneath + thickness / 2f)).Strict(),
+                UnderlineStyle.SkipInk => toSeq(((float[])[Origin, .. letters.GetIntercepts(beneath - thickness / 2f, beneath + thickness)
+                        .Select((gap, index) => float.Clamp(gap - float.CosPi(index) * thickness, Origin, end)), end]).Chunk(2))
+                    .Choose(segment => segment is [var start, var finish] && start < finish ? Some(Stroke(start, finish, beneath, thickness)) : None).Strict(),
             });
-
-        Seq<(float Start, float End)> Between(float position, float weight)
-            => Blob().Map(blob => {
-                using (blob)
-                    return toSeq(((float[])[Origin, .. blob.GetIntercepts(position - weight / 2f, position + weight)
-                            .Select((gap, index) => float.Clamp(gap - float.CosPi(index) * weight, Origin, end)), end])
-                        .Chunk(2)).Choose(static segment => segment is [var start, var finish] && start < finish ? Some((start, finish)) : None).Strict();
-            }).IfNone([]);
 
         static SKRect Stroke(float start, float finish, float position, float weight)
             => new(start - weight / 2f, position - weight / 2f, finish + weight / 2f, position + weight / 2f);
@@ -144,25 +130,31 @@ public sealed record GlyphRun {
     }
 
     internal GlyphRun Widened(Seq<(int At, float Width, bool Joined)> gaps) {
-        const int Kashida = 0x0640;
         if (gaps.IsEmpty)
             return this;
         float[] carets = [.. Carets.ToArray().Select((x, index) => x + Shift(Start + index))];
         SKPoint[] placed = [.. Positions.ToArray().Zip(Clusters.ToArray(), (at, cluster) => new SKPoint(at.X + Shift(cluster), at.Y))];
-        using SKFont font = Font();
-        ushort glyph = font.GetGlyph(Kashida);
-        float advance = font.GetGlyphWidths((ReadOnlySpan<ushort>)[glyph])[0];
-        Seq<(float X, float Step)> kashidas = advance > 0f ? gaps.Filter(static gap => gap.Joined).Bind(gap => {
-            int count = int.Max(1, (int)float.Ceiling(gap.Width / advance));
-            float step = gap.Width / count;
-            return toSeq(Range(0, count)).Map(index => (X: carets[gap.At - Start] + index * step - (advance - step) / 2f, Step: step));
-        }).Strict() : [];
-        return this with {
-            Carets = carets,
-            Glyphs = (ushort[])[.. Glyphs.Span, .. kashidas.Map(_ => glyph)],
-            Positions = (SKPoint[])[.. placed, .. kashidas.Map(kashida => new SKPoint(kashida.X, -Rise))],
-            Advances = (float[])[.. Advances.Span, .. kashidas.Map(static kashida => kashida.Step)],
-        };
+        Seq<(int At, float Width, bool Joined)> joins = gaps.Filter(static gap => gap.Joined).Strict();
+        return joins.IsEmpty ? this with { Carets = carets, Positions = placed } : Elongated();
+
+        GlyphRun Elongated() {
+            using SKFont font = Font();
+            ushort glyph = font.GetGlyph(Justification.Kashida);
+            float advance = font.GetGlyphWidths((ReadOnlySpan<ushort>)[glyph])[0];
+            Seq<float> kashidas = joins.Filter(_ => advance > 0f).Bind(gap => {
+                float covered = gap.Width + Size / 25f;
+                int count = int.Max(1, (int)float.Ceiling(covered / advance));
+                float step = (covered - advance) / int.Max(1, count - 1);
+                float middle = carets[gap.At - Start] + gap.Width * (Direction is TextDirection.LeftToRight ? -0.5f : 0.5f);
+                return toSeq(Range(0, count)).Map(index => middle - (count is 1 ? advance : covered) / 2f + index * step);
+            }).Strict();
+            return this with {
+                Carets = carets,
+                Glyphs = (ushort[])[.. Glyphs.Span, .. kashidas.Map(_ => glyph)],
+                Positions = (SKPoint[])[.. placed, .. kashidas.Map(x => new SKPoint(x, -Rise))],
+                Advances = (float[])[.. Advances.Span, .. kashidas.Map(_ => advance)],
+            };
+        }
 
         float Shift(int offset) => gaps.Sum(gap => gap.At <= offset == Direction is TextDirection.LeftToRight ? gap.Width : 0f);
     }

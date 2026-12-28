@@ -132,13 +132,12 @@ public sealed record DocumentStamp(HashMap<Guid, ObjectFingerprint> Objects, uin
 
     private static Func<RhinoObject, (uint Crc, BoundingBox Bounds)> Fingerprints(RhinoDoc doc) {
         System.Collections.Generic.Dictionary<Guid, (uint Crc, BoundingBox Bounds)> definitions = [];
-        Func<RhinoObject, ObjectAttributes, uint, uint> attributes = AttributeReader(doc);
         return item => Placed(item, []);
 
         (uint Crc, BoundingBox Bounds) Placed(RhinoObject item, HashSet<Guid> ancestors) {
             GeometryBase geometry = item.Geometry;
             ObjectAttributes style = item.Attributes;
-            uint crc = RhinoMath.CRC32(attributes(item, style, geometry.DataCRC(0u)), style.DrawColor(doc).ToArgb());
+            uint crc = RhinoMath.CRC32(AttributesCrc(style, geometry.DataCRC(0u)), style.DrawColor(doc).ToArgb());
             uint appearance = MaterialCrc(item, MaterialCrc(item, crc, front: true), front: false);
             return item switch {
                 InstanceObject { InstanceDefinition: { } definition } instance when !ancestors.Contains(definition.Id)
@@ -172,23 +171,12 @@ public sealed record DocumentStamp(HashMap<Guid, ObjectFingerprint> Objects, uin
         }
     }
 
-    private static unsafe Func<RhinoObject, ObjectAttributes, uint, uint> AttributeReader(RhinoDoc doc)
-        => Native.Available
-            ? (item, attributes, seed) => {
-                uint crc;
-                return DocumentNative.rhino_object_attributes_crc(doc.RuntimeSerialNumber, item.RuntimeSerialNumber, seed, &crc) is rhino_status.done
-                    ? crc
-                    : ArchivedAttributes(attributes, seed);
-            }
-    : static (_, attributes, seed) => ArchivedAttributes(attributes, seed);
-
-    private static uint ArchivedAttributes(ObjectAttributes attributes, uint seed) {
+    private static uint AttributesCrc(ObjectAttributes attributes, uint seed = 0u) {
         UInt128 digest = ComponentContent.Hash(attributes);
         return RhinoMath.CRC32(RhinoMath.CRC32(seed, unchecked((int)(ulong)(digest >> 64))), unchecked((int)(ulong)digest));
     }
 
     private static HashMap<SceneInvalidation, uint> SceneOf(RhinoDoc doc) {
-        Func<RhinoObject, ObjectAttributes, uint, uint> attributes = AttributeReader(doc);
         using RenderSettings settings = doc.RenderSettings;
         using Sun sun = settings.Sun;
         using Skylight skylight = settings.Skylight;
@@ -200,7 +188,7 @@ public sealed record DocumentStamp(HashMap<Guid, ObjectFingerprint> Objects, uin
             .Integer(settings.AmbientLight.ToArgb()).Integer(Convert.ToInt32(settings.UseHiddenLights))
             .Rows(toSeq(Conversions.Rows(doc.Lights).Filter(static item => !item.IsDeleted).OrderBy(static item => item.Id)),
                 (held, item) => held.Id(item.Id).Integer(Convert.ToInt32(item.Visible))
-                    .Integer(item.Attributes.DrawColor(doc).ToArgb()).Integer(attributes(item, item.Attributes, 0u))
+                    .Integer(item.Attributes.DrawColor(doc).ToArgb()).Integer(AttributesCrc(item.Attributes))
                     .Integer(Lights.AppearanceKey(item.LightGeometry)))));
         uint environment = uint.CreateTruncating(ContentKeys.Of(nameof(SceneInvalidation.Environment), hash => hash
             .Integer((int)settings.BackgroundStyle).Integer(settings.BackgroundColorTop.ToArgb()).Integer(settings.BackgroundColorBottom.ToArgb())
@@ -224,7 +212,7 @@ public sealed record DocumentStamp(HashMap<Guid, ObjectFingerprint> Objects, uin
             toSeq(doc.Objects.GetObjectList(new ObjectEnumeratorSettings {
                 ObjectTypeFilter = ObjectType.ClipPlane, NormalObjects = true, LockedObjects = true, ReferenceObjects = true,
             }).Where(static item => item.Visible).OrderBy(static item => item.Id)),
-            (held, item) => held.Id(item.Id).Integer(attributes(item, item.Attributes, item.Geometry.DataCRC(0u))))));
+            (held, item) => held.Id(item.Id).Integer(AttributesCrc(item.Attributes, item.Geometry.DataCRC(0u))))));
         uint drafting = uint.CreateTruncating(ContentKeys.Of(nameof(SceneInvalidation.Drafting), hash => hash
             .Number(doc.Linetypes.LinetypeScale)
             .Rows(toSeq(doc.Linetypes.Concat<ModelComponent>(doc.DimStyles).Concat(doc.HatchPatterns).Concat(doc.SectionStyles)

@@ -104,7 +104,7 @@ public sealed class ExrSource {
             None: () => Whole(resolved.Channels, resolved.Layout))));
 
     private Fin<(ExrPlane Plane, Seq<Channel> Channels, Option<ExrLayout> Layout)> Resolved(ExrPlane plane, int level)
-        => from held in _groups.Find(group => group.Plane.Part == plane.Part && group.Plane.Layer == plane.Layer).ToFin(Fault.Of(ImagingReason.NoSamples, plane))
+        => from held in _groups.Find(read => read.Plane.Part == plane.Part && read.Plane.Layer == plane.Layer).ToFin(Fault.Of(ImagingReason.NoSamples, plane))
            from matched in Fault.Unless(held.Plane.PartName == plane.PartName && held.Plane.Channels == plane.Channels
                && plane.DisplayExtent.ForAll(extent => held.Plane.DisplayExtent == Some(extent))
                && plane.Generation.ForAll(generation => held.Plane.Generation == Some(generation) && held.Plane.Content == plane.Content),

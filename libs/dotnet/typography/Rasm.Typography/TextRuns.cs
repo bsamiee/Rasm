@@ -33,7 +33,7 @@ internal static class TextRuns {
             select (script.Start, script.Length, script.Style, instance, piece.Level)).Strict();
 
     private static Seq<(int Start, int Length, TextStyle Style)> ScriptSegments(string fullText, int start, int length, TextStyle style) {
-        if (style.ReplacementCharacter is not '\0' || style.Script.IsSome)
+        if (style.Mask.IsSome || style.Script.IsSome)
             return [(start, length, style)];
         List<(int Start, int Length, TextStyle Style)> scripts = [];
         foreach (UnicodeScriptRun run in Unicode.EnumerateScriptRuns(fullText.AsSpan(start, length))) {
@@ -52,10 +52,8 @@ internal static class TextRuns {
     private static Seq<(int Start, int Length, SKTypeface Typeface)> FaceSegments(FontCollection fonts, ReadOnlySpan<char> text, TextStyle style, CultureInfo culture) {
         SKTypeface face = fonts.Typeface(style);
         Font primary = fonts.HarfBuzzFont(face);
-        if (style.ReplacementCharacter is not '\0' and var replacement) {
-            Span<char> single = [replacement];
-            return [(0, text.Length, Fallback(fonts, single, style, primary, culture).IfNone(face))];
-        }
+        if (style.Mask.ToNullable() is { } mask)
+            return [(0, text.Length, Fallback(fonts, [mask], style, primary, culture).IfNone(face))];
 
         if (!text.ContainsAnyExceptInRange('\0', (char)(EnclosingKeycap - 1)) && Covers(primary, text))
             return [(0, text.Length, face)];
@@ -99,8 +97,8 @@ internal static class TextRuns {
         if (nominal && variations.Length is 0 && presentation.IsNone)
             return None;
 
-        Seq<SKTypeface> candidates = presentation.ToSeq() + style.FallbackFamilies.Choose(family =>
-            fonts.Match(family, (SKFontStyleWeight)style.FontWeight, style.FontWidth, style.Slant));
+        Seq<SKTypeface> candidates = presentation.ToSeq() + style.Face.FallbackFamilies.Choose(family =>
+            fonts.Match(family, style.Weight, style.Width, style.Slant));
         if (!nominal || variations.Length > 0) {
             string language = style.Language.IfNone(culture).IetfLanguageTag;
             candidates += toSeq(points).Filter(static point => !Rune.IsControl(new Rune(point)) && !UnicodeProperties.IsDefaultIgnorable(point))
@@ -130,7 +128,8 @@ internal static class TextRuns {
     internal static float Alignment(TextAlignment alignment, TextDirection direction)
         => (alignment, direction) switch {
             (TextAlignment.Center, _) => 0.5f,
-            (TextAlignment.Right, _) or (TextAlignment.Auto or TextAlignment.Justified, TextDirection.RightToLeft) => 1f,
+            (TextAlignment.Right, _) or (TextAlignment.End, TextDirection.LeftToRight)
+                or (TextAlignment.Auto or TextAlignment.Justified or TextAlignment.JustifiedAll, TextDirection.RightToLeft) => 1f,
             _ => 0f,
         };
 
@@ -141,13 +140,14 @@ internal static class TextRuns {
         using FontCollection.Scope scope = fonts.Borrow();
         Font font = fonts.HarfBuzzFont(typeface);
         bool rtl = Bidi.Direction(bidiLevel) is TextDirection.RightToLeft;
-        bool masked = style.ReplacementCharacter is not '\0';
-        Option<(Feature Feature, OpenTypeMetricsTag Size, OpenTypeMetricsTag Offset, float Direction)> variant = style.Variant.Filter(_ => !masked).Bind(Variant);
+        bool masked = style.Mask.IsSome;
+        float tracking = style.Face.LetterSpacing.IfNone(0f);
+        Option<(Feature Feature, OpenTypeMetricsTag Size, OpenTypeMetricsTag Offset, float Direction)> variant = style.Face.Variant.Filter(_ => !masked).Bind(Variant);
         int[] graphemes = [.. TextBoundaries.Graphemes(context.AsSpan(contextOffset, length)).Map(offset => offset + start)];
-        float spacing = style.LetterSpacing is 0f || (!masked && Holds(context.AsSpan(contextOffset, length), static rune => UnicodeProperties.GetJoiningType(rune.Value)
-            is UnicodeJoiningType.DualJoining or UnicodeJoiningType.LeftJoining or UnicodeJoiningType.RightJoining)) ? 0f : style.LetterSpacing;
+        float spacing = tracking is 0f || (!masked && Holds(context.AsSpan(contextOffset, length), static rune => UnicodeProperties.GetJoiningType(rune.Value)
+            is UnicodeJoiningType.DualJoining or UnicodeJoiningType.LeftJoining or UnicodeJoiningType.RightJoining)) ? 0f : tracking;
         bool continues = rtl ? contextOffset > 0 : contextOffset + length < context.Length;
-        Feature[] features = [.. spacing is 0f ? [] : s_separated, .. style.Features];
+        Feature[] features = [.. spacing is 0f ? [] : s_separated, .. style.Face.Features.AsIterable().Select(static feature => new Feature(feature.Key, value: feature.Value))];
         Glyph[] glyphs = masked ? Mask() : Shape(variant.Map(value => (Feature[])[.. features, value.Feature]).IfNone(features));
         bool synthesized = variant.IsSome && Shape(features) is var plain
             && glyphs.Length == plain.Length && !glyphs.Where((glyph, index) => glyph.Id != plain[index].Id).Any();
@@ -234,7 +234,7 @@ internal static class TextRuns {
         }
 
         Glyph[] Mask() {
-            uint id = font.TryGetGlyph(style.ReplacementCharacter, out uint mask) ? mask : 0u;
+            uint id = style.Mask.Bind(mask => font.TryGetGlyph(mask, out uint glyph) ? Some(glyph) : None).IfNone(0u);
             GlyphPosition advance = new() { XAdvance = font.GetHorizontalGlyphAdvance(id) };
             int count = graphemes.Length - 1;
             return [.. Enumerable.Range(0, count).Select(index => new Glyph((ushort)id, graphemes[rtl ? count - 1 - index : index], advance))];

@@ -68,11 +68,13 @@ public sealed record PictureLighting(ColorWorkflow Workflow) {
     public UInt128 Reflection { get; init; }
     public Option<UInt128> Background { get; init; }
     public Option<UInt128> Ground { get; init; }
-    public Seq<(Guid Id, double ShadowIntensity, UInt128 Appearance)> Lights { get; init; }
+    public Seq<(Guid Id, bool Visible, double ShadowIntensity, UInt128 Appearance)> Lights { get; init; }
+    public bool HiddenLights { get; init; }
     public bool LightColors { get; init; } = true;
     public Color Ambient { get; init; }
 
-    internal bool IsLit => Sun.IsSome || Skylight.IsSome || !Lights.IsEmpty;
+    internal Seq<(Guid Id, bool Visible, double ShadowIntensity, UInt128 Appearance)> Shining => Lights.Filter(light => light.Visible || HiddenLights).Strict();
+    internal bool IsLit => Sun.IsSome || Skylight.IsSome || !Shining.IsEmpty;
 
     // --- [SURFACES]
 
@@ -90,8 +92,8 @@ public sealed record PictureLighting(ColorWorkflow Workflow) {
     public static IO<PictureLighting> Of(RhinoDoc doc, Option<RenderSettingsSource> settings = default, Option<Renderer> renderer = default)
         => (from drawn in renderer.IfNone(static () => new Renderer.Current()).Id
             from cycles in CyclesSettings.PlugInId.Map(id => id == drawn) | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(false))
-            from procedural in Contents.Rows(doc, RenderContentKind.Material).Bind(static materials => IO.lift(() => materials.Exists(static material =>
-                material.UseCount() > 0 && Contents.Tree(material).Exists(static content => content is RenderTexture texture && !texture.IsImageBased()))))
+            from procedural in IO.lift(() => Contents.Worn(doc).Exists(static material =>
+                Contents.Tree(material).Exists(static content => content is RenderTexture texture && !texture.IsImageBased()))).OnMainThread
             let source = settings.IfNone(() => doc)
             from workflow in ColorWorkflow.Of(source)
             from lighting in RenderSettingsSource.Read(source, held => (
@@ -122,8 +124,9 @@ public sealed record PictureLighting(ColorWorkflow Workflow) {
                     .Integer(Convert.ToInt32(plane.ShowUnderside)).Number(plane.TextureRotation)
                     .Rows(Seq(plane.TextureSize, plane.TextureOffset), static (hash, pair) => hash.Number(pair.X).Number(pair.Y)))))),
             Lights = toSeq(Conversions.Rows(doc.Lights)
-                .Filter(row => !row.IsDeleted && row.LightGeometry.IsEnabled && (row.Visible || settings.UseHiddenLights)).OrderBy(static row => row.Id))
-                .Map(static row => (row.Id, row.LightGeometry.ShadowIntensity, Documents.Objects.Lights.AppearanceKey(row.LightGeometry))).Strict(),
+                .Filter(static row => !row.IsDeleted && row.LightGeometry.IsEnabled).OrderBy(static row => row.Id))
+                .Map(static row => (row.Id, row.Visible, row.LightGeometry.ShadowIntensity, Documents.Objects.Lights.AppearanceKey(row.LightGeometry))).Strict(),
+            HiddenLights = settings.UseHiddenLights,
             Ambient = settings.AmbientLight,
         };
     }
@@ -138,7 +141,7 @@ public sealed record PictureLighting(ColorWorkflow Workflow) {
             .Rows(Workflow.ToneMapper.ToSeq() + Workflow.Effects, static (hash, effect) => hash.Id(effect.Id))
             .Rows(Sun.ToSeq(), static (hash, sun) => hash.Number(sun.Intensity).Number(sun.Direction.X).Number(sun.Direction.Y).Number(sun.Direction.Z))
             .Rows(Skylight.ToSeq(), static (hash, sky) => hash.Integer(sky)).Integer(Reflection).Rows(Background.ToSeq(), static (hash, fill) => hash.Integer(fill))
-            .Rows(Ground.ToSeq(), static (hash, plane) => hash.Integer(plane)).Rows(Lights, static (hash, light) => hash.Id(light.Id).Integer(light.Appearance))
+            .Rows(Ground.ToSeq(), static (hash, plane) => hash.Integer(plane)).Rows(Shining, static (hash, light) => hash.Id(light.Id).Integer(light.Appearance))
             .Integer(Ambient.ToArgb()).Number(Shadows)
             .Rows(Seq(LitByModel, LightColors, Materials, BakesTextures), static (hash, holds) => hash.Integer(Convert.ToInt32(holds))));
 
@@ -148,6 +151,7 @@ public sealed record PictureLighting(ColorWorkflow Workflow) {
 
     internal PictureLighting Through(ViewportStyle style, Option<RealtimeView> realtime) {
         bool lit = style.Lighting.Scheme == Some(DisplayPipelineAttributes.LightingSchema.SceneLighting);
+        bool materials = realtime.IsSome || style.Front.Source == Some(ViewportFaceSource.Assigned);
         bool casts = style.Shadows.Visible.IfNone(noneValue: false) && style.Shadows.Casting.IfNone(noneValue: false);
         return this with {
             Workflow = Workflow.Through(style.Workflow, style.Rendering.PostGamma, realtime),
@@ -155,6 +159,7 @@ public sealed record PictureLighting(ColorWorkflow Workflow) {
             Sun = Sun.Filter(_ => lit),
             Skylight = Skylight.Filter(_ => lit),
             Lights = lit ? Lights : [],
+            HiddenLights = style.Lighting.HiddenLights.IfNone(noneValue: false) || (HiddenLights && materials),
             LightColors = realtime.IsSome || style.Lighting.LightColors.IfNone(noneValue: true),
             Ambient = realtime.IsSome ? Ambient : style.Lighting.Ambient.IfNone(Ambient),
             Background = Background.Filter(_ => style.Background.Source == Some(DisplayPipelineAttributes.FrameBufferFillMode.Renderer)),
@@ -162,7 +167,7 @@ public sealed record PictureLighting(ColorWorkflow Workflow) {
                 ? style.Ground.Visible.Filter(identity).Map(_ => Grounded(style.Ground.ShadowOnly.IfNone(noneValue: false),
                     style.Ground.Altitude.Filter(_ => !style.Ground.AutomaticAltitude.IfNone(noneValue: false)), None))
                 : Ground,
-            Materials = realtime.IsSome || style.Front.Source == Some(ViewportFaceSource.Assigned),
+            Materials = materials,
             BakesTextures = realtime.IsSome || style.Scene.BakeTextures.IfNone(noneValue: false),
             Shadows = (realtime.IsSome, casts) switch {
                 (true, _) => 1d,

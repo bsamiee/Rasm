@@ -112,8 +112,8 @@ public sealed record HatchAppearance(
         => (BoundaryColor.Traverse(color => color.Over(Display(staged), ItemColorSource.ColorCustom)).As(),
             BoundaryPlotColor.Traverse(color => color.Over(Print(staged), ItemColorSource.ColorCustom)).As())
             .Apply((display, print) => {
-                staged.HatchBackgroundFillColor = Conversions.Unset(BackgroundDisplay);
-                staged.HatchBackgroundFillPrintColor = Conversions.Unset(BackgroundPrint);
+                staged.HatchBackgroundFillColor = BackgroundDisplay.IfNone(Color.Transparent);
+                staged.HatchBackgroundFillPrintColor = BackgroundPrint.IfNone(Color.Transparent);
                 staged.HatchBoundaryVisible = BoundaryVisible;
                 display.Iter(next => (staged.HatchBoundaryColorSource, staged.HatchBoundaryColor) = next);
                 print.Iter(next => (staged.HatchBoundaryPlotColorSource, staged.HatchBoundaryPlotColor) = next);
@@ -121,7 +121,7 @@ public sealed record HatchAppearance(
                 return unit;
             }).As();
 
-    private static bool Filled(Option<Color> wanted, Color held) => wanted.Match(Some: color => !held.IsEmpty && Conversions.Same(held, color), None: () => held.IsEmpty);
+    private static bool Filled(Option<Color> wanted, Color held) => wanted.Map(static color => color.ToArgb()) == Conversions.Present(held).Map(static color => color.ToArgb());
 
     private static (ItemColorSource, Color) Display(ObjectAttributes row) => (row.HatchBoundaryColorSource, row.HatchBoundaryColor);
 

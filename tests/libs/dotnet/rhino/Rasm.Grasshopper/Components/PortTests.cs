@@ -14,6 +14,7 @@ using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Solutions;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Modeling;
 using Rasm.RhinoCommon.Modeling.Deformation;
 using Xunit;
 
@@ -30,6 +31,19 @@ internal sealed class Reach : IDefined<ObjectDefinition> {
         });
 }
 
+internal sealed class Girth : IDefined<ObjectDefinition> {
+    public static ObjectDefinition Definition { get; } = new ComponentDefinition(
+        new(0x5d0c1b7e, 0x93a4, 0x4f62, 0x8e, 0x17, 0x2b, 0xc9, 0x40, 0xd6, 0x7f, 0x35),
+        static (GeometricPrimitive shape) => shape switch {
+            TruncatedCone cone => cone.Height * (cone.BottomRadius - cone.TopRadius),
+            Revolution { Primitive: Sphere sphere } turned => sphere.Radius * turned.Angles.Length,
+            Rectangle3d or Box or Sphere or Cylinder or Cone or Torus or Revolution => 0d,
+        });
+
+    internal static DocumentEdit Set(Component component, string path, ITree data)
+        => DocumentEdit.SetData(Assert.Single(component.Parameters.Inputs, input => Wire.Keyed(input) == $"shape_{path}"), data);
+}
+
 internal sealed class Bend : IDefined<ObjectDefinition> {
     public static ObjectDefinition Definition { get; } = new ComponentDefinition(
         new(0xb01725c7, 0x5072, 0x4b50, 0xa1, 0x23, 0xf0, 0x03, 0x2d, 0xf4, 0x23, 0xbb),
@@ -44,6 +58,16 @@ internal sealed class Reciprocal : IDefined<ObjectDefinition> {
     public static ObjectDefinition Definition { get; } = new ComponentDefinition(
         new(0x4a3e3d36, 0x8b90, 0x42a3, 0xad, 0x8a, 0x3f, 0x49, 0x78, 0x61, 0xa1, 0xed),
         static (Seq<double> values) => values.Map(static value => Fault.Unless(value != 0, RhinoReason.Invalid, value).Map(_ => 1d / value)));
+}
+
+internal sealed class Rods : IDefined<ObjectDefinition> {
+    public static ObjectDefinition Definition { get; } = new ComponentDefinition(
+        new(0x5b1d0a7e, 0x3c42, 0x4f0e, 0x9a, 0x61, 0x7d, 0x28, 0xe4, 0x13, 0x5c, 0x90),
+        static (Seq<double> lengths) => new Shapes<Curve>(
+            lengths.Filter(static length => length > 0d).Map(static Curve (length) => new LineCurve(Point3d.Origin, new Point3d(length, 0, 0))).Strict()) {
+            Refused = lengths.Map(static (length, at) => (Source: at, Length: length)).Filter(static row => row.Length <= 0d)
+                .Map<(Seq<int> At, Error Error)>(static row => (Seq(row.Source), Fault.Of(RhinoReason.OutOfRange, row.Length))).Strict(),
+        });
 }
 
 internal sealed class Offsets : IDefined<ObjectDefinition> {
@@ -106,7 +130,6 @@ internal sealed class Stack : IDefined<ObjectDefinition> {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-[Collection(typeof(Grasshopper2PlugIn))]
 public sealed class PortTests {
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
@@ -221,6 +244,31 @@ public sealed class PortTests {
 
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
+    public Task ARecordCaseIsBuiltFromASocketForEachOfItsMembers()
+        => RhinoHost.RunAsync((
+            from graph in Definition.With<Girth>()
+            from assigned in graph.Document.Edit(("Set", nameof(TruncatedCone)),
+                Girth.Set(graph.Component, $"{nameof(TruncatedCone)}_{nameof(TruncatedCone.Plane)}", Garden.TreeFromList([Plane.WorldXY])),
+                Girth.Set(graph.Component, $"{nameof(TruncatedCone)}_{nameof(TruncatedCone.Height)}", Garden.TreeFromList([4d])),
+                Girth.Set(graph.Component, $"{nameof(TruncatedCone)}_{nameof(TruncatedCone.BottomRadius)}", Garden.TreeFromList([3d])),
+                Girth.Set(graph.Component, $"{nameof(TruncatedCone)}_{nameof(TruncatedCone.TopRadius)}", Garden.TreeFromList([1d])))
+            from solved in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
+            from observed in IO.lift(() => Assert.Equal(8d, Assert.Single(Definition.Output<double>(graph.Component).AllItems), precision: 12))
+            select unit).Bracket());
+
+    [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
+    public Task ARecordCaseKeepsTheDefaultsOfMembersThatReceiveNothing()
+        => RhinoHost.RunAsync((
+            from graph in Definition.With<Girth>()
+            from assigned in graph.Document.Edit(("Set", nameof(Revolution)),
+                Girth.Set(graph.Component, $"{nameof(Revolution)}_{nameof(Revolution.Primitive)}_{nameof(Sphere)}", Garden.TreeFromList([new Sphere(Point3d.Origin, 2d)])))
+            from solved in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
+            from observed in IO.lift(() => Assert.Equal(4d * double.Pi, Assert.Single(Definition.Output<double>(graph.Component).AllItems), precision: 12))
+            select unit).Bracket());
+
+    [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task ChoosingACaseUpdatesVisibilityBeforeSolvingAndOneUndoRestoresThePriorAngle()
         => RhinoHost.RunAsync((
             from graph in Definition.With<Bend>()
@@ -262,6 +310,20 @@ public sealed class PortTests {
             from observed in IO.lift(() => {
                 Assert.Equal([true, false, true, false], Enumerable.Range(0, output.LeafCount).Select(output.NullAt));
                 Assert.Equal([0.25, -0.5], output.NonNullItems);
+                Assert.Equal([0, 2], report.Messages.Where(static row => row.Message.Level is MessageLevel.Warning)
+                    .Select(static row => int.Parse(row.Message.Info, CultureInfo.InvariantCulture)));
+            })
+            from valid in IO.lift(report.Valid())
+            select unit).Bracket());
+
+    [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
+    public Task APartialResultWritesWhatWasMadeAndWarnsAtEachRefusedInput()
+        => RhinoHost.RunAsync((
+            from graph in Definition.With<Rods>(Garden.TreeFromList([0d, 4d, -1d, 2d]))
+            from report in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
+            from observed in IO.lift(() => {
+                Assert.Equal([4d, 2d], Definition.Output<GeometryBase>(graph.Component).AllItems.Select(static rod => Assert.IsType<LineCurve>(rod).GetLength()));
                 Assert.Equal([0, 2], report.Messages.Where(static row => row.Message.Level is MessageLevel.Warning)
                     .Select(static row => int.Parse(row.Message.Info, CultureInfo.InvariantCulture)));
             })

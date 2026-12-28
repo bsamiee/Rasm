@@ -84,15 +84,13 @@ public sealed record PickFilterDefinition {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Picks {
-    private const ObjectType Faced = ObjectType.Brep | ObjectType.Extrusion | ObjectType.Surface | ObjectType.Mesh | ObjectType.SubD;
-
     // --- [CONTEXTS]
 
     public static IO<T> Within<T>(RhinoDoc doc, PickRequest request, Func<PickContext, IO<T>> body)
         => Viewports.With(doc, request.Viewport, row =>
             InViewport(row.View, row.Viewport, row.Pending, Framed(row.View, row.Viewport, request, body))).OnMainThread;
 
-    internal static IO<T> Within<T>(RhinoViewport viewport, PickRequest request, Func<PickContext, IO<T>> body)
+    public static IO<T> Within<T>(RhinoViewport viewport, PickRequest request, Func<PickContext, IO<T>> body)
         => (from view in IO.lift(() => Conversions.Required(viewport.ParentView))
             from detail in IO.lift(() => Detail(view, viewport))
             from value in InViewport(view, viewport, detail, Framed(view, viewport, request, body))
@@ -181,11 +179,11 @@ public static class Picks {
         => references
             .Filter(static reference => reference.GeometryComponentIndex.ComponentIndexType
                     is ComponentIndexType.InvalidType or ComponentIndexType.BrepFace or ComponentIndexType.MeshFace or ComponentIndexType.SubdFace
-                    or ComponentIndexType.ExtrusionWallSurface or ComponentIndexType.ExtrusionCapSurface)
+                    or ComponentIndexType.ExtrusionWallSurface or ComponentIndexType.ExtrusionCapSurface or ComponentIndexType.InstanceDefinitionPart)
             .Choose(static reference => Conversions.Present(reference.SelectionPoint()).Map(at => (Reference: reference, At: at)))
             .Fold((Hit: Option<FaceHit>.None, Depth: double.PositiveInfinity), (best, candidate) => {
                 double depth = line.ClosestParameter(candidate.At);
-                return depth < best.Depth && Optional(candidate.Reference.Object()).Exists(static found => (found.ObjectType & Faced) is not ObjectType.None)
+                return depth < best.Depth && Optional(candidate.Reference.Object()).Exists(static found => (found.ObjectType & (FaceHit.Faced | ObjectType.InstanceReference)) is not ObjectType.None)
                     ? FaceHit.Of(candidate.Reference, candidate.At, tolerance).Bind(accept).Map(hit => (Hit: Some(hit), Depth: depth)).IfNone(best)
                     : best;
             }).Hit;

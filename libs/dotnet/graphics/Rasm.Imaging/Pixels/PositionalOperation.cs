@@ -5,6 +5,7 @@ using Rasm.Editing.Values;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Film;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Shading;
 using UnitsNet;
@@ -41,8 +42,8 @@ public sealed record DifferenceAlpha(float Base, float Limit, float Slope) {
     public static DifferenceAlpha Opaque { get; } = new(1f, 1f, 0f);
 }
 
-public sealed record HatchGeometry {
-    public static HatchGeometry Default { get; } = new();
+[Description("Stripes drawn over a picture")]
+public sealed record OverlayHatch(SignalLight Color, float Pitch, float Opacity) {
     [Description("Angle of the hatch normal, clockwise from the right of the image")]
     public Angle Normal { get; init; } = Angle.FromDegrees(45d);
     [Description("Filled share of each repeat")]
@@ -53,10 +54,6 @@ public sealed record HatchGeometry {
     public float FilterWidth { get; init; }
 }
 
-public sealed record IsolationHatch(SignalLight Color, float Pitch, float Opacity) {
-    public HatchGeometry Geometry { get; init; } = HatchGeometry.Default;
-}
-
 public sealed record HotPixelResponse(
     [property: Description("Relative frequencies of red, green, blue, and neutral defects")] Vector4 Weights,
     [property: Description("Share of response in the other channels of a colored defect")] Fraction Crosstalk,
@@ -65,14 +62,15 @@ public sealed record HotPixelResponse(
 public closed record PositionalOperation {
     public sealed record Difference(Picture Reference, DifferenceGain Gain, float Midpoint = 0.5f, Option<DifferenceAlpha> Alpha = default) : PositionalOperation;
     public sealed record Contours(
-        Picture Light, Gamut Working, SignalLight Above, SignalLight Below, SignalLight Burn, float Step, float Saturation, float Dim,
-        float LineWidth, float ZeroWidth, float LineOpacity, float HatchPitch, float BurnOpacity, Option<float> BurnStops = default) : PositionalOperation {
+        Picture Light, Gamut Working, SignalLight Above, SignalLight Below, float Step, float Saturation, float Dim,
+        float LineWidth, float ZeroWidth, float LineOpacity) : PositionalOperation {
         public float ReferenceLight { get; init; } = Metering.MiddleGray;
-        public HatchGeometry Hatch { get; init; } = HatchGeometry.Default;
+        [Description("Stops of light from which the picture is hatched as burnt out")]
+        public Option<(float Stops, OverlayHatch Hatch)> Burn { get; init; }
     }
     public sealed record Isolation(
         Picture Mask, Gamut Working, SignalLight Outline, float Saturation, float Dim,
-        float LineWidth, float OutlineOpacity, Option<IsolationHatch> Hatch = default) : PositionalOperation {
+        float LineWidth, float OutlineOpacity, Option<OverlayHatch> Hatch = default) : PositionalOperation {
         public Fraction Boundary { get; init; } = Fraction.Half;
     }
     public sealed record Pull(SignalLight Color, PullField Field, float Highlights) : PositionalOperation;
@@ -112,25 +110,12 @@ public closed record PositionalOperation {
     public sealed record Opaque : PositionalOperation;
     public sealed record Unpremultiply : PositionalOperation;
     public sealed record Premultiply : PositionalOperation;
-    public sealed record EdgeSource(Filters.EdgeSource Source) : PositionalOperation;
+    public sealed record EdgeSource(EdgeChannel Channel, Gamut Working) : PositionalOperation;
     public sealed record BokehDepth(LensFocus Focus, Projection Lens, double Cap, VaryingNumber Scale) : PositionalOperation {
-        [Description("Camera-space normal of the plane that is sharp, through the focus distance on the optical axis")]
-        public Option<Vector3> FocusNormal { get; init; }
         [Description("Distances before and behind the focus that stay sharp")]
         public (UnitsNet.Length Before, UnitsNet.Length Behind) Zone { get; init; }
         [Description("Factors on the blur in front of the focus and behind it")]
         public Vector2 Strength { get; init; } = Vector2.One;
-        [Description("One over the distance by which the sharp surface comes closer toward a corner")]
-        public float Curvature { get; init; }
-
-        public Lens_focus Optics {
-            get {
-                Lens_focus straight = Focus.Optics(Lens) with { curvature = Curvature };
-                return FocusNormal.Fold(straight, static (held, normal) => held with {
-                    tilt = new Vector2(CameraTypes.lens_tilt(held, normal.X, normal.Z), CameraTypes.lens_tilt(held, normal.Y, normal.Z)),
-                });
-            }
-        }
     }
     public sealed record Reciprocal : PositionalOperation;
 }

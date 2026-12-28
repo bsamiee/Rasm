@@ -4,6 +4,7 @@ using Grasshopper2.Data;
 using Grasshopper2.Display;
 using Grasshopper2.Doc;
 using Rasm.Grasshopper.Solutions;
+using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon.Documents;
 
 namespace Rasm.Grasshopper.Components;
@@ -20,6 +21,7 @@ public sealed record ComponentDefinition(Guid Id, Delegate Solve) : ObjectDefini
     public bool KeepsIterations { get; init; }
     public SolvePhases Phases { get; init; } = new();
     public Option<Action<SolutionData, DisplayBag, CancellationToken>> Display { get; init; }
+    public Seq<ViewportWidget> Widgets { get; init; }
     public Func<Bake, Option<Bake>> Bakes { get; init; } = static bake => Some(bake);
 
     private Option<Side> Expansion { get; init; }
@@ -37,6 +39,7 @@ public sealed record ComponentDefinition(Guid Id, Delegate Solve) : ObjectDefini
             (definition._declared is { } declared && declared.Solve.Equals(definition.Solve)
                 ? Try.lift(() => definition.Ports(declared)).Run()
                 : PortSet.Of(definition.Solve, definition.Ports, definition.Expansion))
+                .Bind(ports => Try.lift(() => ports.Handled(definition.Widgets)).Run())
                 .MapFail(error => Fault.Of(RhinoReason.Invalid, definition.Id, inner: error)))).Value;
 
     internal bool Keeps(PortSet ports) => KeepsIterations || ports.Refines;

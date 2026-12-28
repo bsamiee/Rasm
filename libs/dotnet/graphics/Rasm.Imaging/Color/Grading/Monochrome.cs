@@ -2,8 +2,8 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
+using UnitsNet.Units;
 
 namespace Rasm.Imaging.Color.Grading;
 
@@ -40,10 +40,9 @@ public sealed partial class LensFilter {
     }
 }
 
-public sealed record Monochrome(LensFilter Filter, [property: Range(0f, 1f)] float Amount = 1f) : IEffect<Monochrome>, IDomains<Monochrome> {
+public sealed record Monochrome(LensFilter Filter, [property: Unit(RatioUnit.DecimalFraction), Range(0f, 1f)] float Amount = 1f) : IEffect<Monochrome> {
     public static Monochrome Default { get; } = new(LensFilter.Clear);
     public static Seq<EffectLook<Monochrome>> Looks { get; } = [.. LensFilter.Items.Select(static filter => new EffectLook<Monochrome>(filter.Key, new Monochrome(filter)))];
-    public static Seq<DomainRule<Monochrome>> Domains { get; } = [DomainRule.Of(static (Monochrome state) => state.Amount, static _ => Scale.Percent)];
 
     [Description("Ink added to or taken from each hue before the conversion")]
     public InkFamilies Inks { get; init; } = InkAdjustment.Default.Inks;

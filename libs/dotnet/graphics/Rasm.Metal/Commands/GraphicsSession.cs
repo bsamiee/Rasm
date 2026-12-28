@@ -1,0 +1,159 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using Foundation;
+using Metal;
+using ObjCRuntime;
+using Rasm.ClangSharp;
+using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
+
+namespace Rasm.Metal.Commands;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+internal sealed unsafe class GraphicsSession : IDisposable {
+    private delegate scheduling_status SessionCall(graphics_session* session, graphics_operation* operations, void** error);
+
+    private readonly NativeResource _session;
+
+    private GraphicsSession(graphics_session* session)
+        => _session = new NativeResource((nint)session, static address => NativeMethods.graphics_session_close((graphics_session*)address));
+
+    internal scheduling_usage Usage => _session.Retained(static session => NativeMethods.graphics_session_usage_read((graphics_session*)session));
+
+    // --- [OPENING]
+
+    internal static Fin<GraphicsSession> Of(MetalRenderer renderer)
+        => renderer.Opened(typeof(GraphicsSession), queue => Try.lift(() => Opened(queue, renderer.Textures)).Run()
+            .MapFail(static error => error.HasException<DllNotFoundException>() ? Fault.Of(MetalReason.Missing, typeof(NativeMethods), inner: error) : error));
+
+    private static Fin<GraphicsSession> Opened(IMTL4CommandQueue queue, TexturePool textures) {
+        using PinnedMemory pins = new();
+        (nint room, nint context) = textures.NativeRoom;
+        graphics_opening opening = new() {
+            archives = pins.Text(Path.Join(PipelineArchive.Folder().FullName, nameof(GraphicsSession))),
+            memory = new scheduling_memory { room = (delegate* unmanaged[Cdecl]<void*, ulong, ulong>)room, context = (void*)context },
+        };
+        graphics_opening* stated = &opening;
+        graphics_session* session = null;
+        graphics_session** opened = &session;
+        void* error = null;
+        void** told = &error;
+        return NativeMethods.graphics_interface_verify(NativeMethods.InterfaceDigest).Answered(null, typeof(NativeMethods))
+            .Bind(_ => NativeMethods.graphics_session_open((void*)(nint)queue.Handle, stated, opened, told).Answered(*told, nameof(IMTL4CommandQueue)))
+            .Map(_ => new GraphicsSession(*opened));
+    }
+
+    // --- [RECORDING]
+
+    internal Fin<HashMap<(int Operation, uint Role), IMTLResource>> Record(CommandStream stream, Seq<PlannedOperation> operations, object subject)
+        => Written(stream, operations, subject)
+            .BindFail(error => stream.Purpose is not CommandPurpose.Lent && error is Fault<MetalReason> fault && fault.HasReason(MetalReason.Unsupported)
+                ? Prepared(operations, subject).Bind(_ => Written(stream, operations, subject))
+                : error)
+            .Map(made => made.Map(resource => stream.Resources.Hold(resource)));
+
+    private Fin<HashMap<(int Operation, uint Role), IMTLResource>> Written(CommandStream stream, Seq<PlannedOperation> operations, object subject) {
+        using GCHandle<object> context = new(stream);
+        bool splits = stream.Purpose is CommandPurpose.Own;
+        delegate* unmanaged[Cdecl]<void*, double, void*> next = &Next;
+        scheduling_commands commands = new() {
+            current = (void*)(nint)stream.Settled().RootCommandBuffer.Handle, longest = splits ? stream.Pace.Slice.TotalSeconds : 0d,
+            next = splits ? next : null, context = (void*)GCHandle<object>.ToIntPtr(context),
+        };
+        (Fin<HashMap<(int Operation, uint Role), IMTLResource>> made, Option<NSObject> retained) = Recorded(&commands, operations, subject);
+        ignore(retained.Iter(held => stream.Resources.Keep(held)));
+        ignore(stream.Added(commands.seconds));
+        return made;
+    }
+
+    private (Fin<HashMap<(int Operation, uint Role), IMTLResource>> Made, Option<NSObject> Retained) Recorded(
+        scheduling_commands* commands, Seq<PlannedOperation> operations, object subject) {
+        using PlannedCall call = new(operations);
+        void* retained = null;
+        void** kept = &retained;
+        Fin<HashMap<(int Operation, uint Role), IMTLResource>> made = Called(call, (session, first, error) =>
+            NativeMethods.graphics_session_record(session, first, call.Count, commands, kept, error), subject).Map(_ => call.Made());
+        return (made, Optional(Runtime.GetNSObject<NSObject>((nint)retained, owns: true)));
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void* Next(void* context, double seconds) {
+        object? held = GCHandle<object>.FromIntPtr((nint)context).Target;
+        return (void*)Try.lift(() => held is CommandStream stream ? (nint)stream.Continued(seconds).RootCommandBuffer.Handle : 0).Run().IfFail(static _ => 0);
+    }
+
+    private Fin<Unit> Called(PlannedCall call, SessionCall native, object subject)
+        => Try.lift(() => _session.Retained(session => {
+            void* error = null;
+            return native((graphics_session*)session, call.Stated(), &error).Answered(error, subject);
+        })).Run();
+
+    // --- [RUNNING]
+
+    internal Fin<NodaTime.Duration> Prepared(Seq<PlannedOperation> operations, object subject) {
+        using PlannedCall call = new(operations);
+        double seconds = 0d;
+        double* predicted = &seconds;
+        return Called(call, (session, first, error) => NativeMethods.graphics_session_prepare(session, first, call.Count, predicted, error), subject)
+            .Map(_ => NodaTime.Duration.FromSeconds(*predicted));
+    }
+
+    internal IO<HashMap<(int Operation, uint Role), IMTLResource>> Run(
+        Seq<PlannedOperation> operations, GpuPace pace, object subject, Option<IProgress<double>> progress = default)
+        => IO.liftAsync(environment => Task.Run(() => Running(operations, pace, subject, progress, environment.Token), CancellationToken.None))
+            .Bind(static outcome => IO.lift(outcome));
+
+    private Fin<HashMap<(int Operation, uint Role), IMTLResource>> Running(
+        Seq<PlannedOperation> operations, GpuPace pace, object subject, Option<IProgress<double>> progress, CancellationToken token)
+        => NativeCall.Watched(token, progress.ValueUnsafe(), (cancelled, share) => {
+            using PlannedCall call = new(operations);
+            graphics_submission submission = new() { pace = pace.Parameters, cancelled = cancelled, share = share };
+            graphics_submission* submitted = &submission;
+            return Called(call, (session, first, error) => NativeMethods.graphics_session_run(session, first, call.Count, submitted, error), subject).Map(_ => call.Made());
+        });
+
+    // --- [PARTS]
+
+    internal Fin<GraphicsShaders> Shaders(Assembly library)
+        => Try.lift(() => _session.Retained(session => {
+            using UnmanagedMemoryStream bytes = NativeCall.Shaders(library);
+            scheduling_shaders source = new() { bytes = bytes.PositionPointer, size = (nuint)bytes.Length };
+            graphics_shaders* shaders = null;
+            graphics_shaders** made = &shaders;
+            void* error = null;
+            return NativeMethods.graphics_shaders_create((graphics_session*)session, &source, made, &error).Answered(error, library).Map(_ => new GraphicsShaders(*made));
+        })).Run();
+
+    public void Dispose() => _session.Dispose();
+}
+
+internal sealed unsafe class GraphicsShaders(graphics_shaders* shaders) : IDisposable {
+    internal NativeResource Native { get; } = new((nint)shaders, static address => NativeMethods.graphics_shaders_destroy((graphics_shaders*)address));
+
+    public void Dispose() => Native.Dispose();
+}
+
+internal sealed unsafe class GraphicsStream : IDisposable {
+    internal NativeResource Native { get; }
+
+    private GraphicsStream(graphics_stream* stream)
+        => Native = new NativeResource((nint)stream, static address => NativeMethods.graphics_stream_destroy((graphics_stream*)address));
+
+    internal static Fin<GraphicsStream> Create() {
+        graphics_stream* made = NativeMethods.graphics_stream_create();
+        return made is null ? Fault.Of(MetalReason.OutOfMemory, nameof(graphics_stream)) : new GraphicsStream(made);
+    }
+
+    internal Unit Cleared()
+        => Native.Retained(static stream => {
+            NativeMethods.graphics_stream_clear((graphics_stream*)stream);
+            return unit;
+        });
+
+    internal Option<T> Read<T>(uint role) where T : class, IMTLResource
+        => Native.Retained(stream => Optional(Runtime.GetINativeObject<T>((nint)NativeMethods.graphics_stream_resource_read((graphics_stream*)stream, role), owns: false)));
+
+    public void Dispose() => Native.Dispose();
+}

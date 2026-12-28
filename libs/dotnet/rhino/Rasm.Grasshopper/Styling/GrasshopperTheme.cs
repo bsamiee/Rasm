@@ -170,7 +170,7 @@ public sealed record GrasshopperTheme(string Name) {
         => from plugIn in IO.lift(static () => Session.PlugIn)
            from assembly in IO.lift(static () => Session.Assembly)
            from node in IO.lift(static () => SettingsNode.Current)
-           let stamps = new PreferenceSource.Node(node.Child(nameof(GrasshopperTheme)), Hidden: true)
+           let stamps = node.Child(nameof(GrasshopperTheme)) with { Hidden = true }
            from palette in IO.lift(() => Try.lift(() => {
                NamedPalette bindings = new(toSeq(definition.BoundProperties).Choose(id => definition[id] switch {
                    { IsInherited: false, Kind: PropertyType.Colour } binding => Some(new NamedColour(
@@ -221,7 +221,7 @@ public sealed record GrasshopperTheme(string Name) {
 
     private string PreviewPath => Path.Combine(Folders.DisplayStylesFolder, Name + ".ghstyle");
 
-    private static IO<Unit> Refreshed(PreferenceSource.Node stamps, string path, Func<byte[], bool> same, IO<Unit> write) {
+    private static IO<Unit> Refreshed(SettingsNode stamps, string path, Func<byte[], bool> same, IO<Unit> write) {
         Preference<Option<string>> stamp = Preference.Stored<string>(stamps, new Key.Named(Path.GetFileName(path)));
         IO<byte[]> read = IO.liftAsync(env => File.ReadAllBytesAsync(path, env.Token));
         static string Digest(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));

@@ -3,26 +3,21 @@ using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using System.Numerics;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using UnitsNet.Units;
 
 namespace Rasm.Imaging.Film;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record FilmGrain(
-    [property: Description("Grain against the one measured for the stock")] float Intensity,
+    [property: Description("Grain against the one measured for the stock")][property: Unit(RatioUnit.DecimalFraction), Range(0d, 4d), Usual(0d, 2d)] float Intensity,
     [property: Description("Stock whose crystals the picture is made of")] FilmStock Stock,
     [property: Description("Width of the picture on the film")][property: Range(1e-3d, 0.3d)] UnitsNet.Length FrameWidth,
     [property: Description("0 gives the three layers one grain, 1 each its own")][property: Range(0d, 1d)] float Chroma,
-    int Seed) : IEffect<FilmGrain>, IDomains<FilmGrain> {
-    public static Seq<DomainRule<FilmGrain>> Domains { get; } = [
-        DomainRule.Of(static (FilmGrain state) => state.Intensity, static _ => Scale.Percent.Within(0d, 4d) with { Usual = Some((0d, 2d)) }),
-        .. DomainRule.Each(static (FilmGrain state) => state.Speeds, static _ => Scale.Percent.Within(0d, 4d), static speed => speed.X, static speed => speed.Y, static speed => speed.Z),
-    ];
-
+    int Seed) : IEffect<FilmGrain> {
     public static FilmGrain Default { get; } = new(1f, FilmStock.Vision3Daylight250, FilmFrame.Cinema35.Width, 1f, 0);
     public static FilmGrain Super16 { get; } = Default with { Stock = FilmStock.Vision3Tungsten500, FrameWidth = FilmFrame.Super16.Width };
     public static FilmGrain Super8 { get; } = Super16 with { FrameWidth = FilmFrame.Super8.Width };
@@ -30,7 +25,7 @@ public sealed record FilmGrain(
 
     public EffectClock Clock { get; init; } = EffectClock.Default with { Hold = Hold.Create(NodaTime.Duration.FromSeconds(1d / 24d)) };
 
-    [Description("Share of the grain fast crystals give shadows, medium ones midtones and slow ones highlights")] public Vector3 Speeds { get; init; } = Vector3.One;
+    [Description("Share of the grain fast crystals give shadows, medium ones midtones and slow ones highlights")][Unit(RatioUnit.DecimalFraction), Range(0d, 4d)] public Vector3 Speeds { get; init; } = Vector3.One;
     [Description("Grain scan whose normal scores replace drawn crystals")] public Option<string> Scan { get; init; }
     [Description("Width of the scan on the film")][Range(1e-3d, 0.3d)] public UnitsNet.Length ScanWidth { get; init; } = FilmFrame.Cinema35.Width;
 

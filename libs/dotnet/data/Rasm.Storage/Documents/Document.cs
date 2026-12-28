@@ -1,4 +1,3 @@
-using System.Text.Json.Serialization.Metadata;
 using NodaTime;
 using Rasm.Storage.Serialization;
 
@@ -94,13 +93,13 @@ public sealed record DocumentSet<T>(string Name, StoreCodec<T> Codec, SchemaRang
             Some: stored => edit(Some(stored.Value)).Map(value => Candidate(value, new Precondition.Matching(stored.Revision), stored.SchemaVersion)),
             None: () => edit(None).Map(value => Candidate(value, new Precondition.Absent(), None))), maxAttempts);
 
-    public IO<UpdateOutcome<T>> Update(Store store, Stored<T> ancestor, T local, JsonTypeInfo<T> info, Seq<KeyRule<T>> keyRules = default, int maxAttempts = 8)
+    public IO<UpdateOutcome<T>> Update(Store store, Stored<T> ancestor, T local, ThreeWayMerge<T> merge, int maxAttempts = 8)
         => Change(store, ancestor.Key,
             Schema.Compare(ancestor.SchemaVersion) is 0
                 ? Some(new Proposal(local, new Precondition.Matching(ancestor.Revision), WriteVersion || ancestor.SchemaVersion))
                 : None,
             current => current.Match(
-                Some: latest => Document.Merge(ancestor.Value, local, latest.Value, info, keyRules).Map(merged => merged switch {
+                Some: latest => merge.Merge(ancestor.Value, local, latest.Value).Map(merged => merged switch {
                     MergeOutcome<T>.Merged(var value) => Candidate(value, new Precondition.Matching(latest.Revision), latest.SchemaVersion),
                     MergeOutcome<T>.Conflicted conflict => new UpdateOutcome<T>.Conflicted(latest, conflict),
                 }),
@@ -142,7 +141,7 @@ public sealed record DocumentSet<T>(string Name, StoreCodec<T> Codec, SchemaRang
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static partial class Document {
+public static class Document {
     public static Fin<Envelope<T, TRaw>> Decode<T, TRaw>(TRaw raw, Func<TRaw, Fin<T>> decode, Option<int> version, Option<int> maximum, Option<int> minimum = default) {
         SchemaRange range = new(minimum, maximum);
         return range.Valid.Bind(_ => range.Compare(version) switch {

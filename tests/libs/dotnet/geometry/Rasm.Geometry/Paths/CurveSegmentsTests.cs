@@ -60,5 +60,5 @@ public sealed class CurveSegmentsTests {
     public void ACurveThatLeavesThePlaneHasNoPath()
         => Expect.FailedReason(VectorSubpath.Of(ParametricCurve.Spline.Polyline([new(0d, 0d, 0d), new(1d, 0d, 1d)]).ThrowIfFail(), 1e-3d), GeometryReason.Shape);
 
-    private static (Complex Low, Complex High) Boxed(VectorSubpath subpath) => new VectorPath(subpath).Bounds.IfNone(() => throw new InvalidOperationException());
+    private static (Complex Low, Complex High) Boxed(VectorSubpath subpath) => new VectorPath(subpath).Bounds.Map(static box => (box.Min.Planar, box.Max.Planar)).ToFin().ThrowIfFail();
 }

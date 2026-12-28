@@ -1,4 +1,6 @@
+using System.Drawing;
 using System.Globalization;
+using System.Linq.Expressions;
 using Darkroom.Grading;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -6,6 +8,7 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Display.Modes;
+using Rasm.RhinoCommon.Settings;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
@@ -13,7 +16,6 @@ using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
-using Rhino.Display;
 using Wacton.Unicolour;
 
 namespace Darkroom.Styles;
@@ -21,43 +23,164 @@ namespace Darkroom.Styles;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ViewportStyleEditor {
-    private static readonly Seq<(StyleFaceMode Value, string Label)> s_faces = [
-        (StyleFaceMode.Assigned, "Style.Face.Assigned"),
-        (StyleFaceMode.Material, "Style.Face.Material"),
-        (StyleFaceMode.Solid, "Style.Face.Solid"),
-        (StyleFaceMode.ObjectColor, "Style.Face.ObjectColor"),
-        (StyleFaceMode.Culled, "Style.Face.Culled"),
+    private sealed record SettingRow(Property<ViewportStyle> Setting, Option<string> Name) : IShapeReader<Option<Field<StyleVariation>>> {
+        internal static Option<Field<StyleVariation>> Of(Property<ViewportStyle> setting, Option<string> name = default)
+            => setting.Shape is StateShape.Maybe { Inner: var inner } ? inner.Read(new SettingRow(setting, name)) : None;
+
+        public Option<Field<StyleVariation>> Read<T>() where T : notnull
+            => Setting is not Property<ViewportStyle, Option<T>> held ? None : held.Inside() switch {
+                Property<ViewportStyle, Color> color => Row(color.Mapped<Unicolour>(RhinoTheme.ToUnicolour, static drawn => RhinoTheme.ToColor(drawn)))
+                    .Drawn(static bound => new ColorPicker(bound) { Alpha = false }),
+                Property<ViewportStyle, bool> flag => Row(flag).Styled(control: ControlKind.ToggleSwitch),
+                { Shape: StateShape.Choice } choice => Row(choice).Styled(control: ControlKind.Menu),
+                var number when number.Measure(s_none).Exists(static scale => double.IsFinite(scale.Ends.Low) && double.IsFinite(scale.Ends.High)) => Tracked(Row(number)),
+                var value when typeof(T).IsPrimitive || typeof(T) == typeof(string) => Row(value),
+                _ => None,
+            };
+
+        private Field<StyleVariation, T> Row<T>(Property<ViewportStyle, T> value) where T : notnull {
+            Property<StyleVariation, T> member = value.Under<StyleVariation>(static held => Some(held.Look.Shown), static (held, next) => held.Restyled(next));
+            return Resettable(member with { Name = Name.IfNone(member.Name) }, held => value.Read(held.Look.Settled),
+                held => held.Cleared(Setting.Key), held => held.Look.Stated.Contains(Setting.Key)) with {
+                Terms = Setting.Section,
+                Shown = held => !held.Look.Idle.Contains(Setting.Key),
+            };
+        }
+    }
+
+    private static readonly ViewportStyle s_none = new();
+
+    // --- [ROWS]
+
+    private static readonly Seq<Group<StyleVariation>> s_groups = [
+        Section("Style.Section.Palette", folded: false, [
+            Swatch("Style.Field.Paper", static palette => palette.Paper, static (palette, color) => palette with { Paper = color.IfNone(palette.Paper) }),
+            Resettable(new Property<StyleVariation, bool>(new Key.Named("Style.Field.UseHorizon"), "Style.Field.UseHorizon", static held => held.Palette.Horizon.IsSome) {
+                Write = Some<Func<StyleVariation, bool, Fin<StyleVariation>>>(static (held, on) =>
+                    held.Repainted(held.Palette with { Horizon = on ? held.Palette.Horizon || Some(held.Palette.Paper) : None })),
+            }, static held => held.Source.Style.Palette().Horizon.IsSome, static held => held.Repainted(held.Palette with { Horizon = held.Source.Style.Palette().Horizon }),
+                static held => held.Palette.Horizon.IsSome != held.Source.Style.Palette().Horizon.IsSome).Styled(control: ControlKind.ToggleSwitch),
+            Swatch("Style.Field.Horizon", static palette => palette.Horizon, static (palette, color) => palette with { Horizon = color }) with {
+                Shown = static held => held.Palette.Horizon.IsSome,
+            },
+            Swatch("Style.Field.Surface", static palette => palette.Surface, static (palette, color) => palette with { Surface = color }) with {
+                Shown = static held => held.Look.Shown.Front.Source.Exists(static source => source is ViewportFaceSource.Solid or ViewportFaceSource.Material),
+            },
+            Swatch("Style.Field.Ink", static palette => palette.Ink, static (palette, color) => palette with { Ink = color.IfNone(palette.Ink) }),
+            Swatch("Style.Field.Accent", static palette => palette.Accent, static (palette, color) => palette with { Accent = color }),
+        ]),
+        Section("Style.Section.Linework", folded: false, [
+            Tracked(Edited(static edits => edits.Pen, "Style.Field.Pen", static _ => 1d, static edits => edits with { Pen = None })),
+            .. Setting(static style => style.Shadows.Visible, "Style.Field.Shadows"),
+            .. Setting(static style => style.Shadows.Intensity, "Style.Field.ShadowStrength"),
+            .. Setting(static style => style.Shadows.Blur, "Style.Field.ShadowSoftness"),
+            .. Setting(static style => style.Shadows.Color, "Style.Field.ShadowColor"),
+            .. Setting(static style => style.Shadows.SkylightQuality),
+            .. Setting(static style => style.Shadows.ClippedGeometryCasts, "Style.Field.ClippedCasts"),
+        ]),
+        Section("Style.Section.Surface", folded: false, [
+            .. Setting(static style => style.Front.Source, "Style.Field.Face"),
+            .. Setting(static style => style.Front.Material.Gloss),
+            .. Setting(static style => style.Front.Material.Transparency),
+            .. Setting(static style => style.Front.Material.Reflectivity),
+            .. Setting(static style => style.Front.Material.IndexOfRefraction),
+            .. Setting(static style => style.Front.Material.FlatShaded),
+            .. Setting(static style => style.Effects.Dither),
+        ]),
+        Section("Style.Section.Section", folded: true, [
+            .. Setting(static style => style.Section.FromObjects, "Style.Field.SectionObjects"),
+            .. Setting(static style => style.Section.DrawEdges, "Style.Field.SectionEdges"),
+            .. Setting(static style => style.Section.DrawFill, "Style.Field.SectionFill"),
+            .. Setting(static style => style.Section.EdgePixels, "Style.Field.SectionPixels"),
+        ]),
+        Section("Style.Section.Lighting", folded: true, [
+            .. Setting(static style => style.Lighting.Scheme, "Style.Field.LightScheme"),
+            Edited(static edits => edits.LinkAmbient, "Style.Field.LinkAmbient", static held => held.Source.LinkAmbient, static edits => edits with { LinkAmbient = None })
+                .Styled(control: ControlKind.ToggleSwitch),
+            .. Setting(static style => style.Lighting.Ambient, "Style.Field.Ambient"),
+            .. Setting(static style => style.Lighting.PerPixel, "Style.Field.PerPixel"),
+            .. Setting(static style => style.Ground.Visible, "Style.Field.GroundVisible"),
+            .. Setting(static style => style.Ground.ShadowOnly, "Style.Field.GroundShadowOnly"),
+        ]),
+        Section("Style.Section.Context", folded: true, [
+            .. Setting(static style => style.Locked.Ghost, "Style.Field.LockedGhost"),
+            .. Setting(static style => style.Locked.Transparency, "Style.Field.LockedTransparency"),
+            .. Setting(static style => style.Locked.Behind, "Style.Field.LockedBehind"),
+            .. Setting(static style => style.Locked.IncludeLayers, "Style.Field.LockedLayers"),
+            .. Setting(static style => style.Grid.DrawGrid, "Style.Field.DrawGrid"),
+            .. Setting(static style => style.Grid.Fade, "Style.Field.GridFade"),
+            .. Setting(static style => style.Grid.CornerRadius, "Style.Field.GridCornerRadius"),
+            .. Setting(static style => style.Workflow.Source, "Style.Field.WorkflowSource"),
+            .. Setting(static style => style.Workflow.OutputGamma),
+            .. Setting(static style => style.Scene.HonorDrawOrder),
+            .. Setting(static style => style.Scene.Xray, "Style.Field.Xray"),
+            .. Setting(static style => style.Points.CloudStyle, "Style.Field.PointCloudStyle"),
+            .. Setting(static style => style.Points.CloudRadius, "Style.Field.PointCloudRadius"),
+        ]),
+        Section("Style.Section.Painterly", folded: true, [
+            .. Setting(static style => style.Painting.Enabled, "Style.Field.PaintEnabled"),
+            .. Setting(static style => style.Painting.Medium),
+            .. Setting(static style => style.Painting.Tone),
+            .. Setting(static style => style.Painting.Outlines),
+            .. Setting(static style => style.Painting.Details),
+            .. Setting(static style => style.Painting.Color),
+            .. Setting(static style => style.Painting.Watercolor),
+            .. Setting(static style => style.Painting.Oil),
+            .. Setting(static style => style.Painting.Charcoal),
+            .. Setting(static style => style.Painting.Pastel),
+            .. Setting(static style => style.ParallelLines.Enabled, "Style.Field.ParallelEnabled"),
+            .. Setting(static style => style.ParallelLines.Pixels, "Style.Field.ParallelWidth"),
+            .. Setting(static style => style.ParallelLines.Separation, "Style.Field.ParallelSeparation"),
+            .. Setting(static style => style.ParallelLines.RotationDegrees, "Style.Field.ParallelRotation"),
+        ]),
     ];
-    private static readonly Seq<(DisplayPipelineAttributes.LightingSchema Value, string Label)> s_lights = [
-        (DisplayPipelineAttributes.LightingSchema.None, "Style.Light.None"),
-        (DisplayPipelineAttributes.LightingSchema.DefaultLighting, "Style.Light.DefaultLighting"),
-        (DisplayPipelineAttributes.LightingSchema.SceneLighting, "Style.Light.SceneLighting"),
-        (DisplayPipelineAttributes.LightingSchema.CustomLighting, "Style.Light.CustomLighting"),
-        (DisplayPipelineAttributes.LightingSchema.AmbientOcclusion, "Style.Light.AmbientOcclusion"),
-    ];
-    private static readonly Seq<(DisplayPipelineAttributes.LinearWorkflowUsages Value, string Label)> s_workflows = [
-        (DisplayPipelineAttributes.LinearWorkflowUsages.ByDocument, "Style.Workflow.ByDocument"),
-        (DisplayPipelineAttributes.LinearWorkflowUsages.Custom, "Style.Workflow.Custom"),
-    ];
-    private static readonly Seq<(PointStyle Value, string Label)> s_pointStyles = [
-        (PointStyle.Simple, "Style.PointStyle.Square"),
-        (PointStyle.RoundSimple, "Style.PointStyle.Circle"),
-        (PointStyle.VariableDot, "Style.PointStyle.SolidSquare"),
-        (PointStyle.RoundDot, "Style.PointStyle.SolidCircle"),
-        (PointStyle.Diamond, "Style.PointStyle.Diamond"),
-    ];
-    private static readonly Seq<(PaintingMedium Value, string Label)> s_mediums = [
-        (PaintingMedium.Watercolor, "Style.Medium.Watercolor"),
-        (PaintingMedium.Oil, "Style.Medium.Oil"),
-        (PaintingMedium.Charcoal, "Style.Medium.Charcoal"),
-        (PaintingMedium.Pastel, "Style.Medium.Pastel"),
-    ];
-    private static readonly Seq<(PaintingTone Value, string Label)> s_tones = [
-        (PaintingTone.Off, "Style.Tone.Off"),
-        (PaintingTone.Sepia, "Style.Tone.Sepia"),
-        (PaintingTone.Newsprint, "Style.Tone.Newsprint"),
-        (PaintingTone.Vintage, "Style.Tone.Vintage"),
-    ];
+
+    private static readonly Group<StyleVariation> s_rest = Section("Style.Section.All", folded: true, Placed(new Key.Named("Style.Section.All"),
+        ViewportStyle.Fields.Filter(static setting => !s_groups.Exists(group => group.Rows.Exists(row => row.Key == Some(setting.Key))))
+            .Choose(static setting => SettingRow.Of(setting).Map(row => (Place: setting.Section, Row: row))).Strict()));
+
+    private static Group<StyleVariation> Section(string name, bool folded, Seq<Row<StyleVariation>> rows, Option<Key> key = default)
+        => new(rows.Strict()) { Key = key.IfNone(() => new Key.Named(name)), Name = name, Folded = folded, Shown = held => rows.Exists(row => row.Shown(held)) };
+
+    private static Seq<Row<StyleVariation>> Placed(Key owner, Seq<(Seq<string> Place, Field<StyleVariation> Row)> settings)
+        => settings.Filter(static held => held.Place.IsEmpty).Map<Row<StyleVariation>>(static held => held.Row)
+            + toSeq(settings.Filter(static held => !held.Place.IsEmpty).GroupBy(static held => held.Place[0], StringComparer.Ordinal)).Map<Row<StyleVariation>>(named => {
+                Key key = new Key.Named(named.Key).Under(owner);
+                return Section(named.Key, folded: true, Placed(key, toSeq(named).Map(static held => (held.Place.Tail, held.Row)).Strict()), key);
+            });
+
+    private static Seq<Row<StyleVariation>> Setting<T>(Expression<Func<ViewportStyle, T>> member, Option<string> name = default) {
+        Key key = Property.Keyed(member);
+        return ViewportStyle.Fields.Filter(field => field.Key.Within(key)).Choose(field => SettingRow.Of(field, name)).Map<Row<StyleVariation>>(static row => row).Strict();
+    }
+
+    private static Field<StyleVariation, Unicolour> Swatch(string name, Func<StylePalette, Option<Unicolour>> read, Func<StylePalette, Option<Unicolour>, StylePalette> write) {
+        return Resettable(new Property<StyleVariation, Unicolour>(new Key.Named(name), name, held => read(held.Palette)) {
+            Write = Some<Func<StyleVariation, Unicolour, Fin<StyleVariation>>>((held, color) => held.Repainted(write(held.Palette, color))),
+        }, Rest, held => held.Repainted(write(held.Palette, Rest(held))), held => read(held.Palette) != Rest(held)).Drawn(static bound => new ColorPicker(bound) { Alpha = false });
+
+        Option<Unicolour> Rest(StyleVariation held) => read(held.Source.Style.Palette());
+    }
+
+    private static Field<StyleVariation, T> Edited<T>(Expression<Func<StyleEdits, Option<T>>> member, string name, Func<StyleVariation, T> rest, Func<StyleEdits, StyleEdits> clear)
+        where T : notnull {
+        Property<StyleEdits, Option<T>> stated = Property.Of(member);
+        return Resettable(stated.Inside().Under<StyleVariation>(
+                held => stated.Read(held.Edits).Flatten().IsSome ? held.Edits : stated.Written(held.Edits, rest(held)).ToOption(), static (held, next) => held.Revise(_ => next)) with { Name = name },
+            held => rest(held), held => held.Revise(clear), held => stated.Read(held.Edits).Flatten().IsSome);
+    }
+
+    private static Field<StyleVariation, T> Resettable<T>(Property<StyleVariation, T> member, Func<StyleVariation, Option<T>> rest,
+        Func<StyleVariation, StyleVariation> clear, Func<StyleVariation, bool> stated) where T : notnull
+        => new(member with { Default = Some(rest) }) {
+            Action = Some<(Command<StyleVariation>, Func<StyleVariation, bool>)>((Row.Change<StyleVariation>("Style.FieldReset", held => clear(held))
+                .Styled(icon: Overlays.IconFor("Undo")) with { Name = None, Help = "Style.FieldReset", Shown = stated }, static _ => false)),
+        };
+
+    private static Field<StyleVariation, T> Tracked<T>(Field<StyleVariation, T> field) where T : notnull
+        => field.Styled(arrangement: new Arrangement.List()).Drawn(static bound => GradeTrack.Of(bound));
+
+    // --- [EDITOR]
 
     internal static Option<View> Body(Workspace workspace, (PhysicalAxis Axis, float Height) layout, Form<Workspace> form)
         => from comparison in workspace.View.ViewportComparison
@@ -66,650 +189,116 @@ internal static class ViewportStyleEditor {
 
     private static View Drawn(Workspace workspace, ViewportComparison comparison, StyleVariation active, PhysicalAxis axis, Form<Workspace> form) {
         CultureInfo culture = form.State.Format.Culture;
-        Key scopeKey = PanelInterface.KeyOf(active.Id);
-        bool isTechnical = comparison.Styles.Find(held => held.Id == active.Source.Basis).Exists(static held => held.IsTechnical);
-        bool saved = comparison.IsSaved(active.Id);
-        StyleEdits shown = active.Display;
-        StyleProfile profile = active.Style.Profile(isTechnical);
-        StylePalette defaultPalette = active.Inherited.Palette.IfNone(static () => new StylePalette(new Unicolour("#FFFFFF"), new Unicolour("#24282E")));
-        StyleShadow defaultShade = active.Inherited.Shade.IfNone(static () => new StyleShadow(45, 5d));
-
-        Option<StyleVariation> Draft(Workspace state)
-            => state.View.ViewportComparison.Bind(styles => styles.Active(state)).Filter(draft => draft.Id == active.Id);
-
-        Workspace Mutated(Workspace state, Func<StyleEdits, StyleEdits> change)
-            => state with {
+        StateScope<Workspace, StyleVariation> scope = new(state => state.View.ViewportComparison.Bind(styles => styles.Active(state)).Filter(draft => draft.Id == active.Id)) {
+            Key = PanelInterface.KeyOf(active.Id),
+            Language = (Wording.Catalog, culture),
+            Write = Some<Func<Workspace, StyleVariation, Fin<Workspace>>>((state, next) => state with {
                 View = state.View with {
-                    StyleVariations = state.View.StyleVariations.Exists(draft => draft.Id == active.Id)
-                        ? state.View.StyleVariations.Map(draft => draft.Id == active.Id ? draft.Revise(change) : draft).Strict()
-                        : active.Revise(change).Cons(state.View.StyleVariations),
+                    StyleVariations = state.View.StyleVariations.Exists(draft => draft.Id == next.Id)
+                        ? state.View.StyleVariations.Map(draft => draft.Id == next.Id ? next : draft).Strict()
+                        : next.Cons(state.View.StyleVariations),
                 },
-            };
-
-        Option<(Command<Workspace>, Func<Workspace, bool>)> ResetField(Func<StyleEdits, bool> changed, Func<StyleEdits, StyleEdits> reset)
-            => Some<(Command<Workspace>, Func<Workspace, bool>)>((Row.Change<Workspace>(Wording.Write(culture, "Style.FieldReset"), state => Mutated(state, reset))
-                .Styled(icon: Overlays.IconFor("Undo")) with {
-                Name = None,
-                Help = Wording.Write(culture, "Style.FieldReset"),
-                Shown = state => Draft(state).Exists(draft => changed(draft.Edits)),
-            }, static _ => false));
-
-        Property<Workspace, T> Prop<T>(string key, string labelKey, Func<StyleEdits, Option<T>> read,
-            Func<StyleEdits, T, StyleEdits> write, Func<Domain<T>> domain) where T : notnull
-            => new(new Key.Named(key).Under(scopeKey), Wording.Write(culture, labelKey),
-                state => Draft(state).Bind(draft => read(draft.Display))) {
-                Write = Some<Func<Workspace, T, Fin<Workspace>>>((state, next) => Mutated(state, edits => write(edits, next))),
-                Domain = _ => domain(),
-                Default = Some<Func<Workspace, Option<T>>>(state => Draft(state).Bind(draft => read(draft.Inherited))),
-            };
-
-        Field<Workspace, T> Track<T>(string key, string labelKey, Scale scale, Func<StyleEdits, Option<T>> read,
-            Func<StyleEdits, T, StyleEdits> write, Func<StyleEdits, bool> changed, Func<StyleEdits, StyleEdits> reset,
-            Func<Workspace, bool>? visible = null) where T : notnull
-            => new Field<Workspace, T>(Prop(key, labelKey, read, write, () => new Domain<T>.Measured(scale))) {
-                Action = ResetField(changed, reset),
-                Shown = visible ?? (static _ => true),
-            }.Styled(arrangement: new Arrangement.List()).Drawn(static bound => GradeTrack.Of(bound, proof: false));
-
-        Field<Workspace, Unicolour> Swatch(string key, string labelKey, Func<StyleEdits, Option<Unicolour>> read,
-            Func<StyleEdits, Unicolour, StyleEdits> write, Func<StyleEdits, bool> changed, Func<StyleEdits, StyleEdits> reset,
-            Func<Workspace, bool>? visible = null)
-            => new Field<Workspace, Unicolour>(Prop(key, labelKey, read, write, static () => new Domain<Unicolour>.Any())) {
-                Action = ResetField(changed, reset),
-                Shown = visible ?? (static _ => true),
-            }.Drawn(static bound => new ColorPicker(bound) { Alpha = false });
-
-        Field<Workspace, bool> Flag(string key, string labelKey, Func<StyleEdits, Option<bool>> read,
-            Func<StyleEdits, bool, StyleEdits> write, Func<StyleEdits, bool> changed, Func<StyleEdits, StyleEdits> reset,
-            Func<Workspace, bool>? visible = null)
-            => new Field<Workspace, bool>(Prop(key, labelKey, read, write, static () => new Domain<bool>.Any())) {
-                Action = ResetField(changed, reset),
-                Shown = visible ?? (static _ => true),
-            }.Styled(control: ControlKind.ToggleSwitch);
-
-        Field<Workspace, T> Choice<T>(string key, string labelKey, Seq<(T Value, string Label)> options,
-            Func<StyleEdits, Option<T>> read, Func<StyleEdits, T, StyleEdits> write,
-            Func<StyleEdits, bool> changed, Func<StyleEdits, StyleEdits> reset,
-            Func<Workspace, bool>? visible = null) where T : notnull
-            => new Field<Workspace, T>(Prop(key, labelKey, read, write, () => new Domain<T>.Offered(options.Map(static option => option.Value)))) {
-                Face = (_, item) => new Item<T>(Label(culture, options, item).IfNone(() => Wording.Write(culture, labelKey))),
-                Action = ResetField(changed, reset),
-                Shown = visible ?? (static _ => true),
-            }.Styled(control: ControlKind.Menu);
-
-        StyleEdits WithPalette(StyleEdits edits, Func<StylePalette, StylePalette> change)
-            => edits with { Palette = change(edits.Palette.IfNone(active.Display.Palette.IfNone(defaultPalette))) };
-
-        StyleEdits WithShade(StyleEdits edits, Func<StyleShadow, StyleShadow> change)
-            => edits with { Shade = change(edits.Shade.IfNone(active.Display.Shade.IfNone(defaultShade))) };
-
-        StyleEdits WithSection(StyleEdits edits, Func<StyleSection, StyleSection> change)
-            => edits with { Section = change(edits.Section.IfNone(static () => new StyleSection())) };
-
-        StyleEdits WithLighting(StyleEdits edits, Func<StyleLighting, StyleLighting> change)
-            => edits with { Lighting = change(edits.Lighting.IfNone(static () => new StyleLighting())) };
-
-        StyleEdits WithGround(StyleEdits edits, Func<StyleGround, StyleGround> change)
-            => edits with { Ground = change(edits.Ground.IfNone(static () => new StyleGround())) };
-
-        StyleEdits WithGrid(StyleEdits edits, Func<StyleGrid, StyleGrid> change)
-            => edits with { Grid = change(edits.Grid.IfNone(static () => new StyleGrid())) };
-
-        StyleEdits WithLocked(StyleEdits edits, Func<StyleLocked, StyleLocked> change)
-            => edits with { Locked = change(edits.Locked.IfNone(static () => new StyleLocked())) };
-
-        StyleEdits WithWorkflow(StyleEdits edits, Func<StyleWorkflow, StyleWorkflow> change)
-            => edits with { Workflow = change(edits.Workflow.IfNone(static () => new StyleWorkflow())) };
-
-        StyleEdits WithScene(StyleEdits edits, Func<StyleScene, StyleScene> change)
-            => edits with { Scene = change(edits.Scene.IfNone(static () => new StyleScene())) };
-
-        StyleEdits WithParallel(StyleEdits edits, Func<StyleParallel, StyleParallel> change)
-            => edits with { Parallel = change(edits.Parallel.IfNone(static () => new StyleParallel())) };
-
-        StyleEdits WithPainting(StyleEdits edits, Func<StylePainting, StylePainting> change)
-            => edits with { Painting = change(edits.Painting.IfNone(static () => new StylePainting())) };
-
-        bool UsesSurface(Workspace state) => Draft(state).Exists(static draft =>
-            draft.Display.Face is { IsSome: true } face && face.Exists(static mode => mode is StyleFaceMode.Solid or StyleFaceMode.Material));
-
-        bool LinkedAmbient(Workspace state) => Draft(state).Exists(static draft =>
-            draft.Display.Lighting.Bind(static light => light.LinkAmbient).IfNone(noneValue: false));
-
-        bool GridShown(Workspace state) => Draft(state).Exists(static draft =>
-            draft.Display.Grid.Bind(static grid => grid.DrawGrid).IfNone(noneValue: false));
-
-        bool LockedGhosted(Workspace state) => Draft(state).Exists(static draft =>
-            draft.Display.Locked.Bind(static locked => locked.Ghost).IfNone(noneValue: false));
-
-        bool CustomWorkflow(Workspace state) => Draft(state).Exists(static draft =>
-            draft.Display.Workflow.Bind(static workflow => workflow.Source)
-                .Exists(static source => source is DisplayPipelineAttributes.LinearWorkflowUsages.Custom));
-
-        bool PaintingOn(Workspace state) => Draft(state).Exists(static draft =>
-            draft.Display.Painting.Bind(static paint => paint.Enabled).IfNone(noneValue: false));
-
-        bool PaintMedium(Workspace state, PaintingMedium medium) => PaintingOn(state) && Draft(state).Exists(draft =>
-            draft.Display.Painting.Bind(static paint => paint.Medium).IfNone(PaintingMedium.Watercolor) == medium);
-
-        bool ParallelOn(Workspace state) => Draft(state).Exists(static draft =>
-            draft.Display.Parallel.Bind(static held => held.Enabled).IfNone(noneValue: false));
-
-        bool HasPaletteChange(StyleEdits edits, Func<StylePalette, bool> predicate)
-            => edits.Palette.Exists(predicate);
-
-        Group<Workspace> paletteGroup = new([
-            Swatch("Paper", "Style.Field.Paper",
-                static edits => edits.Palette.Map(static palette => palette.Paper),
-                (edits, value) => WithPalette(edits, palette => palette with { Paper = value }),
-                edits => HasPaletteChange(edits, palette => !palette.Paper.Equals(defaultPalette.Paper)),
-                edits => WithPalette(edits, palette => palette with { Paper = defaultPalette.Paper })),
-            Flag("UseHorizon", "Style.Field.UseHorizon",
-                static edits => edits.Palette.Map(static palette => palette.Horizon.IsSome),
-                (edits, on) => WithPalette(edits, palette => palette with {
-                    Horizon = on ? palette.Horizon || Some(palette.Paper) : None,
-                }),
-                edits => HasPaletteChange(edits, palette => palette.Horizon.IsSome != defaultPalette.Horizon.IsSome),
-                edits => WithPalette(edits, palette => palette with { Horizon = defaultPalette.Horizon })),
-            Swatch("Horizon", "Style.Field.Horizon",
-                static edits => edits.Palette.Bind(static palette => palette.Horizon),
-                (edits, value) => WithPalette(edits, palette => palette with { Horizon = Some(value) }),
-                edits => HasPaletteChange(edits, palette => !palette.Horizon.Equals(defaultPalette.Horizon)),
-                edits => WithPalette(edits, palette => palette with { Horizon = defaultPalette.Horizon }),
-                static state => state.View.ViewportComparison.Bind(styles => styles.Active(state))
-                    .Exists(static draft => draft.Display.Palette.Bind(static palette => palette.Horizon).IsSome)),
-            Swatch("Surface", "Style.Field.Surface",
-                static edits => edits.Palette.Bind(static palette => palette.Surface),
-                (edits, value) => WithPalette(edits, palette => palette with { Surface = Some(value) }),
-                edits => HasPaletteChange(edits, palette => !palette.Surface.Equals(defaultPalette.Surface)),
-                edits => WithPalette(edits, palette => palette with { Surface = defaultPalette.Surface }),
-                UsesSurface),
-            Swatch("Ink", "Style.Field.Ink",
-                static edits => edits.Palette.Map(static palette => palette.Ink),
-                (edits, value) => WithPalette(edits, palette => palette with { Ink = value }),
-                edits => HasPaletteChange(edits, palette => !palette.Ink.Equals(defaultPalette.Ink)),
-                edits => WithPalette(edits, palette => palette with { Ink = defaultPalette.Ink })),
-            Swatch("Accent", "Style.Field.Accent",
-                static edits => edits.Palette.Bind(static palette => palette.Accent),
-                (edits, value) => WithPalette(edits, palette => palette with { Accent = Some(value) }),
-                edits => HasPaletteChange(edits, palette => !palette.Accent.Equals(defaultPalette.Accent)),
-                edits => WithPalette(edits, palette => palette with { Accent = defaultPalette.Accent })),
-        ]) {
-            Key = new Key.Named("Palette").Under(scopeKey),
-            Name = Wording.Write(culture, "Style.Section.Palette"),
-            Folded = false,
+            }),
         };
-
-        Group<Workspace> lineworkGroup = new([
-            Track("Pen", "Style.Field.Pen", Scale.Free.Within(0.25d, 6d) with { Step = 0.05d },
-                static edits => edits.Pen,
-                static (edits, value) => edits with { Pen = value },
-                static edits => edits.Pen.IsSome,
-                static edits => edits with { Pen = None }),
-            Track("ShadowStrength", "Style.Field.ShadowStrength", Scale.Count.Within(0d, 100d) with { Step = 1d },
-                static edits => edits.Shade.Map(static shade => shade.Strength),
-                (edits, value) => WithShade(edits, shade => shade with { Strength = value }),
-                edits => edits.Shade.Exists(shade => shade.Strength != defaultShade.Strength),
-                edits => WithShade(edits, shade => shade with { Strength = defaultShade.Strength })),
-            Track("ShadowSoftness", "Style.Field.ShadowSoftness", Scale.Free.Within(0d, 16d) with { Step = 0.5d },
-                static edits => edits.Shade.Map(static shade => shade.Softness),
-                (edits, value) => WithShade(edits, shade => shade with { Softness = value }),
-                edits => edits.Shade.Exists(shade => !shade.Softness.Equals(defaultShade.Softness)),
-                edits => WithShade(edits, shade => shade with { Softness = defaultShade.Softness })),
-            Swatch("ShadowColor", "Style.Field.ShadowColor",
-                static edits => edits.ShadowColor,
-                static (edits, value) => edits with { ShadowColor = Some(value) },
-                static edits => edits.ShadowColor.IsSome,
-                static edits => edits with { ShadowColor = None }),
-            Track("SkylightQuality", "Style.Field.SkylightQuality", Scale.Count.Within(0d, 10d) with { Step = 1d },
-                static edits => edits.SkylightQuality,
-                static (edits, value) => edits with { SkylightQuality = value },
-                static edits => edits.SkylightQuality.IsSome,
-                static edits => edits with { SkylightQuality = None }),
-            Flag("ClippedCasts", "Style.Field.ClippedCasts",
-                static edits => edits.ClippedGeometryCasts,
-                static (edits, value) => edits with { ClippedGeometryCasts = value },
-                static edits => edits.ClippedGeometryCasts.IsSome,
-                static edits => edits with { ClippedGeometryCasts = None }),
+        View settings = new Form<Workspace>(form.State, [
+            .. s_groups.Map(group => group.Under(scope)),
+            .. comparison.CurrentLook.Map(look => Differing(look, comparison.Current.Name, active, form.State.Format)).ToSeq(),
+            s_rest.Under(scope),
         ]) {
-            Key = new Key.Named("Linework").Under(scopeKey),
-            Name = Wording.Write(culture, "Style.Section.Linework"),
-            Folded = false,
-        };
-
-        Group<Workspace> surfaceGroup = new([
-            Choice("Face", "Style.Field.Face", s_faces,
-                static edits => edits.Face,
-                static (edits, value) => edits with { Face = value },
-                static edits => edits.Face.IsSome,
-                static edits => edits with { Face = None }),
-            Track("Gloss", "Style.Field.Gloss", Scale.Percent,
-                static edits => edits.Gloss,
-                static (edits, value) => edits with { Gloss = value },
-                static edits => edits.Gloss.IsSome,
-                static edits => edits with { Gloss = None }),
-            Track("Transparency", "Style.Field.Transparency", Scale.Percent,
-                static edits => edits.Transparency,
-                static (edits, value) => edits with { Transparency = value },
-                static edits => edits.Transparency.IsSome,
-                static edits => edits with { Transparency = None }),
-            Track("Reflectivity", "Style.Field.Reflectivity", Scale.Percent,
-                static edits => edits.Reflectivity,
-                static (edits, value) => edits with { Reflectivity = value },
-                static edits => edits.Reflectivity.IsSome,
-                static edits => edits with { Reflectivity = None }),
-            Track("Ior", "Style.Field.Ior", Scale.Free.Within(1d, 2.5d) with { Step = 0.05d },
-                static edits => edits.IndexOfRefraction,
-                static (edits, value) => edits with { IndexOfRefraction = value },
-                static edits => edits.IndexOfRefraction.IsSome,
-                static edits => edits with { IndexOfRefraction = None }),
-            Flag("FlatShaded", "Style.Field.FlatShaded",
-                static edits => edits.FlatShaded,
-                static (edits, value) => edits with { FlatShaded = value },
-                static edits => edits.FlatShaded.IsSome,
-                static edits => edits with { FlatShaded = None }),
-            Track("Dither", "Style.Field.Dither", Scale.Percent,
-                static edits => edits.Dither,
-                static (edits, value) => edits with { Dither = value },
-                static edits => edits.Dither.IsSome,
-                static edits => edits with { Dither = None }),
-        ]) {
-            Key = new Key.Named("Surface").Under(scopeKey),
-            Name = Wording.Write(culture, "Style.Section.Surface"),
-            Folded = isTechnical,
-        };
-
-        Group<Workspace> sectionGroup = new([
-            Flag("SectionObjects", "Style.Field.SectionObjects",
-                static edits => edits.Section.Bind(static cut => cut.FromObjects),
-                (edits, value) => WithSection(edits, cut => cut with { FromObjects = value }),
-                static edits => edits.Section.Exists(static cut => cut.FromObjects.IsSome),
-                edits => WithSection(edits, static cut => cut with { FromObjects = None })),
-            Flag("SectionEdges", "Style.Field.SectionEdges",
-                static edits => edits.Section.Bind(static cut => cut.DrawEdges),
-                (edits, value) => WithSection(edits, cut => cut with { DrawEdges = value }),
-                static edits => edits.Section.Exists(static cut => cut.DrawEdges.IsSome),
-                edits => WithSection(edits, static cut => cut with { DrawEdges = None })),
-            Flag("SectionFill", "Style.Field.SectionFill",
-                static edits => edits.Section.Bind(static cut => cut.DrawFill),
-                (edits, value) => WithSection(edits, cut => cut with { DrawFill = value }),
-                static edits => edits.Section.Exists(static cut => cut.DrawFill.IsSome),
-                edits => WithSection(edits, static cut => cut with { DrawFill = None })),
-            Track("SectionPixels", "Style.Field.SectionPixels", Scale.Count.Within(1d, 8d) with { Step = 1d },
-                static edits => edits.Section.Bind(static cut => cut.EdgePixels),
-                (edits, value) => WithSection(edits, cut => cut with { EdgePixels = value }),
-                static edits => edits.Section.Exists(static cut => cut.EdgePixels.IsSome),
-                edits => WithSection(edits, static cut => cut with { EdgePixels = None })),
-        ]) {
-            Key = new Key.Named("Section").Under(scopeKey),
-            Name = Wording.Write(culture, "Style.Section.Section"),
-            Folded = true,
-        };
-
-        Group<Workspace> lightingGroup = new([
-            Choice("LightScheme", "Style.Field.LightScheme", s_lights,
-                static edits => edits.Lighting.Bind(static light => light.Scheme),
-                (edits, value) => WithLighting(edits, light => light with { Scheme = value }),
-                static edits => edits.Lighting.Exists(static light => light.Scheme.IsSome),
-                edits => WithLighting(edits, static light => light with { Scheme = None })),
-            Flag("LinkAmbient", "Style.Field.LinkAmbient",
-                static edits => edits.Lighting.Bind(static light => light.LinkAmbient),
-                (edits, value) => WithLighting(edits, light => light with { LinkAmbient = value }),
-                static edits => edits.Lighting.Exists(static light => light.LinkAmbient.IsSome),
-                edits => WithLighting(edits, static light => light with { LinkAmbient = None })),
-            Swatch("Ambient", "Style.Field.Ambient",
-                static edits => edits.Lighting.Bind(static light => light.Ambient),
-                (edits, value) => WithLighting(edits, light => light with { Ambient = Some(value) }),
-                static edits => edits.Lighting.Exists(static light => light.Ambient.IsSome),
-                edits => WithLighting(edits, static light => light with { Ambient = None }),
-                state => !LinkedAmbient(state)),
-            Flag("PerPixel", "Style.Field.PerPixel",
-                static edits => edits.Lighting.Bind(static light => light.PerPixel),
-                (edits, value) => WithLighting(edits, light => light with { PerPixel = value }),
-                static edits => edits.Lighting.Exists(static light => light.PerPixel.IsSome),
-                edits => WithLighting(edits, static light => light with { PerPixel = None })),
-            Flag("GroundVisible", "Style.Field.GroundVisible",
-                static edits => edits.Ground.Bind(static plane => plane.Visible),
-                (edits, value) => WithGround(edits, plane => plane with { Visible = value }),
-                static edits => edits.Ground.Exists(static plane => plane.Visible.IsSome),
-                edits => WithGround(edits, static plane => plane with { Visible = None })),
-            Flag("GroundShadowOnly", "Style.Field.GroundShadowOnly",
-                static edits => edits.Ground.Bind(static plane => plane.ShadowOnly),
-                (edits, value) => WithGround(edits, plane => plane with { ShadowOnly = value }),
-                static edits => edits.Ground.Exists(static plane => plane.ShadowOnly.IsSome),
-                edits => WithGround(edits, static plane => plane with { ShadowOnly = None })),
-        ]) {
-            Key = new Key.Named("Lighting").Under(scopeKey),
-            Name = Wording.Write(culture, "Style.Section.Lighting"),
-            Folded = true,
-        };
-
-        Group<Workspace> contextGroup = new([
-            Flag("LockedGhost", "Style.Field.LockedGhost",
-                static edits => edits.Locked.Bind(static locked => locked.Ghost),
-                (edits, value) => WithLocked(edits, locked => locked with { Ghost = value }),
-                static edits => edits.Locked.Exists(static locked => locked.Ghost.IsSome),
-                edits => WithLocked(edits, static locked => locked with { Ghost = None })),
-            Track("LockedTransparency", "Style.Field.LockedTransparency", Scale.Count.Within(0d, 100d) with { Step = 1d },
-                static edits => edits.Locked.Bind(static locked => locked.Transparency),
-                (edits, value) => WithLocked(edits, locked => locked with { Transparency = value }),
-                static edits => edits.Locked.Exists(static locked => locked.Transparency.IsSome),
-                edits => WithLocked(edits, static locked => locked with { Transparency = None }),
-                LockedGhosted),
-            Flag("LockedBehind", "Style.Field.LockedBehind",
-                static edits => edits.Locked.Bind(static locked => locked.Behind),
-                (edits, value) => WithLocked(edits, locked => locked with { Behind = value }),
-                static edits => edits.Locked.Exists(static locked => locked.Behind.IsSome),
-                edits => WithLocked(edits, static locked => locked with { Behind = None }),
-                LockedGhosted),
-            Flag("LockedLayers", "Style.Field.LockedLayers",
-                static edits => edits.Locked.Bind(static locked => locked.IncludeLayers),
-                (edits, value) => WithLocked(edits, locked => locked with { IncludeLayers = value }),
-                static edits => edits.Locked.Exists(static locked => locked.IncludeLayers.IsSome),
-                edits => WithLocked(edits, static locked => locked with { IncludeLayers = None }),
-                LockedGhosted),
-            Flag("DrawGrid", "Style.Field.DrawGrid",
-                static edits => edits.Grid.Bind(static grid => grid.DrawGrid),
-                (edits, value) => WithGrid(edits, grid => grid with { DrawGrid = value }),
-                static edits => edits.Grid.Exists(static grid => grid.DrawGrid.IsSome),
-                edits => WithGrid(edits, static grid => grid with { DrawGrid = None })),
-            Track("GridFade", "Style.Field.GridFade", Scale.Percent,
-                static edits => edits.Grid.Bind(static grid => grid.Fade),
-                (edits, value) => WithGrid(edits, grid => grid with { Fade = value }),
-                static edits => edits.Grid.Exists(static grid => grid.Fade.IsSome),
-                edits => WithGrid(edits, static grid => grid with { Fade = None }),
-                GridShown),
-            Track("GridCornerRadius", "Style.Field.GridCornerRadius", Scale.Percent,
-                static edits => edits.Grid.Bind(static grid => grid.CornerRadius),
-                (edits, value) => WithGrid(edits, grid => grid with { CornerRadius = value }),
-                static edits => edits.Grid.Exists(static grid => grid.CornerRadius.IsSome),
-                edits => WithGrid(edits, static grid => grid with { CornerRadius = None }),
-                GridShown),
-            Choice("WorkflowSource", "Style.Field.WorkflowSource", s_workflows,
-                static edits => edits.Workflow.Bind(static workflow => workflow.Source),
-                (edits, value) => WithWorkflow(edits, workflow => workflow with { Source = value }),
-                static edits => edits.Workflow.Exists(static workflow => workflow.Source.IsSome),
-                edits => WithWorkflow(edits, static workflow => workflow with { Source = None })),
-            Track("OutputGamma", "Style.Field.OutputGamma", Scale.Free.Within(1d, 2.6d) with { Step = 0.1d },
-                static edits => edits.Workflow.Bind(static workflow => workflow.OutputGamma),
-                (edits, value) => WithWorkflow(edits, workflow => workflow with { OutputGamma = value }),
-                static edits => edits.Workflow.Exists(static workflow => workflow.OutputGamma.IsSome),
-                edits => WithWorkflow(edits, static workflow => workflow with { OutputGamma = None }),
-                CustomWorkflow),
-            Flag("HonorDrawOrder", "Style.Field.HonorDrawOrder",
-                static edits => edits.Scene.Bind(static scene => scene.HonorDrawOrder),
-                (edits, value) => WithScene(edits, scene => scene with { HonorDrawOrder = value }),
-                static edits => edits.Scene.Exists(static scene => scene.HonorDrawOrder.IsSome),
-                edits => WithScene(edits, static scene => scene with { HonorDrawOrder = None })),
-            Flag("Xray", "Style.Field.Xray",
-                static edits => edits.Scene.Bind(static scene => scene.Xray),
-                (edits, value) => WithScene(edits, scene => scene with { Xray = value }),
-                static edits => edits.Scene.Exists(static scene => scene.Xray.IsSome),
-                edits => WithScene(edits, static scene => scene with { Xray = None })),
-            Choice("PointCloudStyle", "Style.Field.PointCloudStyle", s_pointStyles,
-                static edits => edits.Scene.Bind(static scene => scene.PointCloudStyle),
-                (edits, value) => WithScene(edits, scene => scene with { PointCloudStyle = value }),
-                static edits => edits.Scene.Exists(static scene => scene.PointCloudStyle.IsSome),
-                edits => WithScene(edits, static scene => scene with { PointCloudStyle = None })),
-            Track("PointCloudRadius", "Style.Field.PointCloudRadius", Scale.Free.Within(1d, 16d) with { Step = 0.5d },
-                static edits => edits.Scene.Bind(static scene => scene.PointCloudRadius),
-                (edits, value) => WithScene(edits, scene => scene with { PointCloudRadius = value }),
-                static edits => edits.Scene.Exists(static scene => scene.PointCloudRadius.IsSome),
-                edits => WithScene(edits, static scene => scene with { PointCloudRadius = None })),
-        ]) {
-            Key = new Key.Named("Context").Under(scopeKey),
-            Name = Wording.Write(culture, "Style.Section.Context"),
-            Folded = true,
-        };
-
-        Group<Workspace> painterlyGroup = new([
-            Flag("PaintEnabled", "Style.Field.PaintEnabled",
-                static edits => edits.Painting.Bind(static paint => paint.Enabled),
-                (edits, value) => WithPainting(edits, paint => paint with { Enabled = value }),
-                static edits => edits.Painting.Exists(static paint => paint.Enabled.IsSome),
-                edits => WithPainting(edits, static paint => paint with { Enabled = None })),
-            Choice("PaintMedium", "Style.Field.PaintMedium", s_mediums,
-                static edits => edits.Painting.Bind(static paint => paint.Medium),
-                (edits, value) => WithPainting(edits, paint => paint with { Medium = value }),
-                static edits => edits.Painting.Exists(static paint => paint.Medium.IsSome),
-                edits => WithPainting(edits, static paint => paint with { Medium = None }),
-                PaintingOn),
-            Choice("PaintTone", "Style.Field.PaintTone", s_tones,
-                static edits => edits.Painting.Bind(static paint => paint.Tone),
-                (edits, value) => WithPainting(edits, paint => paint with { Tone = value }),
-                static edits => edits.Painting.Exists(static paint => paint.Tone.IsSome),
-                edits => WithPainting(edits, static paint => paint with { Tone = None }),
-                PaintingOn),
-            Flag("PaintOutlines", "Style.Field.PaintOutlines",
-                static edits => edits.Painting.Bind(static paint => paint.Outlines),
-                (edits, value) => WithPainting(edits, paint => paint with { Outlines = value }),
-                static edits => edits.Painting.Exists(static paint => paint.Outlines.IsSome),
-                edits => WithPainting(edits, static paint => paint with { Outlines = None }),
-                PaintingOn),
-            Flag("PaintDetails", "Style.Field.PaintDetails",
-                static edits => edits.Painting.Bind(static paint => paint.Details),
-                (edits, value) => WithPainting(edits, paint => paint with { Details = value }),
-                static edits => edits.Painting.Exists(static paint => paint.Details.IsSome),
-                edits => WithPainting(edits, static paint => paint with { Details = None }),
-                PaintingOn),
-            Flag("PaintColor", "Style.Field.PaintColor",
-                static edits => edits.Painting.Bind(static paint => paint.Color),
-                (edits, value) => WithPainting(edits, paint => paint with { Color = value }),
-                static edits => edits.Painting.Exists(static paint => paint.Color.IsSome),
-                edits => WithPainting(edits, static paint => paint with { Color = None }),
-                PaintingOn),
-            Track("PaintPigment", "Style.Field.PaintPigment", Scale.Free.Within(0d, 2d) with { Step = 0.05d },
-                static edits => edits.Painting.Bind(static paint => paint.Pigment),
-                (edits, value) => WithPainting(edits, paint => paint with { Pigment = value }),
-                static edits => edits.Painting.Exists(static paint => paint.Pigment.IsSome),
-                edits => WithPainting(edits, static paint => paint with { Pigment = None }),
-                state => PaintMedium(state, PaintingMedium.Watercolor)),
-            Track("PaintBleed", "Style.Field.PaintBleed", Scale.Free.Within(0d, 2d) with { Step = 0.05d },
-                static edits => edits.Painting.Bind(static paint => paint.Bleed),
-                (edits, value) => WithPainting(edits, paint => paint with { Bleed = value }),
-                static edits => edits.Painting.Exists(static paint => paint.Bleed.IsSome),
-                edits => WithPainting(edits, static paint => paint with { Bleed = None }),
-                state => PaintMedium(state, PaintingMedium.Watercolor)),
-            Track("PaintBrush", "Style.Field.PaintBrush", Scale.Free.Within(0d, 2d) with { Step = 0.05d },
-                static edits => edits.Painting.Bind(static paint => paint.Brush),
-                (edits, value) => WithPainting(edits, paint => paint with { Brush = value }),
-                static edits => edits.Painting.Exists(static paint => paint.Brush.IsSome),
-                edits => WithPainting(edits, static paint => paint with { Brush = None }),
-                state => PaintMedium(state, PaintingMedium.Oil)),
-            Track("PaintHatching", "Style.Field.PaintHatching", Scale.Free.Within(0d, 2d) with { Step = 0.05d },
-                static edits => edits.Painting.Bind(static paint => paint.Hatching),
-                (edits, value) => WithPainting(edits, paint => paint with { Hatching = value }),
-                static edits => edits.Painting.Exists(static paint => paint.Hatching.IsSome),
-                edits => WithPainting(edits, static paint => paint with { Hatching = None }),
-                state => PaintMedium(state, PaintingMedium.Charcoal)),
-            Track("PaintSmudge", "Style.Field.PaintSmudge", Scale.Free.Within(0d, 2d) with { Step = 0.05d },
-                static edits => edits.Painting.Bind(static paint => paint.Smudge),
-                (edits, value) => WithPainting(edits, paint => paint with { Smudge = value }),
-                static edits => edits.Painting.Exists(static paint => paint.Smudge.IsSome),
-                edits => WithPainting(edits, static paint => paint with { Smudge = None }),
-                state => PaintMedium(state, PaintingMedium.Charcoal)),
-            Track("PaintLineStrength", "Style.Field.PaintLineStrength", Scale.Free.Within(0d, 2d) with { Step = 0.05d },
-                static edits => edits.Painting.Bind(static paint => paint.LineStrength),
-                (edits, value) => WithPainting(edits, paint => paint with { LineStrength = value }),
-                static edits => edits.Painting.Exists(static paint => paint.LineStrength.IsSome),
-                edits => WithPainting(edits, static paint => paint with { LineStrength = None }),
-                state => PaintMedium(state, PaintingMedium.Watercolor) || PaintMedium(state, PaintingMedium.Charcoal)),
-            Track("PaintPaper", "Style.Field.PaintPaper", Scale.Free.Within(0d, 2d) with { Step = 0.05d },
-                static edits => edits.Painting.Bind(static paint => paint.Paper),
-                (edits, value) => WithPainting(edits, paint => paint with { Paper = value }),
-                static edits => edits.Painting.Exists(static paint => paint.Paper.IsSome),
-                edits => WithPainting(edits, static paint => paint with { Paper = None }),
-                PaintingOn),
-            Track("PaintLooseness", "Style.Field.PaintLooseness", Scale.Free.Within(0d, 2d) with { Step = 0.05d },
-                static edits => edits.Painting.Bind(static paint => paint.Looseness),
-                (edits, value) => WithPainting(edits, paint => paint with { Looseness = value }),
-                static edits => edits.Painting.Exists(static paint => paint.Looseness.IsSome),
-                edits => WithPainting(edits, static paint => paint with { Looseness = None }),
-                PaintingOn),
-            Track("PaintTexture", "Style.Field.PaintTexture", Scale.Free.Within(0d, 2d) with { Step = 0.05d },
-                static edits => edits.Painting.Bind(static paint => paint.Texture),
-                (edits, value) => WithPainting(edits, paint => paint with { Texture = value }),
-                static edits => edits.Painting.Exists(static paint => paint.Texture.IsSome),
-                edits => WithPainting(edits, static paint => paint with { Texture = None }),
-                PaintingOn),
-            Swatch("PaintSkyTop", "Style.Field.PaintSkyTop",
-                static edits => edits.Painting.Bind(static paint => paint.SkyTop),
-                (edits, value) => WithPainting(edits, paint => paint with { SkyTop = Some(value) }),
-                static edits => edits.Painting.Exists(static paint => paint.SkyTop.IsSome),
-                edits => WithPainting(edits, static paint => paint with { SkyTop = None }),
-                state => PaintMedium(state, PaintingMedium.Watercolor)),
-            Swatch("PaintSkyBottom", "Style.Field.PaintSkyBottom",
-                static edits => edits.Painting.Bind(static paint => paint.SkyBottom),
-                (edits, value) => WithPainting(edits, paint => paint with { SkyBottom = Some(value) }),
-                static edits => edits.Painting.Exists(static paint => paint.SkyBottom.IsSome),
-                edits => WithPainting(edits, static paint => paint with { SkyBottom = None }),
-                state => PaintMedium(state, PaintingMedium.Watercolor)),
-            Flag("ParallelEnabled", "Style.Field.ParallelEnabled",
-                static edits => edits.Parallel.Bind(static held => held.Enabled),
-                (edits, value) => WithParallel(edits, held => held with { Enabled = value }),
-                static edits => edits.Parallel.Exists(static held => held.Enabled.IsSome),
-                edits => WithParallel(edits, static held => held with { Enabled = None })),
-            Track("ParallelWidth", "Style.Field.ParallelWidth", Scale.Count.Within(1d, 8d) with { Step = 1d },
-                static edits => edits.Parallel.Bind(static held => held.Width),
-                (edits, value) => WithParallel(edits, held => held with { Width = value }),
-                static edits => edits.Parallel.Exists(static held => held.Width.IsSome),
-                edits => WithParallel(edits, static held => held with { Width = None }),
-                ParallelOn),
-            Track("ParallelSeparation", "Style.Field.ParallelSeparation", Scale.Count.Within(1d, 20d) with { Step = 1d },
-                static edits => edits.Parallel.Bind(static held => held.Separation),
-                (edits, value) => WithParallel(edits, held => held with { Separation = value }),
-                static edits => edits.Parallel.Exists(static held => held.Separation.IsSome),
-                edits => WithParallel(edits, static held => held with { Separation = None }),
-                ParallelOn),
-            Track("ParallelRotation", "Style.Field.ParallelRotation", Scale.Count.Within(-180d, 180d) with { Step = 5d },
-                static edits => edits.Parallel.Bind(static held => held.Rotation),
-                (edits, value) => WithParallel(edits, held => held with { Rotation = value }),
-                static edits => edits.Parallel.Exists(static held => held.Rotation.IsSome),
-                edits => WithParallel(edits, static held => held with { Rotation = None }),
-                ParallelOn),
-        ]) {
-            Key = new Key.Named("Painterly").Under(scopeKey),
-            Name = Wording.Write(culture, "Style.Section.Painterly"),
-            Folded = !profile.Painted && !profile.Halftone,
-        };
-
-        View header = Header(workspace, comparison, active, shown, profile, saved, scopeKey, form);
-        Seq<Group<Workspace>> leftGroups = [paletteGroup, lineworkGroup, surfaceGroup];
-        Seq<Group<Workspace>> rightGroups = [sectionGroup, lightingGroup, contextGroup, painterlyGroup];
-        Seq<Group<Workspace>> allGroups = leftGroups + rightGroups;
-        View narrow = Column([header, FormOf(allGroups)], Sizing.Fill);
-        Sizing columnWidth = Sizing.Fill with { Limits = new(new StyleLength { Controls = 7f }, None) };
-        View sideBySide = new View.Flex(PhysicalAxis.Horizontal,
-            Column([FormOf(leftGroups)], columnWidth),
-            Column([FormOf(rightGroups)], columnWidth)) { Gap = Gap.Group }.Grown();
-        View wide = new View.Flex(PhysicalAxis.Vertical, header, sideBySide) { Gap = Gap.Group }.Grown();
-        View content = axis == PhysicalAxis.Vertical ? narrow : new View.Fitted(wide, narrow).Grown();
+            Key = new Key.Named(nameof(ViewportStyleEditor)),
+            Pictures = form.Pictures,
+            Searchable = Some(value: true),
+        }.Styled(new FormStyle { Sections = [static section => section with { Divided = true }] });
+        View header = Header(workspace, comparison, active, scope, form);
+        View narrow = Column([header, settings], Sizing.Fill);
+        Sizing half = Sizing.Fill with { Limits = new(new StyleLength { Controls = 7f }, None) };
+        View content = axis == PhysicalAxis.Vertical ? narrow
+            : new View.Fitted(new View.Flex(PhysicalAxis.Horizontal, Column([header], half), Column([settings], half)) { Gap = Gap.Group }.Grown(), narrow).Grown();
         View footer = new View.Flex(PhysicalAxis.Horizontal, [
-            Form.Button(Row.Run<Workspace>(Wording.Write(culture, "Strip.Cancel"),
-                state => comparison.Cancel(state.Document)), form.State),
+            Row.Run<Workspace>(Wording.Write(culture, "Strip.Cancel"), state => comparison.Cancel(state.Document)).Button(form.State),
             new View.Layers().Stretched(PhysicalAxis.Horizontal),
-            .. active.HasEdits
-                ? Seq(Form.Button(Row.Run<Workspace>(Wording.Write(culture, "Style.Reset"),
-                    state => ViewportComparison.Reset(state, active)), form.State))
-                : [],
-            Form.Button(Row.Run<Workspace>(Wording.Write(culture, "Style.Keep"),
-                state => comparison.Save(state, active)) with { Emphasis = Emphasis.Primary }, form.State),
+            .. active.HasEdits ? Seq(Row.Run<Workspace>(Wording.Write(culture, "Style.Reset"), state => ViewportComparison.Reset(state, active)).Button(form.State)) : [],
+            (Row.Run<Workspace>(Wording.Write(culture, "Style.Keep"), state => comparison.Save(state, active)) with { Emphasis = Emphasis.Primary }).Button(form.State),
         ]) {
             Align = UnitPoint.Center,
             Gap = Gap.Float,
             BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content),
         };
-        return new View.Flex(PhysicalAxis.Vertical, content, PanelInterface.Rule(PhysicalAxis.Horizontal), footer) {
-            Gap = Gap.Row,
-        }.Grown();
-
-        Form<Workspace> FormOf(Seq<Group<Workspace>> groups) => new(form.State, groups) {
-            Layout = form.Layout,
-            Relaid = form.Relaid,
-            Pictures = form.Pictures,
-            Divided = true,
-        };
+        return new View.Flex(PhysicalAxis.Vertical, content, PanelInterface.Rule(PhysicalAxis.Horizontal), footer) { Gap = Gap.Row }.Grown();
 
         static View.Scroll Column(Seq<View> children, Sizing width)
-            => new(PhysicalAxis.Vertical, new View.Flex(PhysicalAxis.Vertical, children) { Gap = Gap.Group }) {
-                BoxSizing = new BoxSizing(width, Sizing.Fill),
-            };
+            => new(PhysicalAxis.Vertical, new View.Flex(PhysicalAxis.Vertical, children) { Gap = Gap.Group }) { BoxSizing = new BoxSizing(width, Sizing.Fill) };
     }
 
-    private static View.Flex Header(Workspace workspace, ViewportComparison comparison, StyleVariation active,
-        StyleEdits shown, StyleProfile profile, bool saved, Key scopeKey, Form<Workspace> form) {
-        CultureInfo culture = form.State.Format.Culture;
-        Seq<Unicolour> swatches = shown.Palette.Map<Seq<Unicolour>>(static palette => [
-            palette.Paper,
-            .. palette.Horizon.ToSeq(),
-            .. palette.Surface.ToSeq(),
-            palette.Ink,
-            .. palette.Accent.ToSeq()]).IfNone([]);
-        Property<Workspace, string> nameProperty = new(new Key.Named(nameof(StyleEdits.Name)).Under(scopeKey),
-            Wording.Write(culture, "Style.Field.Name"),
-            state => state.View.ViewportComparison.Bind(styles => styles.Active(state)).Filter(draft => draft.Id == active.Id)
-                .Map(static draft => draft.Edits.Name)) {
-            Write = Some<Func<Workspace, string, Fin<Workspace>>>((state, next) => state with {
-                View = state.View with {
-                    StyleVariations = state.View.StyleVariations.Exists(draft => draft.Id == active.Id)
-                        ? state.View.StyleVariations.Map(draft => draft.Id == active.Id ? draft.Revise(edits => edits with { Name = next }) : draft).Strict()
-                        : active.Revise(edits => edits with { Name = next }).Cons(state.View.StyleVariations),
-                },
-            }),
-            Domain = _ => new Domain<string>.Text(new TextRules { Placeholder = active.Source.Name }),
+    private static Group<Workspace> Differing(ViewportStyle current, string name, StyleVariation active, QuantityFormat format)
+        => new(Row.Show<Workspace>(nameof(Differing), _ => new View.Flex(PhysicalAxis.Vertical, Differences.Between(current, active.Look.Shown).Rows switch {
+            { IsEmpty: true } => [Note(Wording.Write(format.Culture, "Style.Same"))],
+            var rows => rows.Map<View>(row => Note(row.Said(format))).Strict(),
+        }) { Gap = Gap.Inner })) {
+            Key = new Key.Named(nameof(Differing)),
+            Name = Wording.Write(format.Culture, "Style.Section.Differences", ("name", name)),
+            Folded = true,
         };
+
+    private static View.Text Note(string text) => new(text) { Role = TypeRole.Note };
+
+    // --- [HEADER]
+
+    private static View.Flex Header(Workspace workspace, ViewportComparison comparison, StyleVariation active, StateScope<Workspace, StyleVariation> scope, Form<Workspace> form) {
+        QuantityFormat format = form.State.Format;
+        CultureInfo culture = format.Culture;
+        bool saved = comparison.IsSaved(active.Id);
+        Property<Workspace, string> name = scope.Lift(new Property<StyleVariation, string>(new Key.Named(nameof(StyleEdits.Name)), "Style.Field.Name", static held => held.Edits.Name) {
+            Write = Some<Func<StyleVariation, string, Fin<StyleVariation>>>(static (held, next) => held.Revise(edits => edits with { Name = next })),
+            Domain = _ => new Domain<string>.Text(new TextRules { Placeholder = active.Source.Name }),
+        });
         Seq<Row<Workspace>> actions = [
             Row.Run<Workspace>(Wording.Write(culture, "Style.Duplicate"), state => comparison.Duplicate(state, active)),
             Row.Run<Workspace>(Wording.Write(culture, "Style.Export"), state => ViewportComparison.Export(state, active)),
             Row.Run<Workspace>(Wording.Write(culture, "Style.Import"), state => comparison.Import(state)),
-            .. active.HasEdits
-                ? Seq<Row<Workspace>>(Row.Run<Workspace>(Wording.Write(culture, "Style.Reset"),
-                    state => ViewportComparison.Reset(state, active)))
-                : [],
-            .. active.HasEdits || !saved
-                ? Seq<Row<Workspace>>(Row.Run<Workspace>(Wording.Write(culture, "Style.Discard"),
-                    state => comparison.Discard(state, active)))
-                : [],
-            .. saved
-                ? Seq<Row<Workspace>>(Row.Run<Workspace>(Wording.Write(culture, "Style.Forget"),
-                    state => comparison.Forget(state, active)))
-                : [],
+            Row.Run<Workspace>(Wording.Write(culture, "Style.Reset"), state => ViewportComparison.Reset(state, active)) with { Shown = _ => active.HasEdits },
+            Row.Run<Workspace>(Wording.Write(culture, "Style.Discard"), state => comparison.Discard(state, active)) with { Shown = _ => active.HasEdits || !saved },
+            Row.Run<Workspace>(Wording.Write(culture, "Style.Forget"), state => comparison.Forget(state, active)) with { Shown = _ => saved },
+            new Group<Workspace>(comparison.Registered.Map<Row<Workspace>>(mode => Row.Run<Workspace>(mode.Name, _ => DisplayModes.Remove(comparison.Owner, mode.Id)) with {
+                Key = PanelInterface.KeyOf(mode.Id),
+                Emphasis = Emphasis.Destructive,
+            })) {
+                Name = Wording.Write(culture, "Style.Registered"),
+                Folded = true,
+                Shown = _ => !comparison.Registered.IsEmpty,
+            },
         ];
-        string moreLabel = Wording.Write(culture, "Style.More");
+        string more = Wording.Write(culture, "Style.More");
         View menu = new View.Opening(
-            new View.Flex(PhysicalAxis.Horizontal, [
-                .. Overlays.IconFor("Down").Map<View>(static icon => new View.Glyph(icon)).ToSeq(),
-            ]) {
+            new View.Flex(PhysicalAxis.Horizontal, Overlays.IconFor("Down").Map<View>(static icon => new View.Glyph(icon)).ToSeq()) {
                 Style = StyleRole.Button,
                 Align = UnitPoint.Center,
                 BoxSizing = new BoxSizing(PanelInterface.Fixed(28f), PanelInterface.Fixed(28f)),
-                Spoken = Accessible.Derived with { Role = AccessRole.PopUpButton, Label = moreLabel },
+                Spoken = Accessible.Derived with { Role = AccessRole.PopUpButton, Label = more },
             },
             new Lazy<View>(() => new Menu<Workspace>(actions, form.State))) {
-            Key = new Key.Named("StyleActions").Under(scopeKey),
-            Spoken = Accessible.Derived with { Role = AccessRole.PopUpButton, Label = moreLabel },
+            Key = scope.Qualify(new Key.Named("StyleActions")),
+            Spoken = Accessible.Derived with { Role = AccessRole.PopUpButton, Label = more },
         };
-        string summary = active.HasEdits
-            ? Wording.Write(culture, "Style.BasisChanged", ("basis", active.Source.Name), ("count", active.EditCount))
-            : Wording.Write(culture, "Style.Basis", ("basis", active.Source.Name));
+        ViewportStyle shown = active.Look.Shown;
         Seq<string> facts = [
-            Wording.Write(culture, profile.Technical ? "Style.Cap.Technical" : "Style.Cap.Shaded"),
-            .. shown.Face.Bind(face => Label(culture, s_faces, face)).ToSeq(),
-            .. shown.Lighting.Bind(static light => light.Scheme).Bind(scheme => Label(culture, s_lights, scheme)).ToSeq(),
-            .. profile.Painted ? Seq(Wording.Write(culture, "Style.Cap.Painted")) : [],
-            .. profile.Halftone ? Seq(Wording.Write(culture, "Style.Cap.Halftone")) : [],
-            .. profile.DocumentSections ? Seq(Wording.Write(culture, "Style.Cap.DocSections")) : [],
-            .. profile.LockedGhost ? Seq(Wording.Write(culture, "Style.Cap.LockedGhost")) : [],
+            Wording.Write(culture, comparison.Styles.Exists(held => held.Id == active.Source.Basis && held.IsTechnical) ? "Style.Cap.Technical" : "Style.Cap.Shaded"),
+            .. Worded(shown.Front.Source).ToSeq(),
+            .. Worded(shown.Lighting.Scheme).ToSeq(),
+            .. Seq(
+                (On: shown.Painting.Enabled, Fact: "Style.Cap.Painted"),
+                (On: shown.ParallelLines.Enabled, Fact: "Style.Cap.Halftone"),
+                (On: shown.Section.FromObjects, Fact: "Style.Cap.DocSections"),
+                (On: shown.Locked.Ghost, Fact: "Style.Cap.LockedGhost")).Filter(static held => held.On == Some(value: true)).Map(held => Wording.Write(culture, held.Fact)),
         ];
-        string capabilities = string.Join(" · ", facts);
         return new View.Flex(PhysicalAxis.Vertical, [
-            .. swatches.IsEmpty ? [] : Seq<View>(new View.Flex(PhysicalAxis.Horizontal, swatches.Map(static color =>
-                ColorPicker.Patch(color) with { BoxSizing = new BoxSizing(Sizing.Fill, PanelInterface.Fixed(12f)) })) {
+            new View.Flex(PhysicalAxis.Horizontal, Seq(Some(active.Palette.Paper), active.Palette.Horizon, active.Palette.Surface, Some(active.Palette.Ink), active.Palette.Accent).Somes()
+                .Map<View>(static color => ColorPicker.Patch(color) with { BoxSizing = new BoxSizing(Sizing.Fill, PanelInterface.Fixed(12f)) })) {
                 Gap = Gap.Inner,
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
-            }),
+            },
             new View.Flex(PhysicalAxis.Horizontal,
-                new TextField(nameProperty.In(form.State)) {
+                new TextField(name.In(form.State)) {
                     Submitted = Some<Func<string, IO<Unit>>>(text => comparison.Save(workspace, active.Revise(edits => edits with { Name = text }))),
                 }.Stretched(PhysicalAxis.Horizontal),
                 menu) {
@@ -717,15 +306,16 @@ internal static class ViewportStyleEditor {
                 Gap = Gap.Inner,
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             },
-            new View.Text(summary) { Role = TypeRole.Note, MaxLines = 1 },
-            new View.Text(capabilities) { Role = TypeRole.Note, MaxLines = 2 },
-            new View.Text(Wording.Write(culture, "Style.Distinction")) { Role = TypeRole.Note },
+            Note(active.HasEdits
+                ? Wording.Write(culture, "Style.BasisChanged", ("basis", active.Source.Name), ("count", active.EditCount))
+                : Wording.Write(culture, "Style.Basis", ("basis", active.Source.Name))) with { MaxLines = 1 },
+            Note(string.Join(" · ", facts)) with { MaxLines = 2 },
+            Note(Wording.Write(culture, "Style.Distinction")),
         ]) {
             Gap = Gap.Inner,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
         };
-    }
 
-    private static Option<string> Label<T>(CultureInfo culture, Seq<(T Value, string Label)> options, T selected) where T : notnull
-        => options.Find(option => Equals(option.Value, selected)).Map(option => Wording.Write(culture, option.Label));
+        Option<string> Worded<T>(Option<T> value) where T : notnull => value.Bind(held => new Domain<T>.Any().Worded(format, held));
+    }
 }

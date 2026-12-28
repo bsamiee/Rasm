@@ -1,9 +1,10 @@
 using System.ComponentModel.DataAnnotations;
+using System.Numerics;
 using System.Text.Json.Serialization;
 using Darkroom.Looks;
 using NodaTime;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -15,6 +16,7 @@ using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rhino;
 using Rhino.Render;
+using UnitsNet.Units;
 
 namespace Darkroom.Queue.Planning;
 
@@ -43,9 +45,7 @@ internal sealed record AnimationSeries(AnimationSequence Sequence, [property: Ra
             : this;
 }
 
-internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) : IDomains<QueuedRender> {
-    public static Seq<DomainRule<QueuedRender>> Domains { get; } = [DomainRule.Of(static (QueuedRender entry) => entry.Overscan, static _ => Scale.Percent)];
-
+internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) {
     public Option<string> Name { get; init; }
     public Option<Guid> Look { get; init; }
     public bool Active { get; init; } = true;
@@ -53,13 +53,14 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) : 
     [JsonIgnore]
     public Option<PrintResolution> Print => Size is RenderSize.Fixed { Print: var print } ? print : None;
     public RenderRegion Region { get; init; } = new RenderRegion.Full();
-    public double Overscan { get; init; }
+    [Unit(RatioUnit.DecimalFraction)] public double Overscan { get; init; }
     public Option<Clay> Clay { get; init; }
     public Option<RenderQuality> Quality { get; init; }
     public Option<Guid> Environment { get; init; }
     public Option<LocalDateTime> Sun { get; init; }
     public Option<AnimationSeries> Series { get; init; }
     public Option<CameraFraming> Framing { get; init; }
+    public Option<UnitRect> Subject { get; init; }
     public Option<Guid> SourceId { get; init; }
 
     internal QueuedRender RenderIdentity() => this with { Series = Series.Map(static series => series with { Sequence = series.Sequence.Canonical() }) };
@@ -91,7 +92,15 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) : 
            select sized;
 
     internal Fin<CameraView> OutputCamera(CameraView camera)
-        => Size is RenderSize.Fixed fixedSize ? camera.Sized(fixedSize.Pixels) : camera;
+        => Size is RenderSize.Fixed fixedSize ? camera.Sized(fixedSize.Pixels, Subject) : camera;
+
+    internal IO<UnitRect> SourceArea(RhinoDoc doc, UnitRect area)
+        => from source in Opening.Match(Some: IO.pure, None: () => SourceCamera(doc))
+           from shown in Camera(doc, 0)
+           let share = new Vector2((float)(shown.Window.Width / source.Window.Width), (float)(shown.Window.Height / source.Window.Height))
+           select new UnitRect(Within(area.Low, share), Within(area.High, share));
+
+    private static UnitPoint Within(UnitPoint at, Vector2 share) => UnitPoint.Clamped(UnitPoint.Center.Vector + (at.Vector - UnitPoint.Center.Vector) * share);
 
     internal IO<CameraSequence> Motion(RhinoDoc doc, AnimationSeries series, CameraView opening)
         => from origin in IO.lift(series.Opening.Map(Framed).IfNone(() => opening))
@@ -123,10 +132,15 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) : 
 
     internal IO<RenderJob> JobFor(RhinoDoc doc)
         => from source in Source(doc)
-           from environment in Environment.Traverse(id => Contents.Resolve(doc, RenderContentKind.Environment, new ContentSource.Existing(id))).As()
+           from environment in Environment.Traverse(id => Contents.Find<RenderEnvironment>(doc, id)).As()
            let resolved = this with { SourceId = None, View = source }
-           from camera in Framing.IsSome ? resolved.Camera(doc).Map(Some) : IO.pure(Option<CameraView>.None)
-           select resolved.Job with { Camera = camera };
+           from camera in Framing.IsSome || Subject.IsSome ? resolved.Camera(doc).Bind(framed => IO.lift(resolved.OutputCamera(framed))).Map(Some) : IO.pure(Option<CameraView>.None)
+           from memory in IO.lift(static () => GC.GetGCMemoryInfo().TotalAvailableMemoryBytes)
+           select resolved.Job with {
+               Camera = camera,
+               Tiles = Conversions.Present((Region, source) is (RenderRegion.Full, not RenderView.Snapshot),
+                   RenderTiles.Within(memory / 4, new ChannelRequest.Listed(GradedFrame.CaptureChannels.Map(static channel => channel.Id)))),
+           };
 
     internal IO<RenderView> Source(RhinoDoc doc)
         => SourceId.Match(Some: id => View switch {

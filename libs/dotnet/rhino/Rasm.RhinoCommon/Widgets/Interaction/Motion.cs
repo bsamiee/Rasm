@@ -5,6 +5,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Widgets.Drawing;
+using Rasm.Skia.Motion;
 using Rasm.Skia.Styling;
 
 namespace Rasm.RhinoCommon.Widgets.Interaction;

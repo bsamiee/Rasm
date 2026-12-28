@@ -45,7 +45,7 @@ public static class Viewports {
         HostEvent.Of<PageViewSpaceChangeEventArgs>(static h => RhinoPageView.PageViewSpaceChange += h, static h => RhinoPageView.PageViewSpaceChange -= h)
             .Documented(static args => Conversions.Serial(args.PageView?.Document));
 
-    private static DocumentEvent<ViewEventArgs> Activated { get; } =
+    public static DocumentEvent<ViewEventArgs> Activated { get; } =
         HostEvent.Of<ViewEventArgs>(static h => RhinoView.SetActive += h, static h => RhinoView.SetActive -= h)
             .Documented(static args => Conversions.Serial(args.View.Document));
 
@@ -212,16 +212,12 @@ public static class Viewports {
         RhinoDoc doc,
         ViewportSet set,
         Func<ViewportRef, IO<T>> read,
-        Func<ViewportRef, T, IO<Unit>> write,
-        Option<Func<ViewportRef, IO<Unit>>> apply)
-        => from held in Scopes.Owned(
-               from rows in Resolve(doc, set)
-               from states in rows.MapM(row => read(row).OnMainThread.Map(state => (row.Target, State: state)))
-               select (Rows: rows, States: states))
-           let restore = held.Value.States.Map(item => With(doc, item.Target, row => write(row, item.State) >> row.Commit))
-           let saved = new DocumentHold(Commits.Drawn(doc, new Redraw.AllViews(Deferred: true), Calls.Each(restore).Map(unit)), held.Release)
-           from applied in apply.Traverse(edit => saved.OrRevert(Edited(held.Value.Rows, edit))).As()
-           select saved;
+        Func<ViewportRef, T, IO<Unit>> write)
+        => Scopes.Owned(Resolve(doc, set).Bind(rows => rows.MapM(row => read(row).OnMainThread.Map(state => (row.Target, State: state)))))
+            .Map(held => new DocumentHold(
+                Commits.Drawn(doc, new Redraw.AllViews(Deferred: true),
+                    Calls.Each(held.Value.Map(item => With(doc, item.Target, row => write(row, item.State) >> row.Commit))).Map(unit)),
+                held.Release));
 
     // --- [MODES]
 
@@ -294,7 +290,7 @@ public static class Viewports {
         => With(doc, target, row => IO.lift(() => {
             RhinoViewport viewport = row.Viewport;
             ObjectEnumeratorSettings settings = new() {
-                SpaceFilter = SpaceIn(Some(viewport)) == Space.Page ? ActiveSpace.PageSpace : ActiveSpace.ModelSpace,
+                SpaceFilter = SpaceIn(Some(viewport)).Key,
                 ViewportFilter = viewport, LockedObjects = true, ReferenceObjects = true, ObjectTypeFilter = types,
             };
             return Conversions.Rows(doc.Objects.GetObjectList(settings))

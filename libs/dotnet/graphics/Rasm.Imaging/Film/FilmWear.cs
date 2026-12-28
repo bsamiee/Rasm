@@ -3,9 +3,9 @@ using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using System.Numerics;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Imaging.Pixels;
 using UnitsNet;
+using UnitsNet.Units;
 using static UnitsNet.Length;
 
 namespace Rasm.Imaging.Film;
@@ -99,14 +99,9 @@ public sealed record FilmMarks(
     public static FilmMarks Tape { get; } = Splice with { Width = FromMillimeters(7), Opacity = 0.08f };
 }
 
-public sealed record FilmWear(Seq<FilmMarks> Marks) : IDomains<FilmWear> {
+public sealed record FilmWear(Seq<FilmMarks> Marks) {
     private const int Most = 12;
     private const double Crowded = 128d;
-
-    public static Seq<DomainRule<FilmWear>> Domains { get; } = [
-        DomainRule.Of(static (FilmWear state) => state.Amount, static _ => Scale.Percent.Within(0d, 10d) with { Usual = Some((0d, 2d)) }),
-        .. DomainRule.Each(static (FilmWear state) => state.Fading, static _ => Scale.Percent, static dye => dye.X, static dye => dye.Y, static dye => dye.Z),
-    ];
 
     public static FilmWear Default { get; } = new([FilmMarks.Dust, FilmMarks.Lint, FilmMarks.Scratches, FilmMarks.Abrasion]);
     public static FilmWear Vintage { get; } = Default with { Fading = new(0.28f, 0.06f, 0.14f), Unevenness = 0.02f };
@@ -117,8 +112,8 @@ public sealed record FilmWear(Seq<FilmMarks> Marks) : IDomains<FilmWear> {
         FilmMarks.Chips, FilmMarks.Mold, FilmMarks.Water,
     ]) { Fading = new(0.4f, 0.1f, 0.25f), Unevenness = 0.05f };
 
-    [Description("Marks against the ones stated")] public float Amount { get; init; } = 1f;
-    [Description("Share of the cyan, magenta and yellow dye lost with age")] public Vector3 Fading { get; init; }
+    [Description("Marks against the ones stated")][Unit(RatioUnit.DecimalFraction), Range(0d, 10d), Usual(0d, 2d)] public float Amount { get; init; } = 1f;
+    [Description("Share of the cyan, magenta and yellow dye lost with age")][Unit(RatioUnit.DecimalFraction)] public Vector3 Fading { get; init; }
     [Description("Deviation of density over the film from uneven development")][Range(0d, 1d)] public float Unevenness { get; init; }
     [Range(1e-4d, 1d)] public UnitsNet.Length UnevennessSize { get; init; } = FromMillimeters(9);
     [Description("Blur of matter above the film for each unit of height, the reciprocal of the f-number")][Range(0d, 1d)] public float Defocus { get; init; } = 0.3f;

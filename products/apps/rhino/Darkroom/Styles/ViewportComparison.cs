@@ -47,6 +47,8 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
     internal Option<Guid> Editing { get; init; }
     internal Option<(Key Id, long Started)> Filling { get; init; }
     internal Seq<StyleVariation> SavedStyles { get; init; }
+    internal Option<ViewportStyle> CurrentLook { get; private init; }
+    internal Seq<DisplayModeInfo> Registered { get; private init; }
 
     // --- [READINGS]
 
@@ -101,21 +103,29 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
 
     internal IO<Unit> Edit(Workspace workspace, ViewportStyleChoice choice)
         => (from opened in Session.IsSome ? IO.pure(Session) : IO.lift(static () => Some(Guid.CreateVersion7()))
-            from draft in Variations(workspace).Find(variation => Choice(variation).Id == choice.Id || variation.Id == choice.Id).Match(
+            from found in Variations(workspace).Find(variation => Choice(variation).Id == choice.Id || variation.Id == choice.Id).Match(
                 Some: IO.pure,
                 None: () => choice.Style.Match(Some: IO.pure, None: () => VisualStyle.Registered(choice.Id, choice.Name))
                     .Map(style => new StyleVariation(Guid.CreateVersion7(), style, new StyleEdits(choice.Name))))
+            from draft in found.Opened
+            from look in LookOf(Current.Id)
             from edited in Workspace.Write(workspace.Document, view => view with {
-                ViewportComparison = Some(this with { Session = opened, Editing = Some(draft.Id), Filling = None }),
-                StyleVariations = view.StyleVariations.Exists(held => held.Id == draft.Id) ? view.StyleVariations : draft.Cons(view.StyleVariations),
+                ViewportComparison = Some(this with { Session = opened, Editing = Some(draft.Id), Filling = None, CurrentLook = look }),
+                StyleVariations = view.StyleVariations.Exists(held => held.Id == draft.Id)
+                    ? view.StyleVariations.Map(held => held.Id == draft.Id ? draft : held).Strict() : draft.Cons(view.StyleVariations),
                 ShowViewport = true,
             })
             select edited).OnMainThread;
 
+    private static IO<Option<ViewportStyle>> LookOf(Guid mode)
+        => DisplayModes.Style(mode).Map(Some) | @catch(static error => error.IsExpected && !error.IsCancellation, static _ => IO.pure(Option<ViewportStyle>.None));
+
     internal IO<Unit> Duplicate(Workspace workspace, StyleVariation active) {
         StyleVariation clean = active.Named();
-        StyleVariation copy = new(Guid.CreateVersion7(), clean.Source,
-            clean.Edits with { Name = Wording.Write(LocalText.Culture, "Style.Copy", ("name", clean.Edits.Name)) });
+        StyleVariation copy = clean with {
+            Id = Guid.CreateVersion7(),
+            Edits = clean.Edits with { Name = Wording.Write(LocalText.Culture, "Style.Copy", ("name", clean.Edits.Name)) },
+        };
         return Workspace.Write(workspace.Document, view => view.ViewportComparison.Filter(Owns)
             .Map(held => view with {
                 ViewportComparison = Some(held with { Editing = Some(copy.Id), Filling = None }),
@@ -178,28 +188,24 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
             from id in DisplayModes.Import(file)
             from name in DisplayModes.With(id, static mode => IO.pure(mode.LocalName))
             from style in VisualStyle.Registered(id, name)
-            from opened in Edit(workspace, new ViewportStyleChoice(id, name, Some(style)))
+            let renewed = this with { SavedStyles = SavedStyles.Map(held => held.Renewed(style)).Strict() }
+            let view = workspace.View with { StyleVariations = workspace.View.StyleVariations.Map(held => held.Renewed(style)).Strict() }
+            from written in Workspace.Write(workspace.Document, held => held with { StyleVariations = held.StyleVariations.Map(draft => draft.Renewed(style)).Strict() })
+            let choice = renewed.Variations(workspace with { View = view }).Find(held => held.Source == style).Map(renewed.Choice)
+            from opened in renewed.Edit(workspace with { View = view }, choice.IfNone(new ViewportStyleChoice(id, name, Some(style))))
             select opened).OnMainThread;
 
-    private static IO<FilePath> StyleFile(RhinoDoc doc, FileChoice choice, Option<string> suggested = default) {
-        const string Suffix = ".ini";
-        string prompt = Wording.Write(LocalText.Culture, choice == FileChoice.Open ? "Style.Import" : "Style.Export");
-        return Prompt.Of(prompt, new ValueRequest<string>(new Domain<string>.File(new FileRules(choice) {
-            Kinds = [(Wording.Write(LocalText.Culture, "Views.ViewportStyle"), [Suffix])],
-        })) {
-            Default = suggested.Map(static name => name + Suffix),
-        }).Ask(doc)
-            .Bind(entered => IO.lift(FilePath.From(choice == FileChoice.Save && !Path.HasExtension(entered.Value)
-                ? entered.Value + Suffix
-                : entered.Value)));
-    }
+    private static IO<FilePath> StyleFile(RhinoDoc doc, FileChoice choice, Option<string> suggested = default)
+        => Prompt.Of(Wording.Write(LocalText.Culture, choice == FileChoice.Open ? "Style.Import" : "Style.Export"), new FileRequest(new FileRules(choice) {
+            Kinds = [(Wording.Write(LocalText.Culture, "Views.ViewportStyle"), [".ini"])],
+        }) { Default = suggested.Map(static name => $"{name}.ini") }).Ask(doc);
 
     // --- [LIFECYCLE]
 
     internal static IO<Unit> Open(Workspace workspace)
         => (from opened in IO.lift(Guid.CreateVersion7)
             from comparison in Read(workspace.Document, Some(opened))
-            from shown in Workspace.Write(workspace.Document, view => (workspace with { View = view }).ShutWall().Tooled(None).View with {
+            from shown in Workspace.Write(workspace.Document, view => (workspace with { View = view }).CloseSheet().Tooled(None).View with {
                 ViewportComparison = Some(comparison),
             })
             select shown).OnMainThread;
@@ -209,7 +215,10 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
             from active in CurrentOf(doc, new ViewportTarget.Active())
             from catalog in Listed(owner, session.IsSome)
             from variations in StyleVariation.Read(owner)
-            let comparison = new ViewportComparison(owner, active.Target, active.ViewportId, active.Mode, catalog) { Session = session, SavedStyles = variations }
+            from registered in DisplayModes.Ensured(owner)
+            let comparison = new ViewportComparison(owner, active.Target, active.ViewportId, active.Mode, catalog) {
+                Session = session, SavedStyles = variations, Registered = registered,
+            }
             select comparison with { Current = comparison.Known(active.Mode) }).OnMainThread;
 
     internal static IO<(ViewportTarget.Id Target, Guid ViewportId, ViewportStyleChoice Mode)> CurrentOf(RhinoDoc doc, ViewportTarget target)
@@ -259,8 +268,10 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
             from current in CurrentOf(doc, Target)
             let ids = events.Filter(static change => change.Viewport.IsNone).Map(static change => change.Mode).Distinct().Strict()
             from catalog in ids.IsEmpty && current.Mode.Id == Current.Id ? IO.pure(Styles) : Listed(Owner, Session.IsSome)
+            from registered in ids.IsEmpty ? IO.pure(Registered) : DisplayModes.Ensured(Owner)
+            from look in Editing.IsSome ? LookOf(current.Mode.Id) : IO.pure(CurrentLook)
             from updated in Workspace.Write(doc, view => view.ViewportComparison.Filter(Owns)
-                .Map(held => held.Refreshed(current.Mode, catalog, ids)).Filter(next => view.ViewportComparison != Some(next))
+                .Map(held => held.Refreshed(current.Mode, catalog, ids) with { Registered = registered, CurrentLook = look }).Filter(next => view.ViewportComparison != Some(next))
                 .Map(next => view with { ViewportComparison = Some(next) }).IfNone(view))
             select unit).As().OnMainThread | @catch(static error => error.Only(RhinoReason.Missing), _ => Cancel(doc));
 

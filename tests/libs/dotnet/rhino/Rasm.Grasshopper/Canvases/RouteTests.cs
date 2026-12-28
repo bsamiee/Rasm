@@ -10,7 +10,6 @@ namespace Rasm.Grasshopper.Tests.Canvases;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-[Collection(typeof(Grasshopper2PlugIn))]
 public sealed class RouteTests {
     public static TheoryData<float, float, double> ForwardRuns
         => new() {

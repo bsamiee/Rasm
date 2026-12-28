@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -37,5 +38,6 @@ public sealed record Smoothing(double Factor) {
            from frame in Fault.Unless(system is not SmoothingCoordinateSystem.CPlane || Plane.IsValid, RhinoReason.Invalid, Plane)
            select unit;
 
-    private Step<T> Smoothed<T>(Func<T, T?> smooth) where T : GeometryBase => Step.Then<T>(copy => IO.lift(Validated).Bind(_ => Calls.Of(() => smooth(copy))));
+    private Step<T> Smoothed<T>(Func<T, T?> smooth, [CallerArgumentExpression(nameof(smooth))] string expression = "") where T : GeometryBase
+        => Step.Then<T>(copy => IO.lift(Validated).Bind(_ => Calls.Of(() => smooth(copy), expression)), expression);
 }

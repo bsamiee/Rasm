@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
@@ -84,6 +85,9 @@ public static class MaterialTexels {
         public MaterialChannel Channel => s_channels[property];
 
         public Seq<material_property> Sources => property.Channel is { Derived: true } derived ? derived.Sources : [property];
+
+        [Description("Rows of the surface record it is read from, one bit each, as a bake takes them")]
+        public ulong Rows => property.Sources.Bind(static source => toSeq(source.Lanes)).Fold(0ul, static (rows, lane) => rows | (1ul << (lane / Vector128<float>.Count)));
 
         internal IEnumerable<int> Lanes => Enumerable.Range((int)property, property.Channel.Lanes);
     }

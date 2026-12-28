@@ -1,5 +1,5 @@
 using Rasm.Editing.Values;
-using Rasm.Skia.Plotting;
+using Rasm.Skia.Figures;
 using Rasm.Traversals;
 using SkiaSharp;
 using SuperLinq;
@@ -19,7 +19,7 @@ internal static class FlexLines {
             (true, false, false) => Lines(available.Layout, stack)
                 .Map(line => Across(available, line.Members, stack.Baseline, available.Along.Of(stack.Align), (line.Start, line.Extent))),
         }).Map(static (line, index) => line.Map(child => (Child: child, Line: index))).Flatten().Strict();
-        return available.Layout.Shown(Gutter.Shared(available, placed.Map(static item => item.Child), stack.Axis.Cross, index => placed[index].Line));
+        return available.Layout.Shown(PlotMargins.Shared(available, placed.Map(static item => item.Child), stack.Axis.Cross, index => placed[index].Line));
     }
 
     internal static float Extent(LayoutNode layout, View.Flex stack, PhysicalAxis along, float offer, bool minimum, Func<LayoutNode, float> reach)
@@ -105,7 +105,7 @@ internal static class FlexLines {
                 held => Children(held.Layout, held.Offset)))
             .Choose(held => from text in held.Layout.TextNode
                             from line in text.Typeset.Lines.At(baseline.Line.GetOffset(text.Typeset.Lines.Count))
-                            select held.Offset + (arranged ? text.Origin.Y : NaturalOrigin(text)) + line.Baseline - text.Typeset.Paragraph.CapHeight * (float)baseline.Rise);
+                            select held.Offset + (arranged ? text.Origin.Y : NaturalOrigin(text)) + line.Baseline - text.Typeset.CapHeight * (float)baseline.Rise);
         return baseline.Line.IsFromEnd ? lines.Last : lines.Head;
 
         Seq<(LayoutNode Layout, float Offset)> Children(LayoutNode node, float offset)

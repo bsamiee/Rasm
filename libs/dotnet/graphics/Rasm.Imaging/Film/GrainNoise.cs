@@ -9,14 +9,14 @@ namespace Rasm.Imaging.Film;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class GrainNoise {
-    public static Fin<Picture> NormalScores(Picture scan, PixelExtent extent, double footprint)
+internal static class GrainNoise {
+    internal static Fin<Picture> NormalScores(Picture scan, PixelExtent extent, double footprint)
         => PixelExtent.Validated(int.CreateSaturating(double.Ceiling(footprint)), int.CreateSaturating(double.Ceiling(extent.Height * footprint / extent.Width)))
             .Map(Picture (scaled) => new Picture.Filtered(
                 scaled == extent ? scan : new Picture.Filtered(scan, new ImageFilter.Scale(scaled, footprint < extent.Width ? Sampling.Lanczos : Sampling.Linear)),
                 new ImageFilter.NormalScores()));
 
-    public static Fin<Picture> Photon(Picture input, float shot, float read, float chroma, double exposure,
+    internal static Fin<Picture> Photon(Picture input, float shot, float read, float chroma, double exposure,
         Gamut working, HashSeed seed, float size, float row, PointScatter hot, Option<HotPixelResponse> response = default,
         Option<(PixelExtent Extent, Point Origin)> window = default)
         => from mix in Fault.Unless(chroma is >= 0f and <= 1f, ImagingReason.Range, chroma).Map(_ => new Vector4(new Vector3(float.Sqrt(chroma)), float.Sqrt(1f - chroma)))

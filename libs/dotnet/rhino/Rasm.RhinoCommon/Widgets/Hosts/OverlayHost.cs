@@ -61,20 +61,20 @@ internal sealed class OverlayHost<TState> where TState : notnull {
 
     private OverlayHost(WidgetSource<TState>.State source, RhinoDoc document,
         IO<(Widget Widget, WidgetState<TState> State)> defined, Atom<Seq<CameraPicture>> pictures, Atom<HashMap<CameraPicture.ReadinessKey, CameraPicture.Availability>> readiness,
-        Widget first, WidgetState<TState> state, Func<ThemeKey, Fin<Unicolour>> palette, Paintings paintings, EditSamples edits,
+        Widget first, WidgetState<TState> state, HashMap<ThemeKey, Unicolour> palette, Paintings paintings, EditSamples edits,
         Action<Widget, WidgetState<TState>> adopted) {
         (_source, _document, _defined, _pictures, _readiness, _paintings, _edits) = (source, document, defined, pictures, readiness, paintings, edits);
         _adopted = adopted;
         _focus = new WidgetFocus(source.Focus);
         _control = new(() => new PartControl(this) { BoundToActiveView = ActiveView, DisplayOrder = 1 });
         Scope = edits.Scoped(ScalarScope.Resting((part, state) => Stated(None, part, state), () => _modifiers.Value, 1d) with {
-            Control = (pane, control, at) => source.Controls.Value.Find((pane, control)).Map(box =>
+            Control = (pane, control, at) => source.Controls.Find((pane, control)).Map(box =>
                 new Point3d(box.Left + box.Width * (float)at.X, box.Top + box.Height * (float)at.Y, 0d)).IfNone(Point3d.Unset),
         });
         _current = Atom(Frame(first, state, palette, new object()));
     }
 
-    private ViewportFrame Frame(Widget widget, WidgetState<TState> state, Func<ThemeKey, Fin<Unicolour>> palette, object request)
+    private ViewportFrame Frame(Widget widget, WidgetState<TState> state, HashMap<ThemeKey, Unicolour> palette, object request)
         => new(_document, widget, state.Presence, palette, Scope, _source.Pointer,
             (viewport, part, style) => Stated(Some(viewport), part, style), state.Theme, state.Fonts, Presented, request);
 
@@ -117,15 +117,15 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         EditSamples edits, Action<Widget, WidgetState<TState>> adopted)
         => Scopes.Serialized<(OverlayHost<TState> Host, ShownWidget Shown, IO<Unit> Refreshed)>(serialize =>
            from scope in IO.env
-           from palette in Paletted
+           from palette in RhinoTheme.HostPalette
            let paintings = new Paintings()
-           from painted in paintings.Mounted(first.Widget, first.State.Theme, source.Session.Value, readiness.Value)
+           from painted in paintings.Mounted(first.Widget, first.State.Theme, source.Session, readiness.Value)
            let host = new OverlayHost<TState>(source, document, defined, pictures, readiness, painted.Widget, first.State, palette, paintings, edits, adopted)
            let refreshWith = fun((Func<object> request) =>
                serialize((host.Refreshed(request) >> unless(host._pressed.ValueIO.Map(static held => held.IsSome), retire).As()).Scoped(Some(scope))))
            from watched in HeldKeys.Changed.Within(host.Modified)
            from keys in HeldKeys.Read
-           from modified in host._modifiers.Exchange(_ => HeldKeys.Modifiers(keys))
+           from modified in host._modifiers.Exchange(_ => keys.Modifiers)
            from published in host.Pictures(host._current.Value, painted.Pictures)
            from bound in source.Host is WidgetHost.Overlay overlay ? host.Bind(overlay) : unitIO
            from accepted in IO.lift(() => adopted(first.Widget, first.State))
@@ -176,10 +176,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                IO.lift(_focus.Release).Map(static _ => true)).ExistsM(identity).Map(unit).OnMainThread)
            from pointed in Register(_control.Value)
            from grips in Regripped
-           from drawn in new ViewConduit {
-               PostDrawObjects = [new(args => Draw(args, DrawFrameStages.PostDrawObjects))],
-               DrawOverlay = [new(args => Draw(args, DrawFrameStages.DrawOverlay))],
-           }.Enable(new Redraw.AllViews(Deferred: true))
+           from drawn in overlay.Document.Match(Some: Drawn, None: () => DocumentEvents.Each(Drawn))
            select unit;
 
     private IO<Unit> Scoped(WidgetHost.Overlay overlay)
@@ -204,7 +201,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             >> Cancelled(contact => !Accepted(contact)).Map(unit);
 
     private IO<Unit> Modified(HeldKey keys) {
-        KeyModifiers next = HeldKeys.Modifiers(keys);
+        KeyModifiers next = keys.Modifiers;
         return _modifiers.Exchange(_ => next).Bind(previous => when(next != previous, Repainted).As());
     }
 
@@ -217,9 +214,6 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     private static IO<Unit> Redrawn(Seq<uint> views)
         => IO.lift(() => views.Distinct().Choose(serial => Optional(RhinoView.FromRuntimeSerialNumber(serial)))
             .Iter(static view => view.Redraw())).OnMainThread;
-
-    private static IO<Func<ThemeKey, Fin<Unicolour>>> Paletted
-        => RhinoTheme.HostPalette.Map(static palette => (Func<ThemeKey, Fin<Unicolour>>)(key => palette.Find(key).ToFin(Fault.Of(RhinoReason.Missing, key))));
 
     private bool ActiveView => _source.Host is WidgetHost.Overlay { In: ViewportTarget.Active };
 
@@ -243,8 +237,8 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     private IO<Unit> Refreshed(Func<object> request)
         => (from token in IO.lift(request)
             from defined in _defined
-            from painted in _paintings.Mounted(defined.Widget, defined.State.Theme, _source.Session.Value, _readiness.Value)
-            from palette in Paletted
+            from painted in _paintings.Mounted(defined.Widget, defined.State.Theme, _source.Session, _readiness.Value)
+            from palette in RhinoTheme.HostPalette
             let frame = Frame(painted.Widget, defined.State, palette, token)
             from installed in _current.SwapIO(_ => frame)
             from accepted in IO.lift(() => _adopted(defined.Widget, defined.State))
@@ -296,7 +290,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     }
 
     private IO<Unit> Begun(WidgetPart part, MouseState mouse)
-        => IO.lift(() => AtMouse(mouse, (site, viewport, client) => {
+        => IO.lift(() => mouse.At((site, viewport, client) => {
             ScalarScope scope = _current.Value.Captured(viewport, client, mouse.DpiScale, part);
             return Some(new Contact(site, part, part.Anchor(scope), None, client, mouse.DpiScale, scope, None));
         }).Filter(contact => _pressed.Value.IsNone && Accepted(contact))).Bind(contact => contact.Traverse(at =>
@@ -305,7 +299,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
 
     private IO<Unit> Moved(WidgetPart part, Func<Point3d> resolve, EditPhase phase, MouseState mouse)
         => IO.lift(() => _pressed.Value.Filter(held => !held.Modal && DisplayIdentity.Same(held.Contact.Part, part))).Bind(held =>
-            held.Traverse(capture => AtMouse(mouse, (site, _, _) => Conversions.Present(capture.Contact.Site == site, unit)).IsSome
+            held.Traverse(capture => mouse.At((site, _, _) => Conversions.Present(capture.Contact.Site == site, unit)).IsSome
                 ? IO.lift(resolve).Bind(to => phase == EditPhase.Commit ? Commit(capture, () => Written(capture, to, phase))
                     : Written(capture, to, phase).Ensuring(outcome => outcome.IsFail ? Finish(capture, cancel: true) : unitIO))
                 : phase == EditPhase.Commit ? Finish(capture, cancel: true) : unitIO).As().Map(unit)).OnMainThread;
@@ -388,7 +382,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         (Option<Contact> prior, Option<Contact> hovered) = atomic(() =>
             (_hovered.Value, _hovered.Swap(_ => pointed.Filter(hit => _pressed.Value.ForAll(held => held.Contact.Same(hit))))));
         _ = Publish(_source.HoverView, static hit => hit.Part.HoverKey.Map(_ => hit.Site.Id));
-        return Publish(_source.ObservedHover, static hit => hit.Part.HoverKey);
+        return Publish(_source.Hovered, static hit => hit.Part.HoverKey);
 
         Unit Publish<T>(Atom<Option<T>> observed, Func<Contact, Option<T>> read) {
             (Option<T> last, Option<T> next) = (prior.Bind(read), hovered.Bind(read));
@@ -412,7 +406,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                 PartInput.Press { Run: var edit } => Commit(capture, () => edit.Invoke([], at, Some(contact.Site.Id))),
                 PartInput.Choose { Of: var bound, Value: var value } => Commit(capture, () => _source.Together(IO.lift(BoundComponents.For(bound)
                     .Bind(codec => codec.Written([value], EditPhase.Commit))).Bind(static write => write))),
-                PartInput.Hold => part.Held(doc, contact.Scope, PickMoment.Release, _source.Together, _source.Theme.Value,
+                PartInput.Hold => part.Held(doc, contact.Scope, PickMoment.Release, _source.Together, _source.Theme,
                         feedback: _edits.Feedback(capture), contact: Some((contact.Site.Id, contact.Client, contact.Dpi, contact.Surface)),
                         anchor: Some(contact.Anchor)).Bind(held => held.Match(
                             Some: request => Prompt.Of(prompt, request.Request, pick => Commit(capture, () => request.Commit(pick))).Ask(doc),
@@ -420,7 +414,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                 PartInput.Enclose { Members: var members } => Prompt.Of(prompt, new WindowRequest(WindowShape.Rectangle), IO<Unit> (WindowPick pick) =>
                     Commit(capture, () => pick.At.Match(
                         Left: static IO<Unit> (System.Drawing.Point _) => unitIO,
-                        Right: IO<Unit> (Rectangle area) => pick.View.Filter(view => view.Parent == Some(contact.Site.View))
+                        Right: IO<Unit> (Rectangle area) => pick.View.Filter(view => view.ParentView == Some(contact.Site.View))
                         .Map(_ => Viewports.With(doc, new ViewportTarget.Id(contact.Site.Id), held => _source.Together(members
                             .Map(member => (Member: member, Client: held.Viewport.WorldToClient(member.At.Value(contact.Scope))))
                             .Filter(row => area.Contains(System.Drawing.Point.Round(new PointF((float)row.Client.X, (float)row.Client.Y))))
@@ -433,34 +427,6 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             && (part.Input is PartInput.Hold or PartInput.Enclose or PartInput.Carry))
             .Bind(held => Perform(held).Ensuring(outcome => Finish(held, cancel: outcome.IsFail)));
     }
-
-    private static Option<T> AtMouse<T>(MouseState mouse, Func<ViewportIdentity, RhinoViewport, Point2d, Option<T>> run)
-        => Optional(mouse.View).Bind(view => {
-            PointF device = mouse.DeviceLocation;
-            Point2d at = new(device.X, device.Y);
-            return view is RhinoPageView page ? InPage(page)
-                : ViewportIdentity.Of(view, view.MainViewport.Id).Bind(site => run(site, view.MainViewport, at));
-
-            Option<T> InPage(RhinoPageView layout) {
-                Line ray = mouse.FrustumLine;
-                Seq<(ViewportRef Row, Point2d Client)> Matching(ViewportRef row)
-                    => (from screen in Viewports.Screen(row.Viewport)
-                        from reported in Viewports.Sight(ray, row.Viewport.CameraZ)
-                        select Seq(at, Viewports.ToLocal(screen.Port, at)).Distinct()
-                            .Filter(client => Viewports.Sight(row.Viewport, Viewports.ToParent(screen.Port, client))
-                                .Exists(candidate => candidate.EpsilonEquals(reported, double.Max(1d, candidate.Length) * RhinoMath.SqrtEpsilon))
-                                && ViewportFrame.Contains(row.Viewport, screen, client))
-                            .Map(client => (row, client)).Strict()).IfNone([]);
-
-                Seq<ViewportRef> rows = Viewports.Members(Seq(layout), details: true);
-                try {
-                    return rows.Bind(Matching).Take(2).Strict() is [var match]
-                        ? match.Row.Identity.Bind(site => run(site, match.Row.Viewport, match.Client)) : None;
-                } finally {
-                    _ = rows.Iter(static row => row.Dispose());
-                }
-            }
-        });
 
     // --- [DRAWING]
 
@@ -477,9 +443,14 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         }).Strict())).Map(unit);
     }
 
-    private void Draw(DrawEventArgs args, DrawFrameStages stage)
-        => ignore(args.Display is { } pipeline && Shows(pipeline, args.RhinoDoc)
-            ? _current.Value.Paint(pipeline, Some(stage)) : unit);
+    private IO<Unit> Drawn(RhinoDoc doc) {
+        Figure Layer(FigureStage stage, DrawFrameStages layer)
+            => new Figure.Custom(static () => BoundingBox.Empty, pipeline => Shows(pipeline, doc) ? _current.Value.Paint(pipeline, Some(layer)) : unit) { Stage = stage };
+
+        return new ViewConduit(doc) {
+            Figures = Atom(Seq(Layer(FigureStage.AfterObjects, DrawFrameStages.PostDrawObjects), Layer(FigureStage.Overlay, DrawFrameStages.DrawOverlay))),
+        }.Enable();
+    }
 
     private bool Shows(DisplayPipeline pipeline, RhinoDoc? document = null)
         => pipeline.Viewport is { ParentView: var view, Id: var id } && (ViewportIdentity.Of(view, id).Exists(Shows)
@@ -523,7 +494,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         };
 
         private Option<Contact> Target(MouseState mouse, bool observe = false, bool capture = false, MouseButton button = MouseButton.None)
-            => AtMouse(mouse, (site, viewport, client) => host.Hit(site, viewport, client, mouse.DpiScale, observe, capture, part => Takes(part, button)));
+            => mouse.At((site, viewport, client) => host.Hit(site, viewport, client, mouse.DpiScale, observe, capture, part => Takes(part, button)));
 
         private Option<(Contact Contact, Activation Activation)> Over(MouseState mouse, (Contact Contact, Activation Activation) press) {
             MouseButton button = press.Activation is Activation.Alternate ? MouseButton.Right : MouseButton.Left;
@@ -552,7 +523,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
 
         protected override void OnMouseLeave(MouseState mouse)
             => host._hovered.Value.Filter(hit => Optional(mouse.View).ForAll(left => left.RuntimeSerialNumber == hit.Site.View)
-                    || AtMouse(mouse, static (_, viewport, client) => Viewports.Screen(viewport).Filter(screen => ViewportFrame.Contains(viewport, screen, client))).IsSome)
+                    || mouse.At(static (_, viewport, client) => Viewports.Screen(viewport).Filter(screen => ViewportFrame.Contains(viewport, screen, client))).IsSome)
                 .Iter(_ => ignore(host.Hovered(None)));
 
         protected override void OnMouseDown(MouseState mouse) {
@@ -567,7 +538,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
 
         protected override void OnMouseMove(MouseState mouse)
             => _armed.Filter(ticket => mouse.Button.HasFlag(MouseButton.Left) && ticket is { Activation: Activation.Click, Contact.Part.Input: PartInput.Hold }
-                && AtMouse(mouse, (site, _, client) => Conversions.Present(ticket.Contact.Site == site
+                && mouse.At((site, _, client) => Conversions.Present(ticket.Contact.Site == site
                     && ticket.Contact.Client.DistanceTo(client) > ModelAidSettings.MousePickboxRadius * ticket.Contact.Dpi, unit)).IsSome).Iter(ticket => {
                         _armed = None;
                         _ = Submit(mouse, (ticket.Contact, Activation.Gesture));

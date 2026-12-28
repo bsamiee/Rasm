@@ -2,13 +2,20 @@ using System.Globalization;
 using System.Numerics;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
-using GraphShape;
 using GraphShape.Algorithms.Layout;
+using Microsoft.Msagl.Core;
+using Microsoft.Msagl.Core.Geometry;
+using Microsoft.Msagl.Core.Geometry.Curves;
+using Microsoft.Msagl.Core.Layout;
+using Microsoft.Msagl.Core.Routing;
+using Microsoft.Msagl.Layout.Layered;
+using Microsoft.Msagl.Layout.MDS;
 using QuikGraph;
 using QuikGraph.Algorithms;
 using Rasm.Editing;
+using Rasm.Editing.Values;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Plotting;
 using Rasm.Traversals;
 using SkiaSharp;
 
@@ -25,13 +32,6 @@ public sealed partial class GraphLayoutKind {
     public static readonly GraphLayoutKind Compound = new();
 }
 
-[SmartEnum]
-public sealed partial class AlignEdge {
-    public static readonly AlignEdge Leading = new();
-    public static readonly AlignEdge Center = new();
-    public static readonly AlignEdge Trailing = new();
-}
-
 public sealed record GraphLayoutOptions {
     public static GraphLayoutOptions Default { get; } = new();
 
@@ -45,8 +45,6 @@ public sealed record GraphLayoutOptions {
     public Option<Interpolation> Curve { get; init; }
     public Option<float> Clearance { get; init; }
     public Option<float> HitWidth { get; init; }
-    public HashMap<Key, int> Ranks { get; init; }
-    public HashMap<Key, Vector2> Pinned { get; init; }
 
     public LayoutDirection EffectiveDirection(PhysicalAxis flow)
         => Direction.IfNone(() => flow.Map(horizontal: LayoutDirection.LeftToRight, vertical: LayoutDirection.TopToBottom));
@@ -68,14 +66,12 @@ public sealed record PlacedFrame(NodeFrame Frame, SKRect Box, bool Collapsed, Se
     public Seq<PortAnchor> Ports { get; init; } = [];
 }
 
-public closed record GraphLayoutState {
-    public sealed record Idle : GraphLayoutState;
+public closed record GraphLayoutState(SolvedGraphLayout Layout) {
+    public sealed record Ready(SolvedGraphLayout Layout) : GraphLayoutState(Layout);
 
-    public sealed record Ready(SolvedGraphLayout Layout) : GraphLayoutState;
+    public sealed record Solving(SolvedGraphLayout Layout) : GraphLayoutState(Layout);
 
-    public sealed record Solving(SolvedGraphLayout Previous) : GraphLayoutState;
-
-    public sealed record Failed(SolvedGraphLayout Previous, Error Error) : GraphLayoutState;
+    public sealed record Failed(SolvedGraphLayout Layout, Error Error) : GraphLayoutState(Layout);
 }
 
 public sealed class SolvedGraphLayout {
@@ -92,7 +88,7 @@ public sealed class SolvedGraphLayout {
     internal SolvedGraphLayout(Graph snapshot, SolvedGeometry geometry) {
         Snapshot = snapshot;
         _geometry = geometry;
-        Ports = SolvedGeometry.Anchors(snapshot, geometry.PortPlacements);
+        Ports = toHashMap(SolvedGeometry.Anchored(snapshot, geometry.PortPlacements).Map(static anchor => (anchor.Socket, anchor)));
         OrderedNodes = snapshot.Nodes.Map(node => new PlacedGraphNode(
             node, geometry.NodeBoxes.Find(node.Key).IfNone(SKRect.Empty),
             node.Slots.Choose(slot => Ports.Find(new Socket(node.Key, slot.Port.Key))).Strict(),
@@ -106,12 +102,11 @@ public sealed class SolvedGraphLayout {
     }
 
     public HashMap<Key, Vector2> Positions => _geometry.Positions;
-
     public HashMap<Key, RoutedWire> Wires => _geometry.Wires;
     public SpatialIndex<Key> NodeIndex => _geometry.NodeIndex;
     public SpatialIndex<Socket> PortIndex => _geometry.PortIndex;
     public SpatialIndex<RoutedWire.Routed> WireIndex => _geometry.WireIndex;
-    public SpatialIndex<ObstacleBox> ObstacleIndex => _geometry.ObstacleIndex;
+    public SpatialIndex<ObstacleBox> ObstacleIndex => _geometry.Router.Obstacles;
     public Option<SKRect> Bounds => _geometry.Bounds;
     public Seq<(Key First, Key Second)> PinConflicts => _geometry.PinConflicts;
 
@@ -142,12 +137,32 @@ public sealed class SolvedGraphLayout {
         => Figure.Placeable(world) && radius is >= 0f and < float.PositiveInfinity && clip.ForAll(rect => rect.Contains(world))
             ? SKRect.Inflate(SKRect.Create(world, SKSize.Empty), radius, radius) : None;
 
-    public RoutedWire RoutePreview(
-        Key previewId, Socket from, Vector2 pointer, Option<Socket> snapTo, RouteMode mode, float clearance, float hitWidth,
-        Option<Interpolation> curve = default, CancellationToken cancellationToken = default)
-        => Ports.Find(from).Match(
-            Some: start => GraphRouter.RoutePreview(previewId, start, pointer, snapTo.Bind(Ports.Find), ObstacleIndex, mode, clearance, hitWidth, curve, cancellationToken),
-            None: () => new RoutedWire.NoRoute(previewId, from, snapTo.IfNone(from), GraphReason.Missing));
+    public RoutedWire Route(Wire wire, Option<Vector2> pointer = default, CancellationToken cancellationToken = default)
+        => _geometry.Router.Route([wire], pointer, cancellationToken)[wire.Identity];
+
+    // --- [ARRANGING]
+
+    public HashMap<Key, Vector2> Aligned(Seq<Key> nodes, PhysicalAxis axis, Fraction at) {
+        Seq<(Key Key, SKRect Box)> targets = Targets(nodes);
+        return GraphBounds.Enclosing(targets.Map(static target => target.Box)).Map(common => toHashMap(targets.Map(target => (target.Key,
+            axis.With(target.Box.Location, axis.Of(common.Location) + (float)at * (axis.Of(common.Size) - axis.Of(target.Box.Size))))))).IfNone([]);
+    }
+
+    public HashMap<Key, Vector2> Distributed(Seq<Key> nodes, PhysicalAxis axis) {
+        Seq<(Key Key, SKRect Box)> targets = toSeq(Targets(nodes).OrderBy(target => axis.Of(target.Box.Location))).Strict();
+        if (targets.Count <= 2)
+            return toHashMap(targets.Map(static target => (target.Key, (Vector2)target.Box.Location)));
+
+        float start = axis.Of(targets[0].Box.Location);
+        float gap = (axis.End(targets[^1].Box) - start - targets.Sum(target => axis.Of(target.Box.Size))) / (targets.Count - 1);
+        return toHashMap(targets.Zip(targets.Scan(start, (cursor, target) => cursor + axis.Of(target.Box.Size) + gap),
+            (target, at) => (target.Key, axis.With(target.Box.Location, at))));
+    }
+
+    public HashMap<Key, Vector2> Separated(Vector2 gap, HashSet<Key> held = default, CancellationToken cancellationToken = default)
+        => GraphBounds.Separate(OrderedNodes.Map(placed => (placed.Node.Key, placed.Box, held.Contains(placed.Node.Key), Option<PhysicalAxis>.None)), gap, cancellationToken);
+
+    private Seq<(Key Key, SKRect Box)> Targets(Seq<Key> nodes) => nodes.Choose(key => Nodes.Find(key).Map(placed => (key, placed.Box))).Strict();
 }
 
 internal sealed record SolvedGeometry(
@@ -155,23 +170,21 @@ internal sealed record SolvedGeometry(
     HashMap<Key, SKRect> NodeBoxes,
     HashMap<Key, Key> HiddenNodes,
     HashMap<Key, (SKRect Box, Seq<Key> Members, Seq<Socket> ExposedPorts)> FrameBoxes,
-    HashMap<Socket, PortPlacement> PortPlacements,
+    Seq<PortPlacement> PortPlacements,
     HashMap<Key, RoutedWire> Wires,
     SpatialIndex<Key> NodeIndex,
     SpatialIndex<Socket> PortIndex,
     SpatialIndex<RoutedWire.Routed> WireIndex,
-    SpatialIndex<ObstacleBox> ObstacleIndex,
+    WireRouter Router,
     ILookup<Key, RoutedWire.NoRoute> Unrouted,
     Option<SKRect> Bounds,
     Seq<(Key First, Key Second)> PinConflicts) {
-    internal static HashMap<Socket, PortAnchor> Anchors(Graph snapshot, HashMap<Socket, PortPlacement> placements)
-        => toHashMap(toSeq(placements.AsIterable()).Choose(pair => snapshot.FindSocket(pair.Key).Map(found => (
-            pair.Key, new PortAnchor(pair.Key, found.Port, found.Direction, pair.Value.Anchor, pair.Value.Tangent, pair.Value.Unit) {
-                CollapsedFrame = pair.Value.Frame,
-            }))));
+    internal static Seq<PortAnchor> Anchored(Graph graph, Seq<PortPlacement> placements)
+        => placements.Choose(placed => graph.FindSocket(placed.Socket).Map(found =>
+            new PortAnchor(placed.Socket, found.Port, found.Direction, placed.Anchor, placed.Tangent, placed.Unit) { CollapsedFrame = placed.Frame })).Strict();
 }
 
-internal sealed record PortPlacement(Vector2 Anchor, Vector2 Tangent, Vector2 Unit, Option<Key> Frame);
+internal sealed record PortPlacement(Socket Socket, Vector2 Anchor, Vector2 Tangent, Vector2 Unit, Option<Key> Frame);
 
 public sealed class LayoutRequest {
     internal sealed record GeometryKey(
@@ -181,49 +194,46 @@ public sealed class LayoutRequest {
         Vector2 Cell,
         PhysicalAxis Flow,
         Vector2 Orientation,
+        HashMap<Key, Vector2> Pins,
         GraphLayoutOptions Options);
 
     private static readonly ICache<GeometryKey, SolvedGeometry> s_cache =
         new ConcurrentLruBuilder<GeometryKey, SolvedGeometry>().WithCapacity(64).WithAtomicGetOrAdd().Build();
 
-    public Graph Snapshot { get; }
+    public Graph Graph { get; }
     internal GeometryKey Key { get; }
     private Vector2 Cell { get; }
     private PhysicalAxis Flow { get; }
     private Vector2 Orientation { get; }
     private GraphLayoutOptions Options { get; }
-    private Seq<(NodeFrame Frame, Seq<Key> Members)> Groups { get; }
+    private HashMap<Key, Vector2> Pins { get; }
     private HashMap<Key, Vector2> Sizes { get; }
 
     public LayoutRequest(
-        Graph snapshot, Vector2 cell, PlotPlane plane, PhysicalAxis flow,
+        Graph graph, Vector2 cell, PlotPlane plane, PhysicalAxis flow,
         Option<HashMap<Key, Vector2>> positions = default, Option<GraphLayoutOptions> options = default) {
-        GraphLayoutOptions stated = options.IfNone(GraphLayoutOptions.Default);
-        Snapshot = snapshot;
+        Graph = graph;
         Cell = GraphNode.SafeCell(cell);
         Flow = flow;
         Orientation = new Vector2(
             plane.Dimension(PhysicalAxis.Horizontal).Exists(static axis => axis.Domain.Span > 0f) ? 1f : -1f,
             plane.Dimension(PhysicalAxis.Vertical).Exists(static axis => axis.Domain.Span > 0f) ? -1f : 1f);
-        Options = stated with {
-            Pinned = stated.Pinned.Filter(Figure.Placeable).AddOrUpdateRange(positions.IfNone([]).Filter(Figure.Placeable).AsIterable()),
-        };
-        Groups = snapshot.Frames.Map(static frame => (frame, frame.Nodes)).Strict();
-        Sizes = snapshot.Nodes.Fold(HashMap<Key, Vector2>(), (map, node) => map.TryAdd(node.Key, node.Measure(Cell, flow)));
+        Options = options.IfNone(GraphLayoutOptions.Default);
+        Pins = positions.IfNone([]).Filter(Figure.Placeable);
+        Sizes = graph.Nodes.Fold(HashMap<Key, Vector2>(), (map, node) => map.TryAdd(node.Key, node.Measure(Cell, flow)));
         Key = new GeometryKey(
-            snapshot.Nodes.Map(node => (node.Key, Sizes.Find(node.Key).IfNone(Cell), node.Collapsed, node.Rank, node.Pinned,
+            graph.Nodes.Map(node => (node.Key, Sizes.Find(node.Key).IfNone(Cell), node.Collapsed, node.Rank, node.Pinned,
                 node.Slots.Map(static slot => (slot.Port.Key, slot.Output, slot.Port.Side)).Strict())).Strict(),
-            snapshot.Wires.Map(static wire => (wire.Identity, wire.From, wire.To, wire.Relays.Strict(), wire.Routing, wire.HitWidth, wire.Clearance)).Strict(),
-            Groups.Map(static group => (group.Frame.Key, group.Frame.Collapsed, group.Members,
-                group.Frame.Bounds.Map(static bounds => bounds.Standardized))).Strict(),
-            Cell, flow, Orientation, Options);
+            graph.Wires.Map(static wire => (wire.Identity, wire.From, wire.To, wire.Relays.Strict(), wire.Routing, wire.HitWidth, wire.Clearance)).Strict(),
+            graph.Frames.Map(static frame => (frame.Key, frame.Collapsed, frame.Nodes, frame.Bounds.Map(static bounds => bounds.Standardized))).Strict(),
+            Cell, flow, Orientation, Pins, Options);
     }
 
-    public Option<SolvedGraphLayout> Cached => Known.Map(geometry => new SolvedGraphLayout(Snapshot, geometry));
+    public Option<SolvedGraphLayout> Cached => Known.Map(geometry => new SolvedGraphLayout(Graph, geometry));
 
     internal Option<SolvedGeometry> Known => s_cache.TryGet(Key, out SolvedGeometry? hit) ? Optional(hit) : None;
 
-    public SolvedGraphLayout Solve(CancellationToken cancellationToken = default) => new(Snapshot, Geometry(cancellationToken));
+    public SolvedGraphLayout Solve(CancellationToken cancellationToken = default) => new(Graph, Geometry(cancellationToken));
 
     internal SolvedGeometry Geometry(CancellationToken token) {
         token.ThrowIfCancellationRequested();
@@ -242,63 +252,58 @@ public sealed class LayoutRequest {
         HashMap<Key, Vector2> positions = Positions(cancellationToken);
         HashMap<Key, SKRect> boxes = Sizes.Map((key, size) => SKRect.Create(positions.Find(key).IfNone(Vector2.Zero), new SKSize(size)));
 
-        Seq<(Key First, Key Second)> pinConflicts = GraphBounds.Overlaps(toHashMap(Snapshot.Nodes
-            .Filter(node => node.Pinned || Options.Pinned.ContainsKey(node.Key))
+        Seq<(Key First, Key Second)> pinConflicts = GraphBounds.Overlaps(toHashMap(Graph.Nodes
+            .Filter(node => node.Pinned || Pins.ContainsKey(node.Key))
             .Choose(node => boxes.Find(node.Key).Map(box => (node.Key, box)))));
 
-        Seq<(Key Key, SKRect Box, bool Collapsed, Seq<Key> Members)> frames = Groups.Choose(group => group.Frame.Framed(boxes, Cell.Y).Map(raw => {
+        Seq<(Key Key, SKRect Box, bool Collapsed, Seq<Key> Members)> frames = Graph.Frames.Choose(frame => frame.Framed(boxes, Cell.Y).Map(raw => {
             float width = float.Clamp(raw.Width, Cell.X, Cell.X * 1.5f);
-            SKRect box = group.Frame.Collapsed
+            SKRect box = frame.Collapsed
                 ? SKRect.Create(Orientation.X >= 0f ? raw.Left : raw.Right - width, Orientation.Y >= 0f ? raw.Top : raw.Bottom - Cell.Y, width, Cell.Y)
                 : raw;
-            return (group.Frame.Key, box, group.Frame.Collapsed, group.Members);
+            return (frame.Key, box, frame.Collapsed, frame.Nodes);
         })).Strict();
         HashMap<Key, Key> hidden = frames.Filter(static frame => frame.Collapsed)
             .Bind(static frame => frame.Members.Map(member => (Member: member, Frame: frame.Key)))
             .Fold(HashMap<Key, Key>(), static (map, pair) => map.TryAdd(pair.Member, pair.Frame));
-        Seq<(SKRect Bounds, Key Key)> visible = Snapshot.Nodes.Filter(node => !hidden.ContainsKey(node.Key))
+        Seq<(SKRect Bounds, Key Key)> visible = Graph.Nodes.Filter(node => !hidden.ContainsKey(node.Key))
             .Choose(node => boxes.Find(node.Key).Map(box => (box, node.Key))).Strict();
         bool Within(Wire wire, Key frame) => hidden.Find(wire.From.Node) == Some(frame) && hidden.Find(wire.To.Node) == Some(frame);
 
         ILookup<Key, (Socket Socket, Vector2 Normal, Option<int> Row)> exposed = (
-            from node in Snapshot.Nodes
+            from node in Graph.Nodes
             from frame in hidden.Find(node.Key).ToSeq()
             from slot in node.Slots
             let socket = new Socket(node.Key, slot.Port.Key)
-            let attached = Snapshot.ConnectedTo(socket)
+            let attached = Graph.ConnectedTo(socket)
             where attached.IsEmpty || attached.Exists(wire => !Within(wire, frame))
             select (Frame: frame, Port: (socket, Normal(slot.Port, slot.Output), Option<int>.None)))
             .ToLookup(static item => item.Frame, static item => item.Port);
 
-        Seq<(Key Key, SKRect Box, Seq<Key> Members, Seq<(Socket Socket, PortPlacement Placement)> Ports)> placedFrames = frames.Map(frame => (
+        Seq<(Key Key, SKRect Box, Seq<Key> Members, Seq<PortPlacement> Ports)> placedFrames = frames.Map(frame => (
             frame.Key, frame.Box, frame.Members, frame.Collapsed ? Perimeter(frame.Box, 1, Some(frame.Key), toSeq(exposed[frame.Key])) : [])).Strict();
-        Seq<(Socket Socket, PortPlacement Placement)> visiblePorts =
-            from node in Snapshot.Nodes
+        Seq<PortPlacement> visiblePorts =
+            from node in Graph.Nodes
             where !hidden.ContainsKey(node.Key)
             from box in boxes.Find(node.Key).ToSeq()
             from port in Perimeter(box, node.Rows(Flow), None, node.Slots.Map(slot => (
                 new Socket(node.Key, slot.Port.Key), Normal(slot.Port, slot.Output), slot.Port.Side.IsNone ? Some(slot.Index) : None)))
             select port;
-        Seq<(Socket Socket, PortPlacement Placement)> placedPorts = visiblePorts + placedFrames.Bind(static frame => frame.Ports);
-        HashMap<Socket, PortPlacement> placements = placedPorts.Fold(HashMap<Socket, PortPlacement>(),
-            static (map, entry) => map.TryAdd(entry.Socket, entry.Placement));
-        SpatialIndex<ObstacleBox> obstacles = SpatialIndex.Of(
-            visible.Map(static item => (item.Bounds, new ObstacleBox(item.Key, item.Bounds)))
-            + frames.Filter(static frame => frame.Collapsed).Map(static frame => (Bounds: frame.Box, new ObstacleBox(frame.Key, frame.Box))));
-        Seq<Wire> active = Snapshot.Wires.Filter(wire => !hidden.Find(wire.From.Node).Exists(frame => Within(wire, frame))).Strict();
-        (float clearance, float hitWidth) = Options.WireSize(Cell);
-        HashMap<Key, RoutedWire> wires = GraphRouter.RouteAll(active, SolvedGeometry.Anchors(Snapshot, placements),
-            obstacles, Options.Routing, clearance, hitWidth, Options.Curve, cancellationToken);
+        Seq<PortPlacement> placements = toSeq((visiblePorts + placedFrames.Bind(static frame => frame.Ports)).AsEnumerable()
+            .DistinctBy(static port => port.Socket)).Strict();
+        WireRouter router = new(SolvedGeometry.Anchored(Graph, placements), visible.Map(static item => new ObstacleBox(item.Key, item.Bounds))
+            + frames.Filter(static frame => frame.Collapsed).Map(static frame => new ObstacleBox(frame.Key, frame.Box)), Options, Cell);
+        Seq<Wire> active = Graph.Wires.Filter(wire => !hidden.Find(wire.From.Node).Exists(frame => Within(wire, frame))).Strict();
+        HashMap<Key, RoutedWire> wires = router.Route(active, token: cancellationToken);
         Seq<RoutedWire> orderedWires = active.Map(static wire => wire.Identity).Distinct().Choose(wires.Find).Strict();
         Seq<RoutedWire.Routed> routed = toSeq(orderedWires.OfType<RoutedWire.Routed>()).Strict();
         return new SolvedGeometry(positions, boxes, hidden,
             placedFrames.Fold(HashMap<Key, (SKRect Box, Seq<Key> Members, Seq<Socket> ExposedPorts)>(),
                 static (map, frame) => map.TryAdd(frame.Key, (frame.Box, frame.Members, frame.Ports.Map(static port => port.Socket).Strict()))),
             placements, wires, SpatialIndex.Of(visible),
-            SpatialIndex.Of(toSeq(placedPorts.AsEnumerable().DistinctBy(static port => port.Socket))
-                .Map(static port => (SKRect.Create(port.Placement.Anchor, SKSize.Empty), port.Socket))),
+            SpatialIndex.Of(placements.Map(static port => (SKRect.Create(port.Anchor, SKSize.Empty), port.Socket))),
             SpatialIndex.Of(routed.Map(static wire => (SKRect.Inflate(wire.Bounds, wire.HitRadius, wire.HitRadius), wire))),
-            obstacles,
+            router,
             (from wire in orderedWires.OfType<RoutedWire.NoRoute>()
              from owner in Seq(wire.From.Node, wire.To.Node).Map(node => hidden.Find(node).IfNone(node)).Distinct()
              select (owner, wire)).ToLookup(static item => item.owner, static item => item.wire),
@@ -308,7 +313,7 @@ public sealed class LayoutRequest {
         Vector2 Normal(Port port, bool output)
             => port.Side.Map(static side => side.Outward).IfNone(() => Flow.With(Vector2.Zero, output == Options.Reverses(Flow) ? -1f : 1f));
 
-        Seq<(Socket Socket, PortPlacement Placement)> Perimeter(
+        Seq<PortPlacement> Perimeter(
             SKRect box, int rows, Option<Key> frame, Seq<(Socket Socket, Vector2 Normal, Option<int> Row)> ports)
             => toSeq(ports.GroupBy(static slot => slot.Normal)).Bind(side => {
                 Seq<(Socket Socket, Vector2 Normal, Option<int> Row)> slots = toSeq(side).Strict();
@@ -317,53 +322,51 @@ public sealed class LayoutRequest {
                     float fraction = labeled ? (slot.Row.IfNone(index) + 1.5f) / rows : (index + 0.5f) / slots.Count;
                     Vector2 unit = Vector2.Lerp(new Vector2(fraction), (side.Key + Vector2.One) * 0.5f, Vector2.Abs(side.Key));
                     Vector2 at = Vector2.Lerp(box.Location, new Vector2(box.Right, box.Bottom), (unit - new Vector2(0.5f)) * Orientation + new Vector2(0.5f));
-                    return (slot.Socket, new PortPlacement(at, side.Key * Orientation, unit, frame));
+                    return new PortPlacement(slot.Socket, at, side.Key * Orientation, unit, frame);
                 });
             }).Strict();
     }
 
     public HashMap<Key, Vector2> Positions(CancellationToken cancellationToken = default) {
         cancellationToken.ThrowIfCancellationRequested();
-        if (Snapshot.Nodes.ForAll(node => Options.Pinned.ContainsKey(node.Key)))
-            return Options.Pinned;
+        if (Graph.Nodes.ForAll(node => Pins.ContainsKey(node.Key)))
+            return Pins;
 
         LayoutDirection direction = Options.EffectiveDirection(Flow);
         PhysicalAxis axis = direction is LayoutDirection.LeftToRight or LayoutDirection.RightToLeft ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical;
         float heading = direction is LayoutDirection.RightToLeft or LayoutDirection.BottomToTop ? -1f : 1f;
         float layerGap = Options.LayerGap.Filter(static gap => gap is >= 0f and < float.PositiveInfinity).IfNone(axis.Of(Cell));
         float sliceGap = Options.SliceGap.Filter(static gap => gap is >= 0f and < float.PositiveInfinity).IfNone(axis.Cross.Of(Cell));
+        double scale = Math.ScaleB(1d, 10 - Math.ILogB(float.Min(Cell.X, Cell.Y)));
         bool layered = Options.Kind == GraphLayoutKind.Layered;
-        IBidirectionalGraph<Key, SEquatableEdge<Key>> topology = Snapshot.Topology;
-        HashMap<Key, Vector2> pins = toHashMap(toSeq(Sizes.Keys).Choose(key => Options.Pinned.Find(key).Map(at => (key, Mirrored(key, at)))));
-        HashMap<Key, int> ranks = Snapshot.Nodes.Choose(node => (Options.Ranks.Find(node.Key) || node.Rank).Map(rank => (node.Key, Rank: rank)))
+        IBidirectionalGraph<Key, SEquatableEdge<Key>> topology = Graph.Topology;
+        HashMap<Key, Vector2> pins = toHashMap(toSeq(Sizes.Keys).Choose(key => Pins.Find(key).Map(at => (key, Mirrored(key, at)))));
+        HashMap<Key, int> ranks = Graph.Nodes.Choose(static node => node.Rank.Map(rank => (node.Key, Rank: rank)))
             .Fold(HashMap<Key, int>(), static (map, item) => map.TryAdd(item.Key, item.Rank));
 
         (Seq<Seq<Key>> coupled, Seq<Seq<Key>> free) = (Options.Kind == GraphLayoutKind.Circular || Options.Kind == GraphLayoutKind.Compound
-            ? [toSeq(topology.Vertices).Strict()] : Snapshot.Islands).Partition(island => island.Exists(ranks.ContainsKey));
+            ? [toSeq(topology.Vertices).Strict()] : Graph.Islands).Partition(island => island.Exists(ranks.ContainsKey));
         Seq<Key> constrained = coupled.Flatten().Strict();
         HashMap<Key, long> layers = layered && !constrained.IsEmpty ? Layers() : ranks.Map(static rank => (long)rank);
-        HashMap<long, (int Index, float Center)> bands = toSeq(layers.AsIterable().GroupBy(static pair => pair.Value, pair => axis.Of(SizeOf(pair.Key))).OrderBy(static row => row.Key))
-            .Fold((Bands: HashMap<long, (int Index, float Center)>(), Next: 0L, End: 0f), (state, row) => {
+        HashMap<long, float> bands = toSeq(layers.AsIterable().GroupBy(static pair => pair.Value, pair => axis.Of(SizeOf(pair.Key))).OrderBy(static row => row.Key))
+            .Fold((Bands: HashMap<long, float>(), Next: 0L, End: 0f), (state, row) => {
                 float extent = row.Max();
                 float start = state.End + (state.Bands.IsEmpty ? 0L : row.Key - state.Next) * (axis.Of(Cell) + layerGap);
-                return (state.Bands.Add(row.Key, (state.Bands.Count, start + extent * 0.5f)), row.Key + 1L, start + extent + layerGap);
+                return (state.Bands.Add(row.Key, start + extent * 0.5f), row.Key + 1L, start + extent + layerGap);
             }).Bands;
 
         Seq<Seq<Key>> islands = constrained.IsEmpty ? free : [constrained, .. free];
-        (Seq<HashMap<Key, Vector2>> anchored, Seq<HashMap<Key, Vector2>> loose) = islands.Filter(static island => island.Count > 1)
-            .Map(Arranged).Strict().Partition(block => block.Keys.Exists(pins.ContainsKey));
-        Seq<Key> isolated = islands.Choose(static island => island.Count is 1 ? island.Head : None).Filter(key => !pins.ContainsKey(key)).Strict();
-        HashMap<Key, Vector2> held = anchored.Fold(pins, static (map, block) => map.TryAddRange(block.AsIterable()));
-        HashMap<Key, Vector2> raw = Packed(isolated.IsEmpty ? loose : loose.Add(GridOf(isolated)), held);
+        (Seq<HashMap<Key, Vector2>> anchored, Seq<HashMap<Key, Vector2>> loose) = islands.Map(Arranged).Strict().Partition(block => block.Keys.Exists(pins.ContainsKey));
+        HashMap<Key, Vector2> raw = Packed(loose, anchored.Fold(pins, static (map, block) => map.TryAddRange(block.AsIterable())));
 
-        bool separate = Options.RemoveOverlaps && !(layered && pins.IsEmpty && ranks.IsEmpty);
-        HashMap<Key, Vector2> placed = (separate
-            ? GraphBounds.Separate(Snapshot.Nodes.Choose(node => raw.Find(node.Key).Map(at => (
+        bool spaced = (layered || Options.Kind == GraphLayoutKind.Force) && pins.IsEmpty && ranks.IsEmpty;
+        HashMap<Key, Vector2> placed = (Options.RemoveOverlaps && !spaced
+            ? GraphBounds.Separate(Graph.Nodes.Choose(node => raw.Find(node.Key).Map(at => (
                 node.Key, SKRect.Create(at, new SKSize(SizeOf(node.Key))), node.Pinned || pins.ContainsKey(node.Key),
                 layers.ContainsKey(node.Key) ? Some(axis.Cross) : None))).Strict(), axis.With(new Vector2(sliceGap), layerGap), cancellationToken)
             : raw).Map(Mirrored);
         Vector2 origin = pins.IsEmpty ? (Vector2)Extent(placed).Location : Vector2.Zero;
-        return placed.Map(at => at - origin).AddOrUpdateRange(Options.Pinned.AsIterable());
+        return placed.Map(at => at - origin).AddOrUpdateRange(Pins.AsIterable());
 
         Vector2 SizeOf(Key key) => Sizes.Find(key).IfNone(Cell);
 
@@ -402,35 +405,17 @@ public sealed class LayoutRequest {
         }
 
         HashMap<Key, Vector2> Arranged(Seq<Key> island) {
-            HashMap<Key, Vector2> solved = Options.Kind.Switch(island, layered: Stacked, tree: Tree, circular: Circular, force: Forced, compound: Stacked);
+            HashMap<Key, Vector2> solved = island.Count is 1 ? HashMap((island[0], Vector2.Zero))
+                : Options.Kind.Switch(island, layered: Layered, tree: Tree, circular: Circular, force: Force, compound: Compound);
             HashMap<Key, Vector2> rows = toHashMap(island.Choose(key =>
                 from at in solved.Find(key)
-                from band in BandOf(key)
-                select (key, axis.With(at, heading * band.Center - axis.Of(SizeOf(key)) * 0.5f))));
+                from layer in layers.Find(key)
+                from center in bands.Find(layer)
+                select (key, axis.With(at, heading * center - axis.Of(SizeOf(key)) * 0.5f))));
             Vector2 shift = Between(rows, solved);
             HashMap<Key, Vector2> snapped = solved.Map((key, at) => rows.Find(key).Map(row => row + shift).IfNone(at));
             Vector2 offset = Between(snapped, pins);
             return snapped.Map(at => at + offset);
-
-            HashMap<Key, Vector2> Tree(Seq<Key> nodes)
-                => Centered(nodes, (graph, sizes) => new SimpleTreeLayoutAlgorithm<Key, SEquatableEdge<Key>, BidirectionalGraph<Key, SEquatableEdge<Key>>>(
-                    graph, sizes, new SimpleTreeLayoutParameters {
-                        Direction = direction,
-                        LayerGap = layerGap,
-                        VertexGap = sliceGap,
-                        SpanningTreeGeneration = SpanningTreeGeneration.BFS,
-                    }) { Rand = new Random(0) });
-
-            HashMap<Key, Vector2> Circular(Seq<Key> nodes)
-                => Centered(nodes, static (graph, sizes) => new CircularLayoutAlgorithm<Key, SEquatableEdge<Key>, BidirectionalGraph<Key, SEquatableEdge<Key>>>(
-                    graph, sizes, new CircularLayoutParameters()) { Rand = new Random(0) });
-
-            HashMap<Key, Vector2> Forced(Seq<Key> nodes)
-                => Centered(nodes, (graph, sizes) => {
-                    double span = Math.Sqrt(sizes.Values.Sum(static size => size.Width * size.Height)) + layerGap + sliceGap;
-                    return new KKLayoutAlgorithm<Key, SEquatableEdge<Key>, BidirectionalGraph<Key, SEquatableEdge<Key>>>(
-                        graph, new KKLayoutParameters { Width = span, Height = span }) { Rand = new Random(0) };
-                });
 
             Vector2 Between(HashMap<Key, Vector2> current, HashMap<Key, Vector2> desired) {
                 Seq<Vector2> moves = island.Choose(key => from at in current.Find(key) from target in desired.Find(key) select target - at).Strict();
@@ -438,81 +423,88 @@ public sealed class LayoutRequest {
             }
         }
 
-        Option<(int Index, float Center)> BandOf(Key key) => layers.Find(key).Bind(bands.Find);
-
         HashMap<Key, Vector2> Packed(Seq<HashMap<Key, Vector2>> blocks, HashMap<Key, Vector2> around) {
+            if (blocks.IsEmpty)
+                return around;
+
             SKRect taken = Extent(around);
             Vector2 start = around.IsEmpty ? Vector2.Zero : axis.With(taken.Location, axis.End(taken) + layerGap);
-            Seq<(HashMap<Key, Vector2> Nodes, SKRect Box)> measured = blocks.Map(block => (block, Extent(block))).Strict();
-            float wrapSpan = MathF.Sqrt(measured.Sum(static block => float.Max(1f, block.Box.Width * block.Box.Height))) * 1.4f;
-            return measured.Fold((Placed: around, Cross: 0f, Main: 0f, Depth: 0f), (state, block) => {
-                (float crossExtent, float mainExtent) = (axis.Cross.Of(block.Box.Size), axis.Of(block.Box.Size));
-                bool wrap = state.Cross > 0f && state.Cross + crossExtent > wrapSpan;
-                (float crossAt, float mainAt, float depth) = wrap ? (0f, state.Main + state.Depth + layerGap, 0f) : (state.Cross, state.Main, state.Depth);
-                Vector2 offset = start + axis.With(new Vector2(crossAt), mainAt) - (Vector2)block.Box.Location;
-                return (state.Placed.TryAddRange(block.Nodes.Map(at => at + offset).AsIterable()), crossAt + crossExtent + sliceGap, mainAt, float.Max(depth, mainExtent));
-            }).Placed;
+            Seq<RectangleToPack<(HashMap<Key, Vector2> Nodes, Vector2 Corner)>> pieces = blocks.Map(block => {
+                SKRect box = Extent(block);
+                Vector2 room = new Vector2(box.Width, box.Height) + axis.With(new Vector2(sliceGap), layerGap);
+                return new RectangleToPack<(HashMap<Key, Vector2> Nodes, Vector2 Corner)>(new Rectangle(0d, 0d, room.X, room.Y), (block, box.Location));
+            }).Strict();
+            new OptimalRectanglePacking<(HashMap<Key, Vector2> Nodes, Vector2 Corner)>(pieces, PackingConstants.GoldenRatio).Complete(cancellationToken);
+            return pieces.Fold(around, (placed, piece) => {
+                Vector2 offset = start + new Vector2((float)piece.Rectangle.Left, (float)piece.Rectangle.Bottom) - piece.Data.Corner;
+                return placed.TryAddRange(piece.Data.Nodes.Map(at => at + offset).AsIterable());
+            });
         }
 
-        HashMap<Key, Vector2> GridOf(Seq<Key> keys) {
-            int columns = (int)MathF.Ceiling(MathF.Sqrt(keys.Count));
-            Seq<Seq<Key>> rows = toSeq(keys.Chunk(columns).Select(static row => toSeq(row))).Strict();
-            Seq<float> across = toSeq(Enumerable.Range(0, columns).Select(column => rows.Choose(row => row.At(column)).Map(key => axis.Cross.Of(SizeOf(key))).Fold(0f, float.Max)))
-                .Scan(0f, (at, width) => at + width + sliceGap).Strict();
-            Seq<float> along = rows.Map(row => row.Map(key => axis.Of(SizeOf(key))).Fold(0f, float.Max)).Scan(0f, (at, height) => at + height + layerGap).Strict();
-            return toHashMap(rows.Zip(along).Bind(row => row.First.Zip(across, (key, at) => (key, axis.With(new Vector2(at), row.Second)))));
+        HashMap<Key, Vector2> Layered(Seq<Key> nodes)
+            => Solved(nodes, axis.Cross, (graph, drawn) => {
+                SugiyamaLayoutSettings settings = new() {
+                    NodeSeparation = sliceGap * scale - 0.5d,
+                    LayerSeparation = layerGap * scale,
+                    MinNodeWidth = 0d,
+                    MinNodeHeight = 0d,
+                    RepetitionCoefficientForOrdering = 1 + int.Max(0, Options.CrossingRestarts),
+                    EdgeRoutingSettings = { EdgeRoutingMode = EdgeRoutingMode.None },
+                };
+                Seq<Seq<Key>> rows = toSeq(nodes.Filter(layers.ContainsKey).GroupBy(key => layers[key]).OrderBy(static row => row.Key).Select(static row => toSeq(row).Strict())).Strict();
+                rows.Filter(static row => row.Count > 1).Iter(row => settings.PinNodesToSameLayer([.. row.Map(key => drawn[key])]));
+                rows.Zip(rows.Tail).Iter(pair => settings.AddUpDownConstraint(drawn[pair.First[0]], drawn[pair.Second[0]]));
+                return new LayeredLayout(graph, settings);
+            });
+
+        HashMap<Key, Vector2> Force(Seq<Key> nodes) {
+            double reach = (layerGap + Math.Sqrt(nodes.Sum(key => (double)SizeOf(key).X * SizeOf(key).Y) / nodes.Count)) * scale;
+            return Solved(nodes, axis, (graph, _) => new MdsGraphLayout(new MdsLayoutSettings {
+                NodeSeparation = sliceGap * scale,
+                RemoveOverlaps = Options.RemoveOverlaps,
+                RunInParallel = false,
+                ScaleX = reach,
+                ScaleY = reach,
+            }, graph));
         }
 
-        HashMap<Key, Vector2> Stacked(Seq<Key> island) {
-            const float PackageCell = 32f;
-            float scale = PackageCell / float.Min(Cell.X, Cell.Y);
-            HashMap<Key, string> names = toHashMap(island.Map(static (key, index) => (key, index.ToString(CultureInfo.InvariantCulture))));
-            HashMap<Key, int> owners = Groups.Map(static (group, index) => (group.Members, Index: index))
-                .Bind(static group => group.Members.Map(member => (Member: member, group.Index)))
-                .Fold(HashMap<Key, int>(), static (map, pair) => map.TryAdd(pair.Member, pair.Index));
-            Seq<Sugiyama.LayoutSubgraph> frames = layered ? [] : toSeq(island.Choose(key => from owner in owners.Find(key) from name in names.Find(key) select (owner, name))
-                .GroupBy(static item => item.owner, static item => item.name)
-                .Select(static frame => new Sugiyama.LayoutSubgraph(frame.Key.ToString(CultureInfo.InvariantCulture), "", [.. frame], []))).Strict();
-            Sugiyama.LayoutGraph graph = new(
-                axis.Map(horizontal: heading > 0f ? Sugiyama.LayoutDirection.LR : Sugiyama.LayoutDirection.RL,
-                    vertical: heading > 0f ? Sugiyama.LayoutDirection.TD : Sugiyama.LayoutDirection.BT),
-                [.. from key in island
-                    from name in names.Find(key).ToSeq()
-                    let size = SizeOf(key) * scale
-                    select new Sugiyama.LayoutNode(name, size.X, size.Y)],
-                [.. from key in island
-                    from edge in toSeq(topology.OutEdges(key))
-                    let span = layered
-                        ? (from tail in BandOf(edge.Source) from head in BandOf(edge.Target) select head.Index - tail.Index).IfNone(1)
-                        : 1
-                    where edge.Source != edge.Target && span is not 0
-                    from source in names.Find(span > 0 ? edge.Source : edge.Target).ToSeq()
-                    from target in names.Find(span > 0 ? edge.Target : edge.Source).ToSeq()
-                    select new Sugiyama.LayoutEdge(source, target, MinLength: int.Abs(span))],
-                [.. frames]);
-            Sugiyama.LayoutOptions settings = new() {
-                Padding = 0d,
-                NodeSpacing = sliceGap * scale,
-                LayerSpacing = layerGap * scale,
-                ComponentSpacing = sliceGap * scale,
-                SeparateComponents = false,
-                BalancedPlacement = true,
-                UseModelOrderForRealNodes = true,
-                CrossingRestarts = int.Max(0, Options.CrossingRestarts),
-                GroupPadding = Cell.Y * scale,
-                GroupHeaderHeight = 0d,
-                CancellationToken = cancellationToken,
-            };
-            Sugiyama.LayoutResult result = layered ? Sugiyama.SugiyamaLayout.Compute(graph, settings) : Sugiyama.HierarchicalLayout.Compute(graph, settings);
-            return toHashMap(toSeq(result.Nodes).Map(node => (
-                island[int.Parse(node.Id, CultureInfo.InvariantCulture)], new Vector2((float)(node.X / scale), (float)(node.Y / scale)))));
+        HashMap<Key, Vector2> Solved(Seq<Key> nodes, PhysicalAxis across, Func<GeometryGraph, HashMap<Key, Node>, AlgorithmBase> build) {
+            HashMap<Key, Node> drawn = toHashMap(nodes.Map(key => (key, new Node(CurveFactory.CreateRectangle(
+                across.Of(SizeOf(key)) * scale, across.Cross.Of(SizeOf(key)) * scale, default)))));
+            GeometryGraph graph = new();
+            nodes.Iter(key => graph.Nodes.Add(drawn[key]));
+            foreach (SEquatableEdge<Key> edge in nodes.Bind(key => toSeq(topology.OutEdges(key))).Filter(static edge => edge.Source != edge.Target)) {
+                int step = layered ? (from tail in layers.Find(edge.Source) from head in layers.Find(edge.Target) select head.CompareTo(tail)).IfNone(1) : 1;
+                if (step is not 0)
+                    graph.Edges.Add(step > 0 ? new Edge(drawn[edge.Source], drawn[edge.Target]) : new Edge(drawn[edge.Target], drawn[edge.Source]));
+            }
+
+            build(graph, drawn).Complete(cancellationToken);
+            int listed = graph.Nodes.GroupBy(static node => node.Center.Y).Sum(static row => Ascents([.. row.Select(static node => node.Center.X)]));
+            return drawn.Map((key, node) => across.With(new Vector2((float)(-heading * node.Center.Y / scale)),
+                (float)(node.Center.X / (listed < 0 ? -scale : scale))) - SizeOf(key) * 0.5f);
+
+            static int Ascents(double[] centers) => centers.Select((at, index) => centers.Skip(index + 1).Sum(later => Math.Sign(later - at))).Sum();
         }
 
-        HashMap<Key, Vector2> Centered(Seq<Key> island, Func<BidirectionalGraph<Key, SEquatableEdge<Key>>, System.Collections.Generic.Dictionary<Key, Size>,
+        HashMap<Key, Vector2> Tree(Seq<Key> nodes)
+            => Centered(nodes, (graph, sizes) => new SimpleTreeLayoutAlgorithm<Key, SEquatableEdge<Key>, BidirectionalGraph<Key, SEquatableEdge<Key>>>(
+                graph, sizes, new SimpleTreeLayoutParameters {
+                    Direction = direction,
+                    LayerGap = layerGap,
+                    VertexGap = sliceGap,
+                    SpanningTreeGeneration = SpanningTreeGeneration.BFS,
+                }) { Rand = new Random(0) });
+
+        HashMap<Key, Vector2> Circular(Seq<Key> nodes)
+            => Centered(nodes, static (graph, sizes) => new CircularLayoutAlgorithm<Key, SEquatableEdge<Key>, BidirectionalGraph<Key, SEquatableEdge<Key>>>(
+                graph, sizes, new CircularLayoutParameters()) { Rand = new Random(0) });
+
+        HashMap<Key, Vector2> Centered(Seq<Key> nodes, Func<BidirectionalGraph<Key, SEquatableEdge<Key>>, System.Collections.Generic.Dictionary<Key, GraphShape.Size>,
             ILayoutAlgorithm<Key, SEquatableEdge<Key>, BidirectionalGraph<Key, SEquatableEdge<Key>>>> build) {
             ILayoutAlgorithm<Key, SEquatableEdge<Key>, BidirectionalGraph<Key, SEquatableEdge<Key>>> algorithm = build(
-                island.ToBidirectionalGraph(key => topology.OutEdges(key).Where(static edge => edge.Source != edge.Target), allowParallelEdges: false),
-                island.ToDictionary(static key => key, key => new Size(SizeOf(key).X, SizeOf(key).Y)));
+                nodes.ToBidirectionalGraph(key => topology.OutEdges(key).Where(static edge => edge.Source != edge.Target), allowParallelEdges: false),
+                nodes.ToDictionary(static key => key, key => new GraphShape.Size(SizeOf(key).X, SizeOf(key).Y)));
             cancellationToken.ThrowIfCancellationRequested();
             using CancellationTokenRegistration registration = cancellationToken.Register(algorithm.Abort);
             algorithm.Started += (_, _) => {
@@ -521,128 +513,129 @@ public sealed class LayoutRequest {
             };
             algorithm.Compute();
             cancellationToken.ThrowIfCancellationRequested();
-            return toHashMap(island.Map(key => {
-                Vector2 center = algorithm.VerticesPositions.TryGetValue(key, out Point point) ? new Vector2((float)point.X, (float)point.Y) : Vector2.Zero;
+            return toHashMap(nodes.Map(key => {
+                Vector2 center = algorithm.VerticesPositions.TryGetValue(key, out GraphShape.Point point) ? new Vector2((float)point.X, (float)point.Y) : Vector2.Zero;
                 return (key, (Figure.Placeable(center) ? center : Vector2.Zero) - SizeOf(key) * 0.5f);
             }));
+        }
+
+        HashMap<Key, Vector2> Compound(Seq<Key> nodes) {
+            const float PackageCell = 32f;
+            float unit = PackageCell / float.Min(Cell.X, Cell.Y);
+            HashMap<Key, string> names = toHashMap(nodes.Map(static (key, index) => (key, index.ToString(CultureInfo.InvariantCulture))));
+            HashMap<Key, int> owners = Graph.Frames.Map(static (frame, index) => (frame.Nodes, Index: index))
+                .Bind(static frame => frame.Nodes.Map(member => (Member: member, frame.Index)))
+                .Fold(HashMap<Key, int>(), static (map, pair) => map.TryAdd(pair.Member, pair.Index));
+            Sugiyama.LayoutResult result = Sugiyama.HierarchicalLayout.Compute(new(
+                axis.Map(horizontal: heading > 0f ? Sugiyama.LayoutDirection.LR : Sugiyama.LayoutDirection.RL,
+                    vertical: heading > 0f ? Sugiyama.LayoutDirection.TD : Sugiyama.LayoutDirection.BT),
+                [.. nodes.Map(key => new Sugiyama.LayoutNode(names[key], SizeOf(key).X * unit, SizeOf(key).Y * unit))],
+                [.. nodes.Bind(key => toSeq(topology.OutEdges(key))).Filter(static edge => edge.Source != edge.Target)
+                    .Map(edge => new Sugiyama.LayoutEdge(names[edge.Source], names[edge.Target]))],
+                [.. nodes.Choose(key => owners.Find(key).Map(owner => (Owner: owner, Name: names[key]))).GroupBy(static item => item.Owner, static item => item.Name)
+                    .Select(static frame => new Sugiyama.LayoutSubgraph(frame.Key.ToString(CultureInfo.InvariantCulture), "", [.. frame], []))]),
+                new() {
+                    Padding = 0d,
+                    NodeSpacing = sliceGap * unit,
+                    LayerSpacing = layerGap * unit,
+                    ComponentSpacing = sliceGap * unit,
+                    SeparateComponents = false,
+                    BalancedPlacement = true,
+                    UseModelOrderForRealNodes = true,
+                    CrossingRestarts = int.Max(0, Options.CrossingRestarts),
+                    GroupPadding = Cell.Y * unit,
+                    GroupHeaderHeight = 0d,
+                    CancellationToken = cancellationToken,
+                });
+            return toHashMap(toSeq(result.Nodes).Map(node => (
+                nodes[int.Parse(node.Id, CultureInfo.InvariantCulture)], new Vector2((float)(node.X / unit), (float)(node.Y / unit)))));
         }
     }
 }
 
 public sealed class GraphLayoutSession : IDisposable {
     private readonly Lock _gate = new();
-    private (LayoutRequest Request, Option<Action> Notify)? _pending;
-    private (LayoutRequest.GeometryKey Key, CancellationTokenSource Source)? _active;
-    private bool _running;
+    private readonly StateSource<long> _finished = StateSource.Held(0L);
+    private Option<GraphLayoutState> _state;
+    private Option<LayoutRequest> _latest;
+    private Option<CancellationTokenSource> _work;
+    private Task _worker = Task.CompletedTask;
     private bool _disposed;
 
-    public GraphLayoutState State {
-        get { lock (_gate) return field; }
-        private set;
-    } = new GraphLayoutState.Idle();
+    public StateReading<Option<GraphLayoutState>> State => new(IO.lift(() => { lock (_gate) return _state; }), _finished.Changed);
 
-    public Option<SolvedGraphLayout> Current => State switch {
-        GraphLayoutState.Idle => None,
-        GraphLayoutState.Ready ready => ready.Layout,
-        GraphLayoutState.Solving solving => solving.Previous,
-        GraphLayoutState.Failed failed => failed.Previous,
-    };
-
-    public SolvedGraphLayout Resolve(LayoutRequest request, Option<Action> onSolved = default) {
+    public SolvedGraphLayout Resolve(LayoutRequest request) {
         lock (_gate) {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            return request.Known.Match(Some: known => {
-                _pending = null;
-                _active?.Source.Cancel();
-                return Publish(request.Snapshot, known);
-            }, None: () => Current.Match(Some: Enqueue, None: () => Publish(request.Snapshot, request.Geometry(CancellationToken.None))));
+            bool repeated = _latest.Exists(latest => latest.Key == request.Key);
+            _latest = request;
+            return _state.Filter(_ => request.Known.IsNone).Match(
+                Some: state => repeated && state is GraphLayoutState.Solving or GraphLayoutState.Failed ? state.Layout : Started(state.Layout),
+                None: Settled);
         }
 
-        SolvedGraphLayout Enqueue(SolvedGraphLayout previous) {
-            _pending = (request, onSolved);
-            if (_active is { } active && active.Key != request.Key)
-                active.Source.Cancel();
+        SolvedGraphLayout Started(SolvedGraphLayout shown) {
+            _work.Iter(static work => work.Cancel());
+            CancellationTokenSource source = new();
+            (_work, _state) = (source, new GraphLayoutState.Solving(shown));
+            _worker = SolveAsync(_worker, request, source);
+            return shown;
+        }
 
-            State = new GraphLayoutState.Solving(previous);
-            if (!_running) {
-                _running = true;
-                _ = Task.Run(Drain, CancellationToken.None);
-            }
-
-            return previous;
+        SolvedGraphLayout Settled() {
+            _work.Iter(static work => work.Cancel());
+            SolvedGraphLayout solved = request.Solve();
+            (_work, _state) = (None, new GraphLayoutState.Ready(solved));
+            return solved;
         }
     }
 
-    private SolvedGraphLayout Publish(Graph snapshot, SolvedGeometry geometry) {
-        SolvedGraphLayout solved = new(snapshot, geometry);
-        State = new GraphLayoutState.Ready(solved);
-        return solved;
-    }
-
-    private void Drain() {
-        while (true) {
-            LayoutRequest request;
-            CancellationTokenSource source;
-            lock (_gate) {
-                if (_disposed || _pending is not { } next) {
-                    _running = false;
-                    return;
-                }
-
-                request = next.Request;
-                source = new CancellationTokenSource();
-                _active = (request.Key, source);
+    private async Task SolveAsync(Task earlier, LayoutRequest request, CancellationTokenSource source) {
+        await earlier.ConfigureAwait(false);
+        Fin<SolvedGeometry> outcome = await Task.Run(() => Try.lift(() => request.Geometry(source.Token)).Run(), CancellationToken.None).ConfigureAwait(false);
+        bool wanted;
+        lock (_gate) {
+            wanted = _work.Exists(work => ReferenceEquals(work, source));
+            if (wanted) {
+                _work = None;
+                _state = _state.Map(state => outcome.Bind(geometry => Try.lift(() => new SolvedGraphLayout(_latest.IfNone(request).Graph, geometry)).Run())
+                    .Match<GraphLayoutState>(Succ: static layout => new GraphLayoutState.Ready(layout), Fail: error => new GraphLayoutState.Failed(state.Layout, error)));
             }
 
-            Fin<SolvedGeometry> outcome = Try.lift(() => request.Geometry(source.Token)).Run();
-            Option<Action> notify;
-            GraphLayoutState published;
-            lock (_gate) {
-                bool canceled = source.IsCancellationRequested;
-                source.Dispose();
-                _active = null;
-                if (_disposed || canceled || _pending is not { } desired || desired.Request.Key != request.Key)
-                    continue;
-
-                _pending = null;
-                notify = outcome.Bind(geometry => Try.lift(() => Publish(desired.Request.Snapshot, geometry)).Run())
-                    .Match(Succ: _ => desired.Notify, Fail: fault => {
-                        Current.Iter(previous => State = new GraphLayoutState.Failed(previous, fault));
-                        return None;
-                    });
-                published = State;
-            }
-
-            notify.Iter(action => {
-                _ = Try.lift(action).Run().IfFail(fault => {
-                    lock (_gate)
-                        if (!_disposed && ReferenceEquals(State, published))
-                            Current.Iter(previous => State = new GraphLayoutState.Failed(previous, fault));
-                    return unit;
-                });
-            });
+            source.Dispose();
         }
+
+        if (wanted)
+            _ = _finished.Write(new Commit<long>(nameof(State), static count => count + 1L)).RunSafe();
     }
 
     public void Dispose() {
         lock (_gate) {
             _disposed = true;
-            _pending = null;
-            _active?.Source.Cancel();
+            _work.Iter(static work => work.Cancel());
+            _work = None;
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class GraphBounds {
-    public static Option<SKRect> Enclosing(Seq<SKRect> boxes, float margin = 0f)
+internal static class LayoutAlgorithms {
+    extension(AlgorithmBase algorithm) {
+        internal void Complete(CancellationToken token) {
+            token.ThrowIfCancellationRequested();
+            CancelToken cancel = new();
+            using CancellationTokenRegistration registration = token.Register(() => cancel.Canceled = true);
+            algorithm.Run(cancel);
+        }
+    }
+}
+
+internal static class GraphBounds {
+    internal static Option<SKRect> Enclosing(Seq<SKRect> boxes, float margin = 0f)
         => boxes.Head.Map(first => SKRect.Inflate(boxes.Tail.Fold(first.Standardized, static (acc, box) => SKRect.Union(acc, box.Standardized)), margin, margin));
 
-    public static Seq<(Key First, Key Second)> Overlaps(HashMap<Key, SKRect> boxes) {
-        if (boxes.Count <= 1)
-            return [];
-
+    internal static Seq<(Key First, Key Second)> Overlaps(HashMap<Key, SKRect> boxes) {
         Seq<(SKRect Bounds, Key Key)> items = toSeq(boxes.AsIterable().Select(static pair => (pair.Value.Standardized, pair.Key))).Strict();
         SpatialIndex<Key> index = SpatialIndex.Of(items);
         return (from pair in items.Map(static (item, ordinal) => (item.Bounds, item.Key, Ordinal: ordinal))
@@ -650,34 +643,6 @@ public static class GraphBounds {
                 where hit.Order > pair.Ordinal && pair.Bounds.IntersectsWith(hit.Bounds)
                 select (pair.Key, hit.Item)).Strict();
     }
-
-    public static HashMap<Key, Vector2> Aligned(HashMap<Key, SKRect> boxes, Seq<Key> targets, PhysicalAxis axis, AlignEdge edge) {
-        Seq<(Key Key, SKRect Box)> items = Targets(boxes, targets);
-        float fraction = edge.Map(leading: 0f, center: 0.5f, trailing: 1f);
-        return Enclosing(items.Map(static item => item.Box)).Map(common => toHashMap(
-            from item in items
-            let space = axis.Of(common.Size) - axis.Of(item.Box.Size)
-            select (item.Key, axis.With(item.Box.Location, axis.Of(common.Location) + fraction * space)))).IfNone([]);
-    }
-
-    public static HashMap<Key, Vector2> Distributed(HashMap<Key, SKRect> boxes, Seq<Key> targets, PhysicalAxis axis) {
-        Seq<(Key Key, SKRect Box)> ordered = toSeq(Targets(boxes, targets).OrderBy(item => axis.Of(item.Box.Location))).Strict();
-        return ordered.Count <= 2 ? toHashMap(ordered.Map(static item => (item.Key, new Vector2(item.Box.Location.X, item.Box.Location.Y)))) : Placed();
-
-        HashMap<Key, Vector2> Placed() {
-            float start = axis.Of(ordered[0].Box.Location);
-            float gap = (axis.End(ordered[^1].Box) - start - ordered.Sum(item => axis.Of(item.Box.Size))) / (ordered.Count - 1);
-            return toHashMap(ordered.Zip(ordered.Scan(start, (cursor, item) => cursor + axis.Of(item.Box.Size) + gap),
-                (item, at) => (item.Key, axis.With(item.Box.Location, at))));
-        }
-    }
-
-    private static Seq<(Key Key, SKRect Box)> Targets(HashMap<Key, SKRect> boxes, Seq<Key> targets)
-        => targets.Choose(key => boxes.Find(key).Map(box => (key, box.Standardized))).Strict();
-
-    public static HashMap<Key, Vector2> RemoveOverlaps(HashMap<Key, SKRect> boxes, float horizontalGap, float verticalGap, HashSet<Key> pinned = default)
-        => Separate(toSeq(boxes.AsIterable()).Map(pair => (pair.Key, pair.Value, pinned.Contains(pair.Key), Option<PhysicalAxis>.None)),
-            new Vector2(horizontalGap, verticalGap), CancellationToken.None);
 
     internal static HashMap<Key, Vector2> Separate(
         Seq<(Key Key, SKRect Box, bool Fixed, Option<PhysicalAxis> Travel)> boxes, Vector2 gap, CancellationToken token) {

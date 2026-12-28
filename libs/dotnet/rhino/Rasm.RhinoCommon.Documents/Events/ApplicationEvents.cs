@@ -9,37 +9,43 @@ namespace Rasm.RhinoCommon.Documents.Events;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum AliasChange {
-    Added = (int)rhino_alias_event.added,
-    Deleted = (int)rhino_alias_event.deleted,
-    Undeleted = (int)rhino_alias_event.undeleted,
-    Modified = (int)rhino_alias_event.modified,
-    Sorted = (int)rhino_alias_event.sorted,
-    Current = (int)rhino_alias_event.current,
+    Added = (int)rhino_alias_change.added,
+    Deleted = (int)rhino_alias_change.deleted,
+    Undeleted = (int)rhino_alias_change.undeleted,
+    Modified = (int)rhino_alias_change.modified,
+    Sorted = (int)rhino_alias_change.sorted,
+    Current = (int)rhino_alias_change.current,
 }
 
 public closed record ApplicationEvent {
     public sealed record LazyTimer : ApplicationEvent;
 
-    public sealed record ModelessDocumentChanged(uint PreviousSerial, Option<RhinoDoc> Previous) : ApplicationEvent;
+    public sealed record ModelessDocumentChanged(Option<RhinoDoc> Current, uint PreviousSerial, Option<RhinoDoc> Previous) : ApplicationEvent;
 
-    public sealed record TargetDocumentChanged(uint PreviousSerial, Option<RhinoDoc> Previous) : ApplicationEvent;
+    public sealed record TargetDocumentChanged(Option<RhinoDoc> Current, uint PreviousSerial, Option<RhinoDoc> Previous) : ApplicationEvent;
 
     public sealed record AliasesChanged(AliasChange Change, int Index, Option<CommandAlias> Previous) : ApplicationEvent;
 
-    public static EventFamily<ApplicationEvent> Events { get; } = new(nameof(ApplicationEvent), static _ => Option<uint>.None,
-        EventRow.Of<ApplicationEvent, LazyTimer>(rhino_event_kind.lazy_timer, static _ => Some(new LazyTimer())),
-        EventRow.Of<ApplicationEvent, ModelessDocumentChanged>(rhino_event_kind.modeless_user_interface_doc_changed,
-            static raised => Some(new ModelessDocumentChanged(raised.DocumentSerial, raised.Document))),
-        EventRow.Of<ApplicationEvent, TargetDocumentChanged>(rhino_event_kind.target_doc_changed,
-            static raised => Some(new TargetDocumentChanged(raised.DocumentSerial, raised.Document))),
-        EventRow.Of<ApplicationEvent, AliasesChanged>(rhino_event_kind.alias_table, static raised => Some(new AliasesChanged(
-            (AliasChange)raised.Value, raised.Index,
-            Conversions.Present(raised.Previous is not 0, raised.Texts).Map(texts => new CommandAlias(texts.First, texts.Second, raised.Flag))))));
+    public static EventFamily<ApplicationEvent> Events { get; } = new(nameof(ApplicationEvent),
+        static change => change switch {
+            ModelessDocumentChanged { Current: var current } => current.Bind(static document => Conversions.Serial(document)),
+            TargetDocumentChanged { Current: var current } => current.Bind(static document => Conversions.Serial(document)),
+            LazyTimer or AliasesChanged => None,
+        },
+        EventRow.Of<ApplicationEvent, LazyTimer>(rhino_event_flags.lazy_timer, static _ => Some(new LazyTimer())),
+        EventRow.Of<ApplicationEvent, RaisedEvent.OfDocument, ModelessDocumentChanged>(rhino_event_flags.modeless_user_interface_doc_changed,
+            static raised => Some(new ModelessDocumentChanged(raised.Document, raised.PreviousSerial, raised.Previous))),
+        EventRow.Of<ApplicationEvent, RaisedEvent.OfDocument, TargetDocumentChanged>(rhino_event_flags.target_doc_changed,
+            static raised => Some(new TargetDocumentChanged(raised.Document, raised.PreviousSerial, raised.Previous))),
+        EventRow.Of<ApplicationEvent, RaisedEvent.OfAlias, AliasesChanged>(rhino_event_flags.alias_table,
+            static raised => Some(new AliasesChanged((AliasChange)raised.Change, raised.Index, raised.Previous))));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class ApplicationEvents {
+    public static HostEvent<Unit> Initialized { get; } = Notified(static h => RhinoApp.Initialized += h, static h => RhinoApp.Initialized -= h);
+
     public static HostEvent<Unit> Closing { get; } = Notified(static h => RhinoApp.Closing += h, static h => RhinoApp.Closing -= h);
 
     public static HostEvent<Unit> EscapeKeyPressed { get; } = Notified(static h => RhinoApp.EscapeKeyPressed += h, static h => RhinoApp.EscapeKeyPressed -= h);

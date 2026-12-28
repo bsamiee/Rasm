@@ -54,7 +54,7 @@ public static class EditStage {
             Copy: static live => live is SubD original
                 ? Calls.Copied(live, copy => Optional(copy as SubD).Iter(edited => edited.CopyEvaluationCache(in original)))
                 : Calls.Copied(live),
-            Unchanged: ComponentContent.Same,
+            Unchanged: ReferenceEquals,
             Commit: static (_, staged) =>
                 IO.lift(() => Optional(staged as SubD).Iter(static subd => {
                     subd.UpdateAllTagsAndSectorCoefficients();

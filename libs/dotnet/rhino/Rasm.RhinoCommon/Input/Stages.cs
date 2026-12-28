@@ -21,7 +21,7 @@ public closed record StageStep<TState, T> {
 public sealed record Stages<TState, T>(TState Start, Func<TState, Prompt<StageStep<TState, T>>> Prompt) where TState : notnull {
     public Seq<Property<TState>> Properties { get; init; }
     public Option<Func<TState, Seq<Property<TState>>>> PropertiesAt { get; init; }
-    public Seq<Command<TState>> Commands { get; init; }
+    public Seq<Row<TState>> Rows { get; init; }
     public Func<TState, TState, TState> Rewind { get; init; } = static (_, earlier) => earlier;
     public Func<TState, Commit<TState>, IO<StageStep<TState, T>>> Changed { get; init; } =
         static (state, commit) => IO.lift(commit.Change(state)).Map(static StageStep<TState, T> (next) => new StageStep<TState, T>.Next(next) { Undoable = false });
@@ -34,7 +34,7 @@ public sealed record Stages<TState, T>(TState Start, Func<TState, Prompt<StageSt
         Prompt<StageStep<TState, T>> asked = Prompt(trail.Current);
         Seq<Property<TState>> properties = PropertiesAt.Map(read => read(trail.Current)).IfNone(Properties);
         PromptOptions<StageStep<TState, T>> options = PromptOptions.Of(properties, trail.Current, commit => Changed(trail.Current, commit),
-            Commands, afterOperation: Some(() => Executed(trail.Current)));
+            Rows, afterOperation: Some(() => Executed(trail.Current)));
         return (asked with {
             Options = options.After(asked.Options),
             Accepts = asked.Accepts with {

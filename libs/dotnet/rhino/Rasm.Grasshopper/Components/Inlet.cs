@@ -132,6 +132,17 @@ internal sealed record Inlet(Seq<Port> Ports, Func<Solving, Fin<object?>> Read) 
         => Single<T>(slot, wire, Access.Item, Requirement.MustExist,
             static held => Conversions.Cast<Pear<T>>(held, typeof(T)).Map(static object? (pear) => pear.Item));
 
+    private static Inlet Supplied(Slot slot, Inlet inlet)
+        => slot.Vacant
+            ? inlet with {
+                Read = at => inlet.Ports.Map(port => at.Ports.Bound(Side.Input, port)).Strict() switch {
+                    var ports => (ports.ForAll(static port => port.IsSettled) ? Fin.Succ(true)
+                            : ports.Traverse(port => port.Arrives(at)).As().Map(static held => held.Exists(static arrived => arrived)))
+                        .Bind(supplied => supplied ? inlet.Read(at) : Fin.Succ<object?>(value: null)),
+                },
+            }
+            : inlet;
+
     private static Inlet Single<T>(Slot slot, Wire wire, Access access, Requirement requirement, Func<object?, Fin<object?>> shape) where T : notnull {
         Port<T> port = slot.Leaf<T>(access, requirement, wire);
         return new([port], at => at.Ports.Bound(Side.Input, port).Read(at).Bind(shape)) { Project = shape };
@@ -229,7 +240,9 @@ internal sealed record Inlet(Seq<Port> Ports, Func<Solving, Fin<object?>> Read) 
         public Inlet Read<T>() where T : notnull {
             Func<Seq<object?>, Fin<T>> build = Builder<T>(members);
             HashMap<Key, (double Low, double High)> bounds = Ranges<T>.Bounds(slot.Fallback);
-            Seq<Inlet> parts = members.Map(member => member.Shape.Read(new Input(slot.Under(member, bounds.Find(member.Key))))).Strict();
+            Seq<Inlet> parts = members.Map(member => slot.Under(member, bounds.Find(member.Key)) switch {
+                var under => Supplied(under, member.Shape.Read(new Input(under))),
+            }).Strict();
             return new(slot.Grouped(parts.Bind(static part => part.Ports).Strict()), at => parts.Traverse(part => part.Read(at)).As()
                     .Bind(build).Bind(made => Ranges<T>.Rules.FoldM(made, (held, rule) => rule(at.Access, held)).As())
                     .Map(static object? (made) => made)) { Errors = parts.Bind(static part => part.Errors).Strict() };
@@ -283,7 +296,7 @@ internal sealed record Inlet(Seq<Port> Ports, Func<Solving, Fin<object?>> Read) 
         bool clashes = shared.Bind(static inlet => inlet.Ports).GroupBy(static port => port.Key)
             .Any(static group => group.DistinctBy(static port => port with { MemberPaths = [] }).Skip(1).Any());
         Seq<Inlet> variants = clashes ? cases.Variants.Map((_, index) => Variant(index, separate: true)).Strict() : shared;
-        Inlet chooser = Item<int>(slot with { Key = Some(key), Fallback = Some<object>(selected), Range = None }, alternatives.Chooser);
+        Inlet chooser = Supplied(slot, Item<int>(slot with { Key = Some(key), Fallback = Some<object>(selected), Range = None }, alternatives.Chooser));
         Seq<Port> ports = toSeq(variants.SelectMany((inlet, index) => inlet.Ports.Select(port => (Port: port, Index: index)))
             .GroupBy(static row => row.Port.Key).Select(group => {
                 Port offered = group.FirstOrDefault(row => row.Index == selected).Port ?? group.First().Port;
@@ -299,7 +312,7 @@ internal sealed record Inlet(Seq<Port> Ports, Func<Solving, Fin<object?>> Read) 
             })).Strict();
         return new(chooser.Ports + ports, at =>
             from value in chooser.Read(at)
-            from index in Conversions.Cast<int>(value, key)
+            from index in Conversions.Cast<int>(value ?? selected, key)
             from variant in Conversions.Present(index).Bind(at => variants.At(at)).ToFin(Fault.Of(RhinoReason.OutOfRange, (key, index)))
             from payload in variant.Read(at)
             from made in Optional(payload).Bind(held => cases.Marshal(index, held)).ToFin(Fault.Of(RhinoReason.Mismatched, (key, index)))
@@ -307,8 +320,20 @@ internal sealed record Inlet(Seq<Port> Ports, Func<Solving, Fin<object?>> Read) 
     }
 
     private static Inlet Union(Slot slot, StateShape.Cases cases, Name key, Alternatives alternatives) {
-        Seq<Inlet> payloads = cases.Variants.Map((variant, index) => variant.Shape.Read(new Payload(alternatives.Under(slot, index)))).Strict();
-        return new(Slot.Placed(payloads.Bind(static payload => payload.Ports), new Placement.Optional(slot.Category(cases.Type)) { Hidden = false }),
+        Seq<Inlet> payloads = cases.Variants.Map((variant, index) => (alternatives.Under(slot, index) with { Vacant = true }) switch {
+            var under => variant.Shape.Read(new Input(under)) switch {
+                { Ports.IsEmpty: true, Errors.IsEmpty: true } => Failed(under.Missing(variant.Shape.Type)),
+                var inlet => Supplied(under, inlet),
+            },
+        }).Strict();
+        Seq<Port> ports = payloads.Bind(static payload => payload.Ports).Strict();
+        bool wired = ports.Exists(static port => port.Placement is Placement.Wired);
+        string category = slot.Category(cases.Type);
+        return new(ports.Map(port => port with {
+            Placement = port.Placement is Placement.Optional spread
+                ? spread with { Category = $"{category}: {spread.Category}", Hidden = wired || spread.Hidden }
+                : new Placement.Optional(category) { Hidden = false },
+        }).Strict(),
             at => payloads.Traverse(payload => payload.Read(at)).As()
                 .Bind(Fin<object?> (values) => values.Choose((index, value) => Optional(value).Map(held => (Index: index, Payload: held))) switch {
                     [var single] => cases.Marshal(single.Index, single.Payload)
@@ -316,12 +341,5 @@ internal sealed record Inlet(Seq<Port> Ports, Func<Solving, Fin<object?>> Read) 
                     [] => slot.Fallback.ToFin(Fault.Of(RhinoReason.Missing, key)).Map(static object? (held) => held),
                     var many => Fault.Of(RhinoReason.Repeated, (key, many.Map(static row => row.Index))),
                 })) { Errors = payloads.Bind(static payload => payload.Errors).Strict() };
-    }
-
-    private sealed class Payload(Slot slot) : IShapeReader<Inlet> {
-        public Inlet Read<T>() where T : notnull
-            => Wire.For<T>(Side.Input).Map(wire => Single<T>(slot, wire, Access.Item, Requirement.MayBeMissing,
-                static held => Optional(held as Pear<T>).Match(Some: static object? (pear) => pear.Item, None: static () => null)))
-                .IfNone(() => Failed(slot.Missing(typeof(T))));
     }
 }

@@ -20,8 +20,8 @@ internal static class CurveSegments {
                 => new VectorSegment.Arc(arc.Radius, arc.Radius, 0d, Large: turns / pieces > 1d, Sweep: arc.Sweep > 0d, arc.At((double)piece / pieces)));
         }).Strict();
 
-    public static Seq<VectorSegment> Of(ArcPolygon polygon)
-        => polygon.Sides.Map(static side => side.Arc.Match<VectorSegment>(
+    public static Seq<VectorSegment> Of(Seq<(Complex From, Complex To, Option<CircularArc> Arc)> ring)
+        => ring.Map(static side => side.Arc.Match<VectorSegment>(
             Some: arc => new VectorSegment.Arc(arc.Radius, arc.Radius, 0d, Large: double.Abs(arc.Sweep) > double.Pi, Sweep: arc.Sweep > 0d, side.To),
             None: () => new VectorSegment.Line(side.To))).Strict();
 
@@ -32,7 +32,8 @@ internal static class CurveSegments {
                     ? held.Add(new VectorSegment.Line(next.Start)) + next.Made : held + next.Made).Strict()),
             ParametricCurve.Transformed { Curve: ParametricCurve.Spline { Net: var net }, Map: var map } => Spanned(curve, net.Transformed(map), tolerance),
             ParametricCurve.Spline { Net: var net } => Spanned(curve, net, tolerance),
-            _ => curve.Joins.Zip(curve.Joins.Tail).Bind(panel => Fitted(curve, panel.First, panel.Second, tolerance)).Strict(),
+            ParametricCurve.Harmonic or ParametricCurve.Trochoid or ParametricCurve.Superformula or ParametricCurve.Intrinsic or ParametricCurve.Function
+                or ParametricCurve.Offset or ParametricCurve.Transformed or ParametricCurve.Trimmed => curve.Joins.Zip(curve.Joins.Tail).Bind(panel => Fitted(curve, panel.First, panel.Second, tolerance)).Strict(),
         };
 
     // --- [SPLINES]

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 using Rasm.Geometry;
 using Rasm.Geometry.Statics;
@@ -38,6 +39,9 @@ public sealed class RingStability {
 
     public double SafetyFactor { get; }
 
+    [Description("Thrust along the span as a share of the weight, at the foot that takes the more of it. On a sloping span that is the lower one")]
+    public double Push { get; }
+
     public Option<(double Least, Option<double> Greatest)> PushRange { get; }
 
     public Option<ThrustBand> LeastWithin { get; }
@@ -50,7 +54,9 @@ public sealed class RingStability {
         Weight = Complex.Abs(ring.Resultant) / Complex.Abs(gravity);
         (Line, SafetyFactor) = (assessment.Line, assessment.SafetyFactor);
         LeastWithin = assessment.Compression.Map(static held => held.Band);
-        PushRange = assessment.Compression.Map(held => (held.Least.Thrust / Weight, held.Greatest.Map(high => high.Thrust / Weight)));
+        double downhill = double.Max(0d, ring.Resultant.Real);
+        Push = (Line.Thrust + downhill) / Weight;
+        PushRange = assessment.Compression.Map(held => ((held.Least.Thrust + downhill) / Weight, held.Greatest.Map(high => (high.Thrust + downhill) / Weight)));
         Wall = wall.Filter(_ => ring.Blocks.Exists(static loads => loads.Count > 1));
         Mortared = section.Ring is { Joint: > 0d, Count: > 1 };
         Beds = Line.Joints.Map((joint, ordinal) => new BedThrust(ordinal, joint, joint.Governing(),
@@ -59,8 +65,6 @@ public sealed class RingStability {
         _thirds = new(() => MiddleThirds(section));
         _traces = new(() => LeastWithin.IsSome ? Traced() : Seq((BedPressure.Departure, Line.Polygon.Vertices)));
     }
-
-    public double Push => Line.Thrust / Weight;
 
     public bool Stands => Limiting is not BedPressure.Departure;
 
@@ -103,35 +107,24 @@ public sealed class RingStability {
            from gaps in Fault.Unless(section.JointsFit, MasonryReason.JointsWide, section.Ring.Joint)
            from supported in Fault.Unless(wall.ForAll(static load => load.Valid), MasonryReason.LoadBroken, wall)
            from active in guard<Error>(!token.IsCancellationRequested, static () => Errors.Cancelled).ToFin()
-           let rise = Complex.ImaginaryOne * gravity / Complex.Abs(gravity)
-           from above in wall.Filter(_ => rise.Real > ArchProfile.Tolerance).Map(load => load.Over(section, rise)).IfNone(Fin.Succ(Seq<Option<Load>>()))
-           from blocks in section.Faces.Map((face, index) =>
-               from ready in guard<Error>(!token.IsCancellationRequested, static () => Errors.Cancelled).ToFin()
-               from stone in Load.Region(face, 1d)
-               let loads = above.At(index).Flatten().ToSeq().Add(stone)
-               select toSeq(loads.OrderBy(load => (Complex.Conjugate(rise) * load.At).Real))
-                   .Map(load => load with { Force = -load.Force.Imaginary * gravity }).Strict()).Traverse(identity).As()
-           let beds = section.Beds.Map(section.Across).Strict()
-           let ends = section.Stones.Map((_, stone) => section.StoneEnds(stone)).Strict()
-           let left = Option<Joint>.None.Cons(ends.Map(static stone => Some(stone.End)))
-           let right = ends.Map(static stone => Some(stone.Start)).Add(None)
-           let faces = beds.Zip(left.Zip(right), static (bed, sides) => (sides.First.ToSeq() + sides.Second.ToSeq())
-               .Filter(face => face != bed).Distinct().Strict()).Strict()
-           from ring in RigidBlockRing.Validated(beds, blocks, ArchProfile.Tolerance, faces)
+           from above in wall.Filter(_ => -gravity.Imaginary > ArchProfile.Tolerance * Complex.Abs(gravity))
+               .Map(load => load.Over(section, gravity)).IfNone(Seq<Seq<Load>>())
+           from ring in RigidBlockRing.Of(section.Faces.Map((face, stone) => {
+               (Joint start, Joint end) = section.StoneEnds(stone);
+               return new Block(start, end, face);
+           }).Strict(), 1d, ArchProfile.Tolerance, above, gravity)
            select ring;
 
-    public static (Option<double> Standing, Option<double> Central) LeastCrowns(ArchShape shape, ArchRing ring, Option<WallLoad> wall, Complex gravity, CancellationToken token) {
-        double least = shape.Type.HasSkewback ? double.Max(0.004d, shape.Profile.Rise + 2d * ArchProfile.Tolerance) : 0.004d;
-        double most = double.Min(0.6d, shape.Profile.Thickest / double.Max(1d, ring.Taper));
+    [Description("Least thickness at the crown at which the ring stands, and at which its line keeps to the middle third, none where it does not within the crowns given")]
+    public static (Option<double> Standing, Option<double> Central) LeastCrowns(
+        ArchShape shape, ArchRing ring, Option<WallLoad> wall, Complex gravity, ParameterSpan crowns, CancellationToken token) {
+        double least = shape.Type.HasSkewback ? double.Max(crowns.Start, shape.Profile.Rise + 2d * ArchProfile.Tolerance) : crowns.Start;
+        double most = double.Min(crowns.End, shape.Profile.Thickest / double.Max(1d, ring.Taper));
         Func<double, Fin<RigidBlockRing>> section = memoUnsafe((double size) => Loaded(new RingSection(shape, ring with { Crown = size }), wall, gravity, token));
-        Option<double> standing = ParameterSpan.Validated(least, most).ToOption()
-            .Bind(span => RigidBlockRing.Critical(section, span, ThrustBand.Ring, 1e-5, token).ToOption());
-        Option<double> third =
-            from low in standing.Filter(static crown => crown < 0.45d)
-            from narrow in ParameterSpan.Validated(low, double.Min(most, 0.45d)).ToOption()
-            from crown in RigidBlockRing.Critical(section, narrow, ThrustBand.MiddleThird, 1e-5, token).ToOption()
-            where crown < 0.45d
-            select crown;
-        return (standing.Filter(static crown => crown < 0.5d), third);
+        Option<double> standing = Least(least, ThrustBand.Ring);
+        return (standing, standing.Bind(low => Least(low, ThrustBand.MiddleThird)));
+
+        Option<double> Least(double from, ThrustBand band)
+            => ParameterSpan.Validated(from, most).Bind(span => RigidBlockRing.Critical(section, span, band, 1e-5, token)).ToOption();
     }
 }

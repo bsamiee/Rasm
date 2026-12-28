@@ -1,5 +1,5 @@
 using System.Globalization;
-using Rasm.Skia.Parts;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Styling;
 using Rasm.Traversals;
 using SuperLinq;
@@ -12,7 +12,7 @@ public sealed record Span(string Text) {
     public Option<StyleRole> Role { get; init; }
     public HashSet<StyleState> States { get; init; }
     public Option<CultureInfo> Language { get; init; }
-    public Option<Part> Part { get; init; }
+    public Option<Interaction> Interaction { get; init; }
 
     public static implicit operator Span(string text) => new(text);
 

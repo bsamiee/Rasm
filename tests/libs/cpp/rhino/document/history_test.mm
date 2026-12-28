@@ -1,60 +1,17 @@
-#include <boost/scope/scope_exit.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
-#include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstdint>
-#include <limits>
 #include <memory>
-#include <optional>
-#include <ranges>
 #include <span>
 
-#include "rhino/document/editing.h"
 #include "rhino/document/history.h"
 #include "rhino_host/headless_document.hpp"
 #include "rhino_host/library_session.hpp"
 
 // --- [TESTS] ---------------------------------------------------------------------------
-
-TEST_CASE_METHOD(test::Headless_document, "An exhausted undo budget culls down to the requested floor and never below it", test::Headless_document::tags) {
-    REQUIRE(ready());
-    auto& doc = *document();
-    doc.EnableUndoRecording(true);
-    std::ranges::for_each(std::views::indices(3), [&doc](int index) {
-        const auto record = doc.BeginUndoRecordEx(L"Add point");
-        REQUIRE(record != 0U);
-        const auto end = [&doc, record] { return doc.EndUndoRecord(record); };
-        auto close = boost::scope::make_scope_exit(end);
-        REQUIRE(doc.AddPointObject(ON_3dPoint{static_cast<double>(index), 0.0, 0.0}) != nullptr);
-        close.set_active(false);
-        REQUIRE(end());
-    });
-    const auto before = doc.UndoRecordCount();
-    REQUIRE(before >= 3);
-    constexpr auto widest = static_cast<std::uint32_t>(std::numeric_limits<int>::max());
-    rhino_undo_result result{.remaining_bytes = 1U, .records_removed = 1, .reserved = 0U};
-    SECTION("The floor takes precedence over the budget up to the widest signed count") {
-        const auto [floor, kept] = GENERATE_COPY(table<std::uint32_t, std::optional<int>>({{1U, 1}, {2U, 2}, {3U, 3}, {widest, std::nullopt}}));
-        CAPTURE(floor);
-        const auto remaining = kept.value_or(before);
-        REQUIRE(rhino_undo_cull(serial(), floor, 1U, &result) == rhino_status_done);
-        CHECK(doc.UndoRecordCount() == remaining);
-        CHECK(result.records_removed == before - remaining);
-        CHECK(result.remaining_bytes == doc.UndoRecordMemorySize());
-    }
-    SECTION("A floor that would narrow to a negative number cannot discard any history") {
-        const auto floor = GENERATE_COPY(widest + 1U, std::numeric_limits<std::uint32_t>::max());
-        CAPTURE(floor);
-        CHECK(rhino_undo_cull(serial(), floor, 1U, &result) == rhino_status_out_of_range);
-        CHECK(result.records_removed == 0);
-        CHECK(result.remaining_bytes == 0U);
-        CHECK(doc.UndoRecordCount() == before);
-    }
-}
 
 TEST_CASE("History edge batches require Rhino's main thread even when empty", "[rhino][document]") {
     ON::Begin();

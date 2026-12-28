@@ -14,9 +14,8 @@
 #include "rhino/callbacks.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"
-#include "rhino/widgets/drawing/evaluations.hpp"
-#include "rhino/widgets/drawing/model.hpp"
-#include "rhino/widgets/interaction/solvers.hpp"
+#include "rhino/widgets/lists/scenes.hpp"
+#include "rhino/widgets/styles/transitions.hpp"
 
 namespace rhino::widgets {
 

@@ -2,7 +2,7 @@ using MaterialStudio.Editing;
 using Rasm.Editing;
 using Rasm.Editing.Values;
 using Rasm.Skia.Controls.Timelines;
-using Rasm.Skia.Plotting;
+using Rasm.Skia.Figures;
 using Xunit;
 
 namespace MaterialStudio.Tests;

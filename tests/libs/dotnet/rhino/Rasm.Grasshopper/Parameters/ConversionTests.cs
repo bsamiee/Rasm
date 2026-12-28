@@ -72,7 +72,6 @@ internal sealed class FormerWeathering : IDefined<ObjectDefinition> {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-[Collection(typeof(Grasshopper2PlugIn))]
 public sealed class ConversionTests {
     private static readonly Point3d s_corner = new(3, 0, 0);
     private static readonly Point3d s_top = new(3, 4, 0);

@@ -30,7 +30,8 @@ public static partial class Scene {
     internal const string CyclesReceiptPrefix = "Darkroom completed Cycles render ";
     internal const string CyclesSeed = "seed";
     internal const string CyclesProfiling = "CYCLES_METAL_PROFILING";
-    internal const string QueueStore = "queue.db";
+    internal const string QueueFolder = "jobs";
+    internal const string ReplayFolder = "replay";
     private const string CyclesDevicePrefix = "\nDarkroom Cycles render device ";
     private const string CyclesCore = "RhinoCyclesCore.Core.RcCore, RhinoCyclesCore";
     private const string CyclesAllSettings = "RhinoCyclesCore.Settings.ApplicationAndDocumentSettings, RhinoCyclesCore";
@@ -57,8 +58,7 @@ public static partial class Scene {
         Require(rhinoRender != Guid.Empty, "Rhino Render is not installed.");
         bool frozen = mode is "frozen";
         bool replay = mode is "job";
-        string[] expected = replay ? ["DarkroomRenderJob"] :
-            frozen ? ["DarkroomOutput", "DarkroomQueue"] : ["DarkroomOutput", "DarkroomQueue", "DarkroomQueue"];
+        string[] expected = replay ? ["DarkroomQueue"] : ["DarkroomOutput", "DarkroomQueue", "DarkroomQueue"];
         int commandIndex = 0;
         int unformedFrame = -1;
         ImmutableHashSet<Guid> saved = [];
@@ -137,7 +137,7 @@ public static partial class Scene {
                 string outcome = $"Rhino {hostBuild}, renderer {renderer}, saving license {RhinoApp.NodeType}, validated {RhinoApp.IsLicenseValidated}, "
                     + $"application data {applicationData}\nYak load order {first}, then {second}\nShared SHA-256 {Convert.ToHexString(digest)}";
                 Publish(Path.Combine(root, mode + ".host"),
-                    string.Create(CultureInfo.InvariantCulture, $"{Environment.ProcessId}\n{Path.Combine(settingsDirectory, QueueStore)}\n{outcome}"));
+                    string.Create(CultureInfo.InvariantCulture, $"{Environment.ProcessId}\n{settingsDirectory}\n{outcome}"));
                 if (ProfileRequested)
                     PrepareMetal();
                 else
@@ -153,7 +153,7 @@ public static partial class Scene {
                 Command.EndCommand += Completed;
                 if (replay) {
                     ImageFile.Saved += ReadUnformed;
-                    Require(RhinoApp.RunScript("_DarkroomRenderJob", echo: true), "Rhino refused the exported-job macro");
+                    Require(RhinoApp.RunScript("_DarkroomQueue _RenderFolder", echo: true), "Rhino refused to render the queue folder");
                     return;
                 }
 
@@ -244,9 +244,11 @@ public static partial class Scene {
                 Require(File.Exists(scene) && !string.IsNullOrEmpty(doc.Path)
                     && string.Equals(Canonical(doc.Path), Canonical(scene), StringComparison.Ordinal), $"Rhino retained {doc.Path} after saving {scene}.");
                 ImageFile.Saved += ReadUnformed;
-                string start = frozen ? "_Here" : "_JobFile _DarkroomQueue _Start=_Here";
-                Require(RhinoApp.RunScript(doc.RuntimeSerialNumber, $"_DarkroomOutput _Add=_Exr _Enter _DarkroomQueue _{nameof(Rhino.DocObjects.AnimationProperties.CaptureTypes.DaySunStudy)} _Start={start}", echo: true),
-                    "Rhino refused the queue macro");
+                Require(RhinoApp.RunScript(doc.RuntimeSerialNumber, $"_DarkroomOutput _Add=_Exr _Enter _DarkroomQueue _{nameof(Rhino.DocObjects.AnimationProperties.CaptureTypes.DaySunStudy)} _Start=_OtherFolder", echo: true),
+                    "Rhino refused to save the views to a folder");
+                string queue = Path.Combine(root, QueueFolder);
+                CopyFolder(queue, Path.Combine(root, ReplayFolder));
+                Require(RhinoApp.RunScript(doc.RuntimeSerialNumber, $"_DarkroomQueue _RenderFolder \"{queue}\"", echo: true), "Rhino refused to render the queue folder");
             });
         }
 
@@ -311,6 +313,12 @@ public static partial class Scene {
                     return;
                 Publish(report, receipt);
             }
+        }
+
+        static void CopyFolder(string from, string to) {
+            _ = Directory.CreateDirectory(to);
+            System.Array.ForEach(Directory.GetDirectories(from, "*", SearchOption.AllDirectories), folder => Directory.CreateDirectory(Path.Combine(to, Path.GetRelativePath(from, folder))));
+            System.Array.ForEach(Directory.GetFiles(from, "*", SearchOption.AllDirectories), file => File.Copy(file, Path.Combine(to, Path.GetRelativePath(from, file))));
         }
 
         static void Installed(Guid id, string path) {

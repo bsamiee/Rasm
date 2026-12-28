@@ -119,7 +119,7 @@ public static class SvgFile {
             { ImageFilter: { } filter } => Fault.Of(ImagingReason.Unsupported, filter.GetType()),
             { BlendMode: SKBlendMode.DstIn, ColorFilter: null or LumaColorColorFilter } => new Layer(Saved: true, [], (below, drawn) => [new VectorDrawing.Group(below) {
                 Isolated = true,
-                Mask = new VectorMask(new VectorDrawing.Group(drawn)) { Key = paint.ColorFilter is null ? new MaskKey.Alpha() : new MaskKey.Lightness(Gamut.StandardRgb) },
+                Mask = new VectorMask(new VectorDrawing.Group(drawn)) { Key = paint.ColorFilter is null ? MaskKey.Alpha : MaskKey.Lightness(Gamut.StandardRgb) },
             }]),
             { ColorFilter: { } filter } => Fault.Of(ImagingReason.Unsupported, filter.GetType()),
             _ => Blended(paint.BlendMode).Map(blend => Layer.Changed(saved: true,

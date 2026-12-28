@@ -15,6 +15,7 @@ using Rasm.RhinoCommon.Widgets.Pictures;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Input;
+using Rasm.Skia.Motion;
 using Rasm.Skia.Styling;
 using Rasm.Typography;
 using Rhino;
@@ -55,7 +56,6 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
     public Seq<Command<TState>> Commands { get; init; }
     public Option<Func<WidgetState<TState>, ViewportRef, Widget>> InViewport { get; init; }
     public bool TracksViewport { get; init; }
-    public WidgetNeeds Requirements { get; init; }
     public Option<(TimingCurve Leave, Func<TState, TState, Widget> Draw)> Echo { get; init; }
     public Option<Func<WidgetState<TState>, Transform, RhinoViewport, Widget>> Transforming { get; init; }
     public TimeProvider? Clock { get; init; }
@@ -74,13 +74,16 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
             WidgetSource<TState>.Each each => WidgetHost.Follow(this, each),
         };
 
+    public IO<ShownWidget> Show(WidgetSource<TState>.State source, Store<TState> store)
+        => IO.lift(() => source.Host.Active).Bind(document => Shown(source, document, store)).OnMainThread;
+
     internal IO<ShownWidget> Shown(WidgetSource<TState>.State source)
         => (from document in IO.lift(() => source.Host.Active)
             from store in use(Editing.Store.Open(source.Source, RhinoQuantities.Of(document)))
             from shown in Shown(source, document, store)
             select shown).OnMainThread;
 
-    internal IO<ShownWidget> Shown(WidgetSource<TState>.State stated, RhinoDoc document, Store<TState> store)
+    private IO<ShownWidget> Shown(WidgetSource<TState>.State stated, RhinoDoc document, Store<TState> store)
         => (from started in IO.lift(() => Optional(Clock).Map(static clock => (Clock: clock, Stamp: clock.GetTimestamp())))
             from live in atomIO(value: true)
             from preparation in Scopes.Acquired(IO.lift(static () => new WidgetPreparation()), static held => IO.lift(held.Dispose).OnMainThread)
@@ -118,7 +121,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
             let adopted = new Action<Widget, WidgetState<TState>>((widget, state) => ignore(live.ValueIO.Bind(active => when(active,
                 drawing.SwapIO(prior => prior.Next(widget, state)).Map(unit)
                 >> when(state.Transitions.Moving, refreshed).As()).As()).RunSafe()))
-            from hosted in source.Host.Mount(source, document, defined, pictures, readiness, preparation.Sweep, Requirements, store, adopted)
+            from hosted in source.Host.Mount(source, document, defined, pictures, readiness, preparation.Sweep, Commands.IsEmpty ? WidgetNeeds.None : WidgetNeeds.Keys, store, adopted)
             from wired in refresh.SwapIO(_ => hosted.Refreshed)
             from sampled in CameraPicture.Shown(pictures, readiness, document)
             from watched in (HostEvent.Of(store.Changed).Signal()
@@ -130,7 +133,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                     + (TracksViewport || InViewport.IsSome || (Transforming.IsSome && source.Host is WidgetHost.Overlay { Owner.IsSome: true })
                         ? Viewports.Changed(document).Signal() : HostEvent.Empty<Unit>())
                     + RhinoAppearance.Changed
-                    + HostEvent.Of(source.Hovered).Distinct(static _ => unit, static hovered => hovered).Signal()
+                    + HostEvent.Of(source.Hovered).Choose(hovered => Conversions.Present(source.Panel.Value.IsNone, hovered)).Distinct(static _ => unit, static hovered => hovered).Signal()
                     + HostEvent.Of(source.HoverView).Distinct(static _ => unit, static viewport => viewport).Signal()
                     + HostEvent.Of(source.Captured).Distinct(static _ => unit, static captured => captured).Signal()
                     + HostEvent.Of(source.Focus).Distinct(static _ => unit, static focus => focus).Signal()
@@ -141,11 +144,9 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                         PointerObservation.Position => Some(at),
                     }).Distinct(static _ => unit, static at => at).Signal()
                     + HostEvent.Of(source.Inspecting).Signal()
-                    + HostEvent.Of(source.Theme).Signal()
+                    + HostEvent.Of(source.Panel).Signal()
                     + HostEvent.Of(readiness).Signal()
-                    + HostEvent.Of(hosting).Signal()
-                    + HostEvent.Of(source.Controls).Signal()
-                    + HostEvent.Of(source.Session).Signal())
+                    + HostEvent.Of(hosting).Signal())
                 .Within(_ => refreshed)
             from drafted in source.Drafted.Traverse(draft => Drafts(draft, store, live)).As()
             from pointed in TracksViewport || InViewport.IsSome || source.Host is WidgetHost.Overlay or WidgetHost.Drawn || source.InspectionKey.IsSome
@@ -162,6 +163,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
             from published in refreshed
             select hosted.Shown with {
                 Pictures = sampled,
+                Pointed = new(source.Hovered.ValueIO, HostEvent.Of(source.Hovered).Signal().Feed),
                 Refreshed = mounted.ValueIO.Bind(active => active ? store.Refresh() >> hosted.Shown.Refreshed : hosted.Shown.Presentation),
                 Together = store.Together
             }).OnMainThread;
@@ -189,7 +191,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
            from presence in source.Presence
            from state in IO.lift(() => new WidgetState<TState>(snapshot,
                commit => live.ValueIO.Bind(active => when(active, source.Source.Apply(commit, snapshot.Selection)).As()),
-               document, units, source.Theme.Value | hosting.Value, source.Hovered.Value, source.Session.Value, history, fonts) {
+               document, units, source.Theme | hosting.Value, source.Highlighted, source.Session, history, fonts) {
                Inspecting = source.Inspecting.Value, Pointer = source.Pointer.Value, Captured = snapshot.Held.Bind(_ => source.Captured.Value), Transitions = transitions,
                Focus = source.Focus.Value, Field = source.Field.Value,
                Presence = presence, Echo = presence.Visible && (source.Host is not WidgetHost.Overlay || motion.IsNone || Transforming.IsNone) ? echo : Widget.Empty,
@@ -270,7 +272,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                 KeyEventType.KeyUp when args.Key == (key & Keys.KeyMask) => Some(value: false),
                 _ => None,
             });
-        HostEvent<Unit> hovered = HostEvent.Of(source.ObservedHover).Signal() + HostEvent.Of(source.HoverView).Signal()
+        HostEvent<Unit> hovered = HostEvent.Of(source.Hovered).Signal() + HostEvent.Of(source.HoverView).Signal()
             + HostEvent.Of(source.Field).Signal() + Viewports.DetailChanged.Signal();
         HostEvent<bool> keys = key switch {
             _ when (key & Keys.KeyMask) is Keys.None => (HeldKeys.Changed.Signal() + hovered).Choose(_ => Some(ModifiersHeld())),
@@ -363,7 +365,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
         => from idle in IO.lift(() => live.Value && !document.IsClosing && source.Captured.Value.IsNone && source.Field.Value.IsNone)
            from free in idle ? shown.Presentation.Map(static held => !held.IsHeld) : IO.pure(value: false)
            from presented in free ? shown.AcceptsInputIn(viewport) : IO.pure(value: false)
-           from eligible in presented ? source.AcceptsShortcuts(viewport) : IO.pure(value: false)
+           from eligible in presented ? source.AcceptsShortcuts(viewport, source.Attended(viewport)) : IO.pure(value: false)
            from present in eligible ? source.Presence.Map(static presence => presence is { Visible: true, Enabled: true }) : IO.pure(value: false)
            select present;
 
@@ -383,7 +385,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
             Option<Key> focus = source.Focus.Value.Filter(held => held.Viewport == stroke.Viewport).Map(static held => held.Target);
             Option<IO<Unit>> action = toSeq(fired.Filter(command => command.Shown(state))
                     .OrderByDescending(command => command.Key.Exists(key => focus.Exists(held => held.Within(key)))))
-                .Choose(command => Action(CommandState.Resolve(command, command is Rasm.Editing.Fields.Operation<TState> ? snapshot with { Targets = [state] } : snapshot), snapshot))
+                .Choose(command => Action(CommandState.Resolve(command, command is Command<TState>.Run ? snapshot with { Targets = [state] } : snapshot), snapshot))
                 .Head;
             Seq<(Command<TState> Command, Shortcut.Pressed Pending)> next = armed.Filter(row => row.Command.Shown(state) && row.Command.Ready(state).IsSucc).Strict();
             return Conversions.Present(action.IsSome || !next.IsEmpty, new WidgetShortcuts.Match(
@@ -395,13 +397,6 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
     }
 
     private static Option<IO<Unit>> Action(CommandState<TState> command, Snapshot<TState> snapshot)
-        => command is CommandState<TState>.Offered choices ? choices.Choices.Bind(CommandsIn)
+        => command is CommandState<TState>.Offered choices ? toSeq(choices.Choices.Bind(static row => row.Preorder()).OfType<Command<TState>>())
             .Choose(choice => CommandState.Resolve(choice, snapshot).Action).Head : command.Action;
-
-    private static Seq<Command<TState>> CommandsIn(Row<TState> row)
-        => row switch {
-            Command<TState> command => [command],
-            Group<TState> group => group.Rows.Bind(CommandsIn),
-            Field<TState> or Display<TState> => [],
-        };
 }

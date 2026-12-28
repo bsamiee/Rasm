@@ -1,3 +1,4 @@
+using System.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -13,128 +14,95 @@ namespace Rasm.RhinoCommon.Display.Drawing;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record ConduitBinding(RhinoDoc Document, params Seq<ViewportSet> Sets) {
-    public bool Exclusive { get; init; }
+public enum ConduitPresence {
+    Shared,
+    LiveOnly,
+    Exclusive,
 }
 
-public sealed record ViewConduit {
-    private sealed record Ports(Seq<ViewportRef> Views) {
-        internal HashMap<Guid, (uint View, Option<uint> Detail)> Bindings { get; } = toHashMap(Views.Map(static row =>
-            (row.Id, (row.View.RuntimeSerialNumber, row.Detail.Map(static detail => detail.RuntimeSerialNumber)))));
-    }
+public sealed record ViewConduit(RhinoDoc Document) {
+    public Atom<Seq<Figure>> Figures { get; init; } = Atom(Seq<Figure>());
+    public Atom<Seq<ObjectLook>> Looks { get; init; } = Atom(Seq<ObjectLook>());
+    public Option<(Atom<ViewLine> Line, bool Opposite)> Side { get; init; }
 
-    public Option<ConduitBinding> Binding { get; init; }
-    public ObjectScope Scope { get; init; } = new();
-    public ActiveSpace Space { get; init; } = ActiveSpace.None;
-    public bool InCaptures { get; init; } = true;
+    public Seq<ViewportSet> Views { get; init; }
+    public ActiveSpace Space { get; init; }
+    public ConduitPresence Presence { get; init; }
     public bool ZoomExtents { get; init; }
+
     public Option<(DisplayPipelineAttributes.LightingSchema Scheme, Seq<Light> Lights)> Lighting { get; init; }
     public Seq<Plane> ClippingPlanes { get; init; }
     public Option<Interval> DepthRange { get; init; }
-    public Option<Atom<Seq<ObjectLook>>> Looks { get; init; }
-    public Seq<ConduitContent> Contents { get; init; }
+    public Option<Func<Guid, ActiveSpace, Option<(Color TopLeft, Color BottomLeft, Color TopRight, Color BottomRight)>>> Background { get; init; }
+    public Seq<Action<PostProcessFrameBufferEventArgs>> PostProcessFrameBuffer { get; init; }
 
-    public Seq<Action<CalculateBoundingBoxEventArgs>> CalculateBoundingBox { get; init; }
-    public Seq<Action<CalculateBoundingBoxEventArgs>> CalculateBoundingBoxZoomExtents { get; init; }
+    public ObjectScope Scope { get; init; } = new();
     public Seq<Action<CullObjectEventArgs>> ObjectCulling { get; init; }
-    public Seq<Action<FrameStartContext>> InitFrameBuffer { get; init; }
-    public Seq<StageDrawing> PreDrawObjects { get; init; }
     public Seq<Action<DrawObjectEventArgs>> PreDrawObject { get; init; }
     public Seq<Action<DrawObjectEventArgs>> PostDrawObject { get; init; }
-    public Seq<StageDrawing> PreDrawTransparentObjects { get; init; }
-    public Seq<StageDrawing> PostDrawObjects { get; init; }
-    public Seq<StageDrawing> DrawForeground { get; init; }
-    public Seq<StageDrawing> DrawOverlay { get; init; }
-    public Seq<FrameBufferReading> PostProcessFrameBuffer { get; init; }
 
-    private bool Exclusive => Binding.Exists(static target => target.Exclusive);
+    private Seq<Figure> Managed => Figures.Value.Filter(static figure => figure.Hosted.IsNone).Strict() switch {
+        { IsEmpty: false } rows when Side.IsSome => [new Figure.Held(new DrawState { Side = Side }, rows)],
+        var rows => rows,
+    };
 
-    private ViewConduit Plain => this with { Lighting = None, ClippingPlanes = [], DepthRange = None };
+    private Seq<ViewportSet> Bound => Views.IsEmpty && Presence is ConduitPresence.Exclusive ? [new ViewportSet.Every(ViewTypeFilter.All, Details: true)] : Views;
 
     // --- [LIFECYCLE]
 
-    public IO<Unit> Enable(Redraw redraw)
-        => Exclusive && !InCaptures ? IO.fail<Unit>(Fault.Of(RhinoReason.Invalid, Binding))
-            : Binding.Match(Some: target => target.Document.Follow(Registered(redraw)), None: () => Scopes.Owned(Registered(redraw))).Map(unit).OnMainThread;
+    public IO<Unit> Enable(Option<Redraw> redraw = default)
+        => Side.IsSome && !Native.Available ? IO.fail<Unit>(Native.Unavailable)
+            : Document.Follow(IO.env.Bind(scope => new Registration(this, redraw.IfNone(static () => new Redraw.AllViews(Deferred: true)), scope).Open())).Map(unit).OnMainThread;
 
-    private IO<Unit> Registered(Redraw redraw) => IO.env.Bind(scope => new Registration(this, redraw, scope).Open());
+    private sealed record Attachment(Option<HashMap<Guid, (uint View, Option<uint> Detail)>> Views, Seq<rhino_handle> Lists, Seq<ObjectLook> Looks, bool Draws);
 
     private sealed class Registration(ViewConduit owner, Redraw redraw, EnvIO scope) {
-        private readonly Ref<Option<Owned<Ports>>> _ports = Ref(Option<Owned<Ports>>.None);
+        private readonly Atom<Option<Attachment>> _attached = Atom(Option<Attachment>.None);
         private readonly Ref<Option<Owned<Seq<rhino_handle>>>> _hosts = Ref(Option<Owned<Seq<rhino_handle>>>.None);
-        private readonly Ref<Option<Owned<Seq<rhino_handle>>>> _styles = Ref(Option<Owned<Seq<rhino_handle>>>.None);
 
         internal IO<Unit> Open()
-            => from contents in IO.lift(() => owner.Contents.Map(content => (Content: content, List: owner.Hosted(content))).Strict())
-               from managed in new ConduitHandlers(owner, Contains, owner.Redrawn(redraw, unitIO))
-                   .Registered(contents.Filter(static row => row.List.IsNone).Map(static row => row.Content).Strict())
-               let plan = (Managed: managed, Lists: contents.Choose(static row => row.List).Strict())
-               from released in Scopes.Released(Disabled(plan.Managed).OnMainThread)
-               from configured in IO.lift(() => plan.Managed.Iter(conduit => {
-                   conduit.SpaceFilter = owner.Space;
-                   owner.Scope.ApplyTo(conduit);
-               }))
-               from bound in Refresh(plan)
-               from observed in owner.Binding.Traverse(target => Changes(target.Document).PerTurn().Within(_ => Refresh(plan).Scoped(Some(scope)))).As()
-               from styled in owner.Looks.Traverse(Watch).As()
+            => from scene in FigureScene.Open(owner.Managed)
+               let handlers = new ConduitHandlers(owner, scene, viewport => _attached.Value.Exists(held => held.Views.ForAll(views => views.ContainsKey(viewport))))
+               from released in Scopes.Released(IO.lift(handlers.Detach).OnMainThread)
+               from observed in handlers.Observed
+               from attached in Refresh(handlers)
+               from drawn in HostEvent.Of(owner.Figures).Within(_ => Redrawn(scene.Update(owner.Managed) >> Refresh(handlers)))
+               from looked in HostEvent.Of(owner.Looks).Within(_ => Refresh(handlers))
+               from restyled in (DocumentEvents.SelectionChanged.In(owner.Document).Choose(_ => owner.Looking(static held => held.Selection is not SelectionFilter.Any))
+                   + DocumentEvents.BlocksChanged.In(owner.Document).Choose(_ => owner.Looking(static held => !held.Objects.IsEmpty))).PerTurn().Within(_ => Refresh(handlers, again: true))
+               from viewed in when(!owner.Bound.IsEmpty, Changes(owner.Document).PerTurn().Within(_ => Refresh(handlers))).As()
+               from split in owner.Side.Traverse(side => HostEvent.Of(side.Line).PerTurn().Within(_ => Redrawn(Split(side)))).As()
                select unit;
 
-        private bool Contains(Guid viewport, uint document, ActiveSpace space)
-            => (owner.Space is ActiveSpace.None || owner.Space == space) && owner.Binding.ForAll(target => target.Document.RuntimeSerialNumber == document
-                && _ports.Value.Exists(ports => ports.Value.Bindings.ContainsKey(viewport)));
+        private IO<Unit> Refresh(ConduitHandlers handlers, bool again = false)
+            => (from views in owner.Resolved(_attached.Value.IsSome)
+                let next = new Attachment(views.Map(static rows => toHashMap(rows.Map(static row =>
+                        (row.Id, (row.View.RuntimeSerialNumber, row.Detail.Map(static detail => detail.RuntimeSerialNumber)))))),
+                    owner.Figures.Value.Choose(static figure => figure.Hosted).Strict(), owner.Looks.Value.Filter(static look => !look.Effects.IsEmpty).Strict(), handlers.Draws)
+                from attached in when(again || _attached.Value != Some(next), Redrawn(
+                    Scopes.Replace(_hosts, owner.Hosts(next)).Scoped(Some(scope)) >> _attached.SwapIO(_ => Some(next)) >> IO.lift(() => handlers.Attach(views)))).As()
+                select unit).Bracket().Uninterrupted;
 
-        private IO<Unit> Watch(Atom<Seq<ObjectLook>> looks) {
-            HostEvent<Unit> selection = owner.Binding.Match(
-                Some: static target => DocumentEvents.SelectionChanged.In(target.Document).Signal(),
-                None: static () => DocumentEvents.SelectionChanged.Signal());
-            return (HostEvent.Of(looks).Signal() + selection.PerTurn()
-                    .Choose(_ => Conversions.Present(looks.Value.Exists(static look => look.Scope.Selection is not SelectionFilter.Any && !look.Effects.IsEmpty), unit)))
-                .Within(_ => _ports.Value.Traverse(active => owner.Redrawn(redraw, Style(active.Value)).Scoped(Some(scope))).As().Map(unit));
-        }
+        private IO<Unit> Redrawn(IO<Unit> change) => Commits.Drawn(owner.Document, redraw, change);
 
-        private IO<Unit> Refresh((Seq<DisplayConduit> Managed, Seq<rhino_handle> Lists) plan)
-            => IO.lift(() => _ports.Value).Bind(prior =>
-                Scopes.Owned(Resolve(owner.Binding, prior.IsSome)).Bind(next => prior.Exists(before => before.Value.Bindings == next.Value.Bindings)
-                    ? next.Release
-                    : owner.Redrawn(redraw, Apply(plan, next.Value)
-                        .Ensuring(result => result.IsSucc ? unitIO
-                            : prior.Traverse(before => Apply(plan, before.Value)).As().Map(unit).Ensuring(next.Release))
-                        .Bind(_ => _ports.Exchange(_ => Some(next)))
-                        .Bind(old => old.Traverse(static row => row.Release).As().Map(unit))))).Uninterrupted;
-
-        private IO<Unit> Apply((Seq<DisplayConduit> Managed, Seq<rhino_handle> Lists) plan, Ports ports)
-            => Scopes.Replace(_hosts, owner.Hosts(ports, plan.Lists)).Map(unit)
-                >> Style(ports)
-                >> Disabled(plan.Managed)
-                >> IO.lift(() => plan.Managed.Iter(conduit => {
-                    Action<RhinoViewport> bind = owner.Exclusive ? conduit.ExclusiveBind : conduit.Bind;
-                    ports.Views.Iter(row => bind(row.Viewport));
-                    conduit.Enabled = owner.Binding.IsNone || !ports.Views.IsEmpty;
-                }));
-
-        private IO<Unit> Style(Ports ports)
-            => owner.Looks.Traverse(looks => Scopes.Replace(_styles,
-                IO.lift(() => looks.Value.Filter(static look => !look.Effects.IsEmpty).Strict())
-                    .Bind(active => owner.Attached(ports, active.IsEmpty ? [] : [(default, owner.Plain, active)])))).As().Map(unit);
-
-        private static IO<Unit> Disabled(Seq<DisplayConduit> managed)
-            => Calls.Each(managed.Map(static conduit => IO.lift(() => { conduit.Enabled = false; }).Ensuring(IO.lift(conduit.UnbindAll)))).Map(unit);
+        private unsafe IO<Unit> Split((Atom<ViewLine> Line, bool Opposite) side)
+            => _hosts.ValueIO.Bind(held => held.ToSeq().Bind(static hosts => hosts.Value).IterM(host => Native.Call<Unit>(side.Line.Value, (session, _) => {
+                rhino_view_side row = side.Line.Value.Beside(side.Opposite);
+                return HostNative.rhino_host_split(session, host, &row);
+            })));
     }
 
-    private IO<Unit> Redrawn(Redraw redraw, IO<Unit> change)
-        => IO.lift(() => Binding.Match(Some: static target => Seq(target.Document), None: static () => Conversions.Rows(RhinoDoc.OpenDocuments())))
-            .Bind(documents => documents.Fold(change, (body, document) => Commits.Drawn(document, redraw, body)));
+    private Option<Unit> Looking(Func<ObjectScope, bool> follows) => Conversions.Present(Looks.Value.Exists(look => follows(look.Scope)), unit);
 
     // --- [VIEWPORTS]
 
-    private static IO<Ports> Resolve(Option<ConduitBinding> binding, bool refresh)
-        => binding.ToSeq().Bind(static target => target.Sets
-                .Bind(static set => set is Seq<ViewportTarget> targets ? targets.Map<ViewportSet>(static one => one) : Seq(set))
-                .Map(set => (target.Document, Set: set)))
-            .MapM(row => refresh
-                ? Viewports.Resolve(row.Document, row.Set) | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Seq<ViewportRef>()))
-                : Viewports.Resolve(row.Document, row.Set))
-            .Map(static sets => new Ports(toSeq(sets.Flatten().DistinctBy(static row => row.Id)).Strict()));
+    private IO<Option<Seq<ViewportRef>>> Resolved(bool again)
+        => Bound.IsEmpty ? IO.pure(Option<Seq<ViewportRef>>.None)
+            : Bound.Bind(static set => set is Seq<ViewportTarget> targets ? targets.Map<ViewportSet>(static target => target) : Seq(set))
+                .MapM(set => again
+                    ? Viewports.Resolve(Document, set) | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Seq<ViewportRef>()))
+                    : Viewports.Resolve(Document, set))
+                .Map(static sets => Some(toSeq(sets.Flatten().DistinctBy(static row => row.Id)).Strict()));
 
     private static HostEvent<Unit> Changes(RhinoDoc doc)
         => Viewports.Changed(doc).Signal()
@@ -147,62 +115,52 @@ public sealed record ViewConduit {
 
     // --- [HOSTS]
 
-    private Option<rhino_handle> Hosted(ConduitContent content)
-        => Some(content.List()).Filter(list => list.pool is not 0 && (!Exclusive || (Contents.Count is 1
-            && CalculateBoundingBox.IsEmpty && CalculateBoundingBoxZoomExtents.IsEmpty && ObjectCulling.IsEmpty && PreDrawObject.IsEmpty && PreDrawObjects.IsEmpty
-            && PostDrawObjects.IsEmpty && DrawForeground.IsEmpty && DrawOverlay.IsEmpty && PostProcessFrameBuffer.IsEmpty)));
+    private IO<Seq<rhino_handle>> Hosts(Attachment next) {
+        bool states = !next.Looks.IsEmpty || Lighting.IsSome || !ClippingPlanes.IsEmpty || DepthRange.IsSome;
+        ViewConduit plain = this with { Lighting = None, ClippingPlanes = [], DepthRange = None };
+        Seq<Guid> views = next.Views.Map(static held => toSeq(held.Keys)).IfNone([]).Strict();
+        return (next.Views.IsSome && views.IsEmpty) || (!states && next.Lists.IsEmpty) ? IO.pure(Seq<rhino_handle>())
+            : Native.Available ? ((states ? Seq(Attached(default, next.Looks, views)) : []) + next.Lists.Map(list => plain.Attached(list, [], views))).MapM(static host => host)
+            : IO.fail<Seq<rhino_handle>>(Native.Unavailable);
+    }
 
-    private IO<Seq<rhino_handle>> Hosts(Ports ports, Seq<rhino_handle> lists)
-        => Attached(ports, lists.IsEmpty
-            ? Lighting.IsSome || !ClippingPlanes.IsEmpty || DepthRange.IsSome ? [(default, this, [])] : []
-            : lists.Map((list, index) => (list, index is 0 ? this : Plain, Seq<ObjectLook>())));
-
-    private IO<Seq<rhino_handle>> Attached(Ports ports, Seq<(rhino_handle List, ViewConduit Settings, Seq<ObjectLook> Looks)> hosts)
-        => (hosts.IsEmpty || (Binding.IsSome && ports.Bindings.IsEmpty), Native.Available) switch {
-            (true, _) => IO.pure(Seq<rhino_handle>()),
-            (false, true) => hosts.MapM(host => Attached(host.List, host.Settings, host.Looks, toSeq(ports.Bindings.Keys))),
-            (false, false) => IO.fail<Seq<rhino_handle>>(Fault.Of(RhinoReason.Unavailable, nameof(ViewConduit))),
-        };
-
-    private static unsafe IO<rhino_handle> Attached(rhino_handle list, ViewConduit settings, Seq<ObjectLook> looks, Seq<Guid> ports)
-        => Native.Acquire((settings.Binding, ports), (session, attached) => {
-            rhino_status Add(ReadOnlySpan<rhino_object_look> rows, nint lightsPointer) {
-                fixed (Guid* viewports = ports.AsSpan())
-                fixed (Plane* cuts = settings.ClippingPlanes.AsSpan())
-                fixed (Interval* depth = settings.DepthRange.ToSeq().AsSpan())
+    private unsafe IO<rhino_handle> Attached(rhino_handle list, Seq<ObjectLook> looks, Seq<Guid> views)
+        => Native.Acquire(views, (session, attached) => {
+            using SimpleArrayGeometryPointer? lights = Lighting.Map(static held => new SimpleArrayGeometryPointer(held.Lights)).ValueUnsafe();
+            rhino_status status = ObjectLook.Rows(looks, rows => {
+                fixed (Guid* viewports = views.AsSpan())
+                fixed (Plane* cuts = ClippingPlanes.AsSpan())
+                fixed (Interval* depth = DepthRange.ToSeq().AsSpan())
+                fixed (rhino_view_side* side = Side.Map(static held => held.Line.Value.Beside(held.Opposite)).ToSeq().AsSpan())
                 fixed (rhino_object_look* entries = rows) {
                     rhino_host host = new() {
                         kind = rhino_host_kind.conduit,
                         data = new() {
                             conduit = new() {
                                 viewports = viewports,
-                                viewport_count = (nuint)ports.Count,
+                                viewport_count = (nuint)views.Count,
                                 looks = entries,
                                 look_count = (nuint)rows.Length,
                                 clipping = cuts,
-                                clipping_count = (nuint)settings.ClippingPlanes.Count,
+                                clipping_count = (nuint)ClippingPlanes.Count,
                                 depth = depth,
-                                lights = (void*)lightsPointer,
-                                lighting = settings.Lighting.Map(static value => value.Scheme).IfNone(default(DisplayPipelineAttributes.LightingSchema)),
-                                document = Conversions.Unset(settings.Binding.Map(static target => target.Document.RuntimeSerialNumber)),
-                                space = settings.Space,
-                                flags = (settings.Exclusive && list.pool is not 0 ? rhino_conduit_flags.exclusive : rhino_conduit_flags.none)
-                                    | (settings.ZoomExtents ? rhino_conduit_flags.extents : rhino_conduit_flags.none)
-                                    | (settings.InCaptures ? rhino_conduit_flags.none : rhino_conduit_flags.live_only),
+                                side = side,
+                                lights = (void*)(lights?.ConstPointer() ?? nint.Zero),
+                                lighting = Lighting.Map(static held => held.Scheme).IfNone(default(DisplayPipelineAttributes.LightingSchema)),
+                                document = Document.RuntimeSerialNumber,
+                                space = Space,
+                                flags = (ZoomExtents ? rhino_conduit_flags.extents : rhino_conduit_flags.none) | Presence switch {
+                                    ConduitPresence.Shared => rhino_conduit_flags.none,
+                                    ConduitPresence.LiveOnly => rhino_conduit_flags.live_only,
+                                    ConduitPresence.Exclusive => rhino_conduit_flags.exclusive,
+                                },
                             },
                         },
                     };
-                    rhino_status status = HostNative.rhino_host_add(session, list, &host, attached);
-                    GC.KeepAlive(settings);
-                    return status;
+                    return HostNative.rhino_host_add(session, list, &host, attached);
                 }
-            }
-
-            return settings.Lighting.Match(
-                Some: value => {
-                    using SimpleArrayGeometryPointer lights = new(value.Lights);
-                    return ObjectLook.Rows(looks, rows => Add(rows, lights.ConstPointer()));
-                },
-                None: () => ObjectLook.Rows(looks, rows => Add(rows, nint.Zero)));
+            });
+            GC.KeepAlive(this);
+            return status;
         });
 }

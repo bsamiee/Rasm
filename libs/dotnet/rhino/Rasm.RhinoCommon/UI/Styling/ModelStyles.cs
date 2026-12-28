@@ -5,8 +5,8 @@ using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.Skia;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Mounting;
 using Rasm.Skia.Rendering;
+using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
 using Rasm.Typography;
 using SkiaSharp;
@@ -28,7 +28,7 @@ public static class ModelStyles {
             FontSize = Some<Scalar>(label.Size),
         };
         return WidgetStyleSheet.Empty
-            .Tinted(new ColorBinding.Set(tag.Accent))
+            .Tinted(tag.Accent)
             .Combine(new WidgetStyleSheet(toHashMap(Seq(WidgetRole.Readout, WidgetRole.Tooltip, WidgetRole.TickLabel).Map(role => ((role, Option<uint>.None), lettered)))));
     }
 

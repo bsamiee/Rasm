@@ -8,6 +8,7 @@
 #include "rhino/geometry.h"
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
+#include "rhino/viewport/frames.h"
 #include "rhino/widgets/lists.h"
 
 #ifdef __cplusplus
@@ -26,6 +27,7 @@ typedef enum rhino_look_kind : uint32_t {
     rhino_look_kind_dithered,
     rhino_look_kind_hatched,
     rhino_look_kind_edged,
+    rhino_look_kind_outlined,
     rhino_look_kind_placed,
     rhino_look_kind_hidden,
     rhino_look_kind_wireframe,
@@ -68,11 +70,6 @@ typedef struct rhino_look_hatch {
     float width;
 } rhino_look_hatch;
 
-typedef struct rhino_look_edges {
-    rhino_color edge;
-    rhino_color silhouette;
-} rhino_look_edges;
-
 typedef struct rhino_look_wireframe {
     rhino_color wire;
     int32_t width;
@@ -83,11 +80,10 @@ typedef struct rhino_look_wireframe {
 } rhino_look_wireframe;
 
 typedef union rhino_look_data {
-    rhino_color tint;
+    rhino_color color;
     rhino_look_fade fade;
     float dither;
     rhino_look_hatch hatch;
-    rhino_look_edges edges;
     rhino_look_wireframe wireframe;
     rhino_xform pose;
     const void* _Nullable material;
@@ -138,6 +134,7 @@ typedef struct rhino_conduit {
     const rhino_object_look* _Nullable looks;
     const rhino_plane* _Nullable clipping;
     const rhino_interval* _Nullable depth;
+    const rhino_view_side* _Nullable side;
     const void* _Nullable lights;
     size_t viewport_count;
     size_t look_count;
@@ -167,6 +164,8 @@ typedef struct rhino_host {
 [[gnu::nothrow]] rhino_status rhino_host_add(rhino_session* session, rhino_handle list, const rhino_host* host, rhino_handle* handle);
 
 [[gnu::nothrow]] rhino_status rhino_host_rebind(rhino_session* session, rhino_handle host, rhino_uuid from, rhino_uuid to);
+
+[[gnu::nothrow]] rhino_status rhino_host_split(rhino_session* session, rhino_handle host, const rhino_view_side* side);
 
 [[gnu::nothrow]] rhino_status rhino_host_focus(rhino_session* session, uint32_t document);
 

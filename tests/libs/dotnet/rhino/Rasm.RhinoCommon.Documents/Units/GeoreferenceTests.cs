@@ -38,7 +38,7 @@ public sealed class GeoreferenceTests {
     [Fact]
     public async Task AQuarterTurnCompassProjectsModelEastOntoLongitude() {
         Point3d origin = new(2000, 3000, 5000);
-        EarthLocation location = new(GeoCoordinate.From(30d, -97d).ThrowIfFail(), UnitsNet.Length.FromMeters(150));
+        EarthLocation location = EarthLocation.From(30d, -97d, 150d).ThrowIfFail();
         EarthAnchor anchor = new(location, EarthCoordinateSystem.MeanSeaLevel, new Plane(origin, Vector3d.YAxis, -Vector3d.XAxis));
         Georeference projection = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from units in when(doc.ModelUnits != LengthUnit.Millimeters, Calls.Accepted(() => doc.AdjustLengthUnits(modelUnits: true, LengthUnit.Millimeters, scale: false))).As()

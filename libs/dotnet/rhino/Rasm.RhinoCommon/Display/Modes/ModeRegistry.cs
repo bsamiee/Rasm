@@ -18,33 +18,29 @@ namespace Rasm.RhinoCommon.Display.Modes;
 
 internal sealed class ModeRegistry(Guid owner, FolderPath package) {
     private sealed record Plan(Guid Id, DisplayModeDefinition Mode, Preference<Option<ModeProfile>> Entry,
-        Option<ModeProfile> Prior, Option<ModeTable> Live, ModePatch Default, ModeNativeProfile Runtime) {
+        Option<ModeProfile> Prior, Option<ModeTable> Live, ModePatch Default, ViewportStyle Unstored) {
         internal ModeTable Desired => Live.Match(
             Some: held => Prior.Map(previous => held.Rebasing(previous.Table, Default.Table)).IfNone(held),
             None: () => Default.Table);
 
-        internal IO<ModeNativeProfile> NativeAppearance()
-            => !Native.Available || Live.IsNone ? IO.pure(Runtime) :
-                from baseline in ModeStore.Baseline(Mode, Desired)
-                from current in ModeStore.Runtime(Id)
-                let previous = Prior.Bind(static profile => profile.Native).IfNone(ModeNativeProfile.Empty)
-                let observed = current.ChangesFrom(baseline).With(current.Selected(ModeStore.Authored(Id)))
-                let edited = Runtime.Selected(Mode.Stated().Runtime).ChangesFrom(previous)
-                select previous.With(observed).Rebasing(previous, Runtime).With(edited);
+        internal IO<ViewportStyle> Kept()
+            => ModeStore.IsPublished(Id)
+                ? ModeStore.Unstored(Id).Map(live => live.Rebased(Prior.Bind(static profile => profile.Native).IfNone(Unstored), Unstored))
+                : IO.pure(Unstored with { Lighting = new ViewportLighting() });
 
         internal IO<Option<Guid>> Commit()
             => from desired in IO.lift(() => Desired)
-               from native in NativeAppearance()
+               from native in Kept()
                let patch = Live.Match(held => Default.Applying(held, desired), () => Default with { Table = desired })
                from changed in Native.Available || Live != Some(desired)
                    ? ModeStore.Apply(Id, Mode, Live, patch, native)
                    : IO.pure(Option<Guid>.None)
-               let profile = new ModeProfile(toSeq(Default.Table.Ordered), Conversions.Present(Runtime != ModeNativeProfile.Empty, Runtime))
-               from stored in when((Prior.IsSome || desired == Default.Table) && Prior != Some(profile), Entry.Write(Some(profile))).As()
+               let profile = new ModeProfile(toSeq(Default.Table.Ordered), Conversions.Present(!Unstored.IsEmpty, Unstored))
+               from stored in when(Prior != Some(profile), Entry.Write(Some(profile))).As()
                select Live.IsNone ? Some(Id) : changed;
     }
 
-    private SettingsNode Records => new(new SettingsRoot.PlugInNode(owner), [nameof(DisplayModes)]);
+    private SettingsNode Records => SettingsNode.Of(owner).Child(nameof(DisplayModes)) with { Hidden = true };
 
     internal static IO<ModeRegistry> Current
         => from id in IO.lift(static () => Session.Product)
@@ -87,7 +83,10 @@ internal sealed class ModeRegistry(Guid owner, FolderPath package) {
     // --- [PLANS]
 
     private Preference<Option<ModeProfile>> Stored(Guid id, bool standalone = false)
-        => Preference.Stored<ModeProfile>(new PreferenceSource.Node(standalone ? Records.Child(nameof(DisplayModes.Ensure)) : Records, Hidden: true), new Key.Named(id.ToString("D")));
+        => Preference.Stored<ModeProfile>(standalone ? Records.Child(nameof(DisplayModes.Ensure)) : Records, new Key.Named(id.ToString("D")));
+
+    private static IO<Option<ModeProfile>> Readable(Preference<Option<ModeProfile>> entry)
+        => entry.Read | @catch(static error => error.Only(RhinoReason.Unreadable), IO.pure(Option<ModeProfile>.None));
 
     private IO<Plan> Planned(Guid id, DisplayModeDefinition mode, IO<Option<ModeTable>> existing, bool standalone = false)
         => from valid in IO.lift(Fault.Unless(id != mode.Base, RhinoReason.Invalid, id))
@@ -97,9 +96,9 @@ internal sealed class ModeRegistry(Guid owner, FolderPath package) {
                .AddOrUpdate(ModeKey.DerivedFrom, mode.Base)))
            let combined = new ModePatch(preparatory.Rows.With(origin.Table), preparatory.Patch.Keys.AddOrUpdateRange(origin.Keys.AsIterable()))
            let entry = Stored(id, standalone)
-           from prior in entry.Read
+           from prior in Readable(entry)
            from live in existing
-           select new Plan(id, mode, entry, prior, live, combined, preparatory.Runtime);
+           select new Plan(id, mode, entry, prior, live, combined, preparatory.Native);
 
     private IO<Plan> Planned(DisplayModeDefinition mode) {
         Guid id = DisplayModes.Id(owner, mode);
@@ -111,6 +110,11 @@ internal sealed class ModeRegistry(Guid owner, FolderPath package) {
            from changed in plan.Commit()
            from saved in DisplayModes.Published(changed.ToSeq())
            select plan.Id;
+
+    internal IO<Seq<DisplayModeInfo>> Ensured
+        => from catalog in DisplayModes.Catalog
+           from held in catalog.MapM(mode => Readable(Stored(mode.Id, standalone: true)).Map(profile => profile.Map(_ => mode)))
+           select held.Somes().Strict();
 
     internal IO<Unit> Remove(Guid id) {
         Preference<Option<ModeProfile>> entry = Stored(id, standalone: true);
@@ -131,8 +135,8 @@ internal sealed class ModeRegistry(Guid owner, FolderPath package) {
 
     internal IO<T> Preview<T>(DisplayModeDefinition mode, Func<DisplayModeDescription, IO<T>> body)
         => Native.Available
-            ? Planned(mode).Bind(plan => plan.NativeAppearance().Bind(runtime => ModeStore.Detached(mode, plan.Desired, runtime, body)))
-            : ModeStore.Preview(mode.Base, mode, None, body);
+            ? Planned(mode).Bind(plan => plan.Kept().Bind(native => ModeStore.Detached(mode, plan.Desired, native, body)))
+            : ModeStore.Preview(mode.Base, mode, body);
 
     // --- [RECONCILIATION]
 

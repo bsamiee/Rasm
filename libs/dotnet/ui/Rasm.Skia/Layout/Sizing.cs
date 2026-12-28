@@ -82,6 +82,8 @@ public sealed record BoxSizing(Sizing Width, Sizing Height) {
     public Option<Factor> Aspect { get; init; }
     public Option<CellSpan> Span { get; init; }
     public Option<PhysicalAxis> Sticks { get; init; }
+
+    internal static BoxSizing Fixed(SKSize size) => new(new Sizing.Fixed(new StyleLength(size.Width)), new Sizing.Fixed(new StyleLength(size.Height)));
 }
 
 public sealed record Limits(Option<StyleLength> Min, Option<StyleLength> Max) {

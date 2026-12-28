@@ -4,7 +4,9 @@ using Rasm.Editing.Quantities;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport;
 using Rhino;
@@ -24,6 +26,18 @@ public sealed record Accepts<T> {
     public Option<Func<object, IO<T>>> Message { get; init; }
     public Option<Func<Error, IO<T>>> Refused { get; init; }
 
+    internal Seq<AcceptedValue<T>> Rows
+        => Seq(
+                Nothing.Map(entry => new AcceptedValue<T>(GetResult.Nothing, (getter, _) => IO.lift(() => {
+                    getter.AcceptNothing(enable: true);
+                    entry.Shown.Iter(shown => getter.SetCommandPromptDefault(LocalText.Of(shown).Local));
+                }), (_, _) => entry.Then)),
+                Undo.Map(then => new AcceptedValue<T>(GetResult.Undo, static (getter, _) => IO.lift(() => getter.AcceptUndo(enable: true)), (_, _) => then)),
+                Timeout.Map(entry => new AcceptedValue<T>(GetResult.Timeout,
+                    (getter, _) => IO.lift(Conversions.Whole(entry.Wait, NodaTime.Duration.FromMilliseconds(1))).Bind(milliseconds => IO.lift(() => getter.SetWaitDuration(milliseconds))),
+                    (_, _) => entry.Then)))
+            .Somes() + Values;
+
     internal Accepts<TOut> Bind<TOut>(Func<T, IO<TOut>> next)
         => new() {
             Nothing = Nothing.Map(entry => new NothingEntry<TOut>(entry.Shown, entry.Then.Bind(next))),
@@ -37,7 +51,7 @@ public sealed record Accepts<T> {
 }
 
 public sealed record AcceptedValue<T> {
-    internal GetResult Result { get; }
+    public GetResult Result { get; }
     internal Func<GetBaseClass, RhinoDoc, IO<Unit>> Enable { get; }
     internal Func<GetBaseClass, RhinoDoc, IO<T>> Read { get; }
 
@@ -68,7 +82,7 @@ public static class AcceptedValue {
                 }),
                 (getter, doc) => IO.lift(() => {
                     Space space = Viewports.SpaceIn((Optional(getter.View()) || Optional(doc.Views.ActiveView)).Map(static view => view.ActiveViewport));
-                    return space.Read(doc).Bind(units => domain.Entered(@default, scale.Notation.Based(getter.Number(), units.Length), RhinoQuantities.Of(doc, space)));
+                    return space.Read(doc).Bind(held => domain.Entered(@default, scale.Notation.Based(getter.Number(), held.Unit), RhinoQuantities.Of(doc, space)));
                 }).Bind(then)),
             (Domain<string> rule, Func<string, IO<T>> text, Option<string> seed) => Accepted(
                 rule, GetResult.String, seed, static getter => getter.AcceptString(enable: true), static (getter, value) => getter.SetDefaultString(value),
@@ -112,9 +126,16 @@ internal static class PromptInput {
         internal Fin<string> Entered(string value, [CallerMemberName] string subject = "")
             => domain switch {
                 Domain<string>.Text text => new OptionGrammar.QuotedText(text.Rules).Matches(subject, value).Map(_ => value),
-                Domain<string>.File file => new OptionGrammar.FilePath(file.Rules).Matches(subject, value).Map(_ => value),
+                Domain<string>.File { Rules: var rules } => Filed(rules, value, subject),
                 Domain<string>.Any or Domain<string>.Measured or Domain<string>.Offered => domain.Admitted(value),
             };
+    }
+
+    private static Fin<string> Filed(FileRules rules, string value, string subject) {
+        string path = rules.Kinds.Bind(static kind => kind.Extensions).Head
+            .Filter(_ => rules.Choice == FileChoice.Save && Path.GetFileName(value).Length > 0 && !Path.HasExtension(value))
+            .Map(extension => $"{value}.{extension.TrimStart('.')}").IfNone(value);
+        return new OptionGrammar.FilePath(rules).Matches(subject, path).Map(_ => path);
     }
 
     extension<T>(Domain<T> domain) where T : notnull {

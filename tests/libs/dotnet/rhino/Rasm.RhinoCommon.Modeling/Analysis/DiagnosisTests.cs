@@ -27,7 +27,7 @@ public sealed class DiagnosisTests {
                 Point3d.Origin, new(width, 0, 0), new(width, depth, 0), new(0, depth, 0), new(0, 0, ModelGrid.Model.Absolute * (1d - deviation / 1000d)),
             ]);
             Diagnosis<Curve> diagnosis = await RhinoHost.RunAsync(Diagnosis.Of(ModelGrid.Model, open));
-            using Curve closed = await RhinoHost.RunAsync(diagnosis.Repair.Single(ModelGrid.Model, open));
+            using Curve closed = await RhinoHost.RunAsync(diagnosis.Repair.Run(ModelGrid.Model, open));
             Assert.True(closed.IsClosed);
             Assert.False(open.IsClosed);
             Assert.Equal(2d * (width + depth), closed.GetLength(), 2d * ModelGrid.Model.Absolute);
@@ -59,6 +59,22 @@ public sealed class DiagnosisTests {
     }
 
     [Fact]
+    public Task ALidLyingOffItsBoxIsDiagnosedWithTheWidthOfTheGap()
+        => Gen.Int[5, 500].SampleAsync(static async width => {
+            double gap = width * ModelGrid.Model.Absolute;
+            using Brep box = new BoundingBox(0, 0, 0, 8, 6, 4).ToBrep();
+            Assert.NotNull(box);
+            int top = Assert.Single(box.Faces, static face => face.GetBoundingBox(accurate: true).Min.Z is 4d).FaceIndex;
+            using Brep open = box.DuplicateSubBrep(Enumerable.Range(0, box.Faces.Count).Where(face => face != top));
+            using Brep lid = box.Faces[top].DuplicateFace(duplicateMeshes: false);
+            Assert.True(lid.Translate(gap * Vector3d.ZAxis));
+            open.Append(lid);
+            Defect<Brep> naked = Assert.Single((await RhinoHost.RunAsync(Diagnosis.Of(ModelGrid.Model, open))).Defects, static defect => defect.Kind == DefectKind.NakedEdges);
+            Assert.Equal(8, naked.Count);
+            Assert.Equal(gap, naked.Gap.IfNone(0d), ModelGrid.Model.Absolute / 10d);
+        }, iter: 8);
+
+    [Fact]
     public async Task ASeamJoinedAcrossAGapIsLooseUnderATighterTolerance() {
         double gap = 4d * ModelGrid.Model.Absolute;
         using Brep left = Brep.CreateFromCornerPoints(new Point3d(0, 0, 0), new Point3d(3, 0, 0), new Point3d(3, 2, 0), new Point3d(0, 2, 0), ModelGrid.Model.Absolute);
@@ -88,8 +104,7 @@ public sealed class DiagnosisTests {
             Assert.Equal(DefectKind.UnusedVertices, stray.Kind);
             Assert.Equal(Enumerable.Range(used.Length, strays.Length).Select(static index => new ComponentIndex(ComponentIndexType.MeshVertex, index)),
                 stray.At.OrderBy(static at => at.Index));
-            using Shapes<Mesh> made = await RhinoHost.RunAsync(found.Repair.Run(ModelGrid.Model, mesh));
-            Mesh repaired = Assert.Single(made.Values);
+            using Mesh repaired = await RhinoHost.RunAsync(found.Repair.Run(ModelGrid.Model, mesh));
             Assert.Equal(used.Order(), repaired.Vertices.ToPoint3dArray().Order());
             Assert.Equal(used.Length + strays.Length, mesh.Vertices.Count);
             Assert.Equal(6, repaired.Faces.Count);
