@@ -19,10 +19,7 @@ public sealed class RasterSurface : IDisposable {
             return Fault.Unless(image.ReadPixels(Format(data, bitmap.Size), data.Data, data.ScanWidth), SkiaReason.Unreadable, bitmap.Size).Map(_ => data.Flipped);
         }).Bind(_ => Drawn(graphics, destination));
 
-    public Fin<Unit> Drawn(Graphics graphics, RectangleF destination)
-        => Drawn(graphics, destination, None);
-
-    private Fin<Unit> Drawn(Graphics graphics, RectangleF destination, Option<RectangleF> source)
+    public Fin<Unit> Drawn(Graphics graphics, RectangleF destination, Option<RectangleF> source = default)
         => _held.ToFin(Fault.Of(SkiaReason.Missing, destination)).Bind(frame => Try.lift(() => {
             using IDisposable transform = graphics.SaveTransformState();
             _ = Optional(frame.Flipped ? destination.Top + destination.Bottom : (float?)null).Iter(offset => {
@@ -35,9 +32,7 @@ public sealed class RasterSurface : IDisposable {
             return unit;
         }).Run());
 
-    public Fin<Unit> Drawn(Graphics graphics, RectangleF destination, float scale, Action<SKCanvas> paint) => Drawn(graphics, destination, scale, paint, None);
-
-    internal Fin<Unit> Drawn(Graphics graphics, RectangleF destination, float scale, Action<SKCanvas> paint, Option<RectangleF> clip)
+    public Fin<Unit> Drawn(Graphics graphics, RectangleF destination, float scale, Action<SKCanvas> paint, Option<RectangleF> clip = default)
         => destination.Width <= 0f || destination.Height <= 0f ? unit : Updated(Size.Ceiling(destination.Size * scale), (target, fresh) => {
             SKRectI whole = SKRectI.Create(target.Width, target.Height);
             SKRectI stale = clip.Filter(_ => !fresh).Map(area => SKRectI.Intersect(whole,

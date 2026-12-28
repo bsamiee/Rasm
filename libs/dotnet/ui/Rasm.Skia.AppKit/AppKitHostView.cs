@@ -6,6 +6,7 @@ using ObjCRuntime;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
+using Rasm.Traversals;
 
 namespace Rasm.Skia.AppKit;
 
@@ -58,64 +59,53 @@ internal sealed class AppKitHostView : NSView {
         base.ViewDidMoveToWindow();
         Detached();
         Option<NSWindow> windowed = Optional(Window);
-        _watched = windowed.Bind(window => Watched(window).RunSafe()
-            .MapFail(error => HostFaults.Recorded(nameof(Watched), error, _host.Map(static Action<Error> (host) => host.ReportFailure)).Return(error))
-            .ToOption());
+        _watched = windowed.Map(window => Seq<(Action Update, Seq<NSString> Notifications)>(
+                (Appeared, [NSWindow.DidChangeScreenNotification, NSWindow.DidChangeScreenProfileNotification, NSWindow.DidChangeBackingPropertiesNotification]),
+                (Moved, [NSWindow.DidBecomeKeyNotification, NSWindow.DidResignKeyNotification,
+                    NSWindow.DidMiniaturizeNotification, NSWindow.DidDeminiaturizeNotification, NSWindow.DidEndLiveResizeNotification, s_occluded]))
+            .Bind(row => row.Notifications.Map(name => AppKitAppearance.Observing(name, _ => row.Update(), window)))
+            .Traverse(static watching => watching).As().Retained.Run());
         _link = windowed.Map(_ => {
             CADisplayLink link = GetDisplayLink(this, new Selector(nameof(Ticked) + ":"));
             link.Paused = true;
             link.AddToRunLoop(NSRunLoop.Main, NSRunLoopMode.Common);
             return link;
         });
-        _host.Iter(host => ignore(host.DisplayChanged(this)));
-        ignore(Staged());
+        Appeared();
     }
 
-    private IO<IDisposable> Watched(NSWindow window) {
-        NSNotificationCenter center = NSNotificationCenter.DefaultCenter;
-        return AppKitAppearance.Observed(Seq<(Action Update, Seq<NSString> Notifications)>(
-            (() => DisplayChanged(appearance: true), [NSWindow.DidChangeScreenNotification, NSWindow.DidChangeScreenProfileNotification]),
-            (() => DisplayChanged(appearance: false), [NSWindow.DidChangeBackingPropertiesNotification]),
-            (() => ignore(Staged()), [NSWindow.DidBecomeKeyNotification, NSWindow.DidResignKeyNotification,
-                NSWindow.DidMiniaturizeNotification, NSWindow.DidDeminiaturizeNotification, NSWindow.DidEndLiveResizeNotification, s_occluded]))
-            .Bind(row => row.Notifications.Map(name => AppKitAppearance.Observing(center, name, _ => row.Update(), window)))
-            .Traverse(static watching => watching).As());
-    }
+    private void Moved() => _host.Iter(static host => ignore(host.Moved()));
 
-    private void DisplayChanged(bool appearance) {
-        if (appearance) ignore(AppKitAppearance.Invalidate());
-        _host.Iter(host => {
-            _ = appearance ? host.Appeared() : host.DisplayChanged(this);
-            ignore(host.Staged());
-        });
-    }
+    private void Appeared() => _host.Iter(static host => {
+        _ = host.Appeared();
+        _ = host.Moved();
+    });
 
     // --- [ACTIVITY]
 
     public override void SetFrameSize(CGSize newSize) {
         bool changed = Frame.Size != newSize;
         base.SetFrameSize(newSize);
-        if (changed) _host.Iter(host => host.Resized(this));
+        if (changed) _host.Iter(host => {
+            if (ReferenceEquals(host.Docked, this)) _ = host.Moved();
+        });
     }
 
     public override void ViewDidHide() {
         base.ViewDidHide();
         Scheduled(running: false);
-        ignore(Staged());
+        Moved();
     }
 
     public override void ViewDidUnhide() {
         base.ViewDidUnhide();
-        ignore(Staged());
+        Moved();
     }
 
     public override void ViewDidChangeEffectiveAppearance() {
         base.ViewDidChangeEffectiveAppearance();
-        _ = AppKitAppearance.Invalidate();
-        _host.Iter(static host => ignore(host.Appeared()));
+        Appeared();
     }
-
-    private Unit Staged() => _host.Iter(static host => ignore(host.Staged()));
 
     // --- [INPUT]
 
@@ -125,23 +115,16 @@ internal sealed class AppKitHostView : NSView {
 
     public override bool BecomeFirstResponder() {
         bool became = base.BecomeFirstResponder();
-        if (became) _host.Iter(host => Tabbed.Iter(shift => ignore(host.Entered(this, shift))));
+        if (became) _host.Iter(host => Tabbed.Iter(shift => host.Entered(this, shift)));
         return became;
     }
 
     public override NSView? HitTest(CGPoint aPoint) {
-        NSEvent? current = NSApplication.SharedApplication.CurrentEvent;
-        Touches needed = current?.Needed ?? Touches.None;
-        return current is { Type: NSEventType.ScrollWheel }
-            ? _host.Match(Some: host => host.Scrolled(current, Tested), None: Tested)
-            : Tested();
-
-        NSView? Tested() {
-            CGPoint local = _content.ConvertPointFromView(aPoint, Superview);
-            return _content.Bounds.Contains(local)
-                ? _content.Subviews.Reverse().OfType<AppKitPaneView>().Select(pane => pane.Hit(_content, local, needed)).FirstOrDefault(static found => found is not null)
-                : null;
-        }
+        Touches needed = NSApplication.SharedApplication.CurrentEvent?.Needed ?? Touches.None;
+        CGPoint local = _content.ConvertPointFromView(aPoint, Superview);
+        return _content.Bounds.Contains(local)
+            ? _content.Subviews.Reverse().OfType<AppKitPaneView>().Select(pane => pane.Hit(_content, local, needed)).FirstOrDefault(static found => found is not null)
+            : null;
     }
 
     public override bool PerformKeyEquivalent(NSEvent theEvent) => _host.Exists(host => host.Struck(theEvent, this)) || base.PerformKeyEquivalent(theEvent);

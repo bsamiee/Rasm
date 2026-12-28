@@ -3,10 +3,10 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using AppKit;
 using Foundation;
-using Rasm.Editing.Quantities;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Styling;
+using Rasm.Traversals;
 using Rasm.Typography;
 using Wacton.Unicolour;
 
@@ -15,14 +15,8 @@ namespace Rasm.Skia.AppKit;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class AppKitAppearance {
-    private sealed record MeasuredMetrics(NFloat FontSize, string Culture, long Version, TextStyle TextStyle, TextStyle Code, float ControlHeight);
-
-    private sealed record CachedAppearance(Option<string> Name, MeasuredMetrics Metrics, HostAppearance Value);
-
     private static readonly Configuration s_displayP3 = new(RgbConfiguration.DisplayP3);
-    private static readonly Atom<long> s_version = Atom(0L);
-    private static readonly Atom<Option<MeasuredMetrics>> s_metrics = Atom(Option<MeasuredMetrics>.None);
-    private static readonly ConditionalWeakTable<NSView, Atom<Option<CachedAppearance>>> s_views = [];
+    private static readonly Lazy<NSTextField> s_field = new(static () => new NSTextField());
 
     // --- [COLORS]
 
@@ -37,96 +31,44 @@ public static class AppKitAppearance {
 
     // --- [READING]
 
-    private static TextStyle CodeStyle(NFloat size)
-        => new() { Family = Optional(NSFont.UserFixedPitchFontOfSize(size)).Bind(static font => Optional(font.FamilyName)) };
-
-    internal static Unit Invalidate() {
-        CultureInfo.CurrentCulture.ClearCachedData();
-        CultureInfo.CurrentUICulture.ClearCachedData();
-        _ = s_version.Swap(static version => version + 1L);
-        _ = s_metrics.Swap(static _ => None);
-        return unit;
-    }
-
     public static IO<HostAppearance> Read(NSView view, FontCollection fonts)
-        => IO.lift(() => MainThread.Run(() => {
-            NSAppearance appearance = view.EffectiveAppearance;
-            Option<string> name = Optional(appearance.Name);
-            float headroom = Optional(view.Window).Bind(static window => Optional(window.Screen))
-                .Map(static screen => (float)screen.MaximumExtendedDynamicRangeColorComponentValue)
-                .Filter(static value => value is > 1f and < float.PositiveInfinity).IfNone(1f);
-            CultureInfo culture = CultureInfo.CurrentUICulture;
-            MeasuredMetrics metrics = Metrics(NSFont.SystemFontSize, culture.Name, s_version.Value);
-            HashSet<DisplayChoice> choices = DisplayChoice.Current;
-            Atom<Option<CachedAppearance>> slot = s_views.GetValue(view, static _ => Atom(Option<CachedAppearance>.None));
-            return slot.Value
-                .Filter(cached => cached.Name == name && cached.Metrics == metrics && cached.Value.Headroom == headroom && cached.Value.Choices == choices)
-                .Map(cached => Fin.Succ(cached.Value with { Fonts = fonts }))
-                .IfNone(() => Measured(appearance, metrics, headroom, culture, choices, fonts).Map(read => {
-                    _ = slot.Swap(_ => Some(new CachedAppearance(name, metrics, read)));
-                    return read;
-                }));
+        => IO.lift(() => AppKitPaneHost.Main.Run(() => {
+            NFloat size = NSFont.SystemFontSize;
+            StrongBox<Option<ColorScheme>> scheme = new();
+            view.EffectiveAppearance.PerformAsCurrentDrawingAppearance(() => scheme.Value = (Tone(NSColor.WindowBackground), Tone(NSColor.Label), Tone(NSColor.ControlAccent))
+                .Apply(static (ground, ink, accent) => new ColorScheme(ground, ink, accent)).As());
+            return scheme.Value.ToFin(Fault.Of(SkiaReason.Refused, view.EffectiveAppearance)).Map(colors => new HostAppearance(colors, Style(NSFont.SystemFontOfSize(size)), fonts) {
+                CodeStyle = Style(NSFont.UserFixedPitchFontOfSize(size)),
+                TextSize = (float)size,
+                ControlHeight = (float)s_field.Value.FittingSize.Height,
+                Repeat = NodaTime.Duration.FromSeconds(NSEvent.KeyRepeatInterval),
+                Headroom = Optional(view.Window?.Screen).Map(static screen => (float)screen.MaximumExtendedDynamicRangeColorComponentValue)
+                    .Filter(static value => value is > 1f and < float.PositiveInfinity).IfNone(1f),
+                Choices = DisplayChoice.Current,
+                Modifiers = ModifierConvention.Apple,
+            });
         }));
 
-    private static Fin<HostAppearance> Measured(
-        NSAppearance appearance, MeasuredMetrics metrics, float headroom, CultureInfo culture, HashSet<DisplayChoice> choices, FontCollection fonts) {
-        StrongBox<Option<ColorScheme>> scheme = new();
-        appearance.PerformAsCurrentDrawingAppearance(() => scheme.Value = (Tone(NSColor.WindowBackground), Tone(NSColor.Label), Tone(NSColor.ControlAccent))
-            .Apply(static (ground, ink, accent) => new ColorScheme(ground, ink, accent)).As());
-        return scheme.Value.ToFin(Fault.Of(SkiaReason.Refused, appearance)).Map(colors => new HostAppearance(colors, metrics.TextStyle, fonts) {
-            CodeStyle = metrics.Code,
-            TextSize = (float)metrics.FontSize,
-            ControlHeight = metrics.ControlHeight,
-            Format = new QuantityFormat(culture),
-            Repeat = NodaTime.Duration.FromSeconds(NSEvent.KeyRepeatInterval),
-            Headroom = headroom,
-            Choices = choices,
-            Modifiers = ModifierConvention.Apple,
-        });
-    }
-
-    private static MeasuredMetrics Metrics(NFloat size, string culture, long version)
-        => s_metrics.Value
-            .Filter(cached => cached.FontSize == size && string.Equals(cached.Culture, culture, StringComparison.Ordinal) && cached.Version == version)
-            .IfNone(() => {
-                using NSTextField probe = new();
-                MeasuredMetrics measured = new(
-                    size,
-                    culture,
-                    version,
-                    new TextStyle { Family = Optional(NSFont.SystemFontOfSize(size)).Bind(static font => Optional(font.FamilyName)) },
-                    CodeStyle(size),
-                    (float)probe.FittingSize.Height);
-                _ = s_metrics.Swap(_ => Some(measured));
-                return measured;
-            });
+    private static TextStyle Style(NSFont? font) => new() { Family = Optional(font?.FamilyName) };
 
     // --- [WATCHING]
 
-    internal static IO<NSObject> Observing(NSNotificationCenter center, NSString name, Action<NSNotification> observed, NSObject? sender = null)
-        => use(() => center.AddObserver(name, observed, sender), token => {
-            center.RemoveObserver(token);
+    internal static IO<NSObject> Observing(NSString name, Action<NSNotification> observed, NSObject? sender = null)
+        => use(() => NSNotificationCenter.DefaultCenter.AddObserver(name, observed, sender), static token => {
+            NSNotificationCenter.DefaultCenter.RemoveObserver(token);
             token.Dispose();
         });
 
-    internal static IO<IDisposable> Observed<T>(IO<T> observers)
-        => IO.lift(env => {
-            EnvIO scope = EnvIO.New(token: env.Token);
-            return observers.RunSafe(scope).Map<IDisposable>(_ => scope).MapFail(error => fun(scope.Dispose)().Return(error));
-        });
+    public static IO<IDisposable> Watch(IO<Unit> changed) {
+        return Seq(NSColor.SystemColorsChanged, NSLocale.CurrentLocaleDidChangeNotification, NSApplication.DidChangeScreenParametersNotification)
+            .Traverse(name => Observing(name, _ => Updated())).As()
+            .Bind(_ => use(IO.lift(() => DisplayChoice.Changed += Chosen), _ => DisplayChoice.Changed -= Chosen)).Retained;
 
-    public static IO<IDisposable> Watch(IO<Unit> changed, Option<Action<Error>> faulted = default) {
-        return Observed(Seq(NSColor.SystemColorsChanged, NSLocale.CurrentLocaleDidChangeNotification, NSApplication.DidChangeScreenParametersNotification)
-            .Traverse(name => Observing(NSNotificationCenter.DefaultCenter, name, _ => Updated())).As()
-            .Bind(_ => use(() => {
-                EventHandler chosen = (_, _) => Updated();
-                DisplayChoice.Changed += chosen;
-                return chosen;
-            }, static chosen => DisplayChoice.Changed -= chosen)));
+        void Chosen(object? sender, EventArgs args) => Updated();
 
-        void Updated() => ignore(MainThread.Run(() => {
-            Invalidate();
-            return HostFaults.Observed(changed.RunSafe(), nameof(AppKitAppearance), faulted);
+        void Updated() => ignore(AppKitPaneHost.Main.Run(() => {
+            CultureInfo.CurrentCulture.ClearCachedData();
+            return HostFaults.Observed(changed.RunSafe(), nameof(AppKitAppearance), None);
         }));
     }
 }

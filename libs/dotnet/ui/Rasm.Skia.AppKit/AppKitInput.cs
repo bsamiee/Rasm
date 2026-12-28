@@ -20,30 +20,30 @@ namespace Rasm.Skia.AppKit;
 [Register]
 internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
     private static readonly HashMap<string, (ConsoleKey Ltr, ConsoleKey Rtl, KeyModifiers Modifiers)> s_navigation =
-        toHashMap(Seq<(ConsoleKey Ltr, ConsoleKey Rtl, KeyModifiers Modifiers, Seq<string> Selectors)>(
-            (ConsoleKey.LeftArrow, ConsoleKey.LeftArrow, KeyModifiers.None, ["moveLeft"]),
-            (ConsoleKey.RightArrow, ConsoleKey.RightArrow, KeyModifiers.None, ["moveRight"]),
-            (ConsoleKey.LeftArrow, ConsoleKey.RightArrow, KeyModifiers.None, ["moveBackward"]),
-            (ConsoleKey.RightArrow, ConsoleKey.LeftArrow, KeyModifiers.None, ["moveForward"]),
-            (ConsoleKey.UpArrow, ConsoleKey.UpArrow, KeyModifiers.None, ["moveUp"]),
-            (ConsoleKey.DownArrow, ConsoleKey.DownArrow, KeyModifiers.None, ["moveDown"]),
-            (ConsoleKey.LeftArrow, ConsoleKey.LeftArrow, KeyModifiers.Option, ["moveWordLeft"]),
-            (ConsoleKey.RightArrow, ConsoleKey.RightArrow, KeyModifiers.Option, ["moveWordRight"]),
-            (ConsoleKey.LeftArrow, ConsoleKey.RightArrow, KeyModifiers.Option, ["moveWordBackward"]),
-            (ConsoleKey.RightArrow, ConsoleKey.LeftArrow, KeyModifiers.Option, ["moveWordForward"]),
-            (ConsoleKey.LeftArrow, ConsoleKey.LeftArrow, KeyModifiers.Primary, ["moveToLeftEndOfLine"]),
-            (ConsoleKey.RightArrow, ConsoleKey.RightArrow, KeyModifiers.Primary, ["moveToRightEndOfLine"]),
-            (ConsoleKey.Home, ConsoleKey.Home, KeyModifiers.None, ["moveToBeginningOfLine"]),
-            (ConsoleKey.End, ConsoleKey.End, KeyModifiers.None, ["moveToEndOfLine"]),
-            (ConsoleKey.UpArrow, ConsoleKey.UpArrow, KeyModifiers.Option, ["moveParagraphBackward"]),
-            (ConsoleKey.DownArrow, ConsoleKey.DownArrow, KeyModifiers.Option, ["moveParagraphForward"]),
-            (ConsoleKey.UpArrow, ConsoleKey.UpArrow, KeyModifiers.Primary, ["moveToBeginningOfDocument"]),
-            (ConsoleKey.DownArrow, ConsoleKey.DownArrow, KeyModifiers.Primary, ["moveToEndOfDocument"]),
-            (ConsoleKey.PageUp, ConsoleKey.PageUp, KeyModifiers.None, ["pageUp"]),
-            (ConsoleKey.PageDown, ConsoleKey.PageDown, KeyModifiers.None, ["pageDown"]))
-            .Bind(entry => entry.Selectors.Bind(name => Seq(
-                ($"{name}:", (entry.Ltr, entry.Rtl, entry.Modifiers)),
-                ($"{name}AndModifySelection:", (entry.Ltr, entry.Rtl, entry.Modifiers | KeyModifiers.Shift))))));
+        toHashMap(Seq<(string Name, ConsoleKey Ltr, ConsoleKey Rtl, KeyModifiers Modifiers)>(
+            ("moveLeft", ConsoleKey.LeftArrow, ConsoleKey.LeftArrow, KeyModifiers.None),
+            ("moveRight", ConsoleKey.RightArrow, ConsoleKey.RightArrow, KeyModifiers.None),
+            ("moveBackward", ConsoleKey.LeftArrow, ConsoleKey.RightArrow, KeyModifiers.None),
+            ("moveForward", ConsoleKey.RightArrow, ConsoleKey.LeftArrow, KeyModifiers.None),
+            ("moveUp", ConsoleKey.UpArrow, ConsoleKey.UpArrow, KeyModifiers.None),
+            ("moveDown", ConsoleKey.DownArrow, ConsoleKey.DownArrow, KeyModifiers.None),
+            ("moveWordLeft", ConsoleKey.LeftArrow, ConsoleKey.LeftArrow, KeyModifiers.Option),
+            ("moveWordRight", ConsoleKey.RightArrow, ConsoleKey.RightArrow, KeyModifiers.Option),
+            ("moveWordBackward", ConsoleKey.LeftArrow, ConsoleKey.RightArrow, KeyModifiers.Option),
+            ("moveWordForward", ConsoleKey.RightArrow, ConsoleKey.LeftArrow, KeyModifiers.Option),
+            ("moveToLeftEndOfLine", ConsoleKey.LeftArrow, ConsoleKey.LeftArrow, KeyModifiers.Primary),
+            ("moveToRightEndOfLine", ConsoleKey.RightArrow, ConsoleKey.RightArrow, KeyModifiers.Primary),
+            ("moveToBeginningOfLine", ConsoleKey.Home, ConsoleKey.Home, KeyModifiers.None),
+            ("moveToEndOfLine", ConsoleKey.End, ConsoleKey.End, KeyModifiers.None),
+            ("moveParagraphBackward", ConsoleKey.UpArrow, ConsoleKey.UpArrow, KeyModifiers.Option),
+            ("moveParagraphForward", ConsoleKey.DownArrow, ConsoleKey.DownArrow, KeyModifiers.Option),
+            ("moveToBeginningOfDocument", ConsoleKey.UpArrow, ConsoleKey.UpArrow, KeyModifiers.Primary),
+            ("moveToEndOfDocument", ConsoleKey.DownArrow, ConsoleKey.DownArrow, KeyModifiers.Primary),
+            ("pageUp", ConsoleKey.PageUp, ConsoleKey.PageUp, KeyModifiers.None),
+            ("pageDown", ConsoleKey.PageDown, ConsoleKey.PageDown, KeyModifiers.None))
+            .Bind(static entry => Seq(
+                ($"{entry.Name}:", (entry.Ltr, entry.Rtl, entry.Modifiers)),
+                ($"{entry.Name}AndModifySelection:", (entry.Ltr, entry.Rtl, entry.Modifiers | KeyModifiers.Shift)))));
 
     private readonly Option<(NSView Pane, Func<InputEvent, bool> Sent, Func<NSEvent, bool> Struck)> _held;
     private bool _settled;
@@ -95,7 +95,7 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
             from session in Session
             from span in Within(characterRange, session.Selection.Text)
             let end = session.Geometry.Map(geo => geo.LineRange(span.Start, session.AffinityAt(span.Start)).End).Filter(last => last > span.Start).Fold(span.End, int.Min)
-            from screened in ToScreen(session.FirstLine(span.Start, end))
+            from screened in _held.Bind(held => held.Pane.Screened(session.FirstLine(span.Start, end)))
             select (Range: Ranged((span.Start, end)), Rect: screened);
         actualRange = placed.Map(static held => held.Range).IfNone(new NSRange(NSRange.NotFound, 0));
         return placed.Map(static held => held.Rect).IfNone(CGRect.Empty);
@@ -104,7 +104,7 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
     public nuint GetCharacterIndex(CGPoint point)
         => (from session in Session
             where !session.Rules.Secret
-            from local in FromScreen(point)
+            from local in _held.Bind(held => held.Pane.Located(point))
             from index in session.Geometry.Bind(geo => geo.CharacterAt(local))
             select (nuint)index).IfNone((nuint)NSRange.NotFound);
 
@@ -121,7 +121,7 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
         => (from session in Session
             where !session.Rules.Secret
             from geo in session.Geometry
-            from local in FromScreen(point)
+            from local in _held.Bind(held => held.Pane.Located(point))
             from character in geo.CharacterAt(local)
             let glyph = geo.CharacterBounds(character)
             select glyph.Width > 0f
@@ -138,29 +138,14 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
             let range = session.Selection.Range
             let rects = session.Geometry.Map(geo => geo.SelectionRects(range.Start, range.End)).IfNone([session.Frame])
             from combined in rects.Head.Map(first => rects.Tail.Fold(first, SKRect.Union))
-            let visible = held.Pane.VisibleRect()
-            let clipped = SKRect.Intersect(combined, SKRect.Create((float)visible.X, (float)visible.Y, (float)visible.Width, (float)visible.Height))
+            let clipped = SKRect.Intersect(combined, held.Pane.VisibleRect().Skia)
             where !clipped.IsEmpty
-            from screened in ToScreen(clipped)
+            from screened in held.Pane.Screened(clipped)
             select screened).IfNone(CGRect.Empty);
 
     [Export("documentVisibleRect")]
     public CGRect DocumentVisibleRect
-        => (from held in _held
-            let visible = held.Pane.VisibleRect()
-            from screened in ToScreen(SKRect.Create((float)visible.X, (float)visible.Y, (float)visible.Width, (float)visible.Height))
-            select screened).IfNone(CGRect.Empty);
-
-    private Option<CGRect> ToScreen(SKRect paneRect)
-        => from held in _held
-           from window in Optional(held.Pane.Window)
-           select window.ConvertRectToScreen(held.Pane.ConvertRectToView(new CGRect(paneRect.Left, paneRect.Top, paneRect.Width, paneRect.Height), aView: null));
-
-    private Option<SKPoint> FromScreen(CGPoint screenPoint)
-        => from held in _held
-           from window in Optional(held.Pane.Window)
-           let local = held.Pane.ConvertPointFromView(window.ConvertPointFromScreen(screenPoint), aView: null)
-           select new SKPoint((float)local.X, (float)local.Y);
+        => _held.Bind(static held => held.Pane.Screened(held.Pane.VisibleRect().Skia)).IfNone(CGRect.Empty);
 
     private static Option<(int Start, int End)> Within(NSRange range, string text)
         => range.Location >= 0 && range.Location <= text.Length && range.Length >= 0
@@ -308,6 +293,26 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
 public static class AppKitInput {
     extension(NSEventModifierMask flags) {
         public KeyModifiers KeyModifiers => MacKeys.Modifiers((ulong)flags);
+    }
+
+    // --- [PLACEMENT]
+
+    extension(CGPoint point) {
+        internal SKPoint Skia => new((float)point.X, (float)point.Y);
+    }
+
+    extension(CGRect rect) {
+        internal SKRect Skia => SKRect.Create((float)rect.X, (float)rect.Y, (float)rect.Width, (float)rect.Height);
+    }
+
+    extension(SKRect rect) {
+        internal CGRect Native => new(rect.Left, rect.Top, rect.Width, rect.Height);
+    }
+
+    extension(NSView view) {
+        internal Option<CGRect> Screened(SKRect local) => Optional(view.Window).Map(window => window.ConvertRectToScreen(view.ConvertRectToView(local.Native, aView: null)));
+
+        internal Option<SKPoint> Located(CGPoint screen) => Optional(view.Window).Map(window => view.ConvertPointFromView(window.ConvertPointFromScreen(screen), aView: null).Skia);
     }
 
     extension(NSEvent theEvent) {

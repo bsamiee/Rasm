@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 
 namespace Rasm.Traversals;
 
@@ -100,6 +101,13 @@ public static class Effects {
 
 public static class IOResources {
     extension<T>(K<IO, T> body) {
+        [Description("Keeps what the body acquires until the result is disposed of")]
+        public IO<IDisposable> Retained
+            => IO.lift(env => {
+                EnvIO scope = EnvIO.New(token: env.Token);
+                return body.As().RunSafe(scope).Map<IDisposable>(_ => scope).MapFail(error => fun(scope.Dispose)().Return(error));
+            });
+
         public IO<T> Uninterrupted => IO.liftVAsync(scope => RunUncancelledAsync(body, scope));
 
         public IO<T> Ensuring<TCleanup>(K<IO, TCleanup> cleanup) => body.Ensuring(_ => cleanup);

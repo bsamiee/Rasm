@@ -5,11 +5,11 @@ using Eto;
 using Eto.Drawing;
 using Eto.Forms;
 using Microsoft.Win32;
-using Rasm.Editing.Quantities;
 using Rasm.Skia.AppKit;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Styling;
+using Rasm.Traversals;
 using Rasm.Typography;
 using SkiaSharp;
 using Wacton.Unicolour;
@@ -19,37 +19,15 @@ namespace Rasm.Skia.Eto;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class EtoAppearance {
-    private sealed record MeasuredMetrics(
-        string Family,
-        float Size,
-        bool Bold,
-        bool Italic,
-        string Culture,
-        long Version,
-        TextStyle TextStyle,
-        TextStyle Code,
-        float ControlHeight,
-        NodaTime.Duration Repeat);
-
-    private static readonly Atom<long> s_version = Atom(0L);
-    private static readonly Atom<Option<MeasuredMetrics>> s_metrics = Atom(Option<MeasuredMetrics>.None);
-
-    // --- [READING]
+    private static readonly Lazy<TextBox> s_field = new(static () => new TextBox());
 
     [SupportedOSPlatformGuard("windows")]
     internal static bool Wpf(Widget widget) => OperatingSystem.IsWindows() && widget.Platform.IsWpf;
 
-    internal static Unit Invalidate() {
-        CultureInfo.CurrentCulture.ClearCachedData();
-        CultureInfo.CurrentUICulture.ClearCachedData();
-        SystemFonts.ClearCache();
-        _ = s_version.Swap(static version => version + 1L);
-        _ = s_metrics.Swap(static _ => None);
-        return unit;
-    }
+    // --- [READING]
 
     public static IO<HostAppearance> Read(Control control, FontCollection fonts)
-        => IO.lift(() => UiThread.Run(() => OperatingSystem.IsMacOS() ? ReadAppKit(control, fonts) : ReadEto(control, fonts)));
+        => IO.lift(() => EtoPaneHost.Main.Run(() => OperatingSystem.IsMacOS() ? ReadAppKit(control, fonts) : ReadEto(control, fonts)));
 
     [SupportedOSPlatform("macos")]
     private static Fin<HostAppearance> ReadAppKit(Control control, FontCollection fonts)
@@ -58,45 +36,16 @@ public static class EtoAppearance {
             None: () => ReadEto(control, fonts));
 
     private static Fin<HostAppearance> ReadEto(Control control, FontCollection fonts) {
-        CultureInfo culture = CultureInfo.CurrentUICulture;
-        MeasuredMetrics metrics = Metrics(culture.Name, s_version.Value);
-        ColorScheme scheme = new(Tone(SystemColors.WindowBackground), Tone(SystemColors.ControlText), Tone(SystemColors.Highlight));
-        return new HostAppearance(scheme, metrics.TextStyle, fonts) {
-            CodeStyle = metrics.Code,
-            TextSize = metrics.Size,
-            ControlHeight = metrics.ControlHeight,
-            Format = new QuantityFormat(culture),
-            Repeat = metrics.Repeat,
+        Font font = SystemFonts.Default();
+        using Font code = new(FontFamilies.MonospaceFamilyName, font.Size);
+        HostAppearance read = new(new ColorScheme(Tone(SystemColors.WindowBackground), Tone(SystemColors.ControlText), Tone(SystemColors.Highlight)), Style(font), fonts) {
+            CodeStyle = Style(code),
+            TextSize = font.Size,
+            ControlHeight = s_field.Value.GetPreferredSize().Height,
             Choices = DisplayChoice.Current,
             Modifiers = Application.Instance.CommonModifier is Keys.Application ? ModifierConvention.Apple : ModifierConvention.Standard,
         };
-    }
-
-    private static MeasuredMetrics Metrics(string culture, long version) {
-        Font font = SystemFonts.Default();
-        return s_metrics.Value
-            .Filter(cached => string.Equals(cached.Family, font.FamilyName, StringComparison.Ordinal)
-                && cached.Size == font.Size
-                && cached.Bold == font.Bold
-                && cached.Italic == font.Italic
-                && string.Equals(cached.Culture, culture, StringComparison.Ordinal)
-                && cached.Version == version)
-            .IfNone(() => {
-                using TextBox probe = new();
-                MeasuredMetrics measured = new(
-                    font.FamilyName,
-                    font.Size,
-                    font.Bold,
-                    font.Italic,
-                    culture,
-                    version,
-                    Style(font),
-                    CodeStyle(font.Size),
-                    probe.GetPreferredSize().Height,
-                    OperatingSystem.IsWindows() ? Repeated() : NodaTime.Duration.FromSeconds(1d / 30d));
-                _ = s_metrics.Swap(_ => Some(measured));
-                return measured;
-            });
+        return Wpf(control) ? read with { Repeat = Repeated() } : read;
     }
 
     public static TextStyle Style(Font font)
@@ -106,11 +55,6 @@ public static class EtoAppearance {
             Italic = font.Italic,
         };
 
-    private static TextStyle CodeStyle(float size) {
-        using Font font = new(FontFamilies.MonospaceFamilyName, size);
-        return Style(font);
-    }
-
     [SupportedOSPlatform("windows")]
     private static NodaTime.Duration Repeated() => NodaTime.Duration.FromMilliseconds(new System.Windows.Controls.Primitives.RepeatButton().Interval);
 
@@ -118,50 +62,30 @@ public static class EtoAppearance {
 
     // --- [WATCHING]
 
-    public static IO<IDisposable> Watch(Control control, IO<Unit> changed) => Watch(control, changed, None);
+    public static IO<IDisposable> Watch(Control control, IO<Unit> changed) {
+        return use(IO.lift(() => control.ThemeChanged += Themed), _ => control.ThemeChanged -= Themed)
+            .Bind(_ => Wpf(control) ? Preferred(Posted) : OperatingSystem.IsMacOS() ? use(AppKitAppearance.Watch(changed)).Map(unit) : unitIO).Retained;
 
-    internal static IO<IDisposable> Watch(Control control, IO<Unit> changed, Option<Action<Error>> faulted)
-        => Observed(use(
-            () => {
-                EventHandler<EventArgs> themed = (_, _) => {
-                    _ = Invalidate();
-                    _ = HostFaults.Observed(changed.RunSafe(), nameof(EtoAppearance), faulted);
-                };
-                control.ThemeChanged += themed;
-                return themed;
-            },
-            held => control.ThemeChanged -= held).Bind(_ => Wpf(control) ? Preferred(control, changed, faulted)
-            : OperatingSystem.IsMacOS() ? use(AppKitAppearance.Watch(changed, faulted)).Map(unit) : unitIO));
+        void Themed(object? sender, EventArgs args) {
+            CultureInfo.CurrentCulture.ClearCachedData();
+            SystemFonts.ClearCache();
+            _ = HostFaults.Observed(changed.RunSafe(), nameof(EtoAppearance), None);
+        }
 
-    internal static IO<IDisposable> Observed<T>(IO<T> observers)
-        => IO.lift(env => {
-            EnvIO scope = EnvIO.New(token: env.Token);
-            return observers.RunSafe(scope).Map<IDisposable>(_ => scope)
-                .MapFail(error => fun(scope.Dispose)().Return(error));
+        void Posted(object? sender, EventArgs args) => EtoPaneHost.Main.Post(() => {
+            if (!control.IsDisposed) Themed(sender, args);
         });
+    }
 
     [SupportedOSPlatform("windows")]
-    private static IO<Unit> Preferred(Control control, IO<Unit> changed, Option<Action<Error>> faulted) {
-        void Posted() => Application.Instance.AsyncInvoke(() => {
-            if (control.IsDisposed) return;
-            _ = Invalidate();
-            _ = HostFaults.Observed(changed.RunSafe(), nameof(EtoAppearance), faulted);
+    private static IO<Unit> Preferred(EventHandler changed) {
+        UserPreferenceChangedEventHandler preferred = changed.Invoke;
+        return use(IO.lift(() => {
+            SystemEvents.UserPreferenceChanged += preferred;
+            SystemEvents.DisplaySettingsChanged += changed;
+        }), _ => {
+            SystemEvents.UserPreferenceChanged -= preferred;
+            SystemEvents.DisplaySettingsChanged -= changed;
         });
-
-        return use(
-            () => {
-                UserPreferenceChangedEventHandler preferred = (_, _) => Posted();
-                SystemEvents.UserPreferenceChanged += preferred;
-                return preferred;
-            },
-            static held => SystemEvents.UserPreferenceChanged -= held)
-        .Bind(_ => use(
-            () => {
-                EventHandler displayed = (_, _) => Posted();
-                SystemEvents.DisplaySettingsChanged += displayed;
-                return displayed;
-            },
-            static held => SystemEvents.DisplaySettingsChanged -= held))
-        .Map(static _ => unit);
     }
 }

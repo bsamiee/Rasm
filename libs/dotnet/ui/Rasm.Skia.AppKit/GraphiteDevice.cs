@@ -110,7 +110,7 @@ public sealed class GraphiteDevice : IDisposable {
         try {
             fence.AddCompletedHandler(completed => {
                 bool failed = completed.Status is MTLCommandBufferStatus.Error;
-                _ = MainThread.Post(() => {
+                AppKitPaneHost.Main.Post(() => {
                     try {
                         CheckAsyncWorkCompletion();
                     } finally {

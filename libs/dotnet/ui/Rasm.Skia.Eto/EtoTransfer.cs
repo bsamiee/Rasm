@@ -17,33 +17,26 @@ public static class EtoTransfer {
 
     // --- [CLIPBOARD]
 
-    public static Unit Copy(DataTransfer transfer) {
-        return UiThread.Run(() => transfer is null or Seq<FileSystemInfo> { IsEmpty: true }
-            ? Fault.Of(SkiaReason.Missing, transfer)
-            : Publish(Clipboard.Instance)).ThrowIfFail();
+    public static Fin<Unit> Copy(DataTransfer transfer)
+        => EtoPaneHost.Main.Run(() => OperatingSystem.IsMacOS() && Clipboard.Instance.Platform.IsMac ? AppKitPasteboard.Copy(transfer) : Published(transfer));
 
-        Fin<Unit> Publish(Clipboard clipboard)
-            => OperatingSystem.IsMacOS() && clipboard.Platform.IsMac
-                ? PublishAppKit(transfer)
-                : Published(clipboard, transfer.Lend(copied: true));
-
-        Unit Published(Clipboard clipboard, Option<string> token) {
-            using DataObject data = new();
-            if (EtoAppearance.Wpf(data) && PublishWpf(data, transfer, token)) return unit;
-            clipboard.Clear();
-            return Write(clipboard, transfer, token);
+    private static Fin<Unit> Published(DataTransfer transfer) {
+        if (transfer is null or Seq<FileSystemInfo> { IsEmpty: true }) return Fault.Of(SkiaReason.Missing, transfer);
+        using DataObject data = new();
+        if (EtoAppearance.Wpf(data)) {
+            _ = Write(data, transfer, transfer.Lend(copied: true));
+            Published(data);
+        } else {
+            Clipboard.Instance.Clear();
+            _ = Write(Clipboard.Instance, transfer, transfer.Lend(copied: true));
         }
+
+        return unit;
     }
 
-    [SupportedOSPlatform("macos")]
-    private static Fin<Unit> PublishAppKit(DataTransfer transfer) => AppKitPasteboard.Copy(transfer);
-
     [SupportedOSPlatform("windows")]
-    private static bool PublishWpf(DataObject data, DataTransfer transfer, Option<string> token) {
-        if (data.ControlObject is not System.Windows.IDataObject native) return false;
-        _ = Write(data, transfer, token);
-        System.Windows.Clipboard.SetDataObject(native, copy: true);
-        return true;
+    private static void Published(DataObject data) {
+        if (data.ControlObject is System.Windows.IDataObject native) System.Windows.Clipboard.SetDataObject(native, copy: true);
     }
 
     public static Option<DataTransfer> Read(IDataObject source)

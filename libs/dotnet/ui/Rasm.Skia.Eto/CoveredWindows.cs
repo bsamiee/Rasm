@@ -12,12 +12,6 @@ namespace Rasm.Skia.Eto;
 [SupportedOSPlatform("windows")]
 internal sealed partial class CoveredWindows : IDisposable {
     [StructLayout(LayoutKind.Sequential)]
-    private struct Corner {
-        internal int X;
-        internal int Y;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
     private struct Edges {
         internal int Left;
         internal int Top;
@@ -51,7 +45,7 @@ internal sealed partial class CoveredWindows : IDisposable {
     private static partial int GetClientRect(nint window, out Edges area);
 
     [LibraryImport("user32")]
-    private static partial int ClientToScreen(nint window, ref Corner at);
+    private static partial int MapWindowPoints(nint from, nint to, ref Edges area, uint points);
 
     [LibraryImport("user32")]
     private static partial uint GetDpiForWindow(nint window);
@@ -74,9 +68,9 @@ internal sealed partial class CoveredWindows : IDisposable {
         view.Part.Map(part => SKRect.Create(area.Location + part.Location, part.Size)).IfNone(area)))).Strict();
 
     private static Option<SKRect> Placed(nint window) {
-        Corner origin = default;
-        if (GetClientRect(window, out Edges area) is 0 || ClientToScreen(window, ref origin) is 0) return None;
-        RectangleF device = new(origin.X, origin.Y, area.Right - area.Left, area.Bottom - area.Top);
+        if (GetClientRect(window, out Edges area) is 0) return None;
+        _ = MapWindowPoints(window, 0, ref area, 2);
+        RectangleF device = new(area.Left, area.Top, area.Right - area.Left, area.Bottom - area.Top);
         RectangleF logical = device / Screen.FromRectangle(device).LogicalPixelSize;
         return SKRect.Create(logical.X, logical.Y, logical.Width, logical.Height);
     }
