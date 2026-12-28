@@ -19,42 +19,9 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { kuwahara_reach = 64, imaging_kuwahara_pairs = 64, brush_trace_steps = 64 };
+enum { kuwahara_reach = 64, imaging_kuwahara_pairs = 64 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-typedef struct Canvas_weave_parameters {
-    float rotation;
-    float pitch_ratio;
-    float raised_yarn;
-    float recessed_yarn;
-    float slub;
-    float tooth;
-    int32_t seed;
-} Canvas_weave_parameters;
-
-typedef struct Kuwahara_finish_parameters {
-    float hold;
-    float low;
-    float high;
-    float relief;
-    float pitch;
-    Canvas_weave_parameters weave;
-} Kuwahara_finish_parameters;
-
-typedef struct SUBJECT(pattern) Kuwahara_sectors_parameters {
-    metal_varying_parameters radius MEANING("Pixels from the middle of a brush to its rim");
-    float sharpness PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Power by which the calmest sector outweighs the others. High values cut the picture into flat patches") USUAL(1.0F, 16.0F);
-    float eccentricity PARAMETER(parameter_unit_one, -0.9F, 4.0F, "How far a brush stretches along the form. 0 keeps it round and reads no structure, below 0 it lies across") USUAL(0.0F, 1.0F);
-    Kuwahara_finish_parameters finish;
-} Kuwahara_sectors_parameters;
-
-typedef struct Brush_resolve_parameters {
-    Kuwahara_finish_parameters finish;
-    float impasto MEANING("Stops between the ridges and grooves of the paint");
-    float length MEANING("Texels one hair of the brush runs each way");
-    float bristle MEANING("Texels between hairs");
-} Brush_resolve_parameters;
 
 typedef struct SUBJECT(pattern) imaging_kuwahara {
     float radius PARAMETER(parameter_unit_short_side, 0.0F, 1.0F, "Distance from the middle of a brush to its rim") USUAL(0.002F, 0.03F);
@@ -77,10 +44,6 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_kuwahara_role :
 } imaging_kuwahara_role;
 
 static_assert(sizeof(imaging_kuwahara) == 36U && alignof(imaging_kuwahara) == 4U);
-static_assert(sizeof(Canvas_weave_parameters) == 28U && alignof(Canvas_weave_parameters) == 4U);
-static_assert(sizeof(Kuwahara_finish_parameters) == 48U && alignof(Kuwahara_finish_parameters) == 4U);
-static_assert(sizeof(Kuwahara_sectors_parameters) == 72U && alignof(Kuwahara_sectors_parameters) == 8U);
-static_assert(sizeof(Brush_resolve_parameters) == 60U && alignof(Brush_resolve_parameters) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
