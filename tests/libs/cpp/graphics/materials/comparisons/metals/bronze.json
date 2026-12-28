@@ -1,7 +1,36 @@
 [
-    { "name": "brushed", "reference": "Brushed Bronze Metal_13348_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "bronze" }, { "chain": "satin_finish" }, { "stage": "material_tarnish", "base": "handled" }, { "chain": "handling_marks" }] },
-    { "name": "cast", "reference": "Cast Bronze Metal_13349_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "bronze" }, { "chain": "sand_cast_skin" }, { "stage": "material_grain_structure", "base": "cast", "slope": 0.005 }, { "stage": "material_tarnish", "base": "fresh" }] },
-    { "name": "cast-pitted", "reference": "Pitted Cast Bronze Metal_13350_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "bronze" }, { "chain": "pitted_cast_skin" }, { "stage": "material_grain_structure", "base": "cast", "slope": 0.005 }, { "stage": "material_tarnish", "base": "handled" }] },
+    {
+        "name": "brushed",
+        "reference": "Brushed Bronze Metal_13348_Poliigon",
+        "width": 0.3,
+        "formed": [
+            { "stage": "material_alloy", "base": "bronze" },
+            { "stage": "material_metal_finish", "base": "long_belt", "tool": { "grit": { "grooves": { "width": 0.00022, "length": 0.09, "density": 0.34 }, "grades": 2, "abundance": 1.3 } }, "roughness": 0.27, "loss": 0.1 },
+            { "stage": "material_tarnish", "base": "handled", "matter": { "base": "cuprite", "fresh": { "color": [0.08, 0.057, 0.041] } }, "thickness": 0.051, "spread": 0.032, "size": 0.019, "rubbed": 0 }
+        ]
+    },
+    {
+        "name": "cast",
+        "reference": "Cast Bronze Metal_13349_Poliigon",
+        "width": 0.3,
+        "formed": [
+            { "stage": "material_alloy", "base": "bronze" },
+            { "chain": "sand_cast_skin" },
+            { "stage": "material_grain_structure", "base": "cast", "slope": 0.005 },
+            { "stage": "material_tarnish", "base": "handled", "matter": { "base": "cuprite", "fresh": { "color": [0.08, 0.057, 0.041] } }, "thickness": 0.059, "spread": 0.032, "size": 0.019, "rubbed": 0 }
+        ]
+    },
+    {
+        "name": "cast-pitted",
+        "reference": "Pitted Cast Bronze Metal_13350_Poliigon",
+        "width": 0.3,
+        "formed": [
+            { "stage": "material_alloy", "base": "bronze" },
+            { "chain": "pitted_cast_skin" },
+            { "stage": "material_grain_structure", "base": "cast", "slope": 0.005 },
+            { "stage": "material_tarnish", "base": "handled", "matter": { "base": "cuprite", "fresh": { "color": [0.08, 0.057, 0.041] } }, "thickness": 0.052, "spread": 0.09, "size": 0.019, "rubbed": 0 }
+        ]
+    },
     {
         "name": "polished",
         "reference": "Polished Bronze Metal_13356_Poliigon",
@@ -9,7 +38,7 @@
         "formed": [
             { "stage": "material_alloy", "base": "bronze" },
             { "stage": "material_metal_finish", "base": "mirror_polish", "name": "buff" },
-            { "stage": "material_tarnish", "base": "handled" }
+            { "stage": "material_tarnish", "base": "handled", "matter": { "base": "cuprite", "fresh": { "color": [0.08, 0.057, 0.041] } }, "thickness": 0.055, "spread": 0.032, "size": 0.019, "rubbed": 0 }
         ]
     },
     {
@@ -20,8 +49,7 @@
         "formed": [
             { "stage": "material_alloy", "base": "bronze" },
             { "stage": "material_metal_finish", "base": "hand_rub", "roughness": 0.24 },
-            { "stage": "material_corrosion", "base": "young_bronze" },
-            { "stage": "material_abrasion", "base": "handled" }
+            { "stage": "material_tarnish", "matter": { "base": "brass_oxide", "fresh": { "color": [0.082, 0.067, 0.037], "roughness": 0.27 } }, "thickness": 1.42, "spread": 0.28, "size": 0.096 }
         ]
     }
 ]

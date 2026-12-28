@@ -1,7 +1,33 @@
 [
-    { "name": "brass-brushed", "reference": "Brushed Brass Metal_13339_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "brass" }, { "chain": "satin_finish" }, { "stage": "material_tarnish", "base": "brass" }] },
-    { "name": "brass-cast", "reference": "Cast Brass Metal_13341_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "brass" }, { "chain": "sand_cast_skin" }, { "stage": "material_tarnish", "base": "brass" }] },
-    { "name": "brass-hammered", "reference": "Hammered Brass_Textures", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "brass" }, { "chain": "hammered_finish" }, { "stage": "material_tarnish", "base": "aged_brass" }, { "stage": "material_corrosion", "base": "brown_copper" }] },
+    {
+        "name": "brass-brushed",
+        "reference": "Brushed Brass Metal_13339_Poliigon",
+        "width": 0.3,
+        "formed": [
+            { "stage": "material_alloy", "base": "brass" },
+            { "stage": "material_metal_finish", "base": "long_belt", "tool": { "grit": { "grooves": { "width": 0.00022, "length": 0.09, "density": 0.34 }, "grades": 2, "abundance": 1.3 } }, "roughness": 0.27, "loss": 0.1 },
+            { "stage": "material_tarnish", "base": "brass" }
+        ]
+    },
+    { "name": "brass-cast", "reference": "Cast Brass Metal_13341_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "brass" }, { "chain": "sand_cast_skin" }, { "stage": "material_tarnish", "base": "brass", "thickness": 0.046, "spread": 0.68, "size": 0.013 }] },
+    {
+        "name": "brass-hammered",
+        "reference": "Hammered Brass_Textures",
+        "width": 0.3,
+        "formed": [
+            { "stage": "material_alloy", "base": "brass" },
+            { "stage": "material_metal_finish", "base": "roll_ground", "roughness": 0.24 },
+            {
+                "stage": "material_stamping",
+                "shapes": { "rows": { "spacing": [0.019, 0.0158], "stagger": 0.5, "stray": 0.0026, "seed": 39 }, "extent": [0.0204, 0.0204], "raggedness": 0.0002 },
+                "section": { "corners": [{ "place": -0.9, "height": -0.042, "radius": 18 }, { "place": -0.29, "height": -0.028, "radius": 3.2 }, { "radius": 0.47 }] },
+                "gauge": 0.01,
+                "slump": 0.67,
+                "failing": 0.39
+            },
+            { "stage": "material_tarnish", "base": "aged_brass", "thickness": 0.574, "spread": 0.182, "rubbed": 0.00038, "size": 0.012, "matter": { "base": "brass_oxide", "fresh": { "color": [0.157, 0.11, 0.044], "roughness": 0.27 }, "aged": { "color": [0.076, 0.058, 0.033], "roughness": 0.25 } }, "polish": 0.12 }
+        ]
+    },
     { "name": "brass-polished", "reference": "Polished Brass Metal_13344_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "brass" }, { "stage": "material_metal_finish", "base": "mirror_polish" }, { "stage": "material_tarnish", "base": "brass" }, { "chain": "handling_marks" }] },
     {
         "name": "brass-polished-brushed",
@@ -9,18 +35,29 @@
         "width": 0.3,
         "formed": [
             { "stage": "material_alloy", "base": "brass" },
-            { "stage": "material_metal_finish", "base": "polish", "name": "polish" },
+            { "stage": "material_metal_finish", "base": "polish", "name": "polish", "loss": 0.075, "tool": { "grit": { "grooves": { "width": 0.00016, "density": 0.36 } } } },
             { "stage": "material_tarnish", "base": "brass" }
         ]
     },
-    { "name": "gold-cast-pitted", "reference": "Pitted Cast Gold Metal_13380_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "gold" }, { "chain": "pitted_cast_skin" }, { "stage": "material_tarnish", "base": "fresh" }] },
+    {
+        "name": "gold-cast-pitted",
+        "reference": "Pitted Cast Gold Metal_13380_Poliigon",
+        "width": 0.3,
+        "formed": [
+            { "stage": "material_alloy", "base": "gold" },
+            { "chain": "pitted_cast_skin" },
+            { "stage": "material_metal_finish", "base": "polish", "roughness": 0.32, "tool": { "grit": { "grooves": { "density": 1.2 }, "grades": 3 }, "removal": 6e-7 }, "loss": 0.24, "rebound": 0.67 },
+            { "stage": "material_tarnish", "base": "fresh" }
+        ]
+    },
     {
         "name": "gold-polished",
         "reference": "Polished Gold Metal_13382_Poliigon",
         "width": 0.3,
         "formed": [
             { "stage": "material_alloy", "base": "gold" },
-            { "stage": "material_metal_finish", "base": "mirror_polish" }
+            { "stage": "material_metal_finish", "base": "mirror_polish" },
+            { "stage": "material_metal_finish", "base": "polish", "roughness": 0.1, "tool": { "grit": { "grooves": { "density": 1.2 }, "grades": 3 }, "removal": 6e-7 }, "loss": 0.24, "rebound": 0.67 }
         ]
     },
     {
@@ -30,7 +67,8 @@
         "formed": [
             { "stage": "material_alloy", "base": "gold" },
             { "stage": "material_metal_finish", "base": "mirror_polish", "name": "buff" },
-            { "stage": "material_folding", "base": "foil" }
+            { "stage": "material_metal_finish", "base": "polish", "roughness": 0.32, "tool": { "grit": { "grooves": { "density": 1.2 }, "grades": 3 }, "removal": 6e-7 }, "loss": 0.13, "rebound": 0 },
+            { "stage": "material_folding", "base": "foil", "crushing": { "size": 0.032, "slope": 0.59, "evenness": 0.9 } }
         ]
     }
 ]
