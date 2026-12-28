@@ -3,7 +3,7 @@
 import base64
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from concurrent.futures import Future, ThreadPoolExecutor, wait
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing, ExitStack
 from contextvars import copy_context
 from datetime import timedelta
@@ -496,7 +496,7 @@ def supervise(
     Args:
         run: Saved queue and the settings its machines share.
         host: How this machine starts a worker, and the name it takes part under.
-        changed: Called with the queue and the record before and after each change this machine wrote, so one machine of the run tells of each. It runs on a thread of its own, in order, and delays no rendering. What it raises is raised here once the run has ended.
+        changed: Called with the queue and the record before and after each change this machine wrote, so one machine of the run tells of each. It runs on a thread of its own, in order, and delays no rendering. What it raises is raised here once the run has ended, and the machine then stays on.
         awake: Holds off system sleep meanwhile, the display free to sleep. Where nothing can, as on a server without a session, a warning says so and the machine renders all the same.
         power_off: Action taken once every task of the run is finished, unless someone calls it off or this machine still takes part in another run, which it is then left to.
 
@@ -533,7 +533,8 @@ def supervise(
                 progress = run.file.progress.read().default_value(progress)
                 if progress.stays_on or progress.ending is not Status.SUCCEEDED or not turns.last:
                     return Ok(progress)
-            wait(told)
+            if any(held.exception() is not None for held in told):
+                return Ok(progress)
             return (_shut_down if power_off.perform is None else power_off.perform)().map(lambda _: progress)
 
         answer = run.file.jobs.read().bind(joined)
