@@ -33,7 +33,7 @@ public enum RenderWindowChange { Channels, State, PostEffectProgress, Histogram,
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[Description("What Rhino raises about rendering, a render window and the contents a render is made with. Rhino on Windows raises only `SettingsChanged`, `EnvironmentChosen`, `WindowCloned` and `ImageFilesChanged` to a plug-in in C#")]
+[Description("What Rhino raises about rendering, a render window and the contents a render is made with. Off a Mac only `SettingsChanged`, `EnvironmentChosen`, `WindowCloned` and `ImageFilesChanged` are heard, and listening to another one fails")]
 public static unsafe class RenderEvents {
 
     // --- [SETTINGS]

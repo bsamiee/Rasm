@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using Microsoft.VisualStudio.Threading;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -9,6 +10,10 @@ namespace Rasm.RhinoCommon.Documents.Events;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[Description("""
+    A value read from a document, kept while someone holds it and read again once in a turn that marks it. `Updates` changes the value it holds in place of a new reading.
+    It is read on the main thread. Work that takes time follows an event with `Delivery.Latest` instead
+    """)]
 public sealed class ReadModel<TState>(HostEvent<uint> marks, Func<RhinoDoc, IO<TState>> read) where TState : notnull {
     public HostEvent<uint> Marks { get; } = marks;
 
