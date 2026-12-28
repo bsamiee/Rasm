@@ -36,7 +36,7 @@ public sealed record SurfaceMeasures(params Seq<material_property> Properties) {
     public float Error(material_property property) => property switch {
         material_property.sky or material_property.visibility => Sky.error,
         material_property.contact or material_property.contact_height => Gap,
-        material_property.rain or material_property.splash or material_property.flow => 0.001f,
+        material_property.rain or material_property.splash or material_property.flow => 0.0005f,
         _ => 0f,
     };
 

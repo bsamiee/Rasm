@@ -17,12 +17,12 @@ public sealed record MeasuredSurface(PixelFrame Coverage, UnitsNet.Length Texel,
     public Option<PixelFrame> Plane(material_property property, float radius = 0f)
         => Planes.Find(plane => plane.Property == property && plane.Radius == radius).Map(static plane => plane.Values);
 
-    [Description("This surface after a change around it: what was measured again, over what was not. A value that moved by no more than its error stays as it was, so a change that barely reaches a surface leaves it the same bit for bit")]
+    [Description("This surface after a change around it: what was measured again, over what was not. A value that moved by no more than both may be off stays as it was, so a change that barely reaches a surface leaves it the same bit for bit")]
     public MeasuredSurface After(MeasuredSurface earlier, Func<material_property, float> error)
         => this with {
             Planes = (earlier.Planes.Filter(plane => !Planes.Exists(again => again.Property == plane.Property)) + Planes.Map(plane => plane with {
                 Values = earlier.Plane(plane.Property, plane.Radius).Filter(held => held.Size == plane.Values.Size).Map(held => {
-                    Vector4 most = new(error(plane.Property));
+                    Vector4 most = new(2f * error(plane.Property));
                     return plane.Values.Sampled(plane.Values.Content, index =>
                         Vector4.LessThanOrEqualAll(Vector4.Abs(plane.Values[index] - held[index]), most) ? held[index] : plane.Values[index]);
                 }).IfNone(plane.Values),
