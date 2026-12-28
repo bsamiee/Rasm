@@ -115,12 +115,11 @@ internal sealed record Slot(Option<Name> Key = default, Option<string> Title = d
 }
 
 internal sealed class Alternatives(StateShape.Cases cases) {
-    private readonly Seq<string> _names = ShapeArchive.Identifiers(cases);
     private readonly HashMap<int, object> _instances = toHashMap(cases.Instances.Choose(instance => cases.Unmarshal(instance).Map(row => (row.Index, instance))));
 
-    internal Wire<int> Chooser => Wire.Choices(cases.Variants.Map((variant, index) => (_names[index], variant.Name)));
+    internal Wire<int> Chooser => Wire.Choices(cases.Variants.Map(static variant => (variant.Identifier, variant.Name)));
 
-    internal Slot Under(Slot slot, int index) => slot.Under(cases.Type, _names[index]);
+    internal Slot Under(Slot slot, int index) => slot.Under(cases.Type, cases.Variants[index].Identifier);
 
     internal Option<object> Instance(int index)
         => cases.Variants[index].Shape is StateShape.Record { Members.IsEmpty: true } or StateShape.Value ? _instances.Find(index) : None;
