@@ -166,11 +166,7 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         yield self.reach is not None and (self.score or 0.0) >= PASS and surest <= HALVES, f"spread of the judges reaches {surest:.1f}"
 
     def claims(self) -> Iterator[tuple[object, str]]:
-        """States what a claim about a thing under study takes beside them.
-
-        A study that gave the same two things less than a pass stands until it is resumed or the thing is changed, and a
-        judge who counted in this study stays in it, so that nobody asks again until the answer pleases.
-        """
+        """States what a claim about a thing under study takes beside them. An earlier grade and an earlier judge of it stand, so that nobody asks again until the answer pleases."""
         comparison, judges, least, controls = self.comparison, len(self.counted), self.comparison.medium.judges, self.shown[Role.REFERENCE]
         real, settled, own, other = comparison.real_reference, comparison.coverage.settled, self.wanted[Side.CANDIDATE], self.wanted[Side.REFERENCE]
         few = tuple(item for item in settled if judges >= least > len(self.given.get(item, ())))

@@ -31,7 +31,6 @@ from rasm.rasters.files.formats import generations, Subsampling
 from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import Count, NonNegative, Unit
-from rasm.render.view_layers.passes import PassRequest
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -125,8 +124,6 @@ class DigitalGlitch(CompositorRecord, frozen=True, kw_only=True):
 
         parted = pointwise_color("miscolored", combine_color(red["Red"], green["Green"], blue["Blue"], widest), miscolored)
         return parted.map(lambda color: set_alpha(color, (red["Alpha"] + green["Alpha"] + blue["Alpha"]) / 3.0))
-
-    requested = PassRequest(precise=True)
 
 
 # --- [ANALOG]
@@ -413,8 +410,6 @@ class AnalogDamage(CompositorRecord, frozen=True, kw_only=True):
         played = switch(self.tape.use, inputs.color, self.tape.played(inputs.color, scan))
         received = switch(self.reception.use, played, self.reception.received(played, scan))
         return Ok(switch(self.tube.use, received, self.tube.shown(received, scan)))
-
-    requested = PassRequest(precise=True)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

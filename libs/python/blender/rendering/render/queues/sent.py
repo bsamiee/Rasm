@@ -145,16 +145,17 @@ class SentQueue(msgspec.Struct, frozen=True, kw_only=True):
         source = Path(self.plan.source or "").stem
         return self.plan.title if source == Path(bpy.data.filepath).stem else f"{source}: {self.plan.title}"
 
-    @property
-    def failures(self) -> tuple[str, ...]:
-        """Why its files could not be saved, which machines did not start, and of each job that failed the frames that are there and what every machine said of the others."""
+    def failures(self, timeout: datetime.timedelta, /) -> tuple[str, ...]:
+        """Why its files could not be saved, which machines did not start or fell silent, and of each job that failed the frames that are there and what every machine said of the others."""
 
-        def failed(run: Watched) -> Iterable[str]:
+        def said(run: Watched) -> Iterable[str]:
+            for name in () if run.progress.ending is not None else sorted(run.progress.machines.keys() - run.machines(timeout).keys()):
+                yield f"{name}: silent for more than {timeout}"
             for key, job in run.queue.keyed.items():
                 if (state := run.progress.job(run.queue, key)).status is Status.FAILED:
                     yield f"{job.title}, {state.frames} of {len(job.frames.numbers)} frames rendered: {'. '.join(state.reasons)}"
 
-        return (*self.refused, *(() if self.sent is None else self.sent.away), *(() if self.run is None else failed(self.run)))
+        return (*self.refused, *(() if self.sent is None else self.sent.away), *(() if self.run is None else said(self.run)))
 
     def described(self, timeout: datetime.timedelta, /) -> tuple[str, float]:
         """Returns the text of its bar and the share of its work that is done."""
@@ -291,7 +292,8 @@ class SentQueues:
     def read(self, queue: SentQueue, /) -> Outcome[SentQueue]:
         """Reads again where a queue went and how it runs."""
         folder = queue.folder
-        prepares = queue.sent is None and (queue.key in self.preparing or with_lock(folder.lease, lambda: Ok(None), timeout=datetime.timedelta()).is_error())
+        locked = Ok(None) if queue.sent is not None else with_lock(folder.lease, lambda: Ok(None), timeout=datetime.timedelta())
+        prepares = queue.key in self.preparing or any(fault.reason is Reason.LOCKED for fault in locked.swap().default_value(()))
 
         def watched(sent: Option[Submission], refused: Option[tuple[str, ...]]) -> SentQueue:
             stopped = () if sent.is_some() or prepares else ("Preparation stopped",)

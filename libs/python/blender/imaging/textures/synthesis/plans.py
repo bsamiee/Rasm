@@ -1,12 +1,15 @@
 """One choice of patches, read in windows of any property the exemplars hold."""
 
 from collections.abc import Generator, Mapping, Sequence
-from functools import cache
+from functools import cache, partial
+from itertools import accumulate
 import math
 from types import MappingProxyType
 from typing import Final, Self
+import zlib
 
 from expression import Error, Ok
+from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -15,12 +18,12 @@ from scipy.sparse import coo_array
 from scipy.sparse.linalg import splu, SuperLU
 
 from rasm.rasters.files.buffers import by_rows
-from rasm.records.faults import completed, Outcome
+from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.progress import portion
 from rasm.textures.materials.listing import Channel, Plane, Transform
 from rasm.textures.materials.maps import COVERAGE, Window
 from rasm.textures.materials.programs import Raster, stepped
-from rasm.textures.synthesis.exemplars import Exemplar, Patchwork, Placement, Scan, stretched
+from rasm.textures.synthesis.exemplars import all_hold, Exemplar, Placement, Scan, stretched
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -80,7 +83,7 @@ class _Cells(msgspec.Struct, frozen=True, eq=False):
 
 
 class PatchPlan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """Patches chosen for a target, each texel naming the one it shows.
+    """Patches chosen for a target, each texel naming the one it shows. It holds nothing of the exemplars, which are given again wherever it is read.
 
     - `placements`: Patches by number, some of them covered whole by others
     - `owners`: `(rows, columns)` index into `placements`, -1 where the target is left bare
@@ -91,7 +94,6 @@ class PatchPlan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     - `held`: An earlier plan of the same extent, and the texels that show what it showed
     """
 
-    exemplars: tuple[Exemplar, ...]
     placements: tuple[Placement, ...]
     owners: NDArray[numpy.int32]
     pitch: float
@@ -105,17 +107,49 @@ class PatchPlan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """Rows and columns after which the patches come round again."""
         return round(self.period[1] / self.pitch), round(self.period[0] / self.pitch)
 
-    def raster(self, exemplars: Sequence[Exemplar] = (), /) -> Raster:
+    def under(self, rows: NDArray[numpy.intp], columns: NDArray[numpy.intp], /) -> NDArray[numpy.int32]:
+        """Patches at every crossing of some rows and columns of the target as it comes round, -1 past what it covers."""
+        (height, width), (tall, wide) = self.extent, self.owners.shape
+        down, across = rows % height, columns % width
+        found = self.owners[numpy.ix_(numpy.minimum(down, tall - 1), numpy.minimum(across, wide - 1))]
+        return numpy.where((down < tall)[:, None] & (across < wide), found, -1)
+
+    def at(self, pitch: float, /, *, shape: tuple[int, int] | None = None, mask: NDArray[numpy.bool] | None = None) -> "PatchPlan":
+        """The same choice at another distance between texels, each with the patch under its middle, over `shape` rows and columns where stated and bare where a `mask` stretched over the target leaves it out."""
+        tall, wide = self.owners.shape
+        rows, columns = shape or (max(1, round(tall * self.pitch / pitch)), max(1, round(wide * self.pitch / pitch)))
+        down, across = (((numpy.arange(count) + 0.5) * pitch / self.pitch).astype(numpy.intp) for count in (rows, columns))
+        owners = self.under(down, across)
+        if mask is not None:
+            owners = numpy.where(mask[numpy.ix_(numpy.minimum(down, tall - 1) * mask.shape[0] // tall, numpy.minimum(across, wide - 1) * mask.shape[1] // wide)], owners, -1)
+        return msgspec.structs.replace(self, owners=owners, pitch=pitch)
+
+    def encoded(self) -> bytes:
+        """Returns the plan as bytes, to read again or go on from another day."""
+        return msgspec.msgpack.encode(self, enc_hook=lambda array: (array.dtype.str, array.shape, zlib.compress(array.tobytes(), 1)))
+
+    @staticmethod
+    def decoded(data: bytes, /) -> Outcome["PatchPlan"]:
+        """Reads what `encoded` returned, or answers a fault for other bytes."""
+
+        def unpacked(_kind: type, value: tuple[str, tuple[int, ...], bytes], /) -> NDArray[numpy.generic]:
+            code, shape, packed = value
+            return numpy.frombuffer(zlib.decompress(packed), code).reshape(shape)
+
+        decode = catch(msgspec.msgpack.Decoder(PatchPlan, dec_hook=unpacked).decode, exception=msgspec.DecodeError)
+        return decode(data).map_error(partial(Fault.of, Reason.INVALID, PatchPlan))
+
+    def raster(self, exemplars: Sequence[Exemplar], /) -> Raster:
         """Returns the target as a surface to read whole, in windows or in steps, bare texels as uncovered ones.
 
-        It holds every property all exemplars hold. Other exemplars of the same sizes take the places of those the plan was made from.
+        It holds every property all exemplars hold: those the plan was made from, or others of the same sizes in their places.
         """
-        sources, readings = tuple(exemplars) or self.exemplars, dict[tuple[str, ...], Outcome[_Reading]]()
+        sources, readings = tuple(exemplars), dict[tuple[str, ...], Outcome[_Reading]]()
         listing, (rows, columns) = sources[0].maps.listing, self.owners.shape
 
         def read(properties: Mapping[str, Channel], window: Window, reduction: int, /) -> Generator[float, None, Outcome[Mapping[str, Plane]]]:
             stated = sources[0].maps.values if listing.stored.keys() <= properties.keys() else ()
-            names = tuple(name for name in dict.fromkeys((*properties, *stated)) if _held(sources, name) or (name in properties and listing.channels[name].derived))
+            names = tuple(name for name in dict.fromkeys((*properties, *stated)) if all_hold(sources, name) or (name in properties and listing.channels[name].derived))
             begun = 0.0
             if names not in readings:
                 readings[names], begun = (yield from portion(_Reading.of(self, sources, names), start=0.0, share=0.3)), 0.3
@@ -139,15 +173,20 @@ class PatchPlan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
 
 class _Reading(msgspec.Struct, frozen=True, eq=False):
-    """A plan ready to show some properties anywhere.
+    """A plan ready to show some properties anywhere, its patches leveled.
 
-    - `lanes`: Place of each property among those the patchwork reads side by side
+    Each seam takes out what its patches usually differ by there, and shifts change slowly inside a
+    patch. A tone fades back to that of the exemplar over the reach, and a height over the whole
+    target alone, as nothing says where its zero lies. Texels that stay keep the shift they had.
+
+    - `scans`: The exemplars at the pitch of the target
+    - `lanes`: Place of each property among those a scan holds side by side
     - `shifts`: What leveling adds to a property in every part of a patch, a height with its rise to the right and down
     - `earlier`: The same of the plan whose texels stay, with those texels
     """
 
     plan: PatchPlan
-    work: Patchwork
+    scans: tuple[Scan, ...]
     lanes: Mapping[str, "slice[int, int, None]"]
     cells: _Cells
     shifts: Mapping[str, Plane]
@@ -155,43 +194,30 @@ class _Reading(msgspec.Struct, frozen=True, eq=False):
 
     @classmethod
     def of(cls, plan: PatchPlan, sources: tuple[Exemplar, ...], names: tuple[str, ...], /) -> Generator[float, None, Outcome[Self]]:
-        """Reads the exemplars at the pitch of the target and levels patches until they meet at one tone and one height.
-
-        Each seam takes out what its patches usually differ by there, and shifts change slowly inside a
-        patch. A tone fades back to that of the exemplar over the reach, and a height over the whole
-        target alone, as nothing says where its zero lies. Texels that stay keep the shift they had.
-
-        Returns:
-            The plan with what it takes to read it, or the fault of an exemplar.
-
-        Yields:
-            Share done.
-        """
-        channels, shape = sources[0].maps.listing.channels, (plan.owners.shape[0], plan.owners.shape[1])
-        named = tuple(dict.fromkeys((*names, *(_RELIEF[name] for name in names if name in _RELIEF and _held(sources, _RELIEF[name])))))
-        scans, earlier = completed(Scan.of(item, plan.pitch, named) for item in sources), None
+        """Reads the exemplars at the pitch of the target and levels patches until they meet at one tone and one height, yielding the share done."""
+        channels = sources[0].maps.listing.channels
+        named = tuple(dict.fromkeys((*names, *(_RELIEF[name] for name in names if name in _RELIEF and all_hold(sources, _RELIEF[name])))))
+        scans, earlier = Scan.of(sources, plan.pitch, named), None
         if isinstance(scans, Error):
             return scans
         if plan.held is not None:
             before, mask = plan.held
-            over = before if before.owners.shape == shape else msgspec.structs.replace(before, owners=stretched(before.owners, shape), pitch=plan.pitch)
-            read = yield from portion(cls.of(over, sources, names), start=0.0, share=0.4)
+            read = yield from portion(cls.of(before.at(plan.pitch, shape=(plan.owners.shape[0], plan.owners.shape[1])), sources, names), start=0.0, share=0.4)
             if isinstance(read, Error):
                 return read
             earlier = read.ok, mask
-        ends = numpy.cumsum((0, *(channels[name].lanes for name in named))).tolist()
+        lanes = {name: numpy.s_[last - channels[name].lanes : last] for name, last in zip(named, accumulate(channels[name].lanes for name in named), strict=True)}
         cells = _Cells.of(plan.owners, plan.extent, max(3, round(plan.reach / plan.pitch / 8.0), max(plan.extent) // 256))
-        work = Patchwork(scans.ok, plan.placements, plan.pitch, plan.period)
-        reading = cls(plan, work, dict(zip(named, map(slice, ends, ends[1:]), strict=False)), cells, {}, earlier)
+        reading = cls(plan, scans.ok, lanes, cells, {}, earlier)
         toned = [name for name in named if channels[name].transform in {Transform.HEIGHT, Transform.NONE} and name != COVERAGE and plan.reach > 0.0 and len(cells.keys)]
         return Ok(msgspec.structs.replace(reading, shifts=(yield from portion(reading.leveled(toned), start=0.4, share=0.6)) if toned else {}))
 
     def leveled(self, names: list[str], /) -> Generator[float, None, dict[str, Plane]]:
         """Finds the shift of every part of a patch in each tone and height, yielding the share done."""
         yield 0.0
-        cells, lanes, channels, reach = self.cells, self.lanes, self.work.scans[0].channels, self.plan.reach / self.plan.pitch
-        rows, columns, patches = seams(self.plan.owners, cells.extent)
-        (one, first), (other, second) = (self.work.read(numpy.tile(side, 2), rows.ravel(), columns.ravel(), order=1) for side in patches)
+        cells, lanes, channels, reach = self.cells, self.lanes, self.scans[0].channels, self.plan.reach / self.plan.pitch
+        rows, columns, patches = seams(self.plan)
+        (one, first), (other, second) = (read_patches(self.plan, self.scans, numpy.tile(side, 2), rows.ravel(), columns.ravel(), order=1) for side in patches)
         both, count = first & second, len(cells.keys)
         begins, ends = (cells.part(rows[side], columns[side], patches[side], cells.extent) for side in (0, 1))
         joints, member, meetings = numpy.unique(begins * count + ends, return_inverse=True, return_counts=True)
@@ -244,9 +270,9 @@ class _Reading(msgspec.Struct, frozen=True, eq=False):
 
     def shown(self, window: Window, /) -> tuple[dict[str, Plane], NDArray[numpy.bool]]:
         """Forms every property over a window, with the texels a patch covers. Patches mix over the feather once leveled, and labels keep a sharp seam."""
-        plan, channels, shape = self.plan, self.work.scans[0].channels, (window.height, window.width)
+        plan, channels, shape = self.plan, self.scans[0].channels, (window.height, window.width)
         corner, margin = numpy.asarray(((window.top,), (window.left,))), math.ceil(plan.feather / 2.0 / plan.pitch) + 1 if plan.feather > 0.0 else 0
-        owners = around(plan.owners, plan.extent, *(first + numpy.arange(-margin, count + margin) for first, count in zip(corner[:, 0], shape, strict=True)))
+        owners = plan.under(*(first + numpy.arange(-margin, count + margin) for first, count in zip(corner[:, 0], shape, strict=True)))
         inner = numpy.s_[margin : margin + window.height, margin : margin + window.width]
         laid = owners[inner] >= 0
         if not channels:
@@ -254,7 +280,7 @@ class _Reading(msgspec.Struct, frozen=True, eq=False):
 
         def leveled(patches: NDArray[numpy.int32], texels: NDArray[numpy.intp], met: NDArray[numpy.intp], /) -> tuple[Plane, NDArray[numpy.bool]]:
             """What patches show at texels of the window, shifted as where each is met."""
-            values, usable = self.work.read(patches, *(texels + corner))
+            values, usable = read_patches(plan, self.scans, patches, *(texels + corner))
             if self.shifts:
                 near = self.cells.around(patches, *(met + corner))
                 for name, lane in self.lanes.items():
@@ -283,35 +309,37 @@ class _Reading(msgspec.Struct, frozen=True, eq=False):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def around(owners: NDArray[numpy.int32], extent: tuple[int, int], rows: NDArray[numpy.intp], columns: NDArray[numpy.intp], /) -> NDArray[numpy.int32]:
-    """Owners at rows and columns of a target that comes round after `extent`, -1 past what it covers."""
-    down, across = rows % extent[0], columns % extent[1]
-    found = owners[numpy.ix_(numpy.minimum(down, owners.shape[0] - 1), numpy.minimum(across, owners.shape[1] - 1))]
-    return numpy.where((down < owners.shape[0])[:, None] & (across < owners.shape[1]), found, -1)
+def read_patches(
+    plan: PatchPlan, scans: Sequence[Scan], patches: NDArray[numpy.int32], rows: NDArray[numpy.intp], columns: NDArray[numpy.intp], /, *, order: int = 3
+) -> tuple[Plane, NDArray[numpy.bool]]:
+    """Every property side by side as one patch of a plan holds it at each texel of the target, with whether it may show it."""
+    lanes = sum(channel.lanes for channel in scans[0].channels.values())
+    values, usable, numbers = numpy.empty((len(rows), lanes), numpy.float32), numpy.empty(len(rows), numpy.bool), numpy.unique(patches).tolist()
+
+    def show(part: "slice[int, int, None]", /) -> None:
+        for patch in numbers[part]:
+            here, placement = numpy.flatnonzero(patches == patch), plan.placements[patch]
+            values[here], usable[here] = scans[placement.source].read(placement, rows[here], columns[here], plan.pitch, plan.period, order=order)
+
+    by_rows(show, len(numbers), values.size // max(1, len(numbers)))
+    return values, usable
 
 
-def seams(owners: NDArray[numpy.int32], extent: tuple[int, int], /) -> tuple[NDArray[numpy.intp], NDArray[numpy.intp], NDArray[numpy.int32]]:
-    """Finds every meeting of two patches on a target that comes round after `extent` rows and columns.
-
-    Returns:
-        Rows, columns and patches of the texels that meet, each `(2, meetings)`, the first texel above or to the left of the second.
-    """
+def seams(plan: PatchPlan, /) -> tuple[NDArray[numpy.intp], NDArray[numpy.intp], NDArray[numpy.int32]]:
+    """Rows, columns and patches of all texels where two patches meet, where the target comes round included, each `(2, meetings)` with the texel above or to the left first."""
+    height, width = plan.extent
 
     def met(band: "slice[int, int, None]", /) -> NDArray[numpy.intp]:
-        here = around(owners, extent, numpy.arange(band.start, band.stop + 1), numpy.arange(extent[1] + 1))
+        here = plan.under(numpy.arange(band.start, band.stop + 1), numpy.arange(width + 1))
         first, found = here[:-1, :-1], []
         for second, down, across in ((here[1:, :-1], 1, 0), (here[:-1, 1:], 0, 1)):
             rows, columns = ((first != second) & (first >= 0) & (second >= 0)).nonzero()
-            below, right = (rows + band.start + down) % extent[0], (columns + across) % extent[1]
+            below, right = (rows + band.start + down) % height, (columns + across) % width
             found.append(numpy.stack((rows + band.start, below, columns, right, first[rows, columns], second[rows, columns])))
         return numpy.concatenate(found, axis=1)
 
-    rows, columns, patches = numpy.split(numpy.concatenate(by_rows(met, owners.shape[0], extent[1]), axis=1), 3)
+    rows, columns, patches = numpy.split(numpy.concatenate(by_rows(met, plan.owners.shape[0], width), axis=1), 3)
     return rows, columns, patches.astype(numpy.int32)
-
-
-def _held(sources: tuple[Exemplar, ...], name: str, /) -> bool:
-    return all(item.maps.sampled(name) is not None for item in sources)
 
 
 def _key(rows: NDArray[numpy.int64], columns: NDArray[numpy.int64], grid: tuple[int, int], extent: tuple[int, int], patches: NDArray[numpy.int32], /) -> NDArray[numpy.int64]:
@@ -336,7 +364,7 @@ def _mixture(
         return numpy.zeros((2, 0), numpy.intp), numpy.zeros((2, 0), numpy.intp), numpy.zeros(0, numpy.int32), numpy.zeros(0, numpy.float32)
     distance, nearest = distance_transform_edt(beyond < 0, return_indices=True)
     near = ((distance < feather / 2.0) & (owners[*nearest] == owners))[inner]
-    met, share = nearest[:, *inner][:, near], 0.5 - distance[inner][near] / feather
+    met, share = nearest[:, *inner][:, near].astype(numpy.intp), 0.5 - distance[inner][near] / feather
     return numpy.stack(near.nonzero()), met, beyond[*met], (share * share * (3.0 - 2.0 * share)).astype(numpy.float32)
 
 

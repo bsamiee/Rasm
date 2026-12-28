@@ -1,12 +1,10 @@
 """Tone mapping: curves from scene light to display light, the primaries they run between, and the effects that apply them."""
 
-from abc import abstractmethod
 from collections.abc import Callable, Mapping
 from enum import auto, StrEnum
 from functools import cache, partial
 from importlib import resources
 from math import e, log, log2, pi, tau
-from types import MappingProxyType
 from typing import Annotated, Final, override, Self
 
 import bpy
@@ -42,19 +40,7 @@ from rasm.records.fields import Unit
 # --- [CURVES]
 
 
-class ToneScale(msgspec.Struct, frozen=True, kw_only=True):
-    """Curve every rendering channel takes from scene light to display light."""
-
-    @abstractmethod
-    def response(self, level: Expr, /) -> Expr:
-        """Display value of one channel."""
-
-    def __call__(self, light: Expr, /) -> Expr:
-        """Display light of three channels."""
-        return combine_xyz(*(self.response(light[axis]) for axis in AXES))
-
-
-class Sigmoid(ToneScale, frozen=True, kw_only=True):
+class Sigmoid(msgspec.Struct, frozen=True, kw_only=True):
     """Log-logistic curve holding middle gray in place between black and display white."""
 
     contrast: Annotated[Input[float], msgspec.Meta(ge=0.1, le=10.0, description="Slope at middle gray", extra={"usual": (0.5, 3.0)})] = 1.5
@@ -62,13 +48,8 @@ class Sigmoid(ToneScale, frozen=True, kw_only=True):
     display_white: Annotated[Input[float], msgspec.Meta(ge=0.2, le=16.0, description="Display value bright light approaches, 1 at reference white")] = 1.0
     display_black: Annotated[Input[float], msgspec.Meta(ge=0.0, le=0.15, description="Display value of black")] = 0.000152
 
-    @override
-    def response(self, level: Expr, /) -> Expr:
-        """Display value of one channel."""
-        return sigmoid(level, self)
 
-
-class PiecewisePower(ToneScale, frozen=True, kw_only=True):
+class PiecewisePower(msgspec.Struct, frozen=True, kw_only=True):
     """Hable's toe, straight and shoulder segments."""
 
     toe_strength: Annotated[Input[Unit], msgspec.Meta(description="Depth of the toe below the straight segment")] = 0.5
@@ -78,37 +59,22 @@ class PiecewisePower(ToneScale, frozen=True, kw_only=True):
     shoulder_angle: Annotated[Input[Unit], msgspec.Meta(description="Overshoot of the shoulder past white")] = 1.0
     gamma: Annotated[Input[float], msgspec.Meta(ge=0.1, le=10.0, description="Power of the straight segment")] = 1.0
 
-    @override
-    def response(self, level: Expr, /) -> Expr:
-        """Display value of one channel."""
-        return piecewise_power(level, self)
 
-
-class Drago(ToneScale, frozen=True, kw_only=True):
+class Drago(msgspec.Struct, frozen=True, kw_only=True):
     """Drago's logarithm, its base rising from 2 in black to 10 at scene white."""
 
     bias: Annotated[Input[float], msgspec.Meta(ge=0.5, le=1.0, description="How early the base rises, lower for brighter shadows")] = 0.85
     display_white: Annotated[Input[float], msgspec.Meta(ge=0.2, le=16.0, description="Display value of scene white, 1 at reference white")] = 1.0
     white: Annotated[Input[Stops], msgspec.Meta(description="Scene white in stops from 1.0")] = log2(100.0)
 
-    @override
-    def response(self, level: Expr, /) -> Expr:
-        """Display value of one channel."""
-        return logarithm(level, self)
 
-
-class Reinhard(ToneScale, frozen=True, kw_only=True):
+class Reinhard(msgspec.Struct, frozen=True, kw_only=True):
     """Reinhard's photographic curve with scene white reaching display white."""
 
     white: Annotated[Input[Stops], msgspec.Meta(description="Scene white in stops from 1.0, a straight line at 0")] = 4.0
 
-    @override
-    def response(self, level: Expr, /) -> Expr:
-        """Display value of one channel."""
-        return level / (level + 1.0) * (level / math("POWER", 2.0, self.white * 2.0) + 1.0)
 
-
-class Hable(ToneScale, frozen=True, kw_only=True):
+class Hable(msgspec.Struct, frozen=True, kw_only=True):
     """Hable's curve from Uncharted 2, each segment under its own coefficient."""
 
     shoulder: Annotated[Input[float], msgspec.Meta(ge=0.001, le=0.5, description="Shoulder strength")] = 0.15
@@ -123,11 +89,6 @@ class Hable(ToneScale, frozen=True, kw_only=True):
     def rise(self) -> tuple[Input[float], Input[float]]:
         """Slope and intercept left once the toe's offset is taken away, both zero where the coefficients cancel every tone."""
         return self.shoulder * (self.toe_denominator - self.toe_numerator), self.strength * (self.angle * self.toe_denominator - self.toe_numerator)
-
-    @override
-    def response(self, level: Expr, /) -> Expr:
-        """Display value of one channel."""
-        return hable(level, self)
 
 
 # --- [RENDERING]
@@ -209,18 +170,9 @@ class ToneCurve(StagedEffect, frozen=True, kw_only=True):
     rendering: Rendering = Rendering()
 
     @property
-    def curves(self) -> Mapping[Curve, ToneScale]:
-        """Controls of every curve."""
-        return MappingProxyType({Curve.SIGMOID: self.sigmoid, Curve.PIECEWISE_POWER: self.piecewise_power, Curve.LOGARITHMIC: self.logarithmic, Curve.REINHARD: self.reinhard, Curve.HABLE: self.hable})
-
-    @property
     def whitening(self) -> Drago | Reinhard | Hable | None:
         """Chosen curve where it has a scene white."""
-        match self.curve:
-            case Curve() as chosen if isinstance(held := self.curves[chosen], Drago | Reinhard | Hable):
-                return held
-            case _:
-                return None
+        return next((held for curve, held in ((Curve.LOGARITHMIC, self.logarithmic), (Curve.REINHARD, self.reinhard), (Curve.HABLE, self.hable)) if curve == self.curve), None)
 
     @property
     @override
@@ -235,9 +187,16 @@ class ToneCurve(StagedEffect, frozen=True, kw_only=True):
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Runs the chosen curve between the rendering primaries."""
+        responses: Mapping[Curve, Callable[[Expr], Expr]] = {
+            Curve.SIGMOID: lambda level: sigmoid(level, self.sigmoid),
+            Curve.PIECEWISE_POWER: lambda level: piecewise_power(level, self.piecewise_power),
+            Curve.LOGARITHMIC: lambda level: logarithm(level, self.logarithmic),
+            Curve.REINHARD: lambda level: level / (level + 1.0) * (level / math("POWER", 2.0, self.reinhard.white * 2.0) + 1.0),
+            Curve.HABLE: lambda level: hable(level, self.hable),
+        }
 
         def shaped(channels: Expr) -> Expr:
-            return menu_switch(self.curve, {MenuItem.of(choice): curve(channels) for choice, curve in self.curves.items()})
+            return menu_switch(self.curve, {MenuItem.of(choice): combine_xyz(*(response(channels[axis]) for axis in AXES)) for choice, response in responses.items()})
 
         return rendering_basis(inputs.context.config, self.space).map(lambda basis: self.rendering(inputs.color, basis, shaped))
 
@@ -428,21 +387,4 @@ tony: Final = CompositorEffect(Tony, mix=Mix.STRAIGHT, pointwise=True, synonyms=
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = [
-    "Curve",
-    "Drago",
-    "Hable",
-    "KhronosPBRNeutral",
-    "Photoreceptor",
-    "PiecewisePower",
-    "Reinhard",
-    "Rendering",
-    "Sigmoid",
-    "ToneCurve",
-    "ToneScale",
-    "Tony",
-    "neutral",
-    "photoreceptor",
-    "tone_curve",
-    "tony",
-]
+__all__ = ["Curve", "Drago", "Hable", "KhronosPBRNeutral", "Photoreceptor", "PiecewisePower", "Reinhard", "Rendering", "Sigmoid", "ToneCurve", "Tony", "neutral", "photoreceptor", "tone_curve", "tony"]

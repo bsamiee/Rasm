@@ -20,7 +20,7 @@ from anyio import CapacityLimiter, to_thread
 from expression import Error, Ok
 import msgspec
 
-from rasm.mahak.rendering.drawings import Drawing, Job, Report
+from rasm.mahak.rendering.drawings import Drawing, Job, jobs, Report
 from rasm.mahak.subjects.sources import Evidence
 from rasm.mahak.tasks import gathered
 from rasm.mahak.views.lights import skies
@@ -68,9 +68,7 @@ class Renderer(msgspec.Struct, frozen=True, kw_only=True):
         """Asks a place what it draws with, which refuses where its drawing code is another. This machine draws one request at a time whatever `workers` says, as a Blender uses every core."""
         here = str(Path(sys.executable).with_name("mahak")), "draw", *(() if blender is None else ("--blender", str(blender)))
         asked = (
-            cls(program=("mahak", "draw"), words=words, most=6, limiter=CapacityLimiter(workers), folder=folder)
-            if words
-            else cls(program=here, most=1024, limiter=CapacityLimiter(1), folder=folder)
+            cls(program=("mahak", "draw"), words=words, most=6, limiter=CapacityLimiter(workers), folder=folder) if words else cls(program=here, most=1024, limiter=CapacityLimiter(1), folder=folder)
         )
         return (await make_folder(folder / "views").abind(lambda _: asked.sent({}, {}))).map(lambda answer: msgspec.structs.replace(asked, worker=answer[0]))
 
@@ -94,7 +92,7 @@ class Renderer(msgspec.Struct, frozen=True, kw_only=True):
 
         def ready(scratch: Path, /) -> Outcome[tuple[Mapping[str, bytes | Path], Mapping[Path, Mapping[str, bytes | Path]]]]:
             shown = skies((frame.rig for window in lacking.values() for frame in window.frames), self.folder)
-            return combined(shown, drawing.jobs(lacking, scratch)).map(lambda pictures, jobs: ({**drawing.files, **pictures}, jobs))
+            return combined(shown, jobs(drawing, lacking, scratch)).map(lambda pictures, work: ({**drawing.files, **pictures}, work))
 
         with tempfile.TemporaryDirectory() as scratch:
             work = await to_thread.run_sync(ready, Path(scratch))
@@ -148,8 +146,7 @@ def draw(folder: Path, blender: Path | None = None, /) -> Outcome[None]:
         .found()
         .bind(partial(present, asked, "drawing request, and no subject was named"))
         .filter_with(
-            lambda code: code == drawing_code(),
-            lambda _: Fault.of(Reason.UNMET, "the Mahak of the drawing machine", "Install the same one on both", member="the drawing code of the one that asks"),
+            lambda code: code == drawing_code(), lambda _: Fault.of(Reason.UNMET, "the Mahak of the drawing machine", "Install the same one on both", member="the drawing code of the one that asks")
         )
         .bind(lambda _: found(blender))
         .bind(partial(answered, asked))

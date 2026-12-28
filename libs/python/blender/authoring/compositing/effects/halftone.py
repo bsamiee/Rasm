@@ -24,7 +24,6 @@ from rasm.nodes.groups.definitions import node_group
 from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import Unit
-from rasm.render.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -153,8 +152,6 @@ class Halftone(CompositorRecord, frozen=True, kw_only=True):
         shown = set_alpha(menu_switch(process.plate, dict(zip(HalftonePlate, (proof, *(1.0 - plate for plate in coverage)), strict=True))), covered)
         chosen = menu_switch(self.inks, {HalftoneInks.MONO: single, HalftoneInks.PROCESS: shown})
         return Ok(associated_color("print", chosen, chosen["Alpha"], source))
-
-    requested = PassRequest(precise=True)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

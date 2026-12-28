@@ -40,8 +40,10 @@ class Job(msgspec.Struct, frozen=True, kw_only=True):
 class Report(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     """What a renderer found while it drew a window.
 
-    `pictures` are the columns and rows of those it wrote, by their file. `refused` says why nothing was drawn and `faults`
-    why what was drawn is void. `motion` is what moves as the camera does, in shares of the mean color and in Oklab lightness.
+    `pictures` are the columns and rows of those it wrote, by their file, and `samples` the mean a pixel of each took.
+    `refused` says why nothing was drawn and `faults` why what was drawn is void. `motion` is what moves as the camera
+    does, in shares of the mean color and in Oklab lightness. `seconds` are those that forming the surface, building the
+    scene and drawing took.
     """
 
     pictures: Mapping[str, tuple[int, int]] = {}
@@ -51,6 +53,8 @@ class Report(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     renderer: str = ""
     output_transform: str = ""
     settings: Mapping[str, str] = {}
+    samples: Mapping[str, float] = {}
+    seconds: Mapping[str, float] = {}
 
 
 # --- [SURFACES]
@@ -79,10 +83,6 @@ class Drawing(msgspec.Struct, frozen=True, kw_only=True):
         """Files beside it that no map was read from."""
         return ()
 
-    def jobs(self, windows: Mapping[Path, Window], _scratch: Path, /) -> Outcome[Mapping[Path, Mapping[str, bytes | Path]]]:
-        """States the files a worker draws each window from, by the folder the window is for."""
-        return Ok({folder: Job(window=window).files() for folder, window in windows.items()})
-
     def shown(self, _window: Window, frame: Frame, size: tuple[int, int], /) -> Frame:
         """States a drawn picture by the columns and rows it has."""
         return copy.replace(frame, columns=size[0], rows=size[1], estimated=self.estimated)
@@ -104,15 +104,14 @@ class Mapped(Drawing, frozen=True, kw_only=True):
     def unused(self) -> tuple[Path, ...]:
         return self.textures.unmatched
 
-    @override
-    def jobs(self, windows: Mapping[Path, Window], scratch: Path, /) -> Outcome[Mapping[Path, Mapping[str, bytes | Path]]]:
+    def cut(self, windows: Mapping[Path, Window], scratch: Path, /) -> Outcome[Mapping[Path, Mapping[str, bytes | Path]]]:
         """Cuts the area of each window out of every map, as fine as the window shows them and none enlarged."""
 
         def texels(window: Window, /) -> int:
             """Counts those of the window along the longer side of the maps, which a repeating set covers a part of."""
             return max(1, round(max(self.textures.covered(_area(window)) or window.across) / window.pitch))
 
-        def cut(count: int, held: tuple[Path, ...], /) -> Outcome[dict[Path, Mapping[str, bytes | Path]]]:
+        def parted(count: int, held: tuple[Path, ...], /) -> Outcome[dict[Path, Mapping[str, bytes | Path]]]:
             def beside(folder: Path, part: TextureSet, /) -> Mapping[str, bytes | Path]:
                 window = windows[folder]
                 return Job(window=window, maps=(*(part.size or window.across), self.relief)).files(part.files)
@@ -121,7 +120,7 @@ class Mapped(Drawing, frozen=True, kw_only=True):
             return sets.map(lambda parts: {folder: beside(folder, part) for folder, part in zip(held, parts, strict=True)})
 
         sized = grouped((texels(window), folder) for folder, window in windows.items())
-        return completed(starmap(cut, sized.items())).map(lambda groups: dict(chain.from_iterable(group.items() for group in groups)))
+        return completed(starmap(parted, sized.items())).map(lambda groups: dict(chain.from_iterable(group.items() for group in groups)))
 
     @override
     def shown(self, window: Window, frame: Frame, size: tuple[int, int], /) -> Frame:
@@ -135,6 +134,15 @@ class Mapped(Drawing, frozen=True, kw_only=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def jobs(drawing: Drawing, windows: Mapping[Path, Window], scratch: Path, /) -> Outcome[Mapping[Path, Mapping[str, bytes | Path]]]:
+    """States the files a worker draws each window from, by the folder the window is for."""
+    match drawing:
+        case Mapped():
+            return drawing.cut(windows, scratch)
+        case _:
+            return Ok({folder: Job(window=window).files() for folder, window in windows.items()})
 
 
 def _area(window: Window, /) -> Area:

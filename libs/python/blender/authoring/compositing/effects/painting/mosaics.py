@@ -24,7 +24,6 @@ from rasm.nodes.interfaces.sockets import Fixed, NodeInput
 from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import Unit
-from rasm.render.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -64,8 +63,6 @@ class Pixelate(CompositorRecord, frozen=True, kw_only=True):
         at = vector_math("MULTIPLY_ADD", site - shuffled, self.width, middle) / frame.extent
         cells = uv_mapped(inputs.color, frame.sampled(at), extension=("Extend", "Extend"))
         return Ok(menu_switch(self.structure, {PixelStructure.BLOCKS: block_mean(frame, inputs.color, self.width), PixelStructure.CELLS: cells}))
-
-    requested = PassRequest(precise=True)
 
 
 class CharacterColoring(DescribedEnum):
@@ -117,8 +114,6 @@ class ASCIIArt(CompositorRecord, frozen=True, kw_only=True):
         )
         color = menu_switch(self.coloring, {CharacterColoring.PICTURE: middle, CharacterColoring.INK: self.ink, CharacterColoring.RANDOM: hue})
         return Ok(reassociated("cells", mix(covered, self.paper, color), middle))
-
-    requested = PassRequest(precise=True)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

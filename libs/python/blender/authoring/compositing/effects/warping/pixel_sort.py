@@ -21,7 +21,6 @@ from rasm.nodes.interfaces.sockets import NodeInput
 from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
-from rasm.render.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -87,8 +86,6 @@ class PixelSort(CompositorRecord, frozen=True, kw_only=True):
             socket_type=bpy.types.NodeSocketColor,
         )
         return Ok(mix(weight, source, drawn))
-
-    requested = PassRequest(precise=True)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

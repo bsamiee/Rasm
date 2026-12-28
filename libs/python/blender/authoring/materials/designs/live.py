@@ -196,7 +196,8 @@ class LiveDesigns:
         Yields:
             Seconds to the next step.
         """
-        with closing(bake.show(packed=False, name=None if len(bake.tiles) == 1 else f"{bake.item.name} Preview")) as steps:
+        item = bake.unwrapped.receiver
+        with closing(bake.show(packed=False, name=f"{item.name} Preview" if bake.filed else None)) as steps:
             for share in steps:
                 if share >= 1.0:
                     break
@@ -207,7 +208,7 @@ class LiveDesigns:
         match shown:
             case Ok(held):
                 self.message = " ".join(map(copied_material, held.apart.items()))
-                self.note(bake.item, held, identity, in_place=True)
+                self.note(item, held, identity, in_place=True)
             case Error(faults):
                 self.message = faults[0].message
 

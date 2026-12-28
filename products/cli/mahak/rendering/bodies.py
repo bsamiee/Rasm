@@ -1,6 +1,5 @@
 """Bodies a window is laid on: a flat sheet, a slab, and an object with a rounded rim and sides a break left uneven."""
 
-from enum import IntEnum
 from functools import cached_property
 import math
 from typing import Final
@@ -27,14 +26,6 @@ type Box = tuple[tuple[int, int], tuple[int, int]]
 type Extent = tuple[tuple[float, float], tuple[float, float]]
 
 
-class Slot(IntEnum):
-    """Material of a face: the window at its own texels, the rest of it at one texel a cell, or the back of a slab."""
-
-    FINE = 0
-    COARSE = 1
-    BACK = 2
-
-
 class Body(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     """A grid of points a window is laid on, rows from the top, `CELLS` cells a side under the window itself.
 
@@ -54,13 +45,11 @@ class Body(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
     @cached_property
     def mesh(self) -> bpy.types.Mesh:
-        """The mesh Blender holds of it, smooth, each back on vertices of its own and a slot open for every material."""
+        """The mesh Blender holds of it, smooth, each back on vertices of its own."""
         points, mesh = self.points.reshape(-1, 3), bpy.data.meshes.new("body")
         vertices = numpy.concatenate((points, *(points[rim] for rim in self.backs)))
         unwrap(write_mesh(mesh, vertices, (*self.quads.tolist(), *(range(len(points), len(vertices)) for _ in self.backs))))
         mesh.shade_smooth()
-        for _ in Slot:
-            mesh.materials.append(None)
         return mesh
 
     @property
@@ -75,15 +64,22 @@ class Body(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         normals = member_values(self.mesh, "vertex_normals", "vector", numpy.float32)[: self.points.size // 3].reshape(self.points.shape)
         return self.points[self.inner] + normals[self.inner] * heights[..., None]
 
-    def charted(self, layer: str, extent: Extent, /) -> None:
-        """Lays the picture of some meters across and down over the mesh in a chart of its own."""
+    def charted(self, name: str, extent: Extent, /) -> None:
+        """Lays the picture of some meters across and down over the mesh in a chart of its own, which a back takes no part in."""
         across, down = ((places - low) / (high - low) for places, (low, high) in zip(self.places, extent, strict=True))
-        chart = numpy.stack(numpy.meshgrid(across, 1.0 - down), -1).reshape(-1, 2)
-        layers, corners = self.mesh.uv_layers, numpy.concatenate((self.quads.ravel(), *self.backs))
-        unwrap(present(self.mesh, layer, layers.get(layer) or layers.new(name=layer))).uv.foreach_set("vector", chart[corners].astype(numpy.float32).ravel())
+        chart = numpy.stack(numpy.meshgrid(across, 1.0 - down), -1).reshape(-1, 2)[self.quads.ravel()]
+        layers, backs = self.mesh.uv_layers, numpy.zeros((sum(map(len, self.backs)), 2))
+        unwrap(present(self.mesh, name, layers.get(name) or layers.new(name=name))).uv.foreach_set("vector", numpy.concatenate((chart, backs)).astype(numpy.float32).ravel())
 
-    def slotted(self, box: Box, /) -> None:
-        """Gives the fine material to every cell that reads the surface under a box of cells, those past the edge of the window included, and the coarse one to the rest."""
+    def marked(self, name: str, cells: NDArray[numpy.bool], /, *, backs: bool = False) -> None:
+        """States as 0 or 1 which cells, and whether the backs, a layer of the surface covers."""
+        covered = numpy.append(numpy.broadcast_to(cells, len(self.quads)), [backs for _ in self.backs]).astype(numpy.float32)
+        held = self.mesh.attributes
+        unwrap(present(self.mesh, name, held.get(name) or held.new(name, "FLOAT", "FACE"))).data.foreach_set("value", covered)
+        self.mesh.update()
+
+    def reading(self, box: Box, /) -> NDArray[numpy.bool]:
+        """Tells the cells that read the surface under a box of them, those past the edge of the window included."""
 
         def within(places: NDArray[numpy.float64], ends: tuple[int, int], /) -> NDArray[numpy.bool]:
             low, high = places[self.inner[0]][list(ends)]
@@ -91,9 +87,7 @@ class Body(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             return numpy.asarray(held[:-1] & held[1:], numpy.bool)
 
         columns, rows = map(within, self.places, box)
-        slots = numpy.where(numpy.logical_and.outer(rows, columns), Slot.FINE, Slot.COARSE).ravel()
-        self.mesh.polygons.foreach_set("material_index", numpy.append(slots, [Slot.BACK for _ in self.backs]).astype(numpy.int32))
-        self.mesh.update()
+        return numpy.logical_and.outer(rows, columns).ravel()
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -112,11 +106,14 @@ def rim(points: NDArray[numpy.float64], /) -> NDArray[numpy.intp]:
 
 
 def sheet(across: tuple[float, float], spans: tuple[float, float], around: float, /) -> Body:
-    """Lays a window on a flat sheet, its corner on that of the picture, which spans `across` meters each way.
+    """Lays a window on a flat sheet, its corner on that of the picture, which spans `across` meters each way, for a camera to look along and light to cross.
 
     It goes on past the `spans` of the window by `around` meters on every side, in cells that grow and on the window
     mirrored at its edges, so relief there still shades the picture, a camera looking along it sees no end of it and
     light inside a slab leaves it as from a wide one.
+
+    Returns:
+        The sheet, open below.
     """
     rings = numpy.arange(1, RINGS + 1 if around else 1)
 

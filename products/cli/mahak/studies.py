@@ -5,6 +5,7 @@ import copy
 from dataclasses import dataclass, fields, replace
 from datetime import datetime, UTC
 from functools import partial
+from itertools import starmap
 from pathlib import Path
 import re
 import shlex
@@ -104,6 +105,9 @@ class Study(msgspec.Struct, frozen=True, kw_only=True):
 
         Candidates state what it compares anew. Without them it goes on with those it holds, and every option typed
         takes the place of its own. Judges it was opened with stay in a study `called` by its name until others are typed.
+
+        Returns:
+            Study, or `ABSENT` where none is held and no candidate says what to compare.
         """
         judge = self.settings.judge
 
@@ -192,9 +196,10 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
     def resumed(self, row: Prepared, /) -> tuple[Plan, Comparison | Prepared]:
         """Goes on with the account the study holds of the same thing, where it can, under a plan of what is left to do.
 
-        It can once nobody has a question left or all its pictures are on this machine. Where some are gone, those a
-        judge is still to see lie in the study, and drawing them again helps only as long as this version of the
-        program draws the same ones, since another drawing is another picture.
+        Returns:
+            The account once nobody has a question left or all its pictures are on this machine. Where some are gone, it
+            serves as long as the study holds those a judge is still to see and this version of the program would draw
+            others, since another drawing is another picture. Else the comparison is prepared anew.
         """
 
         def holds(own: Comparison, /) -> bool:
@@ -258,7 +263,7 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
 
         match step:
             case Prepared(drawings=drawings):
-                evidence = completed(await gathered(*(self.drawn(*held) for held in drawings.values())))
+                evidence = completed(await gathered(*starmap(self.drawn, drawings.values())))
                 return await (await to_thread.run_sync(lambda: evidence.bind(step.completed))).abind(judged)
             case own:
                 return await judged(own)
@@ -336,9 +341,7 @@ async def compare(
         judges = panel(opened.settings.judge, home).map_error(partial(_followed, "`--judge` names others in their place"))
         saved = judges.bind(lambda held: Ok(held) if plan else Study.file(home).write(opened).map(lambda _: held))
         earlier, records = (history, (given, beside)) if opened.settings.judge else ((), ())
-        return saved.map(
-            lambda held: Round(study=opened, home=home, accounts=_accounts(home), judges=held, history=earlier, records=records, cache=folders.cache, machine=machine)
-        )
+        return saved.map(lambda held: Round(study=opened, home=home, accounts=_accounts(home), judges=held, history=earlier, records=records, cache=folders.cache, machine=machine))
 
     typed = Study(name=home.name, candidates=candidates, settings=settings, sources=sources or Sources())
     match combined(recorded(own, given, beside), typed.opened(home, called=study is not None)).bind(seated):

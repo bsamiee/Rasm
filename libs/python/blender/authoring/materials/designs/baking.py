@@ -19,7 +19,6 @@ from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.datablocks.rna.conditions import ACTIVE_OBJECT
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.values import length_scale
-from rasm.materials.baking.nodes import node_losses
 from rasm.materials.baking.objects import ObjectBake
 from rasm.materials.baking.surfaces import install_maps, ShownMaps
 from rasm.materials.designs.definitions import LIBRARY
@@ -91,15 +90,14 @@ def _designed(material: bpy.types.Material | None, /) -> bool:
     return material is not None and MaterialDesign.of(material).map(lambda design: design.design_tree is not None).default_value(value=False)
 
 
-def _read(addon: Addon, item: bpy.types.Object, chosen: Callable[[bpy.types.MaterialSlot], bool] | None = None, /) -> Outcome[ObjectBake]:
-    """Reads an object with everything it wears, or with the slots chosen on it, and opens the shader library where a design needs it."""
+def _read(addon: Addon, item: bpy.types.Object, chosen: Callable[[bpy.types.Material], bool] | None = None, /) -> Outcome[ObjectBake]:
+    """Reads an object with everything it wears, or with the materials chosen, and opens the shader library where a design needs it."""
     library: Outcome[MaterialLibrary | None] = LIBRARY[addon]() if any(_designed(slot.material) for slot in item.material_slots) else Ok(None)
-    slots = None if chosen is None else tuple(index for index, slot in enumerate(item.material_slots) if chosen(slot))
-    return library.bind(lambda held: ObjectBake.of(bpy.context, item, held, slots=slots))
+    return library.bind(lambda held: ObjectBake.of(bpy.context, item, held, slots=chosen))
 
 
 def _shown(shown: ShownMaps, losses: tuple[Fault, ...] = (), /) -> OperatorResult:
-    """Tells the artist which materials other objects keep as they were, and what the object cannot show."""
+    """Tells the artist which materials other objects keep as they were, and what the maps leave out."""
     return Finished(reports=tuple(("INFO", copied_material(pair)) for pair in shown.apart.items()), skipped=losses)
 
 
@@ -116,25 +114,33 @@ def bake_materials(call: Call[BakeChoices]) -> Generator[float, None, Outcome[Op
         width = LIBRARY[call.addon]().bind(lambda library: design.repeating(library, unit)).map(lambda held: held.width / unit)
         return width.map(lambda shift: setattr(design, "origin", (design.origin[0] + shift, *design.origin[1:])))
 
-    def read(item: bpy.types.Object, /) -> Outcome[ObjectBake]:
-        designed = stale or item.active_material is None or _designed(item.active_material)
-        return _read(call.addon, item, lambda slot: slot.material is not None and _designed(slot.material) is designed and (not active or slot.slot_index == item.active_material_index))
+    def charts(item: bpy.types.Object, /) -> tuple[str | None, ...]:
+        """UV maps the designs of an object ask for, a bake for each, or `None` for one of its shader nodes."""
+        worn = dict.fromkeys(slot.material for slot in item.material_slots if slot.material is not None and (not active or slot.material == item.active_material))
+        designs = tuple(design for material in worn if _designed(material) for design in MaterialDesign.of(material).to_option().to_list())
+        nodes = not stale and (not designs or (item.active_material is not None and not _designed(item.active_material)))
+        return (None,) if nodes else tuple(dict.fromkeys(design.uv_map for design in designs))
+
+    def chosen(item: bpy.types.Object, uv_map: str | None, material: bpy.types.Material, /) -> bool:
+        asked = MaterialDesign.of(material).map(lambda design: design.uv_map).default_value("") if _designed(material) else None
+        return asked == uv_map and (not active or material == item.active_material)
 
     def shown(items: tuple[bpy.types.Object, ...], /) -> Generator[float, None, Outcome[OperatorResult]]:
-        answers = list[Outcome[OperatorResult]]()
-        for index, item in enumerate(items):
-            answers.append((yield from portion(continued(read(item), baked), start=index / len(items), share=1.0 / len(items))))
+        answers, parts = list[Outcome[OperatorResult]](), tuple((item, uv_map) for item in items for uv_map in charts(item))
+        for index, (item, uv_map) in enumerate(parts):
+            read = _read(call.addon, item, partial(chosen, item, uv_map))
+            answers.append((yield from portion(continued(read, baked), start=index / len(parts), share=1.0 / len(parts))))
         reports = tuple(entry for answer in answers for done in answer.to_option().to_list() if isinstance(done, Finished) for entry in done.reports)
         return answers[0] if len(answers) == 1 else Finished.of(answers, unchanged="No object shows a design", reports=reports)
 
     def baked(whole: ObjectBake, /) -> Generator[float, None, Outcome[OperatorResult]]:
-        bake = whole.draft if draft else whole
+        bake, item = whole.draft if draft else whole, whole.unwrapped.receiver
         identity = bake.identity().default_value("")
-        if stale and live.shows(bake.item) == identity:
+        if stale and live.shows(item) == identity:
             return Ok(Finished())
         shown = yield from bake.show()
         for held in shown.to_option().to_list() if identity else ():
-            live.note(bake.item, held, identity, in_place=len(bake.tiles) > 1)
+            live.note(item, held, identity, in_place=bake.filed)
         return shown.map(lambda held: _shown(held, bake.losses))
 
     moved = MaterialDesign.active(call.context).bind(advanced) if form.advance else Ok(None)
@@ -178,7 +184,7 @@ def export_material_textures(call: Call[SetChoices]) -> Generator[float, None, O
 
     def worn(whole: ObjectBake, /) -> Generator[float, None, Outcome[OperatorResult]]:
         bake = whole.delivered
-        stem, lost = bpy.path.clean_name(bake.item.name), node_losses(bake.nodes.values())
+        stem, lost = bpy.path.clean_name(bake.unwrapped.receiver.name), bake.losses
 
         def packed(files: dict[int, MaterialFile], /) -> Generator[float, None, Outcome[OperatorResult]]:
             delivered = list[Outcome[Delivery]]()
@@ -202,7 +208,7 @@ def export_material_atlas(call: Call) -> Generator[float, None, Outcome[Operator
     def written(whole: ObjectBake, /) -> Generator[float, None, Outcome[OperatorResult]]:
         bake = whole.delivered
         files = yield from bake.write(path.parent, name=path.stem)
-        return files.map(lambda held: msgspec.structs.replace(Finished.wrote(file.file.path for file in held.values()), skipped=node_losses(bake.nodes.values())))
+        return files.map(lambda held: msgspec.structs.replace(Finished.wrote(file.file.path for file in held.values()), skipped=bake.losses))
 
     return (yield from continued(active_item(call.context).bind(partial(_read, call.addon)), written))
 

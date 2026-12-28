@@ -154,9 +154,9 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return present(tuple(self.offers), key, self.offers.get(key))
 
     def standalone(self, scene: bpy.types.Scene, /) -> Outcome[tuple[Offer, ...]]:
-        """Returns the menu rows a picture alone can show, which need no render pass and no chosen file."""
-        rows = (row.entry(scene).map(lambda entry, row=row: (row, entry.record.requested)) for row in self.offers.values() if not isinstance(row.effect.source, FromFile))
-        return accumulated(rows).map(lambda found: tuple(row for row, request in found if request is None))
+        """Returns the menu rows a picture alone can show, which need no render, no step before it and no chosen file."""
+        rows = (row.entry(scene).map(lambda entry, row=row: (row, entry.record.standalone)) for row in self.offers.values() if not isinstance(row.effect.source, FromFile))
+        return accumulated(rows).map(lambda found: tuple(row for row, alone in found if alone))
 
     # --- [ORDER]
 

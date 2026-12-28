@@ -1,10 +1,13 @@
 """Draws one window: a surface formed or mapped, laid on a body, in the light and through the camera of each picture. Blender runs it as a script, a job's folder and that of its answer last in its arguments."""
 
-from collections.abc import Callable, Iterable
-from functools import partial
+from collections import defaultdict
+from collections.abc import Generator, Iterable, Mapping
+from contextlib import contextmanager
+from functools import lru_cache
 import math
 from pathlib import Path
 import sys
+from time import perf_counter
 from typing import Final
 
 import bpy
@@ -12,23 +15,24 @@ import msgspec
 import numpy
 
 from rasm.datablocks.objects import create_object
-from rasm.mahak.rendering.bodies import Body, Box, CELLS, Extent, sheet, slab, Slot, solid
+from rasm.mahak.rendering.bodies import Body, Box, CELLS, Extent, sheet, slab, solid
 from rasm.mahak.rendering.cameras import Camera
 from rasm.mahak.rendering.drawings import Job, Report
 from rasm.mahak.rendering.lighting import lit, located
 from rasm.mahak.rendering.plate import Evaluator
 from rasm.mahak.rendering.stages import NAMESPACE, square, staged, traced
-from rasm.mahak.rendering.surfaces import formed, plotted, scanned, Surface, Survey, surveyed
+from rasm.mahak.rendering.surfaces import coded, formed, plotted, scanned, settled, steeped, Surface, surveyed
 from rasm.mahak.views.shots import Form
 from rasm.mahak.views.windows import Window
 from rasm.materials.surfaces.fields import SurfaceFields
 from rasm.materials.surfaces.outputs import install_surface
 from rasm.nodes.expressions import values
 from rasm.nodes.expressions.values import Expr
-from rasm.rasters.files.images import read_codes, write_codes
-from rasm.records.faults import present
+from rasm.nodes.geometry.fields import shader_attribute
+from rasm.rasters.files.images import write_codes
 from rasm.records.iterables import grouped
 from rasm.records.transactions import unwrap
+from rasm.textures.materials.listing import Plane
 from rasm.textures.materials.maps import MaterialMaps
 from rasm.textures.materials.surfaces import SurfaceLibrary
 
@@ -36,7 +40,7 @@ from rasm.textures.materials.surfaces import SurfaceLibrary
 
 TEXELS: Final = 2**23
 RULING: Final = 0.01
-STATED: Final = ("cycles.device", "cycles.samples", "cycles.use_denoising", "view_settings.exposure", "view_settings.gamma", "view_settings.look", "view_settings.view_transform")
+STATED: Final = ("cycles.device", "cycles.samples", "cycles.adaptive_threshold", "cycles.adaptive_min_samples", "cycles.use_denoising")
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -61,67 +65,127 @@ def ruled(scene: bpy.types.Scene, span: float, depth: float, /) -> None:
     square(scene, "backdrop", 4.0 * span, Expr.of(bpy.types.ShaderNodeBsdfTranslucent, paper)).location = (0.0, 0.0, -depth)
 
 
+def fringed(window: Window, maps: MaterialMaps, clean: MaterialMaps, /) -> bool:
+    """Tells whether the red and the blue of a ray part by a pixel on their way through a body to what stands behind it, or as far as the camera is, as in a bead, a wedge or cut glass.
+
+    Every ray carries the color of one wavelength where matter disperses, so where none part it would add their grain
+    and nothing else. Nine tenths of a face slant less than what counts as its slant, which leaves out its scratches.
+    """
+    first, facing = window.frames[0], maps["geometry_coat_normal"][::4, ::4]
+    index, slant = float(clean["specular_ior"].max()), float(numpy.quantile(numpy.hypot(facing[..., 0], facing[..., 1]) / facing[..., 2], 0.9))
+
+    def shift(camera: Camera, /) -> float:
+        lean = math.cos(camera.elevation) / math.sqrt(index**2 - math.cos(camera.elevation) ** 2)
+        crossed, beyond = (first.thickness or 0.0) * lean * (1.0 + lean**2) / index, (first.backdrop or camera.away) * slant
+        return float(clean["dispersion"].max()) * (index - 1.0) * (crossed + beyond) * camera.size[0] / camera.width
+
+    return first.form is Form.OBJECT or any(shift(Camera.of(frame, window)) > 1.0 for frame in window.frames)
+
+
 # --- [PICTURES]
 
 
-def dressed(item: bpy.types.Object, body: Body, maps: MaterialMaps, extent: Extent, layer: str, faces: Iterable[Slot], /) -> Survey:
-    """Shades some faces of a body with maps over their extent, whose relief moves the mesh and shades what the mesh cannot hold. A back stays flat."""
-    body.charted(layer, extent)
-    shader = SurfaceFields.from_maps(maps, name=layer, uv_map=layer).outputs(1.0)
-    for face in faces:
-        relief = None if face is Slot.BACK else shader["displacement"]
-        item.material_slots[face].material = unwrap(install_surface(layer, {**shader, "displacement": relief}, NAMESPACE, method="BOTH"))
-    return surveyed(maps)
+@contextmanager
+def timed(spent: defaultdict[str, float], step: str, /) -> Generator[None]:
+    """Adds the seconds a step takes to those it took before."""
+    start = perf_counter()
+    try:
+        yield
+    finally:
+        spent[step] += perf_counter() - start
 
 
-def divided(item: bpy.types.Object, body: Body, surface: Surface, /) -> tuple[tuple[Slot, ...], tuple[Survey, ...], Callable[[Camera], Iterable[tuple[Box, Box]]]]:
-    """Lays a surface at one texel a vertex where it holds more texels than fit.
+def dressed(body: Body, layers: Mapping[str, SurfaceFields], /) -> None:
+    """Shades a body by one material, each layer over those before it where the body is marked by its name.
 
-    Returns:
-        The faces left for full texels, what was found of the surface, and how the picture of a camera is divided to have them.
+    Light leaves a medium only through the material it came in by, so a face with another one would keep it inside.
     """
-    texels, backs = math.prod(surface.shape), tuple(Slot.BACK for _ in body.backs)
-    if surface.tiled or texels <= TEXELS:
-        return (Slot.FINE, *backs), (), lambda camera: ((((0, camera.size[0]), (0, camera.size[1])), ((0, CELLS), (0, CELLS))),)
-    maps, extent, heights = surface.rough()
-    survey = dressed(item, body, maps, extent, "rough", (Slot.COARSE, *backs))
+    (_, first), *over = layers.items()
+    terms = first.outputs(1.0, layers=((shader_attribute(name), fields) for name, fields in over))
+    method = "BOTH" if any(fields.bumped for fields in layers.values()) else "DISPLACEMENT"
+    body.mesh.materials.append(unwrap(install_surface(NAMESPACE, terms, NAMESPACE, method=method)))
+
+
+def layer(body: Body, name: str, maps: MaterialMaps, extent: Extent, clean: MaterialMaps, /) -> SurfaceFields:
+    """Lays maps over their extent in a chart of their own, what light crosses below them as the clean face of the matter has it."""
+    chart = f"{name} places"
+    body.charted(chart, extent)
+    return SurfaceFields.from_maps(steeped(maps, clean), name=name, uv_map=chart)
+
+
+def divided(surface: Surface, body: Body, maps: MaterialMaps, heights: Plane, camera: Camera, /) -> Iterable[tuple[Box, Box]]:
+    """Divides the picture of a camera so that each part has its cells at full texels, with those around them that relief and light inside the matter reach over."""
     inside = float(maps["subsurface_radius_scale"][..., :3].max()) * (maps["subsurface_color"][..., 3].max() > 0.0)
     across, down = (math.ceil(2.0 * (float(numpy.ptp(heights)) + inside) * CELLS / span) for span in surface.covered)
-    level, raised, most = body.points[body.inner], body.raised(heights), TEXELS * CELLS**2 / texels
-    return (Slot.FINE,), (survey,), lambda camera: camera.parts(camera.faced(level), raised, most, (across, down))
+    return camera.parts(camera.faced(body.points[body.inner]), body.raised(heights), TEXELS * CELLS**2 / math.prod(surface.shape), (across, down))
 
 
 def pictured(surface: Surface, window: Window, out: Path, /) -> Report:
-    """Draws every lit picture of a window through its camera, in parts where the window holds more texels than fit."""
-    scene, body, first = staged(NAMESPACE), laid(surface, window), window.frames[0]
-    item = unwrap(create_object(NAMESPACE, body.mesh, scene.collection))
-    if first.backdrop is not None:
-        ruled(scene, max(window.across), first.backdrop + (first.thickness or 0.0))
-    faces, found, parted = divided(item, body, surface)
-    surveys, counts, taken = [*found], list[int](), tuple(frame for frame in window.frames if frame.channel is None)
+    """Draws every lit picture of a window through its camera, in parts where the window holds more texels than fit.
+
+    The ground is the whole surface at its own texels, or at one a vertex where those are too many and each part lays its own over it.
+
+    Returns:
+        The pictures it wrote, with what drawing them found and took.
+    """
+    spent, first, scene, every = defaultdict[str, float](float), window.frames[0], staged(NAMESPACE), ((0, CELLS), (0, CELLS))
+    with timed(spent, "forming"):
+        maps, extent, *heights = surface.fine(every) if surface.tiled or math.prod(surface.shape) <= TEXELS else surface.rough()
+        matter = settled(maps)
+        clean = msgspec.structs.replace(matter, values={**matter.values, "dispersion": matter["dispersion"] * fringed(window, maps, matter)})
+    with timed(spent, "building"):
+        body = laid(surface, window)
+        unwrap(create_object(NAMESPACE, body.mesh, scene.collection))
+        body.marked("back", numpy.zeros(1, numpy.bool), backs=True)
+        if first.backdrop is not None:
+            ruled(scene, max(window.across), first.backdrop + (first.thickness or 0.0))
+        ground = layer(body, "ground", maps, extent, clean)
+        back = msgspec.structs.replace(SurfaceFields.from_maps(clean, name="back"), mesh_height=0.0, bumped=False, coat_bumped=False)
+    backs, surveys = {"back": back} if body.backs else {}, [surveyed(maps)]
+
+    def near(cells: Box, /) -> SurfaceFields:
+        """Lays the surface at its own texels over some cells."""
+        with timed(spent, "forming"):
+            held, reach = surface.fine(cells)
+        surveys.append(surveyed(held))
+        with timed(spent, "building"):
+            body.marked("near", body.reading(cells))
+            return layer(body, "near", held, reach, clean)
+
+    @lru_cache(maxsize=1)
+    def shaded(cells: Box | None, /) -> None:
+        """Shades the body anew for a part that needs other cells at full texels than the last."""
+        body.mesh.materials.clear()
+        bpy.data.orphans_purge(do_recursive=True)
+        over = {} if cells is None else {"near": near(cells)}
+        with timed(spent, "building"):
+            dressed(body, {"ground": ground, **over, **backs})
+
+    taken, parts, samples = tuple(frame for frame in window.frames if frame.channel is None), list[int](), defaultdict[str, float](float)
+    scene.render.use_persistent_data = len(taken) > 1
     for camera, frames in grouped((Camera.of(frame, window), frame) for frame in taken).items():
         camera.placed(scene)
-        scene.render.use_persistent_data = len(frames) > 1
-        canvases, parts = {frame.file: numpy.empty((frame.rows, frame.columns, 3), numpy.uint8) for frame in frames}, tuple(parted(camera))
-        counts.append(len(parts))
-        for part, cells in parts:
-            surveys.append(dressed(item, body, *surface.fine(cells), "fine", faces))
-            body.slotted(cells)
+        canvases = {frame.file: numpy.empty((frame.rows, frame.columns, 3), numpy.uint8) for frame in frames}
+        shares = tuple(divided(surface, body, maps, heights[0], camera)) if heights else ((((0, camera.size[0]), (0, camera.size[1])), None),)
+        parts.append(len(shares))
+        for part, cells in shares:
+            shaded(cells)
             (left, right), (top, bottom) = part
             for frame in frames:
-                lit(scene, frame)
-                file = traced(scene, part)
-                canvases[frame.file][top:bottom, left:right] = unwrap(read_codes(file).bind(partial(present, file, "codes of eight bits")))
-            item.material_slots[Slot.FINE].material = None
-            bpy.data.orphans_purge(do_recursive=True)
+                with timed(spent, "drawing"):
+                    lit(scene, frame)
+                    light, counts = traced(scene, part)
+                canvases[frame.file][top:bottom, left:right] = coded(light)
+                samples[frame.file] += float(counts.sum()) / (frame.rows * frame.columns)
         for name, codes in canvases.items():
             unwrap(write_codes(out / name, codes))
-    settings = {path.rpartition(".")[2].removeprefix("use_"): str(scene.path_resolve(path)) for path in STATED}
     return msgspec.structs.replace(
         surface.found(tuple(surveys)),
         pictures={frame.file: (frame.columns, frame.rows) for frame in taken},
-        output_transform=scene.display_settings.display_device,
-        settings={**settings, "parts": str(max(counts))},
+        output_transform="sRGB",
+        settings={**{path.rpartition(".")[2].removeprefix("use_"): f"{scene.path_resolve(path)}" for path in STATED}, "parts": f"{max(parts)}"},
+        samples=dict(samples),
+        seconds=dict(spent),
     )
 
 

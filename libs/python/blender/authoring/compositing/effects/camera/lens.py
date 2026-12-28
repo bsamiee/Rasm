@@ -113,7 +113,7 @@ class Defocus(CompositorRecord, frozen=True, kw_only=True):
         seen = switch(radius.at(MenuItem.of(FocusMode.UNIFORM).name), varying, even)
         return Ok(switch(math("LESS_THAN", self.iris.obstruction, 1.0), inputs.color, seen))
 
-    requested = PassRequest(passes=frozenset({"use_pass_z"}), precise=True)
+    requested = PassRequest(passes=frozenset({"use_pass_z"}))
 
     def through(self, camera: bpy.types.CameraDOFSettings) -> Outcome["Defocus"]:
         """Returns the blur by depth through a camera's own f-stop and iris."""
