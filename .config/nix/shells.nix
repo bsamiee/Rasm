@@ -609,6 +609,7 @@
       legacyPackages.windows-toolchain = {
         exact = {
           clangsharp = versions.ClangSharpPInvokeGenerator;
+          vcpkg = (lib.importJSON ../../vcpkg.json).builtin-baseline;
           inherit (versions)
             dotnet
             node
@@ -621,12 +622,16 @@
         channels = [
           "cmake"
           "llvm"
+          "libcxx"
         ];
         compilers = {
           cmake = lib.versions.majorMinor pkgs.local.cmake.version;
           llvm = lib.getVersion llvmPackages.llvm;
         };
         folders = pkgs.linkFarm "windows-toolchain-folders" {
+          LIBCXX_ROOT = pkgs.runCommand "libcxx-${lib.getVersion llvmPackages.llvm}" { } ''
+            install -Dm444 ${../cmake/toolchains/libcxx.ps1} "$out/install.ps1"
+          '';
           inherit (config.devEnvs.dotnet.variables)
             NUGET_FALLBACK_PACKAGES
             NUGET_LOCAL_SOURCE

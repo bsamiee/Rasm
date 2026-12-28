@@ -40,7 +40,7 @@ declared() {
         sed -E '/^\.+ /d' "${work}/reached" >&2
         return 1
     }
-    sed -nE 's/^\.+ //p' "${work}/reached" | tr '\134' / | LC_ALL=C sort -u >"${work}/files"
+    sed -nE '/^\.+ /{s/^\.+ //; s|\\\\|/|g; s|\\|/|g; p;}' "${work}/reached" | LC_ALL=C sort -u >"${work}/files"
     tr '\n' '\0' <"${work}/files" | xargs -0 grep -nHoE '^(typedef (struct|enum).*)?\} ?\w+ ?;' /dev/null >"${work}/homes" || true
     jq -bc "-L${folder}" --rawfile included "${work}/included" --rawfile files "${work}/files" --rawfile homes "${work}/homes" 'include "declarations"; declarations($included; $files; $homes)' "${work}/tree.json" >"${work}/declarations.json"
 }
@@ -53,7 +53,7 @@ touch "${work}"/{files,documents,callers}
 # --- [DOCUMENTS] ------------------------------------------------------------------------
 
 jq -br '.included[] | "#include \"\(.)\""' "${declarations}" >"${work}/headers.h"
-{ cat "${work}/packages" && jq -br '.files[] | sub("/[^/]*$"; "")' "${declarations}"; } | LC_ALL=C sort -u >"${work}/folders"
+{ cat "${work}/packages" && jq -br "-L${folder}" --rawfile roots "${work}/roots" 'include "declarations"; .files[] | select(relative != .) | sub("/[^/]*$"; "")' "${declarations}"; } | LC_ALL=C sort -u >"${work}/folders"
 mapfile -t folders <"${work}/folders"
 find "${own[@]}" "${folders[@]}" -maxdepth 1 -name listing.jq | sed -n "\\|^${folder}/|d; s|^\\(.*\\)/[^/]*\$|-L\\1|p" >"${work}/extensions"
 mapfile -t extensions <"${work}/extensions"

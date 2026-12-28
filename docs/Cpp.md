@@ -130,7 +130,9 @@ Family toolchains:
 - Linux targets build with PIC and `-glldb`
 - Linux libraries need glibc 2.34 and load libc, libm, libdl and libpthread alone, read from a release `rasm-meshes`
 - Lint and fix presets pass `-p .` to clang-tidy, which reads each file's compiler and libc++ headers from the compilation database
-- `llvm` on Windows compiles against Microsoft's STL, and its ports build Debug and Release
+- On Windows, [libcxx.ps1](../.config/cmake/toolchains/libcxx.ps1) builds static libc++ from the release of `clang-cl` on PATH, with the Windows runtime. Forge and the Windows release job set `LIBCXX_ROOT` to its installation
+- Windows ports build Debug and Release. On Windows ARM64, Embree uses MSVC because its NEON headers assume the MSVC vector layout for every compiler defining `_MSC_VER`. The C API connects it to the Clang targets
+- With `BUILD_TESTING=OFF`, the non-Apple build and Unreal select the library ports before vcpkg runs. This leaves out suite, benchmark and Apple-only dependencies
 - `xcode.cmake` includes `llvm.cmake` and links the macOS libc++ in place of a hidden copy, as Rhino passes C++ types across its SDK
 - `xcode.cmake` reads the SDK’s libc++ `__config_site` with `-imacros` for the system library’s ABI and availability annotations
 - `CMAKE_LINK_WARNING_AS_ERROR` makes driver and linker warnings fatal, and CMake passes `-fatal_warnings` to LLD and Apple `ld` on macOS
@@ -274,7 +276,7 @@ Settings in force beyond tool defaults:
 |  [04]   | `-fexperimental-library`                       | `llvm.cmake`                 | Experimental libc++ features                           |
 |  [05]   | `_LIBCPP_ASSERTION_SEMANTIC_ENFORCE`           | `xcode.cmake`                | Hardening assertions that report and abort             |
 |  [06]   | `_LIBCPP_HARDENING_MODE` debug, then extensive | `clang.cmake`                | Checked libc++ in Debug, then optimized configurations |
-|  [07]   | `_MSVC_STL_HARDENING`                          | `clang.cmake`                | Checked Microsoft STL on Windows                       |
+|  [07]   | `LIBCXX_ROOT`                                  | `llvm.cmake`                 | Windows libc++ headers and static libraries             |
 |  [08]   | `-ftrivial-auto-var-init` pattern, then zero   | `clang.cmake`                | Initialized locals, Debug then optimized               |
 |  [09]   | `-fstack-protector-strong`                     | `clang.cmake`                | Stack canaries                                         |
 |  [10]   | `-fstrict-flex-arrays=3`                       | `clang.cmake`                | Bounded trailing arrays                                |

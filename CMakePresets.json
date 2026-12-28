@@ -68,7 +68,7 @@
                 ]
             },
             "environment": { "PRESET_FAMILY": "unreal", "PRESET_DIRECTORY": "${presetName}$env{UNREAL_ENGINE_ROOT}" },
-            "cacheVariables": { "BUILD_TESTING": false, "CMAKE_BUILD_TYPE": "Release", "VCPKG_MANIFEST_FEATURES": "cavalier-contours;eigen3;embree;glaze;libwebp;magic-enum;utf8proc;xxhash", "VCPKG_MANIFEST_NO_DEFAULT_FEATURES": true }
+            "cacheVariables": { "BUILD_TESTING": false, "CMAKE_BUILD_TYPE": "Release" }
         }
     ],
     "buildPresets": [

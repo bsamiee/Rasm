@@ -59,13 +59,14 @@ if(toolchain_system STREQUAL "Linux")
     endblock()
 endif()
 
-if(toolchain_system STREQUAL "Windows")
-    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-endif()
-
 # --- [STANDARD_LIBRARIES]
 
-if(NOT toolchain_system STREQUAL "Windows")
+if(toolchain_system STREQUAL "Windows")
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    file(TO_CMAKE_PATH "$ENV{LIBCXX_ROOT}" libcxx)
+    string(APPEND CMAKE_CXX_FLAGS_INIT " -nostdinc++ -isystem \"${libcxx}/include/c++/v1\" -D_LIBCPP_ENABLE_EXPERIMENTAL")
+    string(APPEND CMAKE_CXX_STANDARD_LIBRARIES_INIT " \"${libcxx}/lib/libc++experimental.lib\" \"${libcxx}/lib/libc++.lib\"")
+else()
     string(APPEND CMAKE_CXX_FLAGS_INIT " -fexperimental-library")
     block(SCOPE_FOR VARIABLES PROPAGATE CMAKE_CXX_STANDARD_LIBRARIES_INIT)
         if(toolchain_system STREQUAL "Darwin")

@@ -2,6 +2,24 @@ cmake_minimum_required(VERSION 4.5)
 
 # --- [PROJECT] --------------------------------------------------------------------------
 
+# --- [PORTS]
+
+option(BUILD_TESTING "Suites, benchmarks and their support" ON)
+if(NOT BUILD_TESTING AND (NOT CMAKE_HOST_APPLE OR "$ENV{PRESET_FAMILY}" STREQUAL "unreal"))
+    set(VCPKG_MANIFEST_NO_DEFAULT_FEATURES ON)
+    set(VCPKG_MANIFEST_FEATURES
+        cavalier-contours
+        eigen3
+        embree
+        glaze
+        libwebp
+        magic-enum
+        sqlite-vec
+        utf8proc
+        xxhash
+    )
+endif()
+
 # --- [METADATA]
 
 project(rasm SPDX_LICENSE MIT HOMEPAGE_URL "https://github.com/bsamiee/Rasm" LANGUAGES C CXX)
@@ -112,7 +130,6 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${overlays})
 
 # --- [TESTING]
 
-option(BUILD_TESTING "Suites, benchmarks and their support" ON)
 if(BUILD_TESTING)
     enable_testing()
 endif()
@@ -131,7 +148,7 @@ add_subdirectory(libs/cpp/graphics/vector)
 add_subdirectory(libs/cpp/graphics/viewport)
 add_subdirectory(libs/cpp/graphics/charts)
 add_subdirectory(libs/cpp/graphics/materials)
-if(NOT VCPKG_MANIFEST_NO_DEFAULT_FEATURES)
+if(NOT "$ENV{PRESET_FAMILY}" STREQUAL "unreal")
     add_subdirectory(libs/cpp/graphics/material_looks)
 endif()
 

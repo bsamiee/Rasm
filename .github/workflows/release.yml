@@ -200,6 +200,12 @@ jobs:
                   "${VCPKG_INSTALLATION_ROOT}/bootstrap-vcpkg.sh" -disableMetrics
                   printf '%s\n' "${RUNNER_TEMP}/${folder}/bin" "${commands}" >> "${GITHUB_PATH}"
                   printf 'VCPKG_ROOT=%s\n' "${VCPKG_INSTALLATION_ROOT}" >> "${GITHUB_ENV}"
+            - name: Build the Windows C++ standard library
+              shell: pwsh
+              run: |-
+                  $root = Join-Path $env:RUNNER_TEMP 'libcxx'
+                  ./.config/cmake/toolchains/libcxx.ps1 $root
+                  "LIBCXX_ROOT=$root" >> $env:GITHUB_ENV
             - *libraries
             - *artifact
             - name: Keep the archives a delivery job attaches
