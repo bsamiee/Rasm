@@ -130,11 +130,11 @@
             {
                 "stage": "material_hide",
                 "base": "cow",
-                "grain": { "base": "pebble", "strain": 0.68, "patching": 0.195, "sets": 2, "fullness": 1.45, "width": 0.205, "persistence": 0.41, "joined": [1.03, 1], "steepness": 0.267 },
-                "folds": { "base": "folded", "steepness": 0.09, "strain": 0.68, "lines": { "spacing": 0.023, "length": 0.072, "aperture": 0.0011 } },
+                "grain": { "base": "pebble", "strain": 0.68, "patching": 0.13, "sets": 2, "fullness": 1.45, "width": 0.239, "persistence": 0.41, "joined": [1.03, 1], "steepness": 0.34, "rows": { "pitch": [0.00442, 0.0042] } },
+                "folds": { "base": "folded", "steepness": 0.11, "strain": 0.68, "lines": { "spacing": 0.023, "length": 0.072, "aperture": 0.0011 } },
                 "matting": 0.23
             },
-            { "stage": "material_dye", "base": "mahogany", "flexing": 0.53, "mottling": 0.092, "reach": 0.029, "depth": 1.61, "absorption": 0.025, "retention": 0.032, "penetration": 0.000046 }
+            { "stage": "material_dye", "base": "mahogany", "flexing": 0.67, "mottling": 0.092, "reach": 0.029, "depth": 1.61, "absorption": 0.025, "retention": 0.032, "penetration": 0.000046 }
         ]
     },
     {
@@ -154,8 +154,14 @@
         "reference": "Leather Red 02_Poly Haven",
         "width": 0.6,
         "formed": [
-            { "stage": "material_hide", "base": "cow", "anatomy": { "base": "side", "heading": 0.1, "stretch": 0.25 }, "grain": { "rows": { "pitch": [0.0044, 0.0031] }, "steepness": 0.377 }, "folds": { "base": "folded", "steepness": 0.258 } },
-            { "stage": "material_dye", "base": "logwood", "color": [0.0971, 0.0319, 0.0196], "depth": 1, "absorption": 0.25, "mottling": 0.057, "reach": 0.05 },
+            {
+                "stage": "material_hide",
+                "base": "cow",
+                "anatomy": { "base": "side", "heading": 0.1, "stretch": 0.25 },
+                "grain": { "rows": { "pitch": [0.0056, 0.0051] }, "steepness": 0.58, "width": 0.38, "sets": 3, "persistence": 0.64, "patching": 0.18 },
+                "folds": { "base": "folded", "steepness": 0.65, "lines": { "spacing": 0.036, "length": 0.137, "aperture": 0.0028 } }
+            },
+            { "stage": "material_dye", "base": "logwood", "color": [0.146, 0.028, 0.016], "depth": 1, "absorption": 0.25, "mottling": 0.057, "reach": 0.05 },
             { "stage": "material_paint", "coats": [{ "name": "finish", "film": { "base": "patent", "thickness": 0.00002, "leveling": 0.0001, "roughness": 0.429 } }] }
         ]
     },

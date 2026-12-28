@@ -260,7 +260,7 @@
         "width": 2.5,
         "source": "A chalked maintenance coat rolls back over the older blue-grey ground on sheets meeting at a vertical joint.",
         "formed": [
-            { "stage": "material_units", "base": "sheets", "size": [1.24, 2.49], "joint": [0.015, 0.014], "depth": 0.004 },
+            { "stage": "material_units", "base": "sheets", "size": [1.24, 2.49], "joint": [0.015, 0.014], "depth": 0.0022 },
             { "stage": "material_alloy", "base": "carbon_steel" },
             { "stage": "material_metal_finish", "base": "roll_ground" },
             {
@@ -269,10 +269,10 @@
                 "paint": {
                     "coats": [
                         { "base": "red_oxide", "name": "primer", "pigments": { "colorants": [{ "name": "zinc", "pigment": { "color": [0.205, 0.226, 0.245], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025, "weather": "chalking" } },
-                        { "base": "red_oxide", "name": "ground", "pigments": { "colorants": [{ "name": "ochre", "pigment": { "color": [0.256, 0.25, 0.228], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025, "weather": "chalking" }, "film": { "thickness": 0.000067, "roughness": 0.74 }, "seed": 47 }
+                        { "base": "red_oxide", "name": "ground", "pigments": { "colorants": [{ "name": "ochre", "pigment": { "color": [0.285, 0.293, 0.288], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025, "weather": "chalking" }, "film": { "thickness": 0.000067, "roughness": 0.74 }, "seed": 47 }
                     ],
                     "loss": {
-                        "age": 9.5,
+                        "age": 10.3,
                         "holding": 1.8,
                         "fronts": {
                             "sites": { "delay": 12, "speed": 0.0031, "speed_spread": 0.71, "raggedness": 0.68, "sizes": { "least": 0.004, "most": 0.14, "exponent": 1.29, "reach": 0.42, "contrast": 0.45, "bare": 0.24 } },
@@ -306,15 +306,15 @@
                         "base": "enamel",
                         "name": "color",
                         "pigments": { "colorants": [{ "name": "chalk", "pigment": { "color": [0.61, 0.565, 0.49], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.112, "weather": { "base": "chalking", "contrast": 0.68 } },
-                        "cracks": { "spacing": 3.8, "loss": 0.009, "loosened": 5, "curl": 0.21 },
-                        "film": { "roughness": 0.76, "thickness": 0.000216, "coats": 1 },
+                        "cracks": { "spacing": 5.6, "loss": 0.009, "loosened": 5, "curl": 0.06 },
+                        "film": { "roughness": 0.76, "thickness": 0.00017, "coats": 1 },
                         "loss": { "age": 0, "crazing": 0.002 },
                         "blisters": { "share": 0 },
                         "seed": 48
                     }
                 ],
-                "loss": { "age": 6.8, "torn": { "share": 0.45, "hurst": 0.55, "border": 0.0011, "direction": 0.27, "stretch": 1.68, "sizes": { "least": 0.005, "most": 0.264, "exponent": 1.03, "reach": 0.55, "contrast": 0.39, "bare": 0.073 }, "seed": 72 }, "lift": 0.00027, "crazing": 0.0035, "seed": 105 },
-                "roll": { "spacing": 0.246, "radius": 29, "length": 144, "bias": 0.26, "sizes": { "least": 0.007, "most": 0.111, "exponent": 1.16, "reach": 0.32, "contrast": 0.57, "bare": 0.18 }, "direction": 1.57 }
+                "loss": { "age": 6.8, "torn": { "share": 0.45, "hurst": 0.86, "border": 0.0016, "direction": 0.27, "stretch": 1.36, "sizes": { "least": 0.022, "most": 0.264, "exponent": 1.14, "reach": 0.55, "contrast": 0.39, "bare": 0.073 }, "seed": 72 }, "lift": 0.00026, "crazing": 0.0035, "seed": 105 },
+                "roll": { "spacing": 0.32, "radius": 7.5, "length": 155, "bias": 0.21, "sizes": { "least": 0.055, "most": 0.13, "exponent": 1.15, "reach": 0.32, "contrast": 0.57, "bare": 0.18 }, "direction": 1.57 }
             }
         ]
     },
@@ -656,10 +656,10 @@
                 "base": "layered_rust",
                 "age": 19,
                 "system": {
-                    "crust": { "variation": 0.8, "crystal": 0.0034, "relief": 0.16, "aging": { "least": 0.0004844, "most": 0.062, "exponent": 1.8, "reach": 0.186, "contrast": 0.45, "bare": 0.1 } },
+                    "crust": { "variation": 0.69, "crystal": 0.0034, "relief": 0.1, "aging": { "least": 0.0013, "most": 0.062, "exponent": 1.8, "reach": 0.186, "contrast": 0.45, "bare": 0.1 } },
                     "outer": { "goethite": { "matter": { "aged": { "color": [0.092, 0.021, 0.008] }, "dried": { "color": [0.084, 0.021, 0.007] } } } },
-                    "shedding": { "age": 4 },
-                    "attack": { "sites": { "sizes": { "least": 0.0001641, "most": 0.021, "exponent": 1.36, "reach": 0.063, "contrast": 0.72, "bare": 0.2 } } }
+                    "shedding": { "age": 2.1 },
+                    "attack": { "sites": { "sizes": { "least": 0.00046, "most": 0.021, "exponent": 1.36, "reach": 0.063, "contrast": 0.72, "bare": 0.2 } } }
                 }
             }
         ]

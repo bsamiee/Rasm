@@ -599,29 +599,29 @@
             {
                 "stage": "material_knit",
                 "base": "cable",
-                "yarn": { "color": [0.166, 0.314, 0.165], "diameter": 0.00157, "shade": 0.063, "unevenness": 0.114, "melange": [{ "color": [0.074, 0.106, 0.043], "share": 0.118 }], "plies": 3, "ply_twist": -81, "twist": 173 },
-                "loop": { "gauge": [0.00275, 0.00215], "compression": 0.42, "depth": 0.29, "height": 1.12, "unevenness": 0.084 },
-                "ribbing": 0.86,
+                "yarn": { "color": [0.166, 0.314, 0.165], "diameter": 0.00158, "shade": 0.109, "unevenness": 0.114, "melange": [{ "color": [0.074, 0.106, 0.043], "share": 0.118 }], "plies": 3, "ply_twist": -81, "twist": 173 },
+                "loop": { "gauge": [0.00275, 0.00232], "compression": 0.55, "depth": 0.17, "height": 1.12, "unevenness": 0.084 },
+                "ribbing": 0.77,
                 "chart": {
                     "wales": 160,
                     "squares": [
-                        "ppkkkkppkkkkkkppkkppkkppkkppkkppkkppkkppppkkppkkppppkkkkkkppppkkkkkkppppkkkkkkppppkkkkkkppppkkkkkkppppkkkkkkppppkkppkkppppkkppkkppkkppkkppkkppkkppkkkkkkppkkkkpp",
-                        "ppkkkkppkkkkkkppkkppkppkkppkkppkkppkkppkppkkppkkppppkkkkkkppppkkkkkkppppkkkkkkppppkkkkkkppppkkkkkkppppkkkkkkppppkkppkkppkppkkppkkppkkppkkppkppkkppkkkkkkppkkkkpp",
-                        "ppkkkkppkkkkkkppkkppppkkppkkppkkppkkppkkppkkppkkppppkkkkkkppppkkkkkkppppkkkkkkppppkkkkkkppppkkkkkkppppkkkkkkppppkkppkkppkkppkkppkkppkkppkkppppkkppkkkkkkppkkkkpp",
-                        "ppkkkkppkkkkkkppkkpppkkppkkppkkppkkppkkpppkkppkkppppkkkkkkppppkkkkkkppppkkkkkkppppkkkkkkppppkkkkkkppppkkkkkkppppkkppkkpppkkppkkppkkppkkppkkpppkkppkkkkkkppkkkkpp"
+                        "ppkkkkppkkkkkkppkkppkkppkkppkkppkkppkkppppkkppkkpppppkkkkppppppkkkkppppppkkkkppppppkkkkppppppkkkkppppppkkkkpppppkkppkkppppkkppkkppkkppkkppkkppkkppkkkkkkppkkkkpp",
+                        "ppkkkkppkkkkkkppkkppkppkkppkkppkkppkkppkppkkppkkpppppkkkkppppppkkkkppppppkkkkppppppkkkkppppppkkkkppppppkkkkpppppkkppkkppkppkkppkkppkkppkkppkppkkppkkkkkkppkkkkpp",
+                        "ppkkkkppkkkkkkppkkppppkkppkkppkkppkkppkkppkkppkkpppppkkkkppppppkkkkppppppkkkkppppppkkkkppppppkkkkppppppkkkkpppppkkppkkppkkppkkppkkppkkppkkppppkkppkkkkkkppkkkkpp",
+                        "ppkkkkppkkkkkkppkkpppkkppkkppkkppkkppkkpppkkppkkpppppkkkkppppppkkkkppppppkkkkppppppkkkkppppppkkkkppppppkkkkpppppkkppkkpppkkppkkppkkppkkppkkpppkkppkkkkkkppkkkkpp"
                     ]
                 },
                 "cables": [
-                    { "wales": 2, "first": 2, "courses": 10, "lift": 0.67 },
-                    { "wales": 3, "first": 8, "courses": 20, "lift": -0.91 },
-                    { "wales": 3, "first": 52, "courses": 20, "lift": 0.91, "wander": 2, "returning": 40 },
-                    { "wales": 3, "first": 62, "courses": 20, "lift": -0.91, "wander": -2, "returning": 40 },
-                    { "wales": 3, "first": 72, "courses": 20, "lift": 0.91, "wander": 2, "returning": 40 },
-                    { "wales": 3, "first": 82, "courses": 20, "lift": -0.91, "wander": -2, "returning": 40 },
-                    { "wales": 3, "first": 92, "courses": 20, "lift": 0.91, "wander": 2, "returning": 40 },
-                    { "wales": 3, "first": 102, "courses": 20, "lift": -0.91, "wander": -2, "returning": 40 },
-                    { "wales": 3, "first": 146, "courses": 20, "lift": 0.91 },
-                    { "wales": 2, "first": 154, "courses": 10, "lift": -0.67 }
+                    { "wales": 2, "first": 2, "courses": 10, "lift": 0.36 },
+                    { "wales": 3, "first": 8, "courses": 20, "lift": -0.48 },
+                    { "wales": 2, "first": 53, "courses": 12, "wander": 3.22, "returning": 24, "lift": 0.259, "start": 3 },
+                    { "wales": 2, "first": 63, "courses": 12, "wander": -3.22, "returning": 24, "lift": -0.259, "start": 9 },
+                    { "wales": 2, "first": 73, "courses": 12, "wander": 3.22, "returning": 24, "lift": 0.259, "start": 3 },
+                    { "wales": 2, "first": 83, "courses": 12, "wander": -3.22, "returning": 24, "lift": -0.259, "start": 9 },
+                    { "wales": 2, "first": 93, "courses": 12, "wander": 3.22, "returning": 24, "lift": 0.259, "start": 3 },
+                    { "wales": 2, "first": 103, "courses": 12, "wander": -3.22, "returning": 24, "lift": -0.259, "start": 9 },
+                    { "wales": 3, "first": 146, "courses": 20, "lift": 0.48 },
+                    { "wales": 2, "first": 154, "courses": 10, "lift": -0.36 }
                 ]
             }
         ]
@@ -635,22 +635,36 @@
             { "stage": "material_knit", "base": "jersey", "yarn": { "color": [0.185, 0.115, 0.122], "melange": [] } },
             {
                 "stage": "material_pile",
-                "base": "sheared_fur",
-                "nap": { "length": 0.0052, "lean": 0.25, "hollow": 0.09, "disorder": 0.16 },
-                "yarn": { "shade": 0.042, "color": [0.245, 0.142, 0.154], "diameter": 0.00071 },
-                "tufts": { "unevenness": 0.028, "disorder": 0.05, "crimp": 0.12, "height_spread": 0.023, "pitch": [0.00093, 0.00093], "level": 0.85, "spread": [1.34, 1.34], "strands": 24 },
+                "base": "velvet",
+                "nap": { "length": 0.006, "lean": 0.19, "hollow": 0.09, "disorder": 0.038 },
+                "yarn": { "shade": 0.064, "color": [0.236, 0.14, 0.151], "diameter": 0.00029 },
+                "tufts": { "pitch": [0.00025, 0.00025], "unevenness": 0.012, "disorder": 0.027, "crimp": 0.08, "height_spread": 0.006, "spread": [1.3, 1.3], "level": 0.96, "strands": 64 },
                 "worn": {
                     "field": {
                         "stage": "field_shape",
                         "figures": [
-                            { "base": "tiled", "shape": { "frame": { "rows": { "[0]": [0.0415692, 0], "[1]": [0.0207846, 0.036] } }, "second": [1, 0, 1, 0] } },
-                            { "base": "star", "shape": { "first": [0.048, 0.048, 3, 0] } }
+                            { "base": "tiled", "shape": { "frame": { "rows": { "[0]": [0.0415692, 0], "[1]": [0.0207846, 0.036] } } } },
+                            { "base": "star", "shape": { "first": [0.048, 0.048, 3, 0], "frame": { "rows": { "[0]": [-1, 0], "[1]": [0, -1] } } } }
                         ],
-                        "depth": 1
+                        "depth": 2
                     },
                     "knots": [
                         [-0.024, 0],
-                        [0, 0.0032]
+                        [-0.015, 0.0032],
+                        [0, 0.0045]
+                    ],
+                    "blend": "smooth"
+                }
+            },
+            {
+                "stage": "material_dye",
+                "color": [0.154, 0.089, 0.099],
+                "depth": {
+                    "field": { "stage": "material_reading", "property": "height" },
+                    "knots": [
+                        [0.0015, 0.11],
+                        [0.00365, 0],
+                        [0.00585, 0.4]
                     ],
                     "blend": "linear"
                 }

@@ -9,8 +9,8 @@
                 "stage": "material_plaiting",
                 "base": "rattan",
                 "cords": {
-                    "upright": { "strand": { "color": [0.122, 0.076, 0.052], "shade": 0.145, "unevenness": 0.027, "reach": 0.093, "drift": 10, "diameter": 0.00222 }, "compression": 0.425 },
-                    "cross": { "strand": { "color": [0.09, 0.048, 0.028], "shade": 0.145, "unevenness": 0.027, "reach": 0.077, "drift": 10, "diameter": 0.00222 }, "compression": 0.425 }
+                    "upright": { "strand": { "color": [0.122, 0.076, 0.052], "shade": 0.145, "unevenness": 0.027, "reach": 0.093, "drift": 10, "diameter": 0.00167 }, "compression": 0.71 },
+                    "cross": { "strand": { "color": [0.09, 0.048, 0.028], "shade": 0.145, "unevenness": 0.027, "reach": 0.077, "drift": 10, "diameter": 0.00167 }, "compression": 0.71 }
                 },
                 "ways": { "uprights": { "pitch": 0.00825, "direction": 0.7854 }, "crosses": { "pitch": 0.00825, "direction": -0.7854 } },
                 "crossings": { "twill": { "over": 1, "under": 1 } }

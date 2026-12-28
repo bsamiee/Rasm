@@ -402,8 +402,7 @@
         "width": 0.55,
         "formed": [
             { "stage": "material_sawing", "base": "cleft", "angle": 0.8 },
-            { "stage": "material_log", "base": "oak", "grain": { "fibers": { "bundle": 0.00179, "length": 0.074, "contrast": 0.65, "variety": 0.095, "clouding": 0.29, "cloud": 0.009, "cloud_length": 8.8, "fray": 0.00048 } }, "wood": { "ring": 0.0033, "heartwood": [0.327, 0.234, 0.137], "ray_tone": 0.15 } },
-            { "stage": "material_tooling", "base": "planed", "proud": 0.00083, "tools": [] },
+            { "stage": "material_log", "base": "oak", "grain": { "fibers": { "bundle": 0.00179, "length": 0.043, "contrast": 0.73, "variety": 0.095, "clouding": 0.29, "cloud": 0.009, "cloud_length": 8.8, "fray": 0.00014 } }, "wood": { "ring": 0.0033, "heartwood": [0.327, 0.234, 0.137], "ray_tone": 0.016 } },
             {
                 "stage": "material_greying",
                 "base": "silver",
@@ -411,8 +410,8 @@
                 "patch": 0.0067,
                 "patch_length": 18,
                 "unevenness": 0.46,
-                "checks": { "length": 0.089, "spacing": 0.019, "aperture": 0.00054, "depth": 0.00118 },
-                "mildew_share": 0.31,
+                "checks": { "aperture": 0 },
+                "mildew_share": 0.39,
                 "wet": 0.177,
                 "settling": 0.85,
                 "brightness": 0.58,
@@ -420,8 +419,8 @@
                 "browned": [0.205, 0.131, 0.087],
                 "mildew": [0.059, 0.037, 0.028],
                 "color": [0.391, 0.325, 0.236],
-                "splinters": { "length": 0.056, "length_spread": 1.5, "width": 0.0023, "width_spread": 0.85, "depth": -0.00083, "depth_spread": 0.65, "orientation_spread": 0.044, "density": 0.52, "taper": 0.92, "flat": 0.29, "seed": 64 },
-                "erosion": 0.00024
+                "splinters": { "length": 0.056, "length_spread": 1.5, "width": 0.0023, "width_spread": 0.85, "depth": -0.00036, "depth_spread": 0.4, "orientation_spread": 0.044, "density": 0.42, "taper": 0.92, "flat": 0.29, "seed": 64 },
+                "erosion": 0.00019
             },
             { "stage": "material_oiling", "base": "brown", "tint": [0.448, 0.326, 0.221], "roughness": 0.71, "haze": 0.31, "uptake": 0.54 }
         ]
