@@ -532,7 +532,7 @@ private:
     static auto unpacked(const uint word) -> Entry { return {metal::extract_bits(word, 0U, 16U), int2(metal::extract_bits(int2(as_type<int>(word)) >> int2(0, 8), 16U, 8U))}; }
 
     template <typename Copied>
-    auto told_by(const Met met, const bool left, const uint seed, const Copied copied) const -> Told {
+    auto told_by(const Met& met, const bool left, const uint seed, const Copied& copied) const -> Told {
         const device shading_ornament_band& band = row<shading_ornament_band>(rows.bands, met.near.band);
         const Entry side = unpacked(left ? band.left : band.right);
         const auto listed = [&] { return shading_ornament_piece(row<shading_ornament_piece>(rows.pieces, side.band)); };

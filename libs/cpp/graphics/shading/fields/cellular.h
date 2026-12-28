@@ -698,12 +698,12 @@ struct Cellular {
             lattice.local,
             Rounded_least<L>{},
             [&](const Rounded_least<L> held, const metal::vec<int, L> offset) __attribute__((always_inline)) {
-                const auto faced = [&] {
+                const auto faced = [&]() __attribute__((always_inline)) {
                     const Site beyond = site(offset);
                     const float drawn = unit_draws(pcg(first.words + beyond.words)).x;
                     return held.joined(wall(beyond, INFINITY, normal) * (1.0F / spacing) - 0.5F * walls.width * (1.0F + walls.spread * (2.0F * drawn - 1.0F)), rounding);
                 };
-                return metal::all(offset == first.offset) ? held : faced();
+                return metal::all(offset == first.offset) ? held : by_reference(faced);
             },
             [&](const Rounded_least<L>& held) { return within((held.least + further) * spacing); });
         return lifted(met.level(rounding));
@@ -863,7 +863,7 @@ struct Voronoi_section {
         metal::array<uchar, capacity> entrance;
         uint count;
 
-        auto added(const uint site, const uint side) const -> Faces {
+        [[gnu::always_inline]] auto added(const uint site, const uint side) const -> Faces {
             Faces next = *this;
             next.order[count] = uchar(site);
             next.entrance[site] = uchar(side + 1U);

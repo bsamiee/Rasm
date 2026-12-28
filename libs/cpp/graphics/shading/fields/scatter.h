@@ -453,7 +453,7 @@ private:
     }
 
     template <typename Read>
-    auto stream(const Read read, const float2 site) const -> float2 {
+    auto stream(const Read& read, const float2 site) const -> float2 {
         return settings.alignment > 0.0F && !metal::is_null_texture(settings.stream) ? read(settings.stream, site) : float2(0.0F);
     }
 

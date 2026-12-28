@@ -389,7 +389,7 @@ struct Drawn_section {
             const Section_arc piece = ahead ? Section_arc{from.x, to.x - from.x, from.y, bent, leaving} : Section_arc{to.x, from.x - to.x, to.y, -bent, -arriving};
             return step(state, piece, ahead ? 1.0F : -1.0F);
         };
-        const auto begun = [&]() -> Walk {
+        const auto begun = [&]() __attribute__((always_inline)) -> Walk {
             const field_section_corner back = corner(first - 1);
             const field_section_corner own = corner(first);
             const field_section_corner next = corner(first + 1);
@@ -418,7 +418,7 @@ struct Drawn_section {
             };
             return {made.bent != 0.0F && (Rising || int(index) < last) ? rounded() : led, walk.next, far, beyond, walk.ahead.heading, made.exit, turning, shared};
         };
-        return fold(Steps<2U * field_rows_limit>(uint(last + 1)), begun(), advanced, reached).state;
+        return fold(Steps<2U * field_rows_limit>(uint(last + 1)), by_reference(begun), advanced, reached).state;
     }
 
     // --- [READINGS]

@@ -86,29 +86,31 @@ inline auto Fourier_line::Turns::of(const float2 step) -> Turns {
 inline auto Fourier_line::Turns::operator()(const uint power) const -> float2 { return complex_product(ones[power % 4U], fours[power / 4U]); }
 
 template <uint Radix, typename Wave>
-inline auto Fourier_line::butterfly(const Wave wave) -> metal::array<float4, Radix> {
-    if constexpr (Radix == 1U) {
-        return {{wave(0U)}};
-    } else if constexpr (Radix % 2U == 0U) {
-        constexpr uint middle = Radix / 2U;
-        const auto even = butterfly<middle>([&](const uint at) { return wave(2U * at); });
-        const auto odd = butterfly<middle>([&](const uint at) { return wave(2U * at + 1U); });
-        return collected<Radix>([&](const uint at) {
-            const float4 turned = complex_product(conjugate(sixteenths[at % middle * (16U / Radix)]), odd[at % middle]);
-            return at < middle ? even[at % middle] + turned : even[at % middle] - turned;
-        });
-    } else {
-        const constant float2* const roots = Radix == 3U ? thirds : fifths;
-        return collected<Radix>([&](const uint order) {
-            const auto paired = [&](const uint at) {
-                const float2 root = roots[at * order % Radix];
-                const float4 ahead = wave(at);
-                const float4 behind = wave(Radix - at);
-                return root.x * (ahead + behind) - complex_product(float2(0.0F, root.y), ahead - behind);
-            };
-            return unrolled<1, int(Radix / 2U) + 1>(wave(0U), [&](const int at, const float4 sum) { return sum + paired(uint(at)); });
-        });
-    }
+[[gnu::always_inline]] inline auto Fourier_line::butterfly(const Wave wave) -> metal::array<float4, Radix> {
+    return by_reference([&]() __attribute__((always_inline)) -> metal::array<float4, Radix> {
+        if constexpr (Radix == 1U) {
+            return {{wave(0U)}};
+        } else if constexpr (Radix % 2U == 0U) {
+            constexpr uint middle = Radix / 2U;
+            const auto even = butterfly<middle>([&](const uint at) { return wave(2U * at); });
+            const auto odd = butterfly<middle>([&](const uint at) { return wave(2U * at + 1U); });
+            return collected<Radix>([&](const uint at) {
+                const float4 turned = complex_product(conjugate(sixteenths[at % middle * (16U / Radix)]), odd[at % middle]);
+                return at < middle ? even[at % middle] + turned : even[at % middle] - turned;
+            });
+        } else {
+            const constant float2* const roots = Radix == 3U ? thirds : fifths;
+            return collected<Radix>([&](const uint order) {
+                const auto paired = [&](const uint at) {
+                    const float2 root = roots[at * order % Radix];
+                    const float4 ahead = wave(at);
+                    const float4 behind = wave(Radix - at);
+                    return root.x * (ahead + behind) - complex_product(float2(0.0F, root.y), ahead - behind);
+                };
+                return unrolled<1, int(Radix / 2U) + 1>(wave(0U), [&](const int at, const float4 sum) { return sum + paired(uint(at)); });
+            });
+        }
+    });
 }
 
 template <uint Radix>

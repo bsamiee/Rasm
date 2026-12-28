@@ -227,7 +227,7 @@ static inline auto inside_extent(const float2 pixel, const uint2 size) -> bool {
 }
 
 template <typename Texture, typename Map = Sample_identity>
-static inline auto fetched(const Texture texture, const int2 index, const Map& map = {}) -> float4 {
+static inline auto fetched(const Texture& texture, const int2 index, const Map& map = {}) -> float4 {
     return metal::all(index >= 0) ? map(float4(texture.read(uint2(index)))) : float4(0.0F);
 }
 
@@ -427,7 +427,7 @@ static inline auto cubic_bspline_level(const float variance, const float halving
 }
 
 template <typename Texture, typename Weights = Cubic_bspline>
-static inline auto texture_slopes(const Texture texture, const float2 point, const shading_texture_wrap across, const shading_texture_wrap down, const Weights& weights = {}) -> Texture_slopes {
+static inline auto texture_slopes(const Texture& texture, const float2 point, const shading_texture_wrap across, const shading_texture_wrap down, const Weights& weights = {}) -> Texture_slopes {
     const int2 size = int2(texture_extent(texture));
     const float2 grid = point - 0.5F;
     const float2 base = metal::floor(grid);
