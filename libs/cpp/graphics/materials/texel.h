@@ -333,7 +333,8 @@ static inline auto property_value(const Row row, const uint property) -> float4 
     };
     const auto sent_back = [&] {
         const auto whole = [&](const uint named) { return packed_float4(held(named)); };
-        return float3(surface_color(whole(material_property_base), whole(material_property_conductor), held(material_property_conductor_weight).x, whole(material_property_haze), held(material_property_haze_within).x));
+        return float3(surface_color(
+            whole(material_property_base), whole(material_property_conductor), held(material_property_conductor_weight).x, whole(material_property_haze), held(material_property_haze_within).x));
     };
     const auto width = [](const material_highlight seen) { return float4(seen.roughness, 0.0F, 0.0F, 0.0F); };
     const auto direction = [](const material_highlight seen) { return float4(float2(material_moment_direction(seen.moment)), 0.0F, 0.0F); };
