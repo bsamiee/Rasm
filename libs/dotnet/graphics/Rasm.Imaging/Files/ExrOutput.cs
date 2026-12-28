@@ -83,7 +83,7 @@ internal static class ExrOutput {
         private readonly long[] _table = new long[parts.Sum(static part => part.Blocks)];
         private readonly long _end = stream.Position;
 
-        internal async ValueTask<Fin<Unit>> Stored(int part, int block, ImmutableArray<int> place, ReadOnlyMemory<byte> chunk, CancellationToken token) {
+        internal async ValueTask<Fin<Unit>> StoredAsync(int part, int block, ImmutableArray<int> place, ReadOnlyMemory<byte> chunk, CancellationToken token) {
             int entry = parts.Take(part).Sum(static held => held.Blocks) + block;
             if (_table[entry] is not 0L) return Fault.Of(ImagingReason.Repeated, (part, block));
 
@@ -289,7 +289,7 @@ internal static class ExrOutput {
             (index, lane, token) => lane.Chunk.Match(
                 Succ: chunk => {
                     (int column, int row) = (index % across, top / part.Lines + index / across);
-                    return chunks.Stored(part.Index, part.First(level) + row * across + column,
+                    return chunks.StoredAsync(part.Index, part.First(level) + row * across + column,
                         part.Header.IsTiled ? [column, row, level, level] : [part.Header.DataWindow.MinY + row * part.Lines], chunk, token);
                 },
                 Fail: static error => new ValueTask<Fin<Unit>>(error)));
