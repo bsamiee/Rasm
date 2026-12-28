@@ -36,6 +36,27 @@ public sealed class MaterialOrderTests : IDisposable {
     }
 
     [Fact]
+    public async Task JointsOfAStackedWallRunFromCrossingToCrossingAndEndAtItsEdges() {
+        Seq<double> across = [0d, 0.205, 0.415, 0.625, 0.83];
+        Seq<double> up = [0d, 0.055, 0.115, 0.175, 0.235, 0.295, 0.35];
+        Seq<(double, double, double, double)> beds = up.Tail.Init.Bind(height => across.Zip(across.Tail).Map(ends => (ends.First, height, ends.Second, height)));
+        Seq<(double, double, double, double)> perpends = across.Tail.Init.Bind(place => up.Zip(up.Tail).Map(ends => (place, ends.First, place, ends.Second)));
+
+        MaterialPieces listed = await MaterialPieces.Of(Stacked(), new LayoutRequest { Instance = MaterialInstance.Of(new LayoutWall { High = new Vector3(0.83f, 0.35f, 0.1f) }) })
+            .RunAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal((beds + perpends).Order(), listed.Middles().Subpaths.Map(static line => Ends(line.Start, line.Segments[^1].End)).Order());
+        Assert.All(listed.Joints, static joint => Assert.Equal(0.01, joint.Width, 1e-6));
+        Assert.All(listed.Joints, joint => Assert.Equal(1, int.Abs(joint.First.Place.Along - joint.Second.Place.Along) + int.Abs(joint.First.Place.Course - joint.Second.Place.Course)));
+
+        static (double, double, double, double) Ends(Complex start, Complex end)
+            => (Tenths(double.Min(start.Real, end.Real)), Tenths(double.Min(start.Imaginary, end.Imaginary)),
+                Tenths(double.Max(start.Real, end.Real)), Tenths(double.Max(start.Imaginary, end.Imaginary)));
+
+        static double Tenths(double meters) => double.Round(meters, 4);
+    }
+
+    [Fact]
     public async Task ADesignOnNoWallListsOneRepeatOfItsBond() {
         MaterialPieces listed = await MaterialPieces.Of(Stacked(), new LayoutRequest()).RunAsync(TestContext.Current.CancellationToken);
 
