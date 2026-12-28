@@ -33,7 +33,7 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.materials.surfaces.color import color_matrix
+from rasm.materials.surfaces.inputs import color_matrix
 from rasm.nodes.trees.insertion import insert_group, insert_on_links, select_node
 from rasm.rasters.color.calibration import Calibration, Colors
 from rasm.rasters.color.charts import PublishedChart

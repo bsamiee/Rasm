@@ -23,10 +23,9 @@ from rasm.datablocks.rna.writes import write
 from rasm.image_data.pixels import read_pixels
 from rasm.materials.baking.positions import evaluate_as_rendered, SurfaceDomain
 from rasm.materials.baking.routing import closure_inputs, field_tree
-from rasm.materials.surfaces.anisotropy import geometry_normal
 from rasm.materials.surfaces.closures import closure_openpbr
 from rasm.materials.surfaces.inputs import arithmetic, product
-from rasm.materials.surfaces.normals import tangent_normal
+from rasm.materials.surfaces.normals import geometry_normal, tangent_normal
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, vector_math, vector_rotate
 from rasm.nodes.geometry.attributes import named_attribute
 from rasm.nodes.geometry.evaluation import attach_modifier

@@ -19,10 +19,9 @@ from rasm.datablocks.rna.values import Value
 from rasm.materials.interchange.models import MODELS
 from rasm.materials.interchange.trees import LiveTree
 from rasm.materials.interchange.values import converted, Frame, frame_axis, InexpressibleError, Inputs, packed, PortValue, remember, Scene, Widths
-from rasm.materials.surfaces.anisotropy import geometry_normal
 from rasm.materials.surfaces.closures import Bsdf, openpbr_role, openpbr_term, principled_openpbr, stock_default, stretch_gain
 from rasm.materials.surfaces.inputs import arithmetic, product
-from rasm.materials.surfaces.normals import displacement
+from rasm.materials.surfaces.normals import displacement, geometry_normal
 from rasm.nodes.expressions.values import broadcast, Expr, Input, vector_math, vector_rotate
 from rasm.records.faults import Fault, Faults
 from rasm.textures.errors import MaterialXError, TextureReason

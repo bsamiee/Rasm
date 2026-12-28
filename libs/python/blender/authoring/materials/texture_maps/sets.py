@@ -20,7 +20,7 @@ from rasm.materials.texture_maps.sampling import DATA_SETTINGS, image_texture, I
 from rasm.nodes.expressions.values import combine_xyz, Component, Expr, Input, math, mix, vector_math
 from rasm.records.faults import accumulated, Outcome
 from rasm.records.fields import Finite, Unit
-from rasm.textures.materials.channels import MapKind
+from rasm.textures.materials.texture_sets import MapKind
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

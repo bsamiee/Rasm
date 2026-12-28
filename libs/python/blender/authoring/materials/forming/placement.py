@@ -22,7 +22,7 @@ from rasm.materials.forming.recipes import PROCESSES
 from rasm.materials.forming.shading import shade_surface
 from rasm.materials.slots import assign_material
 from rasm.materials.surfaces.inputs import Color
-from rasm.materials.surfaces.subdivision import subdivided
+from rasm.materials.surfaces.outputs import subdivided
 from rasm.materials.weathering.storms import storm, Water
 from rasm.nodes.expressions.values import Expr, Input, mix
 from rasm.nodes.geometry.evaluation import attach_modifier

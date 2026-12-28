@@ -1,10 +1,10 @@
-"""Material fields, coats and the shader inputs they supply."""
+"""Properties of a surface as shader terms, the coats over it, and layers of them mixed by coverage."""
 
 from collections import ChainMap
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import ExitStack
-from functools import partial
-from itertools import batched, chain, islice
+from functools import partial, reduce
+from itertools import accumulate, batched, chain, islice, starmap
 from math import inf
 from pathlib import Path
 from types import MappingProxyType
@@ -18,13 +18,12 @@ import numpy
 import PyOpenColorIO
 
 from rasm.image_data.settings import ImageSettings
-from rasm.materials.surfaces.anisotropy import aspect_fit, geometry_normal, lobe_inputs, Orientation
-from rasm.materials.surfaces.closures import Bsdf, bsdf, bsdf_inputs, bsdf_socket, conductor_bsdf, input_value, mix_shader, openpbr_role, openpbr_term, ports, socket_name, ThinFilm
+from rasm.materials.surfaces.closures import Bsdf, bsdf, bsdf_inputs, bsdf_socket, conductor_bsdf, input_value, mix_shader, openpbr_role, openpbr_term, ports, socket_name, stock_default, ThinFilm
 from rasm.materials.surfaces.inputs import arithmetic, given, product, unit_factor, value_or
-from rasm.materials.surfaces.layers import layered, mix_fields, mix_terms
-from rasm.materials.surfaces.normals import bump, displacement, tangent_normal, uv_frame
+from rasm.materials.surfaces.normals import aspect_fit, bump, displacement, geometry_normal, lobe_inputs, Orientation, tangent_normal, uv_frame
 from rasm.materials.texture_maps.sampling import DATA_SETTINGS, image_fields, ImagePlane, ImageSource
-from rasm.nodes.expressions.values import Expr, Input, math, vector_math
+from rasm.nodes.expressions.simplification import simplified
+from rasm.nodes.expressions.values import Expr, Input, math, mix, vector_math
 from rasm.rasters.files.bands import BandFile
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import accumulated, combined, completed, Outcome
@@ -45,6 +44,8 @@ _WHITE: Final = (1.0, 1.0, 1.0, 1.0)
 _SOURCE: Final = "material:source"
 _CHANNELS: Final[Mapping[int, tuple[str, ...]]] = MappingProxyType({1: ("Y",), 2: ("R", "G", "B"), 3: ("R", "G", "B"), 4: ("R", "G", "B", "A")})
 _SCENE_SETTINGS: Final = msgspec.structs.replace(DATA_SETTINGS, colorspace=PyOpenColorIO.ROLE_SCENE_LINEAR)
+
+_SHARES: Final[Mapping[str, str]] = {"coat": "coat_weight", "film": "film_weight", "fuzz": "fuzz", "subsurface": "subsurface_weight", "transmission": "transmission_weight"}
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -325,7 +326,6 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
 
 _SOCKETS: Final[Mapping[type[msgspec.Struct], Mapping[str, str]]] = {
     lobe: {name: get_args(annotation)[1] for name, annotation in get_type_hints(lobe, include_extras=True).items() if get_origin(annotation) is Annotated} for lobe in (SurfaceFields, Coat, ThinFilm)
@@ -653,6 +653,87 @@ def _present(maps: MaterialMaps, name: str, /) -> str:
 def _stated(path: Path, /) -> str:
     """What an image file says it was made from, blank for one that is not there."""
     return Multilayer.read(path).map(lambda file: str(file.metadata().get(_SOURCE, ""))).default_value("") if path.is_file() else ""
+
+
+# --- [LAYERS]
+
+
+def mix_terms(factor: Input[float], first: Input, second: Input, /) -> Input:
+    """Blends shader terms, equal ones, an end of the range and literals needing no node."""
+    return simplified(mix(factor, first, second))
+
+
+def layered[T](blend: Callable[[Input[float], T, T], T], factors: tuple[Input[float], ...], terms: tuple[T, ...], /) -> T:
+    """Combine layers from the substrate outward using their coverage factors."""
+    return reduce(lambda lower, layer: blend(layer[0], lower, layer[1]), zip(factors[1:], terms[1:], strict=True), terms[0])
+
+
+def phase_areas(factors: tuple[Expr | float, ...], /) -> tuple[Input, ...]:
+    """Return the visible area of each phase after occlusion by higher layers."""
+    remaining = accumulate((1.0 - factor for factor in reversed(factors[1:])), product, initial=1.0)
+    return tuple(starmap(product, zip(reversed(factors), remaining, strict=True)))[::-1]
+
+
+def mix_fields(ports: Mapping[str, str], kind: Bsdf, factors: tuple[Input[float], ...], phases: tuple[dict[str, Input], ...], /) -> dict[str, Input]:
+    """Averages the properties of phases that share a point, those of a lobe by the area it covers, so a coat over half a point keeps its thickness."""
+
+    def held(name: str, /) -> tuple[Input, ...]:
+        return tuple(_phase_term(ports, kind, phase, name) for phase in phases)
+
+    def shares(name: str, /) -> tuple[Input[float], ...]:
+        lobe = _SHARES.get(name.partition("_")[0], name)
+        return factors if name in {lobe, "coat_height_m"} else _weighted(factors, tuple(value if isinstance(value, float | int | Expr) else 0.0 for value in held(lobe)))
+
+    names = dict.fromkeys(name for phase in phases for name in phase if name not in {"conductor_ior", "conductor_extinction"})
+    return {name: _phase_mix(name, shares(name), held(name)) for name in names}
+
+
+def _weighted(factors: tuple[Input[float], ...], weights: tuple[Input[float], ...], /) -> tuple[Input[float], ...]:
+    """Turns coverage by whole layers into coverage by the share of each layer that `weights` state."""
+    if all(weight == weights[0] for weight in weights[1:]):
+        return factors
+
+    def widened(held: tuple[Input[float], Input[float]], row: tuple[Input[float], Input[float]], /) -> tuple[Input[float], Input[float]]:
+        (_, whole), (factor, weight) = held, row
+        layer = product(factor, weight)
+        total = arithmetic("ADD", product(whole, arithmetic("SUBTRACT", 1.0, factor)), layer)
+        return arithmetic("DIVIDE", layer, total), total
+
+    return tuple(share for share, _ in accumulate(zip(factors[1:], weights[1:], strict=True), widened, initial=(factors[0], weights[0])))
+
+
+def _phase_term(ports: Mapping[str, str], kind: Bsdf, phase: Mapping[str, Input], name: str, /) -> Input:
+    if name in phase:
+        return phase[name]
+    match name:
+        case "coat_normal":
+            return phase["normal"]
+        case "coat_height_m":
+            return phase["height_m"]
+        case "coverage" | "cutout":
+            return 1.0
+        case "tangent" | "coat_tangent":
+            return (0.0, 0.0, 0.0)
+        case _ if (role := ports.get(name)) is not None and (socket := bsdf_socket(kind, role)) is not None:
+            return stock_default(kind, socket)
+        case _:
+            return 0.0
+
+
+def _phase_mix(name: str, factors: tuple[Input[float], ...], terms: tuple[Input, ...], /) -> Input:
+    if all(term == terms[0] for term in terms[1:]):
+        return terms[0]
+    match name:
+        case "roughness" | "coat_roughness":
+            return math("POWER", layered(mix_terms, factors, tuple(math("POWER", term, 4.0) for term in terms)), 0.25)
+        case "substrate_ior" | "coat_ior" | "film_ior":
+            amplitude = layered(mix_terms, factors, tuple(math("POWER", math("DIVIDE", math("SUBTRACT", term, 1.0), math("ADD", term, 1.0)), 2.0) for term in terms))
+            root = math("SQRT", amplitude)
+            return math("DIVIDE", math("ADD", 1.0, root), math("SUBTRACT", 1.0, root))
+        case "normal" | "coat_normal" | "tangent" | "coat_tangent":
+            return vector_math("NORMALIZE", layered(mix_terms, factors, terms))
+        case _:
+            return layered(mix_terms, factors, terms)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

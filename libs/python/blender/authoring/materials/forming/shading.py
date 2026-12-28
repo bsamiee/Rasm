@@ -8,9 +8,9 @@ import msgspec
 
 from rasm.materials.forming.fields import profile
 from rasm.materials.forming.processes import Amount, Direction, Formed, Layer, Length, number, Place, Share, Substance, SurfaceState
-from rasm.materials.surfaces.anisotropy import Orientation
 from rasm.materials.surfaces.closures import ThinFilm
 from rasm.materials.surfaces.fields import Coat, SurfaceFields
+from rasm.materials.surfaces.normals import Orientation
 from rasm.nodes.expressions.textures import AmbientOcclusion, Bevel, Raycast, WhiteNoise
 from rasm.nodes.expressions.values import clamp, combine_color, combine_xyz, Expr, Input, math, mix, positive, vector_math
 from rasm.nodes.groups.functions import node_group

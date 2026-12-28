@@ -48,8 +48,7 @@ from rasm.records.faults import Fault, Faults
 from rasm.records.hashes import content_hash
 from rasm.textures.errors import MaterialXError, TextureReason
 from rasm.textures.materialx.documents import length_units, resolved_filename, search_path
-from rasm.textures.materialx.graph import component_count, component_index, graph_values, selected_output, unwrap
-from rasm.textures.materialx.networks import Network, Operand
+from rasm.textures.materialx.networks import component_count, component_index, graph_values, Network, Operand, selected_output, unwrap
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

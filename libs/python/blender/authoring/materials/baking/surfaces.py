@@ -24,8 +24,7 @@ from rasm.image_data.settings import ImageSettings
 from rasm.materials.baking.positions import SurfaceDomain, UnwrappedObject, uv_span
 from rasm.materials.slots import assign_material
 from rasm.materials.surfaces.fields import REFERENCE_WHITE, SurfaceFields
-from rasm.materials.surfaces.outputs import install_surface
-from rasm.materials.surfaces.subdivision import subdivided
+from rasm.materials.surfaces.outputs import install_surface, subdivided
 from rasm.materials.texture_maps.sampling import ImagePlane
 from rasm.nodes.trees.editing import emptied
 from rasm.records.faults import accumulated, combined, completed, Fault, keyed, Outcome, Reason

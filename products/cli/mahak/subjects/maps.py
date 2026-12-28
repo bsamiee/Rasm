@@ -15,8 +15,7 @@ from rasm.records.fields import NonNegative, Positive
 from rasm.records.files import RecordFile
 from rasm.records.iterables import grouped
 from rasm.records.names import words
-from rasm.textures.materials.channels import MapKind
-from rasm.textures.materials.texture_sets import TextureSet
+from rasm.textures.materials.texture_sets import MapKind, TextureSet
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

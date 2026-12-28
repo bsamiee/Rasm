@@ -11,7 +11,7 @@ from rasm.materials.designs.definitions import Offered
 from rasm.materials.designs.rows import DesignRows
 from rasm.materials.forming.menus import ProcessMenu
 from rasm.materials.overrides import Clay, Emissive, ShaderAovs
-from rasm.materials.surfaces.color import color_matrix
+from rasm.materials.surfaces.inputs import color_matrix
 from rasm.materials.texture_maps.imports import import_texture_set
 from rasm.materials.texture_maps.sampling import FIELDS
 from rasm.materials.texture_maps.sets import Textured
