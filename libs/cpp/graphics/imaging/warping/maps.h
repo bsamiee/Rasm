@@ -349,6 +349,14 @@ struct Warp_lattice {
     auto read(const uint2 at) const -> float4 { return gain * float4(float4(points.read(at)).xyz, 1.0F) - float4(float2(at) / last, 0.0F, 0.0F); }
 };
 
+template <typename Height>
+[[gnu::always_inline]] static inline auto rise_per_texel(const Height height, const float2 point, const float step) -> float2 {
+    const float2 diagonal(1.0F, -1.0F);
+    const float2 straight = 2.0F * central_difference(height, point, step);
+    const float2 slanted = height(point + step) - height(point - step) + diagonal * (height(point + step * diagonal) - height(point - step * diagonal));
+    return (straight + slanted) / (8.0F * step);
+}
+
 struct Warp_relief {
     float4 level;
     float2 slope;
