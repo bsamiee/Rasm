@@ -104,8 +104,8 @@ struct Fallen {
         -> Surface_state {
         const Dual<2> outline = shape_coverage(lying.edge);
         const Dual<2> area = spread > 0.0F ? Dual<2>(spread) : with<&Dual<2>::value>(outline, metal::min(outline.value, top.surface.opacity)) * seen;
-        const Surface_state solid = top.with<&Surface_state::surface, &Surface_state::moisture, &Surface_state::age, &Surface_state::constituent>(
-            with<&metal_surface_properties::opacity>(top.surface, 1.0F), Dual<2>(moisture), years(heap, piece), 1U + piece.kind);
+        const Surface_state solid = top.with<&Surface_state::surface, &Surface_state::color_ior, &Surface_state::moisture, &Surface_state::age, &Surface_state::constituent>(
+            with<&metal_surface_properties::opacity>(top.surface, 1.0F), 1.0F, Dual<2>(moisture), years(heap, piece), 1U + piece.kind);
         return piece.over(beneath, solid, heap, lying, area, moisture, body);
     }
 };

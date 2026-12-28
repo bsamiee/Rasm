@@ -52,7 +52,7 @@ inline auto material_acoustic_tile::operator()(const Surface_state held) const -
         const auto cover = fitting.stated() ? fitting.surface() : frame();
         const float3 tint = luminance > 0.0F ? safe_div(cover.base.rgb, float3(::luminance(cover.base.rgb)), float3(1.0F)) : cover.base.rgb;
         const auto panel = with<&metal_surface_properties::emission>(cover, float4(tint, luminance));
-        return tile.with<&Surface_state::surface, &Surface_state::constituent>(panel, 2U).raised(fitting_rise);
+        return tile.with<&Surface_state::surface, &Surface_state::color_ior, &Surface_state::constituent>(panel, fitting.stated() || rail.stated() ? 1.0F : held.color_ior, 2U).raised(fitting_rise);
     };
     const auto punched = [&](const Surface_state face) {
         constexpr float3 shadow(0.02F);
@@ -61,7 +61,10 @@ inline auto material_acoustic_tile::operator()(const Surface_state held) const -
         return hole.value > 0.0F ? face.replaced(behind, hole, 3U, 1.0F).with<&Surface_state::pore_depth>(face.pore_depth + (bore - face.pore_depth) * hole).raised(-hole * bore) : face;
     };
     const Dual<2> open = unit_coverage(-tile.edge);
-    const auto framed = [&] { return tile.with<&Surface_state::surface, &Surface_state::stock, &Surface_state::constituent>(frame(), held.site, 1U).raised(rail_rise); };
+    const auto framed = [&] {
+        return tile.with<&Surface_state::surface, &Surface_state::color_ior, &Surface_state::stock, &Surface_state::constituent>(frame(), rail.stated() ? 1.0F : held.color_ior, held.site, 1U)
+            .raised(rail_rise);
+    };
     const auto faced = [&] {
         const bool replaced = metal::all(fittings > 0.0F) && fitted();
         const Surface_state face = replaced ? covered() : punched(pinholes.settled(fissures.settled(tile >> body >> wool)));
