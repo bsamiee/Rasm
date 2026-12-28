@@ -11,7 +11,6 @@
 #include "graphics/materials/structure/strands.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/filtered.h"
-#include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/shapes.h"

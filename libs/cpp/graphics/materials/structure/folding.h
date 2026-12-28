@@ -61,7 +61,7 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_folding {
 #ifdef __METAL_VERSION__
 
 #include "graphics/shading/color/pigment.h"
-#include "graphics/shading/fields/gaussian_field.h"
+#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/shapes.h"

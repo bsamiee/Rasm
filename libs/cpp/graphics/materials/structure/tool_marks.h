@@ -153,7 +153,6 @@ ROWS(material_tool_marks);
 #ifdef __METAL_VERSION__
 
 #include "graphics/shading/fields/filtered.h"
-#include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/section.h"

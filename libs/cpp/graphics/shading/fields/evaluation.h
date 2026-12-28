@@ -3,14 +3,14 @@
 #include "chain.h"
 #include "control.h"
 #include "field.h"
-#include "figures.h"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "noise.h"
 #include "pictures.h"
-#include "pressing.h"
 #include "scatter.h"
+#include "section.h"
+#include "shapes.h"
 #include "values.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

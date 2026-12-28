@@ -4,7 +4,7 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/field.h"
-#include "graphics/shading/fields/gaussian_field.h"
+#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/pictures.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/motion.h"

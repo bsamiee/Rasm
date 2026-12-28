@@ -17,7 +17,7 @@
 #include "graphics/materials/composition.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/color/pigment.h"
-#include "graphics/shading/fields/gaussian_field.h"
+#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/shapes.h"

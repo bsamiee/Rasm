@@ -106,7 +106,7 @@ static_assert(sizeof(material_deposit) == 104U && sizeof(material_crust) == 52U 
 
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/fields/gaussian_field.h"
+#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"

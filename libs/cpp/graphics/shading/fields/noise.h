@@ -7,7 +7,6 @@
 #ifdef __METAL_VERSION__
 #include "cellular.h"
 #include "filtered.h"
-#include "gaussian_field.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"

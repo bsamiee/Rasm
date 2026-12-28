@@ -22,16 +22,15 @@
 #include "control.h"
 #include "evaluation.h"
 #include "field.h"
-#include "figures.h"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "noise.h"
 #include "pictures.h"
 #include "preparation.h"
-#include "pressing.h"
 #include "scatter.h"
 #include "section.h"
+#include "shapes.h"
 #include "values.h"
 
 #pragma clang assume_nonnull begin

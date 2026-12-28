@@ -12,7 +12,7 @@
 #include "graphics/materials/loss.h"
 #include "graphics/materials/weathering/fading.h"
 #include "graphics/shading/color/pigment.h"
-#include "graphics/shading/fields/gaussian_field.h"
+#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"

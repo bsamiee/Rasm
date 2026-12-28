@@ -3,7 +3,7 @@
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/nap.h"
 #include "graphics/materials/structure/tufts.h"
-#include "graphics/shading/fields/pressing.h"
+#include "graphics/shading/fields/section.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "hairs.h"

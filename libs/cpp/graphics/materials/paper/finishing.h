@@ -1,7 +1,7 @@
 #pragma once
 
 #include "graphics/materials/stage.h"
-#include "graphics/shading/fields/pressing.h"
+#include "graphics/shading/fields/section.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -26,7 +26,7 @@ typedef struct ROLE(finish, 0.05F) SUBJECT(light) material_calendering {
 #ifdef __METAL_VERSION__
 
 #include "graphics/shading/color/pigment.h"
-#include "graphics/shading/fields/gaussian_field.h"
+#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"

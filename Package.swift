@@ -446,7 +446,7 @@ let layouts: [Target] = [
         name: "SchedulingLayout", dependencies: ["ShadingLayout"], path: "libs/cpp/graphics/scheduling", exclude: ["ordering.metal"], sources: ["ordering.cpp"], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .target(
-        name: "ShadingLayout", path: "libs/cpp/graphics/shading", exclude: ["climate.json", "fields/ornament.json", "fields/paper.json", "fields/preparation.metal", "fields/pressing.json", "fields/symmetry.json", "weather.json"],
+        name: "ShadingLayout", path: "libs/cpp/graphics/shading", exclude: ["climate.json", "fields/ornament.json", "fields/paper.json", "fields/preparation.metal", "fields/section.json", "fields/symmetry.json", "weather.json"],
         sources: ["color/spectra.cpp", "fields/lowering.cpp", "fields/ornament.cpp", "fields/paths.cpp"], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .target(

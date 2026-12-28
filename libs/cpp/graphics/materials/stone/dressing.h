@@ -45,7 +45,6 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_dressing {
 
 #include "graphics/materials/weathering/abrasion.h"
 #include "graphics/shading/fields/filtered.h"
-#include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/iteration.h"
