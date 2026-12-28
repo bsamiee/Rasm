@@ -12,19 +12,19 @@ namespace MaterialStudio.Library;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed class MaterialLooks(HashMap<object, Option<Fin<Appearance>>> measured) {
+internal sealed class MaterialLooks(HashMap<object, Option<Fin<PictureAppearance>>> measured) {
     private const int Batch = 16;
-    private static readonly Ref<HashMap<object, Option<Fin<Appearance>>>> s_measured = Ref(HashMap<object, Option<Fin<Appearance>>>());
+    private static readonly Ref<HashMap<object, Option<Fin<PictureAppearance>>>> s_measured = Ref(HashMap<object, Option<Fin<PictureAppearance>>>());
 
     internal static IO<MaterialLooks> Read => s_measured.ValueIO.Map(static held => new MaterialLooks(held));
 
     internal static HostEvent<Unit> Changed => HostEvent.Of(s_measured).Signal();
 
-    internal Option<Fin<Appearance>> Find(MaterialTile tile) => measured.Find(tile.Content).Bind(identity);
+    internal Option<Fin<PictureAppearance>> Find(MaterialTile tile) => measured.Find(tile.Content).Bind(identity);
 
     // --- [MEASURING]
 
-    internal static IO<Unit> Know(Seq<(object Content, Appearance Look)> looks)
+    internal static IO<Unit> Know(Seq<(object Content, PictureAppearance Look)> looks)
         => s_measured.Exchange(held => looks.Fold(held, static (rows, row) => rows.AddOrUpdate(row.Content, Some(Fin.Succ(row.Look))))).Map(static _ => unit);
 
     internal static IO<Unit> Measure(RhinoDoc doc, Seq<MaterialTile> shown) {
@@ -40,8 +40,8 @@ internal sealed class MaterialLooks(HashMap<object, Option<Fin<Appearance>>> mea
                 .Ensuring(s_measured.Exchange(held => missing.Fold(held, static (rows, tile) =>
                     rows.Find(tile.Content).Exists(static look => look.IsNone) ? rows.Remove(tile.Content) : rows)).Map(static _ => unit));
 
-        IO<(object Content, Fin<Appearance> Look)> One(MaterialTile tile)
-            => (tile.Look(doc).Map(static look => Fin.Succ(look)) | @catch(static error => !error.Is(Errors.Cancelled), static error => IO.pure(Fin.Fail<Appearance>(error))))
+        IO<(object Content, Fin<PictureAppearance> Look)> One(MaterialTile tile)
+            => (tile.Look(doc).Map(static look => Fin.Succ(look)) | @catch(static error => !error.Is(Errors.Cancelled), static error => IO.pure(Fin.Fail<PictureAppearance>(error))))
                 .Map(look => (tile.Content, Look: look));
     }
 }

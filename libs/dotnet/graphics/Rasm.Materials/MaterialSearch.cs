@@ -69,7 +69,7 @@ public sealed partial record MaterialSearch {
     [Description("Words of any language, parted by spaces or commas")]
     public string Words { get; init; } = "";
 
-    public Option<Appearance> Look { get; init; }
+    public Option<PictureAppearance> Look { get; init; }
 
     [Description("What counts in a comparison. A word that names a color is compared under the same light")]
     public AppearanceSearch Likeness { get; init; } = AppearanceSearch.Default;
@@ -91,7 +91,7 @@ public sealed partial record MaterialSearch {
         Seq<string> words = toSeq(Word.Matches(Words)).Map(static word => word.Value).Strict();
         Seq<(int Index, ListedMaterial Material)> offered = materials.Map(static (material, index) => (Index: index, Material: material))
             .Filter(row => among is null || among(row.Material)).Strict();
-        Seq<(int Index, Appearance Look)> seen = offered.Choose(static row => row.Material.Appearance.Map(look => (row.Index, Look: look))).Strict();
+        Seq<(int Index, PictureAppearance Look)> seen = offered.Choose(static row => row.Material.Appearance.Map(look => (row.Index, Look: look))).Strict();
         HashMap<int, HashMap<int, MaterialAnswer>> colors = toHashMap(Colors(words).Bind(run => {
             HashMap<int, MaterialAnswer> near = Near(run.Color, seen);
             return toSeq(Range(run.First, run.Count)).Map(word => (word, near));
@@ -161,9 +161,9 @@ public sealed partial record MaterialSearch {
                 })
             : None)).Somes().Strict();
 
-    private HashMap<int, MaterialAnswer> Near(Unicolour color, Seq<(int Index, Appearance Look)> seen)
+    private HashMap<int, MaterialAnswer> Near(Unicolour color, Seq<(int Index, PictureAppearance Look)> seen)
         => toHashMap((Likeness with { Color = 1f, Texture = 0f, Unmatched = float.Max(Likeness.Unmatched, 0.5f) })
-            .Rank(Appearance.Of(Palette.Of(color)), seen, static row => row.Look).Filter(row => row.Difference.Distance < ColorReach)
+            .Rank(PictureAppearance.Of(Palette.Of(color)), seen, static row => row.Look).Filter(row => row.Difference.Distance < ColorReach)
             .Map(row => (row.Item.Index, new MaterialAnswer(new MaterialClue.Alike(row.Difference), ColorWorth * double.Exp(-row.Difference.Distance)))));
 }
 
@@ -206,7 +206,7 @@ public sealed unsafe class MaterialCatalog : IDisposable {
 
     [Description("Ranks them for what a person asks, best first. Looks a caller has measured stand in for those the listing leaves out")]
     public Fin<Seq<MaterialMatch>> Find(
-        MaterialSearch search, Func<ListedMaterial, Option<Appearance>>? measured = null,
+        MaterialSearch search, Func<ListedMaterial, Option<PictureAppearance>>? measured = null,
         [Description("Those a person can be shown, as bodies alone, all of them where nothing says")] Func<ListedMaterial, bool>? among = null)
         => search.Rank(measured switch {
             null => Materials,

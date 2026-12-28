@@ -48,7 +48,7 @@ public sealed record ListedMaterial([property: Description("Tells it from every 
     public Seq<string> Terms { get; init; }
 
     [Description("How it looks at its own width. A finish or wear has the colors it brings, and none where it only shows what lies under it")]
-    public Option<Appearance> Appearance { get; init; }
+    public Option<PictureAppearance> Appearance { get; init; }
 
     [Description("Its base color without light, which repeats at all four edges: the name of a file beside the file of looks, and the real size of what it covers")]
     public Option<(string File, UnitsNet.Length Width, UnitsNet.Length Height)> Picture { get; init; }
@@ -312,7 +312,7 @@ internal sealed record MaterialPreset {
     public string Family { get; init; } = "";
     public Option<string> Source { get; init; }
     public Seq<string> Synonyms { get; init; }
-    public Option<Appearance> Appearance { get; init; }
+    public Option<PictureAppearance> Appearance { get; init; }
 
     [Description("What a chain does in a design, none for the preset of a record, which does what the record does")]
     public Option<material_role> Role { get; init; }
@@ -351,7 +351,7 @@ internal sealed record MaterialRecord(string Name, string Title, int Size) {
 
 [Description("Pictures a library made of its own presets, each measured, and what lay under the finishes and wears")]
 internal sealed record MaterialLooks {
-    internal sealed record Look(Appearance Appearance, string Picture, ImmutableArray<double> Extent);
+    internal sealed record Look(PictureAppearance Appearance, string Picture, ImmutableArray<double> Extent);
 
     [Description("Difference under which a measured picture holds two colors as one")]
     private const float Alike = 0.03f;
@@ -363,7 +363,7 @@ internal sealed record MaterialLooks {
     public ImmutableDictionary<string, Look> Chains { get; init; } = [];
 
     [Description("Colors a finish or wear has of its own, none for one that shows the ground alone, as a clear glaze does")]
-    internal Option<Appearance> Own(Option<material_role> role, Appearance look)
+    internal Option<PictureAppearance> Own(Option<material_role> role, PictureAppearance look)
         => (Ground, role.Exists(static held => held is material_role.finish or material_role.wear)) switch {
             ([_, _, _], true) when Palette.Of(MaterialParameter.Color.From(toArray(Ground))).Colors[0].Oklab is var under
                 => Palette.Of(look.Palette.Colors.Filter(color => ShadingTypes.shading_oklab_difference(color.Oklab, under) >= Alike)
