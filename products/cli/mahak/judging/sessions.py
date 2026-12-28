@@ -2,6 +2,7 @@
 
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
+import copy
 from functools import cache, partial
 from itertools import batched, chain, product, starmap
 from pathlib import Path
@@ -150,21 +151,31 @@ class Session[T: Response](msgspec.Struct, frozen=True, kw_only=True):
                 claims = ((f"$.differences[{at}].defect names no loss inside a picture of the {Side.CANDIDATE}", placed(held.defect, Side.CANDIDATE)) for at, held in enumerate(differences))
         return tuple(text for text, holds in claims if not holds)
 
-    def traced(self, comparison: Comparison, defect: Defect, /) -> Defect:
-        """Places a defect in the pixels of the picture its question cut the shown one out of."""
-        frame = self.pictures[defect.picture]
-        x, y, scale = _traced(comparison, frame, defect.x, defect.y)
-        return msgspec.structs.replace(defect, picture=frame.file, x=x, y=y, across=max(1, round(defect.across * scale)))
+    def placed(self, comparison: Comparison, answer: T, /) -> T:
+        """Places what an answer points at in the pictures of the comparison, which those of its question were cut out of."""
 
-    def rated(self, comparison: Comparison, rating: Rating, /) -> Rating:
-        """Places a rating and its defects in the pictures of the comparison."""
-        return msgspec.structs.replace(rating, picture=self.pictures[rating.picture].file, defects=tuple(self.traced(comparison, defect) for defect in rating.defects))
+        def spot(frame: Frame, x: int, y: int, /) -> tuple[int, int, float]:
+            whole = comparison.pictures[frame.file]
+            (left, top, width, height), (across, down) = whole.native, frame.source_pixel(x, y)
+            column, row = (across + 0.5 - left) * whole.columns / width, (down + 0.5 - top) * whole.rows / height
+            return min(max(int(column), 0), whole.columns - 1), min(max(int(row), 0), whole.rows - 1), frame.native[2] / frame.columns * whole.columns / width
 
-    def pointed(self, comparison: Comparison, seen: Recognition, /) -> tuple[str, Recognition]:
-        """Places the spot of a recognition in the picture of the comparison it shows."""
-        (frame,) = self.pictures.values()
-        x, y, _ = _traced(comparison, frame, seen.x, seen.y)
-        return frame.file, msgspec.structs.replace(seen, x=x, y=y)
+        def traced(defect: Defect, /) -> Defect:
+            frame = self.pictures[defect.picture]
+            x, y, scale = spot(frame, defect.x, defect.y)
+            return copy.replace(defect, picture=frame.file, x=x, y=y, across=max(1, round(defect.across * scale)))
+
+        match answer:
+            case Recognition():
+                (frame,) = self.pictures.values()
+                x, y, _ = spot(frame, answer.x, answer.y)
+                return copy.replace(answer, x=x, y=y)
+            case Assessment():
+                return copy.replace(answer, ratings=tuple(copy.replace(rating, picture=self.pictures[rating.picture].file, defects=tuple(map(traced, rating.defects))) for rating in answer.ratings))
+            case Diagnosis():
+                return copy.replace(answer, differences=tuple(copy.replace(held, defect=traced(held.defect)) for held in answer.differences))
+            case _:
+                return answer
 
 
 class Questions(msgspec.Struct, frozen=True, kw_only=True):
@@ -237,19 +248,11 @@ def around(frame: Frame, x: int, y: int, size: int = CROP, /) -> Frame:
     return frame if (side, side) == (frame.columns, frame.rows) else fitted(frame.cut((left, top, side, side), (side, side)))
 
 
-def _traced(comparison: Comparison, frame: Frame, x: int, y: int, /) -> tuple[int, int, float]:
-    """The pixel of the comparison's picture under a pixel of a part shown of it, and how many of them one shown pixel spans."""
-    whole = comparison.pictures[frame.file]
-    (left, top, width, height), (across, down) = whole.native, frame.source_pixel(x, y)
-    column, row = (across + 0.5 - left) * whole.columns / width, (down + 0.5 - top) * whole.rows / height
-    return min(max(int(column), 0), whole.columns - 1), min(max(int(row), 0), whole.rows - 1), frame.native[2] / frame.columns * whole.columns / width
-
-
 def _numbered(comparison: Comparison, frames: Iterable[Frame], /) -> tuple[str, ...]:
     """Says what each number shows without naming a side or a producer."""
 
     def line(nth: int, frame: Frame, /) -> str:
-        whole = comparison.pictures.get(msgspec.structs.replace(frame, crop=0).file, comparison.pictures[frame.file])
+        whole = comparison.pictures.get(copy.replace(frame, crop=0).file, comparison.pictures[frame.file])
         times = frame.native[2] / frame.columns * whole.columns / whole.native[2]
         return f"{nth}  {frame.description}{f', reduced {times:.2g} times' if times > 1.001 else ''}"
 
@@ -347,8 +350,8 @@ def diagnosis(comparison: Comparison, judgment: Judgment, /) -> Session[Diagnosi
         left, top, width, _ = part.native
         x, y = (int((at + 0.5 - corner) * part.columns / width) for at, corner in zip(own.source_pixel(defect.x, defect.y), (left, top), strict=True))
         across = max(1, round(defect.across * own.native[2] / own.columns * part.columns / width))
-        shown_place = msgspec.structs.replace(defect, picture=name, x=min(x, part.columns - 1), y=min(y, part.rows - 1), across=min(across, max(part.columns, part.rows)))
-        return {name: part} | ({} if other is None else {f"{Side.REFERENCE}-{nth}.webp": around(other, defect.x, defect.y, size)}), msgspec.structs.replace(mark, defect=shown_place)
+        shown_place = copy.replace(defect, picture=name, x=min(x, part.columns - 1), y=min(y, part.rows - 1), across=min(across, max(part.columns, part.rows)))
+        return {name: part} | ({} if other is None else {f"{Side.REFERENCE}-{nth}.webp": around(other, defect.x, defect.y, size)}), copy.replace(mark, defect=shown_place)
 
     match tuple(starmap(placed, enumerate(judgment.marks[:RUN], 1))):
         case ():
