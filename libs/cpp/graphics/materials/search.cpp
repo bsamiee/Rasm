@@ -299,7 +299,7 @@ auto Lexicon::numbers(std::string_view text) -> std::vector<std::uint32_t> {
 auto shared_letters(std::u32string_view one, std::u32string_view other) -> std::size_t { return static_cast<std::size_t>(std::ranges::mismatch(one, other).in1 - one.begin()); }
 
 auto inflects(std::u32string_view one, std::u32string_view other, char32_t last) -> bool {
-    const auto single = [=](std::u32string_view rest) { return rest.size() > 1U && rest.starts_with(last) ? rest.substr(1U) : rest; };
+    const auto single = [=](std::u32string_view rest [[clang::lifetimebound]]) { return rest.size() > 1U && rest.starts_with(last) ? rest.substr(1U) : rest; };
     const auto mine = single(one);
     const auto theirs = single(other);
     const bool plural = (mine == U"e" && theirs == U"s") || (mine == U"s" && theirs == U"e");
