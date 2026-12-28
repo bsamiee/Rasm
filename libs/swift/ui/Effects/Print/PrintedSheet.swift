@@ -38,7 +38,7 @@ public import ShadingLayout
     public var steps: [Step]
     public var width: Double = 0.2
     public var rate: Double = 0
-    public var redrawn: [WritableKeyPath<ImagePrint, metal_seed_parameters> & Sendable] = [\.process.registration, \.process.press]
+    public var redrawn: [WritableKeyPath<ImagePrint, metal_seed_parameters> & Sendable]? = nil
 
     public var drivers: EffectDriver { rate > 0 ? .clock : [] }
 
@@ -96,7 +96,8 @@ public import ShadingLayout
     private func dealt(_ print: ImagePrint, in run: Run) -> ImagePrint {
         var print = print
         (print.process.texel_size, print.process.size, print.interval) = (run.texel, print.process.size == .zero ? run.size : print.process.size, run.interval)
-        redrawn.forEach { part in print[keyPath: part].draw &+= run.draw }
+        print.impression &+= redrawn == nil ? Int(run.draw) : 0
+        redrawn?.forEach { part in print[keyPath: part].draw &+= run.draw }
         return print
     }
 }
