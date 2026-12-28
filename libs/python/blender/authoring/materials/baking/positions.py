@@ -373,7 +373,9 @@ class UnwrappedObject(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         numbers = numpy.unique(self._mesh.slots[there])[None] + numpy.uint32(1)
         lanes = _Painted(self._paint.names, lambda name: self._paint.corners(name, there))
         points = numpy.ones((*numbers.shape, 4), numpy.float32)
-        return SurfaceDomain(receiver=self.receiver, uv_map=self.uv_map, corner=_corner(tile), pitch=1.0, positions=points, charts=numpy.ones_like(numbers), slots=numbers, materials=self.materials, attributes=lanes)
+        return SurfaceDomain(
+            receiver=self.receiver, uv_map=self.uv_map, corner=_corner(tile), pitch=1.0, positions=points, charts=numpy.ones_like(numbers), slots=numbers, materials=self.materials, attributes=lanes
+        )
 
     def identity(self, tile: int, /) -> ContentHash:
         """Tells what a bake of one tile reads of the object from what it read before: the faces there with their place and slot, and what shelters them. What is painted counts through the design that follows it."""

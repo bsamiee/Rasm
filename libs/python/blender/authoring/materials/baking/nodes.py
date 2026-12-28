@@ -3,7 +3,7 @@
 from collections.abc import Generator, Iterable, Mapping
 from contextlib import ExitStack
 from functools import cache, partial
-from itertools import batched
+from itertools import batched, starmap
 from typing import Annotated, Final
 
 import bpy
@@ -317,7 +317,7 @@ def _lit(scope: ExitStack, uv_map: str, flat: bpy.types.ShaderNodeTree, /) -> Ou
 
         parts = tuple(Part(sampled((area,)), {name: sampled(lanes, area) for name, lanes in closure_lanes(closure, uv_map).items()}) for closure, area in closures(surface).items())
         raised = sampled((0.0 if offset is None else vector_math("DOT_PRODUCT", offset, geometry_normal()),))
-        shown = {f"pass_{order}": combine_xyz(*pack) for order, pack in enumerate(batched((product(lane, area) for lane, area in drawn), 3))}
+        shown = {f"pass_{order}": combine_xyz(*pack) for order, pack in enumerate(batched(starmap(product, drawn), 3))}
 
         for node in tuple(flat.nodes):
             if isinstance(node, bpy.types.ShaderNodeOutputMaterial):

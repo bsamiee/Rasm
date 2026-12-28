@@ -310,6 +310,7 @@ def stock_default(kind: type[bpy.types.Node], name: str, /) -> Value:
         case issue:
             raise LookupError(kind, name, issue)
 
+
 # --- [PARTS]
 
 
