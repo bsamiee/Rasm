@@ -16,6 +16,7 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/materials/coatings/dye.h"
 #include "graphics/materials/composition.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/coverage.h"
@@ -146,7 +147,7 @@ struct Formed_face {
     Dual<2> drawn MEANING("Share of the water in the skin the lining and its joints drew off") = 0.0F;
     Dual<2> weakness MEANING("Standard deviations of its hold the skin had lost when the board came away") = 0.0F;
     Dual<2> washed MEANING("Meters of paste gone beside an open joint or a tie") = 0.0F;
-    float3 stain MEANING("Absorption over scattering the wood added") = 0.0F;
+    Band_spectrum stain MEANING("Absorption over scattering the wood added") = 0.0F;
     float gloss MEANING("Share of its roughness the skin lost") = 0.0F;
     metal_surface_properties timber;
     Dual<2> timber_pores;
@@ -271,7 +272,7 @@ inline auto material_lifts::laid(const Surface_location at, const Pattern_period
         .drawn = saturate(drunk + lost * leak + batch * standard),
         .weakness = hold + adhesion * standard + prying * max(beside, bored) + drunk,
         .washed = lost * washout,
-        .stain = stain * fresh * soft.value * kubelka_munk_ratio(float3(lumber.wood.extractive)),
+        .stain = Pigment::from(float3(lumber.wood.extractive)).absorption * (stain * fresh * soft.value),
         .gloss = gloss * (1.0F - soft.value) * (1.0F - lost.value) * (1.0F - pooled.value),
         .timber = wood.state.surface,
         .timber_pores = wood.pore.share,
@@ -281,8 +282,8 @@ inline auto material_lifts::laid(const Surface_location at, const Pattern_period
 }
 
 [[gnu::always_inline]] inline auto Formed_face::finished(const Surface_state body, const Dual<2> skin) const -> Surface_state {
-    const float3 color = kubelka_munk_reflectance(kubelka_munk_ratio(body.surface.base.rgb) + stain * skin.value, float3(1.0F));
-    const Surface_state pressed = body.with<&Surface_state::surface>(recolored(body.surface, color, gloss * skin.value));
+    const Surface_state stained = redyed(body, [&](const Band_spectrum own) { return own + stain * skin.value; });
+    const Surface_state pressed = stained.with<&Surface_state::surface>(with<&metal_surface_properties::roughness>(stained.surface, stained.surface.roughness * (1.0F - gloss * skin.value)));
     const Dual<2> covered = left * skin;
     return covered.value > 0.0F ? pressed.replaced(timber, covered, kind, timber_pores) : pressed;
 }

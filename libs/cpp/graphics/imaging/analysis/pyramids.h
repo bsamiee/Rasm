@@ -114,8 +114,8 @@ struct Reduction {
 
     auto decoded(const float4 stored) const -> Weighed {
         const auto bright = [&] {
-            const float2 known = stored.xy * rec709_luminance.rb;
-            const float green = ((1.0F + stored.w) / settings.restraint - known.x - known.y) / rec709_luminance.g;
+            const float2 known = stored.xy * luminance_weights().rb;
+            const float green = ((1.0F + stored.w) / settings.restraint - known.x - known.y) / luminance_weights().g;
             return Weighed{float4(stored.x, green, stored.y, stored.z), -stored.w};
         };
         return restrained() && stored.w < 0.0F ? bright() : Weighed{stored, restrained() ? 1.0F - shade(stored.rgb) : 1.0F};

@@ -67,8 +67,8 @@ inline auto material_impression::operator()(const Surface_state held) const -> S
     const float3 passed = metal::max(metal::min(metal::sqrt(metal::max((film.passed * film.passed).color(), 0.0F)), 1.0F - turned), FLT_MIN);
     const float soaked = soaking * held.pores.value;
     const shading::Sheet bare = shading::sheet_light(held.surface);
-    const shading::Sheet stained =
-        shading::layer_light(shading::layer_of(bare) + Pigment{Band_spectrum::reflecting(passed).mapped([&](const float4 band) { return -metal::log(metal::max(band, FLT_MIN)) * soaked; }), 0.0F});
+    const shading::Sheet stained = shading::layer_light(
+        shading::layer_of(bare, held.surface.metamerism) + Pigment{Band_spectrum::reflecting(passed).mapped([&](const float4 band) { return -metal::log(metal::max(band, FLT_MIN)) * soaked; }), 0.0F});
     const shading::Sheet left{turned * (1.0F - soaked), metal::powr(passed, float3(1.0F - soaked))};
     const shading::Sheet inked = behind != 0U ? laid_over(stained, left) : laid_over(left, stained);
     const auto reached = [&] {
@@ -77,10 +77,12 @@ inline auto material_impression::operator()(const Surface_state held) const -> S
     };
     const Dual<2> met = (reach > 0.0F && behind == 0U ? reached() : Dual<2>(1.0F)) * cover;
     const float seen = met.value * float(behind == 0U && thickness * load > 0.0F);
-    const auto printed = with<&metal_surface_properties::roughness, &metal_surface_properties::anisotropy, &metal_surface_properties::fluorescence>(
+    const Band_spectrum paper = Band_spectrum::reflecting(bare.reflected, held.surface.metamerism);
+    const auto printed = with<&metal_surface_properties::roughness, &metal_surface_properties::anisotropy, &metal_surface_properties::metamerism, &metal_surface_properties::fluorescence>(
         shading::lit_through(held.surface, bare * (1.0F - met.value) + inked * met.value),
         metal::mix(held.surface.roughness, roughness, seen),
         held.surface.anisotropy * (1.0F - seen),
+        mix(paper, film.reflected + film.passed * film.passed * paper, seen).metamerism(),
         held.surface.fluorescence * float4(float3(1.0F), metal::mix(1.0F, passed.b, seen)));
     const float rise = behind != 0U ? bite : thickness * load * (1.0F - soaked) - bite;
     return held.with<&Surface_state::surface>(metallized(glowing(printed, ink.fluorescence, seen), ink.metal, seen)).raised(met * rise);
