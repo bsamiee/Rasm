@@ -295,14 +295,7 @@ def headers(image: OpenImageIO.ImageInput, /, *, subimage: int | None = None) ->
 
 
 def read_file(
-    path: pathlib.Path,
-    config: PyOpenColorIO.Config,
-    *,
-    colorspace: str | None = None,
-    straight: bool = False,
-    subimage: int | None = 0,
-    miplevel: int = 0,
-    channels: tuple[int, ...] | None = None,
+    path: pathlib.Path, config: PyOpenColorIO.Config, *, colorspace: str | None = None, straight: bool = False, subimage: int | None = 0, miplevel: int = 0, channels: tuple[int, ...] | None = None
 ) -> Outcome[ImageFile]:
     """Reads float32 pixels in caller channel order from a native part and mip level.
 
@@ -406,6 +399,9 @@ def read_window[P: PixelSample](
         targets: Arrays of the window's rows and columns, the lanes to fill in each, and the channel for each lane.
         subimage: Number of the part.
         miplevel: Number of the mip level.
+
+    Returns:
+        Nothing, or `UNREADABLE` fault.
     """
     wanted = tuple(itertools.chain.from_iterable(channels for *_, channels in targets))
     (x, y, width, height), low, high = window, min(wanted, default=0), max(wanted, default=-1) + 1
@@ -560,9 +556,12 @@ def _profiled(profile: bytes, color: NDArray[numpy.float32]) -> NDArray[numpy.fl
 
 
 def opened[T](path: pathlib.Path, use: Callable[[OpenImageIO.ImageInput], Outcome[T]], *, straight: bool = False) -> Outcome[T]:
-    """Uses and closes a native image reader, `straight` leaving color as the file stores it, forwarding an unreadable-file fault.
+    """Uses and closes a native image reader, `straight` leaving color as the file stores it.
 
     A file can hold more than memory does, as reads here go by bands. OpenImageIO refuses one by default.
+
+    Returns:
+        What `use` answers, or `UNREADABLE` fault.
     """
     hints = OpenImageIO.ImageSpec()
     hints.attribute("oiio:UnassociatedAlpha", int(straight))
@@ -605,7 +604,7 @@ def encode_subimages(path: pathlib.Path, stage: pathlib.Path, output: OpenImageI
     def band(top: int, height: int, rows: Buffer) -> Outcome[pathlib.Path]:
         return answered(done=output.write_scanlines(top, top + height, 0, rows))
 
-    def transfer(index: int, source: Buffer | OpenImageIO.ImageInput | OpenImageIO.DeepData | Iterator[tuple[int, Outcome[Buffer]]]) -> Outcome[pathlib.Path]:
+    def transfer(source: Buffer | OpenImageIO.ImageInput | OpenImageIO.DeepData | Iterator[tuple[int, Outcome[Buffer]]]) -> Outcome[pathlib.Path]:
         match source:
             case OpenImageIO.ImageInput():
                 return answered(done=output.copy_image(source))
@@ -618,7 +617,7 @@ def encode_subimages(path: pathlib.Path, stage: pathlib.Path, output: OpenImageI
 
     def append(index: int) -> Outcome[pathlib.Path]:
         ready = answered(done=index == 0 or output.open(name, specs[index], "AppendSubimage"))
-        return ready.bind(lambda _: parts[index].pixels()).bind(partial(transfer, index))
+        return ready.bind(lambda _: parts[index].pixels()).bind(transfer)
 
     try:
         encoded = answered(done=output.open(name, specs)).bind(lambda _: completed(map(append, range(len(parts)))))

@@ -250,8 +250,7 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
                 ),
                 pixels=lambda: accumulated(map(filled, part)).map(
                     lambda planes: (
-                        (top, Ok(numpy.concatenate([kept[item.role].stored(plane[top : top + 256]) for item, plane in zip(part, planes, strict=True)], axis=-1)))
-                        for top in range(0, spec.height, 256)
+                        (top, Ok(numpy.concatenate([kept[item.role].stored(plane[top : top + 256]) for item, plane in zip(part, planes, strict=True)], axis=-1))) for top in range(0, spec.height, 256)
                     )
                 ),
             )
@@ -303,7 +302,7 @@ class _Rewrite(msgspec.Struct, frozen=True):
         """Writes the file anew in the way that decodes least, or leaves it where nothing changes."""
         native = _opened_exr(self.path, lambda source: Ok((tuple(map(_described, source.parts)), all(map(_plain, source.parts)), any(map(_multilevel, source.parts)))), header_only=True)
 
-        def chosen(parts: tuple[_Header, ...], plain: bool, levels: bool) -> Outcome[Callable[[pathlib.Path], Outcome[object]] | None]:
+        def chosen(parts: tuple[_Header, ...], *, plain: bool, levels: bool) -> Outcome[Callable[[pathlib.Path], Outcome[object]] | None]:
             renamed = tuple(self.channels(names) for names, *_ in parts)
             if any(len(set(new)) != len(names) or not all(new) for new, (names, *_) in zip(renamed, parts, strict=True)):
                 return Error(Fault.of(Reason.OUTSIDE, self.path, renamed, member="one distinct name for each channel of a part"))
@@ -321,7 +320,7 @@ class _Rewrite(msgspec.Struct, frozen=True):
                 known = opened(self.path, lambda image: Ok((tuple(_stored(spec) for _, spec in headers(image)), True, False)))
             case _:
                 known = native
-        return known.bind(lambda held: chosen(*held)).bind(lambda encode: Ok(self.path) if encode is None else atomic_write(self.path, encode))
+        return known.bind(lambda held: chosen(held[0], plain=held[1], levels=held[2])).bind(lambda encode: Ok(self.path) if encode is None else atomic_write(self.path, encode))
 
     def _window(self, stored: tuple[int, int, int, int], /) -> tuple[int, int, int, int]:
         return stored if self.display is None else (0, 0, *self.display)
@@ -357,11 +356,7 @@ class _Rewrite(msgspec.Struct, frozen=True):
             held.x, held.y, held.channelnames = spec.x + dx, spec.y + dy, self.channels(names)
             held.full_x, held.full_y, held.full_width, held.full_height = self._window(window)
             changed = (("compression", OpenImageIO.TypeString, self._codec(codec)), ("openexr:lineOrder", OpenImageIO.TypeString, "increasingY"))
-            return (
-                Subimage(spec=held, attributes=changed, pixels=lambda: Ok(rows(image, index, spec)))
-                if self._decodes(names, codec)
-                else Subimage(spec=held, pixels=partial(packed, image, index))
-            )
+            return Subimage(spec=held, attributes=changed, pixels=lambda: Ok(rows(image, index, spec))) if self._decodes(names, codec) else Subimage(spec=held, pixels=partial(packed, image, index))
 
         def copied(image: OpenImageIO.ImageInput) -> Outcome[pathlib.Path]:
             parts = tuple(part(image, *held) for held in headers(image))
