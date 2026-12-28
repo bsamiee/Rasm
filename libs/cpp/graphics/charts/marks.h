@@ -117,22 +117,24 @@ MEANING("Passes that list the marks in view and draw those, in the order of thei
 #else
 namespace graphics::charts {
 
-static inline auto shape_extent(const chart_shape shape) -> float2 {
-    const float half_sector = M_PI_F / metal::max(shape.corners, 3.0F);
-    const float polygon = shape.corners * metal::cos(half_sector) * (1.0F - shape.inset) * metal::sin(half_sector);
-    const float area = shape.arm > 0.0F ? 4.0F * shape.arm * (2.0F - shape.arm) : shape.corners >= 3.0F ? metal::max(polygon, 0x1p-4F) : M_PI_F;
-    const float2 extent = shape.ink > 0.0F ? 0.5F * float4(shape.tile).zw * metal::sqrt(M_PI_F / shape.ink) : float2(metal::sqrt(M_PI_F / area));
-    return extent * float2(metal::rsqrt(shape.aspect), metal::sqrt(shape.aspect));
+static inline auto shape_bounds(const chart_shape shape, const float radius) -> Shape_bounds {
+    const float2 aspect(metal::rsqrt(shape.aspect), metal::sqrt(shape.aspect));
+    const auto polygon = [&] {
+        const float half_sector = M_PI_F / shape.corners;
+        return metal::max(shape.corners * metal::cos(half_sector) * (1.0F - shape.inset) * metal::sin(half_sector), 0x1p-4F);
+    };
+    const float2 size = shape.ink > 0.0F ? 0.5F * float4(shape.tile).zw : float2(1.0F);
+    const float arm = shape.arm * metal::min(aspect.x, aspect.y);
+    const float area = shape.ink > 0.0F ? shape.ink : arm > 0.0F ? 4.0F * Shape_bounds::cross(aspect, arm).filled : shape.corners >= 3.0F ? polygon() : M_PI_F;
+    return {radius * metal::sqrt(M_PI_F / area) * size * aspect, metal::saturate(0.25F * area / (size.x * size.y))};
 }
 
 template <typename Draw>
-static inline auto shape_drawn(const chart_shape shape, const float radius, const Draw draw) {
-    const float2 extent = radius * shape_extent(shape);
+static inline auto shape_drawn(const chart_shape shape, const float2 extent, const Draw draw) {
     const float arm = shape.arm * metal::min(extent.x, extent.y);
-    const Shape_bounds star{extent, metal::saturate(M_PI_4_F * radius * radius / (extent.x * extent.y))};
-    return shape.arm > 0.0F       ? draw(cross_bars(extent, arm, shape.roundness * arm), Shape_bounds::cross(extent, arm))
-           : shape.corners < 3.0F ? draw(superellipse(extent, 2.0F), Shape_bounds::disc(extent))
-                                  : draw(star_polygon(extent, shape.corners, shape.inset, shape.roundness), star);
+    return shape.arm > 0.0F       ? draw(cross_bars(extent, arm, shape.roundness * arm))
+           : shape.corners < 3.0F ? draw(superellipse(extent, 2.0F))
+                                  : draw(star_polygon(extent, shape.corners, shape.inset, shape.roundness));
 }
 
 }

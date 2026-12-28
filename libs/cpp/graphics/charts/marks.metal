@@ -11,7 +11,7 @@ struct Mark_vertex {
     float4 position [[position]];
     float4 fill [[flat]];
     float2 local;
-    float radius [[flat]];
+    float3 bounds [[flat]];
     float strength [[flat]];
     uint shape [[flat]];
 };
@@ -59,7 +59,7 @@ static inline auto placed(const chart_frame frame, const constant chart_rows& ro
 struct Placed_mark {
     Passing passing;
     float2 center;
-    float radius;
+    Shape_bounds bounds;
     float strength;
     float reach;
     uint shape;
@@ -83,13 +83,14 @@ struct Placed_mark {
             const float size = answered<&chart_rows::radius>(settings, knots, between, row).x;
             const chart_column figures = between.progress <= 0.0F ? settings.earlier.shape : settings.rows.shape;
             const uint figure = uint(metal::max(column_value(figures, row), 0.0F)) % settings.shapes;
-            const float2 extent = size * shape_extent(shapes[figure]);
+            const Shape_bounds bounds = shape_bounds(shapes[figure], size);
+            const float2 extent = bounds.half_size;
             const bool boxed = shapes[figure].ink > 0.0F || shapes[figure].arm > 0.0F;
             const float farthest = (boxed ? metal::length(extent) : metal::max(extent.x, extent.y)) + 0.5F * settings.outline_width;
             const float ink = between.shown * metal::saturate(answered<&chart_rows::opacity>(settings, knots, between, row).x);
-            return Placed_mark{between, place, size, size > 0.0F && ink > 0.0F ? ink * (crowds ? thinned() : 1.0F) : 0.0F, farthest, figure};
+            return Placed_mark{between, place, bounds, size > 0.0F && ink > 0.0F ? ink * (crowds ? thinned() : 1.0F) : 0.0F, farthest, figure};
         };
-        return between.shown > 0.0F ? drawn() : Placed_mark{between, place, 0.0F, 0.0F, 0.0F, 0U};
+        return between.shown > 0.0F ? drawn() : Placed_mark{between, place, {}, 0.0F, 0.0F, 0U};
     }
 
     auto seen(const Page page) const thread -> bool {
@@ -137,7 +138,14 @@ static inline auto outlined(const float area, const Contour contour, const metal
     const auto mark = graphics::charts::Placed_mark::of(settings, knots, shapes, bins, row);
     const float2 local = (mark.reach + page.pixel(mark.center)) * (2.0F * quad_corner(corner) - 1.0F);
     const float2 at = mark.center + rotation(graphics::charts::answered<&chart_rows::turn>(settings, knots, mark.passing, row).x) * local;
-    return {page.at(at), page.ink(graphics::charts::answered<&chart_rows::color>(settings, knots, mark.passing, row)) * mark.strength, local, mark.radius, mark.strength, mark.shape};
+    return {
+        page.at(at),
+        page.ink(graphics::charts::answered<&chart_rows::color>(settings, knots, mark.passing, row)) * mark.strength,
+        local,
+        float3(mark.bounds.half_size, mark.bounds.filled),
+        mark.strength,
+        mark.shape
+    };
 }
 
 [[fragment]] auto chart_marks_fragment(
@@ -150,7 +158,7 @@ static inline auto outlined(const float area, const Contour contour, const metal
     const float4 outline = graphics::charts::Page(settings.page).ink(settings.outline) * input.strength;
     const auto traced = [&] {
         const float4 tile(shape.tile);
-        const float2 scale = 2.0F * input.radius * graphics::charts::shape_extent(shape) / tile.zw;
+        const float2 scale = 2.0F * input.bounds.xy / tile.zw;
         const float2 texel = 0.5F * tile.zw + at * float2(1.0F, -1.0F) / scale;
         const auto distance = [&](const float2 location) {
             const float2 within = metal::clamp(location, float2(0.5F), tile.zw - 0.5F);
@@ -164,9 +172,9 @@ static inline auto outlined(const float area, const Contour contour, const metal
         const Shape_contour edge{distance(texel) * unit, gradient * unit};
         return graphics::charts::outlined(edge.turned(metal::transpose(step)).area(), [&] { return edge; }, step, input.fill, outline, settings.outline_width);
     };
-    return shape.ink > 0.0F ? (metal::is_null_texture(atlas) ? float4(0.0F) : traced()) : graphics::charts::shape_drawn(shape, input.radius, [&](const auto figure, const Shape_bounds bounds) {
+    return shape.ink > 0.0F ? (metal::is_null_texture(atlas) ? float4(0.0F) : traced()) : graphics::charts::shape_drawn(shape, input.bounds.xy, [&](const auto figure) {
         const auto contour = [&] { return Shape_contour::of(figure, at); };
-        return graphics::charts::outlined(shape_coverage(figure, at, bounds, step), contour, step, input.fill, outline, settings.outline_width);
+        return graphics::charts::outlined(shape_coverage(figure, at, Shape_bounds{input.bounds.xy, input.bounds.z}, step), contour, step, input.fill, outline, settings.outline_width);
     });
 }
 
