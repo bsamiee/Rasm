@@ -108,11 +108,14 @@ internal sealed record ValueDifference<TState, T> : Difference<TState> where TSt
                     (false, > 0d) => _travel.To,
                     (false, _) => _travel.From,
                 };
+                bool beyond = (EqDefault<T>.Equals(next, _travel.To) && Refused(_states.After, next)) || (EqDefault<T>.Equals(next, _travel.From) && Refused(_states.Before, next));
                 return held => _property.Read(held) == Some(next)
                     ? held
-                    : _property.Write.ToFin(Fault.Of(EditingReason.ReadOnly, Key)).Bind(write => write(held, _property.Domain(held).Nearest(next).At));
+                    : _property.Write.ToFin(Fault.Of(EditingReason.ReadOnly, Key)).Bind(write => write(held, beyond ? next : _property.Domain(held).Nearest(next).At));
             },
             None: static () => static held => held);
+
+    private bool Refused(TState state, T value) => _property.Domain(state).Nearest(value).Refusal.IsSome;
 
     private Travel<T> Within(TState state) => _travel with { Scale = _property.Measure(state) };
 }
@@ -128,7 +131,8 @@ internal sealed record Travel<T>(T From, T To, Option<Scale> Scale, Seq<Differen
 
     internal Option<T> Moved(T value, double by)
         => Placed(value).Bind(held => {
-            double share = double.Round(held.Share + by, 6, MidpointRounding.ToEven);
+            double reached = held.Share + by;
+            double share = double.Round(reached, 6, MidpointRounding.ToEven) is (0d or 1d) and var end ? end : reached;
             bool between = held.Lanes.ForAll(lane => lane.At.AlmostEqualRelative(double.Lerp(lane.Low, lane.High, held.Share), 1e-9d));
             return (between, share) switch {
                 (true, 0d) => Some(From),

@@ -598,4 +598,58 @@ public sealed class EffectChainTests(Fixtures fixtures) {
     [Fact]
     public void MissingSceneTimeUsesOnlyTheClockOffset()
         => Assert.Equal(NodaTime.Duration.FromSeconds(7.5d), new EffectClock(NodaTime.Duration.FromSeconds(7.5d), 23f).At(EffectSamples.Context()).Held);
+
+    // --- [DIFFERENCES]
+
+    [Fact]
+    public void EffectsThatCameWentAndMovedReturnToTheirPlacesBothWays() {
+        Effect first = EffectSamples.Entry(new SceneExposure(1f));
+        Effect gone = EffectSamples.Entry(new SceneExposure(2f));
+        Effect last = EffectSamples.Entry(new SceneExposure(3f));
+        Effect added = EffectSamples.Entry(new SceneExposure(4f)) with { Mix = 0.8f };
+        EffectChain from = EffectChain.Validated([first, gone, last]).ThrowIfFail();
+        EffectChain to = EffectChain.Validated([last, added, first]).ThrowIfFail();
+
+        Differences<EffectChain> change = from.Differences(to);
+
+        Assert.Equal<Effect>(to.Effects, change.Over(from).ThrowIfFail().Effects);
+        Assert.Equal<Effect>(from.Effects, change.Without(to).ThrowIfFail().Effects);
+    }
+
+    [Fact]
+    public void SettingsInsideTheCaseAnEffectIsInReachAThirdGradeByHalf() {
+        Effect<Vignette> plain = EffectSamples.Entry<Vignette>(new Vignette.Natural { Reach = 1f });
+        EffectChain from = EffectChain.Validated([plain]).ThrowIfFail();
+        EffectChain to = EffectChain.Validated([plain with { State = new Vignette.Natural { Reach = 2f }, Mix = 0.5f }]).ThrowIfFail();
+        EffectChain third = EffectChain.Validated([plain with { State = new Vignette.Natural { Reach = 3f }, Mix = 0.75f, Blend = BlendingMode.Multiply }]).ThrowIfFail();
+
+        Effect<Vignette> moved = Assert.IsType<Effect<Vignette>>(Assert.Single(from.Differences(to).Over(third, 0.5d).ThrowIfFail().Effects));
+
+        Assert.Equal(new Vignette.Natural { Reach = 3.5f }, moved.State);
+        Assert.Equal((0.5f, BlendingMode.Multiply), (moved.Mix, moved.Blend));
+    }
+
+    [Fact]
+    public void AnUpdateToALookSkipsTheSettingsAPersonChanged() {
+        Effect<SceneExposure> light = EffectSamples.Entry(new SceneExposure(1f));
+        EffectChain started = EffectChain.Validated([light]).ThrowIfFail();
+        EffectChain updated = EffectChain.Validated([light with { State = new SceneExposure(2f), Mix = 0.5f, Blend = BlendingMode.Screen }]).ThrowIfFail();
+        EffectChain own = EffectChain.Validated([light with { State = new SceneExposure(-3f), Blend = BlendingMode.Multiply }]).ThrowIfFail();
+
+        EffectChain taken = started.Differences(updated).Except(started.Differences(own)).Over(own).ThrowIfFail();
+
+        Assert.Equal<Effect>([light with { State = new SceneExposure(-3f), Mix = 0.5f, Blend = BlendingMode.Multiply }], taken.Effects);
+    }
+
+    [Fact]
+    public void FadingAnAddedEffectToNothingKeepsItOnlyWhereSomeoneChangedIt() {
+        Effect<SceneExposure> added = EffectSamples.Entry(new SceneExposure(1f)) with { Mix = 0.8f };
+        Differences<EffectChain> look = EffectChain.Empty.Differences(EffectChain.Validated([added]).ThrowIfFail());
+        EffectChain faded = look.Moved(look.Over(EffectChain.Empty).ThrowIfFail(), 1d, 0.25d).ThrowIfFail();
+        EffectChain changed = EffectChain.Validated([added with { State = new SceneExposure(5f) }]).ThrowIfFail();
+
+        Assert.Equal(0.2f, Assert.Single(faded.Effects).Mix);
+        Assert.Empty(look.Moved(faded, 0.25d, 0d).ThrowIfFail().Effects);
+        Assert.Equal<Effect>([added with { State = new SceneExposure(5f), Mix = 0f }], look.Moved(changed, 1d, 0d).ThrowIfFail().Effects);
+    }
 }
