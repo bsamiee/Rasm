@@ -11,8 +11,7 @@
 #include "pattern_welding.h"
 #include "sheet.h"
 
-// --- [ENTRY_POINTS]
-// --------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 MATERIAL_STAGE(material_alloy);
 MATERIAL_STAGE(material_corrosion);
