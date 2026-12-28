@@ -349,8 +349,8 @@ extension MaterialDesign {
         case .choice:
             let numbers = unsafe parameter.numbers(at: place, count: parameter.lanes)
             let bits = numbers.first.map { number in Int64(number) } ?? 0
-            let chosen = parameter.cases.filter { _, value in value == bits || parameter.flags.contains(.combined) && value != 0 && value & bits == value }
-            return chosen.isEmpty ? .numbers(numbers) : .choice(Array(chosen.keys))
+            let chosen = parameter.cases.filter { choice in choice.value == bits || parameter.flags.contains(.combined) && choice.value != 0 && choice.value & bits == choice.value }
+            return chosen.isEmpty ? .numbers(numbers) : .choice(chosen.map(\.name))
         case .entry, .surface, .field: return unsafe .reference(Int(parameter.numbers(at: place, count: 1).first ?? 0))
         case .picture: return .picture(design.images.first { image in image.place == "\(self.place).\(position.path)" })
         case .word:

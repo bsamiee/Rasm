@@ -11,19 +11,7 @@ public protocol ListedRecord: Ranged where Frame == Void {
     static var layout: RecordLayout { get }
 }
 
-public protocol ListedParameter: Sendable {
-    var name: String { get }
-    var title: String { get }
-    var meaning: String { get }
-    var unit: parameter_unit { get }
-    var code: String { get }
-    var limits: ClosedRange<Double> { get }
-    var usual: ClosedRange<Double> { get }
-    var isWhole: Bool { get }
-    var isSeed: Bool { get }
-}
-
-@MemberwiseInit(.package) public struct RecordParameter: Equatable, ListedParameter {
+@MemberwiseInit(.package) public struct RecordParameter: Equatable, Sendable {
     public enum Kind: String, Decodable, Sendable { case number, color, choice, part, picture, guide, response, rows, entry, surface, word, field }
 
     @MemberwiseInit(.package) public struct Case: Decodable, Equatable, Sendable {
@@ -84,7 +72,7 @@ extension Array where Element: Decodable {
 
 // --- [UNITS]
 
-extension ListedParameter {
+extension RecordParameter {
     public var displayUnit: Dimension? {
         switch unit {
         case parameter_unit_meter: usual.upperBound < 1 ? UnitLength.millimeters : UnitLength.meters
