@@ -19,6 +19,11 @@ private let populations = [(particles: 512, flocks: false), (particles: 2_048, f
         system, ["particles": "\(row.particles)", "flocking": row.flocks ? "on" : "off"], at: .running, answer: changes(light: 0.9...2, detail: 0.9...1.6, touched: 1e-5...0.98, balance: nil))
 }
 
+private let drifting = [
+    EffectCase(BokehParticles(), answer: changes(light: 0.7...3, detail: 0.3...1.5, touched: 0.02...1, balance: nil)),
+    EffectCase(FluidDust(), answer: changes(light: 1.00001...1.3, detail: 0.9...1.5, touched: 1e-4...0.8, balance: nil))
+]
+
 private enum MorphPairing: String, CaseIterable, Sendable {
     case aligned
     case covered
@@ -74,7 +79,7 @@ private func bucketed(_ points: [SIMD2<Float>], cellSize: Float, across cells: I
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal func registerParticles() {
-    registerEffects(populations)
+    registerEffects(populations + drifting)
     registerPictures()
     registerRibbons()
     registerPopulations()
