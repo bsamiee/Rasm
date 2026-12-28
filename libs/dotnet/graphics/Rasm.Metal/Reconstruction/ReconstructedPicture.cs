@@ -19,20 +19,33 @@ namespace Rasm.Metal.Reconstruction;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[Description("What the frames of one moving view left for the next, for steps that gather light or motion over time. Hold one for each view and dispose of it with the view")]
 public sealed class TemporalHistory : IDisposable {
     private readonly Lock _gate = new();
     private Option<ImmutableList<(object Key, IDisposable State)>> _steps = Some(ImmutableList<(object Key, IDisposable State)>.Empty);
+    private Option<(nint Handle, MPSCommandBuffer Commands)> _lent;
     private int _taken;
     private uint _frames;
+    private uint _first;
     private bool _whole;
 
-    internal Fin<TemporalFrame> Begin(int steps, bool reset) {
-        lock (_gate)
-            return _steps.ToFin(Error.New(new ObjectDisposedException(nameof(TemporalHistory)))).Map(_ => {
-                bool continues = _whole && !reset && steps == _taken;
+    [Description("Opens the next frame. It goes on from the last unless that one failed, or stands in a buffer of a host that nobody has committed while this one goes into another")]
+    internal Fin<TemporalFrame> Begin(int steps, bool reset, Option<IMTLCommandBuffer> lent) {
+        Option<(nint Handle, MPSCommandBuffer Commands)> last;
+        Fin<TemporalFrame> begun;
+        lock (_gate) {
+            last = _lent;
+            begun = _steps.ToFin(Error.New(new ObjectDisposedException(nameof(TemporalHistory)))).Map(_ => {
+                bool dropped = last.Exists(held => held.Commands.Status is MTLCommandBufferStatus.NotEnqueued && lent.Map(static next => (nint)next.Handle) != Some(held.Handle));
+                bool continues = _whole && !dropped && !reset && steps == _taken;
                 (_taken, _whole, _frames) = (steps, true, _frames + 1u);
-                return new TemporalFrame(this, continues);
+                _first = continues ? _first : _frames;
+                return new TemporalFrame(this, _frames, continues);
             });
+            _lent = begun.IsSucc ? lent.Map(static next => ((nint)next.Handle, new MPSCommandBuffer(next))) : None;
+        }
+
+        return last.Iter(static held => held.Commands.Dispose()).Return(begun);
     }
 
     internal Fin<(Lifetime<T> State, bool Kept)> Step<TKey, T>(int index, TKey key, Func<TKey, Fin<T>> create) where TKey : notnull where T : IDisposable {
@@ -55,27 +68,37 @@ public sealed class TemporalHistory : IDisposable {
                 new() { width = (uint)filled.Width, height = (uint)filled.Height }, new() { width = (uint)output.Width, height = (uint)output.Height });
     }
 
-    internal Unit Ended(bool completed) {
-        lock (_gate)
-            _whole &= completed;
-        return unit;
+    [Description("States how a frame ended. A failure reaches the frames that went on from it, and none that started afresh since")]
+    internal Unit Ended(uint frame, bool completed) {
+        Option<(nint Handle, MPSCommandBuffer Commands)> held;
+        lock (_gate) {
+            _whole &= completed || frame < _first;
+            held = _lent.Filter(_ => frame == _frames);
+            _lent = held.IsSome ? None : _lent;
+        }
+
+        return held.Iter(static last => last.Commands.Dispose());
     }
 
     public void Dispose() {
-        Option<ImmutableList<(object Key, IDisposable State)>> held;
+        Option<ImmutableList<(object Key, IDisposable State)>> steps;
+        Option<(nint Handle, MPSCommandBuffer Commands)> held;
         lock (_gate)
-            (held, _steps) = (_steps, None);
-        held.Iter(static steps => toSeq(steps).Iter(static step => step.State.Dispose()));
+            (steps, held, _steps, _lent) = (_steps, _lent, None, None);
+        steps.Iter(static made => toSeq(made).Iter(static step => step.State.Dispose()));
+        held.Iter(static last => last.Commands.Dispose());
     }
 }
 
-internal sealed class TemporalFrame(TemporalHistory history, bool continues) {
+internal sealed class TemporalFrame(TemporalHistory history, uint number, bool continues) {
     private int _step;
+
+    internal bool Continues => continues;
 
     internal Fin<(Lifetime<T> State, bool Continues)> Step<TKey, T>(TKey key, Func<TKey, Fin<T>> create) where TKey : notnull where T : IDisposable
         => history.Step(_step++, key, create).Map(found => (found.State, found.Kept && continues));
 
-    internal Unit Ended(bool completed) => history.Ended(completed);
+    internal Unit Ended(bool completed) => history.Ended(number, completed);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
