@@ -1,8 +1,6 @@
 using System.Collections;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO.Hashing;
-using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -26,11 +24,17 @@ internal sealed record PictureDigest(
             || type.GetGenericTypeDefinition() == typeof(LanguageExt.HashSet<>));
         internal bool Enumerated { get; } = type.IsAssignableTo(typeof(IEnumerable)) && !(type.IsGenericType && type.GetGenericTypeDefinition() == typeof(ImmutableArray<>));
         internal bool Referenceless { get; } = Unreferenced(type);
-        internal Option<Func<object, byte[]>> Packed { get; } = type.IsValueType && Unreferenced(type)
-            ? Some(((Func<object, byte[]>)Raw<int>).Method.GetGenericMethodDefinition().MakeGenericMethod(type).CreateDelegate<Func<object, byte[]>>()) : None;
+        internal Option<Func<XxHash128, object, XxHash128>> Packed { get; } = type.IsSZArray
+            ? Optional(type.GetElementType()).Filter(static element => element.IsValueType && Unreferenced(element)).Map(static element => Written(Rows<int>, element))
+            : type.IsValueType && Unreferenced(type) ? Some(Written(Raw<int>, type)) : None;
         internal bool Plain { get; } = Element(type) is { } element && Unreferenced(element);
 
-        private static byte[] Raw<T>(object value) where T : unmanaged => MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in Unsafe.Unbox<T>(value))).ToArray();
+        private static Func<XxHash128, object, XxHash128> Written(Func<XxHash128, object, XxHash128> packed, Type type)
+            => packed.Method.GetGenericMethodDefinition().MakeGenericMethod(type).CreateDelegate<Func<XxHash128, object, XxHash128>>();
+
+        private static XxHash128 Raw<T>(XxHash128 digest, object value) where T : unmanaged => digest.Bytes(MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in Unsafe.Unbox<T>(value))));
+
+        private static XxHash128 Rows<T>(XxHash128 digest, object value) where T : unmanaged => digest.Bytes(MemoryMarshal.AsBytes<T>((T[])value));
 
         private static bool Unreferenced(Type type)
             => type.IsPrimitive || type.IsEnum || type.IsPointer
@@ -80,27 +84,16 @@ internal sealed record PictureDigest(
             PixelSource source => Content(source).Map(identified => (digest.Integer(identified), edges)),
             Assembly library => (digest.Integer(s_library(library)), edges),
             string text => (digest.Text(text), edges),
-            nint number => (digest.Integer((long)number), edges),
-            nuint number => (digest.Integer((ulong)number), edges),
-            ulong or Enum when Type.GetTypeCode(value.GetType()) is TypeCode.UInt64 => (digest.Integer(Convert.ToUInt64(value, CultureInfo.InvariantCulture)), edges),
-            bool or byte or sbyte or short or ushort or char or int or uint or long or Enum => (digest.Integer(Convert.ToInt64(value, CultureInfo.InvariantCulture)), edges),
-            Half number => (digest.Integer(BitConverter.HalfToUInt16Bits(number)), edges),
-            float number => (digest.Integer(BitConverter.SingleToUInt32Bits(number)), edges),
-            double number => (digest.Integer(BitConverter.DoubleToUInt64Bits(number)), edges),
-            byte[] bytes => (digest.Bytes(bytes), edges),
-            int[] numbers => (digest.Bytes(MemoryMarshal.AsBytes(numbers.AsSpan())), edges),
-            float[] numbers => (digest.Bytes(MemoryMarshal.AsBytes(numbers.AsSpan())), edges),
-            double[] numbers => (digest.Bytes(MemoryMarshal.AsBytes(numbers.AsSpan())), edges),
-            Vector4[] numbers => (digest.Bytes(MemoryMarshal.AsBytes(numbers.AsSpan())), edges),
             ReadOnlyMemory<byte> bytes => (digest.Bytes(bytes.Span), edges),
             ReadOnlyMemory2D<float> grid => (Range(0, grid.Height).Fold(digest.Integer(grid.Height).Integer(grid.Width), (written, row) =>
                 written.Bytes(MemoryMarshal.AsBytes(grid.Span.GetRowSpan(row)))), edges),
             Delegate => Fault.Of(ImagingReason.Unsupported, value.GetType()),
             IConvertible<string> text => (digest.Text(text.ToValue()), edges),
             IConvertible<int> number => (digest.Integer(number.ToValue()), edges),
+            _ when shape.Packed.IsSome => (shape.Packed.Fold(digest, (written, packed) => packed(written, value)), edges),
             IEnumerable items when shape.Unordered => Ordered((digest, edges), items),
             IEnumerable items when shape.Enumerated => Listed((digest, edges), toSeq(items.Cast<object?>()).Strict()),
-            ValueType => shape.Packed.Match(Some: packed => Fin.Succ((digest.Bytes(packed(value)), edges)), None: () => Fields((digest, edges), value, shape)),
+            ValueType => Fields((digest, edges), value, shape),
             _ when s_settled.TryGetValue(value, out StrongBox<UInt128>? settled) => (digest.Integer(settled.Value), edges),
             _ => Fields((new XxHash128(), []), value, shape).Map(hashed => hashed switch {
                 (var own, []) => (digest.Integer(s_settled.GetOrAdd(value, static (_, hash) => new StrongBox<UInt128>(hash.GetCurrentHashAsUInt128()), own).Value), edges),
