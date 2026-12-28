@@ -198,6 +198,12 @@ struct Cloth_sample {
 
     auto lean() const -> float2 { return normal_slope(normal); }
 
+    MEANING("Tilted as its heights change, where it was summed from places that each gave a height alone") auto tilted() const -> Cloth_sample {
+        const Cloth_sample mean = resolved();
+        const Cloth_sample turned = mean.warped(metal::float2x2(1.0F), mean.grade);
+        return with<&Cloth_sample::normal, &Cloth_sample::power>(*this, turned.normal * cover, turned.power * cover);
+    }
+
     auto lit(const metal_surface_properties beneath) const -> metal_surface_properties { return lit(beneath, lean()); }
 
     auto lit(const metal_surface_properties beneath, const float2 shared) const -> metal_surface_properties {
@@ -284,6 +290,8 @@ struct Crossed_sample {
     friend auto operator+(const Crossed_sample a, const Crossed_sample b) -> Crossed_sample { return {a.first + b.first, a.second + b.second}; }
 
     friend auto operator*(const Crossed_sample a, const Dual<2> weight) -> Crossed_sample { return {a.first * weight, a.second * weight}; }
+
+    auto tilted() const -> Crossed_sample { return {first.tilted(), second.tilted()}; }
 
     MEANING("As one system lies down. A caliper of 0 is a cloth bound in resin, which has no openings") auto over(const Surface_state held, const float depth, const float caliper) const
         -> Surface_state {
@@ -471,6 +479,24 @@ static inline auto sample_filtered_cloth(const Surface_location at, const float 
     };
     const auto seen = distance.value < 1.0F ? close() : decltype(far(0.0F)){};
     return distance.value > 0.0F ? seen + far(width) * distance : seen;
+}
+
+MEANING("Mean over a pixel of a cloth whose drawing repeats, from places spread over the pixel and over that repeat alike. Tap takes the step to one in meters from the middle of the pixel, point is "
+        "that middle in the frame of the repeat, 0 along an axis without one") template <uint Taps, typename Tap>
+static inline auto sample_repeating_cloth(const Dual_vector<2, 2> point, const float2 repeats, const metal::float2x2 pixel, const Tap tap) -> decltype(tap(float2(0.0F))) {
+    const metal::float2x2 change = metal::transpose(metal::float2x2(point[0].slope, point[1].slope));
+    const metal::float2x2 inverse = inverted(change);
+    const metal::float2x2 reach = change * pixel;
+    const float2 span = metal::abs(reach[0]) + metal::abs(reach[1]);
+    const float2 center = point.value();
+    return fold(Steps<Taps>(), decltype(tap(float2(0.0F))){}, [&](const uint index, const decltype(tap(float2(0.0F))) sum) {
+        const float turn = float(index) + 0.5F;
+        const float2 share(turn / float(Taps), metal::fract(0.61803399F * turn));
+        const float2 phase = repeats * share;
+        const float2 whole = phase + repeats * metal::rint(safe_div(center + span * (share.yx - 0.5F) - phase, repeats));
+        const float2 step = metal::select(span * (share - 0.5F), whole - center, repeats > 0.0F && span >= repeats);
+        return sum + tap(inverse * step) * Dual<2>(1.0F / float(Taps), (12.0F / float(Taps)) * (step / (span * span)) * change);
+    }).tilted();
 }
 
 // --- [LOOSE_FIBERS]

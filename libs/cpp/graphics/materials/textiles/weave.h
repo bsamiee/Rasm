@@ -608,28 +608,8 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
             const uint drafted = drawn ? yarn_repeat(ground.repeat()[side], pattern.repeat()[side]) : ground.repeat()[side];
             return float(orders[side].yarns <= fewest ? yarn_repeat(drafted, uint(orders[side].yarns)) : drafted) * pitch[side];
         };
-        const float2 repeats(repeated(0U), repeated(1U));
-        const auto point = strained(held.stock.point.xy);
-        const float2 center = point.value();
-        const metal::float2x2 change = metal::transpose(metal::float2x2(point[0].slope, point[1].slope));
-        const metal::float2x2 inverse = inverted(change);
-        const metal::float2x2 reach = change * pixel;
-        const float2 span = metal::abs(reach[0]) + metal::abs(reach[1]);
-        const Crossed_sample seen = fold(Steps<taps>(), Crossed_sample{}, [&](const uint index, const Crossed_sample sum) {
-            const float turn = float(index) + 0.5F;
-            const float2 share(turn / float(taps), metal::fract(0.61803399F * turn));
-            const float2 phase = repeats * share;
-            const float2 sought = center + span * (share.yx - 0.5F);
-            const float2 at = metal::select(phase + repeats * metal::rint((sought - phase) / repeats), center + span * (share - 0.5F), span < repeats);
-            const Dual<2> weight(1.0F / float(taps), (12.0F / float(taps)) * ((at - center) / (span * span)) * change);
-            return sum + tapped(held.stock.point.xy + inverse * (at - center), pixel * 0.25F, true) * weight;
-        });
-        const auto leaning = [](const Cloth_sample system) {
-            const Cloth_sample mean = system.resolved();
-            const Cloth_sample tilted = mean.warped(metal::float2x2(1.0F), mean.grade);
-            return with<&Cloth_sample::normal, &Cloth_sample::power>(system, tilted.normal * system.cover, tilted.power * system.cover);
-        };
-        return Crossed_sample{leaning(seen.first), leaning(seen.second)};
+        return sample_repeating_cloth<24U>(
+            strained(held.stock.point.xy), float2(repeated(0U), repeated(1U)), pixel, [&](const float2 step) { return tapped(held.stock.point.xy + step, pixel * 0.25F, true); });
     };
 
     // --- [FACE]
