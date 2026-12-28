@@ -297,6 +297,7 @@ For a step that may stall, request `observe: ["diagnostics"]` on `act`. Read `di
 - `since` counts milliseconds back. `limit` caps each kind of evidence. Nested `find` filters log text. Top-level `find` searches controls
 - Read `diagnostics.reports` for crashes, `samples` for hangs and `logs` for server or application entries. Atelier includes available UXP logs
 - Check `diagnostics.unreadable` and `diagnostics.unified` for failed reads before interpreting an empty log
+- Collect unified logs while the instance runs. After exit, `unified.$error` can report `No such process` because macOS can reuse the PID. Keep the original instance ID for crash reports and hang samples
 
 ## [08]-[CHANGES]
 

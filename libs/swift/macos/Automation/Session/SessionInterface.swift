@@ -138,7 +138,7 @@ extension ApplicationSession {
         }
         let outcomes = await accessibility.snapshots(inputs.map { ($0.element, $0.request) })
         switch hasCurrentElements(since: asked) {
-        case false: return requests.map { _ in .failure(.incomplete(.unavailable)) }
+        case false: return requests.map { _ in .failure(.unanswered) }
         case true: break
         }
         let owned = inputs.indices.filter { inputs[$0].element.process == scope }.map { outcomes[$0] }
