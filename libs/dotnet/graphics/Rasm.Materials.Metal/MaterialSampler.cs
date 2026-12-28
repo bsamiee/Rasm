@@ -42,7 +42,7 @@ public sealed record MaterialPoints(
 [Description("Step that looks across the whole surface, which no point forms by itself, and what the planes show of it")]
 public sealed record PreparedStep(
     [property: Description("Stage of the design, and none for a measure of its surroundings")] Option<MaterialStep> Step,
-    material_sampling Sampling,
+    material_preparation Preparation,
     [property: Description("Pitch it was found at, once it was")] Option<UnitsNet.Length> Pitch);
 
 [Description("What a view shows: the range of every property over the points formed, and their mean, by which a caller sets its exposure or a flat stand-in")]
@@ -133,6 +133,6 @@ public sealed unsafe class MaterialSampler : IDisposable {
             nuint count = MetalMaterials.Interface->sampler_stages_read((material_sampler*)address, &first);
             Seq<MaterialStep> steps = Design.Steps;
             return toSeq(new ReadOnlySpan<material_sampled_stage>(first, checked((int)count)).ToArray()).Map(row => new PreparedStep(
-                row.node < (uint)steps.Count ? Some(steps[(int)row.node]) : None, row.sampling, row.pitch > 0f ? Some(UnitsNet.Length.FromMeters(row.pitch)) : None)).Strict();
+                row.node < (uint)steps.Count ? Some(steps[(int)row.node]) : None, row.preparation, row.pitch > 0f ? Some(UnitsNet.Length.FromMeters(row.pitch)) : None)).Strict();
         })));
 }
