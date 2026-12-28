@@ -1,6 +1,6 @@
 """Saved multilayer render pixels, source selection, and capture metadata."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from functools import partial
 from itertools import groupby
 from pathlib import Path
@@ -112,9 +112,6 @@ class CompletedRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     def source(self, *, layer: Option[str] = NOTHING, view: Option[str] = NOTHING) -> Outcome[ImageFile]:
         """Reads pre-effects pixels using captured native source selection."""
         return self.raw.to_result_with(partial(Fault.of, Reason.ABSENT, self.file.path, member="raw render source")).bind(lambda raw: source_image(self.file, self.config, raw, layer=layer, view=view))
-
-
-type Consume = Callable[[CompletedRender], Outcome[Option[str]]]
 
 
 class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
@@ -318,4 +315,4 @@ def picture_hash(file: Multilayer, layer: str | None = None, /) -> Outcome[Conte
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CompletedRender", "Consume", "RenderSource", "picture_hash"]
+__all__ = ["CompletedRender", "FrameCapture", "RenderSource", "picture_hash"]

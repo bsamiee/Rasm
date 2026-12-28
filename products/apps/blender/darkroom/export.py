@@ -29,7 +29,7 @@ from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.documents import Document
 from rasm.rasters.files.formats import Quality
 from rasm.records.faults import Outcome
-from rasm.render.capture.results import Finishing, rewrite
+from rasm.render.capture.results import rewrite
 from rasm.render.delivery.deliverables import Delivery
 from rasm.render.delivery.exports import Export
 from rasm.render.delivery.mattes import ids_export, matte_layering
@@ -110,7 +110,9 @@ declarations: Final = (
     FrameSize(),
     ScenePaths(),
     passes,
-    Finishing(rows=(rewrite, diffuse, ids_export)),
+    rewrite,
+    diffuse,
+    ids_export,
     exports,
     delivery,
     slots,

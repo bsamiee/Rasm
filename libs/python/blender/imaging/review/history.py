@@ -1,6 +1,6 @@
 """Render history: stores each render as it finishes, and finds it again from the image or render slot that shows it."""
 
-from collections.abc import Generator, Mapping
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass, field
 import datetime
@@ -40,7 +40,7 @@ from rasm.rasters.files.images import ImageFile, read_file
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.hashes import content_hash, ContentHash
-from rasm.render.capture.frames import CompletedRender, Consume, picture_hash
+from rasm.render.capture.frames import CompletedRender, picture_hash
 from rasm.render.capture.results import Queued, RENDERS, ResultRead
 from rasm.render.capture.slots import holds_picture, shown_slot
 from rasm.render.delivery.deliverables import FinishedPicture
@@ -245,12 +245,12 @@ class RenderHistory:
         space = completed.space.to_result_with(partial(Fault.of, Reason.ABSENT, file.path, member="captured output encoding"))
         return RENDER_HISTORY.read(self.addon).bind(lambda held: combined(content, space, Ok(held.capacity)).bind(stored) if held.capacity else Ok(NOTHING))
 
-    def prepare(self, scene: bpy.types.Scene, _config: PyOpenColorIO.Config, /) -> Outcome[Consume]:
+    def prepare(self, scene: bpy.types.Scene, _config: PyOpenColorIO.Config, /) -> Outcome[Callable[[CompletedRender], Outcome[None]]]:
         """Reads the settings a render is stored with while its scene still has them."""
         moment = datetime.datetime.now(datetime.UTC)
 
-        def consumed(settings: Snapshot, completed: CompletedRender) -> Outcome[Option[str]]:
-            return self.store(completed, settings, moment).map(lambda _: NOTHING)
+        def consumed(settings: Snapshot, completed: CompletedRender) -> Outcome[None]:
+            return self.store(completed, settings, moment).map(lambda _: None)
 
         return Snapshot.capture(scene, owned=self.addon.owns).map(lambda settings: partial(consumed, settings))
 

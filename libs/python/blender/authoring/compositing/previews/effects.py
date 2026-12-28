@@ -33,7 +33,7 @@ from rasm.rasters.files.images import ImageFile
 from rasm.rasters.frames import Raster, Rectangle
 from rasm.records.faults import accumulated, combined, Faults, Outcome, Reason
 from rasm.records.hashes import content_hash, ContentHash
-from rasm.render.capture.frames import CompletedRender, Consume
+from rasm.render.capture.frames import CompletedRender
 from rasm.render.capture.results import RENDERS, ResultRead
 from rasm.render.execution.render import private_scenes
 from rasm.render.previews.compositor import RoutedEntry
@@ -128,23 +128,23 @@ class EffectTiles(TileRenderer, frozen=True, kw_only=True, eq=False):
     def declarations(self, addon: Addon) -> Declarations:
         """Returns tile state, previews, event-driven feed, preview scene, and completed-render proxy capture."""
 
-        def captured_cb(scene: bpy.types.Scene, config: PyOpenColorIO.Config) -> Outcome[Consume]:
+        def captured_cb(scene: bpy.types.Scene, config: PyOpenColorIO.Config) -> Outcome[Callable[[CompletedRender], Outcome[None]]]:
             source = IdReference.of(scene)
             time = SceneFrame.of(scene)
             return render_rasters(scene, addon.manifest.id).map(lambda rasters: partial(consumed, source, rasters, time, config))
 
-        def consumed(source: IdReference[bpy.types.Scene], rasters: tuple[Raster, Raster], time: SceneFrame, config: PyOpenColorIO.Config, completed: CompletedRender) -> Outcome[Option[str]]:
-            def stored(proxy: Proxy) -> Outcome[Option[str]]:
+        def consumed(source: IdReference[bpy.types.Scene], rasters: tuple[Raster, Raster], time: SceneFrame, config: PyOpenColorIO.Config, completed: CompletedRender) -> Outcome[None]:
+            def stored(proxy: Proxy) -> Outcome[None]:
                 state = self.states[addon][source]
                 prior = state.proxy.map(lambda held: held.key)
                 state.proxy = Some(proxy)
                 if changed := prior != Some(proxy.key):
                     state.invalidated(source_changed=True)
                     self.feed.refresh(addon)
-                return self.changed.fired(changed=changed).map(lambda _: NOTHING)
+                return self.changed.fired(changed=changed)
 
-            def unrendered(faults: Faults) -> Outcome[Option[str]]:
-                return Ok(NOTHING) if all(fault.reason is Reason.ABSENT for fault in faults) else Error(faults)
+            def unrendered(faults: Faults) -> Outcome[None]:
+                return Ok(None) if all(fault.reason is Reason.ABSENT for fault in faults) else Error(faults)
 
             def proxy(file: ImageFile) -> Outcome[Proxy]:
                 return captured_scene_source(config, file.colorspace).map(
