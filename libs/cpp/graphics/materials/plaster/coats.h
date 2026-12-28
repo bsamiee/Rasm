@@ -97,7 +97,7 @@ struct Plaster_sample {
         const auto paste = recolored(thrown.surface, thrown.surface.base.rgb * (batch * (1.0F + (hand.tone - 1.0F) * contact.value)), closed.value);
         const auto set = thrown.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat>(paste, deposit, deposit)
                              .with<&Surface_state::pores, &Surface_state::hardness>(thrown.pores * (1.0F - closed), thrown.hardness + (1.0F - thrown.hardness) * thrown.hardness * closed)
-                             .with<&Surface_state::pore_depth>(struck > 0.0F ? positive_part(plane - thrown.height) : Dual<2>());
+                             .with<&Surface_state::pore_depth, &Surface_state::pore_light>(struck > 0.0F ? positive_part(plane - thrown.height) : Dual<2>(), Dual<2>());
         return {set, hand.cover};
     });
 }

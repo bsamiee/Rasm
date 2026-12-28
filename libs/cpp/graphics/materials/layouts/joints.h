@@ -122,12 +122,13 @@ MEANING("Distance from the middle of the line over half its width, far off where
         return unit.with<&Surface_state::stock,
             &Surface_state::height,
             &Surface_state::coat,
+            &Surface_state::pore_light,
             &Surface_state::edge,
             &Surface_state::wear,
             &Surface_state::heat,
             &Surface_state::element,
             &Surface_state::part,
-            &Surface_state::unit>(site_in_view(unit), level, level, -unit.edge, 0.0F, 0.0F, 0U, 0U, parted);
+            &Surface_state::unit>(site_in_view(unit), level, level, Dual<2>(), -unit.edge, 0.0F, 0.0F, 0U, 0U, parted);
     });
 }
 
