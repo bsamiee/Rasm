@@ -134,7 +134,7 @@ public sealed unsafe record RenderSession {
 
     private static IO<Seq<rhino_render_session>> Rows(rhino_render_session_request request)
         => (IO.lift(() => Native.Rows<rhino_render_session, rhino_render_session>(request.id, identity, rows => Called(request, rows)))
-            | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Seq<rhino_render_session>()))).As().OnMainThread;
+            | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Seq<rhino_render_session>()))).OnMainThread;
 
     private static rhino_status Called(rhino_render_session_request request, rhino_rows* rows) => HostNative.rhino_render_sessions_read(&request, *rows);
 }

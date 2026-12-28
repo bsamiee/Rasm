@@ -105,7 +105,7 @@ public static class Worksessions {
             let added = IO.lift(() => Models(doc).Filter(model => !prior.Contains(model.SerialNumber)).Strict())
             from attached in IO.lift(() => Calls.Each(present, (model, index) => Fault.Unless(doc.Worksession.Attach(model.To()), RhinoReason.Declined, model, index)))
                 .Ensuring(outcome => when(outcome.IsFail, added.Bind(rows => unless(rows.IsEmpty,
-                    Calls.Accepted(() => doc.Worksession.Detach(rows.Map(static model => model.SerialNumber))))).As()).As())
+                    Calls.Accepted(() => doc.Worksession.Detach(rows.Map(static model => model.SerialNumber))))))).As())
             from models in added
             select models).OnMainThread;
 
