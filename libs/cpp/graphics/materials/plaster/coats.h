@@ -155,8 +155,8 @@ struct Plaster_sample {
             const Dual<2> edge = metal::isfinite(gone.inside.value) ? -gone.inside : Dual<2>(material_texel_unformed().edge_distance);
             const Surface_state coat =
                 ground.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat>(metal::all(path > 0.0F) ? veiled() : shown.surface, ground.coat + depth, ground.coat + depth)
-                    .with<&Surface_state::color_ior, &Surface_state::pores, &Surface_state::pore_depth, &Surface_state::moisture, &Surface_state::soaked>(
-                        shown.color_ior, shown.pores, shown.pore_depth, max(ground.moisture.field(), shown.moisture.field()), shown.soaked)
+                    .with<&Surface_state::color_ior, &Surface_state::pores, &Surface_state::pore_depth, &Surface_state::pore_light, &Surface_state::moisture, &Surface_state::soaked>(
+                        shown.color_ior, shown.pores, shown.pore_depth, shown.pore_light, max(ground.moisture.field(), shown.moisture.field()), shown.soaked)
                     .with<&Surface_state::hardness, &Surface_state::body_hardness, &Surface_state::constituent>(shown.hardness, shown.body_hardness, shown.constituent)
                     .with<&Surface_state::constituent_edge, &Surface_state::constituent_breadth, &Surface_state::constituent_cleavage>(
                         shown.constituent_edge, shown.constituent_breadth, shown.constituent_cleavage)

@@ -400,7 +400,9 @@ template <typename Rich>
 MEANING("Opened to liquids over a share of the solid face, by pits as deep as the mean over the texel says") [[gnu::always_inline]] static inline auto hollowed(
     const Surface_state held, const Dual<2> share, const Dual<2> sunk) -> Surface_state {
     const Dual<2> pores = mix(held.pores, 1.0F, share);
-    return held.with<&Surface_state::pores, &Surface_state::pore_depth>(pores, safe_div(held.pore_depth * held.pores * (1.0F - share) + sunk, pores));
+    const Dual<2> left = held.pore_depth * held.pores * (1.0F - share);
+    const Dual<2> hollow = left + sunk;
+    return held.with<&Surface_state::pores, &Surface_state::pore_depth, &Surface_state::pore_light>(pores, safe_div(hollow, pores), held.pore_light * safe_div(left.value, hollow.value));
 }
 
 [[gnu::always_inline]] inline auto material_spots::settled(const Surface_state held, const Dual<2> kept, const Dual<2> amplitude, const Dual<2> laid) const -> Surface_state {
