@@ -14,21 +14,23 @@ namespace Rasm.RhinoCommon.Tests.Render;
 public sealed class JobFrameTests {
     [Fact]
     public async Task AStudyAcrossALeapDayNumbersItsFramesAndTimesThemByAPlaybackRateThatHasToAdvance() {
-        SunWindow study = await RhinoHost.RunAsync(IO.lift(static () =>
-            SunWindow.Season(new LocalDate(2024, 2, 27), new LocalDate(2024, 3, 3), new LocalTime(12, 0), Period.FromDays(2))).OnMainThread);
+        LocalTime noon = new(12, 0);
+        SunWindow study = await RhinoHost.RunAsync(IO.lift(() => SunWindow.Season(new LocalDate(2024, 2, 27), new LocalDate(2024, 3, 3), noon, Period.FromDays(2))).OnMainThread);
 
-        Assert.Equal([new LocalDate(2024, 2, 27), new LocalDate(2024, 2, 29), new LocalDate(2024, 3, 2)], study.Frames.Map(static at => at.Date));
+        Assert.Equal([new LocalDate(2024, 2, 27).At(noon), new LocalDate(2024, 2, 29).At(noon), new LocalDate(2024, 3, 2).At(noon)], study.Frames);
         Assert.Equal([(Some(0), Some(0d)), (Some(1), Some(0.5d)), (Some(2), Some(1d))],
             JobFrame.Of(study, 2d).ThrowIfFail().Map(static frame => (frame.Number.Map(static number => number.To()), frame.Time.Map(static time => time.TotalSeconds))));
         Assert.All(Seq(0d, -1d, double.NaN, double.PositiveInfinity), rate => Expect.FailedReason(JobFrame.Of(study, rate), RhinoReason.OutOfRange));
     }
 
-    [Fact]
-    public async Task AFlythroughLooksOneFrameAheadEvenWhereItsPathTurnsStraightUp() {
+    [Theory]
+    [InlineData(6, 10, 1)]
+    [InlineData(6, 4, 7)]
+    public async Task TheCameraLooksOneStepAheadEvenWhenThePathTurnsStraightUp(int x, int y, int z) {
         Point3d start = new(3, 4, 1);
         Point3d corner = new(6, 4, 1);
-        Point3d end = new(6, 4, 7);
-        Point3d halfway = new(6, 4, 4);
+        Point3d end = new(x, y, z);
+        Point3d halfway = corner + (end - corner) / 2d;
         AnimationSequence flight = new(new AnimationKind.Flythrough(new CameraPath.FromPoints([start, corner, end])), 3, None, None, None, AnimationQuality.Draft);
 
         Seq<JobFrame> frames = await RhinoHost.RunAsync(RhinoHost.Headless(doc => JobFrame.Of(doc, flight, opening: Some(new CameraView(

@@ -2,6 +2,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Render.PostEffects;
 using Rhino.Render.PostEffects;
 using Xunit;
@@ -31,6 +32,10 @@ public sealed class PipelinePositionTests {
             Placed(PostEffectType.Late, PostEffectUuids.ToneMapper_Filmic, PostEffectUuids.ToneMapper_Filmic, PostEffectUuids.Gamma, s_effect),
             Placed(PostEffectType.Late, PostEffectUuids.ToneMapper_Filmic, PostEffectUuids.ToneMapper_Filmic, s_effect)));
     }
+
+    [Fact]
+    public void AnInvalidHostGammaIsRefused()
+        => Expect.FailedReason(PipelinePosition.Of(PostEffectType.Early, s_effect, [s_effect, PostEffectUuids.Gamma], -1f, None), RhinoReason.OutOfRange);
 
     private static (Seq<EffectStage> Stages, bool DisplayReferred, Transfer Signal, Option<float> Pending) Placed(PostEffectType stage, Guid toneMapper, params Seq<Guid> order) {
         PipelinePosition position = PipelinePosition.Of(stage, s_effect, order, HostGamma, toneMapper).ThrowIfFail();
