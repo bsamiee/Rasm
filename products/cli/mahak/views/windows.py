@@ -120,7 +120,7 @@ def placed(frames: Iterable[Frame], seed: int, /, *, bounds: tuple[float, float]
         """Measures a whole thing by its bounds, leaves out what has no width, and stands a camera off."""
         match frame.shot.whole, bounds:
             case _ if Factor.WIDTH not in frame.unknown:
-                yield frame if frame.distance or frame.pitch else copy.replace(frame, distance=frame.form.away * max(frame.extent))
+                yield frame if (frame.distance, frame.pitch) != (None, None) else copy.replace(frame, distance=frame.form.away * max(frame.extent))
             case whole, (across, down) if whole:
                 wide, high = (max(1, round(max(frame.columns, frame.rows) * length / max(across, down))) for length in (across, down))
                 yield copy.replace(frame, width=whole * across, columns=wide, rows=high, unknown=frame.unknown - {Factor.WIDTH})

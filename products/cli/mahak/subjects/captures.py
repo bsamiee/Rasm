@@ -78,7 +78,7 @@ class ListedShot(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
 
     @override
     def __str__(self) -> str:
-        lasts = f"{self.seconds:g} s long" if self.seconds else ""
+        lasts = f"{self.seconds:g} s long" if self.seconds is not None else ""
         return f"{self.capture.file}: {', '.join(filter(None, (Frame.of(Side.CANDIDATE, self.capture, self.pixels).description, lasts)))}"
 
 
@@ -200,7 +200,7 @@ def captured(lookup: Lookup, place: Place, rows: tuple[Capture, ...], /) -> Outc
             said=tuple((first.source, first.specimen, said) for (_, _, said), ((first, _), *_) in zip(taken, pieces, strict=True)),
             omitted=omitted,
         )
-        thickness = next((capture.thickness for capture, *_ in taken if capture.thickness), None)
+        thickness = next((capture.thickness for capture, *_ in taken if capture.thickness is not None), None)
         return Subject(name=name, word=place.word, source=source, medium=lookup.medium, folder=folder, thickness=thickness)
 
     return told(place.said).bind(gathered)
