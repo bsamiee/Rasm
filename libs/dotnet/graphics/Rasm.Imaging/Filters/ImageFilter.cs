@@ -170,8 +170,8 @@ public closed record ImageFilter {
     public sealed record Hatched(Seq<Hatch_layer> Layers, Vector4 Ink, Vector4 Paper, Gamut Working) : ImageFilter {
         [Description("Direction of the hand")] public Angle Hand { get; init; } = Angle.FromDegrees(45d);
         [Description("Share in which strokes turn along the form")][Range(0f, 1f)] public float Following { get; init; } = 1f;
-        [Description("Pixels over which the form is averaged")] public double Smoothing { get; init; } = 1.5d;
-        [Description("Normals, positions, drawn strokes or other pictures rows follow together, in place of the picture itself")] public Seq<(Structure_source Kind, Picture Picture)> Guides { get; init; }
+        [Description("Directions the rows follow, as Printing.Form measures them from strokes, surfaces, normals and pictures. Those of the picture itself without them")] public Option<Picture> Form { get; init; }
+        [Description("Pixels over which the form of the picture is averaged")] public double Smoothing { get; init; } = 1.5d;
         [Description("Share in which widths are set so that all layers together leave as much ink as the picture is dark")][Range(0f, 1f)] public float Toning { get; init; }
         [Description("Relief that moves the rows, and the pixels they move for its full slope")] public Option<(Hatch_relief Kind, Picture Picture, float Bend)> Relief { get; init; }
         [Description("Near side of every outline in red and its far side in green, both on a drawn line. No row passes")] public Option<Picture> Outlines { get; init; }

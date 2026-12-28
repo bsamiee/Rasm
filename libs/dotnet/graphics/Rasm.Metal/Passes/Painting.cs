@@ -21,8 +21,7 @@ internal static class Painting {
                     && hatched.Grounds.Count <= int.Min(hatched.Layers.Count, MediaTypes.hatch_most_grounds), ImagingReason.Range, hatched))
             from relief in hatched.Relief.Traverse(held => target.Scope.Image(held.Picture)).As()
             from outlines in hatched.Outlines.Traverse(target.Scope.Image).As()
-            from form in hatched.Following is 0f || hatched.Guides.IsEmpty
-                ? IO.pure(Option<MPSImage>.None) : Filtering.Structure(target, hatched.Smoothing, hatched.Guides, outlines).Map(Some)
+            from form in hatched.Form.Traverse(target.Scope.Image).As()
             from grounds in hatched.Grounds.MapM(ground =>
                 from own in ground.Form.Traverse(target.Scope.Image).As()
                 from area in ground.Area.Traverse(target.Scope.Image).As()

@@ -383,8 +383,7 @@ internal static class Filtering {
                }).Called(ShaderFunction.ImagingEdgeResponse) with { Buffers = [KernelRecord.Rows<float>(weights)] }, target.Destination, [target.Source])
            select responded;
 
-    internal static IO<MPSImage> Structure(
-        Target target, double smoothing, Seq<(Structure_source Kind, Picture Picture)> guides = default, Option<MPSImage> outlines = default) {
+    internal static IO<MPSImage> Structure(Target target, double smoothing, Seq<(Structure_source Kind, Picture Picture)> guides = default) {
         return from strokes in Read(Structure_source.vectors)
                from positions in Read(Structure_source.positions)
                from pictures in Read(Structure_source.picture)
@@ -394,7 +393,7 @@ internal static class Filtering {
                    ((uint)imaging_structure_role.form, form), [
                        ((uint)imaging_structure_role.strokes, strokes.Head), ((uint)imaging_structure_role.positions, positions.Head),
                        ((uint)imaging_structure_role.normals, pictures.Count is 2 ? pictures.Head : None),
-                       ((uint)imaging_structure_role.picture, guides.IsEmpty ? Some(target.Source) : pictures.Last), ((uint)imaging_structure_role.outlines, outlines),
+                       ((uint)imaging_structure_role.picture, guides.IsEmpty ? Some(target.Source) : pictures.Last),
                    ])
                select (MPSImage)form;
 
