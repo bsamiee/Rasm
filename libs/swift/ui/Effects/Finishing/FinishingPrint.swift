@@ -122,7 +122,7 @@ extension FinishingEffect {
                 }
                 func slots(_ textures: [any MTLTexture]) -> [(any MTLTexture)?] { textures + repeatElement(nil, count: limit - textures.count) }
                 let bindings = Pass.bindings(
-                    [output, input, nil] + slots(solved.map(\.stripes)) + slots(solved.map(\.waves)), buffers: [.value(record), .array(layers.isEmpty ? [Hatch_layer()] : layers)])
+                    [output, input, nil] + slots(solved.map(\.stripes)) + slots(solved.map(\.waves)) + [nil] + slots([]), buffers: [.value(record), .array(layers.isEmpty ? [Hatch_layer()] : layers)])
                 return preparation + solved.flatMap(\.passes) + [Pass("imaging_hatching", bindings: bindings, library: .rendering)]
             }
         }

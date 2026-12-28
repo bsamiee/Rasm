@@ -31,7 +31,7 @@ internal static class Painting {
                     layers = (uint)hatched.Layers.Count, seed = hatched.Seed,
                 }).Called("imaging_hatching", 1L + 27L * hatched.Layers.Count) with {
                     Companion = MemoryMarshal.AsBytes(new ReadOnlySpan<Hatch_layer>([.. hatched.Layers])).ToArray(),
-                }, target.Destination, [Some(target.Source), relief, .. slots.Map(static slot => slot.Map(static held => held.Stripes)), .. slots.Map(static slot => slot.Map(static held => held.Waves))])
+                }, target.Destination, [Some(target.Source), relief, .. slots.Map(static slot => slot.Map(static held => held.Stripes)), .. slots.Map(static slot => slot.Map(static held => held.Waves)), .. toSeq(Range(0, Most + 1)).Map(static _ => Option<MPSImage>.None)])
                 select drawn).Bracket();
     }
 

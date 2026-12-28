@@ -46,7 +46,7 @@ auto drawn_light(const Image& image, float darkness, const std::array<Hatch_laye
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("Toned layers lay as much ink as the picture is dark, crossed lines and loose strokes alike", "[gpu][painting]") {
+TEST_CASE("Toned layers lay as much ink as the picture is dark, crossed lines, loose strokes and dashes in the gaps alike", "[gpu][painting]") {
     const float darkness = GENERATE(0.1F, 0.3F, 0.5F, 0.7F, 0.9F);
     with_image(240, 240, [&](const Image& image) {
         const auto mean = [](std::span<const float> light) static { return std::ranges::fold_left(light, 0.0F, std::plus{}) / static_cast<float>(light.size()); };
@@ -56,9 +56,17 @@ TEST_CASE("Toned layers lay as much ink as the picture is dark, crossed lines an
                                    crossing.marks.onset = 0.25F;
                                    return crossing;
                                })};
+        const std::array gapped{hatch_layer_engraved, std::invoke([] static {
+                                    Hatch_layer crossing = hatch_layer_engraved_crossing;
+                                    crossing.marks.onset = 0.0F;
+                                    crossing.marks.breaking = 0.7F;
+                                    crossing.counted = 1U;
+                                    return crossing;
+                                })};
         CAPTURE(darkness);
         CHECK_THAT(1.0F - mean(drawn_light(image, darkness, std::array{hatch_layer_engraved, hatch_layer_engraved_crossing}, 1.0F)), Catch::Matchers::WithinAbs(darkness, 0.01));
         CHECK_THAT(1.0F - mean(drawn_light(image, darkness, loose, 1.0F)), Catch::Matchers::WithinAbs(darkness, 0.02));
+        CHECK_THAT(1.0F - mean(drawn_light(image, darkness, gapped, 1.0F)), Catch::Matchers::WithinAbs(darkness, 0.02));
     });
 }
 
