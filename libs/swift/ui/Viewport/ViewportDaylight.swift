@@ -40,7 +40,8 @@ extension ViewportSurfaces {
         try RenderingError.require(earlier !== total, .parameters)
         var record = exposure.held
         (record.camera, record.up) = (try camera.view(of: values), try exposure.up.unit())
-        record.mask = record.mask & UInt32(UInt8.max) | (scene.includesCurves ? 1 << UInt32(UInt8.bitWidth) : 0)
+        let curves: UInt32 = scene.includesCurves ? 1 << UInt32(UInt8.bitWidth) : 0
+        record.mask = record.mask & UInt32(UInt8.max) | curves
         let places: [(any MTLTexture)?] =
             switch points {
             case .positions(let positions): [positions, normals, identities, nil]

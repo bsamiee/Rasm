@@ -28,12 +28,22 @@ extension Stage {
 
     fileprivate func boxes() throws(RenderingError) -> [ViewportMesh] {
         let faces: [[UInt32]] = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]]
-        let corners = (0..<8).map { corner in SIMD3<Float>(Float(corner & 1), Float(corner >> 1 & 1), Float(corner >> 2 & 1)) - 0.5 }
+        let corners = (0..<8).map { corner -> SIMD3<Float> in
+            let place = SIMD3<Float>(Float(corner & 1), Float(corner >> 1 & 1), Float(corner >> 2 & 1))
+            return 0.2 * (place - 0.5)
+        }
         let box: [UInt32] = faces.flatMap { face in [0, 1, 2, 0, 2, 3].map { corner in face[corner] } }
-        let places = (0..<(side * side)).map { index in SIMD3<Float>(Float(index % side - side / 2), Float(index / side - side / 2), -10) / 3 }
+        let places = (0..<(side * side)).map { index -> SIMD3<Float> in
+            let (column, row) = (index % side - side / 2, index / side - side / 2)
+            return SIMD3<Float>(Float(column), Float(row), -10) / 3
+        }
+        let colors = places.flatMap { place -> [SIMD4<Float>] in
+            let warm: Float = place.x / 6
+            return [SIMD4<Float>](repeating: SIMD4(0.5 + warm, 0.6, 0.5 - warm, 0.5), count: 8)
+        }
         let mesh = try ViewportMesh(
-            positions: places.flatMap { place in corners.map { corner in place + 0.2 * corner } }, triangles: places.indices.flatMap { index in box.map { corner in UInt32(8 * index) + corner } },
-            colors: places.flatMap { place in repeatElement(SIMD4(0.5 + place.x / 6, 0.6, 0.5 - place.x / 6, 0.5), count: 8) }, parts: places.indices.flatMap { index in repeatElement(UInt32(index), count: 12) },
+            positions: places.flatMap { place in corners.map { corner in place + corner } }, triangles: places.indices.flatMap { index in box.map { corner in UInt32(8 * index) + corner } },
+            colors: colors, parts: places.indices.flatMap { index in repeatElement(UInt32(index), count: 12) },
             on: device)
         return [mesh]
     }

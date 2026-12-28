@@ -61,7 +61,10 @@ extension ViewportLines {
             let side: SIMD2<Float> = place.w * wide + aside
             return SIMD4(lowHalf: side - place.lowHalf, highHalf: side + place.lowHalf)
         }
-        func pixel(_ place: SIMD4<Float>) -> SIMD2<Float> { place.lowHalf / max(place.w, .leastNormalMagnitude) * extent / 2 }
+        func pixel(_ place: SIMD4<Float>) -> SIMD2<Float> {
+            let depth: Float = max(place.w, .leastNormalMagnitude)
+            return place.lowHalf / depth * (extent / 2)
+        }
         return edges.reduce(0) { (held: Int, edge: viewport_edge) -> Int in
             let (first, last) = (places[Int(edge.ends.0)], places[Int(edge.ends.1)])
             let (heads, tails) = (within(first), within(last))
@@ -89,7 +92,9 @@ extension ViewportLines {
         let (margin, wide, step) = (reach(in: .pixels) / pixel + 2, reach(in: .path), spacing / pixel)
         let samples = try samples(through: camera, over: extent, beyond: margin, aside: 2 * wide / view.camera.lens.size, every: step)
         let isFading = pens.contains { pen in (pen.sketch?.fading ?? 0) > 0 }
-        let room = (joints: 2 * edges.count + (isFading ? samples / 8 : 0), ribbons: edges.count + min(samples, 1 << 12) + samples / 4)
+        let stations = isFading ? 8 : 0
+        let jointRoom: Int = 2 * edges.count + (isFading ? samples / stations : 0)
+        let ribbonRoom: Int = edges.count + min(samples, 4_096) + samples / 4
 
         // --- [ROWS]
 
@@ -98,8 +103,8 @@ extension ViewportLines {
         let row = viewport_pen(kinds: .boundary, visible: stroke(0), hidden: stroke(1), within: stroke(2))
         let settings = viewport_lines(
             section: try ViewportSection().record(seen: view, from: camera.origin), bodies: 1, edges: UInt32(edges.count), triangles: 0, vertices: UInt32(points.count), pens: 1, levels: 0,
-            segments: UInt32(edges.count), samples: UInt32(clamping: samples), joints: UInt32(clamping: room.joints), ribbons: UInt32(clamping: room.ribbons), crease: 0, spacing: step, margin: margin,
-            bias: bias, steadied: UInt32(clamping: steadied), stations: isFading ? 8 : 0, reach: wide
+            segments: UInt32(edges.count), samples: UInt32(clamping: samples), joints: UInt32(clamping: jointRoom), ribbons: UInt32(clamping: ribbonRoom), crease: 0, spacing: step, margin: margin,
+            bias: bias, steadied: UInt32(clamping: steadied), stations: UInt32(stations), reach: wide
         ).held
         let topology = viewport_topology(
             edges: buffers[1].gpuAddress, sides: 0, marks: 0, attributes: 0, first_edge: 0, first_triangle: 0, first_vertex: 0, drawn_edges: UInt32(edges.count))
@@ -108,10 +113,10 @@ extension ViewportLines {
             SurfaceRole(viewport_drawing_role.bodies): .array([viewport_body(positions: buffers[0].gpuAddress, at: camera.scene(origin))], accesses: reached),
             SurfaceRole(viewport_drawing_role.topologies): .array([topology], accesses: reached)
         ]
-        let joints = try graph.buffer(of: vector_joint.self, count: room.joints, label: "Viewport.LineJoints")
-        let distances = try graph.buffer(of: Float.self, count: room.joints, label: "Viewport.LineDistances")
+        let joints = try graph.buffer(of: vector_joint.self, count: jointRoom, label: "Viewport.LineJoints")
+        let distances = try graph.buffer(of: Float.self, count: jointRoom, label: "Viewport.LineDistances")
         let paths = try graph.buffer(of: vector_ribbon_path.self, count: edges.count, label: "Viewport.LinePaths")
-        let ribbons = try graph.buffer(of: vector_ribbon.self, count: room.ribbons, label: "Viewport.LineRibbons")
+        let ribbons = try graph.buffer(of: vector_ribbon.self, count: ribbonRoom, label: "Viewport.LineRibbons")
         let started = [UInt32](repeating: 0, count: MemoryLayout<viewport_line_counts>.stride / MemoryLayout<UInt32>.stride) + [1, 1]
         let counts = try graph.scratch.allocate(started.span)
         let written: [SurfaceRole: Pass.Plan.Resource] = [

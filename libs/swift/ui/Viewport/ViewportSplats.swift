@@ -15,9 +15,10 @@ public struct ViewportSplats: Sendable {
     public let origin: SIMD3<Double>
 
     public init(rows: any MTLBuffer, harmonics: any MTLBuffer, count: Int, degree: Int, from origin: SIMD3<Double> = .zero) throws(RenderingError) {
-        let colors = (degree + 1) * (degree + 1) * 3 * MemoryLayout<Float16>.stride
-        let isHeld = count > 0 && 0...3 ~= degree && rows.length / MemoryLayout<effect_splat>.stride >= count && harmonics.length / max(colors, 1) >= count
-        try RenderingError.require(isHeld, .parameters)
+        try RenderingError.require(count > 0 && (0...3).contains(degree), .parameters)
+        let color: Int = 3 * MemoryLayout<Float16>.stride
+        let colors: Int = (degree + 1) * (degree + 1) * color
+        try RenderingError.require(rows.length / MemoryLayout<effect_splat>.stride >= count && harmonics.length / colors >= count, .parameters)
         (self.rows, self.harmonics, self.count, self.degree, self.origin) = (rows, harmonics, count, degree, origin)
     }
 

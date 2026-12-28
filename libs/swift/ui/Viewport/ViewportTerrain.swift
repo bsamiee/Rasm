@@ -13,7 +13,7 @@ extension ViewportSurfaces {
         over heights: any MTLTexture, version: UInt64? = nil, cell: SIMD2<Double>, rise: Float = 1, width: Int, height: Int, pixel: Float = 1, graph: inout PassGraph
     ) throws(RenderingError) {
         let span: SIMD2<Double> = cell * SIMD2(Double(heights.width), Double(heights.height))
-        let middle = SIMD3(span.x / 2, -span.y / 2, 0)
+        let middle: SIMD3<Double> = SIMD3(span.x, -span.y, 0) / 2
         let pose = CameraPose(eye: middle + SIMD3(0, 0, span.max()), target: middle, up: SIMD3(0, 1, 0), lens: .parallel(height: span.y))
         switch pose.flatMap({ pose in Camera(pose, aspect: span.x / span.y) }) {
         case nil: throw .unmet(.parameters)
@@ -42,13 +42,17 @@ extension ViewportSurfaces {
     ) throws(RenderingError) -> [Pass] {
         let shone = try lights.filter { light in light.weight > 0 }.map { light throws(RenderingError) -> (toward: SIMD3<Float>, weight: Float) in (toward: try packed_float3(light.toward).unit().vector, weight: light.weight) }
         let whole: Float = shone.reduce(0) { sum, light in sum + light.weight }
-        let flat: Float = shone.reduce(0) { sum, light in sum + light.weight * max(light.toward.z, 0) }
-        let depth: Float = min(max(strength, 0), 1) * (1 - min(max(ambient, 0), 1))
+        let flat: Float = shone.reduce(0) { sum, light in
+            let facing: Float = max(light.toward.z, 0)
+            return sum + light.weight * facing
+        }
+        let lit: Float = 1 - min(max(ambient, 0), 1)
+        let depth: Float = min(max(strength, 0), 1) * lit
+        let level: Float = whole > 0 ? 1 - depth + depth * flat / whole : 1
         let lamps = shone.map { light in metal_light.distant(toward: light.toward, irradiance: SIMD3(repeating: light.weight / whole)) }
         let shade = viewport_measure.standard.with { measure in (measure.reading, measure.ambient, measure.aspect) = (.light, 1e-6, aspect) }
         let light = try Self.plane(.rg32Float, SIMD2(picture.width, picture.height), label: "Viewport.Shade", graph: &graph)
-        let levels = SIMD2(1 - depth, whole > 0 ? 1 - depth + depth * flat / whole : 1)
         return [.plan(try measured(shade, under: lamps, into: light))]
-            + (try colored(by: .standard, in: colors, lit: (picture: light, levels: levels), into: picture, resolving: context, graph: &graph))
+            + (try colored(by: .standard, in: colors, lit: (picture: light, levels: SIMD2(1 - depth, level)), into: picture, resolving: context, graph: &graph))
     }
 }
