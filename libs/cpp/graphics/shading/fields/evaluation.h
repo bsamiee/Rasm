@@ -122,7 +122,7 @@ struct Field_reading {
 
     auto placed(const Field_site at, const field_basis basis) const -> Field_site { return host.placed(at, basis); }
 
-    auto surface() const { return host.surface(); }
+    auto surface(const uint number) const { return host.surface(number); }
 
     template <typename Map>
     auto measured(const Map map, const float4 otherwise) const -> Field_sample {
