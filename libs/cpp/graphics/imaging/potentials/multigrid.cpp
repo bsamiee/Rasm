@@ -34,7 +34,9 @@ constexpr auto longest_bottom = std::uint32_t{multigrid_most_sweeps} / 2U;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto named = [](const Multigrid::Level& level, const char* deep, const char* flat) static { return level.kind == scheduling_resource_kind_plane ? flat : deep; };
+constexpr auto named = [](const Multigrid::Level& level, const char* deep [[clang::lifetimebound]], const char* flat [[clang::lifetimebound]]) static {
+    return level.kind == scheduling_resource_kind_plane ? flat : deep;
+};
 
 auto count_of(const std::array<std::uint32_t, 3>& cells) -> std::uint32_t { return std::ranges::fold_left(cells, 1U, std::multiplies{}); }
 
