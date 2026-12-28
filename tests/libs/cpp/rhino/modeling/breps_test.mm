@@ -141,8 +141,9 @@ TEST_CASE("A refused brep edit names the row that caused it", "[modeling][brep]"
     }
     SECTION("An edge chain names the missing trim, and then the sample past its end") {
         const auto link = [](std::int32_t trim) static { return rhino_edge_chain_link{.trim = trim, .reversed = false, .reserved = {}}; };
+        const auto past = brep->m_T.Count();
         const auto [trims, positions, link_refused, sample_refused] = GENERATE_COPY(table<std::array<std::int32_t, 2>, std::array<double, 2>, std::int32_t, std::int32_t>(
-            {{std::array{0, brep->m_T.Count()}, std::array{0.0, 1.0}, 1, -1}, {std::array{0, 1}, std::array{0.0, 1.5}, -1, 1}}));
+            {{std::array{0, past}, std::array{0.0, 1.0}, 1, -1}, {std::array{0, 1}, std::array{0.0, 1.5}, -1, 1}}));
         const std::array chain{link(trims[0]), link(trims[1])};
         unsigned deliveries{};
         rhino_edge_chain_refusal refusal{};

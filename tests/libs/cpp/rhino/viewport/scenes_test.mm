@@ -59,13 +59,13 @@ struct Image {
     auto check_sample(const Sample& sample, double eye) const -> void { check_pixel(std::size_t{sample.row} * width + sample.column, sample.id, eye - sample.elevation); }
 };
 
-auto band_of(unsigned top, unsigned rows, double* depths, std::uint32_t* ids, std::size_t count, rhino_cancellation cancellation = {}) -> rhino_depth_request {
+auto band_of(unsigned top, unsigned rows, std::span<double> depths, std::span<std::uint32_t> ids, std::size_t count, rhino_cancellation cancellation = {}) -> rhino_depth_request {
     return {
         .area = {.x = 0, .y = static_cast<int>(top), .width = static_cast<int>(width), .height = static_cast<int>(rows)},
         .comparison = rhino_depth_comparison_nearer,
         .facing = rhino_depth_facing_both,
-        .depths = depths,
-        .ids = ids,
+        .depths = depths.data(),
+        .ids = ids.data(),
         .count = count,
         .cancellation = cancellation,
         .workers = 0U,
@@ -86,7 +86,7 @@ struct Captured_scene {
     auto render(Image& image, unsigned top, unsigned rows, rhino_cancellation cancellation = {}) const -> rhino_status {
         const auto first = std::size_t{top} * width;
         const auto count = std::size_t{rows} * width;
-        const auto band = band_of(top, rows, std::span{image.depths}.subspan(first, count).data(), std::span{image.ids}.subspan(first, count).data(), count, cancellation);
+        const auto band = band_of(top, rows, std::span{image.depths}.subspan(first, count), std::span{image.ids}.subspan(first, count), count, cancellation);
         return rhino_depth_scene_sample(scene.get(), &band);
     }
 };
@@ -145,7 +145,7 @@ TEST_CASE("An invalid band cannot erase either buffer", "[rhino][viewport]") {
         GENERATE(table<unsigned, unsigned, std::size_t>({{0U, height, pixels - 1U}, {height - 1U, 2U, width * 2U}, {std::numeric_limits<unsigned>::max(), 1U, width}, {0U, 0U, 0U}}));
     CAPTURE(top, rows, count);
     Image image;
-    const auto band = band_of(top, rows, image.depths.data(), image.ids.data(), count);
+    const auto band = band_of(top, rows, image.depths, image.ids, count);
     CHECK(rhino_depth_scene_sample(capture.scene.get(), &band) == rhino_status_invalid);
     CHECK(image == Image{});
 }
