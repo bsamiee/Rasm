@@ -3,34 +3,34 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct TransientPool: ~Copyable, Sendable {
-    private struct TextureKey: Hashable, Sendable {
-        let type: MTLTextureType
-        let format: MTLPixelFormat
-        let extent: SIMD3<Int>
-        let counts: SIMD3<Int>
-        let usage: UInt
-        let options: UInt
-        let compression: MTLTextureCompressionType
-        let isOptimized: Bool
-        let pageSize: MTLSparsePageSize
-        let channels: SIMD4<UInt8>
+struct TextureKey: Hashable, Sendable {
+    let type: MTLTextureType
+    let format: MTLPixelFormat
+    let extent: SIMD3<Int>
+    let counts: SIMD3<Int>
+    let usage: UInt
+    let options: UInt
+    let compression: MTLTextureCompressionType
+    let isOptimized: Bool
+    let pageSize: MTLSparsePageSize
+    let channels: SIMD4<UInt8>
 
-        init(_ descriptor: MTLTextureDescriptor) {
-            let swizzle = descriptor.swizzle
-            type = descriptor.textureType
-            format = descriptor.pixelFormat
-            extent = SIMD3(descriptor.width, descriptor.height, descriptor.depth)
-            counts = SIMD3(descriptor.mipmapLevelCount, descriptor.sampleCount, descriptor.arrayLength)
-            usage = descriptor.usage.rawValue
-            options = descriptor.resourceOptions.rawValue
-            compression = descriptor.compressionType
-            isOptimized = descriptor.allowGPUOptimizedContents
-            pageSize = descriptor.placementSparsePageSize
-            channels = SIMD4(swizzle.red.rawValue, swizzle.green.rawValue, swizzle.blue.rawValue, swizzle.alpha.rawValue)
-        }
+    init(_ descriptor: MTLTextureDescriptor) {
+        let swizzle = descriptor.swizzle
+        type = descriptor.textureType
+        format = descriptor.pixelFormat
+        extent = SIMD3(descriptor.width, descriptor.height, descriptor.depth)
+        counts = SIMD3(descriptor.mipmapLevelCount, descriptor.sampleCount, descriptor.arrayLength)
+        usage = descriptor.usage.rawValue
+        options = descriptor.resourceOptions.rawValue
+        compression = descriptor.compressionType
+        isOptimized = descriptor.allowGPUOptimizedContents
+        pageSize = descriptor.placementSparsePageSize
+        channels = SIMD4(swizzle.red.rawValue, swizzle.green.rawValue, swizzle.blue.rawValue, swizzle.alpha.rawValue)
     }
+}
 
+struct TransientPool: ~Copyable, Sendable {
     private struct ViewKey: Hashable, Sendable {
         let texture: ObjectIdentifier
         let level: Int
@@ -43,7 +43,6 @@ struct TransientPool: ~Copyable, Sendable {
     private var textures: FramePool<TextureKey, any MTLTexture>
     private var views: FramePool<ViewKey, any MTLTexture>
     private var heaps: FramePool<Int, any MTLHeap>
-    private var placed: [ObjectIdentifier: (transient: Pass.Transient, buffer: any MTLBuffer)] = [:]
 
     init(device: any MTLDevice, idleFrames: Int) {
         self.device = device
@@ -68,16 +67,6 @@ struct TransientPool: ~Copyable, Sendable {
         let buffer = try uploads.lend(length) { [device] () throws(RenderingError) in try device.buffer(of: UInt8.self, count: length, options: .storageModeShared) }
         bytes.withUnsafeBytes { source in unsafe UnsafeMutableRawBufferPointer(start: buffer.contents(), count: length).copyMemory(from: source) }
         return buffer
-    }
-
-    mutating func buffer(for transient: Pass.Transient) throws(RenderingError) -> any MTLBuffer {
-        switch placed[ObjectIdentifier(transient)] {
-        case (_, let buffer)?: return buffer
-        case nil:
-            let buffer = try buffer(length: transient.bytes, label: transient.label)
-            placed[ObjectIdentifier(transient)] = (transient, buffer)
-            return buffer
-        }
     }
 
     mutating func texture(_ descriptor: MTLTextureDescriptor, label: String?) throws(RenderingError) -> any MTLTexture {
@@ -109,7 +98,6 @@ struct TransientPool: ~Copyable, Sendable {
     }
 
     mutating func beginFrame() {
-        placed = [:]
         buffers.beginFrame()
         uploads.beginFrame()
         textures.beginFrame()
@@ -118,7 +106,6 @@ struct TransientPool: ~Copyable, Sendable {
     }
 
     mutating func discardFrame() {
-        placed = [:]
         buffers.discardFrame()
         uploads.discardFrame()
         textures.discardFrame()
@@ -127,7 +114,6 @@ struct TransientPool: ~Copyable, Sendable {
     }
 
     mutating func removeAll() {
-        placed = [:]
         buffers.removeAll()
         uploads.removeAll()
         textures.removeAll()

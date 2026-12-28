@@ -91,7 +91,7 @@ struct ReflectedArguments: Sendable {
                 case .bytes(let bytes, _, _, _): bufferValues[index] = try graph.scratch.allocate(bytes.span, alignment: binding.alignment).binding
                 case .textures(let textures): textureValues.replaceSubrange(index..<(index + textures.count), with: textures)
                 case .sampler(let sampler): samplerValues[index] = sampler
-                case .threadgroupMemory, .transient: ()
+                case .threadgroupMemory: ()
                 }
                 binding.value.references.samplers.forEach { graph.residency.retain(object: $0) }
             }
@@ -220,16 +220,6 @@ extension Dictionary where Key == Pass.Binding, Value == Pass.Argument {
         switch invalid {
         case let key?: throw .unmet(.argument(key))
         case nil: ()
-        }
-    }
-}
-
-extension ResourceAccess {
-    fileprivate var textureUsage: MTLTextureUsage {
-        switch self {
-        case .read: .shaderRead
-        case .write: .shaderWrite
-        case .readWrite: [.shaderRead, .shaderWrite]
         }
     }
 }

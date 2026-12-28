@@ -49,9 +49,7 @@ struct BarrierTests {
         let one = MTLSize(width: 1, height: 1, depth: 1)
         let fence = unsafe unsafeBitCast(NSObject(), to: (any MTLFence).self)
         var scope = ComputePassScope(encoder: recorder.encoder, recording: PassRecording(residency: RecordingResidency(), queue: queue, fence: fence, accesses: BarrierTracker.Accesses()))
-        commands.forEach { usages in scope.encode(accessing: usages) { scope in scope.encoder.dispatchThreads(threadsPerGrid: one, threadsPerThreadgroup: one) } }
-        let failure = scope.recording.failure
-        try #require(failure == nil)
+        try commands.forEach { usages in try scope.record(accessing: usages) { scope in scope.encoder.dispatchThreads(threadsPerGrid: one, threadsPerThreadgroup: one) } }
         return recorder.calls
     }
 
