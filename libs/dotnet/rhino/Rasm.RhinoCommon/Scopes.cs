@@ -63,37 +63,33 @@ public sealed class LatestWork {
         internal TaskCompletionSource Ended { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    private readonly Atom<Option<Turn>> _running = Atom(Option<Turn>.None);
+    private (Option<Turn> Active, Task Ended) _running = (None, Task.CompletedTask);
 
     public IO<T> Run<T>(IO<T> work)
         => IO.lift(() => {
-            Option<Turn> prior = Canceled();
             Turn turn = new();
-            _ = _running.Swap(_ => Some(turn));
-            return (Turn: turn, Prior: prior);
+            (Option<Turn> active, Task ended) = _running;
+            _running = (Some(turn), ended.IsCompleted ? turn.Ended.Task : Task.WhenAll(ended, turn.Ended.Task));
+            return (Turn: turn, Prior: Canceled(active, ended));
         }).OnMainThread.Using(
-            held => Over(held.Prior) >> (
+            held => held.Prior >> (
                 from caller in IO.env
                 from linked in use(() => CancellationTokenSource.CreateLinkedTokenSource(caller.Token, held.Turn.Cancellation.Token))
                 from scope in use(() => EnvIO.New(token: linked.Token, syncContext: caller.SyncContext))
                 from value in (IO.lift(linked.Token.ThrowIfCancellationRequested) >> work).Scoped(Some(scope))
                 select value).Bracket(),
             held => IO.lift(() => {
-                _ = _running.Swap(running => running.Filter(turn => !ReferenceEquals(turn, held.Turn)));
+                _running.Active = _running.Active.Filter(turn => !ReferenceEquals(turn, held.Turn));
                 held.Turn.Cancellation.Dispose();
                 _ = held.Turn.Ended.TrySetResult();
             }).OnMainThread);
 
     [Description("Cancels the work and answers once it has ended")]
-    public IO<Unit> Stop() => IO.lift(Canceled).OnMainThread.Bind(Over);
+    public IO<Unit> Stop() => IO.lift(() => Canceled(_running.Active, _running.Ended)).OnMainThread.Flatten();
 
-    private Option<Turn> Canceled()
-        => _running.Value.Map(static turn => {
-            turn.Cancellation.Cancel();
-            return turn;
-        });
-
-    private static IO<Unit> Over(Option<Turn> turn) => turn.Map(static held => Session.Waited(token => held.Ended.Task.WaitAsync(token).ToUnit())).IfNone(unitIO);
+    private static IO<Unit> Canceled(Option<Turn> turn, Task ended)
+        => IO.lift(Try.lift(() => turn.Iter(static held => held.Cancellation.Cancel())).Run())
+            >> (ended.IsCompleted ? unitIO : Session.Waited(token => ended.WaitAsync(token).ToUnit()));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
