@@ -11,14 +11,15 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Generated Sources" Condition="'@(RecordHeader)' != '' and '$(_RecordOutputDir)' != ''">
-        <_RecordSpace Include="@(RecordHeader->'%(Namespace)'->Distinct())" />
+        <_RecordSpace Include="@(RecordHeader->'%(Namespace)'->Distinct())" Exclude="@(RecordSpace)" Form="$(RecordForm)" Namespace="$(RecordNamespace)" Usings="$(RecordUsings)" />
+        <_RecordSpace Include="@(RecordSpace)" />
         <_RecordSource Include="@(_RecordSpace->'$(_RecordOutputDir)%(Identity).g.cs')" />
         <Compile Include="@(_RecordSource)" />
         <NxOutput Include="@(_RecordSource)" />
         <FileWrites Include="@(_RecordSource);$(_RecordOutputDir)records.json;$(_RecordOutputDir)headers;$(_RecordOutputDir)types;$(_RecordOutputDir)homes" />
     </ItemGroup>
 
-    <ItemGroup Label="Consumer Items" Condition="'$(RecordForm)' != 'Parameters'">
+    <ItemGroup Label="Consumer Items" Condition="'$(RecordForm)' != 'Parameters' or '@(RecordSpace)' != ''">
         <RecordEnumeration Update="@(RecordEnumeration)" Own="$([System.String]::Copy('%(Identity)').StartsWith('$(RootNamespace).', StringComparison.Ordinal))" />
         <ConsumerItem Include="@(RecordEnumeration->WithMetadataValue('Own', 'True')->'&lt;RecordEnumeration Include=&quot;%(Identity)&quot; Declaration=&quot;%(Declaration)&quot; /&gt;')" />
     </ItemGroup>
@@ -35,7 +36,7 @@
     <Target Name="ListRecordHeaders" Condition="'@(RecordHeader)' != '' and '$(DesignTimeBuild)' != 'true'">
         <Error Condition="'%(RecordHeader.Namespace)' == ''" Text="$(MSBuildProjectName) states no Namespace for %(RecordHeader.Identity)" />
         <WriteLinesToFile File="$(_RecordOutputDir)headers" Lines="@(RecordHeader->'%(Namespace) %(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
-        <WriteLinesToFile File="$(_RecordOutputDir)types" Lines="@(RecordType->'%(Declaration) %(Identity) %(Looks) %(Fallible)');@(RecordEnumeration->'%(Declaration) %(Identity)');@(RecordName->'%(Declaration) %(Identity) name')" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <WriteLinesToFile File="$(_RecordOutputDir)types" Lines="@(RecordType->'%(Declaration) %(Identity) %(Looks) %(Fallible) %(Space)');@(RecordEnumeration->'%(Declaration) %(Identity)');@(RecordName->'%(Declaration) %(Identity) name')" Overwrite="true" WriteOnlyWhenDifferent="true" />
     </Target>
 
     <Target Name="ListRecords" DependsOnTargets="ListRecordHeaders" Condition="'@(RecordHeader)' != '' and '$(DesignTimeBuild)' != 'true'"
@@ -46,6 +47,6 @@
 
     <Target Name="GenerateRecords" BeforeTargets="CoreCompile" DependsOnTargets="ListRecords" Condition="'@(RecordHeader)' != '' and '$(DesignTimeBuild)' != 'true'"
         Inputs="$(_RecordOutputDir)records.json;$(_RecordOutputDir)homes;$(_RecordOutputDir)headers;$(_RecordOutputDir)types;$(MSBuildThisFileDirectory)Records.jq;$(MSBuildThisFileFullPath);$(MSBuildProjectFullPath)" Outputs="$(_RecordOutputDir)%(_RecordSpace.Identity).g.cs">
-        <Exec Command="jq --raw-output --rawfile homes homes --rawfile headers headers --rawfile types types --arg space &quot;%(_RecordSpace.Identity)&quot; --arg form &quot;$(RecordForm)&quot; --arg namespace &quot;$(RecordNamespace)&quot; --arg usings &quot;$(RecordUsings)&quot; --arg fixed &quot;$(RecordFixed)&quot; --arg upright &quot;$(RecordUpright)&quot; --arg references &quot;@(ProjectReference->'%(Filename)');$(MSBuildProjectName)&quot; --from-file &quot;$(MSBuildThisFileDirectory)Records.jq&quot; records.json &gt; source &amp;&amp; mv source &quot;%(_RecordSpace.Identity).g.cs&quot;" WorkingDirectory="$(_RecordOutputDir)" LogStandardErrorAsError="true" />
+        <Exec Command="jq --raw-output --rawfile homes homes --rawfile headers headers --rawfile types types --arg space &quot;%(_RecordSpace.Identity)&quot; --arg form &quot;%(_RecordSpace.Form)&quot; --arg namespace &quot;%(_RecordSpace.Namespace)&quot; --arg usings &quot;%(_RecordSpace.Usings)&quot; --arg fixed &quot;$(RecordFixed)&quot; --arg upright &quot;$(RecordUpright)&quot; --arg references &quot;@(ProjectReference->'%(Filename)');$(MSBuildProjectName)&quot; --from-file &quot;$(MSBuildThisFileDirectory)Records.jq&quot; records.json &gt; source &amp;&amp; mv source &quot;%(_RecordSpace.Identity).g.cs&quot;" WorkingDirectory="$(_RecordOutputDir)" LogStandardErrorAsError="true" />
     </Target>
 </Project>
