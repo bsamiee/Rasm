@@ -46,7 +46,7 @@ private let details = [
 private let dehazes = [("measured", false), ("depth", true)].map { haze, readsDepth in
     EffectCase(["haze": haze], answer: changes(light: 0.2...1, detail: 0.9...5, touched: 0.3...1, balance: nil)) { surfaces throws(RenderingError) in
         try FinishingEffect.Dehaze(
-            haze: readsDepth ? .depth(surfaces.depth().texture, density: 0.8) : .measured, air: SIMD3(0.85, 0.88, 0.92), strength: 0.85, minimumTransmission: 0.15,
+            haze: readsDepth ? .depth(surfaces.depth(), density: 0.8) : .measured, air: SIMD3(0.85, 0.88, 0.92), strength: 0.85, minimumTransmission: 0.15,
             refinement: FinishingEffect.GuidedFilter(radius: 8, edgeTolerance: 0.06))
     }
 }

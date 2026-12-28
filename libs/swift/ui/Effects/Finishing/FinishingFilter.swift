@@ -1,100 +1,13 @@
-internal import EffectsLayout
 internal import Imaging
 internal import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
-internal import ReconstructionLayout
 public import Rendering
-public import ShadingLayout
-public import SwiftUI
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 extension FinishingEffect {
-    // --- [DEPTH]
-
-    @MemberwiseInit(.public) public struct Depth: Sendable {
-        public var texture: any MTLTexture
-        public var coding: shading_camera_depth? = nil
-        public var discontinuity: Float = 0.01
-
-        fileprivate var gap: Float { discontinuity.isFinite ? max(Float.ulpOfOne, discontinuity) : 0.01 }
-
-        fileprivate func view(from camera: Camera) throws(RenderingError) -> shading_camera_view {
-            var view = try camera.view(width: texture.width, height: texture.height)
-            view.depth = coding ?? view.depth
-            return view
-        }
-
-        fileprivate func pass(_ kernel: String, textures: [(any MTLTexture)?], buffers: [Pass.Argument], grid: Pass.Grid? = nil) throws(RenderingError) -> Pass {
-            let isBuffer: Bool =
-                switch texture.pixelFormat {
-                case .depth16Unorm, .depth32Float, .depth32Float_stencil8: true
-                case .r16Float, .r16Unorm, .r32Float: false
-                default: throw .unmet(.pixelFormat(texture.pixelFormat))
-                }
-            let constants: FunctionConstants = [Int(reprojection_constant_depth_buffer): .uint32(isBuffer ? 1 : 0), Int(reprojection_constant_depth_picture): .uint32(isBuffer ? 0 : 1)]
-            return Pass(kernel, bindings: Pass.bindings(textures, buffers: buffers), library: .imaging, constants: constants, grid: grid)
-        }
-    }
-
-    @MemberwiseInit(.public) public struct MotionBlur: ComputeEffect {
-        private static let mostTile = 64
-
-        public var depth: Depth
-        public var current: Camera
-        public var previous: Camera
-        public var shutterAngle: Angle
-        public var maximumRadius: Float
-        public var taps: UInt8
-        public var tile: Int = 8
-        public var opening: Float = 0
-        public var closing: Float = 0
-        public var phase: Float = 0
-        public var readout: SIMD2<Float> = .zero
-        public var frame: UInt32 = 0
-
-        private var shutter: Float { Float(simd_clamp(shutterAngle.degrees / 360, 0, 1)) }
-
-        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-            let source = try textures.content()
-            try RenderingError.require(
-                shutterAngle.radians.isFinite && maximumRadius.isFinite && maximumRadius >= 0 && taps > 0 && 1...Self.mostTile ~= tile
-                    && [opening, closing, phase, readout.x, readout.y].allSatisfy(\.isFinite), .parameters)
-            try textures.destination.requireExtent(of: [source, depth.texture])
-            try shutter > 0 && maximumRadius > 0 && taps > 1
-                ? EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-                    input, output, graph throws(RenderingError) in try passes(source: input, destination: output, session: textures.session, graph: graph)
-                } : EffectDraw.unchanged.encode(source: source, destination: textures.destination, context: frame.context, into: &graph)
-        }
-
-        private func passes(source: any MTLTexture, destination: any MTLTexture, session: ComputeEffectSession, graph: borrowing PassGraph) throws(RenderingError) -> [Pass] {
-            let (width, height) = (source.width, source.height)
-            let side = min(tile, max(width, height))
-            let tiles = MTLSize(width: tilesCovering(width, side: side), height: tilesCovering(height, side: side), depth: 1)
-            let motion = try session.resources(of: Self.self, for: (width, height, side), in: graph) { allocator throws(RenderingError) in
-                (
-                    velocity: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Finishing.CameraVelocity"),
-                    maxima: try allocator.texture(width: tiles.width, height: tiles.height, pixelFormat: .rgba32Float, label: "Finishing.CameraVelocityMaxima")
-                )
-            }
-            let (now, before) = (try depth.view(from: current), try depth.view(from: previous.measured(from: current.origin)))
-            let velocity = Frame_motion(current: now, previous: before.camera, objects: 0)
-            let blur = Camera_blur(
-                depth: now.depth, discontinuity: depth.gap,
-                motion: metal_motion_blur(
-                    shutter: metal_shutter(exposure: shutter, interval: 1, opening: max(0, opening), closing: max(0, closing), phase: phase, readout: readout),
-                    reach: min(maximumRadius, Float(max(width, height))), taps: UInt32(taps), tile: UInt32(side), frame: frame))
-            let group = MTLSize(width: Int(reprojection_tile_lanes), height: 1, depth: 1)
-            return try [
-                .plan(Frame_history.live.plan(seeing: velocity, reading: [.depth: depth.texture], writing: [.motion: motion.velocity])),
-                depth.pass("camera_motion_maximum", textures: [motion.maxima, motion.velocity, depth.texture], buffers: [.value(blur)], grid: .threadgroups(tiles, threadsPerThreadgroup: group)),
-                depth.pass("camera_motion_blur", textures: [destination, source, motion.velocity, motion.maxima, depth.texture], buffers: [.value(blur)])
-            ]
-        }
-    }
-
     // --- [IMAGE_FILTERS]
 
     @MemberwiseInit(.public) public struct GuidedFilter: ComputeEffect {
@@ -191,7 +104,5 @@ extension FinishingEffect {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-private func tilesCovering(_ extent: Int, side: Int) -> Int { 1 + (extent - 1) / side }
 
 extension SIMD3<Float> { internal var isFinite: Bool { x.isFinite && y.isFinite && z.isFinite } }
