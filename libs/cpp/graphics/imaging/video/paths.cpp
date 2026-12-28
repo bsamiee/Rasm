@@ -75,7 +75,7 @@ auto accepted(const Video_path& path) -> std::expected<void, scheduling_refusal>
         .and_then([&] {
             return std::ranges::fold_left(std::views::enumerate(path.links), std::expected<void, scheduling_refusal>{}, [](const auto& held, const auto& row) static {
                 const auto& [index, link] = row;
-                return held.and_then([&] { return within("links.copies", link.copies, 0.0, video_copy_limit, static_cast<std::uint32_t>(index)); });
+                return held.and_then([&] { return within("links.copies", link.copies, 0.0, video_copy_limit, static_cast<std::uint32_t>(index) + 1U); });
             });
         });
 }

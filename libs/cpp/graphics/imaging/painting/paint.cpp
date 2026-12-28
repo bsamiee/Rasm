@@ -92,7 +92,7 @@ auto scales(const Studio& studio, float depth, float seconds) -> std::uint32_t {
 }
 
 auto hastened(Plan& plan, const Studio& studio, const Resource passages) -> Resource {
-    const imaging_distance_transform edges{.threshold = 0.5F, .first = 1U << 2U, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp, .texel_size = {.x = 1.0F, .y = 1.0F}};
+    const imaging_distance_transform edges{.threshold = 0.5F, .first = 1U << 2U, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp, .texel_size = {1.0F, 1.0F}};
     const auto sites = Nearest_sites::of(plan, edges, passages, studio.passages.extent[0], studio.passages.extent[1]);
     return plan.run(
         {.function = "imaging_paint_hasten"}, studio.passages, {.resources = {passages, sites.storage}, .records = {Record{sites.transform}, Record{studio.work.water}, Record{studio.work.sheet}}});

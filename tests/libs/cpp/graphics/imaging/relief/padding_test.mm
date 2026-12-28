@@ -35,10 +35,10 @@ TEST_CASE("Planes go on past a chart into the next tile, a further run into thei
 
     // --- [REQUEST]
 
-    const auto from_corner = [](float x, float y) static { return packed_float2{.x = static_cast<float>(corner.x) + x, .y = static_cast<float>(corner.y) + y}; };
+    const auto from_corner = [](float x, float y) static { return packed_float2{static_cast<float>(corner.x) + x, static_cast<float>(corner.y) + y}; };
     const std::array rows{
-        imaging_continuation{.at = {.x = corner.x + 5U, .y = corner.y}, .texel = from_corner(static_cast<float>(width) + 1.5F, 0.5F), .right = {.x = 0.0F, .y = 1.0F}, .down = {.x = -1.0F, .y = 0.0F}},
-        imaging_continuation{.at = {.x = corner.x + 4U, .y = corner.y + 1U}, .texel = from_corner(1.5F, 1.5F), .right = {.x = 1.0F, .y = 0.0F}, .down = {.x = 0.0F, .y = 1.0F}}
+        imaging_continuation{.at = {corner.x + 5U, corner.y}, .texel = from_corner(static_cast<float>(width) + 1.5F, 0.5F), .right = {0.0F, 1.0F}, .down = {-1.0F, 0.0F}},
+        imaging_continuation{.at = {corner.x + 4U, corner.y + 1U}, .texel = from_corner(1.5F, 1.5F), .right = {1.0F, 0.0F}, .down = {0.0F, 1.0F}}
     };
     imaging_padding padding{.channel = 1U, .reach = 2U, .continuations = rows.size(), .corner = corner, .beyond = from_corner(static_cast<float>(width), 0.0F)};
     std::ranges::fill(std::span{padding.lanes}.first(2U), imaging_carried_lane{.turn = imaging_turn_vector_down, .lanes = {0U, 1U}, .scale = 1.0F});

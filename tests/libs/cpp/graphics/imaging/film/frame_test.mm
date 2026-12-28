@@ -77,9 +77,9 @@ TEST_CASE("A place on the film is found again at every resolution, far down the 
         frame.index = index;
         return frame;
     }) | std::ranges::to<std::vector>();
-    const auto places = widths | std::views::transform([](std::uint32_t width) static {
-        return packed_float2{.x = static_cast<float>((right + 0.5) * width), .y = static_cast<float>((down + 0.5) * width * aspect)};
-    }) | std::ranges::to<std::vector>();
+    const auto places = widths
+                        | std::views::transform([](std::uint32_t width) static { return packed_float2{static_cast<float>((right + 0.5) * width), static_cast<float>((down + 0.5) * width * aspect)}; })
+                        | std::ranges::to<std::vector>();
     const double across = strip.sideways ? -down * aspect * strip.wide : right * strip.wide;
     const double along = index * strip.pitch + (strip.sideways ? right : down * aspect) * strip.wide;
     std::ranges::for_each(probed(frames, places, period), [&](const std::array<float, 4>& found) {

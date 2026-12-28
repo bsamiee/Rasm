@@ -116,7 +116,7 @@ auto tesserae_workload(const Compute_harness& harness, const benchmark::State& s
     const auto scaled = [](std::uint32_t pixels) static { return static_cast<std::uint32_t>(std::ceil(texels_per_row * static_cast<float>(pixels) / piece_side)); };
     const Extent grid{.width = scaled(extent.width), .height = scaled(extent.height)};
     const imaging_mosaic_laying laying{
-        .extent = {.x = static_cast<float>(extent.width), .y = static_cast<float>(extent.height)},
+        .extent = {static_cast<float>(extent.width), static_cast<float>(extent.height)},
         .half_extent = {},
         .columns = grid.width,
         .rows = grid.height,
@@ -163,7 +163,7 @@ auto glyph_page_workload(const Compute_harness& harness, const benchmark::State&
         .shaping = 1.0F,
         .evenness = 0.5F,
         .follow = 0.0F,
-        .cell = {.x = static_cast<float>(side), .y = static_cast<float>(side)},
+        .cell = {static_cast<float>(side), static_cast<float>(side)},
         .side = side,
         .count = characters.width * characters.height,
         .areas = imaging_glyph_areas,
