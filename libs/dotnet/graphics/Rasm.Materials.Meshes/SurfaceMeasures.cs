@@ -66,10 +66,11 @@ public sealed record SurfaceMeasures(params Seq<material_property> Properties) {
            let part = window.IfNone(atlas.Whole)
            from extent in IO.lift(PixelExtent.Validated((int)atlas.Raster.width, (int)atlas.Raster.height))
            from size in IO.lift(PixelExtent.Validated((int)part.width, (int)part.height))
-           from laid in atlas.Sites(body, part)
-           let place = new MeasuredPlace(this, scene, body, atlas, part, extent, size, drainage)
+           let texels = new MeshPlaces.Texels(atlas) { Among = (scene, body), Window = part, Detail = Detail }
+           from ground in texels.Surface(MeshRows.Positions | (Asks(material_property.facing) ? MeshRows.Facings : MeshRows.None), up: Up)
+           let place = new MeasuredPlace(this, scene, body, atlas, texels, ground, part, extent, size, drainage)
            from planes in toSeq(SurfaceMeasure.Items).Filter(measure => measure.Properties.Exists(Asks)).TraverseM(measure => measure.Planes(place)).As()
-           select new MeasuredSurface(place.Frame(laid.Sites, static site => new Vector4(site.coverage)), UnitsNet.Length.FromMeters(atlas.Pitch),
+           select new MeasuredSurface(place.Frame(ground.Positions, static at => new Vector4(at.W)), UnitsNet.Length.FromMeters(atlas.Pitch),
                planes.Flatten().Filter(plane => Asks(plane.Property)).Strict());
 
     // --- [FORMING]
@@ -103,10 +104,8 @@ public sealed record SurfaceMeasures(params Seq<material_property> Properties) {
 }
 
 internal sealed record MeasuredPlace(
-    SurfaceMeasures Asked, MeshScene Scene, int Body, MeshAtlas Atlas, mesh_window Window, PixelExtent Extent, PixelExtent Size, Option<MeshDrainage> Drainage) {
+    SurfaceMeasures Asked, MeshScene Scene, int Body, MeshAtlas Atlas, MeshPlaces Texels, MeshSurface Ground, mesh_window Window, PixelExtent Extent, PixelExtent Size, Option<MeshDrainage> Drainage) {
     internal Seq<float> Radii { get; } = Asked.Radii.IfNone(() => Range(0, 4).Map(octave => Atlas.Pitch * MathF.Pow(4f, octave)).ToSeq()).Strict();
-
-    internal MeshPlaces Texels => new MeshPlaces.Texels(Atlas) { Among = (Scene, Body), Window = Window, Detail = Asked.Detail };
 
     internal PixelFrame Frame<T>(ReadOnlyMemory<T> rows, Func<T, Vector4> lanes)
         => new(new Point((int)Window.x, (int)Window.y), Size, Extent, new PixelContent.Values(), block => {
@@ -141,12 +140,11 @@ internal sealed partial class SurfaceMeasure {
         at.Lines(mesh_edge_kind.boundary, material_property.boundary_distance, static read => read.Distances));
     public static readonly SurfaceMeasure Thickness = new(among: false, [material_property.thickness], static at => at.Texels.Thickness(at.Asked.Depth)
         .Map(rows => Seq(at.Plane(material_property.thickness, rows.Depths, static depth => new Vector4(depth)))));
-    public static readonly SurfaceMeasure Facing = new(among: false, [material_property.facing], static at => at.Texels.Facing(at.Asked.Up)
-        .Map(rows => Seq(at.Plane(material_property.facing, rows, static facing => facing with { W = 0f }))));
+    public static readonly SurfaceMeasure Facing = new(among: false, [material_property.facing], static at =>
+        IO.pure(Seq(at.Plane(material_property.facing, at.Ground.Facings, static facing => facing with { W = 0f }))));
     public static readonly SurfaceMeasure Contact = new(among: true, [material_property.contact], static at =>
-        from places in at.Texels.Positions()
-        from nearest in at.Scene.Nearest(MemoryMarshal.ToEnumerable(places).Select(static place => new Vector3(place.X, place.Y, place.Z)).ToArray(), at.Asked.Reach, except: at.Body)
-        select Seq(at.Plane(material_property.contact, nearest.Distances, static distance => new Vector4(distance))));
+        at.Scene.Nearest(MemoryMarshal.ToEnumerable(at.Ground.Positions).Select(static place => new Vector3(place.X, place.Y, place.Z)).ToArray(), at.Asked.Reach, except: at.Body)
+            .Map(nearest => Seq(at.Plane(material_property.contact, nearest.Distances, static distance => new Vector4(distance)))));
     public static readonly SurfaceMeasure Foot = new(among: true, [material_property.contact_height], static at =>
         at.Lines(mesh_edge_kind.contact, material_property.contact_height, static read => read.Heights));
     public static readonly SurfaceMeasure Sky = new(among: true, [material_property.sky, material_property.visibility], static at =>

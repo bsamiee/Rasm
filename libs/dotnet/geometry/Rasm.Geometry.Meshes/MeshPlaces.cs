@@ -9,6 +9,29 @@ namespace Rasm.Geometry.Meshes;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[Flags]
+public enum MeshRows {
+    None = 0,
+    Sites = 1 << 0,
+    [Description("Pieces of an atlas numbered from 1, 0 where none lies. The top bit is set for one that lies mirrored over the shape")]
+    Charts = 1 << 1,
+    [Description("Meters, with coverage in the fourth lane")]
+    Positions = 1 << 2,
+    [Description("Outward, with coverage in the fourth lane")]
+    Normals = 1 << 3,
+    [Description("Along rising u, with the sign of the bitangent in the fourth lane")]
+    Tangents = 1 << 4,
+    [Description("Gravity to the right and down the texture, the outward normal against up, and coverage")]
+    Facings = 1 << 5,
+    [Description("Name of the part under each place, which stays the same while other parts change")]
+    Parts = 1 << 6,
+}
+
+[Description("The surface under each place, with the rows asked for and none in the others. A texel past a border shows where the surface goes on, with a coverage of -1")]
+public sealed record MeshSurface(
+    ReadOnlyMemory<mesh_site> Sites, ReadOnlyMemory<uint> Charts, ReadOnlyMemory<Vector4> Positions, ReadOnlyMemory<Vector4> Normals, ReadOnlyMemory<Vector4> Tangents, ReadOnlyMemory<Vector4> Facings,
+    ReadOnlyMemory<uint> Parts);
+
 [Description("Nearest line to each place, with the largest number for both where none is within reach. Heights are meters above it against gravity. Strokes hold the meters from the start of the line, the side, "
     + "the width and the pressure")]
 public sealed record MeshLineReadings(ReadOnlyMemory<float> Distances, ReadOnlyMemory<float> Heights, ReadOnlyMemory<Vector4> Strokes, ReadOnlyMemory<uint> Lines);
@@ -62,28 +85,19 @@ public unsafe closed record MeshPlaces {
 
     private static ReadOnlyMemory<T> Part<T>(T[] rows, int index, int parts) => rows.AsMemory(index * (rows.Length / parts), rows.Length / parts);
 
-    // --- [SITES]
+    // --- [SURFACE]
 
-    [Description("Points in meters with coverage in the fourth lane")]
-    public IO<ReadOnlyMemory<Vector4>> Positions(mesh_space space = mesh_space.scene, Option<IProgress<double>> progress = default)
-        => Read(space, Rows<Vector4>, (at, cancelled, share, rows) => NativeMethods.mesh_sites_read(at, space, default, cancelled, share, First(rows), null, null, null, null), progress)
-            .Map(static rows => (ReadOnlyMemory<Vector4>)rows);
+    [Description("Reads all rows asked for in one walk. The space is that of positions, normals and tangents, and up is z where omitted")]
+    public IO<MeshSurface> Surface(MeshRows wanted, mesh_space space = mesh_space.scene, Option<Vector3> up = default, Option<IProgress<double>> progress = default) {
+        return Read((wanted, space), count => (
+                Sites: Wanted<mesh_site>(MeshRows.Sites, count), Charts: Wanted<uint>(MeshRows.Charts, count), Positions: Wanted<Vector4>(MeshRows.Positions, count), Normals: Wanted<Vector4>(MeshRows.Normals, count),
+                Tangents: Wanted<Vector4>(MeshRows.Tangents, count), Facings: Wanted<Vector4>(MeshRows.Facings, count), Parts: Wanted<uint>(MeshRows.Parts, count)),
+            (at, cancelled, share, rows) => NativeMethods.mesh_sites_read(at, space, up.IfNone(Vector3.UnitZ), cancelled, share, First(rows.Sites), First(rows.Charts), First(rows.Positions),
+                First(rows.Normals), First(rows.Tangents), First(rows.Facings), First(rows.Parts)), progress)
+            .Map(static rows => new MeshSurface(rows.Sites, rows.Charts, rows.Positions, rows.Normals, rows.Tangents, rows.Facings, rows.Parts));
 
-    [Description("Normals with coverage in the fourth lane, and tangents along rising u with the sign of the bitangent there")]
-    public IO<(ReadOnlyMemory<Vector4> Normals, ReadOnlyMemory<Vector4> Tangents)> Axes(mesh_space space = mesh_space.scene, Option<IProgress<double>> progress = default)
-        => Read(space, static count => (Normals: Rows<Vector4>(count), Tangents: Rows<Vector4>(count)), (at, cancelled, share, rows) =>
-                NativeMethods.mesh_sites_read(at, space, default, cancelled, share, null, First(rows.Normals), First(rows.Tangents), null, null), progress)
-            .Map(static rows => ((ReadOnlyMemory<Vector4>)rows.Normals, (ReadOnlyMemory<Vector4>)rows.Tangents));
-
-    [Description("Gravity to the right and down the texture, the outward normal against up, and coverage")]
-    public IO<ReadOnlyMemory<Vector4>> Facing(Vector3 up, Option<IProgress<double>> progress = default)
-        => Read(up, Rows<Vector4>, (at, cancelled, share, rows) => NativeMethods.mesh_sites_read(at, mesh_space.raster, up, cancelled, share, null, null, null, First(rows), null), progress)
-            .Map(static rows => (ReadOnlyMemory<Vector4>)rows);
-
-    [Description("Name of the part under each place, which stays the same while other parts change")]
-    public IO<ReadOnlyMemory<uint>> Parts(Option<IProgress<double>> progress = default)
-        => Read(nameof(Parts), Rows<uint>, static (at, cancelled, share, rows) => NativeMethods.mesh_sites_read(at, mesh_space.scene, default, cancelled, share, null, null, null, null, First(rows)), progress)
-            .Map(static rows => (ReadOnlyMemory<uint>)rows);
+        T[] Wanted<T>(MeshRows row, int count) where T : unmanaged => Rows<T>(wanted.HasFlag(row) ? count : 0);
+    }
 
     // --- [SHAPE]
 

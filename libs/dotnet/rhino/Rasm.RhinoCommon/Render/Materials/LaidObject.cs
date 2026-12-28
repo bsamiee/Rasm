@@ -146,7 +146,7 @@ public sealed record LaidObject {
                 from shapes in Scopes.Acquired(MeshShape.Prepared([_body]), static made => IO.lift(() => made.Iter(static shape => shape.Dispose())))
                 from coarse in Scopes.Acquired(shapes[0].Atlas(new() { slot = uint.MaxValue, width = (uint)measured.Width, height = (uint)measured.Height, reach = Margin }))
                 from fine in Scopes.Acquired(shapes[0].Atlas(new() { slot = uint.MaxValue, width = (uint)extent.Width, height = (uint)extent.Height, reach = (uint)(finer * Margin) }))
-                from read in coarse.Sites(0)
+                from read in new MeshPlaces.Texels(coarse).Surface(MeshRows.Charts)
                 from known in IO.lift(Given)
                 from stated in IO.lift(() => Parts(Windows(read.Charts, measured), measured))
                 from parts in stated.MapM(part =>
@@ -267,7 +267,7 @@ public sealed record LaidObject {
         return toSeq(Enumerable.Range(0, finer * area.Height).Chunk(int.Max(1, Band / width))).Map(band => (Rows: band, Window: new mesh_window {
             x = (uint)(finer * area.X), y = (uint)((finer * area.Y) + band[0]), width = (uint)width, height = (uint)band.Length,
         })).MapM(band =>
-            from read in atlas.Sites(0, band.Window)
+            from read in new MeshPlaces.Texels(atlas) { Window = band.Window }.Surface(MeshRows.Sites | MeshRows.Charts)
             from written in IO.lift(environment => ignore(Parallel.ForEach(band.Rows, new ParallelOptions { CancellationToken = environment.Token }, row => {
                 int first = (row - band.Rows[0]) * width;
                 Written(read.Sites.Span.Slice(first, width), read.Charts.Span.Slice(first, width), points().GetRowSpan(row), charts().GetRowSpan(row));
