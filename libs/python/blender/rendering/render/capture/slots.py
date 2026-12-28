@@ -100,8 +100,7 @@ def selected(scene: bpy.types.Scene, address: int, /) -> Generator[Outcome[None]
     with ExitStack() as scope:
         match scene.render_image, next((index for index, slot in enumerate(slots_of(scene)) if slot.as_pointer() == address), None):
             case bpy.types.Image(render_slots=slots), int(index):
-                unwrap(write(slots, {"active_index": index}, scope=scope))
-                yield Ok(None)
+                yield write(slots, {"active_index": index}, scope=scope).map(lambda _: None)
             case _:
                 yield Error(Fault.of(Reason.ABSENT, scene, member="render slot"))
 
@@ -127,11 +126,13 @@ def private_slot(scope: ExitStack, scene: bpy.types.Scene, /) -> Outcome[None]:
     """Gives renders inside the scope a slot that goes with it, so they replace no picture someone made.
 
     Blender drops the last render when another starts and the scene keeps no previous ones, so the scene keeps one for the scope.
+
+    Returns:
+        Nothing, or the fault of a slot Blender would not add.
     """
     if scene.is_runtime_data or not any(slot.has_result for slot in slots_of(scene) if not slot.is_animation):
         return Ok(None)
-    unwrap(write(scene, {"render_keep_previous": max(1, scene.render_keep_previous)}, scope=scope))
-    return added_slot(scope, scene)
+    return write(scene, {"render_keep_previous": max(1, scene.render_keep_previous)}, scope=scope).bind(lambda _: added_slot(scope, scene))
 
 
 # --- [PICTURES]

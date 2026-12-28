@@ -29,10 +29,12 @@ from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.lights.panels.worlds import backdrop_panel
-from rasm.lights.worlds.atmosphere import angular_sky, Sky, SKY_DEFAULT
+from rasm.lights.emitters import effective_worlds
+from rasm.lights.worlds.atmosphere import angular_sky, SKY_DEFAULT
 from rasm.lights.worlds.backdrops import active_slots, Backdrop, BackdropSource, Environment, RaySlot
 from rasm.lights.worlds.clouds import cloud_density, CLOUD_MATERIAL, CLOUD_MESH, CLOUD_OBJECT, cloud_place
 from rasm.lights.worlds.shaders import world_graph
+from rasm.lights.worlds.solar import SunFollower
 from rasm.nodes.trees.editing import emptied, tree_of
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.reconciliation import reconcile_tree
@@ -88,7 +90,7 @@ class WorldEnvironment(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     @property
     def panel(self) -> Panel:
-        """Returns environment, world settings, and place and restore buttons."""
+        """Environment and world settings with buttons that place and restore the environment."""
         return Panel(
             key="environment",
             items=(
@@ -105,21 +107,6 @@ class WorldEnvironment(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def effective_worlds(owner: bpy.types.Scene | bpy.types.ViewLayer, /) -> tuple[bpy.types.World, ...]:
-    """Returns distinct worlds used by the scene or view layer."""
-    scene, layers = (owner, owner.view_layers) if isinstance(owner, bpy.types.Scene) else (owner.id_data, (owner,))
-    return tuple(dict.fromkeys(world for layer in layers if (world := layer.world_override or scene.world) is not None)) if isinstance(scene, bpy.types.Scene) else ()
-
-
-def following_atmosphere(world: bpy.types.World, addon: Addon, /) -> Outcome[Option[Sky]]:
-    """Returns a World's atmospheric lighting settings when its primary source follows the Sun."""
-
-    def follows(light: Backdrop) -> bool:
-        return light.use_sun and angular_sky(light.source)
-
-    return _authored_environment(world.node_tree, addon).map(lambda environment: environment.map(lambda held: held.lighting).filter(follows).map(lambda light: light.sky))
 
 
 def _authored_environment(tree: bpy.types.NodeTree | None, addon: Addon, /) -> Outcome[Option[Environment]]:
@@ -185,23 +172,21 @@ def reverted(row: Ownership[bpy.types.World], scene: bpy.types.Scene, addon: Add
     )
 
 
-def followers(tree: bpy.types.NodeTree, addon: Addon) -> Outcome[tuple[tuple[bpy.types.ShaderNodeTexSky | bpy.types.ShaderNodeTexEnvironment, float], ...]]:
-    """Returns owned sun-following sky and environment nodes with the heading of the image sun, none without stored environment."""
+def followers(tree: bpy.types.NodeTree, addon: Addon) -> Outcome[tuple[SunFollower, ...]]:
+    """Returns the skies and images of a world that follow the sun, none without stored environment."""
 
-    def followed(backdrop: Backdrop, source: bpy.types.Node) -> tuple[tuple[bpy.types.ShaderNodeTexSky | bpy.types.ShaderNodeTexEnvironment, float], ...]:
+    def follower(slot: RaySlot, backdrop: Backdrop, source: bpy.types.Node) -> tuple[SunFollower, ...]:
         match source:
             case bpy.types.ShaderNodeTexSky() as sky if (backdrop.source or SKY_DEFAULT) == sky.sky_type:
-                return ((sky, 0.0),)
+                return (SunFollower(node=sky, lights=slot is RaySlot.LIGHTING),)
             case bpy.types.ShaderNodeTexEnvironment() as picture if backdrop.source == BackdropSource.HDRI.name:
-                return ((picture, backdrop.heading),)
+                return (SunFollower(node=picture, heading=backdrop.heading, lights=slot is RaySlot.LIGHTING),)
             case _:
                 return ()
 
-    def found(environment: Environment) -> tuple[tuple[bpy.types.ShaderNodeTexSky | bpy.types.ShaderNodeTexEnvironment, float], ...]:
+    def found(environment: Environment) -> tuple[SunFollower, ...]:
         marked = KeyedTree.of(tree, addon.manifest.id).nodes
-        return tuple(
-            follower for slot, backdrop in active_slots(environment) if backdrop.use_sun for source in option.of_optional(marked.get(slot.source)).to_list() for follower in followed(backdrop, source)
-        )
+        return tuple(held for slot, backdrop in active_slots(environment) if backdrop.use_sun for source in option.of_optional(marked.get(slot.source)).to_list() for held in follower(slot, backdrop, source))
 
     return _authored_environment(tree, addon).map(lambda environment: environment.map(found).default_value(()))
 
@@ -242,4 +227,4 @@ environment_place, environment_restore = _world_commands(NOTHING)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["WorldEnvironment", "WorldUpdate", "effective_worlds", "followers"]
+__all__ = ["WorldEnvironment", "WorldUpdate", "followers"]

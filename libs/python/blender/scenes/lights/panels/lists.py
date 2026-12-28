@@ -62,7 +62,7 @@ class LightList(msgspec.Struct, frozen=True, kw_only=True):
 
     @property
     def panel(self) -> Panel:
-        """Returns emitter list, active 5.4 light controls, and operator buttons."""
+        """Emitter list, controls of the active light, and operator buttons."""
 
         def light(kind: type[bpy.types.Light], _addon: Addon, context: bpy.types.Context) -> Option[bpy.types.Light]:
             return (
