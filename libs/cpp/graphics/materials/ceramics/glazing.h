@@ -141,7 +141,7 @@ struct Glaze_mixture {
     float laid MEANING("Meters of that") = 0.0F;
 
     [[gnu::always_inline]] auto holding(const material_pigmentation color, const float ior, const float share = 1.0F) const -> Glaze_mixture {
-        const Pigment solid = color.dispersed(ior);
+        const Pigment solid = Pigment::dispersed(color.colorants, ior).body;
         const auto poured = [&](const Pigment held, const float starved) { return mix(held, color.dissolved(starved) * strength + solid, share); };
         return with<&Glaze_mixture::oxidized, &Glaze_mixture::reduced>(*this, poured(oxidized, 0.0F), poured(reduced, 1.0F));
     }
@@ -227,7 +227,7 @@ inline auto material_decoration::section(const Dual<2> edge) const -> Dual<2> { 
         const Pigment soaked = color.dissolved(mixture.reduction) * depth;
         const auto painted = [&](const bool dry) __attribute__((always_inline)) {
             const Surface_state clay = before.clay;
-            const Pigment coat = color.dispersed(1.0F) * depth;
+            const Pigment coat = Pigment::dispersed(color.colorants, 1.0F).body * depth;
             const auto surface = recolored(clay.surface, mix(clay.bands(), (dry ? coat + soaked : coat).over(clay.bands()), share.value));
             return with<&Dressed_clay::clay, &Dressed_clay::mixture>(
                 before, clay.with<&Surface_state::surface>(surface).raised(section(mark.edge) * thickness), dry ? mixture : with<&Glaze_mixture::under>(mixture, mixture.under + soaked * carried));
@@ -239,7 +239,7 @@ inline auto material_decoration::section(const Dual<2> edge) const -> Dual<2> { 
         };
         const auto sunk = [&]() __attribute__((always_inline)) {
             const Dual<2> laid = share * depth;
-            const Pigment coat = soaked * carried + color.dispersed(film.ior) * laid.value;
+            const Pigment coat = soaked * carried + Pigment::dispersed(color.colorants, film.ior).body * laid.value;
             const auto dipped = with<&Glaze_mixture::upper, &Glaze_mixture::laid>(mixture, mixture.upper + coat, mixture.laid + laid.value);
             return with<&Dressed_clay::mixture, &Dressed_clay::load>(before, dipped, before.load + laid * (1.0F / film.total()));
         };
@@ -265,8 +265,7 @@ inline auto material_decoration::section(const Dual<2> edge) const -> Dual<2> { 
         const shading_surface_properties under = glazed.surface;
         const float3 seen = metal::saturate(shading_surface_color(under) * metal::mix(float3(1.0F), under.coat.rgb, under.coat.a));
         const Band_spectrum ground = glazed.entered(Band_spectrum::reflecting(seen, under.metamerism), ior);
-        const Band_spectrum body =
-            ((color.dissolved(reduction) + color.dispersed(ior)) * (raised.value * load)).over(ground).mapped([&](const float4 within) { return saunderson_external(within, ior); });
+        const Band_spectrum body = saunderson_external(((color.dissolved(reduction) + Pigment::dispersed(color.colorants, ior).body) * (raised.value * load)).over(ground), ior);
         const auto enamel = with<&shading_surface_properties::metamerism,
             &shading_surface_properties::ior,
             &shading_surface_properties::conductor,

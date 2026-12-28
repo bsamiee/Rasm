@@ -72,7 +72,6 @@ typedef struct SUBJECT(color) material_pigmentation {
     float hunger PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Gloss lost where open pores drink the binder of a thin film");
     float chalking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the binder weather took from a face under open sky, which leaves loose pigment");
 #ifdef __METAL_VERSION__
-    auto dispersed(const float ior) const -> Pigment;
     auto dissolved(const float reduction = 0.0F) const -> Pigment;
     auto mixture(const float ior, const Dual<2> thickness) const -> struct Film_mixture;
 #endif
@@ -315,19 +314,13 @@ inline auto material_wrinkles::operator()(const Surface_location& at, const Dual
 
 // --- [LIGHT]
 
-inline auto material_pigmentation::dispersed(const float ior) const -> Pigment {
-    const Steps<field_rows_limit> kinds(colorants.count);
-    const float solids = fold(kinds, 0.0F, [&](const uint index, const float held) { return held + colorants.first[index].share; });
-    return fold(kinds, Pigment{}, [&](const uint index, const Pigment held) { return held + Pigment::from(colorants.first[index], ior, solids); });
-}
-
 inline auto material_pigmentation::dissolved(const float reduction) const -> Pigment {
     return fold(Steps<field_rows_limit>(dyes.count), Pigment{}, [&](const uint index, const Pigment held) { return held + Pigment::dissolved(dyes.first[index], reduction); });
 }
 
 [[gnu::always_inline]] inline auto material_pigmentation::mixture(const float ior, const Dual<2> thickness) const -> Film_mixture {
     return by_reference([&]() __attribute__((always_inline)) -> Film_mixture {
-        const Pigment body = dispersed(ior) + dissolved();
+        const Pigment body = Pigment::dispersed(colorants, ior).body + dissolved();
         return {body * thickness.value, thickness * body.scattering.longer.x};
     });
 }
@@ -343,7 +336,7 @@ inline auto material_pigmentation::dissolved(const float reduction) const -> Pig
     const float3 tone) -> shading_surface_properties {
     const float bound = 1.0F - chalked;
     const float outer = metal::mix(1.0F, film.ior, bound);
-    const Band_spectrum body = layer.upper.over(layer.pigment.over(ground)).mapped([&](const float4 within) { return saunderson_external(within, outer); });
+    const Band_spectrum body = saunderson_external(layer.upper.over(layer.pigment.over(ground)), outer);
     const auto face = with<&shading_surface_properties::metamerism>(dielectric_surface(metal::saturate(body.color() * tone), 1.0F - (1.0F - film.roughness) * bound), body.metamerism());
     const auto veil = hazed(with<&shading_surface_properties::diffuse_roughness,
                                 &shading_surface_properties::specular,
@@ -502,10 +495,7 @@ template <typename Body, typename Top>
 
         const auto soaked = [&]() __attribute__((always_inline)) {
             const Pigment taken = body(sunk * bound).pigment;
-            const auto through_the_face = [&] {
-                const auto left = [&](const float4 within) { return saunderson_external(within, bare.color_ior); };
-                return taken.over(bare.entered(bare.bands(), bare.color_ior)).mapped(left);
-            };
+            const auto through_the_face = [&] { return saunderson_external(taken.over(bare.entered(bare.bands(), bare.color_ior)), bare.color_ior); };
             return bare.with<&Surface_state::surface>(recolored(bare.surface, bare.color_ior > 1.0F ? through_the_face() : taken.over(bare.bands())));
         };
         const Surface_state ground = sunk.value > 0.0F ? soaked() : bare;

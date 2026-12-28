@@ -7,6 +7,7 @@
 #include "spectra.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/light/optics.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/surfaces/properties.h"
 #include "spaces.h"
@@ -53,6 +54,10 @@ template <typename T>
 static inline auto saunderson_external(const T within, const float index, const float outer = 0.0F, const float highlight = 0.0F) -> T {
     const float inner = mean_dielectric_fresnel(1.0F / index);
     return highlight * outer + (1.0F - outer) * (1.0F - inner) * within / (1.0F - inner * within);
+}
+
+static inline auto saunderson_external(const Band_spectrum& within, const float index) -> Band_spectrum {
+    return within.mapped([&](const float4 band) { return saunderson_external(band, index); });
 }
 
 template <typename T>
@@ -153,12 +158,24 @@ struct Pigment {
         };
         const Band_spectrum absorption = ratio * (resolved ? turned(reference, body.grain) : Band_spectrum(1.0F)) * body.scattering;
         const Band_spectrum scattering = (resolved ? turned(binder, body.grain * coarser) : Band_spectrum(1.0F / coarser)) * body.scattering;
-        const float packed = body.packing > 0.0F ? metal::max(1.0F - solids, 0.0F) / (1.0F - body.packing) : 1.0F;
+        const float packed = body.packing > 0.0F ? safe_div(metal::max(1.0F - solids, 0.0F), 1.0F - body.packing, 1.0F) : 1.0F;
         const auto shadowed = [&](const float4 absorbed) {
             constexpr float meters = 1.0e-6F;
             return absorbed / (1.0F + metal::min(absorbed * (body.grain * meters / 3.0F), 1.0F) * (coarser - 1.0F));
         };
         return {absorption.mapped(shadowed) * colorant.share, scattering * (packed * colorant.share)};
+    }
+
+    static auto dispersed(const shading_pigment_share_rows pigments, const float binder) {
+        struct Dispersion {
+            Pigment body;
+            float share;
+        };
+
+        const Steps<field_rows_limit> kinds(pigments.count);
+        const float solids = fold(kinds, 0.0F, [&](const uint index, const float held) { return held + pigments.first[index].share; });
+        const Pigment body = fold(kinds, Pigment{}, [&](const uint index, const Pigment held) { return held + from(pigments.first[index], binder, solids); });
+        return Dispersion{body * (1.0F / metal::max(1.0F, solids)), metal::min(1.0F, solids)};
     }
 
     static auto dissolved(const shading_dissolved_colorant colorant, const float reduction) -> Pigment {
