@@ -222,7 +222,7 @@ public sealed partial record CollectionView<T> where T : notnull {
                     + face.Icon.Map(static icon => (View)new Glyph(icon)).ToSeq()
                     + caption.ToSeq()
                     + Caption(face.Reading, TypeRole.Value)
-                    + face.Progress.Map(static progress => (View)new ProgressIndicator(progress) { Kind = ControlKind.Gauge }).ToSeq()
+                    + face.Progress.Map(static progress => (View)new ProgressIndicator(progress) { Track = ValueTrack.Ring }).ToSeq()
                     + face.On.Map(on => Form.Control(on, held)).ToSeq()) { Align = UnitPoint.Leading })
                 + face.Note.Map(static note => (View)new Text(note) { Role = TypeRole.Note }).ToSeq()
                 + face.Value.Map(value => Form.Control(value, held)).ToSeq()
