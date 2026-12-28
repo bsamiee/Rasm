@@ -138,6 +138,9 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
 
     // --- [FRAMES]
 
+    [Description("Whether this renderer can draw the picture, found before anything is recorded")]
+    public Fin<Unit> Accepts(Picture picture) => PictureGraph.Lowered(picture, [], Contents, Support).Map(static _ => unit);
+
     public IO<MPSCommandBuffer> Encode(Picture pass, FrameTextures frame, Option<IProgress<double>> progress = default, Seq<Picture.Measured> readings = default)
         => (from buffer in use(Opened(frame.Pace))
             from _ in Encoded(buffer, Some(frame), pass, progress, None, readings.Distinct().Strict())
@@ -173,7 +176,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
 
     private IO<IMTLTexture> Encoded(
         CommandStream buffer, Option<FrameTextures> frame, Picture pass, Option<IProgress<double>> progress, Option<FramePixels> supplied, Seq<Picture.Measured> readings)
-        => from graph in IO.lift(() => PictureGraph.Lowered(pass, readings, Contents, supplied))
+        => from graph in IO.lift(() => PictureGraph.Lowered(pass, readings, Contents, Support, supplied))
            let identified = frame.IsSome ? graph.Identified() : []
            let bound = identified.Choose(entry =>
                from textures in frame

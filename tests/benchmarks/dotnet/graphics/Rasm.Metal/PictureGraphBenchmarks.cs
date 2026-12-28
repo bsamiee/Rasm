@@ -9,6 +9,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
 using Rasm.Metal.Pictures;
+using Rasm.Metal.Reconstruction;
 
 namespace Rasm.Metal.Benchmarks;
 
@@ -19,6 +20,7 @@ public class PictureGraphBenchmarks {
     private Picture? _pass;
     private Seq<Picture.Measured> _readings;
     private HashMap<UInt128, UInt128> _contents;
+    private GpuSupport? _support;
     private int _expectedNodes;
     private ulong _expectedDigest;
 
@@ -29,6 +31,7 @@ public class PictureGraphBenchmarks {
 
     [GlobalSetup]
     public void Prepare() {
+        _support = MetalRenderer.Default.Run().Support;
         (_pass, _readings) = RetainsIntermediates ? RetainedLook(Stages) : (FusedChain(Stages), []);
         PictureGraph probe = Lower(_pass);
         Seq<(Node Node, bool Required)> identified = probe.Identified();
@@ -52,7 +55,8 @@ public class PictureGraphBenchmarks {
             nameof(Compile), _expectedDigest, DigestValidator.HashSpan([.. compiled.Map(static node => node.Digest)]));
     }
 
-    private PictureGraph Lower(Picture root) => PictureGraph.Lowered(root, _readings, static source => throw new InvalidOperationException(source.ToString())).ThrowIfFail();
+    private PictureGraph Lower(Picture root)
+        => PictureGraph.Lowered(root, _readings, static source => throw new InvalidOperationException(source.ToString()), DigestValidator.Required(_support)).ThrowIfFail();
 
     private Seq<Node> Compiled() {
         PictureGraph graph = Lower(DigestValidator.Required(_pass));

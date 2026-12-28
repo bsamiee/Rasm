@@ -29,6 +29,7 @@ internal sealed record Node(
 
 internal sealed class PictureGraph {
     private readonly Func<ImageSource, Fin<UInt128>> _content;
+    private readonly GpuSupport _support;
     private readonly Option<FramePixels> _supplied;
     private LanguageExt.HashSet<UInt128> _outputs;
 
@@ -36,12 +37,13 @@ internal sealed class PictureGraph {
     private readonly OrderedDictionary<UInt128, Node> _lowered = [];
     private ImmutableHashSet<UInt128> _retained = [];
 
-    private PictureGraph(Func<ImageSource, Fin<UInt128>> content, Option<FramePixels> supplied) => (_content, _supplied) = (content, supplied);
+    private PictureGraph(Func<ImageSource, Fin<UInt128>> content, GpuSupport support, Option<FramePixels> supplied) => (_content, _support, _supplied) = (content, support, supplied);
 
     // --- [DIGESTS]
 
-    internal static Fin<PictureGraph> Lowered(Picture root, Seq<Picture.Measured> readings, Func<ImageSource, Fin<UInt128>> content, Option<FramePixels> supplied = default) {
-        PictureGraph graph = new(content, supplied);
+    internal static Fin<PictureGraph> Lowered(
+        Picture root, Seq<Picture.Measured> readings, Func<ImageSource, Fin<UInt128>> content, GpuSupport support, Option<FramePixels> supplied = default) {
+        PictureGraph graph = new(content, support, supplied);
         return root.Cons(readings.Map<Picture>(static reading => reading)).Traverse(graph.Digest).As().Map(outputs => {
             graph._outputs = toHashSet(outputs);
             return graph;
@@ -68,11 +70,11 @@ internal sealed class PictureGraph {
                     _digests[pass] = digest;
                     return Next.Loop<Walk, UInt128>(walk with { Stack = walk.Stack.Tail });
                 }),
-                [(var pass, false), ..] => Next.Loop<Walk, UInt128>(walk with {
+                [(var pass, false), ..] => _support.Accepts(pass).Map(_ => Next.Loop<Walk, UInt128>(walk with {
                     Stack = Optical(pass).Match(Some: static convolved => Seq(convolved.Input), None: () => PictureDigest.Inputs(pass))
                         .Map(static input => (Pass: input, Expanded: false)) + (Pass: pass, Expanded: true).Cons(walk.Stack.Tail),
                     Seen = walk.Seen.Add(pass),
-                }),
+                })),
             };
     }
 
