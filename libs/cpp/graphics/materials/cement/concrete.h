@@ -93,7 +93,9 @@ typedef struct ROLE(substance, 1.5F) SUBJECT(form) material_concrete {
     const bool layered = lifts.height > 0.0F;
     const Lift lift = layered ? lifts.laid(held.site, held.period) : Lift{};
     const Dual<2> worn = max(held.surroundings.worn, 0.0F);
-    const Dual<2> skin = 1.0F - saturate((worn + face.state.unit.break_depth.field() + exposure.recess) / metal::max(matrix.skin.thickness, finest_relief));
+    const Dual<2> removed = worn + face.state.unit.break_depth.field() + exposure.recess;
+    const Dual<2> skin = 1.0F - saturate(removed / metal::max(matrix.skin.thickness, finest_relief));
+    const float lost = metal::saturate(face.drawn.x * skin.value + face.drawn.y * metal::exp(-removed.value / metal::max(form.leakage, finest_relief)));
 
     const float risen = layered ? lifts.tone * lift.visibility(held.site).value * lift.standard + lift.gathered(lifts, held.site) : 0.0F;
     const uint pour = layered ? lift.key : face.draw;
@@ -106,7 +108,7 @@ typedef struct ROLE(substance, 1.5F) SUBJECT(form) material_concrete {
     const material_matrix closed = with<&material_matrix::skin, &material_matrix::seed>(
         matrix, with<&material_skin::burnish>(matrix.skin, matrix.skin.burnish * face.polish), layered && lifts.seam > 0.0F ? branch(matrix.seed, lift.key) : matrix.seed);
     const material_mix poured{
-        .matrix = cement.set(closed, skin.value * (risen - face.drawn.value - cement.dryness), mixed ? float3(batch.tint) : float3(1.0F)),
+        .matrix = cement.set(closed, skin.value * (risen - cement.dryness) - lost, mixed ? float3(batch.tint) : float3(1.0F)),
         .aggregate = aggregate,
         .exposure = with<&material_exposure::debonding>(exposure, face.state.unit.sawn == 0U ? exposure.debonding * face.state.unit.broken.value : 0.0F)
     };

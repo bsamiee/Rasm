@@ -147,7 +147,7 @@ struct Formed_face {
     Surface_state state MEANING("Wall as the lining left it, its relief, joints and tears pressed in and its substance still to form");
     uint draw MEANING("Board or sheet, 0 for one lining all over") = 0U;
     float standard MEANING("Standard normal draw of that board") = 0.0F;
-    Dual<2> drawn MEANING("Share of the water in the skin that the lining and its joints drew off") = 0.0F;
+    float2 drawn MEANING("Shares of water absorbed by the lining and lost through gaps") = 0.0F;
     float polish MEANING("Share of the burnish of its skin that the lining was smooth enough to give") = 1.0F;
 };
 
@@ -248,7 +248,7 @@ inline auto material_lift_joints::operator()(const Field_site& at, const Read re
                 .state = broken_off((divided ? closed() : wall).with<&Surface_state::bed>(Dual<2>(-INFINITY)), Chipped{fallen, broken}),
                 .draw = key,
                 .standard = standard,
-                .drawn = saturate(drunk + lost * leak),
+                .drawn = float2(drunk.value, lost.value * leak),
                 .polish = shine * (1.0F - lining.pores.value) * (1.0F - lost.value) / (1.0F + film / finest_relief)
             };
         };
