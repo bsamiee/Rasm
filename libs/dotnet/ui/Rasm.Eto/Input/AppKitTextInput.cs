@@ -19,23 +19,29 @@ namespace Rasm.Eto.Input;
 [SupportedOSPlatform("macos")]
 [Register]
 internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
-    private static readonly HashMap<string, (ConsoleKey Key, KeyModifiers Modifiers)> s_navigation =
-        toHashMap(Seq<(ConsoleKey Key, KeyModifiers Modifiers, Seq<string> Selectors)>(
-            (ConsoleKey.LeftArrow, KeyModifiers.None, ["moveLeft", "moveBackward"]),
-            (ConsoleKey.RightArrow, KeyModifiers.None, ["moveRight", "moveForward"]),
-            (ConsoleKey.UpArrow, KeyModifiers.None, ["moveUp"]),
-            (ConsoleKey.DownArrow, KeyModifiers.None, ["moveDown"]),
-            (ConsoleKey.LeftArrow, KeyModifiers.Option, ["moveWordLeft", "moveWordBackward"]),
-            (ConsoleKey.RightArrow, KeyModifiers.Option, ["moveWordRight", "moveWordForward"]),
-            (ConsoleKey.LeftArrow, KeyModifiers.Primary, ["moveToBeginningOfLine", "moveToLeftEndOfLine", "moveToBeginningOfParagraph"]),
-            (ConsoleKey.RightArrow, KeyModifiers.Primary, ["moveToEndOfLine", "moveToRightEndOfLine", "moveToEndOfParagraph"]),
-            (ConsoleKey.UpArrow, KeyModifiers.Primary, ["moveToBeginningOfDocument"]),
-            (ConsoleKey.DownArrow, KeyModifiers.Primary, ["moveToEndOfDocument"]),
-            (ConsoleKey.PageUp, KeyModifiers.None, ["pageUp"]),
-            (ConsoleKey.PageDown, KeyModifiers.None, ["pageDown"]))
+    private static readonly HashMap<string, (ConsoleKey Ltr, ConsoleKey Rtl, KeyModifiers Modifiers)> s_navigation =
+        toHashMap(Seq<(ConsoleKey Ltr, ConsoleKey Rtl, KeyModifiers Modifiers, Seq<string> Selectors)>(
+            (ConsoleKey.LeftArrow, ConsoleKey.LeftArrow, KeyModifiers.None, ["moveLeft"]),
+            (ConsoleKey.RightArrow, ConsoleKey.RightArrow, KeyModifiers.None, ["moveRight"]),
+            (ConsoleKey.LeftArrow, ConsoleKey.RightArrow, KeyModifiers.None, ["moveBackward"]),
+            (ConsoleKey.RightArrow, ConsoleKey.LeftArrow, KeyModifiers.None, ["moveForward"]),
+            (ConsoleKey.UpArrow, ConsoleKey.UpArrow, KeyModifiers.None, ["moveUp"]),
+            (ConsoleKey.DownArrow, ConsoleKey.DownArrow, KeyModifiers.None, ["moveDown"]),
+            (ConsoleKey.LeftArrow, ConsoleKey.LeftArrow, KeyModifiers.Option, ["moveWordLeft"]),
+            (ConsoleKey.RightArrow, ConsoleKey.RightArrow, KeyModifiers.Option, ["moveWordRight"]),
+            (ConsoleKey.LeftArrow, ConsoleKey.RightArrow, KeyModifiers.Option, ["moveWordBackward"]),
+            (ConsoleKey.RightArrow, ConsoleKey.LeftArrow, KeyModifiers.Option, ["moveWordForward"]),
+            (ConsoleKey.LeftArrow, ConsoleKey.LeftArrow, KeyModifiers.Primary, ["moveToLeftEndOfLine"]),
+            (ConsoleKey.RightArrow, ConsoleKey.RightArrow, KeyModifiers.Primary, ["moveToRightEndOfLine"]),
+            (ConsoleKey.Home, ConsoleKey.Home, KeyModifiers.None, ["moveToBeginningOfLine", "moveToBeginningOfParagraph"]),
+            (ConsoleKey.End, ConsoleKey.End, KeyModifiers.None, ["moveToEndOfLine", "moveToEndOfParagraph"]),
+            (ConsoleKey.UpArrow, ConsoleKey.UpArrow, KeyModifiers.Primary, ["moveToBeginningOfDocument"]),
+            (ConsoleKey.DownArrow, ConsoleKey.DownArrow, KeyModifiers.Primary, ["moveToEndOfDocument"]),
+            (ConsoleKey.PageUp, ConsoleKey.PageUp, KeyModifiers.None, ["pageUp"]),
+            (ConsoleKey.PageDown, ConsoleKey.PageDown, KeyModifiers.None, ["pageDown"]))
             .Bind(entry => entry.Selectors.Bind(name => Seq(
-                ($"{name}:", (entry.Key, entry.Modifiers)),
-                ($"{name}AndModifySelection:", (entry.Key, entry.Modifiers | KeyModifiers.Shift))))));
+                ($"{name}:", (entry.Ltr, entry.Rtl, entry.Modifiers)),
+                ($"{name}AndModifySelection:", (entry.Ltr, entry.Rtl, entry.Modifiers | KeyModifiers.Shift))))));
 
     private readonly Option<(NSView Pane, Func<InputEvent, bool> Sent, Func<NSEvent, bool> Struck)> _held;
     private bool _settled;
@@ -232,7 +238,8 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
 
     private bool DispatchedSelector(TextSession session, string name)
         => s_navigation.Find(name).Match(
-            Some: command => Pressed(command.Key, command.Modifiers),
+            Some: command => Pressed(session.Geometry.Exists(geo => geo.CaretAt(session.Selection.Focus, session.Selection.Affinity).IsRtl)
+                ? command.Rtl : command.Ltr, command.Modifiers),
             None: () => Command(session, name, editable: !session.ReadOnly));
 
     private bool Pressed(ConsoleKey key, KeyModifiers modifiers = KeyModifiers.None)
