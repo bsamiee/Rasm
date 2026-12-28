@@ -995,6 +995,23 @@
                             }
                         }
                     ]
+                },
+                "scales": {
+                    "stage": "field_stroke",
+                    "period": [
+                        0.0043,
+                        0.0046
+                    ],
+                    "width": 1,
+                    "reach": 0.0014,
+                    "waypoints": "M0 0Q0.00215 0.0046 0.0043 0M-0.00215 0.0023Q0 0.0069 0.00215 0.0023Q0.0043 0.0069 0.00645 0.0023M0.00155 0.00052Q0.00215 0.00179 0.00275 0.00052"
+                },
+                "scaled": {
+                    "stage": "field_combination",
+                    "first": "scales",
+                    "second": "middle",
+                    "operation": "greatest",
+                    "share": 1
                 }
             },
             "stages": [
@@ -1112,6 +1129,31 @@
                     "share": {
                         "field": "middle",
                         "lane": "w"
+                    }
+                },
+                {
+                    "stage": "material_adjustment",
+                    "property": "base",
+                    "operation": "over",
+                    "value": [
+                        0.86,
+                        0.6,
+                        0.19,
+                        1
+                    ],
+                    "share": {
+                        "field": "scaled",
+                        "knots": [
+                            [
+                                0.000066,
+                                1
+                            ],
+                            [
+                                0.000159,
+                                0
+                            ]
+                        ],
+                        "blend": "linear"
                     }
                 },
                 {

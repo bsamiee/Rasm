@@ -138,6 +138,46 @@
                 "first": "arabesque",
                 "second": "rosette",
                 "share": 1
+            },
+            "compartments": {
+                "stage": "field_ornament",
+                "base": "octagon_stars",
+                "size": 0.1657,
+                "strap": {
+                    "width": 0.088,
+                    "gap": 0,
+                    "weave": 0,
+                    "dip": 0
+                },
+                "place": {
+                    "origin": [
+                        0.2,
+                        0.2,
+                        0
+                    ]
+                },
+                "reading": "piece"
+            },
+            "inside": {
+                "stage": "field_combination",
+                "first": "compartments",
+                "operation": "product",
+                "share": 1,
+                "other": -1
+            },
+            "clearance": {
+                "stage": "field_combination",
+                "first": "inside",
+                "operation": "sum",
+                "other": 0.0026,
+                "share": 1
+            },
+            "carving": {
+                "stage": "field_combination",
+                "first": "flowers",
+                "second": "clearance",
+                "operation": "greatest",
+                "share": 1
             }
         },
         "formed": [
@@ -180,7 +220,7 @@
                     0
                 ],
                 "share": {
-                    "field": "flowers",
+                    "field": "carving",
                     "knots": [
                         [
                             -0.00125,

@@ -674,7 +674,7 @@
                 "depth": 1,
                 "absorption": 0,
                 "mottling": 0.227,
-                "reach": 0.00085
+                "reach": 0.001
             }
         ]
     }
