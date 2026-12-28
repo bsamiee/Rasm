@@ -419,7 +419,7 @@ struct Worked_face {
 struct Abraded {
     Worked_relief relief MEANING("Face the tools leave, without the scratches that can be told apart"){};
     Dual<2> loss MEANING("Meters taken from this matter");
-    float struck MEANING("Share of the face the tools took it from, 1 where they reached all of it, however little went") = 0.0F;
+    float coverage MEANING("Share of the face the tools took it from, 1 where they reached all of it, however little went") = 0.0F;
     float renewed MEANING("Share of the face whose finish is now that of the tools") = 0.0F;
     float scattered MEANING("Share whose highlight broken skin spreads") = 0.0F;
     float crushed MEANING("Light the crushed skin scatters over that of the sound matter") = 0.0F;
@@ -430,7 +430,7 @@ struct Abraded {
 
     auto finished(const shading_surface_properties surface, const material_tool_marks::Scratches cut = {}, const Surface_location at = {}) const -> shading_surface_properties;
 
-    MEANING("The same finish over as much of what is being formed as lies there") [[gnu::always_inline]] auto seen(const Shown_loss taken) const -> Abraded {
+    MEANING("The same finish over as much of what is being formed as lies there") [[gnu::always_inline]] auto seen(const Local_loss taken) const -> Abraded {
         const float part = safe_div(taken.over(renewed), renewed, 1.0F);
         return with<&Abraded::renewed, &Abraded::scattered, &Abraded::crushed>(*this, renewed * part, scattered * part, crushed * part);
     }
@@ -1055,7 +1055,7 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
                 return {
                     .relief = tool.left(contact, path, reach, reach.face() + reach.burr),
                     .loss = before.loss + gone * tool.share,
-                    .struck = metal::mix(before.struck, 1.0F, tool.share * reach.plane.reached),
+                    .coverage = metal::mix(before.coverage, 1.0F, tool.share * reach.plane.reached),
                     .renewed = metal::mix(before.renewed, 1.0F, made),
                     .scattered = matte,
                     .crushed = metal::mix(before.crushed, safe_div(gritty ? scratched : tool.ridge(), pass.whitening), made),
@@ -1118,10 +1118,10 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
 [[gnu::always_inline]] inline auto material_abrasion::lost(const Surface_state held) const -> Surface_loss {
     const Tool_contact face = met(held).whole(held);
     const Abraded own = worked(held, face);
-    return {with<&Dual<2>::variance, &Dual<2>::slope_covariance>(own.loss, metal::fdim(own.relief.height.variance, face.relief.height.variance), own.relief.height.slope_covariance), own.struck};
+    return {with<&Dual<2>::variance, &Dual<2>::slope_covariance>(own.loss, metal::fdim(own.relief.height.variance, face.relief.height.variance), own.relief.height.slope_covariance), own.coverage};
 }
 
-[[gnu::always_inline]] inline auto material_abrasion::operator()(const Surface_state held, const Shown_loss taken) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_abrasion::operator()(const Surface_state held, const Local_loss taken) const -> Surface_state {
     const Surface_state found = restored(held, taken.depth);
     const Abraded own = worked(held, met(found).grained(found));
     const float bare = 1.0F - held.surface.coat.a;
@@ -1188,7 +1188,7 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
     return {max(-marks.height, 0.0F), marks.coverage()};
 }
 
-[[gnu::always_inline]] inline auto material_scratches::operator()(const Surface_state held, const Shown_loss taken) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_scratches::operator()(const Surface_state held, const Local_loss taken) const -> Surface_state {
     const Strand_sample marks = cut(held);
     const Dual<2> rise = (taken.depth + marks.height).without_unresolved_variance();
     return held.with<&Surface_state::height, &Surface_state::coat>(held.height + rise * (1.0F - held.surface.coat.a), held.coat + rise)

@@ -221,13 +221,13 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
     const auto burst = [&]() __attribute__((always_inline)) -> Surface_loss {
         struct Scaled {
             Dual<2> depth;
-            float struck;
+            float coverage;
         };
 
         const Dual<2> stray = raggedness > 0.0F ? raggedness * rough(held.stock, breadth, brownian, branch(seed, 1U)) : Dual<2>();
         const auto broken = [&](const Scaled before, const Boolean_element<2>& scale) {
             const Dual<2> inside = (1.0F + stray - length(scale.local)) * scale.radius;
-            const auto lifted = [&]() -> Scaled { return {before.depth + max(min(inside, 2.0F * thickness * scale.radius), 0.0F), metal::max(before.struck, shape_coverage(-inside).value)}; };
+            const auto lifted = [&]() -> Scaled { return {before.depth + max(min(inside, 2.0F * thickness * scale.radius), 0.0F), metal::max(before.coverage, shape_coverage(-inside).value)}; };
             return scale.draw.z < open ? lifted() : before;
         };
         const Scaled found = boolean_fold<2>(Boolean_model{.share = scaled, .size = breadth, .least = least, .stray = raggedness},
@@ -239,15 +239,15 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
                 const float hidden = with<&Boolean_level::share>(sieve, open * sieve.share).covered().value;
                 return {
                     before.depth + drawn.depth * sieve.seen + 2.0F * thickness * sieve.radius * open * sieve.share * (1.0F - sieve.seen),
-                    before.struck + (1.0F - before.struck) * (drawn.struck * sieve.seen + hidden)
+                    before.coverage + (1.0F - before.coverage) * (drawn.coverage * sieve.seen + hidden)
                 };
             });
-        return {found.depth, found.struck};
+        return {found.depth, found.coverage};
     };
     return metal::min(scaled, open) > 0.0F ? burst() : Dual<2>();
 }
 
-[[gnu::always_inline]] inline auto material_frost_damage::operator()(const Surface_state held, const Shown_loss taken) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_frost_damage::operator()(const Surface_state held, const Local_loss taken) const -> Surface_state {
     const float bared = metal::saturate(safe_div(taken.here().value, 0.25F * thickness * least * breadth));
     const Dual<2> left = max(taken.depth.without_unresolved_variance() * crumbs - held.surroundings.worn, 0.0F);
     const auto broken = with<&shading_surface_properties::roughness, &shading_surface_properties::diffuse_roughness>(

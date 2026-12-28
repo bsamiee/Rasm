@@ -422,7 +422,7 @@ inline auto material_growing_years::vigor(const material_needs needs, const Dual
 
 [[gnu::always_inline]] inline auto material_growth::lost(const Surface_state held) const -> Surface_loss { return cover.etching > 0.0F ? cover.eaten(cover.arrived(held, years)) : Surface_loss(0.0F); }
 
-[[gnu::always_inline]] inline auto material_growth::operator()(const Surface_state held, const Shown_loss taken) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_growth::operator()(const Surface_state held, const Local_loss taken) const -> Surface_state {
     const material_cover::Arrival arrival = cover.arrived(held.raised(taken.depth.without_unresolved_variance()), years);
     return arrival.seen ? cover.laid(held, arrival, held.constituent + 1U, {}, taken.on()) : held;
 }
@@ -562,7 +562,7 @@ inline auto material_cover::tips(const Surface_location& at, const Pattern_perio
             const material_cover cover = covers.first[claims[index].cover];
             const auto deeper = [&]() __attribute__((always_inline)) -> Surface_loss {
                 const Surface_loss next = cover.eaten(cover.arrived(held, years), grounds[index].share);
-                return {before.depth + next.depth, metal::min(before.struck + (next.depth.value > 0.0F ? next.struck : 0.0F), 1.0F)};
+                return {before.depth + next.depth, metal::min(before.coverage + (next.depth.value > 0.0F ? next.coverage : 0.0F), 1.0F)};
             };
             return cover.etching > 0.0F && claims[index].stands() && grounds[index].share.value > 0.0F ? deeper() : before;
         });
@@ -571,7 +571,7 @@ inline auto material_cover::tips(const Surface_location& at, const Pattern_perio
     return bites ? bitten() : Surface_loss(0.0F);
 }
 
-[[gnu::always_inline]] inline auto material_community::operator()(const Surface_state held, const Shown_loss taken) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_community::operator()(const Surface_state held, const Local_loss taken) const -> Surface_state {
     constexpr uint layers = material_community_layers;
     const Surface_state whole = held.raised(taken.depth.without_unresolved_variance());
     const auto claims = claimed(whole);
@@ -588,7 +588,7 @@ inline auto material_cover::tips(const Surface_location& at, const Pattern_perio
                 return min(grounds[index].share / max(1.0F - above, FLT_EPSILON), 1.0F);
             };
             const Dual<2> share = exposed(false);
-            const Dual<2> shown = taken.lying == taken.struck ? share : exposed(true) * part(index);
+            const Dual<2> shown = taken.whole_texel() ? share : exposed(true) * part(index);
             return cover.laid(ground, cover.arrived(whole, years), held.constituent + 1U + own.cover, {share, grounds[index].seam}, shown);
         };
         return own.stands() && grounds[index].share.value > 0.0F ? grown() : ground;
@@ -748,7 +748,7 @@ template <typename Read>
 
 // --- [STEMS]
 
-[[gnu::always_inline]] inline auto material_vines::operator()(const Surface_state ground, const Shown_loss taken) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_vines::operator()(const Surface_state ground, const Local_loss taken) const -> Surface_state {
     const auto scarred = [&]() __attribute__((always_inline)) {
         const Remains marks = pulled(ground.raised(taken.depth.without_unresolved_variance()));
         const Dual<2> mean = max(marks.attached - taken.depth * safe_div(1.0F, holdfasts.depth), 0.0F);

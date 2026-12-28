@@ -129,7 +129,7 @@ inline auto material_engraving::running_out(const Drawn_stroke& way, const Surfa
     return {held.surface.thickness > 0.0F ? min(depth, held.surface.thickness) : depth, made.renewed};
 }
 
-[[gnu::always_inline]] inline auto material_engraving::operator()(const Surface_state held, const Shown_loss taken) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_engraving::operator()(const Surface_state held, const Local_loss taken) const -> Surface_state {
     const float thickness = held.surface.thickness;
     const Engraved own = cut(held);
     const auto engraved = [&]() __attribute__((always_inline)) {

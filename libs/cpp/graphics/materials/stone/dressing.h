@@ -162,7 +162,7 @@ inline auto material_margin::inside(const Surface_state& held) const -> Dual<2> 
     return {max(own.loss, 0.0F), own.reached.value};
 }
 
-[[gnu::always_inline]] inline auto material_dressing::operator()(const Surface_state held, const Shown_loss taken) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_dressing::operator()(const Surface_state held, const Local_loss taken) const -> Surface_state {
     const Dressed_face own = worked(restored(held, taken.depth));
     const float share = own.reached.value * (1.0F - held.opened().value);
     const Abraded face{.renewed = share, .scattered = share, .crushed = own.crushed * share};

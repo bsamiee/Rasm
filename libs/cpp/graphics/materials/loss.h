@@ -27,20 +27,24 @@ typedef struct material_stored_loss {
     packed_float3 depth MEANING("Meters taken, then their change a texel to the right and down");
     packed_float3 slopes MEANING("Covariance of the slope a texel hides, right, down and between the two");
     float variance;
-    float struck MEANING("Share of the texel the event touched");
+    float coverage MEANING("Share of the texel the event touched");
     float narrowed MEANING("Span of the depths it left within the texel over the span it met");
 #ifdef __METAL_VERSION__
     static auto of(const Dual<2> loss, const float share, const float left) -> material_stored_loss {
         return {
-            packed_float3(loss.value, loss.slope), packed_float3(loss.slope_covariance[0].x, loss.slope_covariance[1].y, loss.slope_covariance[0].y), loss.variance, share > 0.0F ? share : 1.0F, left
+            packed_float3(loss.value, loss.slope),
+            packed_float3(loss.slope_covariance[0].x, loss.slope_covariance[1].y, loss.slope_covariance[0].y),
+            loss.variance,
+            share > 0.0F ? metal::min(share, 1.0F) : 1.0F,
+            left
         };
     }
 
     auto field() const -> Dual<2> { return {depth.x, float2(depth.y, depth.z), metal::float2x2(0.0F), variance, metal::float2x2(float2(slopes.x, slopes.z), float2(slopes.z, slopes.y))}; }
 
-    MEANING("Whether it left matter standing between its marks") auto marks() const -> bool { return depth.x > 0.0F && struck < 1.0F - 1.0F / float(material_evenness); }
+    MEANING("Whether it left matter standing between its marks") auto marks() const -> bool { return depth.x > 0.0F && coverage < 1.0F - 1.0F / float(material_evenness); }
 
-    MEANING("Meters gone where it struck") auto deep() const -> float { return depth.x / struck; }
+    MEANING("Meters gone under the marks") auto deep() const -> float { return depth.x / coverage; }
 
     MEANING("Which of the formings of a texel shows its marks: 1 up to that depth and 2 beyond, 0 where it left none") auto place(const float border) const -> uint {
         return !marks() ? 0U : deep() > border ? 2U : 1U;
@@ -163,17 +167,17 @@ struct Stage_history {
 
     auto depth(const device Differential* const held) const -> Dual<2> { return held != nullptr ? held[texel].field() : Dual<2>(); }
 
-    MEANING("What this event took. The first forming of a surface that is formed again for its marks shows the face between them") auto taken() const -> Shown_loss {
-        const auto met = [&]() -> Shown_loss {
+    MEANING("What this event took. The first forming of a surface that is formed again for its marks shows the face between them") auto taken() const -> Local_loss {
+        const auto met = [&]() -> Local_loss {
             const material_stored_loss loss = entry.taken[texel];
             const bool again = entry.worn != nullptr;
             const auto covering = [&] {
                 const uint own = loss.place(entry.border[texel]);
-                return own > entry.place ? 0.0F : own < entry.place ? loss.struck : metal::min(loss.struck / entry.reached[texel], 1.0F);
+                return own > entry.place ? 0.0F : own < entry.place ? loss.coverage : metal::min(safe_div(loss.coverage, entry.reached[texel]), 1.0F);
             };
-            return loss.marks() && (again || entry.kept != nullptr) ? Shown_loss{loss.field(), loss.struck, again ? covering() : 0.0F} : Shown_loss{loss.field()};
+            return loss.marks() && (again || entry.kept != nullptr) ? Local_loss{loss.field(), loss.coverage, again ? covering() : 0.0F} : Local_loss{loss.field()};
         };
-        return entry.taken != nullptr ? met() : Shown_loss{};
+        return entry.taken != nullptr ? met() : Local_loss{};
     }
 
     [[gnu::always_inline]] auto found() const -> Surface_state { return entry.found[texel]; }

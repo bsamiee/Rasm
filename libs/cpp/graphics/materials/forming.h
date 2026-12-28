@@ -379,9 +379,9 @@ template <typename Stage, auto... Part>
             const Surface_loss loss = own.lost(held);
             const auto begun = [&] {
                 Stage::moves ? void(places[index] = loss.site) : void();
-                return material_stored_loss::of(loss.depth, loss.struck, loss.narrowed);
+                return material_stored_loss::of(loss.depth, loss.coverage, loss.narrowed);
             };
-            return round > 0U ? material_stored_loss::of(taken.field() + level.mapped(0.0F, (loss.depth.value - taken.depth.x) / step), taken.struck, taken.narrowed) : begun();
+            return round > 0U ? material_stored_loss::of(taken.field() + level.mapped(0.0F, (loss.depth.value - taken.depth.x) / step), taken.coverage, taken.narrowed) : begun();
         });
 }
 

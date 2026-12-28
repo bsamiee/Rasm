@@ -102,7 +102,7 @@ inline auto material_chipping::lost(const Dual<2> outline, const Dual<2> face, c
     return {found.loss, found.share.value};
 }
 
-[[gnu::always_inline]] inline auto material_chipping::operator()(const Surface_state held, const Shown_loss taken) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_chipping::operator()(const Surface_state held, const Local_loss taken) const -> Surface_state {
     constexpr float lip = 0x1p-4F;
     const Dual<2> gone = taken.here();
     const float stray = metal::min(metal::max(gone.value, 0.0F), metal::sqrt(gone.variance));

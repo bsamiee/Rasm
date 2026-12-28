@@ -343,7 +343,7 @@ static inline auto either(const Dual<2> a, const Dual<2> b) -> Dual<2> { return 
     return {all.gone + all.open * opening, 1.0F, loose ? moved() : held.site};
 }
 
-[[gnu::always_inline]] inline auto material_impact::operator()(const Surface_state held, const Surface_state found, const Shown_loss taken) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_impact::operator()(const Surface_state held, const Surface_state found, const Local_loss taken) const -> Surface_state {
     const Glass_pane struck_pane = with<&Glass_pane::taken>(pane_of(found), taken.depth.value);
     const auto broke = [&]() __attribute__((always_inline)) {
         const Broken_glass all = struck(found, struck_pane, broken);

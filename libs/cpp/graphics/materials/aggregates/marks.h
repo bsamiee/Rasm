@@ -366,7 +366,7 @@ template <typename Rich>
     });
 }
 
-[[gnu::always_inline]] static inline auto pierced(const Surface_state held, const Impression marks, const Shown_loss taken = {}) -> Surface_state {
+[[gnu::always_inline]] static inline auto pierced(const Surface_state held, const Impression marks, const Local_loss taken = {}) -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const float thickness = held.surface.thickness;
         const auto opened = [&]() __attribute__((always_inline)) {

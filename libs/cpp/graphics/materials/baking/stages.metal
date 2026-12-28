@@ -85,7 +85,7 @@
     const float2 range =
         over_marks(float2(INFINITY, 0.0F), [](const float2 held, const material_stored_loss mark) { return float2(metal::min(held.x, mark.deep()), metal::max(held.y, mark.deep())); });
     const float border = range.y > apart * range.x ? metal::sqrt(range.x * range.y) : range.y;
-    const float share = over_marks(float(place == 0U), [&](const float held, const material_stored_loss mark) { return mark.place(border) == place ? held + (1.0F - held) * mark.struck : held; });
+    const float share = over_marks(float(place == 0U), [&](const float held, const material_stored_loss mark) { return mark.place(border) == place ? held + (1.0F - held) * mark.coverage : held; });
 
     // --- [SURFACES]
 

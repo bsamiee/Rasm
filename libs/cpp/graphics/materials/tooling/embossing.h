@@ -268,7 +268,7 @@ inline auto material_etching::bitten(const Surface_state& held) const -> Dual<2>
     return {open * depth, open.value};
 }
 
-[[gnu::always_inline]] inline auto material_etching::operator()(const Surface_state held, const Shown_loss taken) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_etching::operator()(const Surface_state held, const Local_loss taken) const -> Surface_state {
     const Dual<2> open = bitten(held);
     const auto worked = with<&shading_surface_properties::roughness>(held.surface, face.roughness > 0.0F ? face.roughness : held.surface.roughness);
     return held.replaced(worked, taken.over(open), held.constituent, held.pores, held.color_ior).raised(open * (face(held.stock, face.seed) + metal::max(-depth, 0.0F)));
