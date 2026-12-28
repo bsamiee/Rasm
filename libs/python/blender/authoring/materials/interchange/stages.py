@@ -190,19 +190,17 @@ def author_document(prim: object, document: Document, /) -> None:
             definition = None if node is None else node.getNodeDef()
             if definition is None:
                 raise MaterialXError(name, "missing MaterialX node definition")
-            path, body = parent.AppendChild(name), definition.getImplementation() if definition.getAttribute("blender_node") else None
+            path, body = parent.AppendChild(name), definition.getImplementation() if definition.getDocument().getDataLibrary() is not None else None
             built = shade.NodeGraph.Define(stage, path) if isinstance(body, NodeGraph) else shade.Shader.Define(stage, path)
             for port in node.getInputs():
                 supplied(built.CreateInput(port.getName(), _TYPES.get(port.getType(), sdf.ValueTypeNames.Token)), port)
-            record = {name: held.getAttribute(name) for held in (definition, node) for name in held.getAttributeNames() if name.startswith("blender_")}
             if isinstance(body, NodeGraph):
-                record |= {f"socket_{port.getName()}": port.getAttribute("blender_socket") for port in definition.getActiveInputs()}
                 inside = nodes(body, path, built)
                 for output in body.getOutputs():
                     wired(built.CreateOutput(output.getName(), _TYPES[output.getType()]), inside(output.getNodeName()), output)
             else:
                 built.CreateIdAttr(definition.getName())
-            if record:
+            if record := {name: held.getAttribute(name) for held in (definition, node) for name in held.getAttributeNames() if name.startswith("blender_")}:
                 built.GetPrim().SetCustomDataByKey(_RECORD, record)
             return built
 
@@ -430,11 +428,9 @@ def stage_document(material: object, /) -> tuple[Document, bool]:
         name = document.createValidChildName(str(holder.GetName()))
         made = document.addNodeDef(f"ND_{name}", kinds[output.GetTypeName()], name)
         for key, text in record.items():
-            if not key.startswith("socket_"):
-                made.setAttribute(key, text)
+            made.setAttribute(key, text)
         for port in shader.GetInputs():
-            entry = made.addInput(port.GetBaseName(), kinds[port.GetTypeName()])
-            entry.setAttribute("blender_socket", record[f"socket_{port.GetBaseName()}"])
+            made.addInput(port.GetBaseName(), kinds[port.GetTypeName()])
         body = document.addNodeGraph(f"NG_{name}")
         body.setNodeDefString(made.getName())
         match source(output):

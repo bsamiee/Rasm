@@ -5,7 +5,9 @@ from collections.abc import Callable, Iterable, Mapping
 from functools import cache
 from importlib import import_module
 from itertools import accumulate, count, pairwise
+from math import atan2, cos, degrees, sin
 from types import MappingProxyType
+from typing import Self
 
 import bpy
 from msgspec import Struct
@@ -13,12 +15,42 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.materials.baking.positions import uv_densities
-from rasm.materials.interchange.fields import Coordinates, float_values
 from rasm.textures.errors import MaterialXError
 
 geom, sdf, shade, tf, usd, vt = map(import_module, ("pxr.UsdGeom", "pxr.Sdf", "pxr.UsdShade", "pxr.Tf", "pxr.Usd", "pxr.Vt"))
 
 # --- [TYPES] ----------------------------------------------------------------------------
+
+
+class Placement(Struct, frozen=True):
+    """Affine map of one UV chart, its matrix row by row."""
+
+    chart: str
+    matrix: tuple[float, ...] = (1.0, 0.0, 0.0, 1.0)
+    offset: tuple[float, ...] = (0.0, 0.0)
+
+    @classmethod
+    def of(cls, chart: str, matrix: NDArray[numpy.float64], offset: NDArray[numpy.float64], /) -> Self:
+        """Places a chart by arrays, equal maps alike to seven decimals."""
+        return cls(chart, float_values(numpy.round(matrix, 7) + 0.0), float_values(numpy.round(offset, 7) + 0.0))
+
+    @property
+    def linear(self) -> NDArray[numpy.float64]:
+        """Matrix of the map."""
+        return numpy.reshape(self.matrix, (2, 2))
+
+    def unlaid(self, points: NDArray[numpy.float64], /) -> NDArray[numpy.float64]:
+        """Finds the chart coordinates this maps to some points."""
+        return (points - self.offset) @ numpy.linalg.inv(self.linear).T
+
+    def scale_rotation(self, /) -> tuple[float, float, float] | None:
+        """Factors the map into U scale, V scale and degrees of rotation, absent for a sheared map."""
+        a, b, c, d = self.matrix
+        angle = atan2(c, a) if a or c else atan2(-b, d)
+        ca, sa = cos(angle), sin(angle)
+        sx, sy = a * ca + c * sa, d * ca - b * sa
+        sheared = max(abs(b * ca + d * sa), abs(c * ca - a * sa)) > 1e-6 * max(abs(sx), abs(sy))
+        return None if sheared else (sx, sy, degrees(angle))
 
 
 class MeshCharts(Struct, frozen=True):
@@ -54,7 +86,7 @@ class BoundMeshes(Struct, frozen=True):
     densities: Mapping[str, float] = MappingProxyType({})
     bounds: tuple[tuple[float, float, float], tuple[float, float, float]] | None = None
 
-    def unit_square(self, chart: str, /) -> Coordinates:
+    def unit_square(self, chart: str, /) -> Placement:
         """Maps the chart's range, widened to hold the unit square, onto the unit square."""
         ranges = tuple(
             (values.min(axis=0), values.max(axis=0))
@@ -66,7 +98,7 @@ class BoundMeshes(Struct, frozen=True):
         )
         low = numpy.min((numpy.zeros(2), *(minimum for minimum, _ in ranges)), axis=0)
         extent = numpy.max((numpy.ones(2), *(maximum for _, maximum in ranges)), axis=0) - low
-        return Coordinates(chart, float_values(numpy.diag(1.0 / extent)), float_values(-low / extent))
+        return Placement.of(chart, numpy.diag(1.0 / extent), -low / extent)
 
     def world_scale(self, /) -> float:
         """Reads the common distance scale across meshes and composed transform samples, including rigid animation."""
@@ -90,26 +122,30 @@ class BoundMeshes(Struct, frozen=True):
             case _:
                 raise MaterialXError(self.material, chart, "no tangent primvars shared by every mesh")
 
-    def author_chart(self, coordinates: Coordinates, /) -> str:
+    def author_chart(self, placement: Placement, /) -> str:
         """Authors an affine map of a chart as a new UV primvar on each mesh, returning its name."""
         targets = tuple(geom.PrimvarsAPI(editable_mesh(self.stage, path)) for path in self.paths)
         if not targets:
-            raise MaterialXError(coordinates.chart, "unbound affine texture chart")
-        names = (f"preview_{coordinates.chart}_{index}" for index in count())
+            raise MaterialXError(placement.chart, "unbound affine texture chart")
+        names = (f"preview_{placement.chart}_{index}" for index in count())
         name = next(name for name in names if not any(target.HasPrimvar(name) for target in targets))
-        matrix = numpy.reshape(coordinates.matrix, (2, 2))
         for target in targets:
-            original = target.FindPrimvarWithInheritance(coordinates.chart)
+            original = target.FindPrimvarWithInheritance(placement.chart)
             placed = target.CreatePrimvar(name, original.GetTypeName(), original.GetInterpolation())
             for time in sample_times(original.GetTimeSamples(), include_default=True):
                 if (uv := original.ComputeFlattened(time)) is not None:
-                    placed.Set(vt.Vec2fArray.FromNumpy((numpy.asarray(uv) @ matrix.T + coordinates.offset).astype(numpy.float32)), time)
+                    placed.Set(vt.Vec2fArray.FromNumpy((numpy.asarray(uv) @ placement.linear.T + placement.offset).astype(numpy.float32)), time)
         return name
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [CHARTS]
+
+
+def float_values(value: object, /) -> tuple[float, ...]:
+    """Flattens numbers into a tuple of floats."""
+    return tuple(numpy.asarray(value, dtype=numpy.float64).ravel().tolist())
 
 
 def sample_times(times: Iterable[float], /, *, include_default: bool = False) -> tuple[object, ...]:

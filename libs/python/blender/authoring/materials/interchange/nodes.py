@@ -624,6 +624,11 @@ OPERATIONS: Final[tuple[Operation, ...]] = (
     Operation(category="mix", kind=bpy.types.ShaderNodeMix, returns="vector3", members={**_PLAIN, "data_type": "VECTOR", "factor_mode": "NON_UNIFORM"}, reads=("vector3",), order=("mix", "bg", "fg")),
     Operation(category="mix", kind=bpy.types.ShaderNodeMix, returns="vector3", members={**_PLAIN, "data_type": "VECTOR"}, reads=("float", "vector3"), order=("mix", "bg", "fg")),
     Operation(category="mix", kind=bpy.types.ShaderNodeMix, returns="color3", members={**_PLAIN, "data_type": "RGBA"}, reads=("float", "color3"), order=("mix", "bg", "fg")),
+    *(Operation(category="extract", kind=bpy.types.ShaderNodeSeparateXYZ, returns="float", reads=("vector3",), fixed={"index": index}, socket=lane) for index, lane in enumerate("XYZ")),
+    *(
+        Operation(category="extract", kind=bpy.types.ShaderNodeSeparateColor, returns="float", members={"mode": "RGB"}, reads=("color3",), fixed={"index": index}, socket=lane)
+        for index, lane in enumerate(("Red", "Green", "Blue"))
+    ),
     Operation(category="combine3", kind=bpy.types.ShaderNodeCombineXYZ, returns="vector3"),
     Operation(category="combine3", kind=bpy.types.ShaderNodeCombineColor, returns="color3", members={"mode": "RGB"}),
     Operation(category="power", kind=bpy.types.ShaderNodeGamma, returns="color3", reads=("color3", "float")),

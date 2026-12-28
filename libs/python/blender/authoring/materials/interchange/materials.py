@@ -11,7 +11,7 @@ from typing import Final, Literal
 import bpy
 from expression import Error, Ok, Some
 from expression.collections import seq
-from MaterialX.PyMaterialXCore import createDocument, DISPLACEMENT_SHADER_TYPE_STRING, Document, Node, SURFACE_SHADER_TYPE_STRING, VOLUME_SHADER_TYPE_STRING
+from MaterialX.PyMaterialXCore import createDocument, Document, Node
 from MaterialX.PyMaterialXFormat import writeToXmlString
 import msgspec
 from msgspec import Struct
@@ -28,7 +28,7 @@ from rasm.materials.baking.cycles import Bake, bake_maps
 from rasm.materials.baking.positions import uv_densities
 from rasm.materials.interchange.closures import read_closure, shader_writer
 from rasm.materials.interchange.trees import live_tree, LiveTree
-from rasm.materials.interchange.values import Frame, InexpressibleError, PortValue, Scene, value_reader, value_writer
+from rasm.materials.interchange.values import Frame, InexpressibleError, Scene, value_reader, value_writer
 from rasm.materials.slots import assign_material
 from rasm.materials.surfaces.closures import mix_shader
 from rasm.materials.surfaces.fields import REFERENCE_WHITE
@@ -158,43 +158,30 @@ def write_materialx(
 
 
 def material_document(name: str, live: LiveTree, frame: Frame, lost: Callable[[Faults], None], /, *, method: str) -> Document:
-    """Writes the outputs of a material as one document, its volume as a second material of it. A surface without any equivalent raises `InexpressibleError`."""
+    """Writes the outputs of a material as one document, its volume as a second material of it."""
     document = createDocument()
     document.setDataLibrary(data_library())
     document.setColorSpace("lin_rec709")
     worn = document.addMaterialNode(document.createValidChildName(name))
-    value = value_writer(document, live, frame, lost)
-    surface, volume, relief = shader_writer(document, live, frame, lost, value)
-    terminals = live.terminals
-
-    def optional(terminal: str, write: Callable[[Expr], Node], owner: Callable[[], Node], port: str, /) -> None:
-        """Connects an output the material also stands without."""
-        match terminals.get(terminal):
-            case Expr() as term:
-                try:
-                    shader = write(term)
-                except InexpressibleError as cause:
-                    lost(Fault.of(TextureReason.OMITTED, name, ". ".join(map(str, cause.args)), member=f"its {terminal.lower()}"))
-                else:
-                    owner().setConnectedNode(port, shader)
-            case _:
-                pass
-
-    if isinstance(held := terminals.get("Surface"), Expr):
-        worn.setConnectedNode(SURFACE_SHADER_TYPE_STRING, surface(held))
-    optional("Displacement", relief, lambda: worn, DISPLACEMENT_SHADER_TYPE_STRING)
-    optional("Volume", volume, lambda: document.addNode("volumematerial", f"{worn.getName()}_volume", "material"), VOLUME_SHADER_TYPE_STRING)
+    value, named = value_writer(document, live, frame, lost)
+    shader, terminals = shader_writer(document, live, frame, lost, value, named), live.terminals
     if "Displacement" in terminals:
         worn.setAttribute("blender_displacement_method", method)
         if method == "BUMP":
             lost(Fault.of(TextureReason.APPROXIMATED, name, "MaterialX moves the surface where Blender only shades it", member="its displacement"))
-    if (thickness := terminals.get("Thickness")) is not None:
-        held = value(product(thickness, frame.meters_per_unit), "float")
-        port = document.addOutput(THICKNESS, "float")
-        if isinstance(held, Node):
-            port.setConnectedNode(held)
+    for terminal in ("Surface", "Displacement", "Volume"):
+        if not isinstance(held := terminals.get(terminal), Expr):
+            continue
+        try:
+            made = shader(terminal, held)
+        except InexpressibleError as cause:
+            lost(Fault.of(TextureReason.OMITTED, name, ". ".join(map(str, cause.args)), member=f"its {terminal.lower()}"))
         else:
-            port.setValue(held)
+            owner = document.addNode("volumematerial", f"{worn.getName()}_volume", "material") if terminal == "Volume" else worn
+            owner.setConnectedNode(f"{terminal.lower()}shader", made)
+    if (thickness := terminals.get("Thickness")) is not None:
+        held, port = value(product(thickness, frame.meters_per_unit), "float"), document.addOutput(THICKNESS, "float")
+        port.setConnectedNode(held) if isinstance(held, Node) else port.setValue(held)
     return document
 
 
@@ -358,7 +345,7 @@ def material_plan(document: Document, material: Node, scene: Callable[..., Scene
     """
     losses: list[Fault] = []
     receiving = scene(lost=losses.extend)
-    read: Callable[[object], PortValue] = value_reader(receiving, partial(read_closure, receiving))(document)
+    read = value_reader(document, receiving, partial(read_closure, receiving))
     filling = document.getNode(f"{material.getName()}_volume")
 
     def terminal(name: str, owner: Node, /) -> Input:

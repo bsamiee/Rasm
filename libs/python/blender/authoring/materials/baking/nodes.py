@@ -253,12 +253,12 @@ def node_losses(materials: Iterable[bpy.types.Material], /) -> tuple[Fault, ...]
 
     def causes(material: bpy.types.Material, /) -> tuple[str, ...]:
         with ExitStack() as scope:
-            found = _flat(scope, material).map(lambda flat: tuple(closure_terms(outlet)[1] for output in _outputs(flat) for outlet, _, area in _covering(output.inputs["Surface"], 1.0) if area != 0.0))
+            found = _flat(scope, material).map(
+                lambda flat: tuple(cause for output in _outputs(flat) for outlet, _, area in _covering(output.inputs["Surface"], 1.0) if area != 0.0 for cause in closure_terms(outlet)[1])
+            )
             return found.default_value(())
 
-    return tuple(
-        fault for material in dict.fromkeys(materials) for cause in dict.fromkeys(causes(material)) if cause for fault in Fault.of(TextureReason.APPROXIMATED, material, cause, member="its shading")
-    )
+    return tuple(fault for material in dict.fromkeys(materials) for cause in dict.fromkeys(causes(material)) for fault in Fault.of(TextureReason.APPROXIMATED, material, cause, member="its shading"))
 
 
 # --- [MATERIALS]
@@ -396,7 +396,7 @@ def _covering(inlet: bpy.types.NodeSocket, area: float | None, /) -> Iterator[tu
                 yield link.from_socket, inlet, area
 
 
-def closure_terms(outlet: bpy.types.NodeSocket, /) -> tuple[dict[str, Input], str, Mapping[str, tuple[Socket, bpy.types.NodeSocket]]]:
+def closure_terms(outlet: bpy.types.NodeSocket, /) -> tuple[dict[str, Input], tuple[str, ...], Mapping[str, tuple[Socket, bpy.types.NodeSocket]]]:
     """States a live closure in OpenPBR's terms, and a color wired in its place as the light it gives off.
 
     Returns:
@@ -404,9 +404,10 @@ def closure_terms(outlet: bpy.types.NodeSocket, /) -> tuple[dict[str, Input], st
     """
     if isinstance(outlet, bpy.types.NodeSocketShader) and outlet.node is not None:
         inputs, linked = _closure_inputs(outlet.node)
-        return *closure_openpbr(type(outlet.node), inputs, members={"fresnel_type": getattr(outlet.node, "fresnel_type", "")}), linked
+        members = {name: getattr(outlet.node, name) for name in ("distribution", "fresnel_type", "subsurface_method") if hasattr(outlet.node, name)}
+        return *closure_openpbr(type(outlet.node), inputs, members=members), linked
     color = Socket(key="Color", kind=base_socket(type(outlet)))
-    return {"emission_color": group_input(color), "emission_luminance": 1.0}, "", {"Color": (color, outlet)}
+    return {"emission_color": group_input(color), "emission_luminance": 1.0}, (), {"Color": (color, outlet)}
 
 
 def _closure_inputs(node: bpy.types.Node, /) -> tuple[dict[str, Input], dict[str, tuple[Socket, bpy.types.NodeSocket]]]:
