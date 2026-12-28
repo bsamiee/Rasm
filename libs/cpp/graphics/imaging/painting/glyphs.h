@@ -42,7 +42,8 @@ typedef struct imaging_glyph_page {
     float aspect PARAMETER(parameter_unit_one, 0.0625F, 16.0F, "Width of a cell over its height") USUAL(0.5F, 1.0F);
     uint32_t side SUPPLIED("Texels along a side of the square tile each character has in the sheet");
     uint32_t count SUPPLIED("Characters in the sheet, row by row");
-    uint32_t weights SUPPLIED("Weights the sheet holds its characters in, all of them in one weight and then all in the next, from which a cell of a text takes the one its light asks for. 0 counts as 1");
+    uint32_t weights SUPPLIED(
+        "Weights the sheet holds its characters in, all of them in one weight and then all in the next, from which a cell of a text takes the one its light asks for. 0 counts as 1");
     uint32_t letters SUPPLIED("Letters of the text");
     uint32_t areas PARAMETER(parameter_unit_one, 1.0F, 4.0F, "Parts along a side of a cell in which the ink of character and picture are compared");
     metal_seed_parameters seed;

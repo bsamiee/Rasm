@@ -98,9 +98,11 @@ struct Stripe_grid {
         };
         const auto [left, columns, across] = side(axes.whole.x, axes.coarse.x, part.x, part.z);
         const auto [above, rows, down] = side(axes.whole.y, axes.coarse.y, part.y, part.w);
-        return {.width = static_cast<std::uint32_t>(across),
+        return {
+            .width = static_cast<std::uint32_t>(across),
             .height = static_cast<std::uint32_t>(down),
-            .axes = {.whole = axes.whole, .corner = axes.corner, .coarse = axes.coarse, .fine = {texel, texel}, .start = {left, above}, .length = {columns, rows}}};
+            .axes = {.whole = axes.whole, .corner = axes.corner, .coarse = axes.coarse, .fine = {texel, texel}, .start = {left, above}, .length = {columns, rows}}
+        };
     }
 
     static auto over(std::uint32_t width, std::uint32_t height, const Stripes& rows) -> Stripe_grid { return over(width, height, rows.spacing, imaging_stripes_crowded(rows)); }
@@ -191,10 +193,9 @@ inline auto stripes(scheduling::Plan& plan,
         return written;
     };
     const auto waves = plan.run({.function = "imaging_stripe_waves"}, content, {.resources = {lead.directions, tone, lead.outlines}, .records = {scheduling::Record{pass}}});
-    const auto carried =
-        stated.course.slack > 0.0F && counted.previous != scheduling::Resource::none && turned.previous != scheduling::Resource::none
-            ? plan.run({.function = "imaging_stripe_history"}, content, {.resources = {waves, lead.motion, counted.previous, turned.previous}, .records = {scheduling::Record{pass}}})
-            : scheduling::Resource::none;
+    const auto carried = stated.course.slack > 0.0F && counted.previous != scheduling::Resource::none && turned.previous != scheduling::Resource::none
+                             ? plan.run({.function = "imaging_stripe_history"}, content, {.resources = {waves, lead.motion, counted.previous, turned.previous}, .records = {scheduling::Record{pass}}})
+                             : scheduling::Resource::none;
     const auto settled =
         std::ranges::fold_left(std::views::indices(static_cast<std::uint32_t>(levels.size())) | std::views::reverse, scheduling::Resource::none, [&](scheduling::Resource above, std::uint32_t level) {
             return std::ranges::fold_left(std::views::indices(static_cast<std::uint32_t>(stripes_rounds)),

@@ -238,8 +238,7 @@ inline auto region_at(constant imaging_mosaic& mosaic, const metal::texture2d<ui
     const uint piece = position.y * colors.get_width() + position.x;
     const float4 light = sums[piece].total();
     const float3 mean = unpremultiply(light).rgb;
-    const Laid_site site =
-        metal::is_null_texture(sites) ? with<&Laid_site::key>(Laid_site{}, piece) : Site_table{texture_extent(sites), whole_extent(mosaic)}.read(sites, position);
+    const Laid_site site = metal::is_null_texture(sites) ? with<&Laid_site::key>(Laid_site{}, piece) : Site_table{texture_extent(sites), whole_extent(mosaic)}.read(sites, position);
     const auto on_hand = [&] {
         const Steps<grid_longest_side> hand(table_size(glasses));
         const float3 seen = rgb_to_oklab(mean);

@@ -236,14 +236,18 @@ inline auto whole_extent(constant imaging_glyph_page& page) -> float2 { return f
         const uint glyph = letter + index * characters;
         return reads ? float2(parts.ink(shapes, glyph), float(glyph)) : tones.read(uint2(index, 0U)).xy;
     };
-    const Match best = fold(Steps<grid_longest_side>(!stands ? 0U : reads ? page.count / characters : page.count), Match{INFINITY, 0U}, [&](const uint index, const Match held) {
-        const float2 next = candidate(index);
-        const uint glyph = uint(next.y);
-        const float missed = safe_div(next.x - wanted, range);
-        const float toneless = missed * missed;
-        const float cost = page.shaping > 0.0F && toneless < held.cost ? toneless + page.shaping * unlike(glyph, next.x) : toneless;
-        return cost < held.cost ? Match{cost, glyph} : held;
-    });
+    const Match best = fold(Steps<grid_longest_side>(!stands ? 0U
+                                                     : reads ? page.count / characters
+                                                             : page.count),
+        Match{INFINITY, 0U},
+        [&](const uint index, const Match held) {
+            const float2 next = candidate(index);
+            const uint glyph = uint(next.y);
+            const float missed = safe_div(next.x - wanted, range);
+            const float toneless = missed * missed;
+            const float cost = page.shaping > 0.0F && toneless < held.cost ? toneless + page.shaping * unlike(glyph, next.x) : toneless;
+            return cost < held.cost ? Match{cost, glyph} : held;
+        });
 
     // --- [INK]
 
@@ -311,9 +315,7 @@ inline auto whole_extent(constant imaging_glyph_page& page) -> float2 { return f
         const metal::float2x2 frame = metal::transpose(rotation(choice.yz));
         const float side = float(page.side);
         const float2 local = (frame * own.within + 0.5F) * side;
-        const auto cover = [&](const float2 tap) {
-            return metal::all(tap >= 0.0F && tap < side) ? bilinear(sheet, side * float2(glyph) + metal::clamp(tap, 0.5F, side - 0.5F)).a : 0.0F;
-        };
+        const auto cover = [&](const float2 tap) { return metal::all(tap >= 0.0F && tap < side) ? bilinear(sheet, side * float2(glyph) + metal::clamp(tap, 0.5F, side - 0.5F)).a : 0.0F; };
         const float stretch = side / own.pitch;
         const auto filtered = [&] {
             const float separation = metal::saturate(stretch - 1.0F) * stretch / (2.0F * metal::sqrt(3.0F));

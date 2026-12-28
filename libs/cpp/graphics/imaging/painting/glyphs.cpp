@@ -153,9 +153,7 @@ auto planned(const imaging_glyph_page& page, const scheduling_request& request) 
             {.resources = {parts, shapes, tones, celled.sites.table, text, places}, .records = {record}});
         std::vector drawn{picture, sheet, chosen[0], chosen[1], celled.sites.table, celled.owners, celled.sites.contours};
         const std::vector reach(drawn.size(), Reach{});
-        plan.output({.function = "imaging_glyph_tiles"},
-            as_role(imaging_glyph_role_shown, image),
-            {.resources = std::move(drawn), .records = {record, Record{celled.ground}}, .reach = reach});
+        plan.output({.function = "imaging_glyph_tiles"}, as_role(imaging_glyph_role_shown, image), {.resources = std::move(drawn), .records = {record, Record{celled.ground}}, .reach = reach});
         return std::move(plan);
     });
 }

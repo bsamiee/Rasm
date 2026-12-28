@@ -45,8 +45,8 @@ typedef struct SUBJECT(pattern) imaging_mosaic_fitting {
     float settled PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the way each round moves a tessera to the middle of the room it has");
     float fitted PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share in which it takes the size of that room, 0 to keep the size its row or point gave it");
     float slack PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Share by which it may be cut larger than its size to close a gap. What remains is mortar") USUAL(0.0F, 0.3F);
-    packed_float2 parting LANES("along", "across") PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Share of its size left to the mortar between it and the next in its row, and between rows, so a joint narrows with its tesserae")
-        USUAL(0.0F, 0.7F);
+    packed_float2 parting LANES("along", "across")
+        PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Share of its size left to the mortar between it and the next in its row, and between rows, so a joint narrows with its tesserae") USUAL(0.0F, 0.7F);
 } imaging_mosaic_fitting;
 
 typedef struct SUBJECT(joints) imaging_mosaic_leading {
@@ -93,8 +93,10 @@ typedef struct SUBJECT(pattern) imaging_mosaic {
     float proportion PARAMETER(parameter_unit_one, 0.0625F, 16.0F, "Width of a piece over that height, which for a tessera runs along its row") USUAL(0.5F, 2.0F);
     imaging_mosaic_cuts cuts;
     imaging_rows rows MEANING("How rows lie on the form and close up over detail");
-    packed_float4 detailed LANES("left", "top", "right", "bottom")
-        PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Part of the whole picture that detail is read in, in shares of its sides. Past it tesserae keep the size stated, and only here are their rows solved finer. 0 for all of it");
+    packed_float4 detailed LANES("left", "top", "right", "bottom") PARAMETER(parameter_unit_one,
+        0.0F,
+        1.0F,
+        "Part of the whole picture that detail is read in, in shares of its sides. Past it tesserae keep the size stated, and only here are their rows solved finer. 0 for all of it");
     imaging_course course MEANING("What rows and tesserae follow, and the outlines they are cut along");
     uint32_t rounds PARAMETER(parameter_unit_one, 0.0F, 32.0F, "Rounds in which tesserae settle") USUAL(0.0F, 3.0F);
     imaging_mosaic_fitting fitting;
@@ -103,8 +105,8 @@ typedef struct SUBJECT(pattern) imaging_mosaic {
         "Texels across and down the picture of points, that of tesserae laid before, or a drawing of another size than the whole picture. The plan counts the pieces of a lattice");
     uint32_t numbers SUPPLIED("Greatest number in a drawing or in pieces of the caller's own");
     metal_grid_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of this one");
-    metal_grid_origin whole SUPPLIED(
-        "Pixels of the whole picture where this one is a part of it, 0 where it is all of it. A part takes the colors, and any tesserae, contours and drawing, that the whole was laid with at any size");
+    metal_grid_origin whole SUPPLIED("Pixels of the whole picture where this one is a part of it, 0 where it is all of it. A part takes the colors, and any tesserae, contours and drawing, that the "
+                                     "whole was laid with at any size");
     imaging_mosaic_setting setting;
 } imaging_mosaic;
 

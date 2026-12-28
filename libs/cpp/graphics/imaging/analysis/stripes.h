@@ -67,8 +67,7 @@ typedef struct imaging_site {
 } imaging_site;
 
 typedef struct Stripes {
-    float spacing PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Distance between rows in pixels of the picture")
-        USUAL(1.0F, 4096.0F);
+    float spacing PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Distance between rows in pixels of the picture") USUAL(1.0F, 4096.0F);
     float pitch PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Distance between marks along a row, in spacings") USUAL(0.05F, 256.0F);
     float stagger PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Shift of each row along the last, in marks");
     float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction of the rows from the form, 0 along it and a quarter turn around it") USUAL(-3.1415927F, 3.1415927F);
@@ -81,7 +80,8 @@ typedef struct Stripes {
 } Stripes;
 
 static_assert(sizeof(imaging_course) == 64U && alignof(imaging_course) == 4U && __builtin_offsetof(imaging_course, motion) == 32U);
-static_assert(sizeof(imaging_site) == 16U && alignof(imaging_site) == 4U && sizeof(imaging_rows) == 40U && sizeof(Stripes) == 116U && alignof(Stripes) == 4U && __builtin_offsetof(Stripes, course) == 52U);
+static_assert(
+    sizeof(imaging_site) == 16U && alignof(imaging_site) == 4U && sizeof(imaging_rows) == 40U && sizeof(Stripes) == 116U && alignof(Stripes) == 4U && __builtin_offsetof(Stripes, course) == 52U);
 
 #ifndef __METAL_VERSION__
 // --- [OPERATIONS] ----------------------------------------------------------------------

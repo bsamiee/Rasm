@@ -61,9 +61,7 @@ struct Laid {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto colors_of(std::uint32_t width, std::uint32_t height) -> scheduling_resource {
-    return as_role(imaging_mosaic_role_colors, standing_whole(plane(scheduling_format_rgba16_float, width, height)));
-}
+auto colors_of(std::uint32_t width, std::uint32_t height) -> scheduling_resource { return as_role(imaging_mosaic_role_colors, standing_whole(plane(scheduling_format_rgba16_float, width, height))); }
 
 auto numbered_colors(const imaging_mosaic& work) -> scheduling_resource {
     const auto width = std::clamp(work.numbers, 1U, numbers_across);
@@ -110,7 +108,11 @@ auto tessellated(Plan& plan, const Commission& order) -> Laid {
         const auto lead = lead_of(plan, laying, order.picture);
         const auto form = laying.pointed ? lead.directions : Resource::none;
         const auto pointed = [&] {
-            return settled({.table = Resource::none, .content = stated, .contours = lead.contours}, order.standing(imaging_mosaic_role_points, plan), form, plan.scratch(scheduling::buffer(sizeof(Numbered_sum), true)), 0U);
+            return settled({.table = Resource::none, .content = stated, .contours = lead.contours},
+                order.standing(imaging_mosaic_role_points, plan),
+                form,
+                plan.scratch(scheduling::buffer(sizeof(Numbered_sum), true)),
+                0U);
         };
         const auto along = [&] { return sites_along_rows(plan, laying, lead, plan.supplied(imaging_mosaic_role_detail, order.whole), work.rounds == 0U); };
         return std::ranges::fold_left(std::views::indices(work.rounds), laying.pointed ? pointed() : along(), [&](const Laid_sites& held, std::uint32_t round) {
