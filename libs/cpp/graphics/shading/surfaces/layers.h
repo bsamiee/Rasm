@@ -240,10 +240,6 @@ struct Layer {
     }
 };
 
-static inline auto fuzz_layer(const float weight, const float3 color, const float roughness, const metal::float3x3 frame) -> Layer<Fibers> {
-    return {.lobe = {Microflakes::upright(roughness)}, .frame = frame, .weight = weight, .underside = color};
-}
-
 // --- [SUBSTRATES]
 
 MEANING("Axis from its parts to the right and down, whose length is the sine of its lean") static inline auto leaned_axis(const float2 lean) -> float3 {
@@ -434,6 +430,12 @@ struct Substance {
                    .downward = entered * spared * interior.transmitted,
                };
     }
+
+    template <typename... At>
+    auto energy(const At... direction) const -> Energy {
+        const Visible_facets at = facets.visible(direction...);
+        return energy(at, buried, crossing(at, direction...), flashing(direction...));
+    }
 };
 
 struct Base_lobes {
@@ -457,16 +459,9 @@ struct Base_lobes {
 
     auto normal() const -> float3 { return frame[2]; }
 
-    auto average() const -> Energy {
-        const Visible_facets around = substance.facets.visible();
-        return substance.energy(around, substance.buried, substance.crossing(around), substance.flashing());
-    }
+    auto average() const -> Energy { return substance.energy(); }
 
-    auto mirrored_share(const float3 direction) const -> float {
-        const float3 local = direction * frame;
-        const Visible_facets at = substance.facets.visible(local);
-        return substance.energy(at, substance.buried, substance.crossing(at, local), substance.flashing(local)).mirrored_share();
-    }
+    auto mirrored_share(const float3 direction) const -> float { return substance.energy(direction * frame).mirrored_share(); }
 
     auto evaluate(const float3 toward, const float radius = 0.0F) const -> Scattered {
         const float3 light = toward * frame;
