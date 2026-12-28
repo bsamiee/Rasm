@@ -12,9 +12,6 @@ from expression import NOTHING, Ok, Option, option, Some
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.nodes.expressions.terms import Expr
-from rasm.nodes.interfaces.ports import Socket
-from rasm.render_sessions.editors.fields import FilePath
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.file_browser import Open, Save
@@ -34,7 +31,9 @@ from rasm.datablocks.rna.enums import choices, enum_choices, EnumItem
 from rasm.datablocks.rna.paths import rooted
 from rasm.datablocks.rna.values import Value
 from rasm.image_data.color.views import ColorSpace
+from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.interfaces.declarations import Interface
+from rasm.nodes.interfaces.ports import Fixed, Socket
 from rasm.rasters.color.lattices import cube_split, Lattice, Rational
 from rasm.rasters.color.processors import bracketed, converted, processor
 from rasm.rasters.files.buffers import located, pixels
@@ -42,6 +41,7 @@ from rasm.rasters.files.luts import corrections, LutFormat
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
 from rasm.render_sessions.calibration.lut_cache import reloaded
 from rasm.render_sessions.calibration.luts import extension, Writing
+from rasm.render_sessions.editors.fields import FilePath
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -97,8 +97,8 @@ class Lookup(StagedEffect, frozen=True, kw_only=True):
     """LUT file applied in its declared colorspace, the operations before its first 3D table sampled on a rational lattice of the stated size, or applied by the CPU render while no size is stated."""
 
     source: FilePath
-    space: ColorSpace = PyOpenColorIO.ROLE_COLOR_PICKING
-    lattice: Literal[17, 33, 65] | None = None
+    space: Annotated[ColorSpace, Fixed] = PyOpenColorIO.ROLE_COLOR_PICKING
+    lattice: Annotated[Literal[17, 33, 65] | None, Fixed] = None
 
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:

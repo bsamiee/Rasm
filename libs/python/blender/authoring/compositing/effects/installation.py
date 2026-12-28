@@ -1,10 +1,10 @@
-"""Editable compositor effects and installation of their node groups."""
+"""Compositor effects offered to a scene, and the node groups their entries run."""
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack
-from functools import partial
+from functools import cached_property, partial
 import inspect
-from types import GenericAlias
+from types import GenericAlias, MappingProxyType
 from typing import ClassVar, Final, final
 
 import bpy
@@ -16,10 +16,10 @@ from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import acquired_rows, Acquisitions, Declaration
 from rasm.compositing.effects.camera_inputs import FRAMING
 from rasm.compositing.effects.entries import added_entry, marked
-from rasm.compositing.effects.graph_inputs import PreviewFrame
+from rasm.compositing.effects.graph_inputs import declared_inputs, PreviewFrame
 from rasm.compositing.effects.graphs import effect_graph
 from rasm.compositing.effects.holds import Holds
-from rasm.compositing.effects.inputs import captured, CompositorOwner, DerivedInputs, entered, grouped, restored
+from rasm.compositing.effects.inputs import captured, CompositorOwner, DerivedInputs, entered, entry_values, grouped, restored
 from rasm.compositing.effects.records import CompositorRecord, EffectScale, Entry, Mix
 from rasm.datablocks.animation.curves import Animation, keyed, Keys
 from rasm.datablocks.ids.blocks import retained
@@ -28,15 +28,16 @@ from rasm.datablocks.ids.ownership import Ownership, Saved
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.enums import titled
 from rasm.datablocks.rna.paths import Struct
+from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import Stored
 from rasm.editors.layout.rows import RowContent
-from rasm.nodes.graphs.content import SocketMap
+from rasm.nodes.graphs.content import Edited, SocketMap
 from rasm.nodes.graphs.topology import End, INPUTS, Link, Node, NodeGroup, OUTPUTS
-from rasm.nodes.interfaces.declarations import Interface
+from rasm.nodes.interfaces.declarations import Interface, record_interface
 from rasm.nodes.interfaces.keys import InterfaceKeys
-from rasm.nodes.interfaces.records import item_key
+from rasm.nodes.interfaces.records import bound, controls, decoded, item_key, Part
 from rasm.nodes.interfaces.sockets import socket_at
 from rasm.nodes.trees.links import endpoints, links_of
 from rasm.nodes.trees.reconciliation import install_group, reconcile_tree
@@ -51,6 +52,7 @@ from rasm.render_outputs.view_layers.selection import used
 # --- [VALUES] ---------------------------------------------------------------------------
 
 VIEWER: Final[Key] = "viewer"
+FROM_RECORD: Final = Interface()
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -63,17 +65,21 @@ class FromFile(msgspec.Struct, frozen=True, kw_only=True):
 
 
 @final
-class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=True):
-    """Declares an editable compositor effect and builds the stored record's graph."""
+class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=True, dict=True):
+    """Offers a record class as an editable compositor effect.
+
+    The record states the group: its sockets, panels, ranges and defaults. What is declared here is
+    how the effect mixes, what a search finds it by, and what it asks of the scene.
+    """
 
     prerequisites: ClassVar[tuple[Declaration, ...]] = FrameSize.prerequisites
     _record: type[R]
-    interface: Interface = Interface()
+    interface: Interface = FROM_RECORD
     mix: Mix = Mix.INPUT
     pointwise: bool = False
     scale: EffectScale = EffectScale.BROAD
     synonyms: tuple[str, ...] = ()
-    main: Key | None = None
+    main: Key | tuple[object, ...] | None = None
     usual: tuple[float, float] | None = None
     derives: tuple[DerivedInputs, ...] = ()
     animates: Option[Callable[[Identity, bpy.types.Scene, bpy.types.SceneCompositorEffect], Outcome[tuple[Animation[Keys], ...]]]] = NOTHING
@@ -82,6 +88,13 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
     holds: Holds = Holds()
     rows: tuple[RowContent, ...] = ()
     registers: tuple[Declaration, ...] = ()
+
+    def __post_init__(self) -> None:
+        """Reads the interface from the record unless one is stated, and the key of the main control from its field path."""
+        if self.interface is FROM_RECORD and self.default is not None:
+            msgspec.structs.force_setattr(self, "interface", record_interface(self.default))
+        if isinstance(self.main, tuple):
+            msgspec.structs.force_setattr(self, "main", item_key(*self.main))
 
     @property
     def record(self) -> type[R]:
@@ -122,6 +135,32 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         """Registers ownership, rows, and editor classes before Blender grants data access."""
         return (*self.ownerships, *self.registers, *acquired_rows(self.rows))
 
+    # --- [CONTROLS]
+
+    @cached_property
+    def default(self) -> R | None:
+        """Record at its class defaults, absent for a class only a scene or a file can fill."""
+        return None if any(field.required for field in msgspec.structs.fields(self.record)) else self.record()
+
+    def interface_of(self, record: CompositorRecord) -> Interface:
+        """Interface of one record, whose own length of a tuple or choice of case decides its panels."""
+        shared = FROM_RECORD if self.default is None else record_interface(self.default)
+        return record_interface(record) if self.interface == shared else self.interface
+
+    def controls(self, record: CompositorRecord) -> Mapping[Key, Part]:
+        """Controls of a record that its group shows as sockets, by input key."""
+        shown = frozenset(item.key for item in declared_inputs(self.interface_of(record)))
+        return MappingProxyType({key: part for key, part in controls(record) if key in shown})
+
+    def values(self, record: CompositorRecord) -> dict[Key, Value]:
+        """Input values the controls of a record state, as their sockets hold them."""
+        return {key: socket.default_value for key, part in self.controls(record).items() for socket in part.socket.to_list() if socket.default_value is not None}
+
+    def structure_of[T: CompositorRecord](self, record: Entry[T]) -> Entry[T]:
+        """Entry record with every value control back at its default, which leaves what shapes the group: fixed fields, curves and ramps."""
+        defaults = {} if self.default is None else {key: part.value for key, part in self.controls(self.default).items() if not isinstance(part.value, Edited)}
+        return Entry(bound(record.record, defaults), blend=record.blend)
+
     # --- [RECORDS]
 
     def seeded(self, scene: bpy.types.Scene) -> Outcome[CompositorRecord]:
@@ -135,9 +174,9 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
                 return Ok(source(scene))
 
     def ownership(self, record: Entry[CompositorRecord]) -> Ownership[bpy.types.NodeTree]:
-        """Selects the shared group for an unmasked record at the defaults its source starts from, the per-entry group otherwise."""
+        """Selects the group entries share while only input values tell them apart. A mask, a fixed field or a curve drawn in the group makes it the entry's own."""
         shared, personal = self.ownerships
-        return shared if not record.blend.masks and self.source is None and record.record == self.record() else personal
+        return shared if not record.blend.masks and not drawn_within(record.record) and self.structure_of(record).record == self.default else personal
 
     @staticmethod
     def stored[T: CompositorRecord](identity: Identity, form: type[T]) -> Stored[Entry[T]]:
@@ -151,10 +190,22 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         keys = frozenset(owner.key for owner in self.ownerships)
         return (entry for entry, mark in marked(identity, scene) if mark.key in keys)
 
-    def read(self, identity: Identity, entry: bpy.types.SceneCompositorEffect) -> Outcome[Entry[R]]:
-        """Reads the entry record its group stores."""
+    def structure(self, identity: Identity, entry: bpy.types.SceneCompositorEffect) -> Outcome[Entry[R]]:
+        """Reads the structure an entry's group stores, its controls at their defaults."""
         codec = self.stored(identity, self.record)
-        return grouped(entry).bind(lambda group: codec.read(group).bind(lambda held: held.to_result_with(partial(Fault.of, Reason.ABSENT, group, member=codec.name))))
+        return grouped(entry).bind(lambda group: codec.read(group).bind(lambda found: found.to_result_with(partial(Fault.of, Reason.ABSENT, group, member=codec.name))))
+
+    def read(self, identity: Identity, entry: bpy.types.SceneCompositorEffect) -> Outcome[Entry[R]]:
+        """Reads an entry's record as the artist left it: the entry's input values, and the curves and ramps drawn in its group's interface."""
+
+        def filled(record: Entry[R], keys: InterfaceKeys) -> Outcome[Entry[R]]:
+            controlled = self.controls(record.record)
+            edited = {key: part.value for key, part in controlled.items() if isinstance(part.value, Edited)}
+            drawn = accumulated(keys.socket(key).bind(lambda socket: control.read(socket.type_recast())).map(lambda current: (key, current)) for key, control in edited.items())
+            values = entry_values(identity, entry, (key for key in controlled if key not in edited), lambda _key, value: Ok(value))
+            return combined(values.bind(lambda found: decoded(record.record, found)), drawn).map(lambda current, curves: Entry(bound(current, dict(curves)), blend=record.blend))
+
+        return combined(self.structure(identity, entry), InterfaceKeys.of_owner(entry, identity.manifest.id)).bind(filled)
 
     def current(self, identity: Identity, scene: bpy.types.Scene) -> Outcome[Option[R]]:
         """Reads the earliest owned record, returning Nothing when absent."""
@@ -182,13 +233,13 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         at: Option[int] = NOTHING,
         scope: Option[ExitStack] = NOTHING,
     ) -> Outcome[bpy.types.SceneCompositorEffect]:
-        """Installs an entry at the given stack position, with new resources held by the caller's scope when provided."""
+        """Installs an entry holding a record's values at the given stack position, new resources held by the caller's scope when provided."""
         with ExitStack() as rollback:
             return retained(
                 self
                 .made(rollback, identity, scene, record, preview=preview, rasters=rasters)
                 .bind(lambda built: added_entry(rollback, scene, built[0], name=Some(name.default_value(self.title)), at=at))
-                .bind(lambda entry: self.derive(identity, scene, entry).map(lambda _: entry)),
+                .bind(lambda entry: entered(identity, entry, self.values(record.record)).bind(lambda _: self.derive(identity, scene, entry)).map(lambda _: entry)),
                 rollback,
                 scope,
             )
@@ -205,7 +256,28 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         rasters: Option[tuple[Raster, Raster]] = NOTHING,
         scope: Option[ExitStack] = NOTHING,
     ) -> Outcome[bool]:
-        """Revises an occurrence with its authored inputs preserved by stable interface key."""
+        """Writes a record onto an entry: the group it needs, then the value of each control. The entry's blend values stay."""
+        return self._written(identity, scene, entry, record, self.values(record.record), preview=preview, source=source, rasters=rasters, scope=scope)
+
+    def rebuilt(
+        self, identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, record: Entry[CompositorRecord], *, source: Option[bpy.types.Scene] = NOTHING
+    ) -> Outcome[bool]:
+        """Builds an entry's group again from the structure it stores, keeping every input value."""
+        return self._written(identity, scene, entry, record, {}, source=source)
+
+    def _written(
+        self,
+        identity: Identity,
+        scene: bpy.types.Scene,
+        entry: bpy.types.SceneCompositorEffect,
+        record: Entry[CompositorRecord],
+        controlled: Mapping[Key, Value],
+        *,
+        preview: Option[PreviewFrame] = NOTHING,
+        source: Option[bpy.types.Scene] = NOTHING,
+        rasters: Option[tuple[Raster, Raster]] = NOTHING,
+        scope: Option[ExitStack] = NOTHING,
+    ) -> Outcome[bool]:
         previous = entry.node_group
         values = captured(identity, entry).map(Some) if previous is not None else Ok(NOTHING)
         with ExitStack() as rollback:
@@ -219,7 +291,8 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
                 if swapped:
                     rollback.callback(lambda: identity.telemetry.faulted(written(entry, ("node_group",), previous)))
                 assigned = written(entry, ("node_group",), group).map(lambda _: True) if swapped else Ok(changed)
-                return assigned.bind(lambda refresh: restore(capture) if refresh else Ok(False)).bind(
+                kept = assigned.bind(lambda refresh: restore(capture) if refresh else Ok(False))
+                return kept.bind(lambda wrote: entered(identity, entry, controlled).map(lambda valued: wrote or valued) if controlled else Ok(wrote)).bind(
                     lambda wrote: self.derive(identity, scene, entry, source).map(lambda derived: any((changed, swapped, wrote, derived)))
                 )
 
@@ -230,7 +303,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
             return retained(values.bind(rewrite), rollback, scope)
 
     def revised(self, identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, change: Callable[[R], Outcome[CompositorRecord]], /) -> Outcome[bool]:
-        """Transforms the entry's stored record while preserving its blend."""
+        """Transforms the entry's record as it stands, control values included, while preserving its blend."""
         return self.read(identity, entry).bind(lambda held: change(held.record).bind(lambda record: self.write(identity, scene, entry, Entry(record, blend=held.blend))))
 
     def refreshed(self, identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect) -> Outcome[bool]:
@@ -269,6 +342,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         scope: Option[ExitStack] = NOTHING,
     ) -> Outcome[NodeGroup]:
         """Enables the record's passes and builds its group, with a prepared image as input when staged."""
+        structure = self.structure_of(record)
         request = option.of_optional(record.record.requested)
         layer = view_layer.or_else_with(
             lambda: (
@@ -287,13 +361,13 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
                 return effect_graph(
                     identity,
                     scene,
-                    record,
+                    structure,
                     config,
                     preview,
                     name,
                     flags,
                     staged,
-                    inputs=self.interface,
+                    inputs=self.interface_of(structure.record),
                     framing=self.framed,
                     mix=self.mix,
                     title=self.title,
@@ -318,7 +392,8 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         preview: Option[PreviewFrame] = NOTHING,
         rasters: Option[tuple[Raster, Raster]] = NOTHING,
     ) -> Outcome[tuple[bpy.types.NodeTree, bool]]:
-        """Builds and stores the revised group, preserving its owned Viewer and feed."""
+        """Builds the group a record needs and stores its structure there, preserving an owned Viewer and its feed."""
+        structure = self.structure_of(record)
         scope = Some(rollback)
         tree = entry.bind(lambda held: option.of_optional(held.node_group))
 
@@ -346,7 +421,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
             return reconcile_tree(msgspec.structs.replace(group, graph=graph), live, identity.manifest.id, scope=scope).map(lambda changed: (live, changed))
 
         origin = Some(scene)
-        codec = self.stored(identity, type(record.record))
+        codec = self.stored(identity, type(structure.record))
 
         def installed(group: NodeGroup) -> Outcome[tuple[bpy.types.NodeTree, bool]]:
             own = group.ownership
@@ -368,18 +443,18 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
                 if marked_origin and tree != live:
                     return Ok((target, False))
                 can_refresh = marked_origin and preview.is_none() and rasters.is_none() and (own.single or target.users <= 1)
-                return codec.read(target).bind(lambda current: refresh(target) if current == Some(record) else copied()) if can_refresh else copied()
+                return codec.read(target).bind(lambda current: refresh(target) if current == Some(structure) else copied()) if can_refresh else copied()
 
             return live.map(adopted).default_with(lambda: install_group(group, identity.manifest.id, of=origin, scope=scope).map(lambda made: (made, True)))
 
         definition = called(PyOpenColorIO.GetCurrentConfig, scene).bind(
-            lambda config: self.grouped(identity, scene, record, config, entry=entry, source=source, preview=preview, rasters=rasters, scope=scope)
+            lambda config: self.grouped(identity, scene, structure, config, entry=entry, source=source, preview=preview, rasters=rasters, scope=scope)
         )
-        return definition.bind(installed).bind(lambda built: self.remembered(identity, built[0], record, rollback).map(lambda saved: (built[0], any((built[1], saved)))))
+        return definition.bind(installed).bind(lambda built: self.remembered(identity, built[0], structure, rollback).map(lambda saved: (built[0], any((built[1], saved)))))
 
     @staticmethod
     def remembered(identity: Identity, group: bpy.types.NodeTree, record: Entry[CompositorRecord], rollback: ExitStack, /) -> Outcome[bool]:
-        """Stores the record before attaching the group to a native occurrence."""
+        """Stores the structure before attaching the group to a native occurrence."""
         codec = CompositorEffect.stored(identity, type(record.record))
 
         def write(previous: Option[Entry[CompositorRecord]]) -> Outcome[bool]:
@@ -392,6 +467,19 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def drawn_within(value: object, /) -> bool:
+    """Whether a record holds a curve or ramp at any depth, whose hand edits belong to one entry."""
+    match value:
+        case Edited():
+            return True
+        case msgspec.Struct():
+            return any(map(drawn_within, msgspec.structs.astuple(value)))
+        case tuple():
+            return any(map(drawn_within, value))
+        case _:
+            return False
 
 
 def precise(layer: str) -> Outcome[PassRequest]:

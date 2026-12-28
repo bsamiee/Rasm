@@ -6,10 +6,6 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 import PyOpenColorIO
-from rasm.compositing.operations.coordinates import PixelGrid, uv_mapped
-from rasm.nodes.expressions.placement import group_input
-from rasm.nodes.expressions.terms import Expr
-from rasm.nodes.interfaces.ports import Socket
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.compositing.color import transforms
@@ -19,14 +15,18 @@ from rasm.compositing.effects.graph_inputs import declared_inputs, GraphInputs, 
 from rasm.compositing.effects.inputs import DerivedInputs
 from rasm.compositing.effects.records import CompositorRecord, Entry, Mix, ResultOverBase
 from rasm.compositing.operations.blending import blended
+from rasm.compositing.operations.coordinates import PixelGrid, uv_mapped
 from rasm.compositing.render_layers.nodes import output_ports, render_layer, render_layers
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.ids.ownership import Ownership
 from rasm.datablocks.ids.references import IdName
+from rasm.nodes.expressions.placement import group_input
+from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.graphs.groups import build_group
 from rasm.nodes.graphs.topology import NodeGroup
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
-from rasm.nodes.interfaces.records import item_key
+from rasm.nodes.interfaces.ports import Socket
+from rasm.nodes.interfaces.records import bound, item_key
 from rasm.nodes.trees.traversal import nested
 from rasm.rasters.geometry.frames import Raster
 from rasm.records.faults import combined, Outcome
@@ -80,19 +80,20 @@ def effect_graph(
 
     def graph(resolved: Interface) -> Outcome[Expr | ResultOverBase]:
         sockets = {item.key: Socket(key=item.key, kind=bpy.types.NodeSocketBool) if isinstance(item, InterfacePanel) else item for item in declared_inputs(resolved)}
+        effect = bound(record.record, {key: group_input(socket) for key, socket in sockets.items()})
         color = space.map(lambda name: matrix("space_in", linear, name, source)).default_value(Ok(source))
         passes = (
             render_layers(
                 scene,
                 (layer,),
                 lambda _layer, node: Ok(output_ports(node)),
-                (node for tree in nested(effect.node_group for effect in scene.compositor_effects if effect.node_group is not None) for node in tree.nodes),
+                (node for tree in nested(held.node_group for held in scene.compositor_effects if held.node_group is not None) for node in tree.nodes),
             ).map(lambda found: found[layer])
             if request.is_some()
             else Ok({})
         )
         return combined(color, passes).bind(
-            lambda entering, outputs: record.record.graph(
+            lambda entering, outputs: effect.graph(
                 GraphInputs(identity=identity, config=config, color=entering, render=render, sockets=sockets, camera=camera_raster, output_ports=outputs, rasters=rasters, preview=preview)
             )
         )

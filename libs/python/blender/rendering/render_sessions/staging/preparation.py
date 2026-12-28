@@ -105,7 +105,7 @@ class PreparedStages:
 
                     covered = self.rasters.map(lambda pair: projected(pair[0].bounds)).default_value(region)
                     rasters = (Raster(bounds=covered, shape=(spec.height, spec.width)), camera)
-                    return record.record.prepare(
+                    return record.record.prepared(
                         Stage(identity=self.staging.identity, values=values, config=self.staging.config, image=image, rasters=rasters, scene=evaluated, precision=self.precision)
                     ).map(lambda held: (name, held, rasters))
 

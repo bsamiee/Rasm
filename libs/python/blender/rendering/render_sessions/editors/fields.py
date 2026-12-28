@@ -17,11 +17,12 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.graphs.content import Content
 from rasm.nodes.interfaces.menus import MenuItem
+from rasm.nodes.interfaces.ports import Fixed
 from rasm.nodes.interfaces.records import item_key
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type FilePath = Annotated[str, msgspec.Meta(min_length=1)]
+type FilePath = Annotated[str, msgspec.Meta(min_length=1), Fixed]
 
 
 class FieldInfo(msgspec.Struct, frozen=True, kw_only=True):
