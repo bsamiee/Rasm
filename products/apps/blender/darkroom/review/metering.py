@@ -13,8 +13,8 @@ from rasm.addons.commands.results import Answer, Done
 from rasm.addons.input.keymaps import Button, Chord
 from rasm.datablocks.rna.conditions import JobRunning
 from rasm.datablocks.rna.structs import context_member
-from rasm.editors.elements.tools import Tool, Tools
 from rasm.editors.image_editor.quads import PickPoint, rectangle_picker
+from rasm.editors.interface.tools import Tool, Toolbar
 from rasm.editors.layout.buttons import OperatorButton
 from rasm.editors.layout.rows import Layout
 from rasm.editors.layout.sections import Section
@@ -73,9 +73,9 @@ meter: Final = Section(
 rows: Final = (
     auto_exposure,
     meter_exposure,
-    Tools(
+    Toolbar(
         space="IMAGE_EDITOR",
-        mode=Some("VIEW"),
+        mode="VIEW",
         tools=(Tool(key="meter", operator=meter_pick, icon="ops.generic.select_box", bindings=((Chord(type=Button.SELECT), Placement(meter_pick)),)),),
         separator=True,
     ),

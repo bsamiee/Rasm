@@ -9,23 +9,21 @@ from typing import Annotated, Final
 
 from bl_ui.space_view3d import VIEW3D_PT_shading, VIEW3D_PT_view3d_properties
 import bpy
-from expression import Error, Ok, Some
+from expression import Error, Some
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Empty, Operator
 from rasm.addons.commands.results import Answer, Done, Unchanged
-from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.resources import Resource
 from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.paths import RnaPath
-from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written
-from rasm.editors.elements.menus import Append
-from rasm.editors.layout.buttons import OperatorButton
-from rasm.editors.layout.rows import Layout
+from rasm.editors.interface.buttons import Button
+from rasm.editors.interface.items import Layout
+from rasm.editors.interface.menus import Append
 from rasm.editors.screens.areas import AreaRef, EditorArea
 from rasm.editors.screens.arrangements import EditorState
 from rasm.records.faults import Fault, Outcome, Reason
@@ -130,18 +128,13 @@ def render_from_viewport_camera(call: Call[Empty]) -> Outcome[Answer]:
             return Error(Fault.of(Reason.UNMET, "Render Camera", member="3D View and scene"))
 
 
-def _styles(identity: Identity, layout: bpy.types.UILayout, _holder: BpyStruct, _context: bpy.types.Context) -> None:
-    grid = layout.grid_flow(row_major=True, columns=2, even_columns=True, align=True)
-    grid.operator_enum(identity.name(bpy.types.Operator, set_view_style.key), "style")
-
-
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 rows: Final = (
-    Append(target=VIEW3D_PT_shading, rows=(Layout(builder=Some(lambda identity: Ok((partial(_styles, identity),))), prerequisites=(_STYLES, set_view_style)),)),
+    Append(target=VIEW3D_PT_shading, items=(Layout.grid(Button(set_view_style, enum="style"), columns=2, align=True, prerequisites=(_STYLES,)),)),
     Append(
         target=VIEW3D_PT_view3d_properties,
-        rows=(OperatorButton(target=render_from_viewport_camera, keywords={"text": "Use as Scene Camera"}),),
-        condition=Some(Equals(descriptor=Descriptor.of(bpy.types.SpaceView3D, ("use_local_camera",), bpy.types.BoolProperty))),
+        items=(Button(render_from_viewport_camera, text="Use as Scene Camera"),),
+        condition=Equals(descriptor=Descriptor.of(bpy.types.SpaceView3D, ("use_local_camera",), bpy.types.BoolProperty)),
     ),
 )

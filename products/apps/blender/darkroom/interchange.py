@@ -1,8 +1,10 @@
-"""Darkroom exchange of editable MaterialX documents and shaded USD collections."""
+"""Material designs in Properties, and MaterialX and USD in the menus that import and export files."""
 
 from contextlib import ExitStack
 from typing import Annotated, Final
 
+from bl_ui.properties_material import MATERIAL_MT_context_menu
+from bl_ui.space_topbar import TOPBAR_MT_file_export, TOPBAR_MT_file_import
 import bpy
 from expression import Error, Some
 
@@ -14,10 +16,15 @@ from rasm.blend_files.interchange.collections import usd_exported
 from rasm.blend_files.interchange.usd import usd_imported, UsdShading
 from rasm.datablocks.ids.blocks import build_id
 from rasm.datablocks.rna.enums import enum_items
+from rasm.editors.interface.buttons import Button
+from rasm.editors.interface.menus import Append
+from rasm.materials.designs.rows import MATERIAL_PANEL
 from rasm.materials.exchange.exports.usd_hook import export_hook
 from rasm.materials.exchange.imports.materials import import_material
 from rasm.materials.exchange.imports.usd_hook import import_hook
+from rasm.materials.registration import MaterialRegistration
 from rasm.materials.slots import ACTIVE_OBJECT, assign_material
+from rasm.materials.texture_maps.imports import import_texture_set
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.transactions import commit
 
@@ -91,3 +98,14 @@ def export_usd_collection(call: Call[StageExport]) -> Outcome[Answer]:
         use_instancing=form.use_instancing,
         export_hair=form.export_hair,
     ).map(lambda path: Done.wrote((path,)))
+
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+rows: Final = (
+    MaterialRegistration(),
+    MATERIAL_PANEL,
+    Append(target=MATERIAL_MT_context_menu, items=(Button(import_texture_set, text="Import Texture Set..."), Button(import_materialx, text="Import MaterialX..."))),
+    Append(target=TOPBAR_MT_file_import, items=(Button(import_materialx, text="MaterialX (.mtlx)"), Button(import_usd, text="USD with Editable Materials (.usd*)"))),
+    Append(target=TOPBAR_MT_file_export, items=(Button(export_usd_collection, text="Collection as USD (.usd*)"),)),
+)

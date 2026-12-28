@@ -27,12 +27,10 @@ from rasm.editors.drawing.canvas import Canvas, Widget
 from rasm.editors.drawing.overlays import Overlay, RedrawTrigger
 from rasm.editors.drawing.textures import image_texture, TexelEncoding
 from rasm.editors.image_editor.viewers import draw_masks, image_editors, image_shown, RENDER_SHOWN, shown_image
-from rasm.editors.layout.containers import aligned
-from rasm.editors.layout.controls import Property
-from rasm.editors.layout.members import Member
-from rasm.editors.layout.rows import Layout
-from rasm.editors.layout.sections import Section
-from rasm.editors.layout.text import Label
+from rasm.editors.interface.items import Layout
+from rasm.editors.interface.panels import Panel
+from rasm.editors.interface.properties import properties
+from rasm.editors.interface.text import Label
 from rasm.editors.rectangles import Rect
 from rasm.editors.theme import Color, Metrics, Spacing
 from rasm.records.faults import accumulated, combined, Outcome
@@ -134,22 +132,17 @@ class Scopes(msgspec.Struct, frozen=True, kw_only=True):
         )
 
     @property
-    def section(self) -> Section:
+    def panel(self) -> Panel:
         """Switches for the readings, with the clipped share of the picture."""
-
-        def switches(*names: str) -> tuple[Property, ...]:
-            return tuple(Property(target=Member(root=SETTINGS, path=(name,)), keywords={"toggle": True}) for name in names)
-
-        return Section(
+        return Panel(
             key=SETTINGS.key,
-            opened=True,
-            split=False,
-            rows=(
-                Layout(rows=switches(*(name for name, _, _ in KINDS)), container=Some(aligned)),
-                *(Property(target=Member(root=SETTINGS, path=(name,))) for name in ("values", "contours")),
-                Layout(rows=(Label(text="Clipping"), Layout(rows=switches("low", "high"), container=Some(aligned))), container=Some(lambda layout: layout.row())),
-                Layout(builder=Some(lambda identity: Ok((Label(text=partial(clipped_shares, identity)),)))),
-                Layout(rows=(*switches("loupe"), Property(target=Member(root=SETTINGS, path=("loupe_zoom",)), keywords={"expand": True})), container=Some(aligned)),
+            use_property_split=False,
+            items=(
+                Layout.row(*properties(SETTINGS, *(name for name, _, _ in KINDS), toggle=True), align=True),
+                *properties(SETTINGS, "values", "contours"),
+                Layout.row(Label("Clipping"), Layout.row(*properties(SETTINGS, "low", "high", toggle=True), align=True)),
+                Label(clipped_shares),
+                Layout.row(*properties(SETTINGS, "loupe", toggle=True), *properties(SETTINGS, "loupe_zoom", expand=True), align=True),
             ),
         )
 

@@ -26,12 +26,10 @@ from rasm.editors.drawing.canvas import Canvas
 from rasm.editors.drawing.overlays import Overlay
 from rasm.editors.drawing.textures import uploaded
 from rasm.editors.image_editor.viewers import draw_masks, image_editors, mask_texture
-from rasm.editors.layout.containers import aligned
-from rasm.editors.layout.controls import Property
-from rasm.editors.layout.members import Member
-from rasm.editors.layout.rows import Keywords, Layout
-from rasm.editors.layout.sections import Section
-from rasm.editors.layout.text import Label
+from rasm.editors.interface.items import Layout
+from rasm.editors.interface.panels import Panel
+from rasm.editors.interface.properties import properties
+from rasm.editors.interface.text import Label, Line
 from rasm.editors.rectangles import Rect
 from rasm.editors.theme import Color, Metrics
 from rasm.rasters.color.processors import converted
@@ -161,16 +159,17 @@ class SoftProof(msgspec.Struct, frozen=True, kw_only=True):
                 return Ok(NOTHING)
 
     @property
-    def section(self) -> Section:
+    def panel(self) -> Panel:
         """Destination, proof and warning switches, with the share of the picture the delivery changes."""
-        return Section(
+        return Panel(
             key="soft_proof",
-            title=Some("Proof"),
-            rows=(
-                Property(target=Member(root=DESTINATION, path=("display",))),
-                Property(target=Member(root=DESTINATION, path=("depth",)), keywords={"expand": True}),
-                Layout(rows=tuple(Property(target=Member(root=DESTINATION, path=(name,)), keywords={"toggle": True}) for name in ("shown", "gamut")), container=Some(aligned)),
-                Layout(builder=Some(lambda identity: Ok((Label(text=partial(proof_state, identity)),)))),
+            title="Proof",
+            default_closed=True,
+            items=(
+                *properties(DESTINATION, "display"),
+                *properties(DESTINATION, "depth", expand=True),
+                Layout.row(*properties(DESTINATION, "shown", "gamut", toggle=True), align=True),
+                Label(proof_state),
             ),
         )
 
@@ -223,13 +222,13 @@ def draw_proof(state: tuple[gpu.types.GPUTexture, tuple[tuple[gpu.types.GPUTextu
             return
 
 
-def proof_state(identity: Identity, context: bpy.types.Context) -> Iterable[str | Keywords]:
+def proof_state(identity: Identity, context: bpy.types.Context) -> Iterable[str | Line]:
     """States what the destination changes, that the proof is being made, or why it cannot be."""
     match option.of_optional(context.scene).bind(lambda scene: asked(identity, scene, context.space_data)), ready(identity, context):
         case Some((_, (_, display, _))), Some(Ok(proof)):
             return (f"{proof.share:.1f}% of the picture changes in {display}",)
         case Some(), Some(Error(faults)):
-            return tuple({"text": fault.message, "icon": "ERROR"} for fault in faults)
+            return tuple(Line(text=fault.message, icon="ERROR") for fault in faults)
         case Some(), _:
             return ("Preparing proof",)
         case _:
