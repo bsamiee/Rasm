@@ -103,7 +103,7 @@ def opened(medium: Medium, frame: Frame, /) -> Iterator[Doubt]:
         Doubt.ELEVATION: lit and frame.elevation is None,
         Doubt.DISTANCE: frame.slanted and frame.distance is None,
         Doubt.THICKNESS: frame.light is Light.TRANSMITTED and frame.form is not Form.OBJECT and frame.thickness is None,
-        Doubt.SMALL: not medium.digitized and min(frame.native[2:]) < CROP,
+        Doubt.SMALL: medium.lit and min(frame.native[2:]) < CROP,
         Doubt.CADENCE: frame.moving and (frame.rate is None or frame.time is None),
         Doubt.SLOWDOWN: frame.moving and frame.slowdown is None,
     }

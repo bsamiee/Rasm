@@ -4,7 +4,7 @@ Materials, patterns, prints, films, effects, scenes and interfaces use the same 
 
 Rules above all others:
 - Top of the scale is what the best photograph of the real thing shows, and a picture people want
-- A scan can be the strongest available opponent. Its physical scale, resolution, lighting and relief determine what it can support
+- Pictures straight off a camera or a scanner show the real thing. Map sets, flattened and split into color and relief, are opponents whatever recorded them
 - Inspect crops at native resolution, wholes for what shows from afar, and frames of a clip in the order of their times
 - Eyes grade and numbers assist. No number passes a thing, and a number can stop one
 - Makers never grade their own work
@@ -319,7 +319,7 @@ Test pairs show as many different samples as both sides hold before one comes ba
 
 Three kinds, each with its use:
 - Photograph: best picture of the real thing at `arm`, `hand`, `loupe` and `microscope`. It sets 10 for all attributes it shows
-- Opponent: strongest scan, procedural set or film frame there is. Ours must be wanted over it
+- Opponent: strongest map set, procedural set or made film there is. Ours must be wanted over it
 - Measurement: spectra, gloss, relief and thickness of the substance. It settles Color, Relief, Shine and Light within
 
 Before a thing is graded once, one agent collects them:
@@ -403,7 +403,8 @@ Without `--judge`, every model whose credentials the environment holds is asked.
 
 Any other name is a person or an outside agent, and answers in a folder:
 
-- Give the judge the folder `sessions/<name>` of the study and nothing else. Each question is a folder with its pictures, `question.txt` and `schema.json`, named in the order to answer them
+- Each comparison has a folder in the study, named by the start of its digest. Give the judge `<digest>/sessions/<name>` and nothing else, and a judge who has seen no other comparison of the same reference. The path holds the name of the study, so leave the subject out of that name
+- Each question is a folder with its pictures, `question.txt` and `schema.json`, named in the order to answer them
 - The judge writes `answer.json` beside them. The next run of `--study NAME` reads it, refuses one out of form by its file and field, and writes the questions that depend on it
 - These answers count by the same rules as those of a model
 
@@ -453,7 +454,7 @@ cause: the color map describes a recess absent from the relief
 
 A malformed or unreadable input is refused before anything is judged.
 
-When the reference is a scan, inspect whether apparent relief comes from a displaced surface, normals or shading already in the color. Compare closer views only at native sampling density. A shot sampled sparsely in time can expose a defect, while continuous motion requires a sequence at a known cadence.
+When the reference is a map set, inspect whether apparent relief comes from a displaced surface, normals or shading already in the color. Compare closer views only at native sampling density. A shot sampled sparsely in time can expose a defect, while continuous motion requires a sequence at a known cadence.
 
 ## [08]-[MEASURES]
 
@@ -482,7 +483,7 @@ All media share the ten attributes, the scale and the rule for the overall grade
 
 - Scenes are graded as film for the frame and as material for each thing the camera can reach. The lower overall grade counts
 - Photograph means a filmed effect, a frame from the camera and stock, a print under a loupe, or the best interface that is in use
-- Scans and recordings count as the real thing for film, prints, patterns, effects and interfaces. A scanned material has lost its light and stands as an opponent
+- Flatbed scans of a real piece count like photographs. They light it evenly, so coverage leaves its Relief and Shine open
 
 ## [10]-[CALIBRATION]
 

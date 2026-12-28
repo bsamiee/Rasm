@@ -14,7 +14,7 @@ from rasm.mahak.comparisons.pairs import independent, Pair, Role, trials
 from rasm.mahak.comparisons.pictures import Codes, displayed, luminance
 from rasm.mahak.rubric.attributes import CONTESTS, TRIALS
 from rasm.mahak.rubric.media import Medium
-from rasm.mahak.subjects.captures import Anchor, Evidence, Provenance, Route
+from rasm.mahak.subjects.captures import Anchor, Evidence, Provenance
 from rasm.mahak.views.frames import Frame, Side
 from rasm.mahak.views.lights import Light
 from rasm.mahak.views.matching import crops, details, matched, Matching, watched
@@ -77,9 +77,9 @@ class Comparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     @property
     def real_reference(self) -> bool:
-        """Whether the opposite side is identified as the real thing, by a photograph or by what its medium accepts in place of one."""
+        """Whether the opposite side is identified as the real thing, straight off an instrument. A map set is a made one, whatever recorded it."""
         reference = self.origins.get(Side.REFERENCE)
-        return reference is not None and reference.identified and (reference.route is Route.PHOTOGRAPH or (reference.route is Route.SCAN and self.medium.digitized))
+        return reference is not None and reference.identified and reference.route.recorded
 
     # --- [FRAMES]
 

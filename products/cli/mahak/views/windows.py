@@ -107,8 +107,9 @@ def planned(
 
 def _paced(track: tuple[Frame, ...], /) -> Iterator[tuple[Frame, float]]:
     """Gives every picture of a clip the share of it that has passed, 0 for a still."""
-    first, last = (track[at].time or 0.0 for at in (0, -1))
-    return ((frame, ((frame.time or 0.0) - first) / (last - first) if last > first else 0.0) for frame in track)
+    times = tuple(frame.time or 0.0 for frame in track)
+    first, last = min(times), max(times)
+    return ((frame, (time - first) / (last - first) if last > first else 0.0) for frame, time in zip(track, times, strict=True))
 
 
 def followed(frame: Frame, side: Side, share: float, lights: frozenset[Light], limit: int, /) -> Frame:

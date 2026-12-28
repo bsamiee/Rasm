@@ -17,7 +17,7 @@ from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_eotf, srgb_oet
 from rasm.rasters.files.buffers import reduced
 from rasm.rasters.files.clips import Clip
 from rasm.rasters.files.images import display_size, read_display, write_codes
-from rasm.records.faults import completed, Outcome
+from rasm.records.faults import combined, completed, Outcome
 from rasm.records.hashes import content_hash, file_hash
 from rasm.records.mappings import grouped
 
@@ -85,9 +85,12 @@ def acquired(side: Side, captures: Captures, /) -> Outcome[Evidence]:
             )
 
         frames = clip_of(path).map(moving) if path.suffix.lower() in Clip.suffixes else display_size(path).map(still)
-        return frames.bind(lambda held: completed(map(lit, held[:1])).map(lambda first: tuple(msgspec.structs.replace(item, white=first[0].white) for item in held))).bind(
-            lambda held: file_hash(path).map(lambda digest: tuple((msgspec.structs.replace(item, source=digest.hex(), content=item.content or digest.hex()), path) for item in held))
-        )
+
+        def filed(held: tuple[Frame, ...], first: Frame, digest: bytes, /) -> tuple[tuple[Frame, Path], ...]:
+            name = digest.hex()
+            return tuple((msgspec.structs.replace(item, white=first.white, source=name, content=item.content or name), path) for item in held)
+
+        return frames.bind(lambda held: combined(lit(held[0]), file_hash(path)).map(partial(filed, held)))
 
     alike = grouped(((capture.view, capture.light, capture.channel, capture.setting, capture.index, capture.time), at) for at, capture in enumerate(captures.captures) if capture.place is None)
     counted = {at: place for group in alike.values() for place, at in enumerate(group)}

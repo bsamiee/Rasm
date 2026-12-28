@@ -122,11 +122,6 @@ class Medium(StrEnum):
         return member
 
     @property
-    def digitized(self) -> bool:
-        """Whether a scan or a recording shows the real thing whole, as of film, tape, a sheet or a screen. A scanned surface has lost its light and stands as an opponent."""
-        return self not in {Medium.MATERIAL, Medium.SCENE}
-
-    @property
     def lit(self) -> bool:
         """Whether a lamp and a camera of somebody's choice light and expose the thing, as a surface or a sheet. Films, screens, flames and scenes bring a light of their own, which is graded with them."""
         return self in {Medium.MATERIAL, Medium.PRINT, Medium.PATTERN}

@@ -114,9 +114,9 @@ def timed(own: tuple[Frame, ...], other: tuple[Frame, ...], /) -> Iterator[tuple
     def moment(frame: Frame, /) -> float:
         return frame.time * slower if slower is not None and frame.time is not None else float(frame.index or 0)
 
-    both = tuple(frame for frame in other[::step] if moment(frame) <= moment(own[-1]) + 0.5)
-    for frame in watched(both):
-        near = min(own, key=lambda held: abs(moment(held) - moment(frame)))
+    last = max(map(moment, own)) + 0.5
+    for frame in watched(tuple(frame for frame in other[::step] if moment(frame) <= last)):
+        near = min(own, key=lambda held: (abs(moment(held) - moment(frame)), abs((held.index or 0) - (frame.index or 0))))
         if abs(moment(near) - moment(frame)) <= 0.5:
             yield msgspec.structs.replace(near, rate=near.rate if slower is None else slower), frame
 
