@@ -94,7 +94,7 @@ def schema: . as $book
 # --- [CONSTANTS]
 
 def literal($member): if $member.kind == "choice" then .[0] as $value | first($member.cases[] | select(.value == $value) | .symbol) // "static_cast<\($member.type)>(\($value))"
-    elif $member.scalar == "float32" then map(tojson | if test("[.e]") then "\(.)F" else "\(.).0F" end) else map(tojson) end
+    elif $member.scalar == "float32" then map(tojson | if test("[.eE]") then "\(.)F" else "\(.).0F" end) else map(tojson) end
     | if type == "string" then . elif $member.lanes == 1 then .[0] else "{\(join(", "))}" end;
 
 def braced: if type == "string" then . elif . == null then "{}" elif type == "array" then "{\(map(braced) | join(", "))}" else "{\(to_entries | map(".\(.key) = \(.value | braced)") | join(", "))}" end;
@@ -151,7 +151,7 @@ def swift: ($ARGS.named.modules | split(" ") | "public import \(.[0])", "interna
 
 # --- [MEASURED]
 
-def filled: if type == "object" and has("measured") then input | if type == "number" then . + 0 else . end elif type == "object" or type == "array" then .[] |= filled else . end;
+def filled: if type == "object" and (.measured | type) == "string" then input | if type == "number" then . + 0 else . end elif type == "object" or type == "array" then .[] |= filled else . end;
 
 def dense: .values |= with_entries(if .value | type == "object" then .value |= .counted[:.count * .lanes] else select(any(.value[]; . != 0)) end) | if .rows then .rows |= map_values(map(dense)) else . end
     | if .follows then .follows |= map_values(.field |= dense) else . end;
