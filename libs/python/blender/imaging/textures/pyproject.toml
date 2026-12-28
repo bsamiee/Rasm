@@ -44,11 +44,11 @@ targets.wheel.only-include = ["."]
 targets.wheel.sources      = { "." = "rasm/textures" }
 
 [tool.hatch.build.hooks.custom]
-configuration = { darwin = "xcode", linux = "release" }
+configuration = { darwin = "xcode", linux = "release", win32 = "win-x64" }
 documents     = ["graphics/materials/texture_sets.json"]
 folder        = "materials/shaders"
 headers       = ["graphics/materials", "graphics/shading"]
-platforms     = ["darwin-arm64", "linux-x86_64"]
+platforms     = ["darwin-arm64", "linux-x86_64", "win32-amd64"]
 projects      = ["rasm-materials", "rasm-meshes"]
 
 [tool.uv]
@@ -57,5 +57,5 @@ cache-keys = [
     { file = "hatch_build.py" },
     { env = "CLANG_PATH" },
     { file = "../../../../cpp/{data,geometry,graphics}/**/*.{h,in,jq,json,metal,sh}" },
-    { file = "../../../../../.artifacts/cmake/{release,xcode}/{rasm-materials,rasm-meshes}/*.{dylib,json,so,metallib,mtl4archive}" },
+    { file = "../../../../../.artifacts/cmake/{release,win-x64,xcode}/{rasm-materials,rasm-meshes}/*.{dll,dylib,json,so,metallib,mtl4archive}" },
 ]

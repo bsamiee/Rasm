@@ -53,10 +53,12 @@ class NativeBuildHook(BuildHookInterface[BuilderConfig]):
             build_data["artifacts"] = [(self._folder / file).as_posix() for file in (*held, *(Path(document).name for document in self.config.get("documents", ())))]
             return
         placed = {str(root / "libs/cpp" / file): self._placed(Path(file).name) for file in self.config.get("documents", ())}
-        local = self.target_name == "wheel" and f"{sys.platform}-{platform.machine()}".lower() in platforms
+        target = os.environ.get("WHEEL_PLATFORM", f"{sys.platform}-{platform.machine()}".lower())
+        system, _, machine = target.partition("-")
+        native = self.target_name == "wheel" and target in platforms
         try:
-            if local or not listed:
-                placed |= self._written(root, projects, required=version == "standard" or not listed)
+            if native or not listed:
+                placed |= self._written(root, projects, system, required=version == "standard" or not listed)
             if listed and self._placed(listing) not in placed.values():
                 placed |= self._listed(root / "libs/cpp", listing)
         except (OSError, subprocess.CalledProcessError) as error:
@@ -67,8 +69,8 @@ class NativeBuildHook(BuildHookInterface[BuilderConfig]):
             self.build_config.build_force_include.update(placed)
         else:
             build_data["force_include_editable"] = placed
-        if local and version == "standard":
-            build_data.update(pure_python=False, tag=f"py3-none-{self._system(map(Path, placed))}")
+        if native and version == "standard":
+            build_data.update(pure_python=False, tag=f"py3-none-{self._system(system, machine, map(Path, placed))}")
 
     @property
     def _folder(self) -> Path:
@@ -79,23 +81,25 @@ class NativeBuildHook(BuildHookInterface[BuilderConfig]):
         return Path(self.build_config.get_distribution_path(f"./{(self._folder / name).as_posix()}")).as_posix()
 
     @staticmethod
-    def _system(files: Iterable[Path], /) -> str:
+    def _system(system: str, machine: str, files: Iterable[Path], /) -> str:
         """Names the oldest system the libraries load on, by the deployment target of their build on macOS and by the symbols they read on Linux."""
-        match sys.platform, os.environ.get("MACOSX_DEPLOYMENT_TARGET", "").split("."):
+        match system, os.environ.get("MACOSX_DEPLOYMENT_TARGET", "").split("."):
             case "darwin", [str(major), *rest] if major:
                 return next(mac_platforms((int(major), int(rest[0]) if rest else 0)))
             case "darwin", _:
                 return next(mac_platforms())
             case "linux", _:
                 versions = {(int(major), int(minor)) for file in files if file.suffix == ".so" for major, minor in re.findall(rb"GLIBC_(\d+)\.(\d+)", file.read_bytes())}
-                return "_".join(("manylinux", *map(str, max(versions | {(2, 17)})), platform.machine()))
+                return "_".join(("manylinux", *map(str, max(versions | {(2, 17)})), machine))
+            case "win32", _:
+                return f"win_{machine}"
             case _:
                 return re.sub(r"\W", "_", sysconfig.get_platform())
 
-    def _written(self, root: Path, projects: tuple[str, ...], /, *, required: bool) -> dict[str, str]:
+    def _written(self, root: Path, projects: tuple[str, ...], system: str, /, *, required: bool) -> dict[str, str]:
         """Places what the build of each project wrote, with the shaders and pipelines a library may have."""
-        preset, needed = self.config["configuration"], self.config.get("files", ({"darwin": "lib{}.dylib", "win32": "{}.dll"}.get(sys.platform, "lib{}.so"), "{}.json"))
-        build = root / ".artifacts" / "cmake" / (preset if isinstance(preset, str) else preset[sys.platform])
+        preset, needed = self.config["configuration"], self.config.get("files", ({"darwin": "lib{}.dylib", "win32": "{}.dll"}.get(system, "lib{}.so"), "{}.json"))
+        build = root / ".artifacts" / "cmake" / (preset if isinstance(preset, str) else preset[system])
         names = {project: next((name for name in (project, f"{project}-processor") if all((build / project / form.format(name)).exists() for form in needed)), None) for project in projects}
         if required and (missing := [project for project, name in names.items() if name is None]):
             files = ", ".join(form.format(project) for project in missing for form in needed)

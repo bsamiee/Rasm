@@ -10,7 +10,6 @@ website             = "https://github.com/bsamiee/Rasm/tree/main/products/apps/b
 type                = "add-on"
 tags                = ["Bake", "Import-Export", "Material"]
 blender_version_min = "5.4.0"
-platforms           = ["macos-arm64", "linux-x64"]
 license             = ["SPDX:GPL-3.0-or-later"]
 
 # --- [PERMISSIONS] ----------------------------------------------------------------------

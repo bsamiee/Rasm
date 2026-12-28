@@ -313,11 +313,12 @@ Release rules:
 - First PyPI release of a project needs a pending trusted publisher registered under its name
 - `@rasm/nx-blender` version actions write `version` in `blender_manifest.toml`, and `BLENDER_EXTENSIONS_TOKEN` authenticates the upload
 - Library wheels carry importable sources and `py.typed`. Native stub wheels carry generated `.pyi` files
-- Packages that ship a native library link `libs/python/graphics/bindings/hatch_build.py`. `[tool.hatch.build.hooks.custom]` states its CMake projects, their configuration, the platforms they are packed on (`darwin-arm64`, `linux-x86_64`), and the headers its listing comes from where nothing is built
+- Packages that ship a native library link `libs/python/graphics/bindings/hatch_build.py`. `[tool.hatch.build.hooks.custom]` states its CMake projects, their configuration, the platforms they are packed on (`darwin-arm64`, `linux-x86_64`, `win32-amd64`), and the headers its listing comes from where nothing is built
 - The native wheel includes `<library>.mtl4archive` when CMake built one. The queue looks beside each shader file or the library that embeds it. The `archives` folder of `NativeLibrary.open` stores pipelines the wheel lacks
 - Packages of files alone, such as pictures a CMake project writes, link it too. They name those in `files` and leave out `headers`, and `platforms` where the files fit any. `configuration` names a preset for each system (`{ darwin = "xcode", linux = "release" }`) where none builds on all
 - Nx schedules those builds on those platforms, and `uv build --wheel` in a checkout packs each library with what the build wrote beside it. Files keep the name of their project, as one library loads another by it, and `<project>-processor`, the library a project builds without Metal, takes it too
 - Source distributions hold the listing and no library, so `uv build` makes the wheel for any platform out of them. In a release the first system by name (`aarch64-darwin` before `x86_64-linux`) makes both, whatever the order of `platforms`, and every other one adds its own wheel alone
+- On release the Mac also packs the Windows x64 wheel of `rasm-textures` with `WHEEL_PLATFORM=win32-amd64` from the DLLs and listings the Linux cross build puts in `.artifacts/cmake/win-x64`. The same wheel supplies Material Studio on Windows
 - An editable install gets the listing in its environment. Read it through `rasm.bindings.listing.installed`, as it lies apart from the modules there
 - `uv build --no-create-gitignore` leaves the archive directory to the root ignore rules
 

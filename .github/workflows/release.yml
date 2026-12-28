@@ -99,7 +99,7 @@ jobs:
                       .graph.nodes as $nodes
                       | def libraries($system): [.[] | select(.platforms // [$system] | index($system)) | .packs[] | $nodes[.].data | select(.targets.build.metadata | .configurations.release.platforms // .platforms // [] | index($system)).root] | unique;
                       $deliveries | ltrimstr("deliveries=") | fromjson
-                      | map(. as $delivery | .projects | split(",")[] | $nodes[.].data | {on: $delivery.system, packed: $delivery.packed, root, name, platforms: .metadata.platforms, packs: (select(.targets.attach.metadata.systems == null) | .release.version.versionActionsOptions.packs) // []})
+                      | map(. as $delivery | .projects | split(",")[] | $nodes[.].data | {on: $delivery.system, packed: $delivery.packed, root, name, platforms: (if .targets.attach.metadata.systems then .release.version.versionActionsOptions.cross // [] else .metadata.platforms end), packs: .release.version.versionActionsOptions.packs // []})
                       | {linux: (map(select(.on == "aarch64-darwin")) | libraries("linux")), windows: libraries("win32"), packages: (map(select(.packed) | "\(.root):\(.name)") | unique)}
                       | select(any(. != []))
                       | "native=\(. | tojson)"' "${graph}" >> "${GITHUB_OUTPUT}"

@@ -503,10 +503,12 @@ const plugin = Plugin({
                 const { builds = [], cacheKeys = [], pure = false, compiles = false } = manifests[member.id] ?? {};
                 const packs = Array.dedupe(builds.flatMap(Struct.get('projects')));
                 const wheels = builds.flatMap(Struct.get('platforms'));
-                const { systems, here } = UvWorkspace.delivery(wheels, [...wheels, SHARED]);
-                const isNative = wheels.some((wheel) => here.includes(wheel));
+                const { systems, here, cross } = UvWorkspace.delivery(wheels, [...wheels, SHARED]);
+                const isNative = wheels.some((wheel) => here.includes(wheel) && !cross.includes(wheel));
                 const wheelBuild = Array.make('uv', 'build', '--project', '.', '--package', member.name, '--no-sources', '--no-create-gitignore', ...flag('--python', range), '--out-dir', posix.relative(root, folder));
                 const platformWheel = [...wheelBuild, '--wheel'];
+                const commands = [wheelBuild, ...(isNative ? [platformWheel] : [])];
+                const foreign = cross.filter((wheel) => here.includes(wheel)).map((wheel) => ['env', `WHEEL_PLATFORM=${wheel}`, ...platformWheel]);
                 const packed = UvWorkspace.nativeBuilds(builds, context.targetName('build'));
                 const build = packaged
                     ? [
@@ -516,8 +518,8 @@ const plugin = Plugin({
                               systems,
                               target: {
                                   executor: context.nxExecutor('run'),
-                                  options: { commands: [wheelBuild, ...(isNative ? [platformWheel] : [])], cwd: root },
-                                  ...(isNative && !here.includes(SHARED) && { configurations: { release: { commands: [platformWheel] } } }),
+                                  options: { commands, cwd: root },
+                                  ...(isNative && { configurations: { release: { commands: [...(here.includes(SHARED) ? commands : [platformWheel]), ...foreign] } } }),
                                   cache: true,
                                   ...(packed.length > 0 && { dependsOn: [...packed, ...(process.platform === 'darwin' && isNative ? [{ projects: Array.dedupe(packed.flatMap(Struct.get('projects'))), target: context.targetName('archive') }] : [])] }),
                                   inputs: [
@@ -591,7 +593,7 @@ const plugin = Plugin({
                     clean,
                     project: {
                         name: projectName,
-                        ...(versioned && { release: { version: { versionActionsOptions: { lock, ...(packs.length > 0 && { packs }) } } } }),
+                        ...(versioned && { release: { version: { versionActionsOptions: { lock, ...(packs.length > 0 && { packs }), ...(cross.length > 0 && { cross: Array.dedupe(Array.getSomes(cross.map(NxWorkspace.platform))) }) } } } }),
                         ...(dependencyProjects.length + packs.length > 0 && { implicitDependencies: Array.dedupe([...dependencyProjects, ...packs]) }),
                         targets: [...checkTargets, ...upgrade, ...build, ...install, ...publish, ...test, ...bench],
                     },

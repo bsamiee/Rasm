@@ -213,10 +213,11 @@ class UvWorkspace {
         );
     };
     static readonly delivery = (wheels: readonly string[], parts: readonly string[]) => {
-        const makers = Array.dedupe(Array.getSomes(wheels.map(NxWorkspace.system))).toSorted();
+        const cross = wheels.filter((wheel) => Option.contains(NxWorkspace.platform(wheel), 'win32'));
+        const makers = Array.dedupe(Array.getSomes(Array.difference(wheels, cross).map(NxWorkspace.system))).toSorted();
         const made = parts.map((part) => ({ part, maker: makers.find((system) => Option.contains(NxWorkspace.system(part), system)) ?? makers[0] }));
         const running = Option.getOrUndefined(NxWorkspace.system(`${process.platform}-${process.arch}`));
-        return { systems: Array.dedupe(made.flatMap(({ maker }) => Array.fromNullishOr(maker))), here: made.filter(({ maker = running }) => maker === running).map(Struct.get('part')) };
+        return { cross, systems: Array.dedupe(made.flatMap(({ maker }) => Array.fromNullishOr(maker))), here: made.filter(({ maker = running }) => maker === running).map(Struct.get('part')) };
     };
     static readonly nativeBuilds = (builds: readonly (typeof Producer.Type)[], target: string) =>
         builds.flatMap(({ configuration: stated, projects, platforms }) => {
