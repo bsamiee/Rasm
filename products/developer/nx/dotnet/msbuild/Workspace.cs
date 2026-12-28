@@ -21,6 +21,8 @@ internal sealed record Reference(string Root, string Declared, bool Linked, bool
 
 internal sealed record Implicit(string Name, string Configuration, bool Linked, bool Copied);
 
+internal sealed record NativeAsset(string Project, string File);
+
 internal sealed record Tracking(string Shipped, string Unshipped);
 
 internal sealed record Lookups(ImmutableArray<string> Missing, ImmutableArray<string> Present, ImmutableArray<string> Variables);
@@ -62,7 +64,7 @@ internal sealed record Node(
     string TestResults,
     ImmutableArray<string> Platforms,
     ImmutableArray<Implicit> Implicit,
-    ImmutableArray<string> NativeAssets,
+    ImmutableArray<NativeAsset> NativeAssets,
     ImmutableArray<string> NativeContent,
     ImmutableArray<string> NativeRuntimes,
     ImmutableArray<string> BoundLibraries,
@@ -261,11 +263,11 @@ internal sealed partial class Workspace(string root, ILookup<string, string> inh
                from type in types
                from item in toSeq(instance.GetItems(type))
                select item.GetMetadataValue("FullPath");
-        Seq<(string Runtime, bool Loaded, string Path)> natives =
+        Seq<(string Runtime, bool Loaded, string Project, string Path)> natives =
             (from instance in instances
              from asset in toSeq(instance.GetItems("NativeAsset"))
              let runtime = asset.GetMetadataValue("RuntimeIdentifier")
-             select (runtime, runtime.Equals(instance.GetPropertyValue("_NativeRuntimeIdentifier"), StringComparison.OrdinalIgnoreCase), asset.GetMetadataValue("FullPath"))).Strict();
+             select (runtime, runtime.Equals(instance.GetPropertyValue("_NativeRuntimeIdentifier"), StringComparison.OrdinalIgnoreCase), asset.GetMetadataValue("NxImplicitDependency"), asset.GetMetadataValue("FullPath"))).Strict();
         Seq<string> Expanded(ProjectInstance instance, string text, string file)
             => toSeq(instance.ExpandString(ThisFile.Replace(text.Replace("%", ProjectCollection.Escape("%"), StringComparison.Ordinal), reference => ProjectCollection.Escape(ProjectCollection.Escape(_definition(file).ExpandString(reference.Value)))))
                 .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).Map(ProjectCollection.Unescape);
@@ -383,7 +385,10 @@ internal sealed partial class Workspace(string root, ILookup<string, string> inh
                     .Map(static item => new Implicit(item.EvaluatedInclude, item.GetMetadataValue("Configuration"), Kept(item, "ReferenceOutputAssembly"), Kept(item, "Private")))
                     .Distinct()
                     .OrderBy(static named => named.Name, StringComparer.Ordinal)],
-                Sorted(natives.Filter(asset => asset.Loaded && Under(asset.Path, root)).Map(asset => Relative(root, asset.Path))),
+                [.. natives.Filter(asset => asset.Loaded && Under(asset.Path, root))
+                    .Map(asset => new NativeAsset(asset.Project, Relative(root, asset.Path)))
+                    .Distinct()
+                    .OrderBy(static asset => asset.File, StringComparer.Ordinal)],
                 Sorted(from instance in evaluated
                        where instance.GetPropertyValue("NativeOutputRoot").Length > 0 && instance.GetPropertyValue("NativePreset").Length > 0
                        let output = Path.Combine(ProjectPath(instance, "NativeOutputRoot"), instance.GetPropertyValue("NativePreset"))
