@@ -3,6 +3,7 @@ using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Materials.Designs;
 using Rasm.Materials.Layouts;
+using Rasm.Materials.Maps;
 
 namespace Rasm.Materials.Forming;
 
@@ -122,7 +123,7 @@ public sealed unsafe class MaterialSampler : IDisposable {
                 _session.Library.Address(points.Rows.Map(static rows => rows.Texture), pins), points.Rows.Map(static rows => rows.Mask).IfNone(0ul), parts, cancelled, share, &measure, &mean, error);
             GC.KeepAlive(points);
             return (status, *share < 1d ? Option<(material_measure Measure, material_texel Mean)>.None : Some((measure, mean)));
-        }, points, progress, points.Textures).Map(static found => found.Map(static held => new MaterialView(new MaterialMeasure(held.Measure, MaterialMeasure.Stored), held.Mean)));
+        }, points, progress, points.Textures).Map(static found => found.Map(static held => new MaterialView(new MaterialMeasure(held.Measure, material_texel.Properties), held.Mean)));
 
     [Description("Steps that look across the whole surface, and what the planes show of each")]
     public IO<Seq<PreparedStep>> Prepared

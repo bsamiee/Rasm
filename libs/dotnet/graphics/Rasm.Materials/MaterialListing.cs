@@ -404,6 +404,9 @@ public sealed record MaterialListing {
 
     private MaterialLooks Looks { get; init; } = new();
 
+    [Description("Changes with anything the library states, so what was made from it can tell whether it is of this one")]
+    public string Digest { get; init; } = "";
+
     // --- [READING]
 
     internal static ReadOnlyMemory<byte> Source { get; } = Embedded();

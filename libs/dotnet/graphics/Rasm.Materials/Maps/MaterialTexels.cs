@@ -71,6 +71,8 @@ public static class MaterialTexels {
     private static readonly Seq<MaterialChannel> s_stored
         = toSeq(MaterialListing.Current.Channels).Filter(static channel => !channel.Derived && !MaterialListing.Current.Channels.Any(wider => wider.Covers(channel))).Strict();
 
+    private static readonly Seq<MaterialProperty> s_properties = s_stored.Map(static channel => channel.Property).Strict();
+
     private static readonly material_texel s_unformed = s_stored.Fold(default(material_texel), static (texel, channel) => texel.With(channel.Property, channel.Unformed.AsSpan()));
 
     extension(parameter_scalar scalar) {
@@ -84,6 +86,9 @@ public static class MaterialTexels {
 
         [Description("What a person reads")]
         public string Title => property.Channel.Title;
+
+        [Description("Name files give it, as specular_roughness")]
+        public string Exchange => property.Channel.Exchange;
 
         [Description("Numbers it has at each place, a color with a weight having four")]
         public int Lanes => property.Channel.Lanes;
@@ -146,6 +151,9 @@ public static class MaterialTexels {
 
     extension(material_texel) {
         internal static Seq<MaterialChannel> Stored => s_stored;
+
+        [Description("Every property a texel stores, a part of a wider one left out")]
+        public static Seq<MaterialProperty> Properties => s_properties;
 
         public static material_texel Unformed => s_unformed;
     }
