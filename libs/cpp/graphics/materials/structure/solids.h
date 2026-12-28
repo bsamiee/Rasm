@@ -279,7 +279,7 @@ inline auto material_zoning::dispersed(const Surface_state& held, const material
         const Surface_pieces separated = parted_by(cracks, held.pieces, face, depth).cracked(wall);
         const auto& set = cracks.network;
         const auto buried = [&]() __attribute__((always_inline)) {
-            const Fracture_frame block = Fracture_frame::of(cracks, held, depth);
+            const Fracture_frame block = Fracture_frame::of(cracks, held);
             return fold(Steps<material_fracture_sheets>(set.sheets), separated, [&](const uint generation, const Surface_pieces& seen) __attribute__((always_inline)) {
                 const Fracture_sheets laid = Fracture_sheets::of(block, set, generation);
                 const auto& frame = laid.frame;
@@ -287,7 +287,6 @@ inline auto material_zoning::dispersed(const Surface_state& held, const material
                 const float3 end = frame.at + depth * inward;
                 const float first = metal::ceil(metal::min(frame.at.x, end.x) / laid.size.x - 0.5F - laid.bound);
                 const float last = metal::floor(metal::max(frame.at.x, end.x) / laid.size.x - 0.5F + laid.bound);
-                const float2 stride = inward.yz;
                 const float visible = frequency_clamp(frame.blur / laid.size.x);
                 const auto column = [&](const uint index, const Surface_pieces& before) __attribute__((always_inline)) {
                     const int layer = int(first) + int(index);
@@ -304,25 +303,29 @@ inline auto material_zoning::dispersed(const Surface_state& held, const material
                             const float2 scale(sheet.inverse(), sheet.shallow);
                             const float2 offset = (sheet.run + (frame.at.yz - place)) * scale - float2(sheet.flaw / sheet.run_out, 0.0F);
                             const float2 travel = inward.yz * scale;
-                            const auto [crossing, span] = quadratic_roots(float3(metal::length_squared(travel), metal::dot(offset, travel), metal::length_squared(offset) - 1.0F));
+                            const Quadratic_roots ends = quadratic_roots(float3(metal::length_squared(travel), metal::dot(offset, travel), metal::length_squared(offset) - 1.0F));
+                            const float2 span = ends.at;
                             const float until = metal::min(span.y, depth);
                             const auto lodged = [&]() __attribute__((always_inline)) {
                                 const float middle = 0.5F * (span.x + until);
-                                const auto here = sheet.course(sheet.run + (frame.at.yz - place) + middle * inward.yz);
+                                const float2 along = sheet.run + (frame.at.yz - place) + middle * inward.yz;
+                                const auto course = [&](const float2 to) { return sheet.course(float2(to.x, along.y)); };
+                                const auto here = course(along);
+                                const bool reached = !sheet.connected || laid.reaches(set, layer, sheet, float2(place.x, frame.at.z + middle * inward.z), sheet.origin, along.x, sheet.bow, course);
                                 const float offside = frame.at.x + middle * inward.x - here.center;
                                 const auto near = frame.approached(Fracture_frame::Route::straight(offside), offside, float3(1.0F, -here.climb, -sheet.dip), {});
                                 const Surface_wall met = near.wall.standing(held.stock).raised(middle);
                                 const Surface_wall inside =
                                     healed(with<&Surface_wall::from, &Surface_wall::depth, &Surface_wall::share>(met, span.x, until, sheet.open.value * visible * metal::saturate(here.closing)));
-                                return inside.depth > inside.from ? prior.cracked(inside) : prior;
+                                return reached && inside.depth > inside.from ? prior.cracked(inside) : prior;
                             };
-                            return crossing > 0.0F && span.x > 0.0F && until > span.x ? lodged() : prior;
+                            return ends.discriminant > 0.0F && span.x > 0.0F && until > span.x ? lodged() : prior;
                         };
                         return sheet.open.value * sheet.run_out > 0.0F ? disc() : prior;
                     };
                     return fold(Steps<64U>(count.x * count.y), before, cell);
                 };
-                return visible > 0.0F && metal::length_squared(stride) > 0.0F ? fold(Steps<32U>(last - first + 1.0F), seen, column) : seen;
+                return visible > 0.0F && metal::length_squared(inward.yz) > 0.0F ? fold(Steps<32U>(last - first + 1.0F), seen, column) : seen;
             });
         };
         return held.with<&Surface_state::stock, &Surface_state::pieces>(found.stock, set.sized() && set.sheets > 0U && set.size().z * air > 0.0F ? buried() : separated);

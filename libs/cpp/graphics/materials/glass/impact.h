@@ -2,6 +2,7 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
+#include "graphics/materials/breakage/fractures.h"
 #include "graphics/materials/fibers/strands.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/fields/star_crack.h"
@@ -67,7 +68,7 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_impact {
     float stretch PARAMETER(parameter_unit_one, 0.0F, 50.0F, "Further length of a step along the crack over its width") USUAL(2.0F, 12.0F);
     material_strands hairs MEANING("Short cracks that start away from a blow and end before its radials do, none at a density of 0");
     float crumb PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Breadth of the largest crumbs where the glass is crushed, 0 for powder alone") USUAL(0.0002F, 0.003F);
-    float tilt PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Standard deviation of the slope of a shard beside the blow") USUAL(0.0F, 0.03F);
+    material_fracture_motion motion MEANING("How the loose shards of the first ply came to rest");
     uint32_t seed SEED("Draw of the cracks");
 #ifdef __METAL_VERSION__
     auto cracked(const struct Glass_pane glass, const material_glass_blow blow, const struct Crack_place star, const uint key, const uint sheet, const struct Broken_glass before) const
@@ -75,9 +76,9 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_impact {
     auto battered(const struct Glass_pane glass, const material_glass_blow blow, const struct Crack_place star, const uint key, const struct Broken_glass before) const -> struct Broken_glass;
     auto settled(const struct Glass_pane glass, const Surface_state held, const struct Broken_glass before) const -> struct Broken_glass;
     auto struck(const Surface_state held, const struct Glass_pane glass, const uint sheets) const -> struct Broken_glass;
-    auto pane_of(const Surface_state held, const Dual<2> taken = 0.0F) const -> struct Glass_pane;
+    auto pane_of(const Surface_state held) const -> struct Glass_pane;
 #endif
-    WEAR
+    BREAK
 } material_impact;
 
 #ifdef __METAL_VERSION__
@@ -112,7 +113,7 @@ struct Broken_glass {
     Dual<2> beneath MEANING("Share of the body under it that its cracks run through") = 0.0F;
     Dual<2> crushed MEANING("Share of the face under powder") = 0.0F;
     Dual<2> crumbs = 0.0F;
-    Dual<2> rise = 0.0F;
+    Dual<2> free MEANING("How far the shard is loose of the pane, from held fast to free") = 0.0F;
     Dual<2> gone MEANING("Meters flaked off the near face") = 0.0F;
     Dual<2> spalled MEANING("Meters missing above the far face") = 0.0F;
     Dual<2> rim MEANING("Meters to the nearest way right through, negative inside it") = INFINITY;
@@ -180,14 +181,8 @@ static inline auto either(const Dual<2> a, const Dual<2> b) -> Dual<2> { return 
             before, metal::isfinite(wall.distance.value) ? walled() : before.pieces, sheet == 0U ? either(before.open, glass.line(opening, wall.distance, found.gap)) : before.open);
         const auto parted = [&]() __attribute__((always_inline)) {
             const float fading = metal::exp(-metal::distance(found.middle, float2(blow.cracks.center)) / blow.cracks.reach);
-            const float2 slope = tilt * (dice ? 1.0F : fading) * normal_quantile(unit_draws(found.name, key, 4U).xy);
-            return with<&Broken_glass::piece, &Broken_glass::wall, &Broken_glass::rise, &Broken_glass::dropped, &Broken_glass::middle, &Broken_glass::sides>(held,
-                branch(before.piece, found.name),
-                wall.distance,
-                before.rise + (plane_axis(at, slope) - metal::dot(found.middle, slope)) * found.free,
-                blow.dropped * fading,
-                found.middle,
-                found.sides);
+            return with<&Broken_glass::piece, &Broken_glass::wall, &Broken_glass::free, &Broken_glass::dropped, &Broken_glass::middle, &Broken_glass::sides>(
+                held, branch(before.piece, found.name), wall.distance, found.free * (dice ? 1.0F : fading), blow.dropped * fading, found.middle, found.sides);
         };
         return found.whole ? parted() : held;
     };
@@ -260,11 +255,11 @@ static inline auto either(const Dual<2> a, const Dual<2> b) -> Dual<2> { return 
 
 // --- [PANE]
 
-[[gnu::always_inline]] inline auto material_impact::pane_of(const Surface_state held, const Dual<2> taken) const -> Glass_pane {
+[[gnu::always_inline]] inline auto material_impact::pane_of(const Surface_state held) const -> Glass_pane {
     return by_reference([&]() __attribute__((always_inline)) -> Glass_pane {
         const Clear_matter glass = Clear_matter::of(held.surface);
         const uint element = held.unit.own.element;
-        const float body = glass.thickness > 0.0F ? glass.thickness + taken.value : 0.0F;
+        const float body = glass.thickness;
         const float2 half_extent = element > 0U ? float3(held.unit.half_extent).xy : float2(INFINITY);
         const float4 draw = unit_draws(element, seed, 11U);
         return {
@@ -274,7 +269,7 @@ static inline auto either(const Dual<2> a, const Dual<2> b) -> Dual<2> { return 
             .body = body,
             .ply = ply > 0.0F ? metal::min(ply, body) : body,
             .index = glass.medium.ior,
-            .taken = taken.value,
+            .taken = 0.0F,
             .struck = blows.count > 0U && body > 0.0F && (element == 0U || (pane == 0U ? draw.x < share : pane == element)),
             .laid = glass.laid,
             .over_piece = glass.laid && held.element != element
@@ -318,26 +313,51 @@ static inline auto either(const Dual<2> a, const Dual<2> b) -> Dual<2> { return 
 }
 
 [[gnu::always_inline]] inline auto material_impact::lost(const Surface_state held) const -> Surface_loss {
-    const Broken_glass all = struck(held, pane_of(held), 1U);
-    return all.gone + all.open * opening;
+    const Glass_pane glass = pane_of(held);
+    const Broken_glass all = struck(held, glass, 1U);
+    const auto moved = [&]() __attribute__((always_inline)) {
+        const auto steps = reciprocal_steps(glass.at);
+        const auto site = [&](const float2 travel) { return metal::float2x3(held.site.dx, held.site.dy) * (float3(travel, 0.0F) * steps); };
+        const float3 center = held.site.point + site(all.middle - glass.at.point.xy);
+        const auto slid = [&] {
+            const float2 across = planar_normal(glass.at, all.wall);
+            const float3 along = site(float2(across.y, -across.x));
+            return held.site.moved(along, -0.5F * (motion.offset + opening * motion.slip) * all.free);
+        };
+        const Surface_location place = motion.slip > 0.0F || motion.offset != 0.0F ? slid() : held.site;
+        const auto spin = motion.spin(all.piece, seed, all.free.value);
+        return (spin * place.shifted(-center)).shifted(center);
+    };
+    const bool loose = !glass.laid && all.free.value > 0.0F && all.rim.value > 0.0F && (motion.rotation + motion.slip > 0.0F || motion.offset != 0.0F);
+    return {all.gone + all.open * opening, 1.0F, loose ? moved() : held.site};
 }
 
-[[gnu::always_inline]] inline auto material_impact::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
-    const Glass_pane struck_pane = pane_of(held, taken);
+[[gnu::always_inline]] inline auto material_impact::operator()(const Surface_state held, const Surface_state found, const Shown_loss taken) const -> Surface_state {
+    const Glass_pane struck_pane = with<&Glass_pane::taken>(pane_of(found), taken.depth.value);
     const auto broke = [&]() __attribute__((always_inline)) {
-        const Broken_glass all = struck(held, struck_pane, broken);
+        const Broken_glass all = struck(found, struck_pane, broken);
         const auto& body = held.surface;
         const bool laid = struck_pane.laid;
         const bool flaked = all.gone.value > 0.0F;
-        const float left = metal::max(struck_pane.body - taken.value - all.spalled.value, 0.0F);
-        const Dual<2> moved = all.rise * (1.0F - all.crushed);
+        const float left = metal::max(struck_pane.body - taken.depth.value - all.spalled.value, 0.0F);
+        const auto resting = [&]() __attribute__((always_inline)) {
+            const auto& at = struck_pane.at;
+            const Dual<2> rise = motion.rested(at, float3(all.middle, at.point.z), metal::float3x3(1.0F), all.piece, seed);
+            const Dual<2> lip = motion.curl_reach > 0.0F ? Fractured{.edge = all.wall}.influence(motion.curl_reach) * motion.curl : Dual<2>();
+            return (rise + lip) * all.free * (1.0F - all.crushed);
+        };
+        const Dual<2> moved = all.free.value > 0.0F ? resting() : Dual<2>();
+        const auto parted = [&]() __attribute__((always_inline)) {
+            const Surface_piece shard = Fracture_frame::Piece::shard(struck_pane.at, all.piece, all.middle, all.sides, all.pieces.crack);
+            return all.pieces.parted(with<&Surface_piece::depth>(shard, struck_pane.plied() ? struck_pane.ply - struck_pane.taken : 0.0F));
+        };
         const Surface_state glass = held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::age, &Surface_state::pieces>(
             laid ? with<&shading_surface_properties::coat_thickness, &shading_surface_properties::coat_roughness>(body, left, flaked ? roughness : body.coat_roughness)
                  : with<&shading_surface_properties::thickness, &shading_surface_properties::roughness>(body, left, flaked ? roughness : body.roughness),
             laid ? held.height : held.height + moved,
             held.coat + moved,
             flaked ? 0.0F : held.age,
-            all.piece > 0U ? all.pieces.parted(all.piece, struck_pane.plied() ? struck_pane.ply - struck_pane.taken : 0.0F) : all.pieces);
+            all.piece > 0U && all.rim.value > 0.0F && all.gone.value < struck_pane.ply ? parted() : all.pieces);
         const float hollow = all.spalled.value > 0.0F ? Gas_wall{struck_pane.index}.mirrored(metal::rsqrt(1.0F + metal::length_squared(metric_relief(struck_pane.at, all.spalled).slope))) : 0.0F;
         const Surface_state seen = Embedded_body{}.clouded(float3(1.0F), hollow, left).behind(float3(0.0F), all.beneath.value, left).seen_in(glass, held.constituent);
         const Dual<2> white = laid ? either(all.crushed, all.open * Gas_wall{struck_pane.index}.turned()) : all.crushed;
