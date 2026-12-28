@@ -187,15 +187,15 @@ internal static class Statistics {
     private static Fin<PlannedOperation> Summarized(Sample sample, imaging_measured pixels, Measurement.Luminance luminance)
         => luminance.Statistic.Quantile.Match(
             Some: Fin<PlannedOperation> (rank) => rank switch {
-                0f => Alone(sample, pixels, imaging_measured_column.least, luminance),
-                1f => Alone(sample, pixels, imaging_measured_column.greatest, luminance),
+                0f => Alone(sample, pixels, imaging_measured_column.least, luminance.Steady),
+                1f => Alone(sample, pixels, imaging_measured_column.greatest, luminance.Steady),
                 _ => Fault.Unless(luminance.Steady.IsNone, ImagingReason.Unsupported, luminance).Map(_ => Ranked(sample, pixels, [rank])),
             },
-            None: () => Alone(sample, pixels, imaging_measured_column.mean, luminance));
+            None: () => Alone(sample, pixels, imaging_measured_column.mean, luminance.Steady))
+            .Map(operation => operation.Following(luminance.Steady.IsSome, luminance with { Steady = None, Within = None }));
 
-    private static PlannedOperation Alone(Sample sample, imaging_measured pixels, imaging_measured_column column, Measurement.Luminance luminance)
-        => sample.Asked([Answering(luminance.Steady)], [pixels with { column = column }], (pins, asked) => Held(pins, asked, luminance.Steady) with { single = true.Flag })
-            .Following(luminance.Steady.IsSome, luminance with { Steady = None, Within = None });
+    private static PlannedOperation Alone(Sample sample, imaging_measured pixels, imaging_measured_column column, Option<SteadyReading> steady = default)
+        => sample.Asked([Answering(steady)], [pixels with { column = column }], (pins, asked) => Held(pins, asked, steady) with { single = true.Flag });
 
     // --- [CLIPS]
 
@@ -286,7 +286,7 @@ internal static class Statistics {
     private static Seq<(imaging_light_role Role, Rectangle Area)> Tables(Measurement.Lighting lighting)
         => Seq(
                 (Role: imaging_light_role.readings, Area: new Rectangle(0, 0, Columns, (int)imaging_light_row.count)),
-                (imaging_light_role.facings, new Rectangle(0, (int)imaging_light_row.count, NativeMethods.imaging_light_facing_side, NativeMethods.imaging_light_facing_side)))
+                (Role: imaging_light_role.facings, Area: new Rectangle(0, (int)imaging_light_row.count, NativeMethods.imaging_light_facing_side, NativeMethods.imaging_light_facing_side)))
             .Take(lighting.Shaped ? 2 : 1);
 
     private static imaging_lighting Parameters(Measurement.Lighting lighting, Gamut working)
