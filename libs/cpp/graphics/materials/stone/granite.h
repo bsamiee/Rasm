@@ -11,11 +11,13 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/roughness.h"
+#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/flakes.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
@@ -77,6 +79,8 @@ typedef struct ROLE(substance, 0.3F) SUBJECT(pattern) material_granite {
     float banding PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Weight of the layers in the enrichment that draws minerals together, 0 for a rock without layers");
     material_layering layering;
     material_variation foliation MEANING("Change of the enrichment from layer to layer");
+    material_cloud zones MEANING("Regions of stronger and weaker foliation in the same block");
+    material_cloud mottle MEANING("Mineral enrichment stretching along the fabric independently of the bands");
     STAGE
 } material_granite;
 
@@ -179,15 +183,23 @@ struct Crystal_section {
     const auto beneath = [&]() __attribute__((always_inline)) {
         const Surface_location& at = place.stock;
         const auto banded = [&]() __attribute__((always_inline)) {
-            const Layer deposit = layering.graded_layer(layering.restored(at), foliation);
-            return Crystal_setting{deposit.normal, banding * log(max(deposit.grade[0], FLT_EPSILON)), layering.attitude()[0]};
+            const Strata_point restored = layering.restored(at);
+            const Layer deposit = layering.graded_layer(restored, foliation);
+            const auto cloud = [&](const material_cloud patch, const uint stream) {
+                const Surface_location local = restored.location();
+                const float3 span = patch.size * float3(patch.stretch, 1.0F, patch.stretch);
+                return self_affine<shading_octaves_limit_count>(restored.place(), local.tile(), span, patch.hurst, finest_relief, 0.0F, gradient_steepness, gradient_noise(branch(growth.seed, stream))).height;
+            };
+            const Dual<3> strength = zones.size * zones.contrast > 0.0F ? uneven(cloud(zones, 1U), zones.contrast) : Dual<3>(1.0F);
+            const Dual<3> drift = mottle.size * mottle.contrast > 0.0F ? cloud(mottle, 2U) * mottle.contrast : Dual<3>();
+            return Crystal_setting{deposit.normal, drift + strength * banding * log(max(deposit.grade[0], FLT_EPSILON)), layering.attitude()[0]};
         };
         const Crystal_section bare{.surface = sawn.surface, .hardness = sawn.hardness.value * float2(1.0F, sawn.hardness.value), .phase = sawn.constituent, .key = 0U};
         const Crystal_section rock = grown<3, material_crystal_phases>(
             growth,
             [&](const uint index) { return phases[index].growth; },
             at,
-            banding > 0.0F ? banded() : growth.setting(),
+            banding > 0.0F || mottle.size * mottle.contrast > 0.0F ? banded() : growth.setting(),
             bare,
             [&](const Crystal_section before, const Crystallite crystal, const Dual<2> share) __attribute__((always_inline)) {
                 const Crystal_section next = sample_crystal_section(phases[crystal.phase], crystal, at, sawn);
