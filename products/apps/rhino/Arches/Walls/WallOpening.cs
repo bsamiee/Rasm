@@ -194,6 +194,7 @@ internal static class WallOpening {
     public static IO<T> Following<T>(RhinoDoc doc, string name, IO<T> edit, bool echo = false)
         => Commits.Commit(doc, name,
             from value in edit
+            from grouped in ArchObjects.Definition.Settled(doc)
             from settled in Settled(doc)
             select value, new Redraw.AllViews(Deferred: true), echo);
 

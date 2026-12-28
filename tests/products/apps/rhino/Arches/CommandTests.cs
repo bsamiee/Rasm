@@ -192,6 +192,25 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
     }
 
     [Fact]
+    public async Task AScriptLaysTwoRingsOfWholeBricksWithTheInnerOneSetBack() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        await RhinoHost.RunAsync(RhinoHost.Native(
+            from metre in IO.lift(() => LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits))
+            from drawn in (Macro.Of(ArchPlacement.Definition,
+                new MacroStep(nameof(PlacementSession.Stones), ScriptWord.Yes),
+                new MacroStep(nameof(ArchParameters.Rings), 2d), new MacroStep(nameof(ArchParameters.RingStep), 0.1 * metre),
+                new MacroStep(nameof(ArchParameters.WholeBricks), ScriptWord.Yes),
+                Point3d.Origin, new Point3d(4d * metre, 0d, 0d)) with { Scripted = true }).Run(doc)
+            from placed in ArchObjects.Definition.FindAll(doc)
+            from laid in IO.lift(() => {
+                ArchRing ring = Assert.Single(placed).State.Ring.ToFin().ThrowIfFail();
+                Assert.Equal((2, true), (ring.Rings, ring.Rough));
+                Assert.Equal(0.1 * metre, ring.Step, doc.ModelAbsoluteTolerance);
+            })
+            select laid));
+    }
+
+    [Fact]
     public async Task OppositeJambAnglesTypedIntoTheEditOptionSkewTheBackWithoutChangingItsWidth() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         await RhinoHost.RunAsync(RhinoHost.Native(
@@ -365,8 +384,10 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             select agreed));
     }
 
-    [Fact]
-    public async Task AnArchDeletedOutOfItsRowIsPutBackAndTheWallKeepsBothOpeningsUntilItIsRestored() {
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task AnArchDeletedOutOfItsRowIsPutBackAndTheWallKeepsBothOpeningsUntilItIsRestored(int bay) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         (Point3d first, Point3d second) = (new(3d, 1d, -1d), new(15d, 1d, -1d));
         await RhinoHost.RunAsync(RhinoHost.Native(
@@ -376,7 +397,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             from id in ArchObjects.Definition.Add(doc, row)
             from opened in WallOpening.Open(doc, wall, [id])
             let parts = ArchObjects.Definition.ObjectIds(Live(doc, id))
-            from chosen in Calls.Accepted(() => doc.Objects.Select(parts[^1]))
+            from chosen in Calls.Accepted(() => doc.Objects.Select(parts[bay]))
             from deleted in Calls.Script(doc, "! _Delete")
             from returned in IO.lift(() => Assert.Equal(parts.Order(), ArchObjects.Definition.ObjectIds(Live(doc, id)).Order()))
             from cleared in IO.lift(doc.Objects.UnselectAll)
@@ -387,6 +408,33 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             from restored in (Macro.Of(WallOpening.Definition, ScriptWord.Create("Restore"), ScriptValue.Of(wall)) with { Scripted = true }).Run(doc)
             from whole in IO.lift(() => Assert.Equal((true, true), (Filled(doc, wall, first), Filled(doc, wall, second))))
             select whole));
+    }
+
+    [Fact]
+    public async Task AStoneArchCopiedAlongItsWallCutsASecondOpeningInTheSameUndoStep() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        (Point3d first, Point3d second) = (new(0d, 1d, -1d), new(16d, 1d, -1d));
+        await RhinoHost.RunAsync(RhinoHost.Native(
+            from solid in use(static () => Brep.CreateFromBox(new BoundingBox(-10d, -1d, -2d, 30d, 10d, 0d)))
+            let wall = doc.Objects.AddBrep(solid)
+            from arch in ArchObjects.Definition.Add(doc, Springings.Semicircle with { Ring = Some(new ArchRing(1d, 0.5) { Count = 5 }) })
+            from opened in WallOpening.Open(doc, wall, [arch])
+            let standing = Present(doc)
+            let records = doc.GetUndoRecords().Length
+            from copied in WallOpening.Following(doc, "Copy", ObjectEdits.Transform(doc,
+                new ObjectTarget.Ids(ArchObjects.Definition.ObjectIds(Live(doc, arch))), Transform.Translation(16d, 0d, 0d), deleteOriginal: false))
+            from arches in ArchObjects.Definition.FindAll(doc)
+            from cut in IO.lift(() => {
+                Assert.Equal(2, arches.Count);
+                Assert.Equal((false, false), (Filled(doc, wall, first), Filled(doc, wall, second)));
+                Assert.Equal(records + 1, doc.GetUndoRecords().Length);
+            })
+            from undone in UndoRecords.Move(doc, -1)
+            from returned in IO.lift(() => {
+                Assert.Equal(standing, Present(doc));
+                Assert.Equal((false, true), (Filled(doc, wall, first), Filled(doc, wall, second)));
+            })
+            select returned));
     }
 
     [Fact]

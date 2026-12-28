@@ -168,6 +168,20 @@ public sealed class InterfaceTests(Fixtures fixtures) {
     }
 
     [Fact]
+    public void RecessedOrdersStopBeforeTheInnerRingIsTooThinWhicheverSizeIsTyped() {
+        ArchState state = new(Springings.Semicircle with { Ring = new ArchRing(1d, 2d) { Rings = 3 } }, [], 1d);
+        Expect.FailedReason(ArchParameters.RingStep.Written(state, 1d), ArchReason.OrdersDeep);
+        Assert.Equal(0.975, ArchParameters.RingStep.Domain(state).Nearest(1d).At, 1e-9);
+        Expect.FailedReason(ArchParameters.Rings.Written(state, 21), MasonryReason.RingsThin);
+
+        ArchState stepped = ArchParameters.RingStep.Written(state, 0.5).ThrowIfFail();
+        Assert.Equal(0.5, stepped.Stone.Step, 1e-9);
+        Expect.FailedReason(ArchParameters.Rings.Written(stepped, 5), ArchReason.OrdersDeep);
+        Expect.FailedReason(ArchParameters.Depth.Written(stepped, 1d), ArchReason.DepthClosed);
+        Assert.Equal(4, ArchParameters.Rings.Written(stepped, 4).ThrowIfFail().Stone.Rings);
+    }
+
+    [Fact]
     public void AnOgeeRefusesAKeystoneProjectionPastItsHollowCrownCenter() {
         ArchState state = new(new Arch(ArchShape.First(ArchType.ThreeCenteredOgee), Springings.Span) {
             Ring = new ArchRing(4d, 2d) { Count = 13, Keystone = true },

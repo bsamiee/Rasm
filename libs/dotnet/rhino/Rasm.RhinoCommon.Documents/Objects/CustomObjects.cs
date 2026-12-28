@@ -485,9 +485,9 @@ public sealed class CustomObjectDefinition<T>(
                 static handler => RhinoDoc.AfterTransformObjects -= handler).Subscribe(args =>
                     CopyEnded(pending, document, args.TransformEventId))
             let finished = HostEvent.Of<CommandEventArgs>(static handler => Command.EndCommand += handler, static handler => Command.EndCommand -= handler)
-                .Choose(args => Conversions.Present(args.DocumentRuntimeSerialNumber == document, unit))
+                .Choose(args => Conversions.Present(args.DocumentRuntimeSerialNumber == document, args.CommandId))
             from ended in finished.Subscribe(_ => pending.Value.Transform.Iter(transform => CopyEnded(pending, document, transform.Serial)))
-            from settled in finished.Choose(_ => Conversions.Present(!doc.UndoRecordingIsActive, unit)).Within(_ => Settled(pending, document))
+            from settled in finished.Choose(static id => Conversions.Present(Conversions.Rows(Command.GetCommandStack()).ForAll(id.Equals), unit)).Within(_ => Settled(pending, document))
             from restored in DocumentEvents.ObjectUndeleted.In(doc).Subscribe(args =>
                 Optional(args.TheObject).Filter(member => Copied(member).IsSome).Iter(member => QueueCopy(doc, member.RuntimeSerialNumber)))
             select unit);

@@ -34,7 +34,7 @@ internal static class ArchPlacement {
     // --- [OPTIONS]
 
     private static (Property<PlacementSession> Value, Func<PlacementSession, bool> Offered) Dimension<T>(
-        Property<ArchState, T> member, Domain<T> beforeSpan, Func<ArchShape, bool>? shape = null, bool masonry = true) where T : notnull {
+        Property<ArchState, T> member, Domain<T> beforeSpan, Func<ArchShape, bool>? shape = null, bool masonry = true, Func<PlacementSession, bool>? when = null) where T : notnull {
         bool Offered(ArchShape arch) => shape?.Invoke(arch) ?? true;
         return (new Property<PlacementSession, T>(member.Key, member.Name,
             placing => placing.Edits.Find(member.Key).Bind(static edit => edit is PlacementEdit.Value<T> pending ? Some(pending.Target) : None)
@@ -46,7 +46,7 @@ internal static class ArchPlacement {
                     Edits = placing.Edits.AddOrUpdate(member.Key, new PlacementEdit.Value<T>(member, value, Offered, masonry)),
                 })),
         },
-            placing => (!masonry || placing.Stones) && Offered(placing.Shape)
+            placing => (!masonry || placing.Stones) && Offered(placing.Shape) && when?.Invoke(placing) is not false
                 && (member.Key != ArchParameters.Depth.Key || placing.CuttingWall.IsNone));
     }
 
@@ -98,6 +98,9 @@ internal static class ArchPlacement {
         Dimension(ArchParameters.Keystone, new Domain<bool>.Any()),
         Dimension(ArchParameters.StoneCount, s_count),
         Dimension(ArchParameters.Joint, s_length),
+        Dimension(ArchParameters.Rings, s_count),
+        Dimension(ArchParameters.RingStep, s_length, when: static placing => placing.Rings > 1),
+        Dimension(ArchParameters.WholeBricks, new Domain<bool>.Any()),
         Dimension(ArchParameters.KeyProjection, s_length),
         Dimension(ArchParameters.KeyWidth, new Domain<double>.Measured(Scale.Free)),
         Dimension(ArchParts.Left.Member, s_angle),

@@ -91,6 +91,8 @@ internal sealed record PlacementSession(ArchShape Shape, RingProportions Ring) {
     public ArchType Type => Shape.Type;
     public ArchCrown Crown => Shape.Crown;
     public int Lobes => Shape.Lobes;
+    public int Rings => Edits.Find(ArchParameters.Rings.Key).Bind(static edit => edit is PlacementEdit.Value<int> pending ? Some(pending.Target) : None)
+        .IfNone(Ring.Share.Rings);
 
     public static PlacementSession First(ArchType type) => new(ArchShape.First(type), RingProportions.Of(type));
 
