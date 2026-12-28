@@ -8,7 +8,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Final
 
-from expression import NOTHING, Ok, Some
+from expression import Ok
 from MaterialX.PyMaterialXCore import Document, Node
 from msgspec import Struct
 from msgspec.structs import replace
@@ -222,8 +222,6 @@ def _space(image: SampledImage, /) -> str:
 
 def pictures_of(layer: object, config: PyOpenColorIO.Config, /) -> Pictures:
     """Reads the images whose asset paths a layer anchors."""
-    straight = OpenImageIO.ImageSpec()
-    straight.attribute("oiio:UnassociatedAlpha", 1)
 
     @cache
     def tiles(asset: str, /) -> Mapping[str, str]:
@@ -233,11 +231,11 @@ def pictures_of(layer: object, config: PyOpenColorIO.Config, /) -> Pictures:
 
     @cache
     def header(path: str, /) -> OpenImageIO.ImageSpec:
-        return unwrap(path, opened(Path(path), lambda source: Ok(source.spec().copy()), options=Some(straight)))
+        return unwrap(path, opened(Path(path), lambda source: Ok(source.spec().copy()), straight=True))
 
     @cache
     def pixels(path: str, space: str, /) -> NDArray[numpy.float32]:
-        image = unwrap(path, read_file(Path(path), config, colorspace=Some(space) if space else NOTHING, options=Some(straight), subimage=None))
+        image = unwrap(path, read_file(Path(path), config, colorspace=space or None, straight=True, subimage=None))
         planes, data, held = unwrap(path, image.display_pixels()), space == PyOpenColorIO.ROLE_DATA, header(path)
         order = _channels(held.nchannels, held.alpha_channel, color=not data)
         values = numpy.concatenate((planes, numpy.zeros_like(planes[..., :1]), numpy.ones_like(planes[..., :1])), axis=-1)[..., order]
@@ -420,7 +418,7 @@ class Reduction(Struct, frozen=True, eq=False):
                 whole[name] = bool(whole[name] and numpy.isfinite(pixels).all())
                 if whole[name]:
                     path = folder / assets[name].replace("<UDIM>", tile)
-                    unwrap(path, ImageFile(pixels=pixels, colorspace=_role(name)).written(path, Storage(compression=Some(Deflate())), {}, config, straight=True))
+                    unwrap(path, ImageFile(pixels=pixels, colorspace=_role(name)).written(path, Storage(compression=Deflate()), {}, config, straight=True))
         return {
             name: Sample(Texture(f"./{assets[name]}", frame, _role(name), wrap, (0.0, 0.0, 0.0, 1.0)), tuple(range(width)), (1.0,) * width, tuple(bias[name].tolist()))
             for name, width in widths.items()

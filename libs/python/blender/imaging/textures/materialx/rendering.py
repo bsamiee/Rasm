@@ -10,7 +10,7 @@ from pathlib import Path
 import sys
 from typing import Final, override, Protocol, runtime_checkable
 
-from expression import Error, Ok, option, Some
+from expression import Error, Ok, option
 from expression.collections import seq
 from MaterialX.PyMaterialXCore import (
     Color3,
@@ -44,7 +44,7 @@ import PyOpenColorIO
 from rasm.rasters.color.processors import named_space, REC709_SCENE, space_processor
 from rasm.rasters.files.buffers import applied, rgba, unassociated
 from rasm.rasters.files.formats import Storage
-from rasm.rasters.files.images import display_pixels, headers, opened, read_pixels
+from rasm.rasters.files.images import headers, opened, read_pixels
 from rasm.rasters.files.multilayer import Multilayer, Pass, PassRole
 from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
 from rasm.textures.materialx.documents import data_library, read_document, resolved_filename, search_path
@@ -275,13 +275,11 @@ def reachable_nodes(outputs: Iterable[Output], /) -> tuple[Node, ...]:
 
 def read_texture(path: Path, layer: str, width: int, encoding: str | None, target: str, config: PyOpenColorIO.Config, /) -> Outcome[NDArray[numpy.float32]]:
     """Reads a flat two-dimensional texture layer on its display window, converting color encodings into `target`."""
-    options = OpenImageIO.ImageSpec()
-    options.attribute("oiio:UnassociatedAlpha", 1)
 
     def decoded(reader: OpenImageIO.ImageInput) -> Outcome[NDArray[numpy.float32]]:
         parts = dict(headers(reader))
         layers = Multilayer(path=path, parts=parts).layers
-        names = tuple((item, {item.name, parts[item.part].get_string_attribute("oiio:subimagename") or parts[item.part].get_string_attribute("name")}) for item in layers)
+        names = tuple((item, {item.name, item.title}) for item in layers)
         matches = next((found for name in ((layer,) if layer else ("default", "rgba")) if (found := tuple(item for item, aliases in names if name in aliases))), () if layer else layers)
         match matches:
             case (selected,):
@@ -306,9 +304,9 @@ def read_texture(path: Path, layer: str, width: int, encoding: str | None, targe
         indices = tuple(spec.channelindex(selected.qualified(channel)) for channel in selected.channels)
         count, alpha = min(width, len(indices)), spec.alpha_channel
         channels = (*indices[:count], *((alpha,) if not numeric and alpha in indices[count:] else ()))
-        plane = read_pixels(path, reader, spec, subimage=selected.part, channels=Some(channels))
+        plane = read_pixels(path, reader, spec, subimage=selected.part, channels=channels, window=(spec.full_x, spec.full_y, spec.full_width, spec.full_height))
         if encoded is None or numeric:
-            return plane.bind(partial(display_pixels, spec))
+            return plane
 
         declared_alpha = channels.index(alpha) if alpha in channels else -1
         associated = declared_alpha >= 0 and not spec.get_int_attribute("oiio:UnassociatedAlpha")
@@ -318,9 +316,9 @@ def read_texture(path: Path, layer: str, width: int, encoding: str | None, targe
             straight = unassociated(data, alpha_channel=alpha_channel) if associated else data
             return applied(cpu, rgba(straight, alpha_channel=alpha_channel), straight=True)[..., :width]
 
-        return space_processor(config, encoded, target).bind(lambda cpu: plane.map(partial(converted, cpu))).bind(partial(display_pixels, spec))
+        return space_processor(config, encoded, target).bind(lambda cpu: plane.map(partial(converted, cpu)))
 
-    return opened(path, decoded, options=Some(options))
+    return opened(path, decoded, straight=True)
 
 
 def _connected(port: Input, /) -> bool:
