@@ -258,7 +258,7 @@ extension Coverage {
             return .following(Following(shape, at: Self.knots(from: 0, to: Float(max(feather, 0)) * side) { share in pow(share, Float(max(1, power))) }))
         case (.roundedRectangle(let center, let halfExtent, let radius, let feather), nil):
             let half = SIMD2(Float(max(halfExtent.width, 0)), Float(max(halfExtent.height, 0))) * size
-            let outline = metal_field_instruction_parameters.roundedBox(half: half, corner: min(Float(max(radius, 0)) * side / max(half.min(), .leastNormalMagnitude), 1))
+            let outline = metal_field_instruction_parameters.roundedBox(half: half, corner: min(Float(max(radius, 0)) * side / max(half.min(), .leastNormalMagnitude), 1), smoothness: 1)
             let edge = 0.5 * Float(max(feather, 0)) * side
             let shape = Field.shape([field_figure(shape: outline, carried: 0)], at: place(center))
             return .following(Following(shape, at: Self.knots(from: -edge, to: edge) { share in 1 - share.eased }))

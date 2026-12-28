@@ -32,7 +32,7 @@ extern "C" {
 typedef enum __attribute__((enum_extensibility(closed))) metal_distance_field_code : uint32_t {
     metal_distance_field_code_empty,
     metal_distance_field_code_ellipse,
-    metal_distance_field_code_box,
+    metal_distance_field_code_box MEANING("Half its size, the radius of its corners as a share of its shorter half side, then their smoothness, 0 for round corners and 1 for continuous ones"),
     metal_distance_field_code_polygon,
     metal_distance_field_code_ring,
     metal_distance_field_code_cross,
@@ -968,7 +968,7 @@ template <typename Number, typename Pictures = No_pictures>
     case metal_distance_field_code_ellipse:
         return drawn(superellipse(first.xy, first.z));
     case metal_distance_field_code_box:
-        return drawn(rounded_box(first.xy, first.z * narrow));
+        return drawn(Rounded_rectangle{first.xy, float4(first.z * narrow), first.w});
     case metal_distance_field_code_polygon:
         return drawn(star_polygon(first.xy, first.z, first.w, second.x));
     case metal_distance_field_code_ring:
