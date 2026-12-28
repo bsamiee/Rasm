@@ -26,7 +26,7 @@ from rasm.compositing.stacks.recombination import LightGroups, Lobes, Recombined
 from rasm.compositing.stacks.store import copy_node, PlacedStack, SceneStacks
 from rasm.datablocks.ids.ownership import OwnershipTag
 from rasm.datablocks.rna.enums import enum_items, EnumItem
-from rasm.datablocks.rna.structs import bpy_type, BpyStruct, context_member
+from rasm.datablocks.rna.structs import bpy_type, BpyStruct
 from rasm.datablocks.rna.writes import write
 from rasm.image_data.images import load_image
 from rasm.nodes.trees.editing import group_tree, new_node, set_group_tree
@@ -126,7 +126,7 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def stacks(self, call: Call, /) -> Outcome[SceneStacks]:
         """Returns the stacks of the context scene."""
-        return context_member(call.context, bpy.types.Scene).map(lambda scene: SceneStacks(self.commands.on(call.addon, scene)))
+        return self.commands.called(call).map(SceneStacks)
 
     def running(self, call: Call, /) -> Outcome[PlacedStack]:
         """Returns the stack that runs in the context scene."""

@@ -118,7 +118,8 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns the effects of a scene."""
         return SceneEffects(scene, self.catalog, addon.manifest.id)
 
-    def _called(self, call: Call, /) -> Outcome[SceneEffects]:
+    def called(self, call: Call, /) -> Outcome[SceneEffects]:
+        """Returns the effects of the scene a command runs in."""
         return context_member(call.context, bpy.types.Scene).map(partial(self.on, call.addon))
 
     # --- [COMMANDS]
@@ -172,33 +173,33 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 return Ok(Cancelled(reason=f"The scene has {effect.title} already"))
             return effect.seeded(effects.scene).bind(lambda record: effects.place(Entry(record))).map(lambda _: Finished())
 
-        return combined(self._called(call), self.catalog.find(call.properties.kind)).bind(added)
+        return combined(self.called(call), self.catalog.find(call.properties.kind)).bind(added)
 
     def open_effect(self, of: Callable[[str], CompositorRecord], call: Call) -> Outcome[OperatorResult]:
         """Add an effect for each chosen file."""
-        return self._called(call).bind(lambda effects: accumulated(effects.place(Entry(of(str(path)))) for path in call.paths)).map(lambda _: Finished())
+        return self.called(call).bind(lambda effects: accumulated(effects.place(Entry(of(str(path)))) for path in call.paths)).map(lambda _: Finished())
 
     def reset_effect(self, call: Call[EffectForm]) -> Outcome[OperatorResult]:
         """Reset effect to its first values, with no mask."""
         return (
             self
-            ._called(call)
+            .called(call)
             .bind(lambda effects: effects.find(call.properties.name).bind(lambda held: held.effect.seeded(effects.scene).bind(lambda record: held.write(Entry(record, blend=Blend())))))
             .map(lambda changed: Finished() if changed else Cancelled(reason=f"{call.properties.name} has its first values"))
         )
 
     def move_effect(self, call: Call[Shift]) -> Outcome[OperatorResult]:
         """Move effect up, down, or to processing order."""
-        moved = self._called(call).bind(lambda effects: effects.move(call.properties.name, Toward.__members__.get(call.properties.toward)))
+        moved = self.called(call).bind(lambda effects: effects.move(call.properties.name, Toward.__members__.get(call.properties.toward)))
         return moved.map(lambda changed: Finished() if changed else Cancelled(reason=f"{call.properties.name} is there already"))
 
     def duplicate_effect(self, call: Call[EffectForm]) -> Outcome[OperatorResult]:
         """Copy effect with its values, masks and keyframes."""
-        return self._called(call).bind(lambda effects: effects.duplicate(call.properties.name)).map(lambda _: Finished())
+        return self.called(call).bind(lambda effects: effects.duplicate(call.properties.name)).map(lambda _: Finished())
 
     def remove_effect(self, call: Call[EffectForm]) -> Outcome[OperatorResult]:
         """Remove compositor effect with its keyframes."""
-        return self._called(call).bind(lambda effects: effects.remove(call.properties.name)).map(lambda _: Finished())
+        return self.called(call).bind(lambda effects: effects.remove(call.properties.name)).map(lambda _: Finished())
 
     # --- [MENU]
 
