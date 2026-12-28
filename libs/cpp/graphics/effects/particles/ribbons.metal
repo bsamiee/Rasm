@@ -82,7 +82,7 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
     const auto velocity = [&](const float3 place) {
         constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
         const auto read = [&] {
-            const float3 held = flow.sample(linear, safe_div(place - low, size, 0.5F)).xyz;
+            const float3 held = flow.sample(linear, safe_div(place - low, size, float3(0.5F))).xyz;
             return metal::select(float3(0.0F), held, metal::isfinite(held)) * float3(1.0F, 1.0F, float(ribbon_deep));
         };
         return flight.speed * (metal::is_null_texture(flow) ? float3(effect_swirls(place.xy, flight.swirls, flight.seed), 0.0F) : read());
