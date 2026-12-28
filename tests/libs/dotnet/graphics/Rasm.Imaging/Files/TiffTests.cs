@@ -227,7 +227,7 @@ public sealed class TiffTests(ImageProbeFixture probe, Fixtures fixtures) {
     // --- [METADATA]
 
     [Fact]
-    public async Task MetadataSurvivesARasterTheDecoderCannotIdentify() {
+    public async Task MetadataSurvivesARasterTheDecoderCannotRead() {
         string path = await fixtures.PathAsync("press.tif");
         using (Tiff tiff = Tiff.Open(path, "w")) {
             State(tiff, (TiffTag.BITSPERSAMPLE, [1]), (TiffTag.SAMPLEFORMAT, [SampleFormat.UINT]), (TiffTag.SAMPLESPERPIXEL, [5]), (TiffTag.PHOTOMETRIC, [Photometric.MINISBLACK]),
@@ -236,7 +236,9 @@ public sealed class TiffTests(ImageProbeFixture probe, Fixtures fixtures) {
             Assert.True(tiff.WriteScanline([0], 0));
         }
 
-        _ = Assert.ThrowsAny<Exception>(() => SixLabors.ImageSharp.Image.Identify(path));
+        SixLabors.ImageSharp.ImageInfo info = SixLabors.ImageSharp.Image.Identify(path);
+        Assert.Equal((1, 1), (info.Width, info.Height));
+        _ = Assert.Throws<NotSupportedException>(() => SixLabors.ImageSharp.Image.Load(path).Dispose());
         Assert.Equal(new FileMetadata(Some("Press"), None, Some(254d), Map(("Caption", "North: winter"), ("View", "West"))),
             await PictureFile.Metadata(path).RunAsync(TestContext.Current.CancellationToken));
     }
