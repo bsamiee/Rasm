@@ -49,7 +49,7 @@ typedef struct simulation_fluid simulation_fluid;
 typedef struct simulation_particle_design {
     simulation_medium medium;
     simulation_particle_overflow overflow;
-    uint32_t flat MEANING("1 for a system in a plane, whose swirls turn within it");
+    uint32_t flat MEANING("1 for a system in the plane across its third axis, whose births fan out and whose swirls turn within it");
     uint32_t seed SEED("Another run of the same design");
     uint32_t passing MEANING("1 where a texture named here is written again after the frame it served. Its frames are then solved once, and a time that needs them again is refused");
     const field_node* _Nullable fields MEANING("Fields that controls of the lists below follow, in an order where each reads those before it alone");
