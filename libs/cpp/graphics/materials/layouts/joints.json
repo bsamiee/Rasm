@@ -16,7 +16,7 @@
             "line": { "width": 0.0032, "rise": -0.0015, "fullness": 2.0, "ruled": 0.9 }
         },
         "beaded": { "source": "National Park Service, Preservation Brief 2, shows a bead between two flats. Sizes are estimates", "recess": 0.002, "fullness": 2.0, "feather": 4.0, "line": { "width": 0.007, "rise": 0.003, "fullness": 2.0, "ruled": 0.9 } },
-        "ribbon": { "synonyms": ["strap pointing", "raised joint"], "source": "A flat band left standing over the wall. Sizes are estimates", "fullness": 2.0, "feather": 1.0, "line": { "width": 0.02, "rise": 0.006, "fullness": 10.0, "ruled": 0.0 } },
+        "ribbon": {"synonyms": ["strap pointing", "raised joint"], "source": "Ribbon pointing projecting beyond the masonry face, https://www.southglos.gov.uk/sites/default/files/Pointing-of-historic-buildings-2024.pdf#page=7. Dimensions estimated.", "fullness": 2.0, "feather": 2, "line": {"width": 0.018, "rise": 0.006, "fullness": 12, "ruled": 0.0}, "recess": -0.0015},
         "tucked": { "source": "SPAB, Information Sheet 8, Tuck pointing in practice: trimmed to 4 to 6 mm and left standing some 3 mm before the face", "fullness": 2.0, "line": { "width": 0.005, "rise": 0.003, "fullness": 12.0, "ruled": 1.0 } },
         "ruled_tuck": {
             "source": "The Elms, Acton, references/brickwork.md 06. A ribbon 6 to 7 mm wide assuming 228 mm for a stretcher and joint. The 30 mm shift is approximate. Height and stagger follow a Flemish grid",
