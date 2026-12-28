@@ -42,13 +42,10 @@ typedef struct ROLE(join, 1.0F) SUBJECT(pattern) material_mixture {
     float relief PARAMETER(parameter_unit_per_meter, 0.0F, 100000.0F, "Share the higher surface gains per meter it stands above the other") USUAL(0.0F, 1000.0F);
     uint32_t reserved;
     material_contribution_rows gives MEANING("What the second surface gives, so a smudge can change the gloss alone and an emboss the relief alone. Without any it gives all it holds");
-
-    JOIN
 #ifdef __METAL_VERSION__
-        auto counts() const -> bool {
-        return gives.count == 0U;
-    }
+    auto counts() const -> bool { return gives.count == 0U; }
 #endif
+    JOIN
 } material_mixture;
 
 typedef struct ROLE(join, 1.0F) SUBJECT(form) material_layer {

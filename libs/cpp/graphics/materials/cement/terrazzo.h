@@ -103,8 +103,14 @@ struct Terrazzo_floor {
         const Particle_mineral stone = chips.surface({.stock = bed.stock, .element = bed.element}, rock);
         const float2 half_extent = float3(bed.unit.half_extent).xy;
         return bed
-            .with<&Surface_state::surface, &Surface_state::color_ior, &Surface_state::constituent, &Surface_state::constituent_edge, &Surface_state::constituent_breadth, &Surface_state::hardness>(
-                stone.surface, 1.0F, 2U + index, border, 2.0F * metal::min(half_extent.x, half_extent.y), stone.hardness.value > 0.0F ? stone.hardness : bed.hardness)
+            .with<&Surface_state::surface,
+                &Surface_state::color_ior,
+                &Surface_state::soaked,
+                &Surface_state::constituent,
+                &Surface_state::constituent_edge,
+                &Surface_state::constituent_breadth,
+                &Surface_state::hardness>(
+                stone.surface, 1.0F, shading::Soaked_face{}, 2U + index, border, 2.0F * metal::min(half_extent.x, half_extent.y), stone.hardness.value > 0.0F ? stone.hardness : bed.hardness)
             .raised(stone.relief);
     };
     return matrix.body.stated() ? poured() : chips.parts.count > 0U ? cloven() : bed;
@@ -115,11 +121,12 @@ struct Terrazzo_floor {
 [[gnu::always_inline]] inline auto material_terrazzo_strip::standing(const Surface_state bed, const float around) const -> Surface_state {
     return bed.with<&Surface_state::surface,
         &Surface_state::color_ior,
+        &Surface_state::soaked,
         &Surface_state::constituent,
         &Surface_state::constituent_edge,
         &Surface_state::constituent_breadth,
         &Surface_state::hardness,
-        &Surface_state::body_hardness>(body.surface(), 1.0F, 2U + uint(material_particle_kinds), bed.edge, bed.gap.value, body.resistance(bed.hardness), around);
+        &Surface_state::body_hardness>(body.surface(), 1.0F, shading::Soaked_face{}, 2U + uint(material_particle_kinds), bed.edge, bed.gap.value, body.resistance(bed.hardness), around);
 }
 
 [[gnu::always_inline]] inline auto material_terrazzo::operator()(const Surface_state held) const -> Surface_state {

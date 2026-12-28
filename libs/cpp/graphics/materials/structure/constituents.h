@@ -222,8 +222,13 @@ struct Constituent_stack {
 
     [[gnu::always_inline]] auto laid(const Surface_state held, const uint kind) const -> Surface_state {
         return held
-            .with<&Surface_state::surface, &Surface_state::color_ior, &Surface_state::constituent, &Surface_state::hardness, &Surface_state::constituent_edge, &Surface_state::constituent_breadth>(
-                constituent().surface(held.surface), 1.0F, kind, hardness + unstated * held.hardness, edge, breadth)
+            .with<&Surface_state::surface,
+                &Surface_state::color_ior,
+                &Surface_state::soaked,
+                &Surface_state::constituent,
+                &Surface_state::hardness,
+                &Surface_state::constituent_edge,
+                &Surface_state::constituent_breadth>(constituent().surface(held.surface), 1.0F, shading::Soaked_face{}, kind, hardness + unstated * held.hardness, edge, breadth)
             .raised(rise);
     }
 };

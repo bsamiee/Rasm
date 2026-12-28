@@ -57,7 +57,7 @@ typedef struct SUBJECT(form) material_debris {
     material_heap heap MEANING("How many lie there, and how they lie on one another");
     field_response color COLOR("Color of its face, by the years it has lain there. That of the matrix where it holds no point") FOLLOWS(parameter_unit_year, 0.0F, 100.0F);
     float grain PARAMETER(parameter_unit_one, 1.0F, 100.0F, "Length of its figure along the piece over its width") USUAL(1.0F, 20.0F);
-    float variety PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of tone between pieces") USUAL(0.05F, 0.4F);
+    float variety PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of tone between pieces") USUAL(0.05F, 0.4F) COLOR_SPREAD;
 #ifdef __METAL_VERSION__
     auto reach(const float beyond) const -> Heap_reach { return piece.reach(beyond); }
 
@@ -104,8 +104,8 @@ struct Fallen {
         -> Surface_state {
         const Dual<2> outline = shape_coverage(lying.edge);
         const Dual<2> area = spread > 0.0F ? Dual<2>(spread) : with<&Dual<2>::value>(outline, metal::min(outline.value, top.surface.opacity)) * seen;
-        const Surface_state solid = top.with<&Surface_state::surface, &Surface_state::color_ior, &Surface_state::moisture, &Surface_state::age, &Surface_state::constituent>(
-            with<&metal_surface_properties::opacity>(top.surface, 1.0F), 1.0F, Dual<2>(moisture), years(heap, piece), 1U + piece.kind);
+        const Surface_state solid = top.with<&Surface_state::surface, &Surface_state::color_ior, &Surface_state::soaked, &Surface_state::moisture, &Surface_state::age, &Surface_state::constituent>(
+            with<&metal_surface_properties::opacity>(top.surface, 1.0F), 1.0F, shading::Soaked_face{}, Dual<2>(moisture), years(heap, piece), 1U + piece.kind);
         return piece.over(beneath, solid, heap, lying, area, moisture, body);
     }
 };
