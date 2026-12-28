@@ -198,7 +198,7 @@ def stroke_field(core: Expr, width: Input[float], /) -> tuple[Expr, Expr]:
 def centered_stroke(core: Expr, width: Input[float], /) -> Expr:
     """Expands a contour to an antialiased stroke of the declared pixel width."""
     signed, sampled = stroke_field(core, width)
-    return math("MULTIPLY_ADD", signed, -1.0, sampled * 0.5, clamp=True)
+    return math("MINIMUM", sampled, (sampled + 1.0) * 0.5 - abs(signed), clamp=True)
 
 
 @node_group(bpy.types.CompositorNodeTree, key="masks_edge")
