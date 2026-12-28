@@ -8,7 +8,6 @@
 #include <cstdint>
 #include <limits>
 #include <numbers>
-#include <ranges>
 
 #include "graphics/effects/layers/indirect_light.h"
 #include "metal/operation.hpp"

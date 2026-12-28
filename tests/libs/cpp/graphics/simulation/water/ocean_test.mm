@@ -13,7 +13,6 @@
 #include <functional>
 #include <numbers>
 #include <ranges>
-#include <span>
 #include <vector>
 
 #include "../library.hpp"

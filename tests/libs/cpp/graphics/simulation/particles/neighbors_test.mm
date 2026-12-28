@@ -11,7 +11,6 @@
 #include <initializer_list>
 #include <limits>
 #include <ranges>
-#include <utility>
 #include <vector>
 
 #include "graphics/simulation/particles/neighbors.h"
