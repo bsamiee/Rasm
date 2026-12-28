@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics/materials/stage.h"
+#include "graphics/materials/structure/strands.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -11,9 +12,17 @@ typedef struct ROLE(wear, 0.3F) material_fading {
     float years PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Time the face stood in the light, a face opened later having had less") USUAL(0.0F, 50.0F);
     float brightness PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Light that reaches the place over open daylight: 1 outdoors, 0.17 beside a window, 0.0017 in a gallery") USUAL(0.001F, 1.0F);
     float filtered PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the ultraviolet kept from it, near half by window glass and all by a museum's filter");
-    packed_float3 lightfastness PARAMETER(parameter_unit_one, 0.0F, 12.0F, "Blue Wool class of what takes up red, green and blue light: 1 pales in a day outdoors, 8 in a year") USUAL(1.0F, 8.0F);
+    packed_float3 lightfastness PARAMETER(
+        parameter_unit_one, 0.0F, 12.0F, "Blue Wool class of what takes up red, green and blue light: 1 pales in a day outdoors, 8 in a year, 0 for a color that never fades") USUAL(1.0F, 8.0F);
     float hidden PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that time something hung or stood before the face. A field paints its outline");
     float chalking PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Time in open daylight after which the binder at the face has perished and left it matte, 0 for one that lasts") USUAL(0.0F, 20.0F);
+    float holding PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Time in open daylight a stabilizer holds before that binder begins to perish") USUAL(0.0F, 10.0F);
+    float whitening PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Light that the matter it leaves loose scatters over what the sound face does, 0 where chalk is wiped away") USUAL(0.0F, 1.0F);
+    float yellowing PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Blue light a resin comes to absorb in each year of open daylight over what it scatters") USUAL(0.0F, 0.2F);
+    material_strands crazes MEANING("Cracks of the face once it has perished for as long again as the stabilizer held, none at a density of 0");
+    float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the crazes run in, across the pull that opened them");
+    float glinting PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Light a craze scatters over what the sound face does") USUAL(0.0F, 8.0F);
+    float even PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of it that reaches hollows as freely as crests, as heat and ozone do");
     float sun PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light that comes straight from the sun, the rest from open sky") USUAL(0.0F, 0.8F);
     float lean PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Angle between straight up and the middle of the sun's path") USUAL(0.3F, 1.2F);
     float heading PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Way that middle leans, turned around up from the right of the picture");
@@ -36,10 +45,14 @@ static inline float material_fading_dose(const float lightfastness, const float 
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/coatings/dye.h"
+#include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/color/pigment.h"
+#include "graphics/shading/fields/guides.h"
+#include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -57,16 +70,28 @@ static inline float material_fading_dose(const float lightfastness, const float 
     constexpr float daylight_year = 90.0F;
     constexpr float noticed = 0.04F;
     constexpr float behind_glass = 1.585F;
-    const float light = metal::min(years, held.age) * brightness * (1.0F - hidden) * daylight(held, sun, lean, heading) * uneven(held.stock, reach, unevenness, seed).value;
+    constexpr float absorption_tail = 0.05F;
+    const float light = metal::min(years, held.age) * brightness * (1.0F - hidden) * metal::mix(daylight(held, sun, lean, heading), 1.0F, even) * uneven(held.stock, reach, unevenness, seed).value;
     const float crown = metal::saturate(held.shape(crest).convexity.x * crest);
-    const auto kept = [&](const float lasting) { return metal::exp(-light * daylight_year * noticed / material_fading_dose(lasting, filtered) - rubbing * crown); };
+    const auto kept = [&](const float lasting) {
+        const float dose = lasting > 0.0F ? light * daylight_year * noticed / material_fading_dose(lasting, filtered) : 0.0F;
+        return metal::exp(-dose - rubbing * crown);
+    };
     const float3 left(kept(lightfastness.x), kept(lightfastness.y), kept(lightfastness.z));
-    const float perished = -expm1(-safe_div(light * metal::powr(1.0F - filtered, behind_glass), chalking));
+    const float struck = light * metal::powr(1.0F - filtered, behind_glass);
+    const float open = metal::max(struck - holding, 0.0F);
+    const float loosened = safe_div(open, chalking);
+    const float perished = -expm1(-loosened);
     const Band_spectrum bare = Pigment::from(float3(undyed)).absorption;
-    const Surface_state faded = redyed(held, [&](const Band_spectrum own) { return bare + (own - bare) * Band_spectrum(left.zzzy, left.yyxx); });
+    const Surface_state faded = redyed(held, [&](const Band_spectrum own) { return own * Band_spectrum(left.zzzy, left.yyxx) + bare * Band_spectrum(1.0F - left.zzzy, 1.0F - left.yyxx); });
+    const auto crazed = [&] { return crazes.contact(straight_guide(held.site, direction, held.period)); };
+    const float parted = crazes.active() ? metal::saturate(safe_div(open, holding, float(open > 0.0F))) : 0.0F;
+    const Strand_contact cracks = parted > 0.0F ? crazed() : Strand_contact{};
+    const float3 absorbed = yellowing * struck * metal::exp((rgb_wavelengths.z - rgb_wavelengths) / absorption_tail);
+    const auto aged = turbid(faded.surface, absorbed, whitening * loosened * (1.0F - held.wear) + glinting * parted * cracks.coverage());
     const auto matte = with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness, &metal_surface_properties::coat_roughness>(
-        faded.surface, metal::mix(faded.surface.roughness, 1.0F, perished), metal::mix(faded.surface.diffuse_roughness, 1.0F, perished), metal::mix(faded.surface.coat_roughness, 1.0F, perished));
-    return faded.with<&Surface_state::surface>(matte);
+        aged, mixed_roughness(aged.roughness, 1.0F, perished), metal::mix(aged.diffuse_roughness, 1.0F, perished), mixed_roughness(aged.coat_roughness, 1.0F, perished));
+    return faded.with<&Surface_state::surface>(matte).raised(cracks.height * parted);
 }
 
 #endif

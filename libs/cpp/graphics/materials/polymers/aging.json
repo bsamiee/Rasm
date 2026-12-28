@@ -22,11 +22,11 @@
         "polystyrene": { "base": "handling", "wall": 0.0025, "yield_strain": 0.02, "scattering": 4.0 },
         "polypropylene": { "base": "handling", "wall": 0.0025, "yield_strain": 0.05, "scattering": 2.0 }
     },
-    "material_photoaging": {
-        "window_sill": { "source": "Yellowing fast at first and then slow for months, Polymer Degradation and Stability S0141391004000722. Rates assumed", "exposure": 14.0, "holding": 8.0, "yellowing": 0.035, "chalking": 0.02, "sheltering": 0.6 },
-        "garden": { "source": "Rates assumed", "exposure": 9.0, "holding": 3.0, "yellowing": 0.012, "chalking": 0.16, "sheltering": 0.5 },
-        "skylight": { "source": "Rates assumed", "exposure": 16.0, "holding": 6.0, "yellowing": 0.012, "crazes": "crazes", "direction": 0.7, "glinting": 5.0 },
-        "sidewalk": { "source": "Rates assumed", "exposure": 7.0, "holding": 3.0, "yellowing": 0.01, "chalking": 0.06, "crazes": "ozone_cracks", "direction": 1.5708 }
+    "material_fading": {
+        "window_sill": { "source": "Yellowing fast at first and then slow for months, Polymer Degradation and Stability S0141391004000722. Rates assumed", "years": 14.0, "brightness": 1.0, "holding": 8.0, "yellowing": 0.035, "chalking": 50.0, "whitening": 1.0, "even": 0.4 },
+        "garden": { "source": "Rates assumed", "years": 9.0, "brightness": 1.0, "holding": 3.0, "yellowing": 0.012, "chalking": 6.25, "whitening": 1.0, "even": 0.5 },
+        "skylight": { "source": "Rates assumed", "years": 16.0, "brightness": 1.0, "holding": 6.0, "yellowing": 0.012, "crazes": "crazes", "direction": 0.7, "glinting": 5.0, "even": 1.0 },
+        "sidewalk": { "source": "Rates assumed", "years": 7.0, "brightness": 1.0, "holding": 3.0, "yellowing": 0.01, "chalking": 16.7, "whitening": 1.0, "crazes": "ozone_cracks", "direction": 1.5708, "even": 1.0 }
     },
     "material_scratches": {
         "nicks": {

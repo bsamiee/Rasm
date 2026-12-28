@@ -11,7 +11,6 @@
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 MATERIAL_STAGE(material_stress_whitening);
-MATERIAL_STAGE(material_photoaging);
 MATERIAL_STAGE(material_bloom);
 MATERIAL_STAGE(material_composite);
 MATERIAL_STAGE(material_compound);
