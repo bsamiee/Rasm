@@ -106,7 +106,7 @@ internal static class StateEditor {
     internal static Group<StudioState> States { get; } = new([
         StudioTools.Note("Approval", static state => Approval(state).Map(ApprovedOn)),
         .. MaterialEditor.States(Built, TimeProvider.System, ApprovedOn).Under(StudioState.Designed.Read, Changed).Rows
-            .Rewritten<Field<StudioState, Option<string>>>(static field => field with { Face = (state, name) => Tile(state, name, field.Face(state, name)) }),
+            .Rewritten(static (Field<StudioState, Option<string>> member) => Some(member with { Face = (state, name) => Tile(state, name, member.Face(state, name)) })),
         Row.Change<StudioState>("Unlock", static state => StudioState.Designed.Changed(state, design =>
             design.State.Match(Some: name => design.Whole().Edit(MaterialEdit.Approve(name, None)).Bind(whole => whole.In(name)), None: () => design))) with {
             Shown = static state => Approval(state).IsSome,
