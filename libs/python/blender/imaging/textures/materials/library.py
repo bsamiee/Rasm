@@ -30,8 +30,17 @@ class _Library(NativeLibrary[Queue | None], frozen=True, kw_only=True, eq=False,
         """Reads and releases the error of an edit, a design or a call that forms it."""
         try:
             held = self.read("material_error_read", error)
-            limits = {"least": held.least, "most": held.most, "value": held.value} if held.refusal == self.records.listing.interface.cases["material_refusal"]["outside"] else {}
-            return {"message": held.message.decode(), "control": held.place.decode() or None, "row": held.row - 1 if held.row else None, **({"status": "invalid"} if held.refusal else {}), **limits}
+            cases = self.records.listing.interface.cases["material_refusal"]
+            refusal = next((name for name, code in cases.items() if code == held.refusal and name != "none"), None)
+            limits = {"least": held.least, "most": held.most} if refusal == "outside" else {}
+            return {
+                "message": held.message.decode(),
+                "control": held.place.decode() or None,
+                "row": held.row - 1 if held.row else None,
+                "refusal": refusal,
+                "value": held.value if refusal in {"outside", "approved"} else None,
+                **limits,
+            }
         finally:
             self.functions["material_error_destroy"](error)
 
@@ -97,7 +106,7 @@ class MaterialLibrary:
 
     # --- [PIXELS]
 
-    def uploaded(self, values: "NDArray[numpy.generic]", /) -> Outcome[Texture]:
+    def uploaded(self, values: "NDArray[numpy.generic[object]]", /) -> Outcome[Texture]:
         """Uploads a plane, integers as 32 bits unsigned and all else as single floats, the array itself where the processor reads one without gaps."""
         rows, columns = values.shape[:2]
         kind = numpy.uint32 if numpy.issubdtype(values.dtype, numpy.integer) else numpy.float32

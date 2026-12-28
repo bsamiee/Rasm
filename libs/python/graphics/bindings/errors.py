@@ -23,6 +23,7 @@ class NativeReason(StrEnum):
 class NativeFailure(msgspec.Struct, frozen=True, kw_only=True):
     """What a function of a library answered, as the cause of a fault.
 
+    `status` is the native result and `refusal` identifies the rule that rejected a value.
     `control` names a refused value of the record, `row` its place in a list, and `least` and `most`
     the limits it broke. `operation` and `role` are the operation of the call and the resource at fault, counted from 0.
     """
@@ -30,6 +31,7 @@ class NativeFailure(msgspec.Struct, frozen=True, kw_only=True):
     function: str
     status: str
     message: str
+    refusal: str | None = None
     operation: int | None = None
     role: int | None = None
     control: str | None = None

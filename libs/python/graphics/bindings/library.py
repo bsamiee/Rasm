@@ -63,7 +63,7 @@ class NativeLibrary[Shared: Queue | None](msgspec.Struct, frozen=True, kw_only=T
 
     files: tuple[Path, ...]
     records: Records
-    functions: Mapping[str, Callable[..., object]]
+    functions: "Mapping[str, ctypes._CFunctionType]"
     queue: Shared
     handle: Handle | None = None
 
@@ -153,7 +153,8 @@ class NativeLibrary[Shared: Queue | None](msgspec.Struct, frozen=True, kw_only=T
                 if left and (release := self._release(last.type)) is not None:
                     release(error)
             reasons: Mapping[str, StrEnum] = {**Reason.__members__, **NativeReason.__members__}
-            return Error(Fault.of(reasons.get(failure.status.upper(), Reason.FAILED), subject, failure, member=failure.control))
+            reason = Reason.INVALID if failure.refusal is not None else reasons.get(failure.status.upper(), Reason.FAILED)
+            return Error(Fault.of(reason, subject, failure, member=failure.control))
 
         return self.records.arguments(name, given, first=len(arguments)).bind(called)
 
@@ -188,7 +189,7 @@ class NativeLibrary[Shared: Queue | None](msgspec.Struct, frozen=True, kw_only=T
             finalize(handle, _released, self.pool, release, ctypes.POINTER(self.records.types.structure(kind)).from_buffer_copy(handle))
         return handle
 
-    def _release(self, kind: str, /) -> Callable[..., object] | None:
+    def _release(self, kind: str, /) -> Callable[[Buffer], object] | None:
         """Finds the function that ends an object, as `simulation_fluid_destroy` a `simulation_fluid` and `graphics_session_destroy` a `graphics_session`."""
         names = (name for name in self.functions if name.endswith("_destroy") and kind.endswith(name.rpartition("_")[0]))
         return next(map(self.functions.__getitem__, sorted(names, key=len, reverse=True)), None)
@@ -197,7 +198,7 @@ class NativeLibrary[Shared: Queue | None](msgspec.Struct, frozen=True, kw_only=T
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _functions(file: Path, records: Records, digest: int, /) -> Outcome[Mapping[str, Callable[..., object]]]:
+def _functions(file: Path, records: Records, digest: int, /) -> "Outcome[Mapping[str, ctypes._CFunctionType]]":
     """Loads a library and finds its functions by name, once it answers that it was built from the declarations of its listing."""
     signatures, function = records.listing.interface.functions, records.types.function
     verify = next((name for name in signatures if name.endswith("_interface_verify")), None)
@@ -210,7 +211,7 @@ def _functions(file: Path, records: Records, digest: int, /) -> Outcome[Mapping[
         return Error(Fault.of(Reason.UNREADABLE, file, error))
 
 
-def _released(pool: Callable[[], AbstractContextManager[object]], release: Callable[..., object], handle: Handle, /) -> None:
+def _released(pool: Callable[[], AbstractContextManager[object]], release: Callable[[Buffer], object], handle: Handle, /) -> None:
     with pool():
         release(handle)
 
