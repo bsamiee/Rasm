@@ -268,6 +268,15 @@ def test_a_reader_that_leaves_ends_the_command_quietly(script: Callable[..., sub
     assert (logged()[-1].attributes["status"], logged()[-1].attributes["stopped_by"]) == (141, "BrokenPipeError")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no pipe a program can share without blocking")
+def test_a_slow_reader_that_shares_its_pipe_without_blocking_gets_every_result(script: Callable[..., subprocess.Popen[bytes]]) -> None:
+    """Standard output a parent opened to never block, as Node does, takes each result once its reader has caught up."""
+    program = script("import os\nos.set_blocking(1, False)\napp.default(lambda: ('x' * 2**20, 'last'))")
+    assert program.stdout is not None
+    assert program.stdout.read().splitlines()[1:] == [b'"last"']
+    assert program.wait() == 0
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows limits no file size")
 @pytest.mark.parametrize("command,limit,kept,results", [("itertools.count", 4, b"0\n1\n", 2), ("lambda: ('a', 'b')", 6, b'"a"\n"b', 1)], ids=["as-they-arrive", "all-at-once"])
 def test_results_that_no_longer_fit_end_the_command_with_a_fault(script: Callable[..., subprocess.Popen[bytes]], tmp_path: Path, command: str, limit: int, kept: bytes, results: int) -> None:
