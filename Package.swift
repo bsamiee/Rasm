@@ -360,7 +360,7 @@ let exported: [(target: Target, suite: Suite?)] = [
             [
                 "ChartsLayout", "Color", "ColorUI", "Concurrency", "Containers", "EffectsLayout", "Host", "Imaging", "ImagingLayout", "Interface", "ReconstructionLayout", "Rendering", "SchedulingLayout", "ShadingLayout",
                 "SimulationLayout", "Vector", "VectorLayout", "ViewportLayout", "Algorithms", "CasePaths", "CasePathsCore", "ConcurrencyExtras", "MemberwiseInit"
-            ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]),
+            ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin", "PresetsPlugin"]),
         Suite(
             ["EffectsLayout", "Imaging", "ImagingLayout", "Interface", "Rendering", "SchedulingLayout", "ShadingLayout", "SimulationLayout", "Tagged"],
             metal: ["Color", "EffectsLayout", "Imaging", "ImagingLayout", "Rendering", "ShadingLayout", "SimulationLayout"])
@@ -397,12 +397,13 @@ let layouts: [Target] = [
         name: "EffectsLayout", dependencies: ["ChartsLayout", "ImagingLayout", "ReconstructionLayout", "SchedulingLayout", "ShadingLayout", "ViewportLayout"], path: "libs/cpp/graphics/effects",
         exclude: [
             "charts.metal", "environment", "ground/cover.json", "ground/cover.metal", "ground/weather.json", "ground/weather.metal", "imaging", "layers/drawing.metal", "layers/indirect_light.metal",
-            "particles", "sky/air.metal", "sky/aurora.metal", "sky/clouds.json", "sky/clouds.metal", "sky/fog.metal", "sky/halos.metal", "sky/lightning.metal", "sky/picture.metal", "sky/stars.metal",
+            "particles/populations.metal", "particles/sprites.metal", "sky/air.metal", "sky/aurora.metal", "sky/clouds.json", "sky/clouds.metal", "sky/fog.metal", "sky/halos.metal", "sky/lightning.metal", "sky/picture.metal", "sky/stars.metal",
             "transitions/shatter.metal", "transitions/transitions.metal", "volumes", "water/drops.json", "water/drops.metal", "water/precipitation.json", "water/precipitation.metal",
             "water/surface.metal"
         ],
         sources: [
-            "ground/cover.cpp", "ground/weather.cpp", "layers/drawing.cpp", "layers/indirect_light.cpp", "sky/aurora.cpp", "sky/lightning.cpp", "transitions/scene.cpp", "water/drops.cpp",
+            "ground/cover.cpp", "ground/weather.cpp", "layers/drawing.cpp", "layers/indirect_light.cpp", "particles/sprites.cpp", "sky/aurora.cpp", "sky/clouds.cpp", "sky/ephemeris.cpp",
+            "sky/lightning.cpp", "sky/picture.cpp", "sky/soundings.cpp", "transitions/scene.cpp", "water/drops.cpp",
             "water/precipitation.cpp", "water/surface.cpp"
         ], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
@@ -466,7 +467,8 @@ let layouts: [Target] = [
 
 let plugins: [Target] = [
     .plugin(name: "InterfaceDigestPlugin", capability: .buildTool(), path: "libs/swift/system/InterfaceDigestPlugin"),
-    .plugin(name: "MetalShaderPlugin", capability: .buildTool(), dependencies: [dependency("MetalCompiler")], path: "libs/swift/graphics/MetalShaderPlugin")
+    .plugin(name: "MetalShaderPlugin", capability: .buildTool(), dependencies: [dependency("MetalCompiler")], path: "libs/swift/graphics/MetalShaderPlugin"),
+    .plugin(name: "PresetsPlugin", capability: .buildTool(), path: "libs/swift/graphics/PresetsPlugin")
 ]
 
 let testSupport = library("TestSupport", "tests/support/swift/TestSupport", ["Concurrency", "Fixtures", "Files", "MemberwiseInit"], swift: suiteSwiftSettings + [softDeprecations])
