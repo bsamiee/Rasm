@@ -271,8 +271,7 @@ public sealed class PortTests {
     [Fact]
     public Task AStaleMemberRuleCannotSilentlyBindToAnotherRecordsCount()
         => RhinoHost.RunAsync(IO.lift(static () => {
-            Hosted.Object declaration = Assert.IsType<Hosted.Object>(Hosting.Object<SignedCount>());
-            Fault<RhinoReason> failure = Expect.FailedReason(declaration.Host(), RhinoReason.Missing);
+            Fault<RhinoReason> failure = Expect.FailedReason(Hosting.Object<SignedCount>().Check(), RhinoReason.Missing);
             Expression<Func<Frame, int>> member = Assert.IsType<Expression<Func<Frame, int>>>(failure.Subject, exactMatch: false);
             Assert.Equal(nameof(Frame.Count), Assert.IsType<MemberExpression>(member.Body, exactMatch: false).Member.Name);
         }).OnMainThread);

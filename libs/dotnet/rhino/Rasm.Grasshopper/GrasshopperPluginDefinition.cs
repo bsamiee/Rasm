@@ -12,7 +12,7 @@ namespace Rasm.Grasshopper;
 
 public enum Admission { Whole, Partial }
 
-public sealed record GrasshopperDefinition {
+public sealed record GrasshopperPluginDefinition {
     public Option<IIcon> Icon { get; init; }
     public Option<string> Licence { get; init; }
     public Option<string> Agreement { get; init; }

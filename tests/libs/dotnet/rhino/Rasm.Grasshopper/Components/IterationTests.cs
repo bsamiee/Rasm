@@ -57,7 +57,7 @@ public sealed class IterationTests {
     [MemberData(nameof(VaryingInputs), DisableDiscoveryEnumeration = true)]
     public Task ASharedInputRefusesTheAccessThatWouldVaryBetweenIterations(Hosted declaration, object subject)
         => RhinoHost.RunAsync(IO.lift(() => {
-            Fault<RhinoReason> refusal = Assert.IsType<Hosted.Object>(declaration).Host().RequireFailure().Single<Fault<RhinoReason>>();
+            Fault<RhinoReason> refusal = declaration.Check().RequireFailure().Single<Fault<RhinoReason>>();
             Assert.Equal(Some(RhinoReason.Mismatched), refusal.Reason);
             Assert.Equal(subject, refusal.Subject);
         }));
