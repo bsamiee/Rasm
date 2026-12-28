@@ -1,10 +1,10 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/print/paper.h"
-#include "graphics/imaging/print/scanning.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/filter.h"
 #include "graphics/shading/grid.h"
+#include "paper.h"
+#include "scanning.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -1,8 +1,8 @@
 #include "graphics/materials/program.h"
-#include "graphics/materials/textiles/knit.h"
-#include "graphics/materials/textiles/weave.h"
-#include "graphics/materials/textiles/winding.h"
-#include "graphics/materials/textiles/yarn.h"
+#include "knit.h"
+#include "weave.h"
+#include "winding.h"
+#include "yarn.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

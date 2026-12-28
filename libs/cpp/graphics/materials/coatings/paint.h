@@ -1,11 +1,11 @@
 #pragma once
 
-#include "../stage.h"
 #include "films.h"
+#include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "../composition.h"
+#include "graphics/materials/composition.h"
 #include "graphics/shading/cells.h"
 #endif
 

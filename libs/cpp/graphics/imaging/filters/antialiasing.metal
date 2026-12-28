@@ -1,4 +1,4 @@
-#include "graphics/imaging/filters/antialiasing.h"
+#include "antialiasing.h"
 #include "graphics/shading/grid.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

@@ -1,4 +1,4 @@
-#include "graphics/denoising/denoiser.h"
+#include "denoiser.h"
 
 #import <Foundation/NSError.h>
 #import <Foundation/NSRange.h>
@@ -35,8 +35,8 @@
 #include <utility>
 
 #include "graphics/denoising/interface_digest.h"
-#include "graphics/denoising/status.hpp"
 #include "graphics/scheduling/transients.hpp"
+#include "status.hpp"
 
 namespace {
 

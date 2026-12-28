@@ -1,4 +1,4 @@
-#include "rhino/interactive/hosts/overlay.hpp"
+#include "overlay.hpp"
 
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSEvent.h>
@@ -18,12 +18,12 @@
 #include <string_view>
 #include <utility>
 
+#include "attachments.h"
+#include "attachments.hpp"
+#include "interactions.hpp"
 #include "rhino/interactive/gestures/monitors.hpp"
 #include "rhino/interactive/gestures/solvers.hpp"
 #include "rhino/interactive/gestures/transforms.hpp"
-#include "rhino/interactive/hosts/attachments.h"
-#include "rhino/interactive/hosts/attachments.hpp"
-#include "rhino/interactive/hosts/interactions.hpp"
 #include "rhino/interactive/scene/digests.hpp"
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"

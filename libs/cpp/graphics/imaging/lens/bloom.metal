@@ -1,11 +1,11 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/lens/bloom.h"
-#include "graphics/imaging/lens/lens.h"
+#include "bloom.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/filter.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/sampling.h"
+#include "lens.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

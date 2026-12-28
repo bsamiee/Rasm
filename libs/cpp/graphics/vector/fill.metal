@@ -1,10 +1,10 @@
 #include <metal_stdlib>
 
+#include "coverage.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/grid.h"
-#include "graphics/vector/coverage.h"
-#include "graphics/vector/paints.h"
-#include "graphics/vector/paths.h"
+#include "paints.h"
+#include "paths.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

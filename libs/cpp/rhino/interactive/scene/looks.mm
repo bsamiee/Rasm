@@ -13,9 +13,9 @@
 #include <ranges>
 #include <span>
 
+#include "model.hpp"
+#include "projections.hpp"
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/model.hpp"
-#include "rhino/interactive/scene/projections.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/geometry.h"
 #include "rhino/values/host.hpp"

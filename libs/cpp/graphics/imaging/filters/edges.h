@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../color/keying.h"
+#include "graphics/imaging/color/keying.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/varying.h"

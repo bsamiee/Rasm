@@ -1,9 +1,9 @@
 #pragma once
 
-#include "../coatings/dye.h"
-#include "../coatings/films.h"
-#include "../stage.h"
-#include "../textiles/stitching.h"
+#include "graphics/materials/coatings/dye.h"
+#include "graphics/materials/coatings/films.h"
+#include "graphics/materials/stage.h"
+#include "graphics/materials/textiles/stitching.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "hide.h"

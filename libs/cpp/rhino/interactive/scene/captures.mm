@@ -1,4 +1,4 @@
-#include "rhino/interactive/scene/captures.hpp"
+#include "captures.hpp"
 
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
@@ -25,16 +25,15 @@
 #include <utility>
 #include <vector>
 
+#include "digests.hpp"
+#include "effects.hpp"
+#include "evaluations.hpp"
+#include "geometry.hpp"
+#include "lenses.hpp"
+#include "lettering.hpp"
+#include "model.hpp"
+#include "projections.hpp"
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/digests.hpp"
-#include "rhino/interactive/scene/effects.hpp"
-#include "rhino/interactive/scene/evaluations.hpp"
-#include "rhino/interactive/scene/geometry.hpp"
-#include "rhino/interactive/scene/lenses.hpp"
-#include "rhino/interactive/scene/lettering.hpp"
-#include "rhino/interactive/scene/model.hpp"
-#include "rhino/interactive/scene/projections.hpp"
-#include "rhino/interactive/scene/screens.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/geometry.hpp"
@@ -44,6 +43,7 @@
 #include "rhino/viewport/captures.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/viewport/views.hpp"
+#include "screens.hpp"
 
 namespace rhino::interactive::scene {
 

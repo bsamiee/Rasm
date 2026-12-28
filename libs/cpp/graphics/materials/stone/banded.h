@@ -1,12 +1,12 @@
 #pragma once
 
-#include "../stage.h"
-#include "../structure/fractures.h"
-#include "../structure/grain.h"
-#include "../structure/layering.h"
-#include "../structure/relief.h"
-#include "../structure/solids.h"
 #include "finish.h"
+#include "graphics/materials/stage.h"
+#include "graphics/materials/structure/fractures.h"
+#include "graphics/materials/structure/grain.h"
+#include "graphics/materials/structure/layering.h"
+#include "graphics/materials/structure/relief.h"
+#include "graphics/materials/structure/solids.h"
 #include "graphics/shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

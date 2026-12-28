@@ -1,4 +1,4 @@
-#include "rhino/render/windows.h"
+#include "windows.h"
 
 #include <RhRdkPlugIn.h>
 #include <boost/scope/unique_resource.hpp>
@@ -15,8 +15,7 @@
 #include <span>
 #include <utility>
 
-#include "rhino/render/holds.hpp"
-#include "rhino/render/windows.hpp"
+#include "holds.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/buffers.h"
@@ -27,6 +26,7 @@
 #include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
 #include "rhino/values/pixels.h"
+#include "windows.hpp"
 
 namespace rhino::render {
 

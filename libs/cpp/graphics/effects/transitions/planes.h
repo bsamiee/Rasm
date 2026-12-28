@@ -3,9 +3,9 @@
 #ifdef __METAL_VERSION__
 
 #include "graphics/effects/image_pair.h"
-#include "graphics/effects/transitions/orders.h"
 #include "graphics/shading/geometry.h"
 #include "graphics/shading/optics.h"
+#include "orders.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

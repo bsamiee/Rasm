@@ -5,7 +5,7 @@
 #ifdef __METAL_VERSION__
 #include "color.h"
 #include "geometry.h"
-#include "random/sequences.h"
+#include "graphics/shading/random/sequences.h"
 #include "sampling.h"
 #endif
 

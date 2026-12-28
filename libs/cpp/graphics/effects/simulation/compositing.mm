@@ -1,7 +1,7 @@
 #include <mutex>
 
-#include "graphics/effects/simulation/fluids.hpp"
-#include "graphics/effects/simulation/particles.hpp"
+#include "fluids.hpp"
+#include "particles.hpp"
 
 namespace {
 

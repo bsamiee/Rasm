@@ -1,8 +1,8 @@
-#include "graphics/materials/metals/corrosion.h"
-#include "graphics/materials/metals/finishes.h"
-#include "graphics/materials/metals/painted.h"
-#include "graphics/materials/metals/treated.h"
+#include "corrosion.h"
+#include "finishes.h"
 #include "graphics/materials/program.h"
+#include "painted.h"
+#include "treated.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

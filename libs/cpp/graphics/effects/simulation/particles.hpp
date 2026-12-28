@@ -2,8 +2,8 @@
 
 #include <cstdint>
 
-#include "graphics/effects/simulation/simulation.h"
-#include "graphics/effects/simulation/simulation.hpp"
+#include "simulation.h"
+#include "simulation.hpp"
 
 #pragma clang assume_nonnull begin
 

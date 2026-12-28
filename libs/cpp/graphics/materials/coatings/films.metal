@@ -1,6 +1,6 @@
-#include "graphics/materials/coatings/dye.h"
-#include "graphics/materials/coatings/films.h"
-#include "graphics/materials/coatings/gilding.h"
+#include "dye.h"
+#include "films.h"
+#include "gilding.h"
 #include "graphics/materials/program.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

@@ -1,4 +1,4 @@
-#include "rhino/interactive/scene/digests.hpp"
+#include "digests.hpp"
 
 #include <magic_enum/magic_enum.hpp>
 
@@ -9,7 +9,7 @@
 #include <span>
 #include <tuple>
 
-#include "rhino/interactive/scene/geometry.hpp"
+#include "geometry.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/host.hpp"
 

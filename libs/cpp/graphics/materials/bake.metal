@@ -1,10 +1,10 @@
+#include "composition.h"
 #include "graphics/imaging/relief/exposure.h"
-#include "graphics/materials/composition.h"
-#include "graphics/materials/program.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/projections.h"
 #include "graphics/shading/sampling.h"
+#include "program.h"
 
 namespace {
 

@@ -1,8 +1,8 @@
 #include <metal_stdlib>
 
 #include "graphics/shading/grid.h"
-#include "graphics/vector/paths.h"
-#include "graphics/vector/strokes.h"
+#include "paths.h"
+#include "strokes.h"
 
 namespace {
 

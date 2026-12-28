@@ -1,7 +1,7 @@
-#include "graphics/materials/ground/lava.h"
-#include "graphics/materials/ground/litter.h"
-#include "graphics/materials/ground/snow.h"
 #include "graphics/materials/program.h"
+#include "lava.h"
+#include "litter.h"
+#include "snow.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

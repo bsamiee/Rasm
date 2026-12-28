@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/procedural/atmosphere.h"
+#include "atmosphere.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/grid.h"

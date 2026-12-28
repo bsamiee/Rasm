@@ -1,15 +1,15 @@
+#include "cloth.h"
+#include "fracture.h"
 #include "graphics/effects/image_pair.h"
 #include "graphics/effects/transitions.h"
-#include "graphics/effects/transitions/cloth.h"
-#include "graphics/effects/transitions/fracture.h"
-#include "graphics/effects/transitions/melt.h"
-#include "graphics/effects/transitions/motion.h"
-#include "graphics/effects/transitions/orders.h"
-#include "graphics/effects/transitions/planes.h"
-#include "graphics/effects/transitions/sand.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/numerics/reduction.h"
+#include "melt.h"
+#include "motion.h"
+#include "orders.h"
+#include "planes.h"
+#include "sand.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

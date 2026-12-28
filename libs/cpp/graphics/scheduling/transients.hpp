@@ -16,7 +16,7 @@
 #include <variant>
 #include <vector>
 
-#include "graphics/scheduling/outcome.hpp"
+#include "outcome.hpp"
 
 #pragma clang assume_nonnull begin
 

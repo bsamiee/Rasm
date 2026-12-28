@@ -7,9 +7,9 @@
 #include <functional>
 #include <memory>
 
-#include "rhino/interactive/gestures/solvers.hpp"
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
+#include "solvers.hpp"
 
 namespace rhino::interactive::gestures {
 

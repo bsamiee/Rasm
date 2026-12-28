@@ -1,11 +1,11 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-#include "../aperture.h"
-#include "../geometry.h"
-#include "../hash.h"
-#include "../numerics/morton.h"
-#include "../primitives.h"
+#include "graphics/shading/aperture.h"
+#include "graphics/shading/geometry.h"
+#include "graphics/shading/hash.h"
+#include "graphics/shading/numerics/morton.h"
+#include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

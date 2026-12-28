@@ -1,5 +1,5 @@
-#include "graphics/effects/simulation/waves.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "waves.h"
 
 namespace {
 

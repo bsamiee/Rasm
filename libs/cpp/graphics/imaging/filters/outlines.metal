@@ -1,8 +1,7 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/filters/distance_transform.h"
-#include "graphics/imaging/filters/edges.h"
-#include "graphics/imaging/filters/outlines.h"
+#include "distance_transform.h"
+#include "edges.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/grid.h"
@@ -10,6 +9,7 @@
 #include "graphics/shading/noise.h"
 #include "graphics/shading/projections.h"
 #include "graphics/shading/sampling.h"
+#include "outlines.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

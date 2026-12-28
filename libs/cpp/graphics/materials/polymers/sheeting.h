@@ -1,9 +1,9 @@
 #pragma once
 
-#include "../paper/crumpling.h"
-#include "../stage.h"
-#include "../structure/solids.h"
-#include "../structure/strands.h"
+#include "graphics/materials/paper/crumpling.h"
+#include "graphics/materials/stage.h"
+#include "graphics/materials/structure/solids.h"
+#include "graphics/materials/structure/strands.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -59,7 +59,7 @@ typedef struct ROLE(finish, 0.3F) material_laminate {
 
 #ifdef __METAL_VERSION__
 
-#include "../weathering/liquids.h"
+#include "graphics/materials/weathering/liquids.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

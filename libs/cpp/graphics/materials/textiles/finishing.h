@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../stage.h"
-#include "../structure/strands.h"
+#include "graphics/materials/stage.h"
+#include "graphics/materials/structure/strands.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -26,7 +26,7 @@ typedef struct ROLE(finish, 0.5F) material_folds {
 
 #ifdef __METAL_VERSION__
 
-#include "../coatings/dye.h"
+#include "graphics/materials/coatings/dye.h"
 #include "graphics/shading/gradient_noise.h"
 #include "graphics/shading/strewing.h"
 

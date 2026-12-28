@@ -1,6 +1,6 @@
-#include "graphics/materials/metals/chainmail.h"
-#include "graphics/materials/metals/pattern_welding.h"
+#include "chainmail.h"
 #include "graphics/materials/program.h"
+#include "pattern_welding.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

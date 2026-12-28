@@ -1,10 +1,10 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/print/spot_colors.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/filter.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/sampling.h"
+#include "spot_colors.h"
 
 namespace {
 

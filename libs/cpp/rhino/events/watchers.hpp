@@ -21,7 +21,7 @@
 #include <vector>
 
 #include "data/handles/slot_map.hpp"
-#include "rhino/events/events.h"
+#include "events.h"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/callbacks.hpp"
 #include "rhino/values/events.h"

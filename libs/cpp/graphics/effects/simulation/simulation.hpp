@@ -25,14 +25,14 @@
 #include <utility>
 #include <vector>
 
+#include "domain.h"
+#include "fluids.h"
 #include "graphics/effects/environment/fire.h"
-#include "graphics/effects/simulation/domain.h"
-#include "graphics/effects/simulation/fluids.h"
-#include "graphics/effects/simulation/simulation.h"
 #include "graphics/pacing/pace.h"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/schedule.hpp"
 #include "graphics/scheduling/transients.hpp"
+#include "simulation.h"
 
 #pragma clang assume_nonnull begin
 

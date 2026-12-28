@@ -1,7 +1,7 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/media/emulsions.h"
-#include "graphics/imaging/media/film_stocks.h"
+#include "emulsions.h"
+#include "film_stocks.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/numerics/reduction.h"

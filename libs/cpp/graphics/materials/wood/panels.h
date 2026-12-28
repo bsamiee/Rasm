@@ -1,8 +1,8 @@
 #pragma once
 
-#include "../cement/terrazzo.h" // IWYU pragma: keep
-#include "../stage.h"
-#include "../structure/strands.h"
+#include "graphics/materials/cement/terrazzo.h" // IWYU pragma: keep
+#include "graphics/materials/stage.h"
+#include "graphics/materials/structure/strands.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "log.h"
@@ -41,7 +41,7 @@ typedef struct ROLE(substance, 0.5F) material_plywood {
 
 #ifdef __METAL_VERSION__
 
-#include "../structure/layering.h"
+#include "graphics/materials/structure/layering.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

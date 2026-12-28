@@ -27,8 +27,8 @@
 #include <vector>
 
 #include "graphics/pacing/pace.h"
-#include "graphics/scheduling/outcome.hpp"
-#include "graphics/scheduling/pipelines.hpp"
+#include "outcome.hpp"
+#include "pipelines.hpp"
 
 #pragma clang assume_nonnull begin
 

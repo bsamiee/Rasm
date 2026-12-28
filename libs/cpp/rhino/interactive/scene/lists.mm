@@ -18,9 +18,9 @@
 #include <utility>
 #include <vector>
 
+#include "model.hpp"
 #include "rhino/interactive/gestures/solvers.hpp"
 #include "rhino/interactive/hosts/attachments.hpp"
-#include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/callbacks.hpp"

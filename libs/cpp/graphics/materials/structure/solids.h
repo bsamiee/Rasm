@@ -1,12 +1,12 @@
 #pragma once
 
-#include "../stage.h"
 #include "fractures.h"
+#include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
 #include "layering.h"
 
 #ifdef __METAL_VERSION__
-#include "../weathering/handling.h"
+#include "graphics/materials/weathering/handling.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/diffuse.h"
 #include "graphics/shading/optics.h"

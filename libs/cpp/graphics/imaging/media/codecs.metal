@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/media/codecs.h"
+#include "codecs.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/sampling.h"
 

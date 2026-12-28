@@ -28,10 +28,10 @@
 #include <vector>
 
 #include "data/handles/slot_map.hpp"
+#include "evaluations.hpp"
+#include "geometry.hpp"
+#include "lettering.hpp"
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/evaluations.hpp"
-#include "rhino/interactive/scene/geometry.hpp"
-#include "rhino/interactive/scene/lettering.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/callbacks.hpp"

@@ -1,6 +1,6 @@
-#include "graphics/materials/paper/crumpling.h"
-#include "graphics/materials/paper/laid.h"
+#include "crumpling.h"
 #include "graphics/materials/program.h"
+#include "laid.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

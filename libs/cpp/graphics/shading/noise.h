@@ -5,7 +5,7 @@
 #include "primitives.h"
 #ifdef __METAL_VERSION__
 #include "cells.h"
-#include "numerics/iteration.h"
+#include "graphics/shading/numerics/iteration.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

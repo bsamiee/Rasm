@@ -25,12 +25,12 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/boundary.hpp"
-#include "rhino/values/buffers.h"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/identities.h"
-#include "rhino/values/pixels.h"
+#include "arguments.hpp"
+#include "boundary.hpp"
+#include "buffers.h"
+#include "errors.hpp"
+#include "identities.h"
+#include "pixels.h"
 
 namespace rhino::values {
 

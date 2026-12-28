@@ -1,9 +1,9 @@
-#include "graphics/imaging/analysis/scopes.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/sampling.h"
+#include "scopes.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

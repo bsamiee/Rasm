@@ -1,6 +1,6 @@
-#include "graphics/materials/polymers/composites.h"
-#include "graphics/materials/polymers/sheeting.h"
+#include "composites.h"
 #include "graphics/materials/program.h"
+#include "sheeting.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

@@ -16,8 +16,6 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/interactive/gestures/solvers.hpp"
-#include "rhino/interactive/gestures/transforms.hpp"
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
@@ -30,6 +28,8 @@
 #include "rhino/values/geometry.h"
 #include "rhino/values/geometry.hpp"
 #include "rhino/viewport/captures.hpp"
+#include "solvers.hpp"
+#include "transforms.hpp"
 
 namespace rhino::interactive::gestures {
 

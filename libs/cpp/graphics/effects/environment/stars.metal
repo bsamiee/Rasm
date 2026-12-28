@@ -1,12 +1,12 @@
 #include <metal_stdlib>
 
-#include "graphics/effects/environment/stars.h"
 #include "graphics/effects/particles/populations.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/sampling.h"
 #include "graphics/shading/stars.h"
+#include "stars.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

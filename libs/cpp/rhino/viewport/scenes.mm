@@ -16,6 +16,7 @@
 #include <variant>
 #include <vector>
 
+#include "depth.h"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/buffers.h"
@@ -23,7 +24,6 @@
 #include "rhino/values/errors.hpp"
 #include "rhino/values/geometry.h"
 #include "rhino/values/geometry.hpp"
-#include "rhino/viewport/depth.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

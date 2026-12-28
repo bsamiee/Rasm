@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../stage.h"
-#include "../structure/crystals.h"
+#include "graphics/materials/stage.h"
+#include "graphics/materials/structure/crystals.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

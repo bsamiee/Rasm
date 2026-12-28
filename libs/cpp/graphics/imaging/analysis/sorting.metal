@@ -1,8 +1,8 @@
-#include "graphics/imaging/analysis/sorting.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/numerics/reduction.h"
+#include "sorting.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

@@ -1,7 +1,7 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-#include "numerics/rational.h"
+#include "graphics/shading/numerics/rational.h"
 #include "primitives.h"
 
 namespace shading {

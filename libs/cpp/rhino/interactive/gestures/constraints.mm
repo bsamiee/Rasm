@@ -1,4 +1,4 @@
-#include "rhino/interactive/gestures/constraints.hpp"
+#include "constraints.hpp"
 
 #include <magic_enum/magic_enum.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
@@ -20,8 +20,6 @@
 #include <variant>
 #include <vector>
 
-#include "rhino/interactive/gestures/solvers.hpp"
-#include "rhino/interactive/gestures/transforms.hpp"
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
@@ -32,6 +30,8 @@
 #include "rhino/values/geometry.hpp"
 #include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
+#include "solvers.hpp"
+#include "transforms.hpp"
 
 namespace rhino::interactive::gestures {
 

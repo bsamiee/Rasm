@@ -1,11 +1,11 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/analysis/qualifiers.h"
 #include "graphics/imaging/color/grading.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/projections.h"
+#include "qualifiers.h"
 
 namespace {
 
