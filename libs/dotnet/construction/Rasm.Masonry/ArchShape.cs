@@ -85,11 +85,15 @@ public sealed record ArchShape {
 
     // --- [NAMES]
 
-    public Seq<(ArchName Name, ArchShape Shape, double Apart)> Named(double within = ArchProfile.Tolerance)
-        => Slope is not 0d ? (this with { Slope = 0d }).Named(within).Map(row => (row.Name, row.Shape with { Slope = Slope }, row.Apart))
-            : toSeq(ArchName.All.Filter(row => double.Abs(row.Shape.Rise - double.Abs(Rise)) <= within)
-            .Map(row => (row.Name, row.Shape, Apart: toSeq(Range(1, 16)).Map(step => Complex.Abs(row.Shape.Profile.Line.At(step / 16d) - Profile.Line.At(step / 16d))).Max(0d)))
-            .Filter(row => row.Apart <= within).OrderBy(static row => row.Apart)).Strict();
+    public Seq<(ArchName Name, ArchShape Shape, double Apart)> Named(double within = ArchProfile.Tolerance) {
+        Seq<Complex> points = Samples((Slope is 0d ? this : this with { Slope = 0d }).Profile.Line);
+        return toSeq(ArchName.All.Filter(row => double.Abs(row.Shape.Rise - double.Abs(Rise)) <= within)
+            .Map(row => (row.Name, row.Shape, Apart: points.Zip(Samples(row.Shape.Profile.Line), static (left, right) => Complex.Abs(left - right)).Max(0d)))
+            .Filter(row => row.Apart <= within).OrderBy(static row => row.Apart))
+            .Map(row => (row.Name, Slope is 0d ? row.Shape : row.Shape with { Slope = Slope }, row.Apart)).Strict();
+
+        static Seq<Complex> Samples(ProfileLine line) => toSeq(Range(1, 16)).Map(step => line.At(step / 16d));
+    }
 
     // --- [SETTING_OUT]
 

@@ -1,10 +1,10 @@
-using System.Collections.Generic;
 using System.Numerics;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using Rasm.Geometry;
 using Rasm.Geometry.Curves;
 using Rasm.Geometry.Statics;
+using SuperLinq;
 
 namespace Rasm.Masonry;
 
@@ -80,22 +80,18 @@ public sealed class RingSection {
     }
 
     private static Seq<Course> Stacked(ArchRing ring) {
-        Seq<(ArchOrder Order, int Layer)> rows = ring.Orders.Tail.Fold(Seq((Order: ring.Orders[0], Layer: 0)), static (held, order)
-            => held.Add((order, held[^1].Layer + (held[^1].Order.Depth.Exists(depth => -order.Kind.Projection >= depth) ? 1 : 0)))).Strict();
-        (int Headers, double Share)[] layers = [.. rows.GroupBy(static row => row.Layer).Select(Summed)];
+        (Seq<ArchOrder> Orders, Seq<(int Headers, double Share)> Offsets)[] layers = [.. ring.Orders.AsEnumerable()
+            .Segment(static (order, previous, _) => previous.Depth.Exists(depth => -order.Kind.Projection >= depth))
+            .Select(static layer => toSeq(layer).Strict())
+            .Select(static orders => (orders, orders.Scan((Headers: 0, Share: 0d), static (sum, order)
+                => (sum.Headers + order.Headers, sum.Share + order.Headers * order.Thickness)).Strict()))];
         (double crown, double foot) = (Header(ring.Crown), Header(ring.Foot));
-        return rows.Map((row, index) => {
-            Seq<ArchOrder> before = rows.Take(index).Filter(other => other.Layer == row.Layer).Map(static other => other.Order).Strict();
-            (int joints, double thick) = (before.Sum(static order => order.Headers), before.Sum(static order => order.Headers * order.Thickness));
-            return new Course(row.Order, row.Layer, joints, crown, toSeq(Range(0, row.Order.Headers)).Map(header => (
-                Low: Reaching(thick + header * row.Order.Thickness, joints + header),
-                High: Reaching(thick + (header + 1) * row.Order.Thickness, joints + header))).Strict());
-        }).Strict();
+        return toSeq(layers.SelectMany((layer, index) => layer.Orders.Zip(layer.Offsets, (order, before)
+            => new Course(order, index, before.Headers, crown, toSeq(Range(0, order.Headers)).Map(header => (
+                Low: Reaching(before.Share + header * order.Thickness, before.Headers + header),
+                High: Reaching(before.Share + (header + 1) * order.Thickness, before.Headers + header))).Strict())))).Strict();
 
-        double Header(double thickness) => layers.Min(layer => (thickness - (layer.Headers - 1) * ring.Joint) / layer.Share);
-
-        static (int Headers, double Share) Summed(IEnumerable<(ArchOrder Order, int Layer)> layer)
-            => layer.Aggregate((Headers: 0, Share: 0d), static (sum, row) => (sum.Headers + row.Order.Headers, sum.Share + row.Order.Headers * row.Order.Thickness));
+        double Header(double thickness) => layers.Min(layer => (thickness - (layer.Offsets[^1].Headers - 1) * ring.Joint) / layer.Offsets[^1].Share);
 
         RingDistance Reaching(double headers, int joints) => new(Within(headers * crown + joints * ring.Joint, ring.Crown), Within(headers * foot + joints * ring.Joint, ring.Foot));
 
