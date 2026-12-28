@@ -374,7 +374,7 @@ let exported: [(target: Target, suite: Suite?)] = [
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin", "PresetsPlugin"]),
         Suite(
             ["EffectsLayout", "Imaging", "ImagingLayout", "Interface", "Rendering", "SchedulingLayout", "ShadingLayout", "SimulationLayout", "Tagged"],
-            metal: ["Color", "Concurrency", "EffectsLayout", "Imaging", "ImagingLayout", "Rendering", "ShadingLayout", "SimulationLayout"])
+            metal: ["ChartsLayout", "Color", "Concurrency", "EffectsLayout", "Imaging", "ImagingLayout", "Rendering", "ShadingLayout", "SimulationLayout", "Vector", "VectorLayout"])
     ),
     (
         library(

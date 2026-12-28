@@ -17,7 +17,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { chart_most_buckets = 1U << 14U, chart_joints_per_bucket = 4U, chart_series_none = 0xFFFFFFFFU };
+enum : uint32_t { chart_most_buckets = 1U << 14U, chart_joints_per_bucket = 4U, chart_buckets_per_anchor = 64U, chart_anchors_per_line = 512U, chart_series_none = 0xFFFFFFFFU };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -26,21 +26,22 @@ typedef enum __attribute__((enum_extensibility(closed))) chart_series_role : uin
     chart_series_role_joints MEANING("A vector_joint for each corner of a line, whose values hold the number across, the number up, the row, and the rise within its bucket"),
     chart_series_role_distances MEANING("Page from the start of a line to each joint, without its gaps"),
     chart_series_role_counts MEANING("Three numbers for each line, as the arguments of an indirect draw of its runs"),
-    chart_series_role_runs MEANING("A vector_ribbon for each part of a line between two gaps, chart_series_runs of them for each line")
+    chart_series_role_runs MEANING("A vector_ribbon for each part of a line between two gaps, chart_series_runs of them for each line"),
+    chart_series_role_anchors MEANING("Distances along each line kept from picture to picture, so dashes and grain stay on the data while the chart pans")
 } chart_series_role;
 
 typedef struct chart_series {
     chart_column across MEANING("Rises from row to row. The number of the row for even samples");
     chart_column up MEANING("A missing number leaves a gap");
     uint32_t rows;
-    uint32_t reserved;
+    uint32_t anchored PARAMETER(parameter_unit_one, 0U, 1U, "1 measures its line on from the picture before, 0 from where it enters the page, as a taper needs");
 } chart_series;
 
 typedef struct SUBJECT(form) chart_buckets {
-    float size MEANING("Values across that one bucket covers, a power of 2");
+    float size MEANING("Way across that one bucket covers where the scale is straight, a power of 2");
     float first MEANING("Number of the first bucket. Bucket n begins at n times the size, wherever the chart is panned");
     uint32_t count PARAMETER(parameter_unit_one, 1U, chart_most_buckets, "Buckets of each series");
-    uint32_t reserved;
+    uint32_t number MEANING("Number of the first bucket counted from value 0, where the chart itself measures from an origin near its window");
 } chart_buckets;
 
 typedef struct chart_sample {
@@ -60,6 +61,12 @@ typedef struct chart_bucket {
     uint32_t present MEANING("Rows that hold a number");
 } chart_bucket;
 
+typedef struct chart_anchor {
+    uint32_t number MEANING("Bucket it stands at, as chart_buckets counts them");
+    float size MEANING("Size of that bucket. 0 for none");
+    float distance MEANING("Page from the start of the line to it");
+} chart_anchor;
+
 typedef struct SUBJECT(form) chart_band {
     chart_frame frame;
     chart_page page;
@@ -75,21 +82,26 @@ typedef struct SUBJECT(form) chart_band {
 } chart_band;
 
 static_assert(sizeof(chart_series) == 104U && alignof(chart_series) == 8U);
-static_assert(sizeof(chart_buckets) == 16U && sizeof(chart_sample) == 12U && sizeof(chart_bucket) == 64U);
+static_assert(sizeof(chart_buckets) == 16U && sizeof(chart_sample) == 12U && sizeof(chart_bucket) == 64U && sizeof(chart_anchor) == 12U);
 static_assert(sizeof(chart_band) == 280U && alignof(chart_band) == 8U && __builtin_offsetof(chart_band, ranks) == 192U && __builtin_offsetof(chart_band, upper) == 260U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__
 
-MEANING("Buckets over a frame, none wider than so many units of its page. Those that begin beside the frame carry the line in and out") static inline chart_buckets chart_buckets_over(
-    const chart_frame frame, const float page) {
-    const float length = frame.layout == chart_layout_round ? __builtin_fabsf(frame.sweep) * __builtin_fmaxf(frame.extent.x, frame.extent.y) : __builtin_fabsf(frame.extent.x);
-    const float low = __builtin_fminf(frame.across.lowest, frame.across.highest);
-    const float high = __builtin_fmaxf(frame.across.lowest, frame.across.highest);
-    const float size = __builtin_exp2f(__builtin_floorf(__builtin_log2f((high - low) * page / length)));
+MEANING("Buckets over a frame, none wider than so many units of its page, unless more than the most would be needed. Those that begin beside the frame carry the line in and out. The origin is the "
+        "value "
+        "its scale across is measured from") static inline chart_buckets chart_buckets_over(const chart_frame frame, const float page, const uint32_t most, const double origin) {
+    const float beside = 4.0F;
+    const float start = value_scale_coordinate(frame.across, frame.across.lowest);
+    const float end = value_scale_coordinate(frame.across, frame.across.highest);
+    const float low = __builtin_fminf(start, end);
+    const float high = __builtin_fmaxf(start, end);
+    const float fine = __builtin_floorf(__builtin_log2f((high - low) * page / chart_frame_lengths(frame).x));
+    const float coarse = __builtin_ceilf(__builtin_log2f((high - low) / ((float)most - beside)));
+    const float size = __builtin_exp2f(__builtin_fmaxf(fine, coarse));
     const float first = __builtin_floorf(low / size) - 1.0F;
-    const chart_buckets buckets = {size, first, (uint32_t)(__builtin_floorf(high / size) + 2.0F - first), 0U};
+    const chart_buckets buckets = {size, first, (uint32_t)(__builtin_floorf(high / size) + 2.0F - first), (uint32_t)((int64_t)(origin / (double)size) + (int64_t)first)};
     return buckets;
 }
 

@@ -10,8 +10,8 @@ internal import simd
 @MemberwiseInit(.public) public struct MarkLayer: ChartLayer {
     @MemberwiseInit(.public) public struct Crowding: Equatable, Sendable {
         @Init(label: "_") public var record: chart_crowding
-        public var size: Double = 12
-        public var cell: chart_cell = .rectangular
+        public var cells: ChartCells = ChartCells()
+        public var colors: ColorScale? = nil
     }
 
     @MemberwiseInit(.public) public struct Rows: Equatable, Sendable {
@@ -74,8 +74,6 @@ extension chart_shape: Equatable {
     public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) }
 }
 
-extension chart_edge: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
-
 extension chart_cushion: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
 
 // --- [MARKS] ---------------------------------------------------------------------------
@@ -83,36 +81,71 @@ extension chart_cushion: Equatable { public static func == (lhs: Self, rhs: Self
 extension MarkLayer.Rows {
     fileprivate var channels: [ChartChannel] { [radius, turn, color, opacity] }
 
-    fileprivate var buffers: [any MTLBuffer] { [across, up, shape].flatMap(\.buffers) }
+    fileprivate var columns: [ChartColumn] { [across.counted(along: up), up.counted(along: across), shape] }
 
-    fileprivate var count: Int { ([across, up, shape] + channels.map(\.column)).compactMap(\.count).min() ?? 0 }
+    fileprivate var count: Int { (columns + channels.map(\.column)).compactMap(\.count).min() ?? 0 }
 
     fileprivate func record(_ channels: ArraySlice<chart_channel>, on frame: ChartFrame) -> chart_mark_columns {
-        let first = channels.startIndex
+        let (first, columns) = (channels.startIndex, columns)
         return unsafe chart_mark_columns(
-            across: across.measured(from: frame.across.origin), up: up.measured(from: frame.up.origin), shape: shape.measured(from: 0), radius: channels[first], turn: channels[first + 1],
-            color: channels[first + 2], opacity: channels[first + 3])
+            across: columns[0].measured(from: frame.across.origin), up: columns[1].measured(from: frame.up.origin), shape: columns[2].measured(from: 0), radius: channels[first],
+            turn: channels[first + 1], color: channels[first + 2], opacity: channels[first + 3])
     }
 }
 
 extension MarkLayer {
     public func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
         let states = [rows, earlier ?? rows]
-        let (channels, answers) = try page.channels(states.flatMap(\.channels), graph: graph)
         let count = states.map(\.count).max() ?? 0
-        let lattice = crowding.map { crowding in chart_lattice(over: page.geometry, size: Float(max(crowding.size, 1)), cell: crowding.cell) }
-        let binned = try lattice.map { lattice throws(RenderingError) in try page.bins(across: rows.across, up: rows.up, over: lattice) }
-        let record = unsafe chart_marks(
-            frame: page.geometry, page: page.record, rows: rows.record(channels.prefix(4), on: page.frame), earlier: states[1].record(channels.suffix(4), on: page.frame),
-            lattice: lattice ?? chart_lattice(), crowding: crowding?.record ?? chart_crowding(), outline: outline, outline_width: outlineWidth,
-            progress: earlier == nil ? 1 : held(progress, in: 0...1), shapes: UInt32(max(shapes.count, 1)))
-        let read = (answers + states.flatMap(\.buffers)).map { buffer in PassResourceUsage(resource: buffer, access: .read(stages: .vertex)) }
-        let bindings: [Pass.Binding: Pass.Argument] = unsafe [.buffer(0): .value(record, accesses: read), .buffer(1): .array(shapes.isEmpty ? [.disk] : shapes)].merging(
-            binned.map { binned in [.buffer(2): binned.bins] } ?? [:]
-        ) { stated, _ in stated }
-        let constants: FunctionConstants = [Int(chart_constant.crowded.rawValue): .bool(binned != nil)]
-        let drawn = page.pass("chart_marks_vertex", "chart_marks_fragment", instances: count, bindings: bindings, constants: constants, label: "Chart.Marks")
-        return count == 0 ? [] : (binned?.passes ?? []) + [drawn]
+        return count == 0 ? [] : try drawn(states, count: count, on: page, graph: &graph)
+    }
+
+    private func drawn(_ states: [Rows], count: Int, on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
+        let (channels, answers) = try page.channels(states.flatMap(\.channels), graph: graph)
+        let binned = try crowding.flatMap { crowding throws(RenderingError) in
+            try crowding.cells.binned(
+                across: rows.across, up: rows.up, over: crowding.cells.lattice(on: page.geometry), giving: crowding.record, measuredIn: page.frame, graph: &graph)
+        }
+        let beneath = try crowding.flatMap { crowding in crowding.colors.map { colors in (crowding.cells, colors) } }.map { cells, colors throws(RenderingError) -> [Pass] in
+            try page.isNumbered ? [] : binned.map { binned throws(RenderingError) in try page.colored(binned, as: cells, on: colors, graph: &graph) } ?? []
+        }
+        let (figures, buffers) = (shapes.isEmpty ? [.disk] : shapes, answers + states.flatMap(\.columns).flatMap(\.buffers))
+        nonisolated(unsafe) let record = unsafe chart_marks(
+            frame: page.geometry, page: page.placement, rows: states[0].record(channels.prefix(4), on: page.frame), earlier: states[1].record(channels.suffix(4), on: page.frame),
+            lattice: binned?.lattice ?? chart_lattice(), crowding: crowding?.record ?? chart_crowding(), outline: outline, outline_width: outlineWidth,
+            progress: earlier == nil ? 1 : held(progress, in: 0...1), shapes: UInt32(figures.count), count: UInt32(count))
+        let seen = try graph.buffer(of: SIMD4<UInt32>.self, count: count / 4 + 1, label: "Chart.MarksSeen")
+        let corners = try graph.buffer(of: SIMD4<UInt32>.self, count: 1, label: "Chart.MarkCorners")
+        let writing: [chart_marks_role: Pass.Plan.Resource] = [.rows: .buffer(seen), .counts: .buffer(corners)]
+        try graph.encode(
+            Pass.Plan(size: SIMD2(1, 1), reading: [.bins: binned.map { binned in .buffer(binned.bins) }], writing: writing, library: .bundle(EffectLibrary.bundle), reaching: buffers) {
+                request, storage, size, refusal in
+                unsafe figures.withUnsafeBufferPointer { shapes in
+                    unsafe withUnsafePointer(to: chart_marks_drawing(marks: record, shapes: shapes.baseAddress)) { drawing in unsafe chart_marks_plan(drawing, request, storage, size, refusal) }
+                }
+            })
+        let read = buffers.map { buffer in PassResourceUsage(resource: buffer, access: .read(stages: .vertex)) }
+        let bindings: [Pass.Binding: Pass.Argument?] = unsafe [
+            .buffer(0): .value(record, accesses: read), .buffer(1): .array(figures), .buffer(2): binned.map { binned in .buffer(binned.bins) }, .buffer(3): .buffer(seen)
+        ]
+        let marks = page.pass(
+            "chart_marks_vertex", "chart_marks_fragment", .indirect(.triangleStrip, arguments: corners), bindings: bindings.compactMapValues(\.self),
+            constants: [Int(chart_constant_crowded.rawValue): .bool(binned != nil)], label: "Chart.Marks")
+        return (beneath ?? []) + [marks]
+    }
+
+    public func hit(by pointer: ChartPointer) async throws(RenderingError) -> ChartHit? {
+        switch pointer.drawn {
+        case let row?:
+            let places = rows.columns
+            return try await pointer.hit(row: row, of: (across: (places[0], places[0]), up: (places[1], places[1])), value: rows.color.column, turn: rows.turn.column)
+        case nil:
+            let shown = crowding.flatMap { crowding in crowding.colors.map { _ in crowding.cells } }
+            return switch shown {
+            case let cells?: try await cells.hit(by: pointer, across: rows.across, up: rows.up)
+            case nil: nil
+            }
+        }
     }
 }
 
@@ -121,14 +154,19 @@ extension MarkLayer {
 extension BarLayer.Rows {
     fileprivate var channels: [ChartChannel] { [color, opacity] }
 
-    fileprivate var columns: [ChartColumn] { [across.low, across.high, up.low, up.high] }
+    fileprivate var columns: [ChartColumn] {
+        let stated = [across.low, across.high, up.low, up.high]
+        let first = stated.map(\.firstRow).max() ?? 0
+        return stated.map { column in column.counted(from: first) }
+    }
 
     fileprivate var count: Int { (columns + channels.map(\.column)).compactMap(\.count).min() ?? 0 }
 
     fileprivate func record(_ channels: ArraySlice<chart_channel>, on frame: ChartFrame) -> chart_bar_columns {
-        unsafe chart_bar_columns(
-            across_low: across.low.measured(from: frame.across.origin), across_high: across.high.measured(from: frame.across.origin), up_low: up.low.measured(from: frame.up.origin),
-            up_high: up.high.measured(from: frame.up.origin), color: channels[channels.startIndex], opacity: channels[channels.startIndex + 1])
+        let columns = columns
+        return unsafe chart_bar_columns(
+            across_low: columns[0].measured(from: frame.across.origin), across_high: columns[1].measured(from: frame.across.origin), up_low: columns[2].measured(from: frame.up.origin),
+            up_high: columns[3].measured(from: frame.up.origin), color: channels[channels.startIndex], opacity: channels[channels.startIndex + 1])
     }
 }
 
@@ -140,18 +178,24 @@ extension BarLayer {
         try RenderingError.require(cushions.map { cushions in cushions.rows.count >= count } ?? true, .parameters)
         let raised = try cushions.map { cushions throws(RenderingError) in
             let rows = cushions.rows.map { row in SIMD4(row.slope.x, row.slope.y, row.curvature.x, row.curvature.y) }
-            return try page.session.resources(of: Self.self, for: rows, in: graph) { allocator throws(RenderingError) in
-                try allocator.buffer(copying: (rows.isEmpty ? [.zero] : rows).span, label: "Chart.Cushions")
-            }
+            return try page.session.resources(of: Self.self, for: rows, in: graph) { allocator throws(RenderingError) in try allocator.buffer(copying: rows.span, label: "Chart.Cushions") }
         }
         let record = unsafe chart_bars(
-            frame: page.geometry, page: page.record, rows: rows.record(channels.prefix(2), on: page.frame), earlier: states[1].record(channels.suffix(2), on: page.frame),
+            frame: page.geometry, page: page.placement, rows: rows.record(channels.prefix(2), on: page.frame), earlier: states[1].record(channels.suffix(2), on: page.frame),
             cushions: raised?.gpuAddress ?? 0, edge: edge, light: packed_float3(simd_normalize(cushions?.light ?? SIMD3(0, 0, 1))), ambient: cushions?.ambient ?? 1, outline: outline,
             outline_width: outlineWidth, progress: earlier == nil ? 1 : held(progress, in: 0...1), follow: follow, reserved: 0)
         let read = (answers + states.flatMap(\.columns).flatMap(\.buffers) + [raised].compactMap(\.self)).map { buffer in
             PassResourceUsage(resource: buffer, access: .read(stages: [.vertex, .fragment]))
         }
-        let bindings: [Pass.Binding: Pass.Argument] = unsafe [.buffer(0): .value(record, accesses: read)]
-        return count == 0 ? [] : [page.pass("chart_bars_vertex", "chart_bars_fragment", instances: count, bindings: bindings, label: "Chart.Bars")]
+        let corners = Pass.Draw.primitives(.triangleStrip, vertexCount: 4, instances: count)
+        return count == 0 ? [] : [page.pass("chart_bars_vertex", "chart_bars_fragment", corners, bindings: unsafe [.buffer(0): .value(record, accesses: read)], label: "Chart.Bars")]
+    }
+
+    public func hit(by pointer: ChartPointer) async throws(RenderingError) -> ChartHit? {
+        let ends = rows.columns
+        return switch pointer.drawn {
+        case let row?: try await pointer.hit(row: row, of: (across: (ends[0], ends[1]), up: (ends[2], ends[3])), value: rows.color.column)
+        case nil: nil
+        }
     }
 }

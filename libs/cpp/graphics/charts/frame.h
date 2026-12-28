@@ -134,6 +134,14 @@ MEANING("Values under a point of the page") static inline packed_float2 chart_fr
 
 #ifndef __METAL_VERSION__
 
+MEANING("Length on the page of both scales, around a center that of the outermost turn and the way from one radius to the other") static inline packed_float2 chart_frame_lengths(
+    const chart_frame frame) {
+    const bool turning = frame.layout == chart_layout_round;
+    const float outermost = __builtin_fmaxf(frame.extent.x, frame.extent.y);
+    const packed_float2 lengths = {__builtin_fabsf(turning ? frame.sweep * outermost : frame.extent.x), __builtin_fabsf(turning ? frame.extent.y - frame.extent.x : frame.extent.y)};
+    return lengths;
+}
+
 MEANING("Page whose units are the pixels of a target") static inline chart_page chart_page_flat(const float width, const float height, const shading_color_encoding encoding) {
     const chart_page page = {{{{2.0F / width, 0.0F, 0.0F, 0.0F}, {0.0F, -2.0F / height, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {-1.0F, 1.0F, 0.0F, 1.0F}}}, {width, height}, encoding};
     return page;

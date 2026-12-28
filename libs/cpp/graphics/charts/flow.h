@@ -18,7 +18,7 @@ enum : uint32_t { chart_flow_most_steps = 32U, chart_flow_tile = 256U };
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) chart_flow_role : uint32_t {
-    chart_flow_role_vectors MEANING("Vector of the field at each texel in x and y, to the right and down. Not a number where nothing was measured"),
+    chart_flow_role_vectors MEANING("Vector of the field at each texel in x and y. Not a number where nothing was measured"),
     chart_flow_role_noise MEANING("Tile the streaks are drawn from, which stays as long as their seed does"),
     chart_flow_role_arrows MEANING("A chart_arrow for each place, row after row, as many as chart_flow_arrows_over gives for the page"),
     chart_flow_role_streaks MEANING("Length of the vector in x, how much of a pixel was measured in y, and the tone of its streak in z")
@@ -32,6 +32,8 @@ typedef enum __attribute__((enum_extensibility(closed))) chart_direction : uint3
 typedef struct SUBJECT(form) chart_flow {
     packed_float2 corner MEANING("Texel of the field at the top left of the page");
     packed_float2 step MEANING("Texels of the field from one pixel of the page to the next");
+    packed_float2 axes
+        MEANING("Way right on the page for a vector of 1 in x, and down for one of 1 in y. Only their sides and their proportion count, so wind stated northward takes a second one below 0");
     float reference PARAMETER(parameter_unit_one, 0x1p-126F, INFINITY, "Length of a strong vector. Weaker ones give way to it where two texels meet");
     float length PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "Way a streak runs to each side") USUAL(4.0F, 64.0F);
     float grain PARAMETER(parameter_unit_pixel, 0.5F, INFINITY, "Width of a streak") USUAL(1.0F, 4.0F);
@@ -52,7 +54,7 @@ typedef struct SUBJECT(form) chart_arrow {
     float length MEANING("Mean length of the vectors around the arrow");
 } chart_arrow;
 
-static_assert(sizeof(chart_flow) == 64U && alignof(chart_flow) == 4U);
+static_assert(sizeof(chart_flow) == 72U && alignof(chart_flow) == 4U);
 static_assert(sizeof(chart_arrow) == 16U && alignof(chart_arrow) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -79,7 +81,7 @@ typedef struct chart_flow_drawing {
     uint32_t height;
 } chart_flow_drawing;
 
-static_assert(sizeof(chart_flow_drawing) == 72U && alignof(chart_flow_drawing) == 4U);
+static_assert(sizeof(chart_flow_drawing) == 80U && alignof(chart_flow_drawing) == 4U);
 
 [[gnu::nothrow]] MEANING("Passes that draw the streaks of a field over the picture asked for, and the arrows on it") size_t chart_flow_plan(
     const chart_flow_drawing* _Nonnull drawing, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);

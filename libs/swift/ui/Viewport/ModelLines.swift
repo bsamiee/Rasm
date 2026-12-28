@@ -327,14 +327,10 @@ final class ModelInk: Sendable {
         let view = vector_ribbon_view(
             transform: metal_packed_float4x4(rows: (clip.0, clip.1, clip.2, clip.3)), extent: extent, scale: 0.5 * extent.y * simd_length(rise) / (away == .zero ? clip.3.w : simd_length(away)),
             nearest: 0x1p-20, moving: 1)
-        let ribbons = VectorRibbons(
+        return try VectorRibbons(
             strokes: stated.strokes, paints: stated.paints, joined: VectorRibbons.Joined(paths: .buffer(rows.paths), joints: .buffer(rows.joints), distances: .buffer(rows.distances)), view: view,
-            page: page, gathers: stated.gathers)
-        let descriptor = MTL4RenderPassDescriptor.color(picture, load: .load)
-        let mark = try stated.gathers ? graph.texture(SurfacePlanes.descriptor(.r16Float, width: picture.width, height: picture.height, usage: .renderTarget), label: "Viewport.InkMarks") : nil
-        descriptor.colorAttachments[1]?.texture = mark
-        (descriptor.colorAttachments[1]?.loadAction, descriptor.colorAttachments[1]?.storeAction) = (mark == nil ? .dontCare : .clear, .dontCare)
-        return .render(descriptor: descriptor, label: "Viewport.Ink") { ribbons.command(.buffer(rows.ribbons), rows.grid) }
+            page: page, gathers: stated.gathers
+        ).pass([(ribbons: .buffer(rows.ribbons), grid: rows.grid)], into: picture, label: "Viewport.Ink", graph: &graph)
     }
 }
 

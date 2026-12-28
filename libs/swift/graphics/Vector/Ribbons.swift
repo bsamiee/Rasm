@@ -27,7 +27,6 @@ public import VectorLayout
     package var page: vector_page = vector_page()
     package var heights: (any MTLTexture)? = nil
     package var gathers: Bool = false
-    package var isIdentified: Bool = false
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -39,6 +38,14 @@ extension vector_sketch {
 }
 
 extension vector_sketch: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
+
+extension vector_medium {
+    fileprivate static let even = {
+        var medium = Self()
+        (medium.compliance, medium.response, medium.pigment) = (1_000, 0.01, 1)
+        return medium
+    }()
+}
 
 extension vector_medium: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
 
@@ -55,7 +62,21 @@ extension VectorStrokeStyle {
 }
 
 extension VectorRibbons {
-    package func command(_ ribbons: Pass.Argument, _ grid: Pass.MeshGrid) -> Pass.RenderCommand {
+    package func pass(
+        _ runs: [(ribbons: Pass.Argument, grid: Pass.MeshGrid)], into target: any MTLTexture, load: MTLLoadAction = .load, naming names: (any MTLTexture)? = nil, label: String, graph: inout PassGraph
+    ) throws(RenderingError) -> Pass {
+        let descriptor = MTL4RenderPassDescriptor.color(target, load: load)
+        let mark = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r16Float, width: target.width, height: target.height, mipmapped: false)
+        (mark.usage, mark.storageMode) = (.renderTarget, .memoryless)
+        let gathers = gathers && names == nil
+        descriptor.colorAttachments[1]?.texture = try gathers ? graph.texture(mark, label: label) : nil
+        (descriptor.colorAttachments[1]?.loadAction, descriptor.colorAttachments[1]?.storeAction) = (gathers ? .clear : .dontCare, .dontCare)
+        descriptor.colorAttachments[2]?.texture = names
+        (descriptor.colorAttachments[2]?.loadAction, descriptor.colorAttachments[2]?.storeAction) = names == nil ? (.dontCare, .dontCare) : (.load, .store)
+        return .render(descriptor: descriptor, label: label) { runs.map { ribbons, grid in command(ribbons, grid, gathers: gathers, isIdentified: names != nil) } }
+    }
+
+    private func command(_ ribbons: Pass.Argument, _ grid: Pass.MeshGrid, gathers: Bool, isIdentified: Bool) -> Pass.RenderCommand {
         func slot(_ slot: vector_ribbon_slot) -> Pass.Binding { .buffer(Int(slot.rawValue)) }
         func constant(_ constant: vector_ribbon_constant, _ isHeld: Bool) -> (Int, FunctionConstantValue) { (Int(constant.rawValue), .bool(isHeld)) }
         let isSketched = strokes.contains { stroke in stroke.sketch != nil }
@@ -71,7 +92,7 @@ extension VectorRibbons {
         let sketches: [Pass.Binding: Pass.Argument] = isSketched ? [slot(vector_ribbon_slot_sketches): .array(strokes.map { stroke in stroke.sketch ?? .once })] : [:]
         let laid: [Pass.Binding: Pass.Argument] =
             isInked
-            ? [slot(vector_ribbon_slot_media): .array(strokes.map { stroke in stroke.medium ?? vector_medium() }), slot(vector_ribbon_slot_page): .value(page), .texture(0): .texture(heights)] : [:]
+            ? [slot(vector_ribbon_slot_media): .array(strokes.map { stroke in stroke.medium ?? .even }), slot(vector_ribbon_slot_page): .value(page), .texture(0): .texture(heights)] : [:]
         let painted: [Pass.Binding: Pass.Argument] = [
             slot(vector_ribbon_slot_dashes): .array(dashes.isEmpty ? [0] : dashes), slot(vector_ribbon_slot_paints): .array(paints),
             slot(vector_ribbon_slot_widths): .array(widths.isEmpty ? [vector_width()] : widths)

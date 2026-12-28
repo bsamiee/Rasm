@@ -44,12 +44,15 @@ static inline auto sample_at(const chart_series series, const uint row) -> chart
 struct Bucket_line {
     const device chart_bucket* buckets;
     chart_buckets plan;
+    value_scale scale;
     uint series;
+
+    auto place(const float across) const thread -> float { return value_scale_coordinate(scale, across) / plan.size - plan.first; }
 
     auto bucket(const float index) const thread -> const device chart_bucket& { return buckets[size_t(series) * plan.count + uint(metal::clamp(index, 0.0F, float(plan.count - 1U)))]; }
 
     auto at(const float across) const thread -> float {
-        const float index = metal::floor(across / plan.size) - plan.first;
+        const float index = metal::floor(place(across));
         const device chart_bucket& own = bucket(index);
         const auto before = [&] {
             const device chart_bucket& held = bucket(index - 1.0F);
@@ -68,7 +71,8 @@ struct Bucket_line {
 
     auto reach(const float2 across) const thread -> float2 {
         constexpr uint most = 8U;
-        const float2 middles = metal::ceil(float2(metal::min(across.x, across.y), metal::max(across.x, across.y)) / plan.size - 0.5F) - plan.first;
+        const float2 places(place(across.x), place(across.y));
+        const float2 middles = metal::ceil(float2(metal::min(places.x, places.y), metal::max(places.x, places.y)) - 0.5F);
         const float2 ends(at(across.x), at(across.y));
         const float2 start(metal::precise::fmin(ends.x, ends.y), metal::precise::fmax(ends.x, ends.y));
         return fold(Steps<most>(metal::max(middles.y - middles.x, 0.0F)), start, [&](const uint step, const float2 held) {
@@ -87,14 +91,18 @@ struct Bucket_line {
 [[kernel]] void chart_series_buckets(device chart_bucket* const buckets [[buffer(0)]],
     const device chart_series* const series [[buffer(1)]],
     const constant chart_buckets& plan [[buffer(2)]],
+    const constant chart_frame& frame [[buffer(3)]],
     const uint2 group [[threadgroup_position_in_grid]]) {
     constexpr uint capacity = 1U << 19U;
     constexpr uint chunks = 1U + (~0U - 1U) / capacity;
     const chart_series own = series[group.y];
     const float edge = plan.first + float(group.x);
-    const auto starting = [&](const float value) { return partition_point(0U, own.rows, [&](const uint row) { return charts::column_value(own.across, row) < value; }); };
-    const uint start = starting(edge * plan.size);
-    const uint end = starting((edge + 1.0F) * plan.size);
+    const auto starting = [&](const float place) {
+        const float value = value_scale_at_coordinate(frame.across, place * plan.size);
+        return partition_point(0U, own.rows, [&](const uint row) { return charts::column_value(own.across, row) < value; });
+    };
+    const uint start = starting(edge);
+    const uint end = starting(edge + 1.0F);
     const uint length = end - start;
     const Worker worker = Worker::active();
     const auto observed = [&](const uint row) {
@@ -132,10 +140,13 @@ struct Bucket_line {
     device float* const distances [[buffer(1)]],
     device metal::packed_uint3* const counts [[buffer(2)]],
     device vector_ribbon* const runs [[buffer(3)]],
-    const device chart_bucket* const buckets [[buffer(4)]],
-    const constant chart_frame& frame [[buffer(5)]],
-    const constant chart_buckets& plan [[buffer(6)]],
-    const device vector_ribbon* const lines [[buffer(7)]],
+    device chart_anchor* const anchors [[buffer(4)]],
+    const device chart_bucket* const buckets [[buffer(5)]],
+    const device chart_anchor* const earlier [[buffer(6)]],
+    const constant chart_frame& frame [[buffer(7)]],
+    const constant chart_buckets& plan [[buffer(8)]],
+    const device vector_ribbon* const lines [[buffer(9)]],
+    const device chart_series* const series [[buffer(10)]],
     const uint line [[threadgroup_position_in_grid]]) {
     constexpr uint most = chart_most_buckets * chart_joints_per_bucket;
     const chart_frame placed = frame;
@@ -143,6 +154,10 @@ struct Bucket_line {
     const size_t first_joint = size_t(line) * length;
     const device chart_bucket* const own = buckets + size_t(line) * plan.count;
     device vector_ribbon* const drawn = runs + size_t(line) * (plan.count / 2U + 2U);
+    device chart_anchor* const own_anchors = anchors + size_t(line) * chart_anchors_per_line;
+    const device chart_anchor* const own_earlier = earlier + size_t(line) * chart_anchors_per_line;
+    const Worker worker = Worker::active();
+    const auto anchor_at = [](const uint number) { return number / chart_buckets_per_anchor % chart_anchors_per_line; };
     const auto sampled = [&](const uint index) {
         const device chart_bucket& bucket = own[index / chart_joints_per_bucket];
         const uint part = index % chart_joints_per_bucket;
@@ -162,6 +177,8 @@ struct Bucket_line {
         const bool same = joined && sampled(index).row == sampled(index - 1U).row;
         return float4(joined ? metal::distance(point(index), point(index - 1U)) : 0.0F, float(here && !same), float(here && !joined), float(here && !held(index + 1U)));
     };
+    each_share<chart_anchors_per_line>(chart_anchors_per_line, worker, [&](const uint anchor) { own_anchors[anchor] = {}; });
+    metal::simdgroup_barrier(metal::mem_flags::mem_device);
     const float4 total = simd_scan<most>(length, marked, [&](const uint index, const float4 through) {
         const float4 own_marks = marked(index);
         const chart_sample sample = sampled(index);
@@ -183,14 +200,32 @@ struct Bucket_line {
             run.paint = stated.paint;
             run.beneath_paint = stated.beneath_paint;
             run.identity = stated.identity;
+            run.lean = stated.lean;
         };
         own_marks.y > 0.0F ? placed_joint() : void();
         own_marks.z > 0.0F ? started() : void();
         own_marks.w > 0.0F ? void(drawn[uint(through.w) - 1U].end = {joint, 0.0F, values}) : void();
+        const uint number = plan.number + index / chart_joints_per_bucket;
+        const bool anchored = index >= chart_joints_per_bucket && index % chart_joints_per_bucket == 0U && number % chart_buckets_per_anchor == 0U;
+        anchored ? void(own_anchors[anchor_at(number)] = {number, plan.size, through.x}) : void();
     });
     metal::simdgroup_barrier(metal::mem_flags::mem_device);
+    const uint next = chart_buckets_per_anchor - plan.number % chart_buckets_per_anchor;
+    const uint met = metal::simd_min(
+        fold_share<chart_anchors_per_line>(metal::subsat(plan.count + chart_buckets_per_anchor - 1U, next) / chart_buckets_per_anchor, worker, ~0U, [&](const uint at, const uint held) {
+            const uint place = anchor_at(plan.number + next + at * chart_buckets_per_anchor);
+            return own_earlier[place].number == own_anchors[place].number && own_earlier[place].size == own_anchors[place].size && own_anchors[place].size > 0.0F ? metal::min(held, at) : held;
+        }));
+    const auto moved = [&] {
+        constexpr float farthest = 0x1p20F;
+        const uint place = anchor_at(plan.number + next + met * chart_buckets_per_anchor);
+        return metal::fmod(own_earlier[place].distance - own_anchors[place].distance, farthest);
+    };
+    const float shift = series[line].anchored != 0U && met != ~0U ? moved() : 0.0F;
+    each_share<most>(shift != 0.0F ? uint(total.y) : 0U, worker, [&](const uint joint) { distances[first_joint + joint] += shift; });
+    each_share<chart_anchors_per_line>(shift != 0.0F ? chart_anchors_per_line : 0U, worker, [&](const uint anchor) { own_anchors[anchor].distance += shift; });
     const uint parts = uint(total.z);
-    each_share<chart_most_buckets / 2U + 2U>(parts, Worker::active(), [&](const uint part) {
+    each_share<chart_most_buckets / 2U + 2U>(parts, worker, [&](const uint part) {
         device vector_ribbon_end& end = drawn[part].end;
         const uint joint = end.piece;
         const bool alone = joint == drawn[part].start.piece;
@@ -220,7 +255,7 @@ struct Bucket_line {
     const float2 span(metal::abs(change[0].x) + metal::abs(change[1].x), metal::abs(change[0].y) + metal::abs(change[1].y));
     const float2 across(value_scale_value(frame.across, shares.x - 0.5F * span.x), value_scale_value(frame.across, shares.x + 0.5F * span.x));
     const auto below = [&](const uint series) {
-        const float2 reach = charts::Bucket_line{buckets, settings.buckets, series}.reach(across);
+        const float2 reach = charts::Bucket_line{buckets, settings.buckets, frame.across, series}.reach(across);
         const float2 ends(value_scale_share(frame.up, reach.x), value_scale_share(frame.up, reach.y));
         const float2 widths(span.y, metal::abs(ends.y - ends.x));
         return present(trapezoid_cdf(0.5F * (widths.x + widths.y) + shares.y - 0.5F * (ends.x + ends.y), widths), present(reach));

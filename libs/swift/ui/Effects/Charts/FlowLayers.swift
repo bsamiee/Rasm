@@ -1,19 +1,22 @@
 public import ChartsLayout
+internal import Foundation
 internal import Imaging
 internal import MemberwiseInit
-@unsafe @preconcurrency public import Metal
+@unsafe @preconcurrency internal import Metal
 public import Rendering
 internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MemberwiseInit(.public) public struct FlowField: Equatable, Sendable {
-    @Init(label: "_") public var vectors: any MTLTexture
-    public var across: ClosedRange<Double>
-    public var up: ClosedRange<Double>
-    public var direction: chart_direction = .vector
+    public enum Upright: Equatable, Sendable {
+        case up
+        case down
+    }
 
-    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.vectors === rhs.vectors && lhs.across == rhs.across && lhs.up == rhs.up && lhs.direction == rhs.direction }
+    @Init(label: "_") public var vectors: ChartPicture
+    public var second: Upright = .up
+    public var direction: chart_direction = .vector
 }
 
 @MemberwiseInit(.public) public struct StreakLayer: ChartLayer {
@@ -41,62 +44,74 @@ internal import ShadingLayout
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension FlowField {
-    fileprivate func record(on page: ChartPage) throws(RenderingError) -> chart_flow {
-        let (frame, pixels) = (page.frame, SIMD2<Double>(Double(page.target.width), Double(page.target.height)))
-        let extent = SIMD2(across.upperBound - across.lowerBound, up.upperBound - up.lowerBound)
-        try RenderingError.require(frame.layout == .rectangular && frame.across.transfer == .linear && frame.up.transfer == .linear && extent.min() > 0, .parameters)
-        let texels = SIMD2<Double>(Double(vectors.width), Double(vectors.height)) / extent
+    private func axes(on frame: ChartFrame, over area: CGRect) -> SIMD2<Double> {
+        let scale = SIMD2(Double(area.width) / (frame.across.highest - frame.across.lowest), Double(area.height) / (frame.up.lowest - frame.up.highest))
+        return scale * (second == .up ? SIMD2(1, 1) : SIMD2(1, -1)) / max(abs(scale.x), abs(scale.y))
+    }
+
+    fileprivate func record(on frame: ChartFrame, over area: CGRect, pixel: Double) throws(RenderingError) -> chart_flow {
+        let extent = SIMD2(vectors.across.upperBound - vectors.across.lowerBound, vectors.up.upperBound - vectors.up.lowerBound)
+        try RenderingError.require(vectors.columns == nil && frame.layout == .rectangular && frame.across.transfer == .linear && frame.up.transfer == .linear && extent.min() > 0, .parameters)
+        let texels = SIMD2(Double(vectors.texture.width), Double(vectors.texture.height)) / extent
+        let start = SIMD2(frame.across.lowest - vectors.across.lowerBound, vectors.rows == .falling ? vectors.up.upperBound - frame.up.highest : frame.up.highest - vectors.up.lowerBound)
+        let way = SIMD2(frame.across.highest - frame.across.lowest, (frame.up.highest - frame.up.lowest) * (vectors.rows == .falling ? 1 : -1))
         var record = chart_flow()
-        record.corner = SIMD2<Float>(SIMD2(frame.across.lowest - across.lowerBound, up.upperBound - frame.up.highest) * texels)
-        record.step = SIMD2<Float>(SIMD2(frame.across.highest - frame.across.lowest, frame.up.highest - frame.up.lowest) / pixels * texels)
-        record.direction = direction
+        (record.corner, record.step) = (SIMD2<Float>(start * texels), SIMD2<Float>(way * texels * pixel / SIMD2(Double(area.width), Double(area.height))))
+        (record.axes, record.direction) = (SIMD2<Float>(axes(on: frame, over: area)), direction)
         return record
+    }
+
+    fileprivate func hit(by pointer: ChartPointer) async throws(RenderingError) -> ChartHit? {
+        let ways = axes(on: pointer.frame, over: pointer.area)
+        return try await vectors.texel(by: pointer).flatMap { cell, lattice, held in
+            let vector = SIMD2(Double(held.x), Double(held.y))
+            let length = (vector * vector).sum().squareRoot()
+            var hit = lattice.hit(in: cell, rows: 1, value: length, on: pointer.frame)
+            hit.turn = length > 0 ? atan2(vector.x * ways.x, -vector.y * ways.y) : nil
+            return length.isFinite ? hit : nil
+        }
+    }
+
+    fileprivate func plan(_ flow: chart_flow, size: SIMD2<Int>, writing: [chart_flow_role: Pass.Plan.Resource]) -> Pass.Plan {
+        Pass.Plan(
+            chart_flow_plan, chart_flow_drawing(flow: flow, width: UInt32(vectors.texture.width), height: UInt32(vectors.texture.height)), size: size, reading: [.vectors: .texture(vectors.texture)],
+            writing: writing, library: .bundle(EffectLibrary.bundle))
     }
 }
 
-extension ChartPage { fileprivate var density: Double { Double(target.width) / Double(area.width) } }
-
 extension StreakLayer {
-    public func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] { page.isPicked ? [] : try drawn(on: page, graph: &graph) }
+    public func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] { page.isNumbered ? [] : try drawn(on: page, graph: &graph) }
+
+    public func hit(by pointer: ChartPointer) async throws(RenderingError) -> ChartHit? { try await field.hit(by: pointer) }
 
     private func drawn(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
-        let most = Int(chart_flow_most_steps)
-        try RenderingError.require(1...most ~= steps, .capacity(steps, limit: most))
-        var flow = try field.record(on: page)
-        (flow.length, flow.grain, flow.steps) = (Float(length * page.density), Float(max(0.5, grain * page.density)), UInt32(steps))
+        var flow = try field.record(on: page.frame, over: page.area, pixel: page.pixel)
+        (flow.length, flow.grain, flow.spacing, flow.steps) = (Float(length / page.pixel), Float(max(0.5, grain / page.pixel)), 1, UInt32(clamping: steps))
         (flow.contrast, flow.ripple, flow.phase, flow.seed) = (max(0, contrast), held(ripple, in: 0...1), phase, seed)
         flow.reference = max(abs(colors.scale.lowest), abs(colors.scale.highest), .leastNormalMagnitude)
-        let side = Int(chart_flow_tile)
-        let noise = try page.session.resources(of: Self.self, for: seed, in: graph) { allocator throws(RenderingError) in
-            try allocator.texture(width: side, height: side, pixelFormat: .r8Unorm, label: "Chart.Noise")
-        }
-        let grain = EffectLibrary.pass("chart_flow_noise", textures: [noise], buffers: [.value(seed)], grid: .threads(MTLSize(width: side, height: side, depth: 1)))
-        try graph.prepare(noise, onSubmission: {}, { graph throws(RenderingError) in try graph.encode(grain, label: "Chart.Noise") })
-        let vectors = try graph.effectTexture(like: field.vectors, format: .rgba16Float, label: "Chart.Field")
-        let streaks = try graph.effectTexture(like: page.target, format: .rgba16Float, label: "Chart.Streaks")
+        let streaks = try graph.effectTexture(like: page.target, format: .rgba32Float, label: "Chart.Streaks")
         let picture = try graph.effectTexture(like: page.target, format: .rgba16Float, label: "Chart.Picture")
-        let colored = try unsafe colors.pass(streaks, in: .x, covering: .y, lit: (streaks, SIMD2(tones.lowerBound, tones.upperBound)), into: picture) { drawn in
-            unsafe (drawn.record.tone, drawn.record.encoding) = (.z, page.record.encoding)
-        }
-        let arranged = EffectLibrary.pass(
-            "chart_flow_field", textures: [vectors, field.vectors], buffers: [.value(flow)], grid: .threads(MTLSize(width: field.vectors.width, height: field.vectors.height, depth: 1)))
-        let drawn = EffectLibrary.pass("chart_flow_streaks", textures: [streaks, vectors, noise], buffers: [.value(flow)])
-        return [arranged, drawn, colored] + (try ImagePresentation().passes(picture, into: page.target, load: .load))
+        let size = SIMD2(page.target.width, page.target.height)
+        var laid = unsafe chart_scaled(colors.scale, columns: UInt32(size.x), rows: UInt32(size.y), width: Float(size.x), height: Float(size.y))
+        unsafe (laid.tone, laid.encoding) = (.z, page.placement.encoding)
+        let colored = try unsafe colors.pass(streaks, in: .x, covering: .y, lit: (streaks, SIMD2(tones.lowerBound, tones.upperBound)), into: picture, laid: laid)
+        return [.plan(field.plan(flow, size: size, writing: [.streaks: .texture(streaks)])), colored] + (try ImagePresentation().passes(picture, into: page.target, load: .load))
     }
 }
 
 extension ArrowLayer {
-    public func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
-        var flow = try field.record(on: page)
-        let (width, height) = (Float(page.area.width), Float(page.area.height))
-        (flow.step, flow.spacing) = (flow.step * Float(page.density), Float(max(1, spacing)))
+    public func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] { page.isNumbered ? [] : try drawn(on: page, graph: &graph) }
+
+    public func hit(by pointer: ChartPointer) async throws(RenderingError) -> ChartHit? { try await field.hit(by: pointer) }
+
+    private func drawn(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
+        let size = SIMD2(Int(page.area.width.rounded(.up)), Int(page.area.height.rounded(.up)))
+        var flow = try field.record(on: page.frame, over: page.area, pixel: 1)
+        (flow.spacing, flow.grain, flow.steps) = (Float(max(1, spacing)), 1, 1)
         flow.reference = max(abs(lengths.lowerBound), abs(lengths.upperBound), .leastNormalMagnitude)
-        let places = flow.arrows(width: width, height: height)
-        let (columns, rows) = (Int(places.x), Int(places.y))
-        flow.columns = UInt32(columns)
-        let count = columns * rows
+        let places = flow.arrows(width: Float(size.x), height: Float(size.y))
+        let count = Int(places.x) * Int(places.y)
         let arrows = try graph.buffer(of: chart_arrow.self, count: count, label: "Chart.Arrows")
-        let placed = EffectLibrary.pass("chart_flow_arrows", textures: [field.vectors], buffers: [.buffer(arrows), .value(flow)], grid: .threads(MTLSize(width: columns, height: rows, depth: 1)))
         func column(_ path: PartialKeyPath<chart_arrow>, plus offset: Int = 0) throws(RenderingError) -> ChartColumn {
             try ChartColumn(arrows, of: .float32, count: count, offset: (MemoryLayout<chart_arrow>.offset(of: path) ?? 0) + offset, stride: MemoryLayout<chart_arrow>.stride)
         }
@@ -105,7 +120,8 @@ extension ArrowLayer {
             MarkLayer.Rows(
                 across: try column(\.at), up: try column(\.at, plus: MemoryLayout<Float>.stride), radius: .area(speed, over: lengths, radius: radius), turn: ChartChannel(try column(\.turn)),
                 color: .colors(speed, on: colors)), shapes: [shape])
-        let sheet = ChartFrame(across: ChartAxis(from: 0, to: Double(width)), up: ChartAxis(from: Double(height), to: 0))
-        return [placed] + (try marks.passes(on: page.holding(sheet), graph: &graph))
+        let sheet = ChartFrame(across: ChartAxis(from: 0, to: Double(page.area.width)), up: ChartAxis(from: Double(page.area.height), to: 0))
+        try graph.encode(field.plan(flow, size: size, writing: [.arrows: .buffer(arrows)]))
+        return try marks.passes(on: page.holding(sheet), graph: &graph)
     }
 }
