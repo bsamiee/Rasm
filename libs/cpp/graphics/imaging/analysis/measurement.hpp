@@ -2,6 +2,7 @@
 
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 #include "measurement.h"
 
 #ifndef __METAL_VERSION__
@@ -14,11 +15,15 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { measured_tile_side = 64U, measured_group_side = 16U, measured_part_rows = 7U, measured_batch_rows = 16U };
+CONSTANT uint32_t measured_tile_side = 64U;
+CONSTANT uint32_t measured_group_side = 16U;
+CONSTANT uint32_t measured_part_rows = 7U;
+CONSTANT uint32_t measured_batch_rows = 16U;
 
-enum : uint32_t { quantities_constant_whole MEANING("1 for all four lanes of a reading, in place of three and the weight") };
+CONSTANT uint32_t quantities_constant_whole MEANING("1 for all four lanes of a reading, in place of three and the weight") = 0U;
 
-enum : uint32_t { ranks_most_digits = 1U << 20U, palette_lanes = 6U };
+CONSTANT uint32_t ranks_most_digits = 1U << 20U;
+CONSTANT uint32_t palette_lanes = 6U;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
