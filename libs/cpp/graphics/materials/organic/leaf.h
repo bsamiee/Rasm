@@ -499,7 +499,7 @@ static inline auto veil(const float3 color, const float share) -> Pigment { retu
     const auto spotted = [&]() -> Leaf_growth {
         const auto strayed = [&](const uint axis) { return undulation(at, float3(0.35F * spots.size), branch(spots.seed, axis)) * (0.5F * raggedness * spots.size); };
         const Surface_location ragged = raggedness > 0.0F ? at.moved(float3(1.0F, 0.0F, 0.0F), strayed(1U)).moved(float3(0.0F, 1.0F, 0.0F), strayed(2U)) : at;
-        const Impression found = spots.landed(ragged, 0.0F, [](const Surface_location) { return Dual<2>(1.0F); }, 1.0F, 0.0F, metal::max(halo, 0.5F * fade));
+        const Impression found = spots.landed(ragged, 0.0F, 0.0F, metal::max(halo, 0.5F * fade));
         const Dual<2> cover = mix(found.pressed, shape_coverage(found.wall, fade), frequency_clamp(at.footprint() / spots.size)) * (1.0F - barred * veins);
         const float killed = killing * cover.value;
         const float threads = growth * cover.value;
