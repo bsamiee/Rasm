@@ -322,10 +322,7 @@ internal sealed record Workspace(
 
     private Fin<IO<Unit>> Took(FilePath file)
         => file.Extension.Exists(static extension => CodecKind.TryGet(extension.Name, out CodecKind? kind) && kind == CodecKind.Json)
-            ? from look in LookStorage.Import(file)
-              let edit = new LookEdit.Saved(look)
-              from saved in LookStorage.Edit(Document, edit, Wording.Undo(edit, Looks, LocalText.Culture))
-              select unit
+            ? LookLibrary.Import(Document, file)
             : Attached(new FileSetting(file)).ToFin(Fault.Of(SkiaReason.Unfit, file)).Map(Apply);
 
     private Option<EffectEdit> Attached(EffectReader<Option<Effect>> file)

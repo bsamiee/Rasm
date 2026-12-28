@@ -1,10 +1,12 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using Rasm.Imaging;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Tone;
-using Rasm.Imaging;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Settings;
 
 namespace Darkroom.Looks;
 
@@ -18,6 +20,14 @@ internal sealed partial class LookPlace {
     public static readonly LookPlace Studio = new(nameof(Studio));
 
     public bool Writable => this != Included;
+
+    internal static LookPlace Of(PresetLocation<SavedLook> location)
+        => location switch {
+            PresetLocation<SavedLook>.Stock => Included,
+            PresetLocation<SavedLook>.Document => Document,
+            PresetLocation<SavedLook>.User => Library,
+            PresetLocation<SavedLook>.Shared => Studio,
+        };
 }
 
 internal closed record Look(Guid Id, string Name, LookPlace Place) {
@@ -31,6 +41,25 @@ internal closed record Look(Guid Id, string Name, LookPlace Place) {
     }
 
     internal sealed record Single(Guid Id, string Name, LookPlace Place, Effect Effect) : Look(Id, Name, Place);
+
+    internal static Fin<Look> Of(Preset<SavedLook> preset)
+        => from saved in preset.Value
+           from location in preset.Location.ToFin(Fault.Of(FinishingReason.Missing, preset.Name))
+           let place = LookPlace.Of(location)
+           from look in saved switch {
+               { Single: false } => Fin.Succ<Look>(new Stack(preset.Id, (string)preset.Name, place, saved.Effects) { Basis = saved.Basis }),
+               { Effects: { Effects: [var effect], Unread.IsEmpty: true } } => new Single(preset.Id, (string)preset.Name, place, effect),
+               _ => Fault.Of(RhinoReason.Unreadable, preset.Name),
+           }
+           select look;
+
+    internal Fin<Preset<SavedLook>> Preset
+        => from name in PresetName.Validated(Name)
+           from saved in this switch {
+               Stack stack => new SavedLook(stack.Effects, Basis: stack.Basis),
+               Single single => EffectChain.Validated([single.Effect]).Map(static effects => new SavedLook(effects, Single: true)),
+           }
+           select new Preset<SavedLook>(Id, name, saved);
 
     private sealed record Grade(JsonElement Value);
 
@@ -98,6 +127,8 @@ internal closed record Look(Guid Id, string Name, LookPlace Place) {
 }
 
 internal sealed record LookBasis(Guid Look, EffectChain Effects);
+
+internal sealed record SavedLook(EffectChain Effects, bool Single = false, Option<LookBasis> Basis = default);
 
 internal closed record LookEdit(Guid Id) {
     internal sealed record Saved(Look Look) : LookEdit(Look.Id);

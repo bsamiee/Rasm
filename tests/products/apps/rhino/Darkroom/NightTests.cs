@@ -141,7 +141,7 @@ public sealed class NightTests(Fixtures fixtures) {
 
         (QueueJob job, QueuePlan plan, bool containsSphere) = await RhinoHost.RunAsync((
             from sphere in IO.lift(() => doc.Objects.AddSphere(new Sphere(Point3d.Origin, 5)))
-            from saved in LookStorage.Edit(doc, new LookEdit.Saved(look), "Save Evening")
+            from saved in LookLibrary.Edit(doc, new LookEdit.Saved(look), "Save Evening")
             from work in QueueJob.Of(doc, queue)
             from packed in work.Packed(doc, output, stem)
             from loaded in QueueJob.Read(packed.File)

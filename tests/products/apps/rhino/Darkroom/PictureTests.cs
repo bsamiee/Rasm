@@ -91,7 +91,7 @@ public sealed class PictureTests(Fixtures fixtures) {
         Workspace edited = workspace.Edited(second.Id, static film => film with { Mix = 0.25f }).ThrowIfFail();
 
         Assert.Equal(Seq(first, second with { Mix = 0.25f }), edited.Stack.Effects);
-        Expect.FailedReason(workspace.Edited(second.Id, static film => Fault.Of(FinishingReason.Included, film.Id)), FinishingReason.Included);
+        Expect.FailedReason(workspace.Edited(second.Id, static film => Fault.Of(FinishingReason.LookChannels, film.Id)), FinishingReason.LookChannels);
         Expect.FailedReason(workspace.Edited(Guid.NewGuid(), static film => film), FinishingReason.Missing);
     }
 

@@ -6,6 +6,7 @@ using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Print;
 using Rasm.Imaging.Tone;
+using Rasm.RhinoCommon.Settings;
 using Rasm.Storage.Digests;
 using Wacton.Unicolour;
 
@@ -126,9 +127,7 @@ internal static class StandardLooks {
 
     public static Seq<Look> All { get; } = [.. Stacks, .. Variations, .. Singles];
 
-    private static readonly HashMap<Guid, Look> s_byId = toHashMap(All.DistinctBy(static look => look.Id).Select(static look => (look.Id, look)));
-
-    internal static Option<Look> Find(Guid id) => s_byId.Find(id);
+    internal static Seq<Preset<SavedLook>> Presets { get; } = All.Map(static look => look.Preset.ThrowIfFail()).Strict();
 
     private static Look.Stack Stack(string id, string name, params Seq<Effect> effects)
         => new(new Guid(id), name, LookPlace.Included, EffectChain.Validated(effects).ThrowIfFail());

@@ -119,7 +119,7 @@ public sealed class MorningTests(Fixtures fixtures) {
         QueuedRender view = QueuedRender.Of(new RenderView.Active()) with { Look = Some(look.Id) };
         Workspace workspace = Studio.Room(doc) with {
             Stack = document,
-            Looks = LookLibrary.Validated([.. StandardLooks.All, look, hover], hasStudioFolder: false).ThrowIfFail(),
+            Looks = new([.. StandardLooks.All, look, hover], hasStudioFolder: false),
             Queue = new RenderQueue([view], OutputCapture.Default),
             View = new WorkspaceView { Entry = Some(view.Id), Plain = true, Preview = Some<PicturePreview>(new PicturePreview.Chain(hover.Effects)) },
         };

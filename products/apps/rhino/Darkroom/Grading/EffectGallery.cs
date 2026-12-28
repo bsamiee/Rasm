@@ -76,7 +76,7 @@ internal static class EffectGallery {
             >> Workspace.Write(workspace.Document, static view => view with { ModelReference = None });
 
     internal static IO<Unit> Updated(Workspace workspace, LookEdit edit, CultureInfo culture)
-        => LookStorage.Edit(workspace.Document, edit, Wording.Undo(edit, workspace.Looks, culture));
+        => LookLibrary.Edit(workspace.Document, edit, Wording.Undo(edit, workspace.Looks, culture));
 
     private static IO<Unit> Add(Workspace workspace, Effect effect)
         => Commits.Commit(workspace.Document, Wording.Write(LocalText.Culture, "Undo.Effect.Added", ("name", effect.Kind.Name)),

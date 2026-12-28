@@ -64,10 +64,10 @@ public sealed class OutputTests(Fixtures fixtures) {
         Look.Stack match = new(Guid.NewGuid(), "Ink", LookPlace.Document, EffectChain.Validated([film]).ThrowIfFail());
         Look.Stack own = new(Guid.NewGuid(), "Dawn", LookPlace.Document, EffectChain.Empty);
         Look.Stack active = new(Guid.NewGuid(), "Noon", LookPlace.Document, EffectCatalog.Standard.Initial);
-        LookLibrary library = LookLibrary.Validated([.. StandardLooks.All, own, active, match], hasStudioFolder: false).ThrowIfFail();
+        LookLibrary library = new([.. StandardLooks.All, own, active, match], hasStudioFolder: false);
         OutputCapture capture = OutputCapture.Default with { Naming = [NameField.Look, NameField.View] };
         QueuedRender view = QueuedRender.Of(new RenderView.Named("South")) with { Name = Some("Roof"), Look = Some(own.Id) };
-        LookLibrary deleted = library.Applied(new LookEdit.Deleted(own.Id)).ThrowIfFail();
+        LookLibrary deleted = new([.. StandardLooks.All, active, match], hasStudioFolder: false);
 
         Seq<(LookLibrary Looks, Option<Guid> Active)> choices = [(library, Some(active.Id)), (deleted, Some(active.Id)), (deleted, None)];
         Seq<FileOutput> files = await RhinoHost.RunAsync(choices.MapM(row =>

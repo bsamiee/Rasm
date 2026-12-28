@@ -27,6 +27,6 @@ internal abstract class DarkroomPlugIn : IDefined<PlugInDefinition> {
         Views = [FinishingPanel.Definition, PlugInSettings.Page],
         Commands = [FinishingPanel.Interface.Open, .. GradeCommands.All, OutputCapture.Command, .. OutputExport.Commands, .. QueueCommands.All],
         Logger = PlugInTelemetry.Logger(MetalRenderer.InstrumentationName),
-        Load = [GradeEffect.Snapshots, GradeEffect.Requested, LookStorage.Follow, FinishingPanel.Interface.Follow(QueueInspection.Observe), QueueRun.Offered],
+        Load = [GradeEffect.Snapshots, GradeEffect.Requested, LookLibrary.Follow, FinishingPanel.Interface.Follow(QueueInspection.Observe), QueueRun.Offered],
     };
 }

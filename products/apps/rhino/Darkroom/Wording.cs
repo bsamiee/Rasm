@@ -14,6 +14,7 @@ using Rasm.Editing.Quantities;
 using Rasm.Imaging;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.UI;
@@ -105,8 +106,8 @@ internal static class Wording {
                     EffectStage stage when stage == EffectStage.SceneLight => "Refusal.Stage.Light",
                     _ => "Refusal.Stage.Border",
                 })),
-            Fault<FinishingReason> { Reason: var reason } when reason == Some(FinishingReason.Duplicate) => Seq(Write(culture, "Refusal.Look.Duplicate")),
-            Fault<FinishingReason> { Reason: var reason } when reason == Some(FinishingReason.Included) => Seq(Write(culture, "Refusal.Look.Included")),
+            Fault<RhinoReason> { Reason: var reason, Subject: string } when reason == Some(RhinoReason.Taken) => Seq(Write(culture, "Refusal.Look.Duplicate")),
+            Fault<RhinoReason> { Reason: var reason } when reason == Some(RhinoReason.Unwritable) => Seq(Write(culture, "Refusal.Look.Included")),
             Fault<FinishingReason> { Reason: var reason } when reason == Some(FinishingReason.NoStudioFolder) => Seq(Write(culture, "Refusal.Look.NoStudio")),
             Fault<FinishingReason> { Reason: var reason, Subject: Guid look } when reason == Some(FinishingReason.MissingLook) =>
                 Seq(Write(culture, "Refusal.Look.Missing", ("look", look.ToString("D", culture)))),
