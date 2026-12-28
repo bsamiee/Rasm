@@ -39,24 +39,27 @@ private let blurs: [(name: String, scale: String, blur: any DrawnEffect)] = [
     ("spectralRainbow", "s12", BlurEffect.Directional(travel: 12, zoom: 0, dispersion: 1))
 ]
 
-private let flint = metal_lens_glass(curve: dielectric_n_sf11.index, index: 0, spread: 2.5)
+private let lamps = [LayerLamp.key, .fill, LayerLamp(placement: .near(.sphere(radius: 24), at: .fixed(.center), height: 160), intensity: 1), LayerLamp(placement: LayerLamp.key.placement, intensity: 0.5)]
 
-private let glasses: KeyValuePairs<[String: String], any DrawnEffect> = [
-    ["variant": "clearGlass", "frost": "0"]: GlassEffect.Clear(refraction: .dome(glass: flint), frost: 0),
-    ["variant": "clearGlass", "frost": "12"]: GlassEffect.Clear(refraction: .dome(glass: flint), frost: 12), ["variant": "liquidLens"]: GlassEffect.Lens(thickness: 28),
-    ["variant": "enclosureBevel"]: GlassEffect.Bevel(), ["variant": "reliefSurface"]: GlassEffect.Relief()
+private func clearGlass(frost: EffectLength = 0, lamps count: Int = 2) -> LayerBody {
+    .clearGlass.with { body in
+        body.surface?.backing.frost = frost
+        body.surface?.lighting = LayerLighting(lamps: Array(lamps.prefix(count)))
+    }
+}
+
+private let bodies: KeyValuePairs<[String: String], LayerBody> = [
+    ["variant": "clearGlass", "frost": "0", "lamps": "1"]: clearGlass(lamps: 1), ["variant": "clearGlass", "frost": "0", "lamps": "2"]: clearGlass(),
+    ["variant": "clearGlass", "frost": "0", "lamps": "4"]: clearGlass(lamps: 4), ["variant": "clearGlass", "frost": "12", "lamps": "2"]: clearGlass(frost: 12),
+    ["variant": "liquidLens"]: .liquidLens, ["variant": "enclosureBevel"]: .enclosureBevel, ["variant": "reliefSurface"]: .reliefSurface, ["variant": "flutedGlass"]: .flutedGlass,
+    ["variant": "organicLiquidGlass"]: .organicLiquidGlass, ["variant": "orbitingDrops"]: .orbitingDrops, ["variant": "volumetricJelly"]: .volumetricJelly,
+    ["variant": "metallicCoat"]: .metallicCoat, ["variant": "glowing"]: .glowing, ["variant": "rimLight"]: .rimLight, ["variant": "backlitIconTile"]: .backlitIconTile
 ]
 
-private let ribs: KeyValuePairs<String, (crown: Float, shoulder: Float)> = ["rounded": (0, 1), "reeded": (1, 1), "block": (0, 0.28)]
-
-private let liquids: KeyValuePairs<String, any DrawnEffect> = [
-    "organicLiquidGlass": LiquidDynamicsEffect.OrganicGlass(), "orbitingDrops": LiquidDynamicsEffect.OrbitingDrops(), "droplets": LiquidDynamicsEffect.Droplets(),
-    "volumetricJelly": LiquidDynamicsEffect.Jelly(), "waterCaustics": LiquidDynamicsEffect.Caustics()
-]
+private let liquids: KeyValuePairs<String, any DrawnEffect> = ["droplets": LiquidDynamicsEffect.Droplets(), "waterCaustics": LiquidDynamicsEffect.Caustics()]
 
 private let lights: KeyValuePairs<String, any DrawnEffect> = [
-    "bloom": LightingEffect.Bloom(), "halation": LightingEffect.Halation(), "lensFlare": LightingEffect.LensFlare(), "godRays": LightingEffect.GodRays(), "rimLight": LightingEffect.RimLight(),
-    "layerStylesSDF": LightingEffect.LayerStyles(outerGlow: .init(radius: 6, opacity: 0.65), innerGlow: .init(radius: 6, opacity: 0.25)), "backlitIconTile": LightingEffect.BacklitIconTile(),
+    "bloom": LightingEffect.Bloom(), "halation": LightingEffect.Halation(), "lensFlare": LightingEffect.LensFlare(), "godRays": LightingEffect.GodRays(),
     "ambientWash": LightingEffect.AmbientWash(), "radianceCascades": LightingEffect.RadianceCascades(), "indirectLighting": LightingEffect.IndirectLighting()
 ]
 
@@ -94,8 +97,7 @@ private func warmCube() throws(RenderingError) -> ColorCube {
 private let foils: KeyValuePairs<String, shader_foil_relief> = ["flat": .flat, "etched": .etched, "liquid": .liquid, "crackedIce": .crackedIce, "spiral": .spiral, "sunburst": .sunburst]
 
 private let finishCatalog: KeyValuePairs<[String: String], any DrawnEffect> = [
-    ["variant": "glitter"]: SurfaceFinishEffect.Glitter(), ["variant": "metallicCoat", "preset": "brushedAluminum"]: SurfaceFinishEffect.MetallicCoat(.brushedAluminum),
-    ["variant": "specularSweep"]: SurfaceFinishEffect.SpecularSweep(), ["variant": "pointGlare"]: SurfaceFinishEffect.PointGlare()
+    ["variant": "glitter"]: SurfaceFinishEffect.Glitter(), ["variant": "specularSweep"]: SurfaceFinishEffect.SpecularSweep(), ["variant": "pointGlare"]: SurfaceFinishEffect.PointGlare()
 ]
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -117,9 +119,7 @@ internal enum CoreEffectsSuite {
 
         blurs.forEach { name, scale, blur in registerEffect("BlurEffect.encode", tags: ["algorithm": name, "scale": scale]) { _ in blur } }
 
-        glasses.forEach { tags, glass in registerEffect("GlassEffect.encode", tags: tags) { _ in glass } }
-
-        ribs.forEach { name, rib in registerEffect("FlutedGlassEffect.encode", tags: ["profile": name]) { _ in FlutedGlassEffect(crown: rib.crown, shoulder: rib.shoulder) } }
+        bodies.forEach { tags, body in registerEffect("LayerBody.encode", tags: tags) { _ in body } }
 
         liquids.forEach { name, liquid in registerEffect("LiquidDynamicsEffect.encode", tags: ["variant": name]) { _ in liquid } }
 

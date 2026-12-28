@@ -251,7 +251,8 @@ extension RasterVisualization {
         return try device.texture(descriptor, label: label)
     }
 
-    static func spans<Element>(_ rows: [[Element]], limit: Int = Int(UInt32.max)) throws(RenderingError) -> [SIMD2<UInt32>] {
+    static func spans<Element>(_ rows: [[Element]]) throws(RenderingError) -> [SIMD2<UInt32>] {
+        let limit = Int(UInt32.max)
         let offsets = rows.reductions(0) { offset, row in offset + row.count }
         let count = offsets.last ?? 0
         try RenderingError.require(count <= limit, .capacity(count, limit: limit))

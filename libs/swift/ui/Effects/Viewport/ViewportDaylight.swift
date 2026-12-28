@@ -165,6 +165,7 @@ extension viewport_exposure: CameraRecord {
             exposure.up = packed_float3(vertical)
             exposure.suns = UInt32(suns.count)
         }
-        return try record.pass(into: target, reading: [total] + surface.textures, tables: [previous], arguments: [scene.argument, .array(suns.isEmpty ? [viewport_sun()] : Array(suns))])
+        return try record.pass(into: target, reading: [total] + surface.textures, tables: [previous, surface.places.depth, surface.identity],
+            arguments: [scene.argument, .array(suns.isEmpty ? [viewport_sun()] : Array(suns))])
     }
 }

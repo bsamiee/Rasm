@@ -10,25 +10,24 @@ public import ShadingLayout
 extension viewport_occlusion: CameraRecord {
     public static let function = "viewport_occluded"
 
-    public static let standard = Self(camera: .init(), occlusion: metal_occlusion_parameters(radius: 0.6, thickness: 0.15, power: 1.2, slices: 2, steps: 6, seed: 0, frame: 0))
+    public static let standard = Self(
+        camera: .init(), occlusion: metal_occlusion_parameters(radius: 0.6, thickness: 0.15, power: 1.2, slices: 2, steps: 6, seed: 0, frame: 0),
+        filter: metal_occlusion_filter(smoothing: 0.4, normal_power: 8, stride: 2))
 
     public func passes(
-        _ surface: ViewportSurfaces, camera: Camera, filter: metal_occlusion_filter = .standard, over picture: (any MTLTexture)? = nil,
-        bouncing light: (picture: any MTLTexture, bounced: any MTLTexture)? = nil, open: (any MTLTexture)? = nil, through intermediate: any MTLTexture, into target: any MTLTexture
+        _ surface: ViewportSurfaces, camera: Camera, over picture: (any MTLTexture)? = nil, bouncing light: (picture: any MTLTexture, bounced: any MTLTexture)? = nil,
+        open: (any MTLTexture)? = nil, through intermediate: any MTLTexture, into target: any MTLTexture
     ) throws(RenderingError) -> [Pass] {
         try target.requireExtent(of: [intermediate] + [picture, light?.picture, light?.bounced, open].compactMap(\.self))
         let searched = (1...UInt32(metal_occlusion_most_slices)).contains(occlusion.slices) && (1...UInt32(metal_occlusion_most_steps)).contains(occlusion.steps)
         try RenderingError.require(searched && [occlusion.radius, occlusion.thickness, occlusion.power].allSatisfy { $0.isFinite && $0 >= 0 }, .parameters)
         let record = try seen(from: camera, in: target)
-        let smoothing = viewport_occlusion_filter(camera: record.camera, filter: filter)
         return [
-            try record.pass(into: intermediate, reading: surface.textures, tables: [light?.picture, surface.places.depth, open, light?.bounced]),
-            EffectLibrary.pass("viewport_occlusion_filtered", textures: [target, intermediate, surface.places.position, picture, surface.places.depth], buffers: [.value(smoothing)])
+            try record.pass(into: intermediate, reading: surface.textures, tables: [light?.picture, surface.places.depth, open, light?.bounced, surface.identity]),
+            try record.pass("viewport_occlusion_filtered", into: target, reading: [intermediate, surface.places.position, picture, surface.places.depth])
         ]
     }
 }
-
-extension metal_occlusion_filter { public static let standard = Self(smoothing: 0.4, normal_power: 8, stride: 2) }
 
 extension viewport_shadow: CameraRecord {
     public static let function = "viewport_shadowed"
@@ -42,7 +41,7 @@ extension viewport_shadow: CameraRecord {
         try RenderingError.require(1...UInt32(viewport_shadow_most_samples) ~= samples, .capacity(Int(samples), limit: Int(viewport_shadow_most_samples)))
         try RenderingError.require(1...UInt32(metal_shadow_most_steps) ~= contact.steps, .capacity(Int(contact.steps), limit: Int(metal_shadow_most_steps)))
         try RenderingError.require(reach.isFinite && reach >= 0 && strength.isFinite, .parameters)
-        return try seen(from: camera, in: target).with { $0.sun = direction }.pass(into: target, reading: [surface.places.position, picture, surface.worldNormal, surface.places.depth])
+        return try seen(from: camera, in: target).with { $0.sun = direction }.pass(into: target, reading: [surface.places.position, picture, surface.worldNormal, surface.places.depth, surface.identity])
     }
 }
 
@@ -63,7 +62,7 @@ extension viewport_reflection: CameraRecord {
             mirror.tolerance = plane == nil ? .infinity : mirror.tolerance
             mirror.alignment = plane == nil ? 0 : mirror.alignment
         }
-        return try record.pass(into: target, reading: surface.textures + [depth], tables: [color, surface.places.depth])
+        return try record.pass(into: target, reading: surface.textures + [depth], tables: [color, surface.places.depth, surface.identity])
     }
 }
 
@@ -131,10 +130,13 @@ extension TemporalUpscaler {
 extension Camera {
     private enum DepthPyramid {}
 
-    public func depthPyramid(of positions: any MTLTexture, session: ComputeEffectSession, in graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
-        let pyramid = try session.pyramid(of: DepthPyramid.self, width: positions.width, height: positions.height, pixelFormat: .r32Float, in: graph)
-        let reducing = (name: "viewport_depth_pyramid", library: Pass.Library.bundle(EffectLibrary.bundle), settings: Pass.Argument?.some(.value(try view(of: positions))))
-        try graph.encode(try ImagePyramid.passes(of: positions, into: pyramid.levels, reduction: .minimum, by: reducing), label: "Viewport.DepthPyramid")
+    public func depthPyramid(of surface: ViewportSurfaces, session: ComputeEffectSession, in graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
+        let (width, height) = (surface.worldPosition.width, surface.worldPosition.height)
+        let distances = try graph.effectTexture(like: surface.worldPosition, format: .r32Float, label: "Viewport.Distances")
+        let pyramid = try session.pyramid(of: DepthPyramid.self, width: width, height: height, pixelFormat: .r32Float, in: graph)
+        let measured = EffectLibrary.pass(
+            "viewport_distances", textures: [distances, surface.places.position, surface.places.depth], buffers: [.value(try view(width: width, height: height))])
+        try graph.encode([measured] + ImagePyramid.passes(of: distances, into: pyramid.levels, reduction: .minimum), label: "Viewport.DepthPyramid")
         return pyramid.texture
     }
 }

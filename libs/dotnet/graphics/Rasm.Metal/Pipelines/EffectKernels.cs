@@ -90,7 +90,7 @@ internal static class EffectKernels {
                 angle = (float)lines.Angle.Radians, origin = lines.Origin, spacing = lines.Spacing, shift = lines.Shift, pen = lines.Pen, wander = lines.Wander, wave = lines.Wave,
                 marks = new Stroke_marks {
                     length = lines.Length, width = lines.Width, onset = lines.Onset, full = lines.Full, breaking = lines.Breaking, jitter = lines.Jitter, shortening = lines.Shortening,
-                    thinning = lines.Thinning, taper = lines.Taper,
+                    thinning = lines.Thinning, unevenness = lines.Unevenness, leaning = (float)lines.Leaning.Radians, pressure = lines.Pressure, taper = lines.Taper,
                 },
                 dashes = (uint)lines.Dashes.Count,
             },
@@ -133,7 +133,7 @@ internal static class EffectKernels {
 
     private static Work.Kernel Occluded(Shading.Occlusion pass, PixelExtent extent) {
         AmbientOcclusion settings = pass.Settings;
-        PixelPass measured = new PixelPass.Kernel(new PixelKernel<viewport_occlusion>(new viewport_occlusion {
+        viewport_occlusion record = new() {
             camera = pass.Camera.Metric(),
             occlusion = new metal_occlusion_parameters {
                 radius = (float)settings.Radius.Meters,
@@ -144,16 +144,16 @@ internal static class EffectKernels {
                 seed = unchecked((uint)settings.Seed),
                 frame = pass.Period,
             },
-        }) { Entry = "viewport_occluded", Taps = 2L * settings.Steps * settings.Slices }, [pass.PositionMap, .. pass.NormalMap.ToSeq()], extent);
-
-        return new Work.Kernel(Parameters.Of(new viewport_occlusion_filter {
-            camera = pass.Camera.Metric(),
             filter = new metal_occlusion_filter {
                 smoothing = (float)settings.Smoothing.Meters,
                 normal_power = settings.NormalPower,
                 stride = (uint)settings.FilterStride,
             },
-        }).Called("viewport_occlusion_filtered", 13L), [measured, pass.PositionMap, pass.Input]);
+        };
+        PixelPass measured = new PixelPass.Kernel(
+            new PixelKernel<viewport_occlusion>(record) { Entry = "viewport_occluded", Taps = 2L * settings.Steps * settings.Slices }, [pass.PositionMap, .. pass.NormalMap.ToSeq()], extent);
+
+        return new Work.Kernel(Parameters.Of(record).Called("viewport_occlusion_filtered", 13L), [measured, pass.PositionMap, pass.Input]);
     }
 
     // --- [FINISHING]

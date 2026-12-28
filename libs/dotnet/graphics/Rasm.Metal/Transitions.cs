@@ -43,7 +43,7 @@ public static class Transitions {
                 return from lanes in PixelExtent.Validated((int)effect_transition_limit.lanes, 1)
                        from block in PixelExtent.Validated(lanes.Width / (int)BitOperations.RoundUpToPowerOf2((uint)long.Min(taps, lanes.Width)), 1)
                        from delays in scene.timing.stagger > 0f && progress is > 0f and < 1f
-                           ? PixelExtent.Validated(Count(prisms.count[0]), Count(prisms.count[1])).Map(size => Some<PixelPass>(new PixelPass.Kernel(
+                           ? PixelExtent.Validated(Count(prisms.count[0]), Count(prisms.count[1] > 0f ? prisms.count[1] : MathF.Round(prisms.count[0] * extent.Height / extent.Width, MidpointRounding.AwayFromZero))).Map(size => Some<PixelPass>(new PixelPass.Kernel(
                                new PixelKernel<effect_transition_scene>(scene) { Entry = "effect_prism_delays", Companion = Bytes(prisms) }, pictures, size)))
                            : Option<PixelPass>.None
                        select (PixelPass)new PixelPass.Kernel(

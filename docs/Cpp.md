@@ -15,8 +15,8 @@ Files of the C++ workspace, each the one place to edit what it owns:
 |  [05]   | `.config/cmake/toolchains/<family>.cmake`          | Compiler, standard library, and linker of one family                             |
 |  [06]   | `.config/cmake/triplets/<triplet>.cmake`           | Architecture, linkage, build type, ABI hash inputs, sanitizer of ports           |
 |  [07]   | `.config/cmake/ports/<port>/`                      | Port the registry lacks or needs patched: `version`, `SHA512`, patches           |
-|  [08]   | `.config/cmake/package.cmake`                      | Published files, exports, frameworks, warnings, dSYMs, installation, SBOM, CPack |
-|  [09]   | `.config/cmake/exports.cmake`                      | Export list of a Windows library, read from its objects                          |
+|  [08]   | `.config/cmake/package.cmake`                      | Published files, components, exports, warnings, dSYMs, installation, SBOM, CPack |
+|  [09]   | `.config/cmake/exports.cmake`                      | Export list of a Windows library, read from its objects and components           |
 |  [10]   | `.config/cmake/metallib.cmake`                     | Shader library of a target and its listing                                       |
 |  [11]   | `.config/cmake/digest.cmake`                       | Interface digest of a header set                                                 |
 |  [12]   | `.config/cmake/Find<package>.cmake`                | Imported targets of `rhino_sdk_cpp` and `compiler-rt` and their components       |
@@ -123,12 +123,14 @@ Family toolchains:
 - On Linux, the config beside `clang++` selects libc++, compiler-rt, libunwind and LLD for clang, clang-tidy and clangd
 - Set `CMAKE_LINKER_TYPE` to choose another installed linker
 - Linux targets build with PIC and `-glldb`
+- Linux libraries need glibc 2.34 and load libc, libm, libdl and libpthread alone, read from a release `rasm-meshes`
 - Lint and fix presets pass `-p .` to clang-tidy, which reads each file's compiler and libc++ headers from the compilation database
 - `llvm` on Windows compiles against Microsoft's STL, and its ports build Debug and Release
 - `xcode.cmake` includes `llvm.cmake` and links the macOS libc++ in place of a hidden copy, as Rhino passes C++ types across its SDK
 - `xcode.cmake` reads the SDK’s libc++ `__config_site` with `-imacros` for the system library’s ABI and availability annotations
 - `CMAKE_LINK_WARNING_AS_ERROR` makes driver and linker warnings fatal, and CMake passes `-fatal_warnings` to LLD and Apple `ld` on macOS
 - `TOOLCHAIN_LTO` enables Release ThinLTO outside sanitizer builds. `TOOLCHAIN_LTO_CACHE_DIR` supplies the linker cache path
+- Static libraries of a package compile without ThinLTO, as other toolchains cannot link its bitcode
 - `package.cmake` prunes ThinLTO caches past 1 day during links
 - It also prunes them past `TOOLCHAIN_LTO_CACHE_PERCENT` on macOS and `TOOLCHAIN_LTO_CACHE_BYTES` elsewhere
 - `unreal.cmake` takes the SDK and compiler settings from the engine at `UNREAL_ENGINE_ROOT`, including `-fvisibility-ms-compat` and `-fno-rtti`
@@ -141,7 +143,7 @@ Family toolchains:
 `vcpkg.json` is the one port catalog:
 - Each feature names a capability. Keep ports required together in one feature, including the benchmark harness and its dependencies
 - `default-features` names every feature the tree builds with, for every preset, and `platform` of a dependency limits it to a system
-- Preset `unreal` takes no default feature and selects `boost-scope`, `eigen3`, `embree` and `unordered-dense` for the portable libraries without their suites
+- Preset `unreal` takes no default feature and names the ports of the packages every system builds, without those of their suites
 - Features outside `default-features` install nowhere
 - `configuration` names the overlay roots, and root `CMakeLists.txt` makes every file under them a configure input
 - Overlay port `oidn` builds Open Image Denoise's Metal device alone, dynamic and unversioned as `liboidn-metal`
@@ -152,40 +154,43 @@ Family toolchains:
 Manifests state what is true of one package: its project, targets, links and the conditions of a target. `package.cmake` adds what packages share.
 
 ```cmake
-project(<prefix>-<package> VERSION 0.1.0 DESCRIPTION "<description>" LANGUAGES C)
-
-# --- [DEPENDENCIES] ---------------------------------------------------------------------
-
-set(package_dependencies <prefix>-<dependency>)
+project(<prefix>-<package> VERSION 0.1.0 DESCRIPTION "<description>")
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_library(${PROJECT_NAME} INTERFACE)
+file(GLOB_RECURSE units CONFIGURE_DEPENDS "*.cpp")
+add_library(${PROJECT_NAME} STATIC ${units})
 target_interface(${PROJECT_NAME})
-target_link_libraries(${PROJECT_NAME} INTERFACE ${package_dependencies})
+target_link_libraries(${PROJECT_NAME} PUBLIC <prefix>-<dependency>)
 ```
 
 Functions a manifest calls:
 
-| [INDEX] | [CALL]                                  | [EFFECT]                                                                       |
-| :-----: | :-------------------------------------- | :----------------------------------------------------------------------------- |
-|  [01]   | `target_interface(<target>)`            | Publishes headers, kernels and Clang module of the folder, with the C standard |
-|  [02]   | `target_exports(<target> <prefix>…)`    | Limits a shared library to C functions opening with a prefix, on every system  |
-|  [03]   | `target_frameworks(<target> <scope> …)` | Links Apple frameworks by path in the tree and by name once installed          |
-|  [04]   | `target_metallib(<target> …)`           | Compiles the shader library of a target, after `include(metallib)`             |
+| [INDEX] | [CALL]                                  | [EFFECT]                                                                      |
+| :-----: | :-------------------------------------- | :---------------------------------------------------------------------------- |
+|  [01]   | `target_interface(<target>)`            | Publishes headers, kernels and Clang module of the folder                     |
+|  [02]   | `target_exports(<target> <prefix>…)`    | Limits a shared library to C functions opening with a prefix, on every system |
+|  [03]   | `target_components(<target> <target>…)` | Composes a shared library of other targets and publishes their C headers      |
+|  [04]   | `target_frameworks(<target> <scope> …)` | Links Apple frameworks by path in the tree and by name once installed         |
+|  [05]   | `target_metallib(<target> …)`           | Compiles the shader library of a target, after `include(metallib)`            |
+
+- Leave `LANGUAGES` out of `project()`, as the root enables the languages of each system and Linux has no `OBJCXX`
+- Calls go in any order, as `package_member` settles what a package publishes after the last line of its manifest
+- Read `SOURCE_SET_kernels` after `target_interface`, which fills it
+- `project()` brings the `CMAKE_INSTALL_*` folders of `GNUInstallDirs`
 
 ### [03.1]-[PUBLISHED_FILES]
 
-`target_interface` reads the package's folder, so a new `.h` or `.metal` needs no manifest edit:
+`target_interface` reads the package's folder, so a new header or `.metal` needs no manifest edit:
 - Every `.h` enters `HEADERS`, every `.metal` enters `kernels`, and `module.modulemap` with its API notes enters `clang_module`
-- Shaders an earlier `target_metallib(… EMBEDDED_IN <source>)` of the folder compiles stay out of `kernels`, as no consumer compiles them
+- Interface libraries publish every `.hpp` in `HEADERS` too, as only their readers can include one
+- In other targets, each `.hpp` belongs to the target whose files include it. Those a kernel or published `.h` includes install with the kernels
+- State a `.hpp` for C++ readers of a target with units through `target_sources(<target> PUBLIC FILE_SET HEADERS … FILES <header>.hpp)`
+- Shaders of `target_metallib(… EMBEDDED_IN <source>)` stay out of `kernels`, as no consumer compiles them
+- Published `.h` files require C23 of their readers, and published `.hpp` files C++26. Presets set both for the package's own units
 - Static libraries publishing a `.h` compile with default visibility, so a shared library linking them can export their C functions
-- Presets set the C++ standard. State `cxx_std_26` as `PUBLIC` or `INTERFACE` where a package publishes C++ headers, never as `PRIVATE`
-- Every `.hpp` a kernel or published header includes enters `kernel_headers`, and installs with the kernels consumers compile
-- Shared libraries keep every other `.hpp` of the folder in `private_headers`
 - Shader-only headers hold their body behind `#ifdef __METAL_VERSION__`, which leaves C and Swift nothing to read
 - Folders with a `CMakeLists.txt` hold no other one below them, as the outer package would publish the inner one's files
-- Packages no C importer reads hold no module map, and packages C++ alone reads list their `.hpp` files in `HEADERS`
 
 Module maps cover their folder and name what a C importer cannot read:
 
@@ -194,14 +199,13 @@ module <Library>Layout {
     use <Dependency>Layout
     umbrella "."
     exclude header "<header>.hpp"
-    exclude header "interface_digest.h"
     export *
 }
 ```
 
-- Exclude each `.hpp`, the generated `interface_digest.h` of a shared library, and a `.h` another target of the folder publishes
+- Packages no C importer reads hold no module map
+- Exclude each `.hpp`, as Clang collects it below an umbrella, and a `.h` another target of the folder publishes. Rows can precede their file
 - `target_interface` reads the `exclude header` rows, and an excluded `.h` leaves `HEADERS` too. Publish it through its own target
-- Name the C headers with `header` in place of the umbrella where most headers of a package are C++
 - `use` names the modules a header includes, which the interface digest plug-in of SwiftPM reads
 
 ### [03.2]-[SYSTEMS]
@@ -216,11 +220,22 @@ Conditions sit on the package in the root list or on one target in its manifest:
 
 ### [03.3]-[DEPENDENCIES]
 
-Packages state what their readers find again:
-- `package_dependencies` names the packages an installed CMake config finds again through `find_dependency`
-- Shared libraries leave it out, as their package info lists what they link
+Links of a target state what it needs, once:
+- Installed CMake configs find the package of each target they link. Private links of a static library count, as its reader links them too
+- `package_dependencies` names packages from outside this tree that a static or interface library links
+- Package info of a shared library names its public links. Static libraries it links privately are part of it
 - `find_package` takes `CONFIG REQUIRED GLOBAL`, and later packages and suites read its imported targets
 - Frameworks link through `target_frameworks`, since `CMAKE_LINK_LIBRARIES_ONLY_TARGETS` refuses a name alone
+
+### [03.4]-[SHARED_LIBRARIES]
+
+Shared libraries serve runtimes outside C++ and Swift, which load one file:
+- `target_exports` gives macOS a symbol pattern, Linux a version script and Windows a list `llvm-nm` reads from the objects
+- Undefined symbols fail the link on every system. Sanitizer presets skip that check on Linux, where the program supplies their runtime
+- `target_components` loads static libraries whole, as nothing in the library calls the functions it exports for them
+- Components bring the packages they link publicly, and a consumer of the library needs none of them installed
+- Compose a library of one `OBJECT` target where its suites link the same units
+- Shared libraries of one project publish the same headers, as they share one `interface_digest.h`
 
 ## [04]-[SETTINGS]
 
@@ -253,7 +268,7 @@ Settings in force beyond tool defaults:
 |  [21]   | `errors` (author, unusedCli)                   | `CMakePresets.json` `tree`   | Author findings and unread variables fail a configure  |
 |  [22]   | `CMD_UNINITIALIZED` as `SEND_ERROR`            | `package.cmake`              | Unset-variable reads fail the deferred member pass     |
 |  [23]   | `install(PACKAGE_INFO)`, `install(SBOM)`       | `package.cmake`              | CPS per shared library, one SBOM per package           |
-|  [24]   | Export prefix of `target_exports`              | `package.cmake`              | Filters shared library exports by prefix               |
+|  [24]   | `-fmax-type-align=8`                           | `package.cmake`              | Vector loads from unaligned arrays on x86-64           |
 |  [25]   | `--experimental-custom-checks`, `CustomChecks` | Preset `tidy`, `.clang-tidy` | Queries run as `custom-*` checks                       |
 |  [26]   | `--allow-enabling-analyzer-alpha-checkers`     | Preset `tidy`, `.clang-tidy` | Block reading a freed stack frame, named by glob       |
 
@@ -281,7 +296,8 @@ Toolchain flags:
 
 Member options from `package.cmake`:
 - LLVM clang takes `-Wno-lifetime-safety-lifetimebound-violation`, since it reports borrows through `std::expected` and range adaptors falsely
-- Lint trees verify public and private file sets with `VERIFY_<SCOPE>_HEADER_SETS`. An explicit source `LANGUAGE` wins. Otherwise `.h` takes C and `.hpp` takes C++ unless the target uses Objective-C++ alone for its C++ sources
+- Lint trees verify public and private file sets with `VERIFY_<SCOPE>_HEADER_SETS`
+- An explicit source `LANGUAGE` wins there. Otherwise `.h` takes C, and `.hpp` takes Objective-C++ in a target with `.mm` units and C++ in others
 - Header units skip the `clang_module` set, which holds the module map and API notes
 - `-Wno-empty-translation-unit` accepts shader-only headers, which leave a C unit empty
 - Reuse precompiled headers between targets with the same language and compile options. Give declarations consumed without the SDK their own interface target when that lets C++ consumers use them independently
@@ -456,19 +472,19 @@ Metal suites build and run on Apple silicon, one case on the GPU at a time:
 
 ## [07]-[PUBLISHING]
 
-In a versioned project, `package.cmake` packages each interface, static or shared library exposing the default `HEADERS` set.
+In a versioned project, `package.cmake` packages each interface, static or shared library publishing a header.
 
 - Each packaged target installs every set in `INTERFACE_HEADER_SETS` and `INTERFACE_SOURCE_SETS`, and the `.metallib` `target_metallib` builds for it
-- Members install other runtime files themselves
+- Manifests install other runtime files themselves
 - Each shared library installs CPS through `install(PACKAGE_INFO)` as `<target>::<target>`
 - Other targets of a project share one CMake config under `<project>::`, so one project can hold both kinds on the systems that build them
-- `install(PACKAGE_INFO)` accepts no generator expression in the compile options of a shared library
-- CMake config packages find `package_dependencies` again and use `SameMinorVersion`. Header-only packages are architecture-independent
-- `target_exports` filters exports by prefix: a symbol pattern on macOS, a version script on Linux, and a list `llvm-nm` reads on Windows
+- Both answer a request for any earlier patch of their minor version, and header-only packages one from any architecture
+- `install(PACKAGE_INFO)` refuses generator expressions, so Swift consumers of an installed shared library name the folder of its module map
 - Package suites compare Mach-O exports with the functions declared in installed C headers
-- Shared libraries generate `interface_digest.h`, declaring `<library>_interface_digest`, and a `.digest` sidecar. Keep the generated header outside the imported surface and the inputs to its own digest
-- The interface digest starts from `.h` files in all interface header sets and follows local includes. It takes the first 64 bits of SHA-256 over a sorted list of relative paths and normalized content hashes
-- Shared libraries take Mach-O versions from `PROJECT_VERSION` and publish their C standard
+- Projects with a shared library generate `interface_digest.h`, declaring `<library>_interface_digest`, and a `.digest` file beside each library
+- The interface digest starts from the `.h` files a library publishes, components included, and follows local includes
+- It takes the first 64 bits of SHA-256 over a sorted list of relative paths and normalized content hashes
+- Shared libraries take Mach-O versions from `PROJECT_VERSION`
 - Every packaged member installs an SBOM through `install(SBOM)` and a stripped `TXZ` through CPack
 - Version actions write `project(VERSION)` as major.minor.patch alone, and a packed member with a version is a release project
 - `package.cmake` gives each project a folder of its own under the output directories a preset states, dSYMs and digests included
@@ -501,7 +517,8 @@ Add a package:
 Add a dependency:
 1. Add a feature row to `vcpkg.json`, with an overlay port under `.config/cmake/ports/<port>/` for an artifact or fix the registry lacks
 2. Name the feature in `default-features`, with a `platform` on the dependency where the port or its members build on one system
-3. Find the package `CONFIG REQUIRED GLOBAL`, and list it in `package_dependencies` when public links need it
+3. Find the package `CONFIG REQUIRED GLOBAL`, and list it in `package_dependencies` when a static or interface library links it
+4. Add the feature to preset `unreal` when a package every system builds needs it
 
 Change a setting:
 1. Edit the one file that owns the setting, and no second file
@@ -539,8 +556,9 @@ Cases that cost sessions time:
 - Configuration on one machine alone -> read `CMakeUserPresets.json`, which Git ignores and the plugin graphs
 - Configure outside the flake shell -> run inside it, where `CMAKE_SYSTEM_ENVIRONMENT_ID` and every tool path come from
 - Preset `errors.uninitialized` added -> keep unset-variable checks in `package.cmake`, since ports and generated package configs fail it
-- Header parsed in the wrong language -> keep C++ in `.hpp` and set the source `LANGUAGE` for an Objective-C `.h` or a mixed target’s Objective-C++ `.hpp`
+- Header parsed in the wrong language -> set the source `LANGUAGE` of an Objective-C `.h`, or of an Objective-C++ `.hpp` whose target has no `.mm`
 - Clang module failing on C++ -> add the `.hpp` to the `exclude header` rows of its `module.modulemap`
+- Function of a static library missing from a shared one -> name its target in `target_components`, as a link alone loads what the library calls
 - Toolchain flags applied twice -> keep `include_guard(GLOBAL)`, since vcpkg includes a chainloaded file twice in one scope
 - Scratch variables leaking into ports -> wrap toolchain work in `block(SCOPE_FOR VARIABLES PROPAGATE <result>)` after `cmake_policy(VERSION)`
 - Every port rebuilding after an unrelated config edit -> hash only the files a triplet reads, never a whole shared config

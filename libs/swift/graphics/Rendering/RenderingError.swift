@@ -23,6 +23,7 @@ public import Tagged
     case renderStalled(NSError)
     case suspended(for: Duration)
     case unmet(Requirement)
+    case refused(Refusal)
     case captureFailed(NSError)
     case colorSpaceUnavailable(PixelColorSpace)
     case unreadableImage(URL?)
@@ -69,6 +70,32 @@ public import Tagged
         case texture(width: Int, height: Int)
         case textureCache(CVReturn)
         case bitmapContext(width: Int, height: Int)
+    }
+
+    public struct Refusal: CustomStringConvertible, Equatable, Sendable {
+        @CaseDescription public enum Reason: Equatable, Sendable {
+            case malformed
+            case absent
+            case unknown
+            case unfit
+            case outside(ClosedRange<Double>)
+            case repeated
+            case circular
+            case approved
+            case invalid
+            case unsupported
+            case missing
+        }
+
+        public let reason: Reason
+        public let place: String?
+        public let description: String
+
+        public init(_ reason: Reason, at place: String? = nil, stating description: String) {
+            self.reason = reason
+            self.place = place
+            self.description = description
+        }
     }
 
     @CaseDescription public enum Requirement: Equatable, Sendable {
@@ -119,7 +146,7 @@ extension RenderingError {
 
     public var refusesResubmission: Bool {
         switch (self, gpuFault) {
-        case (.renderStalled, _), (_, .internal?), (_, .timedOut?), (_, .invalidAccess?), (_, .refused?): true
+        case (.renderStalled, _), (.refused, _), (_, .internal?), (_, .timedOut?), (_, .invalidAccess?), (_, .refused?): true
         case (_, .displaced?), (_, .outOfMemory?), (_, nil): false
         }
     }

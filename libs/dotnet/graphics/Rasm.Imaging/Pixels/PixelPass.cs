@@ -82,6 +82,21 @@ public closed class PixelPass {
         public BlendingSpace Space { get; } = space;
         public Option<PixelPass> Transmission { get; init; }
         public uint Seed { get; init; }
+        public Option<PixelPass> Matte { get; } = Masked.Of(backdrop, masks);
+    }
+
+    public sealed class Masked : InputPass {
+        private const int Most = 4;
+
+        public Seq<Mask> Masks { get; }
+        public Option<PixelPass> Before { get; private init; }
+
+        private Masked(PixelPass input, Seq<Mask> masks) : base(input) => Masks = masks;
+
+        public static Option<PixelPass> Of(PixelPass canvas, Seq<Mask> masks) {
+            PixelPass input = masks.Traverse(static mask => mask.Matte).As().Bind(static mattes => mattes.Head).IfNone(canvas);
+            return toSeq(masks.Chunk(Most)).Fold(Option<PixelPass>.None, (before, held) => new Masked(input, toSeq(held)) { Before = before });
+        }
     }
 
     public sealed class Measured(PixelPass input, Measurement measurement) : InputPass(input) {
@@ -158,7 +173,7 @@ public closed class PixelPass {
             Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap or (Effects.Printing and not Effects.Printing.Sheet)
                 or ProceduralField.Normals or ProceduralField.Surface or ProceduralField.NoiseMask
                 or ProceduralField.FilmTable or Effects.Finishing.EncodeGain or Effects.Reprojection.Flow or Effects.Reprojection.Velocity ? s_values : s_colors,
-            Placed => s_values,
+            Placed or Masked => s_values,
             Filtered { Filter: ImageFilter.Film film } => new PixelContent.Colors(AlphaConvention.Associated, Some(film.Output)),
             InputPass pass when pass is Filtered or Warped or Convolved or Upscaled => pass.Input.Content.WithAlpha(AlphaConvention.Associated),
             InputPass pass => pass.Input.Content,

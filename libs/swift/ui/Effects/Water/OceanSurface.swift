@@ -26,13 +26,11 @@ internal import Synchronization
     private final class Field: Sendable {
         let spectrum: PreparedTextures
         let waves: any MTLTexture
-        let foam: TextureExchange?
-        let drawn = Mutex<Double?>(nil)
+        let raised = Mutex<Double?>(nil)
 
-        init(spectrum: any MTLTexture, waves: any MTLTexture, foam: TextureExchange?) {
+        init(spectrum: any MTLTexture, waves: any MTLTexture) {
             self.spectrum = PreparedTextures([spectrum])
             self.waves = waves
-            self.foam = foam
         }
     }
 
@@ -56,6 +54,7 @@ internal import Synchronization
     public var refractiveIndex: Float = 1.333
     public var waterAbsorption: SIMD3<Float> = .zero
     public var horizonSoftness: Angle = .radians(0.025)
+    public var clock: SimulationClock = .init()
 
     private var isValid: Bool {
         let reals = [sea.wind.x, sea.wind.y, sea.fetch, sea.depth, sea.peakEnhancement, sea.directionalSpread, sea.sizes.z, sea.minimumWindSpeed, choppiness, foamHalfLife, foamDrift.x, foamDrift.y]
@@ -69,12 +68,10 @@ internal import Synchronization
         let side = sea.resolution
         let bands = shader_ocean_surface.bandCount
         let maps = shader_ocean_surface.mapCount
-        let field = try session.resources(of: Self.self, for: (sea, foamHalfLife > 0), in: graph) { allocator throws(RenderingError) in
-            func layered(_ slices: Int, _ label: String, _ format: MTLPixelFormat = .rgba16Float) throws(RenderingError) -> any MTLTexture {
-                try allocator.texture(width: side, height: side, pixelFormat: format, label: label, slices: slices)
-            }
-            let foam: TextureExchange? = try foamHalfLife > 0 ? TextureExchange(layered(bands, "Ocean foam 0", .r16Float), layered(bands, "Ocean foam 1", .r16Float)) : nil
-            return try Field(spectrum: layered(bands, "Ocean spectrum", .rgba32Float), waves: layered(maps, "Ocean wave maps"), foam: foam)
+        let field = try session.resources(of: Self.self, for: sea, in: graph) { allocator throws(RenderingError) in
+            try Field(
+                spectrum: allocator.texture(width: side, height: side, pixelFormat: .rgba32Float, label: "Ocean spectrum", slices: bands),
+                waves: allocator.texture(width: side, height: side, pixelFormat: .rgba16Float, label: "Ocean wave maps", slices: maps))
         }
         let parameters = ocean_sea(
             sizes: .init(x: sea.sizes.x, y: sea.sizes.y, z: sea.sizes.z), wind: sea.wind, fetch: sea.fetch, depth: sea.depth, minimum_wind_speed: sea.minimumWindSpeed,
@@ -84,37 +81,52 @@ internal import Synchronization
         return field
     }
 
-    private func evolved(at time: Double, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) -> (field: Field, foam: (any MTLTexture)?) {
+    private func raise(_ field: Field, at time: Double, into graph: inout PassGraph) throws(RenderingError) {
         let seconds = Float(time)
-        try RenderingError.require(isValid && seconds.isFinite && breakingCompression.lowerBound < breakingCompression.upperBound, .parameters)
-        let field = try field(session: session, into: &graph)
-        let sizes = packed_float3(x: sea.sizes.x, y: sea.sizes.y, z: sea.sizes.z)
         let butterflies = sea.resolution / ocean_motion.radix
         let group = MTLSize(width: butterflies, height: min(sea.resolution, max(1, 32 / butterflies)), depth: 1)
         let lines = Pass.Grid.threads(MTLSize(width: butterflies, height: sea.resolution, depth: field.waves.arrayLength), threadsPerThreadgroup: group)
-        let motion = ocean_motion(sizes: sizes, time: SIMD2(seconds, Float(time - Double(seconds))), choppiness: choppiness)
+        let motion = ocean_motion(
+            sizes: .init(x: sea.sizes.x, y: sea.sizes.y, z: sea.sizes.z), time: SIMD2(seconds, Float(time - Double(seconds))), choppiness: choppiness)
         func transform(_ kernel: String, _ textures: [any MTLTexture], _ buffers: [Pass.Argument] = []) -> Pass {
             let scratch = 2 * sea.resolution * group.height * MemoryLayout<SIMD4<Float>>.stride
             let bindings = Pass.bindings(textures, buffers: buffers).merging([.threadgroupMemory(0): .threadgroupMemory(scratch)]) { _, length in length }
             return Pass(kernel, bindings: bindings, library: .bundle(EffectLibrary.bundle), constants: [Int(ocean_constant_side.rawValue): .uint32(UInt32(sea.resolution))], grid: lines)
         }
-        let transforms = [transform("ocean_rows", [field.waves] + field.spectrum.textures, [.value(motion)]), transform("ocean_columns", [field.waves])]
-        let last = field.drawn.withLock { drawn in drawn }.flatMap { drawn in drawn <= time ? drawn : nil }
-        try graph.prepare(
-            field.waves, onSubmission: { field.drawn.withLock { drawn in drawn = time } },
-            { graph throws(RenderingError) in
-                let foam = field.foam.map { pair in graph.exchange(pair) }.map { held, next in
-                    let elapsed = last.map { drawn in time - drawn } ?? 0
-                    let retention = Float(exp2(-elapsed / Double(foamHalfLife)))
-                    let record = ocean_crests(
-                        sizes: sizes, displacement: SIMD2<Float>(SIMD2<Double>(foamDrift) * elapsed), breaking: SIMD2(breakingCompression.lowerBound, breakingCompression.upperBound),
-                        retention: retention)
-                    let grid = Pass.Grid.threads(MTLSize(width: next.width, height: next.height, depth: next.arrayLength))
-                    return EffectLibrary.pass("ocean_foam", textures: [next, field.waves, last == nil ? nil : held], buffers: [.value(record)], grid: grid)
-                }
-                try EffectLibrary.encode(transforms + [foam].compactMap(\.self), into: &graph, label: "Effects.Ocean.waves")
-            })
-        return (field, field.foam.map { pair in graph.exchange(pair, steps: 0).held })
+        switch graph.isPrepared(field.waves) && field.raised.withLock({ raised in raised }) == time {
+        case true: ()
+        case false:
+            let transforms = [transform("ocean_rows", [field.waves] + field.spectrum.textures, [.value(motion)]), transform("ocean_columns", [field.waves])]
+            try EffectLibrary.encode(transforms, into: &graph, label: "Effects.Ocean.waves")
+            field.raised.withLock { raised in raised = time }
+            graph.onSubmission(of: field.waves) { withExtendedLifetime(field) {} }
+        }
+    }
+
+    private func evolved(at time: Double, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) -> (field: Field, foam: (any MTLTexture)?) {
+        try RenderingError.require(isValid && Float(time).isFinite && breakingCompression.lowerBound < breakingCompression.upperBound, .parameters)
+        let field = try field(session: session, into: &graph)
+        let foam: (state: [any MTLTexture], last: SimulationStep, share: Double)? =
+            try foamHalfLife > 0
+            ? session.evolve(
+                SeaState.self, for: sea, clock: clock, to: time, into: &graph,
+                make: { allocator throws(RenderingError) in
+                    try (0..<2).map { _ throws(RenderingError) in
+                        try allocator.texture(width: sea.resolution, height: sea.resolution, pixelFormat: .r16Float, label: "Ocean foam", slices: shader_ocean_surface.bandCount)
+                    }
+                },
+                step: { foam, step, graph throws(RenderingError) in
+                    try raise(field, at: step.time, into: &graph)
+                    let (before, after) = step.states(in: foam)
+                    let crests = ocean_crests(
+                        sizes: .init(x: sea.sizes.x, y: sea.sizes.y, z: sea.sizes.z), displacement: SIMD2<Float>(SIMD2<Double>(foamDrift) * step.seconds),
+                        breaking: SIMD2(breakingCompression.lowerBound, breakingCompression.upperBound), retention: Float(exp2(-step.seconds / Double(foamHalfLife))))
+                    let grid = Pass.Grid.threads(MTLSize(width: after.width, height: after.height, depth: after.arrayLength))
+                    let spread = EffectLibrary.pass("ocean_foam", textures: [after, field.waves, step.index == 0 ? nil : before], buffers: [.value(crests)], grid: grid)
+                    try EffectLibrary.encode([spread], into: &graph, label: "Effects.Ocean.foam")
+                }) : nil
+        try raise(field, at: time, into: &graph)
+        return (field, foam.map { foam in foam.share > 0 ? foam.last.states(in: foam.state).after : foam.last.states(in: foam.state).before })
     }
 
     @discardableResult public func waves(at time: Double, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) -> (maps: any MTLTexture, foam: (any MTLTexture)?) {

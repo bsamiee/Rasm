@@ -187,8 +187,6 @@ public enum ImageOptics: Sendable {
     }
 }
 
-// --- [LEAKS]
-
 // --- [POINT_SPREADS] -------------------------------------------------------------------
 
 extension Eye_spread: ImageKernel {

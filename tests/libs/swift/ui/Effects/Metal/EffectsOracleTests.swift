@@ -26,7 +26,7 @@ struct EffectsOracleTests {
                 let passes = EffectLibrary.stitchablePasses
                 let names = Set(passes.compactMap { pass in pass.configuration?.shader.function.name })
                 expectNoDifference(names.subtracting(available), [])
-                let required = WarpFunction.allCases.compactMap(\.textureName) + GlassFunction.allCases.compactMap(\.textureName)
+                let required = WarpFunction.allCases.compactMap(\.textureName) + LayerFunction.allCases.compactMap(\.textureName)
                 let kernels = available.intersection(names.lazy.map { name in "image_\(name)" }).union(required)
                 async let compiled = EffectLibrary.prepare(Set(kernels.map { .compute($0) }), device: device, format: .rgba8Unorm)
                 await EffectLibrary.prewarm(maxConcurrent: device.maximumConcurrentCompilationTaskCount, passes: passes).forEach { failure in Issue.record(failure) }
@@ -173,7 +173,7 @@ struct EffectsOracleTests {
         let output = try device.output(.rgba8, input.width, input.height)
         let chain = ImageEffectChain {
             ColorGradeEffect.Blend(color: .black, opacity: 1)
-            GlassEffect.Clear(cornerRadii: .zero, tint: .white, tintOpacity: 1, rimOpacity: 0, frost: 0, specularStrength: 0)
+            LayerBody(styles: [.fill(.white)])
             BlurEffect.Backdrop(radius: 0, saturation: 1, brightness: 0.5)
         }
         let context = EffectContext(reduceTransparency: reduceTransparency)
@@ -283,7 +283,7 @@ struct EffectsOracleTests {
         expectNoDifference(actual.snapped(to: expected, within: 0.002), expected)
     }
 
-    @Test(.gpu) func layerStylesDistance() async throws {
+    @Test(.gpu) func theDistanceToAnOutlineHoldsItsDirection() async throws {
         let device = try GPU.current.device
         let ring = try FrameRing(device: device, depth: .double)
         let (width, height) = (41, 27)

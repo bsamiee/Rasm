@@ -129,7 +129,7 @@ internal enum PipelineSuite {
             try await PassTimingScene(resolution: resolution)
         }?.releaseFixture(PassTimingScene.self) { benchmark, scene in try await scene.verify(benchmark) }
 
-        ["image_layer_styles", "viewport_reflected"].forEach { function in
+        ["effect_layer_body", "effect_layer_styles", "viewport_reflected"].forEach { function in
             Benchmark("Pipeline.compileCold", configuration: measurement.configuration(tags: ["function": function], timing: [MetalMetrics.archiveBytes, MetalMetrics.libraryBytes])) {
                 (benchmark: Benchmark, cold: ColdCompiler) in
                 let descriptor = cold.descriptor(specializing: function, iteration: benchmark.currentIteration)

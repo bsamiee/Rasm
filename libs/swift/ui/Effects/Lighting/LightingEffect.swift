@@ -1,7 +1,7 @@
 internal import Algorithms
 public import Color
 public import CoreGraphics
-public import EffectsLayout
+internal import EffectsLayout
 internal import ImagingLayout
 internal import Interface
 internal import MemberwiseInit
@@ -17,15 +17,12 @@ internal enum LightFunction: String, EffectFunction {
     case spread = "light_spread"
     case lensFlare = "lens_flare"
     case godRays = "god_rays"
-    case rimLight = "rim_light"
-    case layerStyles = "layer_styles"
-    case backlitTile = "backlit_tile"
     case gathered = "indirect_light"
 
     var usage: Shader.UsageType {
         switch self {
-        case .lensFlare, .backlitTile: .colorEffect
-        case .spread, .godRays, .rimLight, .layerStyles, .gathered: .layerEffect
+        case .lensFlare: .colorEffect
+        case .spread, .godRays, .gathered: .layerEffect
         }
     }
 
@@ -79,109 +76,6 @@ public enum LightingEffect: Sendable {
             let starts = stages.map(\.samples.count).reductions(0, +)
             let ramps = zip(starts, stages).map { first, stage in imaging_flare_ramp(first: UInt32(first), count: UInt32(stage.samples.count), offset: 0) }
             return (ramps, stages.dropLast().flatMap { stage in stage.samples.map { color in color * tint } } + ghosts.samples.map { color in color * tinted })
-        }
-    }
-
-    @MemberwiseInit(.public) public struct LayerStyles: RenderedEffect {
-        @MemberwiseInit(.public) public struct Glow: Equatable, Sendable {
-            public var radius: CGFloat
-            public var opacity: CGFloat = 1
-            public var color: Color? = nil
-            public var falloff: Float = 1
-        }
-
-        @MemberwiseInit(.public) public struct Shadow: Equatable, Sendable {
-            public var blur: Glow
-            public var offset: CGSize
-        }
-
-        @MemberwiseInit(.public) public struct Stroke: Equatable, Sendable {
-            public var width: CGFloat
-            public var position: shader_stroke_position = .center
-            public var color: Color? = nil
-        }
-
-        @MemberwiseInit(.public) public struct Bevel: Equatable, Sendable {
-            public var depth: CGFloat
-            public var highlight: Color? = nil
-            public var shade: Color? = nil
-            public var opacity: CGFloat = 1
-            public var falloff: Float = 1
-        }
-
-        public enum InsetMode: Equatable, Sendable {
-            case shadow
-            case satin
-            case shadowAndSatin
-        }
-
-        public var shadow: Shadow? = nil
-        public var inset: Shadow? = nil
-        public var insetMode: InsetMode = .shadow
-        public var outerGlow: Glow? = nil
-        public var innerGlow: Glow? = nil
-        public var stroke: Stroke? = nil
-        public var bevel: Bevel? = nil
-        public var lighting: MaterialLighting = .init()
-
-        public var authoredColors: Set<Color> { .stated(shadow?.blur.color, inset?.blur.color, outerGlow?.color, innerGlow?.color, stroke?.color, bevel?.highlight, bevel?.shade) }
-
-        public func draw(in frame: EffectFrame) -> EffectDraw {
-            let record = record(taps: frame.reads(passes: [shadow?.blur, inset?.blur, outerGlow, innerGlow].count { glow in glow != nil }))
-            let radius = max(record.outer_glow_radius, record.inner_glow_radius, record.stroke_width, record.bevel_depth)
-            let shadow = pointwiseMax(record.drop_shadow_offset, -record.drop_shadow_offset) + record.drop_shadow_radius
-            let inset = pointwiseMax(record.inner_shadow_offset, -record.inner_shadow_offset) + record.inner_shadow_radius
-            let reach = pointwiseMax(SIMD2(repeating: radius), pointwiseMax(shadow, inset))
-            return EffectDraw(LightFunction.layerStyles, record, colors: colors(in: frame.context), reach: CGSize(width: CGFloat(reach.x), height: CGFloat(reach.y)))
-        }
-
-        private func colors(in context: EffectContext) -> [SIMD4<Float>] {
-            let glow = { (glow: Glow?, fallback: KeyPath<ThemeUniforms, SIMD4<Float>>) in context.resolveColor(glow?.color, fallback: fallback, opacity: min(max(glow?.opacity ?? 0, 0), 1)) }
-            return [
-                glow(shadow?.blur, \.shadow), glow(inset?.blur, \.shadow), glow(outerGlow, \.accent), glow(innerGlow, \.primaryInk),
-                stroke.map { style in context.resolveColor(style.color, fallback: \.border) } ?? .zero,
-                bevel.map { style in context.resolveColor(style.highlight, fallback: \.primaryInk, opacity: min(max(style.opacity, 0), 1)) } ?? .zero,
-                bevel.map { style in context.resolveColor(style.shade, fallback: \.shadow, opacity: min(max(style.opacity, 0), 1)) } ?? .zero
-            ]
-        }
-
-        private func record(scale: Double = 1, taps: Int = 0) -> shader_layer_styles {
-            let flags: shader_layer_effect_flags = [
-                shadow == nil ? [] : .drop_shadow, inset == nil || insetMode == .satin ? [] : .inner_shadow, inset == nil || insetMode == .shadow ? [] : .satin, outerGlow == nil ? [] : .outer_glow,
-                innerGlow == nil ? [] : .inner_glow, stroke == nil ? [] : .stroke, bevel == nil ? [] : .bevel
-            ]
-            let radius: (CGFloat?) -> Float = { value in Float(max(0, value ?? 0) * scale) }
-            let vector: (CGSize?) -> SIMD2<Float> = { value in SIMD2(Float((value?.width ?? 0) * scale), Float((value?.height ?? 0) * scale)) }
-            func profile(_ value: Float?) -> Float { value.map { $0.isFinite ? min(max($0, Float.ulpOfOne), 16) : 1 } ?? 1 }
-            return shader_layer_styles(
-                drop_shadow_offset: vector(shadow?.offset), inner_shadow_offset: vector(inset?.offset), facing: Self.facing(lighting), drop_shadow_radius: radius(shadow?.blur.radius),
-                inner_shadow_radius: radius(inset?.blur.radius), outer_glow_radius: radius(outerGlow?.radius), inner_glow_radius: radius(innerGlow?.radius), stroke_width: radius(stroke?.width),
-                bevel_depth: radius(bevel?.depth), stroke_position: stroke?.position ?? .center, flags: flags, drop_shadow_falloff: profile(shadow?.blur.falloff),
-                inner_shadow_falloff: profile(inset?.blur.falloff), outer_glow_falloff: profile(outerGlow?.falloff), inner_glow_falloff: profile(innerGlow?.falloff),
-                bevel_falloff: profile(bevel?.falloff), taps: Float(taps))
-        }
-
-        fileprivate static func facing(_ lighting: MaterialLighting) -> SIMD2<Float> {
-            let heading = lighting.lights.first.map { SIMD2($0.direction.x, $0.direction.y) } ?? .zero
-            let length = hypot(heading.x, heading.y)
-            return length > 0 ? heading / length : .zero
-        }
-
-        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-            let source = try textures.content()
-            try textures.destination.requireExtent(of: [source])
-            let (width, height) = (source.width, source.height)
-            let field = try textures.session.resources(of: Self.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
-                try allocator.texture(width: width, height: height, pixelFormat: .rgba32Float, label: "Effects.LayerStyles.Field")
-            }
-            let measured = try imaging_distance_transform.edge(of: shader_texture_channel.alpha.rawValue, above: 0.5).passes(from: source, field: field)
-            let palette = colors(in: frame.context).map { color in EffectContext.convertLinearDisplayP3(color, to: .extendedLinearSRGB) }
-            let encodings = [source, textures.destination].map { picture in Pass.Argument.value(frame.context.destination.stored(in: picture.pixelFormat).displayEncoding) }
-            try EffectLibrary.encode(
-                measured + [
-                    EffectLibrary.pass(
-                        "image_layer_styles", textures: [textures.destination, source, field], buffers: [.value(record(scale: 1 / Double(frame.context.pixelLength))), .array(palette)] + encodings)
-                ], into: &graph, label: "Effects.LayerStyles")
         }
     }
 
@@ -306,7 +200,7 @@ public enum LightingEffect: Sendable {
                 }
                 try graph.encode(across.passes(from: input, into: intermediate) + down.passes(from: intermediate, into: target))
             default:
-                try BlurEffect.Gaussian(radius: radius, sigma: radius / 3, edge: .clamp).encode(
+                try Blur(radius: .points(radius), opening: .even(softness: 1 / 3), edge: .clamp).encode(
                     EffectTextures(source: input, destination: target, session: session.instance(layer)),
                     in: EffectFrame(covering: target, context: frame.context.withTime(frame.context.time, destination: .extendedLinearSRGB), budget: frame.budget), into: &graph)
             }
@@ -404,40 +298,6 @@ public enum LightingEffect: Sendable {
             return EffectDraw(LightFunction.godRays, record, colors: [frame.context.resolveColor(tint, fallback: \.primaryInk)], images: [from.picture(in: frame.bounds.size)?.image], reach: reach)
         }
 
-    }
-
-    @MemberwiseInit(.public) public struct RimLight: DrawnEffect {
-        public var width: CGFloat = 4
-        public var angle: Angle = .degrees(-45)
-        public var intensity: CGFloat = 0.85
-        public var color: Color? = nil
-
-        public var authoredColors: Set<Color> { .stated(color) }
-
-        public func draw(in frame: EffectFrame) -> EffectDraw {
-            let record = EffectsLayout.shader_rim_light(facing: angle.direction, width: Float(min(max(width, frame.context.pixelLength), 16)), intensity: Float(max(0, intensity)))
-            return EffectDraw(LightFunction.rimLight, record, colors: [frame.context.resolveColor(color, fallback: \.primaryInk)], reach: .square(record.width))
-        }
-    }
-
-    @MemberwiseInit(.public) public struct BacklitIconTile: DrawnEffect {
-        public var cornerRadius: CGFloat = 14
-        public var glowFalloff: CGFloat = 10
-        public var glowStrength: CGFloat = 0.5
-        public var glowColor: Color? = nil
-        public var tileColor: Color? = nil
-        public var fill: CGFloat = 0.92
-        public var rounding: CGFloat = 0.42
-        public var lighting: MaterialLighting = .init()
-
-        public var authoredColors: Set<Color> { .stated(glowColor, tileColor) }
-
-        public func draw(in frame: EffectFrame) -> EffectDraw {
-            let record = shader_backlit_tile(
-                facing: LayerStyles.facing(lighting), radius: Float(max(0, cornerRadius)), falloff: Float(max(frame.context.pixelLength, glowFalloff)), strength: Float(max(0, glowStrength)),
-                fill: Float(min(max(fill, 0), 1)), rounding: Float(min(max(rounding, 0), 1)))
-            return EffectDraw(LightFunction.backlitTile, record, colors: [frame.context.resolveColor(glowColor, fallback: \.accent), frame.context.resolveColor(tileColor, fallback: \.canvas)])
-        }
     }
 
     @MemberwiseInit(.public) public struct AmbientWash: RenderedEffect {
@@ -648,16 +508,6 @@ extension SurfaceEffect where Self == LightingEffect.Bloom { public static var b
 extension SurfaceEffect where Self == LightingEffect.Halation { public static var halation: Self { Self() } }
 extension SurfaceEffect where Self == LightingEffect.LensFlare { public static var lensFlare: Self { Self() } }
 extension SurfaceEffect where Self == LightingEffect.GodRays { public static var godRays: Self { Self() } }
-extension SurfaceEffect where Self == LightingEffect.RimLight { public static var rimLight: Self { Self() } }
-extension SurfaceEffect where Self == LightingEffect.LayerStyles {
-    public static var glowing: Self { Self(outerGlow: .init(radius: 6, opacity: 0.65), innerGlow: .init(radius: 6, opacity: 0.25)) }
-
-    public static func rimLight(width: CGFloat = 4, angle: Angle = .degrees(-45), intensity: CGFloat = 0.85, color: Color? = nil) -> Self {
-        let light = MaterialLighting.Light(direction: SIMD3(Float(cos(angle.radians)), Float(sin(angle.radians)), 0), intensity: 1)
-        return Self(bevel: .init(depth: width, highlight: color, shade: .clear, opacity: intensity), lighting: .init(lights: [light]))
-    }
-}
-extension SurfaceEffect where Self == LightingEffect.BacklitIconTile { public static var backlitIconTile: Self { Self() } }
 extension SurfaceEffect where Self == LightingEffect.AmbientWash { public static var ambientWash: Self { Self() } }
 extension SurfaceEffect where Self == LightingEffect.RadianceCascades { public static var radianceCascades: Self { Self() } }
 extension SurfaceEffect where Self == LightingEffect.IndirectLighting { public static var indirectLighting: Self { Self() } }

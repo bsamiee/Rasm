@@ -307,9 +307,11 @@ internal sealed class CommandScope {
     }
 
     internal IO<Unit> Layered(Seq<(KernelDispatch Blend, MPSImage Layer)> layers, MPSImage backdrop, MPSImage destination)
-        => Reading(layers.Map(static layer => layer.Blend), backdrop.Cons(layers.Map(static layer => layer.Layer)), handles =>
-            KernelDispatch.Draw(Stream, destination.Texture, layers.Map((layer, index) =>
-                (layer.Blend, layer.Layer.Texture, index is 0 ? handles[index].Add((PixelKernels.GroundOffset, backdrop.Texture)) : handles[index]))));
+        => Stacked((Blend: PixelKernels.Ground, Layer: backdrop).Cons(layers), destination);
+
+    private IO<Unit> Stacked(Seq<(KernelDispatch Blend, MPSImage Layer)> layers, MPSImage destination)
+        => Reading(layers.Map(static layer => layer.Blend), layers.Map(static layer => layer.Layer), handles =>
+            KernelDispatch.Draw(Stream, destination.Texture, layers.Map((layer, index) => (layer.Blend, layer.Layer.Texture, handles[index].Add((0, layer.Layer.Texture))))));
 
     private IO<Seq<(int Offset, MPSImage Image)>> Handles(KernelDispatch dispatch)
         => dispatch.Parameters.Bindings.MapM(binding => Handle(binding.Source).Map(image => (binding.Offset, Image: image)));

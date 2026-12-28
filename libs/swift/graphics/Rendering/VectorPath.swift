@@ -6,7 +6,7 @@ public import VectorLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum VectorSegment: Equatable, Sendable {
+public enum VectorSegment: Hashable, Sendable {
     case line(SIMD2<Float>, SIMD2<Float>)
     case quadratic(SIMD2<Float>, SIMD2<Float>, SIMD2<Float>)
     case cubic(SIMD2<Float>, SIMD2<Float>, SIMD2<Float>, SIMD2<Float>)
@@ -19,15 +19,17 @@ extension VectorSegment {
         }
     }
 
-    var controls: [SIMD2<Float>] {
-        let curve: vector_curve =
-            switch self {
-            case .line(let start, let end): .init(from: start, to: end)
-            case .quadratic(let start, let control, let end): .init(from: start, control: control, to: end)
-            case .cubic(let start, let first, let second, let end): .init(from: start, startControl: first, endControl: second, to: end)
-            }
-        return [curve.start, curve.start_control, curve.end_control, curve.end]
+    package var curve: vector_curve {
+        switch self {
+        case .line(let start, let end): .init(from: start, to: end)
+        case .quadratic(let start, let control, let end): .init(from: start, control: control, to: end)
+        case .cubic(let start, let first, let second, let end): .init(from: start, startControl: first, endControl: second, to: end)
+        }
     }
+
+    package var isFinite: Bool { controls.allSatisfy { point in point.x.isFinite && point.y.isFinite } }
+
+    var controls: [SIMD2<Float>] { [curve.start, curve.start_control, curve.end_control, curve.end] }
 
     public static func contours(of path: CGPath, transform: CGAffineTransform = .identity, closingOpenSubpaths: Bool = false) -> [[Self]] {
         subpaths(of: path, transform: transform, closingOpenSubpaths: closingOpenSubpaths).map(\.closedSegments)

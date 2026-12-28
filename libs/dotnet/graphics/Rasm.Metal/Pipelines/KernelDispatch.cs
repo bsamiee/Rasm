@@ -14,7 +14,9 @@ namespace Rasm.Metal.Pipelines;
 internal sealed record ArgumentSlots(Action<nint, nuint, nuint> Bytes, Action<IMTLBuffer, nuint, nuint> Buffer) {
     internal static ArgumentSlots Of(IMTLComputeCommandEncoder pass) => new(pass.SetBytes, pass.SetBuffer);
 
-    internal static ArgumentSlots Of(IMTLRenderCommandEncoder pass) => new(pass.SetFragmentBytes, pass.SetFragmentBuffer);
+    internal static ArgumentSlots Of(IMTLRenderCommandEncoder pass) => new(
+        (bytes, length, slot) => { pass.SetVertexBytes(bytes, length, slot); pass.SetFragmentBytes(bytes, length, slot); },
+        (buffer, offset, slot) => { pass.SetVertexBuffer(buffer, offset, slot); pass.SetFragmentBuffer(buffer, offset, slot); });
 
     internal void Inline<T>(ReadOnlySpan<T> values, nuint slot) where T : unmanaged {
         fixed (T* start = values)
@@ -39,6 +41,7 @@ internal sealed record KernelDispatch(Assembly Library, string Function, Paramet
     internal bool Vertical { get; init; }
     internal bool WritesLayers { get; init; }
     internal int DestinationSlot { get; init; }
+    internal string Vertex { get; init; } = "present_vertex";
 
     internal IO<Unit> Encode(
         CommandStream stream, IMTLTexture destination, Seq<Option<IMTLTexture>> textures,
@@ -93,8 +96,8 @@ internal sealed record KernelDispatch(Assembly Library, string Function, Paramet
                 bound.Iter(draw => {
                     draw.Arguments(slots);
                     pass.SetFragmentTexture(draw.Source, 1);
-                    draw.Handles.Map(static handle => handle.Texture).Distinct().Iter(texture => pass.UseResource(texture, MTLResourceUsage.Read, MTLRenderStages.Fragment));
-                    pass.DrawPrimitives(MTLPrimitiveType.Triangle, 0, 3);
+                    draw.Handles.Map(static handle => handle.Texture).Distinct().Iter(texture => pass.UseResource(texture, MTLResourceUsage.Read, MTLRenderStages.Vertex | MTLRenderStages.Fragment));
+                    pass.DrawPrimitives(MTLPrimitiveType.TriangleStrip, 0, 4);
                 });
             }, name);
         }

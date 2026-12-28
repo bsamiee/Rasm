@@ -54,6 +54,13 @@ internal sealed record Parameters(ReadOnlyMemory<byte> Bytes, Seq<(int Offset, T
                              select (Offset: offset, Source: tables[(int)slot.handle - 1])).Strict());
     }
 
+    internal Parameters Followed(Parameters block) {
+        int offset = AlignedLength;
+        byte[] bytes = Extended(block.Bytes.Length);
+        block.Bytes.Span.CopyTo(bytes.AsSpan(offset));
+        return new(bytes, (Bindings + block.Bindings.Map(binding => (Offset: offset + binding.Offset, binding.Source))).Strict());
+    }
+
     internal Parameters Record(params Seq<Parameters> contents) {
         Seq<Parameters> steps = contents.Strict();
         byte[] bytes = Extended(steps.Sum(static step => HeaderSize + step.AlignedLength));

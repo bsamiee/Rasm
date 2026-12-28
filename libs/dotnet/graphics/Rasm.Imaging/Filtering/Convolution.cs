@@ -160,12 +160,6 @@ public closed record ImageFilter {
     }
 }
 
-public sealed record ToneEqualization(
-    int Columns, int Rows,
-    [property: Description("Stops around middle gray the histogram covers")] LevelRange Range,
-    [property: Description("Greatest gain in contrast")] float Limit,
-    [property: Description("Share of the equalized level taken")] float Amount);
-
 public sealed record HazeRemoval(float Strength, Option<Vector3> Air = default) {
     public float MinimumTransmission { get; init; } = 0.1f;
     public float AirTolerance { get; init; } = 0.25f;
@@ -174,6 +168,12 @@ public sealed record HazeRemoval(float Strength, Option<Vector3> Air = default) 
     [Description("Halvings of the picture over which like light shares one haze, 0 to take a given veil as it is. Follows the size of the picture when empty")]
     public Option<int> VeilLevel { get; init; }
     public float VeilPower { get; init; } = 4f;
+    public float Spread { get; init; } = 0.07f;
+    public float Selectivity { get; init; } = 1f;
+    public float Smoothness { get; init; } = 0.1f;
+    public float Clipping { get; init; } = float.PositiveInfinity;
+}
+
 public sealed record HoleFilling {
     [Description("Up to two pictures a hole is filled from, each pixel taking the one it trusts more. The light around the hole where there is none")]
     public Seq<RepairDonor> Donors { get; init; }
@@ -193,12 +193,6 @@ public sealed partial class RepairStage {
     [Description("Noise of the electronics, as strong in shadow as in light")] public static readonly RepairStage Light = new();
     [Description("Grain of counted light, even in the square root")] public static readonly RepairStage Photons = new();
     [Description("Grain of film and texture of a surface, which are shares of the light")] public static readonly RepairStage Density = new();
-}
-
-    public float Spread { get; init; } = 0.07f;
-    public float Selectivity { get; init; } = 1f;
-    public float Smoothness { get; init; } = 0.1f;
-    public float Clipping { get; init; } = float.PositiveInfinity;
 }
 
 public closed record DefectBounds {

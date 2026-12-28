@@ -116,7 +116,7 @@ struct EffectsOracleTests {
         expectKept(BlurEffect.Gaussian(), shader_field_blur.self)
         expectKept(BlurEffect.Backdrop(), shader_backdrop_blur.self)
         expectKept(OpticsEffect.VelocityMotionBlur(), shader_directional_blur.self)
-        expectKept(LightingEffect.LayerStyles(stroke: .init(width: 4)), shader_layer_styles.self)
+        expectKept(LayerBody.clearGlass, metal_surface_properties.self)
         expectKept(FinishingEffect.Deband(), Deband.self)
         expectKept(MediaEffect.BlockGlitch(), Glitch.self)
     }
@@ -183,9 +183,7 @@ struct EffectsOracleTests {
         #expect(strongest(after: duration + 0.1) < Double(style.threshold))
     }
 
-    @Test(arguments: [Ripple.Style(wavelength: 0), .init(threshold: 0), .init(wavelength: -4, trail: 0, threshold: -1)]) func aRippleOfNoLengthOrLimitStillEndsAndDraws(
-        _ style: Ripple.Style
-    ) throws {
+    @Test(arguments: [Ripple.Style(wavelength: 0), .init(threshold: 0), .init(wavelength: -4, trail: 0, threshold: -1)]) func aRippleOfNoLengthOrLimitStillEndsAndDraws(_ style: Ripple.Style) throws {
         let wave = Ripple.Wave(style: style, origin: CGPoint(x: 160, y: 100))
         let window = try #require(wave.lifetime(in: CGSize(width: 320, height: 200)))
         let record = wave.record(at: 0.1, over: SIMD2(320, 200))
