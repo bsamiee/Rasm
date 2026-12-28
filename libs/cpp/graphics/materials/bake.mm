@@ -293,6 +293,11 @@ auto material_bake::follow(const std::array<graphics::materials::Tile_seam, 2U>&
 
 auto material_bake::looked() const -> bool { return seams.found && surveys.measured && unsurveyed().empty(); }
 
+auto material_bake::rest() -> void {
+    stages.rest();
+    delivery.forget();
+}
+
 auto material_bake::look(Progress progress) -> std::expected<bool, Failure> {
     const auto queued = [&] -> std::expected<void, Failure> {
         steps_.restart(preparing_steps());
@@ -324,7 +329,10 @@ auto material_bake::overview_step(bool returns) -> Forming_task {
     step.run = returns ? std::function<void()>{} : recorded;
     const auto looking = [=, &held](Progress progress) {
         stands();
-        return held.look(progress);
+        return held.look(progress).transform([&](bool whole) {
+            std::ranges::for_each(whole ? std::optional{&held} : std::nullopt, &material_bake::rest);
+            return whole;
+        });
     };
     step.alone = returns ? std::function<std::expected<bool, Failure>(Progress)>{looking} : nullptr;
     return step;
@@ -434,17 +442,18 @@ auto material_bake::advance(Progress progress) -> std::expected<void, Failure> {
 auto material_bake::fit(std::uint32_t reduction, double beside) -> void {
     std::ranges::for_each(data::outcomes::borrowed(overview_.get()), [](material_bake& held) static { held.fit(1U); });
     const auto overview = overview_ != nullptr ? overview_->cost() : material_cost{};
+    const auto rests = beside + (overview_ != nullptr && overview_->crosses_ ? overview_->plan_.kept : 0.0);
     const auto fitted = graphics::materials::side_for(stages, budget_, reduction);
     std::ranges::for_each(fitted != stages.side ? std::optional{fitted} : std::nullopt, [this](std::uint32_t across) {
         stages.resize(across);
         delivery.forget();
     });
-    plan_ = graphics::materials::plan_memory(stages, budget_ - beside - static_cast<double>(overview.bytes));
+    plan_ = graphics::materials::plan_memory(stages, budget_ - rests);
     const auto cost = graphics::materials::cost_of(stages, plan_, largest_piece, pace_.share > 0.0F ? pace_.share : scheduling_pace_shared.share);
     const std::unique_lock held{guard_};
     cost_ = {
-        .bytes = static_cast<std::uint64_t>(plan_.peak + beside) + overview.bytes,
-        .least = static_cast<std::uint64_t>(plan_.least + beside) + overview.least,
+        .bytes = std::max(static_cast<std::uint64_t>(plan_.peak + rests), overview.bytes),
+        .least = std::max(static_cast<std::uint64_t>(plan_.least + rests), overview.least),
         .allowed = static_cast<std::uint64_t>(budget_),
         .seconds = cost.seconds + overview.seconds,
         .parts = cost.parts + overview.parts

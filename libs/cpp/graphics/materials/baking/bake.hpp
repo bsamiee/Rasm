@@ -123,6 +123,7 @@ private:
     auto plan_overview() -> void;
     auto follow(const std::array<graphics::materials::Tile_seam, 2U>& cuts) -> void;
     auto looked() const -> bool;
+    auto rest() -> void;
     auto overview_step(bool returns) -> graphics::materials::Forming_task;
     auto adopt(std::shared_ptr<const graphics::materials::Program> stated, graphics::materials::Host_object owner) -> void;
     auto unsurveyed() const -> std::vector<std::size_t>;
