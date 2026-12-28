@@ -219,7 +219,13 @@ struct Surface_wall {
     float share MEANING("Part of it that stands open and mirrors, 1 for a free face and less where a crack closed again") = 1.0F;
     float from MEANING("Meters below the face it begins at, as a crack in the second ply of a laminate") = 0.0F;
 
-    auto nearer(const Surface_wall other) const -> Surface_wall { return other.distance.value < distance.value ? other : *this; }
+    MEANING("Meters to it, and farther where a view from 45 degrees passes above or below the depths it stands at") auto away() const -> float {
+        constexpr float aside = 0.5F;
+        constexpr float hiding = 8.0F;
+        return distance.value + hiding * metal::max3(aside * from - distance.value, distance.value - aside * metal::min(depth, FLT_MAX), 0.0F);
+    }
+
+    auto nearer(const Surface_wall other) const -> Surface_wall { return other.away() < away() ? other : *this; }
 
     MEANING("The same wall once the face stands that much higher, as under a pane laid in front, or lower below 0. Its plane meets the new face at another place where it leans") auto raised(
         const float rise) const -> Surface_wall {
