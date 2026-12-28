@@ -40,6 +40,21 @@ public sealed class MaterialListingTests {
     }
 
     [Fact]
+    public void WhatAnOperationFillsIsMarkedOnEveryKindAndWhatALaterListingAddsIsPassedOver() {
+        MaterialListing listing = MaterialListing.Read("""
+            { "records": [{ "name": "sky", "title": "Sky", "size": 48, "omitted": [], "parameters": [
+                { "path": "map", "title": "Map", "kind": "picture", "type": "metal_table_texture", "offset": 0, "supplied": true, "later": 1 },
+                { "path": "cover", "title": "Cover", "kind": "picture", "type": "field_picture_slot", "offset": 8 },
+                { "path": "objects", "title": "Objects", "kind": "rows", "part": "sky", "type": "sky_rows", "offset": 24, "supplied": true },
+                { "path": "count", "title": "Count", "kind": "number", "type": "uint32_t", "offset": 40, "scalar": "uint32", "lanes": 1, "counts": "stops", "when": { "path": "form", "case": "stops" } }] }] }
+            """u8);
+
+        Assert.Equal([("map", "metal_table_texture", true), ("cover", "field_picture_slot", false), ("objects", "sky_rows", true), ("count", "uint32_t", false)],
+            listing.Records[0].Parameters.Map(static member => (member.Name, member.Type, member.Supplied)));
+        Assert.Equal((Some("stops"), Some(new MaterialCondition("form", "stops"))), (listing.Records[0].Parameters[3].Counts, listing.Records[0].Parameters[3].When));
+    }
+
+    [Fact]
     public void EveryValueEveryPresetStatesHasAPlaceInItsRecord()
         => Assert.Empty(MaterialListing.Current.Records.Bind(static record => record.Presets.Bind(preset => toSeq(preset.Values.Keys)
             .Filter(path => MaterialListing.Current.Place(record, path).IsNone).Map(path => $"{record.Name}/{preset.Name}: {path}"))));

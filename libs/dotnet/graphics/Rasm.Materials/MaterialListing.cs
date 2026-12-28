@@ -35,6 +35,9 @@ public sealed record MaterialInput(parameter_unit Unit, string Code) {
     public Option<double> Most { get; init; }
 }
 
+[Description("Choice of a record, by its path, and the case it has to be")]
+public sealed record MaterialCondition(string Path, string Case);
+
 [Description("Member of a record, as its header states it")]
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "kind")]
 [JsonDerivedType(typeof(Number), "number")]
@@ -57,9 +60,6 @@ public closed record MaterialParameter {
 
         [Description("Read once for a whole piece")]
         public bool PerPiece { get; init; }
-
-        [Description("Filled by the operation, so no control shows it")]
-        public bool Supplied { get; init; }
 
         internal Arr<double> Read(ReadOnlySpan<byte> at, int count) {
             double[] lanes = new double[count];
@@ -145,8 +145,21 @@ public closed record MaterialParameter {
 
     public required string Title { get; init; }
     public required int Offset { get; init; }
+
+    [Description("As the header declares it, which tells the handle of a texture from the slot of a picture")]
+    public string Type { get; init; } = "";
+
     public string Meaning { get; init; } = "";
     public Option<parameter_subject> Subject { get; init; }
+
+    [Description("Filled by the operation, so no control shows it and no design states it")]
+    public bool Supplied { get; init; }
+
+    [Description("List of the same record whose entries it counts")]
+    public Option<string> Counts { get; init; }
+
+    [Description("Case that gives it the memory it shares with other members, none where the memory is its own")]
+    public Option<MaterialCondition> When { get; init; }
 
     [Description("Entries of an array, none for a single member")]
     public Option<int> Count { get; init; }
@@ -279,10 +292,10 @@ public sealed record MaterialChain(string Title, material_role Role, Seq<JsonEle
 // --- [LISTING]
 
 [Description("Every record, preset, chain and channel a library of shaders states about itself")]
-[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
 public sealed record MaterialListing {
     private static readonly JsonSerializerOptions s_json = new(JsonSerializerOptions.Strict) {
         AllowOutOfOrderMetadataProperties = true,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip,
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
         Converters = { new JsonStringEnumConverter(), new OptionConverterFactory(), new SeqConverterFactory() },
     };
