@@ -212,7 +212,7 @@ class Take(Stated, frozen=True, kw_only=True):
     begins: NonNegative | Reached = 0.0
     slowdown: Positive = 1.0
     transfer: Transfer = Transfer.LIGHT
-    grade: ColorDecision | None = None
+    grade: ColorDecision = ColorDecision()
     inset: tuple[Whole, Whole] = msgspec.field(name="inset_px", default=(0, 0))
     foot: Whole = msgspec.field(name="foot_px", default=0)
     stills: tuple[NonNegative, ...] = msgspec.field(name="stills_s", default=())

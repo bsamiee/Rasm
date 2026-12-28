@@ -18,7 +18,7 @@ import PyOpenColorIO
 
 from rasm.bindings.library import Progress
 from rasm.bindings.metal import Queue, Texture, Volume
-from rasm.mahak.filming.shoots import Camera, filled, Ground, Reached, Reel, Shoot, Take, Transfer
+from rasm.mahak.filming.shoots import Camera, ColorDecision, filled, Ground, Reached, Reel, Shoot, Take, Transfer
 from rasm.mahak.subjects.captures import Capture, MANIFEST
 from rasm.mahak.subjects.designs import Entry
 from rasm.mahak.subjects.sources import Provenance, Route
@@ -108,16 +108,13 @@ def run_of(libraries: Libraries, shoot: Shoot, take: Take, folder: Path, piece: 
 
         return accumulated(starmap(placed, enumerate(layers)))
 
-    def shown(stem: str, camera: Camera, key: str, last: Layer, /) -> tuple[Capture, str]:
-        width, distance, specimen = camera.width, camera.distance(take.size[0]), f"{shoot.name}, piece {piece}"
-        capture = Capture(file=f"{stem}.mkv", view=take.view, setting=key, specimen=specimen, rate=take.rate, slowdown=take.slowdown, width=width, distance=distance)
-        return capture, f"{last.name}.{last.outputs[0]}"
-
     def read(scene: dict[str, object], solvers: object, solving: SolverLibrary | None, clips: tuple[tuple[Layer, ...], ...], /) -> Outcome[Run]:
         document = {"history": 0, **scene, "solvers": solvers, "layers": tuple(chain.from_iterable(clips)), "size": take.size, "rate": take.rate * take.slowdown}
-        endings = tuple(shown(stem, camera, key, layers[-1]) for (stem, (camera, key, _)), layers in zip(stems.items(), clips, strict=True))
+        stated = partial(Capture, view=take.view, specimen=f"{shoot.name}, piece {piece}", rate=take.rate, slowdown=take.slowdown)
+        captures = (stated(file=f"{stem}.mkv", setting=key, width=camera.width, distance=camera.distance(take.size[0])) for stem, (camera, key, _) in stems.items())
+        endings = (f"{last.name}.{last.outputs[0]}" for *_, last in clips)
         made = Scene.read(document, libraries.effects.catalog, None if solving is None else solving.records, folder=folder)
-        return made.map(lambda held: Run(scene=held, solvers=solving, clips=endings))
+        return made.map(lambda held: Run(scene=held, solvers=solving, clips=tuple(zip(captures, endings, strict=True))))
 
     def played(scene: dict[str, object], /) -> Outcome[Run]:
         layers = converted_value(Annotated[tuple[object, ...], msgspec.Meta(min_length=1)], "layers", scene.get("layers", ()))
@@ -173,7 +170,7 @@ def supplier(libraries: Libraries, take: Take, folder: Path, run: Run, start: fl
 def coding(take: Take, /) -> Callable[[Plane], NDArray[numpy.uint8]]:
     """Answers how a picture becomes the codes of a clip: light by the correction of the take and the sRGB curve, a signal as it is."""
     grade, (columns, rows), (left, top) = take.grade, take.size, take.inset
-    stated = PyOpenColorIO.CDLTransform() if grade is None else PyOpenColorIO.CDLTransform(slope=grade.slope, offset=grade.offset, power=grade.power, sat=grade.saturation)
+    stated = PyOpenColorIO.CDLTransform(slope=grade.slope, offset=grade.offset, power=grade.power, sat=grade.saturation)
     stated.setStyle(PyOpenColorIO.CDL_NO_CLAMP)
     steps = (PyOpenColorIO.Config.CreateRaw().getProcessor(stated).getDefaultCPUProcessor(), srgb_curve(PyOpenColorIO.TRANSFORM_DIR_INVERSE)) if take.transfer is Transfer.LIGHT else ()
 
@@ -221,7 +218,7 @@ def taken(libraries: Libraries, source: Path, shoot: Shoot, named: str, take: Ta
 
     def told(identity: str, digest: bytes, run: Run, /) -> Entry:
         scene = run.scene.document
-        light = "sRGB" if take.grade is None else f"ASC CDL {msgspec.json.encode(take.grade).decode()}, then sRGB"
+        graded = f"ASC CDL {msgspec.json.encode(take.grade).decode()}, then " * (take.grade != ColorDecision())
         origin = Provenance(
             route=Route.GPU,
             producer=", ".join(dict.fromkeys((*(str(solver.get("kind")) for solver in scene.solvers.values()), *(layer.operation for layer in scene.layers)))),
@@ -229,7 +226,7 @@ def taken(libraries: Libraries, source: Path, shoot: Shoot, named: str, take: Ta
             specimen=", ".join((shoot.name, *dict.fromkeys(f"{capture.width:g} m wide" for capture, _ in run.clips if capture.width is not None))),
             input=f"{source.name} {digest.hex()[:24]}",
             renderer=f"{libraries.queue.name}, macOS {platform.mac_ver()[0]}",
-            output_transform=light if take.transfer is Transfer.LIGHT else "none, the codes of a signal",
+            output_transform=f"{graded}sRGB" if take.transfer is Transfer.LIGHT else "none, the codes of a signal",
             settings={"libraries": identity, "white": f"{take.white:g} cd/m2", "tone mapping": "none", "dither": "none"},
         )
         reference = (source.parent / take.reference).resolve().relative_to(folder, walk_up=True).as_posix() if take.reference else ""
@@ -246,15 +243,11 @@ def taken(libraries: Libraries, source: Path, shoot: Shoot, named: str, take: Ta
         identity = accumulated(library.identity for library in used).map(lambda hashes: "-".join(held.hex()[:12] for held in hashes))
         return atomic_write(folder, whole).map(lambda path: Clips(subject=shoot.name, take=named, manifest=path / MANIFEST, clips=sum(len(run.clips) for run in runs), pictures=take.count))
 
-    runs = (
-        Ok(shoot)
-        .filter_with(lambda shoot: not shoot.waits, lambda shoot: Fault.of(Reason.UNMET, shoot.name, member=shoot.waits))
-        .filter_with(
-            lambda shoot: take.pieces == 1 or shoot.varied(take), lambda shoot: Fault.of(Reason.UNMET, f"{take.pieces} pieces of {shoot.name}", member="a place that takes the number of the piece")
-        )
-        .bind(lambda shoot: accumulated(run_of(libraries, shoot, take, source.parent, piece) for piece in range(1, take.pieces + 1)))
-    )
-    return combined(file_hash(source), runs).bind(written)
+    if shoot.waits:
+        return Error(Fault.of(Reason.UNMET, shoot.name, member=shoot.waits))
+    if take.pieces > 1 and not shoot.varied(take):
+        return Error(Fault.of(Reason.UNMET, f"{take.pieces} pieces of {shoot.name}", member="a place that takes the number of the piece"))
+    return combined(file_hash(source), accumulated(run_of(libraries, shoot, take, source.parent, piece) for piece in range(1, take.pieces + 1))).bind(written)
 
 
 async def capture(*shoots: Path, take: tuple[str, ...] = (), output: Path | None = None, revision: str = "") -> AsyncGenerator[Outcome[Clips]]:
