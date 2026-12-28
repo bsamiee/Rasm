@@ -5,7 +5,7 @@ from contextlib import nullcontext
 from functools import cached_property, partial
 from pathlib import Path
 from types import MappingProxyType
-from typing import Annotated, ClassVar, Final, Self
+from typing import Annotated, ClassVar, Final
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
@@ -37,7 +37,7 @@ from rasm.rasters.files.formats import Storage
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.progress import continued
-from rasm.render.capture.frames import CompletedRender, source_file
+from rasm.render.capture.frames import CompletedRender, RenderOrigin, source_file
 from rasm.render.capture.results import Queued, ResultRead
 from rasm.render.delivery.exports import Encoding, still
 from rasm.render.paths.templates import OutputPath, ScenePaths
@@ -85,16 +85,17 @@ class DeliverySettings(bpy.types.PropertyGroup):
 
 
 class FinishedPicture(msgspec.Struct, frozen=True, kw_only=True):
-    """Render to deliver, opened when its turn comes, with the scene, camera, version and frame its file names take."""
+    """Render to deliver, opened when its turn comes, and what made it, which its file names take their scene, camera, version and frame from."""
 
     opened: Callable[[], Outcome[CompletedRender]]
-    fields: Fields
+    origin: RenderOrigin
 
-    @classmethod
-    def of(cls, opened: Callable[[], Outcome[CompletedRender]], /, *, scene: str, camera: str | None, version: int | None = None, frame: int | None = None) -> Self:
-        """Names a render by what made it. A name left out is the scene's own when the file is written."""
-        texts, numbers = {TextKey.SCENE: scene, TextKey.CAMERA: camera}, {NumberKey.VERSION: version, NumberKey.FRAME: frame}
-        return cls(opened=opened, fields=Fields(texts={key: text for key, text in texts.items() if text is not None}, numbers={key: number for key, number in numbers.items() if number is not None}))
+    @property
+    def fields(self) -> Fields:
+        """Values of its file names. The scene fills in one nobody knows as the file is written."""
+        texts = {TextKey.SCENE: self.origin.scene_name, TextKey.CAMERA: self.origin.camera_name}
+        numbers = {NumberKey.VERSION: self.origin.version, NumberKey.FRAME: None if self.origin.sample is None else self.origin.sample.frame}
+        return Fields(texts={key: text for key, text in texts.items() if text}, numbers={key: number for key, number in numbers.items() if number is not None})
 
 
 DELIVERED: Final = Resource[list[Outcome[Path]]](made=lambda _addon: nullcontext([]), renewed=lambda _held: [])
@@ -161,11 +162,10 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def queued(self, addon: Addon, scene: bpy.types.Scene, _config: PyOpenColorIO.Config) -> Outcome[Callable[[CompletedRender], Outcome[None]]]:
         """Prepares the files of a frame a render queue finishes, none for a render someone started here or with queued delivery off."""
-        picture = partial(FinishedPicture.of, scene=scene.name, camera=None if scene.camera is None else scene.camera.name, frame=scene.frame_current)
-        sequence = scene.frame_start != scene.frame_end
+        origin, sequence = RenderOrigin.of(scene), scene.frame_start != scene.frame_end
 
         def delivered(source: CompletedRender) -> Outcome[None]:
-            return self.files(addon, (picture(lambda: Ok(source)),), sequence=sequence).bind(lambda files: accumulated(file() for file in files)).map(lambda _: None)
+            return self.files(addon, (FinishedPicture(opened=lambda: Ok(source), origin=origin),), sequence=sequence).bind(lambda files: accumulated(file() for file in files)).map(lambda _: None)
 
         return combined(self.settings(addon), source_file(addon.manifest.id).read(scene)).map(
             lambda settings, copied: delivered if settings.deliver_queued and copied.is_some() else lambda _source: Ok(None)

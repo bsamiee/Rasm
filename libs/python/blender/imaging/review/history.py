@@ -40,13 +40,13 @@ from rasm.rasters.files.images import ImageFile, read_file
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.hashes import content_hash, ContentHash
-from rasm.render.capture.frames import CompletedRender, picture_hash
+from rasm.render.capture.frames import CompletedRender, picture_hash, RenderOrigin
 from rasm.render.capture.results import Queued, RENDERS, ResultRead
 from rasm.render.capture.slots import holds_picture, shown_slot
 from rasm.render.delivery.deliverables import FinishedPicture
 from rasm.render.execution.slots import RENDER_HISTORY
 from rasm.render.previews.feeds import PictureFeed, PreviewPriority
-from rasm.review.stored_renders import RenderFiles, RenderOrigin, StoredRender, StoredRenders
+from rasm.review.stored_renders import RenderFiles, StoredRender, StoredRenders
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -74,32 +74,13 @@ class RenderHistory:
         """Returns the number of a render in every enum of this session, from 1."""
         return self._items.setdefault(key, len(self._items) + 1)
 
-    def origin(self, scene: bpy.types.Scene, /) -> RenderOrigin:
-        """Returns the scene, camera and moment of a render finishing now, which also names the scene to `StoredRenders.latest`."""
-        camera = scene.camera
-        return RenderOrigin(
-            moment=datetime.datetime.now(datetime.UTC),
-            session=self._named(scene.session_uid),
-            blend_file=bpy.data.filepath,
-            scene_name=scene.name,
-            camera_name="" if camera is None else camera.name,
-            engine=scene.render.engine,
-        )
-
     def completed(self, render: StoredRender, config: PyOpenColorIO.Config, /) -> Outcome[CompletedRender]:
         """Opens the frame of a stored render under the color definitions of a config, reading its headers alone."""
         current, files = config.getCacheID(config.getCurrentContext()), self.stored.files(render.key)
 
         def opened(file: Multilayer) -> CompletedRender:
             frame = msgspec.structs.replace(
-                CompletedRender.stored(file, config, space=Some(render.space), raw=option.of_optional(render.raw), sample=render.sample),
-                picture=render.picture,
-                blend_file=render.origin.blend_file,
-                scene_name=render.origin.scene_name,
-                camera_name=render.origin.camera_name,
-                engine=render.origin.engine,
-                version=render.origin.version,
-                codes=Ok(files.codes.to_optional()),
+                CompletedRender.stored(file, config, space=Some(render.space), raw=option.of_optional(render.raw), origin=render.origin), picture=render.picture, codes=Ok(files.codes.to_optional())
             )
             self._opened[render.key] = current, render, frame
             return frame
@@ -125,8 +106,8 @@ class RenderHistory:
 
     def latest(self, scene: bpy.types.Scene, /) -> Option[StoredRender]:
         """Returns the last render of a scene through its camera, made by this session or a queue."""
-        origin = self.origin(scene)
-        return option.of_optional(next((render for render in self.stored.latest(origin) if render.origin.camera_name == origin.camera_name), None))
+        origin = RenderOrigin.of(scene)
+        return option.of_optional(next((render for render in self.stored.latest(self._named(scene.session_uid), origin) if render.origin.camera_name == origin.camera_name), None))
 
     def displayed(self, context: bpy.types.Context, /) -> Outcome[tuple[bpy.types.Image, CompletedRender]]:
         """Returns the editor's image and its stored render for drawing over it. Commands writing or measuring the picture read `selected`."""
@@ -147,8 +128,7 @@ class RenderHistory:
 
     def finished(self, render: StoredRender, /) -> FinishedPicture:
         """Returns a stored render to deliver under the scene, camera, version and frame it was made with."""
-        origin, frame = render.origin, None if render.sample is None else render.sample.frame
-        return FinishedPicture.of(lambda: self.completed(render, PyOpenColorIO.GetCurrentConfig()), scene=origin.scene_name, camera=origin.camera_name, version=origin.version, frame=frame)
+        return FinishedPicture(opened=lambda: self.completed(render, PyOpenColorIO.GetCurrentConfig()), origin=render.origin)
 
     def delivered(self, context: bpy.types.Context, /) -> Outcome[tuple[FinishedPicture, ...]]:
         """Returns the render an Image Editor shows to deliver, or the latest of the scene from any other editor."""
@@ -219,24 +199,16 @@ class RenderHistory:
             return files.keep_frame(file.path).bind(lambda _: files.settings.write(settings))
 
         def stored(picture: ContentHash, space: str, capacity: int) -> Outcome[Option[StoredRender]]:
-            origin = RenderOrigin(
-                moment=moment,
-                session=completed.scene.map(lambda scene: self._named(scene.uid)).default_value(""),
-                blend_file=completed.blend_file,
-                scene_name=completed.scene_name,
-                camera_name=completed.camera_name,
-                engine=completed.engine,
-                version=completed.version,
-            )
+            origin, session = completed.origin, completed.scene.map(lambda scene: self._named(scene.uid)).default_value("")
             raw, spec = completed.raw.to_optional(), next(iter(file.parts.values()))
-            made = origin.blend_file or origin.session, origin.scene_name, origin.camera_name, tuple(layer.name for layer in file.layers)
-            key = content_hash(StoredRender, made, settings, space, raw, *option.of_optional(completed.sample).to_list(), picture)
-            render = StoredRender(key=key, picture=picture, space=space, raw=raw, sample=completed.sample, size=(spec.full_width, spec.full_height), origin=origin)
+            made = origin.blend_file or session, origin.scene_name, origin.camera_name, tuple(layer.name for layer in file.layers)
+            key = content_hash(StoredRender, made, settings, space, raw, *option.of_optional(origin.sample).to_list(), picture)
+            render = StoredRender(key=key, picture=picture, space=space, raw=raw, size=(spec.full_width, spec.full_height), moment=moment, session=session, origin=origin)
 
             def linked(held: StoredRender) -> StoredRender:
                 numbers = RENDERS[self.addon].held
                 self._keys = {number: known for number, known in self._keys.items() if number in numbers} | ({} if completed.number is None else {completed.number: held.key})
-                self.addon.log.faults(self.stored.trim(capacity, origin))
+                self.addon.log.faults(self.stored.trim(capacity, session, origin))
                 return held
 
             return self.stored.add(render, filled).map(linked).map(Some)

@@ -16,10 +16,10 @@ from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.rna.writes import write
 from rasm.records.faults import Outcome, Reason
 from rasm.records.hashes import content_hash, ContentHash
-from rasm.render.capture.frames import picture_hash
+from rasm.render.capture.frames import picture_hash, RenderOrigin
 from rasm.render.capture.slots import holds_picture, slots_of
 from rasm.review.history import HISTORY
-from rasm.review.stored_renders import RenderFiles, RenderOrigin, StoredRender, StoredRenders
+from rasm.review.stored_renders import RenderFiles, StoredRender, StoredRenders
 from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -27,8 +27,8 @@ from rasm.testing.outcomes import refused, settled
 
 def _render(minute: int, camera: str = "Front", blend_file: str = "/jobs/kiosk.blend") -> StoredRender:
     key = content_hash(StoredRender, minute, camera, blend_file)
-    origin = RenderOrigin(moment=datetime.datetime(2026, 5, 1, 12, minute, tzinfo=datetime.UTC), session="", blend_file=blend_file, scene_name="Kiosk", camera_name=camera, engine="CYCLES")
-    return StoredRender(key=key, picture=key, space="Linear Rec.709", raw=None, sample=SceneFrame(1), size=(8, 4), origin=origin)
+    origin = RenderOrigin(blend_file=blend_file, scene_name="Kiosk", camera_name=camera, engine="CYCLES", sample=SceneFrame(1))
+    return StoredRender(key=key, picture=key, space="Linear Rec.709", raw=None, size=(8, 4), moment=datetime.datetime(2026, 5, 1, 12, minute, tzinfo=datetime.UTC), session="", origin=origin)
 
 
 def _filled(files: RenderFiles) -> Outcome[int]:
@@ -88,12 +88,12 @@ def test_render_before_is_of_the_same_camera_and_outlives_the_limit(opened: Call
         settled(renders.add(render, _filled))
     settled(renders.annotate(picked.key, "approved"))
 
-    settled(renders.trim(10, takes[1][-1].origin))
+    settled(renders.trim(10, "", takes[1][-1].origin))
 
     assert {render.key for render in renders.renders} == {render.key for render in (picked, *takes[0], *takes[1])}
     assert [renders.before(render) for render in takes[1]] == list(map(Some, takes[0]))
     assert renders.before(takes[0][1]) == NOTHING
-    assert set(renders.latest(takes[1][0].origin)) == set(takes[1])
+    assert set(renders.latest("", takes[1][0].origin)) == set(takes[1])
 
 
 def test_history_keeps_each_picture_blender_rendered_once(registered: Registered, camera_scene: bpy.types.Scene, ocio_config: PyOpenColorIO.Config) -> None:
@@ -114,8 +114,8 @@ def test_history_keeps_each_picture_blender_rendered_once(registered: Registered
         assert bpy.ops.render.render() == {"FINISHED"}
 
     renders = history.stored.renders
-    assert [render.sample for render in renders] == [SceneFrame(2), SceneFrame(2), SceneFrame(1)]
-    assert history.stored.latest(history.origin(scene)) == renders[:1]
+    assert [render.origin.sample for render in renders] == [SceneFrame(2), SceneFrame(2), SceneFrame(1)]
+    assert history.latest(scene) == Some(renders[0])
     for render in renders:
         stored = settled(history.completed(render, ocio_config))
         assert settled(picture_hash(stored.file, stored.finished)) == render.picture
