@@ -40,6 +40,10 @@ _WIRED: Final = frozenset({
     "fluorescence",
     "fluorescence_band",
     "metamerism",
+    "fuzz_lean",
+    "retroreflection",
+    "displacement",
+    "spread_slope",
     "conductor",
     "edge_tint",
     "scattering",
@@ -101,6 +105,10 @@ class OpenPBR(msgspec.Struct, frozen=True, eq=False):
     fluorescence: Plane
     fluorescence_band: Plane
     metamerism: Plane
+    fuzz_normal: Plane
+    spread_normal: Plane
+    displacement: Plane
+    retroreflection: Plane
     omitted: tuple[str, ...]
 
     @staticmethod
@@ -247,7 +255,7 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
         samples = tuple(numpy.where(within, (line + offset) % size, line) for line, offset, size in zip(own, apart, covered.shape, strict=True))
         return msgspec.structs.replace(self, values={**self.values, **{name: values[samples] for name, values in self.varying.items() if name != COVERAGE}})
 
-    def openpbr(self, *, white_luminance: float = 1.0) -> OpenPBR:
+    def openpbr(self, *, white_luminance: float = 1.0, lights: tuple[tuple[float, tuple[float, float, float] | None], ...] = ()) -> OpenPBR:
         """Restates the bake as OpenPBR 1.1, with emission of `white_luminance` cd/m² as 1.0.
 
         Metal and body share the base and specular inputs by metalness. The medium takes a scattering
@@ -308,15 +316,22 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
             if term.endswith(measure) and term not in {"base_weight", "specular_weight"} and not self.reach(name)[1, lanes].any()
         )
         flashes = self.flashes
+        up = numpy.array((1.0, -1.0), numpy.float32)
+        lean = self["fuzz_lean"] * up
+        spread = beside(-self["spread_slope"] * up, one)
         carried = _WIRED | _RELIEF | {name for name, _ in fed.values()} | _HAZE
         return OpenPBR(
             terms={term: numpy.asarray(plane, numpy.float32) for term, plane in terms.items() if not term.startswith(idle)},
             axes={"specular": along, "coat": across, "haze": crossed},
             haze=beside(share, wide) if share.any() or flashes else numpy.zeros((1, 1, 4), numpy.float32),
-            flash=_flash(self) if flashes else numpy.zeros((1, 1, 8), numpy.float32),
+            flash=_flash(self, lights) if flashes else numpy.zeros((1, 1, 8), numpy.float32),
             fluorescence=self["fluorescence"],
             fluorescence_band=self["fluorescence_band"] * 1e-6,
             metamerism=self["metamerism"],
+            fuzz_normal=beside(lean, numpy.sqrt(numpy.maximum(1.0 - (lean**2).sum(axis=-1, keepdims=True), 0.0))),
+            spread_normal=spread / numpy.linalg.norm(spread, axis=-1, keepdims=True),
+            displacement=self["displacement"] * up,
+            retroreflection=self["retroreflection"],
             omitted=tuple(name for name in self.listing.stored if name not in carried and (self.reach(name) != numpy.array(self.listing.channels[name].unformed, numpy.float32)).any()),
         )
 
@@ -564,7 +579,7 @@ def _faced(bands: Plane, maps: MaterialMaps, /) -> Plane:
     return (share - inside) / numpy.maximum(1.0 - inside, numpy.finfo(numpy.float32).tiny) if inside.any() else share
 
 
-def _flash(maps: MaterialMaps, /) -> Plane:
+def _flash(maps: MaterialMaps, lights: tuple[tuple[float, tuple[float, float, float] | None], ...], /) -> Plane:
     """States the light that fibers or layers inside the body send out through its face.
 
     The face turns back what meets it aslant, so a wide flash sends out less of itself than a narrow one. A rough face scatters
@@ -581,7 +596,27 @@ def _flash(maps: MaterialMaps, /) -> Plane:
     bare, covered = (numpy.exp(-7.5 * maps["specular_roughness"] ** 2 * numpy.abs(index / outside - 1.0)) for outside in (1.0, maps["coat_ior"]))
     through = coated * covered
     total = (1.0 - coated) * bare + through
-    share = haze[..., 3:] * maps["haze_within"] * leaving * total
+    lean = maps["haze_lean"] * numpy.array((1.0, -1.0), numpy.float32)
+    square = (lean**2).sum(axis=-1, keepdims=True)
+    axis = numpy.sqrt(numpy.maximum(1.0 - square, 0.0))
+
+    def reached(direction: tuple[float, float, float] | None, /) -> Plane:
+        """Share escaping total internal reflection after a ray bends in and turns on the leaning fibers."""
+        if direction is None:
+            return numpy.exp(-8.0 * square / (1.0 + 2.8 * width**2))
+        ray = numpy.asarray(direction, numpy.float32)
+        normal = maps["geometry_normal"]
+        cosine = numpy.clip((normal @ ray)[..., None], 0.0, 1.0)
+        inside = numpy.sqrt(numpy.maximum(1.0 - (1.0 - cosine**2) / index**2, 0.0))
+        across = (ray - normal * cosine)[..., :2] / index
+        rising = numpy.maximum(2.0 * axis * ((across * lean).sum(axis=-1, keepdims=True) + inside * axis) - inside, 0.0)
+        beyond = numpy.maximum(index * numpy.sqrt(numpy.maximum(1.0 - rising**2, 0.0)) - 1.0, 0.0)
+        escaped = 1.0 - beyond / numpy.maximum(numpy.hypot(2.0 * index * width**2, beyond), numpy.finfo(numpy.float32).tiny)
+        return escaped * numpy.minimum(rising / numpy.maximum(inside, numpy.finfo(numpy.float32).tiny), 1.0) * cosine / numpy.maximum(inside, numpy.finfo(numpy.float32).tiny)
+
+    level = sum(power for power, _ in lights)
+    lit = sum((power / level) * reached(direction) for power, direction in lights) if level > 0.0 else reached(None)
+    share = haze[..., 3:] * maps["haze_within"] * leaving * total * lit
     leaned = maps["geometry_normal"] + beside(maps["haze_lean"] * index * numpy.array((1.0, -1.0), numpy.float32), numpy.zeros((1, 1, 1), numpy.float32))
     return beside(body[..., :3] * body[..., 3:] * haze[..., :3], share, leaned / numpy.linalg.norm(leaned, axis=-1, keepdims=True), through / numpy.where(total > 0.0, total, 1.0))
 

@@ -23,6 +23,7 @@ from rasm.records.faults import combined, completed, Fault, Outcome
 from rasm.records.files import atomic_write
 from rasm.records.progress import portion
 from rasm.textures.errors import TextureReason
+from rasm.textures.materials.illumination import Illumination
 from rasm.textures.materials.listing import listed, Listing, Plane
 from rasm.textures.materials.maps import beside, COVERAGE, HIGHLIGHT, in_bands, MaterialFile, MaterialMaps, OpenPBR, Window
 from rasm.textures.materials.texture_sets import BRIGHTNESS, color_config, Lane, LAYOUT, Levels, TextureFile
@@ -167,7 +168,8 @@ class TextureProfile(msgspec.Struct, frozen=True, dict=True):
         whole, lanes = source.whole, {(lane.name, lane.index) for file in self.files for lane in file.lanes}
         brightness = float(whole.reach("emission_color")[1, 3]) if ("emission_color", 0) in lanes and ("emission_color", 3) not in lanes else None
         density = {} if whole.pitch is None or whole.pitch <= 0.0 else {"XResolution": _INCH / whole.pitch, "YResolution": _INCH / whole.pitch, "ResolutionUnit": "in"}
-        shared = {**whole.fields(HIGHLIGHT if self._joins else ()), **({} if brightness is None else {BRIGHTNESS: str(brightness)}), **density}
+        folded = {"fluorescence", "fluorescence_band"} if "fluorescence" not in self.properties and whole.reach("fluorescence")[1, 3] > 0.0 else set()
+        shared = {**whole.fields(folded.union(HIGHLIGHT if self._joins else ())), **({} if brightness is None else {BRIGHTNESS: str(brightness)}), **density}
         outer = {"height": "coat_height"} if "coat_height" in source.stated and "coat_height" not in self.properties else {}
 
         def sheet(file: TextureFile, /) -> Outcome[_Sheet]:
@@ -189,7 +191,8 @@ class TextureProfile(msgspec.Struct, frozen=True, dict=True):
         kept = numpy.s_[-window.top % step :: step, ::step]
 
         def written(maps: MaterialMaps, /) -> Outcome[_Work]:
-            shown = maps if brightness is None else _dimmed(maps, brightness)
+            seen = maps if "fluorescence" in self.properties else _daylit(maps)
+            shown = seen if brightness is None else _dimmed(seen, brightness)
             thin = {name: plane if plane.shape[:2] == (1, 1) else plane[kept].copy() for name, plane in shown.values.items()}
             sheets = completed(sheet.write(shown, window.top) for sheet in held.sheets)
             return sheets.map(lambda _: msgspec.structs.replace(held, thin=(*held.thin, msgspec.structs.replace(shown, values=thin, shape=None))))
@@ -203,6 +206,8 @@ class TextureProfile(msgspec.Struct, frozen=True, dict=True):
         whole, stated = held.source.whole, held.source.stated
         channels, parents = whole.listing.channels, whole.listing.subchannels
         document, losses = self._document(_stacked(held.thin), held.sheets, stem, whole.extent)
+        if whole.reach("fluorescence")[1, 3] > 0.0 and "fluorescence" not in self.properties:
+            losses = (*losses, *Fault.of(TextureReason.APPROXIMATED, stem, self.reasons.get("fluorescence"), member="fluorescence"))
         unstated = (name for name in self.properties if not (channels[name].derived or name in stated or parents.get(name, ("",))[0] in stated))
         left = tuple(fault for name in unstated for fault in Fault.of(TextureReason.OMITTED, stem, member=name))
         paths = completed(sheet.output.publish() for sheet in held.sheets)
@@ -284,6 +289,20 @@ class TextureProfile(msgspec.Struct, frozen=True, dict=True):
 
 def _filename(file: TextureFile, stem: str, /) -> str:
     return f"{stem}_{file.suffix}.png"
+
+
+def _daylit(maps: MaterialMaps, /) -> MaterialMaps:
+    """Bakes the same unit daylight as the native writers into the two colors of a dielectric."""
+    if maps.reach("fluorescence")[1, 3] <= 0.0:
+        return maps
+    glow = Illumination().colors(maps, maps.openpbr())["fluoresced"]
+    base, scattered = maps["base_color"], maps["subsurface_color"]
+    values = {name: plane for name, plane in maps.values.items() if name not in {"color", "base_weight", "fluorescence", "fluorescence_band"}}
+    values["base_color"] = beside(numpy.minimum(base[..., :3] * base[..., 3:] + glow, 1.0), numpy.ones((1, 1, 1), numpy.float32))
+    values["subsurface_color"] = beside(numpy.minimum(scattered[..., :3] + glow, 1.0), scattered[..., 3:])
+    return msgspec.structs.replace(
+        maps, values=values, limits={name: ends for name, ends in maps.limits.items() if name not in {"color", "base_color", "base_weight", "subsurface_color", "fluorescence", "fluorescence_band"}}
+    )
 
 
 def _dimmed(maps: MaterialMaps, brightness: float, /) -> MaterialMaps:

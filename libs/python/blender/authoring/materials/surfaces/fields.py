@@ -131,6 +131,11 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
     flash: Input[float] | None = None
     flash_color: Input = None
     flash_normal: Input = None
+    fuzz_normal: Input = None
+    spread_normal: Input = None
+    retroreflection: Input[float] | None = None
+    shift_u: Input[float] | None = None
+    shift_v: Input[float] | None = None
     flash_coat: Input[float] | None = None
     conductor_color: Input = None
     conductor_ior: Input = None
@@ -272,7 +277,8 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
             bands: tuple[Component, ...] = ("Alpha",) if tinted else ("Red", "Green", "Blue", "Alpha")
             numbers |= {name: image[band] for name, band in zip(names[1:] if tinted else names, bands, strict=False)}
 
-        held, own = colors | numbers, frozenset(cls.__struct_fields__) - {"slope_variance", "coat_slope_variance", "flash_normal", *FACINGS}
+        normals = ("flash_normal", "fuzz_normal", "spread_normal")
+        held, own = colors | numbers, frozenset(cls.__struct_fields__) - {"slope_variance", "coat_slope_variance", *normals, *FACINGS}
         facing, outer = (tangent_normal(held[name], uv_map=uv_map, base="ORIGINAL", signed=True) if name in held else None for name in FACINGS)
         flat = geometry_normal() if "geometry_coat_normal" in held or (facing is not None and "coat_height" in held) else None
         thin = held["geometry_thin_walled"]
@@ -283,7 +289,7 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
             mesh_height=mesh_height,
             geometry_normal=facing,
             geometry_coat_normal=value_or(outer, flat),
-            flash_normal=tangent_normal(held["flash_normal"], uv_map=uv_map, base="ORIGINAL", signed=True) if "flash_normal" in held else None,
+            **{name: tangent_normal(held[name], uv_map=uv_map, base="ORIGINAL", signed=True) for name in normals if name in held},
             bumped="geometry_normal" not in held,
             coat_bumped="geometry_coat_normal" not in held,
             controls={name: term for name, term in numbers.items() if name not in level and name in listing.channels and name not in own},
@@ -320,7 +326,11 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
         units = arithmetic("DIVIDE", 1.0, arithmetic("MAXIMUM", meters_per_unit, 0.0))
         mesh = value_or(mesh_height, _layered(_mixed, factors, tuple(value_or(field.mesh_height, field.outermost) for field in fields)))
         shaders, eevee, plain, signals = zip(*(_shaded(field, kind, units, mesh, filter_width) for field in fields), strict=True)
-        placed = {"surface": _layered(mix_shader, factors, shaders), "displacement": None if mesh == 0.0 else displacement(mesh, scale=units, space="WORLD"), "mesh_height": mesh}
+        move = None if mesh == 0.0 else displacement(mesh, scale=units, space="WORLD")
+        if any(field.shift_u is not None or field.shift_v is not None for field in fields):
+            u, v = (_layered(_mixed, factors, tuple(value_or(getattr(field, axis), 0.0) for field in fields)) for axis in ("shift_u", "shift_v"))
+            move = Expr.of(bpy.types.ShaderNodeVectorDisplacement, combine_xyz(u, mesh, v), 0.0, units, socket_type=bpy.types.NodeSocketVector, space="TANGENT")
+        placed = {"surface": _layered(mix_shader, factors, shaders), "displacement": move, "mesh_height": mesh}
         if shaders != eevee:
             placed["eevee_surface"] = _layered(mix_shader, factors, eevee)
         return placed | (signals[0] if len(signals) == 1 else _joined(_layered(mix_shader, factors, plain), factors, fields, signals, meters_per_unit)) | placed
@@ -424,9 +434,53 @@ def _shaded(surface: SurfaceFields, kind: Bsdf, units: Input[float], mesh: Input
     placed = {} if surface.thickness is None else {"thickness": product(surface.thickness, units)}
     scaled = {name: product(term, units) if is_length(name) else term for name, term in core.items()}
     plain = _closure(surface, kind, scaled)
-    body = plain if surface.flash is None else _closure(surface, kind, scaled, surface.flash)
+    body = _oriented(surface, kind, scaled, plain)
     cycles, eevee = _glowing(surface, body, scaled)
     return cycles, eevee, plain, properties | placed
+
+
+def _oriented(surface: SurfaceFields, kind: Bsdf, core: Mapping[str, Input], plain: Expr, /) -> Expr:
+    """Gives the nap, the scattered light and the part that returns to its lamp their own normals."""
+    turned = value_or(surface.retroreflection, 0.0)
+    if surface.spread_normal is None and surface.fuzz_normal is None and turned == 0.0:
+        return plain if surface.flash is None else _closure(surface, kind, core, surface.flash)
+    spread = core.get("subsurface_weight", 0.0) if surface.spread_normal is not None else 0.0
+    fuzz = core.get("fuzz_weight", 0.0) if surface.fuzz_normal is not None else 0.0
+    visible = core.get("geometry_opacity", 1.0)
+    terms = {
+        **core,
+        **({"fuzz_weight": 0.0} if surface.fuzz_normal is not None else {}),
+        **({"subsurface_weight": 0.0, "base_weight": product(core.get("base_weight", 1.0), arithmetic("SUBTRACT", 1.0, spread))} if surface.spread_normal is not None else {}),
+    }
+
+    def mirror(weight: Input, /) -> Expr:
+        return _closure(surface, kind, {**terms, "specular_weight": weight}, surface.flash)
+
+    body = mirror(core.get("specular_weight", 1.0))
+    if turned != 0.0:
+        incoming = Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Incoming", socket_type=bpy.types.NodeSocketVector)
+        returned = bsdf({**terms, "base_weight": 0.0, "base_metalness": 0.0, "transmission_weight": 0.0, "coat_weight": 0.0, "emission_luminance": 0.0, "geometry_normal": incoming}, kind=kind)
+        body = mix_shader(turned, body, Expr.of(bpy.types.ShaderNodeAddShader, mirror(0.0), returned, socket_type=bpy.types.NodeSocketShader))
+    if spread != 0.0:
+        color = product(core.get("subsurface_color", _WHITE), product(visible, product(spread, arithmetic("SUBTRACT", 1.0, core.get("base_metalness", 0.0)))))
+        scattered = Expr.of(
+            bpy.types.ShaderNodeSubsurfaceScattering,
+            inputs=ports((
+                ("Color", color),
+                ("Scale", core.get("subsurface_radius")),
+                ("Radius", core.get("subsurface_radius_scale")),
+                ("IOR", core.get("specular_ior")),
+                ("Anisotropy", core.get("subsurface_scatter_anisotropy")),
+                ("Normal", surface.spread_normal),
+            )),
+            socket_type=bpy.types.NodeSocketShader,
+        )
+        body = Expr.of(bpy.types.ShaderNodeAddShader, body, scattered, socket_type=bpy.types.NodeSocketShader)
+    if fuzz != 0.0:
+        tint = product(core.get("fuzz_color", _WHITE), product(fuzz, visible))
+        sheen = Expr.of(bpy.types.ShaderNodeBsdfSheen, tint, core.get("fuzz_roughness"), surface.fuzz_normal, socket_type=bpy.types.NodeSocketShader)
+        return Expr.of(bpy.types.ShaderNodeAddShader, body, sheen, socket_type=bpy.types.NodeSocketShader)
+    return body
 
 
 def _glowing(surface: SurfaceFields, body: Expr, core: Mapping[str, Input], /) -> tuple[Expr, Expr]:

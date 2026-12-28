@@ -13,6 +13,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
+from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ
 from rasm.rasters.files.images import BandFile
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import combined, completed, Outcome
@@ -24,7 +25,7 @@ from rasm.textures.materials.maps import beside, in_bands, MaterialFile, Materia
 # --- [VALUES] ---------------------------------------------------------------------------
 
 FACINGS: Final = ("geometry_normal", "geometry_coat_normal")
-SIGNED: Final = frozenset({"excitation", "subsurface_radius_scale", "flash_normal", "conductor_ior", "conductor_extinction", *FACINGS})
+SIGNED: Final = frozenset({"fuzz_normal", "spread_normal", "excitation", "subsurface_radius_scale", "flash_normal", "conductor_ior", "conductor_extinction", *FACINGS})
 LOBES: Final = ("specular", "coat", "haze")
 _HALF: Final = 2.0**-10
 _SOURCE: Final = "material:source"
@@ -115,7 +116,8 @@ def restated(maps: MaterialMaps, white_luminance: float, illumination: Illuminat
     Returns:
         Planes by field, the share of a haze as a color where its bands differ and the color of a metal apart where a body beside it has another.
     """
-    surface, channels = maps.openpbr(white_luminance=white_luminance), maps.listing.channels
+    lights = tuple((float(BT709_RGB_TO_XYZ[1] @ lamp.light), lamp.direction) for lamp in illumination.lamps)
+    surface, channels = maps.openpbr(white_luminance=white_luminance, lights=lights), maps.listing.channels
     body, metal, (least, most) = maps.reach("base_color"), maps.reach("conductor")[:, :3], maps.reach("base_metalness")
     parted = least[0] < 1.0 and most[0] > 0.0 and not numpy.array_equal(body[:, :3] * body[:, 3:], metal)
     share, bands, flashes = surface.haze[..., :3], maps.reach("haze"), maps.flashes
@@ -128,6 +130,9 @@ def restated(maps: MaterialMaps, white_luminance: float, illumination: Illuminat
         "haze_roughness": surface.haze[..., 3:],
         **({"flash": surface.flash[..., 3:4], "flash_normal": surface.flash[..., 4:7], "flash_coat": surface.flash[..., 7:]} if flashes else {}),
         **({"flash_color": converted(surface.flash[..., :3])} if flashes and (bands[:, :3] != 1.0).any() else {}),
+        **({"fuzz_normal": surface.fuzz_normal} if maps.reach("fuzz_lean").any() and "fuzz_weight" in terms else {}),
+        **({"spread_normal": surface.spread_normal} if maps.reach("spread_slope").any() and "subsurface_weight" in terms else {}),
+        **({"shift_u": surface.displacement[..., :1], "shift_v": surface.displacement[..., 1:]} if maps.reach("displacement").any() else {}),
         "coat_thickness": maps.laid,
         "element": (maps["element"] @ numpy.array(((2.0**-32,), (2.0**-16,)))).astype(numpy.float32),
         **{f"{lobe}_{axis}": surface.axes[lobe][..., lane : lane + 1] for lobe in LOBES for lane, axis in enumerate(("cosine", "sine"))},
