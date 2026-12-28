@@ -378,12 +378,13 @@ internal sealed unsafe class NativeLighting : IDisposable {
 
     // --- [READING]
 
-    internal (metal_environment Environment, IMTLTexture Radiance, IMTLTexture Filtered) Environment
+    internal (metal_environment Environment, metal_light Sun, IMTLTexture Radiance, IMTLTexture Filtered) Environment
         => Native.Retained(static address => {
             void* radiance = null;
             void* filtered = null;
-            metal_environment environment = MetalMaterials.Interface->lighting_environment_read((material_lighting*)address, &radiance, &filtered);
-            return (environment, Texture(radiance), Texture(filtered));
+            metal_light sun = default;
+            metal_environment environment = MetalMaterials.Interface->lighting_environment_read((material_lighting*)address, &radiance, &filtered, &sun);
+            return (environment, sun, Texture(radiance), Texture(filtered));
 
             static IMTLTexture Texture(void* native) => Runtime.GetINativeObject<IMTLTexture>((nint)native, owns: false)!;
         });
