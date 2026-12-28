@@ -462,6 +462,7 @@
     "Files.Setting.Position": "3D position pass",
     "Files.Setting.Reader": "EXR layout",
     "Files.Setting.Run Length": "Run-length compression",
+    "Files.Setting.Stem": "Starts with",
     "Files.Setting.None": "Single part",
     "Files.Setting.Blender": "Blender multipart",
     "Files.Setting.Nuke World": "Nuke multipart · world normals",
