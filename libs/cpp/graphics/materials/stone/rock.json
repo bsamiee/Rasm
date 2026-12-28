@@ -91,7 +91,12 @@
         },
         "mosaic": { "base": "crackle", "source": "The same table: pieces turned by 10 to 25 degrees, 15 to 35 % of cement and paste", "fractures": { "network": { "rounding": 0.3 }, "motion": { "rotation": 0.4363 }, "filling": "streaked_calcite" } },
         "rubble": { "base": "mosaic", "source": "The same table: no piece fits the next, 40 to 75 % of cement and paste", "fractures": { "motion": { "rotation": 1.5708 } } },
-        "net": { "base": "crackle", "source": "A crackle breccia that healed before its pieces turned", "fractures": { "motion": { "rotation": 0.0 } } }
+        "healed_crackle": { "base": "crackle", "source": "A crackle breccia that healed before its pieces turned", "fractures": { "motion": { "rotation": 0.0 } } },
+        "net": {
+            "base": "crackle",
+            "source": "Designed after what the nets of Marble006, 012, 016 and 021 of ambientcg.com share, CC0 sets made in software and no scans",
+            "fractures": { "network": { "walls": { "hurst": 0.8, "ductility": 0.3 }, "turn": 0.8, "bend": 0.35, "aperture_spread": 0.8, "scaling": 0.8, "zone": 0.4, "division": 0.9, "maturity": 0.0, "taper": 0.5 }, "motion": { "rotation": 0.0 }, "filling": { "batter": 0.8 } }
+        }
     },
     "material_cloud": { "buff": { "size": 0.05, "stretch": 6.0, "contrast": 0.2, "hurst": 0.62 } },
     "material_grading": {
@@ -102,7 +107,6 @@
             ]
         }
     },
-    "material_seam": { "pressure": { "source": "Teeth of a few millimeters, Toussaint 2018. Thickness, reach and share of the contacts are designed", "thickness": 0.0004, "occupancy": 0.02, "reach": 0.2, "swelling": 1.0, "suture": 0.003, "tooth": 0.003 } },
     "material_layering": {
         "schist": {
             "folds": [
@@ -216,7 +220,7 @@
             "veins": [
                 {
                     "name": "network",
-                    "base": "net",
+                    "base": "healed_crackle",
                     "fractures": { "network": { "walls": { "amplitude": 0.003, "wavelength": 0.15 }, "attitude": { "strike": -0.6 }, "spacing": 0.45, "length": 0.9, "depth": 0.45, "aperture": 0.002, "finest": 0.15, "seed": 11 }, "filling": { "base": "smoky_calcite", "asymmetry": 0.5, "fade": 0.006 } }
                 },
                 { "name": "threads", "base": "hairlines", "length": 0.5, "fractures": { "network": { "attitude": { "strike": -0.9 }, "seed": 12 }, "filling": "smoky_calcite" } }
@@ -352,29 +356,62 @@
         },
         "nuvolato": {
             "base": "white_marble",
-            "source": "Marble of Carrara clouded and striped by very fine pyrite, researchgate 342502765, in crystals of 0.15 to 0.20 mm, both read in search excerpts. Its share of pyrite is designed between carrara and bardiglio, and so are its clouds and stripes",
+            "source": "Designed after the procedural set https://ambientcg.com/view?id=Marble012, CC0, made in software and no scan",
             "veins": [
                 {
                     "name": "clouds",
                     "base": "net",
-                    "fractures": { "network": { "walls": { "amplitude": 0.005, "wavelength": 0.25 }, "attitude": { "strike": 0.15 }, "spacing": 0.5, "length": 1.0, "depth": 0.5, "aperture": 0.004, "finest": 0.25, "seed": 5 }, "filling": { "base": "smoky_calcite", "opacity": 0.6, "feathering": 1.2 } }
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.0103, "wavelength": 0.1 }, "attitude": { "strike": 0.12 }, "spacing": 0.28, "length": 0.6, "depth": 0.51, "share": 0.45, "aperture": 0.007, "aperture_spread": 1.1, "zoning": 1.2, "finest": 0.14, "rounding": 0.06, "seed": 5 },
+                        "filling": {
+                            "body": { "color": [0.23, 0.23, 0.265] },
+                            "margin": { "base": "clouded_calcite", "color": [0.16, 0.16, 0.185] },
+                            "alteration": [0.72, 0.72, 0.75],
+                            "alteration_strength": 0.6,
+                            "alteration_reach": 0.006,
+                            "alteration_spread": 0.9,
+                            "opacity": 0.75,
+                            "band": 0.002,
+                            "banding": 0.5,
+                            "feathering": 1.2,
+                            "bead": 0.03,
+                            "beading": 0.8
+                        }
+                    }
                 }
             ],
             "layering": { "attitude": { "strike": 0.15 } },
-            "mottle": { "size": 0.15, "stretch": 2.0, "contrast": 1.4 },
+            "minerals": { "calcite": { "body": { "base": "clouded_calcite", "color": [0.52, 0.525, 0.6] } }, "impurity": { "body": { "base": "clouded_calcite", "color": [0.22, 0.22, 0.255] }, "laminae": { "contrast": 0.5 } } },
+            "mottle": { "size": 0.05, "stretch": 1.4, "contrast": 1.4 },
             "straining": 0,
-            "strata": { "marble": { "content": [0.01, 0.0, 0.0], "grain": { "size": 0.00018 } } }
+            "strata": { "marble": { "content": [0.259, 0.0, 0.0], "grain": { "size": 0.0014 } } }
         },
         "dolomite": {
-            "base": "thassos",
-            "source": "White dolomite marble of Brazil with gray veins, sold as super white. No petrography of it was found, so its ground is that of thassos. Its veins are colored by pyrite and limonite, USGS splib06a, and their directions and spacings are designed",
-            "synonyms": ["super white", "super white dolomite"],
+            "base": "white_marble",
+            "source": "Designed after the procedural set https://ambientcg.com/view?id=Marble021, CC0, made in software and no scan",
             "veins": [
-                { "name": "gray_hairlines", "base": "hairlines", "spacing": 0.1, "fractures": { "network": { "attitude": { "strike": 0.3 }, "seed": 7 }, "filling": "smoky_calcite" } },
-                { "name": "rust_hairlines", "base": "hairlines", "length": 0.5, "spacing": 0.3, "fractures": { "network": { "attitude": { "strike": 0.25 }, "seed": 5 }, "filling": { "body": { "color": [0.407, 0.28, 0.146] }, "opacity": 0.6 } } }
+                {
+                    "name": "gray_hairlines",
+                    "base": "net",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.00493, "wavelength": 0.05 }, "attitude": { "strike": 0.3 }, "spacing": 0.1, "length": 0.2, "depth": 0.17, "turn": 0.9, "share": 0.4, "aperture": 0.0012, "zone": 0.25, "zoning": 1.2, "finest": 0.06, "rounding": 0.0, "seed": 7 },
+                        "filling": { "body": { "color": [0.55, 0.54, 0.52] }, "opacity": 0.35, "batter": 1.0, "bead": 0.012, "beading": 1.0 }
+                    }
+                },
+                {
+                    "name": "rust_hairlines",
+                    "base": "net",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.00821, "wavelength": 0.08 }, "attitude": { "strike": 0.25 }, "spacing": 0.3, "length": 0.5, "depth": 0.425, "share": 0.28, "aperture": 0.0018, "aperture_spread": 1.0, "zone": 0.35, "zoning": 1.4, "finest": 0.13, "rounding": 0.0, "seed": 5 },
+                        "filling": { "body": { "color": [0.36, 0.26, 0.18] }, "alteration": [0.9, 0.84, 0.78], "alteration_strength": 0.5, "alteration_reach": 0.004, "alteration_spread": 0.9, "opacity": 0.6, "batter": 1.0, "bead": 0.01, "beading": 1.0 }
+                    }
+                }
             ],
-            "layering": { "attitude": { "strike": 0.3, "lean": 0.3008 } },
-            "mottle": { "contrast": 1.2 }
+            "layering": { "attitude": { "strike": 0.3 } },
+            "minerals": { "calcite": { "body": { "color": [0.93, 0.925, 0.91], "hardness": 0.38 } }, "impurity": { "body": { "base": "clouded_calcite", "color": [0.6, 0.52, 0.45] } } },
+            "mottle": { "size": 0.3, "stretch": 1.5, "contrast": 1.2 },
+            "straining": 0,
+            "strata": { "marble": { "content": [0.0119, 0.0, 0.0] } }
         },
         "crema_marfil": {
             "base": "white_marble",
@@ -499,7 +536,7 @@
             "veins": [
                 {
                     "name": "network",
-                    "base": "net",
+                    "base": "healed_crackle",
                     "fractures": {
                         "network": { "walls": { "amplitude": 0.004, "wavelength": 0.2 }, "attitude": { "strike": 0.7 }, "spacing": 0.6, "length": 0.9, "depth": 0.6, "aperture": 0.002, "aperture_spread": 0.8, "finest": 0.2, "seed": 71 },
                         "filling": {
@@ -534,7 +571,7 @@
             "veins": [
                 {
                     "name": "gold",
-                    "base": "net",
+                    "base": "healed_crackle",
                     "fractures": {
                         "network": { "walls": { "amplitude": 0.006, "wavelength": 0.12, "ductility": 0.9 }, "spacing": 0.12, "length": 0.5, "depth": 0.5, "turn": 0.25, "aperture": 0.004, "aperture_spread": 1.0, "finest": 0.06, "rounding": 0.25, "seed": 5 },
                         "filling": { "base": "streaked_calcite", "body": { "color": [0.434, 0.306, 0.164] }, "core": { "color": [0.778, 0.699, 0.573] }, "margin": { "color": [0.215, 0.125, 0.0537] } }
@@ -549,36 +586,72 @@
         },
         "belvedere": {
             "base": "black_limestone",
-            "source": "Black stone with smoky veins, sold under one name from Brazil, Angola and Spain and called quartzite, granite and marble in turn, so no petrography stands behind it. Its veins are colored as calcite with 50 and 15 % of pyrite, USGS splib06a, and the rest is designed",
+            "source": "Designed after the procedural set https://ambientcg.com/view?id=Marble006, CC0, made in software and no scan",
             "veins": [
                 {
                     "name": "smoke",
                     "base": "net",
                     "fractures": {
-                        "network": { "walls": { "amplitude": 0.003, "wavelength": 0.15 }, "attitude": { "strike": -0.12 }, "spacing": 0.3, "length": 0.6, "depth": 0.3, "aperture": 0.004, "bias": 0.6, "finest": 0.15, "seed": 5 },
-                        "filling": { "body": { "color": [0.09, 0.086, 0.071] }, "core": { "base": "clouded_calcite", "color": [0.219, 0.213, 0.182] }, "core_share": 0.45, "opacity": 0.6, "band": 0.002, "banding": 0.8, "feathering": 1.6 }
+                        "network": { "walls": { "amplitude": 0.0123, "wavelength": 0.1 }, "attitude": { "strike": -0.12 }, "spacing": 0.16, "length": 0.42, "depth": 0.357, "turn": 0.6, "share": 0.62, "aperture": 0.009, "aperture_spread": 1.0, "bias": 0.6, "zone": 0.35, "zoning": 1.2, "finest": 0.11, "seed": 5 },
+                        "filling": {
+                            "base": "streaked_calcite",
+                            "body": { "color": [0.1, 0.1, 0.088] },
+                            "core": { "color": [0.2, 0.2, 0.18] },
+                            "margin": { "base": "dense", "color": [0.03, 0.03, 0.027] },
+                            "margin_width": 0.0,
+                            "opacity": 0.6,
+                            "batter": 0.8,
+                            "core_share": 0.45,
+                            "feathering": 1.6,
+                            "bead": 0.02,
+                            "beading": 1.0
+                        }
                     }
                 }
             ],
-            "layering": { "attitude": { "strike": -0.12 }, "seed": 2 },
-            "mottle": { "size": 0.05, "contrast": 1.4 },
-            "strata": { "marble": { "grain": { "size": 0.0006 } } }
+            "layering": { "laminae": { "thickness": 0.008 }, "attitude": { "strike": -0.1 }, "seed": 2 },
+            "minerals": { "calcite": { "body": { "color": [0.0025, 0.0025, 0.0025] } }, "impurity": { "body": { "color": [0.06, 0.062, 0.055] }, "laminae": { "contrast": 0.6 } } },
+            "mottle": { "size": 0.03, "contrast": 1.5 },
+            "strata": { "marble": { "content": [0.274, 0.0, 0.0], "grain": { "size": 0.0006 } } }
         },
         "grigio_carnico": {
             "base": "black_limestone",
-            "source": "Bituminous Devonian limestone of the Carnic Alps, whose white veins and clouds of calcite show that it was broken, draenert.de, with black stylolites along its beds, Diemer 2012 as quoted beside flickr.com/photos/jsjgeology/41110744044. No size in it was found measured. Pieces of 100 mm, their share of calcite and all directions are designed within a crackle breccia of Applied Sciences 12, 2566",
-            "synonyms": ["Carnic gray", "Grigio Carnico limestone"],
+            "source": "Designed after the procedural set https://ambientcg.com/view?id=Marble016, CC0, made in software and no scan",
             "veins": [
                 {
                     "name": "web",
                     "base": "net",
-                    "fractures": { "network": { "walls": { "amplitude": 0.001, "wavelength": 0.05 }, "attitude": { "strike": 0.3 }, "spacing": 0.1, "length": 0.2, "depth": 0.1, "aperture": 0.001, "finest": 0.05, "seed": 7 }, "filling": { "body": { "color": [0.645, 0.636, 0.597] }, "opacity": 0.8 } }
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.00493, "wavelength": 0.04 }, "attitude": { "strike": 0.3 }, "spacing": 0.06, "length": 0.1, "depth": 0.085, "turn": 0.9, "share": 0.72, "aperture": 0.002, "aperture_spread": 0.9, "zone": 0.2, "zoning": 1.4, "finest": 0.032, "rounding": 0.0, "seed": 7 },
+                        "filling": { "body": { "color": [0.2, 0.215, 0.2] }, "opacity": 0.7, "bead": 0.008, "beading": 1.0 }
+                    }
                 },
-                { "name": "main", "base": "veins", "spacing": 0.4, "fractures": { "network": { "attitude": { "strike": -0.6 }, "seed": 5 } } }
+                {
+                    "name": "main",
+                    "base": "net",
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.0123, "wavelength": 0.07 }, "attitude": { "strike": -0.6 }, "spacing": 0.32, "length": 0.5, "depth": 0.425, "turn": 1.0, "share": 0.42, "aperture": 0.0034, "zoning": 0.9, "finest": 0.16, "seed": 5 },
+                        "filling": {
+                            "base": "streaked_calcite",
+                            "body": { "color": [0.3, 0.37, 0.34] },
+                            "core": { "color": [0.5, 0.6, 0.56] },
+                            "margin": { "base": "dense", "color": [0.08, 0.095, 0.088] },
+                            "margin_width": 0.0,
+                            "batter": 0.5,
+                            "core_share": 0.5,
+                            "band": 0.001,
+                            "banding": 0.7,
+                            "feathering": 1.3,
+                            "bead": 0.01,
+                            "beading": 0.8
+                        }
+                    }
+                }
             ],
-            "layering": { "attitude": { "strike": 0.3 }, "seed": 2 },
-            "minerals": { "[2]": { "name": "organic matter", "body": "pyrite" } },
-            "partings": [{ "name": "stylolites", "seam": "pressure", "mineral": "organic matter" }]
+            "layering": { "laminae": { "thickness": 0.008 }, "attitude": { "strike": 0.3 }, "seed": 2 },
+            "minerals": { "calcite": { "body": { "color": [0.02, 0.021, 0.02] } }, "impurity": { "body": { "color": [0.12, 0.125, 0.12] }, "laminae": { "contrast": 0.4 } } },
+            "mottle": { "size": 0.018, "contrast": 1.5 },
+            "strata": { "marble": { "content": [0.229, 0.0, 0.0], "grain": { "size": 0.0008, "shade": 0.1 } } }
         },
         "emperador": {
             "base": "black_limestone",
@@ -610,7 +683,7 @@
                 { "name": "serpentine_veins", "base": "hairlines", "length": 0.6, "spacing": 0.0665, "fractures": { "network": { "attitude": { "strike": -0.5 }, "seed": 82 }, "filling": { "body": { "base": "dense", "color": [0.322, 0.341, 0.236] }, "band": 0.0002, "banding": 0.5 } } },
                 {
                     "name": "carbonate_network",
-                    "base": "net",
+                    "base": "healed_crackle",
                     "fractures": {
                         "network": { "walls": { "amplitude": 0.004, "wavelength": 0.18 }, "attitude": { "strike": 0.2 }, "spacing": 0.5, "length": 0.9, "depth": 0.5, "aperture": 0.002, "aperture_spread": 1.0, "finest": 0.18, "seed": 83 },
                         "filling": { "body": { "base": "clouded_calcite", "color": [0.696, 0.673, 0.561] }, "opacity": 0.9, "bead": 0.02, "beading": 0.4 }
@@ -685,7 +758,7 @@
             "veins": [{ "name": "healed", "base": "hairlines", "spacing": 0.133, "fractures": { "network": { "attitude": { "strike": -0.6 }, "seed": 95 }, "filling": { "body": { "base": "calcite" }, "opacity": 0.5 } } }],
             "layering": { "attitude": { "strike": 0.3 }, "seed": 43 },
             "minerals": { "calcite": { "body": { "base": "clouded_calcite", "color": [0.845, 0.797, 0.699] } }, "impurity": { "body": { "base": "clouded_calcite", "color": [0.741, 0.656, 0.506] } }, "[2]": { "name": "iron", "body": { "base": "dense", "color": [0.176, 0.109, 0.0544] } } },
-            "partings": [{ "name": "pressure_seams", "seam": "pressure", "mineral": "iron" }],
+            "partings": [{ "name": "pressure_seams", "seam": { "thickness": 0.0004, "occupancy": 0.02, "reach": 0.2, "swelling": 1.0, "suture": 0.003, "tooth": 0.003 }, "mineral": "iron" }],
             "strata": { "marble": { "grain": { "size": 1e-5, "shade": 0.0 } } },
             "synonyms": ["Dehbid", "دهبید"]
         },
@@ -1077,7 +1150,7 @@
             "partings": { "stylolite": { "seam": { "thickness": 0.0005, "suture": 0.004, "tooth": 0.003, "occupancy": 0.45 } } }
         },
         "onyx": {
-            "source": "Bands of a few millimeters to centimeters with domed fronts, as the banded travertine of the Lycus valley, Turkish Journal of Earth Sciences 34, 143, and columns of calcite over 1 cm long, as in eastern Anatolia, both read in search excerpts. Milky bands have the color of calcite, clear and gray ones that of calcite with 1 and 5 % of pyrite, USGS splib06a. The blue of others and all shares are designed. No free path was found measured for onyx, so its paths are designed to let 8 mm glow and 20 mm dim",
+            "source": "Bands of a few millimeters to centimeters with domed fronts, as the banded travertine of the Lycus valley, Turkish Journal of Earth Sciences 34, 143, and columns of calcite over 1 cm long, as in eastern Anatolia, both read in search excerpts. Colors and shares are designed after the procedural set Onyx015 of ambientcg.com, CC0, made in software and no scan. No free path was found measured for onyx, so its paths are designed to let 8 mm glow and 20 mm dim",
             "layering": {
                 "folds": [{ "name": "swell", "amplitude": 0.02, "wavelength": 0.4, "hinge": 0.6, "persistence": 0.3, "roughness": 0.4, "octaves": 3 }],
                 "beds": { "thickness": 0.012, "variation": 1.0, "correlation": 0.3, "extent": 12.0, "pinching": 1.4, "gradation": 0.4, "fading": 0.7, "doublings": 5, "seed": 6 },
@@ -1087,10 +1160,10 @@
             },
             "growth": { "nuclei": [0.15, 0.1], "relief": 0.035, "leveling": 0.3 },
             "minerals": [
-                { "name": "clear", "body": { "color": [0.645, 0.636, 0.597], "free_path": [0.0065, 0.0056, 0.005], "roughness": 0.05, "ior": 1.6, "hardness": 0.3 } },
-                { "name": "gray", "body": { "color": [0.394, 0.385, 0.345], "free_path": [0.011, 0.0094, 0.0083], "roughness": 0.04, "ior": 1.6, "hardness": 0.3 }, "gathering": 0.6, "beds": { "contrast": 0.8, "coherence": 0.3 }, "laminae": { "contrast": 0.9, "coherence": 0.3 } },
+                { "name": "clear", "body": { "color": [0.62, 0.61, 0.59], "free_path": [0.0065, 0.0056, 0.005], "roughness": 0.05, "ior": 1.6, "hardness": 0.3 } },
+                { "name": "gray", "body": { "color": [0.4, 0.385, 0.37], "free_path": [0.011, 0.0094, 0.0083], "roughness": 0.04, "ior": 1.6, "hardness": 0.3 }, "gathering": 0.6, "beds": { "contrast": 0.8, "coherence": 0.3 }, "laminae": { "contrast": 0.9, "coherence": 0.3 } },
                 { "name": "blue", "body": { "color": [0.42, 0.47, 0.52], "free_path": [0.0085, 0.0078, 0.0074], "roughness": 0.04, "ior": 1.6, "hardness": 0.3 }, "gathering": -0.4, "beds": { "contrast": 1.2, "coherence": 0.3 }, "laminae": { "contrast": 1.0, "coherence": 0.3 } },
-                { "name": "milk", "body": { "color": [0.902, 0.883, 0.843], "free_path": [0.0016, 0.0014, 0.0012], "roughness": 0.06, "ior": 1.6, "hardness": 0.3 }, "gathering": -1.0, "beds": { "contrast": 1.1, "coherence": 0.3 }, "laminae": { "contrast": 1.4, "coherence": 0.3 } }
+                { "name": "milk", "body": { "color": [0.9, 0.89, 0.87], "free_path": [0.0016, 0.0014, 0.0012], "roughness": 0.06, "ior": 1.6, "hardness": 0.3 }, "gathering": -1.0, "beds": { "contrast": 1.1, "coherence": 0.3 }, "laminae": { "contrast": 1.4, "coherence": 0.3 } }
             ],
             "mottle": { "size": 0.05, "stretch": 3.0, "contrast": 0.6, "hurst": 0.86 },
             "porosity": { "gathering": 0.5, "laminae": { "contrast": 1.0, "coherence": 0.3 } },
