@@ -405,6 +405,7 @@ struct Tool_contact {
 
 struct material_tool_marks::Reach {
     Planed_relief plane;
+    Dual<2> penetration MEANING("Depth the pressure can remove on the share it reaches");
     Dual<2> burr;
     Dual<2> proud MEANING("Meters that stand over the line of the face, which a tool that only rubs leaves");
     Dual<2> planed MEANING("Meters the highest places came down with the tool, 0 beside a drawn line, which leaves them standing");
@@ -893,6 +894,7 @@ inline auto material_tool_marks::scratched(const Tool_path& path, const float fi
         const material_cut::Marks edge = cutting ? cut.marks(path, (resting.standing(bridging) + lowest) * safe_div(1.0F, path.steepness)) : material_cut::Marks{};
         return {
             .plane = resting.planed(bridging, cutting ? lowest - path.gathered(edge.height, at) * path.steepness : lowest),
+            .penetration = sunk.without_unresolved_variance(),
             .burr = edge.burr * path.steepness,
             .proud = proud,
             .planed = path.ruled() ? Dual<2>() : max(lowered - ridge(), 0.0F),
@@ -1052,7 +1054,9 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
                 const Tool_contact contact = met.after(before.relief, before.loss);
                 const Tool_path path = tool.path(held, held.site, branch(seed, index));
                 const material_tool_marks::Reach reach = tool.reached(contact, path, whole, held.site);
-                const Dual<2> gone = positive_part(reach.plane.above).without_unresolved_variance();
+                const Dual<2> protruding = positive_part(reach.plane.above).without_unresolved_variance();
+                const bool rubbing = tool.reference > 0.0F && tool.cut.feed <= 0.0F && !path.ruled();
+                const Dual<2> gone = rubbing ? min(protruding, reach.penetration * reach.plane.reached) : protruding;
                 const float depth = safe_div(gone.value, reach.plane.reached);
                 const float scoring = -tool.grit.scored().depth;
                 const bool gritty = tool.grit.mesh > 0.0F || scoring > 0.0F;
