@@ -236,12 +236,15 @@ describe('workspace libraries', () => {
         await wheel(workspace, 'direct', 'py3-none-macosx_27_0_arm64', { 'core.dylib': 'mac', 'listing.json': 'mac' });
         await wheel(workspace, 'direct', 'py3-none-any', { 'listing.json': 'any' });
         const task = { graph: await workspace.graph(blender, { outputPath: 'packed' }), project: 'marker-tools', target: 'pack' };
-        const packed = async (platform: string) => Record.fromEntries((await Effect.runPromise(entries(join(workspace.root, `packed/marker_tools-1.2.3-${platform}.zip`)))).filter(([path]) => /core|listing/v.test(path)).map(([path, bytes]) => [basename(path), new TextDecoder().decode(bytes)]));
+        const packed = async (platform: string) => {
+            const files = await Effect.runPromise(entries(join(workspace.root, `packed/marker_tools-1.2.3-${platform}.zip`)));
+            return Record.fromEntries(files.filter(([path]) => /core|listing/v.test(path)).map(([path, bytes]) => [basename(path), new TextDecoder().decode(bytes)]));
+        };
 
         await workspace.execute(packExecutor, task, { platforms: ['linux-x64', 'macos-arm64'] });
 
-        expect(await packed('macos_arm64')).toStrictEqual({ 'core.dylib': 'mac', 'listing.json': 'mac' });
-        expect(await packed('linux_x64')).toStrictEqual({ 'listing.json': 'any' });
+        await expect(packed('macos_arm64')).resolves.toStrictEqual({ 'core.dylib': 'mac', 'listing.json': 'mac' });
+        await expect(packed('linux_x64')).resolves.toStrictEqual({ 'listing.json': 'any' });
 
         await wheel(workspace, 'direct', 'py3-none-manylinux_2_36_x86_64', { 'core.so': 'linux' });
 
