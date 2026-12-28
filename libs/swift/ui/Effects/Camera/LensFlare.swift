@@ -17,7 +17,7 @@ public import SwiftUI
         public var position: LayerPosition = .pointer(resting: UnitPoint(x: 0.3, y: 0.4))
         public var intensity: Float = 1
         public var tint: EffectColor = .white
-        public var radius: Float = 0.0533
+        public var radius: Float? = nil
         public var measured: Float = 0
         public var look: ImageFlare? = nil
     }
@@ -50,9 +50,11 @@ public import SwiftUI
                 row.seed &+= seed
                 return row
             }
+            let seen = look.elements.isEmpty && look.glass.count > 0 ? imaging_lamp.sun : .disc
             drawn.lamps = lamps.map { lamp in
                 let (place, color) = (lamp.position.point(in: size, following: frame.context.interaction), lamp.tint.sRGB(in: frame.context))
-                var source = imaging_lamp(at: CGPoint(x: pixels * place.x, y: pixels * place.y), light: lamp.intensity * color.w * SIMD3(color.x, color.y, color.z), radius: unit * lamp.radius)
+                let light = lamp.intensity * color.w * SIMD3(color.x * seen.light.x, color.y * seen.light.y, color.z * seen.light.z)
+                var source = imaging_lamp(at: CGPoint(x: pixels * place.x, y: pixels * place.y), light: light, radius: unit * (lamp.radius ?? seen.radius))
                 source.measured = lamp.measured
                 return source
             }
