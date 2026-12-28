@@ -1,0 +1,13 @@
+[
+    {
+        "name": "market-folded",
+        "medium": "print",
+        "families": ["newsprint", "halftone"],
+        "formed": [
+            { "stage": "picture", "file": "pictures/market.jpg", "width": 0.2 },
+            { "stage": "print_process", "base": "newsprint" },
+            { "stage": "paper_sheet", "base": "folded", "size": [0.21, 0.297] },
+            { "stage": "paper_folds", "base": "quarter" }
+        ]
+    }
+]
