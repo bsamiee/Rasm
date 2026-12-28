@@ -48,7 +48,7 @@ case ${output} in
         own=("${work}"/{groups,kernel}.o)
         case " $* " in
             *kernel.o*) own=() ;;
-            *) (cd "${work}" && "${compiler}" -std=c++2d "${placed[@]}" -O2 -c "${folder}"/{groups,kernel}.cpp) ;;
+            *) (cd "${work}" && "${compiler}" -std=c++2d "${placed[@]}" "-I${folder}/../.." -O2 -c "${folder}"/{groups,kernel}.cpp) ;;
         esac
         "${compiler}" "${metal[@]}" "${placed[@]}" -shared "$@" "${own[@]}" "${runtime[@]}" -o "${work}/output"
         ;;
