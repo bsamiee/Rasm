@@ -77,10 +77,10 @@ class PackedBlock(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return self._mark(block).map(lambda _: msgspec.structs.replace(self, origin=self.identity))
 
     def _mark(self, block: bpy.types.ID) -> Outcome[bpy.types.ID]:
-        return OwnershipTag(key=_ORIGIN, content=self.identity).write(_ORIGIN, block).map(lambda _: block)
+        return OwnershipTag(key=_ORIGIN, content=self.origin or self.identity).write(_ORIGIN, block).map(lambda _: block)
 
-    def found(self) -> Outcome[bpy.types.ID | None]:
-        """Returns the data-block of the open file that came from this one, as somebody left it since, else one that holds the same, `None` where there is neither."""
+    def found(self, *, compare: bool = True) -> Outcome[bpy.types.ID | None]:
+        """Returns the data-block of the open file that came from this one, as somebody left it since, else one that holds the same when comparing contents, `None` where there is neither."""
 
         def alike(blocks: tuple[bpy.types.ID, ...]) -> Outcome[bpy.types.ID | None]:
             if self.content is None:
@@ -91,7 +91,7 @@ class PackedBlock(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             origins = {self.identity, self.origin} - {None}
             marked = (block for block, tag in OwnershipTag.local(bpy.data, _ORIGIN, kind) if tag.content in origins)
             found = min(marked, key=lambda block: IdName.of(block) != self.block, default=None)
-            return Ok(found) if found is not None else alike(tuple(block for block in getattr(bpy.data, collection_name(kind)) if block.library is None))
+            return Ok(found) if found is not None or not compare else alike(tuple(block for block in getattr(bpy.data, collection_name(kind)) if block.library is None))
 
         return bpy_type(bpy.types.ID, self.kind).bind(searched)
 

@@ -337,14 +337,15 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Presets of the look, the selected layer and its last effect, those a scene has nothing for left out."""
 
         def drawn(addon: Addon) -> Outcome[tuple[Content, ...]]:
-            def held(listing: PresetList[Look[SceneLook]] | PresetList[Look[StackLayer]] | PresetList[Look[Entry]], draw: Draw[BpyStruct]) -> Content:
-                def shown(layout: bpy.types.UILayout, context: bpy.types.Context, holder: BpyStruct, addon: Addon) -> None:
-                    if listing is self.listings[0] or listing.current(addon, context).is_ok():
-                        draw(layout, context, holder, addon)
+            def shown(draws: tuple[Draw[BpyStruct], ...], layout: bpy.types.UILayout, context: bpy.types.Context, holder: BpyStruct, addon: Addon) -> None:
+                look, layer, effect = draws
+                look(layout, context, holder, addon)
+                for selected in self.running(addon, context).bind(selected_layer).to_option().to_list():
+                    layer(layout, context, holder, addon)
+                    if selected.effects:
+                        effect(layout, context, holder, addon)
 
-                return shown
-
-            return accumulated(listing.drawn(addon) for listing in self.listings).map(lambda draws: tuple(map(held, self.listings, draws)))
+            return accumulated(listing.drawn(addon) for listing in self.listings).map(lambda draws: (partial(shown, draws),))
 
         description = "Apply, add, or import look, layer, and effect presets"
         return Panel(key=f"{OWNERSHIP.key}_presets", description=description, items=(Layout(build=drawn, prerequisites=(self,)),), default_closed=True)

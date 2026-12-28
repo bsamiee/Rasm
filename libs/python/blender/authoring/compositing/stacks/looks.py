@@ -269,7 +269,8 @@ class Look[T: Finish](msgspec.Struct, frozen=True, kw_only=True):
 
     def opened(self, *, scope: ExitStack | None = None) -> Outcome[T]:
         """Returns the finish as `converted` does, with every packed data-block in the open file. The scope removes those that were not there."""
-        return self._read(lambda held: held.placed(scope=scope))
+        with ExitStack() as rollback:
+            return commit(self._read(lambda held: held.placed(scope=rollback)), rollback, scope)
 
     def _read(self, brought: Callable[[PackedImage | PackedBlock], Outcome[bpy.types.ID | None]], /) -> Outcome[T]:
         colored = converted(self.content, self.working_space, bpy.data.colorspace.working_space_interop_id, PyOpenColorIO.GetCurrentConfig())
@@ -307,7 +308,7 @@ class Look[T: Finish](msgspec.Struct, frozen=True, kw_only=True):
                 case _:
                     return stored(held)
 
-        return self.converted().map(lambda own: shown(own) == shown(content))
+        return self._read(lambda held: held.found(compare=False) if isinstance(held, PackedBlock) else held.found()).map(lambda own: shown(own) == shown(content))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
