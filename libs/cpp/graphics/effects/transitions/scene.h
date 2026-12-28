@@ -691,7 +691,7 @@ MEANING("Farthest a place of the finished picture reads from itself, right and d
     const float refracted =
         __builtin_fabsf(scene->fronts[0].refraction) + __builtin_fabsf(scene->fronts[1].refraction) + __builtin_fabsf(scene->fronts[2].refraction) + __builtin_fabsf(scene->fronts[3].refraction);
     const float stirred = __builtin_fabsf(flow->advance) + flow->turbulence + flow->gradient + flow->gradient_width + (flow->turn != 0.0F ? 2.0F * flow->radius : 0.0F);
-    const float grouped = scene->wipe.influence > 0.0F && scene->wipe.light.x != scene->wipe.light.y ? 1.5F * scene->wipe.cell : 0.0F;
+    const float grouped = scene->wipe.influence > 0.0F && __builtin_fabsf(scene->wipe.light.y - scene->wipe.light.x) > 0.0F ? 1.5F * scene->wipe.cell : 0.0F;
     const float around = camera->defocus + camera->mosaic + refracted + stirred + grouped;
     const packed_float2 near = {
         __builtin_fminf(extent.x, unit * (around + __builtin_fabsf(flow->drift.x) + __builtin_fabsf(camera->parallax.x))),
