@@ -249,7 +249,7 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
             case bpy.types.IntProperty() | bpy.types.FloatProperty() as number, value:
                 low, high = float_bounds(owner, number) if isinstance(number, bpy.types.FloatProperty) else (number.hard_min, number.hard_max)
                 held = numpy.asarray(value)
-                return NOTHING if numpy.any((held < low) | (held > high)) else Some(value)
+                return Some(value) if numpy.all((held >= low) & (held <= high)) else NOTHING
             case _, value:
                 return Some(value)
 

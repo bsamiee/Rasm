@@ -15,14 +15,14 @@ from rasm.addons.theme import Color
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.conditions import Condition, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.structs import context_member, rna_definition
+from rasm.datablocks.rna.structs import context_member
 from rasm.records.faults import combined, Fault, Outcome, present, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _MASK: Final = Shader(fragment="void main() { fragColor = vec4(to_framebuffer(ink.rgb), 1.0) * (ink.a * texture(image, uv).r); }", uniforms={"ink": "VEC4"}, textures=("image",))
 _IMAGE_SURFACE: Final = Equals(descriptor=Descriptor.of(bpy.types.Area, "ui_type", bpy.types.EnumProperty), accepted=("IMAGE_EDITOR", "RENDER_VIEWER"))
-_RENDER_VIEWER: Final = Equals(descriptor=Descriptor(root=bpy.types.SpaceImageEditor, prop=rna_definition(bpy.types.SpaceImageEditor).properties["is_render_viewer"]), accepted=(True,))
+_RENDER_VIEWER: Final = Equals(descriptor=Descriptor.of(bpy.types.SpaceImageEditor, "is_render_viewer", bpy.types.BooleanProperty), accepted=(True,))
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -31,7 +31,7 @@ _RENDER_VIEWER: Final = Equals(descriptor=Descriptor(root=bpy.types.SpaceImageEd
 
 def shows_image_type(*kinds: str) -> Condition:
     """Matches an Image Editor whose `Image.type` is in `kinds`. A Render Viewer also matches `RENDER_RESULT`."""
-    matching = Equals(descriptor=Descriptor(root=bpy.types.SpaceImageEditor, owner="image", prop=rna_definition(bpy.types.Image).properties["type"]), accepted=kinds)
+    matching = Equals(descriptor=Descriptor.of(bpy.types.SpaceImageEditor, "image.type", bpy.types.EnumProperty), accepted=kinds)
     return _RENDER_VIEWER | matching if "RENDER_RESULT" in kinds else matching
 
 

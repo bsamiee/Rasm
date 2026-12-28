@@ -30,6 +30,7 @@ from rasm.render.capture.slots import active_slot
 from rasm.render.compositor_effects import render_trees
 from rasm.render.execution.replay import hold_settings, LayerPasses, PassSource, replaying, ScenePasses
 from rasm.render.files.written import frame_files, movie_files, Written
+from rasm.render.formats import EXR
 from rasm.render.resolution.framing import bordered, Framing
 from rasm.render.view_layers.selection import layer_of, rendered_layers
 
@@ -153,7 +154,7 @@ class _Listener(msgspec.Struct, frozen=True, eq=False):
 
     def __call__(self, scene: bpy.types.Scene, *_: object) -> None:
         """Keeps the faults of the function for an event of its scene."""
-        if scene.session_uid == self.scene:
+        if _scene_id(scene) == self.scene:
             self.keep(self.held.copy().run(bpy_call, self.body, self.body, scene).bind(lambda answer: answer).swap().default_value(()))
 
 
@@ -301,6 +302,9 @@ def _rendered(scene: bpy.types.Scene, call: RenderCall, namespace: str, finished
         return expected().bind(delivered)
 
     def operated(faults: list[Fault]) -> RenderSteps[tuple[Written, ...]]:
+        writing = call.write is True if span is None else settings.save_output
+        if writing and settings.image_settings.file_format in EXR and not scene.compositor_effects and not rendered_layers(scene):
+            return Error(Fault.of(Reason.ABSENT, scene, member="view layer for OpenEXR"))
         ranged = {} if span is None else {"animation": True, "frame_start": span[0], "frame_end": span[-1]}
         done = yield NativeRender(scene=scene, operator=bpy.ops.render.render, properties={**ranged, "write_still": span is None and call.write is True})
         movies = movie_files(scene) if span is not None and settings.save_output and settings.is_movie_format else Ok(())
@@ -319,9 +323,13 @@ def _stamp(path: str, /) -> tuple[int, ...] | None:
     return catch(os.stat, exception=OSError)(path).map(lambda found: (found.st_mtime_ns, found.st_size, found.st_ino)).default_value(None)
 
 
+def _scene_id(scene: bpy.types.Scene, /) -> int:
+    return (scene.original or scene).session_uid
+
+
 def rendering(scene: bpy.types.Scene, /) -> bool:
     """Answers whether a `render` call is under way for a scene, whose caller hears of its frames, so handlers can leave them alone."""
-    return any(isinstance(held, _Listener) and held.scene == scene.session_uid for held in bpy.app.handlers.render_pre)
+    return any(isinstance(held, _Listener) and held.scene == _scene_id(scene) for held in bpy.app.handlers.render_pre)
 
 
 # --- [SCOPES]
@@ -329,12 +337,12 @@ def rendering(scene: bpy.types.Scene, /) -> bool:
 
 def private_render(*scenes: bpy.types.Scene) -> AbstractContextManager[None]:
     """Marks intermediate renders so result and preview handlers can ignore them until the scope ends."""
-    return marked(_PRIVATE, *(scene.session_uid for scene in scenes))
+    return marked(_PRIVATE, *map(_scene_id, scenes))
 
 
 def is_private_render(scene: bpy.types.Scene, /) -> bool:
     """Whether the scene or its original is marked by `private_render`, including on the render thread."""
-    return _PRIVATE[(scene.original or scene).session_uid] > 0
+    return _PRIVATE[_scene_id(scene)] > 0
 
 
 @contextmanager
@@ -343,7 +351,7 @@ def render_handlers(scene: bpy.types.Scene, /, *hooks: tuple[list[Callable[..., 
     faults: list[Fault] = []
     with ExitStack() as scope:
         for event, body in hooks:
-            listener = _Listener(scene.session_uid, body, faults.extend, copy_context())
+            listener = _Listener(_scene_id(scene), body, faults.extend, copy_context())
             event.append(listener)
             scope.callback(event.remove, listener)
         yield faults

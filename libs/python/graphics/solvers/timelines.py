@@ -3,14 +3,16 @@
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from functools import reduce
-from itertools import starmap
+from itertools import pairwise, starmap
+import math
+import sys
 from typing import final
 
-from expression import Ok
+from expression import Error, Ok
 import msgspec
 
 from rasm.bindings.library import Progress
-from rasm.records.faults import accumulated, keyed, named, Outcome
+from rasm.records.faults import accumulated, Fault, keyed, named, Outcome, Reason
 from rasm.solvers.simulations import Frame, Simulation, Solver, SolverLibrary
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -57,15 +59,20 @@ class Timeline:
         Returns:
             Frame, or the fault of a solver that could not be made, changed or brought there.
         """
+        if not 0.0 < self.frame < math.inf:
+            return Error(Fault.of(Reason.OUTSIDE, "simulation", self.frame, member="frame"))
+        if not max(time, 0.0) / self.frame < 1 << sys.float_info.mant_dig:
+            return Error(Fault.of(Reason.OUTSIDE, "simulation", time, member="time"))
         target, held = self._index(time), self._simulation
 
         def reached(simulation: Simulation, /) -> Outcome[Frame]:
-            changes = (
-                index for index in range(self._driven + 1, target + 1) if any(settings.driven(index * self.frame) != settings.driven((index - 1) * self.frame) for settings in self.settings.values())
-            )
-            start: Outcome[None] = Ok(None)
-            driven = reduce(lambda outcome, index: outcome.bind(lambda _: self._drive(simulation, index, pace, progress)), changes, start)
-            frame = driven.bind(lambda _: simulation.advance(time, pace=pace, progress=progress))
+            records = (tuple(settings.driven(index * self.frame) for settings in self.settings.values()) for index in range(self._driven, target + 1))
+            changes = (index for index, (before, after) in enumerate(pairwise(records), self._driven + 1) if before != after)
+            driven = (self._drive(simulation, index, pace, progress) for index in changes)
+            fault = next((result for result in driven if isinstance(result, Error)), None)
+            if fault is not None:
+                return fault
+            frame = simulation.advance(time, pace=pace, progress=progress)
             self._driven = max(self._driven, target) if frame.is_ok() else self._driven
             return frame
 
@@ -82,13 +89,14 @@ class Timeline:
         if first <= self._index(simulation.earliest):
             self._simulation, self.solvers = None, {}
             return Ok(None)
-        self._simulation = None
-        driven = self._drive(simulation, first, None, None)
-        self._simulation = simulation if driven.is_ok() else None
-        return driven
+        changed = self._drive(simulation, first, None, None).bind(lambda _: simulation.advance(first * self.frame))
+        if isinstance(changed, Error):
+            self.settings, self._simulation, self.solvers = before, None, {}
+        return changed.map(lambda _: None)
 
     def _index(self, time: float, /) -> int:
-        return max(round(time / self.frame), 0)
+        fraction, whole = math.modf(max(time, 0.0) / self.frame)
+        return int(whole) + (fraction >= 0.5)
 
     def _start(self) -> Outcome[Simulation]:
         """Makes every solver at 0 seconds, in the order they are named, so one that follows another comes after it."""
@@ -114,7 +122,10 @@ class Timeline:
             return _followed(settings.driven(index * self.frame), self.solvers).bind(lambda records: self.solvers[name].edit(**records))
 
         driven = simulation.advance((index - 1) * self.frame, pace=pace, progress=progress).bind(lambda _: accumulated(starmap(edited, self.settings.items())))
-        self._driven = index if driven.is_ok() else self._driven
+        if driven.is_ok():
+            self._driven = index
+        else:
+            self._simulation, self.solvers = None, {}
         return driven.map(lambda _: None)
 
 

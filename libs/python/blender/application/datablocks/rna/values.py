@@ -112,7 +112,7 @@ def storable(prop: bpy.types.IntProperty | bpy.types.FloatProperty | bpy.types.S
             numbers: Outcome[object] = Ok(value) if isinstance(value, numpy.ndarray) else converted_value(float | tuple[float, ...], prop, value)
             with numpy.errstate(over="ignore"):
                 return numbers.map(lambda held: numpy.asarray(held, numpy.float32)).filter_with(
-                    lambda held: not numpy.any((held < low) | (held > high)), lambda _: Fault.of(Reason.OUTSIDE, prop, value, member=f"values within hard range [{low}, {high}]")
+                    lambda held: bool(numpy.all((held >= low) & (held <= high))), lambda _: Fault.of(Reason.OUTSIDE, prop, value, member=f"values within hard range [{low}, {high}]")
                 )
         case bpy.types.StringProperty():
             raw, path, most = prop.subtype == "BYTE_STRING", prop.subtype in PATH_SUBTYPES, prop.length_max

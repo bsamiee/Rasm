@@ -481,8 +481,10 @@ class Playback:
             return self.read(path).bind(self.effects.queue.upload) if held is None else Ok(held)
 
         def changed(pictures: dict[Path, Texture], targets: dict[tuple[tuple[int, ...], LayerOutput], Texture], /) -> Outcome[None]:
-            self.scene, self._pictures, self._targets, self._drawn = scene, pictures, targets, {}
-            return self._follow(scene)
+            followed = self._follow(scene, pictures)
+            if followed.is_ok():
+                self.scene, self._pictures, self._targets, self._drawn = scene, pictures, targets, {}
+            return followed
 
         pictures = keyed((path, read(path)) for path in scene.files)
         targets = keyed(((films, output), self.effects.queue.create((rows, columns, 4))) for films, stage in scene.stages.items() for output in stage.shared)
@@ -490,15 +492,18 @@ class Playback:
 
     # --- [STEPS]
 
-    def _follow(self, scene: Scene, /) -> Outcome[None]:
+    def _follow(self, scene: Scene, pictures: Mapping[Path, Texture], /) -> Outcome[None]:
         """Gives the solvers what drives them in a scene, or starts them where they never ran or run on another clock."""
         solvers, solving = self.solvers, scene.solving
         if solvers is None or solving is None or not scene.solvers:
             self._timeline = None
             return Ok(None)
 
+        def resolve(reference: SceneReference, /) -> object:
+            return pictures[scene.folder / reference.file] if isinstance(reference, FileReference) else reference
+
         def driven(name: str, names: frozenset[str], time: float, /) -> Mapping[str, object]:
-            return _resolved({key: value for key, value in scene.solvers[name].items() if key in names}, time, self._held)
+            return _resolved({key: value for key, value in scene.solvers[name].items() if key in names}, time, resolve)
 
         def settings(name: str, /) -> SolverSettings:
             kind = str(scene.solvers[name]["kind"])
@@ -511,10 +516,6 @@ class Playback:
             return timeline.edit(held)
         self._timeline = Timeline(library=solvers, frame=scene.document.step, history=scene.document.history, settings=held)
         return Ok(None)
-
-    def _held(self, reference: SceneReference, /) -> object:
-        """Returns what a reference of a solver stands for: a texture of a file, or the other solver by its name."""
-        return self._pictures[self.scene.folder / reference.file] if isinstance(reference, FileReference) else reference
 
     def _field(self, frame: Frame | None, held: SolverField, /) -> Outcome[Volume]:
         timeline = self._timeline

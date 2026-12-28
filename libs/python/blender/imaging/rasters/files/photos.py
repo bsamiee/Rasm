@@ -1,7 +1,7 @@
 """Develop camera raw and HEIF photographs into TIFF files and select exposures from camera sequences."""
 
 from collections.abc import Callable, Iterable, Iterator
-from itertools import batched, chain, groupby
+from itertools import batched, groupby
 from numbers import Rational
 import pathlib
 from typing import Final
@@ -108,9 +108,10 @@ def split_exposure_brackets[T](shots: Iterable[T], bias: Callable[[T], float | N
     Returns:
         Selected shots including all unbracketed shots, then the remaining exposures in bracket and bias order.
     """
-    runs = (tuple(run) for _, run in groupby(shots, key=lambda shot: (bias(shot) is None, scene(shot))))
-    rows = tuple(sorted(row, key=lambda shot: bias(shot) or 0.0) for run in runs for row in batched(run, len({bias(shot) for shot in run}) if bias(run[0]) is not None else 1, strict=False))
-    return tuple(row[len(row) // 2] for row in rows), tuple(chain.from_iterable((*row[: len(row) // 2], *row[len(row) // 2 + 1 :]) for row in rows))
+    exposures = ((bias(shot), shot) for shot in shots)
+    runs = (tuple(run) for _, run in groupby(exposures, key=lambda pair: (pair[0] is None, scene(pair[1]))))
+    rows = tuple(sorted(row, key=lambda pair: pair[0] or 0.0) for run in runs for row in batched(run, len({value for value, _ in run}), strict=False))
+    return tuple(row[len(row) // 2][1] for row in rows), tuple(shot for row in rows for index, (_, shot) in enumerate(row) if index != len(row) // 2)
 
 
 def _raw(photo: pathlib.Path, exposure: float) -> tuple[NDArray[numpy.uint16], bytes, bytes]:
