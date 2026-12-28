@@ -76,20 +76,9 @@ internal static class ProceduralKernels {
             ProceduralField.Focus focus => Interpreted(focus.Region, focus.Frame, header =>
                 KernelRecord.Of(new metal_focus_parameters { program = header, feather = focus.Feather, power = focus.Power, cap = focus.Cap })),
             ProceduralField.Spread spread => Work.Draw((spread.Function, generated.Extent), generated.Extent, Lenses.Spread),
-            ProceduralField.Noise noise => noise.Source.Parameters(noise.Time, noise.FourthCoordinate).Map<Work>(source => new Work.Kernel(
-                KernelRecord.Of(new metal_noise_parameters {
-                    source = source, frame = noise.Frame, seed = noise.Seed.Parameters(), fourth_coordinate = noise.FourthCoordinate,
-                }))),
+            ProceduralField.Noise noise => Selections.Shown(noise, generated.Extent),
             ProceduralField.STMap => Fault.Of(ImagingReason.Unsupported, nameof(ProceduralField.STMap)),
             ProceduralField.DensityLayer layer => Formed(layer, generated.Extent),
-            ProceduralField.Flame { Shape: var shape } flame => Dispatch(
-                bind => new Flame {
-                    glow = bind(ColorKernels.Table(flame.Glow.Samples.AsSpan(), flame.Encoding.Transfer)), frame = flame.Frame, seed = flame.Seed.Parameters(),
-                    width = shape.Width, height = shape.Height, root = (float)shape.Root, lean = flame.Lean, climb = flame.Climb, churn = flame.Churn,
-                    fold = shape.Fold, stretch = shape.Stretch, octaves = shape.Folds.Parameters(), turbulence = shape.Turbulence, sway = shape.Sway,
-                    sheet = (float)shape.Sheet, soot = shape.Soot, cooling = (float)shape.Cooling, slices = (uint)shape.Slices,
-                },
-                []),
             ProceduralField.RampGradient gradient => Dispatch(
                 new Ramp_gradient {
                     frame = gradient.Frame, extent = gradient.Extent, kind = gradient.Kind.Map(linear: Gradient_kind_code.linear, radial: Gradient_kind_code.radial,
@@ -177,7 +166,7 @@ internal static class ProceduralKernels {
     }
 
     private static Seq<KernelSource> Summed(RampTable ramp, ColorEncoding encoding, WaveProfile profile, float duty = 0.5f) {
-        Picture bins = PixelKernel.Of(new Ramp_bins { profile = profile.Code, offset = ramp.Offset, duty = duty }).Drawn(s_rampBins, [ColorKernels.Table(ramp.Samples.AsSpan(), encoding.Transfer)]);
+        Picture bins = PixelKernel.Of(new Ramp_bins { profile = (metal_wave_profile_code)profile, offset = ramp.Offset, duty = duty }).Drawn(s_rampBins, [ColorKernels.Table(ramp.Samples.AsSpan(), encoding.Transfer)]);
         Picture within = new Picture.Filtered(bins, new ImageFilter.CumulativeSum(Axis: 1, Exclusive: true));
         Picture totals = Kernel(ShaderFunction.RampTotals).Drawn(s_rampBlocks, bins, within);
         return [bins, within, totals, new Picture.Filtered(totals, new ImageFilter.CumulativeSum(Axis: 1, Exclusive: false))];

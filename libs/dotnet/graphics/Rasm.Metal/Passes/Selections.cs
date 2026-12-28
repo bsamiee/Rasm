@@ -1,7 +1,5 @@
 using System.ComponentModel;
-using System.IO.Hashing;
 using System.Numerics;
-using System.Runtime.InteropServices;
 using MathNet.Numerics.Distributions;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
@@ -23,15 +21,14 @@ internal static class Selections {
 
     [Description("Where a noise stands above the level that leaves the share asked for, as an even cover, as its height there, or as a mix of the two")]
     internal static Fin<Work> Patched(ProceduralField.Patches patches, PixelExtent extent) {
-        return Lowered(patches is { Reach: > 0f, Share: > 0f } ? Raised() : [FieldNode<Picture>.Of(field_kind.value, new field_value())])
-            .Map(chain => Work.Draw(chain, extent, static (scope, held, destination) => Selected(scope, held, None, destination)));
+        return Drawn(patches is { Reach: > 0f, Share: > 0f } ? Raised() : [FieldNode<Picture>.Of(field_kind.value, new field_value())], extent);
 
         Seq<FieldNode<Picture>> Raised() {
             const double Crest = 3.5d;
             double lift = Normal.InvCDF(0d, 1d, double.Min(patches.Share, double.BitDecrement(1d)));
             FieldNode<Picture> noise = FieldNode<Picture>.Of(field_kind.noise, new field_noise {
                 wavelength = new Vector3(patches.Reach * float.Max(patches.Stretch, 1f), patches.Reach, 0f), basis = metal_noise_basis_code.perlin,
-                seed = XxHash32.HashToUInt32(MemoryMarshal.AsBytes<HashSeed>([patches.Seed])),
+                seed = patches.Seed.Hashed,
                 octaves = new metal_octaves_parameters {
                     detail = float.Clamp(float.Log2(patches.Reach / patches.Finest), 0f, (float)metal_octaves_limit.count - 1f), roughness = float.Exp2(1f - patches.Exponent / 2f), lacunarity = 2f,
                 },
@@ -48,6 +45,24 @@ internal static class Selections {
             };
         }
     }
+
+    [Description("A noise from 0 to 1 about one half, over a frame that moves and scales it")]
+    internal static Fin<Work> Shown(ProceduralField.Noise drawn, PixelExtent extent) {
+        field_noise noise = drawn.Source.At(drawn.Time, drawn.Seed);
+        Vector3 origin = noise.place.origin;
+        Vector2 middle = Vector2.Transform(new Vector2(extent.Width, extent.Height) / 2f, drawn.Frame);
+        float side = float.Abs(drawn.Frame.M11) * extent.ShortSide;
+        FieldNode<Picture> level = FieldNode<Picture>.Of(field_kind.noise, noise with {
+            wavelength = noise.wavelength / side, place = new field_placement { basis = field_basis.side, origin = new Vector3(origin.X - middle.X, middle.Y - origin.Y, origin.Z) / side },
+        });
+        return Fault.Unless(double.IsFinite(drawn.Time), ImagingReason.Range, drawn.Time).Bind(_ => Drawn(drawn.Source.Swing switch {
+            0f => [level],
+            var swing => [level, Combined(field_operation.product, 1u, other: swing), Combined(field_operation.sum, 2u, other: 0.5f)],
+        }, extent));
+    }
+
+    private static Fin<Work> Drawn(Seq<FieldNode<Picture>> fields, PixelExtent extent)
+        => Lowered(fields).Map(chain => Work.Draw(chain, extent, static (scope, held, destination) => Selected(scope, held, None, destination)));
 
     private static unsafe IO<Unit> Selected(CommandScope scope, FieldChain<Picture> chain, Option<MPSImage> source, MPSImage destination)
         => from extent in IO.lift(destination.Dimensions)

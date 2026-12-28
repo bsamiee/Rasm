@@ -48,8 +48,6 @@ public sealed class EffectCatalog {
         Registered<VolumeScene>("volumes", EffectStage.SceneLight, EffectFamily.Atmosphere, ["fog", "smoke", "fire", "steam", "shafts", "god rays"]) with { Exposure = 0f },
         Registered("noise-texture", EffectStage.SceneLight, EffectFamily.Atmosphere,
             ["clouds", "smoke", "perlin", "voronoi"], static (NoiseTexture state) => state.Warp) with { Exposure = 0f },
-        Registered("fire", EffectStage.SceneLight, EffectFamily.Atmosphere,
-            ["flames", "embers", "fire"], static (NoiseTexture state) => state.Warp) with { Exposure = 0f, Preset = nameof(NoiseTexture.Fire), State = NoiseTexture.Fire },
         Registered("particle-field", EffectStage.SceneLight, EffectFamily.Atmosphere,
             ["motes", "dust", "bokeh", "floating lights"], static (ParticleField state) => state.Elements.Density.Value) with { Exposure = 0f },
         Registered<Weather>("weather", EffectStage.SceneLight, EffectFamily.Atmosphere, ["rain", "snow", "sleet", "storm", "blizzard"]) with { Exposure = 0f },

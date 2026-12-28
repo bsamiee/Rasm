@@ -30,9 +30,10 @@ public closed record CoverageSource {
         public static Shape Default { get; } = new(ShapePrimitive.Default, ShortSideLength.Create(0.35f));
     }
 
-    public sealed record Clouds(NoiseSource Noise, int Seed = 0, float FourthCoordinate = 0f) : CoverageSource {
+    public sealed record Clouds(NoiseSource Noise, int Seed = 0) : CoverageSource {
         public static Clouds Default { get; } = new(NoiseSource.Default with {
-            Basis = NoiseBasis.Perlin.Fbm(Octaves.Create(4f, 0.5f, 2f, default), 0.4f).ThrowIfFail(),
+            Octaves = new Octaves { Detail = 4f },
+            Distortion = 0.112f,
             ScaleX = ShortSideLength.Create(0.45f),
             ScaleY = ShortSideLength.Create(0.3f),
         });
@@ -141,10 +142,8 @@ public closed record CoverageSource {
                 from plane in Regioned(new DistanceField.Inverted(field), feather, context)
                 select Some(plane),
             Clouds clouds =>
-                from noise in clouds.Noise.Validated()
-                from plane in Coarse(context, frame => new ProceduralField.Noise(
-                    noise, frame, clouds.Clock.At(context).Held.TotalSeconds, context.Seeded(clouds.Seed), clouds.FourthCoordinate))
-                select Some(plane),
+                Coarse(context, frame => new ProceduralField.Noise(clouds.Noise, frame, clouds.Clock.At(context).Held.TotalSeconds, context.Seeded(clouds.Seed)))
+                    .Map(static plane => Some(plane)),
             Scattered { Elements: var elements, Softness: var softness, Clock: var clock } =>
                 from placed in context.Scattered(input, elements, clock.At(context).Held)
                 from white in RampTable.From([Vector4.One])

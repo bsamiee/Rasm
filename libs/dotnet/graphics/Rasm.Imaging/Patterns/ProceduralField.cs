@@ -67,14 +67,12 @@ public closed record ProceduralField {
         public float Persistence { get; init; } = 1.9f;
     }
 
-    public sealed record Noise(NoiseSource Source, Matrix3x2 Frame, double Time, HashSeed Seed, float FourthCoordinate = 0f) : ProceduralField;
+    public sealed record Noise(NoiseSource Source, Matrix3x2 Frame, double Time, HashSeed Seed) : ProceduralField;
 
     public sealed record DensityLayer(
-        NoiseSource Source, NoiseBasis WarpBasis, float Warp, double Time, Matrix3x2 Frame, HashSeed Seed, RampTable Colors, Option<RampTable> Glow, ColorEncoding Encoding,
+        NoiseSource Source, NoiseSource Bend, float Warp, double Time, Matrix3x2 Frame, HashSeed Seed, RampTable Colors, Option<RampTable> Glow, ColorEncoding Encoding,
         Option<VortexField> Vortex, Option<FieldEnvelope> Envelope, Option<float> Extinction, float Contrast, Vector2 Lighting, float Shadow,
         float Lit, float Risen, float Level, float Bank) : ProceduralField;
-
-    public sealed record Flame(FlameShape Shape, RampTable Glow, ColorEncoding Encoding, Matrix3x2 Frame, HashSeed Seed, float Lean, float Climb, float Churn) : ProceduralField;
 
     // --- [GUIDES]
 
@@ -138,7 +136,7 @@ public closed record ProceduralField {
     public sealed record Flare(
         LightAnchor Anchor, Option<Picture> Occluders,
         Option<(RampTable Colors, float Stops)> Hotspot, float HotspotSize, float HotspotBand,
-        Option<(RampTable Colors, float Stops)> Starburst, float StarburstLength, NoiseBasis Streaks, float StarburstDensity, float StarburstSharpness, float Shimmer,
+        Option<(RampTable Colors, float Stops)> Starburst, float StarburstLength, NoiseSource Streaks, float StarburstDensity, float StarburstSharpness, float Shimmer,
         Option<(RampTable Colors, float Stops)> Bar, float BarLength, float BarThickness, Angle BarAngle, float BarFalloff,
         Option<(RampTable Colors, float Stops)> Ring, float RingRadius, float RingWidth, float RingBand, float RingMagnification,
         Option<(RampTable Colors, float Stops)> Ghosts, float GhostSize, int GhostCount, float GhostFirst, float GhostLast,

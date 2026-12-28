@@ -69,11 +69,11 @@ public sealed class EffectChainTests(Fixtures fixtures) {
 
     [Fact]
     public void SettingsASavedEffectLeavesOutAreThoseOfItsKindAtEveryDepth() {
-        JsonElement rows = JsonSerializer.SerializeToElement(new[] { new { Id = Guid.NewGuid(), Kind = "fire", State = new { Seed = 29, Noise = new { DriftY = 0f } } } });
+        JsonElement rows = JsonSerializer.SerializeToElement(new[] { new { Id = Guid.NewGuid(), Kind = "noise-texture", State = new { Seed = 29, Noise = new { DriftY = 0f } } } });
 
         NoiseTexture state = Assert.IsType<Effect<NoiseTexture>>(Assert.Single(Opened(rows).Effects)).State;
 
-        Assert.Equal((29, NoiseTexture.Fire.Flame, 0f, NoiseTexture.Fire.Noise.ScaleX), (state.Seed, state.Flame, state.Noise.DriftY, state.Noise.ScaleX));
+        Assert.Equal((29, 0f, NoiseTexture.Default.Noise.ScaleX, NoiseTexture.Default.Colors), (state.Seed, state.Noise.DriftY, state.Noise.ScaleX, state.Colors));
     }
 
     [Theory]
