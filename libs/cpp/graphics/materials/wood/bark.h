@@ -131,19 +131,19 @@ typedef struct SUBJECT(age) material_bark_wound {
 ROWS(material_bark_wound);
 
 typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_bark {
-    material_girth girth MEANING("Growth of the stem, which decides at every height which bark it wears and how wide and deep that has split");
     material_bark_face_rows faces MEANING("Barks the stem wears one after another as it thickens, from that of a shoot to that of an old trunk");
-    material_matrix cork MEANING("Broken cork in a furrow, on the edge of a scale and over a healed wound, and the living bark where the bark over it is gone or cut");
-    material_strands fibers MEANING("Fibers along the stem that such a broken face shows, a density of 0 for cork that crumbles");
-    material_matrix wood MEANING("Dead wood in an open wound and where all of the bark is gone, its grain along the stem");
-    material_fracture_network furrows MEANING("Cracks the growing stem opens along it, spaced around it and then along it, no finest distance and no sheets for bark that never splits. Their aperture "
-                                              "is what drying alone would open");
+    material_bark_wound_rows wounds MEANING("Places where branches fell, blazes, torn strips and carvings, each healing since its own year");
     material_section furrow
         MEANING("Section of a furrow from its floor at -1, half its mean opening away from its lip at 0, to the ridge at 1, a reach away, its heights running from -1 to 0 over its depth");
+    material_matrix cork MEANING("Broken cork in a furrow, on the edge of a scale and over a healed wound, and the living bark where the bark over it is gone or cut");
+    material_matrix wood MEANING("Dead wood in an open wound and where all of the bark is gone, its grain along the stem");
+    material_girth girth MEANING("Growth of the stem, which decides at every height which bark it wears and how wide and deep that has split");
+    material_strands fibers MEANING("Fibers along the stem that such a broken face shows, a density of 0 for cork that crumbles");
+    material_fracture_network furrows MEANING("Cracks the growing stem opens along it, spaced around it and then along it, no finest distance and no sheets for bark that never splits. Their aperture "
+                                              "is what drying alone would open");
     material_fracture_motion motion MEANING("Movement of the plates between the furrows and lift of their lips");
     material_strands strings MEANING("Strings that part from fibrous bark along the stem, a density of 0 for none");
     material_bark_rings rings;
-    material_bark_wound_rows wounds MEANING("Places where branches fell, blazes, torn strips and carvings, each healing since its own year");
     float heading PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction down the stem on the surface, 1.57 for a standing tree");
     float reach PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Distance from the lip over which a ridge rounds") USUAL(0.003F, 0.03F);
     float variety PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of absorption between plates") USUAL(0.0F, 0.4F);
