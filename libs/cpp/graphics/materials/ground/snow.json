@@ -300,23 +300,13 @@
                 }
             ]
         },
-        "frozen_puddle": {
+        "frozen_meltwater": {
             "width": 1.5,
-            "synonyms": ["refrozen meltwater", "black ice", "ice in a hollow", "a night of frost"],
-            "source": "Water that stood 3 mm below the zero of the ground froze level and clear. How high it stood is a choice. It is ice as snow holds it, so later snow lies on it and a later thaw takes it",
+            "synonyms": ["a night of frost", "black ice", "refrozen meltwater", "ice in a joint"],
+            "source": "A clear night after a thaw: a film of ice where the face was wet and 5 mm where water gathered in joints and hollows. The depths are choices. It is ice as snow holds it, so later snow lies on it and a later thaw takes it. Hand the chain other hollows, as the level of a puddle",
+            "fields": { "hollows": { "stage": "material_curvature", "base": "unit" } },
             "stages": [
-                {
-                    "stage": "material_snow",
-                    "base": "glaze",
-                    "fall": {
-                        "field": { "stage": "material_reading", "property": "coat_height" },
-                        "knots": [
-                            [-0.103, 0.1],
-                            [-0.003, 0.0]
-                        ]
-                    },
-                    "repose": 0.0
-                }
+                { "stage": "material_snow", "base": "glaze", "fall": { "field": "hollows", "lane": "y", "knots": [[-3.0, 0.005], [-0.5, 0.0006], [0.5, 0.0]], "blend": "linear" }, "leveling": 0.95, "repose": 0.0 }
             ]
         },
         "swept_path": {
@@ -328,11 +318,11 @@
                 { "stage": "material_snow", "base": "fresh", "name": "first_fall", "fall": 0.12, "age": 0.05, "snow": { "moisture": 0.35 } },
                 { "stage": "material_snow", "base": "crust" },
                 { "stage": "material_tracks", "base": "dog", "lanes": { "spacing": 1.2, "share": 1.0 }, "breaking": { "base": "crushed", "depth": 0.004 } },
-                { "stage": "material_litter", "base": "wet_leaves", "blown": 0.85 },
+                { "stage": "material_litter", "base": "dry_leaves" },
                 { "stage": "material_wiping", "name": "sweeping", "path": "path", "width": 1.2, "margin": 0.04, "left": 0.03, "streak": 0.02, "streaking": 0.8, "heaped": 0.3, "seed": 5 },
                 { "stage": "material_snow", "base": "fresh", "name": "second_fall", "fall": 0.04, "age": 0.003, "snow": { "moisture": 0.35, "seed": 4 } },
                 { "stage": "material_thaw", "base": "mild_night" },
-                { "chain": "frozen_puddle" }
+                { "chain": "frozen_meltwater" }
             ]
         },
         "winter": {
