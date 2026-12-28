@@ -3,7 +3,11 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Rasm.Editing.Properties;
+using Rasm.Imaging.Effects;
+using SixLabors.ImageSharp.Processing.Processors.Quantization;
 using Wacton.Unicolour;
+using Wacton.Unicolour.Datasets;
 
 namespace Rasm.Imaging.Color;
 
@@ -57,4 +61,57 @@ file sealed class PaletteConverter : JsonConverter<Palette> {
 
     public override void Write(Utf8JsonWriter writer, Palette value, JsonSerializerOptions options)
         => JsonSerializer.Serialize(writer, value.Colors.Bind(static color => Seq(color.Oklab.X, color.Oklab.Y, color.Oklab.Z, color.Share)).ToArray(), JsonSerializerOptions.Strict);
+}
+
+public closed record PaletteSource {
+    public sealed record Reduced(Option<int> Colors) : PaletteSource {
+        public int Count => int.Clamp(Colors.IfNone(QuantizerConstants.MaxColors), QuantizerConstants.MinColors, QuantizerConstants.MaxColors);
+    }
+
+    public sealed record Mapped(Picture Lights) : PaletteSource;
+}
+
+public sealed record Palettized(PaletteSource Source, DitherPattern Pattern, float Strength, uint Period = 0u) : QuantizationScheme;
+
+[Description("Colors a picture is reduced to")]
+public closed record PaletteColors {
+    [Description("Colors the picture holds most of")]
+    public sealed record Derived([property: Description("Colors kept, held to the quantizer's bounds, and none for its most")] Option<int> Count = default) : PaletteColors;
+
+    [Description("Colors chosen for it")]
+    public sealed record Stated(Seq<Unicolour> Colors) : PaletteColors;
+}
+
+public sealed record PaletteReduction(
+    PaletteColors Colors,
+    Dither Method,
+    [property: Description("0 maps each light to its nearest palette color, 1 dithers at the method's full strength")][property: Usual(0d, 1d)]
+        float DitherStrength = 1f) : IEffect<PaletteReduction> {
+    public static PaletteReduction Default { get; } = new(new PaletteColors.Derived(Some(16)), Dither.FloydSteinberg);
+
+    public static PaletteReduction Lithograph { get; } = Stated([
+        new(ColourSpace.Rgb, 0.13d, 0.14d, 0.17d), new(ColourSpace.Rgb, 0.25d, 0.39d, 0.47d), new(ColourSpace.Rgb, 0.48d, 0.51d, 0.38d),
+        new(ColourSpace.Rgb, 0.67d, 0.32d, 0.26d), new(ColourSpace.Rgb, 0.78d, 0.60d, 0.34d), new(ColourSpace.Rgb, 0.94d, 0.90d, 0.81d),
+    ]);
+
+    public static PaletteReduction Cyanotype { get; } = Stated([
+        new(ColourSpace.Rgb, 0.06d, 0.15d, 0.24d), new(ColourSpace.Rgb, 0.12d, 0.32d, 0.47d), new(ColourSpace.Rgb, 0.37d, 0.59d, 0.71d),
+        new(ColourSpace.Rgb, 0.73d, 0.82d, 0.84d), new(ColourSpace.Rgb, 0.96d, 0.94d, 0.85d),
+    ]);
+
+    public static PaletteReduction Primaries { get; } = Stated([Css.Black, Css.Red, Css.Lime, Css.Blue, Css.Yellow, Css.Magenta, Css.Cyan, Css.White]);
+
+    public EffectClock Clock { get; init; } = EffectClock.Default;
+
+    public EffectNeeds Needs => Clock.Reseeding;
+
+    private static PaletteReduction Stated(Seq<Unicolour> colors) => Default with { Colors = new PaletteColors.Stated(colors) };
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+        => from strength in Fault.Unless(DitherStrength is >= 0f and < float.PositiveInfinity, ImagingReason.Range, DitherStrength)
+           from source in Colors switch {
+               PaletteColors.Derived derived => Fin.Succ<PaletteSource>(new PaletteSource.Reduced(derived.Count)),
+               PaletteColors.Stated stated => context.Table(stated.Colors).Map(PaletteSource (lights) => new PaletteSource.Mapped(lights)),
+           }
+           select Some<EffectResult>(new Picture.Quantized(input, new Palettized(source, Method, DitherStrength, Clock.At(context).Period)));
 }
