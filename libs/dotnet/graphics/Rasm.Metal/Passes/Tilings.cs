@@ -4,6 +4,7 @@ using CoreGraphics;
 using Foundation;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
+using Rasm.Imaging.Media;
 using Rasm.Imaging.Painting;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
@@ -82,18 +83,19 @@ internal static class Tilings {
     private static IO<Unit> Laid(CommandScope scope, Tiling.Laid laid, MPSImage shown)
         => scope.Record(nameof(Planners.imaging_mosaic_plan),
             _ => laid.Mosaic.Parameters(working: laid.Working, cuts_seed: laid.Cuts.Parameters(), setting_seed: laid.Faces.Parameters(),
-                texels: default, numbers: laid.Drawing.Map(static held => held.Greatest).IfNone(0u), origin: default, whole: default), (imaging_mosaic_role.shown, shown), [
+                course_interval: 0f, course_motion: default, texels: default, numbers: laid.Drawing.Map(static held => held.Greatest).IfNone(0u), origin: default, whole: default), (imaging_mosaic_role.shown, shown), [
                     (imaging_mosaic_role.picture, laid.Input), (imaging_mosaic_role.detail, laid.Detail),
                     (imaging_mosaic_role.drawing, laid.Drawing.Map(static held => held.Regions)),
                     (imaging_mosaic_role.glasses, laid.Glasses), (imaging_mosaic_role.borders, laid.Borders),
+                    (imaging_mosaic_role.guides + (uint)imaging_guide.form, laid.Form),
                 ]);
 
     private static IO<Unit> Typeset(CommandScope scope, (Tiling.Typeset Field, Picture Sheet, float Aspect) state, MPSImage shown) {
         Tiling.Typeset page = state.Field;
         return scope.Record(nameof(Planners.imaging_glyph_plan),
             _ => page.Page.Parameters(working: page.Working, luminance: page.Working.Luminance, side: (uint)page.Sheet.Side, count: (uint)page.Sheet.Elements.Count,
-                seed: page.Seed.Parameters(), origin: default, whole: default) with { aspect = state.Aspect }, (imaging_glyph_role.shown, shown), [
-                    (imaging_glyph_role.picture, page.Input), (imaging_glyph_role.sheet, state.Sheet),
+                seed: page.Seed.Parameters(), origin: default, whole: default, course_interval: 0f, course_motion: default) with { aspect = state.Aspect }, (imaging_glyph_role.shown, shown), [
+                    (imaging_glyph_role.picture, page.Input), (imaging_glyph_role.sheet, state.Sheet), (imaging_glyph_role.guides + (uint)imaging_guide.form, page.Form),
                 ]);
     }
 
