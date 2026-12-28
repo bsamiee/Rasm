@@ -11,7 +11,6 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
-from rasm.addons.addon import Addon
 from rasm.compositing.operations.masks import LUMINANCE, luminance_group
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions.conditions import menu_switch
@@ -117,7 +116,7 @@ class OptionalEmission(Emission, frozen=True, kw_only=True):
 
 
 def spectrum(
-    addon: Addon, request: Spectrum, tones: NDArray[numpy.float64], config: PyOpenColorIO.Config, *, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR
+    namespace: str, request: Spectrum, tones: NDArray[numpy.float64], config: PyOpenColorIO.Config, *, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR
 ) -> Outcome[NDArray[numpy.float64]]:
     """Samples authored RGB tints and ramps or maps unit-luminance blackbodies to the requested working space."""
     match request:
@@ -125,7 +124,7 @@ def spectrum(
             return Ok((1.0 - tones[:, None]) * numpy.asarray(start[:3]) + tones[:, None] * numpy.asarray(end[:3]))
         case Gradient(ramp=ramp):
             gradient = Expr(kind=bpy.types.ShaderNodeValToRGB, inputs=(("Fac", named_attribute("w")),), content=Some(ramp), socket="Color", socket_type=bpy.types.NodeSocketColor)
-            return evaluate_fields(addon.manifest.id, {"w": tones}, gradient).map(lambda values: values[0][:, :3].astype(numpy.float64))
+            return evaluate_fields(namespace, {"w": tones}, gradient).map(lambda values: values[0][:, :3].astype(numpy.float64))
         case Incandescence(cool=cool, hot=hot):
             return rgb(config, working, colorimetry.blackbody((1.0 - tones) * cool + tones * hot))
 

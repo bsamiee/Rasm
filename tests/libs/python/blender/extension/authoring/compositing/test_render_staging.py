@@ -85,14 +85,14 @@ def test_staged_render_writes_prepared_pixels_and_restores_authored_scene(regist
     boost = CompositorEffect(_CpuBoostRecord)
     catalog = EffectCatalog(phases=(Phase(key="cpu", members=(boost,)),))
     staged = StagedRender(catalog=catalog)
-    active = registered((EffectCommands(catalog=catalog), staged))
+    active = registered((EffectCommands(catalog=catalog),))
     factor = 2.5
     entry = settled(SceneEffects(scene, catalog, active.manifest.id).place(Entry(_CpuBoostRecord(factor=factor)))).owner
     original_group = entry.node_group
     incoming: list[NDArray[numpy.float32]] = []
     monkeypatch.setattr(_CpuBoostRecord, "incoming", incoming)
 
-    assert [file.path for file in settled(staged.rendered(active, scene, RenderCall(write=True)))] == [str(path)]
+    assert [file.path for file in settled(staged.render(scene, RenderCall(write=True), namespace=active.manifest.id))] == [str(path)]
 
     (source,) = incoming
     assert source.shape == (8, 12, 4)

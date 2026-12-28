@@ -31,7 +31,7 @@ from rasm.blend_files.assets.publishing import AssetMetadata, publish_assets
 from rasm.compositing.color.working_space import WORKING_SPACE
 from rasm.compositing.effects.catalog import EffectCatalog, SceneEffects
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry, FromFile
-from rasm.compositing.effects.entries import EXECUTING, placed_effects, PlacedEffect, Toward
+from rasm.compositing.effects.entries import is_staged, placed_effects, PlacedEffect, Toward
 from rasm.compositing.effects.graphs import FRAME_READS
 from rasm.compositing.operations.blending import Blend
 from rasm.compositing.stacks.layers import OWNERSHIP
@@ -220,11 +220,6 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [REGISTRATION]
 
-    @property
-    def prerequisites(self) -> Declarations:
-        """The scenes being rendered, which no update touches."""
-        return (EXECUTING,)
-
     @contextmanager
     def declarations(self, addon: Addon, /) -> Generator[Declarations]:
         """Registers the commands and keeps every scene's effects and stacks up to date."""
@@ -232,7 +227,7 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         reads = dict.fromkeys((*FRAME_READS, *(read for effect in self.catalog.effects for part in effect.derives for read in part.reads)))
 
         def brought(scene: bpy.types.Scene, edited: frozenset[int] | None) -> Outcome[bool]:
-            if scene.session_uid in EXECUTING[addon]:
+            if is_staged(scene):
                 return Ok(False)
             effects = self.on(addon, scene)
 
@@ -257,7 +252,7 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def framed(scene: bpy.types.Scene, graph: bpy.types.Depsgraph) -> Outcome[None]:
             effects, evaluated = self.on(addon, scene), graph.scene_eval
-            if evaluated is None or scene.session_uid in EXECUTING[addon]:
+            if evaluated is None or is_staged(scene):
                 return Ok(None)
             return combined(effects.refresh(evaluated), accumulated(stack.refresh(evaluated) for stack in SceneStacks(effects).entries())).map(lambda *_: None)
 

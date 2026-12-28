@@ -14,7 +14,7 @@ from rasm.compositing.effects.declaration import CompositorEffect, CompositorRec
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.motion import Clock
 from rasm.compositing.operations.procedural import Perlin, TextureBasis
-from rasm.compositing.preparation.planes import PLANES, sampled_plane
+from rasm.compositing.preparation.planes import sampled_plane
 from rasm.nodes.expressions.textures import MapRange, Noise, Voronoi
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, vector_math
 from rasm.nodes.geometry.attributes import named_attribute, POSITION
@@ -167,13 +167,13 @@ class FilmDamage(StagedEffect, frozen=True, kw_only=True):
             The projected frame with the error of its pixel averages, taken from random points so fine marks neither flicker nor vanish between resolutions.
         """
         raster, camera = stage.rasters
-        namespace, precision, clock, seed = stage.addon.manifest.id, stage.precision, self.clock.timed(stage.scene), self.seed
+        namespace, precision, clock, seed = stage.namespace, stage.precision, self.clock.timed(stage.scene), self.seed
         extent = (camera.bounds.right - camera.bounds.left, camera.bounds.top - camera.bounds.bottom)
 
         def kept[P: Dust | Scratches | Hairs | Gate](part: P, sample: Callable[[P], Outcome[NDArray[numpy.float64]]], *state: object) -> Outcome[Option[NDArray[numpy.float64]]]:
             """Plane of a part in use, computed once for the same settings, frame and pixels."""
             address = partial(content_hash, type(part), part, raster, extent, seed, *state)
-            return sampled_plane(stage.addon, address, partial(sample, part)).map(Some) if part.use else Ok(NOTHING)
+            return sampled_plane(address, partial(sample, part)).map(Some) if part.use else Ok(NOTHING)
 
         def averaged(field: Callable[[NDArray[numpy.float64]], Outcome[NDArray[numpy.float64]]]) -> Outcome[NDArray[numpy.float64]]:
             return accumulated(footprints(field, raster, precision)).map(lambda planes: numpy.stack(planes, dtype=numpy.float64))
@@ -258,7 +258,6 @@ film_damage: Final = CompositorEffect(
     scale=EffectScale.FINE,
     main=(FilmDamage.dust, Dust.specks, Population.density),
     synonyms=("damage", "dust", "speckles", "scratches", "hairs", "gate weave", "jitter", "projector", "aged", "grunge", "vintage", "old film"),
-    registers=(PLANES,),
 )
 
 light_leak: Final = CompositorEffect(LightLeak, category="Creative", synonyms=("light leaks", "leak", "film leak", "flare", "vintage", "lomo", "holga", "burn"))

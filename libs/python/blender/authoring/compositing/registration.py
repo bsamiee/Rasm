@@ -48,7 +48,7 @@ class EffectChain(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @property
     def prerequisites(self) -> Declarations:
         """Services the chain registers."""
-        return (self.commands, self.stack_editor, self.render, self.tiles, StripCommands(catalog=self.catalog), self.editor)
+        return (self.commands, self.stack_editor, self.tiles, StripCommands(catalog=self.catalog), self.editor)
 
     @cached_property
     def catalog(self) -> EffectCatalog:

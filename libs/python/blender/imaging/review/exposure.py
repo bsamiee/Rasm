@@ -49,6 +49,7 @@ from rasm.records.faults import accumulated, combined, converted_value, Outcome,
 from rasm.records.fields import Identifier
 from rasm.render.capture.results import RENDERS
 from rasm.render.compositor_effects import Enabled
+from rasm.render.execution.render import private_scenes
 from rasm.render.previews.feeds import PictureFeed
 from rasm.render.previews.fingerprints import REVISIONS
 from rasm.review.luminance import LUMINANCE_REDUCERS, LuminanceHistogram, LuminanceReducer
@@ -285,11 +286,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tru
         ):
 
             def on_scene(scene: bpy.types.Scene, *_ignored: object) -> Outcome[None]:
-                return (
-                    Ok(None)
-                    if scene.session_uid in RENDERS[addon].private
-                    else self.attachment.read(addon, scene).map(lambda metering: schedule(IdReference.of(scene)) if metering.use_follow else None)
-                )
+                return Ok(None) if scene.session_uid in private_scenes() else self.attachment.read(addon, scene).map(lambda metering: schedule(IdReference.of(scene)) if metering.use_follow else None)
 
             def on_settings_change() -> Outcome[None]:
                 MEASUREMENTS[addon].expired()
@@ -518,7 +515,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tru
                 held.dropped(wanted)
 
         def evaluate(scene: bpy.types.Scene, metering: Metering) -> Outcome[None]:
-            return target(scene).map(partial(sampled, metering)).default_value(Ok(None)) if metering.use_follow and handle.uid not in RENDERS[addon].private else Ok(None)
+            return target(scene).map(partial(sampled, metering)).default_value(Ok(None)) if metering.use_follow and handle.uid not in private_scenes() else Ok(None)
 
         try:
             return handle.resolve().bind(lambda scene: self.attachment.read(addon, scene).bind(partial(evaluate, scene))).map(lambda _: NOTHING)

@@ -1,7 +1,8 @@
 """Effects where they run: on a scene, on a strip or in a layer, with every value read and written by the key of its control."""
 
-from collections.abc import Callable, Mapping
-from contextlib import ExitStack, nullcontext
+from collections.abc import Callable, Generator, Mapping
+from contextlib import contextmanager, ExitStack
+from contextvars import ContextVar
 from enum import auto, Enum
 from functools import partial
 from types import GenericAlias
@@ -12,7 +13,6 @@ from expression import Ok, Some
 import msgspec
 import PyOpenColorIO
 
-from rasm.addons.lifecycle.resources import Resource
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry
 from rasm.compositing.effects.graphs import CameraFrame, effect_group, GroupContext
 from rasm.datablocks.animation.curves import animate, Animation
@@ -39,6 +39,7 @@ from rasm.render.resolution.overscan import stated_rasters
 # --- [VALUES] ---------------------------------------------------------------------------
 
 VIEWER: Final[Identifier] = "viewer"
+_STAGED: Final = ContextVar[frozenset[int]](f"{__name__}_staged", default=frozenset())
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -266,6 +267,21 @@ class PlacedEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, froze
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+@contextmanager
+def staged(*scenes: bpy.types.Scene) -> Generator[None]:
+    """Leaves the effects of scenes as a render sets them for the scope, so no update brings them back in step with their scene."""
+    token = _STAGED.set(_STAGED.get() | {scene.session_uid for scene in scenes})
+    try:
+        yield
+    finally:
+        _STAGED.reset(token)
+
+
+def is_staged(scene: bpy.types.Scene, /) -> bool:
+    """Whether a render sets the effects of a scene itself."""
+    return scene.session_uid in _STAGED.get()
+
+
 def group_context(scene: bpy.types.Scene, namespace: str, /) -> Outcome[GroupContext]:
     """Returns the context groups of a scene are built in, under the open color configuration and the grids the scene states."""
     return combined(called(PyOpenColorIO.GetCurrentConfig, scene), stated_rasters(scene, namespace)).map(
@@ -324,10 +340,6 @@ def viewed(group: NodeGroup, tree: bpy.types.NodeTree, namespace: str, /) -> Nod
     graph = msgspec.structs.replace(group.graph, nodes={**group.graph.nodes, VIEWER: Node(kind=bpy.types.CompositorNodeViewer)}, links=(*group.graph.links, *links))
     return msgspec.structs.replace(group, graph=graph)
 
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-EXECUTING: Final = Resource[set[int]](made=lambda _addon: nullcontext(set()))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

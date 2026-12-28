@@ -269,6 +269,7 @@ def test_frames_follow_render_slots_and_the_view_they_are_shown_through(
     review = extension.module("review.image_editor")
     frames, history = review.frames, review.history
     render = extension.module("catalog").effect_chain.render
+    renders = extension.module("rasm.render.capture.results").RENDERS[addon]
     request = extension.vendored(RenderCall)()
     camera = camera_scene.camera
     assert camera is not None
@@ -308,7 +309,7 @@ def test_frames_follow_render_slots_and_the_view_they_are_shown_through(
         assert (clipping.percent(clipping.low), clipping.percent(clipping.high)) == (0.0, high)
 
     with bpy.context.temp_override(window=window, area=area, scene=camera_scene):
-        assert settled(render.rendered(addon, camera_scene, request)) == ()
+        assert settled(render.render(camera_scene, request, namespace=addon.manifest.id, finished=renders.delivery(camera_scene))) == ()
         image = camera_scene.render_image
         assert image is not None
         editor.image = image
@@ -318,7 +319,7 @@ def test_frames_follow_render_slots_and_the_view_they_are_shown_through(
 
         slots.active = slots.new(name="Brighter")
         place_effect(camera_scene, exposure.exposure, values={"stops": 1.0})
-        assert settled(render.rendered(addon, camera_scene, request)) == ()
+        assert settled(render.render(camera_scene, request, namespace=addon.manifest.id, finished=renders.delivery(camera_scene))) == ()
         expect_slot(1.0, 100.0)
 
         slots.active_index = original
@@ -333,7 +334,7 @@ def test_frames_follow_render_slots_and_the_view_they_are_shown_through(
         camera_scene.view_settings.exposure -= 1.0
 
         monkeypatch.setattr(settled(extension.module("rasm.render.execution.slots").RENDER_HISTORY.read(addon)), "capacity", 0)
-        assert settled(render.rendered(addon, camera_scene, request)) == ()
+        assert settled(render.render(camera_scene, request, namespace=addon.manifest.id, finished=renders.delivery(camera_scene))) == ()
         assert isinstance(shown().picture, int)
         expect_slot(1.0, 100.0)
 

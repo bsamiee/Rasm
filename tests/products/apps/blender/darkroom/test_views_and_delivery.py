@@ -84,9 +84,10 @@ def test_each_view_shows_its_own_render_and_is_delivered_for_print_and_web(exten
     editor = area.spaces.active
     assert isinstance(editor, bpy.types.SpaceImageEditor)
     render, request = extension.module("catalog").effect_chain.render, extension.vendored(RenderCall)()
+    renders = extension.module("rasm.render.capture.results").RENDERS[addon]
     with bpy.context.temp_override(window=window, area=area):
         for scene in scenes:
-            settled(render.rendered(addon, scene, request))
+            settled(render.render(scene, request, namespace=addon.manifest.id, finished=renders.delivery(scene)))
         editor.image = camera_scene.render_image
         for scene in reversed(scenes):
             window.scene = scene
@@ -117,7 +118,8 @@ def test_a_queued_render_is_delivered_and_one_started_by_a_script_is_not(extensi
     camera_scene.frame_end = camera_scene.frame_start
     source = tmp_path / "building.blend"
     assert bpy.ops.wm.save_as_mainfile(filepath=str(source)) == {"FINISHED"}
-    settled(extension.module("catalog").effect_chain.render.rendered(addon, camera_scene, extension.vendored(RenderCall)()))
+    finished = extension.module("rasm.render.capture.results").RENDERS[addon].delivery(camera_scene)
+    settled(extension.module("catalog").effect_chain.render.render(camera_scene, extension.vendored(RenderCall)(), namespace=addon.manifest.id, finished=finished))
     (stored,) = views.latest(addon, camera_scene).to_list()
     finished = settled(views.picture(addon, stored).opened())
     assert settled(call_operator(addon.name(bpy.types.Operator, delivery.starting.key), {})) == {"FINISHED"}

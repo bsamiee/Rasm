@@ -76,6 +76,7 @@ class RenderCall(msgspec.Struct, frozen=True, kw_only=True):
 
 
 _RENDERING: Final = ContextVar[frozenset[int]](f"{__name__}_rendering", default=frozenset())
+_PRIVATE: Final = ContextVar[frozenset[int]](f"{__name__}_private", default=frozenset())
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -127,7 +128,6 @@ def _replayed(
 def _rendered(scene: bpy.types.Scene, call: RenderCall, namespace: str, finished: FrameFinished | None, span: range | None, /) -> Outcome[tuple[Written, ...]]:
     settings, handlers = scene.render, bpy.app.handlers
     files: list[Written] = []
-    faults: list[Fault] = []
     before: dict[str, tuple[int, ...] | None] = {}
 
     def expected() -> Outcome[tuple[Written, ...]]:
@@ -146,14 +146,10 @@ def _rendered(scene: bpy.types.Scene, call: RenderCall, namespace: str, finished
 
         return expected().bind(delivered)
 
-    def heard(body: Callable[[], Outcome[object]]) -> Callable[..., None]:
-        def called(rendered: bpy.types.Scene, *_: object) -> None:
-            if rendered == scene:
-                faults.extend(bpy_call(body, body).bind(lambda answer: answer).swap().default_value(()))
+    def heard(body: Callable[[], Outcome[object]]) -> Callable[[bpy.types.Scene], Outcome[object]]:
+        return lambda rendered: body() if rendered == scene else Ok(None)
 
-        return called
-
-    def operated() -> Outcome[tuple[Written, ...]]:
+    def operated(faults: list[Fault]) -> Outcome[tuple[Written, ...]]:
         ranged = {} if span is None else {"animation": True, "frame_start": span[0], "frame_end": span[-1]}
         done = call_operator(bpy.ops.render.render, {**ranged, "write_still": span is None and call.write is True})
         movies = movie_files(scene) if span is not None and settings.save_output and settings.is_movie_format else Ok(())
@@ -163,13 +159,11 @@ def _rendered(scene: bpy.types.Scene, call: RenderCall, namespace: str, finished
         token = _RENDERING.set(_RENDERING.get() | {scene.session_uid})
         scope.callback(_RENDERING.reset, token)
         done = handlers.render_complete if span is None else handlers.render_post
-        for event, body in ((handlers.render_pre, heard(begun)), (done, heard(ended))):
-            event.append(body)
-            scope.callback(event.remove, body)
+        faults = scope.enter_context(listening((handlers.render_pre, heard(begun)), (done, heard(ended))))
         saved = Ok(None) if call.write is None or span is None else write(settings, {"save_output": call.write}, scope=scope)
         movie = {"frame_start": span[0], "frame_end": span[-1]} if span is not None and settings.is_movie_format else {}
         stepped = Ok(None) if span is None else write(scene, {**movie, "frame_step": span.step}, scope=scope)
-        return combined(saved, stepped).bind(lambda *_: operated())
+        return combined(saved, stepped).bind(lambda *_: operated(faults))
 
 
 def _stamp(path: str, /) -> tuple[int, ...] | None:
@@ -182,6 +176,40 @@ def rendering(scene: bpy.types.Scene, /) -> bool:
 
 
 # --- [SCOPES]
+
+
+@contextmanager
+def private(*scenes: bpy.types.Scene) -> Generator[None]:
+    """Keeps scenes to their caller for the scope. What they render is a step of another picture, which nothing finishes or reads."""
+    token = _PRIVATE.set(_PRIVATE.get() | {scene.session_uid for scene in scenes})
+    try:
+        yield
+    finally:
+        _PRIVATE.reset(token)
+
+
+def private_scenes() -> frozenset[int]:
+    """Returns the session ids of the scenes `private` keeps, which every handler leaves alone."""
+    return _PRIVATE.get()
+
+
+@contextmanager
+def listening(*hooks: tuple[list[Callable[..., None]], Callable[[bpy.types.Scene], Outcome[object]]]) -> Generator[list[Fault]]:
+    """Calls each function with the scene of its `bpy.app.handlers` event for the scope, and yields the faults they answer as they come."""
+    faults: list[Fault] = []
+
+    def heard(body: Callable[[bpy.types.Scene], Outcome[object]]) -> Callable[..., None]:
+        def called(scene: bpy.types.Scene, *_: object) -> None:
+            faults.extend(bpy_call(body, body, scene).bind(lambda answer: answer).swap().default_value(()))
+
+        return called
+
+    with ExitStack() as scope:
+        for event, body in hooks:
+            listener = heard(body)
+            event.append(listener)
+            scope.callback(event.remove, listener)
+        yield faults
 
 
 @contextmanager
@@ -257,4 +285,4 @@ def rendered_as(scope: ExitStack, source: bpy.types.Scene, scene: bpy.types.Scen
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["FrameFinished", "RenderCall", "render", "render_scope"]
+__all__ = ["FrameFinished", "RenderCall", "private", "private_scenes", "render", "render_scope"]
