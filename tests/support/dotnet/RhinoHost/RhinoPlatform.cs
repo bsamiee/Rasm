@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Drawing;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.Threading;
 using Rasm.RhinoCommon.Bindings;
@@ -81,7 +82,13 @@ internal sealed class RhinoStartup(Action revoked) {
     internal Fin<Unit> Ended(Fin<Unit> outcome) {
         Error failure = outcome.Match(
             Succ: static _ => Error.New(new InvalidOperationException("Rhino stopped before licensed operations became available.")),
-            Fail: identity);
+            Fail: static error => error.ToException() switch {
+                COMException { HResult: unchecked((int)0x80004005) } cause when OperatingSystem.IsWindows() =>
+                    Error.New(new InvalidOperationException(
+                        "RhinoCore failed during Windows startup. One cause of this HRESULT is “Rhino could not get a license without asking for one, and batch mode does not ask.” Start Rhino interactively in Windows to see the license status.",
+                        cause)),
+                _ => error,
+            });
         return _licensed.TrySetException(failure.ToException()) ? failure : outcome;
     }
 
