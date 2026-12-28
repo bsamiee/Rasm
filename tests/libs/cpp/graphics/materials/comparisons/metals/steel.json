@@ -200,9 +200,45 @@
         "reference": "Metal 009_ambientCG#procedural",
         "width": 0.3,
         "formed": [
-            { "stage": "material_alloy", "base": "ferritic_steel" },
-            { "stage": "material_metal_finish", "base": "long_belt", "tool": { "grit": { "grooves": { "width": 0.00022, "length": 0.175, "density": 0.34 }, "grades": 2, "abundance": 1.3 } }, "roughness": 0.5, "loss": 0.21 },
-            { "stage": "material_tarnish", "matter": { "base": "magnetite", "fresh": { "color": [0.073, 0.081, 0.103], "roughness": 0.5 } }, "thickness": 0.126, "spread": 0.042, "size": 0.025 }
+            {
+                "stage": "material_alloy",
+                "base": "ferritic_steel"
+            },
+            {
+                "stage": "material_metal_finish",
+                "base": "long_belt",
+                "tool": {
+                    "grit": {
+                        "grooves": {
+                            "width": 0.00022,
+                            "length": 0.175,
+                            "density": 0.34
+                        },
+                        "grades": 2,
+                        "abundance": 1.3
+                    }
+                },
+                "roughness": 0.5,
+                "loss": 0.15,
+                "lane": 0.00088
+            },
+            {
+                "stage": "material_tarnish",
+                "matter": {
+                    "base": "magnetite",
+                    "fresh": {
+                        "color": [
+                            0.073,
+                            0.081,
+                            0.103
+                        ],
+                        "roughness": 0.5
+                    }
+                },
+                "thickness": 0.126,
+                "spread": 0.042,
+                "size": 0.025
+            }
         ]
     },
     {
@@ -366,10 +402,54 @@
         "reference": "Brushed Steel Metal_13386_Poliigon",
         "width": 0.3,
         "formed": [
-            { "stage": "material_alloy", "base": "ferritic_steel" },
-            { "stage": "material_metal_finish", "base": "long_belt", "tool": { "grit": { "grooves": { "width": 0.000153, "density": 0.32, "length": 0.057 }, "grades": 2, "abundance": 1.3 }, "lay": { "direction": 0 } }, "loss": 0.071, "roughness": 0.29, "seed": 140 },
-            { "stage": "material_tarnish", "matter": { "base": "magnetite", "fresh": { "color": [0.034, 0.066, 0.12], "roughness": 0.26 } }, "thickness": 0.013, "spread": 0.115, "size": 0.014, "rubbed": 0 },
-            { "stage": "material_scratches", "base": "ticks" }
+            {
+                "stage": "material_alloy",
+                "base": "ferritic_steel"
+            },
+            {
+                "stage": "material_metal_finish",
+                "base": "long_belt",
+                "tool": {
+                    "grit": {
+                        "grooves": {
+                            "width": 0.000153,
+                            "density": 0.32,
+                            "length": 0.057
+                        },
+                        "grades": 2,
+                        "abundance": 1.3
+                    },
+                    "lay": {
+                        "direction": 0
+                    }
+                },
+                "loss": 0.12,
+                "roughness": 0.29,
+                "seed": 140,
+                "lane": 0.00058
+            },
+            {
+                "stage": "material_tarnish",
+                "matter": {
+                    "base": "magnetite",
+                    "fresh": {
+                        "color": [
+                            0.034,
+                            0.066,
+                            0.12
+                        ],
+                        "roughness": 0.26
+                    }
+                },
+                "thickness": 0.013,
+                "spread": 0.115,
+                "size": 0.014,
+                "rubbed": 0
+            },
+            {
+                "stage": "material_scratches",
+                "base": "ticks"
+            }
         ]
     },
     {
@@ -808,25 +888,81 @@
         "width": 0.024,
         "source": "Six adjacent 4 mm strands on the face of a cable, with seventeen outer wires in each strand. The crop and lay are estimated.",
         "formed": [
-            { "stage": "material_alloy", "base": "carbon_steel" },
-            { "stage": "material_metal_finish", "base": "roll_ground", "roughness": 0.48 },
-            { "stage": "material_laid_work", "base": "wire_rope", "lines": { "pitch": [0.00391, 0], "direction": [1.12, 0] }, "cords": [{ "name": "rope", "base": "wire_rope", "strands": 1, "turn": 0, "compression": 0.082, "strand": { "ply_twist": 42, "ply_press": 0.05, "plies": 17 } }], "layers": 1 },
+            {
+                "stage": "material_alloy",
+                "base": "carbon_steel"
+            },
+            {
+                "stage": "material_metal_finish",
+                "base": "roll_ground",
+                "roughness": 0.48
+            },
+            {
+                "stage": "material_laid_work",
+                "base": "wire_rope",
+                "lines": {
+                    "pitch": [
+                        0.00391,
+                        0
+                    ],
+                    "direction": [
+                        1.12,
+                        0
+                    ]
+                },
+                "cords": [
+                    {
+                        "name": "rope",
+                        "base": "wire_rope",
+                        "strands": 1,
+                        "turn": 0,
+                        "compression": 0.082,
+                        "strand": {
+                            "ply_twist": 42,
+                            "ply_press": 0.16,
+                            "plies": 17
+                        }
+                    }
+                ],
+                "layers": 1
+            },
             {
                 "stage": "material_tarnish",
-                "matter": { "base": "magnetite", "fresh": { "color": [0.058, 0.06, 0.066], "roughness": 0.94 } },
+                "matter": {
+                    "base": "magnetite",
+                    "fresh": {
+                        "color": [
+                            0.058,
+                            0.06,
+                            0.066
+                        ],
+                        "roughness": 0.94
+                    }
+                },
                 "thickness": {
-                    "field": { "stage": "material_reading", "property": "height" },
+                    "field": {
+                        "stage": "material_reading",
+                        "property": "height"
+                    },
                     "knots": [
-                        [0.00048, 0.184],
-                        [0.00108, 0.154],
-                        [0.0016, 0.119],
-                        [0.00195, 0.112]
+                        [
+                            0.00042,
+                            0.27
+                        ],
+                        [
+                            0.00127,
+                            0.206
+                        ],
+                        [
+                            0.00195,
+                            0.091
+                        ]
                     ],
                     "blend": "smooth"
                 },
                 "spread": 0.081,
                 "size": 0.00017,
-                "rubbed": 0.00025
+                "rubbed": 0.00011
             }
         ]
     },
@@ -1010,16 +1146,53 @@
         "reference": "Gunmetal_01_Flying Arch/8k",
         "width": 0.5,
         "formed": [
-            { "stage": "material_alloy", "base": "carbon_steel" },
-            { "stage": "material_metal_finish", "base": "long_belt", "roughness": 0.113, "mottle": 0.042 },
+            {
+                "stage": "material_alloy",
+                "base": "carbon_steel"
+            },
+            {
+                "stage": "material_metal_finish",
+                "base": "long_belt",
+                "roughness": 0.113,
+                "mottle": 0.042
+            },
             {
                 "stage": "material_tarnish",
-                "matter": { "base": "magnetite", "fresh": { "color": [0.014, 0.014, 0.014], "roughness": 0.13 } },
+                "matter": {
+                    "base": "magnetite",
+                    "fresh": {
+                        "color": [
+                            0.021,
+                            0.021,
+                            0.021
+                        ],
+                        "roughness": 0.13
+                    }
+                },
                 "thickness": {
-                    "field": { "stage": "field_noise", "wavelength": [0.094, 0.00053, 0], "seed": 11, "octaves": { "detail": 2, "roughness": 0.4, "lacunarity": 2 } },
+                    "field": {
+                        "stage": "field_noise",
+                        "wavelength": [
+                            0.094,
+                            0.00053,
+                            0
+                        ],
+                        "seed": 11,
+                        "octaves": {
+                            "detail": 2,
+                            "roughness": 0.4,
+                            "lacunarity": 2
+                        }
+                    },
                     "knots": [
-                        [-0.6, 0.187],
-                        [0.6, 0.23399999999999999]
+                        [
+                            -0.6,
+                            0.187
+                        ],
+                        [
+                            0.6,
+                            0.23399999999999999
+                        ]
                     ],
                     "blend": "linear"
                 },
@@ -1197,9 +1370,33 @@
         "width": 0.5,
         "source": "Width estimated at the scale of the other steel finishes",
         "formed": [
-            { "stage": "material_alloy", "base": "carbon_steel" },
-            { "stage": "material_metal_finish", "base": "roll_ground", "roughness": 0.068, "mottle": 0.05 },
-            { "stage": "material_tarnish", "matter": { "base": "magnetite", "fresh": { "color": [0.159, 0.161, 0.166], "roughness": 0.068 } }, "thickness": 0.468, "spread": 0.049, "size": 0.026 }
+            {
+                "stage": "material_alloy",
+                "base": "carbon_steel"
+            },
+            {
+                "stage": "material_metal_finish",
+                "base": "roll_ground",
+                "roughness": 0.068,
+                "mottle": 0.05
+            },
+            {
+                "stage": "material_tarnish",
+                "matter": {
+                    "base": "magnetite",
+                    "fresh": {
+                        "color": [
+                            0.138,
+                            0.14,
+                            0.14
+                        ],
+                        "roughness": 0.068
+                    }
+                },
+                "thickness": 0.468,
+                "spread": 0.049,
+                "size": 0.026
+            }
         ]
     },
     {
