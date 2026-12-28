@@ -180,7 +180,7 @@ def _movie(scene: bpy.types.Scene, /) -> Outcome[None]:
 
 
 def _canvas(scene: bpy.types.Scene, size: tuple[int, int], /, *, interactive: bool) -> Outcome[None]:
-    """Checks that the compositor device takes a picture of this size, a render started in the interface stopping at 8192 pixels on any GPU."""
+    """Checks that the compositor device takes a picture of this size, one of Blender's own Render commands stopping at 8192 pixels on any GPU."""
     match scene.render.compositor_device:
         case "GPU":
             device = ensure_gpu().map(lambda _: gpu.capabilities.max_texture_size_get()).to_option().filter(lambda limit: limit > 0).default_value(INTERACTIVE_GPU_LIMIT)
@@ -190,29 +190,23 @@ def _canvas(scene: bpy.types.Scene, size: tuple[int, int], /, *, interactive: bo
     return Ok(None) if max(size) <= bound else Error(Fault.of(Reason.OUTSIDE, "Compositor canvas", " x ".join(map(str, size)), member=f"at most {bound} pixels per side"))
 
 
-def preflight(scene: bpy.types.Scene, /, *, framing: Framing | None = None, interactive: bool = False, require_lock_interface: bool = False) -> Outcome[None]:
+def preflight(scene: bpy.types.Scene, /, *, framing: Framing | None = None, interactive: bool = False) -> Outcome[None]:
     """Checks what would stop a render of a scene, or leave its picture wrong, before it starts.
 
     Args:
         scene: Scene to render.
         framing: Framing it will have, its own without one.
-        interactive: Whether the render starts in Blender's interface, where the GPU takes smaller pictures.
-        require_lock_interface: Whether handlers change its effects while it renders, for which the interface has to be locked.
+        interactive: Whether Blender's own Render commands start it, whose GPU compositor takes smaller pictures than one a script or an add-on starts.
 
     Returns:
-        Nothing, or every fault of the color configuration, the movie format, the size and the interface.
+        Nothing, or every fault of the color configuration, the movie format and the size.
     """
-    has_effects = scene.render.use_compositing and any(entry.enable_for_render for entry in scene.compositor_effects)
-    lock_check: Outcome[None] = (
-        Error(Fault.of(Reason.UNMET, scene.render, member="use_lock_interface required when mutating SceneCompositorEffect during render"))
-        if require_lock_interface and has_effects and not scene.render.use_lock_interface
-        else Ok(None)
-    )
+    composited = scene.render.use_compositing and any(entry.enable_for_render and entry.node_group is not None for entry in scene.compositor_effects)
 
     def canvas(framed: Framing) -> Outcome[None]:
-        return _canvas(scene, framed.size if interactive else framed.picture_size, interactive=interactive) if scene.render.use_compositing else Ok(None)
+        return _canvas(scene, framed.size if interactive else framed.picture_size, interactive=interactive) if composited else Ok(None)
 
-    return accumulated((preflight_ocio(), _movie(scene), (framing or Framing.of(scene.render)).rendered().bind(canvas), lock_check)).map(lambda _: None)
+    return accumulated((preflight_ocio(), _movie(scene), (framing or Framing.of(scene.render)).rendered().bind(canvas))).map(lambda _: None)
 
 
 def templated(path: OutputPath, scene: bpy.types.Scene, frames: Frames, *, layer: str | None) -> Outcome[None]:

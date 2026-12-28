@@ -371,7 +371,8 @@ def _described(held: SentQueue, timeout: datetime.timedelta, /) -> tuple[str, fl
         return " · ".join((_title(held), label(type(sent.target).__name__), bpy.app.translations.pgettext_iface("Exported" if exported else "Submitted"), sent.file)), 0.0
     machines = run.machines(timeout)
     finish = run.progress.forecast(run.queue, datetime.datetime.now(datetime.UTC)).map(lambda moment: f"finishing {moment.astimezone():%H:%M}").to_list() if machines else ()
-    on = (f"{len(machines)} machines",) if len(machines) > 1 else ()
+    busy = sum(map(bool, machines.values()))
+    on = (f"{busy} machines",) if busy > 1 else ()
     return " · ".join((_title(held), label(run.status(timeout)), *on, *finish)), run.progress.done(run.queue)
 
 
