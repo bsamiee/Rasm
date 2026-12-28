@@ -203,8 +203,8 @@ auto table(const Texture held, const float2 uv) -> float3 {
     constant effect_aurora_drawing& drawing [[buffer(0)]]) {
     constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const uint2 position = grid_position();
-    const float4 base = metal::is_null_texture(scene) ? float4(0.0F) : display_decoded_premultiplied(scene.read(position), drawing.source);
+    const float4 base = metal::is_null_texture(scene) ? float4(0.0F) : display_decoded(scene.read(position), drawing.source);
     const float3 shone = metal::max(shading::air_seen(light.sample(smooth, shading::sample_position(position) / float2(texture_extent(output)))), 0.0F);
     const float4 lit(base.rgb + shone, metal::max(base.a, metal::saturate(metal::max3(shone.r, shone.g, shone.b))));
-    output.write(display_encoded_premultiplied(lit, drawing.destination), position);
+    output.write(display_encoded(lit, drawing.destination), position);
 }
