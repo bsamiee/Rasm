@@ -43,18 +43,18 @@ public struct TextureProfile: Equatable, Sendable {
 // --- [LISTING] -------------------------------------------------------------------------
 
 extension TextureProfile {
-    private struct Row: Decodable {
+    fileprivate struct Row: Decodable {
         let suffix: String
         let channels: [String]
         let color: Bool?
         let depth: File.Depth?
     }
 
-    private struct Listing: Decodable { let profiles: [String: [Row]] }
+    struct Listing: Decodable { fileprivate let profiles: [String: [Row]]? }
 
-    static func listed(in listing: Data, naming channels: OrderedDictionary<String, MaterialLibrary.Channel>) throws(RenderingError) -> OrderedDictionary<String, Self> {
-        let stated = try RenderingError.bridging(as: { .renderFailed($0) }) { try JSONDecoder().decode(Listing.self, from: listing) }
-        let profiles = try stated.profiles.sorted { one, other in one.key < other.key }.map { name, rows throws(RenderingError) in
+    static func listed(in listings: [Listing], naming channels: OrderedDictionary<String, MaterialLibrary.Channel>) throws(RenderingError) -> OrderedDictionary<String, Self> {
+        let stated = listings.lazy.compactMap(\.profiles).first ?? [:]
+        let profiles = try stated.sorted { one, other in one.key < other.key }.map { name, rows throws(RenderingError) in
             let files = try rows.map { row throws(RenderingError) in
                 File(row.suffix, try row.channels.map { address throws(RenderingError) in try Lane(address, naming: channels) }, isColor: row.color ?? false, depth: row.depth ?? .eight)
             }

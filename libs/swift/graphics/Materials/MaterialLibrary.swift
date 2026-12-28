@@ -84,6 +84,13 @@ public import ShadingLayout
         public let unformed: SIMD4<Float>
     }
 
+    private struct Interchange: Decodable {
+        let profiles: TextureProfile.Listing
+        let deliveries: MaterialDelivery.Listing
+
+        init(from decoder: any Decoder) throws(any Error) { (profiles, deliveries) = try (.init(from: decoder), .init(from: decoder)) }
+    }
+
     private static let name = "rasm-materials"
 
     private let binary: NativeLibrary
@@ -94,6 +101,8 @@ public import ShadingLayout
     public let stages: OrderedDictionary<String, Stage>
     public let chains: OrderedDictionary<String, Chain>
     public let channels: OrderedDictionary<String, Channel>
+    public let profiles: OrderedDictionary<String, TextureProfile>
+    public let deliveries: OrderedDictionary<String, MaterialDelivery>
 
     public var device: any MTLDevice { queue.device }
 
@@ -121,11 +130,16 @@ public import ShadingLayout
             case let table?: unsafe table.pointee
             case nil: throw RenderingError.unavailable(.materials)
             }
-        let sources = try unsafe shaders.map { source throws(RenderingError) in
-            let text = try RenderingError.bridging(as: { .libraryNotFound(source.listing, $0) }) { try Data(contentsOf: source.listing) }
-            return unsafe material_shaders(
+        let listings = try shaders.map { source throws(RenderingError) in
+            try RenderingError.bridging(as: { .libraryNotFound(source.listing, $0) }) {
+                let text = try Data(contentsOf: source.listing)
+                return (text: text, interchange: try JSONDecoder().decode(Interchange.self, from: text))
+            }
+        }
+        let sources = unsafe zip(shaders, listings).map { source, listing in
+            unsafe material_shaders(
                 path: arena.copy(source.library.path(percentEncoded: false).utf8CString), bytes: nil, size: 0,
-                listing: UnsafeRawPointer(arena.copy(text)).bindMemory(to: CChar.self, capacity: text.count), listing_size: text.count)
+                listing: UnsafeRawPointer(arena.copy(listing.text)).bindMemory(to: CChar.self, capacity: listing.text.count), listing_size: listing.text.count)
         }
         let kept = archives?.path(percentEncoded: false)
         pictures = try PictureCache(on: queue.device)
@@ -138,6 +152,11 @@ public import ShadingLayout
         stages = unsafe Self.listed(runtime.library_stages_read, in: handle, Stage.init, by: \.name)
         chains = unsafe Self.listed(runtime.library_chains_read, in: handle, Chain.init, by: \.name)
         channels = unsafe Self.listed(runtime.library_channels_read, in: handle, Channel.init, by: \.name)
+        deliveries = MaterialDelivery.listed(in: listings.map(\.interchange.deliveries), naming: channels)
+        do throws(RenderingError) { profiles = try TextureProfile.listed(in: listings.map(\.interchange.profiles), naming: channels) } catch {
+            unsafe runtime.library_destroy(handle)
+            throw error
+        }
         unsafe self.handle = handle
     }
 
