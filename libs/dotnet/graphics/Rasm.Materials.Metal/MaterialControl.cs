@@ -12,7 +12,7 @@ namespace Rasm.Materials.Metal;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Member of a stage, field or part, as (ref material_brick brick) => ref brick.kiln.heat")]
+[Description("Member of a stage, field or part, as (ref material_fired_clay brick) => ref brick.kiln.temperature")]
 public delegate ref TControl MaterialMember<TStage, TControl>(ref TStage stage) where TStage : unmanaged where TControl : unmanaged;
 
 [SmartEnum]
