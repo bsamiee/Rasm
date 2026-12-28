@@ -352,15 +352,15 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
 
     private static bool Background(SKCanvas canvas, PaintPass pass, LayoutNode layout, PaintContext context, SKRect frame, Outline shape) {
         RoleStyle style = layout.Style;
-        Seq<(Material Material, SKPaint Paint)> fills = style.Fills.Map((material, index) =>
-            Fills.Painted(new FillContext(pass, layout, context, frame, index), material)
-                .Map(paint => (Material: material, Paint: paint))).Somes().Strict();
+        Seq<(Paint Source, SKPaint Paint)> fills = style.Fills.Map((source, index) =>
+            Fills.Painted(new FillContext(pass, layout, context, frame, index), source)
+                .Map(paint => (Source: source, Paint: paint))).Somes().Strict();
         bool geometricShadow = !fills.IsEmpty || (!style.Strokes.IsEmpty && layout.Children.IsEmpty && layout.View is not (View.Text or View.Glyph or View.Image or View.Mark));
         Elevated(canvas, pass, layout, frame, geometricShadow ? Shadows(style) : [], () => {
             if (pass.Backdrop.IsNone && pass.Painting.Backed.Contains(layout.Path))
                 shape.Draw(canvas, s_clearPaint);
 
-            fills.Iter(fill => Fills.Draw(canvas, shape, frame, fill.Material, fill.Paint));
+            fills.Iter(fill => Fills.Draw(canvas, shape, frame, fill.Source, fill.Paint));
         });
         style.Strokes.Head.Bind(_ => pass.Outlined(layout, frame, style.StrokeOffset))
             .Map(rim => (Rim: rim, Bounding: layout.View.Behavior.Part.IsSome

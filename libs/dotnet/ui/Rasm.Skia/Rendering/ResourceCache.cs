@@ -116,7 +116,7 @@ internal sealed class ResourceCache<TKey, TValue> : ICacheSlot where TKey : notn
             Decoded decoded => decoded.ApproximateBytes,
             Option<SKImage> image => image.Map(Pixels).IfNone(0L),
             Option<SKPicture> picture => picture.Map(static held => held.ApproximateBytesUsed).IfNone(0),
-            Option<Material.Image> image => image.Map(static held => Pixels(held.Source)).IfNone(0L),
+            Option<Paint.Image> image => image.Map(static held => Pixels(held.Source)).IfNone(0L),
             _ => 0L,
         };
 

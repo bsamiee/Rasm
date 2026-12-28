@@ -35,25 +35,25 @@ public sealed class MediaTests(RasterFixture raster) {
 
     // --- [SHADERS]
 
-    public static TheoryData<string, HashMap<string, ColorValue>, HashMap<string, Material>, SkiaReason> InvalidShaders
+    public static TheoryData<string, HashMap<string, ColorValue>, HashMap<string, Paint>, SkiaReason> InvalidShaders
         => new() {
             { "half4 main(", [], [], SkiaReason.Refused },
             { "half4 main(float2 p) { return half4(1.0); }", HashMap<string, ColorValue>(("stray", new ColorValue.Fixed(Css.Red))), [], SkiaReason.Missing },
             { "uniform float missing; half4 main(float2 p) { return half4(missing); }", [], [], SkiaReason.Missing },
             { "uniform shader child; half4 main(float2 p) { return child.eval(p); }", [], [], SkiaReason.Missing },
             { "uniform colorFilter child; half4 main(float2 p) { return child.eval(half4(p, 0.0, 1.0)); }",
-                [], HashMap<string, Material>(("child", new Material.Solid(new ColorValue.Fixed(Css.Red)))), SkiaReason.Refused },
+                [], HashMap<string, Paint>(("child", new Paint.Solid(new ColorValue.Fixed(Css.Red)))), SkiaReason.Refused },
         };
 
     [Theory(DisableDiscoveryEnumeration = true)]
     [MemberData(nameof(InvalidShaders))]
-    public void AShaderRefusesSyntaxErrorsAndInvalidBindings(string shader, HashMap<string, ColorValue> colors, HashMap<string, Material> children, SkiaReason reason)
-        => Expect.FailedReason(Material.Drawn.Validated(shader, colors: colors, children: children), reason);
+    public void AShaderRefusesSyntaxErrorsAndInvalidBindings(string shader, HashMap<string, ColorValue> colors, HashMap<string, Paint> children, SkiaReason reason)
+        => Expect.FailedReason(Paint.Effect.Validated(shader, colors: colors, children: children), reason);
 
     [Fact]
     public void AShaderLengthUniformUsesTheResolvedLocalPoints() {
         using SKColorFilter grade = SKColorFilter.CreateBlendMode(SKColors.Lime, SKBlendMode.Plus);
-        Material.Drawn band = Material.Drawn.Validated("""
+        Paint.Effect band = Paint.Effect.Validated("""
             uniform float bandWidth;
             uniform colorFilter grade;
             half4 main(float2 p) {
@@ -61,7 +61,7 @@ public sealed class MediaTests(RasterFixture raster) {
             }
             """, lengths: HashMap(("bandWidth", StyleLength.Stroke)), nativeChildren: HashMap<string, SKRuntimeEffectChild>((nameof(grade), grade))).ThrowIfFail();
         View banded = new View.Layers {
-            Style = RasterFixture.Styled(ViewStyle.Unpainted with { Fills = Seq<Material>(band), Lengths = [(StyleLength.Stroke, new Metric.Points(11f))] }),
+            Style = RasterFixture.Styled(ViewStyle.Unpainted with { Fills = Seq<Paint>(band), Lengths = [(StyleLength.Stroke, new Metric.Points(11f))] }),
         }.Grown();
         using SKImage image = raster.Composed(banded, SKRect.Create(40f, 24f)).Image(raster.Format, 2f).Run();
         using SKPixmap pixels = image.PeekPixels();

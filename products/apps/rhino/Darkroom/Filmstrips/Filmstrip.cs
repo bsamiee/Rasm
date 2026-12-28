@@ -102,7 +102,7 @@ internal static class Filmstrip {
     private static readonly ViewStyle s_lit = ViewStyle.Unpainted with {
         Opacity = Fraction.MaxValue,
         Text = new ColorValue.Ink(Ink.Strong),
-        Fills = Seq<Material>(new Material.Solid(new ColorValue.Ink(Ink.Strong) { Alpha = Fraction.Create(0.14f) })),
+        Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Ink(Ink.Strong) { Alpha = Fraction.Create(0.14f) })),
     };
     private static readonly StyleSheet s_film = new([
             (s_surface, ViewStyle.Unpainted with {
@@ -138,7 +138,7 @@ internal static class Filmstrip {
             (StyleRole.OverlayCaption, ViewStyle.Unpainted with {
                 Text = Overlays.White,
                 Lengths = [(StyleLength.Inset, new Metric.Points(5f))],
-                Fills = Seq<Material>(new Material.Gradient(new ColorRamp.Smooth([
+                Fills = Seq<Paint>(new Paint.Gradient(new ColorRamp.Smooth([
                     new Stop(Overlays.Black with { Alpha = Fraction.MinValue }, Fraction.Create(0.4f)),
                     new Stop(Overlays.Black with { Alpha = Fraction.Create(0.62f) }, Fraction.MaxValue),
                 ]), new GradientShape.Linear(90f))),

@@ -36,7 +36,7 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
     public Option<Func<(View Track, View Entry), View>> Presentation { get; init; }
     public Option<(Factor Pitch, Factor Spacing, Seq<Factor> Steps)> Ladder { get; init; }
 
-    private static StyleSheet Inked(StyleRole role, ColorValue color) => new([(role, new ViewStyle { Fills = Seq<Material>(new Material.Solid(color)) })]);
+    private static StyleSheet Inked(StyleRole role, ColorValue color) => new([(role, new ViewStyle { Fills = Seq<Paint>(new Paint.Solid(color)) })]);
 
     public override View Drawn(Context context)
         => Numbers<T>.Derived.Match(

@@ -30,7 +30,7 @@ public sealed record ColorBar(Bound<Unicolour> Value) : View.Component {
     public GamutMap GamutMapping { get; init; } = GamutMap.OklchChromaReduction;
 
     public static View Patch(Unicolour color)
-        => Patched(new Material.Solid(new ColorValue.Fixed(color))) with {
+        => Patched(new Paint.Solid(new ColorValue.Fixed(color))) with {
             Spoken = Accessible.Derived with { Value = new AccessValue.Text(ColorText.Written(color, ColourSpace.Rgb)) },
         };
 
@@ -64,7 +64,7 @@ public sealed record ColorBar(Bound<Unicolour> Value) : View.Component {
         }, Value);
     }
 
-    internal static View Patched(params Seq<Material> fills)
+    internal static View Patched(params Seq<Paint> fills)
         => new Layers {
             Style = new(StyleRole.Field) { Rules = new([(StyleRole.Field, new ViewStyle { Fills = fills })]) },
             BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill),
@@ -86,9 +86,9 @@ public sealed record ColorBar(Bound<Unicolour> Value) : View.Component {
             (string name, Scale scale) = channels[index];
             bool hue = model.Hue == index;
             Unicolour At(double channel) => model.Make(ColorChannels.With(initial, index, channel), 1d);
-            Material ground = hue ? new Material.Gradient(model.Hues(initial), new GradientShape.Linear(0f))
+            Paint ground = hue ? new Paint.Gradient(model.Hues(initial), new GradientShape.Linear(0f))
                 : space is ColourSpace.Hsl or ColourSpace.Okhsl && index is 2
-                    ? new Material.Gradient(Ramp(space, At(scale.Limits.Low), At((float)Fraction.Half), At(scale.Limits.High)), new GradientShape.Linear(0f))
+                    ? new Paint.Gradient(Ramp(space, At(scale.Limits.Low), At((float)Fraction.Half), At(scale.Limits.High)), new GradientShape.Linear(0f))
                     : Spread(At(scale.Limits.Low), At(scale.Limits.High), space is ColourSpace.Rgb255 ? ColourSpace.Rgb : space);
             return Channel(name, Reading.Words.Write(culture, $"Color.{name}"), scale,
                 held => ColorChannels.At(model.Read(held), index),
@@ -107,7 +107,7 @@ public sealed record ColorBar(Bound<Unicolour> Value) : View.Component {
         ]) { Gap = Gap.Row, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } };
     }
 
-    private View Positioned(ColorChannels model, PlotPlane plane, (int X, int Y, bool FlipY) axes, Seq<Material> ground) {
+    private View Positioned(ColorChannels model, PlotPlane plane, (int X, int Y, bool FlipY) axes, Seq<Paint> ground) {
         Scale x = model.Layout.Channels[axes.X].Scale;
         Scale y = model.Layout.Channels[axes.Y].Scale;
         Vector2 Point((double, double, double) coord) {
@@ -150,8 +150,8 @@ public sealed record ColorBar(Bound<Unicolour> Value) : View.Component {
         (double, double, double) coord = model.Read(color);
         Unicolour neutral = model.Make(ColorChannels.With(coord, 1, 0d), 1d);
         return Positioned(model, PlotPlane.Polar.Unit, (model.Hue, 1, false), [
-            new Material.Gradient(model.Hues(coord), new GradientShape.Sweep(UnitPoint.Center, 0f) { Span = (float)-ColorChannels.Turn }),
-            new Material.Gradient(Ramp(ColourSpace.Rgb, neutral, neutral.WithAlpha(0d)), new GradientShape.Radial(UnitPoint.Center)) {
+            new Paint.Gradient(model.Hues(coord), new GradientShape.Sweep(UnitPoint.Center, 0f) { Span = (float)-ColorChannels.Turn }),
+            new Paint.Gradient(Ramp(ColourSpace.Rgb, neutral, neutral.WithAlpha(0d)), new GradientShape.Radial(UnitPoint.Center)) {
                 UnitTransform = Matrix3x2.CreateScale(float.Sqrt(0.5f), UnitPoint.Center.Vector),
             },
         ]);
@@ -170,7 +170,7 @@ public sealed record ColorBar(Bound<Unicolour> Value) : View.Component {
             }) { Align = UnitPoint.Center, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } };
     }
 
-    private Bar<double> Channel(string key, string name, Scale scale, Func<Unicolour, double> read, Func<Unicolour, double, Unicolour> write, Material ground)
+    private Bar<double> Channel(string key, string name, Scale scale, Func<Unicolour, double> read, Func<Unicolour, double, Unicolour> write, Paint ground)
         => new(Value.Focused(held => Some(read(held)), (held, channel) => write(held, channel), new Domain<double>.Measured(scale)) with {
             Key = new Key.Named(key).Under(Value.Key),
             Name = name,
@@ -196,7 +196,7 @@ public sealed record ColorBar(Bound<Unicolour> Value) : View.Component {
     internal static ColorRamp.Smooth Ramp(ColourSpace space, params Seq<Unicolour> colors)
         => new(colors.Zip(Fraction.Partition(colors.Count), static (color, at) => new Stop(new ColorValue.Fixed(color), at))) { Space = space };
 
-    internal static Material.Gradient Spread(Unicolour from, Unicolour to, ColourSpace space = ColourSpace.Rgb, float angle = 0f)
+    internal static Paint.Gradient Spread(Unicolour from, Unicolour to, ColourSpace space = ColourSpace.Rgb, float angle = 0f)
         => new(Ramp(space, from, to), new GradientShape.Linear(angle));
 }
 
@@ -234,7 +234,7 @@ internal sealed class ColorChannels {
         => ColorBar.Ramp(Space, Fraction.Partition(7).Map(at => Make(With(With(point, Hue, (float)at * double.Tau), 1,
             Hue is 2 ? Layout.Channels[1].Scale.Limits.High : Space is ColourSpace.Hwb ? 0d : 1d), 1d)));
 
-    internal Seq<Material> Ground((double, double, double) point, (int X, int Y, bool FlipY) axes) {
+    internal Seq<Paint> Ground((double, double, double) point, (int X, int Y, bool FlipY) axes) {
         (double low, double high) = Layout.Channels[axes.X].Scale.Limits;
         (double bottom, double top) = Layout.Channels[axes.Y].Scale.Limits;
         double middle = double.Lerp(bottom, top, 0.5d);
@@ -254,7 +254,7 @@ internal sealed class ColorChannels {
             ],
             _ => [
                 ColorBar.Spread(Color(low, middle), Color(high, middle), Space),
-                new Material.Gradient(new ColorRamp.Smooth([
+                new Paint.Gradient(new ColorRamp.Smooth([
                     new Stop(new ColorValue.Fixed(Color(low, top)), Fraction.MinValue),
                     new Stop(new ColorValue.Fixed(Color(low, middle, 0d)), Fraction.Half),
                     new Stop(new ColorValue.Fixed(Color(low, bottom)), Fraction.MaxValue),

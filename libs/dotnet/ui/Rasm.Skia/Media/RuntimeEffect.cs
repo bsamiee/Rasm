@@ -10,7 +10,7 @@ namespace Rasm.Skia.Media;
 internal readonly record struct EffectUniform(string Name, Func<PaintTarget, SKRuntimeEffectUniform> Read, PaintInputs Inputs = default);
 
 internal sealed class RuntimeEffect<T>(SKRuntimeEffect program, Func<SKRuntimeEffect, SKRuntimeEffectUniforms, SKRuntimeEffectChildren, SKMatrix, T?> build,
-    Seq<EffectUniform> uniforms, HashMap<string, Material> materials, HashMap<string, SKRuntimeEffectChild> native) where T : SKObject {
+    Seq<EffectUniform> uniforms, HashMap<string, Paint> paints, HashMap<string, SKRuntimeEffectChild> native) where T : SKObject {
     internal delegate SKRuntimeEffect? Compile(string sksl, out string errors);
 
     private static readonly PaintTarget s_probe = new(SKRect.Create(1f, 1f), static _ => new SKColorF(), static _ => 0f, static _ => None);
@@ -25,10 +25,10 @@ internal sealed class RuntimeEffect<T>(SKRuntimeEffect program, Func<SKRuntimeEf
         new("headroom", static target => target.Boundary.Headroom, new() { RequestsHeadroom = true }),
     ];
 
-    internal PaintInputs Inputs { get; } = PaintInputs.Of(uniforms.Map(static uniform => uniform.Inputs) + materials.Values.ToSeq().Map(static material => material.Inputs));
+    internal PaintInputs Inputs { get; } = PaintInputs.Of(uniforms.Map(static uniform => uniform.Inputs) + paints.Values.ToSeq().Map(static paint => paint.Inputs));
 
     internal static Fin<RuntimeEffect<T>> Validated(Compile compile, Func<SKRuntimeEffect, SKRuntimeEffectUniforms, SKRuntimeEffectChildren, SKMatrix, T?> build,
-        string sksl, HashMap<string, ColorValue> colors, HashMap<string, StyleLength> lengths, HashMap<string, Material> children,
+        string sksl, HashMap<string, ColorValue> colors, HashMap<string, StyleLength> lengths, HashMap<string, Paint> children,
         HashMap<string, Func<SKRuntimeEffectUniform>> uniforms, HashMap<string, SKRuntimeEffectChild> nativeChildren)
         => compile(sksl, out string errors) is SKRuntimeEffect program
             ? new RuntimeEffect<T>(program, build, [
@@ -42,7 +42,7 @@ internal sealed class RuntimeEffect<T>(SKRuntimeEffect program, Func<SKRuntimeEf
 
     private Fin<RuntimeEffect<T>> Checked() {
         Seq<string> values = uniforms.Map(static uniform => uniform.Name);
-        Seq<string> children = materials.Keys.ToSeq() + native.Keys.ToSeq();
+        Seq<string> children = paints.Keys.ToSeq() + native.Keys.ToSeq();
         return (Bindings(program.Uniforms, values), Bindings(program.Children, children)).Apply(static (_, _) => unit).As()
             .Bind(_ => Try.lift(() => Bound(None, SKMatrix.Identity).Exists(static sample => sample.Using(static _ => true))).Run()
                 .MapFail(error => Fault.Of(SkiaReason.Refused, values + children, inner: error))
@@ -65,11 +65,11 @@ internal sealed class RuntimeEffect<T>(SKRuntimeEffect program, Func<SKRuntimeEf
 
         using SKRuntimeEffectUniforms values = new(program);
         using SKRuntimeEffectChildren children = new(program);
-        using ResourceLease? owned = materials.IsEmpty ? null : new();
+        using ResourceLease? owned = paints.IsEmpty ? null : new();
         PaintTarget shown = target.IfNone(s_probe);
         native.Iter((name, child) => children[name] = child);
-        return uniforms.ForAll(Written) && materials.ForAll((name, material) => target.Match(
-                Some: material.Shader,
+        return uniforms.ForAll(Written) && paints.ForAll((name, paint) => target.Match(
+                Some: paint.Shader,
                 None: static () => Some(SKShader.CreateColor(SKColors.Transparent))).Exists(shader => Attached(name, shader)))
             ? Optional(build(program, values, children, local))
             : None;
@@ -81,7 +81,7 @@ internal sealed class RuntimeEffect<T>(SKRuntimeEffect program, Func<SKRuntimeEf
         }
 
         bool Attached(string name, SKShader shader)
-            => Material.Placed(() => shader, inverse)
+            => Paint.Placed(() => shader, inverse)
                 .Exists(placed => {
                     owned?.Pin(placed);
                     children[name] = placed;

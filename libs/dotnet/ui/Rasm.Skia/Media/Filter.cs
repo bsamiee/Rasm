@@ -78,7 +78,7 @@ public closed record Filter {
         public static Fin<Css> Validated(FilterFunction function, float amount) => Fault.Unless(function.Accepts(amount), SkiaReason.Range, amount).Map(_ => new Css(function, amount));
     }
 
-    public sealed record Displace(Material Source, float Scale) : Filter {
+    public sealed record Displace(Paint Source, float Scale) : Filter {
         public SKColorChannel Horizontal { get; init; } = SKColorChannel.R;
         public SKColorChannel Vertical { get; init; } = SKColorChannel.G;
     }
@@ -153,7 +153,7 @@ public closed record Filter {
 
         [MethodShape]
         public static Fin<Effect> Validated(string sksl, HashMap<string, ColorValue> colors = default, HashMap<string, StyleLength> lengths = default,
-            HashMap<string, Material> children = default, HashMap<string, Func<SKRuntimeEffectUniform>> uniforms = default,
+            HashMap<string, Paint> children = default, HashMap<string, Func<SKRuntimeEffectUniform>> uniforms = default,
             HashMap<string, SKRuntimeEffectChild> nativeChildren = default)
             => RuntimeEffect<SKColorFilter>.Validated(SKRuntimeEffect.CreateColorFilter, static (program, values, effects, _) => program.ToColorFilter(values, effects),
                 sksl, colors, lengths, children, uniforms, nativeChildren).Map(static program => new Effect(program));

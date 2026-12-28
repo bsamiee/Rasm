@@ -58,7 +58,7 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
                    (held, label) => Color(label.Ink).Map(ink => Lettered(label, ink, ground, held).Fold(held, static (all, placed) => all.Add(placed)))).As()
            select (View)new View.Plotted(new PlotPlane.Cartesian(new Axis.Linear(range), new Axis.Linear(range)), pins.Somes() + labels.Map(static label => label.Pin)) {
                BoxSizing = new BoxSizing(new Sizing.Fixed(side), new Sizing.Fixed(side)),
-               Style = Styled(s_paper, groundShown ? ViewStyle.Unpainted with { Fills = Seq<Material>(new Material.Solid(new ColorValue.Fixed(ground))) } : ViewStyle.Unpainted),
+               Style = Styled(s_paper, groundShown ? ViewStyle.Unpainted with { Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Fixed(ground))) } : ViewStyle.Unpainted),
            };
 
     private Fin<Option<Pinned>> Pin(DetailMark mark)
@@ -86,8 +86,8 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
                                Join = path.Join,
                                Patterns = dash.Map(static held => Seq<PathEffect>(held)).ToSeq(),
                            }).ToSeq(),
-                           Fills = fill.Map(static color => (Material)new Material.Solid(new ColorValue.Fixed(color))).ToSeq()
-                               + hatch.Map(held => (Material)new Material.Hatch(
+                           Fills = fill.Map(static color => (Paint)new Paint.Solid(new ColorValue.Fixed(color))).ToSeq()
+                               + hatch.Map(held => (Paint)new Paint.Hatch(
                                    new ColorValue.Fixed(held.Ink), (float)double.RadiansToDegrees(path.HatchAngle), (float)(held.Pitch / double.Sqrt(2d)), (float)held.Width)).ToSeq(),
                            Lengths = [(StyleLength.Stroke, width)],
                        }))

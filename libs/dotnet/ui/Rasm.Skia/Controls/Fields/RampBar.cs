@@ -87,7 +87,7 @@ public sealed record RampBar(Bound<ColorRamp> Value) : View.Component {
     private static (double Low, double High) Limits(ColorRamp ramp, int index)
         => (index is 0 ? 0d : (float)ramp.Stops[index - 1].At, index + 1 < ramp.Stops.Count ? (float)ramp.Stops[index + 1].At : 1d);
 
-    private static View Painted(ColorRamp ramp) => ColorBar.Patched(new Material.Gradient(ramp, new GradientShape.Linear(0f)));
+    private static View Painted(ColorRamp ramp) => ColorBar.Patched(new Paint.Gradient(ramp, new GradientShape.Linear(0f)));
 }
 
 public sealed record CurveBar(Bound<ToneCurve> Value) : View.Component {

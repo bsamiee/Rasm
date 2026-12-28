@@ -110,8 +110,8 @@ internal static class Marks {
         layout.Style.Fills.Head.Map(_ => geometry.Interior(pass)).Iter(interior => {
             using CanvasScope covered = new(canvas);
             SKRect frame = interior.Path.Bounds;
-            layout.Style.Fills.Map((material, index) => (Material: material, Paint: Fills.Painted(new FillContext(pass, layout, context, frame, index), material)))
-                .Iter(fill => fill.Paint.Iter(paint => Fills.Draw(canvas, interior, frame, fill.Material, paint)));
+            layout.Style.Fills.Map((source, index) => (Source: source, Paint: Fills.Painted(new FillContext(pass, layout, context, frame, index), source)))
+                .Iter(fill => fill.Paint.Iter(paint => Fills.Draw(canvas, interior, frame, fill.Source, paint)));
         });
         Outline.Traced edge = geometry.Contour(pass);
         Edged(pass, layout, context, key).Iter(paint => canvas.DrawPath(edge.Path, paint));

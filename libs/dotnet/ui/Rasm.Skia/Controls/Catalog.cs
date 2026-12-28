@@ -120,7 +120,7 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
                 int row = index + offset;
                 StyleSheet rules = context.Theme.Tiered(tier.Value).Surface.Map(_ => context.Theme.Over(tier.Value, None))
                     .Map(colors => new StyleSheet([(tier.Value.Role, new ViewStyle {
-                        Fills = Seq<Material>(new Material.Solid(new ColorValue.Fixed(colors.Ground) { Alpha = colors.Opacity })),
+                        Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Fixed(colors.Ground) { Alpha = colors.Opacity })),
                     })])).IfNone(StyleSheet.Empty);
                 return Row(tier.Key, row, Look.None with { Rules = rules }, [
                     .. Headers ? [Cell(Label(tier.Name, StyleRole.Header, TypeRole.Heading), Editing.Key.Slot.Grid, tier.Name, PhysicalAxis.Vertical)] : Seq<View>(),

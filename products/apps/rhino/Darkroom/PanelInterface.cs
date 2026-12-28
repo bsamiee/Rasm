@@ -270,7 +270,7 @@ internal static class PanelInterface {
         Spoken = Accessible.Derived with { Role = AccessRole.Separator },
         BoxSizing = new BoxSizing(axis.Map(horizontal: Sizing.Fill, vertical: new Sizing.Fixed(new Metric.Stems(1f))),
             axis.Map(horizontal: new Sizing.Fixed(new Metric.Stems(1f)), vertical: Sizing.Fill)),
-        Style = new(StyleRole.Divider) { Rules = new([(StyleRole.Divider, new ViewStyle { Fills = Seq<Material>(new Material.Solid(Inked(Fraction.Create(0.15f)))) })]) },
+        Style = new(StyleRole.Divider) { Rules = new([(StyleRole.Divider, new ViewStyle { Fills = Seq<Paint>(new Paint.Solid(Inked(Fraction.Create(0.15f)))) })]) },
     };
 
     // --- [THEME]
@@ -282,18 +282,18 @@ internal static class PanelInterface {
         ViewStyle clear = ViewStyle.Unpainted with { Lengths = [(StyleLength.Inset, none), (StyleLength.Gap, none), (StyleLength.Extent, none)] };
         ColorValue ink = new ColorValue.Ink(Ink.Strong);
         ViewStyle chosen = new() {
-            Fills = Seq<Material>(new Material.Solid(accent)),
+            Fills = Seq<Paint>(new Paint.Solid(accent)),
             Shape = new Shape.Placed(new Shape.Rounded(), new SKRect(0f, 0.95f, 1f, 1f)),
             Text = accent,
             States = [(StyleState.WithoutColor, ViewStyle.Unpainted with {
-                Fills = Seq<Material>(new Material.Solid(ink)), Text = ink,
+                Fills = Seq<Paint>(new Paint.Solid(ink)), Text = ink,
             })],
         };
-        ViewStyle focus = new() { Fills = Seq<Material>(new Material.Solid(Inked(Fraction.Create(0.084f)))) };
+        ViewStyle focus = new() { Fills = Seq<Paint>(new Paint.Solid(Inked(Fraction.Create(0.084f)))) };
         ViewStyle renderEdge = new() { Strokes = Seq(new Stroke(ink)) };
         ViewStyle focused = new() {
             Shape = new Shape.Rounded(),
-            Fills = Seq<Material>(),
+            Fills = Seq<Paint>(),
             Strokes = Seq(new Stroke(accent)),
             Lengths = [(StyleLength.Stroke, new Metric.Stems(1f)), (StyleLength.Radius, new Metric.Points(4f))],
             States = [(StyleState.WithoutColor, renderEdge)],
@@ -332,12 +332,12 @@ internal static class PanelInterface {
                         Lengths = [(StyleLength.Radius, new Metric.Points(4f)), (StyleLength.Stroke, new Metric.Points(1f))],
                         States = [
                             (StyleState.Hovered, renderEdge), (StyleState.Focused, focused), (StyleState.MoreContrast, renderEdge),
-                            (StyleState.Pressed, renderEdge with { Fills = Seq<Material>(new Material.Solid(Inked(Fraction.Create(0.145f)))) }),
+                            (StyleState.Pressed, renderEdge with { Fills = Seq<Paint>(new Paint.Solid(Inked(Fraction.Create(0.145f)))) }),
                         ],
                     }),
                     (s_search, new ViewStyle {
                         Shape = new Shape.Capsule(),
-                        Fills = Seq<Material>(new Material.Solid(Inked(Fraction.Create(0.052f)))),
+                        Fills = Seq<Paint>(new Paint.Solid(Inked(Fraction.Create(0.052f)))),
                         Lengths = [(StyleLength.Inset, new Metric.Points(5f))],
                         States = [(StyleState.HoverWithin, focus), (StyleState.FocusWithin, focused with { Shape = new Shape.Capsule(), Fills = focus.Fills })],
                         Within = [(StyleRole.Field, clear with { States = [(StyleState.FocusWithin, clear)] })],

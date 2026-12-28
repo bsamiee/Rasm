@@ -142,7 +142,7 @@ public sealed record Composition {
                         || (node.Style.Strokes.Head.Map(static stroke => stroke.Color) || node.Style.Solid)
                             .Bind(node.Style.Color).Exists(static color => color.Alpha is > 0f and < 1f)))
                 || ((node.HasBackground || node.View is View.Mark) && node.Style.Fills.Exists(static fill =>
-                    fill is Material.Drawn or Material.Noise or Material.Art or Material.Gradient { Shape: GradientShape.Sweep }))));
+                    fill is Paint.Effect or Paint.Noise or Paint.Art or Paint.Gradient { Shape: GradientShape.Sweep }))));
 
     // --- [DRAWING]
 
