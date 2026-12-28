@@ -284,7 +284,13 @@ Pipeline::Pipeline(Pipeline_state compiled, std::optional<std::chrono::duration<
 // --- [LIFECYCLE]
 
 Pipelines::Pipelines(id<MTL4Compiler> compiler, const Opening& opening, std::vector<Archive> archives)
-    : compiler_{compiler}, folder_{opening.archives}, script_{opening.script}, archives_{std::move(archives)}, layout_{opening.layout}, compilation_{std::make_shared<Compilation>()} {}
+    : compiler_{compiler},
+      folder_{opening.archives},
+      shipped_{opening.shipped},
+      script_{opening.script},
+      archives_{std::move(archives)},
+      layout_{opening.layout},
+      compilation_{std::make_shared<Compilation>()} {}
 
 auto Pipelines::open(id<MTLDevice> device, const Opening& opening) -> std::expected<std::unique_ptr<Pipelines>, Failure> {
     const auto load = [device](const std::filesystem::path& path, bool owned) {
@@ -297,9 +303,10 @@ auto Pipelines::open(id<MTLDevice> device, const Opening& opening) -> std::expec
         const auto file = [](const scheduling_shaders& shaders) static { return std::filesystem::path{shaders.path != nullptr ? shaders.path : ""}; };
         const auto beside = [](std::filesystem::path path) static { return path.empty() ? embedded_archive() : path.replace_extension(archive_suffix); };
         auto paths = std::views::concat(opening.shaders | std::views::transform(file), opening.library_paths) | std::views::transform(beside);
+        const auto embedded = opening.libraries.size() > opening.library_paths.size() ? std::optional{embedded_archive()} : std::nullopt;
         std::vector<Archive> archives{};
         std::set<std::filesystem::path> seen{};
-        std::ranges::for_each(std::views::concat(std::views::single(opening.shipped), paths),
+        std::ranges::for_each(std::views::concat(std::views::single(opening.shipped), paths, embedded),
             [&](const std::filesystem::path& path) { archives.append_range(!path.empty() && seen.insert(path).second ? load(path, false) : std::nullopt); });
         archives.append_range(archive_files(opening.archives) | std::views::transform([&](const Archive_file& entry) {
             return seen.contains(entry.path) ? std::nullopt : load(entry.path, true);
@@ -338,7 +345,7 @@ auto Pipelines::store_archive() const -> std::expected<void, Failure> {
     const bool written = !refused && [compiler_.pipelineDataSetSerializer serializeAsArchiveAndFlushToURL:file_url(staged) error:&error] && published();
     const auto previous = [&](const Archive_file& file) {
         uuid_t identifier{};
-        return file.path != kept && uuid_parse(file.path.stem().c_str(), std::data(identifier)) == 0;
+        return file.path != kept && file.path != shipped_ && uuid_parse(file.path.stem().c_str(), std::data(identifier)) == 0;
     };
     const auto surplus =
         written ? archive_files(folder_) | std::views::filter(previous) | std::views::drop(archive_limit - 1U) | std::views::transform(&Archive_file::path) | std::ranges::to<std::vector>()

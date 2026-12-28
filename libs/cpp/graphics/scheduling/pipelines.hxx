@@ -118,6 +118,7 @@ private:
 
     id<MTL4Compiler> compiler_;
     std::filesystem::path folder_;
+    std::filesystem::path shipped_;
     std::filesystem::path script_;
     std::vector<Archive> archives_;
     std::optional<std::uint64_t> layout_;
