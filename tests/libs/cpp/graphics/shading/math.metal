@@ -6,7 +6,7 @@
 #include "graphics/imaging/camera/aperture.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/blending.h"
-#include "graphics/shading/color/perceptual.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/distortion.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/light/optics.h"
@@ -36,7 +36,7 @@ typedef enum shading_projection_case : uint32_t { shading_projection_case_traced
 
 typedef enum shading_sample_case : uint32_t { shading_sample_case_straight, shading_sample_case_associated } shading_sample_case;
 
-typedef enum shading_association_case : uint32_t { shading_association_case_unpremultiplied, shading_association_case_repremultiplied, shading_association_case_translucent } shading_association_case;
+typedef enum shading_association_case : uint32_t { shading_association_case_unpremultiplied, shading_association_case_premultiplied, shading_association_case_associated } shading_association_case;
 
 typedef enum shading_hash_case : uint32_t {
     shading_hash_case_three_words,
@@ -270,17 +270,17 @@ static_assert(sizeof(shading_film_input) == 144 && sizeof(shading_lamp_input) ==
         switch (shading_association_case(probe_case)) {
         case shading_association_case_unpremultiplied:
             return float4(unpremultiply(color));
-        case shading_association_case_repremultiplied:
+        case shading_association_case_premultiplied:
             return float4(premultiply(unpremultiply(color)));
-        case shading_association_case_translucent:
-            return unpremultiply_translucent(stored);
+        case shading_association_case_associated:
+            return associated(unpremultiply(stored));
         }
     }());
 }
 
 [[kernel]] void perceptual_probe(device packed_float4* output [[buffer(0)]], const device shading_mix_input* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
     const auto item = inputs[index];
-    output[index] = packed_float4(perceptual_mix(float4(item.from), float4(item.to), item.amount));
+    output[index] = packed_float4(oklch_mix(float4(item.from), float4(item.to), item.amount));
 }
 
 [[kernel]] void window_probe(device packed_float4* output [[buffer(0)]],

@@ -100,7 +100,7 @@ struct Reduction {
 
     auto restrained() const -> bool { return settings.reduction == pyramid_reduction_mean && settings.reading == pyramid_reading_picture && settings.restraint > 0.0F; }
 
-    auto shade(const float3 rgb) const -> float { return settings.restraint * metal::max(rec709_luma(rgb), 0.0F); }
+    auto shade(const float3 rgb) const -> float { return settings.restraint * metal::max(luminance(rgb), 0.0F); }
 
     auto empty() const -> Weighed { return {float4(extreme() ? -INFINITY : 0.0F), 0.0F}; }
 
@@ -114,8 +114,8 @@ struct Reduction {
 
     auto decoded(const float4 stored) const -> Weighed {
         const auto bright = [&] {
-            const float2 known = stored.xy * rec709_luma_weights.rb;
-            const float green = ((1.0F + stored.w) / settings.restraint - known.x - known.y) / rec709_luma_weights.g;
+            const float2 known = stored.xy * rec709_luminance.rb;
+            const float green = ((1.0F + stored.w) / settings.restraint - known.x - known.y) / rec709_luminance.g;
             return Weighed{float4(stored.x, green, stored.y, stored.z), -stored.w};
         };
         return restrained() && stored.w < 0.0F ? bright() : Weighed{stored, restrained() ? 1.0F - shade(stored.rgb) : 1.0F};
@@ -147,7 +147,7 @@ struct Reduction {
         };
         const auto logarithmic = [&] {
             const float4 color = counted();
-            const float level = metal::log2(straight_luma(color));
+            const float level = metal::log2(luminance(color));
             const float4 taken = (extreme() ? 1.0F : metal::saturate(color.a)) * float4(level, 0.0F, 0.0F, 1.0F);
             return color.a > 0.0F && metal::isfinite(level) ? Weighed{ends(taken, taken), 1.0F} : empty();
         };

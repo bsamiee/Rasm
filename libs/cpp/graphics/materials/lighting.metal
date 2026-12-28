@@ -390,7 +390,7 @@ struct Scene {
         const auto slab = slab_of(diffusion_of(medium, path.asymmetry), {depth(near), depth(far), 1.0F, 1.0F});
         const float3 front = is_miss(near) ? float3(0.0F) : float3(path.throughput) * slab.above;
         const float3 back = is_miss(far) ? float3(0.0F) : float3(path.throughput) * slab.below;
-        const float2 weight(rec709_luma(metal::abs(front)), rec709_luma(metal::abs(back)));
+        const float2 weight(luminance(metal::abs(front)), luminance(metal::abs(back)));
         const float portion = safe_div(weight.x, weight.x + weight.y, 1.0F);
         const bool returned = unit_draws(key).x < portion;
         const auto state = weight.x + weight.y > 0.0F ? material_path_state(path.state & ~material_path_state_scattered) : material_path_state_ended;

@@ -312,7 +312,7 @@ public enum MediaEffect: Sendable {
                 try textures.destination.requireExtent(of: [source])
                 let input = frame.context.destination.stored(in: source.pixelFormat).displayEncoding
                 let output = frame.context.destination.stored(in: textures.destination.pixelFormat).displayEncoding
-                let encoded: metal_display_encoding = input.linear == .linear_display_p3 ? .display_p3 : .srgb
+                let encoded = shading_color_encoding(primaries: input.primaries, transfer: .srgb)
                 let stages = try textures.session.resources(of: Self.self, for: (source.width, source.height, input != encoded, output != encoded), in: graph) { allocator throws(RenderingError) in
                     try [input != encoded, output != encoded].map { needed throws(RenderingError) in
                         needed ? try allocator.texture(width: source.width, height: source.height, pixelFormat: .rgba32Float, label: "JPEG.Codes") : nil

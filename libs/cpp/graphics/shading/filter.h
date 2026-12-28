@@ -10,7 +10,7 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto karis_weight(const float4 color) -> float { return 1.0F / (1.0F + metal::max(rec709_luma(color.rgb), 0.0F)); }
+static inline auto karis_weight(const float4 color) -> float { return 1.0F / (1.0F + metal::max(luminance(color.rgb), 0.0F)); }
 
 static inline auto footprint_taps(const float footprint, const float budget) -> float { return metal::max(1.0F, metal::min(metal::ceil(footprint), metal::floor(budget))); }
 

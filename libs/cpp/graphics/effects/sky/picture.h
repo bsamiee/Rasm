@@ -40,7 +40,7 @@ typedef struct effect_sky_scene {
     float exposure PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Value of the picture that one candela a square meter takes. 1.27e-5 suits full daylight") USUAL(1.0e-6F, 10.0F);
     metal_depth_view view MEANING("Camera with y up. Its lens states the whole picture, and an equirectangular one gives every direction at once");
     packed_float4 part MEANING("First pixel and size of the piece of that picture this one holds, all 0 for the whole");
-    metal_display_encoding encoding MEANING("Encoding of the sky and the finished picture. Everything between them is linear");
+    shading_color_encoding encoding MEANING("Encoding of the sky and the finished picture. Everything between them is linear");
     float most PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Greatest value the picture holds. 65504 for halves, which dims the disc of the sun");
 } effect_sky_scene;
 
@@ -48,7 +48,7 @@ typedef struct effect_sky_lens {
     metal_depth_view view;
     packed_float2 corner MEANING("Pixel of the whole picture at the corner of this one");
     packed_float2 pitch MEANING("Pixels of the whole picture along one of this one");
-    metal_display_encoding encoding;
+    shading_color_encoding encoding;
     float most MEANING("Greatest value the target holds");
 } effect_sky_lens;
 

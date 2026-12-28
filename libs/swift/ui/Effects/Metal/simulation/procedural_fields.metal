@@ -215,13 +215,13 @@ INSTANTIATE_NAMED_VIEW("alpha_outline", Alpha_outline);
     constant shader_effect_frame& frame [[buffer(0)]],
     constant shader_lightning& record [[buffer(1)]],
     const device float4* const palette [[buffer(2)]],
-    constant metal_display_encoding& input [[buffer(3)]],
+    constant shading_color_encoding& input [[buffer(3)]],
     const uint2 pixel [[thread_position_in_grid]]) {
     const Lightning bolt{record};
-    const float4 base = display_decoded_premultiplied(source.read(pixel), input);
+    const float4 base = display_decoded(source.read(pixel), input);
     const float2 distance = metal::is_null_texture(field) ? float2(INFINITY, 0.0F) : field.read(pixel).xy;
     const float4 lit = bolt.paint(base, palette[0], palette[1], Shape_sample<float>{distance.x, distance.y}, noise_footprint(transform(record.field.frame)));
-    output.write(display_encoded_premultiplied(lit, frame.encoding), pixel);
+    output.write(display_encoded(lit, frame.encoding), pixel);
 }
 
 [[kernel]] void alpha_outline_field(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -231,7 +231,7 @@ INSTANTIATE_NAMED_VIEW("alpha_outline", Alpha_outline);
     constant shader_effect_frame& frame [[buffer(0)]],
     constant shader_alpha_outline& record [[buffer(1)]],
     constant float4& ink [[buffer(2)]],
-    constant metal_display_encoding& input [[buffer(3)]],
+    constant shading_color_encoding& input [[buffer(3)]],
     const uint2 pixel [[thread_position_in_grid]]) {
     const Alpha_outline outline{record};
     const float4 center = source.read(pixel);
@@ -252,8 +252,8 @@ INSTANTIATE_NAMED_VIEW("alpha_outline", Alpha_outline);
     };
     const float amount = metal::is_null_texture(field) ? 0.0F : coverage();
     const auto composited = [&] {
-        const float4 base = display_decoded_premultiplied(center, input);
-        return display_encoded_premultiplied(source_over(base, amount * ink), frame.encoding);
+        const float4 base = display_decoded(center, input);
+        return display_encoded(source_over(base, amount * ink), frame.encoding);
     };
     output.write(amount == 0.0F && input == frame.encoding ? center : composited(), pixel);
 }

@@ -124,7 +124,7 @@ struct Cover_batch {
     const uint selected = partition_point(0U, cover.species - 1U, [&](const uint index) { return draw.w >= species[index].cumulative_weight; });
     const device shader_ground_species& plant = species[selected];
     const float2 dimensions = float2(density.get_width(), density.get_height());
-    const float placed = covered(cover.cover, {float4(0.0F, 0.0F, dimensions), uv * dimensions, 1.0F, metal_display_encoding_linear_srgb, {}}, [&] { return plant.tint; });
+    const float placed = covered(cover.cover, {float4(0.0F, 0.0F, dimensions), uv * dimensions, 1.0F, shading_color_encoding{}, {}}, [&] { return plant.tint; });
     const float mass =
         cover.clump > 0.0F && cover.clustering > 0.0F ? metal::mix(1.0F, metal::smoothstep(-0.56F, 0.35F, gradient_noise(plane / cover.clump, branch(cover.seed, 1U))), cover.clustering) : 1.0F;
     const float share = metal::saturate(density.sample(linear, uv, metal::level(0.0F)).r) * placed * mass;

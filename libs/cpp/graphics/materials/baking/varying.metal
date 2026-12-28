@@ -44,7 +44,7 @@ auto sample_image_field(const device material_field& field, const Surface_state 
     const auto lanes = image_duals(image, Relief_domain{float2(1.0F), wrap(domain.across), wrap(domain.down)}, point, level);
     const uint lane = field.lane;
     const bool each_lane = lane == material_field_lane_each;
-    const float4 shares = lane == material_field_lane_luminance ? float4(rec709_luma_weights, 0.0F) : float4(uint4(0U, 1U, 2U, 3U) == (each_lane ? 0U : lane));
+    const float4 shares = lane == material_field_lane_luminance ? float4(rec709_luminance, 0.0F) : float4(uint4(0U, 1U, 2U, 3U) == (each_lane ? 0U : lane));
     const Dual<2> seen = lanes[0] * shares.x + lanes[1] * shares.y + lanes[2] * shares.z + lanes[3] * shares.w;
     return {{seen.value, seen.slope * steps}, each_lane ? float4(lanes[0].value, lanes[1].value, lanes[2].value, lanes[3].value) : float4(seen.value)};
 }

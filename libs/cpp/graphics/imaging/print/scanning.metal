@@ -97,7 +97,7 @@ static inline auto tap_level(const float radius, const uint taps) -> float { ret
     const float2 source = rotation(-copier.skew) * (point - float2(copier.shift)) / copier.enlargement;
     const auto darkness = [&](const float2 step, const float level) {
         const float4 seen = original.sample(smooth, (source + step) / page + 0.5F, metal::level(level));
-        const float light = metal::sqrt(metal::max(rec709_luma(seen.rgb), 0.0F));
+        const float light = metal::sqrt(metal::max(luminance(seen.rgb), 0.0F));
         return metal::mix(copier.open_lid, 1.0F - metal::saturate(seen.a > 0.0F ? light / metal::sqrt(seen.a) : 1.0F), seen.a);
     };
     const auto spread = [&](const float sigma, const auto taps) {

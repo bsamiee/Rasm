@@ -30,6 +30,6 @@ constexpr metal::sampler picture_uv(metal::coord::normalized, metal::address::cl
     const float2 uv = shading::sample_position(pixel) / float2(texture_extent(output));
     const float4 color = standard.sample(picture_uv, uv);
     const float4 stored = gain.sample(picture_uv, uv);
-    const float4 lit = gain_applied(color, gain_channels(unpremultiply_translucent(stored).rgb, settings.channels), settings);
+    const float4 lit = gain_applied(color, gain_channels(unpremultiply(stored).rgb, settings.channels), settings);
     output.write(metal::mix(color, lit, metal::saturate(stored.a)), pixel);
 }

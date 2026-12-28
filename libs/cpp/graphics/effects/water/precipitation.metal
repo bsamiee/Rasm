@@ -372,5 +372,5 @@ static inline auto lamplight(const constant metal_light* const lamps, const uint
     const float3 light = float3(frame.light) * fallen.light + fallen.transmission * (1.0F - passed) * veil;
     const float open = fallen.transmission * passed;
     const float4 color(base.rgb * open + light, 1.0F - open * (1.0F - base.a));
-    output.write(display_encoded_premultiplied(metal::min(color, float(HALF_MAX)), frame.encoding), position);
+    output.write(display_encoded(metal::min(color, float(HALF_MAX)), frame.encoding), position);
 }

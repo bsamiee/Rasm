@@ -47,7 +47,7 @@ struct Measured_picture {
     auto released(const float4 texel) const -> float4 {
         switch (settings.alpha) {
         case metal_pixel_alpha_premultiplied:
-            return unpremultiply_translucent(texel);
+            return unpremultiply(texel);
         case metal_pixel_alpha_straight:
             return texel;
         case metal_pixel_alpha_opaque:

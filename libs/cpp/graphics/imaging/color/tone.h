@@ -142,7 +142,7 @@ inline auto preserve_hue(const float3 input, const float3 mapped, const float pr
     const uint3 order = channel_order(input).zyx;
     const float3 ordered = float3(input[order.x], input[order.y], input[order.z]);
     const float3 ranked = float3(mapped[order.x], mapped[order.y], mapped[order.z]);
-    const float midscale = channel_fraction(ordered.y, ordered.x, ordered.z);
+    const float midscale = linearstep(ordered.x, ordered.z, ordered.y);
     const float naive = (1.0F - preserve) * ranked.y + preserve * (ranked.x + (ranked.z - ranked.x) * midscale);
     const float ratio = ordered.x > 0.0F ? ordered.x / ordered.y : 0.0F;
     const float blend = 2.0F * ratio / (1.0F + ratio);
@@ -366,7 +366,7 @@ inline auto negative_desaturation_applied(const float3 color) -> float3 {
     const float least = metal::min3(color.r, color.g, color.b);
     const auto neutralized = [&] {
         const float average = metal::max(metal::dot(color, float3(1.0F / 3.0F)), 0.0F);
-        const float gain = channel_fraction(0.0F, average, least);
+        const float gain = linearstep(average, least, 0.0F);
         return metal::max(gain * color - gain * least, 0.0F);
     };
     return least < 0.0F ? neutralized() : color;

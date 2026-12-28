@@ -495,7 +495,7 @@ struct Lamps {
         const float3 heading = safe_normalize(offset);
         const float seen = light.flat() ? metal::max(-metal::dot(metal::cross(across, up), heading), 0.0F) : size;
         const float squared = light.distant() ? 1.0F : metal::max(metal::length_squared(offset), size);
-        return rec709_luma(float3(light.held.radiance)) * safe_div(seen, squared);
+        return luminance(float3(light.held.radiance)) * safe_div(seen, squared);
     }
 
     // --- [SAMPLING]

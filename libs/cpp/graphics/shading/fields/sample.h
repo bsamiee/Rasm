@@ -45,7 +45,7 @@ struct Field_sample {
     auto routed(const field_lane named) const -> Field_sample { return named == field_lane_each ? *this : Field_sample(lane(named)); }
 
     auto lane(const field_lane named) const -> Dual<2> {
-        const float4 weights = named == field_lane_luminance ? float4(rec709_luma_weights, 0.0F) : float4(uint4(0U, 1U, 2U, 3U) == uint(named));
+        const float4 weights = named == field_lane_luminance ? float4(rec709_luminance, 0.0F) : float4(uint4(0U, 1U, 2U, 3U) == uint(named));
         const float shape = float(named == field_lane_x);
         return {metal::dot(value, weights), weights * slope, curvature * shape, metal::dot(variance, weights * weights), slope_covariance * shape};
     }

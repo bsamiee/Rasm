@@ -152,11 +152,6 @@ typedef struct metal_spectral_observer {
 #endif
 } metal_spectral_observer;
 
-typedef struct metal_working_gamut {
-    metal_packed_float3x3 to_xyz MEANING("Columns are the primaries as XYZ under D65");
-    metal_packed_float3x3 from_xyz MEANING("Inverse of to_xyz");
-} metal_working_gamut;
-
 typedef struct metal_spectral_quadrature {
     float shortest PARAMETER(parameter_unit_micrometer, 0.36F, 0.83F, "Least wavelength integrated");
     float longest PARAMETER(parameter_unit_micrometer, 0.36F, 0.83F, "Greatest wavelength integrated");
@@ -289,7 +284,7 @@ typedef struct metal_grating {
 } metal_grating;
 
 static_assert(sizeof(metal_spectral_observer) == 980U && alignof(metal_spectral_observer) == 4U);
-static_assert(sizeof(metal_working_gamut) == 72U && sizeof(metal_spectral_quadrature) == 20U);
+static_assert(sizeof(metal_spectral_quadrature) == 20U);
 static_assert(sizeof(metal_thermal_emitter) == 12U && sizeof(metal_daylight) == 8U && sizeof(metal_line_spectrum) == 196U);
 static_assert(sizeof(metal_sampled_spectrum) == 72U && sizeof(metal_color_spectrum) == 12U && sizeof(metal_refractive_index) == 40U);
 static_assert(sizeof(metal_dye) == 16U && sizeof(metal_dielectric) == 112U && sizeof(metal_conductor) == 168U);
@@ -387,23 +382,6 @@ PRESET metal_spectral_observer cie_1931_observer = {
         {5.870652e-05F, 2.12e-05F, 0.0F},
         {4.150994e-05F, 1.499e-05F, 0.0F}
     }
-};
-
-PRESET metal_working_gamut rec709_gamut = {
-    .to_xyz = {.c0 = {0.412390799F, 0.212639006F, 0.0193308187F}, .c1 = {0.357584339F, 0.715168679F, 0.11919478F}, .c2 = {0.180480788F, 0.0721923154F, 0.950532152F}},
-    .from_xyz = {.c0 = {3.24096994F, -0.969243636F, 0.0556300797F}, .c1 = {-1.53738318F, 1.8759675F, -0.203976959F}, .c2 = {-0.49861076F, 0.0415550574F, 1.05697151F}}
-};
-PRESET metal_working_gamut display_p3_gamut = {
-    .to_xyz = {.c0 = {0.486570949F, 0.228974564F, -3.97207552e-17F}, .c1 = {0.265667693F, 0.691738522F, 0.0451133819F}, .c2 = {0.198217285F, 0.0792869141F, 1.04394437F}},
-    .from_xyz = {.c0 = {2.49349691F, -0.82948897F, 0.0358458302F}, .c1 = {-0.931383618F, 1.76266406F, -0.0761723893F}, .c2 = {-0.402710784F, 0.0236246858F, 0.956884524F}}
-};
-PRESET metal_working_gamut rec2020_gamut = {
-    .to_xyz = {.c0 = {0.636958048F, 0.262700212F, 4.99410657e-17F}, .c1 = {0.144616904F, 0.677998072F, 0.028072693F}, .c2 = {0.168880975F, 0.0593017165F, 1.06098506F}},
-    .from_xyz = {.c0 = {1.71665119F, -0.666684352F, 0.0176398574F}, .c1 = {-0.355670784F, 1.61648124F, -0.0427706133F}, .c2 = {-0.253366281F, 0.0157685458F, 0.942103121F}}
-};
-PRESET metal_working_gamut acescg_gamut = {
-    .to_xyz = {.c0 = {0.652237542F, 0.26767218F, -0.00538181577F}, .c1 = {0.128236136F, 0.674339989F, 0.00136906021F}, .c2 = {0.169982249F, 0.0579878311F, 1.09307051F}},
-    .from_xyz = {.c0 = {1.66058533F, -0.659926063F, 0.00900256914F}, .c1 = {-0.315295561F, 1.60839147F, -0.00356687639F}, .c2 = {-0.241509328F, 0.0172985947F, 0.913643313F}}
 };
 
 PRESET shading_air_light daylit_air = {
@@ -586,8 +564,6 @@ inline auto metal_line_spectrum::operator()(const uint bundle) const -> Spectral
 
 // --- [COLOR_CONVERSION]
 
-static inline auto gamut_conversion(const metal_working_gamut from, const metal_working_gamut to) -> metal::float3x3 { return transform(to.from_xyz) * transform(from.to_xyz); }
-
 struct Tristimulus {
     float3 received;
     float3 emitted;
@@ -683,7 +659,7 @@ inline auto lamp_emitter::fluoresced(const fluorescence body, const float3 radia
     const lamp_emitter lamp = *this;
     const Wavelengths at{body.center + body.width * nodes, 0.0F};
     const auto filtered = [&] { return luminous_efficacy * illuminant_d65(at) * (radiance * spectral_rows(primary_spectra, primary_grid, at)); };
-    const auto stated = [&] { return safe_div(rec709_luma(radiance), observed(visible_light, lamp).emitted.y) * lamp(at); };
+    const auto stated = [&] { return safe_div(luminance(radiance), observed(visible_light, lamp).emitted.y) * lamp(at); };
     const float4 power = spectrum == lamp_spectrum_color ? filtered() : stated();
     const float absorbed = metal::sqrt(2.0F * M_PI_F) * body.width * metal::dot(shares * power, at.length);
     return float3(body.color) * (body.yield * safe_div(absorbed, metal::dot(float3(body.color), primary_photons)));

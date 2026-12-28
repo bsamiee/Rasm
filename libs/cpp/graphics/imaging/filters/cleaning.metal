@@ -52,8 +52,8 @@ auto curvature(const Light light) {
     const uint2 extent = texture_extent(source);
     const float3 sum = fold(Steps<noise_window * noise_window>(), float3(0.0F), [&](const uint tap, const float3 held) {
         const int2 at = window_texel(cell, tap, extent);
-        const float4 center = unpremultiply_translucent(clamped(source, at));
-        const float3 response = curvature([&](const int2 offset) { return unpremultiply_translucent(clamped(source, at, offset)).rgb; });
+        const float4 center = unpremultiply(clamped(source, at));
+        const float3 response = curvature([&](const int2 offset) { return unpremultiply(clamped(source, at, offset)).rgb; });
         const bool whole = center.a > 0.0F && metal::max3(center.r, center.g, center.b) < parameters.clipping;
         return held + (whole ? float3(center.r + center.g + center.b, metal::length_squared(response), 3.0F) / 3.0F : float3(0.0F));
     });
@@ -89,7 +89,7 @@ auto curvature(const Light light) {
     metal::texture2d<float, metal::access::read> measured [[texture(2)]],
     constant Noise_reduction& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const float4 color = unpremultiply_translucent(source.read(position));
+    const float4 color = unpremultiply(source.read(position));
     output.write(float4(cleaning::rgb_to_opponent * cleaning::stabilized(color.rgb, profiled(parameters, measured)), 1.0F), position);
 }
 
@@ -197,7 +197,7 @@ auto curvature(const Light light) {
     constant Noise_reduction& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
     const float4 level = quiet.read(position);
-    output.write(premultiply_translucent(float4(cleaning::restored(cleaning::opponent_to_rgb * level.rgb, level.a, profiled(parameters, measured)), source.read(position).a)), position);
+    output.write(associated(float4(cleaning::restored(cleaning::opponent_to_rgb * level.rgb, level.a, profiled(parameters, measured)), source.read(position).a)), position);
 }
 
 // --- [DEFECTS]
@@ -209,7 +209,7 @@ auto curvature(const Light light) {
     constant Defect_repair& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
     const Defect_repair settings = parameters;
-    const auto stops = [&](const float4 light) { return metal::log2(metal::max(metal::dot(unpremultiply_translucent(light).rgb, float3(settings.luminance)), FLT_MIN)); };
+    const auto stops = [&](const float4 light) { return metal::log2(metal::max(luminance(light, float3(settings.luminance)), FLT_MIN)); };
     const auto beyond = [](const float level, const float2 bounds) { return float2(metal::min(bounds.x, bounds.y) - level, level - metal::max(bounds.x, bounds.y)); };
     const float2 bounds(stops(first.read(position)), stops(second.read(position)));
     const float2 excess = beyond(stops(source.read(position)), bounds) - settings.threshold;
@@ -254,7 +254,7 @@ auto curvature(const Light light) {
     const Fringe_removal settings = parameters;
     const float3 weights = float3(settings.luminance);
     const float4 color = source.read(position);
-    const float3 light = unpremultiply_translucent(color).rgb;
+    const float3 light = unpremultiply(color).rgb;
     const float level = metal::max(metal::dot(light, weights), FLT_MIN);
     const float3 tint = light / level;
     const auto fringed = [&](const float3 rgb) {
@@ -268,7 +268,7 @@ auto curvature(const Light light) {
         };
         const Surround around = fold(Steps<directions * rings>(), Surround{float4(FLT_EPSILON), float2(INFINITY, -INFINITY)}, [&](const uint tap, const Surround held) {
             const float2 offset = settings.radius * float(1U + tap / directions) / float(rings) * bearing(math_tau * (float(tap) + 0.5F * float(tap / directions)) / float(directions));
-            const float4 sample = unpremultiply_translucent(source.sample(half_step, shading::sample_position(position) + offset));
+            const float4 sample = unpremultiply(source.sample(half_step, shading::sample_position(position) + offset));
             const float near = metal::max(metal::dot(sample.rgb, weights), FLT_MIN);
             const float stop = metal::log2(near);
             const float3 relative = sample.rgb / near;
@@ -280,7 +280,7 @@ auto curvature(const Light light) {
         const float3 calm = around.tint.rgb / around.tint.a;
         const float excess = metal::saturate(1.0F - safe_div(metal::distance(calm, float3(1.0F)), metal::distance(tint, float3(1.0F)), 1.0F));
         const float3 clean = level * metal::mix(tint, calm, settings.amount * edge * edge * excess * fringed(light));
-        return float4(clean * translucency(color.a), color.a);
+        return float4(clean * association(color.a), color.a);
     };
     output.write(color.a > 0.0F && level > FLT_MIN && settings.amount > 0.0F ? cleaned() : color, position);
 }

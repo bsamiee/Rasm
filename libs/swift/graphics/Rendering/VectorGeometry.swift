@@ -49,7 +49,7 @@ public enum VectorGeometry: Sendable {
 
     public static func buildScene(
         paths: [VectorPath], viewportWidth: UInt32, viewportHeight: UInt32, backgroundColor: SIMD4<Float> = .zero, coverage: VectorCoverage = .init(), configuration: Configuration = .standard,
-        transform: simd_float3x3 = matrix_identity_float3x3, encoding: metal_display_encoding = .linear_srgb, dither: Float = 0
+        transform: simd_float3x3 = matrix_identity_float3x3, encoding: shading_color_encoding = .init(), dither: Float = 0
     ) -> VectorScene {
         let viewport = SIMD2(max(viewportWidth, 1), max(viewportHeight, 1))
         let prepared =

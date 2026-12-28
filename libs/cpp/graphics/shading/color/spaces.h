@@ -1,43 +1,121 @@
 #pragma once
 
-#ifdef __METAL_VERSION__
-#include <metal_stdlib>
-
+#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#else
-#include <stdint.h>
-#endif
-
-// --- [VALUES] --------------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
-constexpr constant float3 rec709_luma_weights(0.2126F, 0.7152F, 0.0722F);
-constexpr constant metal::float3x3 srgb_to_display_p3(float3(0.82246197F, 0.03319420F, 0.01708263F), float3(0.17753803F, 0.96680580F, 0.07239744F), float3(0.0F, 0.0F, 0.91051993F));
-constexpr constant metal::float3x3 srgb_to_bt2020(float3(0.62740390F, 0.06909729F, 0.01639144F), float3(0.32928304F, 0.91954040F, 0.08801331F), float3(0.04331307F, 0.01136232F, 0.89559525F));
-constexpr constant metal::float3x3 bt2020_to_srgb(float3(1.66049100F, -0.12455047F, -0.01815076F), float3(-0.58764114F, 1.13289990F, -0.10057890F), float3(-0.07284986F, -0.00834942F, 1.11872966F));
-constexpr constant metal::float3x3 display_p3_to_srgb(float3(1.22494018F, -0.04205695F, -0.01963755F), float3(-0.22494018F, 1.04205695F, -0.07863605F), float3(0.0F, 0.0F, 1.09827360F));
+#include "graphics/shading/numerics/iteration.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum __attribute__((enum_extensibility(closed))) metal_display_encoding : uint32_t {
-    metal_display_encoding_linear_srgb,
-    metal_display_encoding_linear_display_p3,
-    metal_display_encoding_display_p3,
-    metal_display_encoding_srgb,
-    metal_display_encoding_linear_bt2020
-} metal_display_encoding;
+typedef struct metal_working_gamut {
+    metal_packed_float3x3 to_xyz MEANING("Columns are the primaries as XYZ under D65");
+    metal_packed_float3x3 from_xyz MEANING("Inverse of to_xyz");
+} metal_working_gamut;
+
+typedef enum __attribute__((enum_extensibility(closed))) shading_color_primaries : uint16_t {
+    shading_color_primaries_rec709 MEANING("Primaries of Rec.709 and sRGB"),
+    shading_color_primaries_display_p3,
+    shading_color_primaries_rec2020,
+    shading_color_primaries_acescg
+} shading_color_primaries;
+
+typedef enum __attribute__((enum_extensibility(closed))) shading_color_transfer : uint16_t { shading_color_transfer_linear, shading_color_transfer_srgb } shading_color_transfer;
+
+typedef struct shading_color_encoding {
+    shading_color_primaries primaries;
+    shading_color_transfer transfer;
+} shading_color_encoding;
 
 typedef enum __attribute__((enum_extensibility(closed))) metal_pixel_alpha : uint32_t { metal_pixel_alpha_premultiplied, metal_pixel_alpha_straight, metal_pixel_alpha_opaque } metal_pixel_alpha;
 
 typedef struct metal_pixel_encoding {
-    metal_display_encoding encoding;
+    shading_color_encoding encoding;
     metal_pixel_alpha alpha;
 } metal_pixel_encoding;
 
+static_assert(sizeof(metal_working_gamut) == 72U && alignof(metal_working_gamut) == 4U);
+static_assert(sizeof(shading_color_encoding) == 4U && alignof(shading_color_encoding) == 2U);
 static_assert(sizeof(metal_pixel_encoding) == 8U && alignof(metal_pixel_encoding) == 4U);
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+PRESET metal_working_gamut rec709_gamut = {
+    .to_xyz = {.c0 = {0.412390799F, 0.212639006F, 0.0193308187F}, .c1 = {0.357584339F, 0.715168679F, 0.11919478F}, .c2 = {0.180480788F, 0.0721923154F, 0.950532152F}},
+    .from_xyz = {.c0 = {3.24096994F, -0.969243636F, 0.0556300797F}, .c1 = {-1.53738318F, 1.8759675F, -0.203976959F}, .c2 = {-0.49861076F, 0.0415550574F, 1.05697151F}}
+};
+PRESET metal_working_gamut display_p3_gamut = {
+    .to_xyz = {.c0 = {0.486570949F, 0.228974564F, -3.97207552e-17F}, .c1 = {0.265667693F, 0.691738522F, 0.0451133819F}, .c2 = {0.198217285F, 0.0792869141F, 1.04394437F}},
+    .from_xyz = {.c0 = {2.49349691F, -0.82948897F, 0.0358458302F}, .c1 = {-0.931383618F, 1.76266406F, -0.0761723893F}, .c2 = {-0.402710784F, 0.0236246858F, 0.956884524F}}
+};
+PRESET metal_working_gamut rec2020_gamut = {
+    .to_xyz = {.c0 = {0.636958048F, 0.262700212F, 4.99410657e-17F}, .c1 = {0.144616904F, 0.677998072F, 0.028072693F}, .c2 = {0.168880975F, 0.0593017165F, 1.06098506F}},
+    .from_xyz = {.c0 = {1.71665119F, -0.666684352F, 0.0176398574F}, .c1 = {-0.355670784F, 1.61648124F, -0.0427706133F}, .c2 = {-0.253366281F, 0.0157685458F, 0.942103121F}}
+};
+PRESET metal_working_gamut acescg_gamut = {
+    .to_xyz = {.c0 = {0.652237542F, 0.26767218F, -0.00538181577F}, .c1 = {0.128236136F, 0.674339989F, 0.00136906021F}, .c2 = {0.169982249F, 0.0579878311F, 1.09307051F}},
+    .from_xyz = {.c0 = {1.66058533F, -0.659926063F, 0.00900256914F}, .c1 = {-0.315295561F, 1.60839147F, -0.00356687639F}, .c2 = {-0.241509328F, 0.0172985947F, 0.913643313F}}
+};
+
+#ifdef __METAL_VERSION__
+constexpr constant float3 rec709_luminance(0.2126F, 0.7152F, 0.0722F);
+#endif
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [OKLAB]
+
+static inline float shading_oklab_root(const float light) {
+    const float root = PRECISE(pow)(light < 0.0F ? -light : light, 1.0F / 3.0F);
+    return light < 0.0F ? -root : root;
+}
+
+MEANING("Cube roots of the light three kinds of cone take from linear Rec.709")
+
+static inline packed_float3 shading_oklab_cones(const packed_float3 rgb) {
+    const packed_float3 cones = {
+        shading_oklab_root(0.4122214708F * rgb.x + 0.5363325363F * rgb.y + 0.0514459929F * rgb.z),
+        shading_oklab_root(0.2119034982F * rgb.x + 0.6806995451F * rgb.y + 0.1073969566F * rgb.z),
+        shading_oklab_root(0.0883024619F * rgb.x + 0.2817188376F * rgb.y + 0.6299787005F * rgb.z)
+    };
+    return cones;
+}
+
+static inline packed_float3 shading_oklab_of_cones(const packed_float3 cones) {
+    const packed_float3 lab = {
+        0.2104542553F * cones.x + 0.7936177850F * cones.y - 0.0040720468F * cones.z,
+        1.9779984951F * cones.x - 2.4285922050F * cones.y + 0.4505937099F * cones.z,
+        0.0259040371F * cones.x + 0.7827717662F * cones.y - 0.8086757660F * cones.z
+    };
+    return lab;
+}
+
+static inline packed_float3 shading_rgb_to_oklab(const packed_float3 rgb) {
+    const packed_float3 gray = {shading_oklab_root(rgb.x), 0.0F, 0.0F};
+    return rgb.x == rgb.y && rgb.y == rgb.z ? gray : shading_oklab_of_cones(shading_oklab_cones(rgb));
+}
+
+static inline packed_float3 shading_oklab_to_rgb(const packed_float3 lab) {
+    const float l = lab.x + 0.3963377774F * lab.y + 0.2158037573F * lab.z;
+    const float m = lab.x - 0.1055613458F * lab.y - 0.0638541728F * lab.z;
+    const float s = lab.x - 0.0894841775F * lab.y - 1.2914855480F * lab.z;
+    const packed_float3 light = {l * l * l, m * m * m, s * s * s};
+    const packed_float3 rgb = {
+        4.0767416621F * light.x - 3.3077115913F * light.y + 0.2309699292F * light.z,
+        -1.2684380046F * light.x + 2.6097574011F * light.y - 0.3413193965F * light.z,
+        -0.0041960863F * light.x - 0.7034186147F * light.y + 1.7076147010F * light.z
+    };
+    const packed_float3 gray = {light.x, light.x, light.x};
+    return lab.y == 0.0F && lab.z == 0.0F ? gray : rgb;
+}
+
+MEANING("Length of the step from one Oklab color to another, with a and b doubled")
+
+static inline float shading_oklab_difference(const packed_float3 from, const packed_float3 to) {
+    const packed_float3 step = {to.x - from.x, 2.0F * (to.y - from.y), 2.0F * (to.z - from.z)};
+    return PRECISE(sqrt)(step.x * step.x + step.y * step.y + step.z * step.z);
+}
 
 #ifdef __METAL_VERSION__
 
@@ -50,46 +128,36 @@ static inline auto premultiply(const metal::vec<T, 4> straight, const T coverage
 }
 
 template <typename T>
-static inline auto unpremultiply(const metal::vec<T, 4> color) -> metal::vec<T, 4> {
-    return color.a > T(0) ? metal::vec<T, 4>(metal::vec<T, 3>(float3(color.rgb) / float(color.a)), color.a) : metal::vec<T, 4>(T(0));
-}
-
-template <typename T>
-static inline auto translucency(const T alpha) -> T {
+static inline auto association(const T alpha) -> T {
     return alpha > T(0) && alpha < T(1) ? alpha : T(1);
 }
 
 template <typename T>
-static inline auto premultiply_translucent(const metal::vec<T, 4> straight) -> metal::vec<T, 4> {
-    return metal::vec<T, 4>(straight.rgb * translucency(straight.a), straight.a);
+static inline auto associated(const metal::vec<T, 4> color) -> metal::vec<T, 4> {
+    return metal::vec<T, 4>(color.rgb * association(color.a), color.a);
 }
 
 template <typename T>
-static inline auto unpremultiply_translucent(const metal::vec<T, 4> color) -> metal::vec<T, 4> {
-    return metal::vec<T, 4>(metal::vec<T, 3>(float3(color.rgb) / float(translucency(color.a))), color.a);
+static inline auto unpremultiply(const metal::vec<T, 4> color) -> metal::vec<T, 4> {
+    return metal::vec<T, 4>(metal::vec<T, 3>(float3(color.rgb) / float(association(color.a))), color.a);
 }
 
 template <typename T, typename Map>
 static inline auto map_unpremultiplied(const metal::vec<T, 4> color, const Map map) -> metal::vec<T, 4> {
-    const T scale = translucency(color.a);
+    const T scale = association(color.a);
     return metal::vec<T, 4>(map(color.rgb / scale) * scale, color.a);
 }
 
 // --- [LEVELS]
 
 template <typename T>
-static inline auto channel_fraction(const T value, const T first, const T last) -> T {
-    return linearstep(first, last, value);
+static inline auto luminance(const metal::vec<T, 3> light, const float3 weights = rec709_luminance) -> T {
+    return metal::dot(light, metal::vec<T, 3>(weights));
 }
 
 template <typename T>
-static inline auto rec709_luma(const metal::vec<T, 3> rgb) -> T {
-    return metal::dot(rgb, metal::vec<T, 3>(rec709_luma_weights));
-}
-
-template <typename T>
-static inline auto straight_luma(const metal::vec<T, 4> premultiplied) -> T {
-    return rec709_luma(unpremultiply_translucent(premultiplied).rgb);
+static inline auto luminance(const metal::vec<T, 4> color, const float3 weights = rec709_luminance) -> T {
+    return luminance(unpremultiply(color).rgb, weights);
 }
 
 static inline auto soft_knee(const float level, const float threshold, const float knee) -> float {
@@ -103,22 +171,35 @@ static inline auto bright_light(const float3 color, const float threshold, const
     return peak > 0.0F && passed > 0.0F ? color * (metal::isinf(peak) ? 1.0F : passed / peak) : float3(0.0F);
 }
 
-// --- [CHROMATICITIES]
+// --- [GAMUT]
 
 static inline auto tristimulus(const float2 chromaticity) -> float3 { return float3(chromaticity, 1.0F - chromaticity.x - chromaticity.y) / chromaticity.y; }
 
-static inline auto primary_amounts(const metal::float3x3 primaries, const float3 target) -> float3 {
-    const metal::float3x3 facing(metal::cross(primaries[1], primaries[2]), metal::cross(primaries[2], primaries[0]), metal::cross(primaries[0], primaries[1]));
-    return target * facing / metal::dot(primaries[0], facing[0]);
-}
-
-static inline auto primary_basis(const float2 red, const float2 green, const float2 blue, const float2 white) -> metal::float3x3 {
+static inline auto primary_matrix(const float2 red, const float2 green, const float2 blue, const float2 white) -> metal::float3x3 {
     const metal::float3x3 pure(tristimulus(red), tristimulus(green), tristimulus(blue));
-    const float3 share = primary_amounts(pure, tristimulus(white));
+    const metal::float3x3 facing(metal::cross(pure[1], pure[2]), metal::cross(pure[2], pure[0]), metal::cross(pure[0], pure[1]));
+    const float3 share = tristimulus(white) * facing / metal::dot(pure[0], facing[0]);
     return metal::float3x3(pure[0] * share.x, pure[1] * share.y, pure[2] * share.z);
 }
 
-static inline auto xyz_to_srgb(const float3 xyz) -> float3 { return primary_amounts(primary_basis(float2(0.64F, 0.33F), float2(0.3F, 0.6F), float2(0.15F, 0.06F), float2(0.3127F, 0.329F)), xyz); }
+static inline auto gamut_conversion(const metal_working_gamut from, const metal_working_gamut to) -> metal::float3x3 { return transform(to.from_xyz) * transform(from.to_xyz); }
+
+static inline auto gamut_of(const shading_color_encoding encoding) -> metal_working_gamut {
+    switch (encoding.primaries) {
+    case shading_color_primaries_rec709:
+        return rec709_gamut;
+    case shading_color_primaries_display_p3:
+        return display_p3_gamut;
+    case shading_color_primaries_rec2020:
+        return rec2020_gamut;
+    case shading_color_primaries_acescg:
+        return acescg_gamut;
+    }
+}
+
+static inline auto gamut_converted(const float3 rgb, const shading_color_encoding from, const shading_color_encoding to) -> float3 {
+    return from.primaries == to.primaries ? rgb : transform(gamut_of(to).from_xyz) * (transform(gamut_of(from).to_xyz) * rgb);
+}
 
 // --- [TRANSFER]
 
@@ -134,60 +215,19 @@ static inline auto srgb_decoded(const float3 encoded) -> float3 {
     return metal::copysign(metal::select(magnitude * (1.0F / 12.92F), upper, magnitude > 0.04045F), encoded);
 }
 
-static inline auto transferred(const metal_display_encoding encoding) -> bool { return encoding == metal_display_encoding_display_p3 || encoding == metal_display_encoding_srgb; }
+static inline auto transfer_encoded(const float3 linear, const shading_color_encoding encoding) -> float3 { return encoding.transfer == shading_color_transfer_srgb ? srgb_encoded(linear) : linear; }
 
-static inline auto wide_gamut(const metal_display_encoding encoding) -> bool { return encoding == metal_display_encoding_linear_display_p3 || encoding == metal_display_encoding_display_p3; }
-
-static inline auto linear_encoding(const metal_display_encoding encoding) -> metal_display_encoding {
-    return !transferred(encoding) ? encoding : wide_gamut(encoding) ? metal_display_encoding_linear_display_p3 : metal_display_encoding_linear_srgb;
+static inline auto transfer_decoded(const float3 encoded, const shading_color_encoding encoding) -> float3 {
+    return encoding.transfer == shading_color_transfer_srgb ? srgb_decoded(encoded) : encoded;
 }
 
-static inline auto gamut_encoded(const float3 rgb, const metal_display_encoding encoding) -> float3 {
-    return wide_gamut(encoding) ? srgb_to_display_p3 * rgb : encoding == metal_display_encoding_linear_bt2020 ? srgb_to_bt2020 * rgb : rgb;
+static inline auto transfer_encoded(const float4 color, const shading_color_encoding encoding) -> float4 {
+    return encoding.transfer == shading_color_transfer_srgb ? map_unpremultiplied(color, [](const float3 linear) { return srgb_encoded(linear); }) : color;
 }
 
-static inline auto gamut_decoded(const float3 rgb, const metal_display_encoding encoding) -> float3 {
-    return wide_gamut(encoding) ? display_p3_to_srgb * rgb : encoding == metal_display_encoding_linear_bt2020 ? bt2020_to_srgb * rgb : rgb;
+static inline auto transfer_decoded(const float4 color, const shading_color_encoding encoding) -> float4 {
+    return encoding.transfer == shading_color_transfer_srgb ? map_unpremultiplied(color, [](const float3 encoded) { return srgb_decoded(encoded); }) : color;
 }
-
-static inline auto gamut_converted(const float3 rgb, const metal_display_encoding source, const metal_display_encoding target) -> float3 {
-    const bool shared = wide_gamut(source) == wide_gamut(target) && (source == metal_display_encoding_linear_bt2020) == (target == metal_display_encoding_linear_bt2020);
-    return shared ? rgb : gamut_encoded(gamut_decoded(rgb, source), target);
-}
-
-static inline auto display_encoded(const float3 rgb, const metal_display_encoding encoding) -> float3 {
-    const float3 linear = gamut_encoded(rgb, encoding);
-    return transferred(encoding) ? srgb_encoded(linear) : linear;
-}
-
-static inline auto display_decoded(const float3 rgb, const metal_display_encoding encoding) -> float3 { return gamut_decoded(transferred(encoding) ? srgb_decoded(rgb) : rgb, encoding); }
-
-template <bool Encode>
-static inline auto display_associated(const float4 color, const metal_display_encoding encoding) -> float4 {
-    const auto transfer = [encoding](const float3 rgb) { return Encode ? display_encoded(rgb, encoding) : display_decoded(rgb, encoding); };
-    return transferred(encoding) ? map_unpremultiplied(color, transfer) : float4(transfer(color.rgb), color.a);
-}
-
-static inline auto display_encoded_premultiplied(const float4 color, const metal_display_encoding encoding) -> float4 { return display_associated<true>(color, encoding); }
-
-static inline auto display_decoded_premultiplied(const float4 color, const metal_display_encoding encoding) -> float4 { return display_associated<false>(color, encoding); }
-
-template <bool Encode>
-static inline auto display_pixel(const float4 pixel, const metal_pixel_encoding stored) -> float4 {
-    const auto transfer = [&](const float3 rgb) { return Encode ? display_encoded(rgb, stored.encoding) : display_decoded(rgb, stored.encoding); };
-    switch (stored.alpha) {
-    case metal_pixel_alpha_premultiplied:
-        return display_associated<Encode>(pixel, stored.encoding);
-    case metal_pixel_alpha_straight:
-        return Encode ? float4(transfer(unpremultiply(pixel).rgb), pixel.a) : premultiply(float4(transfer(pixel.rgb), pixel.a));
-    case metal_pixel_alpha_opaque:
-        return float4(transfer(pixel.rgb), 1.0F);
-    }
-}
-
-static inline auto display_decoded(const float4 pixel, const metal_pixel_encoding stored) -> float4 { return display_pixel<false>(pixel, stored); }
-
-static inline auto display_encoded(const float4 pixel, const metal_pixel_encoding stored) -> float4 { return display_pixel<true>(pixel, stored); }
 
 static inline auto power_curve_with_toe(const float3 magnitude, const float3 power, const float3 offset, const bool forward) -> float3 {
     const float3 spread = 1.0F + offset;
@@ -199,6 +239,91 @@ static inline auto power_curve_with_toe(const float3 magnitude, const float3 pow
     const float3 sample = metal::select(metal::max(magnitude, 0.0F), forward ? (magnitude + offset) / spread : magnitude, upper);
     const float3 raised = metal::fast::powr(sample, forward ? power : 1.0F / power);
     return metal::select(forward ? raised : metal::select(raised, spread * raised - offset, upper), forward ? magnitude * slope : magnitude / slope, has_toe && !upper);
+}
+
+// --- [ENCODING]
+
+static inline auto operator==(const shading_color_encoding a, const shading_color_encoding b) -> bool { return a.primaries == b.primaries && a.transfer == b.transfer; }
+
+static inline auto display_encoded(const float3 rgb, const shading_color_encoding encoding) -> float3 { return transfer_encoded(gamut_converted(rgb, {}, encoding), encoding); }
+
+static inline auto display_decoded(const float3 rgb, const shading_color_encoding encoding) -> float3 { return gamut_converted(transfer_decoded(rgb, encoding), encoding, {}); }
+
+static inline auto display_encoded(const float4 color, const shading_color_encoding encoding) -> float4 {
+    return transfer_encoded(float4(gamut_converted(color.rgb, {}, encoding), color.a), encoding);
+}
+
+static inline auto display_decoded(const float4 color, const shading_color_encoding encoding) -> float4 {
+    return float4(gamut_converted(transfer_decoded(color, encoding).rgb, encoding, {}), color.a);
+}
+
+static inline auto display_encoded(const float4 pixel, const metal_pixel_encoding stored) -> float4 {
+    switch (stored.alpha) {
+    case metal_pixel_alpha_premultiplied:
+        return display_encoded(pixel, stored.encoding);
+    case metal_pixel_alpha_straight:
+        return float4(display_encoded(unpremultiply(pixel).rgb, stored.encoding), pixel.a);
+    case metal_pixel_alpha_opaque:
+        return float4(display_encoded(pixel.rgb, stored.encoding), 1.0F);
+    }
+}
+
+static inline auto display_decoded(const float4 pixel, const metal_pixel_encoding stored) -> float4 {
+    switch (stored.alpha) {
+    case metal_pixel_alpha_premultiplied:
+        return display_decoded(pixel, stored.encoding);
+    case metal_pixel_alpha_straight:
+        return premultiply(float4(display_decoded(pixel.rgb, stored.encoding), pixel.a));
+    case metal_pixel_alpha_opaque:
+        return float4(display_decoded(pixel.rgb, stored.encoding), 1.0F);
+    }
+}
+
+// --- [PERCEPTION]
+
+static inline auto rgb_to_oklab(const float3 rgb) -> float3 { return float3(shading_rgb_to_oklab(packed_float3(rgb))); }
+
+static inline auto oklab_to_rgb(const float3 lab) -> float3 { return float3(shading_oklab_to_rgb(packed_float3(lab))); }
+
+static inline auto rgb_to_oklab(const float3 rgb, const metal_working_gamut gamut) -> float3 { return rgb_to_oklab(gamut_conversion(gamut, rec709_gamut) * rgb); }
+
+static inline auto oklab_to_rgb(const float3 lab, const metal_working_gamut gamut) -> float3 { return gamut_conversion(rec709_gamut, gamut) * oklab_to_rgb(lab); }
+
+static inline auto gamut_mapped(const float3 rgb, const metal_working_gamut source = rec709_gamut, const metal_working_gamut target = rec709_gamut, const float peak = INFINITY) -> float3 {
+    const float3 held = gamut_conversion(source, target) * rgb;
+    const float3 magnitude = metal::abs(held);
+    const float rounding = float(CHAR_BIT) * FLT_EPSILON * metal::max3(magnitude.r, magnitude.g, magnitude.b);
+    const auto desaturated = [&] {
+        const metal::float3x3 shown = gamut_conversion(rec709_gamut, target);
+        const float3 lab = rgb_to_oklab(rgb, source);
+        const float lightness = metal::clamp(lab.x, 0.0F, metal::precise::powr(peak, 1.0F / 3.0F));
+        const auto color = [&](const float share) { return shown * oklab_to_rgb(float3(lightness, share * lab.yz)); };
+        const float kept = fold(Steps<12U>(), 0.0F, [&](const uint step, const float share) {
+            const float further = share + metal::ldexp(1.0F, -int(step) - 1);
+            const float3 shifted = color(further);
+            return metal::all(shifted >= 0.0F && shifted <= peak) ? further : share;
+        });
+        return color(kept);
+    };
+    return metal::clamp(metal::all(held >= -rounding && held <= peak + rounding) ? held : desaturated(), 0.0F, peak);
+}
+
+static inline auto oklch_mix(const float4 from, const float4 to, const float amount) -> float4 {
+    const auto mixed = [&] {
+        const float3 start = rgb_to_oklab(from.rgb);
+        const float3 end = rgb_to_oklab(to.rgb);
+        const float2 chroma(metal::length(start.yz), metal::length(end.yz));
+        const float reach = metal::mix(chroma.x, chroma.y, amount);
+        const float2 first = safe_div(start.yz, float2(chroma.x));
+        const float2 last = safe_div(end.yz, float2(chroma.y));
+        const auto hue = [&] {
+            const float sweep = metal::precise::atan2(metal::fma(first.x, last.y, -first.y * last.x), metal::dot(first, last));
+            return rotation(sweep * safe_div(amount * chroma.y, reach)) * first;
+        };
+        const float2 axis = chroma.x == 0.0F ? last : chroma.y == 0.0F ? first : hue();
+        return float4(oklab_to_rgb(float3(metal::mix(start.x, end.x, amount), reach * axis)), metal::mix(from.a, to.a, amount));
+    };
+    return amount == 0.0F ? from : amount == 1.0F ? to : mixed();
 }
 
 // --- [QUANTIZATION]
@@ -213,7 +338,7 @@ static inline auto quantized(const float3 code, const float levels, const float3
 }
 
 template <typename Decode>
-static inline auto quantized_associated(const float4 color, const float levels, const float3 lift, const Decode decode) -> float4 {
+static inline auto quantized(const float4 color, const float levels, const float3 lift, const Decode decode) -> float4 {
     return float4(metal::select(color.rgb, metal::min(quantized(color.rgb, levels, lift, decode), color.a), color.rgb >= 0.0F && color.rgb <= color.a), color.a);
 }
 

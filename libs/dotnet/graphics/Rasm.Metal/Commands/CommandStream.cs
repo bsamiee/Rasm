@@ -105,8 +105,8 @@ internal sealed class CommandStream : MPSCommandBuffer {
             (true, true) => Blit(pass => pass.Copy(source, 0, 0, target, 0, 0, slices, 1)),
             (true, false) => Blit(pass => toSeq(Range(0, (int)slices)).Iter(slice => pass.CopyFromTexture(source, (nuint)slice, 0, origin, size, target, (nuint)slice, 0, origin))),
             _ when target.Drawn => Drawn(color.IfNone(static () => new Present_color {
-                source = new metal_pixel_encoding { encoding = metal_display_encoding.linear_srgb, alpha = metal_pixel_alpha.premultiplied },
-                destination = new metal_pixel_encoding { encoding = metal_display_encoding.linear_srgb, alpha = metal_pixel_alpha.premultiplied },
+                source = new metal_pixel_encoding { alpha = metal_pixel_alpha.premultiplied },
+                destination = new metal_pixel_encoding { alpha = metal_pixel_alpha.premultiplied },
             })),
             _ => color.Match(
                 Some: conversion => Dispatched(Parameters.Of(conversion), "present_convert", Alpha(conversion)),

@@ -5,7 +5,6 @@
 #include "graphics/shading/textures.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/bezier.h"
@@ -98,7 +97,7 @@ static inline uint32_t vector_mesh_rounds(const uint32_t count, const uint32_t c
 #ifdef __METAL_VERSION__
 
 struct Paint_blend {
-    metal_display_encoding encoding;
+    shading_color_encoding encoding;
     vector_interpolation interpolation;
 
     auto perceptual() const -> bool { return interpolation != vector_interpolation_encoded; }
@@ -434,7 +433,7 @@ static inline auto paint_color(const device vector_paint& description,
     const device vector_ramp_stop* const stops,
     const vector_mesh_point* const points,
     const packed_float4* const hulls,
-    const metal_display_encoding encoding,
+    const shading_color_encoding encoding,
     const float dither,
     const float2 pixel,
     const thread metal::float3x3& scene,

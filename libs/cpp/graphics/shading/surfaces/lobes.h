@@ -62,7 +62,7 @@ struct Scattered {
 
     friend auto operator*(const Scattered a, const float share) -> Scattered { return {a.value * share, a.density * share}; }
 
-    friend auto operator*(const Scattered a, const float3 share) -> Scattered { return {a.value * share, a.density * rec709_luma(share)}; }
+    friend auto operator*(const Scattered a, const float3 share) -> Scattered { return {a.value * share, a.density * luminance(share)}; }
 };
 
 struct Choice {
@@ -419,7 +419,7 @@ struct Hazy_facets {
     Microfacets broad;
     float3 haze;
 
-    auto share() const -> float { return rec709_luma(haze); }
+    auto share() const -> float { return luminance(haze); }
 
     template <typename Value>
     auto over(const Value value) const {

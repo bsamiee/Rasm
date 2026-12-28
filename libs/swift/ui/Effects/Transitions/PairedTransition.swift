@@ -272,7 +272,7 @@ extension EffectsLayout.shader_transition_frame {
         func resolve(_ encoding: metal_pixel_encoding?, _ format: MTLPixelFormat) -> metal_pixel_encoding {
             switch (encoding, format) {
             case (let value?, _): value.stored(in: format)
-            case (nil, _) where format.appliesSRGBTransfer: .init(encoding: .linear_srgb, alpha: .premultiplied)
+            case (nil, _) where format.appliesSRGBTransfer: .init(encoding: .init(), alpha: .premultiplied)
             case (nil, .r8Unorm), (nil, .rg8Unorm), (nil, .rgba8Unorm), (nil, .bgra8Unorm): .init(space: .sRGB)
             case (nil, .bgr10a2Unorm): .init(space: .displayP3)
             default: .init(space: .extendedLinearDisplayP3)
@@ -289,12 +289,7 @@ extension EffectsLayout.shader_transition_frame {
 }
 
 extension metal_pixel_encoding {
-    fileprivate var filtersLinearly: Bool {
-        switch (encoding, alpha) {
-        case (.display_p3, _), (.srgb, _), (_, .straight): false
-        case (.linear_srgb, _), (.linear_display_p3, _), (.linear_bt2020, _): true
-        }
-    }
+    fileprivate var filtersLinearly: Bool { encoding.transfer == .linear && alpha != .straight }
 }
 
 internal func encodePair(

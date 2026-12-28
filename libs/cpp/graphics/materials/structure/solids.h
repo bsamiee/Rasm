@@ -393,7 +393,7 @@ inline auto material_solid::formed(const Surface_state held, const Dual<2> relie
     const auto through = [&] {
         const float3 passed = metal::exp(-whole * medium.extinction());
         const auto sheet = shading::Sheet::clear(float3(normal_reflectance(medium.ior)), passed);
-        const float returned = rec709_luma(sheet.transmitted * passed);
+        const float returned = luminance(sheet.transmitted * passed);
         return returned / (1.0F + returned);
     };
     const auto apart = [&](const int axis) { return metal::any(front.slope_covariance[axis] != back.slope_covariance[axis]); };

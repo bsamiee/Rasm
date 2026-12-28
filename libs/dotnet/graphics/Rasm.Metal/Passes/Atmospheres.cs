@@ -32,7 +32,7 @@ internal static class Atmospheres {
             float sine = float.Sin(sky.Air.solar_radius);
             float area = float.Pi * sine * sine * (1f - sky.Limb / 3f);
             KernelDispatch drawn = KernelPrograms.Kernel(new shader_clear_sky {
-                camera = sky.Camera.Parameters(), sun = sky.Air.sun, solar_radiance = sky.Air.irradiance / area, exposure = 1f, encoding = metal_display_encoding.linear_srgb,
+                camera = sky.Camera.Parameters(), sun = sky.Air.sun, solar_radiance = sky.Air.irradiance / area, exposure = 1f,
                 solar_radius = sky.Air.solar_radius, limb_darkening = sky.Limb, observer_radius = sky.Air.medium.planet_radius + sky.Air.altitude, output_limit = float.MaxValue,
             }, 8L) with { Companion = Bytes(sky.Air.medium) };
             return Work.Draw((radiance, depths, Drawn: drawn.Parameters, drawn.Companion), new TensorImage(extent), static (scope, state, destination) =>

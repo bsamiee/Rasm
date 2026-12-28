@@ -114,7 +114,7 @@ typedef struct effect_precipitation_frame {
     uint32_t sheets;
     uint32_t populations;
     uint32_t lamps;
-    metal_display_encoding encoding;
+    shading_color_encoding encoding;
     float frozen;
 } effect_precipitation_frame;
 
@@ -146,7 +146,7 @@ typedef struct effect_precipitation_scene {
     metal_environment surroundings MEANING("Turn and gain of the light past the edges of the picture");
     const metal_light* _Nullable lamps MEANING("Lamps and suns that light the drops, beside what the picture shows");
     uint32_t lamp_count;
-    metal_display_encoding encoding MEANING("Encoding of the finished picture. The scene is linear");
+    shading_color_encoding encoding MEANING("Encoding of the finished picture. The scene is linear");
 } effect_precipitation_scene;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

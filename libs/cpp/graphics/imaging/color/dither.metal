@@ -1,5 +1,4 @@
 #include "dither.h"
-#include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -66,7 +65,7 @@
     const uint colors = table_size(entries);
     const uint2 position = grid_position();
     const float4 color = input.read(position);
-    const float unit = translucency(color.a);
+    const float unit = association(color.a);
     const float3 straight = color.rgb / unit;
     const auto offset = [&] { return held.amount != 0.0F ? held.dither(position) : float3(0.0F); };
     const auto nearest = [&] {
@@ -87,7 +86,7 @@
             const float3 seen = rgb_to_oklab(goal + held.amount * owed);
             const uint entry = nearest_entry<palette_limit_cached>(metal::min(colors, uint(palette_limit_cached)), [&](const uint at) { return metal::distance_squared(seen, perceived(at).rgb); });
             const float3 taken = light(entry);
-            parts[part] = {entry, rec709_luma(taken)};
+            parts[part] = {entry, luminance(taken)};
             return owed + goal - taken;
         });
         const uint wanted = metal::min(uint((held.dither(position).x + 0.5F) * float(count)), count - 1U);
@@ -143,7 +142,7 @@
     const auto placed = [&](const uint2 local) {
         const uint2 at = origin + local;
         const float4 source = input.read(at);
-        const float coverage = translucency(source.a);
+        const float coverage = association(source.a);
         const auto rounded = [&] {
             const float3 light = metal::clamp(curve(metal::saturate(source.rgb / coverage)) + float3(carry[slot(local)]) / coverage, limits[0], limits[1]);
             const float3 entry = open ? quantized(curve.encoded(light), held.max_code, float3(0.0F), curve) : matched(light);

@@ -28,7 +28,7 @@ static_assert(sizeof(Antialias) == 24U && alignof(Antialias) == 4U);
 
 #ifdef __METAL_VERSION__
 static inline auto edge_signal(const float4 color, const Antialias record) -> float2 {
-    const float coverage = translucency(color.a);
+    const float coverage = association(color.a);
     const float3 straight = color.rgb / coverage;
     return float2(metal::dot(record.encoded != 0U ? straight : srgb_encoded(straight), float3(record.luminance)) * coverage, color.a);
 }

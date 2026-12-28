@@ -1,6 +1,5 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/kernel.h"

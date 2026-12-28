@@ -6,7 +6,7 @@
 #include "transfers.h"
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/masks/selection.h"
-#include "graphics/shading/color/perceptual.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/textures.h"
 #include "program.h"
@@ -391,7 +391,7 @@ inline auto window_weight(const T offset, const T width, const T softness) -> T 
         const float3 edited = float3(hsy.x + parameters.shift, hsy.y * parameters.saturation, hsy.z);
         const float3 graded = parameters.gain * (parameters.shift == 0.0F && parameters.saturation == 1.0F ? color : from_hsy(edited, weights, parameters.within.style));
         const float4 tint(parameters.tint);
-        return metal::mix(color, perceptual_mix(float4(graded, 1.0F), float4(tint.rgb, 1.0F), tint.a, true).rgb, weight);
+        return metal::mix(color, oklch_mix(float4(graded, 1.0F), float4(tint.rgb, 1.0F), tint.a).rgb, weight);
     };
     return parameters.isolated != 0U ? metal::mix(float3(hsy.z), color, weight) : weight > 0.0F ? adjusted() : color;
 }
@@ -478,7 +478,7 @@ inline auto dyed(const float3 rgb, const float density) -> float3 {
 [[gnu::always_inline]] inline auto selective_grade_applied(const float4 color, const Step_site site, const Imaging_selective_grade grade, const Step_records terms) -> float4 {
     constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const float3 weights(grade.light.rgb);
-    const float4 stored = premultiply_translucent(color);
+    const float4 stored = associated(color);
     const float share = selected(terms.first, grade.terms, [&](const Selection_term term) {
         return metal::is_null_texture(term.key.picture) ? stored : term.key.picture.sample(smooth, site.point / site.extent, metal::level(0.0F));
     });
@@ -497,7 +497,7 @@ inline auto dyed(const float3 rgb, const float density) -> float3 {
     const auto graded = [&]() __attribute__((always_inline)) {
         const float4 tint(grade.tint);
         const float3 moved = metal::exp2(grade.stops) * dyed(grade.turn == 0.0F && grade.chroma == 1.0F ? color.rgb : recolored(), grade.density);
-        return metal::mix(color.rgb, perceptual_mix(float4(moved, 1.0F), float4(tint.rgb, 1.0F), tint.a, true).rgb, share);
+        return metal::mix(color.rgb, oklch_mix(float4(moved, 1.0F), float4(tint.rgb, 1.0F), tint.a).rgb, share);
     };
     const auto shown = [&]() __attribute__((always_inline)) -> float3 {
         switch (grade.shown) {

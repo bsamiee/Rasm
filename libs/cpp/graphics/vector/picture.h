@@ -107,7 +107,7 @@ typedef struct vector_viewport {
     uint32_t height;
     float tolerance PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Pixels an outline may leave its curve by. 0 takes the finest step the package holds") USUAL(0x1p-11F, 0x1p-4F);
     float dither PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Amplitude of the noise in a gradient. One step of the target's format hides its steps");
-    metal_display_encoding encoding MEANING("Color space of every color of the palette and of the target");
+    shading_color_encoding encoding MEANING("Color space of every color of the palette and of the target");
 } vector_viewport;
 
 typedef struct vector_attachments {

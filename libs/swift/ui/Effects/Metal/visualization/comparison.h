@@ -3,7 +3,6 @@
 #include <metal_stdlib>
 
 #include "graphics/effects/visualization.h"
-#include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/primitives.h"
@@ -68,6 +67,6 @@ struct Comparison {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto oklab_premultiplied(const float4 pixel, const metal_display_encoding encoding) -> float4 {
+static inline auto oklab_premultiplied(const float4 pixel, const shading_color_encoding encoding) -> float4 {
     return float4(rgb_to_oklab(display_decoded(unpremultiply(pixel).rgb, encoding)) * pixel.a, pixel.a);
 }

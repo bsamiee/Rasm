@@ -22,18 +22,18 @@
     const float2 first = bounds.xy + inset;
     const float2 last = bounds.xy + bounds.zw - inset;
     const half4 source = layer.sample(position);
-    const float luminance = float(straight_luma(source));
-    const float level = (luminance - origin) / interval;
+    const float light = float(luminance(source));
+    const float level = (light - origin) / interval;
     const auto slope = [&](const float2 axis) {
         const float2 lower = metal::clamp(position - pixel * axis, first, last);
         const float2 upper = metal::clamp(position + pixel * axis, first, last);
         const float span = metal::dot(upper - lower, axis);
-        const auto luma = [&](const float2 p) { return float(straight_luma(layer.sample(p))); };
+        const auto luma = [&](const float2 p) { return float(luminance(layer.sample(p))); };
         return span > 0.0F ? metal::abs(luma(upper) - luma(lower)) * (pixel / span) : 0.0F;
     };
     const float footprint = (slope(float2(1.0F, 0.0F)) + slope(float2(0.0F, 1.0F))) / interval;
     const float coverage = shading::isoline(float2(level, footprint), widths, index_every);
-    const float band = metal::saturate(metal::mix(luminance, origin + (metal::floor(level) + 0.5F) * interval, fill_share));
+    const float band = metal::saturate(metal::mix(light, origin + (metal::floor(level) + 0.5F) * interval, fill_share));
     const half4 fill = metal::mix(low, high, half(band));
     const half4 line = ink * half(coverage);
     return source_over(fill, line) * source.a;

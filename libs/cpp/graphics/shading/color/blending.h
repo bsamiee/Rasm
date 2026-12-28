@@ -317,7 +317,7 @@ static inline auto source_over(const metal::vec<T, 4> backdrop, const metal::vec
 
 static inline auto blended_emission(const Blending_parameters blending, const float4 backdrop, const Light_layer layer) -> float3 {
     const auto mixed = [&] {
-        const float3 overlap = layer.coverage * blend(blending, unpremultiply_translucent(backdrop).rgb, layer.matter().emission);
+        const float3 overlap = layer.coverage * blend(blending, unpremultiply(backdrop).rgb, layer.matter().emission);
         return backdrop.a == 1.0F ? overlap : metal::fma(float3(backdrop.a), overlap, (1.0F - backdrop.a) * layer.emission);
     };
     return replaces(blending.mode) || backdrop.a <= 0.0F || layer.coverage <= 0.0F ? layer.emission : mixed();

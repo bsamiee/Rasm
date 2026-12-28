@@ -177,7 +177,7 @@ struct Crystal_lattice {
 static inline auto apply_picture_grain(const float4 color, const uint2 at, const Picture_grain picture) -> float4 {
     const Film_crystals film = Film_crystals::of({film_stock(picture.stock, nullptr), film_process_published});
     const float pixel = picture.grain.frame.pixel;
-    const float3 density = metal::max(-metal::log10(metal::max(unpremultiply_translucent(color).rgb, FLT_MIN)), 0.0F);
+    const float3 density = metal::max(-metal::log10(metal::max(unpremultiply(color).rgb, FLT_MIN)), 0.0F);
     const float4 image = metal::min(float4(density, 0.0F), film.ceiling);
     const auto optical_attenuation = [&](const int speed) {
         const float4 cloud = film.cloud(speed) / pixel;

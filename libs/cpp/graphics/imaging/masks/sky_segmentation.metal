@@ -1,7 +1,6 @@
 #include <metal_stdlib>
 
 #include "graphics/shading/color/blending.h"
-#include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -393,19 +392,19 @@ struct Sky_mode {
     const float2 point = shading::sample_position(position);
     const float4 texel = frame.read(position);
     const float3 color = sky_color(texel);
-    const float3 light = unpremultiply_translucent(texel).rgb;
+    const float3 light = unpremultiply(texel).rgb;
     const float4 own = key.read(position);
     const float connected = reach_at(point);
     const auto coverage = [&] {
-        const float luma = rec709_luma(color);
+        const float luma = luminance(color);
         const auto visible = [&](const int2 target, const float3 seen) {
-            const float other = rec709_luma(seen);
+            const float other = luminance(seen);
             const int2 offset = target - center;
             const int2 reach = metal::abs(offset);
             const uint spans = (uint(metal::max(reach.x, reach.y)) + 1U) / 2U;
             const auto unobstructed = [&](const uint step, const bool) {
                 const int2 at = center + int2(metal::rint(float2(offset) * (float(step + 1U) / float(spans))));
-                const float passed = rec709_luma(sky_color(frame.read(uint2(at))));
+                const float passed = luminance(sky_color(frame.read(uint2(at))));
                 return passed >= metal::min(luma, other) - luma_tolerance && passed <= metal::max(luma, other) + luma_tolerance;
             };
             return fold(Steps<furthest_ring>(metal::subsat(spans, 1U)), metal::isfinite(other), unobstructed, [](const bool clear) { return clear; });
@@ -431,7 +430,7 @@ struct Sky_mode {
             const auto gathered = [&] {
                 const float4 neighbor = frame.read(uint2(at));
                 const float3 guide = sky_color(neighbor);
-                const float4 sampled(unpremultiply_translucent(neighbor).rgb, 1.0F);
+                const float4 sampled(unpremultiply(neighbor).rgb, 1.0F);
                 const float similarity = ground > 0.0F ? metal::mix(1.0F, metal::exp(-guide_selectivity * metal::length_squared(color - guide)), 1.0F - least_similarity) : 0.0F;
                 const float2 covered = metal::saturate(neighbor.a) * weight * float2(sky, ground * similarity);
                 return present(sampled) && visible(at, guide) ? held + metal::float2x4(covered.x * sampled, covered.y * sampled) : held;

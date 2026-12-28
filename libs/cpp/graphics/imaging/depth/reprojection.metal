@@ -87,8 +87,8 @@ struct Depth_reader {
             const float3 axis = derived ? safe_normalize(metal::cross(tangent(right.yx, down, gaps[1]), tangent(right, across, gaps[0]))) : stored;
             const float3 normal = metal::all(axis == 0.0F) ? facing : metal::faceforward(-axis, facing, axis);
             const float4 base = record.has_albedo != 0U ? albedo.read(id) : float4(0.0F);
-            const float3 measured = unpremultiply_translucent(original).rgb;
-            const float3 color = metal::saturate(base.a > 0.0F ? unpremultiply_translucent(base).rgb : safe_div(measured, float3(record.prior_illumination), measured));
+            const float3 measured = unpremultiply(original).rgb;
+            const float3 color = metal::saturate(base.a > 0.0F ? unpremultiply(base).rgb : safe_div(measured, float3(record.prior_illumination), measured));
             const float roughness = metal::max(record.roughness, derived ? estimated_normal_roughness : minimum_roughness);
             const auto reflectance = shading::viewed(shading::Base{dielectric_surface(color, roughness), shading::basis(normal)}, {facing});
             const float grazing = 1.0F - metal::saturate(metal::dot(normal, facing));

@@ -384,7 +384,7 @@ template <typename Panel, typename Masked, typename Read, typename Zones>
     const auto state = [&](const Footprint cell, const bool older) {
         const float3 given = read(cell, older);
         const float3 light = zone < 1.0F ? metal::min(given, zone) : given;
-        const float3 drive = monochrome(panel->primaries) ? float3(rec709_luma(light)) : light;
+        const float3 drive = monochrome(panel->primaries) ? float3(luminance(light)) : light;
         const uint2 cycle = uint2(view.refresh, view.refresh >> 1U) & 1U;
         const float shift = panel->dither > 0.0F ? panel->dither * (bayer_threshold(uint2(int2(metal::floor(cell.center / tile))) + cycle, 1U) - 0.5F) : 0.0F;
         const float3 level = quantized(drive, panel->levels, panel->gamma, shift);

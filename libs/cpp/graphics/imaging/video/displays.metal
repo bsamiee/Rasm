@@ -93,7 +93,7 @@ inline auto worn(const metal::texture2d<float> dose, const Display_face face, co
     const uint2 size = metal::max((index + 1U) * extent / count - first, 1U);
     const auto current = [&](const uint row) {
         const float sum = fold(Steps<grid_longest_side / display_supply_lanes>((size.x + display_supply_lanes - 1U - lane) / display_supply_lanes), 0.0F, [&](const uint round, const float held) {
-            return held + rec709_luma(picture.read(first + uint2(round * display_supply_lanes + lane, row)).rgb);
+            return held + luminance(picture.read(first + uint2(round * display_supply_lanes + lane, row)).rgb);
         });
         return metal::simd_sum(sum) / float(size.x);
     };

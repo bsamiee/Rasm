@@ -22,7 +22,7 @@ internal import simd
     public var raggedness: CGFloat = 0
     public var seed: Int32 = 0
 
-    private func record(in frame: EffectFrame, encoding: metal_display_encoding) -> Spans_parameters? {
+    private func record(in frame: EffectFrame, encoding: shading_color_encoding) -> Spans_parameters? {
         let texels = spanLength.map { length in (length / frame.context.pixelLength).rounded(.up) }
         let isStated = [lowThreshold, highThreshold, jitter, raggedness, angle.radians, texels ?? 0].allSatisfy(\.isFinite) && (spanLength ?? 1) > 0
         let weights = Gamut.sRGB.luminanceWeights

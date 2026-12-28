@@ -22,9 +22,9 @@
 inline auto film_from(const float3 color, const Film_parameters, const Table_texels table) -> float3 { return Film_table{table}(color); }
 
 inline auto channels_applied(const float4 color, const float2, const Channels_parameters routes) -> float4 {
-    const float4 input = unpremultiply_translucent(color);
+    const float4 input = unpremultiply(color);
     const auto pick = [&](const Channel_source_code route) { return channel_routed(input, float4(0.0F), route); };
-    return premultiply_translucent(float4(pick(routes.red), pick(routes.green), pick(routes.blue), pick(routes.alpha)));
+    return associated(float4(pick(routes.red), pick(routes.green), pick(routes.blue), pick(routes.alpha)));
 }
 
 // --- [VIEWS]
@@ -34,8 +34,8 @@ struct Edge_view {
 
     template <typename Layer>
     [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
-        return layer_worked(at, view, at.center(), [&](const float4, const float2 point, const metal_display_encoding encoding) {
-            const auto read = [&](const float2 place) { return display_decoded_premultiplied(float4(at.clamped(metal::fma(place, float2(at.site.pixel), at.site.bounds.xy))), encoding); };
+        return layer_worked(at, view, at.center(), [&](const float4, const float2 point, const shading_color_encoding encoding) {
+            const auto read = [&](const float2 place) { return display_decoded(float4(at.clamped(metal::fma(place, float2(at.site.pixel), at.site.bounds.xy))), encoding); };
             return edge_matted(read, point, parameters_of<Edge_matte>(at.site.payload));
         });
     }

@@ -107,7 +107,7 @@ static inline auto history_decay(const float interval, const float half_life) ->
     const auto weighed = [&](const uint tap) {
         const float weight = share(tap);
         const float4 level = weight > 0.0F ? window[tap] : float4(0.0F);
-        const float light = rec709_luma(level.rgb);
+        const float light = luminance(level.rgb);
         return metal::float2x4(level, float4(light * light, 1.0F, weight, 0.0F)) * weight;
     };
     const auto summed = [&](const auto term, const auto... tap) { return (... + term(tap)); };
@@ -117,7 +117,7 @@ static inline auto history_decay(const float interval, const float half_life) ->
     const bool sampled = present(window[4]);
     const auto blended = [&] {
         constexpr float channels = 3.0F;
-        const float light = rec709_luma(mean.rgb);
+        const float light = luminance(mean.rgb);
         const float rounding = metal::length_squared(mean) * (float(HALF_EPSILON) * float(HALF_EPSILON));
         const float lag = 1.0F - history_decay(settings.interval, settings.response);
         const float drift = metal::fma(1.0F - lag, prior.drift, metal::sqrt(lag * (2.0F - lag)) * (light - reference_luminance));
@@ -199,7 +199,7 @@ static inline auto reproject_history(const metal::texture2d<float> mean, const m
                 held.bicubic + cubic * level,
                 cubic != 0.0F ? metal::min(held.low, level) : held.low,
                 cubic != 0.0F ? metal::max(held.high, level) : held.high,
-                held.reference + (agreed * broad) * float2(rec709_luma(level.rgb), 1.0F),
+                held.reference + (agreed * broad) * float2(luminance(level.rgb), 1.0F),
                 complete
             };
         };
@@ -231,7 +231,7 @@ static inline auto reproject_history(const metal::texture2d<float> mean, const m
             [](const metal::float2x4 held) { return held[1].w == 0.0F; });
         const auto filled = [&] {
             const float4 level = around[0] / around[1].w;
-            return Reprojected_history{History::from(level, float3(1.0F, 0.0F, around[1].z / around[1].w)), rec709_luma(level.rgb)};
+            return Reprojected_history{History::from(level, float3(1.0F, 0.0F, around[1].z / around[1].w)), luminance(level.rgb)};
         };
         return around[1].w > 0.0F ? filled() : Reprojected_history{};
     };

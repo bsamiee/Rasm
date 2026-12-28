@@ -591,7 +591,7 @@ inline auto lit(const Sheet_light lamp, const float3 color, const float2 slope, 
         const auto face = [&] { return lit(setting.lamp, metal::exp2(relief.light) * color, relief.face, setting.roughness, setting.metal); };
         const auto bed = [&] { return lit(setting.lamp, metal::mix(color, grout.rgb, grout.a), relief.bed, setting.joint_roughness, setting.joint_metal); };
         const float3 shown = relief.mortar <= 0.0F ? face() : relief.mortar >= 1.0F ? bed() : metal::mix(face(), bed(), relief.mortar);
-        return premultiply_translucent(float4(shown, source.a));
+        return associated(float4(shown, source.a));
     };
     output.write(source.a > 0.0F && piece.number != 0U ? set() : source, position);
 }

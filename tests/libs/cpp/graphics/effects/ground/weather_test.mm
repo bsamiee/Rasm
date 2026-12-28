@@ -63,7 +63,7 @@ auto asphalt_from_above(float rate, float frozen) -> effect_ground_weather_scene
         .light = {.direction = {0, 1, 0}, .sun = {1, 1, 1}, .sky = {0.3F, 0.3F, 0.3F}},
         .level = 0,
         .steps = 16,
-        .encoding = metal_display_encoding_linear_srgb
+        .encoding = {}
     };
 }
 

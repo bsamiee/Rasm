@@ -78,8 +78,8 @@ template <typename Layer>
         return metal::mix(stored.x, stored.y, record.history);
     };
     const auto softened = [&] {
-        const float own = straight_luma(center);
-        return record.spread > 0.0F && record.own < 1.0F ? metal::mix(straight_luma(at.soft(at.site.position, metal::float2x2(record.spread))), own, record.own) : own;
+        const float own = luminance(center);
+        return record.spread > 0.0F && record.own < 1.0F ? metal::mix(luminance(at.soft(at.site.position, metal::float2x2(record.spread))), own, record.own) : own;
     };
     return metal::max(record.measured != 0U ? pictured() : softened(), 0.0F);
 }

@@ -121,7 +121,7 @@ auto view(simd_float2 shift = {0, 0}) -> vector_viewport {
         .height = side,
         .tolerance = 0,
         .dither = 0,
-        .encoding = metal_display_encoding_linear_srgb
+        .encoding = {}
     };
 }
 

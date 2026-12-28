@@ -14,7 +14,7 @@ N
 /\n *\}[^\n]*$/!b row
 s/new ([A-Za-z0-9_.]*Vector(64|128))<[a-z]+>\n *\{/\1.Create(/
 s/new ([A-Za-z0-9_.]*Vector[234])\n *\{/new \1(/
-s/\n *[xyzw] = ([^,]*),/ \1,/g
+s/\n *[xyzwXYZW] = ([^,]*),/ \1,/g
 s/,\n *\}/)/
 s/(Vector128\.Create\([^,]*,[^,]*,[^,)]*)\)/\1, 0F)/
 }

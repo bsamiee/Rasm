@@ -15,7 +15,7 @@ typedef struct Light_weights {
 #ifdef __METAL_VERSION__
     auto operator()(const float3 color) const -> float { return metal::dot(color, float3(rgb)); }
 
-    auto operator()(const float4 color) const -> float { return (*this)(unpremultiply_translucent(color).rgb); }
+    auto operator()(const float4 color) const -> float { return (*this)(unpremultiply(color).rgb); }
 
     auto stops(float4 color) const -> float;
 #endif

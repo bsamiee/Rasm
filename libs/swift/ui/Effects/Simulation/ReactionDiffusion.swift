@@ -91,7 +91,7 @@ public import SwiftUI
     }
 
     private func passes(
-        of step: SimulationStep, between levels: [any MTLTexture], startingFrom picture: (any MTLTexture)?, encoded encoding: metal_display_encoding
+        of step: SimulationStep, between levels: [any MTLTexture], startingFrom picture: (any MTLTexture)?, encoded encoding: shading_color_encoding
     ) throws(RenderingError) -> [Pass] {
         switch step.index {
         case 0: return [EffectLibrary.pass("field_reaction_diffusion_seed", textures: [levels[0], picture], buffers: [.value(spots.record(at: step.time)), .value(encoding)])]

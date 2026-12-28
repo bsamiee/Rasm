@@ -25,7 +25,7 @@ auto inside(const Sample_region region, const uint2 position) -> bool {
 }
 
 auto covered_color(const float4 texel, const uint stored) -> float4 {
-    const float4 color = stored != 0U ? unpremultiply_translucent(texel) : texel;
+    const float4 color = stored != 0U ? unpremultiply(texel) : texel;
     return color.a > 0.0F && present(color) ? color : float4(0.0F);
 }
 

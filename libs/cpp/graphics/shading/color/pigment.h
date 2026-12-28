@@ -200,7 +200,7 @@ inline auto Pigment::direct() const -> Band_spectrum {
     return (absorption + scattering).mapped([](const float4 depth) { return metal::exp(-2.0F * depth); });
 }
 
-inline auto Pigment::hiding() const -> float { return safe_div(rec709_luma(over(0.0F).color()), rec709_luma(over(1.0F).color()), 1.0F); }
+inline auto Pigment::hiding() const -> float { return safe_div(luminance(over(0.0F).color()), luminance(over(1.0F).color()), 1.0F); }
 
 // --- [MOISTURE]
 

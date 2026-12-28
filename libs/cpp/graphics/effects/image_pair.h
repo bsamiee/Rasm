@@ -82,7 +82,7 @@ struct Picture {
 
     auto sampled(const float2 at, const metal::gradient2d footprint) const -> float4 {
         constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear, metal::mip_filter::linear, metal::max_anisotropy(8));
-        const bool software = manual || transferred(stored.encoding) || stored.alpha == metal_pixel_alpha_straight;
+        const bool software = manual || stored.encoding.transfer != shading_color_transfer_linear || stored.alpha == metal_pixel_alpha_straight;
         return software && image.get_num_mip_levels() == 1U ? filtered(at) : decoded(image.sample(linear, at, footprint), stored);
     }
 
@@ -243,7 +243,7 @@ struct Exposures {
         constexpr uint slabs = Transition::slabs > 0U ? uint(Transition::slabs) : 1U;
         const uint group = (index / channels) / slabs;
         const float measure = 1.0F / float(metal::min(slabs, taps - group * slabs));
-        const float4 weight = measure * seen * (1.0F + frame.highlights * metal::max(rec709_luma(color.rgb), 0.0F));
+        const float4 weight = measure * seen * (1.0F + frame.highlights * metal::max(luminance(color.rgb), 0.0F));
         return metal::float2x4(color * weight, weight);
     }
 

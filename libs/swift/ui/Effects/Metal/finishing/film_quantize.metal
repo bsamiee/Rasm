@@ -72,7 +72,7 @@ struct Glitched {
     template <typename Layer>
     [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
         const Site site = at;
-        const bool coded = transferred(site.encoding);
+        const bool coded = site.encoding.transfer != shading_color_transfer_linear;
         const float2 extent = site.extent() / site.pixel;
         const device shader_coverage* const follows = site.items<shader_coverage>();
         const shader_scatter blocks{.density = follows[0], .size = follows[1], .gain = follows[2], .attractor = follows[3], .elements = record.blocks};
@@ -80,10 +80,10 @@ struct Glitched {
         const auto tap = [&](const float2 point) {
             const float3 place = wrapped_point(record.wrap, record.wrap, point, extent, 0.5F * extent);
             const float4 color = float4(at.clamped(site.bounds.xy + site.pixel * place.xy)) * place.z;
-            return coded ? color : display_encoded_premultiplied(color, metal_display_encoding_srgb);
+            return coded ? color : display_encoded(color, shading_color_encoding{shading_color_primaries_rec709, shading_color_transfer_srgb});
         };
         const float4 shown = record(site.centered() / site.pixel, extent, read, tap);
-        return coded ? shown : display_decoded_premultiplied(shown, metal_display_encoding_srgb);
+        return coded ? shown : display_decoded(shown, shading_color_encoding{shading_color_primaries_rec709, shading_color_transfer_srgb});
     }
 };
 
@@ -109,7 +109,7 @@ struct Dither {
     auto operator()(const Site at) const -> float4 {
         return map_straight(at.color, [&](const float3 rgb) {
             const uint2 pixel = as_type<uint2>(int2(metal::floor(at.texel())));
-            const auto light = [encoding = at.encoding](const float3 code) { return transferred(encoding) ? srgb_decoded(code) : code; };
+            const auto light = [encoding = at.encoding](const float3 code) { return transfer_decoded(code, encoding); };
             return quantized(rgb, metal::max(1.0F, record.levels - 1.0F), record.spread * (threshold(pixel, at.image) - 0.5F), light);
         });
     }
@@ -150,9 +150,9 @@ struct Glyph_mosaic {
             constexpr metal::sampler glyphs(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
             const float count = float(site.image.get_width() / site.image.get_height());
             const Mosaic_cell cell = mosaic_cell(site, record.pitch);
-            const auto luma = [&](const float2 delta) { return straight_luma(cell.sample(at, delta)); };
+            const auto luma = [&](const float2 delta) { return luminance(cell.sample(at, delta)); };
             const float4 mean = cell.mean(at);
-            const float rank = metal::min(metal::floor(count * metal::saturate(straight_luma(mean))), count - 1.0F);
+            const float rank = metal::min(metal::floor(count * metal::saturate(luminance(mean))), count - 1.0F);
             const auto alignment = [&] {
                 const float2 gradient = central_difference(luma, float2(0.0F), 1.0F);
                 const float2 tangent = float2(gradient.y, -gradient.x) * metal::select(-1.0F, 1.0F, gradient.y >= 0.0F);

@@ -32,7 +32,7 @@ typedef struct shader_ocean_surface {
     float asymmetry PARAMETER("1", -0.95F, 0.95F, "Lean of light scattered in the water. Higher ones light crests between the eye and the sun") USUAL(0.3F, 0.8F);
     float foam_scale PARAMETER("m", 0.001F, 100.0F, "Width of the holes that open in old foam") USUAL(0.05F, 1.0F);
     float foam_relief PARAMETER("m", 0.0F, 10.0F, "Thickness of fresh foam") USUAL(0.0F, 0.1F);
-    metal_display_encoding encoding;
+    shading_color_encoding encoding;
 } shader_ocean_surface;
 
 static_assert(sizeof(shader_ocean_surface) == 320U && alignof(shader_ocean_surface) == 16U);

@@ -172,7 +172,7 @@ auto equalized(const metal::texture2d<float, metal::access::sample> curves, cons
     const float3 light = veiled ? air_toward(air, 2.0F * shading::sample_position(position) / float2(texture_extent(picture)), tone.haze) : float3(1.0F);
     const auto placed = [&](const float4 color, const int2 offset) {
         const auto passed = [&] {
-            const float share = metal::is_null_texture(veil) ? toning::least_transmission(unpremultiply_translucent(color).rgb, light) : 1.0F - metal::saturate(clamped(veil, origin, offset).r);
+            const float share = metal::is_null_texture(veil) ? toning::least_transmission(unpremultiply(color).rgb, light) : 1.0F - metal::saturate(clamped(veil, origin, offset).r);
             return metal::powr(share, tone.haze.veil_power);
         };
         return float3(toning::level_of(color, tone), metal::saturate(color.a), veiled ? passed() : 0.0F);
@@ -254,7 +254,7 @@ auto equalized(const metal::texture2d<float, metal::access::sample> curves, cons
         const float curved = metal::is_null_texture(curves) || tone.equalization.amount == 0.0F ? 0.0F : equalized(curves, uv, base, tone.equalization);
         const auto cleared = [&] {
             const float3 light = air_toward(air, uv, tone.haze);
-            const auto given = [&] { return metal::max(1.0F - metal::saturate(veil.read(position).r), toning::least_transmission(unpremultiply_translucent(color).rgb, light)); };
+            const auto given = [&] { return metal::max(1.0F - metal::saturate(veil.read(position).r), toning::least_transmission(unpremultiply(color).rgb, light)); };
             const uint shared = metal::min(pass.veil, uint(local_tone_levels));
             return toning::dehazed(color, shared > 0U ? passed_light(levels[shared - 1U], within(shared), level, pass) : given(), light, tone.haze);
         };

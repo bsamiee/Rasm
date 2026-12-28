@@ -58,8 +58,8 @@ auto glare_workload(const Compute_harness& harness, const benchmark::State& stat
         .opacity = 0.0F,
         .occlusion = 0.0F,
         .restraint = 0U,
-        .source = metal_display_encoding_linear_srgb,
-        .destination = metal_display_encoding_linear_srgb
+        .source = shading_color_encoding{},
+        .destination = shading_color_encoding{}
     };
     const auto steps = test::metal::collected(std::views::indices(levels) | std::views::transform([&](std::size_t level) {
         return harness.upload(std::views::single(imaging_glare_level{.texel = std::exp2(static_cast<float>(level)), .widest = level + 1U == levels ? 1U : 0U}));

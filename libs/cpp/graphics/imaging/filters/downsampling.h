@@ -75,7 +75,7 @@ template <typename Map = Sample_identity>
     const metal::float2x4 sum = fold(Steps<4U>(down.taps), metal::float2x4(0.0F), [&](const uint row, const metal::float2x4 above) {
         return fold(Steps<4U>(across.taps), above, [&](const uint column, const metal::float2x4 held) {
             const float4 light = map(finer.sample(mirrored, texel * float2(across.places[column], down.places[row])));
-            const float weight = across.shares[column] * down.shares[row] / metal::fma(settings.restraint, metal::max(rec709_luma(light.rgb), 0.0F), 1.0F);
+            const float weight = across.shares[column] * down.shares[row] / metal::fma(settings.restraint, metal::max(luminance(light.rgb), 0.0F), 1.0F);
             return held + weight * metal::float2x4(light, float4(1.0F));
         });
     });

@@ -76,7 +76,7 @@ inline auto rank_in_row(const Source orders, const uint2 position, const float l
     const auto pictured = [&](const float2 at) {
         const float2 place = at / float2(screen.mark.size) + 0.5F;
         const bool inside = metal::all(place >= 0.0F && place <= 1.0F);
-        return inside ? straight_luma(sampled(picture, place * float2(texture_extent(picture)), {metal_sampling_code_linear, 1, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp}))
+        return inside ? luminance(sampled(picture, place * float2(texture_extent(picture)), {metal_sampling_code_linear, 1, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp}))
                       : 1.0F + metal::length(at);
     };
     const float order = metal::is_null_texture(picture) ? marks_order(screen, cell, [&](const float2 at) { return mark_growth(screen.mark, at); }) : marks_order(screen, cell, pictured);

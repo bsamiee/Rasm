@@ -428,7 +428,7 @@ auto prepare_raster_passes(const Compute_harness& harness, const Shared_buffers&
             .segment_capacity = 0U,
             .tolerance = 0x1p-9F,
             .dither = 0,
-            .encoding = metal_display_encoding_linear_srgb
+            .encoding = {}
         };
         run_workload(state, context, [&](const Compute_harness& harness) {
             const auto curves = diamond_curves();

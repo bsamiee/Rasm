@@ -21,7 +21,7 @@ namespace {
 auto scope_color(const thread imaging_scope& scope, const float4 stored) -> float4 {
     switch (scope.alpha) {
     case metal_pixel_alpha_premultiplied:
-        return unpremultiply_translucent(stored);
+        return unpremultiply(stored);
     case metal_pixel_alpha_straight:
         return stored;
     case metal_pixel_alpha_opaque:
@@ -211,7 +211,7 @@ INSTANTIATE("imaging_scope_integer_tallies", kernel, scope_tallies, uint);
     const uint2 size [[threads_per_threadgroup]]) {
     threadgroup metal::atomic_uint held[histogram_planes * histogram_capacity];
     const float4 stored = source.read(grid_position());
-    const float4 color = parameters.alpha == metal_pixel_alpha_premultiplied ? unpremultiply_translucent(stored) : stored;
+    const float4 color = parameters.alpha == metal_pixel_alpha_premultiplied ? unpremultiply(stored) : stored;
     const float4 levels = float4(color.rgb, metal::dot(color.rgb, float3(parameters.luminance)));
     const float4 positive = metal::max(levels, 0.0F);
     const float base = metal::log2(parameters.reference) + parameters.origin;

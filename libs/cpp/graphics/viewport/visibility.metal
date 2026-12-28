@@ -36,7 +36,7 @@ struct Mip_grid {
 inline auto shaded(const metal::texture2d<float, metal::access::read> source, const uint2 pixel, const float shade, const float coverage) -> float4 {
     const auto darkened = [&] {
         const float4 color = source.read(pixel);
-        return float4(color.rgb * metal::fma(-shade, metal::saturate(coverage / translucency(color.a)), 1.0F), color.a);
+        return float4(color.rgb * metal::fma(-shade, metal::saturate(coverage / association(color.a)), 1.0F), color.a);
     };
     return metal::is_null_texture(source) ? float4(shade, coverage, 0.0F, 1.0F) : darkened();
 }

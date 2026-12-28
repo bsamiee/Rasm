@@ -169,7 +169,7 @@ struct Tap {
         const auto read = [&] {
             const float4 color = picture(at, level);
             const float4 share = weight * (highlights > 0.0F ? highlight_weight(color, highlights) : float4(1.0F));
-            const float4 restrained = color / metal::fma(steadiness, metal::max(rec709_luma(color.rgb), 0.0F), 1.0F);
+            const float4 restrained = color / metal::fma(steadiness, metal::max(luminance(color.rgb), 0.0F), 1.0F);
             return metal::float2x4(restrained * share * shown, edge == imaging_blur_edge_normalize ? share * shown : share);
         };
         return shown > 0.0F ? read() : metal::float2x4(float4(0.0F), edge == imaging_blur_edge_normalize ? float4(0.0F) : weight);
@@ -177,7 +177,7 @@ struct Tap {
 
     auto mean(const metal::float2x4 sum) const -> float4 {
         const float4 held = safe_div(float4(sum[0]), float4(sum[1]));
-        return held / metal::max(metal::fma(-steadiness, metal::max(rec709_luma(held.rgb), 0.0F), 1.0F), FLT_EPSILON);
+        return held / metal::max(metal::fma(-steadiness, metal::max(luminance(held.rgb), 0.0F), 1.0F), FLT_EPSILON);
     }
 };
 

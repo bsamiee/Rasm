@@ -34,7 +34,7 @@ struct Site {
     float4 bounds;
     float2 position;
     float pixel;
-    metal_display_encoding encoding;
+    shading_color_encoding encoding;
     metal::texture2d<half> image;
     float4 color = float4(0.0F);
     const device half4* colors = nullptr;
@@ -72,10 +72,10 @@ struct Site {
 
     template <typename T>
     auto linear(const metal::vec<T, 4> stored) const -> float4 {
-        return display_decoded_premultiplied(float4(stored), encoding);
+        return display_decoded(float4(stored), encoding);
     }
 
-    auto shown(const float4 light) const -> float4 { return display_encoded_premultiplied(light, encoding); }
+    auto shown(const float4 light) const -> float4 { return display_encoded(light, encoding); }
 
     auto shown(const Lit_layer drawn) const -> float4;
 
@@ -149,19 +149,17 @@ struct Altered {
 
 // --- [LIGHT]
 
-static inline auto lit(const metal_display_encoding encoding, const float4 matter, const float3 light) -> float4 {
-    return display_encoded_premultiplied(float4(matter.rgb + attenuated(light, float3(matter.a)), matter.a), encoding);
+static inline auto lit(const shading_color_encoding encoding, const float4 matter, const float3 light) -> float4 {
+    return display_encoded(float4(matter.rgb + attenuated(light, float3(matter.a)), matter.a), encoding);
 }
 
-static inline auto lit_matter(const metal_display_encoding encoding, const float4 matter, const float3 light) -> float4 {
+static inline auto lit_matter(const shading_color_encoding encoding, const float4 matter, const float3 light) -> float4 {
     return lit(encoding, matter, light) + float4(attenuated(display_encoded(light, encoding), float3(1.0F - matter.a)), 0.0F);
 }
 
-static inline auto lit_surface(const metal_display_encoding encoding, const float4 base, const float3 light) -> float4 { return lit(encoding, display_decoded_premultiplied(base, encoding), light); }
+static inline auto lit_surface(const shading_color_encoding encoding, const float4 base, const float3 light) -> float4 { return lit(encoding, display_decoded(base, encoding), light); }
 
-static inline auto lit_space(const metal_display_encoding encoding, const float4 base, const float3 light) -> float4 {
-    return lit_matter(encoding, display_decoded_premultiplied(base, encoding), light);
-}
+static inline auto lit_space(const shading_color_encoding encoding, const float4 base, const float3 light) -> float4 { return lit_matter(encoding, display_decoded(base, encoding), light); }
 
 inline auto Site::shown(const Lit_layer drawn) const -> float4 { return lit_matter(encoding, drawn.matter, drawn.light); }
 
@@ -170,8 +168,8 @@ static inline auto map_straight(const float4 color, const Map map) -> float4 {
     return color.a < 1e-4F ? color : premultiply(float4(map(color.rgb / color.a), color.a));
 }
 
-static inline auto convert_display_encoding(const float4 color, const metal_display_encoding source, const metal_display_encoding destination) -> float4 {
-    return source == destination ? color : display_encoded_premultiplied(display_decoded_premultiplied(color, source), destination);
+static inline auto convert_display_encoding(const float4 color, const shading_color_encoding source, const shading_color_encoding destination) -> float4 {
+    return source == destination ? color : display_encoded(display_decoded(color, source), destination);
 }
 
 // --- [SOFTENING]
@@ -206,7 +204,7 @@ template <typename Layer>
             return held + metal::exp(-0.5F * step * step) * metal::float2x4(at.layer.soft(at.site.within(place + step * axis), narrow / at.site.pixel), float4(1.0F));
         });
         const float4 color = sum[0] / sum[1];
-        return float4(gamut_decoded(color.rgb, at.site.encoding), color.a);
+        return float4(gamut_converted(color.rgb, at.site.encoding, {}), color.a);
     };
     return at.layer.softened() ? measured() : gathered(at, place, spread);
 }
@@ -295,7 +293,7 @@ template <typename Color>
         case shader_coverage_kind_clusters:
             return clustered();
         case shader_coverage_kind_light:
-            return light_coverage(field, display_decoded_premultiplied(float4(color()), at.encoding));
+            return light_coverage(field, display_decoded(float4(color()), at.encoding));
         case shader_coverage_kind_stretched:
         case shader_coverage_kind_contained:
         case shader_coverage_kind_covering:
@@ -365,16 +363,16 @@ static inline auto dissolved_share(const Site site, const Blending_parameters bl
     return blending.mode == blending_mode_code_dissolve ? float(threshold() < share) : share;
 }
 
-static inline auto effect_mixed(const metal_display_encoding encoding, const Blending_parameters blending, const float4 under, const float4 over, const float share) -> float4 {
+static inline auto effect_mixed(const shading_color_encoding encoding, const Blending_parameters blending, const float4 under, const float4 over, const float share) -> float4 {
     const bool replacing = replaces(blending.mode);
-    const bool displayed = !replacing && blending.space == blending_space_code_display && blending.white == 1.0F && transferred(encoding);
+    const bool displayed = !replacing && blending.space == blending_space_code_display && blending.white == 1.0F && encoding.transfer != shading_color_transfer_linear;
     const bool stored = displayed || blending.space == blending_space_code_signal;
-    const auto entered = [&](const float4 color) { return stored ? color : display_decoded_premultiplied(color, encoding); };
+    const auto entered = [&](const float4 color) { return stored ? color : display_decoded(color, encoding); };
     const float4 backdrop = entered(under);
     const float4 source = entered(over);
     const auto joined = [&] { return float4(blended_emission(stored ? signal_blending(blending.mode, blending.white) : blending, backdrop, packed_layer(source)), source.a); };
     const float4 color = crossfaded(backdrop, replacing ? source : joined(), share);
-    return stored ? color : display_encoded_premultiplied(color, encoding);
+    return stored ? color : display_encoded(color, encoding);
 }
 
 static inline auto stored(const Site, const float4 color) -> float4 { return color; }

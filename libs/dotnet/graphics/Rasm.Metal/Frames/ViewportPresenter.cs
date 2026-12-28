@@ -83,13 +83,18 @@ public sealed class ViewportPresenter(IMTLDevice device) : IDisposable {
         bool hardware = format is MTLPixelFormat.BGRA8Unorm_sRGB or MTLPixelFormat.RGBA8Unorm_sRGB or MTLPixelFormat.RG8Unorm_sRGB
             or MTLPixelFormat.R8Unorm_sRGB or MTLPixelFormat.BGR10_XR_sRGB or MTLPixelFormat.BGRA10_XR_sRGB;
         bool linear = color.Transfer is Transfer.Linear || hardware;
-        Option<metal_display_encoding> signal = (color.Gamut, color.Transfer) switch {
+        Option<shading_color_primaries> stated = (color.Gamut, color.Transfer) switch {
             (_, var transfer) when transfer is not Transfer.Linear && transfer != Transfer.Gamma.Srgb => None,
-            (var gamut, _) when gamut == Gamut.StandardRgb => Some(linear ? metal_display_encoding.linear_srgb : metal_display_encoding.srgb),
-            (var gamut, _) when gamut == Gamut.DisplayP3 => Some(linear ? metal_display_encoding.linear_display_p3 : metal_display_encoding.display_p3),
+            (var gamut, _) when gamut == Gamut.StandardRgb => Some(shading_color_primaries.rec709),
+            (var gamut, _) when gamut == Gamut.DisplayP3 => Some(shading_color_primaries.display_p3),
+            (var gamut, _) when gamut == Gamut.Rec2020 => Some(shading_color_primaries.rec2020),
             _ => None,
         };
-        return metadata.Content is PixelContent.Colors ? signal.Map(encoding => new metal_pixel_encoding { encoding = encoding, alpha = metadata.Content.Code() }) : None;
+        return metadata.Content is PixelContent.Colors
+            ? stated.Map(primaries => new metal_pixel_encoding {
+                encoding = new shading_color_encoding { primaries = primaries, transfer = linear ? shading_color_transfer.linear : shading_color_transfer.srgb },
+                alpha = metadata.Content.Code(),
+            }) : None;
     }
 
     internal static Fin<Option<Present_color>> Converted(Option<(ColorMetadata Source, ColorMetadata Destination)> color, MTLPixelFormat source, MTLPixelFormat destination)
@@ -97,7 +102,7 @@ public sealed class ViewportPresenter(IMTLDevice device) : IDisposable {
             Some: mapping => (from input in Encoding(mapping.Source, source)
                               from output in Encoding(mapping.Destination, destination)
                               let compress = mapping.Source.EdrHeadroom > mapping.Destination.EdrHeadroom
-                              select !compress && input.encoding == output.encoding && input.encoding is metal_display_encoding.linear_srgb or metal_display_encoding.linear_display_p3
+                              select !compress && input.encoding.Equals(output.encoding) && input.encoding.transfer is shading_color_transfer.linear
                                   && input.alpha is metal_pixel_alpha.premultiplied && output.alpha is metal_pixel_alpha.premultiplied
                                   ? Option<Present_color>.None
                                   : Some(new Present_color {

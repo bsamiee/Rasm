@@ -93,7 +93,7 @@ extension BlurEffect {
         return PreparedSource(revision: revision, texture: pyramid.texture, colorSpace: colorSpace.linear)
     }
 
-    internal static func sourcePasses(source: any MTLTexture, origin: SIMD2<UInt32>, encoding: metal_display_encoding, into pyramid: MipPyramid) throws(RenderingError) -> [Pass] {
+    internal static func sourcePasses(source: any MTLTexture, origin: SIMD2<UInt32>, encoding: shading_color_encoding, into pyramid: MipPyramid) throws(RenderingError) -> [Pass] {
         try pyramid.passes { base in EffectLibrary.pass("blur_import_source", textures: [base, source], buffers: [.value(shader_blur_import(origin: origin, encoding: encoding))]) }
     }
 
