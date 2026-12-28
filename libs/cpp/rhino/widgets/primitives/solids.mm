@@ -30,7 +30,7 @@
 #include "rhino/enumerations.hpp"
 #include "rhino/identities.h"
 #include "rhino/pixels.hpp"
-#include "rhino/widgets/drawing/passes.hpp"
+#include "rhino/viewport/passes.hpp"
 #include "rhino/widgets/drawing/views.hpp"
 #include "rhino/widgets/lists.h"
 #include "rhino/widgets/lists/lists.hpp"
@@ -209,7 +209,7 @@ auto draw_geometry(Scene& state,
     const rhino_geometry_primitive& row,
     std::uint32_t primitive,
     const Resolved_style& style,
-    Occlusion occlusion,
+    viewport::Depth_test::Shown shown,
     const View& view,
     CRhinoDisplayPipeline& pipeline,
     std::optional<const List&> live) -> void {
@@ -331,13 +331,13 @@ auto draw_geometry(Scene& state,
         const boost::scope::scope_exit restored{[&pipeline, bias] noexcept { pipeline.SetZBiasMode(bias); }};
         std::ranges::for_each(outline, [&](const ON_Color& color) {
             const Ink pen{.color = color, .spread = 0.0F, .halo = halo_of(style)};
-            std::ranges::for_each(built.strokes, [&](Stroke& edge) { draw_outline(state, edge, {.span = edge.curve->Domain()}, pen, style, occlusion, view, pipeline); });
+            std::ranges::for_each(built.strokes, [&](Stroke& edge) { draw_outline(state, edge, {.span = edge.curve->Domain()}, pen, style, shown, view, pipeline); });
         });
     };
     const auto silhouette = [&] { std::ranges::for_each(solid, [&](Solid& held) { std::ranges::for_each(outline, [&](const ON_Color& color) { draw_silhouette(held, color); }); }); };
     const bool standard = row.display == rhino_geometry_display_default;
     const bool cached = standard && (!built.strokes.empty() || built.fill);
-    cached ? draw_cache(state, reader, primitive, style, occlusion, view, pipeline) : standard || faces ? draw_model() : row.display == rhino_geometry_display_silhouette ? silhouette() : draw_edges();
+    cached ? draw_cache(state, reader, primitive, style, shown, view, pipeline) : standard || faces ? draw_model() : row.display == rhino_geometry_display_silhouette ? silhouette() : draw_edges();
 }
 
 }

@@ -98,16 +98,13 @@ public sealed record CircularArc(Complex Center, Complex Start, double Sweep) {
             ? Sweep * Sweep * Sweep / 6d * (1d - Sweep * Sweep / 20d)
             : Sweep - double.Sin(Sweep));
 
-    public (Complex Min, Complex Max) Bounds {
+    public Bounds Bounds {
         get {
             double reach = double.Abs(Sweep);
             int sense = double.Sign(Sweep);
             Complex radial = Start - Center;
-            Seq<Complex> points = Seq(Start, End) + s_cardinals.Filter(direction => Euclid.Modulus((direction / radial).Phase * sense, double.Tau) <= reach)
-                .Map(direction => Center + direction * Radius);
-            return points.Tail.Fold((Min: points[0], Max: points[0]), static (box, point) => (
-                new(double.Min(box.Min.Real, point.Real), double.Min(box.Min.Imaginary, point.Imaginary)),
-                new(double.Max(box.Max.Real, point.Real), double.Max(box.Max.Imaginary, point.Imaginary))));
+            return Bounds.FiniteExtent((Seq(Start, End) + s_cardinals.Filter(direction => Euclid.Modulus((direction / radial).Phase * sense, double.Tau) <= reach)
+                .Map(direction => Center + direction * Radius)).Map(static at => at.Raised).Strict());
         }
     }
 

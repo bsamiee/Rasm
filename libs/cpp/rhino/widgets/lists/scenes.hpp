@@ -35,7 +35,7 @@ namespace rhino::widgets {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Selection;
-struct Shaders;
+class Shaders;
 
 class Host : public values::Protected_region::Retire_node {
 public:

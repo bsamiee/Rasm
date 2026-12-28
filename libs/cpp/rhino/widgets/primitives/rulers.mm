@@ -21,6 +21,7 @@
 #include "graphics/shading/parameter.h"
 #include "primitives.hpp"
 #include "rhino/enumerations.hpp"
+#include "rhino/viewport/passes.hpp"
 #include "rhino/widgets/drawing/passes.hpp"
 #include "rhino/widgets/drawing/views.hpp"
 #include "rhino/widgets/lists.h"
@@ -575,7 +576,7 @@ auto marks_of(const Reader& reader [[clang::lifetimebound]], std::uint32_t primi
     const View placed = view_in(view, pipeline.ModelTransform());
     const ON_Xform inverse = pipeline.ModelTransform().Inverse();
     const auto stages = passes_of(pipeline.DepthMode() == DM_ALWAYS_IN_FRONT, style_of(reader, reader.row().style));
-    const auto planes = std::ranges::contains(stages, Occlusion::front) ? ON_SimpleArray<ON_PlaneEquation>{} : clip_planes(pipeline, inverse);
+    const auto planes = std::ranges::contains(stages, viewport::Depth_test::Shown::always) ? ON_SimpleArray<ON_PlaneEquation>{} : clip_planes(pipeline, inverse);
     Primitive_cache& built = reader.cache(primitive);
     const Marks_key key{
         .ruler = built.key,

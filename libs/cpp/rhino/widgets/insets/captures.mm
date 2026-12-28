@@ -27,6 +27,7 @@
 #include "data/outcomes/overloaded.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "digests.hpp"
+#include "inset_uniforms.hpp"
 #include "lenses.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/enumerations.hpp"
@@ -39,7 +40,6 @@
 #include "rhino/viewport/captures.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/viewport/views.hpp"
-#include "rhino/widgets/drawing/effects.hpp"
 #include "rhino/widgets/drawing/views.hpp"
 #include "rhino/widgets/lists.h"
 #include "rhino/widgets/lists/evaluations.hpp"
@@ -458,7 +458,7 @@ auto Capture::outline(const Reader& reader, const ON_Curve& curve, double diamet
                                                                  : std::vector<std::uint32_t>{};
         defined = reader.list().defined;
         extent = exact ? std::numeric_limits<double>::infinity() : resolution;
-        contour = vertices.empty() || vertices.size() > 3UZ * inset_most_arcs
+        contour = vertices.empty() || vertices.size() > 3UZ * rhino_widget_inset_most_arcs
                       ? nil
                       : [device newBufferWithBytes:vertices.data() length:std::span{vertices}.size_bytes() options:MTLResourceStorageModeShared];
         return contour;
@@ -604,7 +604,7 @@ auto capture_of(const Reader& reader, const rhino_inset& inset, const Candidate&
         return ready ? compose().transform([&](Inset_image image) {
             image.outline = outline;
             image.overlay = modeled && bitmap != nil ? bitmap : image.texture;
-            image.annotations = modeled && bitmap != nil ? (flipped ? inset_annotations_bottom_up : inset_annotations_top_down) : inset_annotations_none;
+            image.annotations = modeled && bitmap != nil ? (flipped ? rhino_widget_inset_annotations_bottom_up : rhino_widget_inset_annotations_top_down) : rhino_widget_inset_annotations_none;
             return image;
         })
                      : std::nullopt;

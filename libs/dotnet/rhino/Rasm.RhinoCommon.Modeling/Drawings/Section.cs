@@ -64,7 +64,7 @@ public sealed record SectionShapes : Shapes {
             ? _drawing.Run(conditions, subjects).Bind(made => IO.lift(Dispose).Map(_ => made))
             : _drawing.Hosted(subjects, IO.env.Bind(parent => (
                 from valid in IO.lift(() => DrawingSubject.Valid(subjects))
-                let held = DrawingSubject.Matched(_subjects, subjects)
+                let held = Matched(_subjects, subjects)
                 let stations = Cuts.Map(static cut => cut.Station).Strict()
                 from fresh in held.Map(static (old, index) => (Old: old, Index: index)).Filter(static row => row.Old.IsNone).MapM(row =>
                     _drawing.Profiled(conditions.Tolerances, stations, subjects[row.Index], row.Index).Map(made => (row.Index, Made: made))).Scoped(Some(parent))

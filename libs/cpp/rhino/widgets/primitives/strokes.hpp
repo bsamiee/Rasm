@@ -1,7 +1,6 @@
-#pragma once
-
 #include <array>
 #include <concepts>
+#include <expected>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -11,8 +10,10 @@
 
 #include "fills.hpp"
 #include "layers.hpp"
-#include "rhino/widgets/drawing/passes.hpp"
+#include "rhino/errors.hpp"
+#include "rhino/viewport/passes.hpp"
 #include "rhino/widgets/lists.h"
+#include "rhino/widgets/styles/styles.hpp"
 
 namespace rhino::widgets {
 
@@ -73,7 +74,8 @@ auto polyline_of(const ON_Curve& curve, ON_Interval span) -> std::optional<ON_Po
 
 // --- [PRIMITIVES]
 
-auto draw_stroke(Scene& state, const Trace& trace, const Resolved_style& style, Occlusion occlusion, const View& view, CRhinoDisplayPipeline& pipeline) -> bool;
+auto draw_stroke(Scene& state, const Trace& trace, const Resolved_style& style, viewport::Depth_test::Shown shown, const View& view, CRhinoDisplayPipeline& pipeline)
+    -> std::expected<void, values::Rhino_error>;
 
 // --- [BUILDS]
 
@@ -107,6 +109,7 @@ auto shaft_of(Stroke& stroke, const std::array<std::optional<Head>, 2>& heads) -
 
 // --- [STROKES]
 
-auto draw_outline(Scene& state, Stroke& stroke, const Shaft_span& shaft, const Ink& ink, const Resolved_style& style, Occlusion occlusion, const View& view, CRhinoDisplayPipeline& pipeline) -> void;
+auto draw_outline(
+    Scene& state, Stroke& stroke, const Shaft_span& shaft, const Ink& ink, const Resolved_style& style, viewport::Depth_test::Shown shown, const View& view, CRhinoDisplayPipeline& pipeline) -> void;
 
 }

@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -19,8 +20,9 @@
 #include "panels.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/enumerations.hpp"
+#include "rhino/errors.hpp"
 #include "rhino/identities.h"
-#include "rhino/widgets/drawing/passes.hpp"
+#include "rhino/viewport/passes.hpp"
 #include "rhino/widgets/drawing/views.hpp"
 #include "rhino/widgets/insets/insets.hpp"
 #include "rhino/widgets/lists.h"
@@ -44,11 +46,12 @@ namespace rhino::widgets {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto draw_cache(Scene& state, const Reader& reader, std::uint32_t primitive, const Resolved_style& style, Occlusion occlusion, const View& view, CRhinoDisplayPipeline& pipeline) -> void {
+auto draw_cache(Scene& state, const Reader& reader, std::uint32_t primitive, const Resolved_style& style, viewport::Depth_test::Shown shown, const View& view, CRhinoDisplayPipeline& pipeline)
+    -> void {
     Primitive_cache& built = reader.cache(primitive);
     const Primitive& row = reader.rows().primitives[primitive];
     const auto engine = borrowed(pipeline.Engine());
-    const bool comparative = occlusion == Occlusion::hidden && magic_enum::enum_flags_test(style.row.get().flags, rhino_style_flags_xray);
+    const bool comparative = shown == viewport::Depth_test::Shown::behind && magic_enum::enum_flags_test(style.row.get().flags, rhino_style_flags_xray);
     const auto halo = halo_of(style);
     const auto ramp = ramp_of(built, style);
     const auto gradient = built.fill ? std::nullopt : ramp;
@@ -114,7 +117,7 @@ auto draw_cache(Scene& state, const Reader& reader, std::uint32_t primitive, con
         const auto draw_stroke_layer = [&](Stroke& stroke) {
             std::ranges::for_each(stroke.inked ? layer.accent : layer.stroke, [&](const ON_Color& color) {
                 const Ink ink{.color = color, .spread = layer.spread, .halo = layered ? std::nullopt : halo, .gradient = shaded};
-                std::ranges::for_each(shaft_of(stroke, heads_for(stroke)), [&](const Shaft_span& shaft) { draw_outline(state, stroke, shaft, ink, style, occlusion, view, pipeline); });
+                std::ranges::for_each(shaft_of(stroke, heads_for(stroke)), [&](const Shaft_span& shaft) { draw_outline(state, stroke, shaft, ink, style, shown, view, pipeline); });
             });
         };
         const auto draw_paths = [&] {
@@ -154,15 +157,15 @@ auto draw(Scene& state,
     std::uint32_t primitive,
     std::uint32_t copy,
     const Resolved_style& style,
-    Occlusion occlusion,
+    viewport::Depth_test::Shown shown,
     const View& view,
     CRhinoDisplayPipeline& pipeline,
-    std::optional<const List&> live) -> bool {
+    std::optional<const List&> live) -> std::expected<void, values::Rhino_error> {
     Primitive_cache& built = reader.cache(primitive);
     return reader.rows().primitives[primitive].shape.visit(Overloaded{
         [&](const rhino_geometry_primitive& geometry) {
-            draw_geometry(state, reader, geometry, primitive, style, occlusion, view, pipeline, live);
-            return true;
+            draw_geometry(state, reader, geometry, primitive, style, shown, view, pipeline, live);
+            return values::all();
         },
         [&](const rhino_label&) {
             const auto siblings = reader.rows().facts[reader.part()].primitives_on(copy);
@@ -179,36 +182,39 @@ auto draw(Scene& state,
                 });
                 backed ? write(pipeline, run, candidate.anchor, style) : label(pipeline, run, candidate.anchor, style, reader.list().interaction.focused == reader.part(), reader.rows());
             });
-            return true;
+            return values::all();
         },
-        [&](const rhino_field& field) { return draw_effect(state, reader, field, style, occlusion, view, pipeline); },
-        [&](const rhino_burst& burst) { return draw_effect(state, reader, burst, built.anchor, style, view, pipeline); },
+        [&](const rhino_field& field) { return draw_effect(state, reader, field, style, shown, view, pipeline); },
+        [&](const rhino_burst& burst) { return draw_effect(state, reader, burst, built.anchor, style, pipeline); },
         [&](const rhino_inset& inset) {
             return std::ranges::fold_left(accepted(reader, primitive, Claim::inset) | std::views::filter([copy](const Candidate& held) { return held.run == copy; }),
-                true,
-                [&](bool drawn, const Candidate& held) { return draw_effect(state, reader, inset, held, style, view, pipeline) && drawn; });
+                values::all(),
+                [&](std::expected<void, values::Rhino_error> prior, const Candidate& held) {
+                    const auto drawn = draw_effect(state, reader, inset, held, style, view, pipeline);
+                    return prior ? drawn : prior;
+                });
         },
         [&](const rhino_image& image) {
             blit(reader.rows(), image, pipeline, rectangle_of(built.image_box(view.device * pipeline.ModelTransform(), style.dpi)), style);
-            return true;
+            return values::all();
         },
         [&](const rhino_uuid& item) {
             std::ranges::for_each(object_of(document_of(view), item), [&](const CRhinoObject& object) {
                 const ON_Xform placed = pipeline.ModelTransform();
                 pipeline.DrawObject(&object, &placed, painted(style.stroke, style.opacity).value_or(ON_Color::UnsetColor));
             });
-            return true;
+            return values::all();
         },
-        [](const Aperture_marker&) static { return false; },
-        [](const rhino_place&) static -> bool { __builtin_verbose_trap("drawing", "points draw in batches"); },
+        [](const Aperture_marker&) static { return values::all(); },
+        [](const rhino_place&) static -> std::expected<void, values::Rhino_error> { __builtin_verbose_trap("drawing", "points draw in batches"); },
         [&](const rhino_path& path) {
             const auto panel = panel_box_of(path, built, style, view.device * pipeline.ModelTransform());
-            panel ? draw_panel(pipeline, rectangle_of(*panel), style, reader.rows()) : draw_cache(state, reader, primitive, style, occlusion, view, pipeline);
-            return true;
+            panel ? draw_panel(pipeline, rectangle_of(*panel), style, reader.rows()) : draw_cache(state, reader, primitive, style, shown, view, pipeline);
+            return values::all();
         },
         [&](const values::One_of<rhino_sector, rhino_ruler, rhino_shape> auto&) {
-            draw_cache(state, reader, primitive, style, occlusion, view, pipeline);
-            return true;
+            draw_cache(state, reader, primitive, style, shown, view, pipeline);
+            return values::all();
         }
     });
 }

@@ -32,8 +32,6 @@ namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr auto inline_bytes = 4096UZ;
-
 constexpr auto archive = std::to_array<std::uint8_t>({
 #embed "rasm-rhino-objects.metallib"
 });

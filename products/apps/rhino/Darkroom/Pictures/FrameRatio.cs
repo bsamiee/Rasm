@@ -69,10 +69,4 @@ internal closed record FrameRatio {
 
     public Option<UnitRect> Area(Size view)
         => Aspect.Filter(_ => view is { Width: > 0, Height: > 0 }).Map(proportion => UnitRect.Fitted(proportion, new Vector2(view.Width, view.Height)));
-
-    public UnitRect Resized(UnitRect prior, UnitRect moved, Size view)
-        => prior.Low == moved.Low ? Resized(prior, prior.Low, moved.High, view) : Resized(prior, prior.High, moved.Low, view);
-
-    public UnitRect Resized(UnitRect prior, UnitPoint fixedCorner, UnitPoint pointer, Size view)
-        => prior.Resized(fixedCorner, pointer, new Vector2(view.Width, view.Height), Aspect);
 }

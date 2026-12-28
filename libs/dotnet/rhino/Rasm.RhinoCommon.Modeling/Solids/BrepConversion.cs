@@ -5,7 +5,7 @@ namespace Rasm.RhinoCommon.Modeling.Solids;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record BrepConversion : IOperation<GeometryBase, Shapes<Brep>> {
+public sealed record BrepConversion : ISingleOperation<GeometryBase, Brep> {
     public bool SplitKinkyFaces { get; init; }
 
     public bool TrimMeshTriangles { get; init; } = true;
@@ -14,7 +14,7 @@ public sealed record BrepConversion : IOperation<GeometryBase, Shapes<Brep>> {
 
     public Option<SubDToBrepOptions.ExtraordinaryVertexProcessOption> ExtraordinaryVertices { get; init; }
 
-    public IO<Shapes<Brep>> Run(Conditions conditions, GeometryBase subject) => Converted(subject).Map(static made => new Shapes<Brep>(made));
+    public IO<Brep> Run(Conditions conditions, GeometryBase subject) => Converted(subject);
 
     internal static IO<Brep> Scoped(GeometryBase source) => source is Brep brep ? IO.pure(brep) : Scopes.Acquired(new BrepConversion().Converted(source));
 

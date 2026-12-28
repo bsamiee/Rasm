@@ -30,6 +30,18 @@ public sealed class FaceExtrusionTests {
     }
 
     [Fact]
+    public async Task ExtrudingOneFaceOfABoxReturnsTheBodyAboveThatFaceAlone() {
+        using Brep box = new BoundingBox(0, 0, 0, 4, 3, 2).ToBrep();
+        Assert.NotNull(box);
+        using LineCurve path = new(Point3d.Origin, new Point3d(0, 0, 5));
+        BrepFace top = box.Faces.Single(static face => face.GetBoundingBox(accurate: true).Min.Z is 2d);
+        using Brep body = await RhinoHost.RunAsync(new FaceExtrusion.Along(path).Run(ModelGrid.Model, top));
+        Assert.True(body.IsSolid);
+        Assert.Equal(60d, body.GetVolume(), body.GetArea() * ModelGrid.Model.Absolute);
+        RhinoHost.PointsClose(new Point3d(2, 1.5, 4.5), body.GetBoundingBox(accurate: true).Center, ModelGrid.Model.Absolute);
+    }
+
+    [Fact]
     public async Task ALoopFromTheOppositeFaceCannotBeUsedForExtrusion() {
         using Brep box = new BoundingBox(0, 0, 0, 4, 3, 2).ToBrep();
         Assert.NotNull(box);

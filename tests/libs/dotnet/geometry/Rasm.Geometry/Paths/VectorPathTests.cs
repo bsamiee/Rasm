@@ -143,5 +143,5 @@ public sealed class VectorPathTests {
         Assert.All(Seq(curve.Domain.Start, curve.Domain.End), end => Expect.Close(new Complex(1d, 2d), new Complex(curve.At(end).X, curve.At(end).Y), 1e-12d));
     }
 
-    private static (Complex Low, Complex High) Boxed(VectorPath path) => path.Bounds.ToFin().ThrowIfFail();
+    private static (Complex Low, Complex High) Boxed(VectorPath path) => path.Bounds.Map(static box => (box.Min.Planar, box.Max.Planar)).ToFin().ThrowIfFail();
 }

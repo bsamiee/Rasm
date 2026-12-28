@@ -1,4 +1,5 @@
 using CsCheck;
+using Rasm.Geometry;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Analysis;
 using Rasm.RhinoCommon.Modeling.Placement;
@@ -61,10 +62,19 @@ public sealed class EdgeFilletTests {
     }
 
     [Fact]
+    public async Task ARadiusScaledInTheModelGrowsTowardTheGroundOnEveryEdge() {
+        using Brep box = Brick(30, 20, 100);
+        EdgeFillet worn = new() { Scale = new ScalarField.Function(static at => 3d - at.Z / 50d, None) };
+        using Brep rounded = await RhinoHost.RunAsync(worn.Single(ModelGrid.Model,
+            new EdgeRadii(box, Map<int, Law>((Upright(box, 0, 0), 2d), (Upright(box, 30, 20), 2d)))));
+        Assert.All(Seq(new Point3d(0, 0, 25), new Point3d(30, 20, 25), new Point3d(0, 0, 75), new Point3d(30, 20, 75)), corner =>
+            Assert.Equal(2d * (3d - corner.Z / 50d) * (double.Sqrt(2d) - 1d), rounded.ClosestPoint(corner).DistanceTo(corner), 0.05d));
+    }
+
+    [Fact]
     public async Task AnEdgeWithNoRadiusStaysSharp() {
         using Brep box = Brick(30, 20, 10);
         using Shapes<Brep> kept = await RhinoHost.RunAsync(new EdgeFillet().Run(ModelGrid.Model, new EdgeRadii(box, Map<int, Law>((0, 0d)))));
-        Assert.Empty(kept.Refusals);
         Brep sharp = Assert.Single(kept.Values);
         Assert.NotSame(box, sharp);
         Assert.Equal(6000d, sharp.GetVolume(), sharp.GetArea() * ModelGrid.Model.Absolute);
@@ -76,11 +86,11 @@ public sealed class EdgeFilletTests {
     public async Task AnEdgeShorterThanItsRadiusIsRefusedInPlaceWhileTheOtherIsRounded() {
         using Brep box = Brick(30, 20, 4);
         (int worn, int broken) = (Upright(box, 30, 20), Upright(box, 0, 0));
-        using Shapes<Brep> rounded = await RhinoHost.RunAsync(new EdgeFillet().Run(ModelGrid.Model,
+        using Partial<Shapes<Brep>> rounded = await RhinoHost.RunAsync(new EdgeFillet().Attempt(ModelGrid.Model,
             new EdgeRadii(box, Map<int, Law>((worn, 2d), (broken, 25d)))));
-        Brep solid = Assert.Single(rounded.Values);
+        Brep solid = Assert.Single(rounded.Made.Values);
         Assert.Equal(2400d - Removed(2d, 4d), solid.GetVolume(), solid.GetArea() * ModelGrid.Model.Absolute);
-        (int edge, Error error) = Assert.Single(rounded.Refusals);
+        (int edge, Error error) = Assert.Single(rounded.Refused);
         Assert.Equal(broken, edge);
         Finding.Located place = Assert.IsType<Finding.Located>(Assert.Single(Expect.FailedReason(Fin.Fail<Unit>(error), RhinoReason.OutOfRange).Findings));
         Assert.Equal(DefectKind.UnroundedEdges, place.Kind);
@@ -88,15 +98,15 @@ public sealed class EdgeFilletTests {
     }
 
     [Fact]
-    public async Task EachBrickIsRoundedByItsOwnRadiusAndARefusedOneKeepsItsPlace() {
+    public async Task EveryBrickComesBackAndAnArrisThatStaysSharpIsNamedByBrickAndEdge() {
         using Brep box = Brick(30, 20, 4);
         int edge = Upright(box, 0, 0);
-        using Batch<Shapes<Brep>> bricks = await RhinoHost.RunAsync(new EdgeFillet().Each(ModelGrid.Model,
+        using Batch<Partial<Shapes<Brep>>> bricks = await RhinoHost.RunAsync(new EdgeFillet().AttemptEach(ModelGrid.Model,
             Seq(1d, 25d, 3d).Map(radius => new EdgeRadii(box, Map<int, Law>((edge, radius))))));
-        Assert.Equal(1, Assert.Single(bricks.Refused).Source);
-        Assert.Equal(Seq(0, 2), bricks.Made.Map(static row => row.Source));
-        Assert.All(bricks.Made.Zip(Seq(1d, 3d)), static row => {
-            Brep solid = Assert.Single(row.First.Made.Values);
+        Assert.Empty(bricks.Refused);
+        Assert.Equal(Seq(1, edge), Assert.Single(bricks.Refusals).At);
+        Assert.All(bricks.Made.Zip(Seq(1d, 0d, 3d)), static row => {
+            Brep solid = Assert.Single(row.First.Made.Made.Values);
             Assert.Equal(2400d - Removed(row.Second, 4d), solid.GetVolume(), solid.GetArea() * ModelGrid.Model.Absolute);
         });
     }

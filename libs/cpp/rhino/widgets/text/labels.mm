@@ -29,6 +29,7 @@
 #include "rhino/enumerations.hpp"
 #include "rhino/identities.h"
 #include "rhino/viewport/captures.hpp"
+#include "rhino/viewport/passes.hpp"
 #include "rhino/widgets/drawing/passes.hpp"
 #include "rhino/widgets/drawing/views.hpp"
 #include "rhino/widgets/lists.h"
@@ -161,7 +162,7 @@ auto clipped_line(const View& view, const ON_Line& line, std::span<const ON_Plan
 auto sections_of(const Reader& reader, const CRhinoDisplayPipeline& pipeline, const ON_Xform& frame) -> ON_SimpleArray<ON_PlaneEquation> {
     const auto passes = passes_of(pipeline.DepthMode() == DM_ALWAYS_IN_FRONT, style_of(reader, reader.row().style));
     const ON_Xform inverse = (pipeline.ModelTransform() * frame).Inverse();
-    return std::ranges::contains(passes, Occlusion::front) ? ON_SimpleArray<ON_PlaneEquation>{} : clip_planes(pipeline, inverse);
+    return std::ranges::contains(passes, viewport::Depth_test::Shown::always) ? ON_SimpleArray<ON_PlaneEquation>{} : clip_planes(pipeline, inverse);
 }
 
 auto projected_box(const Reader& reader, const View& view) -> ON_BoundingBox {

@@ -21,6 +21,10 @@ public interface IOperation<in TSubject, TShapes> : IOperation<TSubject> where T
     IO<Shapes> IOperation<TSubject>.Shape(Conditions conditions, TSubject subject) => Run(conditions, subject).Map(static Shapes (made) => made);
 }
 
+public interface IPartialOperation<in TSubject, TShapes> : IOperation<TSubject, TShapes> where TShapes : Shapes {
+    public IO<Partial<TShapes>> Attempt(Conditions conditions, TSubject subject);
+}
+
 public interface ISingleOperation<in TSubject, T> : IOperation<TSubject, Shapes<T>> where T : GeometryBase {
     public new IO<T> Run(Conditions conditions, TSubject subject);
 
@@ -140,14 +144,18 @@ public static class Operations {
         public IO<TResult> With<TResult>(Conditions conditions, TSubject subject, Func<TShapes, IO<TResult>> use)
             => Scopes.Acquired(operation.Run(conditions, subject)).Bind(use).Bracket();
 
-        public IO<Batch<TShapes>> Each(Conditions conditions, Seq<TSubject> subjects)
-            => subjects.Map(static (subject, source) => (Source: source, Item: subject))
-                .Apart(conditions, subject => Scopes.Acquired(IO.pure(subject).Bind(held => operation.Run(conditions with { Progress = None }, held))))
-                .Map(static rows => new Batch<TShapes>(rows.Made, rows.Refused) {
-                    Findings = rows.Made.Bind(static row => row.Made.Findings + row.Made.Refusals.Bind(static refusal => refusal.Error.Findings)).Strict(),
-                })
-                .BracketFail();
+        public IO<Batch<TShapes>> Each(Conditions conditions, Seq<TSubject> subjects) => Batched(conditions, subjects, operation.Run);
     }
+
+    extension<TSubject, TShapes>(IPartialOperation<TSubject, TShapes> operation) where TShapes : Shapes {
+        public IO<Batch<Partial<TShapes>>> AttemptEach(Conditions conditions, Seq<TSubject> subjects) => Batched(conditions, subjects, operation.Attempt);
+    }
+
+    private static IO<Batch<TShapes>> Batched<TSubject, TShapes>(Conditions conditions, Seq<TSubject> subjects, Func<Conditions, TSubject, IO<TShapes>> run) where TShapes : Shapes
+        => subjects.Map(static (subject, source) => (Source: source, Item: subject))
+            .Apart(conditions, subject => Scopes.Acquired(IO.pure(subject).Bind(held => run(conditions with { Progress = None }, held))))
+            .Map(static rows => new Batch<TShapes>(rows.Made, rows.Refused))
+            .BracketFail();
 
     extension<T>(Seq<(int Source, T Item)> rows) {
         internal IO<(Seq<(int Source, TMade Made)> Made, Seq<(int Source, Error Error)> Refused)> Apart<TMade>(Conditions conditions, Func<T, IO<TMade>> run) {
@@ -158,23 +166,6 @@ public static class Operations {
                 from reported in conditions.Report((row.At + 1d) / rows.Count, token)
                 select next));
         }
-    }
-
-    extension<T>(Seq<T> inputs) where T : GeometryBase {
-        internal IO<TShapes> Usable<TShapes>(Conditions conditions, Func<T, IO<T>> ready, Func<Seq<(int Source, T Item)>, IO<TShapes>> make) where TShapes : Shapes<T>
-            => from sorted in inputs.Map(static (input, source) => (Source: source, Item: input)).Apart(conditions with { Progress = None }, ready)
-               from made in sorted.Made.IsEmpty && !sorted.Refused.IsEmpty
-                   ? IO.fail<TShapes>(sorted.Refused.Joined)
-                   : make(sorted.Made.Map(static row => (row.Source, Item: row.Made)).Strict())
-               let whole = made with { Refusals = sorted.Refused + made.Refusals }
-               from kept in IO.lift(whole.Values.IsEmpty && !inputs.IsEmpty && whole.Refusals.Count == inputs.Count
-                   ? Fin.Fail<TShapes>(whole.Refusals.Joined)
-                   : Fin.Succ(whole))
-               select kept;
-    }
-
-    extension(Seq<(int Source, Error Error)> refusals) {
-        internal Error Joined => Error.Many(refusals.Map(static row => row.Error.Indexed(row.Source)).Strict());
     }
 
     // --- [ERRORS]

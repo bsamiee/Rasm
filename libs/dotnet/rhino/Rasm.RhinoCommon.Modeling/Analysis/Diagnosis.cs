@@ -32,9 +32,13 @@ public sealed partial class DefectKind {
     public static readonly DefectKind SeamKink = new("kink at the closed seam");
 
     public string Message { get; }
+
+    public override string ToString() => Message;
 }
 
-public sealed record Defect<T>(DefectKind Kind, int Count, Seq<ComponentIndex> At, Seq<GeometryEdit<T>> Repair) where T : GeometryBase;
+public sealed record Defect<T>(DefectKind Kind, int Count, Seq<ComponentIndex> At, Seq<GeometryEdit<T>> Repair) where T : GeometryBase {
+    public Option<double> Gap { get; init; }
+}
 
 public sealed record Diagnosis<T>(Option<string> Log, Seq<Defect<T>> Defects) where T : GeometryBase {
     public EditSequence<T> Repair => new(Defects.Bind(static defect => defect.Repair).Strict());
@@ -87,8 +91,11 @@ public static class Diagnosis {
                 _ => IO.pure((Logs: Seq<string>(), Rows: Seq<(DefectKind Kind, int Count, Seq<ComponentIndex> At)>())),
             }
             let rows = validity.Valid ? family.Rows : (Kind: DefectKind.Invalid, Count: 1, At: Seq<ComponentIndex>()).Cons(family.Rows)
+            from gap in IO.lift(() => validity.Valid && held[0] is Brep solid ? Gap(solid) : None)
             select new Diagnosis<T>(Conversions.Present(string.Join(Environment.NewLine, validity.Log.ToSeq() + family.Logs)),
-                rows.Filter(static row => row.Count > 0).Map(row => new Defect<T>(row.Kind, row.Count, row.At, repairs(row.Kind))).Strict()));
+                rows.Filter(static row => row.Count > 0).Map(row => new Defect<T>(row.Kind, row.Count, row.At, repairs(row.Kind)) {
+                    Gap = gap.Filter(_ => row.Kind == DefectKind.NakedEdges),
+                }).Strict()));
 
     // --- [DEFECTS]
 
@@ -131,6 +138,17 @@ public static class Diagnosis {
                 ? (DefectKind.SeamKink, curve.IsContinuous(Continuity.G1_locus_continuous, curve.Domain.T1) ? 0 : 1, [])
                 : (DefectKind.OpenCurve, curve.IsClosable(tolerances.Absolute) ? 1 : 0, []),
         ];
+
+    private static Option<double> Gap(Brep brep) {
+        Seq<BrepEdge> open = toSeq(brep.Edges).Filter(static edge => edge.Valence is EdgeAdjacency.Naked).Strict();
+        return Conversions.Present(open.Count > 1, open.Map(Across).Max(0d));
+
+        double Across(BrepEdge edge) {
+            Point3d middle = edge.PointAt(edge.Domain.Mid);
+            return open.Filter(other => other.EdgeIndex != edge.EdgeIndex)
+                .Choose(other => Conversions.Present(other.ClosestPoint(middle, out double at), other.PointAt(at).DistanceTo(middle))).Min(double.PositiveInfinity);
+        }
+    }
 
     internal static Seq<Finding> Located(double tolerance, Seq<Brep> breps, params Seq<DefectKind> kinds)
         => Finding.Locations(kinds.Map(kind =>

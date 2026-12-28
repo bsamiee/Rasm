@@ -1,14 +1,15 @@
-#pragma once
-
 #include <cstdint>
+#include <expected>
 #include <memory>
 #include <optional>
 #include <span>
 #include <vector>
 
 #include "fills.hpp"
-#include "rhino/widgets/drawing/passes.hpp"
+#include "rhino/errors.hpp"
+#include "rhino/viewport/passes.hpp"
 #include "rhino/widgets/lists/rows.hpp"
+#include "rhino/widgets/styles/styles.hpp"
 #include "rhino/widgets/text/lettering.hpp"
 #include "rulers.hpp"
 #include "solids.hpp"
@@ -49,13 +50,13 @@ auto draw(Scene& state,
     std::uint32_t primitive,
     std::uint32_t copy,
     const Resolved_style& style,
-    Occlusion occlusion,
+    viewport::Depth_test::Shown shown,
     const View& view,
     CRhinoDisplayPipeline& pipeline,
-    std::optional<const List&> live) -> bool;
+    std::optional<const List&> live) -> std::expected<void, values::Rhino_error>;
 
 auto draw(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> points, const Resolved_style& style) -> void;
 
-auto draw_cache(Scene& state, const Reader& reader, std::uint32_t primitive, const Resolved_style& style, Occlusion occlusion, const View& view, CRhinoDisplayPipeline& pipeline) -> void;
+auto draw_cache(Scene& state, const Reader& reader, std::uint32_t primitive, const Resolved_style& style, viewport::Depth_test::Shown shown, const View& view, CRhinoDisplayPipeline& pipeline) -> void;
 
 }

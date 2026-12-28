@@ -28,6 +28,7 @@
 #include "rhino/enumerations.hpp"
 #include "rhino/identities.h"
 #include "rhino/viewport/captures.hpp"
+#include "rhino/viewport/passes.hpp"
 #include "rhino/viewport/picks.hpp"
 #include "rhino/widgets/drawing/passes.hpp"
 #include "rhino/widgets/drawing/views.hpp"
@@ -449,8 +450,8 @@ auto pick_point(const List& list, Evaluation& evaluation, const CRhinoViewport& 
         const Resolved_style style = resolved_style_of(reader, evaluation.at);
         const rhino_part& part = reader.row();
         const auto passes = passes_of(in_front, style.row);
-        const bool front = std::ranges::contains(passes, Occlusion::front);
-        const bool hidden = std::ranges::contains(passes, Occlusion::hidden);
+        const bool front = std::ranges::contains(passes, viewport::Depth_test::Shown::always);
+        const bool hidden = std::ranges::contains(passes, viewport::Depth_test::Shown::behind);
         const bool comparative = hidden && magic_enum::enum_flags_test(style.row.get().flags, rhino_style_flags_xray);
         const auto above = without_planes(context);
         const auto hit_on = [&](std::uint32_t copy, const ON_Xform& placed, const Pick_sample& picked) {

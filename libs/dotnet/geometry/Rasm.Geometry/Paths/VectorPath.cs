@@ -31,8 +31,6 @@ public sealed record VectorSubpath(Complex Start, Seq<VectorSegment> Segments, b
 
     public static VectorSubpath Of(ArcChain chain) => Ended(chain.Start, CurveSegments.Of(chain), chain.IsClosed);
 
-    public static VectorSubpath Of(ArcPolygon polygon) => new(polygon.Vertices[0].Place, CurveSegments.Of(polygon), Closed: true);
-
     private static VectorSubpath Ended(Complex start, Seq<VectorSegment> segments, bool closed)
         => new(start, closed ? segments.Init.Add(segments[^1] with { End = start }).Strict() : segments, closed);
 }
@@ -82,6 +80,10 @@ public sealed partial record VectorPath(params Seq<VectorSubpath> Subpaths) : Do
                 };
         }
     }
+
+    [Description("One closed subpath per ring, holes against the shell, so both fill rules of SVG leave them open")]
+    public static VectorPath Of(ArcPolygon polygon)
+        => new(polygon.Rings.Map(static ring => new VectorSubpath(ring[0].From, CurveSegments.Of(ring), Closed: true)).Strict());
 
     public static VectorPath operator +(VectorPath first, VectorPath second) => new(first.Subpaths + second.Subpaths);
 
@@ -140,16 +142,10 @@ public sealed partial record VectorPath(params Seq<VectorSubpath> Subpaths) : Do
 
     // --- [MEASURES]
 
-    [Description("Box of what the path draws, its control points left out")]
-    public Option<(Complex Low, Complex High)> Bounds {
-        get {
-            Complex[] reached = [.. Subpaths.Filter(static subpath => subpath.Closed || !subpath.Segments.IsEmpty)
-                .Bind(static subpath => subpath.Start.Cons(subpath.Spans.Bind(static span => span.Segment.Extremes(span.Start))))];
-            return reached is [] ? None : Some((
-                new Complex(reached.Min(static at => at.Real), reached.Min(static at => at.Imaginary)),
-                new Complex(reached.Max(static at => at.Real), reached.Max(static at => at.Imaginary))));
-        }
-    }
+    [Description("Box in the plane z = 0 of what the path draws, its control points left out")]
+    public Option<Bounds> Bounds
+        => Geometry.Bounds.Enclosing(Subpaths.Filter(static subpath => subpath.Closed || !subpath.Segments.IsEmpty)
+            .Bind(static subpath => subpath.Start.Cons(subpath.Spans.Bind(static span => span.Segment.Extremes(span.Start)))).Map(static at => at.Raised).Strict()).ToOption();
 
     public double Length => Subpaths.Bind(static subpath => subpath.Spans).Sum(static span => span.Segment.Length(span.Start));
 

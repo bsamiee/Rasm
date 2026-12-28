@@ -1,268 +1,91 @@
 #include "shaders.hpp"
 
+#import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
-#include <dispatch/dispatch.h>
 #include <magic_enum/magic_enum.hpp>
-#include <os/log.h>
+#include <simd/packed.h>
 #include <simd/vector_types.h>
 
 #include <algorithm>
 #include <array>
-#include <bit>
-#include <cstddef>
-#include <cstdint>
 #include <expected>
 #include <functional>
 #include <memory>
-#include <optional>
-#include <ranges>
 #include <span>
 #include <string_view>
 #include <tuple>
 #include <utility>
-#include <variant>
-#include <vector>
 
-#include "data/outcomes/overloaded.hpp"
-#include "passes.hpp"
-#include "rhino/boundary.hpp"
-#include "rhino/errors.h"
-#include "rhino/viewport/frames.h"
+#include "rhino/arguments.hpp"
+#include "rhino/errors.hpp"
 #include "rhino/viewport/passes.hpp"
-#include "rhino/widgets/drawing/effects.hpp"
-#include "rhino/widgets/hosts/interactions.hpp"
 #include "rhino/widgets/lists/scenes.hpp"
-#include "rhino/widgets/text/formats.hpp"
+#include "rhino/widgets/primitives/surface_vertices.hpp"
 #include "views.hpp"
-
-using data::outcomes::Overloaded;
 
 namespace rhino::widgets {
 
+namespace {
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-namespace {
-
-template <typename Stage>
-auto functions_of(id<MTLLibrary> library) {
-    const auto load = [library](Stage stage) {
-        const std::string_view name = magic_enum::enum_name(stage);
-        NSString* const symbol = [[NSString alloc] initWithBytes:name.data() length:name.size() encoding:NSASCIIStringEncoding];
-        return symbol != nil ? [library newFunctionWithName:symbol] : nil;
-    };
-    return std::apply([&load](auto... stages) { return std::array<id<MTLFunction>, sizeof...(stages)>{load(stages)...}; }, magic_enum::enum_values<Stage>());
-}
-
-auto depth_state_of(id<MTLDevice> device, Occlusion occlusion) -> id<MTLDepthStencilState> {
-    const auto comparison = [occlusion] {
-        switch (occlusion) {
-        case Occlusion::hidden:
-            return MTLCompareFunctionGreater;
-        case Occlusion::tested:
-            return MTLCompareFunctionLessEqual;
-        case Occlusion::front:
-            return MTLCompareFunctionAlways;
-        }
-        __builtin_verbose_trap("drawing", "occlusion outside Occlusion");
-    };
-    MTLDepthStencilDescriptor* const description = [MTLDepthStencilDescriptor new];
-    description.depthCompareFunction = comparison();
-    return [device newDepthStencilStateWithDescriptor:description];
+auto shaders_on(Scene& state, id<MTLDevice> device) -> std::expected<std::shared_ptr<Shaders>, values::Rhino_error> {
+    const bool ready = state.shaders && state.shaders->pipelines().device() == device;
+    return ready ? std::expected<std::shared_ptr<Shaders>, values::Rhino_error>{state.shaders} : Shaders::open(device).transform([&state](std::shared_ptr<Shaders> opened) {
+        state.shaders = std::move(opened);
+        return state.shaders;
+    });
 }
 
 }
 
-struct Shaders {
-    enum class Vertex : std::uint8_t { surface_vertex, stroke_vertex, burst_vertex };
+// --- [LIBRARY]
 
-    struct Pipeline {
-        __weak id<MTLFunction> fragment{};
-        MTLBlendFactor destination{};
-        id<MTLRenderPipelineState> state{};
-        Render_pass::Format format{};
-        Vertex vertex{};
-    };
+Shaders::Shaders(id<MTLDevice> device, std::array<id<MTLFunction>, magic_enum::enum_count<Entry>()> functions)
+    : functions_{functions}, pipelines_{device} {}
 
-    id<MTLDevice> device;
-    std::array<id<MTLFunction>, magic_enum::enum_count<Vertex>()> vertices;
-    std::array<id<MTLFunction>, magic_enum::enum_count<Fragment>()> fragments;
-    std::array<id<MTLDepthStencilState>, magic_enum::enum_count<Occlusion>()> depths;
-    std::vector<Pipeline> pipelines{};
-    Render_pass::Stroke_buffers stroke{};
-
-    explicit Shaders(id<MTLDevice> target, id<MTLLibrary> library)
-        : device{target},
-          vertices{functions_of<Vertex>(library)},
-          fragments{functions_of<Fragment>(library)},
-          depths{std::apply(
-              [target](auto... occlusions) { return std::array<id<MTLDepthStencilState>, sizeof...(occlusions)>{depth_state_of(target, occlusions)...}; }, magic_enum::enum_values<Occlusion>())} {}
-
-    auto compiled(Vertex vertex, id<MTLFunction> fragment, const Render_pass::Format& format, MTLBlendFactor destination) const -> Pipeline;
-
-    auto ready(const Render_pass::Format& format) -> void;
-
-    auto program(Vertex vertex, id<MTLFunction> fragment, const Render_pass::Format& format, MTLBlendFactor destination) -> id<MTLRenderPipelineState>;
-};
-
-namespace {
-
-auto vertex_of(Fragment stage) -> Shaders::Vertex {
-    switch (stage) {
-    case Fragment::stroke_fragment:
-        return Shaders::Vertex::stroke_vertex;
-    case Fragment::burst_fragment:
-        return Shaders::Vertex::burst_vertex;
-    case Fragment::inset_fragment:
-        return Shaders::Vertex::surface_vertex;
-    }
-    __builtin_verbose_trap("drawing", "fragment outside Fragment");
-}
-
-}
-
-auto Shaders::compiled(Vertex vertex, id<MTLFunction> fragment, const Render_pass::Format& format, MTLBlendFactor destination) const -> Pipeline {
-    MTLRenderPipelineDescriptor* const description = [MTLRenderPipelineDescriptor new];
-    description.vertexFunction = vertices[std::to_underlying(vertex)];
-    description.fragmentFunction = fragment;
-    description.rasterSampleCount = format.samples;
-    description.inputPrimitiveTopology = vertex == Vertex::burst_vertex ? MTLPrimitiveTopologyClassPoint : MTLPrimitiveTopologyClassTriangle;
-    description.depthAttachmentPixelFormat = format.depth;
-    description.stencilAttachmentPixelFormat = format.stencil;
-    description.colorAttachments[1].pixelFormat = format.colors[1];
-    description.colorAttachments[1].writeMask = MTLColorWriteMaskNone;
-    MTLRenderPipelineColorAttachmentDescriptor* const color = description.colorAttachments[0];
-    color.pixelFormat = format.colors[0];
-    color.blendingEnabled = YES;
-    color.sourceRGBBlendFactor = MTLBlendFactorOne;
-    color.sourceAlphaBlendFactor = MTLBlendFactorOne;
-    color.destinationRGBBlendFactor = destination;
-    color.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
-    NSError* error = nil;
-    const id<MTLRenderPipelineState> state = [device newRenderPipelineStateWithDescriptor:description error:&error];
-    const auto outcome = state != nil ? std::expected<id<MTLRenderPipelineState>, NSError*>{state} : std::unexpected{error};
-    const auto report = [&](NSError* cause) {
-        os_log_error(OS_LOG_DEFAULT, "viewport Metal pipeline %{public}@: %{public}@", fragment.name, cause);
-        return cause;
-    };
-    return {.fragment = fragment, .destination = destination, .state = outcome.transform_error(report).value_or(nil), .format = format, .vertex = vertex};
-}
-
-auto Shaders::ready(const Render_pass::Format& format) -> void {
-    static constexpr auto stages = magic_enum::enum_values<Fragment>();
-    const auto compile = [&] {
-        std::array<Pipeline, stages.size()> known{};
-        const std::span<Pipeline> rows{known};
-        const Shaders& held = *this;
-        dispatch_apply(stages.size(), DISPATCH_APPLY_AUTO, ^(std::size_t index) {
-            const id<MTLFunction> fragment = held.fragments[index];
-            const Vertex vertex = vertex_of(stages[index]);
-            rows[index] = fragment != nil && held.vertices[std::to_underlying(vertex)] != nil ? held.compiled(vertex, fragment, format, MTLBlendFactorOneMinusSourceAlpha) : Pipeline{};
+auto Shaders::open(id<MTLDevice> device) -> std::expected<std::shared_ptr<Shaders>, values::Rhino_error> {
+    return viewport::library_of(device).and_then([device](id<MTLLibrary> library) {
+        const auto load = [library](Entry entry) {
+            const std::string_view name = magic_enum::enum_name(entry);
+            return [library newFunctionWithName:[[NSString alloc] initWithBytes:name.data() length:name.size() encoding:NSASCIIStringEncoding]];
+        };
+        const auto functions = std::apply([&load](auto... entries) { return std::array<id<MTLFunction>, sizeof...(entries)>{load(entries)...}; }, magic_enum::enum_values<Entry>());
+        return values::require(std::ranges::none_of(functions, [](id<MTLFunction> function) static { return function == nil; }), values::Rhino_error::missing).transform([&] {
+            return std::shared_ptr<Shaders>{new Shaders{device, functions}};
         });
-        return known | std::views::filter([](const Pipeline& row) static { return row.fragment != nil; }) | std::ranges::to<std::vector>();
-    };
-    pipelines.append_range(std::ranges::contains(pipelines, format, &Pipeline::format) ? std::vector<Pipeline>{} : compile());
+    });
 }
 
-auto Shaders::program(Vertex vertex, id<MTLFunction> fragment, const Render_pass::Format& format, MTLBlendFactor destination) -> id<MTLRenderPipelineState> {
-    ready(format);
-    std::erase_if(pipelines, [](const Pipeline& held) static { return held.fragment == nil; });
-    const auto found =
-        std::ranges::find_if(pipelines, [&](const Pipeline& held) { return held.vertex == vertex && held.destination == destination && held.format == format && held.fragment == fragment; });
-    return found != pipelines.end() ? found->state : pipelines.emplace_back(compiled(vertex, fragment, format, destination)).state;
+auto Shaders::at(Entry entry) const -> id<MTLFunction> { return functions_[std::to_underlying(entry)]; }
+
+auto Shaders::stroke(MTLBlendFactor destination) const -> viewport::Stage {
+    return {.vertex = at(Entry::rhino_widget_stroke_vertex), .fragment = at(Entry::rhino_widget_stroke_fragment), .destination = destination};
 }
+
+auto Shaders::burst() const -> viewport::Stage {
+    return {.vertex = at(Entry::rhino_widget_burst_vertex), .fragment = at(Entry::rhino_widget_burst_fragment), .topology = MTLPrimitiveTopologyClassPoint};
+}
+
+auto Shaders::surface(id<MTLFunction> fragment) const -> viewport::Stage { return {.vertex = at(Entry::rhino_widget_surface_vertex), .fragment = fragment}; }
+
+auto Shaders::inset() const -> viewport::Stage { return surface(at(Entry::rhino_widget_inset_fragment)); }
 
 // --- [PASSES]
 
-Render_pass::Render_pass(std::shared_ptr<Shaders> owner, const rhino_frame& active, const rhino_frame_pass& pass)
-    : shaders{std::move(owner)},
-      encoder{(__bridge id<MTLRenderCommandEncoder>)active.render_encoder},
-      format{
-          .samples = active.raster_sample_count,
-          .colors = {static_cast<MTLPixelFormat>(active.color_pixel_formats[0]), static_cast<MTLPixelFormat>(active.color_pixel_formats[1])},
-          .depth = static_cast<MTLPixelFormat>(active.depth_pixel_format),
-          .stencil = static_cast<MTLPixelFormat>(active.stencil_pixel_format)
-      },
-      frame{active},
-      metadata{pass} {}
-
-auto Render_pass::stroke() const -> Stroke_buffers& { return shaders->stroke; }
-
-auto Render_pass::projection() const -> std::optional<ON_Xform> { return valid(std::bit_cast<ON_Xform>(metadata.get().world_to_clip)); }
-
-auto Render_pass::bound(std::variant<Fragment, id<MTLFunction>> source, Occlusion occlusion, MTLBlendFactor destination) const -> std::optional<id<MTLRenderCommandEncoder>> {
-    Shaders& held = *shaders;
-    const auto [vertex, fragment] = source.visit(Overloaded{
-        [&held](Fragment stage) { return std::pair{vertex_of(stage), held.fragments[std::to_underlying(stage)]}; },
-        [](id<MTLFunction> function) static { return std::pair{Shaders::Vertex::surface_vertex, function}; }
-    });
-    const id<MTLDepthStencilState> depth = held.depths[std::to_underlying(occlusion)];
-    const bool usable = depth != nil && (occlusion == Occlusion::front || format.depth != MTLPixelFormatInvalid) && held.vertices[std::to_underlying(vertex)] != nil && fragment.device == held.device
-                        && fragment.functionType == MTLFunctionTypeFragment;
-    const id<MTLRenderPipelineState> program = usable ? held.program(vertex, fragment, format, destination) : nil;
-    const auto activate = [&] -> std::optional<id<MTLRenderCommandEncoder>> {
-        [encoder setRenderPipelineState:program];
-        [encoder setDepthStencilState:depth];
-        [encoder setCullMode:MTLCullModeNone];
-        return encoder;
-    };
-    return program != nil ? activate() : std::nullopt;
-}
-
-auto draw_in_pass(Scene& state, CRhinoDisplayPipeline& pipeline, const std::function<bool(const Render_pass&)>& draw) -> bool {
-    struct Drawing {
-        std::reference_wrapper<Scene> state;
-        std::reference_wrapper<const std::function<bool(const Render_pass&)>> draw;
-    };
-
-    Drawing drawing{.state = state, .draw = draw};
-    const auto encode = [](void* context, const rhino_frame* frame, const rhino_frame_pass* pass) static -> rhino_status {
-        const auto& target = *static_cast<const Drawing*>(context);
-        return values::contain(rhino_status_failed, [&] {
-            auto& shaders = target.state.get().shaders;
-            const __unsafe_unretained auto encoder = (__bridge id<MTLRenderCommandEncoder>)frame->render_encoder;
-            const auto device = encoder.device;
-            const auto submit = [&] {
-                const Render_pass borrowed{shaders && shaders->device == device ? shaders : (shaders = std::make_shared<Shaders>(device, viewport::library_of(device).value_or(nil))), *frame, *pass};
-                return target.draw.get()(borrowed) ? rhino_status_done : rhino_status_declined;
-            };
-            return device != nil && device == (__bridge id<MTLDevice>)frame->device && pass->attachments != rhino_frame_attachment_source_unavailable ? submit() : rhino_status_unsupported;
+auto draw_shaded(Scene& state, CRhinoDisplayPipeline& pipeline, const std::function<std::expected<void, values::Rhino_error>(Shaders&, const viewport::Pass&)>& draw)
+    -> std::expected<void, values::Rhino_error> {
+    return viewport::draw_in_pass(pipeline, [&](const viewport::Pass& pass) {
+        return shaders_on(state, pass.encoder.device).and_then([&](const std::shared_ptr<Shaders>& shaders) {
+            const std::array stages{shaders->stroke(MTLBlendFactorOneMinusSourceAlpha), shaders->burst(), shaders->inset()};
+            shaders->pipelines().prepare(pass.format, stages);
+            return draw(*shaders, pass);
         });
-    };
-    return rhino_frame_draw(&pipeline, ON_ZERO_TOLERANCE, {.on = encode, .context = &drawing}) == rhino_status_done;
-}
-
-// --- [ENCODING]
-
-namespace {
-
-auto spilled(id<MTLRenderCommandEncoder> encoder, std::span<const std::byte> bytes) -> std::optional<id<MTLBuffer>> {
-    const bool inlined = bytes.size() <= inline_buffer_limit;
-    const id<MTLBuffer> buffer = inlined ? nil : [encoder.device newBufferWithBytes:bytes.data() length:bytes.size() options:MTLResourceStorageModeShared];
-    return inlined || buffer != nil ? std::optional{buffer} : std::nullopt;
-}
-
-}
-
-auto bind_rows(id<MTLRenderCommandEncoder> encoder, std::span<const std::byte> bytes, NSUInteger index) -> std::optional<id<MTLRenderCommandEncoder>> {
-    return spilled(encoder, bytes).transform([&](id<MTLBuffer> buffer) {
-        buffer == nil && !bytes.empty() ? [encoder setFragmentBytes:bytes.data() length:bytes.size() atIndex:index] : [encoder setFragmentBuffer:buffer offset:0U atIndex:index];
-        return encoder;
     });
 }
 
-auto draw_surface(id<MTLRenderCommandEncoder> encoder, const std::array<Surface_vertex, 4>& corners) -> void {
-    [encoder setVertexBytes:corners.data() length:sizeof(corners) atIndex:0U];
-    [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0U vertexCount:corners.size()];
-}
-
-auto draw_surface(id<MTLRenderCommandEncoder> encoder, std::span<const Surface_vertex> triangles) -> bool {
-    const auto bytes = std::as_bytes(triangles);
-    const auto draw = [&](id<MTLBuffer> buffer) {
-        buffer == nil ? [encoder setVertexBytes:bytes.data() length:bytes.size() atIndex:0U] : [encoder setVertexBuffer:buffer offset:0U atIndex:0U];
-        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0U vertexCount:triangles.size()];
-        return true;
-    };
-    return triangles.empty() || spilled(encoder, bytes).transform(draw).value_or(false);
+auto draw_surface(id<MTLRenderCommandEncoder> encoder, MTLPrimitiveType type, std::span<const rhino_widget_surface_vertex> vertices) -> std::expected<void, values::Rhino_error> {
+    return viewport::bind_bytes(encoder, std::as_bytes(vertices), MTLRenderStageVertex, 0U).transform([&] { [encoder drawPrimitives:type vertexStart:0U vertexCount:vertices.size()]; });
 }
 
 // --- [SHADER_VALUES]

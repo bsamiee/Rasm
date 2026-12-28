@@ -1,3 +1,4 @@
+using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Widgets.Drawing;
@@ -9,7 +10,8 @@ namespace Rasm.RhinoCommon.Widgets.Pictures;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record PictureCrop(Rectangle3d Sheet, Bound<UnitRect> Area) {
-    public required Func<UnitRect, UnitPoint, UnitPoint, UnitRect> Resized { get; init; }
+    public required Vector2 Pixels { get; init; }
+    public Option<Factor> Proportion { get; init; }
     public Seq<UnitRect> Guides { get; init; }
     public int Divisions { get; init; } = 3;
     public Unicolour Ink { get; init; } = new(ColourSpace.Rgb, 1d);
@@ -46,7 +48,7 @@ public sealed record PictureCrop(Rectangle3d Sheet, Bound<UnitRect> Area) {
             Input = Sheet.Point(center).Grip.Input,
         }
             + cropped.Brackets(24d, new WidgetStyle { Width = Some<Scalar>(2d), Stroke = Some<WidgetPaint>(Ink) })
-            + new Widget(Sheet.Corners(Area, Resized)
+            + new Widget(Sheet.Corners(Area, (held, anchor, pointer) => held.Resized(anchor, pointer, Pixels, Proportion))
                 .Map(static hand => hand.Grip with { Style = hand.Grip.Style with { PickboxRadius = 10d, Reveal = WidgetReveal.Always } }));
     }
 }

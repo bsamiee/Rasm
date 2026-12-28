@@ -28,6 +28,20 @@ public sealed class BrepCutTests {
         Assert.Equal(12, joined.Faces.Count);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task APlaneLeavesTwoHalvesOfABlockClosedUnlessTheyAreAskedForOpen(bool cap) {
+        using Brep block = new BoundingBox(0, 0, 0, 8, 6, 4).ToBrep();
+        Assert.NotNull(block);
+        using BrepPieces halves = await RhinoHost.RunAsync(new BrepCut.ByPlane(new Plane(new Point3d(3, 0, 0), Vector3d.XAxis)) { Cap = cap }.Run(ModelGrid.Model, block));
+        Brep below = Assert.Single(halves.Values);
+        Brep above = Assert.Single(halves.CutAway);
+        Assert.Equal((cap, cap), (below.IsSolid, above.IsSolid));
+        Assert.Equal(2d * 3d * 10d + (cap ? 48d : 24d), below.GetArea(), 40d * ModelGrid.Model.Absolute);
+        Assert.Equal(2d * 5d * 10d + (cap ? 48d : 24d), above.GetArea(), 40d * ModelGrid.Model.Absolute);
+    }
+
     [Fact]
     public async Task WireCutThroughAnInteriorRectanglePartitionsTheSolidIntoAnalyticVolumes() {
         using Brep source = new BoundingBox(0, 0, 0, 8, 6, 4).ToBrep();

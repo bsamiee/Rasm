@@ -1,5 +1,6 @@
-#pragma once
+#include <expected>
 
+#include "rhino/errors.hpp"
 #include "rhino/widgets/lists.h"
 
 namespace rhino::widgets {
@@ -9,10 +10,10 @@ namespace rhino::widgets {
 class Reader;
 struct Resolved_style;
 struct Scene;
-struct View;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto draw_effect(Scene& state, const Reader& reader, const rhino_burst& burst, const ON_3dPoint& at, const Resolved_style& style, const View& view, CRhinoDisplayPipeline& pipeline) -> bool;
+auto draw_effect(Scene& state, const Reader& reader, const rhino_burst& burst, const ON_3dPoint& at, const Resolved_style& style, CRhinoDisplayPipeline& pipeline)
+    -> std::expected<void, values::Rhino_error>;
 
 }
