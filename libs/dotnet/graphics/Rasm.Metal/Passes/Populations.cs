@@ -96,10 +96,10 @@ public static class Populations {
     private static unsafe IO<ReadOnlyMemory<population_element>> Emitted(MetalRenderer renderer, population_emission emission) {
         return (from extent in IO.lift(PixelExtent.Validated((int)emission.tiles, (int)emission.tiles))
                 from session in IO.lift(() => GraphicsSession.Of(renderer))
-                from draw in CommandStream.Shared(renderer.Device, (nuint)sizeof(population_draw))
-                from counted in Run(session, extent, 0u, Asked(effect_population_role.starts, None), Asked(effect_population_role.draw, Some<IMTLResource>(draw)))
+                from draw in CommandStream.Shared(renderer.Device, (nuint)sizeof(uint))
+                from counted in Run(session, extent, 0u, Asked(effect_population_role.starts, None), Asked(effect_population_role.count, Some<IMTLResource>(draw)))
                 from starts in use(IO.lift(counted.Find((0, (uint)effect_population_role.starts)).ToFin(Fault.Of(MetalReason.Missing, effect_population_role.starts))))
-                let found = ((population_draw*)draw.Contents)->count
+                let found = *(uint*)draw.Contents
                 from stored in CommandStream.Shared(renderer.Device, nuint.Max(1u, found) * (nuint)sizeof(population_element))
                 from written in when(found > 0u, Run(session, extent, found, Asked(effect_population_role.starts, Some(starts)) with { Filled = true },
                     Asked(effect_population_role.elements, Some<IMTLResource>(stored))).Map(static _ => unit)).As()
@@ -107,7 +107,7 @@ public static class Populations {
 
         IO<HashMap<(int Operation, uint Role), IMTLResource>> Run(GraphicsSession session, PixelExtent extent, uint capacity, params Seq<PlannedResource> resources)
             => session.Run([new PlannedOperation(BundledNativeLibrary.Export(nameof(Planners.effect_population_plan)),
-                pins => (nint)pins.Of<effect_population>(new[] { new effect_population { emission = emission, capacity = capacity } }), extent, resources) {
+                pins => (nint)pins.Of<effect_population>(new[] { new effect_population { emission = emission with { capacity = capacity } } }), extent, resources) {
                 Wanted = resources.Filter(static resource => !resource.Filled).Fold(0UL, static (wanted, resource) => wanted | resource.Bit),
             }], renderer.Pace, nameof(effect_population));
 
