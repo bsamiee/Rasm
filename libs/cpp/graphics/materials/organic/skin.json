@@ -1,28 +1,36 @@
 {
+    "material_anatomy": {
+        "side": { "heading": 0.2, "softness": 0.7, "drift": 0.006, "region": 0.12 },
+        "bend": { "heading": 1.5708, "spine": -0.25, "breadth": 0.35, "transition": 0.5, "nape": -0.9, "neck": 0.35, "limbs": [-0.7, 0.75], "reach": 0.2, "gathering": 0.35, "softness": 0.7, "drift": 0.006, "region": 0.12 },
+        "shoulder": { "base": "bend", "spine": -0.15, "nape": -0.05, "limbs": [0.2, 1.65] },
+        "belly": { "base": "bend", "spine": -0.75, "nape": -0.6, "limbs": [-0.35, 1.05] },
+        "goat": { "heading": 0.2, "spine": -0.1, "breadth": 0.12, "transition": 0.2, "flank": 1.2, "nape": -0.35, "neck": 0.15, "limbs": [-0.25, 0.35], "reach": 0.08, "gathering": 0.3, "softness": 0.7, "drift": 0.006, "region": 0.12 },
+        "crocodile_belly": { "heading": 0.06, "spine": 0.1, "breadth": 0.07, "transition": 0.09, "flank": -0.57, "bow": 3.0, "softness": 0.7, "drift": 0.0025, "region": 0.12 },
+        "whole": { "base": "bend", "spine": -1.0, "nape": 0.1, "limbs": [0.5, 1.75] },
+        "crocodile": { "base": "crocodile_belly", "heading": 1.5708, "spine": -0.25, "nape": 0.05, "neck": 0.15, "limbs": [0.22, 0.85], "reach": 0.08, "gathering": 0.35 }
+    },
     "material_roughness": { "grain": { "amplitude": 0.000254, "wavelength": 0.006, "hurst": 0.7, "ductility": 1.0 }, "fold": { "amplitude": 0.00196, "wavelength": 0.03, "hurst": 0.8, "ductility": 1.0 } },
     "material_creases": {
         "folded": {
+            "source": "Wrinkles inside a bend lie 1 mm apart or less where pores are open and are graded best under 0.5 mm, US7552605 and US10297018. Length, width and depth estimated",
+            "base": "drawn",
             "lines": {
-                "walls": "fold",
                 "attitude": { "strike": 1.3 },
-                "spacing": 0.024,
-                "length": 0.04,
-                "turn": 0.45,
-                "spread": 0.6,
+                "spacing": 0.005,
+                "length": 0.03,
+                "turn": 0.3,
+                "spread": 0.7,
                 "bend": 0.5,
-                "share": 0.95,
-                "aperture": 0.0006,
+                "share": 0.85,
+                "aperture": 0.0005,
                 "aperture_spread": 0.45,
-                "scaling": 0.2,
-                "division": 1.0,
+                "scaling": 0.6,
+                "sheets": 3,
+                "ratio": 0.5,
                 "seed": 4,
-                "shortest": 0.7,
-                "bands": { "share": 0.33, "size": 0.0453, "finest": 0.0226, "hurst": 0.5, "border": 0.00188, "stretch": 3.75 },
-                "finest": 0.0019,
-                "taper": 0.5
+                "bands": { "share": 0.33, "size": 0.0453, "finest": 0.0226, "hurst": 0.5, "border": 0.00188, "stretch": 3.75 }
             },
             "steepness": 0.45,
-            "fullness": 0.9,
             "strain": 1.0
         },
         "long": {
@@ -32,26 +40,8 @@
             "strain": 0.3
         },
         "crossed": {
-            "lines": {
-                "walls": "grain",
-                "attitude": { "strike": 0.8 },
-                "spacing": 0.006,
-                "length": 0.02,
-                "turn": 0.7,
-                "spread": 0.8,
-                "bend": 0.3,
-                "share": 0.8,
-                "aperture": 0.0004,
-                "aperture_spread": 0.5,
-                "scaling": 0.2,
-                "division": 1.0,
-                "sheets": 2,
-                "ratio": 0.6,
-                "taper": 0.7,
-                "seed": 6,
-                "shortest": 0.7,
-                "finest": 0.0014
-            },
+            "base": "long",
+            "lines": { "attitude": { "strike": 0.8 }, "spacing": 0.006, "length": 0.02, "turn": 0.7, "spread": 0.8, "bend": 0.3, "share": 0.8, "aperture": 0.0004, "aperture_spread": 0.5, "bias": 0.0, "zone": 0.0, "coarsening": 0.0, "sheets": 2, "ratio": 0.6, "taper": 0.7, "seed": 6 },
             "steepness": 0.4,
             "fullness": 1.0,
             "strain": 0.2
@@ -63,15 +53,10 @@
             "fullness": 1.0
         },
         "drawn": { "lines": { "walls": "fold", "spacing": 0.014, "length": 0.1, "turn": 0.15, "spread": 0.8, "bend": 0.3, "share": 0.6, "aperture": 0.0007, "aperture_spread": 0.5, "scaling": 0.4, "sheets": 2, "ratio": 0.6, "taper": 0.6, "seed": 10 }, "steepness": 0.4, "fullness": 0.9, "strain": 0.5 },
-        "neck_wrinkles": {
-            "lines": { "walls": "fold", "attitude": { "strike": 1.5708 }, "spacing": 0.03, "length": 0.16, "turn": 0.12, "spread": 0.6, "bend": 0.5, "share": 0.85, "aperture": 0.005, "aperture_spread": 0.4, "scaling": 0.4, "sheets": 2, "ratio": 0.6, "taper": 0.6, "seed": 11 },
-            "steepness": 0.22,
-            "fullness": 1.4,
-            "strain": 0.15
-        },
+        "neck_wrinkles": { "base": "drawn", "lines": { "attitude": { "strike": 1.5708 }, "spacing": 0.03, "length": 0.16, "turn": 0.12, "spread": 0.6, "bend": 0.5, "share": 0.85, "aperture": 0.005, "aperture_spread": 0.4, "seed": 11 }, "steepness": 0.22, "fullness": 1.4, "strain": 0.15 },
         "rolls": {
+            "base": "drawn",
             "lines": {
-                "walls": "fold",
                 "attitude": { "strike": 1.3 },
                 "spacing": 0.011,
                 "length": 0.07,
@@ -92,9 +77,11 @@
             "strain": 0.4
         },
         "vessels": {
-            "lines": { "walls": "fold", "spacing": 0.07, "length": 0.17, "turn": 0.5, "spread": 0.7, "bend": 0.5, "share": 0.75, "aperture": 0.0024, "aperture_spread": 0.4, "scaling": 0.5, "sheets": 2, "ratio": 0.6, "taper": 0.5, "branches": 3, "branch_angle": 0.6, "branch_length": 0.45, "seed": 13 },
+            "base": "drawn",
+            "lines": { "spacing": 0.07, "length": 0.17, "turn": 0.5, "spread": 0.7, "bend": 0.5, "share": 0.75, "aperture": 0.0024, "aperture_spread": 0.4, "scaling": 0.5, "taper": 0.5, "branches": 3, "branch_angle": 0.6, "branch_length": 0.45, "seed": 13 },
             "steepness": -0.05,
-            "fullness": 2.0
+            "fullness": 2.0,
+            "strain": 0.0
         }
     }
 }
