@@ -115,9 +115,10 @@ public sealed record LayerState(string Name) : NamedState(Table, Name) {
             });
 
         static IO<Seq<string>> Stage(RhinoDoc headless, Seq<string> filed, Seq<string> wanted, string staged)
-            => from chosen in IO.lift(() => toSeq(wanted.Distinct(Table.Names))
-                   .Traverse(name => filed.Find(held => Table.Names.Equals(held, name)).ToFin(Fault.Of(RhinoReason.Missing, name))).As())
-               from dropped in filed.Filter(name => !chosen.Exists(kept => Table.Names.Equals(kept, name))).IterM(name => Deleted(headless, name))
+            => from names in IO.lift(() => filed.ToFrozenSet(Table.Names))
+               from chosen in IO.lift(toSeq(wanted.Distinct(Table.Names))
+                   .Traverse(name => names.TryGetValue(name, out string? held) ? Fin.Succ(held) : Fault.Of(RhinoReason.Missing, name)).As())
+               from dropped in toSeq(filed.Except(chosen, Table.Names)).IterM(name => Deleted(headless, name))
                from written in use(static () => new FileWriteOptions { SuppressDialogBoxes = true, UpdateDocumentPath = false })
                    .Bind(options => Calls.Accepted(() => headless.WriteFile(staged, options))).Bracket()
                select chosen;

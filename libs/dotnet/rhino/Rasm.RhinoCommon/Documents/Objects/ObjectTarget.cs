@@ -61,6 +61,7 @@ public closed record ObjectTarget {
 
     public sealed record Ids(Seq<Guid> Values) : ObjectTarget {
         public StateSource<Plane> Placement(RhinoDoc doc) {
+            FrozenSet<Guid> watched = Values.ToFrozenSet();
             IO<Seq<Plane>> read = IO.lift(Seq<Plane> () => Values.Choose(id => Optional(doc.Objects.FindId(id)).Filter(static found => !found.IsDeleted)).Strict() switch {
                 { IsEmpty: false } found when RhinoObject.GetTightBoundingBox(found, out BoundingBox box) => Seq(Plane.WorldXY with { Origin = box.Center }),
                 _ => [],
@@ -74,7 +75,7 @@ public closed record ObjectTarget {
                           from moved in unless(held == next, Commits.Commit(doc, commit.Name, ObjectEdits.Transform(doc, this, Transform.PlaneToPlane(held, next))).Map(unit)).As()
                           select unit);
 
-            Option<Unit> Touched(Guid id) => Conversions.Present(Values.Exists(value => value == id), unit);
+            Option<Unit> Touched(Guid id) => Conversions.Present(watched.Contains(id), unit);
         }
     }
 
@@ -160,19 +161,25 @@ public closed record ObjectTarget {
             At at => at.Paths.Map(static path => path.Head).Somes().Distinct().MapM(id => Calls.Of(() => doc.Objects.FindId(id)))
                 .Bind(owners => {
                     FrozenSet<Seq<Guid>> named = at.Paths.ToFrozenSet();
-                    FrozenSet<Seq<Guid>> around = at.Paths.Bind(static path => toSeq(Range(1, path.Count - 1)).Map(count => path.Take(count).Strict())).ToFrozenSet();
-                    return Instances.Placed(owners, piece =>
-                        (named.Contains(piece.Path) ? BlockEntry.Keep : BlockEntry.None) | (around.Contains(piece.Path) ? BlockEntry.Open : BlockEntry.None));
+                    FrozenSet<Seq<Guid>> around = at.Paths.Bind(static path => path.Skip(1).Map((_, index) => path.Take(index + 1).Strict())).ToFrozenSet();
+                    return Instances.Placed(owners, piece => {
+                        Seq<Guid> path = piece.Path;
+                        return (named.Contains(path) ? BlockEntry.Keep : BlockEntry.None) | (around.Contains(path) ? BlockEntry.Open : BlockEntry.None);
+                    });
                 })
-                .Bind(found => IO.lift(() => Calls.Each(at.Paths, (path, index) => Conversions.Required(found.Find(piece => piece.Path == path), index, path)))),
+                .Bind(found => IO.lift(() => {
+                    ILookup<Seq<Guid>, PlacedObject> pieces = found.ToLookup(static piece => piece.Path);
+                    return Calls.Each(at.Paths, (path, index) => Conversions.Required(pieces[path].FirstOrDefault(), index, path));
+                })),
             Union or Intersect or Except or Where => Combined(target => target.Placed(doc), static piece => piece.Path, static piece => piece.Object),
-            All or Selected or Ids or Serials or On or Lookup or Window or Named or Definition or InstancesOf or InGroup or InMarkup or ClippedBy => from found in In(doc)
-                                                                                                                                                     let members = found.Filter(static item => item.IsInstanceDefinitionGeometry).Map(static item => item.Id).ToFrozenSet()
-                                                                                                                                                     from blocks in members.Count is 0 ? IO.pure(Seq<RhinoObject>()) : All.InSpace(ActiveSpace.None, ObjectType.InstanceReference).In(doc)
-                                                                                                                                                     from standing in Instances.Placed(found.Filter(static item => !item.IsInstanceDefinitionGeometry), static _ => BlockEntry.Keep)
-                                                                                                                                                     from inside in Instances.Placed(blocks, piece =>
-                                                                                                                                                         (members.Contains(piece.Object.Id) ? BlockEntry.Keep : BlockEntry.None) | (piece.Object is InstanceObject ? BlockEntry.Open : BlockEntry.None))
-                                                                                                                                                     select (standing + inside).Strict(),
+            All or Selected or Ids or Serials or On or Lookup or Window or Named or Definition or InstancesOf or InGroup or InMarkup or ClippedBy =>
+                from found in In(doc)
+                let members = found.Filter(static item => item.IsInstanceDefinitionGeometry).Map(static item => item.Id).ToFrozenSet()
+                from blocks in members.Count is 0 ? IO.pure(Seq<RhinoObject>()) : All.InSpace(ActiveSpace.None, ObjectType.InstanceReference).In(doc)
+                from standing in Instances.Placed(found.Filter(static item => !item.IsInstanceDefinitionGeometry), static _ => BlockEntry.Keep)
+                from inside in Instances.Placed(blocks, piece =>
+                    (members.Contains(piece.Object.Id) ? BlockEntry.Keep : BlockEntry.None) | (piece.Object is InstanceObject ? BlockEntry.Open : BlockEntry.None))
+                select (standing + inside).Strict(),
         }).OnMainThread;
 
     private IO<Seq<T>> Combined<T, TKey>(Func<ObjectTarget, IO<Seq<T>>> resolve, Func<T, TKey> key, Func<T, RhinoObject> drawn) where TKey : notnull {
@@ -237,10 +244,10 @@ public closed record ObjectTarget {
         };
 
     private static IO<Seq<RhinoObject>> ScanLayers(RhinoDoc doc, Seq<Layer> rows)
-        => rows.Map(static layer => layer.Index).Distinct().Strict() switch {
-            [] => IO.pure(Seq<RhinoObject>()),
-            [int index] => All.Every(ObjectType.AnyObject, Some(index)).In(doc),
-            var layers => new Where(All.Every(ObjectType.AnyObject), found => layers.Exists(index => index == found.Attributes.LayerIndex)).In(doc),
+        => rows.Map(static layer => layer.Index).ToFrozenSet() switch {
+            { Count: 0 } => IO.pure(Seq<RhinoObject>()),
+            { Items: [int index] } => All.Every(ObjectType.AnyObject, Some(index)).In(doc),
+            var layers => new Where(All.Every(ObjectType.AnyObject), found => layers.Contains(found.Attributes.LayerIndex)).In(doc),
         };
 
     private static IEnumerable<RhinoObject> Scanned(RhinoDoc doc, ObjectEnumeratorSettings settings) {

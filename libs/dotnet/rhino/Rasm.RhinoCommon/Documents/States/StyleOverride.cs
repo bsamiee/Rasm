@@ -24,7 +24,7 @@ public sealed record StyleOverride(
                              + Conversions.Rows(doc.Views.GetPageViews()).Bind(static page => Conversions.Rows(page.GetDetailViews()).Map(static detail => detail.Viewport.Id))).Distinct().Strict())
                          from layers in toSeq(Layers.Keys).MapM(id => Layered(doc, id, tracked))
                          from objects in toSeq(Objects.Keys).MapM(id => Dressed(doc, id))
-                         from lights in toSeq(LightEnabled.Keys).MapM(id => IO.lift(() => Light(doc, id).ToFin(Fault.Of(RhinoReason.Missing, id))).Map(row => Lit(doc, id, row.LightGeometry.IsEnabled)))
+                         from lights in toSeq(LightEnabled.Keys).MapM(id => IO.lift(() => Lights.Found(doc, id).ToFin(Fault.Of(RhinoReason.Missing, id))).Map(row => Lit(doc, id, row.LightGeometry.IsEnabled)))
                          select Calls.Each(Seq(lights, objects, layers).Map(static rows => Calls.Each(rows.Rev()).Map(unit))).Map(unit).OnMainThread)
                 .Bind(revert => Applied(doc).Ensuring(result => when(result.IsFail, revert).As()).Map(_ => revert)))
             .Map(static held => new DocumentHold(held.Value, held.Release)).OnMainThread;
@@ -56,10 +56,8 @@ public sealed record StyleOverride(
                 Some: held => Fault.Unless(doc.Objects.ModifyAttributes(held, copy, quiet: true), RhinoReason.Declined, id),
                 None: static () => unit)));
 
-    private static Option<LightObject> Light(RhinoDoc doc, Guid id) => Conversions.Present(doc.Lights.Find(id, ignoreDeleted: true)).Bind(index => Optional(doc.Lights.FindIndex(index)));
-
     private static IO<Unit> Lit(RhinoDoc doc, Guid id, bool enabled)
-        => IO.lift(() => Light(doc, id).Filter(live => live.LightGeometry.IsEnabled != enabled)).Bind(found => found.Traverse(live =>
+        => IO.lift(() => Lights.Found(doc, id).Filter(live => live.LightGeometry.IsEnabled != enabled)).Bind(found => found.Traverse(live =>
             use(live.DuplicateLightGeometry).Bind(copy => IO.lift(() => {
                 copy.IsEnabled = enabled;
                 return Fault.Unless(doc.Lights.Modify(id, copy), RhinoReason.Declined, id);
