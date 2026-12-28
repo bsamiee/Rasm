@@ -98,7 +98,7 @@ class PreviewObject[D: bpy.types.Mesh | bpy.types.Camera | bpy.types.Light](msgs
     def placed(self, identity: Identity, scene: bpy.types.Scene) -> Outcome[tuple[bpy.types.Object, D]]:
         """Returns the owned object and data, the object linked into the scene once and placed at rest."""
         name = label(self.data.key)
-        return owned_object((self.objects, self.data), name, partial(self.created, bpy.data, name), scene.collection, identity, seeded=self.seeded).bind(
+        return owned_object((self.objects, self.data), name, partial(self.created, bpy.data, name), scene.collection, identity.manifest.id, seeded=self.seeded).bind(
             lambda pair: assigned(pair[0], self.rest).map(lambda _: pair)
         )
 

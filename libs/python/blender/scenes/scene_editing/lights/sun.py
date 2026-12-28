@@ -14,7 +14,6 @@ from expression.collections import seq
 import msgspec
 import numpy
 from numpy.typing import NDArray
-from rasm.scene_editing.worlds.atmosphere import Sky
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Empty, Operator
@@ -45,6 +44,7 @@ from rasm.scene_editing.lights.groups import Lobe
 from rasm.scene_editing.lights.solar_studies import sited, SunSetup
 from rasm.scene_editing.objects.creation import owned_object
 from rasm.scene_editing.objects.geometry import shaped, VERTEX
+from rasm.scene_editing.worlds.atmosphere import Sky
 from rasm.scene_editing.worlds.environment import effective_worlds, followers, following_atmosphere, WorldEnvironment
 from rasm.scene_editing.worlds.solar import clear_solar_keys, editable_world_trees, solar_channels
 
@@ -184,7 +184,7 @@ def sun_placed(scene: bpy.types.Scene, identity: Identity, *, paths: bool = True
     def placed(setup: SunSetup) -> Outcome[bpy.types.Object]:
         def deploy(site: Site, timing: Study, position: SunPosition) -> Outcome[bpy.types.Object]:
             return (
-                owned_object((SceneSun.sun, SceneSun.light), name, partial(bpy.data.lights.new, name, "SUN"), scene.collection, identity, of=Some(scene), scope=Some(rollback))
+                owned_object((SceneSun.sun, SceneSun.light), name, partial(bpy.data.lights.new, name, "SUN"), scene.collection, identity.manifest.id, of=Some(scene), scope=Some(rollback))
                 .bind(partial(keyed, setup, timing, position))
                 .bind(lambda sun: place_paths(scene, setup, site, timing.start.year, identity, rollback).map(lambda _: sun) if paths else Ok(sun))
             )
@@ -210,7 +210,9 @@ def place_paths(scene: bpy.types.Scene, setup: SunSetup, site: Site, year: int, 
     sky_band, analemmas = f"{scene.name} Sun Sky Band", f"{scene.name} Sun Analemmas"
 
     def built[D: bpy.types.ID](rows: tuple[Ownership[bpy.types.Object], Ownership[D]], name: str, data: Callable[[], D], filled: Callable[[D], Outcome[None]]) -> Outcome[None]:
-        return owned_object(rows, name, data, scene.collection, identity, of=Some(scene), scope=Some(rollback)).bind(lambda pair: filled(pair[1]).bind(lambda _: camera.apply(pair[0]).outcome))
+        return owned_object(rows, name, data, scene.collection, identity.manifest.id, of=Some(scene), scope=Some(rollback)).bind(
+            lambda pair: filled(pair[1]).bind(lambda _: camera.apply(pair[0]).outcome)
+        )
 
     def band_mesh(mesh: bpy.types.Mesh) -> Outcome[None]:
         paths = traced()

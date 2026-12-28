@@ -9,7 +9,6 @@ from expression import Error, NOTHING, Ok, Option, Some
 from mathutils import Matrix
 import msgspec
 import PyOpenColorIO
-from rasm.scene_editing.worlds.backdrops import BackdropSource
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.forms import reconciling
@@ -36,6 +35,7 @@ from rasm.scene_editing.objects.collections import created
 from rasm.scene_editing.objects.creation import owned_object, spawned
 from rasm.scene_editing.objects.selection import active_object, descendants
 from rasm.scene_editing.objects.state import ObjectState, StackEntry
+from rasm.scene_editing.worlds.backdrops import BackdropSource
 from rasm.scene_editing.worlds.environment import reverted, swapped
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -179,7 +179,7 @@ def place_lights(
                 .map(lambda _: item)
             )
 
-        return owned_object((RIG_LIGHTS, LIGHT_DATA), name, partial(bpy.data.lights.new, name, kind), home, identity, of=origin, slot=Some(slot), scope=scope).bind(configured)
+        return owned_object((RIG_LIGHTS, LIGHT_DATA), name, partial(bpy.data.lights.new, name, kind), home, identity.manifest.id, of=origin, slot=Some(slot), scope=scope).bind(configured)
 
     def backed(items: tuple[bpy.types.Object, ...]) -> Outcome[tuple[bpy.types.Object, ...]]:
         return (
