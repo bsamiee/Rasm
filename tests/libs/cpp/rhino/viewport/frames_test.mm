@@ -245,16 +245,24 @@ struct Frame {
 };
 
 struct Depth_read {
-    std::vector<float> guarded;
+    std::vector<float> bottom_up{};
     std::array<float, 2> extrema{canary, canary};
-    rhino_status status;
+    unsigned deliveries{};
+    rhino_status status{rhino_status_failed};
 
-    Depth_read(Frame_pipeline& pipeline, int frame_height, rhino_region area, std::size_t count)
-        : guarded(count + 2U, canary), status{rhino_depth_read(&pipeline, frame_height, area, std::span{guarded}.subspan(1U, count).data(), count, &extrema.front(), &extrema.back())} {}
-
-    auto check_untouched() const -> void {
-        CHECK(std::ranges::count(guarded, canary) == std::ssize(guarded));
-        CHECK(extrema == std::array{canary, canary});
+    Depth_read(Frame_pipeline& pipeline, const rhino_region& area) {
+        const rhino_depth_source source{.pipeline = &pipeline, .viewport = {}, .document = 0U, .reserved = 0U};
+        const rhino_depth_view view{.region = &area, .width = 0, .height = 0, .client_region = false, .color = false, .crops_color = false, .reserved = {}};
+        const rhino_rows snapshots{.context = this, .receive = [](void* context, const void* rows, std::size_t, ON_Geometry**) static {
+                                       const auto& snapshot = *static_cast<const rhino_depth_snapshot*>(rows);
+                                       auto& read = *static_cast<Depth_read*>(context);
+                                       const auto count = static_cast<std::ptrdiff_t>(snapshot.area.width) * snapshot.area.height;
+                                       read.bottom_up.assign_range(std::views::counted(snapshot.bottom_up, count));
+                                       read.extrema = {snapshot.nearest, snapshot.farthest};
+                                       ++read.deliveries;
+                                       return rhino_status_done;
+                                   }};
+        status = rhino_depth_read(&source, &view, snapshots);
     }
 };
 
@@ -262,48 +270,43 @@ struct Depth_read {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE_METHOD(Frame, "A cropped depth read reverses rows and limits extrema to the requested pixels", "[rhino][viewport]") {
-    const auto frame_height = GENERATE(5, Buffers::height);
-    const auto area = GENERATE(rhino_region{0, 0, 4, 4}, rhino_region{1, 1, 2, 3}, rhino_region{3, 4, 1, 1});
-    const auto expected = std::views::indices(area.width * area.height) | std::views::transform([&](int pixel) {
-        const auto row = frame_height - 1 - area.y - pixel / area.width;
-        return state.buffers.depth[Buffers::index(row, area.x + pixel % area.width)];
-    }) | std::ranges::to<std::vector>();
-    const Depth_read read{pipeline, frame_height, area, expected.size()};
+TEST_CASE_METHOD(Frame, "A cropped depth read keeps the rows of the buffer and limits its range to the requested pixels", "[rhino][viewport]") {
+    const auto area = GENERATE(rhino_region{0, 0, 4, 4}, rhino_region{1, 1, 2, 3}, rhino_region{3, 4, 1, 1}, rhino_region{0, 0, Buffers::width, Buffers::height});
+    const auto bottom = Buffers::height - area.y - area.height;
+    const auto expected = std::views::indices(area.width * area.height)
+                          | std::views::transform([&](int pixel) { return state.buffers.depth[Buffers::index(bottom + pixel / area.width, area.x + pixel % area.width)]; })
+                          | std::ranges::to<std::vector>();
+    const Depth_read read{pipeline, area};
     REQUIRE(read.status == rhino_status_done);
-    CHECK(state.region == std::array{area.x, frame_height - area.y - area.height, area.width, area.height});
-    CHECK_THAT(std::span{read.guarded}.subspan(1U, expected.size()), Catch::Matchers::RangeEquals(expected));
-    CHECK(std::array{read.guarded.front(), read.guarded.back()} == std::array{canary, canary});
+    REQUIRE(read.deliveries == 1U);
+    CHECK(state.region == std::array{area.x, bottom, area.width, area.height});
+    CHECK_THAT(read.bottom_up, Catch::Matchers::RangeEquals(expected));
     const auto [nearest, farthest] = std::ranges::minmax(expected);
     CHECK(read.extrema == std::array{nearest, farthest});
 }
 
-TEST_CASE_METHOD(Frame, "Invalid depth rectangles and undersized buffers do not touch the driver or output", "[rhino][viewport]") {
-    const auto [frame_height, area, count] = GENERATE(Catch::Generators::table<int, rhino_region, std::size_t>(
-        {{0, {0, 0, 1, 1}, 1U},
-            {8, {0, 0, 1, 1}, 1U},
-            {5, {0, 0, 0, 1}, 1U},
-            {5, {0, 0, 1, 0}, 1U},
-            {5, {-1, 0, 1, 1}, 1U},
-            {5, {0, -1, 1, 1}, 1U},
-            {5, {3, 0, 2, 1}, 2U},
-            {5, {0, 4, 1, 2}, 2U},
-            {5, {edge, 0, edge, 1}, 2U},
-            {5, {0, edge, 1, edge}, 2U},
-            {5, {0, 0, 2, 2}, 3U}}));
-    CAPTURE(frame_height, area.x, area.y, area.width, area.height, count);
-    const Depth_read read{pipeline, frame_height, area, count};
+TEST_CASE_METHOD(Frame, "Depth rectangles outside the frame touch neither the driver nor the receiver", "[rhino][viewport]") {
+    const auto area = GENERATE(rhino_region{0, 0, 0, 1},
+        rhino_region{0, 0, 1, 0},
+        rhino_region{-1, 0, 1, 1},
+        rhino_region{0, -1, 1, 1},
+        rhino_region{3, 0, 2, 1},
+        rhino_region{0, 6, 1, 2},
+        rhino_region{edge, 0, edge, 1},
+        rhino_region{0, edge, 1, edge});
+    CAPTURE(area.x, area.y, area.width, area.height);
+    const Depth_read read{pipeline, area};
     CHECK(read.status == rhino_status_invalid);
     CHECK_FALSE(state.region.has_value());
-    read.check_untouched();
+    CHECK(read.deliveries == 0U);
 }
 
-TEST_CASE_METHOD(Frame, "A failed depth transfer cannot publish extrema or overwrite pixels", "[rhino][viewport]") {
+TEST_CASE_METHOD(Frame, "A failed depth transfer delivers nothing", "[rhino][viewport]") {
     state.readable_rows = GENERATE(0, 1);
-    const Depth_read read{pipeline, 5, {.x = 1, .y = 0, .width = 2, .height = 2}, 4U};
+    const Depth_read read{pipeline, {.x = 1, .y = 0, .width = 2, .height = 2}};
     CHECK(read.status == rhino_status_declined);
-    CHECK(state.region == std::array{1, 3, 2, 2});
-    read.check_untouched();
+    CHECK(state.region == std::array{1, Buffers::height - 2, 2, 2});
+    CHECK(read.deliveries == 0U);
 }
 
 TEST_CASE_METHOD(Frame, "Failure saving a frame unwinds only resources already acquired", "[rhino][viewport]") {
@@ -360,12 +363,12 @@ TEST_CASE_METHOD(Frame, "Failure after the depth buffer was cleared restores the
     pipeline.driver.AddLight(original);
     ON_Light replacement;
     replacement.SetLocation(ON_3dPoint{7.0, 11.0, 13.0});
-    ON_SimpleArray<ON_Geometry*> lights;
-    lights.Append(&replacement);
+    const std::array<const ON_Light*, 1U> lights{&replacement};
     const auto initial = state.buffers;
     const auto& failure = state.failure.emplace();
     change.projection = &changed;
-    change.lights = &lights;
+    change.lights = lights.data();
+    change.light_count = lights.size();
     check_refusal(rhino_status_failed);
     REQUIRE(failure.clears == 1U);
     CHECK_THAT(failure.camera.DistanceTo(changed.CameraLocation()), Catch::Matchers::WithinAbs(0.0, ON_ZERO_TOLERANCE));

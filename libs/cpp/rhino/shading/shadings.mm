@@ -40,10 +40,8 @@
 #include "rhino/identities.hpp"
 #include "rhino/registrations.hpp"
 #include "rhino/threads.hpp"
-#include "rhino/viewport/captures.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/viewport/passes.hpp"
-#include "rhino/viewport/views.hpp"
 #include "sights.hpp"
 #include "surfaces.h"
 

@@ -21,7 +21,7 @@
 #include "lists.hpp"
 #include "readers.hpp"
 #include "rhino/identities.h"
-#include "rhino/viewport/captures.hpp"
+#include "rhino/viewport/displays.hpp"
 #include "rhino/widgets/drawing/views.hpp"
 #include "rhino/widgets/lists.h"
 #include "rhino/widgets/motion/motions.hpp"

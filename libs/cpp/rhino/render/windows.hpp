@@ -8,13 +8,11 @@
 #include <bit>
 #include <cstdint>
 #include <expected>
-#include <functional>
 #include <optional>
 #include <type_traits>
 #include <utility>
 
 #include "holds.hpp"
-#include "overlays.h"
 #include "rhino/arguments.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"
@@ -69,12 +67,6 @@ auto read_camera(const ON_3dmView& source, std::optional<ON_Viewport&> destinati
 }
 
 auto read_channel(IRhRdkRenderWindow& window, const ON_UUID& channel, const rhino_pixels& block) -> std::expected<void, values::Rhino_error>;
-
-auto draw_lines(const CRhinoDoc& document,
-    const ON_3dmView& view,
-    const CDisplayPipelineAttributes& attributes,
-    rhino_overlay_features_flags features,
-    const std::function<std::expected<void, values::Rhino_error>(const rhino_pixels&)>& receive) -> std::expected<void, values::Rhino_error>;
 
 inline auto fits(const rhino_region& region, ON_2iSize extent) -> bool {
     const auto [left, top, width, height] = region;

@@ -1,6 +1,7 @@
-#include "picks.hpp"
+#include "picks.h"
 
 #include <ankerl/unordered_dense.h>
+#include <stdckdint.h>
 
 #include <algorithm>
 #include <array>
@@ -20,15 +21,17 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
-#include "picks.h"
+#include "displays.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
+#include "rhino/buffers.h"
 #include "rhino/callbacks.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.h"
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"
 #include "rhino/identities.hpp"
+#include "rhino/pixels.h"
 #include "rhino/registrations.hpp"
 #include "rhino/slot_map.hpp"
 #include "rhino/threads.hpp"
@@ -233,6 +236,82 @@ auto Pick_filters::release(rhino_handle handle) noexcept -> std::expected<void, 
         filter->disable();
         values::contain([&filter] { dispatcher().detach(filter); });
         values::Protected_region::end(std::move(filter));
+    });
+}
+
+// --- [PIXELS]
+
+auto rectangle_of(const rhino_region& area) -> std::expected<ON_4iRect, values::Rhino_error> {
+    return values::filled(ON_4iRect{area.x, area.y, 0, 0}, values::Rhino_error::invalid, [&](ON_4iRect& rect) {
+        return area.width > 0 && area.height > 0 && !ckd_add(&rect.right, area.x, area.width) && !ckd_add(&rect.bottom, area.y, area.height);
+    });
+}
+
+namespace {
+
+auto visible_objects(CRhinoView& view, std::optional<const rhino_region&> region) -> std::expected<std::vector<rhino_uuid>, values::Rhino_error> {
+    ON_4iRect client = ON_4iRect::Zero;
+    view.GetClientRect(client);
+    return values::decode_optional(region, rectangle_of).transform([&](const std::optional<ON_4iRect>& requested) {
+        ON_4iRect clipped = client;
+        ON_SimpleArray<const CRhinoObject*> objects{};
+        const bool search = !client.IsRectEmpty() && (!requested || clipped.IntersectRect(client, *requested));
+        const int appended = search ? view.GetVisibleObjects(clipped, objects) : 0;
+        return objects | std::views::take(std::max(appended, 0)) | std::views::transform(borrowed<const CRhinoObject>) | std::views::join | std::views::transform([](const CRhinoObject& found) static {
+            return values::identity_of(found).id;
+        }) | std::ranges::to<std::vector>();
+    });
+}
+
+auto read_hits(CRhinoView& view, std::span<const rhino_screen_point> locations, std::span<rhino_object_component> output) -> std::expected<void, values::Rhino_error> {
+    const auto missed = rhino_object_component{.object = {}, .component = std::bit_cast<rhino_component_index>(ON_COMPONENT_INDEX::UnsetComponentIndex)};
+    const auto read = [&](CRhinoDisplayPipeline& pipeline) -> std::expected<void, values::Rhino_error> {
+        ON_4iRect client = ON_4iRect::Zero;
+        view.GetClientRect(client);
+        const auto in_client = [&](rhino_screen_point point) { return client.PtInRect({point.x, point.y}); };
+        const auto sample = [&](const CRhinoDib& map) {
+            const auto width = map.Width();
+            const auto height = map.Height();
+            return values::require(width > 0 && height > 0 && std::in_range<int>(width) && std::in_range<int>(height), values::Rhino_error::declined).transform([&] {
+                const ON_2iSize logical{client.Width(), client.Height()};
+                const ON_2iSize frame{static_cast<int>(width), static_cast<int>(height)};
+                const auto saved = values::disjoint(locations, output) ? std::vector<rhino_screen_point>{} : std::vector{std::from_range, locations};
+                std::ranges::transform(saved.empty() ? locations : std::span{saved}, output.begin(), [&](rhino_screen_point point) {
+                    ON_COMPONENT_INDEX component = ON_COMPONENT_INDEX::UnsetComponentIndex;
+                    const auto pixel = in_client(point) ? mapped_pixel({point.x - client.left, point.y - client.top}, logical, frame) : std::nullopt;
+                    return pixel.and_then([&](ON_2iPoint at) { return borrowed(pipeline.GetObjectAt(at.x, at.y, component)); })
+                        .transform(
+                            [&](const CRhinoObject& object) { return rhino_object_component{.object = values::identity_of(object), .component = std::bit_cast<rhino_component_index>(component)}; })
+                        .value_or(missed);
+                });
+            });
+        };
+        return std::ranges::none_of(locations, in_client) ? values::all().transform([&] { std::ranges::fill(output, missed); })
+                                                          : values::require(!pipeline.GeneratingSelectionMap(), values::Rhino_error::declined)
+                                                                .and_then([&] { return values::present(pipeline.GetSelectionMap(), values::Rhino_error::declined); })
+                                                                .and_then(sample);
+    };
+    return values::require(view.RhinoViewType() == CRhinoView::rhino_view_type, values::Rhino_error::unsupported)
+        .and_then([&] { return values::present(view.DisplayPipeline(), values::Rhino_error::missing); })
+        .and_then(read);
+}
+
+}
+
+extern "C" rhino_status rhino_visible_objects_read(uint32_t view, const rhino_region* _Nullable region, rhino_rows ids) noexcept {
+    return values::boundary(
+        [view, region](const rhino_rows& receiver) {
+            return values::require_main_thread()
+                .and_then([view] { return values::view_of(view); })
+                .and_then([region](CRhinoView& found) { return visible_objects(found, borrowed(region)); })
+                .transform([&receiver](const std::vector<rhino_uuid>& found) { values::deliver(receiver, found); });
+        },
+        values::receiver_of(ids));
+}
+
+extern "C" rhino_status rhino_screen_hits_read(uint32_t view, const rhino_screen_point* points, rhino_object_component* hits, size_t count) noexcept {
+    return values::boundary([=] {
+        return values::require_main_thread().and_then([=] { return values::build_from(read_hits, values::view_of(view), values::elements_of(points, count), values::elements_of(hits, count)); });
     });
 }
 

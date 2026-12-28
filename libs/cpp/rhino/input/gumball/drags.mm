@@ -24,7 +24,6 @@
 #include "rhino/geometry.h"
 #include "rhino/text.hpp"
 #include "rhino/viewport/displays.hpp"
-#include "rhino/viewport/picks.hpp"
 #include "rhino/widgets/interaction/events.hpp"
 #include "rhino/widgets/interaction/gestures.hpp"
 #include "rhino/widgets/interaction/guides.hpp"

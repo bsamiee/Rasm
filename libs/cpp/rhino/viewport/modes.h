@@ -9,6 +9,7 @@
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
 #include "rhino/sdk.h"
+#include "rhino/views.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -17,6 +18,8 @@ extern "C" {
 #pragma clang assume_nonnull begin
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [MODES]
 
 typedef struct rhino_mode_row {
     rhino_text section;
@@ -50,6 +53,31 @@ typedef struct rhino_mode_settings {
     uint8_t reserved[5];
 } rhino_mode_settings;
 
+// --- [PIPELINES]
+
+typedef struct rhino_pipeline {
+    rhino_uuid id;
+    rhino_text name;
+    rhino_pipeline_stage_flags replaced;
+    rhino_pipeline_stage_flags observed;
+    bool wireframe;
+    bool shaded;
+    uint8_t reserved[6];
+} rhino_pipeline;
+
+typedef struct rhino_pipeline_stage {
+    CRhinoDisplayPipeline* pipeline;
+    rhino_bounding_box* _Nullable bounds;
+    rhino_pipeline_stage_flags stage;
+    uint32_t reserved;
+} rhino_pipeline_stage;
+
+typedef struct rhino_pipeline_callbacks {
+    rhino_status (*on)(void* context, const rhino_pipeline_stage* stage);
+    void (*released)(void* context);
+    void* context;
+} rhino_pipeline_callbacks;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [TABLE]
@@ -77,6 +105,14 @@ typedef struct rhino_mode_settings {
 [[gnu::nothrow]] rhino_status rhino_display_mode_lights_read(const DisplayAttrsMgrListDesc* description, rhino_rows lights);
 
 [[gnu::nothrow]] rhino_status rhino_display_mode_lights_write(DisplayAttrsMgrListDesc* description, const ON_Light* _Nonnull const* _Nullable lights, size_t count);
+
+// --- [PIPELINES]
+
+[[gnu::nothrow]] rhino_status rhino_pipeline_register(rhino_session* session, const rhino_pipeline* pipeline, rhino_pipeline_callbacks callbacks, rhino_handle* handle);
+
+[[gnu::nothrow]] rhino_status rhino_display_pipeline_find(rhino_uuid pipeline);
+
+[[gnu::nothrow]] rhino_status rhino_display_pipelines_reset(uint32_t document);
 
 #pragma clang assume_nonnull end
 

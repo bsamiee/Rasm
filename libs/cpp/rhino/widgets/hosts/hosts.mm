@@ -28,7 +28,6 @@
 #include "rhino/registrations.hpp"
 #include "rhino/threads.hpp"
 #include "rhino/viewport/displays.hpp"
-#include "rhino/viewport/picks.hpp"
 #include "rhino/widgets/lists/scenes.hpp"
 #include "rhino/widgets/styles/transitions.hpp"
 #include "widgets.hpp"

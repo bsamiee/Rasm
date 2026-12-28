@@ -11,8 +11,9 @@
 #include "rhino/events.h"
 #include "rhino/events/events.h"
 #include "rhino/identities.h"
+#include "rhino/pixels.h"
+#include "rhino/viewport/captures.h"
 #include "rhino/viewport/modes.h"
-#include "rhino/viewport/pipelines.h"
 #include "rhino/viewport/views.h"
 #include "rhino/views.h"
 #include "rhino_host/library_session.hpp"
@@ -43,13 +44,30 @@ constexpr Callbacks ignored{.on = [](void*, const auto*) static { return rhino_s
 
 TEST_CASE("A worker cannot reach a view or the application settings", "[rhino][viewport]") {
     constexpr std::int32_t canary = -7;
-    rhino_world_axes_icon icon{.axis_length = canary, .label_radius = canary};
-    void* content = &icon;
-    CHECK(test::off_main_thread(rhino_world_axes_icon_read, &icon) == rhino_status_declined);
-    CHECK(icon.axis_length == 0);
-    CHECK(icon.label_radius == 0);
+    rhino_view_aids aids{.axes_icon_length = canary, .axes_icon_label_radius = canary, .uv_indicators = true, .reserved = {}};
+    void* content = &aids;
+    CHECK(test::off_main_thread(rhino_view_aids_exchange, nullptr, &aids) == rhino_status_declined);
+    CHECK(aids.axes_icon_length == 0);
+    CHECK(aids.axes_icon_label_radius == 0);
+    CHECK_FALSE(aids.uv_indicators);
     CHECK(test::off_main_thread(rhino_view_content_read, 1U, &content) == rhino_status_declined);
     CHECK(content == nullptr);
+}
+
+TEST_CASE("A view capture needs the main thread, then a receiver or a picture to lay lines over, before it looks for its document", "[rhino][viewport]") {
+    ON::Begin();
+    ON_Viewport camera;
+    unsigned deliveries{};
+    const rhino_pixels picture{};
+    rhino_view_capture capture{};
+    capture.view.viewport = &camera;
+    CHECK(test::worker_then_caller(rhino_view_capture_read, &capture, test::counting_rows(deliveries)) == std::array{rhino_status_declined, rhino_status_missing});
+    CHECK(rhino_view_capture_read(&capture, {}) == rhino_status_invalid);
+    capture.lines_over = &picture;
+    CHECK(rhino_view_capture_read(&capture, {}) == rhino_status_invalid);
+    capture.layer = rhino_view_layer_lines;
+    CHECK(rhino_view_capture_read(&capture, {}) == rhino_status_missing);
+    CHECK(deliveries == 0U);
 }
 
 TEST_CASE("Reset and display mode access refuse workers before consulting a document or the mode table", "[rhino][viewport]") {

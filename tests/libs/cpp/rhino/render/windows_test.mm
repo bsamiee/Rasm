@@ -8,7 +8,6 @@
 #include "rhino/errors.h"
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
-#include "rhino/render/overlays.h"
 #include "rhino/render/sessions.h"
 #include "rhino/render/windows.h"
 #include "rhino/views.h"
@@ -28,23 +27,15 @@ TEST_CASE("Sessions are read and controlled on the main thread alone, and an abs
     CHECK(deliveries == 0U);
 }
 
-TEST_CASE("Window creation and overlays require the main thread before document lookup", "[rhino][render]") {
+TEST_CASE("Window creation requires the main thread before document lookup", "[rhino][render]") {
     ON::Begin();
     ON_Viewport camera;
-    const rhino_render_overlay overlay{
-        .view = {.viewport = &camera, .blur_distance = 0.0, .blur_aperture = 0.0, .blur_jitter = 0.0, .blur_samples = 0U, .blur = rhino_focal_blur_none},
-        .mode = {},
-        .document = CRhinoDoc::NullRuntimeSerialNumber,
-        .features = rhino_overlay_features_flags_none,
-        .width = 1,
-        .height = 1
-    };
+    const rhino_render_view view{.viewport = &camera, .blur_distance = 0.0, .blur_aperture = 0.0, .blur_jitter = 0.0, .blur_samples = 0U, .blur = rhino_focal_blur_none};
+    constexpr auto document = CRhinoDoc::NullRuntimeSerialNumber;
     auto session = std::bit_cast<rhino_uuid>(ON_max_uuid);
-    const rhino_pixels output{};
-    CHECK(test::off_main_thread(rhino_render_window_create, overlay.document, &overlay.view, 1, 1, &session) == rhino_status_declined);
+    CHECK(test::off_main_thread(rhino_render_window_create, document, &view, 1, 1, &session) == rhino_status_declined);
     CHECK(ON_UuidIsNil(std::bit_cast<ON_UUID>(session)));
-    CHECK(rhino_render_window_create(overlay.document, &overlay.view, 1, 1, &session) == rhino_status_missing);
-    CHECK(test::worker_then_caller(rhino_render_overlay_combine, &overlay, &output) == std::array{rhino_status_declined, rhino_status_missing});
+    CHECK(rhino_render_window_create(document, &view, 1, 1, &session) == rhino_status_missing);
 }
 
 TEST_CASE("A renderer thread can resolve a channel independently of document access", "[rhino][render]") {

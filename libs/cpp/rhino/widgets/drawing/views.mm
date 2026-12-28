@@ -8,7 +8,7 @@
 #include <utility>
 
 #include "data/outcomes/borrowed.hpp"
-#include "rhino/viewport/captures.hpp"
+#include "rhino/viewport/displays.hpp"
 #include "rhino/widgets/lists/rows.hpp"
 #include "rhino/widgets/styles/styles.hpp"
 

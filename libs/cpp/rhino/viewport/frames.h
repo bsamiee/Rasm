@@ -131,6 +131,31 @@ typedef struct rhino_frame_nested {
     uint8_t reserved[7];
 } rhino_frame_nested;
 
+// --- [STARTS]
+
+typedef struct rhino_frame_fill {
+    rhino_color top_left;
+    rhino_color bottom_left;
+    rhino_color top_right;
+    rhino_color bottom_right;
+    bool set;
+    uint8_t reserved[3];
+} rhino_frame_fill;
+
+typedef struct rhino_frame_start {
+    rhino_uuid viewport;
+    rhino_frame_fill* fill;
+    uint32_t document;
+    bool page_space;
+    uint8_t reserved[3];
+} rhino_frame_start;
+
+typedef struct rhino_frame_start_callbacks {
+    rhino_status (*on)(void* context, const rhino_frame_start* frame);
+    void (*released)(void* context);
+    void* context;
+} rhino_frame_start_callbacks;
+
 // --- [SCOPES]
 
 typedef struct rhino_view_side {
@@ -175,6 +200,10 @@ typedef struct rhino_frame_projection {
 [[gnu::nothrow]] rhino_status rhino_frame_draw_nested(CRhinoDisplayPipeline* pipeline, const rhino_frame_nested* nested);
 
 [[gnu::nothrow]] rhino_status rhino_frame_draw_captured(CRhinoDisplayPipeline* pipeline, const ON_Viewport* destination, bool refresh);
+
+// --- [STARTS]
+
+[[gnu::nothrow]] rhino_status rhino_frame_start_add(rhino_session* session, rhino_frame_start_callbacks callbacks, rhino_handle* handle);
 
 // --- [SCOPES]
 

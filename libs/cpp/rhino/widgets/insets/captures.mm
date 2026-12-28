@@ -1,5 +1,3 @@
-#include "rhino/viewport/captures.hpp"
-
 #import <Metal/Metal.h>
 #include <ankerl/unordered_dense.h>
 #include <boost/scope/scope_exit.hpp>
@@ -37,7 +35,6 @@
 #include "rhino/pixels.hpp"
 #include "rhino/threads.hpp"
 #include "rhino/viewport/displays.hpp"
-#include "rhino/viewport/views.hpp"
 #include "rhino/widgets/drawing/uniforms.hpp"
 #include "rhino/widgets/drawing/views.hpp"
 #include "rhino/widgets/lists.h"

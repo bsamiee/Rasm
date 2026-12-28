@@ -2,9 +2,12 @@
 
 #include <stdint.h>
 
+#include "frames.h"
+#include "rhino/buffers.h"
 #include "rhino/errors.h"
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
+#include "rhino/sdk.h"
 #include "rhino/views.h"
 
 #ifdef __cplusplus
@@ -30,18 +33,37 @@ typedef enum __attribute__((flag_enum)) rhino_overlay_features_flags : uint32_t 
     rhino_overlay_features_flags_section_boundary = 1U << 10U
 } rhino_overlay_features_flags;
 
-typedef struct rhino_render_overlay {
+typedef enum rhino_view_layer : uint32_t { rhino_view_layer_picture, rhino_view_layer_light, rhino_view_layer_mask, rhino_view_layer_lines, rhino_view_layer_depth } rhino_view_layer;
+
+typedef struct rhino_view_capture {
     rhino_render_view view;
+    const DisplayAttrsMgrListDesc* _Nullable description;
+    const rhino_pixels* _Nullable lines_over;
+    rhino_frame_mask mask;
+    rhino_uuid viewport;
     rhino_uuid mode;
     uint32_t document;
+    int32_t samples;
     rhino_overlay_features_flags features;
-    int32_t width;
-    int32_t height;
-} rhino_render_overlay;
+    rhino_view_layer layer;
+    bool conduits;
+    uint8_t reserved[7];
+} rhino_view_capture;
+
+typedef struct rhino_view_image {
+    rhino_pixels pixels;
+    const float* _Nullable distances;
+    double gamma;
+    int32_t samples;
+    bool post_processed;
+    uint8_t reserved[3];
+} rhino_view_image;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] rhino_status rhino_render_overlay_combine(const rhino_render_overlay* overlay, const rhino_pixels* pixels);
+[[gnu::nothrow]] rhino_status rhino_view_capture_read(const rhino_view_capture* capture, rhino_rows images);
+
+[[gnu::nothrow]] rhino_status rhino_print_tile_read(const CRhinoPrintInfo* print_info, const rhino_uuid* _Nullable mode, rhino_region tile, rhino_rows pixels);
 
 #pragma clang assume_nonnull end
 

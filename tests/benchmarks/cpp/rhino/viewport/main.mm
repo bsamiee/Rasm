@@ -20,7 +20,7 @@
 #include "bench/results.hpp"
 #include "bench/runner.hpp"
 #include "rhino/errors.h"
-#include "rhino/viewport/scenes.h"
+#include "rhino/viewport/depth.h"
 #include "rhino_host/runtime.hpp"
 
 namespace bench {
