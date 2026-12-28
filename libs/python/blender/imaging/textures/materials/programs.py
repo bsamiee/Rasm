@@ -58,6 +58,7 @@ class Tile(Domain, frozen=True, eq=False, dict=True, weakref=True):
       `clamp` on both cuts a window from a surface without end, the same texel at the same place in every window
     - `overlap`: Meters along a repeating edge within which stages that do not repeat are cut, an eighth of the shorter side where unstated and 0 for none
     - `feather`: Meters the two sides of that cut blend over
+    - `stretch`: Largest share a regular spacing may change by to come round on a repeating edge. A pattern past it is cut there, and at 1 every one closes
     """
 
     texels: int | tuple[int, int] = 2048
@@ -67,6 +68,7 @@ class Tile(Domain, frozen=True, eq=False, dict=True, weakref=True):
     down: str = "periodic"
     overlap: float | None = None
     feather: float = 0.0
+    stretch: float = 1.0
 
     @property
     def shape(self) -> tuple[int, int]:
