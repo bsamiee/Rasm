@@ -219,11 +219,10 @@ struct Culm_node {
         at,
         heading,
         {kind,
+            {solid, pore},
             metal::mix(metal::mix(metal::mix(tissue, vascular, share.value), bare, covered.value), float3(nodes.bloom), waxed),
             lumen_light(vascular, mouth),
             mouth,
-            solid,
-            pore,
             ridges * outer + sealed * max(-stem[2], 0.0F) + bundle * (fibers.swelling * (1.0F - share)),
             1.0F - covered.value});
 

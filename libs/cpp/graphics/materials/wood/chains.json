@@ -591,7 +591,7 @@
                 { "stage": "material_units", "base": "logs" },
                 { "stage": "material_sawing", "base": "log" },
                 { "stage": "material_log", "base": "pine", "stem": { "base": "conifer", "radius": 0.115, "sweep": 0.004 } },
-                { "stage": "material_greying", "base": "seasoned" }
+                { "stage": "material_greying", "base": "centuries" }
             ]
         },
         "birch_sanded_through": {
