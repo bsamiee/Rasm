@@ -937,6 +937,7 @@ PRESET Paper_curl Whole_sheet_dog_eared_curls[] = {{.from = {0.075F, -0.15F}, .t
 
 PRESET Imaging_scan Imaging_scan_flatbed = {
     .lid = {0.78F, 0.78F, 0.76F},
+    .enlargement = 1.0F,
     .skew = 0.006F,
     .gutter_reach = 0.03F,
     .lamp = 0.012F,
@@ -970,6 +971,7 @@ PRESET Imaging_scan Imaging_scan_flatbed = {
 
 PRESET Imaging_scan Imaging_scan_book = {
     .lid = {0.02F, 0.02F, 0.02F},
+    .enlargement = 1.0F,
     .skew = -0.008F,
     .spine = -0.5F,
     .gutter = 0.02F,
@@ -1006,6 +1008,7 @@ PRESET Imaging_scan Imaging_scan_book = {
 
 PRESET Imaging_scan Imaging_scan_dragged = {
     .lid = {0.03F, 0.03F, 0.03F},
+    .enlargement = 1.0F,
     .skew = 0.03F,
     .gutter_reach = 0.03F,
     .lamp = 0.012F,
@@ -1044,6 +1047,7 @@ PRESET Imaging_scan Imaging_scan_dragged = {
 
 PRESET Imaging_scan Imaging_scan_dirty = {
     .lid = {0.78F, 0.78F, 0.76F},
+    .enlargement = 1.0F,
     .skew = 0.006F,
     .gutter_reach = 0.03F,
     .lamp = 0.012F,
@@ -1077,6 +1081,7 @@ PRESET Imaging_scan Imaging_scan_dirty = {
 
 PRESET Imaging_scan Imaging_scan_open_lid = {
     .lid = {0.0F, 0.0F, 0.0F},
+    .enlargement = 1.0F,
     .skew = 0.006F,
     .gutter_reach = 0.03F,
     .lamp = 0.012F,
@@ -1117,8 +1122,7 @@ PRESET Imaging_page_photograph Imaging_page_photograph_book = {
     .tilt = 0.22F,
     .turn = 1.45F,
     .roll = 0.03F,
-    .view = 1.15F,
-    .focus = 0.012F,
+    .focus = {.focal_length = 0.0076F, .f_number = 1.8F, .sensor_height = 0.0074F},
     .rise = 0.011F,
     .reach = 0.024F,
     .ground = {0.13F, 0.08F, 0.05F},
@@ -1132,8 +1136,7 @@ PRESET Imaging_page_photograph Imaging_page_photograph_sheet = {
     .tilt = 0.12F,
     .turn = 1.6F,
     .roll = -0.02F,
-    .view = 1.15F,
-    .focus = 0.01F,
+    .focus = {.focal_length = 0.0076F, .f_number = 1.8F, .sensor_height = 0.0074F},
     .rise = 0.0F,
     .reach = 0.024F,
     .ground = {0.3F, 0.21F, 0.14F},
@@ -1155,11 +1158,7 @@ PRESET Photocopier Photocopier_office = {
     .stray_reach = 0.0004F,
     .scars = {.shape = mark_shape_spot, .spacing = 0.13F, .size = 0.00062F, .size_spread = 0.35F, .roughness = 0.24F},
     .drum_length = 0.094F,
-    .supply = 1.0F,
-    .enlargement = 1.0F,
-    .skew_spread = 0.001F,
-    .shift_spread = 0.0003F,
-    .glass = {.color = {0.3F, 0.3F, 0.3F}, .dust = {.shape = mark_shape_spot, .spacing = 0.027F, .clear = 0.3F, .burst = 0.05F, .size = 3.2e-05F, .size_spread = 0.9F, .roughness = 0.24F}}
+    .supply = 1.0F
 };
 
 PRESET Photocopier Photocopier_worn = {
@@ -1175,28 +1174,5 @@ PRESET Photocopier Photocopier_worn = {
     .scars = {.shape = mark_shape_spot, .spacing = 0.05F, .size = 0.00062F, .size_spread = 0.35F, .roughness = 0.24F},
     .drum_length = 0.094F,
     .supply = 0.94F,
-    .fading = {.amount = 0.05F, .width = 0.03F, .length = 0.2F, .angle = 1.5707964F},
-    .enlargement = 1.004F,
-    .skew = 0.003F,
-    .skew_spread = 0.004F,
-    .shift = {0.0003F, 0.0005F},
-    .shift_spread = 0.0008F,
-    .open_lid = 0.8F,
-    .lid_reach = 0.006F,
-    .glass = {
-        .color = {0.2F, 0.2F, 0.2F},
-        .dust = {.shape = mark_shape_spot, .spacing = 0.0094F, .clear = 0.3F, .burst = 0.05F, .size = 4.4e-05F, .size_spread = 0.9F, .roughness = 0.24F},
-        .hairs = {
-            .shape = mark_shape_line,
-            .spacing = 0.17F,
-            .clear = 0.5F,
-            .burst = 0.05F,
-            .size = 0.0018F,
-            .size_spread = 0.35F,
-            .width = 7e-05F,
-            .curl = 3.0F,
-            .angle_spread = 3.1415927F,
-            .variation = 1.0F
-        }
-    }
+    .fading = {.amount = 0.05F, .width = 0.03F, .length = 0.2F, .angle = 1.5707964F}
 };

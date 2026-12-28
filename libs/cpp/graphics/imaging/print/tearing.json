@@ -7,7 +7,7 @@
         "paste": { "source": "Estimated", "kind": "paste", "size": [0.03, 0.02], "roughness": 1.0 }
     },
     "Paper_rip": {
-        "opened": { "source": "Gash of 2.7 to 4.1 mm in a worn fold", "count": 2, "action": "opened", "opening": 0.004, "following": 0.5, "straying": 0.004, "core": 6e-4, "lift": 4e-4 },
+        "opened": { "source": "Slits of 1 to 3 mm where the folds of a railroad map of 1891, Library of Congress 95682120, public domain wore through. The rest estimated", "count": 2, "action": "opened", "opening": 0.002, "following": 0.5, "straying": 0.004, "core": 6e-4, "lift": 4e-4 },
         "corner": { "source": "Estimated", "count": 2, "action": "removed", "following": 0.5, "straying": 0.004, "core": 0.0022, "lift": 6e-4 }
     }
 }

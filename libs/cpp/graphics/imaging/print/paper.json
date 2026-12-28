@@ -2,46 +2,40 @@
     "Whole_sheet": {
         "flat": { "source": "Estimated", "paper": { "size": [0.21, 0.297], "contact": 1.0, "age": { "color": [0.93, 0.8, 0.5], "edge_reach": 0.01 }, "light": { "toward": [-0.7, -0.6, 1.0], "ambient": 0.5, "spread": 0.05 } } },
         "folded": {
-            "source": "Worn bands of 0.5 to 1.6 mm on scanned black sheets, whose scale is uncertain by half",
+            "source": "Bands 0.9 to 1.1 mm wide at half depth on a railroad map of 1891, Library of Congress 95682120, public domain. The rest estimated",
             "base": "flat",
             "paper": { "age": { "yellowing": 0.25, "edge": 0.5, "edge_reach": 0.008 } },
             "folds": [
-                { "from": [-0.5, 0.0], "to": [0.5, 0.0], "angle": 0.22, "radius": 1.8e-4, "wear": 0.55, "band": 9e-4, "crossing": "turning" },
-                { "from": [0.0, -0.5], "to": [0.0, 0.5], "angle": -0.2, "radius": 1.6e-4, "wear": 0.45, "band": 8e-4, "crossing": "turning" },
-                { "from": [-0.06, 0.071], "to": [0.09, 0.073], "angle": -0.16, "radius": 1.4e-4, "taper": 0.03, "wear": 0.3, "band": 6.5e-4, "crossing": "apart" }
+                { "from": [-0.5, 0.0], "to": [0.5, 0.0], "angle": 0.22, "radius": 1.8e-4, "wear": 0.55, "band": 0.001, "crossing": "turning" },
+                { "from": [0.0, -0.5], "to": [0.0, 0.5], "angle": -0.2, "radius": 1.6e-4, "wear": 0.45, "band": 0.001, "crossing": "turning" },
+                { "from": [-0.06, 0.071], "to": [0.09, 0.073], "angle": -0.16, "radius": 1.4e-4, "taper": 0.03, "wear": 0.3, "band": 9e-4, "crossing": "apart" }
             ],
             "waves": ["swells"]
         },
         "crumpled": { "source": "Estimated", "base": "flat", "paper": { "age": { "yellowing": 0.1 }, "crushing": { "size": 0.055, "ratio": 0.62, "count": 6, "slope": 0.085, "evenness": 0.15, "patch": 0.1, "width": 2e-4, "wear": 0.35, "seed": 5 } }, "waves": ["swells"] },
         "torn": {
-            "source": "Rims of torn strips scanned at 300 dpi, a fringe of 0.2 mm and a wander of 0.25 to 0.62 mm",
+            "source": "Estimated",
             "base": "flat",
-            "paper": { "size": [0.19, 0.26], "age": { "yellowing": 0.2 }, "tear": { "sides": [0.0, 0.0, 0.0, 0.012], "wander": 0.06, "core": 0.002 } },
+            "paper": { "size": [0.19, 0.26], "age": { "yellowing": 0.2 }, "tear": { "sides": [0.0, 0.0, 0.0, 0.01], "wander": 0.05, "core": 0.0015 } },
             "rips": [{ "base": "corner", "count": 5 }],
             "points": [{ "place": [0.1, -0.02] }, { "place": [0.07, -0.045] }, { "place": [0.045, -0.06] }, { "place": [0.03, -0.095] }, { "place": [0.012, -0.135] }],
             "waves": ["swells"]
         },
         "burned": {
-            "source": "Fitted by eye to scanned burnt edges",
+            "source": "Estimated",
             "base": "flat",
-            "paper": { "size": [0.19, 0.26], "age": { "yellowing": 0.3, "edge": 0.4 }, "burn": { "sides": [0.022, 0.0, 0.0, 0.03], "wander": 0.045, "charring": 1.6, "char_reach": 0.0011, "tar": 2.3, "tar_reach": 0.002, "plateau": 0.17, "plateau_reach": 0.007, "tooth": 0.0012, "flake": 0.009, "flake_lift": 6e-4 } },
+            "paper": { "size": [0.19, 0.26], "age": { "yellowing": 0.3, "edge": 0.4 }, "burn": { "sides": [0.02, 0.0, 0.0, 0.03], "wander": 0.04, "charring": 2.0, "char_reach": 0.001, "tar": 2.0, "tar_reach": 0.002, "plateau": 0.2, "plateau_reach": 0.008, "tooth": 0.001, "flake": 0.01, "flake_lift": 5e-4 } },
             "waves": [{ "base": "swells", "height": 5e-4, "width": 0.03, "length": 0.04 }]
         },
         "aged": {
-            "source": "Fold fitted to one yellowed leaf, whose crease keeps 0.82, 0.70 and 0.52 of the color of the sheet. The rest estimated",
+            "source": "Fold fitted to the long folds of a railroad map of 1891, Library of Congress 95682120, public domain, whose middle keeps 0.85, 0.78 and 0.73 of the color beside it, in bands 1 mm wide. The rest estimated",
             "base": "flat",
-            "paper": { "age": { "yellowing": 0.9, "edge": 1.6, "edge_reach": 0.012, "crease": 7.5, "grime": 0.1 } },
-            "folds": [{ "from": [-0.5, 0.0], "to": [0.5, 0.0], "angle": 0.12, "radius": 2e-4, "wear": 0.4, "band": 8e-4, "crossing": "turning" }],
+            "paper": { "age": { "yellowing": 0.9, "edge": 1.6, "edge_reach": 0.012, "crease": 2.5, "grime": 0.15 } },
+            "folds": [{ "from": [-0.5, 0.0], "to": [0.5, 0.0], "angle": 0.12, "radius": 2e-4, "wear": 0.4, "band": 0.001, "crossing": "turning" }],
             "waves": ["swells"],
             "marks": ["stain", "foxing"]
         },
-        "pasted": {
-            "source": "Pleats and ridges of wheat-pasted posters, scanned at 600 dpi",
-            "base": "flat",
-            "paper": { "size": [0.6, 0.85], "age": { "yellowing": 0.2, "edge_reach": 0.02 } },
-            "waves": [{ "base": "swells", "height": 1e-4, "width": 0.03, "length": 0.05 }],
-            "marks": ["pleats", "joined_pleats", "ridges"]
-        },
+        "pasted": { "source": "Estimated", "base": "flat", "paper": { "size": [0.6, 0.85], "age": { "yellowing": 0.2, "edge_reach": 0.02 } }, "waves": [{ "base": "swells", "height": 1e-4, "width": 0.03, "length": 0.05 }], "marks": ["pleats", "joined_pleats", "ridges"] },
         "freshly_pasted": { "source": "Estimated", "base": "pasted", "marks": ["wet_paste", "air", "pleats", "joined_pleats", "ridges"] },
         "corrugated": { "source": "C flute, 7.2 mm", "base": "flat", "paper": { "size": [0.3, 0.4], "light": { "toward": [-0.8, -0.5, 0.9] } }, "waves": ["flutes"] },
         "rained_on": {
@@ -74,11 +68,11 @@
         "stain": { "source": "Estimated", "scattered": { "shape": "spot", "spacing": 0.128, "size": 0.05, "size_spread": 0.5, "roughness": 0.18 }, "browning": 0.35, "rim": 1.3, "rim_width": 5e-4 },
         "drops": { "source": "Estimated", "scattered": { "shape": "spot", "spacing": 0.03, "size": 0.0039, "size_spread": 0.45, "roughness": 0.18, "angle": 1.5707964 }, "rim": 0.5, "rim_width": 7e-4, "carrying": 0.012 },
         "runs": { "source": "Estimated", "scattered": { "shape": "run", "spacing": 0.2, "size": 0.195, "size_spread": 0.35, "width": 0.004, "roughness": 0.9, "angle": 1.5707964 }, "rim": 0.5, "rim_width": 7e-4, "carrying": 0.012 },
-        "pleats": { "source": "Wheat-pasted posters, scanned at 600 dpi", "scattered": { "shape": "lap", "spacing": 0.22, "size": 0.2, "size_spread": 0.3, "width": 0.008, "curl": 0.48, "angle": -1.1, "angle_spread": 0.2 }, "height": 3.5e-4 },
-        "joined_pleats": { "source": "Pairs of pleats that part at 25 to 30 degrees on wheat-pasted posters, scanned at 600 dpi", "base": "pleats", "scattered": { "spacing": 0.4, "fork": 0.48, "curl": 0.2, "seed": 1 } },
-        "ridges": { "source": "Wheat-pasted posters, scanned at 600 dpi", "scattered": { "shape": "line", "spacing": 0.055, "size": 0.032, "size_spread": 0.3, "width": 6e-4, "curl": 0.48, "fork": 0.31, "angle": -1.1, "angle_spread": 0.2 }, "height": 2.5e-4 },
+        "pleats": { "source": "Estimated", "scattered": { "shape": "lap", "spacing": 0.25, "size": 0.18, "size_spread": 0.4, "width": 0.006, "curl": 0.4, "angle": -1.2, "angle_spread": 0.3 }, "height": 3e-4 },
+        "joined_pleats": { "source": "Estimated", "base": "pleats", "scattered": { "spacing": 0.45, "fork": 0.4, "curl": 0.2, "seed": 1 } },
+        "ridges": { "source": "Estimated", "scattered": { "shape": "line", "spacing": 0.06, "size": 0.03, "size_spread": 0.4, "width": 5e-4, "curl": 0.4, "fork": 0.3, "angle": -1.2, "angle_spread": 0.3 }, "height": 2e-4 },
         "wet_paste": { "source": "Estimated", "scattered": { "shape": "spot", "spacing": 0.1, "size": 0.16, "size_spread": 0.4, "roughness": 0.2 }, "water": 1.0 },
-        "air": { "source": "Bubbles under wheat-pasted posters, scanned at 600 dpi", "scattered": { "shape": "spot", "spacing": 0.012, "size": 0.0012, "size_spread": 0.4, "roughness": 0.2 }, "water": -1.0 },
+        "air": { "source": "Estimated", "scattered": { "shape": "spot", "spacing": 0.015, "size": 0.001, "size_spread": 0.5, "roughness": 0.2 }, "water": -1.0 },
         "shives": { "source": "Estimated", "scattered": { "shape": "line", "spacing": 0.011, "size": 4.9e-4, "size_spread": 0.3, "width": 3.2e-5, "curl": 3.0, "angle_spread": 3.1415927, "variation": 1.0 }, "charring": 0.45 }
     },
     "Paper_stock": {

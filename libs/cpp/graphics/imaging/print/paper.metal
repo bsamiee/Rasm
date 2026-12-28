@@ -267,7 +267,7 @@ static inline auto laid_on(const Sheet_face face, const Fastened held) -> Sheet_
     const float2 across = (raised_at(int2(1, 0)) - raised_at(int2(-1, 0))) / (2.0F * texel);
     const float2 down = (raised_at(int2(0, 1)) - raised_at(int2(0, -1))) / (2.0F * texel);
     const bool stacked = !metal::is_null_texture(beneath);
-    const float4 below = stacked ? beneath.read(position) : float4(0.0F);
+    const float4 below = stacked ? unpremultiply(beneath.read(position)) : float4(0.0F);
     const float4 under = metal::is_null_texture(beneath_relief) ? float4(0.0F) : beneath_relief.read(position);
 
     const Film_variation clouds{stock.formation, stock.formation_size, stock.formation_size, 0.0F};
@@ -331,12 +331,12 @@ static inline auto laid_on(const Sheet_face face, const Fastened held) -> Sheet_
         const Fastened over = fastened(fastener, pixel, texel, branch(field, 64U + index));
         return over.held > 0.0F ? laid_on(held, over) : held;
     });
-    reflectance.write(float4(finished.color, finished.opacity), position);
+    reflectance.write(premultiply(float4(finished.color, finished.opacity)), position);
     write_bound(relief, float4(finished.height, finished.slope, finished.opacity), position);
     write_bound(specular, float4(finished.specular, finished.roughness), position);
     write_bound(transmission, float4(finished.transmitted, finished.mirrored), position);
     write_bound(passed, float4(once.color(), 1.0F), position);
-    write_bound(emission, float4(finished.emitted, light.emission.a), position);
+    write_bound(emission, float4(finished.emitted * finished.opacity, light.emission.a), position);
 }
 
 // --- [LIGHT]
@@ -352,7 +352,7 @@ static inline auto laid_on(const Sheet_face face, const Fastened held) -> Sheet_
     const int2 extent = int2(texture_extent(relief));
     const float texel = lighting.texel_size;
     const Sheet_light light = lighting.light;
-    const float4 color = reflectance.read(position);
+    const float4 color = unpremultiply(reflectance.read(position));
     const float4 shape = relief.read(position);
     const float2 own = Sheet_window{float2(lighting.center), float2(extent) * texel}.place(position, texel);
     const auto beyond = [&](const float2 at) { return surroundings.sample(smooth, Sheet_window{float2(lighting.around), float2(texture_extent(surroundings)) * lighting.around_texel}(at)); };
