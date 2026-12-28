@@ -209,7 +209,7 @@ public sealed class MaterialEdit {
                    (nameof(material_printed_sheet.emission), surface.Emission), (nameof(material_printed_sheet.height), surface.Relief))
                    .Choose(static plane => plane.Shown.Map(shown => (plane.Control, Shown: shown)))
                    .MapM(plane => renderer.Rendered(plane.Shown, view.Extent).Map(frame => (plane.Control, frame)))
-               select Printed(name, proof, view, planes, list, on, with);
+               select Printed(name, proof, view, planes, list, @on, with);
     }
 
     [Description("Prints a picture on the processor with a named press, at the stated picture and paper sizes in meters")]
@@ -220,7 +220,7 @@ public sealed class MaterialEdit {
                fixed (Vector4* first = pixels)
                    return Pressed(library, picture.Extent, (float*)first, press.Key, size, paper, place, view, impression);
            }, ColorEncoding.LinearSrgb).Bind(static result => result)
-               .Map(planes => Printed(name, press.Value, view, planes, list, on, with)))
+               .Map(planes => Printed(name, press.Value, view, planes, list, @on, with)))
            select edit;
 
     private static unsafe Fin<Seq<(string Control, PixelFrame Frame)>> Pressed(MaterialLibrary library, PixelExtent extent, float* pixels, string press, Vector2 size,

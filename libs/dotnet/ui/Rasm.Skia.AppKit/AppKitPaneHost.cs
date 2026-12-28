@@ -67,7 +67,7 @@ public sealed class AppKitPaneHost : OverlayHost {
                       from resigned in AppKitAppearance.Observing(NSApplication.DidResignActiveNotification, _ => Deactivated())
                       from activated in AppKitAppearance.Observing(NSApplication.DidBecomeActiveNotification, _ => ignore(Restaged()))
                       from monitored in use(() => NSEvent.AddLocalMonitorForEventsMatchingMask(NSEventMask.KeyDown | NSEventMask.KeyUp | NSEventMask.FlagsChanged,
-                          raised => Monitored(raised).ValueUnsafe()), static monitor => {
+                          raised => Monitored(raised).ValueUnsafe()!), static monitor => {
                               NSEvent.RemoveMonitor(monitor);
                               monitor.Dispose();
                           })

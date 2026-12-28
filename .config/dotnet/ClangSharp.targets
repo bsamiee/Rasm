@@ -53,7 +53,6 @@
         <_BindingFunction Include="FusedMultiplyAdd" Declaration="fmaf" />
         <_BindingFunction Include="Ieee754Remainder" Declaration="remainderf" />
         <_BindingFunction Include="IsFinite" Declaration="isfinite" />
-        <_BindingFunction Include="IsNormal" Declaration="isnormal" />
         <_BindingFunction Include="LogP1" Declaration="log1pf" />
         <_BindingFunction Include="MaxNumber" Declaration="fmaxf" />
         <_BindingFunction Include="MinNumber" Declaration="fminf" />

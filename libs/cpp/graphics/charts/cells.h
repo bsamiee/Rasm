@@ -227,7 +227,8 @@ chart_run_over(const shading_value_scale scale, const float length, const float 
     const float low = shading_value_scale_coordinate(scale, scale.lowest);
     const float high = shading_value_scale_coordinate(scale, scale.highest);
     const bool spread = low < high || low > high;
-    const float alone = __builtin_isnormal(low) ? __builtin_fabsf(low) : 1.0F;
+    const float held = __builtin_fabsf(low);
+    const float alone = held >= __FLT_MIN__ && held <= __FLT_MAX__ ? held : 1.0F;
     const float level = __builtin_log2f((spread ? __builtin_fabsf(high - low) : alone) * size / length);
     const float whole = __builtin_floorf(level + 0x1p-10F);
     const float risen = shading_value_scale_clipped(level - whole);
