@@ -70,7 +70,9 @@ extension AuthoredRecord.Member {
         switch content {
         case .field(let field): return try parts.stated(field)
         case .picture(let picture): return try parts.stated(picture)
-        case .following(let following, let lanes, _): return JSONValue.object(try following.stated(by: parts, lanes: lanes)).stating(["value": numbers.isEmpty ? nil : .stated(numbers)])
+        case .following(let following, let lanes, _):
+            let value: JSONValue? = numbers.isEmpty ? nil : JSONValue.stated(numbers)
+            return JSONValue.object(try following.stated(by: parts, lanes: lanes)).stating(["value": value])
         case .rows: return nil
         }
     }
@@ -84,8 +86,9 @@ extension RecordLayout {
         try RenderingError.require(
             own.allSatisfy { member in name(at: member.offset) != nil }, .unfit, at: record, stating: "\(record) reads something behind its own numbers, which a design states apart from it")
         let starts = Set(own.map(\.offset))
-        let shown = Set(fields.filter { field in starts.contains(field.offset) || field.isFigure && bytes[field.place].contains { byte in byte != 0 } }.map(\.list))
-        let named = OrderedDictionary(grouping: fields.filter { field in shown.contains(field.list) && (field.isFigure || starts.contains(field.offset)) }, by: \.name)
+        let stateable: [Field] = fields.filter { field -> Bool in field.isFigure || starts.contains(field.offset) }
+        let shown: Set<Substring> = Set(stateable.filter { field -> Bool in starts.contains(field.offset) || bytes[field.place].contains { byte in byte != 0 } }.map(\.list))
+        let named = OrderedDictionary(grouping: stateable.filter { field in shown.contains(field.list) }, by: \.name)
         let stated = try named.elements.map { name, lanes throws(RenderingError) -> (name: String, value: JSONValue) in
             (name: name, value: try value(of: lanes, in: bytes, own, rows: members, of: record, by: parts))
         }
@@ -116,7 +119,7 @@ extension RecordLayout {
     ) throws(RenderingError) -> [JSONValue] {
         let (layout, stride) = (list.row.first ?? self, rows.bytes.count / max(count, 1))
         return try (0..<count).map { index throws(RenderingError) -> JSONValue in
-            let own = members.filter { member in member.row == .init(list: list.offset, index: index) }.map { member in member.placed(in: nil) }
+            let own = members.filter { member in member.row == AuthoredRecord.Member.Row(list: list.offset, index: index) }.map { member in member.placed(in: nil) }
             return try layout.stated(Data(rows.bytes.dropFirst(index * stride).prefix(stride)), own, of: "\(record).\(list.name)[\(index)]", by: parts)
         }
     }
@@ -170,7 +173,7 @@ extension RecordLayout {
         let layout = field.row[0]
         let read = try list.enumerated().map { index, row throws(RenderingError) in try layout.read(row, as: "\(place)[\(index)]", by: parts) }
         let held = RecordRows(read.reduce(Data()) { rows, row in rows + row.bytes }, of: layout, named: place)
-        let inner = read.enumerated().flatMap { index, row in row.members.map { member in member.placed(in: .init(list: field.offset, index: index)) } }
+        let inner = read.enumerated().flatMap { index, row in row.members.map { member in member.placed(in: AuthoredRecord.Member.Row(list: field.offset, index: index)) } }
         return RecordPart(members: [.init(offset: field.offset, .rows(held, count: list.count))] + inner, refusals: read.flatMap(\.refusals))
     }
 

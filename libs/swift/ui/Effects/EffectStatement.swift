@@ -109,7 +109,7 @@ extension Effect {
             case .number(let member, let number): return (key: "following", value: (try member.stated(by: parts) ?? .object([:])).stating(["number": .string(number)]))
             }
         }
-        let around: [String: JSONValue?] = Dictionary(grouping: stated) { row in row.key }.mapValues { rows in .array(rows.map { row in row.value }) }
+        let around: [String: JSONValue?] = Dictionary(grouping: stated) { row in row.key }.mapValues { rows -> JSONValue? in JSONValue.array(rows.map { row in row.value }) }
         return own.stating(around).stating(["name": name.map { name in .string(name) }])
     }
 }

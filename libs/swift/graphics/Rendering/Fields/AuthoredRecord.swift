@@ -177,7 +177,7 @@ extension FieldMember {
     }
 
     public static func varying<Rows: FieldRows, Number: FieldNumber>(_ member: KeyPath<Rows.Row, Number>, ofRow index: Int, in rows: KeyPath<Record, Rows>, following: Following) -> Self {
-        Self(part: FieldMember<Rows.Row>.varying(member, following: following).part.placed(in: .init(list: MemoryLayout<Record>.place(of: rows), index: index)))
+        Self(part: FieldMember<Rows.Row>.varying(member, following: following).part.placed(in: AuthoredRecord.Member.Row(list: MemoryLayout<Record>.place(of: rows), index: index)))
     }
 }
 
