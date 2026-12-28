@@ -109,7 +109,7 @@ struct Unit_rows {
             each(Steps<field_rows_limit>(count), [&](const uint index) { corners[first + index] = corner(index); });
             const auto seated = [&] {
                 const material_tolerance by = layout.worked<&material_unit_work::tolerance, &material_units::tolerance>(unit.kind);
-                const float wander = by.wander > 0.0F && unit.address.z != material_leaf_line ? layout.tolerance.reach : INFINITY;
+                const float wander = by.wander > 0.0F && layout.tolerance.reach > 0.0F && unit.address.z != material_leaf_line ? layout.tolerance.reach : INFINITY;
                 const float course = layout.tolerance.drift * layout.tolerance.span > 0.0F ? layout.tolerance.span : INFINITY;
                 const float step = metal::max(finest_relief, 0.125F * metal::min(wander, course));
                 const auto measured = [&](const uint index, const uint held) { return held + side_steps(corners[first + index], corners[first + following_corner(index, seat.own, count)], step); };
