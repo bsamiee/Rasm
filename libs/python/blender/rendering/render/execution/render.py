@@ -239,10 +239,10 @@ def _closed(going: Generator[float], scope: ExitStack, /) -> None:
     Blender ends such a run ahead of an undo and as it replaces the file, which comes after `load_pre`, and offers no script a way to. What went with a file is not put back,
     and what Blender refuses in the one it held is raised.
     """
-    events, replaced = bpy.app.handlers, Counter[str]()
+    events, replaced = bpy.app.handlers, list[object]()
 
-    def opened(path: str, *_: object) -> None:
-        replaced.update((path,))
+    def opened(*read: object) -> None:
+        replaced.append(read)
 
     def closed() -> None:
         with scope:

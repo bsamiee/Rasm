@@ -3,7 +3,7 @@
 __lazy_modules__ = ("tenacity", "rasm.records.locks")
 
 from collections.abc import Callable, Iterable
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from datetime import timedelta
 import errno
 from functools import partial
@@ -320,7 +320,9 @@ def remove_folder(path: Path, /) -> Outcome[Path]:
             removed = path.with_name(f"{_REMOVED}{uuid4().hex}")
             _rename(path, removed)
             shutil.rmtree(removed)
-            seq.iter(catch(shutil.rmtree, exception=OSError))(path.parent.glob(f"{_REMOVED}*"))
+            for left in path.parent.glob(f"{_REMOVED}*"):
+                with suppress(OSError):
+                    shutil.rmtree(left)
         elif path.exists(follow_symlinks=False):
             raise NotADirectoryError(errno.ENOTDIR, os.strerror(errno.ENOTDIR), str(path))
 
