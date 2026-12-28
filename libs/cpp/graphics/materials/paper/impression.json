@@ -1,0 +1,10 @@
+{
+    "material_impression": {
+        "offset": { "ink": "ink_offset_black", "cover": 1.0, "thickness": 1e-6, "load": 1.0, "soaking": 0.1, "roughness": 0.4 },
+        "newsprint_ink": { "ink": "ink_newsprint_black", "cover": 1.0, "thickness": 2e-6, "load": 1.0, "soaking": 0.6, "roughness": 0.7 },
+        "letterpress": { "ink": "ink_offset_black", "cover": 1.0, "thickness": 3e-6, "load": 1.0, "soaking": 0.15, "bite": 0.00012, "reach": 0.00012, "roughness": 0.45 },
+        "blind": { "ink": "ink_offset_black", "cover": 1.0, "bite": 0.0002, "roughness": 0.6 },
+        "block_print": { "ink": "ink_indigo", "cover": 1.0, "thickness": 8e-6, "load": 0.9, "soaking": 0.5, "bite": 5e-5, "reach": 5e-5, "roughness": 0.8 },
+        "show_through": { "ink": "ink_offset_black", "cover": 1.0, "thickness": 1e-6, "load": 1.0, "soaking": 0.3, "roughness": 0.4, "behind": 1 }
+    }
+}
