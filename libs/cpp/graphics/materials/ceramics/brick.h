@@ -13,7 +13,6 @@
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/outlines.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/dual.h"
@@ -82,8 +81,7 @@ typedef struct material_kiln {
     uint32_t seed MEANING("Draw of the kiln");
 #ifdef __METAL_VERSION__
     auto exposure(const uint element, const float2 center, const float2 period) const -> struct Kiln_exposure;
-    auto distorted(const uint element, const float2 center, const float2 period) const -> Unit_distortion;
-    auto distorted(const uint4 elements, const Point_lanes centers, const float2 period) const -> Point_lanes;
+    auto distorted(const uint element, const float2 center, const float2 period, const float2 half_extent) const -> Unit_distortion;
     auto fired(const Surface_state held, const struct Kiln_exposure kiln) const -> Surface_state;
 #endif
 } material_kiln;
@@ -103,7 +101,7 @@ typedef struct material_perforations {
     float depth PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Depth of the opening through the piece, 0 for solid stock");
     float bevel PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Width of the transition from the face to the bore");
 #ifdef __METAL_VERSION__
-    auto opening(const Laid_unit laid) const -> Dual<2>;
+    auto opening(const Surface_state unit) const -> Dual<2>;
 #endif
 } material_perforations;
 
@@ -130,9 +128,9 @@ struct Kiln_exposure {
     float4 face;
     float2 setting;
 
-    auto distortion(const material_kiln& kiln) const -> Unit_distortion {
+    auto distortion(const material_kiln& kiln, const float2 half_extent) const -> Unit_distortion {
         const float closed = metal::saturate(heat);
-        return {float2(kiln.shrinkage) * closed, float2(kiln.bow) * closed};
+        return {float2(kiln.shrinkage) * closed / half_extent, 2.0F * float2(kiln.bow) * closed / (half_extent * half_extent)};
     }
 };
 
@@ -188,63 +186,8 @@ inline auto material_kiln::exposure(const uint element, const float2 center, con
     return {temperature, lot.reduction, draw, other.xz};
 }
 
-inline auto material_kiln::distorted(const uint element, const float2 center, const float2 period) const -> Unit_distortion {
-    return metal::any(float2(shrinkage) > 0.0F || float2(bow) != 0.0F) ? exposure(element, center, period).distortion(*this) : Unit_distortion{};
-}
-
-inline auto material_kiln::distorted(const uint4 elements, const Point_lanes centers, const float2 period) const -> Point_lanes {
-    const auto heated = [&] {
-        const uint4 roots = mixed_word(cell_root(seed) + elements);
-        const auto draws = [&](const uint stream) { return mixed_word(mixed_word(mixed_word(roots + stream))); };
-        const uint4 draw = draws(0U);
-        const auto ranked = [&](const float4 own, const uint stream) {
-            const auto grouped = [&] {
-                const auto [repeats, pitch] = Lattice_repeat::fitted(period, float2(population.reach));
-                const float4 x = centers.x / pitch.x;
-                const float4 y = centers.y / pitch.y;
-                const auto index = [](const float4 coordinate, const float repeat, const uint end) {
-                    const uint4 cells = wrap_hash_cell<uint4>(metal::floor(coordinate)) + end;
-                    return as_type<uint4>(wrapped_cell<true>(as_type<int4>(cells), int4(int(repeat))));
-                };
-                const uint field = cell_root(branch(seed, stream));
-                const uint4 left = mixed_word(field + index(x, repeats.x, 0U));
-                const uint4 right = mixed_word(field + index(x, repeats.x, 1U));
-                const uint4 low = index(y, repeats.y, 0U);
-                const uint4 high = index(y, repeats.y, 1U);
-                const auto sample = [](const uint4 column, const uint4 row) { return normal_quantile(unit_draws(cell_word(mixed_word(column + row), 0))); };
-                const float4 u = repeats.x == 1.0F ? float4(0.0F) : smootherstep(x - metal::floor(x));
-                const float4 v = repeats.y == 1.0F ? float4(0.0F) : smootherstep(y - metal::floor(y));
-                const float4 a = (1.0F - v) * (1.0F - u);
-                const float4 b = (1.0F - v) * u;
-                const float4 c = v * (1.0F - u);
-                const float4 d = v * u;
-                const float4 sum = a * sample(left, low) + b * sample(right, low) + c * sample(left, high) + d * sample(right, high);
-                const float4 local = sum / metal::sqrt(a * a + b * b + c * c + d * d);
-                const float4 independent = metal::sqrt(metal::max(1.0F - population.coherence * population.coherence, 0.0F)) * normal_quantile(own);
-                return normal_survival(-(population.coherence * local + independent));
-            };
-            return population.reach > 0.0F && population.coherence > 0.0F ? grouped() : own;
-        };
-        const Steps<material_firing_lots> batches;
-        const float total = fold(batches, 0.0F, [&](const uint index, const float sum) { return sum + lots[index].weight; });
-        const auto allotted = [&] {
-            struct Batch {
-                float weight;
-                float4 heat;
-            };
-
-            const float4 target = metal::min(ranked(unit_draws(cell_word(draws(2U), 1)), 6U), 1.0F - FLT_EPSILON) * total;
-            return fold(batches, Batch{}, [&](const uint index, const Batch held) {
-                const material_firing_lot lot = lots[index];
-                return Batch{held.weight + lot.weight, metal::select(held.heat, float4(lot.heat), lot.weight > 0.0F && held.weight <= target)};
-            }).heat;
-        };
-        const float4 lot = total > 0.0F ? allotted() : float4(0.0F);
-        const float4 stray = strays > 0.0F ? metal::max(1.0F - ranked(unit_draws(cell_word(draw, 2)), 7U) / strays, 0.0F) : float4(0.0F);
-        const float4 temperature = heat + lot + spread * normal_quantile(unit_draws(cell_word(draw, 0))) + stray;
-        return Point_lanes::along(float2(shrinkage), metal::saturate(temperature));
-    };
-    return metal::any(float2(shrinkage) > 0.0F) ? heated() : Point_lanes{};
+inline auto material_kiln::distorted(const uint element, const float2 center, const float2 period, const float2 half_extent) const -> Unit_distortion {
+    return metal::any(float2(shrinkage) > 0.0F || float2(bow) != 0.0F) ? exposure(element, center, period).distortion(*this, half_extent) : Unit_distortion{};
 }
 
 inline auto material_kiln::fired(const Surface_state held, const Kiln_exposure kiln) const -> Surface_state {
@@ -286,9 +229,11 @@ inline auto material_firing::operator()(const Surface_state held) const -> Surfa
         const Surface_location within{float3((grid.local - 0.5F) * pitch, held.stock.point.z), held.stock.dx, held.stock.dy};
         const uint piece = held.element > 0U ? held.element : metal::max(hashed(grid.neighbor<true>(int2(0)), kiln.seed).x, 1U);
         const Kiln_exposure exposure = kiln.exposure(piece, center, held.period.length);
-        const Unit_distortion shape = exposure.distortion(kiln);
-        const material_crown warp{.rise = shape.bow, .fullness = 2.0F, .share = 1.0F, .rolls = 1U};
-        const auto inset = [&](const Dual_vector<2, 2> normal) { return abs(normal[0]) * shape.shrinkage.x + abs(normal[1]) * shape.shrinkage.y; };
+        const float2 half_extent = 0.5F * pitch;
+        const Unit_distortion shape = exposure.distortion(kiln, half_extent);
+        const float2 setback = shape.strain * half_extent;
+        const material_crown warp{.rise = 0.5F * shape.curvature * half_extent * half_extent, .fullness = 2.0F, .share = 1.0F, .rolls = 1U};
+        const auto inset = [&](const Dual_vector<2, 2> normal) { return abs(normal[0]) * setback.x + abs(normal[1]) * setback.y; };
         const bool shaped = held.edge.value > material_texel_unformed().edge_distance;
         const Surface_corner corner = shaped ? held.corner : unit_box(within, 0.5F * pitch, inset, uint2(piece, kiln.seed));
         const Dual<2> edge = shaped ? held.edge + inset(unit_normal(held.stock, held.edge)) : corner.distance();
@@ -304,30 +249,31 @@ inline auto material_firing::operator()(const Surface_state held) const -> Surfa
 
 // --- [PERFORATIONS]
 
-inline auto material_perforations::opening(const Laid_unit laid) const -> Dual<2> {
+inline auto material_perforations::opening(const Surface_state unit) const -> Dual<2> {
     const auto bore = [&] {
+        const Surface_location within = unit.unit.within;
         const float2 dimensions = float2(size);
         const float2 repeat = metal::max(float2(pitch), dimensions);
         const float2 limit = (float2(columns, rows) - 1.0F) * 0.5F;
-        const float2 index = metal::clamp(metal::rint(laid.within.point.xy / repeat + limit) - limit, -limit, limit);
-        const Surface_location local{laid.within.point - float3(index * repeat, 0.0F), laid.within.dx, laid.within.dy};
+        const float2 index = metal::clamp(metal::rint(within.point.xy / repeat + limit) - limit, -limit, limit);
+        const Surface_location local{within.point - float3(index * repeat, 0.0F), within.dx, within.dy};
         const float radius = metal::min(corner, 0.5F * metal::min(dimensions.x, dimensions.y));
         const auto side = [&](const float2 axis) { return abs(plane_axis(local, axis)) - (0.5F * metal::dot(dimensions, axis) - radius); };
         const Dual<2> edge = corner_distance(side(float2(1.0F, 0.0F)), side(float2(0.0F, 1.0F))) - radius;
-        const float2 span = laid.within.span().xy / repeat;
+        const float2 span = within.span().xy / repeat;
         const float seen = frequency_clamp(metal::max(span.x, span.y));
         const auto mean = [&] {
             const float area = dimensions.x * dimensions.y - (4.0F - M_PI_F) * radius * radius;
             const float2 half_array = (limit + 0.5F) * repeat;
             const auto inside = [&](const float2 axis) {
-                const Dual<2> across = plane_axis(laid.within, axis);
+                const Dual<2> across = plane_axis(within, axis);
                 const float end = metal::dot(half_array, axis);
                 return band_coverage(across, end);
             };
             return inside(float2(1.0F, 0.0F)) * inside(float2(0.0F, 1.0F)) * (area / (repeat.x * repeat.y));
         };
         const Dual<2> cavity = coverage(edge, bevel);
-        return unit_coverage(laid.state.edge) * (seen < 1.0F ? mix(mean(), cavity, seen) : cavity);
+        return unit_coverage(unit.edge) * (seen < 1.0F ? mix(mean(), cavity, seen) : cavity);
     };
     return columns > 0U && rows > 0U && size.x > 0.0F && size.y > 0.0F && depth > 0.0F ? bore() : Dual<2>();
 }
@@ -335,13 +281,13 @@ inline auto material_perforations::opening(const Laid_unit laid) const -> Dual<2
 // --- [MASONRY]
 
 inline auto material_brick::operator()(const Surface_state held) const -> Surface_state {
-    const Laid_unit laid = units.laid(held, [&](const auto key, const auto center, const float2 period) { return firing.distorted(key, center, period); });
-    const Kiln_exposure kiln = firing.exposure(laid.state.element, laid.center, laid.period);
-    const Dual<2> hole = perforations.opening(laid);
-    const Dual<2> wear = mix(laid.wear, 1.0F, hole);
-    const Formed_clay piece = forming.shaped(clay.formed(laid.state, {.wear = wear}).surface(), wear);
+    const Surface_state unit = units.laid(held, [&](const Unit_identity own, const float3 center, const float2 period) { return firing.distorted(own.element, center.xy, period, 0.5F * units.size); });
+    const Kiln_exposure kiln = firing.exposure(unit.element, float3(unit.unit.center).xy, float2(unit.unit.period));
+    const Dual<2> hole = perforations.opening(unit);
+    const Dual<2> wear = mix(unit.unit.broken.field(), 1.0F, hole);
+    const Formed_clay piece = forming.shaped(clay.formed(unit, {.wear = wear}).surface(), wear);
     const Surface_state wall = firing.fired(piece.state, kiln) >> pointing;
-    return laid.clipped(wall.raised(-hole * perforations.depth), 1.0F - hole.value);
+    return pierced(wall.raised(-hole * perforations.depth), 1.0F - hole.value);
 }
 
 #endif

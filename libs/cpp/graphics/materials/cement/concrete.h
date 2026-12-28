@@ -247,13 +247,13 @@ inline auto material_concrete_form::operator()(const Surface_state held) const -
     const bool timber = lumber.wood.ring > 0.0F && (transfer > 0.0F || thirst != 0.0F || release > 0.0F || film > 0.0F || retained_fiber_share > 0.0F);
     const auto printed = [&] {
         const Surface_state blank = held.with<&Surface_state::height, &Surface_state::coat>(Dual<2>(), Dual<2>());
-        const Laid_unit panel = divided ? panels.laid(blank) : Laid_unit{.state = blank, .within = held.stock};
-        const Surface_state mold = divided ? rimmed(panel.state) : blank;
+        const Surface_state mold = panels.laid(blank);
         const Surface_state cast =
             divided ? mold.with<&Surface_state::height, &Surface_state::coat, &Surface_state::bed>(held.height - mold.height, held.coat - mold.coat, held.height - mold.bed) : held;
-        const Surface_location stock = panel.state.stock;
-        const Surface_location face{float3(panel.within.point.xy, stock.point.z), float3(panel.within.dx.xy, stock.dx.z), float3(panel.within.dy.xy, stock.dy.z)};
-        const uint key = panel.state.element;
+        const Surface_location stock = mold.stock;
+        const Surface_location within = mold.unit.within * wall_axes;
+        const Surface_location face{float3(within.point.xy, stock.point.z), float3(within.dx.xy, stock.dx.z), float3(within.dy.xy, stock.dy.z)};
+        const uint key = mold.element;
         const float standard = normal_quantile(unit_draws(key, 3U, 5U).x);
         const auto lined = [&] {
             const Surface_state liner = unformed(held.stock).with<&Surface_state::element>(held.element);
@@ -270,7 +270,7 @@ inline auto material_concrete_form::operator()(const Surface_state held) const -
         const Dual<2> pleats = folds.active() ? slipped() : Dual<2>();
         const Dual<2> parting = saturate(-pleats * safe_div(1.0F, metal::abs(folds.depth)));
         const Dual<2> contact = 1.0F - parting;
-        const float seam = divided && leakage > 0.0F ? metal::exp(metal::min(panel.state.edge.value, 0.0F) / leakage) : 0.0F;
+        const float seam = divided && leakage > 0.0F ? metal::exp(metal::min(mold.edge.value, 0.0F) / leakage) : 0.0F;
         const float lost = metal::mix(seam, 1.0F, parting.value);
         const float tone = lognormal(batch, standard) * (1.0F + thirst * uptake.value * contact.value) * (1.0F + leak * lost);
         const auto pooled = [&] {
@@ -290,7 +290,7 @@ inline auto material_concrete_form::operator()(const Surface_state held) const -
             const auto run = fin.stated() ? recolored(fin.surface(held.surface), metal::mix(paste.surface.base.rgb, float3(fin.color), fin_share)) : paste.surface;
             return pointed(pressed, joint.bedded(cast).with<&Surface_state::surface>(run).raised(fin.relief)).with<&Surface_state::stock, &Surface_state::period>(held.stock, held.period);
         };
-        return divided ? panel.clipped(joined()) : pressed;
+        return divided ? pierced(joined()) : pressed;
     };
     return divided || timber || release > 0.0F || film > 0.0F || folds.active() ? printed() : held;
 }

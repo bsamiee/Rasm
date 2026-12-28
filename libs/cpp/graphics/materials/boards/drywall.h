@@ -55,7 +55,7 @@ inline auto material_drywall::operator()(const Surface_state substrate) const ->
         Dual<2> ridges;
     };
 
-    const Surface_state hung = boards.laid(substrate);
+    const Surface_state hung = recessed(boards.laid(substrate));
     const Surface_location at = hung.stock;
     const auto inward = [&](const int axis) { return hung.unit.half_extent[axis] - abs(plane_axis(hung.unit.within, float2(axis == 0, axis == 1))); };
     const bool butted = inward(0).value < inward(1).value;

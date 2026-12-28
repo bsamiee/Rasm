@@ -172,8 +172,8 @@ inline auto material_wafer::reflected(const float coating, const float etching, 
 
 inline auto material_photovoltaic::operator()(const Surface_state held) const -> Surface_state {
     const bool mounted = modules.size.x > 0.0F;
-    const Laid_unit panel = mounted ? modules.laid(held) : Laid_unit{.state = held, .within = held.site};
-    const Surface_location middle = panel.within;
+    const Surface_state panel = recessed(modules.laid(held));
+    const Surface_location middle = mounted ? panel.unit.within * wall_axes : held.site;
     const float2 counts(columns, rows);
     const float2 pitch = cells.size + cells.joint;
     const float2 field = 0.5F * counts * pitch;
@@ -181,13 +181,13 @@ inline auto material_photovoltaic::operator()(const Surface_state held) const ->
     const float2 place = middle.point.xy - float2(0.0F, across_middle) + field;
     const float down = rows > 0U ? metal::clamp(place.y, finest_relief, 2.0F * field.y - finest_relief) : place.y;
     const Surface_location in_field{float3(place.x, down, middle.point.z), middle.dx, middle.dy};
-    const Laid_unit laid = cells.laid(mounted ? panel.state.with<&Surface_state::site, &Surface_state::period>(in_field, Pattern_period{}) : held);
-    const Surface_state bare = laid.state.with<&Surface_state::site>(held.site);
-    const Surface_location at = laid.within;
-    const uint cell = mounted ? branch(panel.state.element, bare.element) : bare.element;
-    const bool2 inside = counts == 0.0F || (laid.center > 0.0F && laid.center < 2.0F * field);
+    const Surface_state bare = cells.laid(mounted ? panel.with<&Surface_state::site, &Surface_state::period>(in_field, Pattern_period{}) : held).with<&Surface_state::site>(held.site);
+    const Surface_location at = bare.unit.within * wall_axes;
+    const float2 center = (float3(bare.unit.center) * wall_axes).xy;
+    const uint cell = mounted ? branch(panel.element, bare.element) : bare.element;
+    const bool2 inside = counts == 0.0F || (center > 0.0F && center < 2.0F * field);
     const bool present = metal::all(inside) && place.y == down && metal::abs(middle.point.y) >= 0.5F * parting;
-    const float2 extent = 2.0F * laid.half_extent - float2(cells.joint);
+    const float2 extent = 2.0F * float3(bare.unit.half_extent).xy;
     const Dual<2> x = plane_axis(at, float2(1.0F, 0.0F));
     const Dual<2> y = plane_axis(at, float2(0.0F, 1.0F));
     const Dual<2> on_cell = present ? unit_coverage(bare.edge) : Dual<2>();
@@ -221,7 +221,7 @@ inline auto material_photovoltaic::operator()(const Surface_state held) const ->
     };
     const auto sheet = dielectric_surface(float3(backing), backing_roughness);
     const auto back = see_through > 0.0F ? phase_mixed(sheet, glass.filling(dielectric_surface(float3(1.0F), 0.0F), thickness), see_through) : sheet;
-    const Surface_state open = panel.state.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::site>(back, uint(material_photovoltaic_constituent_backing), held.site);
+    const Surface_state open = panel.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::site>(back, uint(material_photovoltaic_constituent_backing), held.site);
     const Surface_state wafered = on_cell.value > 0.0F ? celled() : open;
     const bool covered = on_cell.value >= 0.5F;
     const Surface_state joined = (covered ? wafered : open)
@@ -257,7 +257,7 @@ inline auto material_photovoltaic::operator()(const Surface_state held) const ->
 
     const auto soiled = [&] {
         const float pixel = held.site.footprint();
-        const float low = middle.point.y - (panel.half_extent.y - 0.5F * modules.joint.y - frame.width);
+        const float low = middle.point.y - (panel.unit.half_extent[1] - frame.width);
         const float tide = wear.band * (1.0F + 0.35F * undulation(held.site, float3(4.0F * wear.band), branch(wear.seed, 5U)).value);
         const float caked = mounted && wear.band > 0.0F ? wear.caked * (1.0F - smootherstep(0.6F * tide, tide, -low)) : 0.0F;
         const float share = 1.0F - (1.0F - caked) * (1.0F - metal::saturate(wear.veil * uneven(held.site.point, 0.2F, brownian, 0.6F, pixel, branch(wear.seed, 6U))));
@@ -266,13 +266,13 @@ inline auto material_photovoltaic::operator()(const Surface_state held) const ->
     };
     const Surface_state outdoors = metal::max(wear.veil, wear.caked * wear.band) > 0.0F ? soiled() : module;
     const auto framed = [&] {
-        const Dual<2> lip = unit_coverage(-panel.state.edge - frame.width);
-        const Dual<2> top = panel.state.coat + thickness + frame.rise;
+        const Dual<2> lip = unit_coverage(-panel.edge - frame.width);
+        const Dual<2> top = panel.coat + thickness + frame.rise;
         return outdoors.replaced(frame.metal.surface(), lip, material_photovoltaic_constituent_frame)
             .with<&Surface_state::height, &Surface_state::coat>(mix(outdoors.height, top, lip), mix(outdoors.coat, top, lip));
     };
     const Surface_state whole = mounted && frame.width > 0.0F ? framed() : outdoors;
-    return mounted ? panel.clipped(whole.with<&Surface_state::edge, &Surface_state::unit>(panel.state.edge, panel.state.unit)) : whole;
+    return mounted ? pierced(whole.with<&Surface_state::edge, &Surface_state::unit>(panel.edge, panel.unit)) : whole;
 }
 
 #endif

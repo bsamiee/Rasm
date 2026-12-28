@@ -48,7 +48,7 @@ typedef struct ROLE(finish, 0.5F) material_pointing {
 
 // --- [JOINT_PROFILE]
 
-inline auto material_joint::bedded(const Surface_state unit) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_joint::bedded(const Surface_state unit) const -> Surface_state {
     const Dual<2> facing = dot(unit_normal(unit.site, unit.edge), bearing(shed));
     const Dual<2> across = unit.gap.value > 0.0F ? min(2.0F * max(unit.edge, 0.0F) / unit.gap, 1.0F) : Dual<2>();
     const float profile = metal::max(fullness, 0.1F);
@@ -72,7 +72,7 @@ inline auto material_joint::bedded(const Surface_state unit) const -> Surface_st
 
 // --- [MORTAR_PLACEMENT]
 
-static inline auto pointed(const Surface_state unit, const Surface_state filling) -> Surface_state {
+[[gnu::always_inline]] static inline auto pointed(const Surface_state unit, const Surface_state filling) -> Surface_state {
     const auto filled = [&] {
         const Surface_state faces = faced(unit);
         const Dual<2> below = faces.coat - filling.coat;
@@ -82,7 +82,7 @@ static inline auto pointed(const Surface_state unit, const Surface_state filling
     return metal::isfinite(unit.bed.value) ? filled() : unit;
 }
 
-inline auto material_pointing::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_pointing::operator()(const Surface_state held) const -> Surface_state {
     const Surface_state bed = joint.bedded(held);
     const bool filled = unit_coverage(-held.edge).value > 0.0F || bed.coat.value + mortar.crest() + mortar.sand.size > held.coat.value;
     const float behind = safe_div(metal::max(-held.edge.value, 0.0F), reach, INFINITY);
