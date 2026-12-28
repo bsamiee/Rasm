@@ -224,7 +224,14 @@ struct Bark_furrow {
         const Dual<2> torn = undulation(along, float3(2.0F * span), branch(network.seed, 3U));
         const Dual<2> breadth = parting.opening * uneven(torn, network.aperture_spread) * 0.5F;
         const Dual<2> opened = smoothstep(0.0F, 1.0F, parting.share * network.share * (1.0F + torn * network.turn));
-        return {.edge = border - breadth, .opening = breadth, .presence = opened, .stock = grown, .piece = plates.first.words.x, .deep = parting.depth.value};
+        const uint key = plates.first.words.x;
+        const auto rested = [&] {
+            const float3 center = parted.point + float3(plates.first.from * float2(run, span), 0.0F);
+            const Dual<2> tilt = bark.motion.rested(parted, center, metal::float3x3(1.0F), key, network.seed);
+            return tilt * smoothstep(0.0F, metal::max(breadth.value, bark.reach), border);
+        };
+        const Dual<2> settled = bark.motion.rise > 0.0F || bark.motion.tilt > 0.0F ? rested() : Dual<2>();
+        return {.edge = border - breadth, .opening = breadth, .presence = opened, .stock = grown, .settled = settled, .piece = key, .deep = parting.depth.value};
     }
 
     [[gnu::noinline]] Bark_furrow(const material_bark& bark, const Surface_location& grown, const Split_bark& parting, const Dual<2>& sound, const float width) {
@@ -235,7 +242,7 @@ struct Bark_furrow {
             .filling = {.open = 1.0F}
         };
         const auto& motion = bark.motion;
-        const bool fixed = motion.slip == 0.0F && motion.offset == 0.0F && motion.rotation == 0.0F && motion.rise == 0.0F && motion.tilt == 0.0F;
+        const bool fixed = motion.slip == 0.0F && motion.offset == 0.0F && motion.rotation == 0.0F;
         const bool plates = fixed && bark.furrows.divides() && parting.opening.value > 0.0F;
         const Fractured crack = plates ? separated(bark, grown, parting)
                                 : parting.opening.value > 0.0F
@@ -582,7 +589,7 @@ inline auto material_girth::split(const material_fracture_network& furrows, cons
         const Shed_bark dropped = face.plates.active() ? face.plates.fallen(seated, face.turning, branch(field, lost)) : Shed_bark{0.0F};
         const float cork_depth = trunk.laid * metal::min(since.value, face.scales.interval);
         const float proportion = cork_depth > 0.0F ? metal::min(1.0F, safe_div(cork_depth, face.scales.rhythm.thickness, 1.0F)) : 1.0F;
-        const Dual<2> intact = 1.0F - groove.influence;
+        const Dual<2> intact = 1.0F - (face.plates.active() ? groove.open : groove.influence);
         const Dual<2> chipped = (scale.depth - reached) * proportion + dropped.depth;
         const float2 newest = face.plates.active() ? dropped.recent : metal::mix(float2(1.0F, 0.0F), scale.recent, intact.value);
         const Particle_bed formed = face.skin.formed(bed);
