@@ -86,7 +86,7 @@ public sealed record RegionMap(
                 Wrapped(grid.Across, region.centroid.X / ((float)grid.Width.Meters * Extent.Width)), Wrapped(grid.Down, region.centroid.Y / ((float)grid.Height.Meters * Extent.Height)))),
             Angle.FromRadians(double.Atan2(-region.axis.Y, region.axis.X)));
 
-        static float Wrapped(WrapMode edge, float share) => edge == WrapMode.Periodic ? share - float.Floor(share) : share;
+        static float Wrapped(WrapMode edge, float share) => edge is WrapMode.Periodic ? share - float.Floor(share) : share;
     }
 
     [Description("The regions once a warp has moved the picture they were found in")]
