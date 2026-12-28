@@ -174,6 +174,7 @@
         },
         "fleck": { "bodies": { "shape": { "flatness": 1.0, "elongation": 0.5, "roundness": 1.0, "raggedness": 0.22, "fraying": 0.616, "fading": 0.4 } }, "concentration": 0.65 }
     },
+    "material_stratum": { "marble": { "share": 1.0, "grain": "sugar", "lamination": 1.0 } },
     "material_slabs": {
         "single": { "feed": 0.024, "kerf": 0.004 },
         "bookmatched": { "extent": [1.6, 3.2], "match": "book", "feed": 0.024, "kerf": 0.004 },
@@ -1258,7 +1259,7 @@
                 }
             ],
             "thickness": 0.02,
-            "synonyms": ["onyx marble", "banded travertine", "calcite alabaster", "Mexican onyx", "marmar-e abri", "مرمر"]
+            "synonyms": ["onyx marble", "banded travertine", "calcite alabaster", "Mexican onyx", "مرمر"]
         },
         "onyx_amber": {
             "base": "onyx",
@@ -1986,12 +1987,6 @@
             "width": 2.4,
             "source": "Slabs of one block opened like a book, so every second joint is a mirror line. Slab size and joint are estimates",
             "synonyms": ["ezareh", "matched slabs", "bookmatched travertine", "ازاره"],
-            "stages": [
-                { "stage": "material_units", "base": "ashlar", "bond": "stack", "origin": ["middle", "foot"], "size": ["sawn_length", "sawn_height"], "joint": [0.001, 0.001], "cut": [0.0, 0.0, 0.0], "turns": 1 },
-                { "stage": "material_rock", "base": "travertine_abbasabad", "slabs": { "base": "bookmatched", "extent": ["slab", "height"], "place": [57.0, 1.0, 4.0] } },
-                { "stage": "material_abrasion", "base": "honed" },
-                { "stage": "material_pointing", "base": "gypsum", "mortar": { "matrix": { "body": { "color": "gypsum" } } } }
-            ],
             "fields": {
                 "middle": { "stage": "field_value", "value": 0.0, "unit": "meter" },
                 "foot": { "stage": "field_value", "value": 0.0, "unit": "meter" },
@@ -2000,7 +1995,13 @@
                 "gypsum": { "stage": "field_value", "value": [0.68, 0.64, 0.57, 1.0] },
                 "sawn_length": { "stage": "field_combination", "operation": "difference", "first": "slab", "other": 0.001, "share": 1.0 },
                 "sawn_height": { "stage": "field_combination", "operation": "difference", "first": "height", "other": 0.001, "share": 1.0 }
-            }
+            },
+            "stages": [
+                { "stage": "material_units", "base": "ashlar", "bond": "stack", "origin": ["middle", "foot"], "size": ["sawn_length", "sawn_height"], "joint": [0.001, 0.001], "cut": [0.0, 0.0, 0.0], "turns": 1 },
+                { "stage": "material_rock", "base": "travertine_abbasabad", "slabs": { "base": "bookmatched", "extent": ["slab", "height"], "place": [57.0, 1.0, 4.0] } },
+                { "stage": "material_abrasion", "base": "honed" },
+                { "stage": "material_pointing", "base": "gypsum", "mortar": { "matrix": { "body": { "color": "gypsum" } } } }
+            ]
         },
         "mended_marble_dado": {
             "width": 2.4,
@@ -2028,7 +2029,16 @@
                 { "stage": "material_abrasion", "base": "honed" },
                 { "stage": "material_dressing", "base": "fine_bush_hammered", "margin": { "width": 0.04, "spared": [1.0, 1.0, 0.0, 1.0], "shoulder": 0.002 } }
             ]
-        }
-    },
-    "material_stratum": { "marble": { "share": 1.0, "grain": "sugar", "lamination": 1.0 } }
+        }, "worn_doorstep": {
+    "width": 2.4,
+    "source": "Seven hundred years of feet at the rate material_abrasion/worn_threshold assumes, deepest along the way they took. The way and its width are designed",
+    "synonyms": ["worn threshold", "hollowed step", "trodden sill"],
+    "fields": { "feet": { "stage": "material_wheel_paths", "lanes": { "spacing": 2.4, "share": 1.0, "wander": 0.25, "seed": 31 }, "width": 0.4 } },
+    "stages": [
+        { "stage": "material_rock", "base": "persepolis_gray" },
+        { "stage": "material_dressing", "base": "tooled" },
+        { "stage": "material_abrasion", "base": "worn_threshold", "load": { "field": "feet", "knots": [[0.0, 0.08], [1.0, 1.0]], "blend": "linear" }, "years": 700.0 }
+    ]
+}
+    }
 }
