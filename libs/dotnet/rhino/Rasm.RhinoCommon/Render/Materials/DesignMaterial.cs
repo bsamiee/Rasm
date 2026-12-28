@@ -69,7 +69,7 @@ public abstract class BakedMaterial<TSelf, TState> : DefinedMaterial<TSelf, TSta
 
     [Description("The maps asked for where it shows them, or did when the model was opened, whichever machine and version formed them. An undo then brings them back")]
     internal Option<MaterialBake> Standing(TState state, FinishMaps maps, PixelExtent extent)
-        => (Shown.ToSeq() + _opened.Value.Filter(held => held.State.Equals(state)).Map(static held => held.Bake).ToSeq()).Choose(bake => bake.As(maps, extent)).Head
+        => (Shown.ToSeq() + _opened.Value.Filter(held => held.State.Equals(state)).Map(static held => held.Bake).ToSeq()).Choose(bake => bake.Answering(maps, extent)).Head
             .Map(bake => ignore(_opened.Swap(held => held || Some((state, bake)))).Return(bake));
 
     [Description("Whether another version of the library than the one in hand formed the maps it shows. They stay until a person forms them again")]

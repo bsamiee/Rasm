@@ -70,7 +70,7 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
     private static UInt128 Key(UInt128 maps, PixelExtent extent) => ContentKeys.Of(nameof(MaterialBake), hash => hash.Integer(maps).Integer(extent.Width).Integer(extent.Height));
 
     [Description("This bake where it holds the maps asked for in this size, whichever machine and version formed them")]
-    internal Option<MaterialBake> As(FinishMaps maps, PixelExtent extent)
+    internal Option<MaterialBake> Answering(FinishMaps maps, PixelExtent extent)
         => Conversions.Present(IsAvailable && maps.Identity.Cons(maps.Earlier).Exists(identity => Identity == Key(identity, extent)), this with { Identity = Key(maps.Identity, extent) });
 
     internal static Seq<int> Stages(MaterialFinish finish) => Seq(int.Min(Coarse, finish.Texels), finish.Texels).Distinct().Strict();
