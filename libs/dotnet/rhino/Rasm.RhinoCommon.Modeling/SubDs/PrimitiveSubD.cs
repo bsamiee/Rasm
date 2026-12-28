@@ -19,42 +19,47 @@ public sealed record PrimitiveSubD : ISingleOperation<GeometricPrimitive, SubD> 
 
     public double Sharpness { get; init; } = SubDEdgeSharpness.SmoothValue;
 
-    public SubDComponentLocation At { get; init; } = SubDComponentLocation.Surface;
+    public SubDComponentLocation VertexLocation { get; init; } = SubDComponentLocation.Surface;
 
     public IO<SubD> Run(Conditions conditions, GeometricPrimitive primitive)
-        => IO.lift(Fault.Unless(Stated(Cap) && Stated(CapEdges) && Stated(At) && SubDEdgeSharpness.IsValidValue(Sharpness, creaseResult: true),
-                RhinoReason.Invalid, (Cap, CapEdges, At, Sharpness)))
-            .Bind(_ => IO.lift(primitive.Checked)).Bind(held => (held, SphereTiling.ToSeq()) switch {
-                (Box box, _) => IO.lift(() => Divisions.Flat(box.X.Length, box.Y.Length, box.Z.Length))
+        => IO.lift(Fault.Unless(Stated(Cap) && Stated(CapEdges) && Stated(VertexLocation) && SubDEdgeSharpness.IsValidValue(Sharpness, creaseResult: true),
+                RhinoReason.Invalid, (Cap, CapEdges, VertexLocation, Sharpness)))
+            .Bind(_ => primitive.Made(
+                _ => FromMesh(primitive),
+                box => IO.lift(() => Divisions.Flat(box.X.Length, box.Y.Length, box.Z.Length))
                     .Bind(faces => Calls.Of(() => SubD.CreateSubDBox(box, Sharpness, (uint)faces.X, (uint)faces.Y, (uint)faces.Z))),
-                (Sphere sphere, [var tiling, ..]) => Divided(held, faces => tiling.Smoothed(sphere, At, (uint)tiling.Subdivisions(faces.Around))),
-                (Sphere sphere, _) => Divided(held, faces => SubD.CreateGlobeSphere(sphere, At, (uint)faces.Along, (uint)faces.Around)),
-                (Cylinder cylinder, _) => Divided(held, faces => SubD.CreateFromCylinder(cylinder, (uint)faces.Around, (uint)faces.Along, Cap, CapEdges, At)),
-                (Rectangle3d or Cone or Torus, _) => FromMesh(held),
-                (null, _) => IO.fail<SubD>(Fault.Of(RhinoReason.Missing, nameof(GeometricPrimitive))),
-            });
+                round =>
+                    from covered in IO.lift(() => round.Covered(SphereTiling))
+                    from region in IO.lift(() => round.Region(bottom: true, top: true))
+                    from faces in IO.lift(() => Divisions.Round(region))
+                    from made in (covered.ToSeq(), round.IsEntire, round.Primitive) switch {
+                        ([var row, ..], _, _) => Calls.Of(() => row.Cover.Smoothed(row.Sphere, VertexLocation, (uint)row.Cover.Subdivisions(faces.Around))),
+                        (_, true, Sphere sphere) => Calls.Of(() => SubD.CreateGlobeSphere(sphere, VertexLocation, (uint)faces.Along, (uint)faces.Around)),
+                        (_, true, Cylinder { Height1: var one, Height2: var two } cylinder) => Calls.Of(() => SubD.CreateFromCylinder(
+                            cylinder with { Height1 = double.Min(one, two), Height2 = double.Max(one, two) }, (uint)faces.Around, (uint)faces.Along, Cap, CapEdges, VertexLocation)),
+                        _ => FromMesh(primitive),
+                    }
+                    select made));
 
     private static bool Stated<T>(T value) where T : struct, Enum => Enum.IsDefined(value) && !EqualityComparer<T>.Default.Equals(value, default);
-
-    private IO<SubD> Divided(GeometricPrimitive primitive, Func<(int Around, int Along), SubD?> make)
-        => IO.lift(() => Divisions.Round(primitive, double.Tau)).Bind(faces => Calls.Of(() => make(faces)));
 
     private IO<SubD> FromMesh(GeometricPrimitive primitive)
         => (from mesh in Scopes.Acquired(new PrimitiveMesh {
             Divisions = Divisions,
-            Caps = (Cap is not SubDEndCapStyle.None, false),
+            Caps = (Cap is not SubDEndCapStyle.None, Cap is not SubDEndCapStyle.None),
             CapFaces = Cap switch {
                 SubDEndCapStyle.Quads => CapFaces.Quads,
                 SubDEndCapStyle.Ngon => CapFaces.Ngon,
                 SubDEndCapStyle.Triangles or SubDEndCapStyle.None or SubDEndCapStyle.Unset => CapFaces.Triangles,
             },
-        }.Made(primitive, seamed: false))
+        }.Made(primitive, split: false))
             from options in use(() => new SubDCreationOptions {
                 ConvexCornerTest = SubDCreationOptions.ConvexCornerOption.AtMeshCorner,
                 InteriorCreaseTest = CapEdges is SubDEdgeTag.Crease ? SubDCreationOptions.InteriorCreaseOption.AtMeshDoubleEdge : SubDCreationOptions.InteriorCreaseOption.None,
             })
             from subd in Scopes.Transfer(Calls.Of(() => SubD.CreateFromMesh(mesh, options)), made =>
-                when(At is SubDComponentLocation.Surface, Calls.Accepted(() => made.InterpolateSurfacePoints([.. made.Vertices.Select(static vertex => vertex.ControlNetPoint)])))
+                when(VertexLocation is SubDComponentLocation.Surface,
+                        Calls.Accepted(() => made.InterpolateSurfacePoints([.. made.Vertices.Select(static vertex => vertex.ControlNetPoint)])))
                     .As().Map(_ => made))
             select subd).Bracket();
 }

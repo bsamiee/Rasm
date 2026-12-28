@@ -15,8 +15,6 @@ public enum CapFaces {
 public sealed record PrimitiveMesh : ISingleOperation<GeometricPrimitive, Mesh> {
     public FaceDivisions Divisions { get; init; } = new FaceDivisions.Counts();
 
-    public Revolution Revolution { get; init; } = Revolution.Whole;
-
     public Option<SphereTiling> SphereTiling { get; init; }
 
     public (bool Bottom, bool Top) Caps { get; init; } = (true, true);
@@ -25,82 +23,90 @@ public sealed record PrimitiveMesh : ISingleOperation<GeometricPrimitive, Mesh> 
 
     public bool Circumscribe { get; init; }
 
-    public IO<Mesh> Run(Conditions conditions, GeometricPrimitive primitive) => Made(primitive, seamed: true);
+    public IO<Mesh> Run(Conditions conditions, GeometricPrimitive primitive) => Made(primitive, split: true);
 
-    internal IO<Mesh> Made(GeometricPrimitive primitive, bool seamed)
-        => IO.lift(primitive.Checked).Bind(held => (held, SphereTiling.ToSeq()) switch {
-            (Rectangle3d rectangle, _) => IO.lift(() => Divisions.Flat(rectangle.Width, rectangle.Height))
-                .Bind(faces => Calls.Of(() => Mesh.CreateFromPlane(rectangle.Plane, rectangle.X, rectangle.Y, faces.X, faces.Y))),
-            (Box box, _) => IO.lift(() => Divisions.Flat(box.X.Length, box.Y.Length, box.Z.Length))
+    internal IO<Mesh> Made(GeometricPrimitive primitive, bool split)
+        => primitive.Made(
+            flat => IO.lift(() => Divisions.Flat(flat.Width, flat.Height))
+                .Bind(faces => Calls.Of(() => Mesh.CreateFromPlane(flat.Plane, flat.X, flat.Y, faces.X, faces.Y))),
+            box => IO.lift(() => Divisions.Flat(box.X.Length, box.Y.Length, box.Z.Length))
                 .Bind(faces => Calls.Of(() => Mesh.CreateFromBox(box, faces.X, faces.Y, faces.Z))),
-            (Sphere, [_, ..]) when Revolution != Revolution.Whole || Circumscribe =>
-                IO.fail<Mesh>(Fault.Of(RhinoReason.Unsupported, (nameof(SphereTiling), Revolution, Circumscribe))),
-            (Sphere sphere, [var tiling, ..]) =>
-                from faces in IO.lift(() => Divisions.Round(held, Revolution.Sweep))
-                let subdivisions = tiling.Subdivisions(faces.Around)
-                from fits in IO.lift(Fault.Unless(subdivisions <= tiling.DeepestMesh, RhinoReason.OutOfRange, (faces.Around, subdivisions, tiling.DeepestMesh)))
-                from mesh in Calls.Of(() => tiling.Meshed(sphere, subdivisions))
-                select mesh,
-            (Sphere or Torus, _) => Revolved(held, bottom: false, top: false, seamed),
-            (Cylinder, _) => Revolved(held, Caps.Bottom, Caps.Top, seamed),
-            (Cone, _) => Revolved(held, Caps.Bottom, Caps.Bottom, seamed),
-            (null, _) => IO.fail<Mesh>(Fault.Of(RhinoReason.Missing, nameof(GeometricPrimitive))),
-        });
+            round =>
+                from covered in IO.lift(() => round.Covered(SphereTiling))
+                from region in IO.lift(() => round.Region(Caps.Bottom, Caps.Top))
+                from faces in IO.lift(() => Divisions.Round(region))
+                from mesh in covered.Match(
+                    Some: row => Tiled(row.Sphere, row.Cover, faces.Around),
+                    None: () => Calls.Of(() => Revolved(region, faces, split)))
+                select mesh);
 
-    private IO<Mesh> Revolved(GeometricPrimitive primitive, bool bottom, bool top, bool seamed)
-        => (from faces in IO.lift(() => Divisions.Round(primitive, Revolution.Sweep))
-            from surface in Scopes.Acquired(Revolution.Of(primitive))
-            from mesh in Calls.Of(() => Gridded(surface, faces.Around, faces.Along, bottom, top, seamed))
-            select mesh).Bracket();
+    private IO<Mesh> Tiled(Sphere sphere, SphereTiling tiling, int around) {
+        int subdivisions = tiling.Subdivisions(around);
+        return IO.lift(() => Fault.Unless(!Circumscribe, RhinoReason.Unsupported, (nameof(SphereTiling), nameof(Circumscribe)))
+                .Bind(_ => Fault.Unless(subdivisions <= tiling.DeepestMesh, RhinoReason.OutOfRange, (around, subdivisions, tiling.DeepestMesh))))
+            .Bind(_ => Calls.Of(() => tiling.Meshed(sphere, subdivisions)));
+    }
 
-    private Mesh Gridded(RevSurface surface, int around, int along, bool bottom, bool top, bool seamed) {
-        (Interval u, Interval v) = (surface.Domain(0), surface.Domain(1));
-        (bool closed, bool tubular) = (surface.IsClosed(0), surface.IsClosed(1));
-        (bool south, bool north) = (surface.IsSingular(0), surface.IsSingular(2));
-        double spread = Circumscribe ? 1d / double.Cos(0.5 * Revolution.Sweep / around) : 1d;
-        Transform placed = Transform.Scale(new Plane(surface.Axis.From, surface.Axis.Direction), spread, spread, 1d);
+    private Mesh Revolved(RevolvedRegion region, (int Around, int Along, int Through) faces, bool split) {
+        double spread = Circumscribe ? 1d / double.Cos(0.5 * region.Angles.Length / faces.Around) : 1d;
+        Point3d Placed(double turn, Point2d at) => region.Point(turn, new Point2d(spread * at.X, at.Y));
 
-        bool Pole(int row) => (row is 0 && south) || (row == along && north);
-        double Turned(int column, int row) => (Pole(row) ? column + 0.5 : column) / around;
-        double Risen(int row) => (double)row / along;
-        (int Column, int Row) Shared(int column, int row) => (Pole(row) || (closed && column == around) ? 0 : column, tubular && row == along ? 0 : row);
-        Point3d Point(int column, int row) {
-            (int held, int level) = Shared(column, row);
-            return placed * surface.PointAt(u.ParameterAt((double)held / around), v.ParameterAt(Risen(level)));
-        }
-        int Corner(int column, int row) {
-            (int held, int level) = seamed ? (column, row) : Shared(column, row);
-            return level * (around + 1) + held;
-        }
-
-        Seq<(int Column, int Row)> corners = toSeq(Range(0, along + 1)).Bind(row => toSeq(Range(0, around + 1)).Map(column => (Column: column, Row: row))).Strict();
+        (Seq<double> turns, Seq<double> along, Seq<double> through) = (RevolvedRegion.Shares(faces.Around), region.Stations(faces.Along), RevolvedRegion.Shares(faces.Through));
         Mesh mesh = new();
         mesh.Vertices.UseDoublePrecisionVertices = true;
-        mesh.Vertices.AddVertices(corners.Map(at => Point(at.Column, at.Row)));
-        _ = mesh.Normals.AddRange([.. corners.Map(at => (Vector3f)surface.NormalAt(u.ParameterAt(Turned(at.Column, at.Row)), v.ParameterAt(Risen(at.Row))))]);
-        _ = mesh.TextureCoordinates.AddRange([.. corners.Map(at => new Point2f((float)Turned(at.Column, at.Row), (float)Risen(at.Row)))]);
-        _ = mesh.Faces.AddFaces(corners.Filter(at => at.Column < around && at.Row < along).Map(at => {
-            (int near, int next) = (Corner(at.Column, at.Row), Corner(at.Column + 1, at.Row));
-            (int above, int far) = (Corner(at.Column, at.Row + 1), Corner(at.Column + 1, at.Row + 1));
-            return (Pole(at.Row), Pole(at.Row + 1)) switch {
-                (true, _) => new MeshFace(near, far, above),
-                (_, true) => new MeshFace(near, next, above),
-                (false, false) => new MeshFace(near, next, far, above),
-            };
-        }));
+        _ = region.Sides.Iter(side => Gridded(mesh, turns, side.IsRim ? through : along, side.Flipped, split, (turn, share) =>
+            (Placed(turn, side.Edge.At(share)), region.Direction(turn, side.Edge.Normal(share)))));
+        _ = region.Ends.Iter(end => Gridded(mesh, along, through, end.Facing > 0d, split, (share, depth) =>
+            (Placed(end.Turn, region.Across(share).At(depth)), region.Direction(end.Turn, Vector2d.Zero, around: -1d))));
         _ = mesh.Compact();
-        _ = Seq((Row: 0, Wanted: bottom, Outward: -surface.Axis.UnitTangent), (Row: along, Wanted: top, Outward: surface.Axis.UnitTangent))
-            .Filter(end => end.Wanted && closed && !Pole(end.Row))
-            .Iter(end => Capped(mesh, surface.Axis, toSeq(Range(0, around)).Map(column => Point(end.Row is 0 ? around - column : column, end.Row)).Strict(), end.Outward));
+        _ = region.Rims.Filter(static rim => rim.IsDisc).Iter(rim => Capped(mesh, Placed(0d, rim.Edge.At(1d)),
+            (rim.Flipped ? turns.Tail.Rev() : turns.Take(faces.Around)).Map(turn => Placed(turn, rim.Edge.At(0d))).Strict(), region.Direction(0d, new Vector2d(0d, rim.Flipped ? -1d : 1d))));
         return mesh;
     }
 
-    private void Capped(Mesh mesh, Line axis, Seq<Point3d> rim, Vector3d outward) {
+    private static void Gridded(Mesh mesh, Seq<double> u, Seq<double> v, bool flipped, bool split, Func<double, double, (Point3d Point, Vector3d Normal)> at) {
+        (int start, int width) = (mesh.Vertices.Count, u.Count);
+        Seq<(Point3d Point, Vector3d Normal, Point2f Texture)> corners = v.Bind(row => {
+            bool pole = at(u[0], row).Point == at(u[1], row).Point;
+            return u.Map((column, index) => {
+                double held = pole && index < width - 1 ? 0.5 * (column + u[index + 1]) : column;
+                (Point3d point, Vector3d normal) = at(held, row);
+                return (point, flipped ? -normal : normal, new Point2f((float)held, (float)row));
+            });
+        }).Strict();
+        FrozenDictionary<Point3d, int> first = corners.Map(static (corner, index) => (corner.Point, Index: index))
+            .DistinctBy(static row => row.Point).ToFrozenDictionary(static row => row.Point, static row => row.Index);
+        int Shared(int corner) => first[corners[corner].Point];
+        MeshFace Face(int a, int b, int c, int d) {
+            (int near, int next, int far, int above) = split ? (a, b, c, d) : (Shared(a), Shared(b), Shared(c), Shared(d));
+            MeshFace face = new(start + near, start + next, start + far, start + above);
+            return flipped ? face.Flip() : face;
+        }
+
+        mesh.Vertices.AddVertices(corners.Map(static corner => corner.Point));
+        _ = mesh.Normals.AddRange([.. corners.Map(static corner => (Vector3f)corner.Normal)]);
+        _ = mesh.TextureCoordinates.AddRange([.. corners.Map(static corner => corner.Texture)]);
+        _ = mesh.Faces.AddFaces(
+            from row in Enumerable.Range(0, v.Count - 1)
+            from column in Enumerable.Range(0, width - 1)
+            let near = row * width + column
+            let above = near + width
+            from face in (Shared(near) == Shared(near + 1), Shared(above) == Shared(above + 1), Shared(near + 1) == Shared(above + 1), Shared(near) == Shared(above)) switch {
+                (true, true, _, _) or (_, _, true, true) => Seq<MeshFace>(),
+                (true, false, _, _) => Seq(Face(near, above + 1, above, above)),
+                (false, true, _, _) or (false, false, true, false) => Seq(Face(near, near + 1, above, above)),
+                (false, false, false, true) => Seq(Face(near, near + 1, above + 1, above + 1)),
+                (false, false, false, false) => Seq(Face(near, near + 1, above + 1, above)),
+            }
+            select face);
+    }
+
+    private void Capped(Mesh mesh, Point3d middle, Seq<Point3d> rim, Vector3d outward) {
         int center = mesh.Vertices.Count;
         int step = CapFaces is CapFaces.Quads && int.IsEvenInteger(rim.Count) ? 2 : 1;
         int Corner(int index) => center + 1 + index % rim.Count;
 
-        mesh.Vertices.AddVertices(axis.ClosestPoint(rim[0], limitToFiniteSegment: false).Cons(rim));
+        mesh.Vertices.AddVertices(middle.Cons(rim));
         _ = mesh.Normals.AddRange([.. Enumerable.Repeat((Vector3f)outward, rim.Count + 1)]);
         _ = mesh.TextureCoordinates.AddRange([new Point2f(0.5f, 0.5f), .. rim.Map((_, index) => {
             (float sin, float cos) = float.SinCosPi(2f * index / rim.Count);

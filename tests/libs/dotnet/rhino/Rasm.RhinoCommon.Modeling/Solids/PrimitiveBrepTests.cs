@@ -11,8 +11,8 @@ public sealed class PrimitiveBrepTests {
     public Task ACylinderClosesAroundASeamAtTheAngleAsked()
         => ModelGrid.Frame.Select(ModelGrid.Size, ModelGrid.Fraction).SampleAsync(static async (frame, radius, share) => {
             double seam = share * double.Tau;
-            Cylinder cylinder = new(new Circle(frame, radius)) { Height1 = 2d, Height2 = 9d };
-            using Brep solid = await RhinoHost.RunAsync(new PrimitiveBrep { Revolution = new() { Seam = seam } }.Run(ModelGrid.Model, cylinder));
+            Revolution cylinder = new(new Cylinder(new Circle(frame, radius)) { Height1 = 2d, Height2 = 9d }) { Angles = new(seam, seam + double.Tau) };
+            using Brep solid = await RhinoHost.RunAsync(new PrimitiveBrep().Run(ModelGrid.Model, cylinder));
             Assert.True(solid.IsSolid);
             Assert.Equal(BrepSolidOrientation.Outward, solid.SolidOrientation);
             BrepEdge wall = Assert.Single(solid.Edges, static edge => !edge.IsClosed);
@@ -22,7 +22,8 @@ public sealed class PrimitiveBrepTests {
 
     [Fact]
     public async Task ATubeSeamTurnedHalfwayStandsInsideTheRing() {
-        using Brep ring = await RhinoHost.RunAsync(new PrimitiveBrep { Revolution = new() { TubeSeam = double.Pi } }.Run(ModelGrid.Model, new Torus(Plane.WorldXY, 9d, 2d)));
+        using Brep ring = await RhinoHost.RunAsync(new PrimitiveBrep().Run(
+            ModelGrid.Model, new Revolution(new Torus(Plane.WorldXY, 9d, 2d)) { ProfileAngles = new Interval(double.Pi, 3d * double.Pi) }));
         Assert.True(ring.IsSolid);
         Assert.Contains(ring.Edges, static edge => double.Abs(edge.GetLength() - 7d * double.Tau) <= ModelGrid.Model.Absolute);
         Assert.DoesNotContain(ring.Edges, static edge => double.Abs(edge.GetLength() - 11d * double.Tau) <= ModelGrid.Model.Absolute);

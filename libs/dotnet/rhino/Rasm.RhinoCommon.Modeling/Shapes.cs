@@ -14,8 +14,7 @@ public abstract record Shapes : IDisposable {
 
     public abstract Seq<GeometryBase> Geometry { get; }
 
-    public Seq<Finding> Findings { get; init; }
-    public virtual Seq<(int Source, Error Error)> Refusals { get; init; }
+    public virtual Seq<Finding> Findings { get; init; }
 
     protected virtual IEnumerable<IDisposable> Owned => Geometry.AsEnumerable();
 
@@ -24,6 +23,14 @@ public abstract record Shapes : IDisposable {
            from inputs in Calls.Each(toSeq(groups), static (owners, index) => Conversions.Required(owners, index).Map(static ids => toSeq(ids)))
            from paired in Fault.Unless(inputs.Count == count, RhinoReason.Mismatched, (Inputs: inputs.Count, Rows: count))
            select inputs;
+
+    internal static Seq<Option<int>> Matched<T>(Seq<T> held, Seq<T> wanted) {
+        static IEnumerable<((T Item, int Copy) Key, int Index)> Copies(Seq<T> items)
+            => items.Index().GroupBy(static row => row.Item).SelectMany(static same => same.Select(static (row, copy) => ((row.Item, copy), row.Index)));
+
+        FrozenDictionary<(T Item, int Copy), int> places = Copies(held).ToFrozenDictionary(static row => row.Key, static row => row.Index);
+        return toSeq(Copies(wanted).OrderBy(static row => row.Index).Select(row => Conversions.Present(places.TryGetValue(row.Key, out int index), index))).Strict();
+    }
 
     internal static IO<TState> Successive<TState, TStep>(TState initial, Seq<TStep> steps, Func<TState, TStep, IO<TState>> apply, Func<TState, IEnumerable<IDisposable>> replaced)
         => (from scope in IO.env
@@ -52,15 +59,14 @@ public record Shapes<T>(params Seq<T> Values) : Shapes where T : GeometryBase {
     public override Seq<GeometryBase> Geometry => [.. Values];
 
     public IO<T> Only => IO.lift(() => Claim().Match<Fin<T>>(
-        Some: owned => (Refusals, Values) switch {
-            ([_, ..], _) => Calls.Disposed(owned).Return(Refusals.Joined),
-            (_, [T only]) => Calls.Disposed(owned.Filter(piece => !ReferenceEquals(piece, only))).Return(only),
+        Some: owned => Values switch {
+            [T only] => Calls.Disposed(owned.Filter(piece => !ReferenceEquals(piece, only))).Return(only),
             _ => Calls.Disposed(owned).Return(Fault.Of(RhinoReason.Mismatched, Values.Count)),
         },
         None: static () => Fault.Of(RhinoReason.Unavailable, nameof(Only))));
 
     internal Seq<Finding> Unused(int inputs)
-        => !HasSources ? [] : toSeq(Enumerable.Range(0, inputs).Except(Sources.Flatten()).Except(Refusals.Map(static row => row.Source))).Strict() switch {
+        => !HasSources ? [] : toSeq(Enumerable.Range(0, inputs).Except(Sources.Flatten())).Strict() switch {
             [] => [],
             var unused => [new Finding.Unused(unused)],
         };
@@ -79,9 +85,6 @@ public record Shapes<T>(params Seq<T> Values) : Shapes where T : GeometryBase {
             from report in IO.lift(answer.Report)
             from made in IO.lift(Calls.Validated<T>(answer.Value, nameof(Reported)))
             select (made, report)).BracketFail();
-
-    internal static IO<Shapes<T>> Framed(Plane frame, Func<IO<T>> make)
-        => IO.lift(Fault.Unless(frame.IsValid, RhinoReason.Invalid, frame)).Bind(_ => make()).Map(static piece => new Shapes<T>(piece));
 
     internal static IO<T> Computed(Func<CancellationToken, T?> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
         => (from token in cancelToken
@@ -128,10 +131,34 @@ public record Shapes<T>(params Seq<T> Values) : Shapes where T : GeometryBase {
         => Calls.Each(pieces, static (piece, index) => piece is T held ? Fin.Succ(held) : Fault.Of(RhinoReason.Mismatched, piece?.ObjectType, index));
 }
 
-public sealed record Batch<TShapes>(Seq<(int Source, TShapes Made)> Made, Seq<(int Source, Error Error)> Refused) : Shapes where TShapes : Shapes {
+public abstract record PartialShapes : Shapes {
+    public abstract Seq<(Seq<int> At, Error Error)> Refusals { get; }
+}
+
+public sealed record Partial<TShapes>(TShapes Made, Seq<(int Source, Error Error)> Refused) : PartialShapes where TShapes : Shapes {
+    public override Seq<GeometryBase> Geometry => Made.Geometry;
+
+    public override Seq<Finding> Findings => Made.Findings;
+
+    public override Seq<(Seq<int> At, Error Error)> Refusals => Refused.Map(static row => (Seq(row.Source), row.Error)).Strict();
+
+    protected override IEnumerable<IDisposable> Owned => [Made];
+
+    public IO<TShapes> Whole => IO.lift(() => Claim().Match<Fin<TShapes>>(
+        Some: owned => Refused.IsEmpty
+            ? Made
+            : Calls.Disposed(owned).Return(Error.Many(Refused.Map(static row => row.Error.Indexed(row.Source)).Strict())),
+        None: static () => Fault.Of(RhinoReason.Unavailable, nameof(Whole))));
+}
+
+public sealed record Batch<TShapes>(Seq<(int Source, TShapes Made)> Made, Seq<(int Source, Error Error)> Refused) : PartialShapes where TShapes : Shapes {
     public override Seq<GeometryBase> Geometry => Made.Bind(static row => row.Made.Geometry).Strict();
 
-    public override Seq<(int Source, Error Error)> Refusals => Refused;
+    public override Seq<Finding> Findings => Made.Bind(static row => row.Made.Findings).Strict();
+
+    public override Seq<(Seq<int> At, Error Error)> Refusals
+        => Refused.Map(static row => (Seq(row.Source), row.Error)).Strict() + Made.Bind(static row => row.Made is PartialShapes inner
+            ? inner.Refusals.Map(refusal => (row.Source.Cons(refusal.At).Strict(), refusal.Error)) : []).Strict();
 
     protected override IEnumerable<IDisposable> Owned => Made.Select(static row => row.Made).AsEnumerable();
 }
@@ -154,6 +181,8 @@ public closed record Finding {
     public sealed record Unused(Seq<int> Inputs) : Finding;
 
     public sealed record ToleranceRaised(Seq<int> Inputs) : Finding;
+
+    public sealed record FailedCutters(Seq<int> Inputs) : Finding;
 
     public sealed record Code(Enum Value) : Finding;
 

@@ -1,6 +1,6 @@
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Surfaces;
 
 namespace Rasm.RhinoCommon.Modeling.Solids;
 
@@ -17,25 +17,42 @@ public sealed partial class SphereSeams {
 }
 
 public sealed record PrimitiveBrep : ISingleOperation<GeometricPrimitive, Brep> {
-    public Revolution Revolution { get; init; } = Revolution.Whole;
-
     public Option<SphereSeams> SphereSeams { get; init; }
 
     public (bool Bottom, bool Top) Caps { get; init; } = (true, true);
 
     public IO<Brep> Run(Conditions conditions, GeometricPrimitive primitive)
-        => IO.lift(primitive.Checked).Bind(held => (held, SphereSeams.ToSeq()) switch {
-            (Rectangle3d rectangle, _) => Scopes.Acquired(Calls.Of(() => new PlaneSurface(rectangle.Plane, rectangle.X, rectangle.Y)))
-                .Bind(static face => Calls.Of(face.ToBrep)).Bracket(),
-            (Box box, _) => Calls.Of(() => Brep.CreateFromBox(box)),
-            (Sphere, [_, ..]) when Revolution != Revolution.Whole => IO.fail<Brep>(Fault.Of(RhinoReason.Unsupported, (nameof(SphereSeams), Revolution))),
-            (Sphere sphere, [var seams, ..]) => Calls.Of(() => seams.Made(sphere, conditions.Tolerances.Absolute)),
-            (Sphere or Torus, _) => Revolved(held, bottom: false, top: false),
-            (Cylinder, _) => Revolved(held, Caps.Bottom, Caps.Top),
-            (Cone, _) => Revolved(held, Caps.Bottom, Caps.Bottom),
-            (null, _) => IO.fail<Brep>(Fault.Of(RhinoReason.Missing, nameof(GeometricPrimitive))),
-        });
+        => primitive.Made(
+            static flat => Scopes.Acquired(Calls.Of(() => new PlaneSurface(flat.Plane, flat.X, flat.Y))).Bind(static face => Calls.Of(face.ToBrep)).Bracket(),
+            static box => Calls.Of(() => Brep.CreateFromBox(box)),
+            round =>
+                from covered in IO.lift(() => round.Covered(SphereSeams))
+                from region in IO.lift(() => round.Region(Caps.Bottom, Caps.Top))
+                from made in covered.Match(
+                    Some: row => Calls.Of(() => row.Cover.Made(row.Sphere, conditions.Tolerances.Absolute)),
+                    None: () => Revolved(conditions.Tolerances, region))
+                select made);
 
-    private IO<Brep> Revolved(GeometricPrimitive primitive, bool bottom, bool top)
-        => Scopes.Acquired(Revolution.Of(primitive)).Bind(surface => Calls.Of(() => Brep.CreateFromRevSurface(surface, bottom, top))).Bracket();
+    private static IO<Brep> Revolved(Tolerances tolerances, RevolvedRegion region) {
+        IO<Brep> outside = Scopes.Acquired(PrimitiveSurface.Revolved(region, region.Outer, flipped: false)).Bind(side => Calls.Of(() => Brep.CreateFromRevSurface(side,
+            region.Rims.Exists(static rim => rim.IsDisc && rim.Flipped), region.Rims.Exists(static rim => rim.IsDisc && !rim.Flipped)))).Bracket();
+        Seq<IO<Brep>> walls = region.Sides.Tail.Map(side => Scopes.Acquired(PrimitiveSurface.Revolved(region, side.Edge, side.Flipped))
+            .Bind(static surface => Calls.Of(() => Brep.CreateFromSurface(surface))).Bracket()) + region.Ends.Map(end => Ended(tolerances, region, end.Turn, end.Inner));
+        return (walls.IsEmpty, region.HasCavity) switch {
+            (true, _) => outside,
+            (false, true) => Scopes.Transfer(outside, body => Scopes.Acquired(Scopes.Transfer(walls)).Bind(faces => IO.lift(() => faces.Iter(body.Append))).Bracket().Map(_ => body)),
+            (false, false) => (from body in Scopes.Acquired(outside)
+                               from faces in Scopes.Acquired(Scopes.Transfer(walls))
+                               from joined in Calls.Many(() => Brep.JoinBreps(body.Cons(faces), tolerances.Absolute, tolerances.Angle))
+                               from made in new Shapes<Brep>(joined).Only.Bind(BrepEdit.Outward)
+                               select made).Bracket(),
+        };
+    }
+
+    private static IO<Brep> Ended(Tolerances tolerances, RevolvedRegion region, double turn, Profile inner)
+        => (from edges in Scopes.Acquired(Scopes.Transfer(region.Boundary(inner).Map(edge => Calls.Of(() => edge.Drawn(region.Section(turn), edge.Extent)))))
+            from loops in Scopes.Acquired(Calls.Many(() => Curve.JoinCurves(edges, tolerances.Absolute)))
+            from faces in Calls.Many(() => Brep.CreatePlanarBreps(loops, tolerances.Absolute))
+            from face in new Shapes<Brep>(faces).Only
+            select face).Bracket();
 }

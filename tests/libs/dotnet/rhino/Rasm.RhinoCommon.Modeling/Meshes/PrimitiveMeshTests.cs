@@ -8,24 +8,39 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Meshes;
 
 public sealed class PrimitiveMeshTests {
     [Fact]
-    public Task ACylinderAwayFromItsPlaneStandsBetweenItsHeightsAndClosesTheEndAsked()
-        => ModelGrid.Frame.Select(ModelGrid.Size, ModelGrid.Size, Gen.Bool).SampleAsync(static async (frame, start, height, bottom) => {
-            Cylinder cylinder = new(new Circle(frame, 3d)) { Height1 = start, Height2 = start + height };
-            using Mesh mesh = await RhinoHost.RunAsync(new PrimitiveMesh { Caps = (bottom, !bottom) }.Run(ModelGrid.Model, cylinder));
+    public Task ACylinderAwayFromItsPlaneStandsBetweenItsHeights()
+        => ModelGrid.Frame.Select(ModelGrid.Size, ModelGrid.Size, Gen.Bool).SampleAsync(static async (frame, start, height, falling) => {
+            Cylinder cylinder = new(new Circle(frame, 3d)) { Height1 = falling ? start + height : start, Height2 = falling ? start : start + height };
+            using Mesh mesh = await RhinoHost.RunAsync(new PrimitiveMesh().Run(ModelGrid.Model, cylinder));
             Seq<double> levels = toSeq(mesh.Vertices.ToPoint3dArray()).Map(point => frame.DistanceTo(point)).Strict();
             Assert.Equal(start, levels.Min(double.MaxValue), ModelGrid.Model.Absolute);
             Assert.Equal(start + height, levels.Max(double.MinValue), ModelGrid.Model.Absolute);
-            Assert.All(Assert.Single(mesh.GetNakedEdges()), point =>
-                Assert.Equal(bottom ? start + height : start, frame.DistanceTo(point), ModelGrid.Model.Absolute));
         }, iter: 16);
+
+    [Theory]
+    [InlineData(true, 2d, 9d)]
+    [InlineData(false, 2d, 9d)]
+    [InlineData(true, 9d, 2d)]
+    [InlineData(false, 9d, 2d)]
+    public async Task OneCapClosesTheEndItNamesAndLeavesTheOtherOpen(bool bottom, double first, double second) {
+        Seq<GeometricPrimitive> primitives = [
+            new Cylinder(new Circle(Plane.WorldXY, 3d)) { Height1 = first, Height2 = second },
+            new TruncatedCone(new Plane(new Point3d(0d, 0d, first), Vector3d.ZAxis), second - first, 3d, 1d),
+        ];
+        using Batch<Shapes<Mesh>> made = await RhinoHost.RunAsync(new PrimitiveMesh { Caps = (bottom, !bottom) }.Each(ModelGrid.Model, primitives));
+        Assert.Empty(made.Refused);
+        Assert.All(made.Made, row => Assert.All(Assert.Single(Assert.Single(row.Made.Values).GetNakedEdges()), point =>
+            Assert.Equal(bottom ? second : first, point.Z, ModelGrid.Model.Absolute)));
+    }
 
     [Fact]
     public async Task NoFaceOfAWallCarriesThePatternBackAcrossTheSeam() {
-        PrimitiveMesh open = new() {
-            Divisions = new FaceDivisions.Counts { Around = 8, Along = 4 }, Revolution = new() { Seam = 2d, TubeSeam = 3d }, Caps = (false, false),
-        };
+        PrimitiveMesh open = new() { Divisions = new FaceDivisions.Counts { Around = 8, Along = 4 }, Caps = (false, false) };
+        Interval turn = new(2d, 2d + double.Tau);
         Seq<GeometricPrimitive> primitives = [
-            new Sphere(Point3d.Origin, 3d), new Cylinder(new Circle(Plane.WorldXY, 3d), 7d), new Cone(Plane.WorldXY, 7d, 3d), new Torus(Plane.WorldXY, 9d, 2d),
+            new Revolution(new Sphere(Point3d.Origin, 3d)) { Angles = turn }, new Revolution(new Cylinder(new Circle(Plane.WorldXY, 3d), 7d)) { Angles = turn },
+            new Revolution(new Cone(Plane.WorldXY, 7d, 3d)) { Angles = turn },
+            new Revolution(new Torus(Plane.WorldXY, 9d, 2d)) { Angles = turn, ProfileAngles = new Interval(3d, 3d + double.Tau) },
         ];
         using Batch<Shapes<Mesh>> made = await RhinoHost.RunAsync(open.Each(ModelGrid.Model, primitives));
         Assert.Empty(made.Refused);
@@ -46,14 +61,16 @@ public sealed class PrimitiveMeshTests {
     [InlineData(CapFaces.Quads)]
     [InlineData(CapFaces.Ngon)]
     public async Task ASplitSeamAndItsCapsStillEncloseASolidFacingOut(CapFaces caps) {
-        PrimitiveMesh operation = new() { Divisions = new FaceDivisions.Counts { Around = 8 }, Revolution = new() { Seam = 2d, TubeSeam = 3d }, CapFaces = caps };
+        PrimitiveMesh operation = new() { Divisions = new FaceDivisions.Counts { Around = 8 }, CapFaces = caps };
+        Interval turn = new(2d, 2d + double.Tau);
         Seq<GeometricPrimitive> primitives = [
-            new Sphere(Point3d.Origin, 3d), new Cylinder(new Circle(Plane.WorldXY, 3d), 7d), new Cone(Plane.WorldXY, 7d, 3d), new Cone(Plane.WorldXY, -7d, 3d),
-            new Torus(Plane.WorldXY, 9d, 2d),
+            new Sphere(Point3d.Origin, 3d), new Revolution(new Cylinder(new Circle(Plane.WorldXY, 3d), 7d)) { Angles = turn }, new Cone(Plane.WorldXY, 7d, 3d),
+            new Cone(Plane.WorldXY, -7d, 3d), new TruncatedCone(Plane.WorldXY, 7d, 3d, 1d), new TruncatedCone(Plane.WorldXY, -7d, 1d, 3d),
+            new Revolution(new Torus(Plane.WorldXY, 9d, 2d)) { Angles = turn, ProfileAngles = new Interval(3d, 3d + double.Tau) },
         ];
         using Batch<Shapes<Mesh>> made = await RhinoHost.RunAsync(operation.Each(ModelGrid.Model, primitives));
         Assert.Empty(made.Refused);
-        Assert.Equal(5, made.Made.Count);
+        Assert.Equal(7, made.Made.Count);
         Assert.All(made.Made, static row => {
             Mesh mesh = Assert.Single(row.Made.Values);
             Assert.True(mesh.IsValidWithLog(out string log), log);
@@ -63,22 +80,12 @@ public sealed class PrimitiveMeshTests {
     }
 
     [Fact]
-    public async Task ABarrelTileCoversHalfATurnAndNoMore() {
-        PrimitiveMesh half = new() { Divisions = new FaceDivisions.Counts { Around = 8 }, Revolution = new() { Sweep = double.Pi } };
-        using Mesh tile = await RhinoHost.RunAsync(half.Run(ModelGrid.Model, new Cylinder(new Circle(Plane.WorldXY, 100d), 400d)));
-        Assert.Equal(8, tile.Faces.Count);
-        Assert.Equal(18, tile.Vertices.Count);
-        BoundingBox bounds = tile.GetBoundingBox(accurate: true);
-        RhinoHost.PointsClose(new Point3d(-100d, 0d, 0d), bounds.Min, ModelGrid.Model.Absolute);
-        RhinoHost.PointsClose(new Point3d(100d, 100d, 400d), bounds.Max, ModelGrid.Model.Absolute);
-    }
-
-    [Fact]
     public async Task ALongestEdgeSetsEveryCountAndNoEdgeExceedsIt() {
         PrimitiveMesh operation = new() { Divisions = new FaceDivisions.Edges(2d), Caps = (false, false) };
         Seq<GeometricPrimitive> primitives = [
             new Rectangle3d(Plane.WorldXY, 7d, 3d), new Box(Plane.WorldXY, new Interval(0d, 7d), new Interval(0d, 3d), new Interval(0d, 5d)),
             new Cylinder(new Circle(Plane.WorldXY, 3d), 7d), new Torus(Plane.WorldXY, 9d, 2d),
+            new Revolution(new TruncatedCone(Plane.WorldXY, 30d, 9d, 6d)) { Angles = new(0d, double.Pi), Wall = new(0d, 5d) },
         ];
         using Batch<Shapes<Mesh>> made = await RhinoHost.RunAsync(operation.Each(ModelGrid.Model, primitives));
         Assert.Empty(made.Refused);
