@@ -94,15 +94,13 @@ public abstract record MaterialPlacement(TextureMappingType Shape) {
             _ => IO.pure(Seq<T>()),
         };
 
-    protected static Seq<Seq<(Point3d At, Point2d Lengths)>> Triangles(Mesh mesh, Func<int, Point2d> lengths) {
+    protected static Seq<Seq<(Point3d At, Point2d Lengths)>> Triangles(Mesh mesh, Func<int, int, Point2d> lengths) {
         Point3d[] points = mesh.Vertices.ToPoint3dArray();
-        return toSeq(mesh.Faces.ToIntArray(asTriangles: true).Select((vertex, corner) => (At: points[vertex], Lengths: lengths(corner))).Chunk(3)).Map(static face => toSeq(face)).Strict();
+        return toSeq(mesh.Faces.ToIntArray(asTriangles: true).Select((vertex, corner) => (At: points[vertex], Lengths: lengths(vertex, corner))).Chunk(3)).Map(static face => toSeq(face)).Strict();
     }
 
-    protected static Seq<Seq<(Point3d At, Point2d Lengths)>> Textured(Mesh mesh) {
-        int[] corners = mesh.Faces.ToIntArray(asTriangles: true);
-        return Triangles(mesh, corner => mesh.TextureCoordinates[corners[corner]] switch { { X: var across, Y: var up } => new Point2d(across, up) });
-    }
+    protected static Seq<Seq<(Point3d At, Point2d Lengths)>> Textured(Mesh mesh)
+        => Triangles(mesh, (vertex, _) => mesh.TextureCoordinates[vertex] switch { { X: var across, Y: var up } => new Point2d(across, up) });
 
     protected static IO<TextureMapping> MeshMapping(Plane datum, Transform repeated, double width, Seq<Seq<(Point3d At, Point2d Lengths)>> faces)
         => from present in IO.lift(Fault.Unless(!faces.IsEmpty, RhinoReason.Missing, nameof(Mesh.Faces)))

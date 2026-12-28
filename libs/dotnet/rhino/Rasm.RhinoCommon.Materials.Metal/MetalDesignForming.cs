@@ -18,6 +18,7 @@ using Rasm.Metal;
 using Rasm.Metal.Textures;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Display.Modes;
+using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Events;
@@ -26,7 +27,6 @@ using Rasm.RhinoCommon.Render.Materials;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
-using Rhino.DocObjects;
 using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Materials.Metal;
@@ -155,15 +155,14 @@ internal sealed class MaterialPainter : ISurfacePainter {
             select unit).OnMainThread;
 
     private IO<Seq<ShadedSurface>> Shaded(Laying laid)
-        => from shift in IO.lift(() => laid.Projection.Local(_document))
-           let width = laid.Width.Meters.ToDouble()
-           let placed = Transform.Translation(0d, width, 0d) * Transform.Diagonal(width, -width, 1d) * shift
-           from mappings in toSeq(laid.Surfaces.Map(static row => row.Placed.Object).DistinctBy(static owner => owner.Id)).Strict().MapM(owner => Mapped(laid, owner).Map(mapping => (owner.Id, Mapping: mapping)))
-           let mapped = mappings.ToFrozenDictionary(static row => row.Id, static row => row.Mapping)
-           select laid.Surfaces.Map(row => new ShadedSurface(row, mapped[row.Placed.Object.Id], placed, laid.Translucent)).Strict();
+        => IO.lift(() => laid.Projection.Local(_document)).Bind(shift => {
+            double width = laid.Width.Meters.ToDouble();
+            Transform placed = Transform.Translation(0d, width, 0d) * Transform.Diagonal(width, -width, 1d) * shift;
+            return laid.Surfaces.MapM(row => Mapped(laid, row.Placed).Map(mapping => new ShadedSurface(row, mapping, placed, laid.Translucent)));
+        });
 
-    private static IO<TextureMapping> Mapped(Laying laid, RhinoObject owner)
-        => laid.Mappings.Find(owner.Id).Map(static found => found.Mapping).Match(
+    private static IO<TextureMapping> Mapped(Laying laid, PlacedObject owner)
+        => laid.Mappings.Find(owner.Object.Id).Map(static found => found.Mapping).Match(
             Some: IO.pure,
             None: () => TexturePlacement.Of(owner, laid.Projection is TextureProjection.Mapped { Channel: var channel } ? channel : 0).Bind(static found => found.Match(
                 Some: static placed => IO.lift(() => Standing(placed)),
@@ -188,7 +187,7 @@ internal sealed class MaterialPainter : ISurfacePainter {
             None: () => Forgotten(HashMap<Guid, ulong>()) >> Scopes.Clear(_former));
 
     private IO<Unit> Reported(IO<Unit> work)
-        => work | @catch(static error => !error.Is(Errors.Cancelled), error => IO.lift(() => Session.Failed(error, nameof(MaterialPainter))) >> Clear);
+        => work | @catch(static error => !error.WasCancelled, error => IO.lift(() => Session.Failed(error, nameof(MaterialPainter))) >> Clear);
 
     private IO<Unit> Forgotten(HashMap<Guid, ulong> kept)
         => toSeq(_looks.Value.Keys).Filter(view => !kept.ContainsKey(view)).Strict().IterM(view => Scopes.Clear(_looks, view))

@@ -88,8 +88,8 @@ public sealed record UnfoldedPlacement() : MaterialPlacement(TextureMappingType.
            select sheet;
 
     private static Seq<Seq<(Point3d At, Point2d Lengths)>> Unrolled(UnfoldedMesh sheet) {
-        (Point3d[] places, int[] corners) = (sheet.Flat.Vertices.ToPoint3dArray(), sheet.Flat.Faces.ToIntArray(asTriangles: true));
-        return Triangles(sheet.Source, corner => new Point2d(places[corners[corner]]));
+        Seq<Point3d> corners = sheet.Flat.TriangleCorners;
+        return Triangles(sheet.Source, (_, corner) => new Point2d(corners[corner]));
     }
 
     // --- [RENEWAL]
@@ -168,7 +168,7 @@ public sealed record UnfoldedPlacement() : MaterialPlacement(TextureMappingType.
     private static Seq<WallFace> Standing(Mesh sheet, Mesh wall) {
         const double Inset = 1d / 64d;
         const double Span = 1d - 3d * Inset;
-        return Triangles(wall, static _ => Point2d.Origin).Map(face => {
+        return Triangles(wall, static (_, _) => Point2d.Origin).Map(face => {
             Seq<(Vector3d Offset, Point2d Lengths)> read = Seq((Along: 0d, Up: 0d), (Along: Span, Up: 0d), (Along: 0d, Up: Span)).Map(share => {
                 Point3d at = face[0].At + (Inset + share.Along) * (face[1].At - face[0].At) + (Inset + share.Up) * (face[2].At - face[0].At);
                 MeshPoint found = sheet.ClosestMeshPoint(at, 0d);

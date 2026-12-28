@@ -36,9 +36,11 @@ public sealed record TexturePlacement(int Channel, TextureMapping Mapping) {
         });
 
     public static IO<Seq<TexturePlacement>> Read(RhinoObject rhinoObject)
-        => IO.lift(() => toSeq(rhinoObject.GetTextureChannels())).Bind(channels => channels.MapM(channel =>
-            Scopes.Acquired(Calls.Of(() => (rhinoObject.GetTextureMapping(channel, out Transform local), local)), static read => IO.lift(read.Value.Dispose))
-                .Map(read => new TexturePlacement(channel, read.Value) { Local = Some(read.Out) }))).OnMainThread;
+        => IO.lift(() => Conversions.Rows(rhinoObject.GetTextureChannels())).Bind(channels => channels.MapM(channel => Read(rhinoObject, channel))).OnMainThread;
+
+    private static IO<TexturePlacement> Read(RhinoObject owner, int channel)
+        => Scopes.Acquired(Calls.Of(() => (owner.GetTextureMapping(channel, out Transform local), local)), static read => IO.lift(read.Value.Dispose))
+            .Map(read => new TexturePlacement(channel, read.Value) { Local = Some(read.Out) });
 
     public IO<Unit> Assign(RhinoObject rhinoObject)
         => IO.lift(() => Fault.Unless((Mapping.MappingType is TextureMappingType.OcsMapping) == (Channel == ObjectAttributes.OCSMappingChannelId),
@@ -50,9 +52,9 @@ public sealed record TexturePlacement(int Channel, TextureMapping Mapping) {
         None where the channel holds nothing, as Rhino then reads the parameters of the surface. The repeat is in units of the model
         """)]
     public static IO<Option<TexturePlacement>> Of(PlacedObject placed, int channel, double repeat = 1d)
-        => Read(placed.Object).Bind(held => channel > 0
-            ? IO.pure(held.Find(row => row.Channel == channel))
-            : Boxed(Frame(held).IfNone(placed.Placement), repeat).Map(static laid => Some(laid))).OnMainThread;
+        => IO.lift(() => Conversions.Rows(placed.Object.GetTextureChannels()).Find(held => held == (channel > 0 ? channel : ObjectAttributes.OCSMappingChannelId)))
+            .Bind(found => found.Traverse(held => Read(placed.Object, held)).As())
+            .Bind(held => channel > 0 ? IO.pure(held) : Boxed(Frame(held.ToSeq()).IfNone(placed.Placement), repeat).Map(Some)).OnMainThread;
 
     [Description("The box of the model for points that a frame takes there, as those of a mesh that stands in a block. The repeat is in units of the model")]
     public static IO<TexturePlacement> Boxed(Transform frame, double repeat = 1d) {
