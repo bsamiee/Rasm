@@ -206,6 +206,11 @@ struct Heaviness {
 
 static inline auto gas_of(const simulation_fluid_step step) -> Gas { return {step.air, simulation_fuel_lightness(step.numbers.fuel)}; }
 
+struct Supplied {
+    float share;
+    float density MEANING("Part of what the whole shape gives that a cubic meter here takes");
+};
+
 struct Moment {
     simulation_fluid_step record;
     Flow flow;
@@ -261,11 +266,13 @@ simulation_fluid_motion_read(
 
 #else
 
-[[gnu::always_inline]] static inline auto given_share(const simulation_shape shape, const Grid grid, const float3 point, const float4 followed) -> float {
+[[gnu::always_inline]] static inline auto supplied(const simulation_shape shape, const Grid grid, const float3 point, const float4 followed) -> Supplied {
     const simulation_shape held = resolved_shape(shape, grid);
     const float width = grid.narrowest();
-    const float share = occupied(held, point, width, followed);
-    return share > 0.0F && shape.field == 0U ? share * safe_div(shape_content(shape, grid, 0.0F), shape_content(held, grid, width)) : share;
+    const float within = occupied(held, point, width, followed);
+    const float content = shape_content(held, grid, width);
+    const float3 flat = metal::select(grid.spacing, 1.0F, grid.cells > 1);
+    return {shape.field == 0U ? within * safe_div(shape_content(shape, grid, 0.0F), content) : within, safe_div(within, content * flat.x * flat.y * flat.z)};
 }
 
 [[gnu::always_inline]] static inline auto numbers_at(constant simulation_fluid_step& step, const device uchar* const rows, const Grid grid, const float3 point, const bool followed)
@@ -283,8 +290,8 @@ template <typename State, typename Give>
         const simulation_shape box = resolved_shape(with<&simulation_shape::field>(stated.source.shape, 0U), grid);
         const auto given = [&]() __attribute__((always_inline)) {
             const auto [feed, shaped] = followed ? row_followed(row, stated, stated.source.shape, at) : Followed_row<simulation_fluid_feed>{stated, float4(1.0F)};
-            const float share = given_share(feed.source.shape, grid, point, shaped);
-            return share > 0.0F ? give(feed, share, held) : held;
+            const Supplied part = supplied(feed.source.shape, grid, point, shaped);
+            return part.density > 0.0F ? give(feed, part, held) : held;
         };
         return occupied(box, point, grid.narrowest()) > 0.0F ? given() : held;
     });
