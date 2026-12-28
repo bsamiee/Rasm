@@ -57,6 +57,8 @@ extension EffectFrame {
     }
 
     internal func with(context: EffectContext) -> Self { Self(bounds: bounds, context: context, budget: budget) }
+
+    public func at(_ time: Double) -> Self { with(context: context.withTime(time)) }
 }
 
 extension EffectTextures {
