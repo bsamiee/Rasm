@@ -1,8 +1,9 @@
 """Tone curves from scene light to display light, and the rendering primaries they run between."""
 
+from abc import abstractmethod
 from collections.abc import Callable
 from math import e, log, log2, pi, tau
-from typing import Annotated
+from typing import Annotated, override
 
 import bpy
 import msgspec
@@ -22,7 +23,19 @@ from rasm.records.fields import Unit
 # --- [CURVES]
 
 
-class Sigmoid(msgspec.Struct, frozen=True, kw_only=True):
+class ToneCurve(msgspec.Struct, frozen=True, kw_only=True):
+    """Curve every rendering channel takes from scene light to display light."""
+
+    @abstractmethod
+    def response(self, level: Expr, /) -> Expr:
+        """Display value of one channel."""
+
+    def __call__(self, light: Expr, /) -> Expr:
+        """Display light of three channels."""
+        return xyz(*(self.response(light[axis]) for axis in AXES))
+
+
+class Sigmoid(ToneCurve, frozen=True, kw_only=True):
     """Log-logistic curve holding middle gray in place between black and display white."""
 
     contrast: Annotated[Input[float], msgspec.Meta(ge=0.1, le=10.0, description="Slope at middle gray", extra={"usual": (0.5, 3.0)})] = 1.5
@@ -30,12 +43,13 @@ class Sigmoid(msgspec.Struct, frozen=True, kw_only=True):
     display_white: Annotated[Input[float], msgspec.Meta(ge=0.2, le=16.0, description="Display value bright light approaches, 1 at reference white")] = 1.0
     display_black: Annotated[Input[float], msgspec.Meta(ge=0.0, le=0.15, description="Display value of black")] = 0.000152
 
-    def __call__(self, level: Expr, /) -> Expr:
-        """Display value of one rendering channel."""
+    @override
+    def response(self, level: Expr, /) -> Expr:
+        """Display value of one channel."""
         return sigmoid(level, self)
 
 
-class PiecewisePower(msgspec.Struct, frozen=True, kw_only=True):
+class PiecewisePower(ToneCurve, frozen=True, kw_only=True):
     """Hable's toe, straight and shoulder segments."""
 
     toe_strength: Annotated[Input[Unit], msgspec.Meta(description="Depth of the toe below the straight segment")] = 0.5
@@ -45,34 +59,37 @@ class PiecewisePower(msgspec.Struct, frozen=True, kw_only=True):
     shoulder_angle: Annotated[Input[Unit], msgspec.Meta(description="Overshoot of the shoulder past white")] = 1.0
     gamma: Annotated[Input[float], msgspec.Meta(ge=0.1, le=10.0, description="Power of the straight segment")] = 1.0
 
-    def __call__(self, level: Expr, /) -> Expr:
-        """Display value of one rendering channel."""
+    @override
+    def response(self, level: Expr, /) -> Expr:
+        """Display value of one channel."""
         return piecewise_power(level, self)
 
 
-class Logarithmic(msgspec.Struct, frozen=True, kw_only=True):
+class Logarithmic(ToneCurve, frozen=True, kw_only=True):
     """Drago's logarithm, its base rising from 2 in black to 10 at scene white."""
 
     bias: Annotated[Input[float], msgspec.Meta(ge=0.5, le=1.0, description="How early the base rises, lower for brighter shadows")] = 0.85
     display_white: Annotated[Input[float], msgspec.Meta(ge=0.2, le=16.0, description="Display value of scene white, 1 at reference white")] = 1.0
     white: Annotated[Input[Stops], msgspec.Meta(description="Scene white in stops from 1.0")] = log2(100.0)
 
-    def __call__(self, level: Expr, /) -> Expr:
-        """Display value of one rendering channel."""
+    @override
+    def response(self, level: Expr, /) -> Expr:
+        """Display value of one channel."""
         return logarithm(level, self)
 
 
-class Reinhard(msgspec.Struct, frozen=True, kw_only=True):
+class Reinhard(ToneCurve, frozen=True, kw_only=True):
     """Reinhard's photographic curve with scene white reaching display white."""
 
     white: Annotated[Input[Stops], msgspec.Meta(description="Scene white in stops from 1.0, a straight line at 0")] = 4.0
 
-    def __call__(self, level: Expr, /) -> Expr:
-        """Display value of one rendering channel."""
+    @override
+    def response(self, level: Expr, /) -> Expr:
+        """Display value of one channel."""
         return level / (level + 1.0) * (level / math("POWER", 2.0, self.white * 2.0) + 1.0)
 
 
-class Hable(msgspec.Struct, frozen=True, kw_only=True):
+class Hable(ToneCurve, frozen=True, kw_only=True):
     """Hable's curve from Uncharted 2, each segment under its own coefficient."""
 
     shoulder: Annotated[Input[float], msgspec.Meta(ge=0.001, le=0.5, description="Shoulder strength")] = 0.15
@@ -88,8 +105,9 @@ class Hable(msgspec.Struct, frozen=True, kw_only=True):
         """Slope and intercept left once the toe's offset is taken away, both zero where the coefficients cancel every tone."""
         return self.shoulder * (self.toe_denominator - self.toe_numerator), self.strength * (self.angle * self.toe_denominator - self.toe_numerator)
 
-    def __call__(self, level: Expr, /) -> Expr:
-        """Display value of one rendering channel."""
+    @override
+    def response(self, level: Expr, /) -> Expr:
+        """Display value of one channel."""
         return hable(level, self)
 
 
@@ -131,13 +149,12 @@ class Rendering(msgspec.Struct, frozen=True, kw_only=True):
     green: RenderingPrimary = RenderingPrimary()
     blue: RenderingPrimary = RenderingPrimary()
 
-    def __call__(self, color: Expr, basis: NDArray[numpy.float64], response: Callable[[Expr], Expr], /) -> Expr:
-        """Runs a curve on each rendering channel of straight RGB, `basis` the RGB-to-XYZ matrix of the space that color is in."""
+    def __call__(self, color: Expr, basis: NDArray[numpy.float64], curve: Callable[[Expr], Expr], /) -> Expr:
+        """Runs a curve on the rendering channels of straight RGB, `basis` the RGB-to-XYZ matrix of the space that color is in."""
         entering, leaving = self.matrices(basis)
         kind = bpy.types.FunctionNodeTransformDirection
         channels = transformed(nonnegative(color), entering, kind=kind)
-        shaped = xyz(*(response(channels[axis]) for axis in AXES))
-        return transformed(preserved(channels, shaped, positive(self.preserve_hue)), leaving, kind=kind)
+        return transformed(preserved(channels, curve(channels), positive(self.preserve_hue)), leaving, kind=kind)
 
     def matrices(self, basis: NDArray[numpy.float64], /) -> tuple[Expr, Expr]:
         """Transforms into the rendering primaries and back out of them."""
@@ -236,10 +253,6 @@ def hable(level: Expr, curve: Hable = Hable()) -> Expr:
 
     return response(level) / response(math("POWER", 2.0, curve.white))
 
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-type ToneCurve = Sigmoid | PiecewisePower | Logarithmic | Reinhard | Hable
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
