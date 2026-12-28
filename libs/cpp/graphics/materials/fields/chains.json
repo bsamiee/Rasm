@@ -1,5 +1,87 @@
 {
     "chains": {
+        "star_dome": {
+            "width": 1,
+            "source": "Bourgoin, Les éléments de l’art arabe, 1879, plate 2 for the hexagon and triangle net. The twelve sectors, eight courses, colors and half-meter radius are a new construction.",
+            "fields": { "stars": { "stage": "field_ornament", "base": "hexagon_triangle_stars", "design": { "panel": "round", "columns": 12, "rows": 8, "tiles": [{ "corners": 6 }, { "corners": 3 }, { "corners": 0 }] }, "size": 0.2617994, "dome": 0.5, "place": { "basis": "site", "origin": [0.5, 0.5, -0.5] } } },
+            "stages": [
+                { "stage": "material_plaster", "base": "gypsum_skim" },
+                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.012, 0.065, 0.19, 0], "share": 1 },
+                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.79, 0.49, 0.12, 0], "share": { "field": "stars" } },
+                { "stage": "material_adjustment", "property": "height", "operation": "sum", "value": [0.002, 0, 0, 0], "share": { "field": "stars", "lane": "y" } }
+            ]
+        },
+        "kufic_niche": {
+            "width": 0.6,
+            "source": "Square Kufic after Keshavarzi and Feizabi as in the kufic preset, on a new frame with 5 mm squares. The plaits follow Meyer, Handbook of Ornament, plate 87. Dimensions and glaze colors are design choices.",
+            "fields": {
+                "script": { "stage": "field_ornament", "base": "kufic", "reading": "piece", "size": 0.005, "place": { "basis": "site", "origin": [0.3, 0.3, 0] }, "border": { "half_extent": [0.28, 0.28], "width": 0.08, "sides": 4, "corner": "butted" } },
+                "frame": { "stage": "field_combination", "operation": "above", "first": "script", "other": 0, "share": 1 },
+                "plaits": { "stage": "field_ornament", "base": "grid", "design": { "form": "contact" }, "size": 0.035, "strap": { "base": "cord", "contact": 0.7853982 } },
+                "tile": { "stage": "field_combination", "operation": "over", "first": "plaits", "second": "script", "second_lane": "y", "mask": "frame", "share": 1 }
+            },
+            "stages": [
+                { "stage": "material_plaster", "base": "gypsum_skim" },
+                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.02, 0.28, 0.29, 0], "share": { "field": "tile" } },
+                { "stage": "material_adjustment", "property": "height", "operation": "sum", "value": [0.001, 0, 0, 0], "share": { "field": "tile" } }
+            ]
+        },
+        "pierced_brass": {
+            "width": 0.48,
+            "source": "Octagon and square net from Kaplan 2005, Islamic Star Patterns from Polygons in Contact. The 3.2 mm webs are continuous through each crossing. Scale and finish are assumed.",
+            "fields": { "web": { "stage": "field_ornament", "base": "octagon_stars", "size": 0.02, "strap": { "gap": 0, "weave": 0, "dip": 0 } } },
+            "stages": [
+                { "stage": "material_alloy", "base": "brass" },
+                { "stage": "material_metal_finish", "base": "hand_rub" },
+                { "stage": "material_adjustment", "property": "geometry_opacity", "operation": "over", "value": [0, 0, 0, 0], "share": 1 },
+                { "stage": "material_adjustment", "property": "geometry_opacity", "operation": "over", "value": [1, 0, 0, 0], "share": { "field": "web" } }
+            ]
+        },
+        "fair_isle_and_fans": {
+            "width": 0.36,
+            "source": "Original eight-stitch diamonds and seven-rib fans on a shared gauge. The stitch width, palette and taper are design choices.",
+            "fields": {
+                "gauge": { "stage": "field_value", "value": 0.005, "least": 0.001, "most": 0.02, "unit": "meter" },
+                "stitches": {
+                    "stage": "field_ornament",
+                    "base": "grid",
+                    "design": { "courses": { "length": 1.25 }, "merged": 1, "columns": 8, "choices": [2, 1, 1, 1, 2, 1, 1, 1, 1, 2, 1, 2, 1, 2, 1, 2, 1, 1, 2, 1, 1, 1, 2, 1, 1, 2, 1, 2, 1, 2, 1, 2, 2, 1, 1, 1, 2, 1, 1, 1, 1, 2, 1, 2, 1, 2, 1, 2, 1, 1, 2, 1, 1, 1, 2, 1, 1, 2, 1, 2, 1, 2, 1, 2] },
+                    "size": { "field": "gauge" },
+                    "strap": { "width": 0 },
+                    "reading": "piece"
+                },
+                "fan": {
+                    "stage": "field_ornament",
+                    "size": { "field": "gauge" },
+                    "design": {
+                        "form": "drawn",
+                        "along": [10, 0],
+                        "up": [5, 6],
+                        "arcs": [
+                            { "from": [0, 0], "to": [-5, 0], "widths": [0.25, 1] },
+                            { "from": [0, 0], "to": [-4.330127, 2.5], "widths": [0.25, 1] },
+                            { "from": [0, 0], "to": [-2.5, 4.330127], "widths": [0.25, 1] },
+                            { "from": [0, 0], "to": [0, 5], "widths": [0.25, 1] },
+                            { "from": [0, 0], "to": [2.5, 4.330127], "widths": [0.25, 1] },
+                            { "from": [0, 0], "to": [4.330127, 2.5], "widths": [0.25, 1] },
+                            { "from": [0, 0], "to": [5, 0], "widths": [0.25, 1] },
+                            { "from": [5, 0], "to": [-5, 0], "bulge": 1, "widths": [1.3, 1.3] },
+                            { "from": [4.3, 0], "to": [-4.3, 0], "bulge": 1, "widths": [0.5, 0.5] },
+                            { "from": [1, 0], "to": [-1, 0], "bulge": 1, "widths": [0.7, 0.7] }
+                        ]
+                    },
+                    "strap": { "base": "line", "width": 0.36 }
+                },
+                "across": { "stage": "field_ramp", "basis": "frame", "start": [0, 0, 0], "end": [1, 0, 0] },
+                "right": { "stage": "field_combination", "operation": "above", "first": "across", "other": 0.5, "share": 1 },
+                "pattern": { "stage": "field_combination", "operation": "over", "first": "stitches", "first_lane": "y", "second": "fan", "mask": "right", "share": 1 }
+            },
+            "stages": [
+                { "stage": "material_plaster", "base": "gypsum_skim" },
+                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.018, 0.04, 0.062, 0], "share": 1 },
+                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.88, 0.55, 0.21, 0], "share": { "field": "pattern" } }
+            ]
+        },
         "cosmati_pavement": {
             "width": 0.64,
             "source": "San Lorenzo fuori le Mura, CC0, as in the Cosmati triangle preset. Assumed colors for white marble, porphyry, serpentine and terracotta mortar, with the mortar worn down 2 mm after the Westminster survey.",
