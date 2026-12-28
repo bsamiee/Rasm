@@ -15,7 +15,7 @@ import numpy
 import PyOpenColorIO
 
 from rasm.rasters.color.lattices import Lattice
-from rasm.rasters.color.processors import called, converted, processor
+from rasm.rasters.color.processors import converted, ocio_call, processor
 from rasm.rasters.files.buffers import Coding, Depth
 from rasm.rasters.files.images import ImageFile, read_file, write_codes
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
@@ -76,7 +76,7 @@ class LutLayout(IntEnum):
                     plane = rgb[::-1].reshape(size, size, size, 3).transpose(1, 0, 2, 3).reshape(size, size * size, 3)
                 case _:
                     return Error(refused)
-            return called(Lattice(size=size).transform, path, plane)
+            return ocio_call(Lattice(size=size).transform, path, plane)
 
         return read_file(path, config, colorspace=PyOpenColorIO.ROLE_DATA, straight=True).bind(decoded)
 
@@ -150,9 +150,9 @@ class LutOutput(msgspec.Struct, frozen=True, kw_only=True):
 
         def encoded(path: pathlib.Path, source: PyOpenColorIO.GroupTransform) -> Outcome[tuple[pathlib.Path, str]]:
             text = (
-                called(source.write, path, formatName=self.format.name, config=context)
+                ocio_call(source.write, path, formatName=self.format.name, config=context)
                 if (lattice := self.lattice) is None
-                else sampled(source, lattice).bind(partial(processor, context)).bind(lambda built: called(baked, path, built, lattice))
+                else sampled(source, lattice).bind(partial(processor, context)).bind(lambda built: ocio_call(baked, path, built, lattice))
             )
             return text.map(lambda held: (path, held))
 
@@ -164,7 +164,7 @@ class LutOutput(msgspec.Struct, frozen=True, kw_only=True):
 
 def corrections(path: pathlib.Path) -> Outcome[tuple[tuple[Option[str], PyOpenColorIO.CDLTransform], ...]]:
     """Reads every ASC correction of a CC, CCC, or CDL file in file order, each with its ID when named."""
-    return called(PyOpenColorIO.CDLTransform.CreateGroupFromFile, path, str(path)).map(
+    return ocio_call(PyOpenColorIO.CDLTransform.CreateGroupFromFile, path, str(path)).map(
         lambda group: tuple((Some(correction.getFormatMetadata().getID()).filter(bool), correction) for correction in group if isinstance(correction, PyOpenColorIO.CDLTransform))
     )
 

@@ -15,7 +15,7 @@ from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.ownership import Ownership, OwnershipTag
 from rasm.image_data.pixels import write_pixels
 from rasm.image_data.settings import ImageSettings
-from rasm.rasters.color.processors import called
+from rasm.rasters.color.processors import ocio_call
 from rasm.records.faults import Outcome
 from rasm.records.hashes import content_hash, ContentHash
 
@@ -46,8 +46,8 @@ class GeneratedImage(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     @property
     def identity(self) -> Outcome[ContentHash]:
         """Hash of the declaration and the color configuration that reads it, as stored on the image."""
-        config = called(PyOpenColorIO.GetCurrentConfig, self.name)
-        return config.bind(lambda active: called(active.getCacheID, self.name)).map(lambda cache: content_hash(GeneratedImage, self.declaration, cache))
+        config = ocio_call(PyOpenColorIO.GetCurrentConfig, self.name)
+        return config.bind(lambda active: ocio_call(active.getCacheID, self.name)).map(lambda cache: content_hash(GeneratedImage, self.declaration, cache))
 
     def matches(self, image: bpy.types.Image, namespace: str, /, *, source: bpy.types.ID | None = None) -> Outcome[bool]:
         """Whether `acquire` would return this image as it is, its pixels still held."""

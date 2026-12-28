@@ -152,8 +152,8 @@ def grading_lin_parameters() -> tuple[float, float]:
     return probe(numpy.float32(0.0), delta) / (delta * math.log(2.0)) - shift, shift
 
 
-def staged[T: PyOpenColorIO.Transform](kind: type[T], transform: PyOpenColorIO.Transform, /) -> Option[T]:
-    """First stage of `kind` in a transform, read depth-first through nested group transforms."""
+def first_transform[T: PyOpenColorIO.Transform](kind: type[T], transform: PyOpenColorIO.Transform, /) -> Option[T]:
+    """Finds the first transform of `kind` in depth-first order, descending into groups and matching only their leaves."""
     return option.of_optional(next((stage for stage in _stages(transform) if isinstance(stage, kind)), None))
 
 
@@ -164,7 +164,7 @@ def _stages(transform: PyOpenColorIO.Transform) -> Iterable[PyOpenColorIO.Transf
 # --- [PROCESSORS]
 
 
-def called[**P, T](call: Callable[P, T], subject: object, *args: P.args, **kwargs: P.kwargs) -> Outcome[T]:
+def ocio_call[**P, T](call: Callable[P, T], subject: object, *args: P.args, **kwargs: P.kwargs) -> Outcome[T]:
     """Returns the value of one OCIO call, or `FAILED` fault naming `subject` for either OCIO exception class."""
     try:
         return Ok(call(*args, **kwargs))
@@ -178,7 +178,7 @@ def processor(
     """Compiles inline LUTs on isolated configs. OCIO cache keys omit interior table samples."""
     embedded = any(isinstance(stage, PyOpenColorIO.Lut1DTransform | PyOpenColorIO.Lut3DTransform) for stage in _stages(transform))
     compiler = deepcopy(config) if embedded else config
-    return called(compiler.getProcessor, type(transform), compiler.getCurrentContext() if context is None else context, transform, direction)
+    return ocio_call(compiler.getProcessor, type(transform), compiler.getCurrentContext() if context is None else context, transform, direction)
 
 
 def optimized_group(built: PyOpenColorIO.Processor) -> PyOpenColorIO.GroupTransform:
@@ -191,7 +191,7 @@ def space_processor(config: PyOpenColorIO.Config, source: WorkingSpace | str, ta
     active = config.getCurrentContext() if context is None else context
     return (
         combined(color_space(config, source, context=active), color_space(config, target, context=active))
-        .bind(lambda origin, end: called(config.getProcessor, (source, target), active, origin, end))
+        .bind(lambda origin, end: ocio_call(config.getProcessor, (source, target), active, origin, end))
         .map(PyOpenColorIO.Processor.getDefaultCPUProcessor)
     )
 
@@ -335,11 +335,11 @@ __all__ = [
     "WorkingSpace",
     "basis",
     "bracketed",
-    "called",
     "chromaticities",
     "color_space",
     "converted",
     "curve_transform",
+    "first_transform",
     "hdr",
     "interop_space",
     "lin_to_log",
@@ -347,12 +347,12 @@ __all__ = [
     "matching",
     "matrix",
     "named_space",
+    "ocio_call",
     "optimized_group",
     "pq",
     "processor",
     "rendering_basis",
     "rgb",
     "space_processor",
-    "staged",
     "xyz",
 ]

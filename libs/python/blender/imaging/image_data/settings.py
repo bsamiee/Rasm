@@ -12,7 +12,7 @@ import PyOpenColorIO
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import differing, write
-from rasm.rasters.color.processors import called, color_space, named_space
+from rasm.rasters.color.processors import color_space, named_space, ocio_call
 from rasm.records.faults import Outcome
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -77,7 +77,7 @@ class ImageSettings(msgspec.Struct, frozen=True, kw_only=True):
 
         if (name := self.colorspace) is None:
             return Ok(stated(None))
-        return called(PyOpenColorIO.GetCurrentConfig, name).bind(lambda active: color_space(active, name)).map(PyOpenColorIO.ColorSpace.getName).map(stated)
+        return ocio_call(PyOpenColorIO.GetCurrentConfig, name).bind(lambda active: color_space(active, name)).map(PyOpenColorIO.ColorSpace.getName).map(stated)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

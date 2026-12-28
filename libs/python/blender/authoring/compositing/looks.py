@@ -42,7 +42,7 @@ from rasm.image_data.color import display_view, working_space
 from rasm.image_data.images import IMAGE_EXTENSIONS
 from rasm.image_data.settings import ImageSettings
 from rasm.rasters.color.lattices import Lattice, Logarithmic
-from rasm.rasters.color.processors import called
+from rasm.rasters.color.processors import ocio_call
 from rasm.rasters.files.luts import LutFormat, LutOutput
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.files import atomic_write, read_bytes
@@ -241,7 +241,7 @@ class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 return Error(Fault.of(Reason.INVALID, path, error))
 
         def held(source: str) -> Outcome[LookFile | None]:
-            return called(lambda: raw.getProcessor(PyOpenColorIO.FileTransform(src=source)).createGroupTransform().getFormatMetadata(), path).bind(
+            return ocio_call(lambda: raw.getProcessor(PyOpenColorIO.FileTransform(src=source)).createGroupTransform().getFormatMetadata(), path).bind(
                 lambda metadata: (
                     option.of_optional(next((recipe.getElementValue() for info in children(metadata, "Info") for recipe in children(info, RECIPE)), None)).map(decoded).default_value(Ok(None))
                 )

@@ -12,7 +12,7 @@ from expression.extra.result import catch
 import msgspec
 import PyOpenColorIO
 
-from rasm.rasters.color.processors import called, processor
+from rasm.rasters.color.processors import ocio_call, processor
 from rasm.rasters.files.luts import LutFormat
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.files import atomic_write, copy_files
@@ -53,7 +53,7 @@ class ConfigBuild(msgspec.Struct, frozen=True, kw_only=True):
             merged.upgradeToLatestVersion()
             return merged
 
-        return called(built, self.sources)
+        return ocio_call(built, self.sources)
 
     def keeping(self, base: PyOpenColorIO.Config, prior: PyOpenColorIO.Config) -> Outcome[Self]:
         """Adds the view transforms an earlier merged config holds that neither `base` nor the build names, in their earlier order, each resolved into the operations its processor runs so no file it read stays referenced.
@@ -161,9 +161,9 @@ class ConfigBuild(msgspec.Struct, frozen=True, kw_only=True):
                 pair for source, target in folders for pair in (((entry, target / entry.name) for entry in source.iterdir() if entry.name != name) if target == stage else ((source, target),))
             )
 
-        return combined(called(authored, stage), accumulated(called(PyOpenColorIO.Config.CreateFromFile, path, str(path)) for path in self.sources)).bind(
+        return combined(ocio_call(authored, stage), accumulated(ocio_call(PyOpenColorIO.Config.CreateFromFile, path, str(path)) for path in self.sources)).bind(
             lambda authored_parts, configs: combined(
-                called(merged, stage, authored_parts[0], configs),
+                ocio_call(merged, stage, authored_parts[0], configs),
                 copies(configs).map_error(partial(Fault.of, Reason.UNWRITABLE, stage)).bind(copy_files),
                 accumulated(atomic_write(stage / name, text.encode()) for name, text in dict(authored_parts[1]).items()),
             ).map(lambda config, *_: config)
@@ -175,7 +175,7 @@ class ConfigBuild(msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             Published path, or `FAILED` and `UNWRITABLE` faults.
         """
-        return atomic_write(path, lambda stage: self.staged(base, stage.parent).bind(lambda config: called(config.archive, path, str(stage))))
+        return atomic_write(path, lambda stage: self.staged(base, stage.parent).bind(lambda config: ocio_call(config.archive, path, str(stage))))
 
     def installed(self, base: PyOpenColorIO.Config, folder: pathlib.Path) -> Outcome[pathlib.Path]:
         """Replaces `folder` whole with rows merged into `base` and their files.

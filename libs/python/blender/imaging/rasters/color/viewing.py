@@ -14,7 +14,7 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.rasters.color.colorimetry import bradford_matrix, Rgb, WhitePoint
-from rasm.rasters.color.processors import basis, called, color_space, curve_transform, matrix, optimized_group, processor, Stops, WorkingSpace
+from rasm.rasters.color.processors import basis, color_space, curve_transform, matrix, ocio_call, optimized_group, processor, Stops, WorkingSpace
 from rasm.rasters.files.buffers import applied
 from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import combined, Fault, Outcome, present, Reason
@@ -187,7 +187,7 @@ class DisplayView(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                     pipeline.setDisplayViewTransform(view)
                     pipeline.setLooksOverrideEnabled(True)
                     pipeline.setLooksOverride(looks)
-                    viewing = called(pipeline.getProcessor, self, config)
+                    viewing = ocio_call(pipeline.getProcessor, self, config)
                     return viewing.map(PyOpenColorIO.Processor.createGroupTransform).bind(compiled) if prefix or gamma else viewing
 
         correction: Outcome[PyOpenColorIO.MatrixTransform | None] = (
@@ -239,7 +239,7 @@ def captured_scene_source(config: PyOpenColorIO.Config, space: str) -> Outcome[O
         built = config.getProcessor(resolved.getName(), PyOpenColorIO.ROLE_INTERCHANGE_SCENE)
         return PyOpenColorIO.Config().getProcessor(built.createGroupTransform()).getOptimizedProcessor(PyOpenColorIO.OPTIMIZATION_NO_DYNAMIC_PROPERTIES)
 
-    return color_space(config, space).bind(lambda resolved: Ok(NOTHING) if resolved.isData() else called(captured, space, resolved).map(Some))
+    return color_space(config, space).bind(lambda resolved: Ok(NOTHING) if resolved.isData() else ocio_call(captured, space, resolved).map(Some))
 
 
 def converted_image(config: PyOpenColorIO.Config, target: str, file: ImageFile, *, source: Option[PyOpenColorIO.Processor]) -> Outcome[ImageFile]:

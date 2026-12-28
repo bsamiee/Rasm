@@ -14,7 +14,7 @@ import scipy.linalg
 
 from rasm.rasters.color.colorimetry import Rgb, xyz_to_oklab
 from rasm.rasters.color.colour_science import colour
-from rasm.rasters.color.processors import basis, called, matrix, space_processor, Stops, WorkingSpace
+from rasm.rasters.color.processors import basis, matrix, ocio_call, space_processor, Stops, WorkingSpace
 from rasm.rasters.errors import RasterReason
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.structs import ArrayRecord
@@ -174,7 +174,7 @@ def converted_colors(config: PyOpenColorIO.Config, source: WorkingSpace | str, t
         return (
             catch(lambda: numpy.array(values, dtype=numpy.float32).reshape(-1, 3), exception=FloatingPointError)()
             .map_error(functools.partial(Fault.of, Reason.FAILED, target))
-            .bind(lambda rows: called(cpu.applyRGB, target, rows).bind(lambda _: validated_colors(rows)))
+            .bind(lambda rows: ocio_call(cpu.applyRGB, target, rows).bind(lambda _: validated_colors(rows)))
         )
 
     return space_processor(config, source, target).bind(applied)

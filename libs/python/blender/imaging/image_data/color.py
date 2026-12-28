@@ -19,7 +19,7 @@ from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.rasters.color.authoring import ConfigBuild
 from rasm.rasters.color.colorimetry import WhitePoint
-from rasm.rasters.color.processors import called, color_space, WorkingSpace
+from rasm.rasters.color.processors import color_space, ocio_call, WorkingSpace
 from rasm.rasters.color.viewing import DisplayView
 from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
 from rasm.records.fields import Name
@@ -107,7 +107,7 @@ class UserConfig(msgspec.Struct, frozen=True, kw_only=True):
         earlier = self.folder / _FILE
 
         def read(path: Path) -> Outcome[PyOpenColorIO.Config]:
-            return called(PyOpenColorIO.Config.CreateFromFile, path, str(path))
+            return ocio_call(PyOpenColorIO.Config.CreateFromFile, path, str(path))
 
         def merged(config: PyOpenColorIO.Config, prior: PyOpenColorIO.Config | None) -> Outcome[PyOpenColorIO.Config]:
             views = accumulated(view.built(config) for view in self.views)

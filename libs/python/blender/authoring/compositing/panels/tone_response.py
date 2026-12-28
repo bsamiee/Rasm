@@ -31,7 +31,7 @@ from rasm.compositing.color.baking import ColorChain, ColorState, ColorSteps
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import context_member
 from rasm.image_data.color import working_space
-from rasm.rasters.color.processors import GRAY, staged
+from rasm.rasters.color.processors import first_transform, GRAY
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import applied
 from rasm.records.faults import accumulated, combined, Outcome, present
@@ -219,7 +219,7 @@ def compositing_log_window(config: PyOpenColorIO.Config, *, fallback: tuple[floa
         option
         .of_optional(config.getColorSpace(PyOpenColorIO.ROLE_COMPOSITING_LOG))
         .bind(lambda space: option.of_optional(space.getTransform(PyOpenColorIO.COLORSPACE_DIR_FROM_REFERENCE)))
-        .bind(lambda transform: staged(PyOpenColorIO.AllocationTransform, transform))
+        .bind(lambda transform: first_transform(PyOpenColorIO.AllocationTransform, transform))
         .map(PyOpenColorIO.AllocationTransform.getVars)
         .filter(lambda bounds: len(bounds) >= 2 and all(math.isfinite(bound) for bound in bounds[:2]) and bounds[1] > bounds[0])
         .map(lambda bounds: (float(bounds[0]) - math.log2(GRAY), float(bounds[1]) - math.log2(GRAY)))

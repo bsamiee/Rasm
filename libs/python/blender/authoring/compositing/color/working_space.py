@@ -29,7 +29,7 @@ from rasm.nodes.settings.curves import ColorRamp
 from rasm.nodes.trees.editing import group_tree
 from rasm.nodes.trees.keys import GroupUser, KeyedTree
 from rasm.nodes.trees.links import interface_sockets
-from rasm.rasters.color.processors import called, space_processor
+from rasm.rasters.color.processors import ocio_call, space_processor
 from rasm.records.faults import accumulated, combined, completed, converted_value, Outcome, typed
 from rasm.records.fields import Identifier
 from rasm.records.iterables import reachable
@@ -194,7 +194,7 @@ def recolor(cpu: PyOpenColorIO.CPUProcessor, value: object, /) -> Outcome[ColorR
     """Converts a color or every stop of a color ramp, and keeps its opacity."""
 
     def turned(color: tuple[float, ...]) -> Outcome[tuple[float, ...]]:
-        return called(cpu.applyRGB, color, color[:3]).map(lambda rgb: (*rgb, *color[3:]))
+        return ocio_call(cpu.applyRGB, color, color[:3]).map(lambda rgb: (*rgb, *color[3:]))
 
     match value:
         case ColorRamp(stops=stops) as ramp:

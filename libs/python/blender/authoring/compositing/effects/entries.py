@@ -33,7 +33,7 @@ from rasm.nodes.trees.editing import copy_tree
 from rasm.nodes.trees.keys import GroupUser, KeyedTree
 from rasm.nodes.trees.links import endpoints, links_of, socket_at
 from rasm.nodes.trees.reconciliation import reconcile_tree
-from rasm.rasters.color.processors import called
+from rasm.rasters.color.processors import ocio_call
 from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason, typed
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit, marked, unwrap
@@ -373,7 +373,7 @@ def is_staged(scene: bpy.types.Scene, /) -> bool:
 
 def group_context(scene: bpy.types.Scene, namespace: str, /) -> Outcome[GroupContext]:
     """Returns the context groups of a scene are built in, under the open color configuration and the grids the scene states."""
-    return combined(called(PyOpenColorIO.GetCurrentConfig, scene), stated_rasters(scene, namespace)).map(
+    return combined(ocio_call(PyOpenColorIO.GetCurrentConfig, scene), stated_rasters(scene, namespace)).map(
         lambda config, rasters: GroupContext(scene=scene, namespace=namespace, config=config, rasters=rasters)
     )
 
