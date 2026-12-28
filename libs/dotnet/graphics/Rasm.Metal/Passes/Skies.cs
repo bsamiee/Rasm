@@ -61,11 +61,11 @@ internal static class Atmospheres {
     private static PlannedOperation Stated(Weather view, double interval, effect_sky_role role, PlannedSource curtains) {
         SkyView sky = view.Sky;
         return PlannedOperation.Of(nameof(NativeMethods.effect_sky_plan), pins => Scene(view, interval, pins), role, [
-            (effect_sky_role.scene, sky.Scene), (effect_sky_role.depth, sky.Depth), (effect_sky_role.galaxy, sky.Galaxy), (role == effect_sky_role.radiance ? effect_sky_role.curtains : effect_sky_role.aurora, curtains),
+            (effect_sky_role.scene, sky.Scene), (effect_sky_role.depth, sky.Depth), (effect_sky_role.galaxy, sky.Galaxy), (role is effect_sky_role.radiance ? effect_sky_role.curtains : effect_sky_role.aurora, curtains),
             .. sky.Faces.Map(static (face, body) => (effect_sky_role.faces + (uint)body, new PlannedSource(face))),
             .. Shaped(view),
             .. sky.Settings.Night.Map(static night => night.Catalog).Filter(static catalog => !catalog.IsEmpty).Map(static catalog => (effect_sky_role.stars, new PlannedSource(Cataloged(catalog)))).ToSeq(),
-        ]).Following(role == effect_sky_role.picture && Remembers(sky));
+        ]).Following(role is effect_sky_role.picture && Remembers(sky));
     }
 
     internal static Fin<PlannedOperation> Stated(Sunlight sunlight) => Followed(sunlight.Above).Map(view => Sun(view, sunlight.Level));
