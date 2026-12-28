@@ -70,7 +70,7 @@ def spawn(
 
     Args:
         argv: Command line.
-        detached: Outlives this process, with no input and nothing reading its output.
+        detached: Outlives this process, with no input and nothing reading its output. A thread waits for its end, so dropping the child leaves no zombie.
         owned: Leads a session of its own and reads standard input, which closes with this process.
         directory: Folder it starts in, this process's own when absent.
         environment: Variables laid over this process's own.
@@ -84,7 +84,7 @@ def spawn(
 
     def started() -> subprocess.Popen[bytes]:
         with nullcontext(subprocess.DEVNULL if detached else subprocess.PIPE) if output is None else output.open("ab") as stdout:
-            return subprocess.Popen(
+            child = subprocess.Popen(
                 argv,
                 bufsize=0,
                 stdin=subprocess.PIPE if owned else subprocess.DEVNULL,
@@ -95,14 +95,11 @@ def spawn(
                 start_new_session=detached or owned,
                 creationflags=flags,
             )
+        if detached:
+            threading.Thread(target=child.wait, daemon=True).start()
+        return child
 
     return catch(started, exception=OSError)().map_error(partial(Fault.of, Reason.FAILED, shlex.join(argv)))
-
-
-def reap[T](value: T, process: subprocess.Popen[bytes], /) -> T:
-    """Reaps a detached child on a daemon thread so dropping its handle leaks neither warning nor zombie, returning `value`."""
-    threading.Thread(target=process.wait, daemon=True).start()
-    return value
 
 
 # --- [OUTPUT]
@@ -322,4 +319,4 @@ def _results(stream: IO[bytes], folder: Path, received: Callable[[str, Path], Ou
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["reap", "run_with_files", "spawn", "terminate_child"]
+__all__ = ["run_with_files", "spawn", "terminate_child"]

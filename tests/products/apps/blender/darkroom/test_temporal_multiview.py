@@ -8,15 +8,14 @@ from pathlib import Path
 import bpy
 import numpy
 import pytest
-from rasm.render_jobs.queues.inventory import RenderQueue
 
 from rasm.blender_host.pixels import assert_pixels_close, read_exr
 from rasm.blender_host.plugin import Extension
 from rasm.blender_host.scenes import use_cycles
 from rasm.render.queues.plans import RenderScope
+from rasm.render_jobs.queues.jobs import RenderQueue
 from rasm.render_jobs.queues.progress import Progress
-from rasm.render_jobs.workers.commands import HostCommands
-from rasm.render_jobs.workers.supervision import Run, RunSettings
+from rasm.render_jobs.workers.supervision import HostCommands, Run, RunSettings
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -34,9 +33,9 @@ def test_sparse_and_dense_temporal_deliveries_match_across_layers_and_stereo_vie
     """Sparse and dense delivery pixels match across two layers and stereo views."""
     layer = bpy.context.view_layer
     assert layer is not None
-    succeeded = extension.module(Progress.__module__).Ending.SUCCEEDED
+    succeeded = extension.module(Progress.__module__).Status.SUCCEEDED
     scope = RenderScope.SCENE
-    settings = extension.vendored(RunSettings)(retries=0, lead_frames=0, interval=timedelta(seconds=1))
+    settings = extension.vendored(RunSettings)(retries=0, scout_frames=0, interval=timedelta(seconds=1))
 
     use_cycles(camera_scene, threads=2)
     quad, _ = motion_scene

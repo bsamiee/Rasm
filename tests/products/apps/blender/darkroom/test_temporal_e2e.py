@@ -13,17 +13,17 @@ from expression.extra.result import catch
 import msgspec
 import numpy
 import pytest
-from rasm.render_jobs.queues.inventory import RenderQueue
 
 from rasm.addons.addon import Addon
 from rasm.blender_host.pixels import assert_pixels_close, read_exr
 from rasm.blender_host.plugin import Extension
 from rasm.blender_host.scenes import add_file_output, use_cycles
 from rasm.render.queues.plans import RenderScope
+from rasm.render.queues.progress import RunCommand
+from rasm.render_jobs.queues.jobs import RenderQueue
 from rasm.render_jobs.queues.progress import Progress
-from rasm.render_jobs.workers.commands import HostCommands, RunCommand
 from rasm.render_jobs.workers.processes import terminate_child
-from rasm.render_jobs.workers.supervision import Run, RunSettings
+from rasm.render_jobs.workers.supervision import HostCommands, Run, RunSettings
 from rasm.testing.outcomes import settled
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -53,7 +53,7 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     """
     layer = bpy.context.view_layer
     assert layer is not None
-    ending = extension.module(Progress.__module__).Ending
+    ending = extension.module(Progress.__module__).Status
     scope = RenderScope.LAYER
     command_kind = RunCommand.WORK
     settings = extension.vendored(RunSettings)(retries=0, interval=timedelta(seconds=0.2))
@@ -77,7 +77,7 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     prior_log_size = catch(log.read_bytes, exception=FileNotFoundError)().map(len).default_value(0)
 
     queue, run, host = prepare_queue(source, scope, settings)
-    command, progress = host.argv(extension.vendored(RunCommand).SUPERVISE, run), run.file.progress
+    command, progress = host.argv(host.supervise, run), run.file.progress
     assert "--offline-mode" in command
     assert (camera_scene.frame_current, camera_scene.frame_subframe, layer.use_pass_vector, camera_scene.view_layers["Unused"].use) == (3, 0.25, False, False)
 

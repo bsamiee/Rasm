@@ -142,7 +142,7 @@ def draw_state(layout: bpy.types.UILayout, _context: bpy.types.Context, view: Bp
     """Marks a view by its job in the queue, or by having a finished render."""
     match view:
         case bpy.types.Scene():
-            layout.label(text="", icon=queue.view_icon(addon, view).default_with(lambda: "IMAGE_DATA" if HISTORY[addon].latest(view).is_some() else "BLANK1"))
+            layout.label(text="", icon=queue.batch.icon(addon, view).default_with(lambda: "IMAGE_DATA" if HISTORY[addon].latest(view).is_some() else "BLANK1"))
         case _:
             pass
 

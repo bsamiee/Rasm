@@ -3,7 +3,7 @@
 from contextlib import nullcontext
 import datetime
 from email.utils import parsedate_to_datetime
-from typing import ClassVar, override
+from typing import ClassVar
 
 from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
@@ -13,16 +13,17 @@ from opentelemetry.instrumentation.httpx import HTTPX2ClientInstrumentor
 from tenacity import retry_if_result, RetryCallState, Retrying, stop_after_attempt, stop_before_delay, wait_exponential_jitter
 
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.render_jobs.queues.inventory import RenderQueue
-from rasm.render_jobs.queues.progress import Ending, Forecast, Progress
+from rasm.render_jobs.queues.jobs import RenderQueue
+from rasm.render_jobs.queues.progress import Progress, Status
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Endpoint(msgspec.Struct, frozen=True, kw_only=True):
-    """ntfy server address, timeout for an attempt, and deadline for starting retries."""
+class Listener(msgspec.Struct, frozen=True, kw_only=True):
+    """ntfy server and the topic devices subscribe to, no notices when the topic is absent, with a timeout for an attempt and a deadline for starting retries."""
 
-    url: str
+    url: str = "https://ntfy.sh"
+    topic: str | None = None
     timeout: datetime.timedelta = datetime.timedelta(seconds=10)
     deadline: datetime.timedelta = datetime.timedelta(minutes=1)
 
@@ -36,13 +37,6 @@ class Endpoint(msgspec.Struct, frozen=True, kw_only=True):
             raise ValueError(self.url)
         if min(self.timeout, self.deadline) <= datetime.timedelta():
             raise ValueError(self.timeout, self.deadline)
-
-
-class Listener(msgspec.Struct, frozen=True, kw_only=True):
-    """ntfy server and the topic devices subscribe to, no notices when the topic is absent."""
-
-    server: Endpoint = Endpoint(url="https://ntfy.sh")
-    topic: str | None = None
 
 
 class _Posted(msgspec.Struct, frozen=True, kw_only=True):
@@ -71,13 +65,9 @@ class Estimated(_Posted, frozen=True, kw_only=True):
     """First forecast over every job."""
 
     tags = ("hourglass",)
-    forecast: Forecast
-
-    @property
-    @override
-    def message(self) -> str:
-        """Time left and the local finish clock time."""
-        return f"{_whole(self.forecast.left)} left{self.forecast.finish.map(lambda moment: f', done at {moment.astimezone():%H:%M}').default_value('')}"
+    template = "{left} left, done at {finish:%H:%M}"
+    left: datetime.timedelta
+    finish: datetime.datetime
 
 
 class Completed(_Posted, frozen=True, kw_only=True):
@@ -129,39 +119,35 @@ def due_notice(queue: RenderQueue, before: Progress, after: Progress, now: datet
         case None if after.machines and not before.machines and not after.finished:
             return Some(Started(jobs=len(queue.jobs), frames=sum(map(queue.frames, queue.tasks()))))
         case None if measured(after) and not measured(before):
-            return after.forecast(queue, now).map(lambda forecast: Estimated(forecast=forecast))
-        case Ending.SUCCEEDED if before.ending is None:
+            return after.forecast(queue, now).map(lambda finish: Estimated(left=finish - now, finish=finish.astimezone()))
+        case Status.SUCCEEDED if before.ending is None:
             return Some(Completed(frames=after.frames(queue), elapsed=after.elapsed))
-        case Ending.CANCELLED if before.ending is None:
+        case Status.CANCELLED if before.ending is None:
             return Some(Cancelled(frames=after.frames(queue)))
-        case Ending.FAILED if before.ending is None:
+        case Status.FAILED if before.ending is None:
             jobs = dict.fromkeys(queue.keyed[task.job].title for task in after.remaining(queue))
-            return Some(Failed(job=", ".join(jobs), reason="; ".join(dict.fromkeys(f"{refusal.machine}: {refusal.reason}" for refusal in after.refusals))))
+            return Some(Failed(job=", ".join(jobs), reason="; ".join(dict.fromkeys(f"{failure.machine}: {failure.reason}" for failure in after.failures))))
         case _:
             return NOTHING
 
 
-def publish(listener: Listener, notice: Notice, *, client: httpx2.Client | None = None, transport: httpx2.BaseTransport | None = None) -> Outcome[None]:
+def publish(listener: Listener, notice: Notice, *, client: httpx2.Client | None = None) -> Outcome[None]:
     """Posts to a configured topic, retrying rate limits and temporary outages until the deadline."""
-    match listener.topic:
-        case None:
-            return Ok(None)
-        case topic:
-            payload = {"topic": topic, "title": f"Render {type(notice).__name__}", "message": notice.message, "priority": notice.priority, "tags": notice.tags}
-    server = listener.server
+    if listener.topic is None:
+        return Ok(None)
+    payload = {"topic": listener.topic, "title": f"Render {type(notice).__name__}", "message": notice.message, "priority": notice.priority, "tags": notice.tags}
     attempted = Retrying(
-        stop=stop_after_attempt(6) | stop_before_delay(server.deadline.total_seconds()),
+        stop=stop_after_attempt(6) | stop_before_delay(listener.deadline.total_seconds()),
         retry=retry_if_result(lambda response: response.status_code in {httpx2.codes.TOO_MANY_REQUESTS, httpx2.codes.SERVICE_UNAVAILABLE}),
         wait=_awaited,
         retry_error_callback=lambda state: state.outcome and state.outcome.result(),
     )
-    managed = nullcontext(client) if client is not None else httpx2.Client(base_url=server.url, timeout=server.timeout.total_seconds(), transport=transport)
+    managed = nullcontext(client) if client is not None else httpx2.Client(timeout=listener.timeout.total_seconds())
     try:
         with managed as active:
             if client is None:
                 HTTPX2ClientInstrumentor.instrument_client(active)
-            target = "/" if str(active.base_url) else server.url
-            attempted(active.post, target, json=payload).raise_for_status()
+            attempted(active.post, f"{listener.url.rstrip('/')}/", json=payload).raise_for_status()
     except (httpx2.RequestError, httpx2.HTTPStatusError) as error:
         return Error(Fault.of(Reason.FAILED, str(error.request.url), error))
     return Ok(None)
@@ -186,4 +172,4 @@ def _whole(span: datetime.timedelta) -> datetime.timedelta:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Cancelled", "Completed", "Endpoint", "Estimated", "Failed", "Listener", "Notice", "Started", "Test", "due_notice", "publish"]
+__all__ = ["Cancelled", "Completed", "Estimated", "Failed", "Listener", "Notice", "Started", "Test", "due_notice", "publish"]

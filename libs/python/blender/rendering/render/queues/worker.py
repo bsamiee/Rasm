@@ -6,13 +6,14 @@ from functools import partial
 import os
 from pathlib import Path
 import sys
-from typing import Protocol
+from typing import Annotated, Protocol
 from uuid import uuid4
 
 import bpy
 from expression import Error, Ok
 from expression.collections import seq
 from expression.extra.result import catch
+import msgspec
 
 from rasm.datablocks.rna.writes import write
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
@@ -26,16 +27,22 @@ from rasm.render.files.nodes import file_output_nodes
 from rasm.render.files.written import native_files, node_files, Written
 from rasm.render.paths.templates import ScenePaths
 from rasm.render.queues.plans import scene_of
-from rasm.render.queues.progress import no_trailing
+from rasm.render.queues.progress import no_trailing, RunCommand
 from rasm.render.queues.queue import Dispatcher
 from rasm.render.queues.temporal import Blend, reconstructed
-from rasm.render_jobs.queues.inventory import Job, RenderFrames, Task
+from rasm.render_jobs.queues.jobs import Job, Task
 from rasm.render_jobs.workers.batches import Batch, receive_batch
-from rasm.render_jobs.workers.commands import RunCommand
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Publish = Callable[[tuple[Written, ...]], Outcome[tuple[Written, ...]]]
+
+
+class RenderFrames(msgspec.Struct, frozen=True, kw_only=True):
+    """Scene and frames the `render` command renders."""
+
+    scene: str
+    frames: Annotated[tuple[int, ...], msgspec.Meta(min_length=1)]
 
 
 class FrameRender(Protocol):
@@ -54,7 +61,7 @@ class FrameRender(Protocol):
 def work(namespace: str, /, *, renderer: Renderer = NATIVE_RENDERER) -> None:
     """Renders the tasks a supervisor sends on standard input in a Blender with no extension, and ends it with status 1 on a fault.
 
-    A script starts it for a queue of `render_queue` through `HostCommands(commands={RunCommand.WORK: ("--python-expr", "...")})`, with this call and its own namespace.
+    A script starts it for a queue of `render_queue` through `HostCommands(work=("--python-expr", "..."))`, with this call and its own namespace.
     """
 
     def rendered(scene: bpy.types.Scene, call: RenderCall, /, *, alone: bool, publish: Publish | None) -> Outcome[tuple[Written, ...]]:

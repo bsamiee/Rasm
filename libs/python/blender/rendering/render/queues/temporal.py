@@ -31,7 +31,7 @@ from rasm.render.queues.plans import JobScope, Plan, ranged, scene_of
 from rasm.render.resolution.framing import Framing
 from rasm.render.view_layers.selection import layer_of, rendered_layers
 from rasm.render_jobs.outputs import NumberKey
-from rasm.render_jobs.queues.inventory import Frames, JobCamera
+from rasm.render_jobs.queues.jobs import Frames, JobCamera
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

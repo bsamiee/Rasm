@@ -9,7 +9,6 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 import pytest
-from rasm.render_jobs.queues.inventory import Frames, Task
 
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.pixels import read_exr
@@ -30,6 +29,7 @@ from rasm.render.queues.plans import JobScope, Plan, reserved
 from rasm.render.queues.worker import open_batch, Publish
 from rasm.render.view_layers.passes import CryptomatteKind, Derived
 from rasm.render_jobs.outputs import Output
+from rasm.render_jobs.queues.jobs import Frames, Task
 from rasm.render_jobs.workers.batches import Batch
 from rasm.testing.outcomes import refused, settled
 
