@@ -22,6 +22,7 @@ using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;

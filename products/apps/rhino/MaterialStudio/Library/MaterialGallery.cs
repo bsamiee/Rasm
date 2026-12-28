@@ -32,6 +32,7 @@ using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
 using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
+using Rasm.Traversals;
 using Rhino;
 using SkiaSharp;
 

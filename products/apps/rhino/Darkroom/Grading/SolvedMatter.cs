@@ -12,6 +12,7 @@ using Rasm.Metal.Simulation;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI;
+using Rasm.Traversals;
 using Rhino;
 
 namespace Darkroom.Grading;
