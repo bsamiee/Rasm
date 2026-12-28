@@ -175,6 +175,7 @@ Functions a manifest calls:
 |  [05]   | `target_metallib(<target> …)`           | Compiles the shader library of a target, after `include(metallib)`            |
 
 - Leave `LANGUAGES` out of `project()`, as the root enables the languages of each system and Linux has no `OBJCXX`
+- Name the target in each `add_library` itself, as Nx reads a loop variable there as one target called `${library}`
 - Calls go in any order, as `package_member` settles what a package publishes after the last line of its manifest
 - Read `SOURCE_SET_kernels` after `target_interface`, which fills it
 - `project()` brings the `CMAKE_INSTALL_*` folders of `GNUInstallDirs`
@@ -240,6 +241,7 @@ Shared libraries serve runtimes outside C++ and Swift, which load one file:
 - Components bring the packages they link publicly, and a consumer of the library needs none of them installed
 - Compose a library of one `OBJECT` target where its suites link the same units
 - Shared libraries of one project publish the same headers, as they share one `interface_digest.h`
+- Each looks for the shared libraries it links beside itself, installed or copied from the build. Put them in one folder
 
 ## [04]-[SETTINGS]
 
@@ -481,7 +483,7 @@ Metal suites build and run on Apple silicon, one case on the GPU at a time:
 
 ## [07]-[PUBLISHING]
 
-In a versioned project, `package.cmake` packages each interface, static or shared library publishing a header.
+In a versioned project, `package.cmake` packages each interface, static or shared library publishing headers or sources in a file set.
 
 - Each packaged target installs every set in `INTERFACE_HEADER_SETS` and `INTERFACE_SOURCE_SETS`, and the `.metallib` `target_metallib` builds for it
 - Manifests install other runtime files themselves
