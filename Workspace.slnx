@@ -76,6 +76,7 @@
     <Folder Name="/tests/benchmarks/dotnet/graphics/">
         <Project Path="tests/benchmarks/dotnet/graphics/Rasm.Drafting/Rasm.Drafting.Benchmarks.csproj" />
         <Project Path="tests/benchmarks/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.Benchmarks.csproj" />
+        <Project Path="tests/benchmarks/dotnet/graphics/Rasm.Materials/Rasm.Materials.Benchmarks.csproj" />
         <Project Path="tests/benchmarks/dotnet/graphics/Rasm.Metal/Rasm.Metal.Benchmarks.csproj" />
     </Folder>
     <Folder Name="/tests/benchmarks/dotnet/observability/">
@@ -113,6 +114,7 @@
         <Project Path="tests/libs/dotnet/graphics/Rasm.Materials.Metal/Rasm.Materials.Metal.Tests.csproj" />
         <Project Path="tests/libs/dotnet/graphics/Rasm.Materials/Rasm.Materials.Tests.csproj" />
         <Project Path="tests/libs/dotnet/graphics/Rasm.Metal.Denoising/Rasm.Metal.Denoising.Tests.csproj" />
+        <Project Path="tests/libs/dotnet/graphics/Rasm.Metal.Simulation/Rasm.Metal.Simulation.Tests.csproj" />
         <Project Path="tests/libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.Tests.csproj" />
     </Folder>
     <Folder Name="/tests/libs/dotnet/observability/">

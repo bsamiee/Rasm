@@ -1,20 +1,33 @@
+using System.ComponentModel;
 using Foundation;
 using Metal;
 using ObjCRuntime;
 using Rasm.ClangSharp;
-using Rasm.Imaging.Shading;
 using Rasm.Metal.Commands;
 
 namespace Rasm.Metal.Simulation;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed unsafe class SimulationLibrary : IDisposable {
+public sealed record SimulationSettings {
+    public static SimulationSettings Default { get; } = new();
+
+    [Description("How much of the GPU the solvers and their pictures may take")]
+    public GpuPace Pace { get; init; } = GpuPace.Shared;
+
+    [Description("Compiled shader libraries searched beside the solvers' own")]
+    public Seq<string> ShaderLibraries { get; init; }
+
+    [Description("Folder that keeps compiled pipelines between runs. Omit to compile them each time")]
+    public Option<string> Archives { get; init; }
+}
+
+internal sealed unsafe class SimulationLibrary : IDisposable {
     internal delegate scheduling_status LibraryCall(void** error);
 
     private delegate scheduling_status PictureCall(simulation_library* library, void** error);
 
-    internal delegate scheduling_status SolverFactory<T>(simulation_library* library, T** result, void** error) where T : unmanaged;
+    internal delegate scheduling_status Factory<TState>(simulation_library* library, TState** made, void** error) where TState : unmanaged;
 
     internal NativeResource Native { get; }
 
@@ -23,110 +36,87 @@ public sealed unsafe class SimulationLibrary : IDisposable {
     private SimulationLibrary(simulation_library* library, scheduling_pace pace)
         => (Native, Pace) = (new NativeResource((nint)library, static address => NativeMethods.simulation_library_destroy((simulation_library*)address)), pace);
 
-    public scheduling_usage Usage => Native.Retained(static library => NativeMethods.simulation_library_usage_read((simulation_library*)library));
+    internal scheduling_usage Usage => Native.Retained(static library => NativeMethods.simulation_library_usage_read((simulation_library*)library));
 
     // --- [OPENING]
 
-    public static IO<SimulationLibrary> Open(IMTLDevice device, Option<GpuPace> pace = default, params Seq<string> shaderLibraries)
-        => IO.lift(() => Opened(device, pace.IfNone(GpuPace.Shared), shaderLibraries))
-            .MapFail(static error => error.HasException<DllNotFoundException>() ? Fault.Of(MetalReason.Missing, typeof(NativeMethods), inner: error) : error);
+    internal static IO<SimulationLibrary> Of(MetalRenderer renderer, Option<SimulationSettings> settings) => Of(renderer, settings.IfNone(SimulationSettings.Default));
 
-    private static Fin<SimulationLibrary> Opened(IMTLDevice device, GpuPace pace, Seq<string> paths) {
+    private static IO<SimulationLibrary> Of(MetalRenderer renderer, SimulationSettings settings)
+        => IO.lift(() => renderer.Opened(settings, held => Try.lift(() => Opened(held.Device, settings)).Run()
+            .MapFail(static error => error.HasException<DllNotFoundException>() ? Fault.Of(MetalReason.Missing, typeof(NativeMethods), inner: error) : error)));
+
+    private static Fin<SimulationLibrary> Opened(IMTLDevice device, SimulationSettings settings) {
         using UnmanagedMemoryStream shaders = NativeCall.Shaders(typeof(SimulationLibrary).Assembly);
         using PinnedMemory pins = new();
         scheduling_shaders[] sources = [
             new() { bytes = shaders.PositionPointer, size = (nuint)shaders.Length },
-            .. paths.Map(path => new scheduling_shaders { path = pins.Text(path) }),
+            .. settings.ShaderLibraries.Map(path => new scheduling_shaders { path = pins.Text(path) }),
         ];
         scheduling_shaders* first = pins.Of<scheduling_shaders>(sources);
+        sbyte* archives = (sbyte*)settings.Archives.Map(path => (nint)pins.Text(path)).IfNone(0);
         simulation_library* made = null;
         simulation_library** opened = &made;
         return Answered(NativeMethods.simulation_interface_verify(NativeMethods.InterfaceDigest), typeof(NativeMethods), None)
             .Bind(_ => Optional(device.CreateMTL4CommandQueue()).ToFin(Fault.Of(MetalReason.Refused, device.Name)))
-            .Bind(queue => Called(error => NativeMethods.simulation_library_open(Pointer(queue), first, (nuint)sources.Length, null, opened, error), device.Name))
-            .Map(_ => new SimulationLibrary(*opened, pace.Parameters));
+            .Bind(queue => Called(error => NativeMethods.simulation_library_open(Pointer(queue), first, (nuint)sources.Length, archives, opened, error), device.Name))
+            .Map(_ => new SimulationLibrary(*opened, settings.Pace.Parameters));
     }
 
-    internal IO<TSolver> Create<TState, TSolver>(object subject, SolverFactory<TState> create, Func<SimulationLibrary, nint, TSolver> own)
-        where TState : unmanaged where TSolver : SolverState
-        => IO.lift(() => Native.Retained(library => {
-            TState* state = null;
-            TState** result = &state;
-            return Called(error => create((simulation_library*)library, result, error), subject).Map(_ => own(this, (nint)(*result)));
-        }));
+    // --- [PICTURES]
 
-    // --- [PICTURE]
+    internal IO<Unit> Solved(GradientPicture picture)
+        => Drawn(picture, (library, error) => {
+            simulation_potential stated = picture.Record;
+            return NativeMethods.simulation_potential_solve(library, &stated, Pace, error);
+        });
 
-    public IO<Unit> Draw(SimulationPicture picture)
-        => Run(picture, (library, error) => SolverState.Read(picture.Particles, particles => SolverState.Read(picture.Fluid, fluid => {
+    internal IO<Unit> Drawn(SimulationPicture picture)
+        => Drawn(picture, (library, error) => SimulationSolver.Read(picture.Particles, particles => SimulationSolver.Read(picture.Fluid, fluid => {
             simulation_drawing stated = new() {
-                layer = picture.Layer,
-                grains = picture.Grains,
-                light_cells = picture.LightCells,
-                fluid = (simulation_fluid*)fluid,
-                particles = (simulation_particles*)particles,
-                target = Pointer(picture.Target),
-                background = Pointer(picture.Background),
-                depth = Pointer(picture.Depth),
-                radiance = Pointer(picture.Radiance),
-                transmission = Pointer(picture.Transmission),
-                deflection = Pointer(picture.Deflection),
+                layer = picture.Layer, grains = picture.Grains, light_cells = picture.LightCells, fluid = (simulation_fluid*)fluid, particles = (simulation_particles*)particles,
+                target = Pointer(picture.Target), background = Pointer(picture.Background), depth = Pointer(picture.Depth), radiance = Pointer(picture.Radiance),
+                transmission = Pointer(picture.Transmission), deflection = Pointer(picture.Deflection),
             };
             return NativeMethods.simulation_draw(library, &stated, Pace, error);
         })));
 
-    public IO<Unit> Draw(AtmospherePicture picture)
-        => Run(picture, (library, error) => {
+    internal IO<Unit> Drawn(AtmospherePicture picture)
+        => Drawn(picture, (library, error) => {
             simulation_atmosphere stated = new() {
-                scene = picture.Scene,
-                sky = Pointer(picture.Sky),
-                clouds = Pointer(picture.Clouds),
-                radiance = Pointer(picture.Radiance),
-                transmission = Pointer(picture.Transmission),
-                sunlight = Pointer(picture.Sunlight),
-                panorama = Pointer(picture.Panorama),
-                depth = Pointer(picture.Depth),
+                scene = picture.Scene, sky = Pointer(picture.Sky), clouds = Pointer(picture.Clouds), radiance = Pointer(picture.Radiance), transmission = Pointer(picture.Transmission),
+                sunlight = Pointer(picture.Sunlight), panorama = Pointer(picture.Panorama), depth = Pointer(picture.Depth),
             };
             return NativeMethods.simulation_atmosphere_draw(library, &stated, Pace, error);
         });
 
-    public IO<Unit> Draw(FogPicture picture)
-        => Run(picture, (library, error) => {
+    internal IO<Unit> Drawn(FogPicture picture)
+        => Drawn(picture, (library, error) => {
             ReadOnlySpan<metal_local_light> lamps = picture.Lamps.AsSpan();
             fixed (metal_local_light* first = lamps) {
                 simulation_fog stated = new() {
-                    fog = picture.Fog,
-                    lamps = first,
-                    lamp_count = (nuint)lamps.Length,
-                    density = Pointer(picture.Density),
-                    depth = Pointer(picture.Depth),
-                    sunward = Pointer(picture.Sunward),
-                    radiance = Pointer(picture.Radiance),
-                    transmission = Pointer(picture.Transmission),
+                    fog = picture.Fog, lamps = first, lamp_count = (nuint)lamps.Length, density = Pointer(picture.Density), depth = Pointer(picture.Depth),
+                    sunward = Pointer(picture.Sunward), radiance = Pointer(picture.Radiance), transmission = Pointer(picture.Transmission),
                 };
                 return NativeMethods.simulation_fog_draw(library, &stated, Pace, error);
             }
         });
 
-    public IO<Unit> Solve(PotentialPicture picture)
-        => Run(picture, (library, error) => {
-            simulation_potential stated = new() {
-                problem = picture.Problem,
-                cycles = picture.Cycles,
-                source = Pointer(picture.Source),
-                slopes = Pointer(picture.Slopes),
-                guide = Pointer(picture.Guide),
-                mask = Pointer(picture.Mask),
-                held = Pointer(picture.Held),
-                result = Pointer(picture.Result),
-            };
-            return NativeMethods.simulation_potential_solve(library, &stated, Pace, error);
-        });
+    private IO<Unit> Drawn<TPicture>(TPicture picture, PictureCall call) where TPicture : class
+        => IO.lift(() => Native.Retained(library => {
+            Fin<Unit> drawn = Called(error => call((simulation_library*)library, error), typeof(TPicture).Name);
+            GC.KeepAlive(picture);
+            return drawn;
+        }));
 
-    // --- [STATUS]
+    // --- [CALLS]
 
-    private IO<Unit> Run(object subject, PictureCall call)
-        => IO.lift(() => Native.Retained(library => Called(error => call((simulation_library*)library, error), subject)));
+    internal IO<TSolver> Made<TState, TSolver>(string solver, Factory<TState> create, Func<nint, TSolver> own) where TState : unmanaged
+        => IO.lift(() => Native.Retained(library => {
+            TState* state = null;
+            TState** made = &state;
+            return Called(error => create((simulation_library*)library, made, error), solver).Map(_ => own((nint)(*made)));
+        }));
 
     internal static Fin<Unit> Called(LibraryCall call, object subject) {
         void* error = null;
@@ -159,15 +149,18 @@ public sealed unsafe class SimulationLibrary : IDisposable {
     public void Dispose() => Native.Dispose();
 }
 
-public abstract class SolverState : IDisposable {
+public abstract class SimulationSolver : IDisposable {
     private readonly Lock _gate = new();
     private readonly NativeResource _state;
 
     private protected scheduling_pace Pace { get; }
 
-    private protected SolverState(SimulationLibrary library, nint state, Action<nint> destroy) => (_state, Pace) = (new NativeResource(state, destroy, library.Native), library.Pace);
+    private protected MetalRenderer Renderer { get; }
 
-    internal static TResult Read<TState, TResult>(Option<TState> state, Func<nint, TResult> read) where TState : SolverState
+    private protected SimulationSolver(MetalRenderer renderer, SimulationLibrary library, nint state, Action<nint> destroy)
+        => (_state, Pace, Renderer) = (new NativeResource(state, destroy, library.Native), library.Pace, renderer);
+
+    internal static TResult Read<TState, TResult>(Option<TState> state, Func<nint, TResult> read) where TState : SimulationSolver
         => state.Match(Some: held => held.Read(read), None: () => read(0));
 
     private protected TResult Read<TResult>(Func<nint, TResult> read)
