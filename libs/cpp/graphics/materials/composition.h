@@ -429,7 +429,7 @@ struct Surface_blend {
         return whole > FLT_MIN ? carried() : share;
     }
 
-    [[gnu::noinline]] auto around(thread Surface_surroundings& result, const Surface_surroundings& a, const Surface_surroundings& b) const -> void {
+    auto around(thread Surface_surroundings& result, const Surface_surroundings& a, const Surface_surroundings& b) const -> void {
         const auto gathered = [&](const float3 x, const float3 y) { return weighed(a.loose.value, b.loose.value).mean(x, y); };
         const metal::array<Differential, 2> runoff{{area(a.runoff[0], b.runoff[0]), area(a.runoff[1], b.runoff[1])}};
         result = with<&Surface_surroundings::sky, &Surface_surroundings::visibility, &Surface_surroundings::runoff MATERIAL_PROPERTIES(NOTHING, AROUND_POINTER, NOTHING)>(
