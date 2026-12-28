@@ -172,15 +172,16 @@ internal static class Placement {
            let measured = joint.Measure(finish.Design).IfNone(Scale.Length)
            select (held, bond, finish, joint, layout.Give.Above.Map(give => measured.Within(give.Low, give.High)).IfNone(measured));
 
-    private static IO<Fin<LaidBond>> Numbers(StudioState state, MaterialFinish finish)
-        => LaidBond.Read(finish, state.Units.Length).OffMainThread.Map(static bond => Fin.Succ(bond)) | @catch(static error => IO.pure(Fin.Fail<LaidBond>(error)));
+    private static IO<(MaterialFinish Finish, Fin<LaidBond> Bond)> Numbers(StudioState state, MaterialFinish finish)
+        => LaidBond.Read(finish, state.Units.Length).OffMainThread.Map(bond => (Finish: finish, Bond: Fin.Succ(bond)))
+            | @catch(RhinoResults.NotCancelled, error => IO.pure((Finish: finish, Bond: Fin.Fail<LaidBond>(error))));
 
     private static Option<MaterialFinish> Worn(StudioState state)
         => state.Selected.Head.Bind(static row => row.Material).Bind(id => state.Materials.Find(entry => entry.Id == id)).Bind(static entry => entry.Finish)
             .Filter(static finish => finish.IsMapped);
 
     private static IO<Option<SettingOut>> Read(StudioState state)
-        => Worn(state).Traverse(finish => Numbers(state, finish).Map(bond => (Finish: finish, Bond: bond))).As()
+        => Worn(state).Traverse(finish => Numbers(state, finish)).As()
         .Bind(worn => SettingOut.Read(state.Document, state.Units, state.Targets, worn));
 
     internal static IO<Option<SettingOut>> Existing(StudioState state) => Worn(state).IsSome ? Read(state) : IO.pure(Option<SettingOut>.None);
@@ -406,7 +407,7 @@ internal static class Placement {
                 from bond in held.Bond(finish)
                 select Widget.Deferred((held.At(finish), held.Targets, state.Held), Cuts(studio, held, finish, bond, state.Held), requiredForPresentation: false)).ToSeq(),
             .. state.Held ? [] : (studio.Shown.Finish.ToSeq() + studio.Rival.Bind(static other => other.Finish).ToSeq()).Filter(finish => !held.Bonds.ContainsKey((finish.Design, finish.Formed))).Map(finish =>
-                Widget.Deferred((finish.Design, finish.Formed), Numbers(studio, finish).Bind(bond => Bring(studio, now => now.With(finish, bond))).Map(static _ => Widget.Empty), requiredForPresentation: false)),
+                Widget.Deferred((finish.Design, finish.Formed), Numbers(studio, finish).Bind(row => Bring(studio, now => now.With(row.Finish, row.Bond))).Map(static _ => Widget.Empty), requiredForPresentation: false)),
         ];
         return Monoid.combine(parts);
     }
@@ -507,10 +508,11 @@ internal static class Placement {
                 return toSeq(Range(0, parts.NumGeometries)).Bind(part => toSeq(parts.GetGeometryN(part).Coordinates.Take(3)))
                     .Map(corner => cut.Face.Standing * new Point3d(corner.X, corner.Y, -run.Joint / 8d));
             }).Strict();
-            Mesh mesh = new();
-            mesh.Vertices.AddVertices(corners);
-            _ = mesh.Faces.AddFaces(toSeq(Range(0, corners.Count / 3)).Map(static index => new MeshFace(3 * index, 3 * index + 1, 3 * index + 2)));
-            return corners.IsEmpty ? Widget.Empty : new WidgetPart(new Primitive.Geometry(mesh)) {
+            return corners.IsEmpty ? Widget.Empty : new WidgetPart(new Primitive.Built(corners, _ => Scopes.Transfer(static () => new Mesh(), mesh => IO.lift(() => {
+                mesh.Vertices.AddVertices(corners);
+                ignore(mesh.Faces.AddFaces(toSeq(Range(0, corners.Count / 3)).Map(static index => new MeshFace(3 * index, 3 * index + 1, 3 * index + 2))));
+                return Seq<GeometryBase>(mesh);
+            })))) {
                 Style = new WidgetStyle { Fill = WidgetStyleSheet.Tint(color, alpha), Width = Some<Scalar>(0d), Reveal = WidgetReveal.Always },
             };
         }
