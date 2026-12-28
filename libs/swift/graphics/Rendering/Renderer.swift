@@ -179,7 +179,10 @@ public final class Renderer: Sendable {
 
     private func measured(_ request: SubmissionRequest, works: [CommandCosts.Work]) -> SubmissionRequest {
         var request = request
-        request.ended = { [pacer] metrics in pacer.record(works, in: metrics.gpuTime) }
+        request.ended = { [pacer] feedback in
+            let measured = feedback.end - feedback.start
+            pacer.record(works, in: measured > 0 || works.count != 1 ? measured : feedback.occupied)
+        }
         return request
     }
 

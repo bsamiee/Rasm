@@ -24,7 +24,7 @@ typedef struct scheduling_pace {
 } scheduling_pace;
 
 typedef struct scheduling_clock {
-    int64_t committed MEANING("When a command was last committed to the queue, 0 for never. All three are nanoseconds of CLOCK_MONOTONIC_RAW, the steady clock of C++");
+    int64_t committed MEANING("When a command was last committed to the queue, 0 for never. All three are nanoseconds of CLOCK_UPTIME_RAW on Apple platforms");
     int64_t completed MEANING("When a command of the queue last ended. Earlier than committed while the GPU holds one");
     int64_t next MEANING("When the next command that leaves the display its share may be committed. Exchanging a time that has passed for a later one claims that command. Until the later one passes, "
                          "its claimant alone may change it, so a claimant that stops costs the others no more than the time it claimed");
@@ -63,6 +63,9 @@ PRESET(scheduling_pace, most) = {.command = 0.1F, .share = 1.0F, .timeout = 60.0
 [[gnu::nothrow]] double scheduling_clock_enter(scheduling_clock* clock, scheduling_pace pace, int64_t now, int64_t* claim);
 
 [[gnu::nothrow]] uint32_t scheduling_clock_commit(scheduling_clock* clock, scheduling_pace pace, int64_t now, int64_t* claim);
+
+[[gnu::nothrow]] MEANING("Seconds the command occupied, estimated from the queue if the GPU gave no plausible duration. An implausible measurement becomes 0") double scheduling_clock_occupied(
+    scheduling_clock* clock, int64_t committed, int64_t ended, double* measured);
 
 [[gnu::nothrow]] void scheduling_clock_land(scheduling_clock* clock, scheduling_pace pace, int64_t ended, int64_t claim, double seconds);
 

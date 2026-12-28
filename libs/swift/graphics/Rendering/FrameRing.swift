@@ -86,7 +86,7 @@ struct SubmissionRequest {
     var label: String? = nil
     var signaling: [QueueEventSignal] = []
     var retainsResources = false
-    var ended: @Sendable (GPUCommitMetrics) -> Void = { _ in }
+    var ended: @Sendable (FrameSchedule.Feedback) -> Void = { _ in }
 }
 
 public final class FrameRing: Sendable {
@@ -276,13 +276,12 @@ public final class FrameRing: Sendable {
         let ticket = try schedule.begin(
             on: index,
             answer: { [history, ended = request.ended, prior = PriorCommands.current] id, outcome in
-                let metrics = outcome.map { GPUCommitMetrics(id: id, gpuStartTime: $0.start, gpuEndTime: $0.end, passTimings: measurements?.resolve() ?? []) }
-                switch metrics {
-                case .success(let metrics):
-                    ended(metrics)
+                let metrics = outcome.map { feedback in
+                    let metrics = GPUCommitMetrics(id: id, gpuStartTime: feedback.start, gpuEndTime: feedback.end, passTimings: measurements?.resolve() ?? [])
+                    ended(feedback)
                     prior?.append([metrics])
                     plans.finish(in: history)
-                case .failure: ()
+                    return metrics
                 }
                 result.resolve(with: metrics)
             }, signal: { [signaling = request.signaling] in signaling.forEach { signal in signal.event.signaledValue = max(signal.event.signaledValue, signal.value) } },
@@ -298,8 +297,7 @@ public final class FrameRing: Sendable {
     {
         let options = MTL4CommitOptions()
         options.addFeedbackHandler { [schedule, clock] feedback in
-            clock.land(turn, after: feedback.gpuEndTime - feedback.gpuStartTime)
-            schedule.complete(ticket, with: .init(start: feedback.gpuStartTime, end: feedback.gpuEndTime, error: feedback.error as NSError?))
+            schedule.complete(ticket, with: clock.land(turn, from: feedback.gpuStartTime, to: feedback.gpuEndTime, error: feedback.error as NSError?))
         }
         drawable.map(commandQueue.waitForDrawable)
         commandQueue.commit([commands], options: options)

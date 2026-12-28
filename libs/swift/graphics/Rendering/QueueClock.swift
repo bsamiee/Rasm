@@ -13,16 +13,14 @@ struct QueueClock: Sendable {
 
     let queue: any MTL4CommandQueue
 
-    private var now: Int64 { Int64(clamping: clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) }
+    private var now: Int64 { Int64(clamping: clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) }
 
-    func claim(_ pace: scheduling_pace) -> (turn: Turn?, delay: Duration) {
+    func claim(_ pace: scheduling_pace, within remaining: TimeInterval = .infinity) -> (turn: Turn?, delay: Duration) {
         var claim: Int64 = 0
         let instant = now
         let wait = unsafe scheduling_clock_enter(scheduling_clock_of(queue), pace, instant, &claim)
-        let committed = wait == 0 && (unsafe scheduling_clock_commit(scheduling_clock_of(queue), pace, instant, &claim) != 0)
         let longest = Double(max(pace.command, scheduling_pace.shared.command))
-        let interval = wait > 0 ? min(wait, longest) : longest
-        return (committed ? Turn(pace: pace, claim: claim, committed: instant) : nil, .seconds(interval))
+        return (wait == 0 ? Turn(pace: pace, claim: claim, committed: 0) : nil, .seconds(min(wait, longest, remaining)))
     }
 
     func enter(_ stated: scheduling_pace) async throws(RenderingError) -> Turn {
@@ -32,7 +30,7 @@ struct QueueClock: Sendable {
         func attempt() throws(RenderingError) -> (turn: Turn?, delay: Duration)? {
             try RenderingError.checkCancellation()
             let left = unsafe scheduling_clock_remaining(scheduling_clock_of(queue), pace, entered, now)
-            return left > 0 ? claim(pace) : nil
+            return left > 0 ? claim(pace, within: left) : nil
         }
         while let next = try attempt() {
             switch next.turn {
@@ -52,7 +50,13 @@ struct QueueClock: Sendable {
         }
     }
 
-    func land(_ turn: Turn, after seconds: TimeInterval) { unsafe scheduling_clock_land(scheduling_clock_of(queue), turn.pace, now, turn.claim, seconds) }
+    func land(_ turn: Turn, from start: TimeInterval, to end: TimeInterval, error: NSError?) -> FrameSchedule.Feedback {
+        let instant = now
+        var measured = start > 0 ? end - start : 0
+        let occupied = unsafe scheduling_clock_occupied(scheduling_clock_of(queue), turn.committed, instant, &measured)
+        unsafe scheduling_clock_land(scheduling_clock_of(queue), turn.pace, instant, turn.claim, occupied)
+        return .init(start: measured > 0 ? start : 0, end: measured > 0 ? end : 0, error: error, occupied: occupied)
+    }
 
     func leave(_ turn: Turn) { unsafe scheduling_clock_land(scheduling_clock_of(queue), turn.pace, turn.committed, turn.claim, 0) }
 }

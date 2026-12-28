@@ -13,6 +13,7 @@ package final class FrameSchedule: Sendable {
         package let start: TimeInterval
         package let end: TimeInterval
         package let error: NSError?
+        package var occupied: TimeInterval = 0
     }
 
     struct Fault: Sendable {

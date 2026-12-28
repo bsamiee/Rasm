@@ -148,11 +148,9 @@ auto Turn::acquire(bool committing) -> std::expected<void, Failure> {
 }
 
 auto Turn::land(std::chrono::steady_clock::time_point ended, double measured) -> Taken {
-    const auto since = [&](std::int64_t began) { return static_cast<double>(std::max(stamp(ended) - began, std::int64_t{})) / nanoseconds; };
-    const bool plausible = measured > 0.0 && measured <= since(committed_);
-    const auto occupied = plausible ? measured : since(std::max(committed_, read(clock_->completed)));
+    const auto occupied = scheduling_clock_occupied(clock_.get(), committed_, stamp(ended), &measured);
     scheduling_clock_land(clock_.get(), pace_, stamp(ended), std::exchange(claim_, 0), occupied);
-    return {.occupied = occupied, .measured = plausible ? std::optional{measured} : std::nullopt};
+    return {.occupied = occupied, .measured = measured > 0.0 ? std::optional{measured} : std::nullopt};
 }
 
 auto Turn::left() const -> double {
@@ -231,6 +229,13 @@ extern "C" auto scheduling_clock_commit(scheduling_clock* clock, scheduling_pace
     *claim = *claim != 0 && holds ? until : 0;
     advance(clock->committed, holds ? now : 0);
     return holds ? 1U : 0U;
+}
+
+extern "C" auto scheduling_clock_occupied(scheduling_clock* clock, std::int64_t committed, std::int64_t ended, double* measured) noexcept -> double {
+    const auto since = [&](std::int64_t began) { return static_cast<double>(std::max(ended - began, std::int64_t{})) / nanoseconds; };
+    const bool plausible = *measured > 0.0 && *measured <= since(committed);
+    *measured = plausible ? *measured : 0.0;
+    return plausible ? *measured : since(std::max(committed, read(clock->completed)));
 }
 
 extern "C" auto scheduling_clock_land(scheduling_clock* clock, scheduling_pace pace, std::int64_t ended, std::int64_t claim, double seconds) noexcept -> void {
