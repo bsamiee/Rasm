@@ -476,6 +476,7 @@
     <ItemGroup Label="Imaging">
         <PackageVersion Include="BitMiracle.LibTiff.NET"                                  Version="2.4.660" />                           <!-- Managed LibTiff port writing tagged TIFF and DNG with custom tag extension -->
         <PackageVersion Include="Egami"                                                   Version="1.7.0" />                             <!-- Managed picture files row by row, PNG and AVIF writing, HDR light levels, DWA, gain maps, and damaged files -->
+        <PackageVersion Include="Egami.Formats.Extended"                                  Version="1.7.0" />                             <!-- Camera files developed on any system, DPX and Cineon film scans as light, for Egami -->
         <PackageVersion Include="Egami.Heic"                                              Version="1.7.0" />                             <!-- HEIC read and written on any system, with light levels, alpha and gain maps, for Egami. HEVC is under patent -->
         <PackageVersion Include="Magick.NET-Q16-HDRI-AnyCPU"                              Version="15.1.2" />                            <!-- ImageMagick image processing with 16-bit HDRI pixel channels -->
         <PackageVersion Include="SixLabors.ImageSharp"                                    Version="4.1.4" />                             <!-- Managed image decoding, encoding, and processing -->

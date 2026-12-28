@@ -19,6 +19,7 @@
         <PackageReference Include="BitMiracle.LibTiff.NET" />
         <PackageReference Include="CommunityToolkit.HighPerformance" />
         <PackageReference Include="Egami" />
+        <PackageReference Include="Egami.Formats.Extended" />
         <PackageReference Include="Egami.Heic" />
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="MathNet.Numerics" />

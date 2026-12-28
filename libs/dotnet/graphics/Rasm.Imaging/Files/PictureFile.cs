@@ -231,7 +231,7 @@ public closed record PictureFile {
             (ImageFamily.Exr, _) => ExrSource.Opened(input.Bytes, input.File.Name, partial: false).Map(static source => source.Image),
             (ImageFamily.Radiance, _) => RadianceFiles.Image(input.Bytes, input.File.Name),
             (ImageFamily.Raster, _) => RasterFiles.Image(input.Bytes, input.File.Name)
-                | @catch(Unidentified, error => Camera(input.Bytes, input.File.Name, IO.fail<OpenedImage>(error))),
+                | @catch(Unidentified, _ => Camera(input.Bytes, input.File.Name, RasterFiles.Developed(input.Bytes, input.File.Name))),
         };
 
     [Description("A picture for ImageIO, which develops what a camera recorded and knows more formats, where the system has it")]
@@ -256,6 +256,9 @@ public closed record PictureFile {
 
     private static bool Unidentified(Error error) => error.HasException<Egami.UnsupportedFormatException>();
 
+    [Description("Whether no reader here takes a file, or not this kind of it")]
+    internal static bool Unread(Error error) => Unidentified(error) || error.HasException<NotSupportedException>();
+
     internal static bool Thrown(Error error) => error.IsExceptional && !error.HasException<OperationCanceledException>();
 
     private static IO<FileStream> Reading(string path)
@@ -274,8 +277,7 @@ public closed record PictureFile {
 
     private static IO<T> Named<T>(ImageLocation file, IO<T> work)
         => work | @catch(Thrown, error => IO.fail<T>(Fault.Of(
-                Unidentified(error) || error.HasException<NotSupportedException>()
-                    ? ImagingReason.UnknownFormat : ImagingReason.Unreadable, file.Name, inner: error)));
+                Unread(error) ? ImagingReason.UnknownFormat : ImagingReason.Unreadable, file.Name, inner: error)));
 
     private static IO<Input> Entered(ImageLocation file)
         => file.Data.Match(Some: static data => IO.pure<ImageBytes>(data), None: () => Reading(file.Name).Map<ImageBytes>(static opened => opened))

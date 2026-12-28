@@ -14,6 +14,9 @@ using Egami.Colors;
 using Egami.Formats;
 using Egami.Formats.Avif;
 using Egami.Formats.Bmp;
+using Egami.Formats.Extended;
+using Egami.Formats.Extended.Dpx;
+using Egami.Formats.Extended.Raw;
 using Egami.Formats.Jpeg;
 using Egami.Formats.Png;
 using Egami.Formats.Psd;
@@ -40,7 +43,7 @@ internal static class RasterFiles {
     private const int RowsAtOnce = 64;
     private static readonly UTF8Encoding s_strictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
     private static readonly ExifKey s_offsetTime = new((ushort)ExifTag.OffsetTime, ExifIfd.Exif);
-    private static readonly EgamiContext s_context = EgamiContext.Default.WithHeic() with {
+    private static readonly EgamiContext s_context = EgamiContext.Default.WithHeic().WithDpx().WithCineon() with {
         Limits = SafetyLimits.Default with {
             MaxWidth = int.MaxValue,
             MaxHeight = int.MaxValue,
@@ -49,6 +52,9 @@ internal static class RasterFiles {
             MaxMetadataBytes = int.MaxValue,
         },
     };
+    private static readonly EgamiContext s_cameras = s_context.WithRaw();
+    [Description("How a file is read unless a caller states more. A film scan gives the light it recorded")]
+    private static readonly DpxReaderOptions s_basis = new() { Linearize = true };
     private static readonly Lazy<SixLabors.ImageSharp.Configuration> s_unlimited = new(static () => {
         SixLabors.ImageSharp.Configuration configuration = SixLabors.ImageSharp.Configuration.Default.Clone();
         configuration.MemoryAllocator = MemoryAllocator.Create(new MemoryAllocatorOptions { AllocationLimitMegabytes = 1 << 20 });
@@ -70,7 +76,7 @@ internal static class RasterFiles {
         [ImageFormat.Targa] = new(TgaFormat.Info, static (file, alpha) => new TgaWriterOptions { Rle = file.RunLength, PixelFormat = alpha ? TgaPixelFormat.Bgra32 : TgaPixelFormat.Bgr24 }, Implied),
     }.ToFrozenDictionary();
 
-    internal static Seq<string> Extensions { get; } = toSeq(s_context.Formats)
+    internal static Seq<string> Extensions { get; } = toSeq(s_cameras.Formats)
         .Filter(static format => format.Reader is not null).Bind(static format => toSeq(format.Extensions)).Map(static extension => $".{extension}").Strict();
 
     // --- [METADATA]
@@ -78,11 +84,11 @@ internal static class RasterFiles {
     internal static FileMetadata Stated(RasterMetadata image)
         => FileMetadata.Of(
             Text(image, ExifKey.Software),
-            [(Text(image, ExifKey.DateTimeOriginal), Text(image, ExifKey.OffsetTimeOriginal).Bind(FileMetadata.Zoned)), (Text(image, ExifKey.DateTime), Text(image, s_offsetTime).Bind(FileMetadata.Zoned))],
+            [(Text(image, ExifKey.DateTimeOriginal), Text(image, ExifKey.OffsetTimeOriginal).Bind(FileMetadata.Zoned)), (Text(image, ExifKey.DateTime), Text(image, s_offsetTime).Bind(FileMetadata.Zoned)), (Scanned(image), None)],
             Tagged(image, ExifKey.XResolution).Bind(resolution => FileMetadata.DotsPerInch(resolution.AsDouble(),
                     Tagged(image, ExifKey.ResolutionUnit).Map(static unit => (int)unit.AsInteger()).IfNone((int)ResUnit.INCH)))
                 || Optional(image.Resolution).Filter(static stated => stated.Unit is not ResolutionUnit.None).Map(static stated => stated.ToPerInch().X),
-            toSeq(image.Text).Map(static text => (text.Key, text.Value)) + Text(image, ExifKey.ImageDescription).ToSeq().Bind(FileMetadata.Fielded)) with {
+            toSeq(image.Text).Map(static text => (text.Key, text.Value)) + Text(image, ExifKey.ImageDescription).ToSeq().Bind(FileMetadata.Fielded) + Framed(image)) with {
             Peak = Nits(image.Hdr?.MaxContentLightLevel),
             Average = Nits(image.Hdr?.MaxFrameAverageLightLevel),
             Mastered = from peak in Nits(image.Hdr?.MasteringMaxLuminance)
@@ -97,6 +103,30 @@ internal static class RasterFiles {
         => Optional(image.Exif).Bind(exif => exif.TryGet(key, out ExifEntry? entry) ? Some(entry) : None);
 
     private static Option<string> Text(RasterMetadata image, ExifKey key) => Tagged(image, key).Map(static entry => entry.AsString());
+
+    [Description("When a film frame was scanned, as its header states it")]
+    private static Option<string> Scanned(RasterMetadata image)
+        => (image.FormatDetails switch {
+            DpxDetails { CreationTime: { Length: >= 19 } stamp } => Some($"{stamp[..10]} {stamp[11..19]}"),
+            CineonDetails { CreationDate: { Length: >= 10 } day, CreationTime: { Length: >= 8 } hour } => Some($"{day[..10]} {hour[..8]}"),
+            _ => Option<string>.None,
+        }).Filter(static stamp => FileMetadata.Local(stamp).IsSome);
+
+    [Description("What the header of a film scan tells of its frame, each under its own name")]
+    private static Seq<(string Key, string Value)> Framed(RasterMetadata image) {
+        Seq<(string Key, Option<string> Value)> stated = image.FormatDetails switch {
+            DpxDetails film => [
+                (nameof(film.Timecode), Optional(film.Timecode)), (nameof(film.FrameId), film.FrameId), (nameof(film.SlateInfo), film.SlateInfo), (nameof(film.Project), film.Project),
+                (nameof(film.Creator), film.Creator), (nameof(film.Copyright), film.Copyright), (nameof(film.InputDevice), film.InputDevice), (nameof(film.FilmFormat), film.FilmFormat),
+            ],
+            CineonDetails film => [
+                (nameof(film.FrameId), film.FrameId), (nameof(film.SlateInfo), film.SlateInfo), (nameof(film.Label), film.Label),
+                (nameof(film.InputDevice), film.InputDevice), (nameof(film.FilmFormat), film.FilmFormat),
+            ],
+            _ => [],
+        };
+        return stated.Choose(static row => row.Value.Map(static text => text.ReplaceLineEndings(" ").Trim()).Filter(static text => text.Length > 0).Map(text => (row.Key, text)));
+    }
 
     [Description("A level of a file, where 0 stands for one that is not known")]
     private static Option<UnitsNet.Luminance> Nits(double? level) => Optional(level).Filter(static nits => nits > 0d).Map(static nits => UnitsNet.Luminance.FromNits(nits));
@@ -150,13 +180,19 @@ internal static class RasterFiles {
 
     // --- [READING]
 
-    private sealed record Source(ImageBytes Bytes, string Path, RasterMetadata Metadata, RasterInfo Info, Option<AlphaConvention> Declared, ReaderOptions Basis);
+    private sealed record Source(ImageBytes Bytes, string Path, EgamiContext Context, RasterMetadata Metadata, RasterInfo Info, Option<AlphaConvention> Declared, ReaderOptions Basis);
 
     internal static IO<OpenedImage> Image(ImageBytes bytes, string path, Option<AlphaConvention> declared = default, ReaderOptions? stated = null)
-        => from basis in IO.pure(stated ?? ReaderOptions.Default)
-           from metadata in IO.lift(() => Raster.ReadMetadata(PictureFile.Reader(bytes), s_context, basis))
-           from info in IO.lift(() => Raster.Probe(PictureFile.Reader(bytes), s_context, basis with { Hdr = new HdrDecode() }))
-           let source = new Source(bytes, path, metadata, info, declared, basis)
+        => Opened(bytes, path, s_context, declared, stated ?? s_basis);
+
+    [Description("A picture developed from what a camera recorded, with the white balance, color and lens corrections its file states, on a system that develops none itself")]
+    internal static IO<OpenedImage> Developed(ImageBytes bytes, string path)
+        => Opened(bytes, path, s_cameras, None, new RawReaderOptions { ConvertColorTo = ColorProfile.DisplayP3, DefaultToneCurve = true });
+
+    private static IO<OpenedImage> Opened(ImageBytes bytes, string path, EgamiContext context, Option<AlphaConvention> declared, ReaderOptions basis)
+        => from metadata in IO.lift(() => Raster.ReadMetadata(PictureFile.Reader(bytes), context, basis))
+           from info in IO.lift(() => Raster.Probe(PictureFile.Reader(bytes), context, basis with { Hdr = new HdrDecode() }))
+           let source = new Source(bytes, path, context, metadata, info, declared, basis)
            let expands = info.Layout == RgbaF16.Layout
            let layered = metadata.FormatDetails is PsdDetails { Layers.Count: > 0 } details ? Some(details) : None
            select OpenedImage.Of(Stated(metadata), reading => expands && !reading.Values ? Expanded(source, reading) : Pixels(source, reading), layered.Map(held => Layered(source, held))) with {
@@ -165,17 +201,18 @@ internal static class RasterFiles {
            };
 
     private static IO<PixelReader> Pixels(Source source, ImageReading reading)
-        => from stated in IO.lift(reading.Values ? Fin.Succ(Option<ColorEncoding>.None) : EncodingOf(source.Metadata))
+        => from stated in IO.lift(reading.Values ? Fin.Succ(Option<ColorEncoding>.None) : EncodingOf(source))
            from extent in IO.lift(PixelExtent.Validated(source.Info.Width, source.Info.Height))
            let converts = !reading.Values && stated.IsNone
-           let options = source.Basis with {
+           let basis = reading.Values && source.Basis is DpxReaderOptions film ? film with { Linearize = false } : source.Basis
+           let options = basis with {
                Recovery = converts && !reading.Partial ? RecoveryMode.Strict : RecoveryMode.Lenient,
-               ConvertColorTo = converts ? ColorProfile.Srgb : null,
+               ConvertColorTo = converts ? ColorProfile.Srgb : basis.ConvertColorTo,
            }
            let content = reading.Values ? new PixelContent.Values()
                : Colored(source.Declared.IfNone(source.Info.Layout.HasAlpha ? AlphaConvention.Straight : AlphaConvention.Opaque), stated.IfNone(ColorEncoding.Srgb), source.Metadata)
            let limited = !reading.Values && source.Metadata.CodePoints is { FullRange: false, MatrixCoefficients: 0 } ? Some(Expanding.Of(source.Info.Layout.BitsPerChannel)) : None
-           from rows in use(() => new Rows(() => RasterDecoder.Open(PictureFile.Reader(source.Bytes), s_context, options)))
+           from rows in use(() => new Rows(() => RasterDecoder.Open(PictureFile.Reader(source.Bytes), source.Context, options)))
            select PixelReader.Decoded(extent, content, source.Path, reading.Partial, (region, canvas, token) => {
                ImmutableArray<PixelDamage> damage = rows.Read(region, canvas, token);
                limited.Iter(kernel => Range(0, canvas.Height).Iter(y => canvas.Span.GetRowSpan(y).Into(canvas.Span.GetRowSpan(y), kernel)));
@@ -203,14 +240,17 @@ internal static class RasterFiles {
     private static IEnumerable<PixelDamage> Noted(RasterMetadata metadata, int known, Rectangle area)
         => metadata.Warnings.Skip(known).Select(warning => new PixelDamage(area, Error.New(warning.Message)));
 
+    [Description("Color of a picture as it is read: that it is developed into, or the one its file states")]
+    private static Fin<Option<ColorEncoding>> EncodingOf(Source source) => source.Basis.ConvertColorTo is { } developed ? EncodingOf(developed) : EncodingOf(source.Metadata);
+
+    private static Option<ColorEncoding> EncodingOf(ColorProfile profile)
+        => profile.IsEquivalentTo(ColorProfile.Srgb) ? Some(ColorEncoding.Srgb) : ColorEncoding.Of(new IccProfile(profile.ToIcc()));
+
     private static Fin<Option<ColorEncoding>> EncodingOf(RasterMetadata metadata)
         => metadata switch {
             { CodePoints: { } stated } => ColorEncoding.Of(new CicpProfile(stated.Primaries, stated.TransferCharacteristics, matrixCoefficients: 0, fullRange: true)).Map(Some),
             { IccProfile.IsEmpty: false } => ColorEncoding.Of(new IccProfile(metadata.IccProfile.ToArray())),
-            _ => metadata.GetColorProfile() switch {
-                var profile when profile.IsEquivalentTo(ColorProfile.Srgb) => Some(ColorEncoding.Srgb),
-                var profile => ColorEncoding.Of(new IccProfile(profile.ToIcc())),
-            },
+            _ => EncodingOf(metadata.GetColorProfile()),
         };
 
     private readonly struct Expanding(Vector4 gain, Vector4 offset) : IKernel<Vector4, Vector4> {
@@ -258,14 +298,14 @@ internal static class RasterFiles {
     [Description("Layers of a PSD or a PSB with their pixels and masks. Those of inks and of Lab come in sRGB. Effects, adjustments, vector masks and soft edges of a mask show in the merged picture alone")]
     private static IO<Option<(OutputDepth Depth, Seq<DocumentLayer> Layers)>> Layered(Source source, PsdDetails details) {
         return from depth in IO.lift(PictureFile.Document.Depths.Find(held => held.Bits == details.BitsPerChannel).ToFin(Fault.Of(ImagingReason.Unsupported, details.BitsPerChannel)))
-               from stated in IO.lift(details.ColorMode is PsdColorMode.Cmyk or PsdColorMode.Lab ? Fin.Succ(Some(ColorEncoding.Srgb)) : EncodingOf(source.Metadata))
+               from stated in IO.lift(details.ColorMode is PsdColorMode.Cmyk or PsdColorMode.Lab ? Fin.Succ(Some(ColorEncoding.Srgb)) : EncodingOf(source))
                from encoding in IO.lift(stated.ToFin(Fault.Of(ImagingReason.Unsupported, details.ColorMode)))
                from canvas in IO.lift(PixelExtent.Validated(source.Info.Width, source.Info.Height))
                from layers in depth.Levels.IsNone ? Read<RgbaF32>(canvas, encoding) : Read<Rgba16>(canvas, encoding)
                select Some((Depth: depth, Layers: layers));
 
         IO<Seq<DocumentLayer>> Read<TPixel>(PixelExtent canvas, ColorEncoding encoding) where TPixel : unmanaged, IPixelType<TPixel>
-            => (from document in use(() => PsdImage.ReadLayers<TPixel>(PictureFile.Reader(source.Bytes), source.Basis, s_context))
+            => (from document in use(() => PsdImage.ReadLayers<TPixel>(PictureFile.Reader(source.Bytes), source.Basis, source.Context))
                 from layers in IO.lift(() => Stacked<TPixel>(document.Layers.ToLookup(static layer => layer.ParentIndex), -1, canvas, new PixelContent.Colors(AlphaConvention.Straight, Some(encoding))))
                 select layers).Bracket();
     }

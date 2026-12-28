@@ -135,7 +135,7 @@ internal static class TiffFiles {
            from placed in IO.lift(() => Fault.Unless(page is >= 0 and <= short.MaxValue && Placed(tiff, (short)page), ImagingReason.NoSamples, (path, page)))
            from recorded in IO.lift(() => page is 0 && Recorded(tiff))
            let finished = IO.lift(() => Finished(tiff, bytes, path, (short)page))
-           from image in recorded ? PictureFile.Camera(bytes, path, finished) : finished
+           from image in recorded ? PictureFile.Camera(bytes, path, RasterFiles.Developed(bytes, path) | @catch(PictureFile.Unread, _ => finished)) : finished
            select image;
 
     [Description("Whether a camera recorded this and it is still to be developed: a DNG but one of finished light in floats, the old JPEG a CR2 opens with, or a color filter array")]
