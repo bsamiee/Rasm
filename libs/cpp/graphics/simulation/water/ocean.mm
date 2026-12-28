@@ -7,10 +7,9 @@
 using graphics::scheduling::Argument;
 using graphics::scheduling::bytes;
 using graphics::scheduling::Pass;
+using graphics::scheduling::reported;
 using graphics::scheduling::Shape;
-using graphics::scheduling::target_of;
 using graphics::simulation::furnished;
-using graphics::simulation::reported;
 using graphics::simulation::textures;
 using graphics::simulation::valid;
 
@@ -57,8 +56,8 @@ auto fft_pass(std::string kernel, std::vector<id<MTLTexture> _Nullable> maps, st
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-auto simulation_ocean_create(simulation_library* library, const ocean_sea* sea, uint32_t side, simulation_ocean** ocean, const simulation_error** error) noexcept -> simulation_status {
-    return reported(target_of(error), [&] {
+auto simulation_ocean_create(simulation_library* library, const ocean_sea* sea, uint32_t side, simulation_ocean** ocean, void** error) noexcept -> scheduling_status {
+    return reported(error, [&] {
         const std::array sizes{sea->sizes.x, sea->sizes.y, sea->sizes.z};
         const std::array positive{sizes[0], sea->fetch, sea->depth, sea->minimum_wind_speed, sea->peak_enhancement};
         const bool sound =
@@ -76,8 +75,8 @@ auto simulation_ocean_create(simulation_library* library, const ocean_sea* sea, 
     });
 }
 
-auto simulation_ocean_advance(simulation_ocean* ocean, double time, float choppiness, const simulation_foam* _Nullable foam, const simulation_error** error) noexcept -> simulation_status {
-    return reported(target_of(error), [&] {
+auto simulation_ocean_advance(simulation_ocean* ocean, double time, float choppiness, const simulation_foam* _Nullable foam, scheduling_pace pace, void** error) noexcept -> scheduling_status {
+    return reported(error, [&] {
         const auto crests = texture_array(MTLPixelFormatR16Float, ocean->waves.width, ocean_bands);
         const auto advanced = [&] {
             const auto whole = static_cast<float>(time);
@@ -110,8 +109,8 @@ auto simulation_ocean_advance(simulation_ocean* ocean, double time, float choppi
                     .arguments = {{.slot = 0U, .value = bytes(spread)}}
                 };
             };
-            passes.append_range(target_of(foam).transform(foaming));
-            auto schedule = ocean->library.schedule();
+            passes.append_range(data::outcomes::borrowed(foam).transform(foaming));
+            auto schedule = ocean->library.schedule(pace);
             return schedule.finish(schedule.run(passes)).transform([&] {
                 ocean->drawn = true;
                 std::ranges::swap(ocean->waves, ocean->draft);

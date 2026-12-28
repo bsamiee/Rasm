@@ -69,11 +69,11 @@ extern "C" {
 
 #pragma clang assume_nonnull begin
 
-[[gnu::nothrow]] simulation_status simulation_ocean_create(
-    simulation_library* library, const ocean_sea* sea, uint32_t side, simulation_ocean* _Nullable* _Nonnull ocean, const simulation_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] scheduling_status simulation_ocean_create(
+    simulation_library* library, const ocean_sea* sea, uint32_t side, simulation_ocean* _Nullable* _Nonnull ocean, void* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] simulation_status simulation_ocean_advance(
-    simulation_ocean* ocean, double time, float choppiness, const simulation_foam* _Nullable foam, const simulation_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] scheduling_status simulation_ocean_advance(
+    simulation_ocean* ocean, double time, float choppiness, const simulation_foam* _Nullable foam, scheduling_pace pace, void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] MEANING("The ocean_maps layers that render_ocean draws until the next advance, null before the first successful advance") void* _Nullable simulation_ocean_waves_read(
     const simulation_ocean* ocean);

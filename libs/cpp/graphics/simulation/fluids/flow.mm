@@ -8,26 +8,25 @@
 
 namespace {
 
+using data::outcomes::each;
 using graphics::scheduling::Argument;
 using graphics::scheduling::buffer;
 using graphics::scheduling::bytes;
 using graphics::scheduling::Cause;
 using graphics::scheduling::contain;
-using graphics::scheduling::each;
 using graphics::scheduling::Failure;
 using graphics::scheduling::failure;
 using graphics::scheduling::filled;
 using graphics::scheduling::Pass;
 using graphics::scheduling::Range;
+using graphics::scheduling::reported;
 using graphics::scheduling::Schedule;
 using graphics::scheduling::Shape;
-using graphics::scheduling::target_of;
 using graphics::scheduling::texture;
 using graphics::scheduling::Transient;
 using graphics::scheduling::Transients;
 using graphics::scheduling::viewed;
 using graphics::simulation::along;
-using graphics::simulation::borrowed;
 using graphics::simulation::bounded;
 using graphics::simulation::Checkpoint;
 using graphics::simulation::cleared;
@@ -42,7 +41,6 @@ using graphics::simulation::hierarchy;
 using graphics::simulation::Level;
 using graphics::simulation::Line;
 using graphics::simulation::Multigrid;
-using graphics::simulation::reported;
 using graphics::simulation::resolved;
 using graphics::simulation::Scene;
 using graphics::simulation::Shapes;
@@ -86,13 +84,13 @@ auto drives(const fluid_parameters& fluid, float frame, std::span<const fluid_so
 
 // --- [SCENE]
 
-auto simulation_fluid::change(const simulation_scene& next) -> std::expected<void, Failure> {
+auto simulation_fluid::edit(const simulation_scene& next) -> std::expected<void, Failure> {
     const auto& [flow, air, _, sources, source_count, obstacles, obstacle_count, fuel, force] = next;
-    const auto pushing = borrowed<>(force);
+    const id<MTLTexture> _Nullable pushing = force;
     const auto fed = viewed(sources, source_count);
     const auto patchy = [](const fluid_source& source) static { return !(source.variation > 0.0F) || (source.patch > 0.0F && source.patch_life > 0.0F); };
     return valid({
-                     {.holds = force == nullptr || (pushing.textureType == MTLTextureType3D && flow.density > 0.0F), .reason = "a force is a volume texture on a fluid with density"},
+                     {.holds = pushing == nil || (pushing.textureType == MTLTextureType3D && flow.density > 0.0F), .reason = "a force is a volume texture on a fluid with density"},
                      {.holds = !(flow.turbulence > 0.0F) || (flow.eddy > 0.0F && flow.eddy_life > 0.0F), .reason = "turbulence states the size and life of its eddies"},
                      {.holds = std::ranges::all_of(fed, patchy), .reason = "a source that varies states the size and life of its patches"},
                      {.holds = fuel == nullptr || (fuel->heat_capacity > 0.0F && fuel->ignition > 0.0F && air.temperature > 0.0F && air.density > 0.0F && air.oxygen > 0.0F),
@@ -300,10 +298,10 @@ auto simulation_fluid::restored(Schedule& schedule, const std::optional<Checkpoi
     });
 }
 
-auto simulation_fluid::advance(double time) -> std::expected<void, Failure> {
+auto simulation_fluid::advance(double time, scheduling_pace pace) -> std::expected<void, Failure> {
     return timeline.frame_at(time).and_then([&](std::uint64_t target) {
         const auto reached = [&] {
-            auto schedule = library.schedule();
+            auto schedule = library.schedule(pace);
             return schedule.finish([&] {
                 return timeline.reach(
                                    target, scene != nullptr, [&](const std::optional<Checkpoint>& kept) { return restored(schedule, kept); }, [&] { return framed(schedule); })
@@ -319,13 +317,10 @@ auto simulation_fluid::advance(double time) -> std::expected<void, Failure> {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-auto simulation_fluid_create(simulation_library* library,
-    const simulation_domain* domain,
-    const simulation_resolution* resolution,
-    const simulation_scene* scene,
-    simulation_fluid** fluid,
-    const simulation_error** error) noexcept -> simulation_status {
-    return reported(target_of(error), [&] {
+auto simulation_fluid_create(
+    simulation_library* library, const simulation_domain* domain, const simulation_resolution* resolution, const simulation_scene* scene, simulation_fluid** fluid, void** error) noexcept
+    -> scheduling_status {
+    return reported(error, [&] {
         const auto device = library->device();
         const auto make = [&] {
             const auto coarse = resolved(*domain, resolution->cell);
@@ -360,7 +355,7 @@ auto simulation_fluid_create(simulation_library* library,
                                 .fastest = fastest,
                                 .drafts = std::move(drafts)
                             });
-                            return created->change(*scene).transform([&] { *fluid = created.release(); });
+                            return created->edit(*scene).transform([&] { *fluid = created.release(); });
                         });
                     });
             });
@@ -378,12 +373,12 @@ auto simulation_fluid_create(simulation_library* library,
     });
 }
 
-auto simulation_fluid_change(simulation_fluid* fluid, const simulation_scene* scene, const simulation_error** error) noexcept -> simulation_status {
-    return reported(target_of(error), [&] { return fluid->change(*scene); });
+auto simulation_fluid_edit(simulation_fluid* fluid, const simulation_scene* scene, void** error) noexcept -> scheduling_status {
+    return reported(error, [&] { return fluid->edit(*scene); });
 }
 
-auto simulation_fluid_advance(simulation_fluid* fluid, double time, const simulation_error** error) noexcept -> simulation_status {
-    return reported(target_of(error), [&] { return fluid->advance(time); });
+auto simulation_fluid_advance(simulation_fluid* fluid, double time, scheduling_pace pace, void** error) noexcept -> scheduling_status {
+    return reported(error, [&] { return fluid->advance(time, pace); });
 }
 
 auto simulation_fluid_time_read(const simulation_fluid* fluid) noexcept -> double { return fluid->timeline.time(); }

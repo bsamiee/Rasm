@@ -74,8 +74,8 @@ struct simulation_fluid {
 
     auto open(std::size_t level) const -> id<MTLTexture> _Nullable { return scene->obstacles.count > 0U ? levels[level].faces : nil; }
 
-    auto change(const simulation_scene& next) -> std::expected<void, graphics::scheduling::Failure>;
-    auto advance(double time) -> std::expected<void, graphics::scheduling::Failure>;
+    auto edit(const simulation_scene& next) -> std::expected<void, graphics::scheduling::Failure>;
+    auto advance(double time, scheduling_pace pace) -> std::expected<void, graphics::scheduling::Failure>;
 
 private:
     auto state() const -> std::array<id<MTLTexture> _Nullable, 4> { return {velocity, quantity, levels.front().pressure, reaction}; }

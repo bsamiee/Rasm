@@ -100,7 +100,7 @@ template <typename Record>
 auto shapes(std::span<const Record> records) -> std::expected<Shapes, scheduling::Failure> {
     constexpr std::size_t most = std::same_as<Record, fluid_source> ? fluid_most_sources : fluid_most_obstacles;
     const auto field = [](const simulation_shape& shape) static->id<MTLTexture> _Nullable {
-        return shape.kind != simulation_shape_kind_solid ? borrowed<>(std::bit_cast<void*>(shape.field.handle)) : nil;
+        return shape.kind != simulation_shape_kind_solid ? (__bridge id<MTLTexture>)std::bit_cast<void*>(shape.field.handle) : nil;
     };
     const auto stated = [&](const Record& record) {
         return record.shape.kind == simulation_shape_kind_solid || (record.shape.kind <= simulation_shape_kind_picture && field(record.shape).textureType == MTLTextureType3D);

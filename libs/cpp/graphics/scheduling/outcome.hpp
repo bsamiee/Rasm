@@ -86,11 +86,6 @@ constexpr auto aligned(std::size_t length, std::size_t alignment) -> std::size_t
 // --- [BOUNDARY_CONVERSIONS]
 
 template <typename Item>
-constexpr auto target_of(Item* _Nullable place [[clang::lifetimebound]]) -> std::optional<Item&> {
-    return place != nullptr ? std::optional<Item&>{*place} : std::nullopt;
-}
-
-template <typename Item>
 auto viewed(Item* _Nullable first [[clang::lifetimebound]], std::size_t length) -> std::span<Item> {
 #pragma clang unsafe_buffer_usage begin
     return {first, first != nullptr ? length : 0U};

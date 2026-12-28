@@ -42,12 +42,12 @@ typedef struct simulation_drawing {
     uint32_t light_cells PARAMETER("1", 1, simulation_most_light_cells, "Cells along the longest side of the grid that carries light from the flame to the smoke");
     const simulation_fluid* _Nullable fluid;
     const simulation_particles* _Nullable particles MEANING("Grains in the coordinates of the domain");
-    void* _Nullable target MEANING("Image that receives the finished picture in scene light, premultiplied");
-    void* _Nullable background MEANING("Image of what lies behind, which hot air bends");
-    void* _Nullable depth MEANING("Image of depth, coded as the view states, that hides what lies beyond it");
-    void* _Nullable radiance MEANING("Image that receives the light of fire and smoke alone, in cd/m2");
-    void* _Nullable transmission MEANING("Image that receives the share of light behind that fire and smoke let pass");
-    void* _Nullable deflection MEANING("Image that receives how far hot air bends each ray, in radians across and up");
+    METAL_OBJECT(MTLTexture) _Nullable target MEANING("Image that receives the finished picture in scene light, premultiplied");
+    METAL_OBJECT(MTLTexture) _Nullable background MEANING("Image of what lies behind, which hot air bends");
+    METAL_OBJECT(MTLTexture) _Nullable depth MEANING("Image of depth, coded as the view states, that hides what lies beyond it");
+    METAL_OBJECT(MTLTexture) _Nullable radiance MEANING("Image that receives the light of fire and smoke alone, in cd/m2");
+    METAL_OBJECT(MTLTexture) _Nullable transmission MEANING("Image that receives the share of light behind that fire and smoke let pass");
+    METAL_OBJECT(MTLTexture) _Nullable deflection MEANING("Image that receives how far hot air bends each ray, in radians across and up");
 } simulation_drawing;
 
 #pragma clang assume_nonnull end
@@ -64,8 +64,8 @@ extern "C" {
 
 #pragma clang assume_nonnull begin
 
-[[gnu::nothrow]] MEANING("Draws a fluid, its fire and grains in one picture, any of them left out") simulation_status
-    simulation_draw(simulation_library* library, const simulation_drawing* drawing, const simulation_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING("Draws a fluid, its fire and grains in one picture, any of them left out") scheduling_status
+    simulation_draw(simulation_library* library, const simulation_drawing* drawing, scheduling_pace pace, void* _Nullable* _Nullable error);
 
 #pragma clang assume_nonnull end
 
