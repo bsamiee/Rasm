@@ -32,6 +32,19 @@ public abstract record Conversion(Merit Merit, string Explanation) {
 
     internal abstract Fin<Unit> Register();
 
+    // --- [BRANCHES]
+
+    internal abstract bool Gathers { get; }
+
+    internal abstract bool Takes(Type item);
+
+    internal abstract IPear? Gathered(ITwig branch, ConversionRecord record, CancellationToken token);
+
+    internal static Conversion OfBranch<TItem, TTarget>(Merit merit, string explanation, Func<Twig<TItem>, Fin<TTarget>> convert) where TItem : notnull where TTarget : notnull
+        => new Conversion<TItem, TTarget>(merit, explanation, item => convert(Garden.TwigFromOneValue(item))) { Whole = convert };
+
+    // --- [REFUSALS]
+
     internal Fin<Conversion> Supported
         => Fault.Unless(Source != Target && Merit is Merit.Direct or Merit.Fair or Merit.Plausible or Merit.Strange or Merit.Weird,
             RhinoReason.Unsupported, (Route, Merit)).Map(_ => this);
@@ -41,6 +54,8 @@ public abstract record Conversion(Merit Merit, string Explanation) {
 
 public sealed record Conversion<TSource, TTarget>(Merit Merit, string Explanation, Func<TSource, Fin<TTarget>> Convert) : Conversion(Merit, Explanation)
     where TSource : notnull where TTarget : notnull {
+    internal Func<Twig<TSource>, Fin<TTarget>>? Whole { get; init; }
+
     public override Type Source => typeof(TSource);
     public override Type Target => typeof(TTarget);
 
@@ -57,41 +72,28 @@ public sealed record Conversion<TSource, TTarget>(Merit Merit, string Explanatio
 
     private void Converted(TSource source, out TTarget target) => target = Convert(source).IfFail(TTarget (error) => throw Refused(error));
 
-    private sealed record Branch(Conversion<TSource, TTarget> Whole) : IShapeReader<Conversion> {
-        public Conversion Read<TItem>() where TItem : notnull
-            => Whole.Convert is Func<Twig<TItem>, Fin<TTarget>> convert ? new Gathering<TItem, TTarget>(Whole.Merit, Whole.Explanation, convert) : Whole;
-    }
-}
+    // --- [BRANCHES]
 
-internal interface IGathering<T> where T : notnull {
-    public bool Takes(Type item);
+    internal override bool Gathers => Whole is not null;
 
-    public Pear<T>? Gathered(ITwig branch, ConversionRecord record, CancellationToken token);
-}
+    internal override bool Takes(Type item)
+        => Gathers && (item.IsAssignableTo(typeof(TSource)) || ConversionServer.FindConversion(item, typeof(TSource)) is { Merit: Merit.Direct });
 
-internal sealed record Gathering<TItem, TTarget>(Merit Merit, string Explanation, Func<Twig<TItem>, Fin<TTarget>> Convert) : Conversion(Merit, Explanation), IGathering<TTarget>
-    where TItem : notnull where TTarget : notnull {
-    public override Type Source => typeof(TItem);
-    public override Type Target => typeof(TTarget);
-
-    private Conversion<TItem, TTarget> Single => new(Merit, Explanation, item => Convert(Garden.TwigFromOneValue(item)));
-
-    internal override Conversion After<TFirst>() => Single.After<TFirst>();
-
-    internal override Fin<Unit> Register() => Single.Register();
-
-    public bool Takes(Type item) => item.IsAssignableTo(typeof(TItem)) || ConversionServer.FindConversion(item, typeof(TItem)) is { Merit: Merit.Direct };
-
-    public Pear<TTarget>? Gathered(ITwig branch, ConversionRecord record, CancellationToken token)
-        => Try.lift(() => Convert(branch.TryConvert<TItem>(token, record))).Run().Match(
+    internal override IPear? Gathered(ITwig branch, ConversionRecord record, CancellationToken token)
+        => Try.lift(() => Whole?.Invoke(branch.TryConvert<TSource>(token, record)) ?? Fault.Of(RhinoReason.Unsupported, Route)).Run().Match(
             Succ: value => {
-                record.Add(Merit, $"Conversion from {Naming.Format<TItem>(Prose.GrammarNumber.Plural)} to {Naming.Format<TTarget>()}. {Explanation}");
+                record.Add(Merit, $"Conversion from {Naming.Format<TSource>(Prose.GrammarNumber.Plural)} to {Naming.Format<TTarget>()}. {Explanation}");
                 return Garden.Pear(value, branch.CommonMetaData);
             },
             Fail: Pear<TTarget>? (error) => {
                 record.Add(Merit.Zilch, Refused(error).Message);
                 return null;
             });
+
+    private sealed record Branch(Conversion<TSource, TTarget> Stated) : IShapeReader<Conversion> {
+        public Conversion Read<TItem>() where TItem : notnull
+            => Stated.Convert is Func<Twig<TItem>, Fin<TTarget>> convert ? OfBranch(Stated.Merit, Stated.Explanation, convert) : Stated;
+    }
 }
 
 file sealed class ConversionMethod(Merit merit, string explanation, Delegate method) : MethodInfo {
@@ -197,7 +199,7 @@ internal static class DerivedConversions {
                     ? Some<Func<Twig<TItem>, object>>(static branch => branch)
                     : StateShape.Collection<TValue, TItem>().Bind(static form => form.Made)
                         .Map(static make => new Func<Twig<TItem>, object>(branch => make(toSeq(branch.NonNullItems).Strict()))))
-                .Map<Conversion>(gather => new Gathering<TItem, T>(Merit.Direct, Explanation, branch => Made(gather(branch))));
+                .Map(gather => Conversion.OfBranch<TItem, T>(Merit.Direct, Explanation, branch => Made(gather(branch))));
     }
 
     // --- [KEYS]
