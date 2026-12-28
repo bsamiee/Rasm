@@ -9,6 +9,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/section.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/random/distributions.h"
 #endif
@@ -102,7 +103,7 @@ inline auto material_perforations::bored(const Surface_state held) const -> Dual
             const Dual<2> left = 1.0F - Opened_body::of(shaped).deeper(0.9F * inlay.depth, inlay.depth);
             const Dual<2> share = shape_coverage(edge) * left;
             const Dual<2> sunk = share * (inlay.depth * (shrunk(inlay.clay) - lost));
-            const Dual<2> gap = inlay.gape > 0.0F ? power_cap(edge * (2.0F / inlay.gape), 1.0F, true) * left * (0.5F * farthest_deviation * inlay.gape) : Dual<2>();
+            const Dual<2> gap = inlay.gape > 0.0F ? crowned(1.0F)(edge * (2.0F / inlay.gape)) * left * (0.5F * farthest_deviation * inlay.gape) : Dual<2>();
             return Inlaid{share.value > before.share.value ? inlay.clay : before.clay, max(before.share, share), before.rise - sunk - gap};
         };
         return frame.holds(inlay.motif.kind, inlay.motif.lot) && inlay.depth > 0.0F ? filled() : before;

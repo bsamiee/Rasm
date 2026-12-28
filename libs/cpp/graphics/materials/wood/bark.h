@@ -429,7 +429,7 @@ static inline auto lengthened(const material_spots shoot, const float thick) -> 
     const auto circled = [&] {
         const Layer internode = layer(rhythm, Layer_grading{}, stem, field ^ rhythm.seed);
         const auto projected = [&](const Dual<3> axis) { return along(axis, stem.pixel[0], stem.pixel[1]); };
-        const Dual<2> crown = placed(0.0F, 1.0F).averaged(Profile<Crowned_shape>{{2.0F}}, projected(internode.contact) * (2.0F / width));
+        const Dual<2> crown = crowned(2.0F)(projected(internode.contact) * (2.0F / width));
         return mix(metal::min(2.0F / 3.0F * width / rhythm.thickness, 1.0F), crown, projected(internode.resolved));
     };
     return metal::min(rhythm.thickness, width) > 0.0F ? circled() : Dual<2>();

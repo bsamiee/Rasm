@@ -22,13 +22,9 @@ static inline auto positive_part(const Dual<2> field) -> Dual<2> {
     const float resolved = metal::length_squared(field.slope) / 12.0F;
     const float power = field.variance + resolved;
     const auto averaged = [&]() -> Dual<2> {
-        const float deviation = metal::sqrt(power);
-        const float standard = field.value / deviation;
-        const float share = normal_survival(-standard);
-        const float density = normal_density(standard);
-        const float mean = field.value * share + deviation * density;
-        const float energy = (field.value * field.value + power) * share + field.value * deviation * density;
-        const Dual<2> kept = field.mapped(mean, share, density / deviation);
+        const auto [share, mean, bend] = Normal_excess::of(field.value, metal::sqrt(power));
+        const float energy = field.value * mean + power * share;
+        const Dual<2> kept = field.mapped(mean, share, bend);
         const auto slopes = field.slope_covariance * share + Dual<2>::outer(field.slope, field.slope * (share * (1.0F - share)));
         return {kept.value, kept.slope, kept.curvature, metal::fdim(energy, mean * mean + share * share * resolved), slopes};
     };

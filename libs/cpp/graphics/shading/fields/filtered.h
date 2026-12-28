@@ -213,11 +213,9 @@ struct Place {
     [[gnu::always_inline]] auto magnitude(const Dual<N>& level) const -> Dual<N> {
         const float variance = uncertainty(level);
         const auto folded = [&]() __attribute__((always_inline)) {
-            const float deviation = metal::sqrt(variance);
-            const float standard = level.value / deviation;
-            const float side = 1.0F - 2.0F * normal_survival(standard);
-            const float density = 2.0F * normal_density(standard);
-            const Dual<N> mean = level.mapped(deviation * density + level.value * side, side, density / deviation);
+            const Normal_excess above = Normal_excess::of(level.value, metal::sqrt(variance));
+            const float side = 2.0F * above.share - 1.0F;
+            const Dual<N> mean = level.mapped(2.0F * above.mean - level.value, side, 2.0F * above.bend);
             return Dual<N>{
                 mean.value,
                 mean.slope,
@@ -360,10 +358,47 @@ struct Profile {
 
     auto averaged(const float x, const Blur blur) const -> Response<float> { return Section_mean::under(*this, x, blur).response(); }
 
+    auto operator()(const Dual<2> x) const -> Dual<2> { return placed(0.0F, 1.0F).averaged(*this, x); }
+
     template <int N>
     auto averaged(const Dual<N>& level) const -> Dual<N> {
         return averaged(level.value, Blur::of(float2(0.0F), level.variance)).applied(level);
     }
+};
+
+template <typename Shape>
+struct Sampled_section {
+    Shape shape MEANING("Gives the height, slope and bend at a place, level beyond the ends it names");
+
+    auto finest(const float) const -> float { return 0x1p-10F; }
+
+    auto at(const float x, const float lost = 0.0F) const -> Section_moments {
+        const float2 ends = shape.ends();
+        const float3 met = shape(metal::clamp(x, ends.x, ends.y));
+        return x < ends.x || x > ends.y ? Section_moments{.height = met.x, .square = met.x * met.x} : Section_moments::at(met.x, met.y, met.z, lost);
+    }
+
+    auto ending(const float x) const -> Section_moments { return at(x); }
+
+    auto over(const float x, const float from, const float to) const -> Section_moments {
+        constexpr float2 node(0.4305681558F, 0.1699905218F);
+        constexpr float2 weight(0.1739274226F, 0.3260725774F);
+        const float2 whole = x + float2(from, to);
+        const float2 inside = metal::clamp(whole, shape.ends().x, shape.ends().y);
+        const float width = inside.y - inside.x;
+        const float middle = 0.5F * (inside.x + inside.y);
+        const Section_moments left = at(inside.x);
+        const Section_moments right = at(inside.y);
+        const auto tap = [&](const uint pair, const float side) { return at(middle + side * node[pair] * width) * (weight[pair] * width); };
+        const Section_moments held = tap(0U, -1.0F) + tap(0U, 1.0F) + tap(1U, -1.0F) + tap(1U, 1.0F);
+        const float2 level = metal::abs(inside - whole);
+        const Section_moments step = left.stepped(right);
+        return {held.height + level.x * left.height + level.y * right.height, held.square + level.x * left.square + level.y * right.square, held.power, step.slope, step.leaning, step.bend};
+    }
+
+    auto averaged(const float x, const Blur blur) const -> Response<float> { return Section_mean::under(*this, x, blur).response(); }
+
+    auto operator()(const Dual<2> x) const -> Dual<2> { return placed(0.0F, 1.0F).averaged(*this, x); }
 };
 
 template <typename Section>
@@ -749,7 +784,17 @@ static inline auto valued(const Field<Body> field, const At at) {
 
 static inline auto smooth_step(const float low, const float high) -> Profile<Step_shape> { return {{low, high}}; }
 
+template <typename Section>
+static inline auto repeated(const Section section, const float period = 1.0F, const float start = 0.0F) -> Repeated<Section> {
+    return {section, period, start};
+}
+
 static inline auto wave_form(const float rise, const float hold, const float fall) -> Repeated<Profile<Wave_shape>> { return {{{rise, hold, fall}}}; }
+
+static inline auto periodic_coverage(const Dual<2> across, const float pitch, const float width, const metal::float2x2 pixel = metal::float2x2(1.0F)) -> Dual<2> {
+    const float share = metal::min(width / pitch, 1.0F);
+    return placed_at<1, true>(float2(0.0F), pixel).averaged(wave_form(0.0F, share, 0.0F), across / pitch + 0.5F * share);
+}
 
 template <typename Body>
 static inline auto curl(const Field<Body> potential) {

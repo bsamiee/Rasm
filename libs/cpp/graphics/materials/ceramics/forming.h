@@ -8,6 +8,7 @@
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/materials/layouts/units.h"
+#include "graphics/shading/fields/section.h"
 #include "graphics/shading/random/distributions.h"
 #endif
 
@@ -106,7 +107,7 @@ inline auto material_clay_crack::opened(const Surface_state held, const float cr
         const Dual<2> line = plane_axis(held.unit.within, bearing((2.0F * draw.y - 1.0F) * farthest_turn)) - (2.0F * draw.z - 1.0F) * half_extent.x;
         const Dual<2> path = wander > 0.0F ? line + rough(held.stock, 2.0F * half_extent.y, torn, branch(seed, held.element)) * wander : line;
         const Dual<2> width = run > 0.0F ? max(gape * (1.0F + min(held.edge, 0.0F) * (1.0F / run)), FLT_MIN) : Dual<2>(gape);
-        return power_cap(path * 2.0F / width, 1.0F, true) * (-0.5F * farthest_deviation * width);
+        return crowned(1.0F)(path * 2.0F / width) * (-0.5F * farthest_deviation * width);
     };
     return draw.x < share + cracked && gape > 0.0F && metal::all(metal::isfinite(half_extent)) ? split() : Dual<2>();
 }

@@ -11,6 +11,7 @@
 #include "graphics/materials/layouts/units.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/section.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -84,7 +85,7 @@ struct Dressed_clay {
 
 // --- [PAINTING]
 
-inline auto material_decoration::section(const Dual<2> edge) const -> Dual<2> { return shoulder > 0.0F ? power_cap(edge * (1.0F / shoulder) + 1.0F, 2.0F, false) : shape_coverage(edge); }
+inline auto material_decoration::section(const Dual<2> edge) const -> Dual<2> { return shoulder > 0.0F ? crowned(2.0F, true)(edge * (1.0F / shoulder) + 1.0F) : shape_coverage(edge); }
 
 [[gnu::always_inline]] inline auto material_decoration::laid(const Dressed_clay before, const Surface_state bare, const Tile_frame tile, const material_film film) const -> Dressed_clay {
     const Motif_trace mark = motif.traced(before.clay, tile);

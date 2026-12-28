@@ -9,11 +9,12 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/loss.h"
 #include "graphics/materials/stated_steps.h"
-#include "graphics/materials/structure/ridges.h"
 #include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/outlines.h"
 #include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/section.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -341,49 +342,30 @@ static inline auto unit_coverage(const Dual<2> edge, const float blend = 0.0F) -
     return held.with<&Surface_state::unit, &Surface_state::wear>(unit, metal::max(held.wear, broken.value)).raised(-chip.loss);
 }
 
-static inline auto power_cap(const Dual<2> across, const float exponent, const bool symmetric) -> Dual<2> {
-    const Dual<2> width = sqrt(max(across.slope_energy().without_unresolved_variance(), 0.0F));
-    const auto section = [&] { return 1.0F - powr(symmetric ? min(abs(across), 1.0F) : saturate(across), exponent); };
-    const auto integrated = [&] {
-        const float start = symmetric ? -1.0F : 0.0F;
-        const float2 ends = across.value + width.value * float2(-0.5F, 0.5F);
-        const float2 t = metal::clamp(ends, start, 1.0F);
-        const float2 limits = metal::saturate(0.5F + (float2(start, 1.0F) - across.value) / width.value);
-        const float span = limits.y - limits.x;
-        const float2 power = metal::powr(metal::abs(t), exponent);
-        const float sum = t.x + t.y;
-        const float rate = exponent == 2.0F ? -sum * span : exponent == 1.0F && t.x * t.y >= 0.0F ? -metal::sign(sum) * span : (power.x - power.y) / width.value;
-        const float mean = (symmetric ? 0.0F : limits.x) + span - 0.5F * ((power.x + power.y) * span - sum * rate) / (exponent + 1.0F);
-        const float spread = (1.0F - 0.5F * (power.x + power.y) - mean) / width.value;
-        const float2 slopes = metal::select(float2(0.0F), -exponent * safe_div(power, t), ends > start && ends < 1.0F);
-        const float bend = (slopes.y - slopes.x) / width.value;
-        const float mixed = (0.5F * (slopes.x + slopes.y) - rate) / width.value;
-        const float widening = 0.25F * bend - 2.0F * spread / width.value;
-        const Dual<2> profile(mean, float2(rate, spread), metal::float2x2(float2(bend, mixed), float2(mixed, widening)));
-        const float2 energy = safe_div(power * power, t);
-        const float steepness = exponent == 1.0F ? span : exponent * exponent * (energy.y - energy.x) / ((2.0F * exponent - 1.0F) * width.value);
-        const float variance = exponent > 0.5F ? metal::fdim(steepness, rate * rate) : 12.0F * spread * spread;
-        return composed<2>(profile, Dual_vector<2, 2>{{{across, width}}}) + hidden(across, variance);
-    };
-    return width.value > metal::sqrt(FLT_EPSILON) ? integrated() : section();
-}
+struct Eased_shape {
+    float fullness;
+
+    auto ends() const -> float2 { return float2(0.0F, 1.0F); }
+
+    auto operator()(const float x) const -> float3 {
+        constexpr float upright = 0x1p-12F;
+        const float place = metal::max(x, upright);
+        const float gone = metal::powr(place, fullness);
+        const float left = metal::max(1.0F - gone, upright) * place;
+        const float level = metal::powr(metal::max(1.0F - gone, 0.0F), 1.0F / fullness);
+        const float rate = level * gone / left;
+        return float3(1.0F - level, rate, (fullness - 1.0F) * rate / left);
+    }
+};
 
 inline auto material_edge_section::fall(const Dual<2> across) const -> Dual<2> {
-    const auto bevel = [&] {
-        const float profile = metal::max(fullness, 0.1F);
-        return swept([&](const Dual<2> at) { return -depth * rounded(saturate(1.0F + at / width), profile); }, across);
-    };
-    return depth > 0.0F && width > 0.0F ? bevel() : unit_coverage(-across) * -depth;
+    const auto bevel = [&] { return Sampled_section<Eased_shape>{{metal::max(fullness, 0.1F)}}(1.0F + across / width); };
+    return (depth > 0.0F && width > 0.0F ? bevel() : unit_coverage(-across)) * -depth;
 }
 
 inline auto material_crown::raised(const Surface_location within, const float2 half_extent) const -> Dual<2> {
     const auto arched = [&](const float height, const Dual<2> across, const uint count) {
-        const float step = metal::clamp(metal::floor(0.5F * (across.value + 1.0F) * float(count)), 0.0F, float(count - 1U));
-        const Dual<2> local = across * float(count) - (2.0F * step + 1.0F - float(count));
-        const Dual<2> seen = frequency_clamp(0.5F * length(gradient(local.without_unresolved_variance())));
-        const Dual<2> level = height * power_cap(local / share, fullness, true);
-        const float steepness = height * height * fullness * fullness / ((2.0F * fullness - 1.0F) * share);
-        return mix(Dual<2>(height * share * fullness / (fullness + 1.0F)), level, seen) + hidden(local, steepness, seen.value);
+        return repeated(crowned(fullness), 2.0F / share, -1.0F / share)((across * float(count) + float(count - 1U)) / share) * height;
     };
     const Dual<2> along = plane_axis(within, float2(1.0F, 0.0F)) * (1.0F / half_extent.x);
     const Dual<2> up = plane_axis(within, float2(0.0F, 1.0F)) * (1.0F / half_extent.y);

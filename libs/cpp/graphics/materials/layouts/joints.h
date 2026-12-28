@@ -72,7 +72,7 @@ typedef struct ROLE(finish, 0.5F) material_pointing {
     const Dual<2> facing = dot(border_normal(unit.site, unit.edge), bearing(shed));
     const Dual<2> across = unit.gap.value > 0.0F ? min(2.0F * max(unit.edge, 0.0F) / unit.gap, 1.0F) : Dual<2>();
     const float profile = metal::max(fullness, 0.1F);
-    const Dual<2> hollowed = -hollow * power_cap(1.0F - across, profile, false);
+    const Dual<2> hollowed = -hollow * crowned(profile, true)(1.0F - across);
     const Dual<2> grade = length(gradient(unit.edge.without_unresolved_variance()));
     const float hidden = metal::max(unit.edge.slope_variance(), 0.0F);
     const Dual<2> seen = hidden > 0.0F ? grade / length(grade, Dual<2>(metal::sqrt(hidden))) : Dual<2>(1.0F);
