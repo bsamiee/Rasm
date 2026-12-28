@@ -413,45 +413,42 @@ auto key_of(const reconstruction_frame& frame, reconstruction_commands commands,
         };
         const auto fits = [&] {
             return each(form.inputs, [&](const auto& input) { return check_texture(input.read(frame), device, sizes[std::to_underlying(input.resolution)], input.field, input.needed); });
-            });
         };
         const auto arranged = [&] {
-        return accepted(
-            {{.holds = !output.framebufferOnly, .field = "output", .reason = "can only be drawn to, as its layer has framebufferOnly on"},
-                {.holds = (region.width == 0U) == (region.height == 0U) && content.width <= rendered.width && content.height <= rendered.height && region.x <= rendered.width - content.width
-                          && region.y <= rendered.height - content.height,
-                    .field = "content",
-                    .reason = "reaches past the textures it lies in"},
-                {.holds = effect != Effect::denoised || content == rendered, .field = "content", .reason = "must cover its textures where noise guides are given"},
-                {.holds = effect != Effect::spatial || (region.x == 0U && region.y == 0U), .field = "content", .reason = "must begin at the first pixel of a picture without motion"},
-                {.holds = enlarges(support, content, shown), .field = "output", .reason = "enlarges the picture past the limits of the device, within which reconstruction_render_size stays"},
-                {.holds = exposure == nil || exposure.pixelFormat == MTLPixelFormatR16Float, .field = "exposure", .reason = "must hold its texel as R16Float"},
-                {.holds = frame.color_mode <= reconstruction_color_mode_hdr, .field = "color_mode", .reason = "names no encoding"},
-                {.holds = frame.motion_jittered == 0U || effect == Effect::temporal,
-                    .field = "motion_jittered",
-                    .reason = "must be 0 beside noise guides or an interval, where MetalFX takes motion free of jitter"}});
+            return accepted(
+                {{.holds = !output.framebufferOnly, .field = "output", .reason = "can only be drawn to, as its layer has framebufferOnly on"},
+                    {.holds = (region.width == 0U) == (region.height == 0U) && content.width <= rendered.width && content.height <= rendered.height && region.x <= rendered.width - content.width
+                              && region.y <= rendered.height - content.height,
+                        .field = "content",
+                        .reason = "reaches past the textures it lies in"},
+                    {.holds = effect != Effect::denoised || content == rendered, .field = "content", .reason = "must cover its textures where noise guides are given"},
+                    {.holds = effect != Effect::spatial || (region.x == 0U && region.y == 0U), .field = "content", .reason = "must begin at the first pixel of a picture without motion"},
+                    {.holds = enlarges(support, content, shown), .field = "output", .reason = "enlarges the picture past the limits of the device, within which reconstruction_render_size stays"},
+                    {.holds = exposure == nil || exposure.pixelFormat == MTLPixelFormatR16Float, .field = "exposure", .reason = "must hold its texel as R16Float"},
+                    {.holds = frame.color_mode <= reconstruction_color_mode_hdr, .field = "color_mode", .reason = "names no encoding"},
+                    {.holds = frame.motion_jittered == 0U || effect == Effect::temporal,
+                        .field = "motion_jittered",
+                        .reason = "must be 0 beside noise guides or an interval, where MetalFX takes motion free of jitter"}});
         };
-        return runs().and_then([&] {
-        return check_texture(output, device, shown, "output", true); }).and_then(fits).and_then(arranged).transform([&] {
-        Key key{
-            .effect = effect,
-            .commands = commands,
-            .rendered = rendered,
-            .shown = shown,
-            .output = output.pixelFormat,
-            .mode = effect == Effect::spatial ? frame.color_mode : reconstruction_color_mode_perceptual,
-            .jittered_motion = frame.motion_jittered != 0U,
-            .enlarged_motion = enlarged_motion,
-            .resizes = effect == Effect::temporal && region.width != 0U
-        };
-        std::ranges::transform(form.inputs, key.formats.begin(), [&](const auto& input) {
-            const id<MTLTexture> image = input.read(frame);
-            return image != nil ? image.pixelFormat : MTLPixelFormatInvalid;
+        return runs().and_then([&] { return check_texture(output, device, shown, "output", true); }).and_then(fits).and_then(arranged).transform([&] {
+            Key key{
+                .effect = effect,
+                .commands = commands,
+                .rendered = rendered,
+                .shown = shown,
+                .output = output.pixelFormat,
+                .mode = effect == Effect::spatial ? frame.color_mode : reconstruction_color_mode_perceptual,
+                .jittered_motion = frame.motion_jittered != 0U,
+                .enlarged_motion = enlarged_motion,
+                .resizes = effect == Effect::temporal && region.width != 0U
+            };
+            std::ranges::transform(form.inputs, key.formats.begin(), [&](const auto& input) {
+                const id<MTLTexture> image = input.read(frame);
+                return image != nil ? image.pixelFormat : MTLPixelFormatInvalid;
+            });
+            return key;
         });
-        return key;
-        });
-});
-
+    });
 }
 
 auto check_values(const reconstruction_frame& frame, Effect effect) -> std::expected<void, Failure> {
@@ -586,6 +583,7 @@ auto encode_frame(Made& made, const reconstruction_frame& frame, id<NSObject> co
         });
     });
 }
+
 }
 
 // --- [SCALER]
