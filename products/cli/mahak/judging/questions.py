@@ -4,7 +4,7 @@ from bisect import bisect
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
 import copy
-from functools import cache
+from functools import cache, cached_property
 from itertools import batched, product, starmap
 import math
 from pathlib import Path
@@ -54,7 +54,7 @@ class Defect(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     severity: Severity
     loss: str
 
-    def in_frame(self, own: Frame, other: Frame, name: str, /) -> Self:
+    def in_frame(self, own: Frame, other: Frame, name: str, /) -> "Defect":
         """Maps this defect from `own` into another crop `other` of the same source under `name`."""
         x, y = own.map_pixel_to(other, self.x, self.y)
         across = round(self.across * own.reduction / other.reduction)
@@ -133,7 +133,7 @@ class Diagnosis(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 # --- [SESSIONS]
 
 
-class Session(msgspec.Struct, frozen=True, kw_only=True):
+class Session(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Self-contained judge prompt with pictures, expected answer `form`, and hidden evaluation metadata."""
 
     form: type[Answer]
@@ -152,12 +152,12 @@ class Session(msgspec.Struct, frozen=True, kw_only=True):
         return content_hash(Session, *asked, self.question, answer_schema(self.form), {name: frame.identity for name, frame in self.pictures.items()}, self.spoiled, self.again).hex()
 
     def files(self, study: Path, /) -> Mapping[str, Path]:
-        """Study picture file path for each displayed picture name."""
+        """A degraded control and its original need distinct files."""
         return {name: study / "pictures" / f"{content_hash(Frame, frame.identity, name == self.spoiled).hex()}.webp" for name, frame in self.pictures.items()}
 
-    @property
+    @cached_property
     def sides(self) -> Mapping[Position | None, Side]:
-        """Mapping from anonymous `Position` to candidate or reference `Side`."""
+        """Only the assessment knows which side the judge saw at each position."""
         return {position: Side.CANDIDATE if position is self.candidate else Side.REFERENCE for position in Position}
 
     def map_defect(self, defect: Defect, comparison: Comparison, /) -> Defect:
@@ -165,11 +165,11 @@ class Session(msgspec.Struct, frozen=True, kw_only=True):
         own = self.pictures[defect.picture]
         return defect.in_frame(own, comparison.pictures[own.file], own.file)
 
-    def validation_errors(self, answer: Answer, /) -> Iterator[tuple[bool, str]]:
-        """Yields `(violated, message)` semantic checks for `answer` against this session's pictures and fields."""
+    def contradictions(self, answer: Answer, /) -> Iterator[tuple[bool, str]]:
+        """Each message names the offending JSON path in the original answer."""
         sizes = {(name, frame.side): frame.size for name, frame in self.pictures.items()}
 
-        def is_invalid_defect(defect: Defect, side: Side, /) -> bool:
+        def misplaced(defect: Defect, side: Side, /) -> bool:
             columns, rows = sizes.get((defect.picture, side), (0, 0))
             return not (0 <= defect.x < columns and 0 <= defect.y < rows and 0 < defect.across <= max(columns, rows) and defect.loss.strip())
 
@@ -187,20 +187,16 @@ class Session(msgspec.Struct, frozen=True, kw_only=True):
                 for at, rating in enumerate(ratings):
                     side = self.sides[rating.position]
                     yield (rating.picture, side) not in sizes, f"$.ratings[{at}].picture is no picture of the {rating.position}"
-                    yield from (
-                        (is_invalid_defect(defect, side), f"$.ratings[{at}].defects[{nth}] names no loss inside a picture of the {rating.position}") for nth, defect in enumerate(rating.defects)
-                    )
+                    yield from ((misplaced(defect, side), f"$.ratings[{at}].defects[{nth}] names no loss inside a picture of the {rating.position}") for nth, defect in enumerate(rating.defects))
             case Diagnosis(differences=differences):
-                yield from (
-                    (is_invalid_defect(held.defect, Side.CANDIDATE), f"$.differences[{at}].defect names no loss inside a picture of the {Side.CANDIDATE}") for at, held in enumerate(differences)
-                )
+                yield from ((misplaced(held.defect, Side.CANDIDATE), f"$.differences[{at}].defect names no loss inside a picture of the {Side.CANDIDATE}") for at, held in enumerate(differences))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def active_messages(rows: Iterable[tuple[object, str]], /) -> tuple[str, ...]:
-    """Selects messages whose paired condition evaluates truthy."""
+    """Messages keep their order and may repeat for distinct pictures."""
     return tuple(message for applies, message in rows if applies)
 
 
@@ -303,6 +299,8 @@ def rubric_digest(medium: Medium, /) -> str:
 
 def diagnosis_sessions(comparison: Comparison, marked: tuple[Difference, ...], /) -> tuple[Session, ...]:
     """Builds a post-reveal diagnosis session showing top blind defects at full size beside the reference."""
+    if not marked:
+        return ()
     opposite = grouped((own.file, other) for own, other in comparison.matching.pairs)
     shown = tuple((nth, held, comparison.pictures[held.defect.picture], max(CROP_SIZE, round(1.5 * held.defect.across))) for nth, held in enumerate(marked[:CLIP_RUN], 1))
     pictures = {
@@ -335,7 +333,7 @@ def diagnosis_sessions(comparison: Comparison, marked: tuple[Difference, ...], /
         comparison.medium.context(attributes),
         rubric_tables(attributes),
     )
-    return (Session(form=Diagnosis, question="\n\n".join(question), pictures=pictures, marks=marks, captions=captions),) if marks else ()
+    return (Session(form=Diagnosis, question="\n\n".join(question), pictures=pictures, marks=marks, captions=captions),)
 
 
 # --- [SCHEMAS]
@@ -369,15 +367,17 @@ def write_session_images(comparison: Comparison, sessions: Iterable[Session], /)
 
     def save_image(at: int, codes: ImageCodes, /) -> Outcome[Path]:
         path, (_, spoiled) = rows[at]
-        down, across = (numpy.arange(count) // 6 * 6 for count in codes.shape[:2])
-        return write_codes(path, codes[down][:, across] // 32 * 32 + 16 if spoiled else codes)
+        if spoiled:
+            down, across = (numpy.arange(count) // 6 * 6 for count in codes.shape[:2])
+            return write_codes(path, codes[down][:, across] // 32 * 32 + 16)
+        return write_codes(path, codes)
 
     return visit_frames(((frame, comparison.source_path(frame)) for _, (frame, _) in rows), save_image)
 
 
 def _frame_captions(comparison: Comparison, frames: Iterable[Frame], /) -> tuple[str, ...]:
     def format_line(nth: int, frame: Frame, /) -> str:
-        whole = comparison.pictures.get(copy.replace(frame, crop=0).file, comparison.pictures[frame.file])
+        whole = comparison.pictures.get(copy.replace(frame, crop=0).file) or comparison.pictures[frame.file]
         times = frame.reduction / whole.reduction
         return f"{nth}  {frame.description}{f', reduced {times:.2g} times' if times > 1.001 else ''}"
 

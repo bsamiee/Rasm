@@ -4,6 +4,7 @@ from abc import ABC, abstractmethod
 from base64 import b64encode
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping
+from contextlib import AsyncExitStack
 import copy
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -165,7 +166,7 @@ class Provider(FieldEnum):
         """HTTP authentication header from the first populated environment credential, or empty."""
         return next(({header: f"{scheme}{value}"} for name, (header, scheme) in self.credentials.items() if (value := os.environ.get(name, ""))), {})
 
-    def build_request(self, model: str, question: str, pictures: Mapping[str, bytes], schema: Mapping[str, object], /) -> Mapping[str, object]:
+    def request(self, model: str, question: str, pictures: Mapping[str, bytes], schema: Mapping[str, object], /) -> Mapping[str, object]:
         """Builds a provider-specific structured-output request carrying full-resolution WebP pictures."""
 
         def content(kind: str, image: Callable[[bytes], Mapping[str, object]], /) -> tuple[Mapping[str, object], ...]:
@@ -189,14 +190,21 @@ class Provider(FieldEnum):
 @dataclass(frozen=True, eq=False, kw_only=True)
 class _ApiJudge(Judge):
     provider: Provider
+    scope: AsyncExitStack
     limiter: anyio.CapacityLimiter = field(default_factory=partial(anyio.CapacityLimiter, 4))
+
+    @cached_property
+    def client(self) -> httpx2.AsyncClient:
+        client = httpx2.AsyncClient(timeout=httpx2.Timeout(900.0, connect=30.0))
+        self.scope.push_async_callback(client.aclose)
+        return client
 
     @override
     async def fetch_reply(self, session: Session, /) -> Outcome[Option[_Reply]]:
         (variable, base, path), transient = self.provider.address, frozenset((408, 409, 429))
         headers = {"content-type": "application/json", **self.provider.version, **self.provider.auth_header}
 
-        def matches_failure(statuses: frozenset[int], error: BaseException, /) -> bool:
+        def retryable(statuses: frozenset[int], error: BaseException, /) -> bool:
             match error:
                 case httpx2.HTTPStatusError(response=response):
                     return response.status_code in statuses or response.is_server_error
@@ -204,21 +212,21 @@ class _ApiJudge(Judge):
                     return isinstance(error, httpx2.TransportError) and not isinstance(error, httpx2.ReadTimeout)
 
         async def post(body: bytes, /) -> bytes:
-            async with httpx2.AsyncClient(timeout=httpx2.Timeout(900.0, connect=30.0)) as client:
-                answer = await client.post(f"{(os.environ.get(variable) or base).rstrip('/')}{path}", content=body, headers=headers)
-                return answer.raise_for_status().content
+            answer = await self.client.post(f"{(os.environ.get(variable) or base).rstrip('/')}{path}", content=body, headers=headers)
+            return answer.raise_for_status().content
 
         async with self.limiter:
             if self.closed:
                 return Error(self.closed[0])
             shown = {name: await anyio.Path(file).read_bytes() for name, file in session.files(self.study).items()}
-            retries = AsyncRetrying(stop=stop_after_attempt(5), wait=wait_exponential_jitter(multiplier=4.0, max=90.0), retry=retry_if_exception(partial(matches_failure, transient)), reraise=True)
+            retries = AsyncRetrying(stop=stop_after_attempt(5), wait=wait_exponential_jitter(multiplier=4.0, max=90.0), retry=retry_if_exception(partial(retryable, transient)), reraise=True)
             try:
-                raw = await retries(post, msgspec.json.encode(self.provider.build_request(self.model, session.question, shown, answer_schema(session.form))))
+                raw = await retries(post, msgspec.json.encode(self.provider.request(self.model, session.question, shown, answer_schema(session.form))))
             except httpx2.HTTPError as error:
                 detail = f"{error.response.status_code} {error.response.text[-600:]}" if isinstance(error, httpx2.HTTPStatusError) else repr(error)
                 refused = Fault.of(Reason.FAILED, self.provider, detail)
-                self.closed.extend((refused,) if matches_failure(transient | {401, 402, 403, 404}, error) else ())
+                if retryable(transient | {401, 402, 403, 404}, error):
+                    self.closed.append(refused)
                 return Error(refused)
 
         def parse_body(body: _ResponseBody, /) -> Outcome[Option[_Reply]]:
@@ -396,18 +404,19 @@ class Judgment(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def panel(names: Iterable[str], study: Path, /) -> Outcome[tuple[Judge, ...]]:
+def panel(names: Iterable[str], study: Path, scope: AsyncExitStack, /) -> Outcome[tuple[Judge, ...]]:
     """Resolves `NAME` or `NAME:MODEL` judge specifications, rejecting invalid folder names and model collisions."""
 
-    def build_judge(text: str, /) -> Judge:
+    def judge_for(text: str, /) -> Judge:
         name, _, model = (part.strip() for part in text.partition(":"))
         if name not in Provider:
             return _FolderJudge(name=name, model=model or name, study=study, folder=str(study / "judges" / name))
         provider = Provider(name)
         closed = () if provider.auth_header else (Fault.of(Reason.ABSENT, "environment", member=f"{' or '.join(provider.credentials)} for {provider}"),)
-        return _ApiJudge(name=model or provider.model, model=model or provider.model, study=study, provider=provider, closed=[*closed])
+        selected = model or provider.model
+        return _ApiJudge(name=selected, model=selected, study=study, provider=provider, closed=[*closed], scope=scope)
 
-    typed = {text: build_judge(text) for text in names}
+    typed = {text: judge_for(text) for text in names}
     held = {judge.name: judge for judge in typed.values()}
     shared = dict.fromkeys(judge.name for judge in typed.values() if judge.model != held[judge.name].model)
     return accumulated((
@@ -419,7 +428,8 @@ def panel(names: Iterable[str], study: Path, /) -> Outcome[tuple[Judge, ...]]:
 
 async def consult_judges(comparison: Comparison, judges: tuple[Judge, ...], /) -> Mapping[str, Judgment]:
     """Runs blind, closeup, and post-reveal sessions across `judges` independently, caching pictures and answers."""
-    asked = () if comparison.faults else questions(comparison)
+    if comparison.faults or not judges or not (asked := questions(comparison)):
+        return {}
 
     async def judge_one(judge: Judge, /) -> Judgment:
         async def ask_all(sessions: Iterable[Session], /) -> tuple[_QuestionOutcome, ...]:
@@ -429,24 +439,30 @@ async def consult_judges(comparison: Comparison, judges: tuple[Judge, ...], /) -
         seen = ((held.session, held.answer) for held in whole if isinstance(held.answer, Recognition))
         blind = (*whole, *await ask_all(() if judge.folder or any(held.answer is None for held in whole) else closeup_sessions(comparison, seen)))
         judgment = Judgment.from_outcomes(comparison, judge, blind)
-        every = (*blind, *await ask_all(() if judgment.lacking or comparison.anchor else diagnosis_sessions(comparison, judgment.differences)))
+        diagnoses = () if judgment.lacking or comparison.anchor else await ask_all(diagnosis_sessions(comparison, judgment.differences))
+        every = (*blind, *diagnoses)
         pending = await to_thread.run_sync(judge.write_pending, tuple((held.session, held.refused) for held in every if held.answer is None), limiter=judge.limiter)
-        judgment = Judgment.from_outcomes(comparison, judge, every)
+        if diagnoses:
+            judgment = Judgment.from_outcomes(comparison, judge, every)
         return copy.replace(judgment, refusals=(*judgment.refusals, *(fault.message for fault in pending.swap().default_value(()))))
 
     await to_thread.run_sync(write_session_images, comparison, tuple(chain.from_iterable(judge.unanswered(asked) for judge in judges)))
-    return dict(zip((judge.name for judge in judges), await gathered(*(judge_one(judge) for judge in judges if asked)), strict=False))
+    return dict(zip((judge.name for judge in judges), await gathered(*(judge_one(judge) for judge in judges)), strict=True))
 
 
 async def _ask_question(comparison: Comparison, judge: Judge, session: Session, /) -> _QuestionOutcome:
     record = judge.record(session)
 
-    def format_errors(answer: Answer, /) -> str:
-        return "; ".join(active_messages(session.validation_errors(answer)))
-
     def decode_reply(reply: _Reply, /) -> Outcome[_QuestionOutcome]:
-        fitting = catch(msgspec.json.Decoder(session.form).decode, exception=msgspec.DecodeError)(reply.answer).filter_with(lambda answer: not format_errors(answer), format_errors)
-        return fitting.map(lambda answer: _QuestionOutcome(session=session, answer=answer, model=reply.model, usage=reply.usage)).map_error(partial(Fault.of, Reason.INVALID, reply.source))
+        decoded = catch(msgspec.json.Decoder(session.form).decode, exception=msgspec.DecodeError)(reply.answer)
+
+        def accept(answer: Answer, /) -> Outcome[_QuestionOutcome]:
+            errors = active_messages(session.contradictions(answer))
+            if errors:
+                return Error(Fault.of(Reason.INVALID, reply.source, "; ".join(errors)))
+            return Ok(_QuestionOutcome(session=session, answer=answer, model=reply.model, usage=reply.usage))
+
+        return decoded.map_error(partial(Fault.of, Reason.INVALID, reply.source)).bind(accept)
 
     def persist_reply(reply: _Reply, /) -> Outcome[_QuestionOutcome]:
         pictures = {name: (frame.file, frame.source_bounds) for name, frame in session.pictures.items()}

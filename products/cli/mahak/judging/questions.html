@@ -5,29 +5,29 @@
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <title>Questions about pictures</title>
         <style>
-            :root { color-scheme: light; font: 16px/1.4 system-ui, sans-serif; background: #777; color: #111; }
-            body { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 27rem; height: 100vh; margin: 0; }
-            header { grid-column: 1 / -1; position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; padding: 0.5rem 1rem; background: #ddd; }
-            header output { margin-right: auto; }
-            main { display: grid; grid-template-columns: repeat(var(--sides), minmax(0, 1fr)); gap: 0.5rem; grid-auto-rows: max-content; align-content: start; padding: 1rem; overflow: auto; }
-            main p { grid-column: 1 / -1; margin: 0.5rem 0 0; color: #fff; }
-            figure { margin: 0; overflow: auto; max-height: 85vh; }
-            figure div { position: relative; }
-            figure.marking div { cursor: crosshair; }
-            figure.drawing div { touch-action: none; }
-            img { display: block; width: 100%; user-select: none; }
-            i { position: absolute; box-sizing: border-box; aspect-ratio: 1; translate: -50% -50%; border: 2px solid #fff; border-radius: 50%; outline: 1px solid #000; pointer-events: none; }
-            form { overflow: auto; padding: 0 1rem 2rem; background: #eee; }
-            fieldset { margin: 1rem 0; border: 0; border-top: 1px solid #999; padding: 0; }
-            legend { padding-right: 0.5rem; font-weight: 600; }
-            label { display: block; margin: 0.35rem 0; }
-            input:not([type='radio'], [type='file']), textarea, select { display: block; box-sizing: border-box; width: 100%; font: inherit; }
-            button { font: inherit; }
-            section { margin: 0.5rem 0; padding: 0.5rem; background: #ddd; }
-            [role='alert'] { padding: 0.5rem; background: #fff; }
-            table { border-collapse: collapse; font-size: 0.85em; }
-            td { padding: 0.15rem 0.4rem; border: 1px solid #999; vertical-align: top; }
-            @media (width < 60rem) { body { display: block; height: auto; } main, form { padding-inline: 0.5rem; overflow: visible; } }
+        :root { color-scheme: light; font: 16px/1.4 system-ui, sans-serif; background: #777; color: #111; }
+        body { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 27rem; height: 100vh; margin: 0; }
+        header { grid-column: 1 / -1; position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; padding: 0.5rem 1rem; background: #ddd; }
+        header output { margin-right: auto; }
+        main { display: grid; grid-template-columns: repeat(var(--sides), minmax(0, 1fr)); gap: 0.5rem; grid-auto-rows: max-content; align-content: start; padding: 1rem; overflow: auto; }
+        main p { grid-column: 1 / -1; margin: 0.5rem 0 0; color: #fff; }
+        figure { margin: 0; overflow: auto; max-height: 85vh; }
+        figure div { position: relative; }
+        figure.marking div { cursor: crosshair; }
+        figure.drawing div { touch-action: none; }
+        img { display: block; width: 100%; user-select: none; }
+        i { position: absolute; box-sizing: border-box; aspect-ratio: 1; translate: -50% -50%; border: 2px solid #fff; border-radius: 50%; outline: 1px solid #000; pointer-events: none; }
+        form { overflow: auto; padding: 0 1rem 2rem; background: #eee; }
+        fieldset { margin: 1rem 0; border: 0; border-top: 1px solid #999; padding: 0; }
+        legend { padding-right: 0.5rem; font-weight: 600; }
+        label { display: block; margin: 0.35rem 0; }
+        input:not([type='radio'], [type='file']), textarea, select { display: block; box-sizing: border-box; width: 100%; font: inherit; }
+        button { font: inherit; }
+        section { margin: 0.5rem 0; padding: 0.5rem; background: #ddd; }
+        [role='alert'] { padding: 0.5rem; background: #fff; }
+        table { border-collapse: collapse; font-size: 0.85em; }
+        td { padding: 0.15rem 0.4rem; border: 1px solid #999; vertical-align: top; }
+        @media (width < 60rem) { body { display: block; height: auto; } main, form { padding-inline: 0.5rem; overflow: visible; } }
         </style>
     </head>
     <body>
@@ -42,10 +42,10 @@
         <main id="pictures"></main>
         <form id="answer" onsubmit="return false"></form>
         <script type="application/json" id="study">
-            {{study}}
+        {{study}}
         </script>
         <script type="module">
-            const byId = (id) => document.getElementById(id);
+        const byId = (id) => document.getElementById(id);
             const study = JSON.parse(byId("study").textContent);
             const rooms = Object.keys(study.questions);
             const storageKey = (room) => `${study.study} ${room}`;
@@ -73,6 +73,7 @@
             const updateForm = () => {
                 saveDraft();
                 renderForm();
+                renderMarks();
             };
 
             const textField = (label, held, key, props = {}) =>
@@ -110,7 +111,7 @@
                     ),
                 );
             const markButton = (label, side, onPlace) =>
-                el("button", { type: "button", onclick: () => ((view.marking = { side, put: onPlace }), renderPictures()) }, label);
+                el("button", { type: "button", onclick: () => ((view.marking = { side, put: onPlace }), renderMarks()) }, label);
             const severities = Object.entries(study.severities).map(([severity, found]) => [`${severity}: ${found}`, severity]);
             const attributes = Object.entries(study.attributes).map(([key, [label]]) => [label, key]);
 
@@ -299,20 +300,35 @@
                 Object.assign(node.style, { left: `${((x + 0.5) / columns) * 100}%`, top: `${((y + 0.5) / rows) * 100}%`, width: `${(across / columns) * 100}%` });
                 return node;
             };
+            const marking = () => view.marking ?? formFor(view.room).marking?.(draft());
+            const renderMarks = () => {
+                const marks = Object.groupBy(formFor(view.room).marks?.(draft()) ?? [], (mark) => mark.picture);
+                const active = marking();
+                for (const image of byId("pictures").querySelectorAll("img")) {
+                    const name = image.alt;
+                    const stage = image.parentElement;
+                    const pane = stage.parentElement;
+                    const size = study.questions[view.room].pictures[name];
+                    pane.classList.toggle("marking", active?.side === sideOf(name));
+                    pane.classList.toggle("drawing", view.marking?.side === sideOf(name));
+                    stage.querySelectorAll("i").forEach((ring) => ring.remove());
+                    stage.append(...(marks[name] ?? []).map((mark) => defectRing(mark, size)));
+                }
+            };
             const renderPictures = () => {
                 const question = study.questions[view.room];
+                if (!question) return;
                 const names = Object.keys(question.pictures);
                 const sides = new Set(names.map(sideOf)).size;
-                const marks = formFor(view.room).marks?.(draft()) ?? [];
-                const marking = view.marking ?? formFor(view.room).marking?.(draft());
                 const panes = names.map((name) => {
                     const size = question.pictures[name];
                     const image = el("img", { src: `${view.room}/${name}`, alt: name, draggable: false });
-                    const stage = el("div", {}, image, marks.filter((held) => held.picture === name).map((held) => defectRing(held, size)));
+                    const stage = el("div", {}, image);
                     stage.style.width = view.full ? `${size[0] / devicePixelRatio}px` : "100%";
-                    const pane = el("figure", { className: marking?.side === sideOf(name) ? `marking ${view.marking ? "drawing" : ""}` : "" }, stage);
+                    const pane = el("figure", {}, stage);
                     stage.onpointerdown = (event) => {
-                        if (marking?.side !== sideOf(name)) return;
+                        const active = marking();
+                        if (!event.isPrimary || active?.side !== sideOf(name)) return;
                         stage.setPointerCapture(event.pointerId);
                         const center = pixelFromEvent(event, image, size);
                         const diameter = (moved) => {
@@ -320,13 +336,17 @@
                             return Math.min(Math.max(Math.round(2 * Math.hypot(edge.x - center.x, edge.y - center.y)), 24), Math.max(...size));
                         };
                         const drawing = stage.appendChild(defectRing({ ...center, across: 24 }, size));
-                        stage.onpointercancel = () => drawing.remove();
+                        stage.onlostpointercapture = () => {
+                            stage.onpointermove = null;
+                            stage.onpointerup = null;
+                            drawing.remove();
+                        };
                         stage.onpointermove = (moved) => (drawing.style.width = `${(diameter(moved) / size[0]) * 100}%`);
                         stage.onpointerup = (moved) => {
-                            marking.put({ picture: name, ...center, across: diameter(moved) });
+                            if (event.pointerId !== moved.pointerId) return;
+                            active.put({ picture: name, ...center, across: diameter(moved) });
                             view.marking = null;
                             updateForm();
-                            renderPictures();
                         };
                     };
                     return pane;
@@ -338,6 +358,7 @@
                 });
                 byId("pictures").style.setProperty("--sides", sides);
                 byId("pictures").replaceChildren(...numbered);
+                renderMarks();
             };
             const renderForm = () => {
                 const question = study.questions[view.room];

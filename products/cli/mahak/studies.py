@@ -1,6 +1,7 @@
 """CLI `compare` command: study persistence, resumption, parallel rendering/judging, and grade recording."""
 
 from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, Mapping
+from contextlib import AsyncExitStack
 import copy
 from dataclasses import dataclass, fields, replace
 from datetime import datetime, UTC
@@ -17,7 +18,7 @@ from cyclopts import Parameter
 from cyclopts.types import PositiveFloat
 from expression import Error, Ok
 import msgspec
-import structlog
+from structlog.stdlib import get_logger
 
 from rasm.cli.folders import Folders
 from rasm.cli.tasks import finished, gathered
@@ -284,8 +285,10 @@ async def compare(
     async def open_renderer() -> Outcome[Renderer]:
         return await (machines or Machines()).open_renderer(folders.cache)
 
+    clients = AsyncExitStack()
+
     def seat_run(history: tuple[Grade, ...], opened: _Study, /) -> Outcome[_StudyRun]:
-        judges = panel(opened.settings.judge, home).map_error(partial(_append_advice, "`--judge` names others in their place"))
+        judges = panel(opened.settings.judge, home, clients).map_error(partial(_append_advice, "`--judge` names others in their place"))
         saved = judges.bind(lambda held: Ok(held) if plan else _Study.record_file(home).write(opened).map(lambda _: held))
         files = sorted(home.glob("comparisons/*/comparison.json"), key=lambda file: file.stat().st_mtime, reverse=True)
         accounts = tuple(copy.replace(own, home=str(home)) for file in files for own in Comparison.account(file.parent).read().to_option().to_list())
@@ -322,10 +325,15 @@ async def compare(
         return step.plan.subject, (await _isolate_comparison(step.plan.subject, partial(run.execute_step, step))).map_error(halted)
 
     ended: list[tuple[str, Outcome[Grade]]] = []
-    async with finished(partial(run_step, step) for step in steps) as results:
+    scope = AsyncExitStack()
+    try:
+        await scope.enter_async_context(clients)
+        results = await scope.enter_async_context(finished(partial(run_step, step) for step in steps))
         async for name, outcome in results:
             ended.append((name, outcome))
-            yield outcome  # ruff: ignore[yield-in-context-manager-in-async-generator]
+            yield outcome
+    finally:
+        await scope.aclose()
     left = [name for name, outcome in ended if isinstance(outcome, Error) or any(judgment.lacking for judgment in outcome.ok.judges.values())]
     if not refused and all(isinstance(outcome, Ok) for _, outcome in ended):
         for cleared in await gathered(*(to_thread.run_sync(judge.prune_pending) for judge in run.judges)):
@@ -338,8 +346,9 @@ async def compare(
 async def _isolate_comparison[T](name: str, step: Callable[[], Awaitable[Outcome[T]]], /) -> Outcome[T]:
     try:
         outcome = await step()
-    except Exception as error:  # ruff: ignore[catch-exception-or-base-exception]
-        structlog.get_logger(__name__).error("Comparison stopped", subject=name, exc_info=error)
+    except Exception as error:
+        log = get_logger(__name__)
+        log.exception("Comparison stopped", subject=name)
         outcome = Error(Fault.of(Reason.FAILED, name, repr(error)))
     return outcome.map_error(partial(scope_faults, name))
 
