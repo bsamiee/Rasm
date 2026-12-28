@@ -496,11 +496,11 @@ template <typename Read>
 // --- [JPEG]
 
 [[kernel, required_threads_per_threadgroup(jpeg_limit_tile_width, jpeg_limit_tile_height, 1)]] void imaging_jpeg_generation(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> input [[texture(1)]], constant imaging_jpeg_save& save [[buffer(0)]]) {
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> input [[texture(1)]], constant imaging_jpeg_copy& copy [[buffer(0)]]) {
     threadgroup float4 texels[jpeg::tile_texels];
     threadgroup float samples[jpeg::tile_samples];
-    const jpeg::Coding coding(save.coding);
-    const int2 position = int2(grid_position()) - int2(int(imaging_jpeg_lead(save.left, jpeg_limit_tile_width)), int(imaging_jpeg_lead(save.top, jpeg_limit_tile_height)));
+    const jpeg::Coding coding(copy.coding);
+    const int2 position = int2(grid_position()) - int2(int(imaging_jpeg_lead(copy.left, jpeg_limit_tile_width)), int(imaging_jpeg_lead(copy.top, jpeg_limit_tile_height)));
     const float4 shade = unpremultiply(clamped(input, position));
     const float4 codes = jpeg::recoded(coding, shade.a > 0.0F ? coding.encoded(shade.rgb) : float4(NAN), texels, samples);
     const float3 color = coding.decoded(metal::clamp(codes, 0.0F, jpeg::white));

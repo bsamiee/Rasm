@@ -49,11 +49,13 @@ typedef struct SUBJECT(quality) Jpeg_parameters {
                 "red without its own takes that of blue")[jpeg_limit_steps];
 } Jpeg_parameters;
 
-typedef struct imaging_jpeg_save {
+typedef struct imaging_jpeg_copy {
     Jpeg_parameters coding;
     uint32_t left MEANING("Pixels cut from the left of the picture before it was saved, which moves the grid of its blocks. The picture keeps its size");
     uint32_t top MEANING("Pixels cut from its top");
-} imaging_jpeg_save;
+    uint32_t width MEANING("Pixels it was saved at, 0 for those of the copy before");
+    uint32_t height;
+} imaging_jpeg_copy;
 
 // --- [ENCODING]
 
@@ -164,7 +166,7 @@ typedef struct imaging_codec_block {
 } imaging_codec_block;
 
 static_assert(sizeof(Jpeg_parameters) == 200U && alignof(Jpeg_parameters) == 4U);
-static_assert(sizeof(imaging_jpeg_save) == 208U && __builtin_offsetof(imaging_jpeg_save, left) == 200U);
+static_assert(sizeof(imaging_jpeg_copy) == 216U && __builtin_offsetof(imaging_jpeg_copy, left) == 200U);
 static_assert(sizeof(imaging_codec_motion) == 44U && sizeof(imaging_codec_partition) == 20U && sizeof(imaging_codec_measurement) == 4U);
 static_assert(sizeof(imaging_codec_damage) == 84U && alignof(imaging_codec_damage) == 4U && __builtin_offsetof(imaging_codec_damage, seed) == 72U);
 static_assert(sizeof(imaging_codec_stream) == 416U && alignof(imaging_codec_stream) == 4U && __builtin_offsetof(imaging_codec_stream, correction) == 192U);
@@ -180,12 +182,6 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_jpeg_role : uin
     imaging_jpeg_role_picture MEANING("Picture before it is saved, in display code values, premultiplied"),
     imaging_jpeg_role_saved MEANING("Picture as the last file gives it back")
 } imaging_jpeg_role;
-
-typedef struct imaging_jpeg_copy {
-    imaging_jpeg_save save;
-    uint32_t width MEANING("Pixels it was saved at, 0 for those of the copy before");
-    uint32_t height;
-} imaging_jpeg_copy;
 
 typedef struct imaging_jpeg_history {
     const imaging_jpeg_copy* _Nullable copies MEANING("Saves in the order they were made, each of the one before");
