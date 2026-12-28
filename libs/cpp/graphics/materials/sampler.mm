@@ -182,7 +182,7 @@ public:
     Sampler(const Sampled_surface& surface, double bytes, scheduling_pace paced)
         : domain_{.bounds = surface.domain, .owner = surface.owner},
           environment_{surface.environment},
-          recorder_{.domain = domain_, .queue = surface.program->library->queue, .storing = {.memory = surface.program->library->queue->memory()}},
+          recorder_{domain_, surface.program->library->queue},
           relief_{recorder_, surface.domain},
           queue_{recorder_, paced, {.settle = [this] { stages_.settle(); }, .stop = [this] { stop(); }, .forget = [this] { forget(); }}},
           pace_{paced},
@@ -274,7 +274,7 @@ private:
     Domain domain_;
     Environment environment_;
     Recorder recorder_;
-    Surveys surveys_{.recorder = recorder_, .environment = environment_};
+    Surveys surveys_{recorder_, environment_};
     Stages stages_{recorder_, environment_, surveys_};
     Seams seams_{stages_};
     Delivery delivery_{seams_};
@@ -324,7 +324,7 @@ auto Sampler::edit(std::shared_ptr<const Program> stated, Host_object owner, std
     const auto before = risen();
     release();
     stop();
-    recorder_.queue = stated->library->queue;
+    recorder_.follow(stated->library->queue);
     std::ranges::for_each(around, [this](Environment& next) {
         environment_ = std::move(next);
         supplied_ = environment_.maps();
