@@ -91,9 +91,7 @@ private:
         return metal::copysign(metal::fast::powr(cone_offset * limited / (1.0F - limited), 1.0F / cone_exponent), value);
     }
 
-    auto to_rgb(const metal_packed_float3x3 from_cone, const float3 aab) const -> float3 {
-        return transform(from_cone) * cone_light(transform(cone_from_aab) * aab);
-    }
+    auto to_rgb(const metal_packed_float3x3 from_cone, const float3 aab) const -> float3 { return transform(from_cone) * cone_light(transform(cone_from_aab) * aab); }
 
     auto to_jmh(const metal_packed_float3x3 to_cone, const float3 rgb) const -> float3 {
         const float3 aab = transform(aab_from_cone) * cone_response(transform(to_cone) * rgb);
@@ -102,9 +100,7 @@ private:
         return metal::select(jmh, float3(0.0F), bool3(aab.x <= 0.0F));
     }
 
-    auto to_aab(const float2 jm, const float2 direction) const -> float3 {
-        return float3(metal::fast::powr(jm.x / reference_luminance, 1.0F / gamma), jm.y * direction);
-    }
+    auto to_aab(const float2 jm, const float2 direction) const -> float3 { return float3(metal::fast::powr(jm.x / reference_luminance, 1.0F / gamma), jm.y * direction); }
 
     template <bool Inverse>
     auto tonescaled(const float lightness) const -> float {
@@ -139,8 +135,8 @@ private:
 
     static auto chroma_norm(const float2 direction, const float scale) -> float {
         const auto [c, s] = direction;
-        const float norm =
-            11.34072F * c + 16.46899F * (2.0F * c * c - 1.0F) + 7.88380F * (4.0F * c * c * c - 3.0F * c) + 14.66441F * s - 6.37224F * 2.0F * c * s + 9.19364F * (3.0F * s - 4.0F * s * s * s) + 77.12896F;
+        const float norm = 11.34072F * c + 16.46899F * (2.0F * c * c - 1.0F) + 7.88380F * (4.0F * c * c * c - 3.0F * c) + 14.66441F * s - 6.37224F * 2.0F * c * s
+                           + 9.19364F * (3.0F * s - 4.0F * s * s * s) + 77.12896F;
         return norm * scale;
     }
 
@@ -234,9 +230,7 @@ private:
         const float3 projection = projection_of(jm, approximated, hull.xy);
         const float boundary = hull_boundary(hull.xyz, projection);
         const auto mapped = [&] {
-            const float m = jm.y <= compression_threshold * boundary
-                                ? jm.y
-                                : remapped<Inverse>(jm.y, boundary, hull_crossed(projection.xy, 1.0F / gamma, float3(limit_j, hull.w, limit_j)));
+            const float m = jm.y <= compression_threshold * boundary ? jm.y : remapped<Inverse>(jm.y, boundary, hull_crossed(projection.xy, 1.0F / gamma, float3(limit_j, hull.w, limit_j)));
             return float2(metal::fma(m, projection.y, projection.x), m);
         };
         return boundary > 0.0F ? mapped() : float2(jm.x, 0.0F);

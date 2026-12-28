@@ -73,7 +73,9 @@ auto rendered(double peak, const metal_working_gamut& limit) -> Aces_rendering {
     const double white = compressed(adaptation);
     const double gamma = surround * (1.48 + std::sqrt(background / reference));
     const auto unit = static_cast<float>(1.0 / (3.05 * white));
-    const metal_packed_float3x3 opponents{.c0 = {2.0F * unit, chroma, chroma / 9.0F}, .c1 = {unit, -12.0F / 11.0F * chroma, chroma / 9.0F}, .c2 = {unit / 20.0F, chroma / 11.0F, -2.0F / 9.0F * chroma}};
+    const metal_packed_float3x3 opponents{
+        .c0 = {2.0F * unit, chroma, chroma / 9.0F}, .c1 = {unit, -12.0F / 11.0F * chroma, chroma / 9.0F}, .c2 = {unit / 20.0F, chroma / 11.0F, -2.0F / 9.0F * chroma}
+    };
     constexpr float per_opponent = 1.0F / (1403.0F * chroma);
     const auto lightness = [&](double luminance) { return reference * std::pow(compressed(luminance * adaptation / reference) / white, gamma); };
 
@@ -123,7 +125,8 @@ auto rendered(double peak, const metal_working_gamut& limit) -> Aces_rendering {
 
     Aces_rendering rendering{
         .aab_from_cone = opponents,
-        .cone_from_aab = {.c0 = scaled({460.0F, 460.0F, 460.0F}, 1.0F / (1403.0F * unit)), .c1 = scaled({451.0F, -891.0F, -220.0F}, per_opponent), .c2 = scaled({288.0F, -261.0F, -6300.0F}, per_opponent)},
+        .cone_from_aab =
+            {.c0 = scaled({460.0F, 460.0F, 460.0F}, 1.0F / (1403.0F * unit)), .c1 = scaled({451.0F, -891.0F, -220.0F}, per_opponent), .c2 = scaled({288.0F, -261.0F, -6300.0F}, per_opponent)},
         .reach_to_cone = reach_cones.to_xyz,
         .reach_from_cone = reach_cones.from_xyz,
         .limit_to_cone = limit_cones.to_xyz,

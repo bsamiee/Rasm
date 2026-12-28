@@ -200,7 +200,8 @@ struct Void_candidates {
             const float4 along = fold(
                 Steps<palette_limit_weights>(metal::min(ahead, place)), float4(0.0F), [&](const uint tap, const float4 sum) { return sum + spread.weights[own + tap] * passed[place - 1U - tap]; });
             const float4 arrived = opens ? metal::saturate(1.0F - 0.5F * rarity) * (passed[place] - handed) : passed[place];
-            const float4 settled = (metal::is_null_texture(standing) ? float4(0.0F) : restored(standing.sample(edge_linear, shading::sample_position(uint2(at)) / float(diffusion_front_rows)))) / coverage;
+            const float4 settled =
+                (metal::is_null_texture(standing) ? float4(0.0F) : restored(standing.sample(edge_linear, shading::sample_position(uint2(at)) / float(diffusion_front_rows)))) / coverage;
             const float4 wanted = metal::clamp(tone + settled + (along + arrived) / coverage, 2.0F * darkest - brightest, 2.0F * brightest - darkest);
             const int2 behind = at - int2(0, row.way == 0 ? 1 : row.way);
             const float4 above = opens || metal::is_null_texture(laid) || !inside(behind) ? tone : laid.read(uint2(behind));
