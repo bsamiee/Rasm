@@ -24,6 +24,7 @@
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/vectors.h"
+#include "graphics/shading/vectors.hpp"
 #include "paints.h"
 #include "paths.h"
 #include "paths.hpp"
@@ -147,7 +148,7 @@ auto repeated(vector_batch batch, const Projective& view, const Box& pixels) -> 
         const auto column = wide(batch.column);
         const auto row = wide(batch.row);
         const bool rowed = std::abs(column.x * row.y - column.y * row.x) > 0;
-        const Projective lattice{.across = simd_make_double3(column, 0), .down = simd_make_double3(rowed ? row : simd_double2{-column.y, column.x}, 0)};
+        const Projective lattice{.across = graphics::shading::Vector3::of(column, 0), .down = graphics::shading::Vector3::of(rowed ? row : simd_double2{-column.y, column.x}, 0)};
         const auto cells = lattice.before({.low = seen.low - one.high, .high = seen.high - one.low});
         const auto shift = static_cast<double>(batch.row_shift);
         const auto left = std::floor(cells.low.x - std::max(shift, 0.0));
@@ -177,7 +178,7 @@ auto place_in(const vector_batch& batch, std::uint32_t copy, std::span<const vec
     const auto down = static_cast<double>(batch.cell[1]) + row;
     const auto shifted = across + std::abs(std::fmod(down, 2.0)) * static_cast<double>(batch.row_shift);
     auto own = batch.placement_count > 0U ? Projective::of(placements[batch.first_placement + copy % each].transform) : Projective{};
-    own.origin += simd_make_double3(shifted * wide(batch.column) + down * wide(batch.row), 0);
+    own.origin = own.origin + graphics::shading::Vector3::of(shifted * wide(batch.column) + down * wide(batch.row), 0);
     return Projective::of(batch.transform) * own;
 }
 

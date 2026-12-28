@@ -147,7 +147,7 @@ auto tiled(const vector_paths& paths, const vector_distance_atlas& atlas, float 
             }));
         });
     });
-    std::ranges::fill(frame, packed_float4(simd_float(simd_make_double4(-origin / scale, tile / scale))));
+    std::ranges::fill(frame, packed_float4(simd_make_float4(simd_float(-origin / scale), simd_float(tile / scale))));
     return scheduling::within("paths.points", made.leaves.size(), 0, std::uint32_t{field_tree_leaf_limit}).transform([&] { return std::move(made); });
 }
 
