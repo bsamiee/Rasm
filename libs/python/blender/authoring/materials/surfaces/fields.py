@@ -322,13 +322,18 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
         """
         stack = ((1.0, self), *((unit_factor(weight), layer) for weight, layer in layers))
         first = max(index for index, (weight, _) in enumerate(stack) if weight == 1.0)
-        factors, fields = zip(*((weight, layer) for weight, layer in stack[first:] if weight != 0.0), strict=True)
+        shown = tuple(layer for layer in stack[first:] if layer[0] != 0.0)
+        factors, fields = zip(*shown, strict=True)
+
+        def offset(axis: Callable[[SurfaceFields], Input[float]]) -> Input[float]:
+            return reduce(lambda lower, layer: _mixed(layer[0], lower, axis(layer[1])), shown[1:], axis(shown[0][1]))
+
         units = arithmetic("DIVIDE", 1.0, arithmetic("MAXIMUM", meters_per_unit, 0.0))
-        mesh = value_or(mesh_height, _layered(_mixed, factors, tuple(value_or(field.mesh_height, field.outermost) for field in fields)))
+        mesh = offset(lambda field: value_or(field.mesh_height, field.outermost)) if mesh_height is None else mesh_height
         shaders, eevee, plain, signals = zip(*(_shaded(field, kind, units, mesh, filter_width) for field in fields), strict=True)
         move = None if mesh == 0.0 else displacement(mesh, scale=units, space="WORLD")
         if any(field.shift_u is not None or field.shift_v is not None for field in fields):
-            u, v = (_layered(_mixed, factors, tuple(value_or(term, 0.0) for term in axis)) for axis in zip(*((field.shift_u, field.shift_v) for field in fields), strict=True))
+            u, v = offset(lambda field: value_or(field.shift_u, 0.0)), offset(lambda field: value_or(field.shift_v, 0.0))
             move = Expr.of(bpy.types.ShaderNodeVectorDisplacement, combine_xyz(u, mesh, v), 0.0, units, socket_type=bpy.types.NodeSocketVector, space="TANGENT")
         placed = {"surface": _layered(mix_shader, factors, shaders), "displacement": move, "mesh_height": mesh}
         if shaders != eevee:

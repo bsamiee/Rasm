@@ -563,14 +563,6 @@ def read_plane(path: Path, /, *, color: bool, page: int = 0, layer: str = "") ->
     """Reads one page or named layer as linear Rec.709 color or as stored values."""
     config = color_config()
 
-    def rendered() -> Plane:
-        with pypdfium2.PdfDocument(path) as document:
-            bitmap = document[page].render(rev_byteorder=True)
-            return numpy.asarray(bitmap.to_numpy(), dtype=numpy.float32) / numpy.float32(255)
-
-    def linear(plane: Plane) -> Outcome[Plane]:
-        return space_processor(config, "srgb_tx", "lin_rec709").map(lambda cpu: applied(cpu, plane, straight=True)) if color else Ok(plane)
-
     def part(file: Multilayer) -> Outcome[int]:
         return present(path, layer, next((held.part for held in file.layers if held.title == layer), None))
 
@@ -581,7 +573,13 @@ def read_plane(path: Path, /, *, color: bool, page: int = 0, layer: str = "") ->
         )
 
     if path.suffix.lower() in {".pdf", ".ai"}:
-        return catch(rendered, exception=(OSError, IndexError, pypdfium2.PdfiumError))().map_error(partial(Fault.of, Reason.UNREADABLE, path)).bind(linear)
+        try:
+            with pypdfium2.PdfDocument(path) as document:
+                bitmap = document[page].render(rev_byteorder=True)
+                plane = numpy.divide(bitmap.to_numpy(), 255, dtype=numpy.float32)
+        except (OSError, IndexError, pypdfium2.PdfiumError) as error:
+            return Error(Fault.of(Reason.UNREADABLE, path, error))
+        return space_processor(config, "srgb_tx", "lin_rec709").map(lambda cpu: applied(cpu, plane, straight=True)) if color else Ok(plane)
     return Multilayer.read(path).bind(part).bind(read) if layer else read(page)
 
 
