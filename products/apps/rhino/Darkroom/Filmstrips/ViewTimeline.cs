@@ -7,7 +7,6 @@ using NodaTime;
 using NodaTime.Text;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Skia;
@@ -114,8 +113,9 @@ internal static class ViewTimeline {
     }
 
     private static View.Adaptive FrameTrack(AnimationSeries series, Bound<int> moment, Key frames, CultureInfo culture) {
-        AxisRange domain = AxisRange.Validated(-0.5f, series.Count - 0.5f).ThrowIfFail();
-        int index = int.Clamp(moment.Value.IfNone(0), 0, series.Count - 1);
+        SequenceDomain.Sampled domain = SequenceDomain.Sampled.Validated(series.Count, centered: true).ThrowIfFail();
+        SequenceCoordinates<int> taken = domain.Indices<int>();
+        int index = taken.ValueAt(moment.Value.IfNone(0));
         Option<string> time = series.Sun.Bind(window => window.Frames.At(index))
             .Map(at => LocalTimePattern.Create("HH:mm", culture).Format(at.TimeOfDay));
         return new View.Adaptive(context => {
@@ -123,12 +123,12 @@ internal static class ViewTimeline {
             int points = int.Clamp(int.CreateSaturating(width / 3f), 1, series.Count);
             Seq<int> samples = toSeq(Range(0, points)).Map(slot => int.CreateChecked((long)slot * series.Count / points))
                 .Add(series.Count - 1).Add(index).Distinct().Strict();
-            return Track(frames, new Axis.Continuous(domain, new Notation.Number(0)),
+            return Track(frames, domain.ToAxis().ThrowIfFail(),
                 samples.Map(value => ((Key)new Key.Ordinal((uint)value),
-                    (Cue)new Cue.Point(value) { Role = value <= index ? StyleRole.Accent : StyleRole.Well },
+                    (Cue)taken.PointAt(value, value <= index ? StyleRole.Accent : StyleRole.Well),
                     (View)new View.Layers { BoxSizing = new BoxSizing(PanelInterface.Fixed(float.Max(1f, width / points - 2f)), PanelInterface.Fixed(2f)) }))) with {
-                Playhead = Some(moment.Focused(static value => Some((float)value), (_, moved) =>
-                    int.Clamp(int.CreateSaturating(float.Round(moved, MidpointRounding.AwayFromZero)), 0, series.Count - 1))),
+                Domain = Some<SequenceDomain>(domain),
+                Playhead = taken.Playhead(moment),
                 Ends = Some((time.IfNone(() => Wording.Write(culture, "Strip.Views")),
                     Wording.Write(culture, "Run.RowFrame", ("current", index + 1), ("total", series.Count)))),
             };

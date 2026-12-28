@@ -21,7 +21,6 @@ using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.RhinoCommon.Widgets.Pictures;
 using Rasm.Skia;
 using Rasm.Skia.Controls.Timelines;
-using Rasm.Skia.Figures;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
 
@@ -153,15 +152,12 @@ internal static class VariationTool {
 
     private static Field<Workspace, int> FrameTrack(Key setting, int count, double rate, MotionCurve.Keys keys)
         => Row.Of(static (Workspace state) => state.View.Moment).Drawn(bound => {
-            int last = count - 1;
-            Key key = new Key.Named(nameof(VaryBy.Frames)).Under(setting);
-            PlotPlane.Track plane = new(PhysicalAxis.Horizontal, AxisRange.Validated(0f, last).ThrowIfFail());
-            Seq<(int Frame, int Ordinal)> marks = keys.Points.Map((point, index) =>
-                (int.Clamp(int.CreateSaturating(double.Round(point.Time.TotalSeconds * rate, MidpointRounding.AwayFromZero)), 0, last), index));
-            return new Timeline<(int Frame, int Ordinal)>(key, bound.Name, plane, marks, static mark => new Key.Ordinal((uint)mark.Ordinal),
-                static mark => new Cue.Point(mark.Frame) { Role = StyleRole.Mark }) {
-                Playhead = bound.Focused(static frame => Some((float)frame), (_, moved)
-                    => int.Clamp(int.CreateSaturating(float.Round(moved, MidpointRounding.AwayFromZero)), 0, last)),
+            SequenceDomain.Sampled domain = SequenceDomain.Sampled.Validated(count, rate: rate).ThrowIfFail();
+            SequenceCoordinates<int> frames = domain.Indices<int>();
+            return new Timeline<(int Frame, int Ordinal)>(new Key.Named(nameof(VaryBy.Frames)).Under(setting), bound.Name, domain.Track().ThrowIfFail(),
+                keys.Points.Map((point, index) => ((int)domain.IndexAt(point.Time), index)), static mark => new Key.Ordinal((uint)mark.Ordinal), mark => frames.PointAt(mark.Frame, StyleRole.Mark)) {
+                Domain = Some<SequenceDomain>(domain),
+                Playhead = frames.Playhead(bound),
                 TrackHeight = Some(new StyleLength(23f)),
                 BoxSizing = new BoxSizing(new Sizing.Fixed(new StyleLength(168f)), Sizing.Content),
             };
