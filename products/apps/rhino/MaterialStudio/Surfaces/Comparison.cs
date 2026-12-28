@@ -172,12 +172,12 @@ internal sealed record Comparison(Subject Other) {
                 Some: other => $"{LocalText.Isolated(state.Title)}, against {LocalText.Isolated(other.Title)}",
                 None: static () => "Choose Compare with This on any tile in Find.")) { Role = TypeRole.Note }),
             Flick,
-            Row.Run<StudioState>("Split the View", Halved) with {
+            Row.Run<StudioState>("Split the View", static state => Halved(state)) with {
                 Shown = static state => state.Rival.IsSome && state.Split.IsNone && !state.Realtime,
                 Help = "The material in hand on the left of a line, the other on the right. Raytraced views show the model as the file has it.",
             },
             .. s_lines,
-            Row.Run<StudioState>("Put the Other on Another Wall", Neighbored) with {
+            Row.Run<StudioState>("Put the Other on Another Wall", static state => Neighbored(state)) with {
                 Shown = static state => state.Rival.IsSome && state.Beside.IsNone && !state.Selected.IsEmpty,
                 Help = "The second wall takes the setting out of the first, so both bonds share their courses.",
             },
