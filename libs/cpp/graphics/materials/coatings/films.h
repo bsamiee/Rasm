@@ -489,7 +489,7 @@ template <typename Body>
             return split.network.divides() ? near.parted(with<&Surface_piece::depth>(crack.shape, parting)) : near;
         };
         const Surface_pieces pieces = cracks.filling.healed() ? bare.pieces : opened_up();
-        return painted.with<&Surface_state::surface, &Surface_state::local_visibility, &Surface_state::pieces>(edged, lit, pieces).raised((seam.rise + seam.taken) * present + filling);
+        return painted.with<&Surface_state::surface, &Surface_state::local_visibility, &Surface_state::pieces>(edged, lit, pieces).raised(seam.rise * present + filling);
     };
 
     const Film_section residue = Film_section::remaining(loss.clinging * max(hollow, 0.0F));

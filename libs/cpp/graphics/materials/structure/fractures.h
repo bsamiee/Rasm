@@ -431,13 +431,13 @@ struct Filled {
     float opacity;
     Dual<2> share;
     Dual<2> margin;
-    Dual<2> rise;
+    Dual<2> rise MEANING("Meters it, the lips and a loose piece stand over the face, what was lost left out");
     Dual<2> crest MEANING("Height of the mineral itself, by its bands and core");
     float edged MEANING("Height of the residue itself");
     float3 kept;
     float light;
     float worn MEANING("Share of the area that shows a broken lip");
-    Dual<2> taken MEANING("Meters of that rise the crack and its chips took off the face, above 0");
+    Dual<2> taken MEANING("Meters the crack and its chips took off the face");
 };
 
 template <typename State>
@@ -1212,7 +1212,7 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
     const Dual<2> crest = mix(mix(filling.rise, edged, band), filling.core.stated() ? filling.core_rise : filling.rise, core);
     const Dual<2> face = found.presence.value > 0.0F ? found.presence * shape_coverage(-found.edge) : Dual<2>();
     const Chipped chip = set.chips.lost(-found.edge, face, found.stock, branch(set.network.seed, splinters));
-    const Dual<2> rise = share * crest + margin * edged + lift + (1.0F - share) * (found.settled * scale) - slot.depth - chip.loss;
+    const Dual<2> rise = share * crest + margin * edged + lift + (1.0F - share) * (found.settled * scale);
     return {
         body,
         residual,
@@ -1238,7 +1238,9 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
         const auto body = with<&metal_surface_properties::roughness>(phase_mixed(walls, grown(vein.body), vein.opacity), vein.body.roughness);
         return altered.replaced(body, vein.share, kinds.x).replaced(grown(vein.residue), vein.margin, kinds.y);
     };
-    return (vein.body.stated() ? laid() : altered).with<&Surface_state::local_visibility, &Surface_state::wear>(host.local_visibility * vein.light, metal::max(host.wear, vein.worn)).raised(vein.rise);
+    return (vein.body.stated() ? laid() : altered)
+        .with<&Surface_state::local_visibility, &Surface_state::wear>(host.local_visibility * vein.light, metal::max(host.wear, vein.worn))
+        .raised(vein.rise - vein.taken);
 }
 
 [[gnu::always_inline]] static inline auto parted_by(const material_fractures& set, const Surface_pieces pieces, const Fractured& found) -> Surface_pieces {
@@ -1273,10 +1275,8 @@ template <typename Older>
 }
 
 [[gnu::always_inline]] inline auto material_fractures::finished(const Surface_state held, const Surface_state found, const Fractured& crack, const Dual<2> scale) const -> Surface_state {
-    const Filled laid = filled(*this, crack, scale);
-    return mineralized(held, laid, uint2(1U, 2U))
-        .with<&Surface_state::site, &Surface_state::stock, &Surface_state::pieces>(found.site, found.stock, parted_by(*this, held.pieces, crack))
-        .raised(laid.taken);
+    return mineralized(held, with<&Filled::taken>(filled(*this, crack, scale), Dual<2>()), uint2(1U, 2U))
+        .with<&Surface_state::site, &Surface_state::stock, &Surface_state::pieces>(found.site, found.stock, parted_by(*this, held.pieces, crack));
 }
 
 [[gnu::always_inline]] inline auto material_fractures::operator()(const Surface_state held, const Surface_state found) const -> Surface_state {
