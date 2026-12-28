@@ -115,7 +115,7 @@ function told_apart(line, called, at, repeats) {
 
 function release(at, opened, kind) {
     for (at = 1; at <= size; ++at) {
-        print pieces[at]
+        printf "%s%s", pieces[at], at < size ? "\n" : line_end
     }
     opened = gsub(/\{/, "&", unit) - gsub(/\}/, "&", unit)
     gsub(/alignas\([^()]*\)|__attribute__\(\([^{]*\)\)/, "", unit)
@@ -127,6 +127,22 @@ function release(at, opened, kind) {
     nested += opened
     size = 0
     unit = ""
+}
+
+function scan_each(line, at, start, letter, braces, parens) {
+    line_end = ""
+    start = 1
+    for (at = 1; at < length(line); ++at) {
+        letter = substr(line, at, 1)
+        braces += (letter == "{") - (letter == "}")
+        parens += (letter == "(") - (letter == ")")
+        if (!braces && !parens && (letter == ";" || letter == "}" && substr(line, at + 1) !~ /^ *[;,)]/)) {
+            scan(substr(line, start, at + 1 - start))
+            start = at + 1
+        }
+    }
+    line_end = "\n"
+    scan(substr(line, start))
 }
 
 function scan(line, core, plain_text) {
@@ -201,7 +217,10 @@ declaring {
 
 # --- [DECLARATIONS] ---------------------------------------------------------------------
 
-BEGIN { scope[nested = 0] = "namespace" }
+BEGIN {
+    scope[nested = 0] = "namespace"
+    line_end = "\n"
+}
 
 /^#/ {
     if (size) {
@@ -212,7 +231,13 @@ BEGIN { scope[nested = 0] = "namespace" }
 
 /^#/ || system_header { print }
 
-!/^#/ && !system_header { scan($0) }
+!/^#/ && !system_header {
+    if (!size && scope[nested] != "" && /[;}] *[A-Za-z_~\[][^;]*\(/) {
+        scan_each($0)
+    } else {
+        scan($0)
+    }
+}
 
 # --- [KERNELS] --------------------------------------------------------------------------
 
