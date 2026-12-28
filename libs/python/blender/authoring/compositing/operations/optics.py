@@ -111,7 +111,7 @@ def projected(local: Expr, lens: Expr, coverage: Input[float] = 1.0) -> Expr:
     return vector_math("MULTIPLY_ADD", (0.0, 0.0, 1.0), (local["Z"] < 0.0) * coverage, position)
 
 
-def reaimed(fraction: Expr, lens: Expr, heading: Expr, elevation: Expr, share: Input[float], *, forward: bool) -> Expr:
+def turned_camera(fraction: Expr, lens: Expr, heading: Expr, elevation: Expr, share: Input[float], *, forward: bool) -> Expr:
     """Re-aims the camera of an overscanned frame, camera frame fractions in and out, identity at zero turn."""
     margin = math("MULTIPLY_ADD", share, -0.5, 0.5)
     device = vector_math("ADD", vector_math("MULTIPLY", vector_math("MULTIPLY_ADD", fraction, share, margin), (1.0, 1.0, 0.0)), (0.0, 0.0, 1.0))
@@ -169,4 +169,4 @@ def mapped(position: Expr, transform: PointMap) -> Expr:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["IRIS", "Iris", "PointMap", "ProjectedPoint", "camera_info", "camera_object", "chief_ray", "confusion", "lens_mapped", "projected", "reaimed", "to_camera_space", "view_ray"]
+__all__ = ["IRIS", "Iris", "PointMap", "ProjectedPoint", "camera_info", "camera_object", "chief_ray", "confusion", "lens_mapped", "projected", "to_camera_space", "turned_camera", "view_ray"]

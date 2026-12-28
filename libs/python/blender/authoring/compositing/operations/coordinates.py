@@ -14,7 +14,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.conditions import menu_switch, switch, where
 from rasm.nodes.expressions.matrices import combine_matrix, combine_transform, invert_matrix, multiply_matrices, project_point, separate_matrix, transform_direction, transform_point
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, set_alpha, vector_math
-from rasm.nodes.interfaces.menus import MenuItem, MenuItems
+from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.rasters.frames import Homography
 from rasm.records.fields import Identifier
@@ -38,9 +38,6 @@ class Border(IntEnum):
     def wrap(self) -> OpenImageIO.Wrap:
         """OpenImageIO wrap mode of the border."""
         return OpenImageIO.Wrap(self.value)
-
-
-BORDERS: Final = MenuItems.of(Border)
 
 
 class PixelGrid(msgspec.Struct, frozen=True, kw_only=True):
@@ -288,4 +285,4 @@ def extended(source: Input[float], uv: Expr, borders: Border | Input[float] | tu
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["BORDERS", "PIN_ROWS", "Border", "FrameSpace", "PixelGrid", "Placement", "dimensions", "extended", "folded", "pin_rows", "pinned", "shorter", "uv_mapped"]
+__all__ = ["PIN_ROWS", "Border", "FrameSpace", "PixelGrid", "Placement", "dimensions", "extended", "folded", "pin_rows", "pinned", "shorter", "uv_mapped"]

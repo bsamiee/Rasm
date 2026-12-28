@@ -1,6 +1,5 @@
 """Compositor clocks, noise streams, shutter poses, and motion trails."""
 
-from collections.abc import Callable
 from math import floor
 from types import MappingProxyType
 from typing import Annotated, Final, Self
@@ -20,10 +19,8 @@ from rasm.datablocks.rna.structs import BpyStruct, path_from_id
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, set_alpha, vector_math
 from rasm.nodes.interfaces.controls import item_key
-from rasm.nodes.interfaces.panels import InterfacePanel
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.nodes.trees.keys import KeyedTree
-from rasm.rasters.sampling.noise import SEED_BOUND
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Count, Identifier, NonNegative
 
@@ -32,7 +29,6 @@ from rasm.records.fields import Count, Identifier, NonNegative
 FPS_PROP: Final = Descriptor.of(bpy.types.RenderSettings, ("fps",), bpy.types.IntProperty).prop
 FPS_BASE_PROP: Final = Descriptor.of(bpy.types.RenderSettings, ("fps_base",), bpy.types.FloatProperty).prop
 RATE: Final = Socket(key="frame_rate", kind=bpy.types.NodeSocketFloat, description="Scene frames per second", hide_in_modifier=True, default_value=FPS_PROP.default / FPS_BASE_PROP.default)
-SEED: Final = Socket(key="seed", kind=bpy.types.NodeSocketInt, description="Number selecting the pattern", min_value=0, max_value=SEED_BOUND)
 LENGTH: Final = Socket(key="length", kind=bpy.types.NodeSocketFloat, description="Shutter length in frames", hide_in_modifier=True)
 OPENING: Final = Socket(key="opening", kind=bpy.types.NodeSocketFloat, description="Shutter opening relative to frame in shutter lengths", hide_in_modifier=True)
 SHUTTER: Final = (LENGTH, OPENING)
@@ -71,9 +67,6 @@ class Clock(msgspec.Struct, frozen=True, kw_only=True):
     def timed(self, scene: bpy.types.Scene) -> float:
         """Returns clock units at the scene's current frame, subframe included, under its frame rate."""
         return self.clock(scene.frame_current_final, rate(scene))
-
-
-CLOCK: Final = InterfacePanel.of("clock", Clock())
 
 
 class Shutter(msgspec.Struct, frozen=True, kw_only=True):
@@ -153,19 +146,6 @@ def rate(scene: bpy.types.Scene) -> float:
     return scene.render.fps / scene.render.fps_base
 
 
-def clocked(read: Callable[[Socket], Input[float]], panel: InterfacePanel) -> Expr:
-    """Uses the compositor's own frame and elapsed seconds to hold a clock panel's time."""
-    speed, hold = (read(panel.socket(field)) for field in (Clock.speed, Clock.hold))
-    frame = Expr(kind=bpy.types.CompositorNodeSceneTime, socket="Frame")
-    return frame.at("Seconds") * (held_frame(frame, hold) / frame) * speed
-
-
-def clock(speed: Input[float], hold: Input[float], rate_fps: Input[float]) -> Expr:
-    """Clock units of a speed at the scene frame held `hold` frames at a time."""
-    frame = Expr(kind=bpy.types.CompositorNodeSceneTime, socket="Frame")
-    return held_frame(frame, hold) / rate_fps * speed
-
-
 def held_frame(frame: Input[float], hold: Input[float], /) -> Expr:
     return math("MULTIPLY", math("FLOOR", math("DIVIDE", frame, hold)), hold)
 
@@ -226,4 +206,4 @@ shutter: Final = DerivedInputs(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CLOCK", "LENGTH", "OPENING", "RATE", "SEED", "Clock", "Shutter", "ShutterPoses", "clock", "clocked", "hashed", "origin", "rate", "shutter", "timing", "trailed"]
+__all__ = ["LENGTH", "OPENING", "RATE", "Clock", "Shutter", "ShutterPoses", "hashed", "origin", "rate", "shutter", "timing", "trailed"]

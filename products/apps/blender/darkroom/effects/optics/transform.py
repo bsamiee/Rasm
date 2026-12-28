@@ -18,7 +18,7 @@ from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.compositing.operations.coordinates import Border, dimensions, extended, FrameSpace, PIN_ROWS, pin_rows, pinned
 from rasm.compositing.operations.motion import Clock, LENGTH, OPENING, origin, RATE, shutter, ShutterPoses, timing, trailed
-from rasm.compositing.operations.optics import camera_info, reaimed
+from rasm.compositing.operations.optics import camera_info, turned_camera
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.conditions import switch
 from rasm.nodes.expressions.matrices import invert_matrix, multiply_matrices, transform_point
@@ -125,7 +125,7 @@ class Transform(CompositorRecord, frozen=True, kw_only=True):
             matrix, view = pose.matrix(frame, offset, math("MULTIPLY", offset, length) / rate), pose.perspective
 
             def tilting(held: Expr) -> Expr:
-                return reaimed(held, lens, view.heading, view.elevation, share, forward=forward)
+                return turned_camera(held, lens, view.heading, view.elevation, share, forward=forward)
 
             start = tilting(pinning(fraction, forward=True)) if forward else fraction
             moved = transform_point(vector_math("MULTIPLY", start, frame.extent), matrix if forward else invert_matrix(matrix))
