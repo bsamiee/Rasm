@@ -351,7 +351,7 @@ inline auto material_crust::place(const Surface_location at, const uint seed, co
 [[gnu::always_inline]] inline auto material_cover::arrived(const Surface_state held, const material_growing_years years) const -> Arrival {
     constexpr float faded = 8.0F;
     const auto& around = held.surroundings;
-    const Dual<2> vigor = years.vigor(needs, soaked_share(held, fronts.preference.reach), around.visibility.field() * held.local_visibility, around.rain);
+    const Dual<2> vigor = years.vigor(needs, soaked_share(held, fronts.preference.reach), around.visibility.field() * held.local_visibility, rain_met(held));
     const Front front = fronts(held, metal::min(years.age, held.age) - late, 0.0F, vigor);
     return {front, vigor, front.covered.value > 0.0F || (bleed > 0.0F && front.depth.value > -faded * bleed)};
 }

@@ -103,7 +103,8 @@ struct Ground_frame {
         const float3 right = raster * float3(around.along_gravity(float2(1.0F, 0.0F)), 0.0F);
         const float3 down = raster * float3(around.along_gravity(float2(0.0F, 1.0F)), 0.0F);
         const float3 slant(metal::length(down));
-        return metal::all(float2(held.site.dx.z, held.site.dy.z) == 0.0F)
+        const bool drawn = around.rightward * held.site.outward > 0.0F;
+        return drawn && metal::all(float2(held.site.dx.z, held.site.dy.z) == 0.0F)
                    ? Ground_frame{metal::float3x3(1.0F), metal::float2x2(right.xy, down.xy), true}
                    : Ground_frame{metal::float3x3(safe_div(right, slant, raster[0] * around.rightward), safe_div(down, slant, raster[1]), raster[2]), metal::float2x2(slant.x), false};
     }
@@ -269,6 +270,13 @@ struct Front_ground {
     return max(max(-expm1(around.water * -safe_div(1.0F, reach)), held.moisture.field()), metal::min(around.splash, 1.0F));
 }
 
+MEANING("Rain that reaches a face over what one like it takes upright and free, less the farther it looks down, as a host states what stands around it and not that no rain meets a soffit")
+[[gnu::always_inline]] static inline auto
+rain_met(const Surface_state held) -> float {
+    const auto& around = held.surroundings;
+    return around.rain * metal::saturate(metal::length(around.facing.xy) + metal::min(around.facing.z, 0.0F) + float(around.facing.z >= 0.0F));
+}
+
 [[gnu::always_inline]] inline auto material_preference::operator()(const Surface_state held, const uint seed, const Dual<2> vigor) const -> Dual<2> {
     constexpr float strongest = 0.25F * float(FLT_MAX_EXP) * M_LN2_F;
     const auto around = held.surroundings;
@@ -288,7 +296,7 @@ struct Front_ground {
     const Dual<2> hidden = 1.0F - around.visibility.field() * held.local_visibility;
     const float cornered = metal::exp(-safe_div(held.corner_distance, reach, INFINITY));
     const Dual<2> exposure =
-        metal::dot(float2(bend.x, metal::max(bend.y, cornered)), float2(edge, pit)) + shade * hidden + runoff * (metal::min(around.rain, 2.0F) - 1.0F - expm1(flowing * -closeness));
+        metal::dot(float2(bend.x, metal::max(bend.y, cornered)), float2(edge, pit)) + shade * hidden + runoff * (metal::min(rain_met(held), 2.0F) - 1.0F - expm1(flowing * -closeness));
     const Dual<2> fed = max(-expm1(around.loose * -closeness), held.deposit);
     const Dual<2> pull = near * seam + soaked_share(held, reach) * moisture + fed * soil + exposure + (metal::any(float3(facing) != 0.0F) ? faced() : Dual<2>());
     const Dual<2> thriving = exp(max(min(pull, strongest), -strongest)) * vigor;

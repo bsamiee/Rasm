@@ -283,6 +283,7 @@ struct Level {
     const float steepness = metal::length(stance.xy);
     const float2 falling = safe_normalize(stance.xy);
     const float met = stands ? metal::max(storm.slant.y * stance.z + steepness, 0.0F) : 1.0F;
+    const float landing = stands && storm.slant.y > 0.0F ? met / storm.slant.y : float(met > 0.0F);
     const auto crossing = [&] { return safe_div(falling * (storm.slant.y * steepness - stance.z) + float2(falling.y, -falling.x) * storm.slant.x, float2(met)); };
     const auto blowing = [&] {
         const metal::float3x3 axes = surface_axes(located);
@@ -295,7 +296,7 @@ struct Level {
     const float shaded = smootherstep(1.0F - storm.scatter, 1.0F + storm.scatter, horizon(-slant, metal::max(whole.x, whole.y), height, 0.0F) * metal::length(slant));
     const float stilled = metal::saturate(safe_div(horizon(-push, metal::max(whole.x, whole.y), height, 0.0F), storm.wake));
     const float raised = (height - sampled(float2(0.0F), span_level(process->ground.travel / step_length()))) / process->ground.travel;
-    const float2 open(float(met > 0.0F) * (1.0F - shaded), met * control(imaging_erosion_role_sky, float4(1.0F)).a);
+    const float2 open(landing * (1.0F - shaded), met * control(imaging_erosion_role_sky, float4(1.0F)).a);
     const float2 arriving = control(imaging_erosion_role_supply, float4(1.0F)).xy * open * metal::max(1.0F + metal::dot(slant, slope), 0.0F) + float2(found.a, 0.0F);
     write_bound(winds, float4(push * ((1.0F - stilled) * metal::max(1.0F + speedup * raised, 0.0F)), 0.0F, 0.0F), pixel);
     const float under = -(stance.z + metal::dot(slope, stance.xy)) * metal::rsqrt(1.0F + metal::length_squared(slope));

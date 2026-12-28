@@ -247,7 +247,7 @@ inline auto material_deposit::tone(const Deposit layer) const -> material_tone {
     const float settled = metal::mix(1.0F, facing * around.visibility.value * held.local_visibility, settling);
     const float kept = with<&material_preference::clustering>(preference, 0.0F)(held, 0U).value * uneven(held.site, preference.cluster, preference.clustering, branch(seed, 1U)).value;
     const float elapsed = metal::min(years, held.age);
-    const float spared = exprel(-(rains * (1.0F - metal::pow(1.0F - washed, around.rain)) + blown) * elapsed);
+    const float spared = exprel(-(rains * (1.0F - metal::pow(1.0F - washed, rain_met(held))) + blown) * elapsed);
     const float load = fall * kilograms_a_year * elapsed * spared * settled * kept;
     const Deposit laid{safe_div(load, mineral * (1.0F - matter.porosity)), elapsed};
     const Deposit layer = laid.worn(around.worn);
