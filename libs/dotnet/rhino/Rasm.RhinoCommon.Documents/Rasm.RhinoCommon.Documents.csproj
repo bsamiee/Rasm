@@ -39,6 +39,6 @@
     <ItemGroup Label="Bindings">
         <BindingHeader Include="$(NativeSources)document/*.h;$(NativeSources)events/*.h;$(NativeSources)session.h"
             MethodClassName="DocumentNative" />
-        <BindingHeader Include="$(NativeSources)*.h" Exclude="$(NativeSources)session.h" MethodClassName="NativeValues" Access="Public" LibraryPath="" />
+        <BindingHeader Include="$(NativeSources)*.h" Exclude="$(NativeSources)session.h;$(NativeSources)views.h" MethodClassName="NativeValues" Access="Public" LibraryPath="" />
     </ItemGroup>
 </Project>

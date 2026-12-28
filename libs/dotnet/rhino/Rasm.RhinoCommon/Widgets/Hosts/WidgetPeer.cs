@@ -266,10 +266,13 @@ internal sealed unsafe class WidgetPeer<TState>(
             ? rhino_status.done : rhino_status.declined;
 
     internal override Fin<rhino_status> Pictured(rhino_picture_request asked, DisplayPipeline pipeline, rhino_picture_frame* shown) {
-        Option<(MetalFrameInfo, nint, SKRect)> placed = asked.pass is null ? None : Some((new MetalFrameInfo(*asked.frame, *asked.pass), (nint)asked.frame->device,
+        Option<(nint Device, SKRect Area)> visible = asked.pass is null ? None : Some(((nint)asked.frame->device,
             new SKRect((float)asked.area.Min.X, (float)asked.area.Min.Y, (float)asked.area.Max.X, (float)asked.area.Max.Y)));
         Option<CameraPicture> picture = Volatile.Read(ref _closing) || _nativeDefinition != asked.definition ? None : _mount.Value.Shown.Bind(frame => frame.List.Picture(asked.primitive));
-        return Session.Run(picture.Traverse(held => cameras.Answered(held, pipeline, placed)).As()).Map(answer => answer.Flatten().Match(
+        return Session.Run(picture.Traverse(held =>
+                from placed in visible.Traverse(seen => MetalFrame.Read(pipeline, RhinoMath.ZeroTolerance).Map(facts => (Facts: facts, seen.Device, seen.Area))).As()
+                from answered in cameras.Answered(held, pipeline, placed)
+                select answered).As()).Map(answer => answer.Flatten().Match(
             Some: found => {
                 *shown = found.Picture.Lowered(found.Depth);
                 return rhino_status.done;
