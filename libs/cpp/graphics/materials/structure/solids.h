@@ -303,9 +303,7 @@ inline auto material_clefts::operator()(const Surface_state held) const -> Surfa
         const float landed = body.transmission.a * share;
         const float below = depth > 0.0F ? metal::min(depth, body.thickness) : body.thickness;
         const auto clear = with<&metal_surface_properties::transmission>(body, float4(body.transmission.rgb, safe_div(body.transmission.a - landed, 1.0F - landed)));
-        return held.with<&Surface_state::surface>(clear)
-            .replaced(immersed(body, float3(color), Clear_matter::of(body), below), landed, held.constituent)
-            .with<&Surface_state::height>(select(held.height, held.coat - below, landed > 0.5F));
+        return immersed(held.with<&Surface_state::surface>(clear), float3(color), Clear_matter::of(body), below, landed, held.constituent);
     };
     return share * held.surface.transmission.a * held.surface.thickness > 0.0F ? laid() : held;
 }

@@ -327,10 +327,8 @@ inline auto material_glass::spacings() const -> metal::array<Pattern_steps, 3> {
 // --- [IN_THE_SHEET]
 
 [[gnu::always_inline]] static inline auto behind_glass(const Surface_state held, const float depth, const metal_surface_properties body, const Dual<2> area, const uint kind) -> Surface_state {
-    const auto& glass = held.surface;
-    const float below = metal::max(metal::mix(-held.surroundings.worn.value, glass.thickness, depth), 0.0F);
-    const auto seen = below > 0.0F ? overlaid(body, material_constituent::of(glass).transmitted(2.0F * below).rgb, glass.ior, glass.roughness, below) : body;
-    return held.replaced(seen, area, kind).with<&Surface_state::height>(select(held.height, held.height - below, area.value > 0.5F));
+    const float below = metal::max(metal::mix(-held.surroundings.worn.value, held.surface.thickness, depth), 0.0F);
+    return immersed(held, body, Clear_matter::of(held.surface), below, area, kind);
 }
 
 [[gnu::always_inline]] inline auto material_wires::operator()(const Surface_state held) const -> Surface_state {

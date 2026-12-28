@@ -559,19 +559,24 @@ inline auto Gas_wall::turned(const Dual<2> rim) const -> float {
     return surface.transmission.a * surface.thickness <= 0.0F && surface.coat.a * surface.coat_thickness > 0.0F ? cover() : Clear_matter{body, surface.thickness, surface.roughness, false};
 }
 
-[[gnu::always_inline]] static inline auto immersed(const metal_surface_properties host, const float3 color, const Clear_matter matter, const float depth) -> metal_surface_properties {
+[[gnu::always_inline]] static inline auto immersed(const Surface_state held, const metal_surface_properties body, const Clear_matter matter, const float depth, const Dual<2> share, const uint kind)
+    -> Surface_state {
+    const auto seen = depth > 0.0F ? overlaid(body, matter.medium.transmitted(2.0F * depth).rgb, matter.medium.ior, matter.roughness, depth) : body;
+    return held.replaced(seen, share, kind).with<&Surface_state::height>(select(held.height, held.coat - depth, share.value > 0.5F));
+}
+
+[[gnu::always_inline]] static inline auto immersed(const Surface_state held, const float3 color, const Clear_matter matter, const float depth, const Dual<2> share, const uint kind) -> Surface_state {
     constexpr float alike = 0x1p-12F;
-    const bool own = metal::abs(host.coat_ior - matter.medium.ior) < alike;
-    const auto bare = own ? with<&metal_surface_properties::coat>(host, float4(1.0F, 1.0F, 1.0F, 0.0F)) : host;
-    return overlaid(beneath(bare, color), matter.medium.transmitted(2.0F * depth).rgb, matter.medium.ior, matter.roughness, depth);
+    const bool own = metal::abs(held.surface.coat_ior - matter.medium.ior) < alike;
+    const auto bare = own ? with<&metal_surface_properties::coat>(held.surface, float4(1.0F, 1.0F, 1.0F, 0.0F)) : held.surface;
+    return immersed(held, beneath(bare, color), matter, depth, share, kind);
 }
 
 [[gnu::always_inline]] inline auto Embedded_body::seen_in(const Surface_state held, const uint kind) const -> Surface_state {
     const auto submerged_body = [&] {
         const Clear_matter host = Clear_matter::of(held.surface);
         const float below = depth / light.a;
-        const float share = light.a * host.medium.transmitted(2.0F * below).a;
-        return held.replaced(immersed(held.surface, light.rgb / light.a, host, below), share, kind).with<&Surface_state::height>(select(held.height, held.coat - below, share > 0.5F));
+        return immersed(held, light.rgb / light.a, host, below, light.a * host.medium.transmitted(2.0F * below).a, kind);
     };
     return light.a > 0.0F ? submerged_body() : held;
 }
