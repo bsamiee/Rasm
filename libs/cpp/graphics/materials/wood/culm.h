@@ -186,7 +186,9 @@ struct Culm_node {
 
     const float cloud = fibers.sample_mottle(grain.location(), branch(stalk, 5U));
     const float3 variety = float3(fibers.variety, fibers.soaking, fibers.hue) * triangular_quantile(unit_draws(int4(as_type<int>(held.element), 0, 0, 0), seed).xyz);
-    const float shade = metal::exp(variety.x + cloud + fibers.contrast * bundle.value);
+    const Dual<2> ridges = node.ridge + node.rim * nodes.lip + node.bud * (0.25F * nodes.bud) - node.channel * (nodes.groove * radius);
+    const float raised = safe_div(ridges.value - pore.depth.value, strands.diameter);
+    const float shade = metal::exp(variety.x + fibers.contrast * bundle.value) / surface_tone(held, fibers.cloud, raised, fibers.clouding, safe_div(cloud, fibers.clouding));
     const auto grown = [&](const packed_float3 color) { return toned(float3(color), shade, variety.z); };
     const float3 vascular = toned(float3(strand), shade * metal::exp(variety.y), variety.z);
     const float3 tissue = metal::mix(metal::mix(grown(ground), grown(lining), lined.value), grown(nodes.color), metal::max(crossing.value * (1.0F - lined.value), sealed.value));
@@ -197,7 +199,6 @@ struct Culm_node {
     // --- [SURFACE]
 
     const float mouth = lumen_mouth(metal::length(normal.yz), 1.0F);
-    const Dual<2> ridges = node.ridge + node.rim * nodes.lip + node.bud * (0.25F * nodes.bud) - node.channel * (nodes.groove * radius);
     const uint kind = sealed.value > 0.5F || (lined.value < 0.5F && node.swell.value > 0.5F) ? material_stalk_node : lined.value > 0.5F ? material_stalk_hollow : material_stalk_internode;
     const auto worn = with<&material_fibers::roughness, &material_fibers::diffuse_roughness>(
         fibers, mixed_roughness(mixed_roughness(fibers.roughness, skin_roughness, covered.value), 1.0F, waxed), metal::mix(fibers.diffuse_roughness, 1.0F, waxed));
