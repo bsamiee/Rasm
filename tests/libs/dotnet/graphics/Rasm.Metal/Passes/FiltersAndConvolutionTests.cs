@@ -125,9 +125,8 @@ public sealed class FiltersAndConvolutionTests {
         Picture matte = Picture.Table([Vector4.UnitW, Vector4.UnitW, Vector4.One, Vector4.One]).ThrowIfFail();
         Picture ids = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4(p.X is >= 9 and < 39 ? 1f : 2f)), extent);
         Picture flat = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static _ => Vector4.One), extent);
-        ContourWidth width = new(new VaryingNumber(6f, Coverage: Some(matte)), None, None);
-        ContourLine outline = new([(new ContourMarks.Identity(), ids)], 0f, width, new SignalLight(Vector4.UnitW, ColorTransform.Of([])));
-        ImageFilter.Outlines draw = new(flat, [outline], new SignalLight(Vector4.One, ColorTransform.Of([])));
+        ContourLine outline = new(Vector4.UnitW, new VaryingNumber(6f, Coverage: Some(matte)), (new ContourMarks.Identity(), ids));
+        ImageFilter.Outlines draw = new(outline) { Depth = Some(flat), Paper = Vector4.One };
 
         PixelFrame image = TestHost.Renderer.Rendered(new Picture.Filtered(flat, draw), extent).Run();
 

@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Numerics;
-using Metal;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
@@ -18,33 +17,21 @@ namespace Rasm.Metal.Passes;
 internal static class LitVolumes {
     internal static Work Encode(ProceduralField.Volumes volumes, PixelExtent extent)
         => Work.Draw(volumes, extent, static (scope, held, destination) =>
-            from size in IO.lift(destination.Dimensions)
-            from scene in held.Scene.Traverse(scope.Image).As()
-            from depth in held.Depth.Traverse(scope.Image).As()
-            from grids in held.Grids.MapM(grid => scope.Volume(grid.Cells))
-            from drawn in scope.Record([
-                new PlannedOperation(BundledNativeLibrary.Export(nameof(NativeMethods.effect_volume_plan)), pins => Stated(held, pins), size, [
-                    .. scene.Map(static image => Given((uint)effect_volume_role.scene, image.Texture)), .. depth.Map(static image => Given((uint)effect_volume_role.depth, image.Texture)),
-                    .. grids.Map(static (cells, number) => Given((uint)effect_volume_role.grid + (uint)number, cells)),
-                    Given((uint)effect_volume_role.picture, destination.Texture) with { Filled = false },
-                ]) { Wanted = 1UL << (int)effect_volume_role.picture },
-            ], nameof(NativeMethods.effect_volume_plan))
-            select unit);
-
-    private static PlannedResource Given(uint role, IMTLResource resource) => new(role, Some(resource), Filled: true);
+            scope.Record(nameof(NativeMethods.effect_volume_plan), pins => Stated(held, pins), (effect_volume_role.picture, destination), [
+                (effect_volume_role.scene, held.Scene), (effect_volume_role.depth, held.Depth),
+                .. held.Grids.Map(static (grid, number) => (effect_volume_role.grid + (uint)number, new PlannedSource(grid.Cells))),
+            ]));
 
     // --- [RECORDS]
 
-    private static unsafe nint Stated(ProceduralField.Volumes held, PinnedMemory pins) {
+    internal static unsafe effect_volume_scene Stated(ProceduralField.Volumes held, PinnedMemory pins) {
         VolumeScene scene = held.Settings;
-        return (nint)pins.Of<effect_volume_scene>(new[] {
-            new effect_volume_scene {
-                view = scene.View.Parameters(camera: Atmospheres.Upright(held.Camera), seed: new HashSeed(0, 0u, held.Stream).Parameters(), frame: 0u),
-                volumes = pins.Of<effect_volume>(scene.Volumes.Map(volume => Placed(volume, held)).ToArray()), volume_count = (uint)scene.Volumes.Count,
-                lamps = pins.Of<metal_light>(scene.Lamps.Map(LampRecords.Parameters).ToArray()), lamp_count = (uint)scene.Lamps.Count,
-                accumulation = new metal_accumulation { exposure = 1f },
-            },
-        });
+        return new() {
+            view = scene.View.Parameters(camera: Atmospheres.Upright(held.Camera), seed: new HashSeed(0, 0u, held.Stream).Parameters(), frame: 0u),
+            volumes = pins.Of<effect_volume>(scene.Volumes.Map(volume => Placed(volume, held)).ToArray()), volume_count = (uint)scene.Volumes.Count,
+            lamps = pins.Of<metal_light>(scene.Lamps.Map(LampRecords.Parameters).ToArray()), lamp_count = (uint)scene.Lamps.Count,
+            accumulation = new metal_accumulation { exposure = 1f },
+        };
     }
 
     private static effect_volume Placed(Volume volume, ProceduralField.Volumes held) {

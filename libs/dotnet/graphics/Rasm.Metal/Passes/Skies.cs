@@ -242,17 +242,11 @@ internal static class Starfields {
                 Some: plane => gathered + Seq(FieldNode<Picture>.Over(Some(plane)), Selections.Combined(field_operation.product, last, last + 1u)), None: () => gathered);
             return graph with {
                 Fields = graph.Fields + masked,
-                Followers = graph.Followers + hue.Map(name => Follower(rank, name, lane: field_lane.y)).ToSeq()
-                    + Seq(Follower(rank + (uint)masked.Count - 1u, number, knots: [new(), new() { at = 1f, value = new Vector4(strength) }])),
+                Followers = graph.Followers + hue.Map(name => FieldFollower.Of<effect_star_field>(rank, name, field_lane.y)).ToSeq()
+                    + Seq(FieldFollower.Of<effect_star_field>(rank + (uint)masked.Count - 1u, number, knots: [new(), new() { at = 1f, value = new Vector4(strength) }])),
             };
         }
     }
-
-    private static FieldFollower Follower(uint field, string member, field_lane lane = field_lane.x, params Seq<field_knot> knots)
-        => new(new field_control {
-            field = field, lane = lane, lanes = 1u, scalar = parameter_scalar.float32, offset = (uint)Marshal.OffsetOf<effect_star_field>(member),
-            response = new() { blend = field_blend.linear },
-        }, knots);
 }
 
 internal static class Bolts {

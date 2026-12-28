@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Foundation;
 using Metal;
+using MetalPerformanceShaders;
 using ObjCRuntime;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
@@ -11,6 +12,9 @@ using Rasm.Imaging.Pixels;
 namespace Rasm.Metal.Commands;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+[Description("What stands in a role of a plan: a picture, rows or a volume of the graph, or what a pass already holds. None leaves the role empty")]
+internal readonly union PlannedSource(Option<Picture>, Picture, KernelResource, Option<MPSImage>, MPSImage, Option<IMTLTexture>, IMTLResource);
 
 internal sealed record PlannedResource(uint Role, Option<IMTLResource> Object, bool Filled) {
     internal ulong Offset { get; init; }
@@ -28,6 +32,9 @@ internal sealed record PlannedOperation(nint Planner, Func<PinnedMemory, nint> R
     internal Seq<IMTLResource> Reached { get; init; }
     internal Option<GraphicsStream> Stream { get; init; }
     internal Option<GraphicsShaders> Shaders { get; init; }
+
+    [Description("The same with no version stated, for a call that runs before the commands that fill what it reads")]
+    internal PlannedOperation Undated => this with { Resources = Resources.Map(static resource => resource with { Version = 0UL }).Strict() };
 
     internal scheduling_request Request
         => new() {

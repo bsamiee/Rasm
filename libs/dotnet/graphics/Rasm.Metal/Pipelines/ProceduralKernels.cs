@@ -69,15 +69,15 @@ internal static class ProceduralKernels {
                 tile = bind(tiled.Tile), frame = tiled.Frame, has_seed = tiled.Seed.IsSome.Flag,
                 seed = tiled.Seed.Map(static seed => seed.Parameters()).IfNone(new metal_seed_parameters()),
             })),
-            ProceduralField.NoiseMask mask => Work.Draw((Mask: mask, generated.Extent), generated.Extent, static (scope, held, destination) =>
+            ProceduralField.NoiseMask mask => Work.Draw(mask, generated.Extent, static (scope, held, destination) =>
                 scope.Record(nameof(Planners.imaging_noise_mask_plan), _ => new imaging_noise_mask {
-                    domain = held.Mask.Domain, frames = (uint)held.Mask.Frames, seed = held.Mask.Seed, spread = held.Mask.Deviation, persistence = held.Mask.Persistence,
-                }, held.Extent, ((uint)imaging_noise_mask_role.mask, destination), [])),
+                    domain = held.Domain, frames = (uint)held.Frames, seed = held.Seed, spread = held.Deviation, persistence = held.Persistence,
+                }, (imaging_noise_mask_role.mask, destination))),
             ProceduralField.Patches patches => Selections.Patched(patches, generated.Extent),
             ProceduralField.Distance distance => Interpreted(distance.Field, distance.Frame, static header => KernelRecord.Of(header).Called(ShaderFunction.Distance)),
             ProceduralField.Focus focus => Interpreted(focus.Region, focus.Frame, header =>
                 KernelRecord.Of(new metal_focus_parameters { program = header, feather = focus.Feather, power = focus.Power, cap = focus.Cap })),
-            ProceduralField.Spread spread => Work.Draw((spread.Function, generated.Extent), generated.Extent, Lenses.Spread),
+            ProceduralField.Spread spread => Work.Draw(spread.Function, generated.Extent, Lenses.Spread),
             ProceduralField.Noise noise => Selections.Shown(noise, generated.Extent),
             ProceduralField.STMap => Fault.Of(ImagingReason.Unsupported, nameof(ProceduralField.STMap)),
             ProceduralField.DensityLayer layer => Formed(layer, generated.Extent),

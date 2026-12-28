@@ -1,5 +1,4 @@
 using System.Numerics;
-using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Patterns;
@@ -15,14 +14,10 @@ namespace Rasm.Metal.Passes;
 
 internal static class Grounds {
     internal static Work Encode(ProceduralField.GroundWeather weather, PixelExtent extent)
-        => Work.Draw((weather, extent), extent, static (scope, held, destination) =>
-            from scene in scope.Image(held.weather.Scene)
-            from depth in held.weather.Depth.Traverse(scope.Image).As()
-            from cover in held.weather.Cover.Traverse(scope.Image).As()
-            from settled in scope.Record(nameof(NativeMethods.effect_ground_weather_plan), _ => Settled(held.weather), held.extent, ((uint)effect_ground_weather_role.picture, destination), [
-                ((uint)effect_ground_weather_role.scene, Some(scene)), ((uint)effect_ground_weather_role.depth, depth), ((uint)effect_ground_weather_role.cover, cover),
-            ])
-            select settled);
+        => Work.Draw(weather, extent, static (scope, held, destination) =>
+            scope.Record(nameof(NativeMethods.effect_ground_weather_plan), _ => Settled(held), (effect_ground_weather_role.picture, destination), [
+                (effect_ground_weather_role.scene, held.Scene), (effect_ground_weather_role.depth, held.Depth), (effect_ground_weather_role.cover, held.Cover),
+            ]));
 
     private static effect_ground_weather_scene Settled(ProceduralField.GroundWeather weather) {
         GroundWeather stated = weather.Settings;

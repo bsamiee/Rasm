@@ -30,7 +30,7 @@ internal enum ShaderFunction {
     ImagingExtremum, ImagingExtremumRuns, ImagingFilmDamage, ImagingFilmExposure, ImagingFilmGate,
     ImagingFlickerRemoved, ImagingFringesRemoved,
     ImagingGamutFit, ImagingLightLeak, ImagingNoiseDeviations,
-    ImagingNoiseFiltered, ImagingNoiseHalved, ImagingNoiseMeasurement, ImagingNoiseMerged, ImagingNoiseRestored, ImagingNoiseStabilized, ImagingOutlineClaim,
+    ImagingNoiseFiltered, ImagingNoiseHalved, ImagingNoiseMeasurement, ImagingNoiseMerged, ImagingNoiseRestored, ImagingNoiseStabilized,
     ImagingOverlaid, ImagingPeakKey, ImagingPictureGrain, ImagingReferencePicture, ImagingRepairDifferences, ImagingRepaired, ImagingResidualRestored,
     ImagingScopeCells, ImagingScopeTallies, ImagingSelectiveGrade, ImagingSharpen, ImagingSpreadJoined, ImagingSpreadReduced,
     ImagingTransfer, NegativeDesaturation, Opaque, PbrNeutral, PixelConversion, PopulationRelax, Premultiply,

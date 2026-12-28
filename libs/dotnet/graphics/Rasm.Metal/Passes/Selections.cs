@@ -66,11 +66,12 @@ internal static class Selections {
 
     private static unsafe IO<Unit> Selected(CommandScope scope, FieldChain<Picture> chain, Option<MPSImage> source, MPSImage destination)
         => from extent in IO.lift(destination.Dimensions)
-           from pictures in chain.Pictures.MapM(scope.Image)
            from selected in scope.Record(nameof(NativeMethods.imaging_selection_plan), pins => new imaging_selection {
                canvas = new imaging_canvas { extent = new Vector2(extent.Width, extent.Height) / extent.ShortSide }, fields = pins.Of(chain.Bytes),
-           }, extent, ((uint)imaging_selection_role.matte, destination),
-               ((uint)imaging_selection_role.picture, source).Cons(pictures.Map(static (picture, index) => ((uint)imaging_selection_role.followed + (uint)index, Some(picture)))))
+           }, (imaging_selection_role.matte, destination), [
+               (imaging_selection_role.picture, source),
+               .. chain.Pictures.Map(static (picture, index) => (imaging_selection_role.followed + (uint)index, new PlannedSource(picture))),
+           ])
            select selected;
 
     // --- [FIELDS]

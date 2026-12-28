@@ -1,6 +1,5 @@
 using System.Numerics;
 using MetalPerformanceShaders;
-using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Cameras;
@@ -21,19 +20,21 @@ internal static class Reprojections {
 
     internal static Fin<Work> Encode(Reprojection field, PixelExtent extent)
         => field switch {
-            Reprojection.Relight light => Work.Draw((light, extent), extent, Relit),
+            Reprojection.Relight light => Work.Draw(light, extent, Relit),
             Reprojection.Blur blur =>
                 Fault.Unless(blur.Interval != NodaTime.Duration.Zero && blur.Discontinuity is > 0f and < float.PositiveInfinity, ImagingReason.Range, blur)
-                    .Map(_ => Work.Draw((blur, extent), extent, Exposed)),
+                    .Map(_ => Work.Draw(blur, extent, Exposed)),
             Reprojection.Velocity moved => Work.Transform(moved.Depth, moved, AccumulatedPicture.Moved),
-            Reprojection.Flow flow => Matching(flow.Settings).Map(record => Work.Draw((flow, extent), extent, (scope, _, destination) => Planned(scope, nameof(Planners.imaging_flow_plan), _ => record,
-                extent, ((uint)imaging_flow_role.forward, destination), ((uint)imaging_flow_role.first, flow.Picture), ((uint)imaging_flow_role.second, flow.Target)))),
-            Reprojection.Between between => Matching(between.Settings).Map(record => Work.Draw((between, extent), extent, (scope, _, destination) => Planned(scope,
-                nameof(Planners.imaging_frame_between_plan), _ => new Imaging_frame_between {
+            Reprojection.Flow flow => Matching(flow.Settings).Map(record => Work.Draw(flow, extent, (scope, _, destination) => scope.Record(nameof(Planners.imaging_flow_plan), _ => record,
+                (imaging_flow_role.forward, destination), [(imaging_flow_role.first, flow.Picture), (imaging_flow_role.second, flow.Target)]))),
+            Reprojection.Between between => Matching(between.Settings).Map(record => Work.Draw(between, extent, (scope, _, destination) =>
+                scope.Record(nameof(Planners.imaging_frame_between_plan), _ => new Imaging_frame_between {
                     flow = record with { halvings = (uint)between.Halvings }, interval = between.Interval, moment = between.Moment,
                     forward = between.Forward.Map(static held => held.Field).IfNone(default(motion_field)), backward = between.Backward.Map(static held => held.Field).IfNone(default(motion_field)),
-                }, extent, ((uint)imaging_flow_role.picture, destination), ((uint)imaging_flow_role.first, between.Picture), ((uint)imaging_flow_role.second, between.Next),
-                ((uint)imaging_flow_role.forward, between.Forward.Map(static held => held.Vectors)), ((uint)imaging_flow_role.backward, between.Backward.Map(static held => held.Vectors))))),
+                }, (imaging_flow_role.picture, destination), [
+                    (imaging_flow_role.first, between.Picture), (imaging_flow_role.second, between.Next),
+                    (imaging_flow_role.forward, between.Forward.Map(static held => held.Vectors)), (imaging_flow_role.backward, between.Backward.Map(static held => held.Vectors)),
+                ]))),
         };
 
     private static Fin<Imaging_flow> Matching(FlowSettings settings)
@@ -45,8 +46,7 @@ internal static class Reprojections {
 
     // --- [LIGHT]
 
-    private static unsafe IO<Unit> Relit(CommandScope scope, (Reprojection.Relight Light, PixelExtent Extent) pass, MPSImage destination) {
-        Reprojection.Relight light = pass.Light;
+    private static unsafe IO<Unit> Relit(CommandScope scope, Reprojection.Relight light, MPSImage destination) {
         Relighting_lamp[] lamps = [.. light.Lamps.Map(static lamp => new Relighting_lamp {
             place = lamp.Place, range = lamp.Range, radiance = lamp.Radiance, angular_radius = lamp.AngularRadius, shadow_distance = lamp.ShadowDistance, rim = lamp.Rim,
         })];
@@ -56,16 +56,16 @@ internal static class Reprojections {
         };
         Present_light present = light.Present.Map(static held => held is PresentLight.Estimated estimated
             ? new Present_light { reach = estimated.Reach, likeness = estimated.Likeness, taps = (uint)estimated.Taps } : default).IfNone(default(Present_light));
-        return Planned(scope, nameof(Planners.imaging_relight_plan), pins => new Relit_scene { relighting = record, present = present, lamps = pins.Of<Relighting_lamp>(lamps) },
-            pass.Extent, ((uint)relighting_role.picture, destination), ((uint)relighting_role.scene, light.Picture), ((uint)relighting_role.depth, light.Depth),
-            ((uint)relighting_role.normals, light.Normal), ((uint)relighting_role.albedo, light.Albedo),
-            ((uint)relighting_role.light, light.Present.Bind(static held => held is PresentLight.Stated stated ? Some(stated.Picture) : None)));
+        return scope.Record(nameof(Planners.imaging_relight_plan), pins => new Relit_scene { relighting = record, present = present, lamps = pins.Of<Relighting_lamp>(lamps) },
+            (relighting_role.picture, destination), [
+                (relighting_role.scene, light.Picture), (relighting_role.depth, light.Depth), (relighting_role.normals, light.Normal), (relighting_role.albedo, light.Albedo),
+                (relighting_role.light, light.Present.Bind(static held => held is PresentLight.Stated stated ? Some(stated.Picture) : None)),
+            ]);
     }
 
     // --- [EXPOSURE]
 
-    private static unsafe IO<Unit> Exposed(CommandScope scope, (Reprojection.Blur Blur, PixelExtent Extent) pass, MPSImage destination) {
-        Reprojection.Blur blur = pass.Blur;
+    private static unsafe IO<Unit> Exposed(CommandScope scope, Reprojection.Blur blur, MPSImage destination) {
         float interval = (float)blur.Interval.TotalSeconds;
         imaging_shutter shutter = blur.Shutter.Parameters();
         Matrix4x4[] poses = Posed(blur.Turned, CameraTypes.imaging_shutter_span(shutter, Vector2.UnitY) / interval);
@@ -73,9 +73,10 @@ internal static class Reprojections {
             shutter = shutter, motion = ShadingTypes.motion_field_displacement(interval), depth = ShaderTypes.Metered, light = Vector2.UnitY,
             discontinuity = blur.Discontinuity, reach = (float)blur.Radius, taps = (uint)blur.Taps, poses = (uint)poses.Length, seed = blur.Seed.Parameters(),
         };
-        return Planned(scope, nameof(Planners.imaging_motion_blur_plan), pins => new imaging_motion_blur_scene { blur = record, poses = pins.Of<Matrix4x4>(poses) },
-            pass.Extent, ((uint)imaging_motion_blur_role.picture, destination), ((uint)imaging_motion_blur_role.scene, blur.Picture), ((uint)imaging_motion_blur_role.motion, blur.Motion),
-            ((uint)imaging_motion_blur_role.depth, blur.Depth), ((uint)imaging_motion_blur_role.behind, blur.Behind));
+        return scope.Record(nameof(Planners.imaging_motion_blur_plan), pins => new imaging_motion_blur_scene { blur = record, poses = pins.Of<Matrix4x4>(poses) },
+            (imaging_motion_blur_role.picture, destination), [
+                (imaging_motion_blur_role.scene, blur.Picture), (imaging_motion_blur_role.motion, blur.Motion), (imaging_motion_blur_role.depth, blur.Depth), (imaging_motion_blur_role.behind, blur.Behind),
+            ]);
     }
 
     private static Matrix4x4[] Posed(Option<(Projection.Rectilinear Lens, Quaternion Turn)> turned, Vector2 shares)
@@ -87,13 +88,4 @@ internal static class Reprojections {
                     Quaternion.Normalize(Quaternion.Slerp(Quaternion.Identity, held.Turn, float.Lerp(shares.X, shares.Y, (float)index / last))).AsVector4()))];
             },
             None: static () => []);
-
-    // --- [PLANS]
-
-    private static unsafe IO<Unit> Planned<T>(
-        CommandScope scope, string planner, Func<PinnedMemory, T> record, PixelExtent extent, (uint Role, MPSImage Image) written, params Seq<(uint Role, Option<Picture> Picture)> read)
-        where T : unmanaged
-        => (from given in read.MapM(row => row.Picture.Traverse(scope.Image).As().Map(image => (row.Role, image)))
-            from drawn in scope.Record(planner, record, extent, written, given)
-            select drawn).Bracket();
 }

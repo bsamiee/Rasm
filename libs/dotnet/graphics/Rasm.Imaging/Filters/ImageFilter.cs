@@ -158,9 +158,6 @@ public closed record ImageFilter {
         public const int MostHysteresisPasses = 20;
         public const float GreatestSigma = 16f;
     }
-    public sealed record Lines(
-        float Threshold, VaryingNumber Width, SignalLight Line, SignalLight Under, float Floor, float WidthByStrength = 0f,
-        Option<Picture> Strength = default, Option<Picture> Underlay = default) : ImageFilter;
     public sealed record CoherentLines(float Width, float Threshold, float Softness, float Coherence, Vector4 Ink, Vector4 Paper, Gamut Working, double Smoothing = 1.5d) : ImageFilter {
         [Description("Light below which the paper fills with ink, 0 for lines alone")][Range(0d, 65504d)] public float Fill { get; init; }
     }
@@ -200,7 +197,14 @@ public closed record ImageFilter {
         public ReliefSource Source { get; init; } = new ReliefSource.Heights();
         public Option<ReliefMesh> Mesh { get; init; }
     }
-    public sealed record Outlines(Picture Depth, Seq<ContourLine> Strokes, SignalLight Paper) : ImageFilter;
+    [Description("Lines along the marks of other pictures, the first over the others. They lie on a paper or on a picture in linear light, as large as the filtered one")]
+    public sealed record Outlines(params Seq<ContourLine> Lines) : ImageFilter {
+        [Description("Meters to what each place shows, in red. It tells the nearer side of an edge from the farther one, and tapers and widths in the scene need it")] public Option<Picture> Depth { get; init; }
+        [Description("Lens the depth is seen through. Without one it is seen in perspective, and no width can count in the scene")] public Option<Projection> Lens { get; init; }
+        [Description("Light under the lines where no picture lies there")] public Vector4 Paper { get; init; }
+        [Description("Picture under the lines")] public Option<Picture> Under { get; init; }
+        [Description("Share of that picture that stays")][Range(0d, 1d)] public float Kept { get; init; } = 1f;
+    }
     public sealed record Guided(Picture Guide, int Radius, float Tolerance, Gamut Working) : ImageFilter {
         [Description("Weight of a step in color beside a step in light, 0 for light alone")] public float Color { get; init; } = 1f;
         [Description("Light added before the guide is read in stops, 0 to read light as it is")] public float Black { get; init; }

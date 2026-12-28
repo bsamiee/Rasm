@@ -53,23 +53,22 @@ internal static class QuantizationKernels {
                palette = pins.Of<imaging_palette>(new[] {
                    new imaging_palette { count = (uint)count, turns = 20u, samples = uint.CreateSaturating(count * (long)Palette_limit.cluster_samples) },
                }),
-           }, extent, ((uint)imaging_measurement_role.entries, entries), [((uint)imaging_measurement_role.picture, Some(input))])
+           }, (imaging_measurement_role.entries, entries), [(imaging_measurement_role.picture, input)], size: extent)
            select (MPSImage)entries;
 
     private static unsafe IO<Unit> Planned(
         CommandScope scope, Quantized rounding, DitherPattern pattern, uint period, MPSImage input, Option<MPSImage> palette, MPSImage destination) {
         float[] weights = pattern is DitherPattern.Diffusion spread ? [.. spread.Weights.ToArray().Cast<float>()] : [];
         uint columns = pattern is DitherPattern.Diffusion { Weights.Width: var width } ? (uint)width : 0u;
-        return from extent in IO.lift(input.Dimensions)
-               from thresholds in pattern switch {
-                   DitherPattern.Ordered ordered => IO.lift(Screen(ordered)).Bind(scope.Table).Map(Some),
-                   DitherPattern.Noise { Values: var values } => values.Traverse(mask => scope.Image(new Picture.Retained(mask))).As(),
-                   DitherPattern.Diffusion => IO.pure(Option<MPSImage>.None),
+        return from thresholds in pattern switch {
+                   DitherPattern.Ordered ordered => IO.lift(Screen(ordered)).Bind(scope.Table).Map(static screen => new PlannedSource(screen)),
+                   DitherPattern.Noise { Values: var values } => IO.pure(new PlannedSource(values)),
+                   DitherPattern.Diffusion => IO.pure(new PlannedSource(Option<Picture>.None)),
                }
                from rounded in scope.Record(nameof(Planners.imaging_dither_plan), pins => new imaging_dither {
                    rounding = rounding with { dither = Thresholds(pattern, period) }, weights = pins.Of<float>(weights), weight_count = (nuint)weights.Length, columns = columns,
-               }, extent, ((uint)imaging_dither_role.picture, destination), [
-                   ((uint)imaging_dither_role.scene, Some(input)), ((uint)imaging_dither_role.palette, palette), ((uint)imaging_dither_role.thresholds, thresholds),
+               }, (imaging_dither_role.picture, destination), [
+                   (imaging_dither_role.scene, input), (imaging_dither_role.palette, palette), (imaging_dither_role.thresholds, thresholds),
                ])
                select rounded;
     }
