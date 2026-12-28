@@ -8,6 +8,7 @@ using Rasm.Imaging.Video;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
+using Rasm.Storage.Digests;
 using Rasm.Traversals;
 
 namespace Rasm.Metal.Passes;

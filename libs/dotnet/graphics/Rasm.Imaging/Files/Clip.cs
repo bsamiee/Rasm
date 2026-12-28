@@ -9,6 +9,7 @@ using Rasm.Imaging.Depth;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
+using Rasm.Storage.Digests;
 
 namespace Rasm.Imaging.Files;
 

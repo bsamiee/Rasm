@@ -15,6 +15,7 @@ using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Reconstruction;
 using Rasm.Imaging.Warping;
+using Rasm.Storage.Digests;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Effects;
@@ -135,9 +136,9 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
         Encoding.AppendDigest(written);
         Display.Encoding.AppendDigest(written);
         return written
-            .Sequence(toSeq(Images.OrderBy(static file => file.Key, StringComparer.Ordinal)), static (held, file) => held.Text(file.Key).Integer(file.Value.Digest))
-            .Sequence(toSeq(Luts.OrderBy(static file => file.Key, StringComparer.Ordinal)), static (held, file) => held.Text(file.Key).Integer(RuntimeHelpers.GetHashCode(file.Value)))
-            .Sequence(toSeq(Clips.OrderBy(static file => file.Key, StringComparer.Ordinal)), static (held, file) => held.Text(file.Key).Integer(file.Value.Key(0)));
+            .Rows(toSeq(Images.OrderBy(static file => file.Key, StringComparer.Ordinal)), static (held, file) => held.Text(file.Key).Integer(file.Value.Digest))
+            .Rows(toSeq(Luts.OrderBy(static file => file.Key, StringComparer.Ordinal)), static (held, file) => held.Text(file.Key).Integer(RuntimeHelpers.GetHashCode(file.Value)))
+            .Rows(toSeq(Clips.OrderBy(static file => file.Key, StringComparer.Ordinal)), static (held, file) => held.Text(file.Key).Integer(file.Value.Key(0)));
     }
 
     // --- [VARIATION]

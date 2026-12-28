@@ -149,6 +149,21 @@ public static class ContentKeys {
 
         public XxHash128 Number(double value) => hash.Integer(BitConverter.DoubleToInt64Bits(value switch { double.NaN => double.NaN, 0d => 0d, _ => value }));
 
+        public XxHash128 Single(float value) => hash.Integer(BitConverter.SingleToUInt32Bits(value switch { float.NaN => float.NaN, 0f => 0f, _ => value }));
+
+        public XxHash128 Flag(bool value) => hash.Integer(value ? (byte)1 : (byte)0);
+
+        public XxHash128 Vector(Vector3 value) => hash.Raw(value);
+
+        public XxHash128 Matrix(Matrix4x4 value) => hash.Raw(value);
+
+        private XxHash128 Raw<T>(T value) where T : unmanaged {
+            hash.Append(MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in value)));
+            return hash;
+        }
+
+        public XxHash128 Optional<T>(Option<T> option, Func<XxHash128, T, XxHash128> row) => hash.Rows(option.ToSeq(), row);
+
         public XxHash128 Rows<TRow>(Seq<TRow> rows, Func<XxHash128, TRow, XxHash128> row) => rows.Fold(hash.Integer(rows.Count), row);
     }
 }

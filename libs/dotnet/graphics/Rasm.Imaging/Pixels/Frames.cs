@@ -13,6 +13,7 @@ using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Shading;
+using Rasm.Storage.Digests;
 using SixLabors.ImageSharp.PixelFormats;
 
 namespace Rasm.Imaging.Pixels;
@@ -191,7 +192,7 @@ public sealed class PixelFrame {
     public UInt128 Digest => _digest.Value;
 
     private UInt128 Digested() {
-        XxHash128 digest = new XxHash128().Integer(Origin.X).Integer(Origin.Y).ExtentValue(Size).ExtentValue(Extent);
+        XxHash128 digest = new XxHash128().Integer(Origin.X).Integer(Origin.Y).Integer(Size.Width).Integer(Size.Height).Integer(Extent.Width).Integer(Extent.Height);
         ColorMetadata.FromContent(Content).AppendDigest(digest);
         for (int y = 0; y < Size.Height; y++)
             digest.Append(MemoryMarshal.AsBytes(View.Span.GetRowSpan(y)));

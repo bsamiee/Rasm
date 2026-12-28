@@ -7,6 +7,7 @@ using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Frames;
 using Rasm.RhinoCommon.Viewport.Cameras;
+using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 

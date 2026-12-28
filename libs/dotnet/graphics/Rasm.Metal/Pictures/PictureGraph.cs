@@ -17,6 +17,7 @@ using Rasm.Metal.Passes;
 using Rasm.Metal.Pipelines;
 using Rasm.Metal.Reconstruction;
 using Rasm.Metal.Textures;
+using Rasm.Storage.Digests;
 using TinyEXR;
 
 namespace Rasm.Metal.Pictures;
@@ -187,7 +188,7 @@ internal sealed class PictureGraph {
                 chain.Steps.FoldM((Digest: new XxHash128().Integer(1).Integer(source).Integer(chain.Steps.Count), Edges: Seq(source)), HashRecord).As()),
             Work.Layers layers => Walked(layers.Backdrop).Bind(backdrop =>
                 new PictureDigest(self.Identity, HashRead, Content).Appended((new XxHash128().Integer(3).Integer(backdrop), Seq(backdrop)), layers.Laid)),
-            Work.Kernel kernel => HashRecord((new XxHash128().Integer(2).Integer(kernel.Reads.Count).Optional(kernel.Extent, static (written, extent) => written.ExtentValue(extent)), []), kernel.Record)
+            Work.Kernel kernel => HashRecord((new XxHash128().Integer(2).Integer(kernel.Reads.Count).Optional(kernel.Extent, static (written, extent) => written.Integer(extent.Width).Integer(extent.Height)), []), kernel.Record)
                 .Bind(record => kernel.Reads.FoldM(record, HashSource).As()),
             Work.Run run => HashRecord((new XxHash128().Integer(4).Integer(run.Stated.Kernel.Reads.Count).Integer(run.Stated.Outputs.Count), []), run.Record)
                 .Bind(record => run.Stated.Kernel.Reads.FoldM(record, HashRead).As())
@@ -200,7 +201,7 @@ internal sealed class PictureGraph {
     private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashRecord((XxHash128 Digest, Seq<UInt128> Edges) held, KernelRecord record)
         => record.Stated(record.Buffers).FoldM(
             (held.Digest.Integer(PictureDigest.s_library(record.Library)).Text(record.Function).Integer(record.GroupBytes)
-                .Sequence(record.Constants, static (written, constant) => written.Integer(constant.Index).Integer(constant.Value))
+                .Rows(record.Constants, static (written, constant) => written.Integer(constant.Index).Integer(constant.Value))
                 .Optional(record.Grid, static (written, grid) => written.Integer(grid.Width).Integer(grid.Height).Integer(grid.Depth).Flag(grid.Grouped).Flag(grid.Tiled)), held.Edges),
             (written, buffer) => buffer switch {
                 BoundRecord<KernelSource> rows => rows.Handles.FoldM((written.Digest.Bytes(rows.Bytes.Span).Integer(rows.Handles.Count), written.Edges),
@@ -233,9 +234,9 @@ internal sealed class PictureGraph {
     private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashOutput((XxHash128 Digest, Seq<UInt128> Edges) held, KernelOutput output)
         => output switch {
             KernelOutput.Picture picture => picture.Like.Fold(
-                Fin.Succ((Digest: held.Digest.Integer(0).Integer(picture.Channels).Optional(picture.Extent, static (written, extent) => written.ExtentValue(extent)), held.Edges)),
+                Fin.Succ((Digest: held.Digest.Integer(0).Integer(picture.Channels).Optional(picture.Extent, static (written, extent) => written.Integer(extent.Width).Integer(extent.Height)), held.Edges)),
                 (written, like) => written.Bind(read => HashRead(read, like))),
-            KernelOutput.Volume volume => (held.Digest.Integer(1).ExtentValue(volume.Extent).Integer(volume.Depth).Integer(volume.Channels), held.Edges),
+            KernelOutput.Volume volume => (held.Digest.Integer(1).Integer(volume.Extent.Width).Integer(volume.Extent.Height).Integer(volume.Depth).Integer(volume.Channels), held.Edges),
             KernelOutput.Rows rows => (held.Digest.Integer(2).Integer(rows.Count).Integer(rows.Stride), held.Edges),
             KernelOutput.Updated updated => HashRead((held.Digest.Integer(3), held.Edges), updated.Prior),
         };

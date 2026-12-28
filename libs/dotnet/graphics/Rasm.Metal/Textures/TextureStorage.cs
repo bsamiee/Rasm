@@ -5,6 +5,7 @@ using ObjCRuntime;
 using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
+using Rasm.Storage.Digests;
 
 namespace Rasm.Metal.Textures;
 

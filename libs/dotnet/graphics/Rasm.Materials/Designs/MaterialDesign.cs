@@ -10,6 +10,7 @@ using Rasm.Editing.Properties;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
+using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 

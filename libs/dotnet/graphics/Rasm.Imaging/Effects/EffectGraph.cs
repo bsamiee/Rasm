@@ -8,6 +8,7 @@ using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
+using Rasm.Storage.Digests;
 
 namespace Rasm.Imaging.Effects;
 

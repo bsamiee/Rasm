@@ -4,6 +4,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
 using Rasm.Imaging.Pixels;
+using Rasm.Storage.Digests;
 using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.Metadata.Profiles.Cicp;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
@@ -21,7 +22,7 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
 
     public static ColorEncoding Linear(Gamut gamut) => new(gamut, s_linear);
 
-    public void AppendDigest(XxHash128 hash) => hash.Matrix(Gamut.ToXyz).Text(Transfer.ToValue());
+    public XxHash128 AppendDigest(XxHash128 hash) => hash.Matrix(Gamut.ToXyz).Text(Transfer.ToValue());
 
     // --- [CICP]
 
@@ -248,7 +249,7 @@ public sealed record ColorMetadata {
 
     public static ColorMetadata FromContent(PixelContent content) => content is PixelContent.Values ? Data : new(content);
 
-    public void AppendDigest(XxHash128 hash)
+    public XxHash128 AppendDigest(XxHash128 hash)
         => hash.Optional(Content is PixelContent.Colors colors ? Some(colors) : None, static (digest, color) =>
                 digest.Text(color.Alpha.Key).Optional(color.Stated, static (current, encoding) => encoding.AppendDigest(current)))
             .Single(EdrHeadroom)

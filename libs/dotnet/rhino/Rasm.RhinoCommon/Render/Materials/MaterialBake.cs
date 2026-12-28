@@ -20,6 +20,7 @@ using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Settings;
+using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
@@ -65,7 +66,7 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
 
     internal static UInt128 Stated(MaterialFinish finish) => new XxHash128().Text(finish.Design.To()).Number(finish.Formed.Meters.ToDouble()).GetCurrentHashAsUInt128();
 
-    internal static UInt128 Key(FinishMaps maps, PixelExtent extent) => Digest().Digest(maps.Identity).ExtentValue(extent).GetCurrentHashAsUInt128();
+    internal static UInt128 Key(FinishMaps maps, PixelExtent extent) => Digest().Integer(maps.Identity).Integer(extent.Width).Integer(extent.Height).GetCurrentHashAsUInt128();
 
     internal static Seq<int> Stages(MaterialFinish finish) => Seq(int.Min(Coarse, finish.Texels), finish.Texels).Distinct().Strict();
 
@@ -95,7 +96,7 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
             None: () => use(static () => new LinearWorkflow()).Map(static flow => flow.PreProcessGammaOn ? flow.PreProcessGamma : 1f).Bracket().OnMainThread);
 
     private static IO<MaterialBake> Kept(MaterialBake asked, IO<MaterialMaps> maps) {
-        UInt128 key = new XxHash128().Digest(asked.Identity).Single(asked.Gamma).GetCurrentHashAsUInt128();
+        UInt128 key = new XxHash128().Integer(asked.Identity).Single(asked.Gamma).GetCurrentHashAsUInt128();
         IO<MaterialBake> source = Stored(asked, key, maps);
         IO<MaterialBake> read = IO.liftAsync(env => s_bakes.GetOrAddAsync(key, static (_, producer) =>
             producer.Source.RunAsync(producer.Token).AsTask(), (Source: source, env.Token)).AsTask().WaitAsync(env.Token));

@@ -6,6 +6,7 @@ using Rasm.ClangSharp;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials.Designs;
 using Rasm.Metal;
+using Rasm.Storage.Digests;
 using Rasm.Traversals;
 
 namespace Rasm.Materials.Metal;

@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Rasm.ClangSharp;
 using Rasm.Imaging.Pixels;
+using Rasm.Storage.Digests;
 
 namespace Rasm.Materials.Designs;
 

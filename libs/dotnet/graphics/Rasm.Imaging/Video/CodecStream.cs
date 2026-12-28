@@ -10,6 +10,7 @@ using Rasm.Imaging.Filters;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
+using Rasm.Storage.Digests;
 
 namespace Rasm.Imaging.Video;
 
