@@ -40,7 +40,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
     private int _closed;
     private int _publishing;
     private CancellationToken _cancellation;
-    private Seq<EventSignal> _waits;
+    private Seq<(IMTLSharedEvent Event, ulong Value)> _waits;
     private HashMap<WorkKey, double> _work;
     private double _seconds;
     private double _added;
@@ -246,14 +246,14 @@ internal sealed class CommandStream : MPSCommandBuffer {
         }
     }
 
-    internal Unit After(Seq<EventSignal> waits) {
+    internal Unit After(Seq<(IMTLSharedEvent Event, ulong Value)> waits) {
         _waits = waits;
         return unit;
     }
 
     private Action Following(Action commit)
         => () => {
-            Seq<EventSignal> waits = _waits;
+            Seq<(IMTLSharedEvent Event, ulong Value)> waits = _waits;
             _waits = [];
             ignore(waits.IsEmpty ? unit : Opened(RootCommandBuffer.CommandQueue).Map(gate => {
                 using (gate) {

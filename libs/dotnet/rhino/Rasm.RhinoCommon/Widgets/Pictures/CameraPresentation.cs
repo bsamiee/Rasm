@@ -373,35 +373,33 @@ internal sealed class CameraPresentation(
     private static Fin<bool> Presented(CameraPicture picture, LengthUnit unit, Pass pass, CameraPicture.Placement placement, CameraFrame frame,
         Option<CameraFrame> depth, UnitRect clip) {
         using CameraFrame? scene = depth.Bind(static held => held.Retain()).ValueUnsafe();
-        PresentedPicture shown = new(frame.Texture, new PicturePlace.Sheet(placement.First, placement.Last)) {
+        PresentedPicture shown = new(frame.Texture, (placement.First, placement.Last)) {
             Opacity = picture.Opacity, Crop = Some(clip), Edge = picture.Side, Color = frame.ColorSpace.Bind(space => Encoded(space, frame.EdrHeadroom)).Map(static source => (source, s_viewport)),
         };
         return picture.Projection switch {
             PictureProjection.Matched or PictureProjection.Screen => Drawn(shown).Map(static _ => true),
             PictureProjection.Standing => Standing(1f),
             PictureProjection.Worn worn => Optional(scene).Match(
-                Some: under => Viewed().Bind(view => Drawn(shown with {
-                    Place = new PicturePlace.Worn(view, under.Texture, worn.GridWidth, worn.GridHeight, UnitsNet.Length.FromMeters(worn.JumpThreshold)),
-                })).Map(static _ => false),
+                Some: under => Projected((under.Texture, worn.GridWidth, worn.GridHeight, UnitsNet.Length.FromMeters(worn.JumpThreshold))).Map(static _ => false),
                 None: () => Standing(worn.FallbackOpacity)),
         };
 
-        Fin<Unit> Drawn(PresentedPicture placed)
-            => pass.Presenter.Draw(new RenderEncoder(pass.Encoder), pass.Attachments, placed).Map(static resources => fun(resources.Dispose)());
+        Fin<Unit> Drawn(PresentedPicture placed) => pass.Presenter.Draw(pass.Encoder, pass.Attachments, placed);
 
         Fin<bool> Standing(float opacity)
-            => Viewed().Bind(view => Drawn(shown with {
-                Opacity = picture.Opacity * opacity,
-                Place = new PicturePlace.Standing(view, UnitsNet.Length.FromMeters(picture.Camera.TargetDepth * LengthUnit.Scale(picture.Camera.Unit, in LengthUnit.Meters))),
-            })).Map(_ => opacity > 0f);
+            => Projected(UnitsNet.Length.FromMeters(picture.Camera.TargetDepth * LengthUnit.Scale(picture.Camera.Unit, in LengthUnit.Meters)), opacity).Map(_ => opacity > 0f);
 
-        Fin<PictureView> Viewed()
+        Fin<Unit> Projected(Either<UnitsNet.Length, (IMTLTexture Depth, int Columns, int Rows, UnitsNet.Length Jump)> surface, float opacity = 1f)
             => from camera in picture.Camera.Imaging
                from world in pass.Facts.WorldToClip.ToFin(Fault.Of(RhinoReason.Missing, pass.Facts.Viewport))
                from sections in pass.Facts.MetalClipping
                let metersPerUnit = LengthUnit.Scale(in unit, in LengthUnit.Meters)
                let worldToClip = FrameScreenPort.RhinoToMetalClip * (world * Transform.Scale(Point3d.Origin, 1d / metersPerUnit))
-               select new PictureView(MemoryMarshal.Cast<float, Matrix4x4>(worldToClip.ToFloatArray(rowDominant: false))[0], camera) { Sections = sections };
+               from drawn in Drawn(shown with {
+                   Opacity = picture.Opacity * opacity,
+                   Place = new PictureView(MemoryMarshal.Cast<float, Matrix4x4>(worldToClip.ToFloatArray(rowDominant: false))[0], camera, surface) { Sections = sections },
+               })
+               select drawn;
     }
 
     private static Option<ColorMetadata> Encoded(SKColorSpace space, float headroom)

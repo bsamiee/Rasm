@@ -35,10 +35,10 @@ public sealed record FrameTextures(FrameTexture Read, FrameTexture Write, Frozen
     public bool Settled { get; init; }
 
     [Description("Values other queues or devices reach before the GPU starts this frame. The frames submitted after it on the same GPU wait with it")]
-    public Seq<EventSignal> Waits { get; init; }
+    public Seq<(IMTLSharedEvent Event, ulong Value)> Waits { get; init; }
 
     [Description("Values the frame reaches when it ends, also where it fails or is refused, so nobody waits for it in vain")]
-    public Seq<EventSignal> Signals { get; init; }
+    public Seq<(IMTLSharedEvent Event, ulong Value)> Signals { get; init; }
 
     [Description("Frames before this one, for steps that gather light or motion over time. Without it those steps start afresh")]
     public Option<TemporalHistory> History { get; init; }
