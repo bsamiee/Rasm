@@ -167,8 +167,8 @@
         },
         "oriented_swollen": {
             "base": "oriented",
-            "source": "Left in the rain: 15 % thicker at the edge after a day in water, the limit of EN 300 for OSB/3. Edges stand 0.5 to 3.8 mm above the board 100 mm in",
-            "damp": { "reach": 0.03, "swelling": 0.15, "parting": 1.5, "blister": 0.0006 },
+            "source": "Left in water for two days: 22 % thicker at the edge and 12.5 % at 25 mm in, the uncoated board of US patent 7547470",
+            "damp": { "reach": 0.044, "swelling": 0.22, "parting": 1.5, "blister": 0.0006 },
             "substances": { "strands": { "flakes": { "raising": 6.0 } } }
         },
         "chipboard": {
