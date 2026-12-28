@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <functional>
 #include <limits>
+#include <numbers>
 #include <tuple>
 #include <utility>
 
@@ -69,7 +70,7 @@ auto drafted(MTLSize coarse, MTLSize fine) -> std::array<Transient, 7> {
     };
 }
 
-auto drives(const simulation_fluid_scene& scene, float frame, std::span<const simulation_fluid_source> sources, std::span<const simulation_body> bodies) -> std::vector<Fluid::Drive> {
+auto drives(const simulation_fluid_scene& scene, float frame, std::span<const simulation_fluid_source> sources, std::span<const simulation_body> bodies, auto content) -> std::vector<Fluid::Drive> {
     const auto& fluid = scene.fluid;
     const auto& air = scene.air;
     const packed_float2 always{0.0F, std::numeric_limits<float>::infinity()};
@@ -83,12 +84,14 @@ auto drives(const simulation_fluid_scene& scene, float frame, std::span<const si
         const auto& [matter, rates] = std::tie(source.matter, source.rates);
         const bool toward = source.supply == simulation_supply_toward;
         const auto given = [&](float value, float rate) { return toward ? (rate > 0.0F ? value : 0.0F) : value * rate * frame; };
+        const auto spread = source.supply == simulation_supply_total ? 1.0F / content(source.shape) : 1.0F;
+        const auto fuel = given(matter.fuel, rates.fuel) * (source.supply == simulation_supply_total ? spread / air.density : 1.0F);
         return weighed(source.active,
             source.push > 0.0F ? length(source.velocity) : 0.0F,
             length(source.force),
             given(matter.temperature - (toward ? air.temperature : 0.0F), rates.temperature),
-            given(matter.smoke, rates.smoke),
-            scene.fuel != nullptr ? std::min(given(matter.fuel, rates.fuel), 1.0F) * simulation_fuel_lightness(*scene.fuel) : 0.0F);
+            given(matter.smoke, rates.smoke) * spread,
+            scene.fuel != nullptr ? std::min(fuel, 1.0F) * simulation_fuel_lightness(*scene.fuel) : 0.0F);
     };
     const auto moved = [&](const simulation_body& body) {
         return weighed(always, length(body.velocity) + length(body.spin) * length(body.shape.extent), 0.0F, body.warming > 0.0F ? body.temperature - air.temperature : 0.0F, 0.0F);
@@ -131,6 +134,12 @@ auto Fluid::scene(const simulation_fluid_scene& stated, double frame) const -> s
                 [&](const field_control& control) { return control.rows == list && control.offset < first + length && first < control.offset + control.lanes * sizeof(float); });
         };
         const auto in_sources = [&](std::size_t first, std::size_t length) { return reaches(sources_list, first, length); };
+        const auto content = [&](const simulation_shape& shape) {
+            constexpr auto rounded = std::numbers::pi_v<float> / 6.0F;
+            const std::array sides{2.0F * shape.extent.x, 2.0F * shape.extent.y, 2.0F * shape.extent.z};
+            const auto side = [&](std::size_t axis) { return along(cells(), axis) > 1U ? std::fmax(sides[axis], spacing()[axis]) : spacing()[axis]; };
+            return rounded * side(0U) * side(1U) * side(2U);
+        };
         auto needed = named(*follows);
         const bool warm = std::ranges::any_of(standing, [](const simulation_body& body) static { return body.warming > 0.0F; });
         return Scene{
@@ -144,14 +153,14 @@ auto Fluid::scene(const simulation_fluid_scene& stated, double frame) const -> s
             .colored = (stated.tracked >> static_cast<unsigned>(simulation_quantity_color) & 1U) != 0U || std::ranges::any_of(fed, colorful)
                        || in_sources(offsetof(simulation_fluid_source, matter.color), sizeof(packed_float3)) || in_sources(offsetof(simulation_fluid_source, rates.color), sizeof(float)),
             .curled = stated.fluid.confinement > 0.0F || reaches(0U, offsetof(simulation_fluid_scene, fluid.confinement), sizeof(float)),
-            .drives = drives(stated, static_cast<float>(frame), fed, standing),
+            .drives = drives(stated, static_cast<float>(frame), fed, standing, content),
             .needs = {.named = std::move(needed), .passing = stated.passing != 0U}
         };
     };
     return valid({
                      {.holds = air.density > 0.0F && (air.temperature > 0.0F || air.expansion > 0.0F), .reason = "what fills the box has a density, and a temperature or an expansion"},
                      {.holds = fed.size() <= simulation_most_sources, .reason = std::format("a scene takes at most {} sources", +simulation_most_sources)},
-                     {.holds = std::ranges::all_of(fed, [](const simulation_fluid_source& source) static { return source.supply <= simulation_supply_added; }),
+                     {.holds = std::ranges::all_of(fed, [](const simulation_fluid_source& source) static { return source.supply <= simulation_supply_total; }),
                          .reason = "a source gives matter in a way simulation_supply lists"},
                      {.holds = fuel == nullptr || (fuel->heat_capacity > 0.0F && fuel->ignition > 0.0F && air.temperature > 0.0F && air.oxygen > 0.0F),
                          .reason = "fuel burns with a heat capacity and an ignition temperature, in air with temperature and oxygen"},
@@ -584,7 +593,7 @@ auto Fluid::open(const simulation_library& library, const simulation_domain& dom
             auto levels = hierarchy(coarse) | std::views::transform([](MTLSize extent) static { return Level{.cells = extent}; }) | std::ranges::to<std::vector>();
             std::ranges::for_each(levels, [&](Level& level) { level.source = picture(level.cells); });
             std::ranges::for_each(levels | std::views::drop(1), [&](Level& level) { level.pressure = picture(level.cells); });
-            return std::move(storing.outcome).and_then([&] { return Transients::open(library.queue().memory(), drafted(coarse, fine)); }).transform([&](Transients drafts) {
+            return std::move(storing.outcome).and_then([&] { return Transients::open(library.queue->memory(), drafted(coarse, fine)); }).transform([&](Transients drafts) {
                 return Fluid{domain, resolution, std::move(levels), std::move(drafts)};
             });
         };

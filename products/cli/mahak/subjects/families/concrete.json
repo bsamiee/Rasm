@@ -79,8 +79,7 @@
                                 { "opening": 0.002, "passing": 0.0 }
                             ]
                         },
-                        "segregation": 0.8,
-                        "patch": 0.22
+                        "clustering": { "reach": [0.22, 0.22, 0.22], "contrast": 0.28 }
                     },
                     "parts": [
                         { "name": "limestone", "kind": { "base": "limestone", "body": { "color": [0.42, 0.37, 0.3] }, "figure": { "color": [0.525, 0.463, 0.375] }, "variety": 0.14, "clouding": 0.35, "veining": 0.02, "pitch": 0.012, "stretch": 2.0 }, "share": 0.5 },

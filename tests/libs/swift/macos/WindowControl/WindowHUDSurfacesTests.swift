@@ -24,12 +24,57 @@ struct WindowHUDSurfacesTests {
 
     @Test func aWindowDraggedDownInQuartzMovesDownInAppKit() { expectNoDifference(CGPoint(x: 100, y: 500).moved(byQuartz: CGSize(width: 40, height: 25)), CGPoint(x: 140, y: 475)) }
 
-    @Test(arguments: [(0, SIMD2<Float>(0, -1)), (2, SIMD2(1, 0)), (4, SIMD2(0, 1)), (6, SIMD2(-1, 0))]) func theMenuLightsTheSlotItRuns(slot: Int, direction: SIMD2<Float>) {
-        let configuration = RadialMenuConfiguration()
-        let viewport = HUDOverlayViewport(size: configuration.canvasSize(for: .standard, pixelScale: 2), pixelScale: 2)
+    private static func regions(of group: RegionGroup) -> [SurfaceRegion] {
+        switch group.outline {
+        case .figures(let figures, _):
+            figures.compactMap { figure in
+                switch figure {
+                case .region(let region): region
+                default: nil
+                }
+            }
+        default: []
+        }
+    }
+
+    @Test(arguments: [(0, -90.0), (2, 0), (4, 90), (6, 180)]) func theMenuLightsTheSlotItRuns(slot: Int, middle: Double) throws {
         let state = RadialState(origin: .zero, slotCount: 8, currentSlot: slot)
-        let axis = state.uniforms(metrics: .standard, selected: true, configuration: configuration, viewport: viewport, context: EffectContext(), entry: 1).sector_axis
-        #expect(abs(axis.x - direction.x) < 1e-4 && abs(axis.y - direction.y) < 1e-4)
+        let looks = OverlayLooks(menu: { part, _ in part == .slot(slot, isLit: true) ? [RegionStyle(styles: [.fill(.white)])] : [] })
+        let lit = state.groups(in: CGSize(width: 240, height: 240), metrics: .standard, RadialMenuConfiguration(), looks: looks).flatMap(Self.regions)
+        expectNoDifference(lit.count, 1)
+        #expect(try abs(#require(lit.first?.arc).middle.degrees - middle) < 1e-9)
+    }
+
+    @Test func aGapPartsTheRingIntoItsSlots() {
+        var configuration = RadialMenuConfiguration()
+        let looks = OverlayLooks(menu: { part, _ in part == .ring ? [RegionStyle(styles: [.fill(.white)])] : [] })
+        let pieces = { (configuration: RadialMenuConfiguration) in
+            RadialState(origin: .zero, slotCount: 4).groups(in: CGSize(width: 240, height: 240), metrics: .standard, configuration, looks: looks).flatMap(Self.regions)
+        }
+        expectNoDifference(pieces(configuration).map { piece in piece.arc == nil }, [true])
+        configuration.slotGap = 6
+        let parted = pieces(configuration)
+        expectNoDifference(parted.count, 4)
+        #expect(parted.allSatisfy { piece in piece.arc.map { arc in arc.width.degrees < 90 && arc.width.degrees > 80 } ?? false })
+    }
+
+    @Test func aPreviewRunsItsSpannedZonesTogetherAndLeavesTheOthersApart() {
+        let zones = [0, 416, 832].map { x in CGRect(x: x, y: 0, width: 400, height: 800) }
+        let bounds = CGRect(x: 0, y: 0, width: 1_232, height: 800)
+        let preview = ZonePreviewSnapshot(displayID: 1, canvasBounds: bounds, zoneRects: zones, activeIndices: [2], spannedIndices: [0, 1])
+        let looks = OverlayLooks(zone: { _, _ in [RegionStyle(styles: [.fill(.white)])] })
+        let groups = preview.groups(placing: preview.target, in: bounds, ZonePreviewConfiguration(), looks: looks)
+        expectNoDifference(groups.map { group in Self.regions(of: group).count }, [1, 2])
+        expectNoDifference(groups.map(\.frame), [zones[2], zones[0].union(zones[1])])
+    }
+
+    @Test(arguments: [(CGPoint(x: 200, y: 10), Direction.up), (CGPoint(x: 390, y: 100), .right), (CGPoint(x: 200, y: 190), .down), (CGPoint(x: 10, y: 100), .left), (CGPoint(x: 200, y: 100), nil)] as [(CGPoint, Direction?)])
+    func aDropTargetMarksThePartUnderThePointer(point: CGPoint, edge: Direction?) {
+        let bounds = CGRect(x: 0, y: 0, width: 400, height: 200)
+        let target = DragDropTarget(WindowRecord(id: 1, ownerPID: 100, bounds: bounds), at: point, using: .default)
+        let sides = target.sides(inset: 0, radii: .zero, placed: .identity)
+        expectNoDifference(sides.filter(\.isChosen).map(\.edge), [edge])
+        #expect(abs(sides.compactMap(\.region.arc).reduce(0) { total, arc in total + arc.width.degrees } - 360) < 1e-9)
     }
 
     @Test(

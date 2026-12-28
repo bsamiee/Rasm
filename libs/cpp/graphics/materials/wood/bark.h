@@ -496,7 +496,7 @@ inline auto material_bark_damp::held(const Dual<2> right, const Dual<2> above, c
 
     // --- [FURROWS]
 
-    const Surface_location grown = Surface_location::of(scar.point);
+    const Surface_location grown = Surface_location::of(scar.point, stem.outward);
     const material_girth covering = harvest.bare ? with<&material_girth::laid>(girth, stripping.laid) : girth;
     const Split_bark parting = since.value > 0.0F && furrows.active() ? covering.split(furrows, thick, since) : Split_bark{};
     const material_fractures cracks{
@@ -526,7 +526,7 @@ inline auto material_bark_damp::held(const Dual<2> right, const Dual<2> above, c
     const auto spread = [&](const Dual<2> at) { return at.pulled_back(metal::transpose(pixel)); };
     const Strata_point upright{spread(point[1]), spread(point[2]), spread(point[0]), 0.0F, pixel};
     const Dual<2> ring = rings.around({upright.along, upright.strike, upright.depth, 0.0F, pixel}, branch(seed, ringed));
-    const Strand_sample string = strings.active() ? strings.sampled(straight_guide(seated, 0.0F).closing(held.period, rotation(down))) : empty_strands();
+    const Strand_sample string = strings.sampled(straight_guide(seated, 0.0F).closing(held.period, rotation(down)));
     const Dual<2> swell = crack.lift(motion, 1.0F - open) + crack.settled + healing.rise + ring * rings.rise + string.height * (1.0F - open) - harvest.sunk;
     const auto bared = [&] {
         constexpr float sharpness = 3.0F;
@@ -595,7 +595,7 @@ inline auto material_bark_damp::held(const Dual<2> right, const Dual<2> above, c
     const Dual<2> bare = 1.0F - (1.0F - open) * (1.0F - dressed.broken) * (1.0F - healing.cork) * (1.0F - ring * rings.torn) * (1.0F - harvest.edge) * kept;
     const auto torn = [&]() __attribute__((always_inline)) {
         const Surface_state inside = held.with<&Surface_state::stock>(stem) >> cork;
-        const Strand_sample fiber = fibers.active() ? fibers.sampled(straight_guide(stem, 0.0F).closing(held.period, rotation(down))) : empty_strands();
+        const Strand_sample fiber = fibers.sampled(straight_guide(stem, 0.0F).closing(held.period, rotation(down)));
         const float shade = metal::exp(variety * fiber.coverage() * triangular_quantile(unit_draws(uint2(fiber.element)).x));
         const auto broken = toned(inside.surface, depth * shade, 0.0F, inside.surface.roughness);
         return blended(dressed.state, inside.with<&Surface_state::surface, &Surface_state::constituent>(broken, uint(material_bark_part_break)).raised(fiber.height), bare);

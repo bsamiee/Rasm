@@ -57,17 +57,17 @@ auto drawn(const Image& image, const std::string& name, const Record& record, id
     const auto target = [&](MTLPixelFormat format) { return checked(image.gpu.texture(image.extent, format, MTLTextureUsageRenderTarget)); };
     const id<MTLTexture> colors = target(MTLPixelFormatRGBA32Float);
     const id<MTLTexture> named = target(MTLPixelFormatR32Uint);
-    const std::vector<test::metal::Buffer_binding> bound{{.index = 0, .buffer = image.uniform(record)}, {.index = 1, .buffer = shapes}};
-    const auto count = shapes != nil ? 2U : 1U;
-    const std::vector<test::metal::Buffer_binding> buffers(std::from_range, bound | std::views::take(count));
+    const id<MTLBuffer> places = checked(image.gpu.upload(std::views::indices(rows) | std::ranges::to<std::vector>()));
+    const std::vector<test::metal::Buffer_binding> bound{{.index = 0, .buffer = image.uniform(record)}, {.index = 1, .buffer = shapes}, {.index = 3, .buffer = places}};
+    const auto read = [&](std::size_t most) { return std::vector<test::metal::Buffer_binding>(std::from_range, bound | std::views::take(shapes != nil ? most : 1U)); };
     constexpr test::metal::Blend_equation over{.destination = MTLBlendFactorOneMinusSourceAlpha};
     const std::array<Step, 1> steps{test::metal::Render_pass{
         .colors = {{.texture = colors}, {.texture = named}},
         .draws = {
             {.vertex_entry = name + "_vertex",
                 .fragment_entry = name + "_fragment",
-                .vertex_buffers = buffers,
-                .fragment_buffers = buffers,
+                .vertex_buffers = read(3),
+                .fragment_buffers = read(2),
                 .targets = {{.blending = test::metal::Blending{.rgb = over, .alpha = over}}, {}},
                 .primitive = MTLPrimitiveTypeTriangleStrip,
                 .vertex_count = 4,
@@ -188,6 +188,35 @@ TEST_CASE("A bar of no length draws a line as thin as asked", "[gpu]") {
     with_image(side, side, [](const Image& image) static {
         const auto sheet = barred(image, even(), {10, 50, 20.5F, 20.5F}, {.least = {0, 1}});
         CHECK_THAT(sheet.ink(), Catch::Matchers::WithinRel(40.0, 0.01));
+    });
+}
+
+TEST_CASE("Only marks in view are listed, in the order of their rows", "[gpu]") {
+    with_image(side, side, [](const Image& image) static {
+        const id<MTLBuffer> numbers = checked(image.gpu.upload(std::to_array<std::array<float, 2>>({{32, 32}, {-20, 32}, {-3, 32}, {32, 90}, {60, 60}})));
+        const id<MTLBuffer> knots = image.uniform(white);
+        const chart_mark_columns rows{
+            .across = column(numbers, 0, 2),
+            .up = column(numbers, 1, 2),
+            .shape = constant(0),
+            .radius = channel(constant(5)),
+            .turn = channel(constant(0)),
+            .color = painted(knots),
+            .opacity = channel(constant(1))
+        };
+        const id<MTLBuffer> seen = checked(image.gpu.buffer(5 * sizeof(std::uint32_t)));
+        const std::array<Step, 1> steps{test::metal::Dispatch{
+            .entry = "chart_marks_seen",
+            .grid = MTLSizeMake(5, 1, 1),
+            .buffers =
+                {{.index = 0, .buffer = seen},
+                    {.index = 1, .buffer = checked(image.gpu.buffer(sizeof(chart_bin)))},
+                    {.index = 2, .buffer = image.uniform(chart_marks{.frame = even(), .page = page(), .rows = rows, .earlier = rows, .progress = 1, .shapes = 1, .count = 5})},
+                    {.index = 3, .buffer = image.uniform(chart_shape{.aspect = 1})}},
+            .indirect_resources = {numbers, knots}
+        }};
+        checked(image.gpu.run(steps));
+        CHECK(checked(image.gpu.read<std::uint32_t>(seen)) == std::vector<std::uint32_t>{1, 0, 1, 0, 1});
     });
 }
 

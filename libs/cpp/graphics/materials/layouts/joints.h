@@ -102,15 +102,26 @@ typedef struct ROLE(finish, 0.5F) SUBJECT(joints) material_pointing {
     return metal::isfinite(unit.bed.value) ? filled() : unit;
 }
 
+[[gnu::always_inline]] static inline auto partly_pointed(const Surface_state unit, const Surface_state whole, const Dual<2> share) -> Surface_state {
+    const auto opened = [&] {
+        const Surface_state open = recessed(unit);
+        return covered(open, whole, share).with<&Surface_state::edge, &Surface_state::gap_depth>(unit.edge, share.value > 0.5F ? 0.0F : open.gap_depth);
+    };
+    return share.value < 1.0F ? opened() : whole;
+}
+
+[[gnu::always_inline]] static inline auto filling_left(const Surface_state unit, const float recess) -> Dual<2> {
+    const float thickness = unit.gap_depth - metal::max(recess, 0.0F);
+    return thickness > 0.0F && unit.surroundings.worn.value > 0.0F ? 1.0F - smoothstep(0.9F * thickness, thickness, unit.surroundings.worn) : Dual<2>(1.0F);
+}
+
 [[gnu::always_inline]] inline auto material_joint_filler::operator()(const Surface_state held, const Surface_state second, const Dual<2> area) const -> Surface_state {
     const auto filled = [&] {
         const Surface_state bed = section.bedded(held);
         const Surface_state filling = second.raised(bed.height)
                                           .with<&Surface_state::period, &Surface_state::edge, &Surface_state::bed, &Surface_state::gap, &Surface_state::corner, &Surface_state::unit>(
                                               held.period, bed.edge, held.bed, held.gap, held.corner, bed.unit);
-        const Surface_state whole = pointed(held, filling);
-        const Surface_state open = recessed(held);
-        return area.value < 1.0F ? covered(open, whole, area).with<&Surface_state::edge, &Surface_state::gap_depth>(held.edge, area.value > 0.5F ? 0.0F : open.gap_depth) : whole;
+        return partly_pointed(held, pointed(held, filling), area * filling_left(held, section.recess));
     };
     const bool stated = joint == 0U || joint == held.unit.joint;
     return stated && area.value > 0.0F && metal::isfinite(held.bed.value) ? filled() : held;
@@ -165,9 +176,9 @@ typedef struct ROLE(finish, 0.5F) SUBJECT(joints) material_pointing {
             return share.value > 0.0F ? blended(held, residue, share) : held;
         };
         const Surface_state face = beside ? smeared() : held;
-        return filled ? pointed(face, filling) : face;
+        return filled ? partly_pointed(face, pointed(face, filling), filling_left(held, joint.recess)) : face.with<&Surface_state::gap_depth>(0.0F);
     };
-    return metal::isfinite(held.bed.value) ? bonded(held, (filled || beside ? worked() : held).with<&Surface_state::gap_depth>(0.0F)) : held;
+    return metal::isfinite(held.bed.value) ? bonded(held, filled || beside ? worked() : held.with<&Surface_state::gap_depth>(0.0F)) : held;
 }
 
 #endif

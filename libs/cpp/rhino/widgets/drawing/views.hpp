@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -11,9 +12,8 @@
 
 #include "rhino/errors.hpp"
 #include "rhino/viewport/passes.hpp"
-#include "rhino/widgets/lists.h"
-#include "rhino/widgets/styles/styles.hpp"
-#include "rhino/widgets/styles/transitions.hpp"
+#include "rhino/widgets/lists/lists.h"
+#include "styles.hpp"
 
 namespace rhino::widgets {
 
@@ -46,6 +46,14 @@ struct View {
     auto matches(const View& other) const -> bool;
 };
 
+struct Draw_pass {
+    std::reference_wrapper<Scene> scene;
+    std::reference_wrapper<const View> view;
+    std::reference_wrapper<CRhinoDisplayPipeline> pipeline;
+    viewport::Depth_test::Shown shown{viewport::Depth_test::Shown::always};
+    std::optional<const List&> live{};
+};
+
 struct Frame {
     Clock::time_point at;
     unsigned int serial;
@@ -54,11 +62,13 @@ struct Frame {
     std::vector<ON_PlaneEquation> sections{};
 };
 
+enum class Layer_order : std::uint8_t { pictures, passive, active };
+
 struct Staged {
     Resolved_style style;
     std::span<const viewport::Depth_test::Shown> passes;
     std::uint32_t part;
-    bool passive;
+    Layer_order layer;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

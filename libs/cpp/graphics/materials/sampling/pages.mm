@@ -141,8 +141,9 @@ auto Page_levels::page_of(std::uint32_t key) const -> Page {
 
 auto Page_levels::closing(const Page& page) const -> std::uint32_t {
     const auto meets = [](std::uint32_t place, float texel, float size, float strip) static {
-        const auto first = (static_cast<float>(place) * material_page_side - material_page_border) * texel;
-        return static_cast<std::uint32_t>(strip > 0.0F && (first < strip || first + material_page_slot * texel > size));
+        const auto first = static_cast<std::int64_t>(place) * material_page_side - material_page_border;
+        const auto last = first + material_page_slot;
+        return static_cast<std::uint32_t>(strip > 0.0F && (static_cast<float>(first) * texel < strip || static_cast<float>(last) * texel > size));
     };
     const auto& texel = at(page.level).texel;
     return meets(page.x, texel.x, table.size.x, table.closing.x) | meets(page.y, texel.y, table.size.y, table.closing.y) << 1U;

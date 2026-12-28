@@ -15,8 +15,10 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto wrapped_mesh(metal::texture2d<float, metal::access::read> mesh, const constant metal_grid_origin& first, const uint2 pixel) -> float4 {
-    return mesh.read((uint2(first.x, first.y) + pixel) % texture_extent(mesh));
+auto wrapped_mesh(const metal::texture2d<float, metal::access::sample> mesh, const Relief_domain domain, constant metal_grid_origin* const raster, const uint2 pixel) -> float4 {
+    const uint2 extent(raster[1].x, raster[1].y);
+    const uint2 place = (uint2(raster[0].x, raster[0].y) + pixel) % extent;
+    return domain_sample(mesh, domain, shading::sample_position(place) * float2(texture_extent(mesh)) / float2(extent), 0.0F);
 }
 
 }
@@ -25,24 +27,24 @@ auto wrapped_mesh(metal::texture2d<float, metal::access::read> mesh, const const
 
 [[kernel]] void material_sky(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::sample> heights [[texture(1)]],
-    metal::texture2d<float, metal::access::read> mesh [[texture(2)]],
+    metal::texture2d<float, metal::access::sample> mesh [[texture(2)]],
     constant Relief_sky_view& settings [[buffer(0)]],
     constant Relief_domain& domain [[buffer(1)]],
-    constant metal_grid_origin& first [[buffer(2)]]) {
+    constant metal_grid_origin* raster [[buffer(2)]]) {
     const uint2 pixel = grid_position();
     const float4 sky = sky_view(heights, domain, settings, pixel);
-    output.write(float4(sky.xyz, sky.w * wrapped_mesh(mesh, first, pixel).z), pixel);
+    output.write(float4(sky.xyz, sky.w * wrapped_mesh(mesh, domain, raster, pixel).z), pixel);
 }
 
 [[kernel]] void material_curvature(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::sample> heights [[texture(1)]],
-    metal::texture2d<float, metal::access::read> mesh [[texture(2)]],
+    metal::texture2d<float, metal::access::sample> mesh [[texture(2)]],
     constant Relief_curvature& settings [[buffer(0)]],
     constant Relief_domain& domain [[buffer(1)]],
-    constant metal_grid_origin& first [[buffer(2)]]) {
+    constant metal_grid_origin* raster [[buffer(2)]]) {
     const uint2 pixel = grid_position();
     const auto [convexity, axis] = principal_curvature(relief_dual(heights, domain, shading::sample_position(pixel), settings.radius), domain.texel_size);
-    output.write(float4(combine_curvatures(convexity, wrapped_mesh(mesh, first, pixel).xy), axis), pixel);
+    output.write(float4(combine_curvatures(convexity, wrapped_mesh(mesh, domain, raster, pixel).xy), axis), pixel);
 }
 
 [[kernel]] void material_surrounded(metal::texture2d<float, metal::access::sample> sky [[texture(0)]],
@@ -75,7 +77,8 @@ auto wrapped_mesh(metal::texture2d<float, metal::access::read> mesh, const const
         const auto nearest = [&](const uint slot, const auto image) { return Raster_place{place(slot, image)}.texel(domain_of(slot), texture_extent(image)); };
         const auto spread = [&](const auto image) { return spanning_duals(image, seat, region); };
         const auto read_over = [&](const uint slot, const auto image, const float4 absent) {
-            return metal::is_null_texture(image) ? absent : material_has_points ? values_of(spread(image)) : image.read(nearest(slot, image));
+            const bool spans = material_has_points || (!windowed(slot) && metal::any(coarser(image) != 1.0F));
+            return metal::is_null_texture(image) ? absent : spans ? values_of(spread(image)) : image.read(nearest(slot, image));
         };
         const auto pages = [&] { return Prepared_pages{table, listed, slots, points[texel.index].entry}; };
         const metal::array<Surface_shape, material_shape_scales> stated{{{float2(0.0F), read_over(1U, curvature, float4(0.0F)).xy}}};
@@ -112,7 +115,7 @@ auto wrapped_mesh(metal::texture2d<float, metal::access::read> mesh, const const
                 const float4 found = sky.read(nearest(material_surrounding_sky, sky));
                 return {found.xyz, seat.seen(Dual<2>(found.w, gradient_at(sky, domain_of(material_surrounding_sky), place(material_surrounding_sky, sky), float2(1.0F))[3]))};
             };
-            return metal::is_null_texture(sky) ? Opening{held.surroundings.sky, held.surroundings.visibility} : material_has_points ? around() : over();
+            return metal::is_null_texture(sky) ? Opening{held.surroundings.sky, held.surroundings.visibility} : material_has_points || !windowed(material_surrounding_sky) ? around() : over();
         }();
         const auto flowing = [&] {
             const float2 scale = coarser(runoff);

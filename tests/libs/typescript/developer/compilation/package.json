@@ -1,0 +1,13 @@
+{
+    "name": "@rasm/test-compilation",
+    "private": true,
+    "description": "@rasm/compilation suites over stored shader libraries, relinked and retried",
+    "type": "module",
+    "devDependencies": {
+        "@rasm/compilation": "workspace:*",
+        "@rasm/testing-nx": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "vitest": "catalog:"
+    }
+}

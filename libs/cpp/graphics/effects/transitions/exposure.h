@@ -77,7 +77,8 @@ static inline auto channel_times(const effect_transition_timing& timing) -> floa
 }
 
 static inline auto exposed_reach(const effect_transition_timing& timing) -> float {
-    const float open = imaging_shutter_reach(timing.shutter) * metal::abs(timing.rate);
+    const packed_float2 span = imaging_shutter_span(timing.shutter, packed_float2(0.0F, 1.0F));
+    const float open = metal::max(-span.x, span.y) * metal::abs(timing.rate);
     return open > 0.0F ? open : 0.0F;
 }
 

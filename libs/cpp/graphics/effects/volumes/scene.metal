@@ -1,7 +1,9 @@
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/light/transport.h"
 #include "graphics/shading/random/sequences.h"
+#include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/visibility.h"
 #include "matter.hpp"
 #include "scene.h"
@@ -165,11 +167,11 @@ template <typename Through>
     const auto own = [&](const int3 cells) { return int3(metal::floor(share * float3(cells))); };
     return fold(Steps<volume_levels>(coarsest + 1U), float3(0.0F), [&](const uint step, const float3 held) {
         const uint level = coarsest - step;
-        const int3 cells(volume_extent(emission, level));
-        const int3 parents(volume_extent(emission, metal::min(level + 1U, coarsest)));
+        const int3 cells = int3(volume_extent(emission, level));
+        const int3 parents = int3(volume_extent(emission, metal::min(level + 1U, coarsest)));
         const int3 ratio = cells / parents;
         const int3 first = step == 0U ? int3(0) : ratio * (own(parents) - 1);
-        const uint3 extent(step == 0U ? cells : 3 * ratio);
+        const uint3 extent = uint3(step == 0U ? cells : 3 * ratio);
         const float3 block = box.block(float3(cells));
         return fold(Steps<coarsest_cells>(extent.x * extent.y * extent.z), held, [&](const uint index, const float3 sum) {
             const int3 cell = first + cell_at(index, extent);
@@ -213,14 +215,16 @@ template <typename Through>
 
 [[kernel]] void effect_volume_noise(metal::texture3d<float, metal::access::write> output [[texture(0)]], constant effect_volume& volume [[buffer(0)]], constant packed_float3& up [[buffer(1)]]) {
     const uint3 cell = grid_index();
-    const float3 cells(volume_extent(output));
+    const float3 cells = float3(volume_extent(output));
     const float3 point = Volume_box::of(volume.place, float3(volume.size)).middle(float3(cell), cells);
     const float3 spacing = float3(volume.size) / cells;
-    const float height = metal::max(metal::dot(point, float3(up)) - volume.base, 0.0F);
+    const float height = metal::max(metal::dot(point, float3(up)) - volume.level, 0.0F);
     const float3 carried = point - float3(volume.drift) - float3(volume.shear) * height;
     const float3 along(volume.along);
     const float3 laid = carried - along * (metal::dot(carried, along) * (1.0F - 1.0F / metal::max(volume.stretch, 1.0F)));
-    output.write(float4(noise_sample(volume.noise, float4(laid, volume.turnover), seeded(volume.seed), metal::max3(spacing.x, spacing.y, spacing.z)).value), cell);
+    const float width = metal::max3(spacing.x, spacing.y, spacing.z);
+    const field_noise noise = volume.noise;
+    output.write(float4(noise.share(Field_site(Surface_location{laid, float3(width, 0.0F, 0.0F), float3(0.0F, width, 0.0F)}, volume.turnover)).value), cell);
 }
 
 // --- [LIGHT_OF_FLAMES]
@@ -233,7 +237,7 @@ template <typename Through>
     constant Volume_cells& part [[buffer(2)]]) {
     constexpr uint across = 3U;
     const uint3 cell = grid_index();
-    const float3 cells(volume_extent(output));
+    const float3 cells = float3(volume_extent(output));
     const Volumes volumes{matter, part.volume + 1U, glow, float2(0.0F), float3(frame.view.up), Grid_reads{grids}};
     const device Volume_box& box = matter[part.volume].box;
     const float3 way = box.edge(2U) / cells.z;
@@ -276,7 +280,7 @@ template <typename Through>
         const float3 up = safe_normalize(box.edge(1U));
         const float3 block = box.block(float3(cells));
         const Moments sum = fold(Steps<most>(cells.x * cells.y * cells.z), Moments{}, [&](const uint at, const Moments held) {
-            const uint3 cell(cell_at(at, cells));
+            const uint3 cell = uint3(cell_at(at, cells));
             const float3 light = emission.read(cell, level).rgb;
             const float weight = shading::channel_mean(light);
             const float3 place = box.middle(float3(cell), float3(cells)) - middle;

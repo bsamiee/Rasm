@@ -35,13 +35,17 @@ public struct Following: Equatable, Sendable {
 
     package var answered: Field { Field(field_value(value: .one, least: 0, most: 1, unit: parameter_unit_one), .varying(\.value, following: self)) }
 
-    package func scaled(from start: Double, to end: Double) -> Self {
+    public func scaled(from start: Double, to end: Double) -> Self {
         let place = { (share: SIMD4<Float>) in Float(start) + (Float(end) - Float(start)) * share }
         let knots = response.knots.isEmpty ? [.init(0, .zero), .init(1, .one)] : response.knots
         var copy = self
         copy.response = FieldResponse(knots: knots.map { knot in .init(knot.at, place(knot.value)) }, blend: response.knots.isEmpty ? .linear : response.blend, measure: response.measure)
         return copy
     }
+
+    public var inverted: Self { scaled(from: 1, to: 0) }
+
+    public func combined(_ operation: field_operation = .product, with other: Self) -> Self { Self(answered.combined(operation, with: other.answered)) }
 
     public init(_ field: Field, at knots: [FieldResponse.Knot], blend: field_blend = .smooth, measure: field_measure = .value, lane: field_lane = .x, reach: field_reach = .texel) {
         self.init(field, lane: lane, reach: reach, response: FieldResponse(knots: knots, blend: blend, measure: measure))

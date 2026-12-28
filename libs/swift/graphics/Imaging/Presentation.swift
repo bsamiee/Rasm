@@ -162,16 +162,14 @@ public enum ImageGuide: Sendable {
     }
 }
 
-@MemberwiseInit(.public) public struct ImageStudioLight {
-    public var lighting: imaging_reference_lighting
-    public var highlights: [imaging_highlight] = []
-
+extension imaging_reference_lighting {
     public func passes(into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+        let lamps = unsafe UnsafeBufferPointer(start: highlights.first, count: Int(highlights.count))
         let samples =
-            highlights.flatMap { lamp in
+            unsafe lamps.flatMap { lamp in
                 [SIMD4(lamp.center.x, lamp.center.y, lamp.sharpness, lamp.intensity), SIMD4(lamp.gel.color.x, lamp.gel.color.y, lamp.gel.color.z, 0)]
             } + [.zero]
         let table = try ImageGPU.table(samples, on: target.device, rowWidth: samples.count)
-        return [ImageGPU.kernel("imaging_reference_picture", into: target, reading: [table], buffers: [.value(lighting)])]
+        return unsafe [ImageGPU.kernel("imaging_reference_picture", into: target, reading: [table], buffers: [.value(self)])]
     }
 }

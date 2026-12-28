@@ -5,6 +5,7 @@
 #include "graphics/materials/structure/interlacing.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/structure/solids.h"
+#include "graphics/materials/structure/strands.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/section.h"
 #include "graphics/shading/parameter.h"
@@ -14,9 +15,9 @@
 #include "graphics/materials/layouts/units.h"
 #include "graphics/materials/structure/ridges.h"
 #include "graphics/materials/weathering/liquids.h"
-#include "graphics/shading/fields/cellular.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -77,28 +78,20 @@ typedef struct SUBJECT(form) material_glass_forming {
 } material_glass_forming;
 
 typedef struct SUBJECT(relief) material_glass_roller {
-    field_pressing figure MEANING("Figure engraved in the roller, its lengths in meters");
-    float scatter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Irregularity of dishes hammered into the roller by hand, 0 for an engraved figure in ranks");
+    field_pressing figure MEANING("Figure engraved in the roller in ranks, its lengths in meters. Dishes strewn by a hammer are a figure of the face");
     float chill PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the figure the melt left unfilled as it set, which lowers it and blunts its seams") USUAL(0.0F, 0.4F);
     float girth PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Travel of the sheet over one turn of the roller, 0 where no joint shows") USUAL(0.3F, 1.5F);
     float joint PARAMETER(parameter_unit_meter, -0.002F, 0.002F, "Height of the line the joint of the engraving prints once a turn") USUAL(-0.0001F, 0.0001F);
-    uint32_t seed SEED("Draw of the hammered dishes");
 #ifdef __METAL_VERSION__
     auto operator()(const Surface_location at, const Pattern_period period) const -> Dual<2>;
 #endif
 } material_glass_roller;
 
 typedef struct SUBJECT(light) material_glass_trails {
-    float spacing PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between threads of glass that run down the face, 0 for none") USUAL(0.01F, 0.1F);
-    float width PARAMETER(parameter_unit_meter, 0.00001F, 0.1F, "Half the width of a thread at a third of its height") USUAL(0.0005F, 0.004F);
-    float height PARAMETER(parameter_unit_meter, -0.01F, 0.01F, "Rise of a thread above the face, a groove below 0") USUAL(0.0002F, 0.002F);
-    float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction from one thread to the next");
-    float wander PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Deviation of a thread from its line") USUAL(0.0F, 0.002F);
+    material_strands threads MEANING("Threads of glass that run down the face, side by side at their pitch, grooves where their depth lies below 0");
+    material_strands drops MEANING("Drops that hang on those threads, one after another along the same pitch, their gap the glass between two");
+    float sway PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of a thread from its line") USUAL(0.0F, 0.002F);
     float reach PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Length over which it strays") USUAL(0.02F, 0.2F);
-    float drop PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Radius of the drops that hang on a thread, 0 for none") USUAL(0.001F, 0.01F);
-    float drop_height PARAMETER(parameter_unit_meter, -0.01F, 0.01F, "Rise of a drop above the face") USUAL(0.0003F, 0.003F);
-    float drop_spacing PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Distance between drops of one thread") USUAL(0.02F, 0.2F);
-    uint32_t seed SEED("Draw of the threads");
 #ifdef __METAL_VERSION__
     auto operator()(const Surface_location at, const Pattern_period period) const -> Dual<2>;
 #endif
@@ -136,7 +129,7 @@ typedef struct ROLE(substance, 0.5F) SUBJECT(form) material_glass {
 #ifdef __METAL_VERSION__
     auto spacings() const -> metal::array<Pattern_steps, 3>;
     auto dyed(const Surface_state held) const -> material_constituent;
-    auto stacked(const material_constituent near, const float depth) const -> struct Glass_stack;
+    auto stacked(const material_constituent near, const float depth, const float worn) const -> struct Glass_stack;
     auto molten(const Surface_location at, const struct Glass_stack stack) const -> material_solid;
 #endif
     STAGE
@@ -167,24 +160,6 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(light) material_fluorescence {
     STAGE
 } material_fluorescence;
 
-typedef struct ROLE(finish, 0.3F) SUBJECT(light) material_temper {
-    float wave PARAMETER(parameter_unit_meter, 0.0F, 0.005F, "Height of the wave the rollers left in the hot sheet, crest to trough") USUAL(0.0F, 0.00013F);
-    float wavelength PARAMETER(parameter_unit_meter, 0.0F, 5.0F, "Travel of the sheet over one turn of a roller") USUAL(0.15F, 0.4F);
-    float travel PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the sheet travelled through the furnace");
-    packed_float2 jets PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance between quench jets across the travel and along it, a zero second distance for air slots that run along")
-        USUAL(0.0F, 0.08F);
-    float retardation PARAMETER(parameter_unit_micrometer, 0.0F, 5.0F, "Distance light of one polarization falls behind the other between jets, 0 for annealed glass") USUAL(0.0F, 0.2F);
-    float drift PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Spread of the logarithm of that distance between places") USUAL(0.0F, 0.6F);
-    float polarized PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the arriving light that is polarized, most from clear sky a quarter turn from the sun or through a filter") USUAL(0.0F, 1.0F);
-    uint32_t seed SEED("Draw of the quench");
-    STAGE
-#ifdef __METAL_VERSION__
-    auto spacings() const -> metal::array<Pattern_steps, 2> {
-        return {{{float2(wave > 0.0F ? wavelength : 0.0F, 0.0F), float2(0.0F), travel}, grid_steps(retardation > 0.0F ? float2(jets) : float2(0.0F), travel + M_PI_2_F)}};
-    }
-#endif
-} material_temper;
-
 // --- [LAID_OVER]
 
 typedef struct ROLE(finish, 0.5F) SUBJECT(light) material_cover_glass {
@@ -197,24 +172,11 @@ typedef struct ROLE(finish, 0.5F) SUBJECT(light) material_cover_glass {
 #ifdef __METAL_VERSION__
 
 struct Glass_stack {
-    float3 absorbed MEANING("Light absorbed on one way through the body") = 0.0F;
-    float3 scattered = 0.0F;
-    float forward = 0.0F;
-    float2 bent MEANING("Index and dispersion, each by the thickness that has it") = 0.0F;
-    float thickness = 0.0F;
+    Constituent_mixture body MEANING("Every ply by the way light has through it"){};
     float clouded MEANING("Turns light has lost its way by on one way through the body") = 0.0F;
     float3 tint MEANING("Light absorbed on one way through the clear plies in front of it") = 0.0F;
     float front MEANING("Thickness of those plies") = 0.0F;
-
-    auto medium(const material_constituent otherwise) const -> material_constituent {
-        const float inverse = safe_div(1.0F, thickness);
-        const float turned = metal::dot(scattered, float3(1.0F / 3.0F));
-        const auto stacked = [&] {
-            const auto body = otherwise.attenuating(absorbed * inverse, scattered * inverse, safe_div(forward, turned));
-            return with<&material_constituent::ior, &material_constituent::dispersion>(body, bent.x * inverse, bent.y * inverse);
-        };
-        return thickness > 0.0F ? stacked() : otherwise;
-    }
+    float taken MEANING("Meters later events take that the plies so far did not hold") = 0.0F;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -234,7 +196,7 @@ inline auto material_glass_lines::operator()(const Dual<2> across, const Dual<2>
 inline auto material_glass_forming::guide(const Surface_location at) const -> Strand_guide {
     const auto spun = [&] {
         const Strand_guide polar = round_guide(at, float2(center));
-        return wobble > 0.0F ? polar.steered(unit_fields(at, 0.5F * radius, 1.0F, branch(seed, 1U))[0] * wobble) : polar;
+        return wobble > 0.0F ? polar.steered(rough(at, 0.5F * radius, 1.0F, branch(seed, 1U)) * wobble) : polar;
     };
     return radius > 0.0F ? spun() : straight_guide(at, direction);
 }
@@ -245,7 +207,7 @@ inline auto material_glass_forming::operator()(const Surface_location at, const 
         const auto torn = [&] {
             constexpr float2 lip(0.72F, 0.14F);
             constexpr float crispness = 4.5F;
-            const Dual<2> jag = unit_fields(at, 0.35F * scar_radius, 0.5F, branch(seed, 2U))[0];
+            const Dual<2> jag = rough(at, 0.35F * scar_radius, 0.5F, branch(seed, 2U));
             const Dual<2> away = path.across - (lip.x + jag * lip.y) * scar_radius;
             return max(1.0F - abs(away) * (crispness / scar_radius), 0.0F) * max(0.7F + jag * 0.4F, 0.0F) * scar;
         };
@@ -272,62 +234,26 @@ inline auto material_glass_forming::operator()(const Surface_location at, const 
 // --- [IMPRESSED_FIGURES]
 
 inline auto material_glass_roller::operator()(const Surface_location at, const Pattern_period period) const -> Dual<2> {
-    const auto pressed = [&] {
-        const float2 pitch(figure.pitch);
-        const auto engraved = [&] {
-            const auto filled_in = with<&field_pressing::depth, &field_pressing::fillet>(figure, figure.depth * (1.0F - chill), figure.fillet + 0.25F * chill * pitch.x);
-            return filled_in(at, period, figure.corners.first);
-        };
-        const auto hammered = [&] {
-            const Repeating_lattice tile = repeating(metal::float2x2(float2(pitch.x, 0.0F), float2(0.0F, pitch.y)), period, figure.turn);
-            const metal::float2x2 axes = metal::transpose(tile.stated);
-            const Place<2, 2, true, true> place{{{{plane_axis(at, axes[0]) / pitch.x, plane_axis(at, axes[1]) / pitch.y}}}, metal::float2x2(1.0F), tile.cells(), seed, 0U};
-            const Dual<2> inward = Cells<>{{}, scatter, 0.0F}(place).border();
-            const float rounding = figure.fillet / metal::min(pitch.x, pitch.y) + 0.25F * chill;
-            const Dual<2> inset = rounding > 0.0F ? squared(inward) / (length(inward, Dual<2>(rounding)) + rounding) : inward;
-            return -expm1(squared(inset) * -16.0F) * (figure.depth * (1.0F - chill));
-        };
-        const auto printed = [&] {
-            constexpr float breadth = 0.0008F;
-            const Repeating_guide turned = straight_guide(at, figure.turn, float2(0.0F, girth), period);
-            const Dual<2> across = turned.path.across;
-            return mound(across - metal::rint(across.value / turned.step.y) * turned.step.y, breadth, at.footprint()) * joint;
-        };
-        const Dual<2> relief = scatter > 0.0F && pitch.y > 0.0F ? hammered() : engraved();
-        return girth > 0.0F && joint != 0.0F ? relief + printed() : relief;
+    const auto filled_in = with<&field_pressing::depth, &field_pressing::fillet>(figure, figure.depth * (1.0F - chill), figure.fillet + 0.25F * chill * figure.pitch.x);
+    const Dual<2> engraved = filled_in(at, period, figure.corners.first);
+    const auto printed = [&] {
+        constexpr float breadth = 0.0008F;
+        const Repeating_guide turned = straight_guide(at, figure.turn, float2(0.0F, girth), period);
+        const Dual<2> across = turned.path.across;
+        return mound(across - metal::rint(across.value / turned.step.y) * turned.step.y, breadth, at.footprint()) * joint;
     };
-    return figure.pitch.x > 0.0F && figure.depth != 0.0F ? pressed() : Dual<2>();
+    return girth > 0.0F && joint != 0.0F ? engraved + printed() : engraved;
 }
 
 inline auto material_glass_trails::operator()(const Surface_location at, const Pattern_period period) const -> Dual<2> {
     const auto laid = [&] {
-        const float pixel = at.footprint();
-        const Repeating_lattice tile = repeating(metal::float2x2(float2(drop_spacing, 0.0F), float2(0.0F, spacing)), period, direction + M_PI_2_F);
-        const metal::float2x2 axes = metal::transpose(tile.stated);
-        const Dual<2> across = plane_axis(at, axes[1]);
-        const float line = metal::floor(across.value / spacing);
-        const uint filament = pcg(uint3(as_type<uint>(wrapped_index(int(line), tile.rows())), seed, 1U)).x;
-        const auto swayed = [&] {
-            const Place<2, 2, true> place{{{{plane_axis(at, float2(1.0F, 0.0F)), plane_axis(at, float2(0.0F, 1.0F))}}}, metal::float2x2(1.0F), int2(0), 0U, 0U};
-            return gradient_noise(filament).repeating(period.length, reach)(place) * wander;
-        };
-        const Dual<2> beside = across - (line + 0.5F) * spacing + (wander > 0.0F ? swayed() : Dual<2>());
-        const auto hung = [&] {
-            const Dual<2> run = plane_axis(at, axes[0]) / drop_spacing;
-            const float place = metal::floor(run.value);
-            const float2 draw = unit_draws(tile.wrapped(int2(int(place), int(line))), branch(seed, 2U)).xy;
-            const float room = 1.0F - metal::min(2.0F * drop / drop_spacing, 1.0F);
-            const Dual<2> from = (run - place - 0.5F - room * (draw.x - 0.5F)) * drop_spacing;
-            return mound<2>(length(from, beside), drop * (0.5F + 0.5F * draw.y), pixel) * drop_height;
-        };
-        const Dual<2> risen = mound(beside, width, pixel) * height;
-        const auto merged = [&] {
-            const Dual<2> bead = hung();
-            return height * drop_height < 0.0F ? risen + bead : drop_height < 0.0F ? min(risen, bead) : max(risen, bead);
-        };
-        return drop * metal::abs(drop_height) > 0.0F ? merged() : risen;
+        const Surface_location swayed = sway > 0.0F ? at.moved(float3(bearing(threads.orientation + M_PI_2_F), 0.0F), undulation(at, float3(reach), threads.seed) * sway) : at;
+        const Strand_guide path = straight_guide(swayed, 0.0F, period);
+        const Dual<2> risen = threads.relief(path);
+        const Dual<2> hung = drops.relief(path);
+        return metal::min(threads.depth, drops.depth) < 0.0F ? risen + hung : max(risen, hung);
     };
-    return spacing > 0.0F ? laid() : Dual<2>(0.0F);
+    return threads.active() ? laid() : Dual<2>();
 }
 
 // --- [PANE]
@@ -336,7 +262,7 @@ inline auto material_glass::spacings() const -> metal::array<Pattern_steps, 3> {
     return {
         {roller.figure.steps(),
             grid_steps(float2(0.0F, roller.joint != 0.0F ? roller.girth : 0.0F), roller.figure.turn),
-            grid_steps(trails.spacing > 0.0F ? float2(trails.drop_spacing, trails.spacing) : float2(0.0F), trails.direction + M_PI_2_F)}
+            grid_steps(float2(trails.drops.length + trails.drops.gap, trails.threads.pitch), trails.threads.orientation)}
     };
 }
 
@@ -351,33 +277,24 @@ inline auto material_glass::spacings() const -> metal::array<Pattern_steps, 3> {
     return strength != 1.0F ? chosen.attenuating(float3(chosen.absorption) * strength, float3(chosen.scattering), chosen.asymmetry) : chosen;
 }
 
-inline auto material_glass::stacked(const material_constituent near, const float depth) const -> Glass_stack {
+[[gnu::always_inline]] inline auto material_glass::stacked(const material_constituent near, const float depth, const float worn) const -> Glass_stack {
     constexpr uint count = material_glass_plies + 1U;
     constexpr float cloudy = 0.25F;
-    return fold(Steps<count>(), Glass_stack{}, [&](const uint index, const Glass_stack held) {
+    return fold(Steps<count>(), Glass_stack{.taken = worn}, [&](const uint index, const Glass_stack held) {
         const uint place = side > 0U ? count - 1U - index : index;
         const material_constituent medium = place > 0U ? plies[place - 1U].medium.solved() : near;
-        const float crossed = place > 0U ? plies[place - 1U].thickness : depth;
-        const float3 turned = crossed * float3(medium.scattering);
-        const float mean = metal::dot(turned, float3(1.0F / 3.0F));
-        const float clouded = (1.0F - medium.asymmetry) * mean;
+        const float whole = place > 0U ? plies[place - 1U].thickness : depth;
+        const float crossed = metal::max(whole - held.taken, 0.0F);
+        const float clouded = (1.0F - medium.asymmetry) * crossed * metal::dot(float3(medium.scattering), float3(1.0F / 3.0F));
         const bool covered = clouded >= cloudy && held.clouded < cloudy;
-        const Glass_stack below = covered ? Glass_stack{.tint = held.absorbed, .front = held.thickness} : held;
-        return Glass_stack{
-            below.absorbed + crossed * float3(medium.absorption),
-            below.scattered + turned,
-            below.forward + medium.asymmetry * mean,
-            below.bent + crossed * float2(medium.ior, medium.dispersion),
-            below.thickness + crossed,
-            below.clouded + clouded,
-            below.tint,
-            below.front
-        };
+        const Glass_stack below = covered ? Glass_stack{.tint = held.body.absorbed, .front = held.body.share} : held;
+        return Glass_stack{below.body.joined(medium, crossed), below.clouded + clouded, below.tint, below.front, metal::max(held.taken - whole, 0.0F)};
     });
 }
 
 [[gnu::always_inline]] inline auto material_glass::molten(const Surface_location at, const Glass_stack stack) const -> material_solid {
-    material_solid body = with<&material_solid::matrix, &material_solid::thickness>(sheet, stack.medium(sheet.matrix), stack.thickness);
+    const float thickness = stack.body.share;
+    material_solid body = with<&material_solid::matrix, &material_solid::thickness>(sheet, thickness > 0.0F ? stack.body.settled(0.0F) : sheet.matrix, thickness);
     const float stretched = forming.radius > 0.0F ? math_tau * forming.guide(at).along.value + M_PI_2_F : forming.direction;
     each(Steps<material_solid_inclusions>(), [&](const uint index) { body.inclusions[index].direction += stretched; });
     each(Steps<2U>(side > 0U ? 2U : 0U), [&](const uint index) {
@@ -392,7 +309,8 @@ inline auto material_glass::stacked(const material_constituent near, const float
     const bool turned = side > 0U;
     const auto own = with<&material_glass_forming::seed>(forming, forming.seed ^ piece);
     const Surface_state melt = piece > 0U && forming.radius > 0.0F ? held.with<&Surface_state::stock>(held.unit.within * wall_axes) : held;
-    const Glass_stack stack = stacked(dyed(held), sheet.thickness + (rim > 0.0F ? unit_coverage(-held.edge - rim, 0.5F * rim).value * rim_depth : 0.0F));
+    const float seam = rim > 0.0F ? unit_coverage(-held.edge - rim, 0.5F * rim).value * rim_depth : 0.0F;
+    const Glass_stack stack = stacked(dyed(held), sheet.thickness + seam, held.surroundings.worn.value);
     const material_solid body = molten(melt.stock, stack);
     const auto formed = [&](const Surface_state at) {
         const Dual<2> figure = roller(at.stock, at.period) + own(at.stock, at.period) + trails(at.stock, at.period);
@@ -411,7 +329,7 @@ inline auto material_glass::stacked(const material_constituent near, const float
 
 [[gnu::always_inline]] static inline auto behind_glass(const Surface_state held, const float depth, const metal_surface_properties body, const Dual<2> area, const uint kind) -> Surface_state {
     const auto& glass = held.surface;
-    const float below = depth * glass.thickness;
+    const float below = metal::max(metal::mix(-held.surroundings.worn.value, glass.thickness, depth), 0.0F);
     const auto seen = below > 0.0F ? overlaid(body, material_constituent::of(glass).transmitted(2.0F * below).rgb, glass.ior, glass.roughness, below) : body;
     return held.replaced(seen, area, kind).with<&Surface_state::height>(select(held.height, held.height - below, area.value > 0.5F));
 }
@@ -444,39 +362,13 @@ inline auto material_glass::stacked(const material_constituent near, const float
     return absorption * yield > 0.0F ? held.with<&Surface_state::surface>(glowing()) : held;
 }
 
-[[gnu::always_inline]] inline auto material_temper::operator()(const Surface_state held) const -> Surface_state {
-    const Surface_location at = held.stock;
-    const float pixel = at.footprint();
-    const auto rolled = [&] {
-        const Dual<2> phase = plane_axis(at, metal::transpose(repeating(spacings()[0], held.period).stated)[0]) * (math_tau / wavelength);
-        const float cosine = metal::cos(phase.value);
-        return phase.mapped(cosine, -metal::sin(phase.value), -cosine) * (0.5F * wave * frequency_clamp(pixel / wavelength));
-    };
-    const auto strained = [&] {
-        constexpr float grouped = 4.0F;
-        const auto& surface = held.surface;
-        const float2 place = repeating(spacings()[1], held.period).stated * at.point.xy;
-        const auto between = [&](const float way, const float pitch) {
-            const float sine = metal::sinpi(way / pitch);
-            return pitch > 0.0F ? metal::mix(0.5F, sine * sine, frequency_clamp(pixel / pitch)) : 0.0F;
-        };
-        const float cooled = (1.0F - between(place.x, jets.x)) * (1.0F - between(place.y, jets.y));
-        const float3 crossed = metal::sinpi(retardation * (1.0F - cooled) * uneven(at.point, grouped * metal::max(jets.x, jets.y), brownian, drift, pixel, seed) / rgb_wavelengths);
-        const float3 seen = 1.0F - polarized * crossed * crossed;
-        const float3 cleared = surface.transmission.rgb * metal::powr(seen, float3(safe_div(surface.transmission_depth, surface.thickness)));
-        return with<&metal_surface_properties::transmission, &metal_surface_properties::specular>(
-            surface, float4(cleared, surface.transmission.a), float4(surface.specular.rgb * seen, surface.specular.a));
-    };
-    const Surface_state waved = wave * wavelength > 0.0F ? held.raised(rolled()) : held;
-    return retardation * polarized > 0.0F ? waved.with<&Surface_state::surface>(strained()) : waved;
-}
-
 // --- [LAID_OVER]
 
 [[gnu::always_inline]] inline auto material_cover_glass::operator()(const Surface_state held) const -> Surface_state {
     const auto covered = [&] {
-        const Dual<2> inside = unit_coverage(held.edge);
-        const Dual<2> top = max((metal::isfinite(held.bed.value) ? held.bed : Dual<2>()) + face(held.site, face.seed) + thickness, held.coat);
+        const Dual<2> left = thickness - held.surroundings.worn;
+        const Dual<2> inside = unit_coverage(held.edge) * shape_coverage(-left);
+        const Dual<2> top = max((metal::isfinite(held.bed.value) ? held.bed : Dual<2>()) + face(held.site, face.seed) + left, held.coat);
         const auto below = submerged(held.surface, glass, face.roughness, top.value - held.coat.value);
         return held.with<&Surface_state::surface, &Surface_state::coat>(phase_mixed(held.surface, below, inside.value), mix(held.coat, top, inside));
     };

@@ -22,6 +22,8 @@ extern "C" {
 #include "graphics/imaging/film/emulsions.h"
 #include "graphics/imaging/film/frame.h"
 #include "graphics/imaging/film/grain.h"
+#include "graphics/imaging/film/presets.h"
+#include "graphics/imaging/film/stocks.h"
 }
 
 namespace imaging {
@@ -35,7 +37,7 @@ constexpr float first_band = 0.4F;
 constexpr float band_step = 0.01F;
 constexpr std::size_t bands = 31U;
 
-auto process_of(const Film_stock& stock) -> Film_tables {
+auto process_of(const Film_stock& stock) -> Film_process {
     Film_stage camera = film_stage_metered;
     camera.stock = stock;
     return {.camera = camera, .print = film_stage_metered, .printing = film_printing_timed, .projection = film_projection_xenon, .working = rec709_gamut};
@@ -53,7 +55,7 @@ struct Darkroom {
             step(std::move(entry), grid, std::views::zip_transform(bind, std::views::indices(outputs.size()), outputs) | std::ranges::to<std::vector>(), {{.buffer = image.uniform(record)}}));
     }
 
-    auto table(const Film_tables& process) -> id<MTLTexture> {
+    auto table(const Film_process& process) -> id<MTLTexture> {
         const auto extent = MTLSizeMake(film_table_width, film_table_height, 1U);
         const auto output = passes.target(extent);
         then("imaging_film_table", extent, {output}, {}, process);
@@ -66,14 +68,19 @@ struct Darkroom {
         return image.read(output, steps).front();
     }
 
-    auto grained(id<MTLTexture> table, id<MTLTexture> formed, float pixel) -> std::vector<float> {
-        const Film_frame frame{.gauge = film_gauge_still35, .stage = film_stage_code_camera, .index = 0, .reel = 1U, .pixel = pixel, .origin = {}};
+    auto grained(const Film_stock& stock, id<MTLTexture> formed, float pixel) -> std::vector<float> {
+        const auto process = process_of(stock);
+        const Film_grain grain{
+            .frame = {.gauge = film_gauge_still35, .stage = film_stage_code_camera, .index = 0, .reel = 1U, .pixel = pixel, .origin = {}},
+            .amount = {.x = 1.0F, .y = 1.0F, .z = 1.0F},
+            .crystals = film_crystals(process.camera)
+        };
         const std::vector crystals{passes.target(), passes.target(), passes.target()};
         const std::vector clouds{passes.target(), passes.target(), passes.target()};
         const auto dyes = passes.target();
-        then("imaging_film_grain", image.extent, crystals, {formed, table}, Film_grain{.frame = frame, .amount = {.x = 1.0F, .y = 1.0F, .z = 1.0F}});
-        then("imaging_film_clouds", image.extent, clouds, {crystals[0], crystals[1], crystals[2], table}, frame);
-        then("imaging_film_dyes", image.extent, {dyes}, {formed, clouds[0], clouds[1], clouds[2], table}, frame);
+        then("imaging_film_grain", image.extent, crystals, {formed}, grain);
+        then("imaging_film_clouds", image.extent, clouds, {crystals[0], crystals[1], crystals[2]}, grain);
+        then("imaging_film_dyes", image.extent, {dyes}, {formed, clouds[0], clouds[1], clouds[2], table(process)}, grain);
         return image.read(dyes, steps) | std::views::transform([](const std::array<float, 4>& dye) static { return dye[0]; }) | std::ranges::to<std::vector>();
     }
 };
@@ -124,13 +131,14 @@ TEST_CASE("A metered gray card on a slide lets through about a tenth of the ligh
     const auto stock = GENERATE(std::cref(film_stock_ektachrome_100d), std::cref(film_stock_kodachrome_64));
     with_image(1U, 1U, [stock](const Image& image) {
         Darkroom darkroom{.image = image};
-        const auto table = darkroom.table(process_of(stock));
+        const auto process = process_of(stock);
+        const auto table = darkroom.table(process);
         const auto metered = darkroom.exposed(table, in_color, image.solid({gray_card, gray_card, gray_card, 1.0F}), nil);
         const Film_frame frame{.gauge = film_gauge_still35, .stage = film_stage_code_camera, .index = 0, .reel = 1U, .pixel = 6.0F, .origin = {}};
         const auto black = image.solid({});
         const std::array pictures{darkroom.passes.target(), darkroom.passes.target(), darkroom.passes.target()};
         darkroom.then("imaging_film_development", image.extent, {pictures[0]}, {image.solid(metered), black, black, table}, frame);
-        darkroom.then("imaging_film_dyes", image.extent, {pictures[1]}, {pictures[0], nil, nil, nil, table}, frame);
+        darkroom.then("imaging_film_dyes", image.extent, {pictures[1]}, {pictures[0], nil, nil, nil, table}, Film_grain{.frame = frame, .amount = {}, .crystals = film_crystals(process.camera)});
         darkroom.then("imaging_film_transmission", image.extent, {pictures[2]}, {pictures[1], table}, frame);
         const auto light = image.read(pictures[2], darkroom.steps).front();
         CHECK(light[1] > 0.05F);
@@ -142,7 +150,7 @@ TEST_CASE("Two paints that part in daylight match under a lamp with no light whe
     with_image(1U, 1U, [](const Image& image) static {
         const auto plain = [](float) static { return 0.5F; };
         const auto notched = [](float wavelength) static { return std::abs(wavelength - 0.55F) < 0.025F ? 0.1F : 0.5F; };
-        const auto green = [&](const Film_tables& process, auto paint) {
+        const auto green = [&](const Film_process& process, auto paint) {
             Darkroom darkroom{.image = image};
             return darkroom.exposed(darkroom.table(process), in_reflectance, nil, slices_of(image, paint))[1];
         };
@@ -166,8 +174,7 @@ TEST_CASE("Even Tri-X at a density of 1 has the rms granularity of 17 its data s
     constexpr NSUInteger side = 512U;
     with_image(side, side, [=](const Image& image) {
         Darkroom darkroom{.image = image};
-        const auto table = darkroom.table(process_of(film_stock_tri_x_400));
-        const auto density = darkroom.grained(table, image.solid({1.0F, 0.0F, 0.0F, 0.0F}, side, side), pixel);
+        const auto density = darkroom.grained(film_stock_tri_x_400, image.solid({1.0F, 0.0F, 0.0F, 0.0F}, side, side), pixel);
         const auto readings = averaged(density, side, static_cast<std::size_t>(std::lround(aperture / static_cast<double>(pixel))));
         CHECK_THAT(std::sqrt(moments(readings, readings)), Catch::Matchers::WithinRel(static_cast<double>(published), 0.2));
     });
@@ -178,7 +185,7 @@ TEST_CASE("A scan at twice the pitch shows the clumps of the finer one", "[gpu][
     with_image(side, side, [](const Image& image) static {
         const auto scanned = [&](float pixel) {
             Darkroom darkroom{.image = image};
-            return darkroom.grained(darkroom.table(process_of(film_stock_tri_x_400)), image.solid({1.0F, 0.0F, 0.0F, 0.0F}, side, side), pixel);
+            return darkroom.grained(film_stock_tri_x_400, image.solid({1.0F, 0.0F, 0.0F, 0.0F}, side, side), pixel);
         };
         const auto fine = averaged(scanned(4.0F), side, 2U);
         const auto whole = scanned(8.0F);

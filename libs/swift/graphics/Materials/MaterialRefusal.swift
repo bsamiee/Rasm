@@ -38,7 +38,6 @@ extension RenderingError {
     func shown(at place: String?) -> Self {
         switch (self, place) {
         case (.refused(let refusal), let place?) where refusal.place == nil: .refused(Refusal(refusal.reason, at: place, stating: "\(place): \(refusal.description)"))
-        case (.unreadableImage(let url?), let place?): .refused(Refusal(.missing, at: place, stating: "\(place): \(url.lastPathComponent) cannot be read as a picture"))
         default: self
         }
     }

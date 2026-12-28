@@ -21,8 +21,8 @@ struct LiquidLevelTests {
     }
 
     @Test(arguments: [(LiquidLevel.Depth.flat, 2.0), (.round, 3.0)], [40.0, 2000.0]) func halfTheVolumeOfAFunnelLiesUnderItsSurface(shape: (depth: LiquidLevel.Depth, power: Double), side: Double) {
-        let size = CGSize(width: side, height: 1.5 * side)
-        let level = LiquidLevel(level: 0.5, vessel: .path(Self.funnel, drawnIn: CGSize(width: 1, height: 1)), depth: shape.depth)
+        let size = CGSize(width: side, height: side)
+        let level = LiquidLevel(level: 0.5, outline: .path(Self.funnel, drawnIn: CGSize(width: 1, height: 1)), depth: shape.depth)
         let surface = Self.record(of: level, in: size).surface
         let expected = 1 - pow(0.5, 1 / shape.power)
         #expect(abs(Double(surface.height) / size.height - expected) < 0.01)
@@ -30,7 +30,7 @@ struct LiquidLevelTests {
 
     @Test(arguments: [(0.25, 0.5), (0.5, 0.5.squareRoot()), (0.75, 2.0.squareRoot() - 0.5)]) func aLeaningBoxFillsFromItsCorner(share: Double, depth: Double) {
         let side = 200.0
-        let level = LiquidLevel(level: share, vessel: .outline(.bounds), tilt: .degrees(45))
+        let level = LiquidLevel(level: share, outline: .bounds, tilt: .degrees(45))
         let surface = Self.record(of: level, in: CGSize(width: side, height: side)).surface
         #expect(simd_distance(surface.down, SIMD2(repeating: Float(0.5.squareRoot()))) < 1e-5)
         #expect(abs(Double(surface.foot - surface.height) / side - depth) < 0.01)

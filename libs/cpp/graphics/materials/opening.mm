@@ -15,7 +15,6 @@ using data::outcomes::each;
 using graphics::scheduling::Cause;
 using graphics::scheduling::failure;
 using graphics::scheduling::Failure;
-using graphics::scheduling::required;
 using graphics::scheduling::viewed;
 
 namespace graphics::materials {
@@ -32,16 +31,6 @@ auto listing_of(const material_shaders& source) -> std::string {
         return std::string{bytes.begin(), bytes.end()};
     };
     return !stated.empty() || located == nullptr ? std::string{stated.begin(), stated.end()} : beside();
-}
-
-auto shaders_of(id<MTLDevice> device, const material_shaders& source) -> std::expected<id<MTLLibrary>, Failure> {
-    NSError* error = nil;
-    const auto* const located = source.path;
-    const auto data = viewed(static_cast<const std::byte*>(source.bytes), source.size);
-    const auto made = located != nullptr ? [device newLibraryWithURL:file_at(located) error:&error]
-                      : !data.empty()    ? [device newLibraryWithData:dispatch_data_create(data.data(), data.size(), nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT) error:&error]
-                                         : nil;
-    return required<id<MTLLibrary>>(made, error, located != nullptr ? located : "a shader library held in memory", Cause::missing);
 }
 
 auto matched(std::span<const id<MTLLibrary>> before, id<MTLLibrary> holder, const Listed& listed) -> std::expected<void, Failure> {
@@ -62,8 +51,7 @@ auto matched(std::span<const id<MTLLibrary>> before, id<MTLLibrary> holder, cons
 
 // --- [LIBRARY]
 
-auto opened(id<MTL4CommandQueue> _Nullable queue, std::span<const material_shaders> sources, const std::string& archives, std::uint64_t digest)
-    -> std::expected<std::unique_ptr<material_library>, Failure> {
+auto opened(id<MTL4CommandQueue> _Nullable queue, std::span<const material_shaders> sources, scheduling::Opening opening) -> std::expected<std::unique_ptr<material_library>, Failure> {
     const auto catalog = std::make_shared<Catalog>();
     const auto listed = [&](const material_shaders& source) { return catalog->read(listing_of(source)); };
     const auto described = [&] { return catalog->describe(); };
@@ -75,11 +63,14 @@ auto opened(id<MTL4CommandQueue> _Nullable queue, std::span<const material_shade
     const auto native = [&] {
         std::vector<id<MTLLibrary>> holders{};
         const auto add = [&](const material_shaders& source) {
-            return shaders_of(queue.device, source).and_then([&](id<MTLLibrary> holder) {
+            return scheduling::library_of(queue.device, {.path = source.path, .bytes = source.bytes, .size = source.size}).and_then([&](id<MTLLibrary> holder) {
                 return listed(source).and_then([&](const Listed& held) { return matched(holders, holder, held); }).transform([&] { holders.push_back(holder); });
             });
         };
-        const auto open = [&] { return scheduling::Queue::open(queue, {.libraries = holders, .archives = archives, .layout = digest}); };
+        const auto open = [&] {
+            opening.libraries = holders;
+            return scheduling::Queue::open(queue, opening);
+        };
         return each(sources, add).and_then(described).and_then(open).transform([&](std::shared_ptr<scheduling::Queue> held) {
             return std::make_unique<material_library>(catalog, std::make_shared<const Library>(catalog, std::move(held)));
         });

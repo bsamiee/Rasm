@@ -7,10 +7,9 @@
 #import <Metal/Metal.h>
 #endif
 
-#include "graphics/scheduling/commands.h"
 #include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/status.h"
+#include "graphics/scheduling/queue.h"
 #include "graphics/shading/parameter.h"
 
 #ifdef __cplusplus
@@ -24,13 +23,6 @@ extern "C" {
 typedef struct graphics_shaders graphics_shaders;
 
 typedef struct graphics_stream graphics_stream;
-
-typedef struct graphics_opening {
-    const char* _Nullable archives MEANING("Folder of compiled pipelines the library owns, null to compile them each time");
-    uint64_t prepared_limit
-        MEANING("Bytes of prepared resources and scratch memory kept between calls, the ones used longest ago given up first. 0 for an eighth of the working set the device recommends");
-    scheduling_memory memory;
-} graphics_opening;
 
 // --- [OPERATIONS_OF_A_CALL]
 
@@ -71,7 +63,18 @@ typedef struct graphics_fault {
     double most;
 } graphics_fault;
 
-static_assert(sizeof(graphics_opening) == 32U && sizeof(graphics_resource) == 32U && sizeof(graphics_submission) == 32U && sizeof(graphics_fault) == 40U);
+// --- [PRESETS]
+
+typedef struct graphics_preset {
+    const char* record MEANING("Type of the record, as shading_ornament_design");
+    const char* name;
+    const char* title MEANING("What a person reads");
+    const char* _Nullable source MEANING("Where its values come from");
+    const void* value MEANING("The record, whose lists live as long as the library");
+    size_t size;
+} graphics_preset;
+
+static_assert(sizeof(graphics_resource) == 32U && sizeof(graphics_submission) == 32U && sizeof(graphics_fault) == 40U && sizeof(graphics_preset) == 48U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -80,10 +83,15 @@ static_assert(sizeof(graphics_opening) == 32U && sizeof(graphics_resource) == 32
 [[gnu::nothrow]] MEANING("Reads what is at fault from the NSError of any library opened on a queue. Its failure reason names the refused control") graphics_fault graphics_error_read(
     const void* error);
 
+[[gnu::nothrow]] MEANING("Looks shipped for a type of record, in the order their document states them, or of every type for null. Returns their count. Needs no session") size_t graphics_presets_read(
+    const char* _Nullable record, const graphics_preset* _Nullable* _Nonnull presets);
+
 // --- [SESSION]
 
-[[gnu::nothrow]] MEANING("Opens the library on a queue the caller owns. Libraries opened on one queue share its order and its clock") scheduling_status graphics_session_open(
-    METAL_OBJECT(MTL4CommandQueue) queue, const graphics_opening* _Nullable opening, graphics_session* _Nullable* _Nonnull session, void* _Nullable* _Nullable error);
+[[gnu::nothrow]]
+MEANING("Opens the library on a queue the caller owns. Libraries opened on one queue share its order and its clock. It usually keeps an eighth of the working set the device recommends")
+scheduling_status
+graphics_session_open(METAL_OBJECT(MTL4CommandQueue) queue, const scheduling_opening* _Nullable opening, graphics_session* _Nullable* _Nonnull session, void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]]
 MEANING("Compiles every pipeline, makes every prepared resource whose sources are given with their version, and times what this device has never run, on small parts of blank "

@@ -33,7 +33,7 @@
         "name": "mossy-coarse",
         "reference": "Mossy Coarse Aggregate Asphalt_11674_Poliigon",
         "width": 2.5,
-        "formed": [{ "chain": "worn_asphalt" }, { "stage": "material_growth", "base": "moss", "matter": { "fresh": { "color": [0.085, 0.09, 0.012] }, "aged": { "color": [0.04, 0.045, 0.012] } } }, { "stage": "material_litter", "base": "needles", "debris": { "needle": { "heap": { "share": 0.12 } } } }]
+        "formed": [{ "chain": "worn_asphalt" }, { "stage": "material_growth", "base": "moss", "cover": { "matter": { "fresh": { "color": [0.085, 0.09, 0.012] }, "aged": { "color": [0.04, 0.045, 0.012] } } } }, { "stage": "material_litter", "base": "needles", "debris": { "needle": { "heap": { "share": 0.12 } } } }]
     },
     {
         "name": "worn-cracked",

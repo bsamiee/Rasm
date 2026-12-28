@@ -59,7 +59,7 @@ auto Pool::trim(std::uint64_t rest) -> void {
 auto Step::run(scheduling::Operation operation) -> std::expected<std::shared_ptr<const Lease>, Failure> {
     Fresh fresh{pool};
     operation.allocate = [&](const scheduling_resource& content, const Shape& shape) { return fresh.kept(content, shape); };
-    return executor.steps(std::span{&operation, 1UZ})
+    return queue.steps(std::span{&operation, 1UZ})
         .and_then([&](const scheduling::Recording& recording) {
             retained.push_back(recording.retained);
             return schedule.run(recording.steps);
@@ -333,13 +333,7 @@ auto World::solved(Schedule& schedule, std::span<const Run> runs, std::int64_t t
     std::vector<std::shared_ptr<const void>> retained{};
     const auto step = [&](const Run& run, std::int64_t frame) {
         return Step{
-            .executor = library_.executor,
-            .schedule = schedule,
-            .pool = pool_,
-            .retained = retained,
-            .moment = {.frame = frame, .interval = clock_->frame},
-            .order = run.member->order(),
-            .begins = true
+            .queue = *library_.queue, .schedule = schedule, .pool = pool_, .retained = retained, .moment = {.frame = frame, .interval = clock_->frame}, .order = run.member->order(), .begins = true
         };
     };
     const auto finished = [&](std::ranges::input_range auto& due, auto work) {
@@ -387,7 +381,7 @@ auto World::advance(double time, scheduling_pace pace, const std::uint32_t* _Nul
             }};
         };
         const auto solve = [&] {
-            return library_.queue().submit([&](Schedule& schedule) { return solved(schedule, planned, target, share); }, {.pace = pace, .cancelled = cancelled}).transform([&] {
+            return library_.queue->submit([&](Schedule& schedule) { return solved(schedule, planned, target, share); }, {.pace = pace, .cancelled = cancelled}).transform([&] {
                 standing_ = target;
                 publish();
                 prune();

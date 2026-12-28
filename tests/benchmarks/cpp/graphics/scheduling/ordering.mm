@@ -25,11 +25,10 @@
 #include "bench/metric.hpp"
 #include "bench/results.hpp"
 #include "bench/runner.hpp"
-#include "graphics/scheduling/operations.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/queue.h"
 #include "graphics/scheduling/queue.hpp"
-#include "graphics/scheduling/status.h"
 #include "metal/buffer.hpp"
 #include "metal/compute.hpp"
 #include "metal/runner.hpp"
@@ -39,7 +38,6 @@ namespace bench {
 namespace {
 
 using graphics::scheduling::Bound;
-using graphics::scheduling::Executor;
 using graphics::scheduling::Failure;
 using graphics::scheduling::Operation;
 using graphics::scheduling::planner_of;
@@ -149,7 +147,6 @@ auto ordered(benchmark::State& state, const std::function<Work(const benchmark::
         const auto work = std::invoke(stated, std::as_const(state));
         const auto measured = test::metal::default_device().transform_error(described).and_then([&](id<MTLDevice> device) {
             return opened(device).transform_error(message_of).and_then([&](const std::shared_ptr<Queue>& queue) {
-                const Executor executor{queue};
                 const auto capacity = std::max(work.input.size(), work.expected.size()) * sizeof(std::uint32_t);
                 const id<MTLBuffer> result = [device newBufferWithLength:capacity options:MTLResourceStorageModeShared];
                 std::vector<Bound> bound(std::max(work.given, work.wanted) + 1U);
@@ -163,7 +160,7 @@ auto ordered(benchmark::State& state, const std::function<Work(const benchmark::
                 };
                 auto submit = [&] {
                     const double before = queue->usage().seconds;
-                    return executor.run(std::span{&operation, 1U}).transform_error(message_of).transform([&, before] { return queue->usage().seconds - before; });
+                    return queue->run(std::span{&operation, 1U}).transform_error(message_of).transform([&, before] { return queue->usage().seconds - before; });
                 };
                 return settle(submit).and_then([&](double) { return measure_gpu(state, 1, submit); }).transform([&] {
                     state.counters["gpu_peak_bytes"] = benchmark::Counter{static_cast<double>(queue->usage().peak)};

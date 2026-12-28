@@ -22,13 +22,12 @@
 #include "lettering.hpp"
 #include "rhino/identities.h"
 #include "rhino/widgets/drawing/views.hpp"
-#include "rhino/widgets/lists.h"
 #include "rhino/widgets/lists/evaluations.hpp"
+#include "rhino/widgets/lists/lists.h"
 #include "rhino/widgets/lists/lists.hpp"
-#include "rhino/widgets/lists/readers.hpp"
+#include "rhino/widgets/lists/motions.hpp"
 #include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/motion/motions.hpp"
-#include "rhino/widgets/motion/scalars.hpp"
+#include "rhino/widgets/lists/scalars.hpp"
 #include "rhino/widgets/primitives/rulers.hpp"
 
 namespace rhino::widgets {
@@ -53,11 +52,7 @@ struct Kind {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-}
-
 // --- [DOCUMENTS]
-
-namespace {
 
 auto units_of(std::optional<const CRhinoDoc&> document, ON::active_space space) -> std::optional<const ON_3dmUnitsAndTolerances&> {
     return document.and_then([space](const CRhinoDoc& held) {
@@ -94,11 +89,7 @@ auto length_display_of(const ON_3dmUnitsAndTolerances& units, int dimension) -> 
     __builtin_verbose_trap("drawing", "display mode outside OBSOLETE_DistanceDisplayMode");
 }
 
-}
-
 // --- [WRITING]
-
-namespace {
 
 template <double Base>
 auto positional(int places) -> double {
@@ -203,11 +194,7 @@ auto item_writer(const Stated& stated) -> std::function<std::optional<ON_wString
     };
 }
 
-}
-
 // --- [READING]
-
-namespace {
 
 auto angle_unit_of(const rhino_format& format) -> ON::AngleUnitSystem {
     switch (ON_DimStyle::AngleFormatFromUnsigned(format.angle)) {
@@ -322,11 +309,7 @@ auto item_value(const Stated& stated, const ON_wString& text, const ON_ParseSett
     return found == items.end() ? std::unexpected{Parse_error::invalid} : std::expected<double, Parse_error>{static_cast<double>(found - items.begin())};
 }
 
-}
-
 // --- [FORMATS]
-
-namespace {
 
 constexpr std::array kinds{
     Kind{.kind = rhino_format_kind_length, .writer = &length_writer, .read = &length_value},

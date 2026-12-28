@@ -36,7 +36,9 @@ auto over(float size, chart_cell cell) -> chart_lattice {
 
 auto sorted(const Image& image, const std::vector<std::array<float, 3>>& rows, chart_lattice lattice) -> std::vector<chart_bin> {
     const id<MTLBuffer> numbers = checked(image.gpu.upload(rows));
-    const chart_binning binning{.lattice = lattice, .across = column(numbers, 0, 3), .up = column(numbers, 1, 3), .value = column(numbers, 2, 3), .category = constant(0)};
+    const chart_binning binning{
+        .lattice = lattice, .across = column(numbers, 0, 3), .up = column(numbers, 1, 3), .value = column(numbers, 2, 3), .category = constant(0), .statistic = chart_statistic_sum
+    };
     const id<MTLBuffer> bins = checked(image.gpu.buffer(chart_bins_size(binning)));
     const std::array<Step, 2> steps{
         test::metal::Fill{.buffer = bins},
@@ -83,6 +85,21 @@ TEST_CASE("Cells keep their places while a chart pans, and when a far origin mov
     CHECK_THAT(1024 / pair, Catch::Matchers::WithinAbs(std::round(1024 / pair), 1e-3));
 }
 
+TEST_CASE("A zoom takes cells from one size to the next without a step in what they show") {
+    const auto over_span = [](float span) static {
+        const chart_frame frame{.across = value_scale_between(0, span), .up = value_scale_between(0, span), .extent = {320, 320}, .sweep = 1};
+        return chart_lattice_over(frame, 20, chart_cell_rectangular);
+    };
+    const auto width = [](const chart_lattice& lattice) static { return (lattice.across.highest - lattice.across.lowest) / static_cast<float>(lattice.columns); };
+    const auto before = over_span(256 * 1.002F);
+    const auto after = over_span(256 * 0.997F);
+    CHECK(width(before) == 2 * width(after));
+    CHECK_THAT(before.merged.x, Catch::Matchers::WithinAbs(0, 1e-4));
+    CHECK_THAT(after.merged.x, Catch::Matchers::WithinAbs(1, 1e-4));
+    CHECK_THAT(after.area, Catch::Matchers::WithinRel(before.area / 4, 0.02F));
+    CHECK(width(chart_lattice_seen(after)) == width(before));
+}
+
 TEST_CASE("The cell under a point is the hexagon whose middle is nearest") {
     const auto lattice = over(17, chart_cell_hexagonal);
     const float width = (value_scale_value(lattice.across, 1) - value_scale_value(lattice.across, 0)) / static_cast<float>(lattice.columns);
@@ -109,7 +126,7 @@ TEST_CASE("The cell under a point is the hexagon whose middle is nearest") {
 TEST_CASE("A cell holds the sum of its numbers, and a row without a number counts nowhere", "[gpu]") {
     with_image(1, 1, [](const Image& image) static {
         constexpr float missing = std::numeric_limits<float>::quiet_NaN();
-        const auto bins = sorted(image, {{0.1F, 0.1F, -4}, {0.1F, 0.1F, 1.5F}, {0.1F, 0.1F, missing}, {missing, 0.1F, 8}, {0.1F, 0.1F, 2}, {1.5F, 0.1F, 8}}, over(200, chart_cell_rectangular));
+        const auto bins = sorted(image, {{0.1F, 0.1F, -4}, {0.1F, 0.1F, 1.5F}, {0.1F, 0.1F, missing}, {missing, 0.1F, 8}, {0.1F, 0.1F, 2}, {2.5F, 0.1F, 8}}, over(200, chart_cell_rectangular));
         const auto filled = bins | std::views::filter([](const chart_bin& bin) static { return bin.count > 0U; }) | std::ranges::to<std::vector>();
         REQUIRE(filled.size() == 1);
         CHECK(filled.front().count == 3U);

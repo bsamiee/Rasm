@@ -7,21 +7,18 @@
 #include <optional>
 
 #include "rhino/errors.hpp"
-#include "rhino/widgets/drawing/uniforms.hpp"
-#include "rhino/widgets/lists.h"
+#include "rhino/widgets/lists/lists.h"
 #include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/text/candidates.hpp"
+#include "rhino/widgets/text/labels.hpp"
 
 namespace rhino::widgets {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Candidate;
-struct Capture;
+struct Draw_pass;
 class Reader;
 struct Resolved_style;
-struct Scene;
-struct View;
 
 struct Lens {
     ON_2dPoint at;
@@ -66,24 +63,12 @@ struct Lens {
     }
 };
 
-struct Inset_image {
-    id<MTLTexture> texture{};
-    id<MTLTexture> overlay{};
-    id<MTLBuffer> outline{};
-    std::optional<double> scale{};
-    rhino_widget_inset_annotations annotations{rhino_widget_inset_annotations_none};
-    bool bottom_up{};
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto lens_of(const Rows& rows [[clang::lifetimebound]], const rhino_inset& inset, const Candidate& candidate) -> Lens {
     return {.at = candidate.anchor.at, .radius = 0.5 * candidate.anchor.box.Diagonal().x, .clip = inset_clip(rows, inset)};
 }
 
-auto capture_of(const Reader& reader, const rhino_inset& inset, const Candidate& candidate, const Lens& lens, CRhinoDisplayPipeline& pipeline) -> std::optional<Inset_image>;
-
-auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, const Candidate& candidate, const Resolved_style& style, const View& view, CRhinoDisplayPipeline& pipeline)
-    -> std::expected<void, values::Rhino_error>;
+auto draw_inset(const Draw_pass& target, const Reader& reader, const rhino_inset& inset, const Candidate& candidate, const Resolved_style& style) -> std::expected<void, values::Rhino_error>;
 
 }

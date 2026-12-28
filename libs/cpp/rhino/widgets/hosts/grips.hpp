@@ -11,17 +11,18 @@
 #include <stop_token>
 #include <vector>
 
+#include "hosts.hpp"
 #include "rhino/callbacks.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"
-#include "rhino/widgets/lists/scenes.hpp"
-#include "rhino/widgets/styles/transitions.hpp"
+#include "rhino/widgets/drawing/styles.hpp"
 
 namespace rhino::widgets {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Grips;
+struct State;
 
 struct Grip_binding {
     std::weak_ptr<Scene> display;
@@ -96,6 +97,6 @@ private:
 
 auto enable(const CRhinoObject& object, const ON_UUID& id, Grip_binding binding, Clock::time_point now) -> std::expected<void, values::Rhino_error>;
 
-auto attach_grips(Scene& display, Grips& grips, rhino_handle list, rhino_object object, Clock::time_point now, bool deletable) -> std::expected<rhino_handle, values::Rhino_error>;
+auto attach_grips(const State& state, rhino_handle list, const rhino_host& host, Clock::time_point now) -> std::expected<rhino_handle, values::Rhino_error>;
 
 }

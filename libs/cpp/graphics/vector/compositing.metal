@@ -319,7 +319,7 @@ struct Picture_results {
     }
 
     auto write(constant vector_window& window, const uint2 pixel, const thread Pixel_progress& drawn) const -> void {
-        const uint2 at = pixel + uint2(window.place[0], window.place[1]);
+        const uint2 at = pixel - uint2(window.first[0], window.first[1]) + uint2(window.place[0], window.place[1]);
         draws_color ? written(color, at, float4(drawn.color)) : void();
         draws_coverage ? written(coverage, at, float4(drawn.shape)) : void();
         draws_identity ? written(identity, at, uint4(drawn.identity)) : void();
@@ -333,6 +333,8 @@ namespace {
 auto window_rows() -> Window_rows {
     return {*drawn_window, batches, {drawing_bytes}, levels, placed_shapes, strips, references, {ramp_stops, mesh_points, mesh_boxes}, {*drawn_window, tiles, segments, areas}};
 }
+
+auto window_pixel(const float2 position) -> uint2 { return uint2(position) - uint2(drawn_window->place[0], drawn_window->place[1]) + uint2(drawn_window->first[0], drawn_window->first[1]); }
 
 auto composited(const uint tile, const uint2 pixel, const float4 page) -> Pixel_progress {
     metal::array<Held_level, vector_held_levels + 1U> held;
@@ -359,11 +361,11 @@ auto continued(constant vector_deep_request& request, device Pixel_progress& sav
 
 [[kernel]] void vector_composite(const Picture_results results) {
     constant vector_window& window = *drawn_window;
-    const uint2 pixel = grid_position();
+    const uint2 pixel = uint2(window.first[0], window.first[1]) + grid_position();
     const uint2 tile = pixel / vector_tile_side;
     const uint at = tile.y * window_grid(window).x + tile.x;
     const auto drawn = [&] { results.write(window, pixel, composited(at, pixel, float4(window.background))); };
-    metal::all(pixel < uint2(window.extent[0], window.extent[1])) && lists[at].deep == vector_none ? drawn() : void();
+    window_drawn(window, pixel) && lists[at].deep == vector_none ? drawn() : void();
 }
 
 [[kernel]] void vector_composite_deep(const Picture_results results,
@@ -382,7 +384,7 @@ auto continued(constant vector_deep_request& request, device Pixel_progress& sav
         progress.finished ? results.write(window, pixel, progress) : void();
     };
     const bool unfinished = request.round == 0U || !saved[index].finished;
-    metal::all(pixel < uint2(window.extent[0], window.extent[1])) && unfinished ? drawn() : void();
+    window_drawn(window, pixel) && unfinished ? drawn() : void();
 }
 
 // --- [BLENDING]
@@ -395,13 +397,13 @@ auto continued(constant vector_deep_request& request, device Pixel_progress& sav
     const uint across = window_grid(window).x;
     const bool drawn = lists[tile].count > 0U && (listed || lists[tile].deep == vector_none);
     const uint2 at = uint2(tile % across, tile / across) + uint(drawn) * ((uint2(corner) >> uint2(0U, 1U)) & 1U);
-    const uint2 pixel = uint2(window.place[0], window.place[1]) + metal::min(at * vector_tile_side, uint2(window.extent[0], window.extent[1]));
+    const uint2 first(window.first[0], window.first[1]);
+    const uint2 pixel = uint2(window.place[0], window.place[1]) + metal::clamp(at * vector_tile_side, first, first + uint2(window.drawn[0], window.drawn[1])) - first;
     return {float4(metal::fma(float2(pixel) / float2(request.page), float2(2.0F, -2.0F), float2(-1.0F, 1.0F)), 0.0F, 1.0F), tile};
 }
 
 [[fragment]] auto vector_tile_fragment(const Tile_vertex in [[stage_in]], const float4 backdrop [[color(0)]]) -> float4 {
-    const uint2 pixel = uint2(in.position.xy) - uint2(drawn_window->place[0], drawn_window->place[1]);
-    return float4(composited(in.tile, pixel, backdrop).color);
+    return float4(composited(in.tile, window_pixel(in.position.xy), backdrop).color);
 }
 
 [[fragment]] auto vector_deep_tile_fragment(const Tile_vertex in [[stage_in]],
@@ -409,7 +411,7 @@ auto continued(constant vector_deep_request& request, device Pixel_progress& sav
     device Pixel_progress* const saved [[buffer(15), raster_order_group(0)]],
     device Held_level* const held [[buffer(16), raster_order_group(0)]],
     constant vector_deep_request& request [[buffer(17)]]) -> float4 {
-    const uint2 pixel = uint2(in.position.xy) - uint2(drawn_window->place[0], drawn_window->place[1]);
+    const uint2 pixel = window_pixel(in.position.xy);
     const uint2 within = pixel % vector_tile_side;
     const size_t index = size_t(lists[in.tile].deep - request.first) * vector_tile_pixels + within.y * vector_tile_side + within.x;
     const auto drawn = [&] {

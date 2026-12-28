@@ -29,7 +29,7 @@ function(target_metal_sources target)
         add_custom_command(
             OUTPUT "${lowered}"
             COMMAND
-                "${CMAKE_COMMAND}" -E env "CXX=${CMAKE_CXX_COMPILER}" "${metal_shell}" "${emulation}/lower.sh" "${lowered}" "${source}" ${shader_INCLUDES} ${shader_DEFINITIONS} ${shader_OPTIONS} -MD
+                "${CMAKE_COMMAND}" -E env "SHADER_COMPILER=${CMAKE_CXX_COMPILER}" "${metal_shell}" "${emulation}/lower.sh" "${lowered}" "${source}" ${shader_INCLUDES} ${shader_DEFINITIONS} ${shader_OPTIONS} -MD
                 -MF "${lowered}.d" -MQ "${lowered}"
             DEPENDS "${source}" "${emulation}/kernels.awk" "${emulation}/language.rsp" "${emulation}/lower.sed" "${emulation}/lower.sh" ${shader_DEPENDS}
             DEPFILE "${lowered}.d"

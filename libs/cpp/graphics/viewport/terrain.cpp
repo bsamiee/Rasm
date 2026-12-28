@@ -13,8 +13,11 @@
 #include "graphics/imaging/analysis/pyramids.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/camera.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/vectors.h"
 #include "plans.h"
+#include "view.h"
 #include "visibility.h"
 
 namespace graphics::viewport {
@@ -37,6 +40,18 @@ auto accepted(const viewport_terrain_view& view) -> std::expected<void, scheduli
         within("rows", view.rows, 1.0, grid_longest_side),
         within("exposure.suns", view.exposure.suns, 0.0, view.suns != nullptr ? double{viewport_exposure_most_total} : 0.0),
         within("exposure.rays", view.exposure.rays, 0.0, viewport_exposure_most_total));
+}
+
+auto overhead(const viewport_plane& plane) -> shading_camera_view {
+    const auto& [origin, across, up] = plane;
+    const auto normal = simd_cross(simd_float3{across.x, across.y, across.z}, simd_float3{up.x, up.y, up.z});
+    return {
+        .camera =
+            {.view_to_world = {.rows = {{across.x, across.y, across.z, 0}, {up.x, up.y, up.z, 0}, {normal.x, normal.y, normal.z, 0}, {origin.x, origin.y, origin.z, 1}}},
+                .lens = {.kind = shading_camera_projection_orthographic, .width = 1, .height = 1, .center = {}, .size = {1, 1}, .factor = 0, .sweep = 0, .panini = {}, .distortion = {}}},
+        .depth = {.scale = 1, .offset = 0, .empty = 0, .reciprocal = 0},
+        .jitter = {}
+    };
 }
 
 auto ceilings_over(Plan& plan, const viewport_terrain_view& view, const scheduling_resource& stored) -> Resource {
@@ -85,6 +100,7 @@ auto planned(const viewport_terrain_view& view, const scheduling_request& reques
             const auto first = round * most;
             const auto count = std::min(whole - first, most);
             auto pass = view.exposure;
+            pass.camera = view.mapped != 0U ? overhead(view.terrain.plane) : pass.camera;
             pass.suns = suns.empty() ? 0U : count;
             pass.rays = count;
             pass.sequence += first;

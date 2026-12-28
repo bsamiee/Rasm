@@ -79,11 +79,9 @@ public struct ModelView: View {
     }
 
     private var surface: some View {
-        let program: MetalSurfaceProgram<Shown> = .background(
-            .session { graph, drawable, extent, _, shown, context, budget, session throws(RenderingError) in
-                let textures = EffectTextures(destination: drawable.texture, session: session)
-                try shown.scene.encode(shown.style, from: shown.camera, into: textures, in: EffectFrame(size: extent, context: context, budget: budget), graph: &graph)
-            })
+        let program: MetalSurfaceProgram<Shown> = .encoder(on: .sharedRunLoop()) { graph, drawing throws(RenderingError) in
+            try drawing.state.scene.encode(drawing.state.style, from: drawing.state.camera, into: drawing.textures, in: drawing.frame, graph: &graph)
+        }
         return MetalSurface(MetalSurfaceContent(state: shown(from: camera), program: program, cadence: .demand, device: scene.device)).contentShape(Rectangle()).onGeometryChange(
             for: CGSize.self, of: \.size
         ) { measured in size = measured.width > 0 && measured.height > 0 ? measured : size }

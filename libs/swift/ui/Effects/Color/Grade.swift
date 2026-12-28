@@ -54,6 +54,6 @@ public struct Grade: DrawnEffect {
             case .stated(let records): records
             case .following(_, let steps): Self.records(of: steps(frame))
             }
-        return records.isEmpty ? [.unchanged] : records.map { record in EffectDraw(PictureFunction.grade, authored: record) }
+        return records.isEmpty ? [.unchanged] : records.map { record in EffectDraw(authored: record) }
     }
 }

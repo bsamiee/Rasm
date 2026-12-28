@@ -229,19 +229,20 @@ TEST_CASE_METHOD(Library, "gas at rest stays at rest while a closed box warms it
 TEST_CASE_METHOD(Library, "a source smaller than a cell gives its whole amount wherever it stands", "[native][gpu][simulation]") {
     constexpr auto density = 50.0F;
     constexpr auto rate = 10.0F;
+    const auto supply = GENERATE(simulation_supply_added, simulation_supply_total);
     const auto radius = GENERATE(0.004F, 0.015F, 0.035F);
     const auto shift = GENERATE(0.0F, 0.005F, 0.01F);
+    const auto content = 4.0 / 3.0 * std::numbers::pi * std::pow(static_cast<double>(radius), 3.0);
     Chamber chamber{16U, 0.02F, simulation_side_closed, Chamber::frame};
     const auto [x, y, z] = chamber.middle();
     chamber.sources[0].shape = ball({.x = x + shift, .y = y + shift, .z = z + shift}, radius);
-    chamber.sources[0].supply = simulation_supply_added;
+    chamber.sources[0].supply = supply;
     chamber.sources[0].matter = {.smoke = density, .color = {1.0F, 1.0F, 1.0F}};
-    chamber.sources[0].rates = {.smoke = rate};
+    chamber.sources[0].rates = {.smoke = supply == simulation_supply_total ? static_cast<float>(content) * rate : rate};
     chamber.sources[0].active = {0.0F, 6.0F * Chamber::frame};
     chamber.scene.source_count = 1U;
     const Fluid fluid{*this, chamber.clock, chamber.domain, chamber.resolution, chamber.scene};
     fluid.world.reach(static_cast<double>(6.0F * Chamber::frame));
-    const auto content = 4.0 / 3.0 * std::numbers::pi * std::pow(static_cast<double>(radius), 3.0);
     CHECK_THAT(summed(fluid.values(simulation_quantity_smoke)) * chamber.volume(), WithinRel(content * static_cast<double>(density * rate * 6.0F * Chamber::frame), 0.06));
 }
 

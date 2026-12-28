@@ -566,7 +566,7 @@ auto encode_frame(Made& made, const reconstruction_frame& frame, id<NSObject> co
                 });
             };
             return kept != nil ? std::expected<id<MTLTexture>, Failure>{kept}
-                               : graphics::scheduling::texture(device, {.format = image.pixelFormat, .extent = MTLSizeMake(image.width, image.height, 1U), .usage = usage}).and_then(keep);
+                               : graphics::scheduling::texture({.device = device}, {.format = image.pixelFormat, .extent = MTLSizeMake(image.width, image.height, 1U), .usage = usage}).and_then(keep);
         };
         const auto bound = [&](const auto& entry) -> std::expected<Binding, Failure> {
             const auto& [index, input] = entry;

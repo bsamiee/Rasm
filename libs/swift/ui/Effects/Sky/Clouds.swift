@@ -27,6 +27,13 @@ internal struct SkyTextures: Sendable {
 
     private(set) var bound: [any MTLTexture]
 
+    mutating func number(of texture: any MTLTexture) throws(RenderingError) -> UInt32 {
+        let place = bound.firstIndex { held in held === texture } ?? bound.count
+        bound += place == bound.count ? [texture] : []
+        try RenderingError.require(bound.count <= Int(effect_cloud_most_textures), .capacity(bound.count, limit: Int(effect_cloud_most_textures)))
+        return UInt32(place + 1)
+    }
+
     mutating func followed<Record: BitwiseCopyable>(
         _ form: Record, _ follows: [FieldMember<Record>], at time: Double, on device: (any MTLDevice)?
     ) throws(RenderingError) -> Followed? {
@@ -47,8 +54,8 @@ internal struct SkyTextures: Sendable {
     }
 }
 
-public struct Clouds: Sendable {
-    public struct Deck: Sendable {
+@safe public struct Clouds: Sendable {
+    @safe public struct Deck: Sendable {
         private var held: HeldRecord<effect_cloud_deck>
 
         public var path: [effect_cloud_station]
@@ -58,12 +65,12 @@ public struct Clouds: Sendable {
         public var cells: Int = 512
 
         @safe public var form: effect_cloud_deck {
-            get { held.record }
-            set { held.record = newValue }
+            get { unsafe held.record }
+            set { unsafe held.record = newValue }
         }
 
         @safe public init(_ form: effect_cloud_deck, along path: [effect_cloud_station] = [], inks: [effect_cloud_ink] = [], glow: [effect_cloud_ink] = []) {
-            (held, self.path, self.inks, self.glow) = (HeldRecord(form), path, inks, glow)
+            unsafe (held, self.path, self.inks, self.glow) = (HeldRecord(form), path, inks, glow)
         }
     }
 
@@ -73,11 +80,11 @@ public struct Clouds: Sendable {
     public var textures: [any MTLTexture]
 
     @safe public var drawing: effect_cloud_drawing {
-        get { held.record }
-        set { held.record = newValue }
+        get { unsafe held.record }
+        set { unsafe held.record = newValue }
     }
 
-    @safe public init(_ decks: [Deck], drawn drawing: effect_cloud_drawing = unsafe .live, reading textures: [any MTLTexture] = []) { (self.decks, held, self.textures) = (decks, HeldRecord(drawing), textures) }
+    @safe public init(_ decks: [Deck], drawn drawing: effect_cloud_drawing = unsafe .live, reading textures: [any MTLTexture] = []) { unsafe (self.decks, held, self.textures) = (decks, HeldRecord(drawing), textures) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

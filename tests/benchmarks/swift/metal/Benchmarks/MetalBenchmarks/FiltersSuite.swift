@@ -1,4 +1,5 @@
 internal import Effects
+internal import Imaging
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import SwiftUI
@@ -9,7 +10,7 @@ internal import simd
 private let blurs = [
     EffectCase(Blur(radius: 4), ["radius": "4"], answer: changes(detail: 0.08...0.3)), EffectCase(Blur(radius: 16), ["radius": "16"], answer: changes(detail: 0.015...0.06)),
     EffectCase(Blur(radius: 64), ["radius": "64"], answer: changes(detail: 0.0007...0.004)),
-    EffectCase(Blur(radius: 12, opening: .lens(Aperture(roundness: 1))), ["radius": "12", "opening": "lens"], answer: changes(detail: 0.01...0.05)),
+    EffectCase(Blur(radius: 12, opening: .lens(.round)), ["radius": "12", "opening": "lens"], answer: changes(detail: 0.01...0.05)),
     EffectCase(Blur(radius: 24).limited(to: .linear(start: .top, end: .bottom)), ["radius": "24"], answer: changes(detail: 0.05...0.25)),
     EffectCase(BackdropBlur(), answer: changes(light: 0.95...1.15, detail: 0.001...0.012, balance: 1.25...1.5))
 ]
@@ -77,7 +78,7 @@ private let edges = [
         EdgeAntialias(threshold: 0.05, searchLength: 24), ["protection": "texture"],
         reading: { surfaces throws(RenderingError) in try scalarR16Texture(device: surfaces.device, width: surfaces.width, height: surfaces.height, frame: 0) },
         answer: changes(detail: 0.4...1, touched: 0.05...1)),
-    EffectCase(Contours(sharpness: 2.5, threshold: 0.08, lineWidth: 1.8, ink: .black, paper: .white), answer: changes(light: 0.4...2.03, detail: 0.05...8, touched: 0.95...1, balance: nil))
+    EffectCase(Contours(width: 1.8, threshold: 0.08), answer: changes(light: 0.4...2.03, detail: 0.05...8, touched: 0.95...1, balance: nil))
 ]
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

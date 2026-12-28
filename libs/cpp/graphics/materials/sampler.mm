@@ -46,7 +46,6 @@ using graphics::materials::owner_of;
 using graphics::materials::Page;
 using graphics::materials::Page_levels;
 using graphics::materials::Plane;
-using graphics::materials::plane_kernel;
 using graphics::materials::Program;
 using graphics::materials::Progress;
 using graphics::materials::Recorder;
@@ -81,22 +80,12 @@ constexpr auto closing_runs = 1U << 2U;
 constexpr auto largest_piece = 0x1p22;
 constexpr auto tile_columns = 64U;
 constexpr auto page_texels = std::uint32_t{material_page_slot} * material_page_slot;
-constexpr std::array given_maps{
-    &material_given::relief,
-    &material_given::sky,
-    &material_given::curvature,
-    &material_given::ground,
-    &material_given::runoff,
-    &material_given::hardness,
-    &material_given::supply,
-    &material_given::mesh
-};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Points {
     std::array<id<MTLTexture> _Nullable, 3U> textures{};
-    std::vector<Material_object> objects{};
+    std::vector<material_sampled_object> objects{};
     float spacing{};
     std::uint64_t contents{};
 
@@ -155,12 +144,10 @@ struct Found_values {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto points_of(const material_points& stated, Host_object owner) -> Points {
-    auto objects = viewed(stated.objects, stated.object_count) | std::views::transform([](const material_sampled_object& row) static {
-        return Material_object{.slot = row.slot, .object = row.object, .instance = row.instance, .face = row.face};
-    }) | std::ranges::to<std::vector>();
+    auto objects = viewed(stated.objects, stated.object_count) | std::ranges::to<std::vector>();
     const bool named = !objects.empty() && stated.slots != nullptr;
-    objects.resize(named ? objects.size() : 1U, Material_object{.slot = 0U, .object = owner.object, .instance = owner.instance, .face = owner.face});
-    std::ranges::sort(objects, {}, &Material_object::slot);
+    objects.resize(named ? objects.size() : 1U, material_sampled_object{.slot = 0U, .object = owner.object, .instance = owner.instance, .face = owner.face});
+    std::ranges::sort(objects, {}, &material_sampled_object::slot);
     return {
         .textures = {borrowed(stated.places), borrowed(stated.steps), named ? borrowed(stated.slots) : nil},
         .objects = std::move(objects),
@@ -201,15 +188,12 @@ auto validate_sampling(const Program& program, const material_domain& domain, co
     over.width = std::min(domain.width, shown);
     over.height = std::min(domain.height, shown);
     const auto closes = [](metal_wrap_mode_code wrap) static { return wrap == metal_wrap_mode_code_clamp || wrap == metal_wrap_mode_code_periodic; };
-    const auto readable = [&](void* _Nullable map, MTLDataType kind) { return map == nullptr || library.accepts(borrowed(map), MTLTextureUsageShaderRead, kind); };
-    return graphics::materials::validate_program(program, over).and_then([&] { return graphics::materials::validate_domain(library, over, {.passes = around.passes}); }).and_then([&] {
+    return graphics::materials::validate_program(program, over).and_then([&] { return graphics::materials::validate_domain(library, over, around); }).and_then([&] {
         return graphics::scheduling::valid(
             {{.holds = domain.positions == nullptr && domain.charts == nullptr && domain.slots == nullptr, .reason = "each call of a sampler states its points, so the domain is a plane"},
                 {.holds = closes(domain.across) && closes(domain.down), .reason = "the domain of a sampler repeats or ends at its edges"},
                 {.holds = Page_levels{domain}.closes(), .reason = "the domain of a sampler is longer than its relief can be prepared at this pitch"},
-                {.holds = around.passes.outline == nullptr, .reason = "a sampler takes no outline"},
-                {.holds = std::ranges::all_of(given_maps, [&](auto member) { return readable(around.given.*member, MTLDataTypeFloat); }) && readable(around.given.regions, MTLDataTypeUInt),
-                    .reason = "the maps of the surroundings must be readable on this device, with unsigned regions"}});
+                {.holds = around.passes.outline == nullptr, .reason = "a sampler takes no outline"}});
     });
 }
 
@@ -290,7 +274,6 @@ private:
     auto overview_room() const -> double { return budget_ * (crosses() ? overview_share / static_cast<double>(entries_.size()) : tile_share); }
 
     auto overview() const -> Domain;
-    auto spanned(void* _Nullable map, MTLSize size, MTLPixelFormat format) -> id<MTLTexture> _Nullable;
     auto surround(std::uint32_t entry) -> void;
     auto formed(id<MTLBuffer> listed, const Batch& batch, std::size_t surface, std::optional<std::size_t> raised = std::nullopt) -> id<MTLBuffer>;
     auto joining(id<MTLBuffer> into, std::map<std::size_t, id<MTLBuffer>> from, Material_batch settings) -> void;
@@ -431,7 +414,7 @@ auto material_sampler::accepted(const material_points& points, std::span<const m
     const auto read = [&](id<MTLTexture> _Nullable texture, MTLDataType kind) {
         return library().accepts(texture, MTLTextureUsageShaderRead, kind) && texture.width == places.width && texture.height == places.height;
     };
-    const auto numbers = wanted.points.objects | std::views::transform(&Material_object::slot);
+    const auto numbers = wanted.points.objects | std::views::transform(&material_sampled_object::slot);
     const auto pages = std::uint64_t{relief_.levels.table.count} * wanted.points.objects.size();
     std::vector<id<MTLTexture> _Nullable> outputs{output.rows};
     outputs.append_range(output.planes | std::views::transform(&Plane::texture));
@@ -469,7 +452,7 @@ auto material_sampler::fitting_slots(std::size_t objects) const -> std::size_t {
 auto material_sampler::begin(const Request& wanted) -> std::expected<void, Failure> {
     const auto& points = wanted.points;
     const auto extent = points.extent();
-    const auto identity = [this](const Material_object& row) {
+    const auto identity = [this](const material_sampled_object& row) {
         const Host_object object{.object = row.object, .instance = row.instance, .face = row.face};
         const auto held = static_cast<std::uint32_t>(std::ranges::find(known_, object) - known_.begin());
         known_.insert(known_.end(), held == known_.size() ? 1U : 0U, object);
@@ -524,23 +507,13 @@ auto material_sampler::write(const material_points& points, std::span<const mate
 
 auto material_sampler::preparing_tasks() -> std::vector<Forming_task> {
     const auto normals = borrowed(environment_.given.normals);
-    const auto integrate = [=, this] {
-        const auto& size = relief_.levels.table.size;
-        auto bounds = domain_.bounds;
-        bounds.width = static_cast<std::uint32_t>(normals.width);
-        bounds.height = static_cast<std::uint32_t>(normals.height);
-        const Domain over{
-            .bounds = bounds,
-            .relief = {.texel_size = {size.x / static_cast<float>(bounds.width), size.y / static_cast<float>(bounds.height)}, .across = bounds.across, .down = bounds.down},
-        };
-        Recorder own{.domain = over, .queue = recorder_.queue, .storing = recorder_.storing, .send = recorder_.send};
-        started_ = graphics::materials::place(own, environment_).relief;
-        recorder_.storing.outcome = own.storing.outcome;
-    };
-    std::vector<Forming_task> made(stages_.evaluations.prepared() ? 0U : 1U, stages_.evaluations.preparing(queue_));
-    const bool integrates = environment_.given.relief == nullptr && normals != nil && started_ == nil;
     started_ = environment_.given.relief != nullptr ? borrowed(environment_.given.relief) : started_;
-    made.insert(made.end(), integrates ? 1U : 0U, Forming_task{.run = integrate, .undone = [this] { started_ = nil; }, .work = static_cast<double>(normals.width * normals.height)});
+    std::vector<Forming_task> made(stages_.evaluations.prepared() ? 0U : 1U, stages_.evaluations.preparing(queue_));
+    made.insert(made.end(),
+        normals != nil && started_ == nil ? 1U : 0U,
+        Forming_task{
+            .run = [this] { started_ = graphics::materials::place(recorder_, environment_).relief; }, .undone = [this] { started_ = nil; }, .work = static_cast<double>(normals.width * normals.height)
+        });
     return made;
 }
 
@@ -562,11 +535,11 @@ auto material_sampler::reading_tasks(const Points& stated) -> std::vector<Formin
     };
     const auto noted = [=, this] {
         const auto numbers = [](id<MTLBuffer> buffer) static { return viewed(static_cast<const std::uint32_t*>(buffer.contents), buffer.length / sizeof(std::uint32_t)); };
-        const auto stated = static_cast<std::uint32_t>(entries_.size());
-        const auto runs = std::views::enumerate(numbers(counts->front()) | std::views::take(closing_runs * stated));
+        const auto named = static_cast<std::uint32_t>(entries_.size());
+        const auto runs = std::views::enumerate(numbers(counts->front()) | std::views::take(closing_runs * named));
         seen_.runs = std::ranges::fold_left(runs, std::vector<Run>{}, [=](std::vector<Run> held, const auto& entry) {
             const auto index = static_cast<std::uint32_t>(std::get<0>(entry));
-            held.push_back({.object = index % stated, .closing = index / stated, .first = held.empty() ? 0U : held.back().end(), .count = std::get<1>(entry)});
+            held.push_back({.object = index % named, .closing = index / named, .first = held.empty() ? 0U : held.back().end(), .count = std::get<1>(entry)});
             return held;
         });
         auto keys = numbers(counts->back()) | std::views::filter([](std::uint32_t key) static { return key != 0U; }) | std::ranges::to<std::vector>();
@@ -607,26 +580,9 @@ auto material_sampler::overview() const -> Domain {
     constexpr auto surveyed_bytes = 64.0;
     const auto storm = surveys_.pitch();
     const bool carries = storm <= 0.0F || std::ranges::any_of(surveys_.held, [this](const Relief_survey& survey) { return surveys_.crosses(survey) && !surveys_.requests_of(survey).weathering; });
-    const auto texel = surveyed_bytes + static_cast<double>(sizeof(simd_float4) * supplied_.size());
-    const auto fitting = static_cast<float>(std::sqrt(domain_.all().texels() * texel / overview_room())) * domain_.bounds.placement.texel;
+    const auto fitting = static_cast<float>(std::sqrt(domain_.all().texels() * surveyed_bytes / overview_room())) * domain_.bounds.placement.texel;
     const auto wanted = std::max(carries ? 0.0F : storm, fitting);
     return domain_.at_pitch(std::max({crosses() ? wanted : seams_.pitch(), domain_.bounds.placement.texel, coarsest_}));
-}
-
-auto material_sampler::spanned(void* _Nullable map, MTLSize size, MTLPixelFormat format) -> id<MTLTexture> _Nullable {
-    return filled(borrowed(map))
-        .transform([&](id<MTLTexture> given) {
-            const id<MTLTexture> into = recorder_.image(format, size);
-            const bool counts = graphics::materials::pixel_type(format) == MTLDataTypeUInt;
-            recorder_.enqueue({
-                .kernel = {.name = plane_kernel("material_map_spanned", format)},
-                .grid = size,
-                .textures = {into, given},
-                .arguments = counts ? std::vector<Argument>{} : std::vector<Argument>{{.slot = material_pages_buffer, .value = bytes(relief_.levels.table)}},
-            });
-            return into;
-        })
-        .value_or(nil);
 }
 
 auto material_sampler::overview_tasks(std::uint32_t entry) -> std::vector<Forming_task> {
@@ -634,20 +590,11 @@ auto material_sampler::overview_tasks(std::uint32_t entry) -> std::vector<Formin
     auto over = overview();
     over.owner = known_[entries_[entry]];
     const bool surveyed = crosses();
-    const auto maps = std::make_shared<std::vector<id<MTLTexture>>>();
     const auto bake = std::make_shared<std::unique_ptr<material_bake>>();
-    const auto span = [=, this] {
+    const auto open = [=, this] {
         auto around = environment_;
         around.given.relief = (__bridge void*)started_;
         around.given.normals = nullptr;
-        maps->clear();
-        const auto keep = [&](void* _Nullable& held, MTLPixelFormat format) {
-            const auto map = spanned(held, over.raster, format);
-            maps->append_range(filled(map));
-            held = (__bridge void*)map;
-        };
-        std::ranges::for_each(given_maps, [&](auto member) { keep(around.given.*member, member == &material_given::relief ? MTLPixelFormatR32Float : MTLPixelFormatRGBA32Float); });
-        keep(around.given.regions, MTLPixelFormatR32Uint);
         *bake = std::make_unique<material_bake>(stages_.program, over, std::move(around), overview_room(), pace_, surveyed);
     };
     const auto look = [=, this](Progress progress) -> std::expected<bool, Failure> {
@@ -656,7 +603,6 @@ auto material_sampler::overview_tasks(std::uint32_t entry) -> std::vector<Formin
                 [this](const Relief_survey& own, const Relief_survey& found) { return surveys_.crosses(own) ? found.around : std::nullopt; }, surveys_.held, made->surveys.held);
             overviews_[entries_[entry]] = {.pitch = over.bounds.placement.texel, .held = shared | std::ranges::to<std::vector>(), .cuts = made->seams.cuts};
             bake->reset();
-            maps->clear();
             return true;
         };
         const auto refused = [&](const Failure& cause) -> std::expected<bool, Failure> {
@@ -672,7 +618,7 @@ auto material_sampler::overview_tasks(std::uint32_t entry) -> std::vector<Formin
         const auto advanced = surveyed ? held.survey(held.domain.all(), progress).transform([&] { return held.finished(); }) : held.look(progress);
         return advanced.transform([&](bool whole) { return whole && adopt(&held); }).or_else(refused);
     };
-    return {{.run = span, .work = over.all().texels()}, {.alone = look, .work = work_of(over.all().texels(), count())}};
+    return {{.run = open}, {.alone = look, .work = work_of(over.all().texels(), count())}};
 }
 
 auto material_sampler::survey_tasks(std::size_t index) -> std::vector<Forming_task> {

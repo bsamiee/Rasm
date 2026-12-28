@@ -8,6 +8,7 @@ internal import MemberwiseInit
 public import Rendering
 public import SchedulingLayout
 public import ShadingLayout
+public import VectorLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -68,8 +69,13 @@ public import ShadingLayout
     }
 
     @MemberwiseInit(.public) public struct Drawing: Sendable {
-        public var tree: [UInt32]
-        public var units: [material_set_unit]
+        public var paths: [vector_path]
+        public var verbs: [vector_verb]
+        public var points: [SIMD2<Float>]
+        public var weights: [Float] = []
+        public var units: [material_set_unit] = []
+        public var rule: vector_fill_rule = .nonzero
+        public var flatness: Float = 0
     }
 
     @MemberwiseInit(.public) public struct Outline: Sendable {
@@ -86,8 +92,12 @@ public import ShadingLayout
                 unsafe outline.mask = try library.opaque(mask.picture)
                 unsafe (outline.channel, outline.level, outline.diagonal, outline.capacity) = (mask.channel, mask.level, mask.joinsCorners ? 1 : 0, mask.capacity)
             case .drawing(let drawing):
-                let tree = unsafe UnsafeRawPointer(arena.copy(drawing.tree)).assumingMemoryBound(to: field_tree.self)
-                unsafe outline.drawing = arena.stored(material_drawing(tree: tree, units: arena.copy(drawing.units), unit_count: drawing.units.count))
+                try RenderingError.require(drawing.units.isEmpty || drawing.units.count == drawing.paths.count, .parameters)
+                let paths = unsafe vector_paths(
+                    paths: arena.copy(drawing.paths), path_count: drawing.paths.count, verbs: arena.copy(drawing.verbs), verb_count: drawing.verbs.count, points: arena.copy(drawing.points),
+                    point_count: drawing.points.count, weights: arena.copy(drawing.weights), weight_count: drawing.weights.count, samples: nil, sample_count: 0)
+                unsafe outline.drawing = arena.stored(
+                    material_drawing(paths: arena.copy(CollectionOfOne(paths)), units: arena.buffer(drawing.units), rule: drawing.rule, flatness: drawing.flatness))
             }
             return unsafe outline
         }

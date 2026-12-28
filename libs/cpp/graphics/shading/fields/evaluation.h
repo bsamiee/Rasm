@@ -336,14 +336,15 @@ struct Scatter_fields {
     auto at(const float2 place) const -> Field_site { return with<&Field_site::point>(middle, middle.point + axes * place); }
 
     [[gnu::always_inline]] auto operator()(const thread metal_scatter_parameters& scatter, const float2 place) const -> Scatter_numbers {
-        static_assert(__builtin_offsetof(metal_scatter_parameters, attractor) == 3U * sizeof(metal_varying_parameters));
-        const metal::array<metal_varying_parameters, 4> plain{{scatter.density, scatter.size, scatter.gain, scatter.attractor}};
-        const auto found = fields_followed(chain, types, at(place), host, plain, field_reach_element, first);
-        return {metal::min(found[0U].value, plain[0U].value), metal::min(found[1U].value, plain[1U].value), metal::min(found[2U].value, plain[2U].value), found[3U].value};
+        static_assert(__builtin_offsetof(metal_scatter_parameters, attractor) == 3U * sizeof(float));
+        const float4 plain(scatter.density, scatter.size, scatter.gain, scatter.attractor);
+        const float4 found = fields_followed(chain, types, at(place), host, plain, field_reach_element, first);
+        const float3 most = metal::min(found.xyz, plain.xyz);
+        return {most.x, most.y, most.z, found.w};
     }
 
     auto operator()(const metal_table_texture stream, const float2 place) const -> float2 {
-        return bilinear(stream, metal::saturate(at(place).point.xy / metal::max(host.extent(), FLT_MIN)) * float2(texture_extent(stream))).xy;
+        return bilinear(stream, metal::saturate(host.placed(at(place), field_basis_frame).point.xy) * float2(texture_extent(stream))).xy;
     }
 };
 

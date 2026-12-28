@@ -18,6 +18,7 @@
     APPLY(material_curvature) \
     APPLY(material_facing) \
     APPLY(material_edge) \
+    APPLY(material_piece_side) \
     APPLY(material_patches) \
     APPLY(material_vine_reading) \
     APPLY(material_wheel_paths) \

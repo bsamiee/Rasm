@@ -17,6 +17,7 @@
 #include "graphics/effects/layers/drawing.h"
 #include "graphics/effects/layers/forms.h"
 #include "graphics/effects/layers/regions.h"
+#include "graphics/effects/layers/styles.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/section.h"
 #include "graphics/shading/light/sources.h"
@@ -64,7 +65,21 @@ auto cut_to(effect_layer_drawing drawing, const effect_layer_region& region [[cl
 }
 
 auto box(float width) -> effect_layer_region {
-    return {.rectangle = {0, 0, width, float{side}}, .radii = {}, .arc = {}, .hole = 0, .rounding = 0, .smoothness = 0, .range = 0, .drawn = 0, .reserved = 0};
+    return {
+        .rectangle = {0, 0, width, float{side}},
+        .radii = {},
+        .part = {},
+        .arc = {},
+        .hole = 0,
+        .rounding = 0,
+        .smoothness = 0,
+        .range = 0,
+        .growth = 0,
+        .tracing = effect_layer_tracing_none,
+        .first_side = 0,
+        .sides = 0,
+        .reserved = {}
+    };
 }
 
 auto ribs(float turn) -> field_pressing { return {.corners = {}, .pitch = {16, 0}, .origin = {}, .turn = turn, .depth = 2, .fillet = 0, .crossing = 1, .alternation = 0, .skew = 0, .path = 0}; }
@@ -140,10 +155,57 @@ auto highlight(float across, float down, float height) -> Highlight {
 // --- [OUTLINES]
 
 TEST_CASE("A segment of a ring one point wide keeps its area under rounder ends than it is wide", "[gpu][layers]") {
-    const effect_layer_region segment{.rectangle = {8, 8, 80, 80}, .radii = {40, 40, 40, 40}, .arc = {0, 0.2F}, .hole = 0.975F, .rounding = 6, .smoothness = 0, .range = 0, .drawn = 0, .reserved = 0};
+    const effect_layer_region segment{
+        .rectangle = {8, 8, 80, 80},
+        .radii = {40, 40, 40, 40},
+        .part = {},
+        .arc = {0, 0.2F},
+        .hole = 0.975F,
+        .rounding = 6,
+        .smoothness = 0,
+        .range = 0,
+        .growth = 0,
+        .tracing = effect_layer_tracing_none,
+        .first_side = 0,
+        .sides = 0,
+        .reserved = {}
+    };
     const auto covered = std::ranges::fold_left(
         drawn(cut_to(body_of(metal_surface_properties_dielectric), segment), even({})), 0.0, [](double sum, const std::array<float, 4>& texel) static { return sum + double{texel[3]}; });
     CHECK_THAT(covered, WithinRel(std::numbers::pi * (40.0 * 40.0 - 39.0 * 39.0) * 0.2, 0.05));
+}
+
+TEST_CASE("Two circles drawn by round sides keep the ground between them open", "[gpu][layers]") {
+    constexpr std::array<effect_layer_side, 6> circles{{
+        {.corner = {8, 48}, .bulge = 1, .opens = 1},
+        {.corner = {88, 48}, .bulge = 1, .opens = 0},
+        {.corner = {8, 48}, .bulge = 0, .opens = 0},
+        {.corner = {28, 48}, .bulge = 1, .opens = 1},
+        {.corner = {68, 48}, .bulge = 1, .opens = 0},
+        {.corner = {28, 48}, .bulge = 0, .opens = 0},
+    }};
+    auto ring = box(float{side});
+    ring.sides = circles.size();
+    auto drawing = cut_to(body_of(metal_surface_properties_dielectric), ring);
+    drawing.layer.sides = circles.data();
+    drawing.layer.side_count = circles.size();
+    const auto picture = drawn(drawing, even({}));
+    const auto covered = std::ranges::fold_left(picture, 0.0, [](double sum, const std::array<float, 4>& texel) static { return sum + double{texel[3]}; });
+    CHECK_THAT(covered, WithinRel(std::numbers::pi * (40.0 * 40.0 - 20.0 * 20.0), 0.005));
+    CHECK_THAT(at(picture, side / 2U, side / 2U)[3], WithinAbs(0.0, 0.001));
+}
+
+TEST_CASE("A wall runs from its shape as far as it is offset", "[gpu][layers]") {
+    const auto plate = box(32);
+    auto wall = effect_layer_style_wall;
+    wall.offset = {24, 0};
+    auto drawing = cut_to(body_of(metal_surface_properties_dielectric), plate);
+    drawing.layer.styles = &wall;
+    drawing.layer.body.styles = 1;
+    const auto picture = drawn(drawing, even({}));
+    CHECK_THAT(at(picture, 44U, side / 2U)[3], WithinAbs(1.0, 0.001));
+    CHECK_THAT(at(picture, 54U, side / 2U)[3], WithinAbs(1.0, 0.001));
+    CHECK_THAT(at(picture, 58U, side / 2U)[3], WithinAbs(0.0, 0.001));
 }
 
 TEST_CASE("A body in the shape of its layer is as opaque as the layer", "[gpu][layers]") {

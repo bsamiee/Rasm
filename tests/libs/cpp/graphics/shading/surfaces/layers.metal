@@ -99,6 +99,24 @@ static inline auto draws(const uint lane, const uint path) -> float3 { return un
     output[index] = shading::Lit_surface::facing(held, relief, plane, toward).lit(around, toward, 1.0F, 1.0F).radiance.x;
 }
 
+[[kernel]] void wall_probe(device packed_float2* output [[buffer(0)]],
+    constant metal_surface_properties& surface [[buffer(1)]],
+    const device packed_float4* walls [[buffer(2)]],
+    constant packed_float4& view [[buffer(3)]],
+    const uint index [[thread_position_in_grid]]) {
+    const float4 wall(walls[index]);
+    const metal_surface_properties held = surface;
+    const float3 toward = float3(1.0F, 1.0F, wall.z) * float4(view).xyz;
+    const shading::Tangent_plane plane{float3(1.0F, 0.0F, 0.0F), float3(0.0F, -1.0F, 0.0F), float3(0.0F, 0.0F, 1.0F)};
+    const auto at = shading::Lit_surface::facing(held, {.wall = float4(-wall.x, 0.0F, 0.0F, 0.0F), .wall_depth = wall.y}, plane, toward, {}, wall.w > 0.0F);
+    const auto seen_along = [&](const float3 leaving) {
+        const metal_light lamp{.shape = metal_light_shape_distant, .center = packed_float3(leaving), .angular_radius = 0.04F, .radiance = packed_float3(1.0F)};
+        const shading::Surroundings around{shading::Studio{}, shading::Lamps<1U, const thread metal_light*>{&lamp, 1U}, float3(0.0F)};
+        return at.walks ? at.viewed_from(toward, 1.0F).evaluate(refracted(leaving, float3(0.0F, 0.0F, 1.0F), held.ior)).value.x : at.lit(around, toward, 1.0F, 1.0F).radiance.x;
+    };
+    output[index] = packed_float2(seen_along(-toward), seen_along(float3(1.0F, 1.0F, -1.0F) * toward));
+}
+
 [[kernel]] void glint_probe(device float* output [[buffer(0)]],
     const device packed_float4* footprints [[buffer(1)]],
     const device float* shares [[buffer(2)]],

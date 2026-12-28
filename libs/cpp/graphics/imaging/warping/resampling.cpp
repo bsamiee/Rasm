@@ -371,7 +371,7 @@ auto edged(const Range& place, std::uint32_t edge, float size) -> Range {
                : held.high <= 2.0F * size                     ? mirrored
                                                               : whole;
     };
-    switch (static_cast<Warp_edge>(edge)) {
+    switch (static_cast<warp_edge>(edge)) {
     case warp_edge_open:
         return place;
     case warp_edge_black:

@@ -268,7 +268,6 @@ public enum ParticleLayers: Sendable {
         let side = Double(pixels.min())
         let spacing = max(1, (Double(destination.width) * Double(destination.height) / Double(count)).squareRoot()) / side
         let starts = starts ?? Scatter(spacing: spacing, size: Varying(spacing / 2), density: 1, seed: seed)
-        try RenderingError.require(startGuide != nil || !(starts.readsPicture || starts.needsLight), .requiredInput)
         try RenderingError.require(starts.spacing.isFinite && starts.spacing * side >= 1 && starts.size.value.isFinite && starts.size.value > 0, .parameters)
         let request = RenderRequest(
             .mesh("curl_ribbons"), fragment: "curl_ribbons_ink", attachments: [.init(destination.pixelFormat, blend: .additive)], geometryConstants: [1: .bool(volume)],
@@ -276,7 +275,6 @@ public enum ParticleLayers: Sendable {
         let pipeline = try EffectLibrary.pipelineLibrary(on: device).prepared(request)
         let settings = SIMD3(UInt32(length), seed, UInt32(count))
         let constants: FunctionConstants = [0: .bool(domain.velocity != nil && !volume), 1: .bool(volume)]
-        let encoding = startGuide.map { frame.context.destination.stored(in: $0.pixelFormat) } ?? frame.context.destination
         let (history, last, share) = try session.evolve(
             RibbonFlow.self, for: (domain.minimum, volume ? domain.extent : .zero, count, length, seed), over: volume ? [] : [destination.width, destination.height], clock: clock,
             to: frame.context.time, into: &graph,
@@ -286,14 +284,12 @@ public enum ParticleLayers: Sendable {
                 case 0: ()
                 default:
                     let integration = shader_ribbon_domain(
-                        minimum: SIMD4(domain.minimum, domain.curlScale), extent: SIMD4(domain.extent, Float(step.seconds)), viewport: pixels, encoding: encoding.displayEncoding)
-                    let bindings = Pass.bindings(
-                        flowTextures,
-                        buffers: [
-                            .buffer(history), .value(ribbonHead(after: step.index - 1, length: length)), .value(settings), .value(integration), .value(starts.record(at: step.time))
-                        ])
-                    let advance = Pass(
-                        "curl_ribbons_step", bindings: bindings.merging([.texture(1): .texture(startGuide)]) { _, value in value }, library: .bundle(EffectLibrary.bundle), constants: constants,
+                        minimum: SIMD4(domain.minimum, domain.curlScale), extent: SIMD4(domain.extent, Float(step.seconds)), viewport: pixels, encoding: .init())
+                    let light = try startGuide.map { guide throws(RenderingError) in try graph.lightened(guide, in: frame.context) }
+                    let placed = try Optional(starts).arguments(at: step.time, over: frame.bounds.size.extent, reading: light, on: device)
+                    let advance = EffectLibrary.pass(
+                        "curl_ribbons_step", textures: flowTextures,
+                        buffers: [.buffer(history), .value(ribbonHead(after: step.index - 1, length: length)), .value(settings), .value(integration)] + placed, constants: constants,
                         grid: .threads(MTLSize(width: count, height: 1, depth: 1)))
                     try EffectLibrary.encode([advance], into: &graph)
                 }

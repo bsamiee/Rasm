@@ -79,7 +79,7 @@ struct Cloud_frame {
     float ground;
 };
 
-static_assert(sizeof(Cloud_row) == 760U && alignof(Cloud_row) == 8U && __builtin_offsetof(Cloud_row, places) == 672U && __builtin_offsetof(Cloud_row, scale) == 720U);
+static_assert(sizeof(Cloud_row) == 856U && alignof(Cloud_row) == 8U && __builtin_offsetof(Cloud_row, places) == 768U && __builtin_offsetof(Cloud_row, scale) == 816U);
 static_assert(sizeof(Cloud_march) == 28U && sizeof(Cloud_shade) == 64U && sizeof(Cloud_frame) == sizeof(effect_sky_lens) + 104U);
 
 #ifdef __METAL_VERSION__
@@ -231,7 +231,7 @@ struct Cloud_sample {
     auto seen(const shading::Medium<> medium) const -> shading::Medium<> {
         const auto shared = [&] {
             const float depth = shading::channel_mean(medium.extinction()) * chord;
-            return medium * safe_div(-log1p(-covered * shading::removed_share(depth)), depth, covered);
+            return medium * safe_div(-log1p(covered * expm1(-depth)), depth, covered);
         };
         return covered < 1.0F ? shared() : medium;
     }
@@ -595,7 +595,7 @@ static inline auto uneven_base(const device Cloud_row& row, const float2 place, 
     const float half_depth = 0.5F * here.depth * age.fullness;
     const float2 carried = float2(row.deck.lean) * (point.y - low) + float2(row.deck.center);
     const float3 place = (point - float3(carried.x, low, carried.y)) / body.scale;
-    const Density_sample found = body.density(float4(body.upright != 0U ? place : place.xzy, 0.0F), metal::float2x2(width / body.scale));
+    const Density_sample found = body.density(body.upright != 0U ? place : place.xzy, metal::float2x2(width / body.scale));
     const float level = found.density * found.kept * metal::saturate(here.coverage * here.share);
     const Cloud_traits traits{
         .base = low - row.deck.base_spread,
@@ -727,7 +727,7 @@ static inline auto disc_share(const float widths) -> float {
         const float height = point.y - form.traits.base;
         const float ragged = height < 3.0F * form.traits.ragged ? 0.6F * form.traits.ragged * cloud_wave(row, point / (0.25F * row.spacing), Cloud_stream::moisture) : 0.0F;
         const float held = metal::clamp(matter.condensate * (height + ragged), 0.0F, form.traits.water);
-        const float share = shading::removed_share(buried / form.layer) * (1.0F - dry);
+        const float share = -expm1(-buried / form.layer) * (1.0F - dry);
         const float water = metal::max(metal::mix(-matter.deficit, held, share), 0.0F);
         const float chord = metal::min(form.traits.top - form.traits.base, 2.0F * metal::sqrt(edge.turbulence * pixel));
         return Cloud_sample{water, covered, chord, -inside - 0.5F * pixel, form.risen, height + ragged > 0.0F ? share : 0.0F, 0.0F};

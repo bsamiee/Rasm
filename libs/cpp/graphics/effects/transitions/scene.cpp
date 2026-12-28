@@ -132,9 +132,11 @@ auto broken(const effect_transition& transition, const scheduling_request& reque
     const auto side = scene.frame.side > 0.0F ? scene.frame.side : 1.0F;
     const auto unit = 0.5F * side / std::min(extent.x, extent.y);
     const auto reach = std::hypot((unit * extent.x) + std::abs(cracks.center.x), (unit * extent.y) + std::abs(cracks.center.y));
+    const auto opening = field_star_crack_opening(&cracks);
     const auto parts = [&](std::uint32_t radials) {
         const auto octave = [&](float distance) { return std::log(std::max(distance / cracks.first, 1.0F)) / std::log(cracks.growth); };
-        const auto bands = std::ceil(octave(reach)) + 1.0F;
+        const auto slant = std::cos(std::numbers::pi_v<float> * std::min(opening / static_cast<float>(radials), widest));
+        const auto bands = std::floor(octave(reach / slant)) + 1.0F;
         const auto forks = std::views::indices(cracks.forking > 0.0F ? cracks.forks : 0U) | std::views::transform([&](std::uint32_t level) {
             const auto apex = cracks.forking * static_cast<float>(radials) / (2.0F * std::numbers::pi_v<float>)*std::exp2(static_cast<float>(level) - 0.5F);
             return std::exp2(static_cast<float>(level)) * ((2.0F * std::max(bands - std::floor(octave(apex)), 0.0F)) + 3.0F);
@@ -142,7 +144,7 @@ auto broken(const effect_transition& transition, const scheduling_request& reque
         return static_cast<std::uint32_t>(static_cast<float>(radials) * std::ranges::fold_left(forks, (2.0F * bands) + 1.0F, std::plus{}));
     };
     const auto counted = [&] {
-        const auto fewest = std::ceil((1.0F + cracks.unevenness) / widest);
+        const auto fewest = std::ceil(opening / widest);
         const auto most = std::ranges::fold_left(std::views::iota(1U, std::uint32_t{field_star_crack_radials} + 1U), 0U, [&](std::uint32_t held, std::uint32_t radials) {
             return parts(radials) <= effect_transition_limit_shards ? radials : held;
         });
@@ -255,12 +257,9 @@ auto planned(const effect_transition& transition, const scheduling_request& requ
         Plan plan{request, effect_transition_role_picture};
         const auto drawn = sheet(transition, request);
         const auto image = plan.picture(scheduling_format_any);
-        const auto states = [&](std::uint32_t role) {
-            return role == effect_transition_role_motion ? scene.motion.span != 0.0F : role == effect_transition_role_returning ? scene.returning.span != 0.0F : true;
-        };
         Reads reads{
             .resources = std::views::iota(std::uint32_t{effect_transition_role_first}, std::uint32_t{effect_transition_role_shards}) | std::views::transform([&](std::uint32_t role) {
-                return states(role) ? plan.supplied(role, image) : Resource::none;
+                return plan.supplied(role, image);
             }) | std::ranges::to<std::vector>(),
             .records = drawn.records
         };
@@ -278,6 +277,8 @@ auto planned(const effect_transition& transition, const scheduling_request& requ
         shatters ? shattered(plan, breakage, pass, std::move(reads)) : draw();
         return plan;
     });
+}
+
 }
 
 }

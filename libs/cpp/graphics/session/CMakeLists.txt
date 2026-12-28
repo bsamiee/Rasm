@@ -3,6 +3,7 @@ project(rasm-graphics VERSION 0.1.0 DESCRIPTION "Give a picture film, print, lig
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 include(metallib)
+include("${CMAKE_CURRENT_LIST_DIR}/../shading/listing/listing.cmake")
 set(packages
     rasm-charts
     rasm-effects
@@ -18,8 +19,9 @@ set(packages
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_library(${PROJECT_NAME} SHARED session.mm)
+add_library(${PROJECT_NAME} SHARED presets.cpp session.mm)
 target_interface(${PROJECT_NAME})
+target_presets(${PROJECT_NAME} graphics/effects graphics/imaging graphics/shading graphics/vector)
 target_components(${PROJECT_NAME} ${packages})
 target_exports(
     ${PROJECT_NAME}
@@ -30,6 +32,7 @@ target_exports(
     imaging_
     reconstruction_
     scheduling_
+    shading_
     vector_
     viewport_
 )

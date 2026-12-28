@@ -20,7 +20,7 @@
 
 #include "buffer.hpp"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/status.h"
+#include "graphics/scheduling/queue.h"
 #include "graphics/session/session.h"
 
 namespace test::metal {

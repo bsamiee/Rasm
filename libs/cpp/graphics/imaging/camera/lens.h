@@ -11,7 +11,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { lens_face_limit = 24, lens_opening_side = 64, lens_opening_group = 32 };
+enum { lens_face_limit = 24, lens_vane_limit = 12, lens_opening_side = 64, lens_opening_group = 32 };
 
 #ifdef __METAL_VERSION__
 constexpr constant float caustic_aberration = -0.3F;
@@ -53,9 +53,12 @@ typedef struct Lens_glass {
     float rings PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Rings a molded face leaves across the radius of a highlight") USUAL(0.0F, 12.0F);
     float ring_depth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which light swings from ring to ring") USUAL(0.0F, 0.3F);
     float density PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Density at the rim of a filter that is clear in the middle, which softens the edge of a blur") USUAL(0.0F, 2.0F);
-    float closing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Size of the opening at the end of the exposure over that at its start, 1 for blades that stay");
+    float closed PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its size the opening loses during the exposure, 0 for blades that stay");
     float dust PARAMETER(parameter_unit_one, 0.0F, 0.75F, "Share of the opening that dust covers") USUAL(0.0F, 0.2F);
     float speck PARAMETER(parameter_unit_one, 0.02F, 1.0F, "Radius of a grain of dust over that of the opening") USUAL(0.03F, 0.2F);
+    uint32_t vanes PARAMETER(parameter_unit_one, 0, lens_vane_limit, "Vanes that hold a mirror in the middle, evenly turned. Each draws two spikes at a right angle to it");
+    float vane_width PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Width of a vane over that of the opening") USUAL(0.0F, 0.03F);
+    float vane_turn PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Turn of the first vane from the right, the way the opening turns");
     metal_seed_parameters seed;
 } Lens_glass;
 
@@ -63,6 +66,7 @@ typedef struct Lens {
     shading_camera_lens projection MEANING("Sensor window, field of view and distortion. A center away from 0 is a shift of the lens");
     Lens_focus focus;
     Lens_pupil pupil;
+    Lens_glass glass MEANING("What the glass takes from the light on its way through the opening, which highlights, ghosts and stars all show");
     imaging_exposure exposure;
 
 #ifdef __METAL_VERSION__
@@ -89,10 +93,11 @@ typedef struct Lens_prescription {
 
 static_assert(sizeof(Lens_focus) == 28U && alignof(Lens_focus) == 4U);
 static_assert(sizeof(Lens_pupil) == 60U && alignof(Lens_pupil) == 4U);
-static_assert(sizeof(Lens_glass) == 36U && alignof(Lens_glass) == 4U);
-static_assert(sizeof(Lens) == 192U && alignof(Lens) == 4U);
+static_assert(sizeof(Lens_glass) == 48U && alignof(Lens_glass) == 4U);
+static_assert(sizeof(Lens) == 240U && alignof(Lens) == 4U);
 static_assert(sizeof(Lens_face) == 40U && alignof(Lens_face) == 4U && sizeof(Lens_prescription) == 964U);
-static_assert(__builtin_offsetof(Lens, focus) == 72U && __builtin_offsetof(Lens, pupil) == 100U && __builtin_offsetof(Lens, exposure) == 160U && __builtin_offsetof(Lens_face, blades) == 36U);
+static_assert(__builtin_offsetof(Lens, focus) == 72U && __builtin_offsetof(Lens, pupil) == 100U && __builtin_offsetof(Lens, glass) == 160U && __builtin_offsetof(Lens, exposure) == 208U
+              && __builtin_offsetof(Lens_face, blades) == 36U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -139,10 +144,11 @@ static inline shading_camera_lens lens_squeezed(shading_camera_lens projection, 
 
 static inline float lens_exposed(const Lens lens) {
     const packed_float2 shown = lens_breathing(lens.focus, lens.pupil.iris.squeeze);
-    return 0.0141371669F * shown.x * shown.y / (lens.focus.f_number * lens.focus.f_number) * lens.exposure.transmission * lens.exposure.sensitivity * imaging_shutter_light(lens.exposure.shutter);
+    const float received = 0.785398163F * shown.x * shown.y / (lens.focus.f_number * lens.focus.f_number) * lens.exposure.transmission * imaging_shutter_light(lens.exposure.shutter);
+    return received / imaging_white_exposure(lens.exposure.sensitivity);
 }
 
-static inline bool lens_glass_clear(const Lens_glass glass) { return glass.ring_depth == 0.0F && glass.density == 0.0F && glass.closing >= 1.0F && glass.dust == 0.0F; }
+static inline bool lens_glass_clear(const Lens_glass glass) { return glass.ring_depth == 0.0F && glass.density == 0.0F && glass.closed == 0.0F && glass.dust == 0.0F && glass.vanes == 0U; }
 
 static inline float lens_reach(const Lens_pupil pupil) {
     const float bent = 1.0F + 3.0F * __builtin_fabsf(pupil.coma) + __builtin_fabsf(pupil.astigmatism);
@@ -150,8 +156,10 @@ static inline float lens_reach(const Lens_pupil pupil) {
 }
 
 #ifdef __METAL_VERSION__
+#include "graphics/imaging/filters/downsampling.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/textures.h"
 
 // --- [FIELD]
 
@@ -243,11 +251,38 @@ static inline auto dust_cover(const Lens_glass glass, const float2 point, const 
     });
 }
 
+static inline auto vane_cover(const Lens_glass glass, const float2 point, const float width) -> float {
+    const float sector = math_tau / float(glass.vanes);
+    const float angle = metal::precise::atan2(point.y, point.x) + glass.vane_turn;
+    const float2 apart = metal::length(point) * bearing(angle - sector * metal::rint(angle / sector));
+    const float beside = apart.x > 0.0F ? metal::abs(apart.y) : metal::length(apart);
+    return metal::min(metal::saturate((glass.vane_width - beside) / width + 0.5F), 2.0F * glass.vane_width / width);
+}
+
 static inline auto glass_passed(const Lens_glass glass, const float2 point, const float rim, const float width) -> float {
     const float height = metal::length(point);
     const float ringed = 1.0F + glass.ring_depth * sinc(glass.rings * width) * metal::cospi(2.0F * glass.rings * height);
-    const float held = glass.closing < 1.0F ? metal::saturate((1.0F - rim) / (1.0F - glass.closing)) : 1.0F;
-    return ringed * metal::exp10(-glass.density * height * height) * held * (glass.dust > 0.0F ? 1.0F - dust_cover(glass, point, width) : 1.0F);
+    const float held = glass.closed > 0.0F ? metal::saturate((1.0F - rim) / glass.closed) : 1.0F;
+    const float beside = (glass.dust > 0.0F ? 1.0F - dust_cover(glass, point, width) : 1.0F) * (glass.vanes > 0U ? 1.0F - vane_cover(glass, point, width) : 1.0F);
+    return ringed * metal::exp10(-glass.density * height * height) * held * beside;
+}
+
+static inline auto opening_light(const metal::texture2d<float, metal::access::read> hung, const Lens_glass glass, const float circumradius, const float2 point, const float rim, const float width)
+    -> float4 {
+    const auto drawn = [&] {
+        const float2 extent = float2(texture_extent(hung));
+        return iris_channels(area_average(hung, (0.5F + 0.5F * point / circumradius) * extent, (0.5F * width / circumradius) * extent).rgb);
+    };
+    return (metal::is_null_texture(hung) ? float4(1.0F) : drawn()) * glass_passed(glass, point, rim, width);
+}
+
+[[gnu::always_inline]] static inline auto opening_glass(const metal::texture2d<float, metal::access::sample> opening, const float circumradius) {
+    return [=](const float2 point, const float spacing) __attribute__((always_inline)) {
+        constexpr metal::sampler trilinear(metal::coord::normalized, metal::filter::linear, metal::mip_filter::linear, metal::address::clamp_to_edge);
+        const float across = 0.5F / circumradius;
+        const float deviation = metal::rsqrt(12.0F) * across * spacing * float(uint(lens_opening_side));
+        return metal::is_null_texture(opening) ? float4(1.0F) : opening.sample(trilinear, across * point + 0.5F, metal::level(imaging_downsample_level(deviation)));
+    };
 }
 
 struct Clear_glass {
@@ -305,16 +340,6 @@ template <typename Glass>
 }
 
 [[gnu::always_inline]] static inline auto lens_opening(const Lens_pupil pupil, const float2 field) { return lens_opening(pupil, field, Clear_glass{}); }
-
-// --- [DISPERSION]
-
-template <uint Most = metal_spectral_most_wavelengths, typename Tap>
-static inline auto dispersed_along(
-    const Tap tap, const float2 position, const float2 reach, const float pixel, const float most = float(visible_light.count), const metal_working_gamut gamut = rec709_gamut) -> float4 {
-    const float taps = metal::clamp(metal::ceil(2.0F * metal::length(reach) / metal::max(pixel, FLT_MIN)), 1.0F, metal::max(most, 1.0F));
-    const float middle = 0.5F * (visible_light.shortest + visible_light.longest);
-    return dispersed<Most>(uint(taps), [&](const float length) { return tap(position + reach * ((length - middle) / (visible_light.longest - middle))); }, gamut);
-}
 
 // --- [ILLUMINATION]
 

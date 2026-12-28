@@ -15,7 +15,6 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
-#include "holds.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/buffers.h"
@@ -27,6 +26,7 @@
 #include "rhino/identities.hpp"
 #include "rhino/text.hpp"
 #include "rhino/threads.hpp"
+#include "sessions.hpp"
 
 using data::outcomes::borrowed;
 using data::outcomes::traverse;

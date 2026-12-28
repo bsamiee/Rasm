@@ -97,11 +97,10 @@ private struct UsdAsset {
     // --- [LAYER]
 
     private func surface(_ vertices: ShapeVertices) -> UsdPrim {
-        let (least, most) = (vertices.positions.reduce(vertices.positions[0], simd_min), vertices.positions.reduce(vertices.positions[0], simd_max))
-        return .prim(
+        .prim(
             "Mesh", "Surface", metadata: ["prepend apiSchemas = [\"MaterialBindingAPI\"]"],
             attributes: [
-                "uniform bool doubleSided = 1", "float3[] extent = [\(least.usd), \(most.usd)]", "int[] faceVertexCounts = [\([String](repeating: "3", count: vertices.triangles.count / 3).joined(separator: ", "))]",
+                "uniform bool doubleSided = 1", "float3[] extent = [\(vertices.bounds.least.usd), \(vertices.bounds.most.usd)]", "int[] faceVertexCounts = [\([String](repeating: "3", count: vertices.triangles.count / 3).joined(separator: ", "))]",
                 "int[] faceVertexIndices = [\(vertices.triangles.map(\.description).joined(separator: ", "))]", "rel material:binding = <\(path)>",
                 "normal3f[] normals = [\(vertices.normals.map(\.usd).joined(separator: ", "))] (interpolation = \"vertex\")", "point3f[] points = [\(vertices.positions.map(\.usd).joined(separator: ", "))]",
                 "texCoord2f[] primvars:st = [\(vertices.coordinates.map(\.usd).joined(separator: ", "))] (interpolation = \"vertex\")", "uniform token subdivisionScheme = \"none\""
@@ -125,7 +124,7 @@ extension metal_wrap_mode_code {
         case .periodic: "repeat"
         case .mirror: "mirror"
         case .clamp: "clamp"
-        case .black: "black"
+        case .transparentBlack: "black"
         }
     }
 }
@@ -190,8 +189,8 @@ extension MaterialBake {
         let found = try await findings()
         let vertices = try ShapeVertices(shape, over: domain)
         let isSplit = found.range(.coat, lane: 3).upperBound > 0 || found.meets(.mixed, .base) || found.mattering.contains(.specular) || found.meets(.varies, .specular_ior)
-        let pictures = try await measured(ExchangePicture.usd(index: found.range(.specular_ior, lane: 0).upperBound, isSplit: isSplit))
-        let images = try await encoded(pictures.values, progress: progress).sorted { one, other in one.key < other.key }
+        let pictures = try await measured(ExchangePicture.usd(index: found.range(.specular_ior, lane: 0).upperBound, isSplit: isSplit), within: found.measure)
+        let images = try await encoded(pictures.values, within: found.measure, progress: progress).sorted { one, other in one.key < other.key }
         let asset = UsdAsset(
             name: url.deletingPathExtension().lastPathComponent, pictures: pictures, found: found, domain: domain, vertices: vertices, notes: found.fields(over: domain, white: nil))
         let layer = Data(asset.layer.utf8)
@@ -203,9 +202,6 @@ extension MaterialBake {
                 [(url, ([(name: "\(asset.name).usda", data: layer)] + beside).reduce(into: UsdPackage()) { package, file in package.add(file.name, file.data) }.data)]
             default: [(url, layer)] + beside.map { file in (folder.appending(component: file.name), file.data) }
             }
-        return try files.map { file throws(RenderingError) in
-            try RenderingError.bridging(as: { .exportFailed($0) }) { try file.data.write(to: file.url, options: .atomic) }
-            return file.url
-        }
+        return try files.map { file throws(RenderingError) in try file.data.written(to: file.url) }
     }
 }

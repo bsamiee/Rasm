@@ -16,21 +16,28 @@
 PRESET float airy_zero = 3.83170597F;
 PRESET float airy_wavelength = 0.55F;
 
-enum { imaging_diffraction_pupil_limit = 4096, imaging_diffraction_ray_limit = 64, imaging_diffraction_tap_limit = 256 };
+enum { imaging_diffraction_pupil_limit = 4096, imaging_diffraction_ray_limit = 64, imaging_diffraction_tap_limit = 256, imaging_diffraction_sample_limit = 256, imaging_diffraction_ring_limit = 8193 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_diffraction_role : uint32_t {
     imaging_diffraction_role_aperture MEANING("Picture hung in the opening, by whose mean light passes: a cut shape, eyelashes, scratches"),
     imaging_diffraction_role_pupil MEANING("Waves each point of the opening lets through, in red, and their power, in blue"),
-    imaging_diffraction_role_picture MEANING("Where the light of one point lands, in red, green and blue, around column width / 2 and row height / 2")
+    imaging_diffraction_role_picture MEANING("Where the light of one point lands, in red, green and blue, around column width / 2 and row height / 2"),
+    imaging_diffraction_role_reach MEANING("Greatest share of that light on each square ring around the middle or past it, in one row of half the longer side and one texel, from the middle out")
 } imaging_diffraction_role;
 
-typedef struct imaging_diffraction {
+typedef struct SUBJECT(light) imaging_diffraction {
     metal_iris_parameters iris;
     Lens_glass glass MEANING("What stands in the opening beside the blades. A ring, a grain of dust and a soft edge each bend light their own way");
     float radius PARAMETER(parameter_unit_pixel, 0.0F, 65536.0F, "Distance from the middle to the first dark ring of an equally wide round opening, at 0.55 um") USUAL(0.5F, 16.0F);
     float dispersion PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Growth of the spread with wavelength, 1 as in nature and 0 for a colorless star");
+    packed_float3 bands PARAMETER(
+        parameter_unit_micrometer, 0.0F, 100.0F, "Wavelengths in the middle of what red, green and blue record, as behind the filters of a telescope. 0 for daylight as the eye sees it")
+        USUAL(0.0F, 1.0F);
+    float bandwidth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Width of such a band over its middle");
+    uint32_t samples PARAMETER(
+        parameter_unit_one, 0, imaging_diffraction_sample_limit, "Fours of points averaged over a pixel, more for a star whose rings are finer than one. 0 for as many as its size needs");
     metal_working_gamut gamut SUPPLIED("Primaries the light is given in");
 } imaging_diffraction;
 
@@ -40,14 +47,14 @@ typedef struct imaging_diffraction_axis {
     float squeeze MEANING("Size of the opening down its texture over its size along the lines this pass sums");
 } imaging_diffraction_axis;
 
-typedef struct imaging_diffraction_view {
+typedef struct SUBJECT(light) imaging_diffraction_view {
     uint32_t rays MEANING("Directions the light leaves in");
     uint32_t taps MEANING("Steps along each of them");
     float threshold PARAMETER(parameter_unit_one, 0.0F, 65504.0F, "Light at which a highlight starts to spread, 0 for all of it") USUAL(0.0F, 4.0F);
 } imaging_diffraction_view;
 
 static_assert(sizeof(imaging_diffraction_axis) == 12U && sizeof(imaging_diffraction_view) == 12U && __builtin_offsetof(imaging_diffraction, glass) == 36U
-              && __builtin_offsetof(imaging_diffraction, radius) == 72U);
+              && __builtin_offsetof(imaging_diffraction, radius) == 84U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -66,9 +73,13 @@ imaging_diffraction_stopped(imaging_diffraction star, const float stops) {
     return star;
 }
 
-MEANING("Distance to the first dark ring of the shortest light that is counted, in pixels") static inline float imaging_diffraction_narrowest(const float radius, const float dispersion) {
-    return radius * (1.0F - dispersion * (1.0F - visible_light.shortest / airy_wavelength));
+#if __STDC_HOSTED__ || defined(__METAL_VERSION__)
+MEANING("Distance to the first dark ring of the shortest light that is counted, in pixels") static inline float imaging_diffraction_narrowest(const imaging_diffraction star) {
+    const float cold = star.bands.y < star.bands.z ? star.bands.y : star.bands.z;
+    const float shortest = star.bands.x > 0.0F ? (star.bands.x < cold ? star.bands.x : cold) * (1.0F - 0.5F * star.bandwidth) : visible_light.shortest;
+    return star.radius * (1.0F - star.dispersion * (1.0F - shortest / airy_wavelength));
 }
+#endif
 
 #ifdef __METAL_VERSION__
 
@@ -81,10 +92,10 @@ template <typename Tap>
     const float3 direct = exposed(center);
     const auto starred = [&] {
         const float3 gained = fold(Steps<uint(imaging_diffraction_ray_limit)>(view.rays), float3(0.0F), [&](const uint ray, const float3 total) {
-            const float2 way = profile[view.taps + ray].xy;
+            const float4 way = profile[view.taps + ray];
             return fold(Steps<uint(imaging_diffraction_tap_limit)>(view.taps), total, [&](const uint step, const float3 sum) {
                 const float4 energy = profile[step];
-                return metal::fma(exposed(tap(position + energy.w * way)) - direct, energy.rgb, sum);
+                return metal::fma(exposed(tap(position + energy.w * way.xy)) - direct, way.z * energy.rgb, sum);
             });
         });
         return float4(center.a > 0.0F ? center.rgb + gained : float3(0.0F), center.a);

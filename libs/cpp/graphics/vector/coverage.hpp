@@ -250,7 +250,7 @@ struct Tile_outlines {
 
     template <uint Most, typename State, typename Step>
     [[gnu::always_inline]] auto over_segments(const vector_tile tile, const State state, const Step step, const uint first = 0U) const -> State {
-        const uint held = metal::min(tile.count, metal::subsat(window.segments, tile.first));
+        const uint held = metal::min(tile.count, metal::subsat(window.room.segments, tile.first));
         return fold(Steps<Most>(metal::min(metal::subsat(held, first), Most)), state, [&](const uint index, const State before) { return step(segments[tile.first + first + index], before); });
     }
 
@@ -260,7 +260,7 @@ struct Tile_outlines {
         const uint depth = metal::numeric_limits<uint>::digits - metal::clz(metal::max(varying, 1U));
         Winding_counts counts{{}, uint4(uint(tile.backdrop)), depth};
         const float4 y = Pixel_samples::down(group);
-        const uint held = metal::min(tile.count, metal::subsat(window.segments, tile.first));
+        const uint held = metal::min(tile.count, metal::subsat(window.room.segments, tile.first));
         each(Steps<vector_dense_window>(held), [&](const uint index) { counts.add(Pixel_segment(segments[tile.first + index], pixel), group, y); });
         const auto outside = [&] {
             const int least = int(metal::floor(measured->mean));
@@ -338,6 +338,237 @@ struct Tile_outlines {
             return uint2(0U);
         };
         return tile.count - first <= vector_dense_segments ? filled() : saved();
+    }
+};
+
+// --- [REGIONS]
+
+struct Tile_region {
+    const device vector_level* levels;
+    const device vector_placed* placed;
+    const device vector_strip* strips;
+    const device vector_reference* references;
+    Drawing_block drawing;
+    Tile_outlines outlines;
+    vector_tile_list list;
+    uint2 tile;
+
+    struct Clip {
+        uint row MEANING("Tile its outline crosses, vector_none where it does not");
+        bool covers;
+    };
+
+    struct Within {
+        uint level;
+        bool2 seen;
+    };
+
+    auto unseen(const uint level) const -> bool { return level != vector_none && (levels[level].flags & vector_level_flags_unseen) != 0; }
+
+    auto clip_of(const uint level) const -> Clip {
+        const uint clip = levels[level].clip;
+        const Strip_place at = clip != vector_none ? strip_at(placed[clip], tile) : Strip_place{vector_none, 0U};
+        const auto held = [&] {
+            const vector_strip strip = strips[at.strip];
+            const bool crossed = (strip.crossed & at.bit()) != 0U && strip.first_tile != vector_none;
+            return Clip{crossed ? at.row_in(strip) : uint(vector_none), (strip.covered & at.bit()) != 0U};
+        };
+        return at.strip != vector_none ? held() : Clip{vector_none, false};
+    }
+
+    template <typename Each>
+    auto within(const uint level, const Each each_clip) const -> bool2 {
+        const auto entered = [&](const uint, const Within at) {
+            const device vector_level& own = levels[at.level];
+            const bool clipped = (own.flags & vector_level_flags_clipped) != 0;
+            return Within{own.parent, at.seen && (clipped ? each_clip(at.level) : bool2(true))};
+        };
+        return fold(Steps<vector_nesting_limit>(), Within{level, bool2(true)}, entered, [](const Within at) { return at.level != vector_none && metal::any(at.seen); }).seen;
+    }
+
+    [[gnu::noinline]] auto filled(const uint row, const uint shape, const float2 one, const float2 other) const -> bool2 {
+        const vector_tile held = outlines.tiles[row];
+        const vector_fill_rule rule = drawing.items()[placed[shape].item].fill_rule;
+        const int2 winding = outlines.over_segments<vector_item_limit>(held, int2(held.backdrop), [&](const vector_segment segment, const int2 sum) {
+            const Pixel_segment piece(segment, float2(0.0F));
+            return sum + int2(piece.winding(one), piece.winding(other));
+        });
+        return bool2(winding_filled(winding.x, rule), winding_filled(winding.y, rule));
+    }
+
+    auto clipped(const uint level, const float2 one, const float2 other) const -> bool2 {
+        return within(level, [&](const uint own) {
+            const Clip clip = clip_of(own);
+            return clip.row != vector_none ? filled(clip.row, levels[own].clip, one, other) : bool2(clip.covers);
+        });
+    }
+
+    auto shown(const vector_reference reference, const bool2 seen, const float2 one, const float2 other) const -> bool2 {
+        const auto inside = [&] { return seen && (reference.tile != vector_none ? filled(reference.tile, reference.placed, one, other) : bool2(true)); };
+        return metal::any(seen) && !unseen(placed[reference.placed].level) ? inside() : bool2(false);
+    }
+
+    auto covered(const float2 one, const float2 other) const -> bool2 {
+        struct Cover {
+            Within clip;
+            bool2 found;
+        };
+
+        const auto joined = [&](const uint index, const Cover held) {
+            const vector_reference reference = references[list.first + list.count - 1U - index];
+            const uint level = placed[reference.placed].level;
+            const bool2 seen = level == held.clip.level ? held.clip.seen : clipped(level, one, other);
+            return Cover{{level, seen}, held.found || shown(reference, seen, one, other)};
+        };
+        return fold(Steps<vector_item_limit>(list.count), Cover{{vector_none, bool2(true)}, bool2(false)}, joined, [](const Cover held) { return !metal::all(held.found); }).found;
+    }
+
+    auto whole() const -> bool {
+        const auto covers = [&](const uint index, const bool) {
+            const vector_reference reference = references[list.first + list.count - 1U - index];
+            const uint level = placed[reference.placed].level;
+            return reference.tile == vector_none && !unseen(level) && metal::all(within(level, [&](const uint own) { return bool2(clip_of(own).covers); }));
+        };
+        return fold(Steps<vector_item_limit>(list.count), false, covers, [](const bool held) { return !held; });
+    }
+
+    template <typename State, typename Step>
+    [[gnu::always_inline]] auto over_clips(const uint level, const State start, const Step step) const -> State {
+        struct Walk {
+            uint level;
+            State state;
+        };
+
+        const auto crossed = [&](const uint, const Walk at) {
+            const uint row = (levels[at.level].flags & vector_level_flags_clipped) != 0 ? clip_of(at.level).row : uint(vector_none);
+            return Walk{levels[at.level].parent, row != vector_none ? step(row, at.state) : at.state};
+        };
+        return fold(Steps<vector_nesting_limit>(), Walk{level, start}, crossed, [](const Walk at) { return at.level != vector_none; }).state;
+    }
+
+    template <typename State, typename Step>
+    [[gnu::always_inline]] auto over_rows(const State start, const Step step) const -> State {
+        struct Walk {
+            uint level;
+            State state;
+        };
+
+        const auto visited = [&](const uint index, const Walk held) {
+            const vector_reference reference = references[list.first + index];
+            const uint level = placed[reference.placed].level;
+            const State before = level == held.level ? held.state : over_clips(level, held.state, step);
+            return Walk{level, reference.tile != vector_none ? step(reference.tile, before) : before};
+        };
+        return fold(Steps<vector_item_limit>(list.count), Walk{vector_none, start}, visited).state;
+    }
+};
+
+// --- [EDGES]
+
+constexpr constant float edge_clearance MEANING("Pixels beside an outline at which a side of it is looked at") = 0x1p-7F;
+
+static inline auto left_of(const Quadratic_arc arc, const float t) -> float2 {
+    const float2 along = arc.velocity(t);
+    const float2 heading = safe_normalize(metal::any(along != 0.0F) ? along : arc.end - arc.start);
+    return float2(-heading.y, heading.x);
+}
+
+struct Edge_search {
+    static constexpr constant float least_step MEANING("Pixels along an outline between two looks at its sides, where others lie close") = 0.5F;
+
+    Tile_region region;
+    Quadratic_arc arc;
+    uint index MEANING("Row of the arc, the lowest of which stands for all that lie on one line");
+
+    auto rate(const float t) const -> float { return metal::max3(metal::length(arc.velocity(t)), metal::length(arc.velocity(1.0F)), FLT_MIN); }
+
+    auto range_within(const float2 low, const float2 high) const -> float2 {
+        const float4 cuts = Quadratic_arc::parameters(arc.start.xxyy, arc.control.xxyy, arc.end.xxyy, float4(low.x, high.x, low.y, high.y));
+        const bool2 level = arc.start == arc.end;
+        const float2 inside = float2(arc.start >= low && arc.start <= high);
+        const float2 first = metal::select(metal::min(cuts.xz, cuts.yw), 1.0F - inside, level);
+        const float2 last = metal::select(metal::max(cuts.xz, cuts.yw), inside, level);
+        return float2(metal::max(first.x, first.y), metal::min(last.x, last.y));
+    }
+
+    MEANING("Place up to which nothing crosses the outline, or the next one to look at where something lies close") auto next(const float from) const -> float {
+        const float2 at = arc.at(from);
+        const float moving = rate(from);
+        const auto nearest = [&](const vector_segment segment, const float held) {
+            constexpr float rounding = 0x1p-12F;
+            const Quadratic_arc other{float2(segment.start), float2(segment.control), float2(segment.end)};
+            const bool alike = metal::all(other.control == arc.control)
+                               && ((metal::all(other.start == arc.start) && metal::all(other.end == arc.end)) || (metal::all(other.start == arc.end) && metal::all(other.end == arc.start)));
+            const float2 range = range_within(metal::min(other.start, other.end), metal::max(other.start, other.end));
+            const auto approached = [&] {
+                const float2 chord = other.end - other.start;
+                const float along = metal::saturate(safe_div(metal::dot(at - other.start, chord), metal::length_squared(chord)));
+                const float bulge = 0.5F * metal::length(other.control - 0.5F * (other.start + other.end));
+                return from + metal::max(metal::distance(at, other.start + along * chord) - bulge, least_step) / moving;
+            };
+            const bool met = !alike && range.y > from && range.x <= range.y + rounding;
+            return met ? metal::min(held, range.x > from ? range.x : approached()) : held;
+        };
+        return region.over_rows(1.0F, [&](const uint row, const float held) { return region.outlines.over_segments<vector_item_limit>(region.outlines.tiles[row], held, nearest); });
+    }
+
+    MEANING("Whether the outline of a node or of its clip runs here, and no earlier one along the same line") auto leads(const float2 at) const -> bool {
+        const auto passes = [&](const vector_segment segment) {
+            const Quadratic_arc other{float2(segment.start), float2(segment.control), float2(segment.end)};
+            const bool close = metal::all(at >= metal::min(other.start, other.end) - edge_clearance) && metal::all(at <= metal::max(other.start, other.end) + edge_clearance);
+            return close && metal::length_squared(other.closest(at).offset) < edge_clearance * edge_clearance;
+        };
+        const bool2 found = region.over_rows(bool2(false), [&](const uint row, const bool2 before) {
+            return region.outlines.over_segments<vector_item_limit>(region.outlines.tiles[row], before, [&](const vector_segment segment, const bool2 held) {
+                return bool2(held.x || segment.arc == index, held.y || (segment.arc < index && passes(segment)));
+            });
+        });
+        return found.x && !found.y;
+    }
+
+    MEANING("1 where the nodes cover the left side alone, -1 for the right side alone") auto side(const float t) const -> int {
+        const float2 left = edge_clearance * left_of(arc, t);
+        const float2 at = arc.at(t);
+        const bool2 inside = region.covered(at + left, at - left);
+        return inside.x != inside.y && leads(at) ? (inside.x ? 1 : -1) : 0;
+    }
+
+    template <typename Emit>
+    [[gnu::always_inline]] auto operator()(const Emit emit) const -> void {
+        constexpr uint halvings = 10U;
+
+        struct Walk {
+            float at;
+            float middle;
+            float begun;
+            int side;
+        };
+
+        const float2 corner = float2(region.tile) * float(vector_tile_side);
+        const float2 range = range_within(corner, corner + float(vector_tile_side));
+        const auto turned = [&](const Walk held, const float middle) {
+            const float step = least_step / rate(held.at);
+            const float2 between(metal::max(held.middle, held.at - step), metal::min(middle, held.at + step));
+            const float2 span = fold(Steps<halvings>(), between, [&](const uint, const float2 left) {
+                const float half_way = 0.5F * (left.x + left.y);
+                return side(half_way) == held.side ? float2(half_way, left.y) : float2(left.x, half_way);
+            });
+            return 0.5F * (span.x + span.y);
+        };
+        const auto kept = [&](const float2 part, const int covered) { (covered != 0 && part.x < part.y) ? emit(arc.between(covered > 0 ? part : part.yx)) : void(); };
+        const auto advanced = [&](const uint, const Walk held) {
+            const float end = metal::min(next(held.at), range.y);
+            const float middle = 0.5F * (held.at + end);
+            const int covered = side(middle);
+            const auto turn = [&] {
+                const float place = held.at > range.x ? turned(held, middle) : range.x;
+                kept(float2(held.begun, place), held.side);
+                return Walk{end, middle, place, covered};
+            };
+            return covered == held.side ? Walk{end, middle, held.begun, held.side} : turn();
+        };
+        const Walk ended = fold(Steps<vector_dense_segments>(), Walk{range.x, range.x, range.x, 0}, advanced, [&](const Walk held) { return held.at < range.y; });
+        kept(float2(ended.begun, range.y), ended.side);
     }
 };
 

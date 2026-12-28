@@ -30,11 +30,3 @@
     const auto sample = [&](const float2 at) { return bilinear(parameters.tile, at, metal_wrap_mode_code_periodic, metal_wrap_mode_code_periodic, offset); };
     output.write(averaged(frame[1], [&](const float2 down) { return averaged(frame[0], [&](const float2 along) { return sample(site + down + along); }); }), position);
 }
-
-[[kernel]] void noise(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant metal_noise_parameters& parameters [[buffer(0)]]) {
-    const uint2 position = grid_position();
-    const auto frame = transform(parameters.frame);
-    const float4 point(frame * float3(shading::sample_position(position), 1.0F), 0.0F, parameters.fourth_coordinate);
-    const float level = noise_sample<float>(parameters.source, point, seeded(parameters.seed), metal::float2x2(frame[0], frame[1]));
-    output.write(float4(float3(level), 1.0F), position);
-}

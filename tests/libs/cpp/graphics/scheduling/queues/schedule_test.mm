@@ -14,9 +14,9 @@
 #include <string>
 #include <utility>
 
+#include "graphics/scheduling/pace.h"
+#include "graphics/scheduling/pace.hpp"
 #include "graphics/scheduling/queue.hpp"
-#include "graphics/scheduling/timing.h"
-#include "graphics/scheduling/timing.hpp"
 #include "metal/compute.hpp"
 #include "metal/compute_harness.hpp"
 
@@ -35,9 +35,6 @@
 
 - (void)commit:(const id<MTL4CommandBuffer> _Nonnull __unsafe_unretained* _Nonnull)__unused buffers count:(NSUInteger)count options:(nonnull MTL4CommitOptions*)__unused options {
     self.committed += count;
-}
-
-- (void)signalEvent:(nonnull id<MTLEvent>)__unused event value:(uint64_t)__unused value {
 }
 
 @end
@@ -141,7 +138,7 @@ TEST_CASE("a queue that never answers is reported within its patience and gets n
         REQUIRE_FALSE(first.has_value());
         REQUIRE_FALSE(second.has_value());
         CHECK(first.error().cause == Cause::timed_out);
-        CHECK(second.error().cause == Cause::timed_out);
+        CHECK(second.error().cause == Cause::interrupted);
         CHECK(std::chrono::steady_clock::now() - start < bound);
     }
 }

@@ -34,12 +34,12 @@ typedef struct Material_point {
     float coverage;
 } Material_point;
 
-typedef struct Material_object {
-    uint32_t slot;
-    uint32_t object;
+typedef struct material_sampled_object {
+    uint32_t slot MEANING("Number of the surface in slots");
+    uint32_t object MEANING("Numbers its pieces are drawn by, as in material_instance, so the surface looks the same in a bake");
     uint32_t instance;
     uint32_t face;
-} Material_object;
+} material_sampled_object;
 
 typedef struct Material_batch {
     uint32_t first MEANING("First point, texel or result of the batch");
@@ -87,7 +87,7 @@ typedef struct Material_pages {
     Material_level level[material_page_levels];
 } Material_pages;
 
-static_assert(sizeof(Material_point) == 48U && sizeof(Material_object) == 16U && sizeof(Material_batch) == 16U);
+static_assert(sizeof(Material_point) == 48U && sizeof(material_sampled_object) == 16U && sizeof(Material_batch) == 16U);
 static_assert(sizeof(Material_page) == 32U && sizeof(Material_listed) == 24U && sizeof(Material_level) == 24U);
 static_assert(sizeof(Material_pages) == 552U && __builtin_offsetof(Material_pages, level) == 72U);
 
@@ -210,7 +210,7 @@ static inline auto footprint_along(const metal::float2x2 steps, const float fine
     return metal::float2x2(float2(metal::max(metal::abs(metal::determinant(steps)) / height, least), 0.0F), float2(metal::dot(right, down) / height, height));
 }
 
-static inline auto listed_point(const Surface_location at, const uint target, const uint entry, const Material_object own, const float coverage) -> Material_point {
+static inline auto listed_point(const Surface_location at, const uint target, const uint entry, const material_sampled_object own, const float coverage) -> Material_point {
     return {packed_float3(at.point), packed_float3(float3(at.dx.x, at.dy.xy)), target, entry, own.object, own.instance, own.face, coverage};
 }
 

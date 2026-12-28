@@ -1,6 +1,7 @@
 internal import CoreGraphics
 internal import EffectsLayout
 internal import Fixtures
+internal import Imaging
 internal import ImagingLayout
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
@@ -51,7 +52,7 @@ struct WornFilmTests {
         (scratch.span.first, scratch.span.count, scratch.width, scratch.depth) = (-2, 10, width, 1e4)
         (scratch.across, scratch.wander, scratch.variation, scratch.opacity) = (0, 0, 0, 0)
         return WornFilm(
-            gauge: Film_gauge(picture: SIMD2(24_000, 18_000), pitch: 24_000, travel: 0, rate: 24), camera: nil, print: .init(stock: .vision_2383, grain: .zero, marks: [scratch]), gate: Self.gate(move))
+            gauge: Film_gauge(picture: SIMD2(24_000, 18_000), pitch: 24_000, travel: 0, rate: 24), camera: nil, print: .init(film: .init(.vision_2383), grain: .zero, marks: [scratch]), gate: Self.gate(move))
     }
 
     @Test(.gpu) func aFaceStaysCleanOfScratchesWhereverTheGateCarriesIt() async throws {

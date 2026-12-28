@@ -30,11 +30,6 @@
 typedef struct SUBJECT(form) material_fallen_leaf {
     material_leaf leaf MEANING("The leaf as it left its tree, a needle or a blade of grass being one without side veins");
     material_heap heap MEANING("How many lie there, and how they lie on one another");
-    field_response fading PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its green gone, by the years since it fell. That of the leaf where it holds no point")
-        FOLLOWS(parameter_unit_year, 0.0F, 100.0F);
-    field_response dying PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of it dead and brown, by those years. That of the leaf where it holds no point") FOLLOWS(parameter_unit_year, 0.0F, 100.0F);
-    field_response rotting PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the tissue between its finest veins gone, by those years. That of the leaf where it holds no point")
-        FOLLOWS(parameter_unit_year, 0.0F, 100.0F);
     material_guide pace PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Times faster leaves turned and rotted here, as in damp shade or on a dry crown, once where it follows no field");
     float curl PARAMETER(parameter_unit_radian, 0.0F, 3.1416F, "Largest turn of a margin toward the upper face once the leaf is dry, past a quarter turn rolling over it") USUAL(0.2F, 2.0F);
     float lift PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Largest height of a dry tip above the foot, over the length") USUAL(0.02F, 1.0F);
@@ -172,11 +167,10 @@ inline auto material_fallen_leaf::rested(const Heaped piece, const Dual<2> along
     const Rolled lying = radius > 0.0F ? rolled() : Rolled{aside, Dual<2>()};
     const Leaf_place blade = form.laid(run, lying.across);
     const Dual<2> bladed = radius > 0.0F ? max(blade.margin, abs(aside) - radius) : blade.margin;
-    const Dual<2> edge = form.stalk * leaf.veins.midrib > 0.0F ? min(bladed, blade.stalk(leaf.veins.midrib)) : bladed;
     const Dual<2> climbed = heap.blades > 1U ? blade.run * (2.0F - blade.run) : squared(blade.run);
-    const bool whole = blade.outward.value < 1.0F - form.notch && !leaf.bites.active() && leaf.skeleton <= 0.0F && rotting.knots.count == 0U;
+    const bool whole = blade.outward.value < 1.0F - form.notch && !leaf.bites.active() && metal::max(leaf.skeleton, leaf.rotting) <= 0.0F;
     const Heaped_section section{
-        .edge = edge * piece.size,
+        .edge = min(bladed, blade.stalk(leaf.veins.midrib)) * piece.size,
         .rise = (lying.rise + climbed * (lift * dryness * draw.w * form.length)) * piece.size,
         .whole = whole,
         .drawn = float2(-piece.heading.y, piece.heading.x) * (lying.drawn * piece.size)
@@ -196,13 +190,10 @@ inline auto material_fallen_leaf::over(const Surface_state beneath, const Heaped
     const float low = damp / (damp + metal::max(rest.lying.rise.value, 0.0F));
     const float hurried = guided(pace, at.point.xy, at.footprint(), 1.0F);
     const float exposed = hurried * fallen.years(heap, piece) * lognormal(variety, normal_quantile(piece.drawn(2U).x)) * (1.0F + low);
-    const auto answered = [&](const field_response answer, const float otherwise) { return answer.knots.count > 0U ? metal::saturate(answer(exposed).x) : otherwise; };
     const auto veins = with<&material_venation::seed>(leaf.veins, branch(leaf.veins.seed, piece.name));
-    const auto turning = with<&material_senescence::fading, &material_senescence::dying>(leaf.senescence, answered(fading, leaf.senescence.fading), answered(dying, leaf.senescence.dying));
-    const auto own =
-        with<&material_leaf::form, &material_leaf::veins, &material_leaf::senescence, &material_leaf::skeleton, &material_leaf::beneath, &material_leaf::middle, &material_leaf::direction>(
-            leaf, rest.form, veins, turning, answered(rotting, leaf.skeleton), uint(rest.under), float2(0.5F * rest.form.length, 0.0F), 0.0F);
-    const Surface_state formed = own(beneath.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat>(rest.own, Dual<2>(), Dual<2>()));
+    const auto own = with<&material_leaf::form, &material_leaf::veins, &material_leaf::beneath, &material_leaf::middle, &material_leaf::direction>(
+        leaf, rest.form, veins, uint(rest.under), float2(0.5F * rest.form.length, 0.0F), 0.0F);
+    const Surface_state formed = own(beneath.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::age>(rest.own, Dual<2>(), Dual<2>(), exposed));
     const Surface_state top = formed.with<&Surface_state::height, &Surface_state::pores>(formed.height * piece.size, porosity);
     const float steepness = (lift * lift + curl * curl) * dryness * dryness / 3.0F;
     const Heaped_section lying =

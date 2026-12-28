@@ -26,6 +26,17 @@
                 { "stage": "material_folding", "base": "road_map" }
             ]
         },
+        "worn_map": {
+            "synonyms": ["old map", "map worn through at its folds"],
+            "source": "Forty years in a glove box, estimated",
+            "width": 0.4,
+            "stages": [
+                { "stage": "material_paper", "base": "copy" },
+                { "stage": "material_calendering", "base": "machine" },
+                { "stage": "material_folding", "base": "old_map" },
+                { "stage": "material_dye", "base": "rag_browned" }
+            ]
+        },
         "miura_fold": {
             "synonyms": ["Miura-ori"],
             "width": 0.18,
@@ -84,20 +95,44 @@
             ]
         },
         "torn_corrugated_board": {
-            "synonyms": ["torn cardboard"],
+            "synonyms": ["torn cardboard", "torn carton"],
+            "source": "C flute between two liners, each sheet torn farther back than the one below it, with pulp of the outer liner left on the glued tips. Distances estimated",
             "width": 0.3,
+            "fields": { "tips": { "stage": "field_pressing", "base": "c_flute" } },
             "stages": [
+                { "stage": "material_paper", "base": "kraft", "seed": 8 },
+                { "stage": "material_tearing", "base": "liner_torn_off", "share": 0.0, "outline": { "field": { "stage": "field_ramp", "start": [0.0, 0.05, 0.0], "end": [0.0, 0.0, 0.0] } }, "stray": 0.003, "seed": 8 },
                 {
                     "stage": "material_mounting",
                     "base": "loose",
-                    "on": [
+                    "thickness": 0.0038,
+                    "with": [
                         { "stage": "material_paper", "base": "kraft", "pulp": { "color": [0.36, 0.24, 0.14] }, "seed": 7 },
-                        { "stage": "material_corrugation", "base": "medium_c" }
-                    ],
+                        { "stage": "material_corrugation", "base": "medium_c" },
+                        {
+                            "stage": "material_layer",
+                            "share": {
+                                "field": "tips",
+                                "knots": [
+                                    [-0.0005, 0.0],
+                                    [-0.0001, 0.8]
+                                ],
+                                "blend": "linear"
+                            },
+                            "thickness": 5e-5,
+                            "with": [{ "stage": "material_paper", "base": "kraft", "seed": 9 }]
+                        },
+                        { "stage": "material_tearing", "base": "liner_torn_off", "share": 0.0, "outline": { "field": { "stage": "field_ramp", "start": [0.0, 0.07, 0.0], "end": [0.0, 0.0, 0.0] } }, "stray": 0.003, "seed": 9 }
+                    ]
+                },
+                {
+                    "stage": "material_mounting",
+                    "base": "loose",
+                    "thickness": 0.004,
                     "with": [
                         { "stage": "material_paper", "base": "kraft" },
                         { "stage": "material_corrugation", "base": "washboard_c" },
-                        { "stage": "material_tearing", "base": "liner_torn_off" }
+                        { "stage": "material_tearing", "base": "liner_torn_off", "share": 0.3, "outline": { "field": { "stage": "field_ramp", "start": [0.0, 0.11, 0.0], "end": [0.0, 0.0, 0.0] } } }
                     ]
                 }
             ]

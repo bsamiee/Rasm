@@ -40,7 +40,6 @@ using shading::Fiber;
 using shading::Flakes;
 using shading::Glints;
 using shading::Lamps;
-using shading::layered;
 using shading::Light_sample;
 using shading::Lit_surface;
 using shading::Masked_room;
@@ -154,7 +153,7 @@ struct Shading_point {
     }
 
     auto surrounded(const material_path path, const float3 direction, const bool enters = false) const -> material_path {
-        const bool passes = is_back_side(direction) && texel.surface.thin_wall < 0.5F;
+        const bool passes = is_back_side(direction) && !texel.is_pane();
         const bool open = !enters && (has_state(path, material_path_state_buried) || (passes && !texel.front));
         const auto crossed = [&] {
             const Base base{texel.surface, texel.frame};
@@ -386,18 +385,20 @@ template <uint... Row>
     const float2 body = body_place(part, plane, toward, place);
     const material_texel seen = texel_at(part, body, place, rows);
     const auto parted = [&] {
-        return with<&material_texel::wall, &material_texel::piece_depth>(
-            seen, packed_float4(row_at(part, place, material_property_wall / 4U)), row_at(part, place, material_property_piece_depth / 4U)[material_property_piece_depth % 4U]);
+        const float4 reach = row_at(part, place, material_property_wall_depth / 4U);
+        return with<&material_texel::wall, &material_texel::wall_depth, &material_texel::wall_share>(
+            seen, packed_float4(row_at(part, place, material_property_wall / 4U)), reach[material_property_wall_depth % 4U], reach[material_property_wall_share % 4U]);
     };
-    return {seen.surface.transmission.a * seen.surface.thickness > 0.0F ? parted() : seen, body};
+    return {seen.surface.transmission.a > 0.0F ? parted() : seen, body};
 }
 
 // --- [SURFACES]
 
 template <uint Rows = shaded_rows>
-auto make_shading_point(const device material_part& part, const Patch patch, const float3 toward) -> Shading_point {
+auto make_shading_point(const device material_part& part, const Patch patch, const float3 toward, const bool traced = true) -> Shading_point {
     const Seen_texel seen = texel_seen(part, patch.plane, toward, patch.place, metal::make_integer_sequence<uint, Rows>{});
-    return {lit_surface(seen.texel, patch.plane, toward), with<&Patch::place>(patch, seen.place)};
+    const bool walks = traced && (part.sheet == 0U || seen.texel.surface.thickness <= 0.0F);
+    return {lit_surface(seen.texel, patch.plane, toward, {}, walks), with<&Patch::place>(patch, seen.place)};
 }
 
 auto pane_tint(const thread Lit_surface& at, const float3 direction, const float exterior_ior) -> float3 {
@@ -419,7 +420,7 @@ auto shown_point(const Formed_rows formed, const device material_tables& tables,
         return flashing(flakes_of(texel), camera, sample_position(pixel), {lit_surface(texel, patch.plane, toward), patch});
     };
     const auto mapped = [&] {
-        const Shading_point met = make_shading_point<covariance_row>(part, patch, toward);
+        const Shading_point met = make_shading_point<covariance_row>(part, patch, toward, false);
         return flashing(flakes_at(part, met.patch.place), camera, sample_position(pixel), met);
     };
     return formed.shows(pixel, index) ? here() : mapped();
@@ -427,11 +428,7 @@ auto shown_point(const Formed_rows formed, const device material_tables& tables,
 
 // --- [SCATTERING]
 
-[[gnu::always_inline]] auto scattering_response(const thread Lit_surface& at, const Passage passage) {
-    return Scattering_response{viewed(layered(at.surface, at.frame, at.coat_frame, at.base_slope_covariance, at.coat_slope_covariance), passage)};
-}
-
-[[gnu::always_inline]] auto scattering_response(const metal_fiber optics, const thread Shading_point& at, const Passage passage) {
+[[gnu::always_inline]] auto fiber_response(const metal_fiber optics, const thread Shading_point& at, const Passage passage) {
     const float4 color = at.texel.surface.base;
     const auto spread = Microfacets{at.texel.base_slope_covariance}.tensor(at.texel.frame);
     const Fiber fiber{optics, Fiber::absorbing(color.rgb * color.a, optics.spread), at.patch.plane.across, at.texel.outward};
@@ -734,10 +731,10 @@ struct Scene {
         const metal::float3x4 random(draws(first), draws(first + 1U), draws(first + 2U));
         const float3 toward = emerging ? at.texel.frame[2] : -float3(path.direction);
         const Passage passage = at.texel.passage(toward, view->exterior_ior);
-        const auto strand = [&] { return left(scattering_response(part.fiber, at, passage), path, at, toward, hit.distance, random); };
+        const auto strand = [&] { return left(fiber_response(part.fiber, at, passage), path, at, toward, hit.distance, random); };
         const auto layers = [&] {
             const auto& material = at.texel.surface;
-            const bool splits = material.dispersion * material.transmission.a * (1.0F - material.thin_wall) > 0.0F;
+            const bool splits = material.dispersion * material.transmission.a * (1.0F - at.texel.walled()) > 0.0F;
             const bool dispersed = has_state(path, material_path_state_dispersed);
             const bool spectral = splits || (dispersed && material.film_weight * material.film_thickness > 0.0F);
             const float2 sample = spectral ? draws(0U).zw : random[0].xz;
@@ -751,7 +748,8 @@ struct Scene {
                 const float index = refractive_index(material.ior, material.dispersion)(spectrum(0U).at)[lane];
                 return with<&Lit_surface::surface>(at.texel, with<&metal_surface_properties::ior, &metal_surface_properties::dispersion>(material, index, 0.0F));
             };
-            const auto lit = scattering_response(splits ? glass() : at.texel, with<&Passage::spectrum, &Passage::lane>(passage, spectrum, spectral ? lane : wavelength_lanes));
+            const Lit_surface seen = splits ? glass() : at.texel;
+            const Scattering_response lit{seen.viewed_along(with<&Passage::spectrum, &Passage::lane>(passage, spectrum, spectral ? lane : wavelength_lanes))};
             return left(lit, splits && !dispersed ? entered() : path, at, toward, hit.distance, random);
         };
         return at.is_strand() ? strand() : layers();

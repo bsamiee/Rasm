@@ -48,4 +48,9 @@ static inline auto ordered_float(const float value) -> uint {
     const uint bits = as_type<uint>(value);
     return (bits & sign) != 0U ? 0U - bits : bits | sign;
 }
+
+static inline auto float_of(const uint key) -> float {
+    constexpr uint sign = uint(1) << (sizeof(uint) * CHAR_BIT - 1U);
+    return as_type<float>((key & sign) != 0U ? key ^ sign : 0U - key);
+}
 #endif

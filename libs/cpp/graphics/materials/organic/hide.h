@@ -334,7 +334,7 @@ inline auto material_hide::operator()(const Surface_state held) const -> Surface
     const Crease_relief cells = grain.formed() ? sample_grain_pattern(grain, turned) : Crease_relief{};
     const Crease_relief bent = folds.formed() ? sample_creases(folds, turned.at) : Crease_relief{};
     const Crease_relief vessels = veins.formed() ? sample_creases(veins, skin.at) : Crease_relief{};
-    const Strand_sample healed = scars.sampled<4U * material_strand_visits>(Strand_guide{skin.along, skin.across, false, 1.0F, metal::float2x2(skin.at.sides[0].xy, skin.at.sides[1].xy)});
+    const Strand_sample healed = scars.sampled<4U * material_strand_visits>(Strand_guide{skin.along, skin.across, false, 1.0F, skin.at.tile()});
     const Dual<2> deepened = folding(skin);
     const Dual<2> folded = bent.openness * min(deepened, 1.0F);
     const Dual<2> creased = max(folded, cells.openness);

@@ -65,6 +65,7 @@ struct Model {
 struct Net {
     std::vector<viewport_edge> edges;
     std::vector<std::array<std::uint32_t, 3>> sides;
+    std::vector<std::uint32_t> marks;
 };
 
 struct Study {
@@ -165,17 +166,20 @@ auto can(std::uint32_t around) -> Model {
     return model;
 }
 
-auto net_of(std::span<const std::array<std::uint32_t, 3>> triangles) -> Net {
-    const auto ends = [=](std::size_t side) { return std::minmax({triangles[side / 3U][side % 3U], triangles[side / 3U][(side + 1U) % 3U]}); };
-    auto order = std::views::indices(3U * triangles.size()) | std::ranges::to<std::vector>();
-    std::ranges::stable_sort(order, {}, ends);
-    Net net{.edges = {}, .sides = std::vector<std::array<std::uint32_t, 3>>(triangles.size())};
-    std::ranges::for_each(order | std::views::chunk_by([&](std::size_t left, std::size_t right) { return ends(left) == ends(right); }), [&](auto uses) {
-        const auto [low, high] = ends(uses.front());
-        const auto edge = static_cast<std::uint32_t>(net.edges.size());
-        std::ranges::for_each(uses, [&](std::size_t side) { net.sides[side / 3U][side % 3U] = edge; });
-        net.edges.push_back({.ends = {low, high}, .faces = {static_cast<std::uint32_t>(uses.front() / 3U), uses.size() > 1U ? static_cast<std::uint32_t>(uses[1] / 3U) : viewport_none}});
-    });
+auto net_of(const Model& model, std::span<const std::array<std::uint32_t, 2>> lines = {}) -> Net {
+    const auto room = (3U * model.triangles.size()) + lines.size();
+    Net net{.edges = std::vector<viewport_edge>(room), .sides = std::vector<std::array<std::uint32_t, 3>>(model.triangles.size()), .marks = std::vector<std::uint32_t>(room)};
+    const viewport_mesh mesh{
+        .positions = model.positions.data(),
+        .triangles = model.triangles.empty() ? nullptr : model.triangles.front().data(),
+        .lines = lines.empty() ? nullptr : lines.front().data(),
+        .vertex_count = static_cast<std::uint32_t>(model.positions.size()),
+        .triangle_count = static_cast<std::uint32_t>(model.triangles.size()),
+        .line_count = static_cast<std::uint32_t>(lines.size()),
+        .reserved = 0
+    };
+    net.edges.resize(viewport_edges_write(&mesh, net.edges.data(), net.sides.empty() ? nullptr : net.sides.front().data(), net.marks.data()));
+    net.marks.resize(net.edges.size());
     return net;
 }
 
@@ -198,7 +202,7 @@ auto section_of(const Study& study) -> viewport_section {
 auto drawn(const Study& study) -> Drawn {
     const Operation_stage stage{side, side};
     const auto counted = [](const auto& rows) static { return static_cast<std::uint32_t>(rows.size()); };
-    const auto net = net_of(study.model.triangles);
+    const auto net = net_of(study.model);
     const auto bodies = counted(study.origins);
     constexpr std::uint32_t room = 1U << 17U;
     const viewport_drawing drawing{
@@ -310,6 +314,30 @@ auto drawn(const Study& study) -> Drawn {
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
+
+TEST_CASE("Edges join across a seam of vertices, and a drawn line marks an edge or stands alone", "[viewport]") {
+    const Model model{
+        .positions = {{.x = 0, .y = 0, .z = 0}, {.x = 1, .y = 0, .z = 0}, {.x = 1, .y = 1, .z = 0}, {.x = 1, .y = 1, .z = 0}, {.x = 0, .y = 1, .z = 0}, {.x = -0.0F, .y = 0, .z = 0}},
+        .triangles = {{0, 1, 2}, {5, 3, 4}}
+    };
+    const auto net = net_of(model, std::array{std::array{3U, 5U}, std::array{1U, 4U}});
+    const auto row = [&](std::uint32_t low, std::uint32_t high) {
+        const auto found = std::ranges::find_if(net.edges, [=](const viewport_edge& edge) { return edge.ends[0] == low && edge.ends[1] == high; });
+        REQUIRE(found != net.edges.end());
+        return static_cast<std::size_t>(found - net.edges.begin());
+    };
+    const auto [shared, free, loose] = std::array{row(0U, 2U), row(0U, 1U), row(1U, 4U)};
+    CHECK(net.edges.size() == 6U);
+    CHECK(net.edges[shared].faces[0] == 0U);
+    CHECK(net.edges[shared].faces[1] == 1U);
+    CHECK(net.edges[free].faces[1] == viewport_none);
+    CHECK(net.edges[loose].faces[0] == viewport_none);
+    CHECK(net.sides[0][2] == shared);
+    CHECK(net.sides[1][0] == shared);
+    CHECK(net.marks[shared] == 1U);
+    CHECK(net.marks[free] == 0U);
+    CHECK(net.marks[loose] == 1U);
+}
 
 TEST_CASE("The contour of a smooth ring lies where its surface stands edge-on to the eye, and each line runs all the way round", "[gpu][viewport]") {
     constexpr float radius = 1.5F;

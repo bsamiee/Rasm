@@ -123,7 +123,7 @@ struct Row_element {
 // --- [COORDINATES]
 
 static inline auto skin_location(const Dual<2> x, const Dual<2> y, const Surface_location at) -> Surface_location {
-    return Surface_location::of({{{x, y, at.along(float3(0.0F, 0.0F, 1.0F))}}}, at.sides);
+    return Surface_location::of({{{x, y, at.along(float3(0.0F, 0.0F, 1.0F))}}}, at.outward, at.sides);
 }
 
 inline auto Skin_place::drawn(const Dual<2> x, const Dual<2> y) const -> Skin_place {
@@ -152,8 +152,9 @@ inline auto material_anatomy::mapped(const Surface_location at, const uint seed)
     const float2 rearward = bearing(heading);
     const float2 drawn_out(1.0F / (1.0F + stretch), metal::sqrt(1.0F + stretch));
     const metal::float2x2 frame = metal::float2x2(float2(drawn_out.x, 0.0F), float2(0.0F, drawn_out.y)) * metal::transpose(rotation(rearward));
-    const bool level = flank == 0.0F && bow == 0.0F && reach * gathering == 0.0F && at.sides[0].y == 0.0F && at.sides[1].x == 0.0F;
-    const metal::float2x3 sides = level ? metal::float2x3(float3(frame * at.sides[0].xy, 0.0F), float3(frame * at.sides[1].xy, 0.0F)) : metal::float2x3(0.0F);
+    const metal::float2x2 tile = at.tile();
+    const bool level = flank == 0.0F && bow == 0.0F && reach * gathering == 0.0F && tile[0].y == 0.0F && tile[1].x == 0.0F;
+    const metal::float2x2 sides = level ? frame * tile : metal::float2x2(0.0F);
     const Dual<2> x = along(strayed.relief(0), at).without_unresolved_variance() * drift;
     const Dual<2> y = along(strayed.relief(1), at).without_unresolved_variance() * drift;
     const auto lane = [&](const float2 axis) { return plane_axis(at, axis) + x * axis.x + y * axis.y; };
@@ -180,12 +181,12 @@ inline auto material_anatomy::mapped(const Surface_location at, const uint seed)
     const Dual<2> lowered = safe_div(band, transition, float(beyond.value > 0.0F));
     const Dual<2> width = sqrt(1.0F + flank * (2.0F + flank) * lowered);
     const Dual<2> counted = min(away, breadth) + 2.0F * band / (1.0F + width) + (beyond - band) / (1.0F + flank);
-    const Surface_location laid = skin_location(lengthwise, aside, with<&Surface_location::sides>(at, sides));
+    const Surface_location laid = skin_location(lengthwise, aside, with<&Surface_location::sides>(at, metal::array<metal::packed_float3, 2>{{float3(sides[0], 0.0F), float3(sides[1], 0.0F)}}));
     return {
         *this,
         laid,
         frame,
-        level ? float2(at.sides[0].x, at.sides[1].y) : float2(0.0F),
+        level ? float2(tile[0].x, tile[1].y) : float2(0.0F),
         lengthwise,
         aside,
         turned / secant,

@@ -106,7 +106,7 @@ extension SurfaceMarks {
             }
         }
         let sheets = [plane?.sheet ?? record.frame.sheet] + surface.cuts.map(\.sheet)
-        let (scene, visible) = ((camera.origin.x, camera.origin.y, camera.origin.z), camera.visibleHeight)
+        let (scene, visible) = ((camera.origin.x, camera.origin.y, camera.origin.z), camera.visibleHeight ?? 0)
         var marks = record
         (marks.camera, marks.pixel, marks.count) = (try camera.view(of: ink), surface.pixel, UInt32(clamping: drawn.count))
         marks.weights = tone.measure == nil ? record.weights : packed_float3(x: 1, y: 0, z: 0)

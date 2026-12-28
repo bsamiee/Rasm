@@ -14,6 +14,7 @@
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/camera.h"
 #include "plans.h"
 #include "view.h"
 
@@ -21,6 +22,7 @@ namespace graphics::viewport {
 
 namespace {
 
+using scheduling::every;
 using scheduling::listed;
 using scheduling::Plan;
 using scheduling::Reads;
@@ -47,8 +49,13 @@ auto accepted(const viewport_model& model) -> std::expected<void, scheduling_ref
     constexpr auto most = std::numeric_limits<std::uint32_t>::max();
     const auto shown = listed(model.shown, model.shown_count);
     const auto rows = shown.empty() ? model.bodies : model.shown_count;
-    return within("section.count", model.section.count, 0.0, viewport_section_most_planes)
-        .and_then([&] { return within("bodies", model.bodies, 1.0, most); })
+    const auto& camera = model.section.camera;
+    const auto divides = camera.camera.lens.kind == shading_camera_projection_rectilinear ? 1.0 : 0.0;
+    return every(within("section.camera.camera.lens", shading_camera_matrices_of(camera).exact, 1.0, 1.0),
+        within("section.camera.depth.reciprocal", camera.depth.reciprocal, divides, divides),
+        within("section.camera.depth.empty", camera.depth.empty, 0.0, 1.0),
+        within("section.count", model.section.count, 0.0, viewport_section_most_planes),
+        within("bodies", model.bodies, 1.0, most))
         .and_then([&] { return within("shown", shown.empty() ? 0U : std::ranges::max(shown), 0.0, model.bodies - 1.0); })
         .and_then([&] {
             return scheduling::each_row(listed(model.batches, model.batch_count), [=](const viewport_batch& batch, std::uint32_t row) {

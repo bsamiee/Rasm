@@ -2,10 +2,12 @@
 
 #include <algorithm>
 #include <array>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <limits>
+#include <new>
 #include <numbers>
 #include <ranges>
 #include <span>
@@ -17,6 +19,7 @@
 #include "graphics/scheduling/ordering.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/camera.h"
 #include "graphics/vector/chains.hpp"
 #include "graphics/vector/paths.h"
 #include "graphics/vector/ribbons.h"
@@ -44,6 +47,13 @@ struct Counted {
     Resource used;
 };
 
+struct Edge_use {
+    std::uint64_t ends;
+    std::uint32_t place;
+
+    auto operator<=>(const Edge_use&) const = default;
+};
+
 struct Found {
     Counted entries;
     Resource segments;
@@ -52,6 +62,44 @@ struct Found {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [EDGES]
+
+auto welded(std::span<const packed_float3> positions) -> std::vector<std::uint32_t> {
+    const auto place = [=](std::uint32_t at) { return std::array{positions[at].x, positions[at].y, positions[at].z}; };
+    auto order = std::views::indices(static_cast<std::uint32_t>(positions.size())) | std::ranges::to<std::vector>();
+    std::ranges::stable_sort(order, {}, place);
+    std::vector<std::uint32_t> first(positions.size());
+    std::ranges::for_each(order | std::views::chunk_by([&](std::uint32_t one, std::uint32_t next) { return place(one) == place(next); }),
+        [&](auto same) { std::ranges::for_each(same, [&](std::uint32_t at) { first[at] = same.front(); }); });
+    return first;
+}
+
+auto edged(const viewport_mesh& mesh, viewport_edge* edges, std::uint32_t* sides, std::uint32_t* marks) -> std::uint32_t {
+    const auto corners = 3U * mesh.triangle_count;
+    const auto first = welded({mesh.positions, mesh.vertex_count});
+    const auto used = [&](std::uint32_t place) {
+        const auto joined = [&](std::uint32_t from, std::uint32_t to) {
+            const auto [low, high] = std::minmax({first[from], first[to]});
+            return Edge_use{.ends = (std::uint64_t{low} << 32U) | high, .place = place};
+        };
+        const auto line = 2U * std::size_t{place - corners};
+        return place < corners ? joined(mesh.triangles[place], mesh.triangles[(place / 3U * 3U) + ((place + 1U) % 3U)]) : joined(mesh.lines[line], mesh.lines[line + 1U]);
+    };
+    auto uses = std::views::indices(corners + mesh.line_count) | std::views::transform(used) | std::ranges::to<std::vector>();
+    std::ranges::sort(uses);
+    return std::ranges::fold_left(uses | std::views::chunk_by([](const Edge_use& one, const Edge_use& next) static { return one.ends == next.ends; }), 0U, [&](std::uint32_t edge, auto same) {
+        const auto drawn = std::ranges::subrange{std::ranges::lower_bound(same, corners, {}, &Edge_use::place), same.end()};
+        const auto faces = std::ranges::subrange{same.begin(), drawn.begin()};
+        const auto face = [&](std::ptrdiff_t at) { return at < std::ranges::distance(faces) ? faces[at].place / 3U : std::uint32_t{viewport_none}; };
+        edges[edge] = {.ends = {static_cast<std::uint32_t>(same.front().ends >> 32U), static_cast<std::uint32_t>(same.front().ends)}, .faces = {face(0), face(1)}};
+        std::ranges::for_each(faces | std::views::take(sides != nullptr ? std::ranges::distance(faces) : 0), [&](const Edge_use& use) { sides[use.place] = edge; });
+        std::ranges::fill_n(marks != nullptr ? marks + edge : marks, marks != nullptr ? 1 : 0, drawn.empty() ? 0U : 1U);
+        return edge + 1U;
+    });
+}
+
+// --- [PASSES]
 
 template <typename Row>
 constexpr auto rows(std::uint64_t count, bool zeroed = false) -> scheduling_resource {
@@ -63,7 +111,8 @@ constexpr auto entries_of(const viewport_lines& lines) -> std::uint64_t { return
 auto accepted(const viewport_drawing& drawing) -> std::expected<void, scheduling_refusal> {
     constexpr auto most = std::numeric_limits<std::uint32_t>::max() - 1.0;
     const auto& lines = drawing.lines;
-    return every(within("lines.bodies", lines.bodies, 1.0, most),
+    return every(within("section.camera.camera.lens", shading_camera_matrices_of(drawing.section.camera).exact, 1.0, 1.0),
+        within("lines.bodies", lines.bodies, 1.0, most),
         within("lines.edges", lines.edges, 1.0, most),
         within("lines.vertices", lines.vertices, 1.0, most),
         within("lines.pens", lines.pens, 1.0, viewport_most_pens),
@@ -217,6 +266,12 @@ auto planned(const viewport_drawing& drawing, const scheduling_request& request)
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+extern "C" auto viewport_edges_write(const viewport_mesh* mesh, viewport_edge* edges, std::uint32_t* sides, std::uint32_t* marks) noexcept -> std::uint32_t try {
+    return graphics::viewport::edged(*mesh, edges, sides, marks);
+} catch (const std::bad_alloc&) {
+    return 0U;
+}
 
 extern "C" auto viewport_drawing_plan(const viewport_drawing* drawing, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return graphics::scheduling::stated([&] { return graphics::viewport::planned(*drawing, *request); }, storage, size, refusal);

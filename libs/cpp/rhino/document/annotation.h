@@ -120,7 +120,7 @@ typedef struct rhino_dimension_display {
 
 [[gnu::nothrow]] rhino_status rhino_annotation_text_corners_read(const ON_Geometry* annotation, rhino_text_corners* corners);
 
-[[gnu::nothrow]] rhino_status rhino_hatch_loop_count(const void* hatch, int32_t* count);
+[[gnu::nothrow]] rhino_status rhino_hatch_loop_count(const ON_Geometry* hatch, int32_t* count);
 
 #pragma clang assume_nonnull end
 

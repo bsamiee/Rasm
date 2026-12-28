@@ -20,7 +20,13 @@ internal import simd
         public var galaxy: (any MTLTexture)? = nil
     }
 
-    public struct Fog: Sendable {
+    @safe public struct Fog: Sendable {
+        fileprivate struct Bound: Sendable {
+            let colors: UInt32
+            let glow: UInt32
+            let followed: SkyTextures.Followed?
+        }
+
         private var held: HeldRecord<effect_sky_fog>
 
         public var colors: any MTLTexture
@@ -28,11 +34,11 @@ internal import simd
         public var follows: [FieldMember<effect_sky_fog>] = []
 
         @safe public var form: effect_sky_fog {
-            get { held.record }
-            set { held.record = newValue }
+            get { unsafe held.record }
+            set { unsafe held.record = newValue }
         }
 
-        @safe public init(_ form: effect_sky_fog, in colors: any MTLTexture, glow: (any MTLTexture)? = nil) { (held, self.colors, self.glow) = (HeldRecord(form), colors, glow) }
+        @safe public init(_ form: effect_sky_fog, in colors: any MTLTexture, glow: (any MTLTexture)? = nil) { unsafe (held, self.colors, self.glow) = (HeldRecord(form), colors, glow) }
 
         public init(
             in colors: any MTLTexture, visibility: Float = 300, from start: Float = 10, to end: Float = .infinity, height: Float = .infinity, thickness: Float = 100,
@@ -52,11 +58,15 @@ internal import simd
             return fog
         }
 
-        @unsafe fileprivate func record(_ followed: SkyTextures.Followed?, in arena: RecordArena) -> effect_sky_fog {
+        fileprivate func bound(at time: Double, on device: (any MTLDevice)?, among textures: inout SkyTextures) throws(RenderingError) -> Bound {
+            let named = (colors: try textures.number(of: colors), glow: try glow.map { glow throws(RenderingError) in try textures.number(of: glow) } ?? 0)
+            return Bound(colors: named.colors, glow: named.glow, followed: try textures.followed(form, follows, at: time, on: device))
+        }
+
+        @unsafe fileprivate func record(_ bound: Bound, in arena: RecordArena) -> effect_sky_fog {
             var record = unsafe form
-            unsafe record.paint.colors = metal_table_texture(handle: colors.gpuResourceID._impl)
-            unsafe record.paint.glow = metal_table_texture(handle: glow?.gpuResourceID._impl ?? 0)
-            unsafe (record.fields, record.pictures) = (followed.map { followed in unsafe UnsafeRawPointer(arena.copy(followed.record.chain)) }, followed?.first ?? 0)
+            unsafe (record.colors, record.glow, record.pictures) = (bound.colors, bound.glow, bound.followed?.first ?? 0)
+            unsafe record.fields = bound.followed.map { followed in unsafe UnsafeRawPointer(arena.copy(followed.record.chain)) }
             return unsafe record
         }
     }
@@ -113,7 +123,7 @@ internal import simd
         let device = writing.values.firstNonNil { made in made.texture?.device }
         var named = SkyTextures(bound: clouds?.textures ?? [])
         let above = try clouds?.bound(at: time, on: device, among: &named)
-        let veils = try fogs.map { fog throws(RenderingError) in try named.followed(fog.form, fog.follows, at: time, on: device) }
+        let veils = try fogs.map { fog throws(RenderingError) in try fog.bound(at: time, on: device, among: &named) }
         let numbered = [effect_sky_role.faces: bodies.prefix(Int(effect_sky_most_bodies)).map(\.face), .cloud_textures: named.bound.map(Optional.some)].flatMap { first, pictures in
             pictures.enumerated().compactMap { index, picture in
                 effect_sky_role(rawValue: first.rawValue + UInt32(index)).map { role in (role, picture.map { Pass.Plan.Resource.texture($0) }) }
@@ -124,8 +134,7 @@ internal import simd
         ]
         let reading = own.merging(numbered) { _, picture in picture }.merging(given) { own, given in given ?? own }
         let most = writing.values.contains { $0.texture?.pixelFormat == .rgba16Float } ? Float(Float16.greatestFiniteMagnitude) : .infinity
-        let painted = fogs.flatMap { fog in [fog.colors, fog.glow].compactMap(\.self) }
-        return Pass.Plan(size: size, reading: reading, writing: writing, stream: stream, library: .bundle(EffectLibrary.bundle), reaching: painted) { [self] request, storage, bytes, refusal in
+        return Pass.Plan(size: size, reading: reading, writing: writing, stream: stream, library: .bundle(EffectLibrary.bundle)) { [self] request, storage, bytes, refusal in
             withScene(seen: view, at: time, under: above, through: veils, encoding: encoding, most: most) { scene in unsafe effect_sky_plan(scene, request, storage, bytes, refusal) }
         }
     }
@@ -139,7 +148,7 @@ internal import simd
     }
 
     private func withScene<Answer>(
-        seen view: shading_camera_view, at time: Double, under above: [SkyTextures.Followed?]?, through veils: [SkyTextures.Followed?], encoding: shading_color_encoding, most: Float,
+        seen view: shading_camera_view, at time: Double, under above: [SkyTextures.Followed?]?, through veils: [Fog.Bound], encoding: shading_color_encoding, most: Float,
         _ read: (UnsafePointer<effect_sky_scene>) -> Answer
     ) -> Answer {
         var scene = effect_sky_scene()
@@ -149,7 +158,7 @@ internal import simd
         var stars = night?.form ?? effect_sky_night()
         (stars.count, stars.time) = (UInt32(clamping: (night?.stars?.length ?? 0) / MemoryLayout<effect_sky_star>.stride), Float(time))
         let arena = RecordArena()
-        let painted = unsafe zip(fogs, veils).map { fog, followed in unsafe fog.record(followed, in: arena) }
+        let painted = unsafe zip(fogs, veils).map { fog, bound in unsafe fog.record(bound, in: arena) }
         unsafe (scene.fogs, scene.fog_count) = (arena.list(painted).map { first in unsafe UnsafePointer(first) }, UInt32(clamping: painted.count))
         return unsafe withExtendedLifetime(arena) {
             unsafe withUnsafePointer(to: stars) { stars in

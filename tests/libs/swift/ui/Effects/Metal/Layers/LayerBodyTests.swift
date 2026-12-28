@@ -91,7 +91,7 @@ import simd
 
     @Test func aChamferShiftsTheViewByTheLawOfRefraction() async throws {
         let (thickness, rise, width) = (10.0, 4.0, 16.0)
-        let profile = LayerProfile(rise: .points(rise), width: .points(width), section: effect_layer_section_chamfer)
+        let profile = LayerProfile(rise: .points(rise), width: .points(width), section: .chamfer)
         let positions = try await Self.pane(profile: profile, backing: LayerBacking(thickness: .points(thickness))).sampledPositions(width: 64, height: 64)
         let inward = 8.5
         let lean = atan(rise / width)
@@ -109,6 +109,16 @@ import simd
         let deviation = radius / effect_layer_style_deviations
         let expected = exp(-0.5 / (deviation * deviation)) / (deviation * (2 * Float.pi).squareRoot())
         #expect(abs(beside.reduce(0, +) / Float(beside.count) - expected) < 0.01)
+    }
+
+    @Test(arguments: [LayerLamp.Placement.sun(toward: SIMD3(-0.25, -0.80, 0.55)), .distant(toward: SIMD3(-0.60, -0.22, 0.77), radius: .radians(0.35)), .near(.disc(radius: 40), at: .fixed(.center), height: 400)])
+    func whitePaperShowsTheLightStatedForThePage(_ placement: LayerLamp.Placement) async throws {
+        let (lamp, room) = (SIMD3<Float>(0.72, 0.67, 0.49), SIMD3<Float>(0.30, 0.33, 0.47))
+        let source = try GPU.current.device.texture(.rgba16, 16, 16) { _, _ in SIMD4<Float16>.zero }
+        let paper = LayerSurface(material: .opaque(.stated(.white), roughness: 1, index: 1), backing: LayerBacking(thickness: 0), lighting: .falling(lamp, from: placement, room: room))
+        let drawn = try await LayerBody(outline: .bounds, surface: paper).drawn(over: source, as: .rgba16, context: EffectContext(destination: .extendedLinearSRGB))
+        let seen = SIMD4<Float>(drawn[8, 8])
+        #expect(simd_distance(seen, SIMD4(lamp + room, 1)) < 0.03)
     }
 
     @Test func aPictureOnABodyLeavesTheMaterialWhereItIsClear() async throws {

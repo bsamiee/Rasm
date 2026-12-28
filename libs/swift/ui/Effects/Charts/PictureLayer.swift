@@ -1,5 +1,4 @@
 public import ChartsLayout
-internal import Imaging
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -7,22 +6,31 @@ public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct PictureLayer: ChartLayer {
-    @Init(label: "_") public var values: any MTLTexture
+@MemberwiseInit(.public) public struct ChartPicture: Equatable, Sendable {
+    public enum Rows: Equatable, Sendable {
+        case rising
+        case falling
+    }
+
+    @Init(label: "_") public var texture: any MTLTexture
     public var across: ClosedRange<Double>
     public var up: ClosedRange<Double>
-    public var colors: ColorScale
+    public var rows: Rows = .rising
     public var columns: Range<Int>? = nil
-    public var cell: chart_cell = .rectangular
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.texture === rhs.texture && lhs.across == rhs.across && lhs.up == rhs.up && lhs.rows == rhs.rows && lhs.columns == rhs.columns
+    }
+}
+
+@MemberwiseInit(.public) public struct PictureLayer: ChartLayer {
+    @Init(label: "_") public var picture: ChartPicture
+    public var colors: ColorScale
+    public var shape: chart_cell = .rectangular
     public var edge: chart_edge = chart_edge()
     public var sizing: Float = 0
     public var lane: field_lane = .x
     public var coverage: field_lane = .w
-
-    public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.values === rhs.values && lhs.across == rhs.across && lhs.up == rhs.up && lhs.colors == rhs.colors && lhs.columns == rhs.columns && lhs.cell == rhs.cell && lhs.edge == rhs.edge
-            && lhs.sizing == rhs.sizing && lhs.lane == rhs.lane && lhs.coverage == rhs.coverage
-    }
 }
 
 public struct PictureRing: Sendable {
@@ -51,38 +59,42 @@ public struct PictureRing: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension PictureLayer {
-    private var shown: Range<Int> { columns ?? 0..<values.width }
-
-    private func lattice(on frame: ChartFrame) -> chart_lattice {
-        let (right, above) = (frame.across.origin, frame.up.origin)
+extension ChartPicture {
+    func lattice(on frame: ChartFrame, shaped shape: chart_cell = .rectangular) -> chart_lattice {
+        let shown = columns ?? 0..<texture.width
+        let (left, right) = (Float(across.lowerBound - frame.across.origin), Float(across.upperBound - frame.across.origin))
+        let (low, high) = (Float(up.lowerBound - frame.up.origin), Float(up.upperBound - frame.up.origin))
         return chart_lattice(
-            across: value_scale(from: Float(across.lowerBound - right), to: Float(across.upperBound - right)), up: value_scale(from: Float(up.lowerBound - above), to: Float(up.upperBound - above)),
-            columns: UInt32(shown.count), rows: UInt32(values.height), first: UInt32(shown.lowerBound), cell: cell)
+            across: value_scale(from: left, to: right), up: rows == .rising ? value_scale(from: low, to: high) : value_scale(from: high, to: low), columns: UInt32(shown.count),
+            rows: UInt32(texture.height), first: UInt32(shown.lowerBound), cell: shape, merged: .init(), area: 0)
     }
 
-    public func row(at values: SIMD2<Double>, on page: ChartPage) -> Int? { lattice(on: page.frame).row(at: SIMD2(values.x - page.frame.across.origin, values.y - page.frame.up.origin)) }
-
-    public func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
-        try RenderingError.require(shown.lowerBound >= 0 && !shown.isEmpty && shown.count <= values.width, .parameters)
-        return page.isPicked ? [] : try page.scaled(values, over: lattice(on: page.frame), colors: colors, edge: edge, sizing: sizing, in: lane, covering: coverage, graph: &graph)
-    }
-}
-
-extension ChartPage {
-    func scaled(
-        _ values: any MTLTexture, over lattice: chart_lattice, colors: ColorScale, tinted tints: (any MTLTexture)? = nil, edge: chart_edge, sizing: Float, in lane: field_lane,
-        covering coverage: field_lane, graph: inout PassGraph
-    ) throws(RenderingError) -> [Pass] {
-        let picture = try graph.effectTexture(like: target, format: .rgba16Float, label: "Chart.Picture")
-        let scale = SIMD2<Float>(Float(target.width / area.width), Float(target.height / area.height))
-        let geometry = frame.record(in: CGRect(x: 0, y: 0, width: target.width, height: target.height))
-        let drawn = try unsafe colors.pass(values, in: lane, covering: coverage, into: picture) { drawn in
-            unsafe (drawn.record.frame, drawn.record.lattice, drawn.record.edge) = (geometry, lattice, edge.scaled(by: scale))
-            unsafe (drawn.record.sizing, drawn.record.encoding, drawn.tints) = (held(sizing, in: 0...1), record.encoding, tints)
+    func texel(by pointer: ChartPointer, shaped shape: chart_cell = .rectangular) async throws(RenderingError) -> (cell: SIMD2<UInt32>, lattice: chart_lattice, held: SIMD4<Float>)? {
+        let lattice = lattice(on: pointer.frame, shaped: shape)
+        switch lattice.cell(at: pointer.values, in: pointer.frame) {
+        case let cell?:
+            let place = SIMD2((cell.x + lattice.first) % UInt32(texture.width), cell.y)
+            return try await pointer.texel(at: place) { _, _ in texture }.map { held in (cell, lattice, held) }
+        case nil: return nil
         }
-        return try [drawn] + ImagePresentation().passes(picture, into: target, load: .load)
     }
 }
 
-extension chart_edge { fileprivate func scaled(by scale: SIMD2<Float>) -> Self { Self(corners: corners * min(scale.x, scale.y), gap: gap * scale, least: least * scale) } }
+extension PictureLayer {
+    public func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
+        let shown = picture.columns ?? 0..<picture.texture.width
+        try RenderingError.require(shown.lowerBound >= 0 && !shown.isEmpty && shown.count <= picture.texture.width, .parameters)
+        return page.isNumbered
+            ? [] : try page.scaled(picture.texture, over: picture.lattice(on: page.frame, shaped: shape), colors: colors, edge: edge, sizing: sizing, in: lane, covering: coverage, graph: &graph)
+    }
+
+    public func hit(by pointer: ChartPointer) async throws(RenderingError) -> ChartHit? {
+        func read(_ lane: field_lane, of texel: SIMD4<Float>) -> Float {
+            lane == .luminance ? (texel * SIMD4(0.2126, 0.7152, 0.0722, 0)).sum() : texel[Int(lane.rawValue) & 3]
+        }
+        return try await picture.texel(by: pointer, shaped: shape).flatMap { cell, lattice, held in
+            let value = read(lane, of: held)
+            return read(coverage, of: held) > 0 ? lattice.hit(in: cell, rows: 1, value: value.isNaN ? nil : Double(value), on: pointer.frame) : nil
+        }
+    }
+}

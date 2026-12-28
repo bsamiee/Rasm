@@ -151,6 +151,35 @@ TEST_CASE("Seen straight down, terrain lies where its map puts it", "[gpu]") {
     });
 }
 
+TEST_CASE("Through a fisheye, ground lies where the angle of each pixel meets it, lit from above, and is missing past the sweep of the lens", "[gpu]") {
+    with_image(side, side, [](const Image& image) static {
+        constexpr float height = 1;
+        constexpr float widest = 0.8F;
+        const Ground ground{.image = image, .cells = side, .height = [](float, float) static { return 0.0F; }};
+        const viewport_sun noon{.direction = {.x = 0, .y = 0, .z = 1}, .light = 1};
+        auto view = ground.view(false);
+        view.terrain.camera.camera.view_to_world.rows[3] = {0, 0, floor_height + height, 1};
+        view.terrain.camera.camera.lens = {.kind = shading_camera_projection_fisheye, .width = side, .height = side, .size = {2, 2}, .sweep = 2 * widest};
+        view.exposure.camera = view.terrain.camera;
+        view.exposure.suns = 1;
+        view.suns = &noon;
+        const auto heights = ground.heights();
+        const auto placed = ground.read(view, viewport_terrain_role_positions, {heights});
+        const auto lit = ground.read(view, viewport_terrain_role_exposure, {heights});
+        image.each_pixel(placed, [&](NSUInteger x, NSUInteger y, const std::array<float, 4>& texel) {
+            const auto turned = [](NSUInteger place) static { return ((2 * (static_cast<float>(place) + 0.5F)) / static_cast<float>(side)) - 1; };
+            const float across = turned(x);
+            const float up = -turned(y);
+            const float angle = std::hypot(across, up);
+            const float reach = height * std::tan(angle) / angle;
+            CAPTURE(x, y, angle);
+            CHECK(texel[3] == (angle < widest ? 1.0F : 0.0F));
+            CHECK(lit[(y * side) + x][0] == (angle < widest ? 1.0F : 0.0F));
+            CHECK((angle >= widest || (std::abs(texel[0] - (reach * across)) < 1e-3F && std::abs(texel[1] - (reach * up)) < 1e-3F)));
+        });
+    });
+}
+
 TEST_CASE("A ridge shades the ground behind it as far as its height reaches at half a right angle, however many suns add up", "[gpu]") {
     const auto count = GENERATE(1U, std::uint32_t{viewport_exposure_most_rays}, viewport_exposure_most_rays + 1U, 40U);
     CAPTURE(count);

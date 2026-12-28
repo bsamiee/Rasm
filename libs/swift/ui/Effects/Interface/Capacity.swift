@@ -72,8 +72,21 @@ extension Capacity {
 
 extension LayerEdge {
     internal func silhouette(over size: CGSize) -> Path {
-        let drawn = source == .regions ? regions.map(\.silhouette) : [Path(CGRect(origin: .zero, size: size))]
+        let drawn = source == .regions ? regions.map { region in region.sides > 0 ? walled(by: region) : region.silhouette } : [Path(CGRect(origin: .zero, size: size))]
         return drawn.dropFirst().reduce(drawn.first ?? Path()) { held, path in held.union(path) }
+    }
+
+    private func walled(by region: effect_layer_region) -> Path {
+        let rows = sides.dropFirst(Int(region.first_side)).prefix(Int(region.sides))
+        return Path { path in
+            zip(rows.prefix(1) + rows, rows).forEach { from, to in
+                let (start, end) = (SIMD2<Double>(from.corner), SIMD2<Double>(to.corner))
+                let chord = end - start
+                let bend = (start + end) / 2 + SIMD2(chord.y, -chord.x) * Double(from.bulge)
+                let place = CGPoint(x: end.x, y: end.y)
+                to.opens > 0 ? path.move(to: place) : path.addQuadCurve(to: place, control: CGPoint(x: bend.x, y: bend.y))
+            }
+        }
     }
 }
 

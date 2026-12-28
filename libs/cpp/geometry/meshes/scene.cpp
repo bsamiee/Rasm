@@ -25,6 +25,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "graphics/shading/primitives.h"
 #include "scene.hpp"
@@ -33,6 +34,8 @@
 namespace geometry::meshes {
 
 namespace {
+
+using data::outcomes::borrowed;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -130,10 +133,10 @@ auto rows_of(const mesh_body& body, const mesh_frame& frame) -> std::optional<Ro
         return Rows{
             .positions = *positions,
             .triangles = *triangles,
-            .normals = wanted(body.normals, corner_count),
-            .coordinates = wanted<2>(body.coordinates, corner_count),
-            .slots = wanted(body.slots, body.triangle_count),
-            .parts = wanted(body.parts, body.triangle_count)
+            .normals = borrowed(body.normals, corner_count),
+            .coordinates = borrowed(lanes(body.coordinates), corner_count),
+            .slots = borrowed(body.slots, body.triangle_count),
+            .parts = borrowed(body.parts, body.triangle_count)
         };
     };
     return countable && linear.allFinite() && origin.allFinite() && solid() ? std::optional{stated()} : std::nullopt;
@@ -600,12 +603,6 @@ auto Scene::nearest(const Eigen::Vector3f& point, std::uint32_t body, std::uint3
     return found.site.body != absent ? std::optional{found} : std::nullopt;
 }
 
-}
-
-using geometry::meshes::elements;
-using geometry::meshes::put;
-using geometry::meshes::wanted;
-
 // --- [FAILURES]
 
 extern "C" const char* mesh_status_describe(mesh_status status) noexcept {
@@ -629,12 +626,12 @@ extern "C" const char* mesh_status_describe(mesh_status status) noexcept {
 
 extern "C" mesh_status mesh_shapes_create(
     const mesh_body* _Nullable bodies, size_t count, const uint32_t* _Nullable cancelled, double* _Nullable share, size_t* _Nullable refused, mesh_shape* _Nullable* _Nullable shapes) noexcept {
-    return geometry::meshes::boundary([&] {
+    return boundary([&] {
         const auto rows = elements(bodies, count);
         const auto results = elements(shapes, count);
         const auto make = [&] {
-            return geometry::meshes::shaped(*rows, {.cancelled = cancelled, .share = share}, wanted(refused, 1UZ))
-                .transform([&](const std::vector<std::shared_ptr<const geometry::meshes::Shape>>& made) {
+            return shaped(*rows, {.cancelled = cancelled, .share = share}, borrowed(refused, 1UZ))
+                .transform([&](const std::vector<std::shared_ptr<const Shape>>& made) {
                     auto owned = made | std::views::transform([](const auto& shape) static { return std::make_unique<mesh_shape>(shape); }) | std::ranges::to<std::vector>();
                     std::ranges::transform(owned, results->begin(), [](std::unique_ptr<mesh_shape>& shape) static { return shape.release(); });
                 })
@@ -645,12 +642,12 @@ extern "C" mesh_status mesh_shapes_create(
 }
 
 extern "C" mesh_status mesh_shape_edges_read(const mesh_shape* shape, const mesh_edge* _Nullable* _Nonnull edges, size_t* count, const uint32_t* _Nullable* _Nonnull sides) noexcept {
-    return geometry::meshes::boundary([&] {
+    return boundary([&] {
         const auto& held = *shape->held;
         const auto& stated = held.stated_edges.get([&] {
-            return held.edges().edges | std::views::transform([&](const geometry::meshes::Edge& edge) {
-                return mesh_edge{.ends = {held.vertices[edge.ends[0]], held.vertices[edge.ends[1]]}, .faces = {edge.faces[0], edge.faces[1]}};
-            }) | std::ranges::to<std::vector>();
+            return held.edges().edges
+                   | std::views::transform([&](const Edge& edge) { return mesh_edge{.ends = {held.vertices[edge.ends[0]], held.vertices[edge.ends[1]]}, .faces = {edge.faces[0], edge.faces[1]}}; })
+                   | std::ranges::to<std::vector>();
         });
         *edges = stated.data();
         *count = stated.size();
@@ -665,10 +662,10 @@ extern "C" void mesh_shape_destroy(mesh_shape* _Nullable shape) noexcept { const
 
 extern "C" mesh_status mesh_scene_create(
     const mesh_placement* _Nullable placements, size_t count, const uint32_t* _Nullable cancelled, double* _Nullable share, size_t* _Nullable refused, mesh_scene* _Nullable* _Nonnull scene) noexcept {
-    return geometry::meshes::boundary([&] {
+    return boundary([&] {
         const auto rows = elements(placements, count);
-        return rows ? geometry::meshes::opened(*rows, {.cancelled = cancelled, .share = share}, wanted(refused, 1UZ))
-                          .transform([&](const std::shared_ptr<const geometry::meshes::Scene>& made) { *scene = std::make_unique<mesh_scene>(made).release(); })
+        return rows ? opened(*rows, {.cancelled = cancelled, .share = share}, borrowed(refused, 1UZ))
+                          .transform([&](const std::shared_ptr<const Scene>& made) { *scene = std::make_unique<mesh_scene>(made).release(); })
                           .error_or(mesh_status_done)
                     : mesh_status_invalid;
     });
@@ -680,19 +677,18 @@ extern "C" void mesh_scene_destroy(mesh_scene* _Nullable scene) noexcept { const
 
 extern "C" mesh_status mesh_sites_find(
     const mesh_scene* scene, const packed_float3* _Nullable points, size_t count, uint32_t body, uint32_t except, float reach, mesh_site* _Nullable sites, float* _Nullable distances) noexcept {
-    return geometry::meshes::boundary([&] {
+    return boundary([&] {
         const auto places = elements(points, count);
-        const auto results = wanted(sites, count);
-        const auto lengths = wanted(distances, count);
-        const bool stated = (body == geometry::meshes::absent || body < scene->held->bodies.size()) && reach >= 0.0F;
+        const auto results = borrowed(sites, count);
+        const auto lengths = borrowed(distances, count);
+        const bool stated = (body == absent || body < scene->held->bodies.size()) && reach >= 0.0F;
         const auto find = [&](std::size_t index) {
-            const auto found =
-                scene->held->nearest(geometry::meshes::vector_of((*places)[index]), body, except, reach)
-                    .value_or(geometry::meshes::Hit{.site = {.body = geometry::meshes::absent, .triangle = 0U, .weights = {}, .coverage = 0.0F}, .distance = std::numeric_limits<float>::max()});
+            const auto found = scene->held->nearest(vector_of((*places)[index]), body, except, reach)
+                                   .value_or(Hit{.site = {.body = absent, .triangle = 0U, .weights = {}, .coverage = 0.0F}, .distance = std::numeric_limits<float>::max()});
             put(results, index, [&] { return found.site; });
             put(lengths, index, [&] { return found.distance; });
         };
-        return places && stated ? geometry::meshes::each(count, geometry::meshes::sites_per_task, geometry::meshes::Progress{}, find) : mesh_status_invalid;
+        return places && stated ? each(count, sites_per_task, Progress{}, find) : mesh_status_invalid;
     });
 }
 
@@ -704,44 +700,44 @@ extern "C" mesh_status mesh_sites_read(const mesh_scene* scene,
     packed_float4* _Nullable normals,
     packed_float4* _Nullable tangents,
     uint32_t* _Nullable parts) noexcept {
-    return geometry::meshes::boundary([&] {
+    return boundary([&] {
         const auto rows = elements(sites, count);
-        const auto places = wanted<4>(positions, count);
-        const auto facings = wanted<4>(normals, count);
-        const auto ways = wanted<4>(tangents, count);
-        const auto names = wanted(parts, count);
+        const auto places = borrowed(lanes(positions), count);
+        const auto facings = borrowed(lanes(normals), count);
+        const auto ways = borrowed(lanes(tangents), count);
+        const auto names = borrowed(parts, count);
         const auto read = [&](std::size_t index) {
             const auto& site = (*rows)[index];
             const auto point = scene->held->at(site);
             put(places, index, [&] {
-                return point.transform([&](const geometry::meshes::Surface_point& at) { return geometry::meshes::packed(space == mesh_space_body ? at.within() : at.place(), site.coverage); })
-                    .value_or(std::array<float, 4>{});
+                return point.transform([&](const Surface_point& at) { return packed(space == mesh_space_body ? at.within() : at.place(), site.coverage); }).value_or(std::array<float, 4>{});
             });
             put(facings, index, [&] {
-                return point.transform([&](const geometry::meshes::Surface_point& at) { return geometry::meshes::packed(at.axes(space) * at.normal(), site.coverage); })
-                    .value_or(std::array{0.0F, 0.0F, 1.0F, 0.0F});
+                return point.transform([&](const Surface_point& at) { return packed(at.axes(space) * at.normal(), site.coverage); }).value_or(std::array{0.0F, 0.0F, 1.0F, 0.0F});
             });
             put(ways, index, [&] {
                 return point
-                    .transform([&](const geometry::meshes::Surface_point& at) {
+                    .transform([&](const Surface_point& at) {
                         const Eigen::Matrix3f held = at.axes(space) * at.textured().transpose();
-                        return geometry::meshes::packed(held.col(0), held.col(2).cross(held.col(0)).dot(held.col(1)) < 0.0F ? -1.0F : 1.0F);
+                        return packed(held.col(0), held.col(2).cross(held.col(0)).dot(held.col(1)) < 0.0F ? -1.0F : 1.0F);
                     })
                     .value_or(std::array{1.0F, 0.0F, 0.0F, 0.0F});
             });
-            put(names, index, [&] { return point.transform(&geometry::meshes::Surface_point::part).value_or(0U); });
+            put(names, index, [&] { return point.transform(&Surface_point::part).value_or(0U); });
         };
-        return rows && space != mesh_space_raster ? geometry::meshes::each(count, geometry::meshes::sites_per_task, geometry::meshes::Progress{}, read) : mesh_status_invalid;
+        return rows && space != mesh_space_raster ? each(count, sites_per_task, Progress{}, read) : mesh_status_invalid;
     });
 }
 
 extern "C" mesh_status mesh_sites_face(const mesh_scene* scene, const mesh_site* _Nullable sites, size_t count, packed_float3 up, packed_float4* _Nullable facings) noexcept {
-    return geometry::meshes::boundary([&] {
-        const Eigen::Vector3f above = geometry::meshes::vector_of(up).stableNormalized();
-        const auto face = [&](const geometry::meshes::Surface_point& point, const mesh_site& site) {
+    return boundary([&] {
+        const Eigen::Vector3f above = vector_of(up).stableNormalized();
+        const auto face = [&](const Surface_point& point, const mesh_site& site) {
             const Eigen::Vector3f risen = point.axes(mesh_space_raster) * above;
             return std::array{-risen.x(), -risen.y(), risen.z(), site.coverage};
         };
-        return !above.isZero() ? geometry::meshes::measured(*scene->held, elements(sites, count), elements<4>(facings, count), std::array{0.0F, 1.0F, 0.0F, 0.0F}, face) : mesh_status_invalid;
+        return !above.isZero() ? measured(*scene->held, elements(sites, count), elements(lanes(facings), count), std::array{0.0F, 1.0F, 0.0F, 0.0F}, face) : mesh_status_invalid;
     });
+}
+
 }

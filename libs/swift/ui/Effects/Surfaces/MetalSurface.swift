@@ -35,62 +35,57 @@ public enum MetalSurfaceInvalidation: Equatable, Hashable, Sendable {
     case change(revision: UInt64 = 0)
 }
 
-public enum MetalSurfaceProgram<State: Equatable & Sendable>: Sendable {
-    public enum Main: Sendable {
-        case encoder(@MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, State, EffectContext, EffectBudget) throws(RenderingError) -> Void)
-        case session(@MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, State, EffectContext, EffectBudget, ComputeEffectSession) throws(RenderingError) -> Void)
-        case passes(bundle: ShaderBundle? = nil, @MainActor @Sendable (Frame, State, EffectContext, EffectBudget) throws(RenderingError) -> [Pass])
-    }
+public struct SurfaceDrawing<State: Sendable>: Sendable {
+    public let drawable: any CAMetalDrawable
+    public let state: State
+    public let frame: EffectFrame
+    public let session: ComputeEffectSession
 
-    public enum Background: Sendable {
-        case encoder(@Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, State, EffectContext, EffectBudget) throws(RenderingError) -> Void)
-        case session(@Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, State, EffectContext, EffectBudget, ComputeEffectSession) throws(RenderingError) -> Void)
-        case passes(bundle: ShaderBundle? = nil, @Sendable (Frame, State, EffectContext, EffectBudget) throws(RenderingError) -> [Pass])
-    }
+    public var textures: EffectTextures { EffectTextures(destination: drawable.texture, session: session) }
+}
 
-    enum Form: Equatable, Sendable {
-        case encoder
-        case session
-        case passes
-    }
+public struct MetalSurfaceProgram<State: Equatable & Sendable>: Sendable {
+    enum Work: Sendable {
+        case encoder(@Sendable (inout PassGraph, SurfaceDrawing<State>) throws(RenderingError) -> Void)
+        case passes(bundle: ShaderBundle?, @Sendable (Frame, SurfaceDrawing<State>) throws(RenderingError) -> [Pass])
 
-    case main(Main)
-    case background(Background, on: MetalSurfaceExecutionPolicy = .sharedRunLoop())
+        var bundle: ShaderBundle? {
+            switch self {
+            case .encoder: nil
+            case .passes(let bundle, _): bundle
+            }
+        }
 
-    var form: Form {
-        switch self {
-        case .main(.encoder), .background(.encoder, _): .encoder
-        case .main(.session), .background(.session, _): .session
-        case .main(.passes), .background(.passes, _): .passes
+        var makesPasses: Bool {
+            switch self {
+            case .encoder: false
+            case .passes: true
+            }
         }
     }
 
-    var bundle: ShaderBundle? {
-        switch self {
-        case .main(.passes(let bundle, _)), .background(.passes(let bundle, _), _): bundle
-        case .main, .background: nil
-        }
+    let work: Work
+    let execution: MetalSurfaceExecutionPolicy?
+
+    public static func encoder(_ encode: @escaping @MainActor @Sendable (inout PassGraph, SurfaceDrawing<State>) throws(RenderingError) -> Void) -> Self {
+        Self(work: .encoder(unsafe free(encode)), execution: nil)
     }
 
-    var execution: MetalSurfaceExecutionPolicy? {
-        switch self {
-        case .main: nil
-        case .background(_, let execution): execution
-        }
+    public static func encoder(on execution: MetalSurfaceExecutionPolicy, _ encode: @escaping @Sendable (inout PassGraph, SurfaceDrawing<State>) throws(RenderingError) -> Void) -> Self {
+        Self(work: .encoder(encode), execution: execution)
     }
 
-    var unisolated: Background {
-        switch self {
-        case .main(.encoder(let encode)): .encoder(unsafe Self.free(encode))
-        case .main(.session(let encode)): .session(unsafe Self.free(encode))
-        case .main(.passes(let bundle, let make)): .passes(bundle: bundle, unsafe Self.free(make))
-        case .background(let program, _): program
-        }
+    public static func passes(bundle: ShaderBundle? = nil, _ make: @escaping @MainActor @Sendable (Frame, SurfaceDrawing<State>) throws(RenderingError) -> [Pass]) -> Self {
+        Self(work: .passes(bundle: bundle, unsafe free(make)), execution: nil)
     }
+
+    public static func passes(
+        bundle: ShaderBundle? = nil, on execution: MetalSurfaceExecutionPolicy, _ make: @escaping @Sendable (Frame, SurfaceDrawing<State>) throws(RenderingError) -> [Pass]
+    ) -> Self { Self(work: .passes(bundle: bundle, make), execution: execution) }
 
     @unsafe private static func free<Isolated, Free>(_ closure: Isolated) -> Free { unsafe unsafeBitCast(closure, to: Free.self) }
 
-    func isScheduled(like other: Self) -> Bool { form == other.form && execution == other.execution }
+    func isScheduled(like other: Self) -> Bool { work.makesPasses == other.work.makesPasses && execution == other.execution }
 }
 
 @MemberwiseInit(.public) public struct MetalSurfaceContent<State: Equatable & Sendable>: Sendable {
@@ -101,7 +96,7 @@ public enum MetalSurfaceProgram<State: Equatable & Sendable>: Sendable {
     public var device: (any MTLDevice)? = nil
 
     func redraws(after previous: Self) -> Bool {
-        device !== previous.device || invalidation == .update || invalidation != previous.invalidation || program.bundle != previous.program.bundle || state != previous.state
+        device !== previous.device || invalidation == .update || invalidation != previous.invalidation || program.work.bundle != previous.program.work.bundle || state != previous.state
     }
 }
 
@@ -160,32 +155,14 @@ public struct MetalSurface<State: Equatable & Sendable>: View {
 
 extension MetalSurface where State == EmptySurfaceState {
     public init(
+        configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(), cadence: EffectPass.Cadence = .display, invalidation: MetalSurfaceInvalidation = .update,
+        pipelines: Set<EffectLibrary.Pipeline> = [], encoder: @escaping @MainActor @Sendable (inout PassGraph, SurfaceDrawing<State>) throws(RenderingError) -> Void
+    ) { self.init(MetalSurfaceContent(program: .encoder(encoder), cadence: cadence, invalidation: invalidation), configuration: configuration, pipelines: pipelines) }
+
+    public init(
         bundle: ShaderBundle? = nil, configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(), cadence: EffectPass.Cadence = .display, invalidation: MetalSurfaceInvalidation = .update,
-        @ListBuilder<Pass> passes: @escaping @MainActor @Sendable (Frame) throws(RenderingError) -> [Pass]
-    ) {
-        let program: MetalSurfaceProgram<State> = .main(.passes(bundle: bundle) { frame, _, _, _ throws(RenderingError) in try passes(frame) })
-        self.init(MetalSurfaceContent(program: program, cadence: cadence, invalidation: invalidation), configuration: configuration)
-    }
-
-    public init(
-        configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(), cadence: EffectPass.Cadence = .display, invalidation: MetalSurfaceInvalidation = .update,
-        pipelines: Set<EffectLibrary.Pipeline> = [],
-        encoder: @escaping @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(RenderingError) -> Void
-    ) {
-        let program: MetalSurfaceProgram<State> = .main(
-            .encoder { graph, drawable, size, time, _, context, budget throws(RenderingError) in try encoder(&graph, drawable, size, time, context, budget) })
-        self.init(MetalSurfaceContent(program: program, cadence: cadence, invalidation: invalidation), configuration: configuration, pipelines: pipelines)
-    }
-
-    public init(
-        configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(), cadence: EffectPass.Cadence = .display, invalidation: MetalSurfaceInvalidation = .update,
-        pipelines: Set<EffectLibrary.Pipeline> = [],
-        sessionEncoder: @escaping @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget, ComputeEffectSession) throws(RenderingError) -> Void
-    ) {
-        let program: MetalSurfaceProgram<State> = .main(
-            .session { graph, drawable, size, time, _, context, budget, session throws(RenderingError) in try sessionEncoder(&graph, drawable, size, time, context, budget, session) })
-        self.init(MetalSurfaceContent(program: program, cadence: cadence, invalidation: invalidation), configuration: configuration, pipelines: pipelines)
-    }
+        @ListBuilder<Pass> passes: @escaping @MainActor @Sendable (Frame, SurfaceDrawing<State>) throws(RenderingError) -> [Pass]
+    ) { self.init(MetalSurfaceContent(program: .passes(bundle: bundle, passes), cadence: cadence, invalidation: invalidation), configuration: configuration) }
 }
 
 private struct MetalSurfaceFallbackView<State: Equatable & Sendable, Fallback: View>: View {

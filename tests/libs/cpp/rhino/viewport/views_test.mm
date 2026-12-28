@@ -9,10 +9,11 @@
 #include "rhino/buffers.h"
 #include "rhino/errors.h"
 #include "rhino/events.h"
-#include "rhino/events/events.h"
+#include "rhino/events/watchers.h"
 #include "rhino/identities.h"
+#include "rhino/pixels.h"
+#include "rhino/viewport/captures.h"
 #include "rhino/viewport/modes.h"
-#include "rhino/viewport/pipelines.h"
 #include "rhino/viewport/views.h"
 #include "rhino/views.h"
 #include "rhino_host/library_session.hpp"
@@ -43,13 +44,30 @@ constexpr Callbacks ignored{.on = [](void*, const auto*) static { return rhino_s
 
 TEST_CASE("A worker cannot reach a view or the application settings", "[rhino][viewport]") {
     constexpr std::int32_t canary = -7;
-    rhino_world_axes_icon icon{.axis_length = canary, .label_radius = canary};
-    void* content = &icon;
-    CHECK(test::off_main_thread(rhino_world_axes_icon_read, &icon) == rhino_status_declined);
-    CHECK(icon.axis_length == 0);
-    CHECK(icon.label_radius == 0);
+    rhino_view_aids aids{.axes_icon_length = canary, .axes_icon_label_radius = canary, .uv_indicators = true, .reserved = {}};
+    void* content = &aids;
+    CHECK(test::off_main_thread(rhino_view_aids_exchange, nullptr, &aids) == rhino_status_declined);
+    CHECK(aids.axes_icon_length == 0);
+    CHECK(aids.axes_icon_label_radius == 0);
+    CHECK_FALSE(aids.uv_indicators);
     CHECK(test::off_main_thread(rhino_view_content_read, 1U, &content) == rhino_status_declined);
     CHECK(content == nullptr);
+}
+
+TEST_CASE("A view capture needs the main thread, then a receiver or a picture to lay lines over, before it looks for its document", "[rhino][viewport]") {
+    ON::Begin();
+    ON_Viewport camera;
+    unsigned deliveries{};
+    const rhino_pixels picture{};
+    rhino_view_capture capture{};
+    capture.view.viewport = &camera;
+    CHECK(test::worker_then_caller(rhino_view_capture_read, &capture, test::counting_rows(deliveries)) == std::array{rhino_status_declined, rhino_status_missing});
+    CHECK(rhino_view_capture_read(&capture, {}) == rhino_status_invalid);
+    capture.lines_over = &picture;
+    CHECK(rhino_view_capture_read(&capture, {}) == rhino_status_invalid);
+    capture.layer = rhino_view_layer_lines;
+    CHECK(rhino_view_capture_read(&capture, {}) == rhino_status_missing);
+    CHECK(deliveries == 0U);
 }
 
 TEST_CASE("Reset and display mode access refuse workers before consulting a document or the mode table", "[rhino][viewport]") {
@@ -62,8 +80,9 @@ TEST_CASE("Reset and display mode access refuse workers before consulting a docu
 
     unsigned deliveries{};
     DisplayAttrsMgrListDesc description;
-    CHECK(test::off_main_thread(rhino_display_mode_rows_read, &description, test::counting_rows(deliveries)) == rhino_status_declined);
-    CHECK(test::off_main_thread(rhino_display_mode_rows_write, &description, nullptr, 0UZ) == rhino_status_declined);
+    const rhino_mode_edit nothing{};
+    CHECK(test::off_main_thread(rhino_display_mode_read, &description, nullptr, test::counting_rows(deliveries), test::counting_rows(deliveries)) == rhino_status_declined);
+    CHECK(test::off_main_thread(rhino_display_mode_edit_apply, &description, &nothing) == rhino_status_declined);
     CHECK(deliveries == 0U);
 }
 
@@ -89,7 +108,7 @@ TEST_CASE("Without RDK a channel watch publishes no handle", "[rhino][viewport]"
     check_refusal(library, rhino_status_missing, rhino_watch_register, watch, ignored<rhino_watch_callbacks>);
 }
 
-TEST_CASE("Display mode rows refuse an embedded NUL in a section, key, or value", "[rhino][viewport]") {
+TEST_CASE("An embedded NUL in a section, key, or value refuses a whole mode edit, its settings included", "[rhino][viewport]") {
     ON::Begin();
     const auto field = GENERATE(&rhino_mode_row::section, &rhino_mode_row::key, &rhino_mode_row::value);
     rhino_mode_row row{.section = whole, .key = whole, .value = whole};
@@ -100,5 +119,15 @@ TEST_CASE("Display mode rows refuse an embedded NUL in a section, key, or value"
     const auto id = added->m_pAttrs->Id();
     const auto removed = boost::scope::make_scope_exit([id] { CRhinoDisplayAttrsMgr::RemoveEntry(id); });
     DisplayAttrsMgrListDesc description{*added};
-    CHECK(rhino_display_mode_rows_write(&description, &row, 1UZ) == rhino_status_invalid);
+    rhino_mode_settings settings{};
+    REQUIRE(rhino_display_mode_read(&description, &settings, {}, {}) == rhino_status_done);
+    const auto original = settings.ssao_radius_multiplier;
+    settings.ssao_radius_multiplier = original + 1.0;
+    rhino_mode_edit edit{};
+    edit.settings = &settings;
+    edit.rows = &row;
+    edit.row_count = 1UZ;
+    CHECK(rhino_display_mode_edit_apply(&description, &edit) == rhino_status_invalid);
+    REQUIRE(rhino_display_mode_read(&description, &settings, {}, {}) == rhino_status_done);
+    CHECK(std::bit_cast<std::uint64_t>(settings.ssao_radius_multiplier) == std::bit_cast<std::uint64_t>(original));
 }

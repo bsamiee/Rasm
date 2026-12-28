@@ -11,18 +11,13 @@ internal import simd
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MemberwiseInit(.public) public struct LiquidLevel: DrawnEffect {
-    public enum Vessel: Equatable, Sendable {
-        case outline(LayerOutline)
-        case path(Path, drawnIn: CGSize? = nil)
-    }
-
     public enum Depth: Equatable, Sendable {
         case flat
         case round
     }
 
     public var level: CGFloat
-    public var vessel: Vessel = .outline(.rounded())
+    public var outline: LayerOutline = .rounded()
     public var depth: Depth = .flat
     public var tilt: Angle = .zero
     public var sway: Angle = .zero
@@ -44,12 +39,7 @@ internal import simd
 
     private var stirs: Bool { phase == nil && level > 0 && level < 1 && amplitude != .zero && (waveRate != .zero || (backWaveRate ?? .zero) != .zero) }
 
-    public var drivers: EffectDriver {
-        switch vessel {
-        case .outline(let outline): outline.drivers.union(stirs ? .clock : [])
-        case .path: stirs ? .clock : []
-        }
-    }
+    public var drivers: EffectDriver { outline.drivers.union(stirs ? .clock : []) }
     public var authoredColors: Set<Color> { Set(colors).union([rim]) }
 
     public func draw(in frame: EffectFrame) -> EffectDraw { level > 0 && !colors.isEmpty ? filled(in: frame) : .unchanged }
@@ -57,7 +47,7 @@ internal import simd
     private func filled(in frame: EffectFrame) -> EffectDraw {
         let context = frame.context
         let (isStill, isIncreased) = (frame.budget.prefersTransitionCrossfade, context.contrast == .increased)
-        let vessel = vessel.shape(in: frame)
+        let edge = outline.edge(in: frame)
         let (pixel, lean) = (Double(context.pixelLength), tilt.radians + (isStill ? 0 : sway.radians))
         let lengths = SIMD2(max(frame.points(wavelength), pixel), max(frame.points(ripple), pixel))
         let falling = (max(gravity, 0) / (2 * Double.pi * lengths)).squareRoot()
@@ -72,22 +62,16 @@ internal import simd
             return SIMD4(light.x, light.y, light.z, context.reduceTransparency && light.w > 0 ? 1 : light.w)
         }
         var record = effect_level()
-        record.surface = Capacity(of: vessel.silhouette, isRound: depth == .round).surface(holding: Double(level.unitShare), falling: SIMD2(sin(lean), cos(lean)))
+        record.surface = Capacity(of: edge.silhouette(over: frame.bounds.size), isRound: depth == .round).surface(holding: Double(level.unitShare), falling: SIMD2(sin(lean), cos(lean)))
         record.rim = isIncreased && line.w > 0 ? SIMD4(line.x, line.y, line.z, 1) : line
         record.width = Float(max(frame.points(rimWidth), (isIncreased ? 2 : 1) * pixel))
         (record.lengths, record.phase) = (SIMD2<Float>(lengths), turned(rates))
         (record.back_phase, record.back) = (turned(backWaveRate ?? -0.72 * rates), backWave)
         (record.amplitude, record.meniscus) = (isStill ? 0 : Float(max(0, frame.points(amplitude))), Float(max(0, frame.points(meniscus))))
         (record.noise, record.crest, record.seed, record.colors) = (noise.nonnegative, crest.unitShare, seed, UInt32(palette.count))
-        (record.sides, record.source, record.flow, record.regions) = (UInt32(vessel.sides.count), vessel.edge.source, Float(vessel.edge.flow), UInt32(vessel.edge.regions.count))
-        return EffectDraw(InterfaceMark.level, record, payload: Data(elements: vessel.edge.regions) + Data(elements: vessel.sides), colors: palette, images: [vessel.edge.image])
+        (record.source, record.flow, record.regions) = (edge.source, Float(edge.flow), UInt32(edge.regions.count))
+        return EffectDraw(record, payload: edge.rows(), colors: palette, picture: edge.image.map(FieldPicture.image))
     }
-}
-
-private struct VesselShape {
-    let edge: LayerEdge
-    let silhouette: Path
-    var sides: [SIMD4<Float>] = []
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -104,24 +88,6 @@ extension LiquidLevel {
 }
 
 // --- [VESSELS]
-
-extension LiquidLevel.Vessel {
-    fileprivate func shape(in frame: EffectFrame) -> VesselShape {
-        switch self {
-        case .outline(let outline):
-            {
-                let edge = outline.edge(in: frame)
-                return VesselShape(edge: edge, silhouette: edge.silhouette(over: frame.bounds.size))
-            }()
-        case .path(let path, let drawnSize):
-            {
-                let size = frame.bounds.size
-                let fitted = drawnSize.map { drawn in path.applying(CGAffineTransform(scaleX: size.width / drawn.width, y: size.height / drawn.height)) } ?? path
-                return VesselShape(edge: LayerEdge(source: .regions), silhouette: fitted, sides: fitted.sides(within: frame.context.pixelLength / 4))
-            }()
-        }
-    }
-}
 
 extension Capacity {
     private static let steps = 1 << 14
@@ -142,23 +108,5 @@ extension Capacity {
             let walls = met.map { walls in SIMD2(walls.min - breadth, walls.max + breadth) } ?? .zero
             return effect_level_surface(down: SIMD2<Float>(down), height: Float(height), top: Float(top), foot: Float(foot), ends: SIMD2<Float>(walls))
         } ?? effect_level_surface()
-    }
-}
-
-extension Path {
-    fileprivate func sides(within tolerance: CGFloat) -> [SIMD4<Float>] {
-        let drawings = sequence(first: tolerance) { held in 2 * held }.prefix(16).lazy.map { held in
-            VectorSegment.contours(of: cgPath.flattened(threshold: held), closingOpenSubpaths: true).flatMap { contour in contour.compactMap(\.side) }
-        }
-        return drawings.first { sides in sides.count <= Int(effect_level_most_sides) } ?? []
-    }
-}
-
-extension VectorSegment {
-    fileprivate var side: SIMD4<Float>? {
-        switch self {
-        case .line(let start, let end): SIMD4(lowHalf: start, highHalf: end)
-        case .quadratic, .cubic: nil
-        }
     }
 }

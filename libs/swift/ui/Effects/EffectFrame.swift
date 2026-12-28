@@ -12,32 +12,15 @@ internal import ShadingLayout
     public var context: EffectContext = .idle
     public var budget: EffectBudget = .full
     public var canvas: CGRect? = nil
+    @Init(.ignore) internal var grids: FieldGrids? = nil
 }
 
 @MemberwiseInit(.public) public struct EffectTextures: Sendable {
     public var source: (any MTLTexture)? = nil
     public var picture: (any MTLTexture)? = nil
-    public var mask: Coverage.Raster? = nil
     public var destination: any MTLTexture
     public var session: ComputeEffectSession
-    @Init(.ignore) internal var limit: EffectLimit.Stated? = nil
-
-    internal var unmasked: Self {
-        var copy = self
-        copy.mask = nil
-        return copy
-    }
-
-    internal func limited(by limit: EffectLimit.Stated, into target: any MTLTexture) -> Self {
-        var copy = unmasked
-        (copy.limit, copy.destination) = (limit, target)
-        return copy
-    }
-}
-
-@MemberwiseInit(.public) public struct EffectShare: Sendable {
-    public var value: Double = 1
-    public var picture: (any MTLTexture)? = nil
+    @Init(.ignore) internal var limit: EffectLimit? = nil
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -45,15 +28,13 @@ internal import ShadingLayout
 extension EffectFrame {
     public init(size: CGSize, context: EffectContext = .idle, budget: EffectBudget = .full) { self.init(bounds: CGRect(origin: .zero, size: size), context: context, budget: budget) }
 
-    public init(covering texture: any MTLTexture, layer: CGRect? = nil, context: EffectContext = .idle, budget: EffectBudget = .full) {
+    public init(covering texture: any MTLTexture, showing size: CGSize? = nil, layer: CGRect? = nil, context: EffectContext = .idle, budget: EffectBudget = .full) {
+        let context = context.with { shown in shown.pixelLength = size.map { size in size.width / CGFloat(texture.width) } ?? shown.pixelLength }
         let whole = CGRect(origin: .zero, size: context.size(of: texture))
         self.init(bounds: layer ?? whole, context: context, budget: budget, canvas: whole)
     }
 
-    public func points(_ length: EffectLength) -> Double {
-        let points = length.points + length.share * Double(min(bounds.width, bounds.height))
-        return points.isFinite ? points : 0
-    }
+    public func points(_ length: EffectLength) -> Double { length.points + length.share * Double(min(bounds.width, bounds.height)) }
 
     public func reads(passes: Int = 1) -> Int {
         let pixels = Double(max(1, bounds.width * bounds.height / (context.pixelLength * context.pixelLength)))
@@ -68,27 +49,41 @@ extension EffectFrame {
         return pointwiseMax(sides, .zero)
     }
 
-    internal func with(context: EffectContext) -> Self {
+    public func with(_ edit: (inout EffectContext) -> Void) -> Self {
         var copy = self
-        copy.context = context
+        edit(&copy.context)
         return copy
     }
 
-    public func at(_ time: Double) -> Self { with(context: context.withTime(time)) }
+    public func at(_ time: Double) -> Self { with { context in context.time = time } }
+
+    internal func laid(_ texture: any MTLTexture) -> Field {
+        let (size, margin) = (bounds.size.extent, margin)
+        let place = field_placement(basis: .site, origin: .init(x: -margin.x, y: -margin.y, z: 0), turn: .init())
+        return .picture(.texture(texture), at: place, extent: SIMD3(size + margin.lowHalf + margin.highHalf, 0))
+    }
 }
 
 extension EffectTextures {
-    internal var image: FieldPicture? { picture.map { picture in .texture(picture) } }
-
-    internal func given() throws(RenderingError) -> (any MTLTexture)? {
-        try RenderingError.require(mask == nil, .parameters)
-        return source
+    internal func with(_ edit: (inout Self) -> Void) -> Self {
+        var copy = self
+        edit(&copy)
+        return copy
     }
 
     internal func content() throws(RenderingError) -> any MTLTexture {
-        switch try given() {
+        switch source {
         case let source?: source
         case nil: throw .unmet(.requiredInput)
+        }
+    }
+
+    internal func standingIn(for made: any PictureSource) throws(RenderingError) -> any MTLTexture {
+        switch picture {
+        case let picture?: picture
+        case nil:
+            throw .refused(
+                .init(.missing, at: String(describing: type(of: made)), stating: "SwiftUI alone draws this picture. State it as a CGImage, a file or a texture, or give its texture as EffectTextures.picture"))
         }
     }
 }

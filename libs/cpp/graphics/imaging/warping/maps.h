@@ -24,7 +24,7 @@ enum { warp_most_maps = 32, warp_most_rows = 1024, warp_most_answers = 8 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum __attribute__((enum_extensibility(closed))) Warp_map_code : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) warp_map_code : uint32_t {
     warp_map_code_homography,
     warp_map_code_lens,
     warp_map_code_picture,
@@ -37,35 +37,35 @@ typedef enum __attribute__((enum_extensibility(closed))) Warp_map_code : uint32_
     warp_map_code_poles,
     warp_map_code_strokes,
     warp_map_code_faces
-} Warp_map_code;
+} warp_map_code;
 
-typedef enum __attribute__((enum_extensibility(closed))) Warp_edge : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) warp_edge : uint32_t {
     warp_edge_open MEANING("The map goes on past the edge, so a later one can bring the picture back"),
     warp_edge_black MEANING("Nothing lies past it"),
     warp_edge_clamp,
     warp_edge_periodic,
     warp_edge_mirror
-} Warp_edge;
+} warp_edge;
 
-typedef enum __attribute__((enum_extensibility(closed))) Warp_reading : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) warp_reading : uint32_t {
     warp_reading_places MEANING("Places in the source as shares of its width and height, with frames back in the third lane and coverage in the fourth"),
     warp_reading_offsets MEANING("Ways to move, in short sides of the source, with the same two lanes"),
     warp_reading_slopes MEANING("Rise of the height in the third lane, over a short side of the source"),
     warp_reading_lattice MEANING("Control points from corner to corner, each the place in the source it shows, as shares"),
     warp_reading_landings MEANING("Nodes that say where the picture lands, in the plane imaging_warp_mesh_plane writes. The higher part lies in front where two land on one place")
-} Warp_reading;
+} warp_reading;
 
-typedef enum __attribute__((enum_extensibility(closed))) Warp_unrolling : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) warp_unrolling : uint32_t {
     warp_unrolling_none,
     warp_unrolling_disc MEANING("Winds a strip into a disc"),
     warp_unrolling_strip MEANING("Unrolls a disc into a strip")
-} Warp_unrolling;
+} warp_unrolling;
 
 typedef struct Warp_map {
-    Warp_map_code kind;
+    warp_map_code kind;
     float share MEANING("Strength, 1 for the whole move and below 0 the other way");
-    Warp_edge across MEANING("What lies past the left and right edges of the picture this map shows. The edges of the last picture are those of the sampling");
-    Warp_edge down;
+    warp_edge across MEANING("What lies past the left and right edges of the picture this map shows. The edges of the last picture are those of the sampling");
+    warp_edge down;
     uint32_t fields MEANING("Bytes from this record to the chain of the fields its numbers follow, as field_graph_lower writes it for the record, with the handles of its pictures after it. 0 where "
                             "each stands as stated");
 } Warp_map;
@@ -84,7 +84,7 @@ typedef struct Warp_lens {
 
 typedef struct SUBJECT(form) Warp_picture {
     Warp_map map;
-    Warp_reading reading;
+    warp_reading reading;
     metal_table_texture plane;
     metal_packed_float4x4 gain MEANING("Takes the lanes read to the way right, the way down, the frames back and the coverage, for row vectors. Places meet it with 1 in the fourth lane");
     packed_float2 farthest MEANING("Farthest the plane moves a point, in short sides right and down, for the bound of the chain. 0 where that is not known");
@@ -122,7 +122,7 @@ typedef struct SUBJECT(form) Warp_polar {
     float power PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Added to the power of the distance from the middle, and to how often the picture goes around it") USUAL(-1.0F, 3.0F);
     float spiral PARAMETER(parameter_unit_one, -100.0F, 100.0F, "Radians wound for each factor e of distance. The halvings below times 0.1103 join each copy to the next");
     float repeat PARAMETER(parameter_unit_one, 0.0F, 24.0F, "Halvings from the picture to the copy of itself within it, 0 for none") USUAL(0.0F, 6.0F);
-    Warp_unrolling unrolling;
+    warp_unrolling unrolling;
 } Warp_polar;
 
 typedef struct SUBJECT(form) Warp_waves {
@@ -144,9 +144,8 @@ typedef struct SUBJECT(form) Warp_waves {
 
 typedef struct Warp_turbulence {
     Warp_map map;
-    metal_noise_source_parameters source;
+    field_noise noise MEANING("In short sides from the middle of the picture, up along the second axis. It stands still, and its origin moves it");
     packed_float2 amount MEANING("Farthest the noise moves a point, in short sides right and down");
-    metal_seed_parameters seed;
 } Warp_turbulence;
 
 typedef struct SUBJECT(form) Warp_edges {
@@ -188,7 +187,7 @@ typedef struct Warp_face {
 
 static_assert(sizeof(Warp_map) == 20U && alignof(Warp_map) == 4U && sizeof(Warp_rows) == 24U);
 static_assert(sizeof(Warp_homography) == 84U && sizeof(Warp_lens) == 180U && sizeof(Warp_picture) == 120U && sizeof(Warp_motion) == 72U && sizeof(Warp_polar) == 88U);
-static_assert(sizeof(Warp_waves) == 96U && sizeof(Warp_turbulence) == 168U && sizeof(Warp_edges) == 32U);
+static_assert(sizeof(Warp_waves) == 96U && sizeof(Warp_turbulence) == 208U && sizeof(Warp_edges) == 32U);
 static_assert(sizeof(Warp_ripple) == 32U && sizeof(Warp_pole) == 24U && sizeof(Warp_face) == 128U);
 static_assert(__builtin_offsetof(Warp_picture, plane) == 24U && __builtin_offsetof(Warp_picture, farthest) == 96U && __builtin_offsetof(Warp_motion, field) == 32U);
 
@@ -271,7 +270,7 @@ static inline auto shared_move(const float2 still, const Warp_point moved, const
 }
 
 static inline auto warp_edged(const Warp_map map, const Warp_point reached, const float2 middle, const float2 extent) -> Warp_point {
-    const auto along = [&](const Warp_edge edge, const int axis) -> float2 {
+    const auto along = [&](const warp_edge edge, const int axis) -> float2 {
         const float size = extent[axis];
         const float at = reached.at[axis];
         const float turn = at - 2.0F * size * metal::floor(at / (2.0F * size));
@@ -375,7 +374,7 @@ template <typename Plane>
         return offset(gain * float4(float2(relief.slope[0].z, relief.slope[1].z) * size * side / extent, relief.value.zw) + float4(picture.carried * relief.value.xy, 0.0F, 0.0F));
     };
     const auto placed = [&] {
-        const float2 turn(period > 0.0F);
+        const float2 turn = float2(period > 0.0F);
         const auto place = [&](const float4 stored) { return gain * float4(stored.xyz, 1.0F); };
         const float2 near = place(texel(plane, int2(metal::floor(share * size)), metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp)).xy;
         const float2 reference = metal::select(float2(0.0F), near, present(near));
@@ -507,16 +506,12 @@ static inline auto warp_moved(const Warp_waves waves, const float2 at, const flo
 [[gnu::always_inline]] static inline auto warp_moved(const Warp_turbulence turbulence, const float2 at, const float2 extent) -> Warp_point {
     const float side = metal::min(extent.x, extent.y);
     const float2 offset = (at - 0.5F * extent) / side;
-    const auto source = turbulence.source;
-    const uint field = seeded(turbulence.seed);
-    const bool centered = source.basis == metal_noise_basis_code_perlin && source.perlin.fractal == metal_fractal_code_fbm;
-    const bool uniform = source.basis == metal_noise_basis_code_magic || (source.basis == metal_noise_basis_code_wave && source.distortion == 0.0F);
-    const auto pair = [&](const uint lane) { return noise_pair(source, float4(offset.x, -offset.y, 0.0F, 0.0F), uint2(branch(field, lane), branch(field, lane + 2U))); };
-    const auto level = [&] {
-        const float2 first = pair(0U);
-        return centered ? 2.0F * first - 1.0F : first - pair(1U);
-    };
-    return {uniform ? at : at + side * float2(turbulence.amount) * metal::clamp(level(), -1.0F, 1.0F), 1.0F, 0.0F};
+    const field_noise noise = turbulence.noise;
+    const Field_site place(Surface_location{float3(offset.x, -offset.y, 0.0F), float3(0.0F), float3(0.0F)});
+    const auto pair = [&](const uint draw) { return lanes_of<2, float>([&](const int axis) { return with<&field_noise::seed>(noise, branch(noise.seed, draw + uint(axis))).share(place).value; }); };
+    const float2 first = pair(0U);
+    const float2 level = noise.swing() > 0.0F ? 2.0F * first - 1.0F : first - pair(2U);
+    return {at + side * float2(turbulence.amount) * metal::clamp(level, -1.0F, 1.0F), 1.0F, 0.0F};
 }
 
 static inline auto warp_moved(const Warp_edges edges, const float2 at, const float2 extent) -> Warp_point {

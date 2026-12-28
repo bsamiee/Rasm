@@ -19,7 +19,7 @@
 #include <vector>
 
 #include "bench/runner.hpp"
-#include "graphics/scheduling/status.h"
+#include "graphics/scheduling/queue.h"
 #include "graphics/session/session.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/primitives.h"

@@ -1,4 +1,5 @@
 internal import Effects
+internal import EffectsLayout
 internal import ShadingLayout
 internal import SwiftUI
 
@@ -24,11 +25,11 @@ private let scenes = [
             Claim("red over blue beside the blue point", hue(0, 0), in: 0...0.4), Claim("red over blue beside the orange point", hue(width / 2, height - 1), in: 2...20)
         ]
     },
-    EffectCase([Float(0.5), 0.6].map { horizon in StudioSweep(horizon: horizon) }) { _, output in
+    EffectCase([Float(0.5), 0.6].map { horizon in Backdrop<effect_background_studio>.studioSweep.with { sweep in sweep.horizon = horizon } }) { _, output in
         let (top, bottom) = (output[0, 0].rgb.luminance, output[0, output.texels.height - 1].rgb.luminance)
         return shows(light: 0.25...0.8, detail: 1e-4...0.2)(output, output) + [Claim("light of the floor against the wall", bottom / top, in: 1.5...5)]
-    }, EffectCase(Aurora(), answer: shows()), EffectCase(Silk(), ["preset": "silk"], answer: shows()),
-    EffectCase(Silk.foldedColor.with { silk in silk.scale = 9 }, ["preset": "foldedColor"], answer: shows()), EffectCase(LightThreads(), answer: shows()), EffectCase(LayeredRidges(), answer: shows())
+    }, EffectCase(Backdrop<effect_background_curtains>.aurora, ["preset": "aurora"], answer: shows()), EffectCase(Backdrop<effect_background_silk>.silk, ["preset": "silk"], answer: shows()),
+    EffectCase(Backdrop<effect_background_silk>.foldedColor.with { silk in silk.scale = 9 }, ["preset": "foldedColor"], answer: shows()), EffectCase(Backdrop<effect_background_strands>.lightThreads, ["preset": "lightThreads"], answer: shows()), EffectCase(Backdrop<effect_background_ridges>.layeredRidges, ["preset": "layeredRidges"], answer: shows())
 ]
 
 private let ornaments = [
@@ -40,11 +41,11 @@ private let ornaments = [
 ]
 
 private let patterns = [
-    EffectCase(ThemeBackdrop(), answer: changes(light: 0.1...2, detail: 0.1...1.1, touched: 0.7...1, balance: nil)),
+    EffectCase(NoiseField.themeBackdrop, ["variant": "themeBackdrop"], answer: changes(light: 0.1...2, detail: 0.1...1.1, touched: 0.7...1, balance: nil)),
     EffectCase(NoiseField(), answer: changes(light: 0.6...2, detail: 0.3...1.2, touched: 0.2...1, balance: nil)),
-    EffectCase(Plasma(), answer: changes(light: 0.2...2, detail: 0.1...1.2, touched: 0.5...1, balance: nil)),
-    EffectCase(PlasmaBands(), answer: changes(light: 0.2...2, detail: 0.1...1.2, touched: 0.2...1, balance: nil)),
-    EffectCase(ShapeComposer(), answer: changes(light: 0.9...1.1, detail: 0.95...1.1, touched: 0.0003...0.1))
+    EffectCase(NoiseField.plasma, ["variant": "plasma"], answer: changes(light: 0.2...2, detail: 0.1...1.2, touched: 0.5...1, balance: nil)),
+    EffectCase(NoiseField.plasmaBands, ["variant": "plasmaBands"], answer: changes(light: 0.2...2, detail: 0.1...1.2, touched: 0.2...1, balance: nil)),
+    EffectCase(LayerBody.meltingShapes, ["variant": "meltingShapes"], answer: changes(light: 0.9...1.1, detail: 0.95...1.1, touched: 0.0003...0.1))
 ]
 
 private let gridPatterns: KeyValuePairs<String, PatternGrid.Pattern> = ["grid": .grid, "dots": .dots, "checker": .checker, "brick": .brick, "hexagon": .hexagon, "triangle": .triangle]

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <ranges>
@@ -47,8 +48,14 @@ struct Brick {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("bricks drawn as paths bake into units with exact distances, over the border of a tile too", "[native][gpu][materials]") {
-    constexpr Region tile{.texel = 0x1p-8F, .width = 64U, .height = 32U, .tiles = true, .row_mask = material_stored_rows(material_property_edge_distance, material_property_element)};
+TEST_CASE("bricks drawn as paths bake into units with exact distances, lots and sides of their own, over the border of a tile too", "[native][gpu][materials]") {
+    constexpr Region tile{
+        .texel = 0x1p-8F,
+        .width = 64U,
+        .height = 32U,
+        .tiles = true,
+        .row_mask = material_stored_rows(material_property_edge_distance, material_property_element, material_property_lot, material_property_moisture)
+    };
     constexpr double joint = 0.01;
     const auto brick = [](double x, double course) static {
         return Brick{.low = {x - 0.0625 + 0.5 * joint, -0.0625 * (course + 1) + 0.5 * joint}, .high = {x + 0.0625 - 0.5 * joint, -0.0625 * course - 0.5 * joint}};
@@ -60,16 +67,20 @@ TEST_CASE("bricks drawn as paths bake into units with exact distances, over the 
     const std::vector<vector_path> each(bricks.size(), vector_path{.verb_count = verbs.size()});
     const vector_paths paths{.paths = each.data(), .path_count = each.size(), .verbs = drawn.data(), .verb_count = drawn.size(), .points = points.data(), .point_count = points.size()};
     std::vector<vector_area> areas(bricks.size());
-    std::vector<std::uint32_t> tree(vector_paths_areas(&paths, vector_fill_rule_nonzero, 0, areas.data(), nullptr, 0U, nullptr) / sizeof(std::uint32_t));
-    REQUIRE(vector_paths_areas(&paths, vector_fill_rule_nonzero, 0, nullptr, tree.data(), tree.size() * sizeof(std::uint32_t), nullptr) == tree.size() * sizeof(std::uint32_t));
+    REQUIRE(vector_paths_areas(&paths, vector_fill_rule_nonzero, 0, areas.data(), nullptr, 0U, nullptr) > 0U);
     const auto units = std::views::enumerate(areas) | std::views::transform([](const auto& row) static {
         const auto& [index, area] = row;
-        return material_set_unit{.middle = area.middle, .along = area.along, .size = area.size, .element = static_cast<std::uint32_t>(index) + 11U};
+        const auto number = static_cast<std::uint32_t>(index);
+        return material_set_unit{.middle = area.middle, .along = {number % 2U == 0U ? 1.0F : -1.0F, 0.0F}, .size = area.size, .element = number + 11U, .lot = number + 5U};
     }) | std::ranges::to<std::vector>();
-    const material_drawing drawing{.tree = reinterpret_cast<const field_tree*>(tree.data()), .units = units.data(), .unit_count = units.size()};
+    const material_drawing drawing{.paths = &paths, .units = units.data(), .rule = vector_fill_rule_nonzero};
     const material_outline outline{.drawing = &drawing};
     const auto library = checked(Library::open());
-    const auto program = checked(library.program({}));
+    const auto program = checked(library.program(std::array{test::material::Node{
+        .stage = "material_adjustment",
+        .text =
+            R"({"stage": "material_adjustment", "property": "moisture", "operation": "over", "value": [1, 0, 0, 0], "share": {"field": {"stage": "material_piece_side", "direction": 1.5707964}, "lane": "y"}})"
+    }}));
     const auto baked = checked(test::material::bake(*program, tile, {.passes = {.outline = &outline}}));
     std::ranges::for_each(std::views::indices(std::size_t{tile.width} * tile.height), [&](std::size_t pixel) {
         const auto x = pixel % tile.width;
@@ -85,6 +96,12 @@ TEST_CASE("bricks drawn as paths bake into units with exact distances, over the 
         CAPTURE(x, y, *closest);
         CHECK(Tolerance{.absolute = 1e-6}(double{baked.at(material_property_edge_distance, x, y)}, *closest));
         CHECK(low == expected);
+        std::ranges::for_each(std::views::indices(bricks.size()) | std::views::filter([&](std::size_t index) { return distances[index] <= 0; }), [&](std::size_t index) {
+            const auto& [bottom, top] = bricks[index];
+            const auto risen = std::fmod(at.y - bottom.y + 0.125, 0.125) / (top.y - bottom.y);
+            CHECK(static_cast<std::uint32_t>(baked.at(material_property_lot, x, y)) == units[index].lot);
+            CHECK(Tolerance{.absolute = 1e-5}(double{baked.at(material_property_moisture, x, y)}, index % 2U == 0U ? 1.0 - risen : risen));
+        });
     });
     std::ranges::for_each(std::views::zip(bricks, areas), [](const auto& pair) static {
         const auto& [own, area] = pair;

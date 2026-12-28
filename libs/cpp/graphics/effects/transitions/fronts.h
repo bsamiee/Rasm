@@ -214,9 +214,9 @@ struct Front_passage {
     static auto passed(const effect_transition_scene& scene, const Transition_location at, const Fronts fronts, const uint count, const float4 color) -> Held {
         return fold(Steps<effect_transition_limit_fronts>(count), Held{0.0F, 0.0F, color}, [&](const uint index, const Held held) {
             const effect_transition_front& front = scene.fronts[index];
-            const float lag = held.lag + front.lag;
-            const Front_state now = Front_state::at(front, fronts.times(at.progress) - lag, fronts.footprint, float2(scene.timing.ease));
-            return Held{lag, held.bend + now.light * front.refraction, now.marked(front, metal::max(now.singed, now.changed), fronts.grained[index], held.color)};
+            const float delay = held.lag + front.lag;
+            const Front_state now = Front_state::at(front, fronts.times(at.progress) - delay, fronts.footprint, float2(scene.timing.ease));
+            return Held{delay, held.bend + now.light * front.refraction, now.marked(front, metal::max(now.singed, now.changed), fronts.grained[index], held.color)};
         });
     }
 

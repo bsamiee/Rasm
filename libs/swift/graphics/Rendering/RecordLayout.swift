@@ -23,6 +23,16 @@ public struct RecordLayout: Equatable, Sendable {
         let length: Int
         let scalar: Scalar
 
+        fileprivate func isNaN(in bytes: [UInt8]) -> Bool {
+            let stored = bytes[offset..<(offset + length)]
+            return switch length {
+            case 2: Float16(bitPattern: stored.reversed().reduce(0) { bits, byte in bits << 8 | UInt16(byte) }).isNaN
+            case 4: Float(bitPattern: stored.reversed().reduce(0) { bits, byte in bits << 8 | UInt32(byte) }).isNaN
+            case 8: Double(bitPattern: stored.reversed().reduce(0) { bits, byte in bits << 8 | UInt64(byte) }).isNaN
+            default: false
+            }
+        }
+
         fileprivate func holds(_ other: Self, at place: Int) -> Bool { !scalar.isNumber || !other.scalar.isNumber || (offset, length, scalar) == (place, other.length, other.scalar) }
     }
 
@@ -75,6 +85,14 @@ public struct RecordLayout: Equatable, Sendable {
         withUnsafeTemporaryAllocation(of: Element.self, capacity: 1) { memory in
             unsafe UnsafeMutableRawBufferPointer(memory).copyBytes(from: (0..<MemoryLayout<Element>.stride).map(byte))
             return unsafe memory[0]
+        }
+    }
+
+    package func unnumbered(in record: some BitwiseCopyable) -> RenderingError? {
+        let bytes = withUnsafeBytes(of: record) { bytes in unsafe Array(bytes) }
+        return fields.first { field in field.scalar == .real && field.isNaN(in: bytes) }.map { field in
+            let name = String(describing: type(of: record))
+            return .refused(.init(.invalid, at: "\(name).\(field.name)", stating: "\(field.name) of \(name) is not a number"))
         }
     }
 

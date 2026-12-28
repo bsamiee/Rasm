@@ -15,16 +15,6 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct shader_line_segment {
-    packed_float3 start;
-    float start_arc;
-    packed_float3 end;
-    float end_arc;
-    float length;
-    uint32_t edge;
-    uint32_t projected MEANING("Set where its arcs count pixels in place of length");
-} shader_line_segment;
-
 typedef struct shader_splat {
     packed_float3 center;
     float opacity;
@@ -37,34 +27,6 @@ typedef struct shader_splat_projection {
     simd_float4 color;
 } shader_splat_projection;
 
-typedef struct shader_draft_stroke {
-    simd_float4 color;
-    simd_float4 first;
-    simd_float4 second;
-    float width;
-    float phase;
-    float reach MEANING("Half widths a line runs past either end");
-    float rounding MEANING("Share of its half width a cap rounds");
-} shader_draft_stroke;
-
-typedef struct shader_draft_lines {
-    shading_camera_view camera;
-    shader_draft_stroke visible;
-    shader_draft_stroke hidden;
-    uint32_t passes;
-    float overshoot MEANING("Pixels a pencil runs past either end");
-    float wobble MEANING("Pixels a pencil strays to a side");
-    float pressure MEANING("Share by which pressure thins a pencil line");
-    float grain MEANING("Share of a pencil line the paper breaks up");
-    float frequency MEANING("Strays along each unit of length");
-    float end_pressure MEANING("Pressure at either end, as a share of the middle");
-    float pressure_exponent;
-    uint32_t seed;
-    float bias MEANING("Depth behind a surface where a line starts to count as hidden");
-    float fade MEANING("Share of a hidden line that depth takes away");
-    float fade_depth;
-} shader_draft_lines;
-
 typedef struct shader_splat_view {
     shading_camera_view camera;
     simd_float3 lower;
@@ -75,9 +37,6 @@ typedef struct shader_splat_view {
     uint32_t degree MEANING("Highest band of spherical harmonics");
 } shader_splat_view;
 
-static_assert(sizeof(shader_line_segment) == 44U && alignof(shader_line_segment) == 4U);
 static_assert(sizeof(shader_splat) == 52U && alignof(shader_splat) == 4U);
 static_assert(sizeof(shader_splat_projection) == 48U && alignof(shader_splat_projection) == 16U);
-static_assert(sizeof(shader_draft_stroke) == 64U && alignof(shader_draft_stroke) == 16U);
-static_assert(sizeof(shader_draft_lines) == 336U && alignof(shader_draft_lines) == 16U);
 static_assert(sizeof(shader_splat_view) == 208U && alignof(shader_splat_view) == 16U);

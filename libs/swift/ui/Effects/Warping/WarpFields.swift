@@ -6,6 +6,7 @@ internal import MemberwiseInit
 internal import Rendering
 public import ShadingLayout
 public import SwiftUI
+internal import Vector
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -35,7 +36,7 @@ extension Warp {
         public var power: Float = 0
         public var spiral: Float = 0
         public var repetition: Float = 0
-        public var unrolling: Warp_unrolling = .none
+        public var unrolling: warp_unrolling = .none
         public var feather: Angle = .degrees(12)
 
         public var edges: Edges { unrolling == .disc ? Edges(across: .periodic, down: .mirror, feather: feather.degrees / 360) : .mirrored }
@@ -174,8 +175,7 @@ extension Warp {
 
         public func maps(in frame: EffectFrame) -> [WarpMap] {
             let record = Warp_turbulence(
-                map: .init(), source: noise.layout(cell: cell, rise: rise, evolution: evolution, time: frame.context.time), amount: amount,
-                seed: metal_seed_parameters(seed: seed, draw: 0, stream: Warp_turbulence.self))
+                map: .init(), noise: noise.layout(cell: cell, rise: rise, evolution: evolution, time: frame.context.time, seed: UInt32(bitPattern: seed)), amount: amount)
             return [WarpMap(record)]
         }
     }
@@ -214,6 +214,18 @@ extension Warp {
             return Self(points: (0..<max(2, rows)).flatMap { row in (0..<max(2, columns)).map { column in SIMD2(Float(column), Float(row)) / last } }, columns: max(2, columns))
         }
 
+        public static func sheet(through curves: [Path], drawnIn size: CGSize, columns: Int = 48) -> Self {
+            let last = max(2, columns) - 1
+            let points = curves.flatMap { curve in
+                let start = VectorSegment.contours(of: curve.cgPath).first?.first?.quadratics(within: 1).first?.p0
+                return (0...last).compactMap { column -> SIMD2<Float>? in
+                    let end = column == 0 ? nil : curve.trimmedPath(from: 0, to: Double(column) / Double(last)).currentPoint
+                    return (end.map { place in SIMD2(Float(place.x), Float(place.y)) } ?? start).map { place in place / size.extent }
+                }
+            }
+            return Self(points: points, columns: last + 1)
+        }
+
         private func landed(in frame: EffectFrame) -> WarpMap {
             let rows = points.count / columns
             let nodes = points.enumerated().map { index, point in SIMD4(point, SIMD2(heights.indices.contains(index) ? heights[index] : 0, 1)) }
@@ -242,12 +254,12 @@ extension Warp {
     @MemberwiseInit(.public) public struct Displacement: WarpStep {
         public enum Source: Equatable, Sendable {
             case light
-            case coverage(Coverage)
+            case field(Following)
             case offsets(WarpMap.Plane)
             case places(WarpMap.Plane, isUpward: Bool = true)
         }
 
-        public var source: Source = .coverage(.clouds(scale: 0.15))
+        public var source: Source = .field(.clouds(scale: 0.15))
         public var strength: CGFloat = 14
         public var axes: SIMD2<Float> = .one
         public var sampleRadius: CGFloat = 1
@@ -256,7 +268,7 @@ extension Warp {
 
         public var drivers: EffectDriver {
             switch source {
-            case .coverage(let coverage), .offsets(.coverage(let coverage, _)): coverage.drivers
+            case .field(let followed), .offsets(.field(let followed, _)): Varying(1, follows: followed).drivers
             case .light, .offsets, .places: []
             }
         }
@@ -272,7 +284,7 @@ extension Warp {
             case .places(let plane, let isUpward): plane.isWhole ? [WarpMap(plane, reading: .places, gain: isUpward ? warp_gain_exchanged : .identity, in: frame)] : []
             case _ where !texel.isNormal || texel <= 0 || amount == .zero || !amount.x.isFinite || !amount.y.isFinite: []
             case .light: [WarpMap(.light(texel: texel), reading: .slopes, gain: gain(rise), farthest: farthest, in: frame)]
-            case .coverage(let coverage): [WarpMap(.coverage(coverage, texel: texel), reading: .slopes, gain: gain(rise), farthest: farthest, in: frame)]
+            case .field(let followed): [WarpMap(.field(followed, texel: texel), reading: .slopes, gain: gain(rise), farthest: farthest, in: frame)]
             case .offsets(let plane): plane.isWhole ? [WarpMap(plane, reading: .offsets, gain: gain(amount / side), farthest: farthest, in: frame)] : []
             }
         }

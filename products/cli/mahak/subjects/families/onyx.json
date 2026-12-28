@@ -85,7 +85,7 @@
                             "shape": { "flatness": 0.53 },
                             "volume": 0.022,
                             "film": 0.09,
-                            "patch": 3.4
+                            "clustering": { "reach": [3.4, 3.4, 3.4] }
                         },
                         "outline": { "amplitude": 0.018, "wavelength": 0.18 }
                     }

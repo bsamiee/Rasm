@@ -192,7 +192,7 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
     const bool drawn = !metal::is_null_texture(drawing);
     const bool pictured = !drawn && !metal::is_null_texture(picture);
     const float laying = float(metal::any(float4(wash.water, wash.strength, wash.stirring, wash.blotting) > 0.0F));
-    const Paint_film mix = Paint_film::of(planes, [&](const uint plane) { return wash.strength * float4(wash.mix[plane]); });
+    const Paint_film mix = Paint_film::of(planes, [&](const uint plane) { return wash.strength * lanes_of<4, float>([&](const int lane) { return wash.mix[4U * plane + uint(lane)]; }); });
     const auto asked = [&](const uint2 place) -> Asked {
         const auto followed = [&] {
             const float4 left = drawing.read(place);
@@ -317,7 +317,7 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
     constexpr metal::sampler stretched(metal::coord::normalized, metal::filter::linear, metal::address::clamp_to_edge);
     const uint2 at = grid_position();
     const int2 here(at);
-    const int2 extent(texture_extent(passages));
+    const int2 extent = int2(texture_extent(passages));
     const uint sheet = painting.get_array_size() - 1U;
     const Painted held = painted_at(painting, at);
     const float4 bed = passages.read(at);

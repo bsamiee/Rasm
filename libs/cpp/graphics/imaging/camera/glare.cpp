@@ -71,12 +71,12 @@ auto gathered(Plan& plan, const imaging_glare& glare, Resource finer, const sche
 
 auto planned(const imaging_glare& glare, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     Plan plan{request, imaging_glare_role_picture};
-    const auto spreads = !plan.holds(imaging_glare_role_spread);
+    const auto spreads = !plan.holds(imaging_glare_role_spread) && (plan.wants(imaging_glare_role_spread) || plan.wants(imaging_glare_role_picture));
     return (spreads ? carried(glare) : within("spread.count", glare.spread.count, 0.0, imaging_glare_lobe_limit)).transform([&] {
         const auto light = plan.picture(scheduling_format_rgba16_float);
         const auto scene = plan.supplied(imaging_glare_role_scene);
         const auto distance = plan.supplied(imaging_glare_role_distance);
-        const auto moves = glare.spread.count > 0U || scatters_in_air(glare);
+        const auto moves = plan.wants(imaging_glare_role_source) || glare.spread.count > 0U || scatters_in_air(glare);
         const auto source = moves ? plan.run({.function = "imaging_glare_source"},
                                         as_role(imaging_glare_role_source, light),
                                         {.resources = {scene, plan.supplied(imaging_glare_role_coverage), distance}, .records = {Record{glare}}})

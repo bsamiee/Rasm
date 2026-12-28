@@ -31,7 +31,7 @@
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
 #include "data/outcomes/traversal.hpp"
-#include "status.h"
+#include "queue.h"
 
 #pragma clang assume_nonnull begin
 
@@ -56,7 +56,7 @@ enum class Fault : std::uint8_t { unknown, discarded, out_of_memory, timeout, su
 #endif
 
 struct Detail {
-    const char* key;
+    std::string key;
     std::variant<double, std::string> value;
 };
 
@@ -231,7 +231,7 @@ inline auto error_of(const Failure& refusal) -> NSError* {
     details[NSLocalizedFailureReasonErrorKey] = refusal.place.empty() ? nil : @(refusal.place.c_str());
     details[NSUnderlyingErrorKey] = (__bridge NSError*)refusal.underlying.get();
     std::ranges::for_each(refusal.details, [&](const Detail& detail) {
-        NSString* const key = @(detail.key);
+        NSString* const key = @(detail.key.c_str());
         details[key] = detail.value.visit<id>(data::outcomes::Overloaded{[](double number) static { return @(number); }, [](const std::string& words) static { return @(words.c_str()); }});
     });
     return [NSError errorWithDomain:@SCHEDULING_ERROR_DOMAIN code:std::to_underlying(refusal.cause) userInfo:details];

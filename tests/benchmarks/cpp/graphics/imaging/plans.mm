@@ -20,7 +20,6 @@
 
 #include "bench/results.hpp"
 #include "bench/runner.hpp"
-#include "graphics/scheduling/operations.hpp"
 #include "graphics/scheduling/queue.hpp"
 #include "metal/compute.hpp"
 #include "metal/runner.hpp"
@@ -31,7 +30,6 @@ namespace bench::imaging {
 namespace {
 
 using graphics::scheduling::Bound;
-using graphics::scheduling::Executor;
 using graphics::scheduling::Failure;
 using graphics::scheduling::Operation;
 using graphics::scheduling::Queue;
@@ -74,7 +72,6 @@ auto planned(benchmark::State& state, const std::function<Work(const benchmark::
         const Extent extent = extent_of(state);
         const auto measured = test::metal::default_device().transform_error(described).and_then([&](id<MTLDevice> device) {
             return opened(device).transform_error(&Failure::message).and_then([&](const std::shared_ptr<Queue>& queue) {
-                const Executor executor{queue};
                 const auto result = picture_of(device, extent);
                 std::vector<Bound> bound(std::ranges::fold_left(work.given, work.picture, [](std::uint32_t most, const Given& given) static { return std::max(most, given.role); }) + 1U);
                 std::ranges::for_each(work.given, [&](const Given& given) { bound[given.role].resource = picture_of(device, extent, given); });
@@ -91,7 +88,7 @@ auto planned(benchmark::State& state, const std::function<Work(const benchmark::
                 };
                 auto submit = [&] {
                     const double before = queue->usage().seconds;
-                    return executor.run(std::span{&operation, 1U}).transform_error(&Failure::message).transform([&, before] { return queue->usage().seconds - before; });
+                    return queue->run(std::span{&operation, 1U}).transform_error(&Failure::message).transform([&, before] { return queue->usage().seconds - before; });
                 };
                 return settle(submit).and_then([&](double) { return measure_gpu(state, 1, submit); }).transform([&] {
                     state.counters["gpu_peak_bytes"] = benchmark::Counter{static_cast<double>(queue->usage().peak)};

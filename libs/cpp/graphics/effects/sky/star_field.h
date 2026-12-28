@@ -20,8 +20,10 @@ enum { effect_star_most_visits = 2048, effect_star_most_spikes = 64 };
 typedef struct SUBJECT(light) effect_star_spread {
 #ifdef __METAL_VERSION__
     metal::texture2d<float, metal::access::sample> instrument;
+    metal::texture2d<float, metal::access::sample> reach;
 #else
-    metal_table_texture instrument MEANING("Light an instrument spreads each star over, a share of the whole in each texel and the widest reach of a level of light in the first row's alpha");
+    metal_table_texture instrument MEANING("Light an instrument spreads each star over, a share of the whole in each texel, as imaging_diffraction_plan draws it");
+    metal_table_texture reach MEANING("Greatest share on each ring of that table or past it, as the same plan gives it. Without it every star is drawn as wide as the table");
 #endif
     float instrument_radius PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Half width of that spread, 0 for the halo and spikes below");
     float halo PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of light scattered into a halo") USUAL(0.0F, 0.2F);
@@ -43,25 +45,25 @@ typedef struct SUBJECT(light) effect_star_field {
     packed_float2 streak PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Distance the field moves while the shutter is open");
     float flight PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Levels of stars flown past while it is open");
     float shutter PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time it stays open, over which twinkling averages out");
-    packed_float3 zenith MEANING("Angle from the zenith in radians, its rise along x and y and its value in the middle");
+    packed_float3 zenith PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Angle from the zenith, its rise along x and y and its value in the middle");
     packed_float3 extinction PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Optical depth of red, green and blue air at the zenith") USUAL(0.0F, 0.5F);
     float twinkle PARAMETER(parameter_unit_stop, 0.0F, INFINITY, "Swing of a star's light at the zenith") USUAL(0.0F, 2.0F);
     float twinkle_rate PARAMETER(parameter_unit_hertz, 0.0F, INFINITY, "Swings each second") USUAL(1.0F, 30.0F);
     float twinkle_color PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Parting of the swings of red and blue for each depth of air past the first");
     float crowding PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Stars of a level a pixel holds before it takes their mean, 0 for never") USUAL(1.0F, 8.0F) SUBJECT(quality);
-    uint32_t colors MEANING("Colors of the stars, the first of those given");
-    uint32_t gas_colors MEANING("Colors of the gas, which follow them");
+    uint32_t colors SUPPLIED("Colors of the stars, the first of those given");
+    uint32_t gas_colors SUPPLIED("Colors of the gas, which follow them");
     float gas PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light of the gas behind the stars. It follows a noise to lie in clouds") USUAL(0.0F, 1.0F);
     float gas_color PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Place along the colors of the gas, which follows the same noise");
     float dust PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Optical depth of dust before stars and gas") USUAL(0.0F, 4.0F);
     packed_float3 reddening PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Share of that depth red, green and blue light meets") USUAL(0.5F, 1.5F);
     float dimming PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the picture's own light the sky takes");
-    uint32_t reserved;
+    float turn PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Turn of stars, clusters and the way they move about the middle of the picture");
 } effect_star_field;
 
-static_assert(sizeof(effect_star_spread) == 48U && alignof(effect_star_spread) == 8U);
-static_assert(sizeof(effect_star_field) == 784U && alignof(effect_star_field) == 8U);
-static_assert(__builtin_offsetof(effect_star_field, spread) == 640U && __builtin_offsetof(effect_star_field, streak) == 688U && __builtin_offsetof(effect_star_field, gas) == 752U);
+static_assert(sizeof(effect_star_spread) == 56U && alignof(effect_star_spread) == 8U);
+static_assert(sizeof(effect_star_field) == 696U && alignof(effect_star_field) == 8U);
+static_assert(__builtin_offsetof(effect_star_field, spread) == 544U && __builtin_offsetof(effect_star_field, streak) == 600U && __builtin_offsetof(effect_star_field, gas) == 664U);
 
 #ifdef __METAL_VERSION__
 
@@ -100,10 +102,11 @@ static inline auto star_recorded(const effect_star_spread spread) -> bool { retu
         return metal::max3(core, halo, spikes);
     };
     const auto recorded = [&] {
-        const uint half_width = spread.instrument.get_width() / 2U;
-        const float texel = spread.instrument_radius / float(metal::max(half_width, 1U));
-        const uint ring = partition_point<14U>(0U, half_width, [&](const uint index) { return spread.instrument.read(uint2(index, 0U)).a * light > spread.floor * texel * texel; });
-        return texel * float(ring);
+        const float texel = 2.0F * spread.instrument_radius / float(spread.instrument.get_width());
+        const auto ranked = [&] {
+            return texel * float(partition_point<14U>(0U, spread.reach.get_width(), [&](const uint ring) { return spread.reach.read(uint2(ring, 0U)).r * light > spread.floor * texel * texel; }));
+        };
+        return metal::is_null_texture(spread.reach) ? spread.instrument_radius : ranked();
     };
     return star_recorded(spread) ? recorded() + pixel : modeled();
 }
@@ -156,7 +159,7 @@ struct Star_picture {
 
     auto density() const -> float { return safe_div(1.0F, texel.x * texel.y); }
 
-    auto position(const float2 offset) const -> float2 { return offset / texel + 0.5F * extent; }
+    auto position(const float2 offset) const -> float2 { return offset / texel + metal::floor(0.5F * extent) + 0.5F; }
 
     auto wide(const float pixel) const -> float2 { return metal::max(pixel - texel, 0.0F) / texel; }
 
@@ -218,6 +221,7 @@ static inline auto palette_light(const uint count, const float draw, const Color
 struct Star_walk {
     const thread effect_star_field& record;
     float pixel;
+    metal::float2x2 turn MEANING("From the axes of the field to those of the picture");
 
     auto approach() const -> float { return record.stars.flying != 0U ? M_LN2_F * record.flight : 0.0F; }
 
@@ -248,7 +252,7 @@ struct Star_walk {
                 const Star_picture picture = Star_picture::of(spread);
                 return (moving ? picture.drawn_out(spread.instrument_radius, offset, smear / length, length, pixel) : picture.still(offset, pixel)) * (edge * edge);
             };
-            const float depth = air(star.site);
+            const float depth = air(turn * star.site);
             const float3 swung = record.twinkle > 0.0F ? star_twinkle(record, record.stars.time, star.key, depth) : float3(1.0F);
             return tint(star.draw.x) * passed(depth) * swung * (star_recorded(spread) ? recorded() : modeled()) * (star_total(star.size, star.gain) * star.share);
         };
@@ -267,7 +271,7 @@ struct Star_walk {
             return whole * metal::min(1.0F, safe_div(widest * lattice.pitch, metal::length(whole), 1.0F));
         };
         const auto lit = [&](const float3 held, const Scattered star, const float2 offset, const Scatter_lattice lattice)
-                             __attribute__((always_inline)) { return held + light(star, offset, smear(star.site, lattice), radius(star.size, star.gain, lattice), tint); };
+                             __attribute__((always_inline)) { return held + light(star, turn * offset, turn * smear(star.site, lattice), radius(star.size, star.gain, lattice), tint); };
         const Scatter_population drawn(elements);
         const auto mean = [&](const Scatter_lattice level) {
             const float2 moments = scatter_moments(drawn, level);
@@ -276,7 +280,7 @@ struct Star_walk {
         const auto averaged = [&](const float3 held, const float count, const Scatter_lattice lattice, const float3 color) {
             const Scatter_numbers there = read(elements, at);
             const float2 values = metal::max(float2(there.size, there.gain), 0.0F);
-            return held + color * passed(air(at)) * (count * lattice.scale * lattice.scale * star_total(values.x, values.y));
+            return held + color * passed(air(turn * at)) * (count * lattice.scale * lattice.scale * star_total(values.x, values.y));
         };
         const Population_view view{at, pixel * pixel, record.crowding};
         return population_fold<effect_star_most_visits>({elements, record.clusters, record.cluster}, view, reach, read, read_cluster, float3(0.0F), lit, mean, averaged, sweep);
@@ -289,11 +293,13 @@ template <typename Layer, typename Element>
 [[gnu::always_inline]] static inline auto drawn(const thread effect_star_field& record, const Layer_site<Layer> at, const Effect_elements<Element> elements) -> float4 {
     const Site site = at;
     const float side = site.side();
+    const metal::float2x2 turn = rotation(record.turn);
     const auto color = [&](const uint index) __attribute__((always_inline)) { return site.linear(site.colors[index]).rgb; };
     const auto tint = [&](const float draw) __attribute__((always_inline)) { return palette_light(record.colors, draw, color); };
-    const auto read = [&](const uint first) __attribute__((always_inline)) { return elements.scatter(first, site.middle(), float2(side)); };
+    const auto read = [&](const uint first) __attribute__((always_inline)) { return elements.scatter(first, site.middle(), side * turn); };
     const auto shone = [&] {
-        return Star_walk{record, site.pixel / side}(site.centered() / side, read(__builtin_offsetof(effect_star_field, stars)), read(__builtin_offsetof(effect_star_field, clusters)), tint);
+        return Star_walk{record, site.pixel / side, turn}(
+            site.centered() / side * turn, read(__builtin_offsetof(effect_star_field, stars)), read(__builtin_offsetof(effect_star_field, clusters)), tint);
     };
     const auto glowing = [&] { return record.gas * palette_light(record.gas_colors, record.gas_color, [&](const uint index) { return color(record.colors + index); }); };
     const float3 light = (record.colors > 0U ? shone() : float3(0.0F)) + (record.gas > 0.0F ? glowing() : float3(0.0F));

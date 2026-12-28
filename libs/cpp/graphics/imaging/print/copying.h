@@ -25,6 +25,7 @@ typedef struct SUBJECT(age) Scan_debris {
     packed_float3 color COLOR("Color of dust and hair");
     Scattered_marks dust;
     Scattered_marks hairs MEANING("Hairs and fibers");
+    Scattered_marks flakes MEANING("Chips and lint, few and far larger than dust");
 } Scan_debris;
 
 typedef struct SUBJECT(tone) Scan_key {
@@ -58,6 +59,8 @@ typedef struct SUBJECT(tone) Imaging_scan {
     float streak_width PARAMETER(parameter_unit_meter, 1.0e-5F, 0.1F, "Width of a streak");
     float banding PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the lamp's light along its travel");
     float split PARAMETER(parameter_unit_meter, 0.0F, 0.005F, "Distance between the rows of the three colors, seen when the sheet slips");
+    packed_float2 fringe PARAMETER(parameter_unit_meter, -0.001F, 0.001F, "Way from green to blue, and back to red, that the scanner leaves of that distance on a sheet at rest")
+        LANES("across", "along") USUAL(0.0F, 1.0e-5F);
     packed_float3 veil COLOR("Light the lamp and an open lid add over the whole scan");
     float black PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light the scan records as black");
     float white PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Light the scan records as white");
@@ -122,8 +125,8 @@ typedef struct SUBJECT(tone) Photocopier {
     metal_seed_parameters seed MEANING("The seed names the machine with its scars and dirt. The draw is one copy, with its own toner, slip and skew");
 } Photocopier;
 
-static_assert(sizeof(Scan_debris) == 132U && alignof(Scan_debris) == 4U && sizeof(Scan_key) == 16U && sizeof(Imaging_scan) == 276U);
-static_assert(sizeof(Page_shadow) == 32U && sizeof(Imaging_page_photograph) == 124U && sizeof(Photocopier) == 356U);
+static_assert(sizeof(Scan_debris) == 192U && alignof(Scan_debris) == 4U && sizeof(Scan_key) == 16U && sizeof(Imaging_scan) == 344U);
+static_assert(sizeof(Page_shadow) == 32U && sizeof(Imaging_page_photograph) == 124U && sizeof(Photocopier) == 416U);
 
 #ifdef __METAL_VERSION__
 
@@ -135,7 +138,7 @@ static inline auto softened(const metal::texture2d<float, metal::access::sample>
     const float variance = deviation * deviation;
     const float level = metal::min(cubic_bspline_level(variance, imaging_downsample_variance), float(picture.get_num_mip_levels() - 1U));
     const auto smoothed = [&](const float held) {
-        const float2 size(texture_extent(picture, uint(held)));
+        const float2 size = float2(texture_extent(picture, uint(held)));
         return cubic_bspline_taps([&](const float2 at, const float weight) { return picture.sample(linear, at / size, metal::level(held)) * weight; }, uv * size - 0.5F, bool2(true));
     };
     const float finer = metal::floor(level);
@@ -145,7 +148,8 @@ static inline auto softened(const metal::texture2d<float, metal::access::sample>
 }
 
 static inline auto settled_debris(const Scan_debris debris, const float2 point, const float texel, const uint field) -> float {
-    return metal::max(scattered(debris.dust, point, texel, branch(field, 9U)).covered, scattered(debris.hairs, point, texel, branch(field, 10U)).covered);
+    const auto settled = [&](const Scattered_marks marks, const uint stream) { return scattered(marks, point, texel, branch(field, stream)).covered; };
+    return metal::max3(settled(debris.dust, 9U), settled(debris.hairs, 10U), settled(debris.flakes, 17U));
 }
 
 static inline auto page_picture(const metal::texture2d<float, metal::access::sample> picture, const float2 uv, const float deviation) -> float4 {

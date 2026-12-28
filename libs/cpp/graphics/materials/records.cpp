@@ -630,16 +630,21 @@ auto response_members(Response& held, const material_parameter& parameter, std::
 
 auto spelled(const Definition& part, const glz::generic& value) -> std::optional<glz::generic> {
     const auto* const rows = value.get_if<glz::generic::array_t>();
-    const bool drawn =
-        rows != nullptr && !rows->empty() && part.parameters.size() == 1U && part.parameters.front().kind == material_parameter_kind_entry && std::ranges::all_of(*rows, &glz::generic::is_string);
+    const bool alone = rows != nullptr && !rows->empty() && part.parameters.size() == 1U;
+    const bool drawn = alone && part.parameters.front().kind == material_parameter_kind_entry && std::ranges::all_of(*rows, &glz::generic::is_string);
+    const auto entry = [&](glz::generic only) {
+        glz::generic::object_t made{};
+        made[part.parameters.front().name] = std::move(only);
+        return glz::generic(std::move(made));
+    };
     const auto letters = [&](const glz::generic& row) {
         return row.get_string() | std::views::chunk_by([](char, char after) static { return (std::bit_cast<std::uint8_t>(after) & 0xC0U) == 0x80U; }) | std::views::transform([&](const auto& letter) {
-            glz::generic::object_t made{};
-            made[part.parameters.front().name] = glz::generic(letter | std::ranges::to<std::string>());
-            return glz::generic(std::move(made));
+            return entry(glz::generic(letter | std::ranges::to<std::string>()));
         }) | std::ranges::to<glz::generic::array_t>();
     };
-    return drawn ? std::optional{glz::generic(*rows | std::views::transform(letters) | std::views::join | std::ranges::to<glz::generic::array_t>())} : std::nullopt;
+    return drawn ? std::optional{glz::generic(*rows | std::views::transform(letters) | std::views::join | std::ranges::to<glz::generic::array_t>())}
+           : alone && std::ranges::all_of(*rows, &glz::generic::is_number) ? std::optional{glz::generic(*rows | std::views::transform(entry) | std::ranges::to<glz::generic::array_t>())}
+                                                                           : std::nullopt;
 }
 
 auto standing_on(const Catalog& catalog, const Record& record, const Record* _Nullable inherited) -> std::optional<Record> {
@@ -1427,6 +1432,21 @@ auto Decoder::steps(std::vector<Step>& held, const glz::generic& value, const st
            : rows != nullptr   ? replaced()
            : object != nullptr ? change_list(held, *object, place, inserted, std::numeric_limits<std::size_t>::max(), name, Step{}, read)
                                : refused(material_refusal_unfit, place, std::format("is {}, no list of stages", shown(value)));
+}
+
+auto Decoder::rows(std::vector<Step>& held, const std::string& record, const glz::generic& value, const std::string& place) const -> std::expected<void, Refusal> {
+    const auto part = catalog.get().record(record);
+    const auto usable = [](const Definition& one) static { return one.role == material_role_part; };
+    const auto read = [&] {
+        Value owner{.held = held | std::views::transform(&Step::record) | std::ranges::to<std::vector>()};
+        return Record_decoder{*this}.entries(owner, {.name = record.c_str(), .kind = material_parameter_kind_rows}, *part, value, place, nullptr).transform([&] {
+            held = std::get<std::vector<Record>>(owner.held) | std::views::transform([](const Record& row) static { return Step{.record = row}; }) | std::ranges::to<std::vector>();
+        });
+    };
+    return part && usable(*part) ? read()
+                                 : refused(material_refusal_unknown,
+                                       place,
+                                       std::format("is no record a list holds. {}", offered(record, listed_names(catalog.get().records | std::views::filter(usable), &Definition::name))));
 }
 
 // --- [IMPORTER]

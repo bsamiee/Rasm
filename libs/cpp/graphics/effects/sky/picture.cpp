@@ -13,6 +13,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "air.h"
@@ -41,6 +42,7 @@ using scheduling::each_row;
 using scheduling::every;
 using scheduling::Field_chain;
 using scheduling::greatest_finite;
+using scheduling::Handle;
 using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::plane;
@@ -238,7 +240,9 @@ auto drawable(const effect_sky_town& town, std::uint32_t row) -> std::expected<v
 
 auto drawable(const effect_sky_fog& fog, std::uint32_t row) -> std::expected<void, scheduling_refusal> {
     const auto read = Field_chain::of(fog.fields).pictures;
-    return every(within("fogs.pictures", fog.pictures, std::min(read, 1U), effect_cloud_most_textures, row),
+    return every(within("fogs.colors", fog.colors, 1U, effect_cloud_most_textures, row),
+        within("fogs.glow", fog.glow, 0U, effect_cloud_most_textures, row),
+        within("fogs.pictures", fog.pictures, std::min(read, 1U), effect_cloud_most_textures, row),
         within("fogs.fields", read, 0U, effect_cloud_most_textures + 1U - std::max(fog.pictures, 1U), row),
         within("fogs.extinction", double{fog.extinction}, 0.0, greatest_finite, row),
         within("fogs.thickness", double{fog.thickness}, 0.1, unlimited, row),
@@ -336,13 +340,17 @@ auto starry(Plan& plan, const Cloud_sky& above, const effect_sky_night& night, c
 
 auto fogged(Plan& plan, effect_sky_fog fog, float time) -> Stage {
     const auto chain = Field_chain::of(fog.fields);
-    const auto first = effect_sky_role_cloud_textures + std::max(fog.pictures, 1U) - 1U;
+    const auto named = [&](std::uint32_t number) { return number > 0U ? plan.supplied(effect_sky_role_cloud_textures + number - 1U, plane(scheduling_format_any, 0U, 0U)) : Resource::none; };
+    std::vector handles{
+        Handle{.record = 0U, .offset = offsetof(effect_sky_fog, paint.colors), .texture = named(fog.colors)},
+        Handle{.record = 0U, .offset = offsetof(effect_sky_fog, paint.glow), .texture = named(fog.glow)}
+    };
+    handles.append_range(chain.handles(plan, effect_sky_role_cloud_textures + std::max(fog.pictures, 1U) - 1U, 1U));
     fog.fields = nullptr;
-    fog.pictures = 0U;
     fog.time = time;
     return {
         .function = "effect_fog",
-        .reads = {.resources = {Resource::none, plan.supplied(effect_sky_role_depth)}, .records = {Record{fog}, Record{chain.bytes}}, .handles = chain.handles(plan, first, 1U)},
+        .reads = {.resources = {Resource::none, plan.supplied(effect_sky_role_depth)}, .records = {Record{fog}, Record{chain.bytes}}, .handles = std::move(handles)},
         .before = 0U,
         .constant = chain.form
     };

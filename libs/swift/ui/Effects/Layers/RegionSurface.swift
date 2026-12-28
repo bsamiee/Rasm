@@ -23,19 +23,18 @@ public struct RegionSurface: View {
 
     public var body: some View {
         let drivers = RegionSheet(groups: groups).drivers.union(effects?.drivers ?? [])
-        let program: MetalSurfaceProgram<[RegionGroup]> = .main(
-            .session { [effects] graph, drawable, size, _, groups, context, budget, session throws(RenderingError) in
-                let (sheet, frame, target) = (RegionSheet(groups: groups), EffectFrame(size: size, context: context, budget: budget), drawable.texture)
-                switch effects {
-                case nil: try sheet.encode(EffectTextures(destination: target, session: session), in: frame, into: &graph)
-                case let effects?:
-                    let page = try session.resources(of: RegionSheet.self, for: (target.width, target.height), in: graph) { allocator throws(RenderingError) in
-                        try allocator.texture(width: target.width, height: target.height, pixelFormat: .rgba16Float, label: "Effects.RegionSheet", usage: [.shaderRead, .renderTarget])
-                    }
-                    try sheet.encode(EffectTextures(destination: page, session: session), in: frame, into: &graph)
-                    try effects.encode(EffectTextures(source: page, destination: target, session: session), in: frame, into: &graph)
+        let program: MetalSurfaceProgram<[RegionGroup]> = .encoder { [effects] graph, drawing throws(RenderingError) in
+            let (sheet, frame, target) = (RegionSheet(groups: drawing.state).settled(in: drawing.frame.context), drawing.frame, drawing.drawable.texture)
+            switch effects {
+            case nil: try sheet.encode(drawing.textures, in: frame, into: &graph)
+            case let effects?:
+                let page = try drawing.session.resources(of: RegionSheet.self, for: (target.width, target.height), in: graph) { allocator throws(RenderingError) in
+                    try allocator.texture(width: target.width, height: target.height, pixelFormat: .rgba16Float, label: "Effects.RegionSheet", usage: [.shaderRead, .renderTarget])
                 }
-            })
+                try sheet.encode(EffectTextures(destination: page, session: drawing.session), in: frame, into: &graph)
+                try effects.encode(EffectTextures(source: page, destination: target, session: drawing.session), in: frame, into: &graph)
+            }
+        }
         MetalSurface(
             MetalSurfaceContent(state: groups, program: program, cadence: drivers.contains(.clock) ? .display : .demand), configuration: configuration, onPresentation: onPresentation)
     }

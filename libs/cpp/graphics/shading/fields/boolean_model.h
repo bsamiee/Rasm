@@ -49,7 +49,7 @@ struct Boolean_model {
     auto within(const uint visits, const Surface_location at) const -> Boolean_model {
         const float area = moments().x;
         const float3 margin = at.span();
-        const float2 pitch = Lattice_repeat::fitted(float2(metal::length(at.sides[0]), metal::length(at.sides[1])), float2(cell_width * size)).pitch;
+        const float2 pitch = Lattice_repeat::fitted(float2(metal::length(float3(at.sides[0])), metal::length(float3(at.sides[1]))), float2(cell_width * size)).pitch;
         const uint side = 1U + Steps<boolean_visits>(metal::ceil((size * (1.0F + stray) + metal::max(margin.x, margin.y)) / metal::min3(pitch.x, pitch.y, cell_width * size))).count;
         const uint cells = side * side;
         const uint layers = metal::clamp(Steps<most_levels>(metal::ceil(share / area)).count, 1U, metal::max(visits / (2U * cells + 2U), 1U));

@@ -107,8 +107,8 @@ internal import simd
             let plane = effect_plane(width: UInt32(headings.columns), height: UInt32(headings.rows.count / max(1, headings.columns)), source: .rows, level: 0)
             let isHeld = margin > 0 || hold > 0
             return EffectDraw(
-                WarpFunction.sorted, effect_sort(spans: record, headings: plane), payload: Data(elements: headings.rows), reach: simd_min(pixels * Float(frame.context.pixelLength), frame.bounds.size.extent),
-                inlineFailure: isHeld ? .textureInputs : headings.refusal ?? (run > Float(Spans_parameters.viewRun) ? .samplingExtent : nil))
+                effect_sort(spans: record, headings: plane), payload: Data(elements: headings.rows), reach: CGSize(simd_min(pixels * Float(frame.context.pixelLength), frame.bounds.size.extent)),
+                refusal: isHeld ? .textureInputs : headings.refusal ?? (run > Float(Spans_parameters.viewRun) ? .samplingExtent : nil))
         } ?? .unchanged
     }
 

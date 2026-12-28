@@ -18,23 +18,18 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "lists.h"
 #include "lists.hpp"
-#include "readers.hpp"
+#include "motions.hpp"
 #include "rhino/identities.h"
-#include "rhino/viewport/captures.hpp"
+#include "rhino/viewport/displays.hpp"
+#include "rhino/widgets/drawing/styles.hpp"
 #include "rhino/widgets/drawing/views.hpp"
-#include "rhino/widgets/lists.h"
-#include "rhino/widgets/motion/motions.hpp"
-#include "rhino/widgets/motion/scalars.hpp"
-#include "rhino/widgets/primitives/apertures.hpp"
 #include "rhino/widgets/primitives/primitives.hpp"
-#include "rhino/widgets/styles/styles.hpp"
-#include "rhino/widgets/styles/transitions.hpp"
-#include "rhino/widgets/text/candidates.hpp"
 #include "rhino/widgets/text/formats.hpp"
+#include "rhino/widgets/text/labels.hpp"
 #include "rows.hpp"
-#include "states.hpp"
-#include "values.hpp"
+#include "scalars.hpp"
 
 using data::outcomes::borrowed;
 
@@ -51,11 +46,7 @@ struct Decisions {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-}
-
 // --- [EVALUATIONS]
-
-namespace {
 
 auto crowd(const List& list, Evaluation& evaluation, const View& view, Clock::time_point now) -> void {
     const Rows& rows = *list.rows;
@@ -116,8 +107,7 @@ auto build_ghost(const List& list, Evaluation& evaluation, const View& view, std
     const rhino_range ghosted = style_of(ghost, ghost.row().style).ghosted_opacity > 0.0 ? ghost.row().primitives : rhino_range{};
     evaluation.ghosted.resize(ghosted.count);
     evaluation.ghost = ghosted.count == 0U ? Part_frame{} : part_frame_of(ghost, view);
-    const auto drawn = [&ghost](std::uint32_t primitive) { return !is_shape<Aperture_marker>(ghost.rows().primitives[primitive]); };
-    std::ranges::for_each(indices_of(ghosted) | std::views::filter(drawn), [&ghost](std::uint32_t primitive) { build(ghost, primitive); });
+    std::ranges::for_each(indices_of(ghosted), [&ghost](std::uint32_t primitive) { build(ghost, primitive); });
 }
 
 auto evaluate_parts(const List& list, Evaluation& evaluation, const View& view, const Refresh_rows& due, Clock::time_point now) -> Evaluation& {
@@ -279,40 +269,6 @@ auto frame_of(const CRhinoDisplayPipeline& pipeline, Clock::time_point at) -> Fr
     };
 }
 
-auto in_frame(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_point now, bool complete, bool measuring) -> std::optional<Evaluation&> {
-    return view_of(pipeline).and_then([&](const View& view) -> std::optional<Evaluation&> {
-        Frame frame = frame_of(pipeline, now);
-        auto slots = slots_of(list, view.serial, complete, measuring);
-        const auto same_frame = [&](const Evaluation& held) { return held.frame && held.frame->serial == frame.serial && held.frame->pipeline == frame.pipeline && held.view.matches(view); };
-        const auto current = std::ranges::find_if(slots, [&](const Evaluation& held) {
-            return same_frame(held) && held.frame->model == frame.model && held.frame->sections == frame.sections && held.refreshed && held.refreshed->revision == list.revision;
-        });
-        const auto prior = std::ranges::find_if(slots, [](const Evaluation& held) static { return !held.apertures.empty(); });
-        const auto* const channel = pipeline.ChannelAttrs();
-        const bool retained = channel != nullptr && channel->m_nActiveChannel == CSupportChannels::SC_DRAWOVERLAY && !channel->m_bFramebufferCleared;
-        const auto carried = [&] {
-            auto batches = std::exchange(prior->apertures, {});
-            const bool same_view = prior->frame && prior->frame->pipeline == frame.pipeline && prior->view.matches(view) && prior->prepared && prior->prepared->defined == list.defined;
-            const bool same_buffer = same_view && prior->frame->serial == frame.serial;
-            const bool carries = same_view && retained;
-            std::erase_if(batches, [=](const Aperture_batch& batch) { return !same_buffer && (!carries || batch.stage == rhino_pipeline_stage_flags_overlays); });
-            return batches;
-        };
-        const auto advanced = [&] -> Evaluation& {
-            const auto existing = std::ranges::find_if(slots, same_frame);
-            frame.at = existing != slots.end() ? existing->frame->at : now;
-            Evaluation& evaluation = workspace(list, view.serial, complete, measuring);
-            refresh(list, evaluation, view, frame.at, !measuring && evaluation.read_level == 0U).frame = std::move(frame);
-            evaluation.sighted.reset();
-            return evaluation;
-        };
-        auto apertures = prior == slots.end() ? std::vector<Aperture_batch>{} : carried();
-        Evaluation& evaluation = current != slots.end() ? *current : advanced();
-        evaluation.apertures = std::move(apertures);
-        return evaluation;
-    });
-}
-
 }
 
 auto evaluation_for(List& list, unsigned int viewport, bool complete) -> Evaluation& { return workspace(list, viewport, complete, false); }
@@ -326,9 +282,26 @@ auto prepare(List& list, const View& view, Clock::time_point now) -> Evaluation&
     return refresh(list, evaluation, view, now, !measured && evaluation.read_level == 0U);
 }
 
-auto prepare_frame(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_point now) -> std::optional<Evaluation&> { return in_frame(list, pipeline, now, output_pass(pipeline), false); }
-
-auto prepare_bounds(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_point now) -> std::optional<Evaluation&> { return in_frame(list, pipeline, now, output_pass(pipeline), true); }
+auto prepare_frame(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_point now, bool measuring) -> std::optional<Evaluation&> {
+    const bool complete = output_pass(pipeline);
+    return view_of(pipeline).and_then([&](const View& view) -> std::optional<Evaluation&> {
+        Frame frame = frame_of(pipeline, now);
+        auto slots = slots_of(list, view.serial, complete, measuring);
+        const auto same_frame = [&](const Evaluation& held) { return held.frame && held.frame->serial == frame.serial && held.frame->pipeline == frame.pipeline && held.view.matches(view); };
+        const auto current = std::ranges::find_if(slots, [&](const Evaluation& held) {
+            return same_frame(held) && held.frame->model == frame.model && held.frame->sections == frame.sections && held.refreshed && held.refreshed->revision == list.revision;
+        });
+        const auto advanced = [&] -> Evaluation& {
+            const auto existing = std::ranges::find_if(slots, same_frame);
+            frame.at = existing != slots.end() ? existing->frame->at : now;
+            Evaluation& evaluation = workspace(list, view.serial, complete, measuring);
+            refresh(list, evaluation, view, frame.at, !measuring && evaluation.read_level == 0U).frame = std::move(frame);
+            evaluation.sighted.reset();
+            return evaluation;
+        };
+        return current != slots.end() ? *current : advanced();
+    });
+}
 
 auto publish(List& list, Evaluation& evaluation) -> void {
     const auto publication = borrowed(evaluation.prepared && !evaluation.complete && evaluation.read_level == 0U && !evaluation.published ? &evaluation : nullptr);
@@ -384,7 +357,7 @@ auto viewless(List& list, Clock::time_point now) -> Evaluation& {
     return prepare(list, View{.projection = {.camera = ON_Xform::IdentityTransformation}, .device = ON_Xform::IdentityTransformation, .local = ON_Xform::IdentityTransformation, .dpi = 1.0}, now);
 }
 
-// --- [APERTURES]
+// --- [CHOICES]
 
 auto Evaluation::accepted_choices() const -> std::optional<decltype(chosen)> {
     const auto accepted = [&] {
@@ -405,7 +378,7 @@ auto Evaluation::remember() -> void {
 
 // --- [LISTS]
 
-auto evaluation_in(List& list, const CRhinoViewport& viewport, std::optional<Clock::time_point> unseen, View_source source) -> std::optional<Evaluation&> {
+auto shown_in(List& list, const CRhinoViewport& viewport, std::optional<Clock::time_point> unseen, View_source source) -> std::optional<Evaluation&> {
     const auto pipeline = screen_pipeline_of(viewport);
     const auto displayed = [&](const View& view) -> std::optional<Evaluation&> {
         const auto held = list.evaluation(view.serial);
@@ -427,7 +400,5 @@ auto evaluation_in(List& list, const CRhinoViewport& viewport, std::optional<Clo
     };
     return pipeline.and_then(view_of).and_then(displayed).or_else([&] { return source == View_source::sampled && viewport.DisplayPipeline() == nullptr ? measured() : std::nullopt; });
 }
-
-auto shown_in(List& list, const CRhinoViewport& viewport, std::optional<Clock::time_point> unseen) -> std::optional<Evaluation&> { return evaluation_in(list, viewport, unseen, View_source::sampled); }
 
 }

@@ -564,6 +564,6 @@
         "beaded_scroll": { "source": "The same beads strung along a drawing", "base": "seed_beads", "lines": { "pitch": [0.0, 0.0], "path": "scroll" }, "face": "amber_glass", "seed": 3 }
     },
     "material_stamping": {
-        "eyelet": { "source": "Round eyelets in every other place, which the rings of the stitching of that name bind. The spacing is an estimate", "rows": { "spacing": [0.012, 0.012], "stagger": 0.5, "seed": 1 }, "gauge": 0.0002, "extent": [0.0052, 0.0052], "open": 1.0, "raggedness": 8e-5, "finished": 1 }
+        "eyelet": { "source": "Round eyelets in every other place, which the rings of the stitching of that name bind. The spacing is an estimate", "rows": { "spacing": [0.012, 0.012], "stagger": 0.5, "seed": 1 }, "gauge": 0.0002, "extent": [0.0052, 0.0052], "open": 1.0, "raggedness": 8e-5, "ground": "unit" }
     }
 }

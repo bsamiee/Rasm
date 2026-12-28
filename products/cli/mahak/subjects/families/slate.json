@@ -13,8 +13,8 @@
                 "splitting": { "walls": { "amplitude": 0.004502, "wavelength": 0.5 }, "riser": 0.03 },
                 "veins": { "healed": { "fractures": { "network": { "spacing": 0.45, "aperture": 0.006 } } } }
             },
-            { "stage": "material_growth", "base": "lichen", "matter": { "fresh": { "color": [0.5, 0.5, 0.46] }, "aged": { "color": [0.27, 0.19, 0.1] } }, "fronts": { "sites": { "spacing": 0.16 } } },
-            { "stage": "material_growth", "base": "lichen", "matter": { "fresh": { "color": [0.5, 0.5, 0.46] }, "aged": { "color": [0.27, 0.19, 0.1] } }, "fronts": { "sites": { "spacing": 0.16 } } }
+            { "stage": "material_growth", "base": "lichen", "cover": { "matter": { "fresh": { "color": [0.5, 0.5, 0.46] }, "aged": { "color": [0.27, 0.19, 0.1] } }, "fronts": { "sites": { "spacing": 0.16 } } } },
+            { "stage": "material_growth", "base": "lichen", "cover": { "matter": { "fresh": { "color": [0.5, 0.5, 0.46] }, "aged": { "color": [0.27, 0.19, 0.1] } }, "fronts": { "sites": { "spacing": 0.16 } } } }
         ]
     },
     {

@@ -60,4 +60,26 @@ TEST_CASE("A lattice interpolates by trilinear weights or by walking the fractio
     });
 }
 
+TEST_CASE("A table carries light on past both of its ends when told to, and stops at them otherwise", "[gpu][color]") {
+    const auto extended = GENERATE(0U, 1U);
+    CAPTURE(extended);
+    constexpr auto beyond = std::to_array<std::array<float, 4>>({{-0.25F, 0.5F, 1, 1}, {3, 1.5F, 0, 1}});
+    constexpr auto stopped = std::to_array<std::array<float, 4>>({{0, 0.5F, 1, 1}, {1, 1, 0, 1}});
+    const auto corner = [](std::uint32_t index) static { return std::array{static_cast<float>(index & 1U), static_cast<float>((index >> 1U) & 1U), static_cast<float>(index >> 2U), 1.0F}; };
+    const auto corners = std::views::indices(8U) | std::views::transform(corner) | std::ranges::to<std::vector>();
+    with_image(beyond.size(), 1, [&](const Image& image) {
+        const auto lattice = image.plane(corners, corners.size());
+        const Cube_parameters unchanged{
+            .interpolation = lut_interpolation_code_tetrahedral,
+            .size = 2U,
+            .domain_minimum = {},
+            .domain_maximum = {.x = 1, .y = 1, .z = 1},
+            .lattice = std::bit_cast<metal_table_texture>(lattice.gpuResourceID),
+            .extended = extended
+        };
+        CHECK_THAT(image.color_program("cube", unchanged, image.plane(beyond, beyond.size()), {lattice}) | std::views::join,
+            Catch::Matchers::RangeEquals((extended != 0U ? beyond : stopped) | std::views::join, test::Tolerance{1e-6}));
+    });
+}
+
 }

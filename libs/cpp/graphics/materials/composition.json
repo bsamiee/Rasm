@@ -17,7 +17,9 @@
                 { "property": "base", "operation": "product" },
                 { "property": "conductor", "operation": "product" }
             ]
-        }
+        },
+        "tone": { "share": 1.0, "gives": [{ "property": "base", "operation": "over", "detail": 0.02 }] },
+        "swell": { "share": 1.0, "gives": [{ "property": "height", "operation": "over", "detail": 0.02 }] }
     },
     "material_layer": { "film": { "share": 1.0, "thickness": 0.0001 }, "fill": { "share": 1.0, "thickness": -0.003, "leveling": 1.0, "blend": 0.0005 } }
 }

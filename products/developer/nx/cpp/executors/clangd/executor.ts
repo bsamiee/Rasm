@@ -1,10 +1,10 @@
 import { relative, resolve } from 'node:path';
+import { CompilerCache } from '@rasm/compilation/compiler-cache';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Console, Effect, Number, Schema, Struct } from 'effect';
 import { Clangd } from '#/clangd';
-import { ContentStore } from '#/content-store';
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -22,7 +22,7 @@ const clangdExecutor = executor(
             );
         });
         const chosen = Array.match(matches, { onEmpty: () => files, onNonEmpty: (groups) => Array.dedupe(groups.flat()) });
-        const told = yield* Effect.forEach(chosen, diagnose, { concurrency: Number.min(parallel, ContentStore.places) });
+        const told = yield* Effect.forEach(chosen, diagnose, { concurrency: Number.min(parallel, CompilerCache.concurrency) });
         const reused = told.filter(Struct.get('reused')).length;
         yield* Console.log(`${chosen.length} files covered: ${chosen.length - reused} read, ${reused} unchanged`);
         yield* Array.match(

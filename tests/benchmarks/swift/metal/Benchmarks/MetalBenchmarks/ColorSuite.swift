@@ -107,7 +107,7 @@ private let steps = [
         answer: grades { color in SIMD3(0.9 * color.x + 0.1 * color.y, 0.05 * color.x + 0.9 * color.y + 0.05 * color.z, 0.15 * color.y + 0.85 * color.z) }),
     graded("gamut", [.gamut(compressing: 1)], answer: grades(gamutCompressed)),
     graded("cdl", [.cdl(slope: SIMD3(1.1, 1, 0.9))], answer: grades(within: 0.015) { color in slopedInLog(color, SIMD3(1.1, 1, 0.9)) }),
-    graded("selective", [.selective(chroma: 1.2, within: .canvas.keyed(near: SIMD3<Float>(blue.linear(.sRGB)), hue: 0.25))], answer: changes(detail: 0.9...1.3, touched: 0.02...1)),
+    graded("selective", [.selective(chroma: 1.2, within: .canvas.keyed(near: blue, hue: 0.25))], answer: changes(detail: 0.9...1.3, touched: 0.02...1)),
     graded("primary", [.primary(lift: SIMD3(repeating: 0.05), gamma: SIMD3(repeating: 1.1))], answer: grades(lifted)),
     graded("curves", [.curves(master: [SIMD3(0, 0, 1), SIMD3(0.5, 0.58, 1.1), SIMD3(1, 1, 1)])], answer: changes(light: 1.02...1.4, touched: 0.9...1)),
     graded("fill", [.fill(PerceptualColor(gamut: .sRGB, linear: SIMD3(0.9, 0.3, 0.05), alpha: 0.5))], answer: grades { color in 0.5 * (color + SIMD3(0.9, 0.3, 0.05)) }),
@@ -122,7 +122,7 @@ private let steps = [
             warmed(SIMD3(Float(index % lutSize), Float((index / lutSize) % lutSize), Float(index / (lutSize * lutSize))) / Float(lutSize - 1))
         }
         let cube = try ColorCube(size: lutSize, samples: samples)
-        return Grade([.cube(cube)])
+        return Grade([.cube(cube, in: .light)])
     }
 ]
 
@@ -132,7 +132,7 @@ private let patterns: KeyValuePairs<String, Dither_parameters> = [
 
 private let dithers = patterns.map { name, pattern in
     let (levels, amount): (Float, Float) = (6, 0.85)
-    return EffectCase(Grade([.quantized(levels: levels, amount: amount, by: pattern, curve: .linear)]), ["step": "quantized", "pattern": name]) { source, output in
+    return EffectCase(Grade([.quantized(levels: levels, amount: amount, by: pattern, curve: .linear, in: .light)]), ["step": "quantized", "pattern": name]) { source, output in
         let codes = levels - 1
         let reach = 0.5 * (1 + amount) / codes + 0.002
         let placed = zip(source.texels.values, output.texels.values).count { own, shown in

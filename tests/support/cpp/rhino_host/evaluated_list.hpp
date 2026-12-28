@@ -21,20 +21,20 @@
 #include "rhino/geometry.hpp"
 #include "rhino/registrations.hpp"
 #include "rhino/viewport/displays.hpp"
+#include "rhino/widgets/drawing/styles.hpp"
 #include "rhino/widgets/drawing/views.hpp"
-#include "rhino/widgets/lists.h"
+#include "rhino/widgets/hosts/hosts.hpp"
 #include "rhino/widgets/lists/evaluations.hpp"
+#include "rhino/widgets/lists/lists.h"
 #include "rhino/widgets/lists/lists.hpp"
 #include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/lists/scenes.hpp"
-#include "rhino/widgets/styles/transitions.hpp"
 
 namespace test {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 inline constexpr rhino_display_callbacks display_callbacks{
-    .on = [](void*, const rhino_display_event*) static noexcept { return rhino_status_done; }, .released = [](void*) static noexcept {}, .context = nullptr, .paint = nullptr
+    .on = [](void*, const rhino_display_event*) static noexcept { return rhino_status_done; }, .released = [](void*) static noexcept {}, .context = nullptr, .paint = nullptr, .picture = nullptr
 };
 
 // --- [TYPES] ---------------------------------------------------------------------------

@@ -459,6 +459,7 @@ template <typename Parameters>
 // --- [DISPLAY]
 
 inline auto eetf_applied(const float3 color, const Eetf_parameters parameters) -> float3 {
+    const bool mirrored = parameters.black <= 0.0F;
     const float fitted = metal::min(parameters.peak, parameters.source);
     const float black = metal::powr(st2084_c1, st2084_m2);
     const float3 levels = pq_encoded(float3(parameters.source, fitted, parameters.black * fitted) / st2084_peak) - black;
@@ -468,13 +469,14 @@ inline auto eetf_applied(const float3 color, const Eetf_parameters parameters) -
     const float start = (1.0F + parameters.knee_offset) * peak - parameters.knee_offset;
     const float power = floor > 0.25F ? 1.0F / floor : 4.0F;
     const float gain = 1.0F / (1.0F + safe_div(floor, peak) * metal::powr(1.0F - peak, power));
-    const float3 code = metal::saturate(safe_div(pq_encoded(color, parameters.signal) - black, float3(ceiling)));
+    const float3 code = metal::saturate(safe_div(pq_encoded(mirrored ? metal::abs(color) : color, parameters.signal) - black, float3(ceiling)));
     const float3 t = start < 1.0F ? metal::saturate((code - start) / (1.0F - start)) : float3(0.0F);
     const float3 rolled = metal::mix(float3(start), float3(peak), metal::smoothstep(0.0F, 1.0F, t)) + (1.0F - start) * t * (1.0F - t) * (1.0F - t);
     const float3 knee = metal::select(code, rolled, code > start);
     const float3 toe = metal::fast::powr(metal::max(1.0F - knee, 0.0F), power);
     const float3 adjusted = metal::clamp(gain * (knee + floor * toe - floor) + floor, floor, peak);
-    return pq_decoded(metal::fma(adjusted, float3(ceiling), float3(black)), parameters.signal);
+    const float3 shown = pq_decoded(metal::fma(adjusted, float3(ceiling), float3(black)), parameters.signal);
+    return mirrored ? metal::copysign(shown, color) : shown;
 }
 
 inline auto negative_desaturation_applied(const float3 color) -> float3 {

@@ -24,6 +24,7 @@ extern "C" {
 #include "graphics/imaging/filters/blur.h"
 #include "graphics/imaging/filters/convolution.h"
 #include "graphics/imaging/filters/edges.h"
+#include "graphics/imaging/filters/local_tone.h"
 #include "graphics/shading/textures.h"
 }
 
@@ -191,6 +192,35 @@ auto contoured(const benchmark::State&) -> Work {
     };
 }
 
+auto toned(const benchmark::State&) -> Work {
+    static constexpr std::array detail{Detail_gain{.width = 0.01F, .gain = 0.4F}};
+    return {
+        .planner = graphics::scheduling::planner_of(imaging_local_tone_plan),
+        .record = std::make_shared<const Tone_by_area>(Tone_by_area{
+            .tone =
+                {.light = {.rgb = rec709_luminance},
+                    .pivot = std::log2(0.18F),
+                    .contrast = {1.0F, 1.0F},
+                    .lift = {1.5F, -2.0F},
+                    .reach = 2.0F,
+                    .detail = {1.0F, 1.0F},
+                    .edge = 1.0F,
+                    .noise = 0.02F,
+                    .darkest = -9.0F,
+                    .brightest = 6.0F},
+            .gains = detail.data(),
+            .gain_count = detail.size(),
+            .area = 0.12F
+        }),
+        .picture = local_tone_role_picture,
+        .given = {{.role = local_tone_role_scene, .texel = painted}},
+        .holds = [](std::span<const Texel> texels) static {
+            const auto even = [first = float{texels.front().lanes[1]}](const Texel& texel) { return first > 0.0F && std::abs(float{texel.lanes[1]} - first) <= 0.02F * first; };
+            return std::ranges::all_of(texels, even);
+        }
+    };
+}
+
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -216,6 +246,7 @@ auto register_filters(const std::expected<std::shared_ptr<Bench_context>, std::s
             imaging_correlation_joining_norm,
             [](std::span<const Texel> texels) static { return std::ranges::all_of(texels, [](const Texel& texel) static { return std::abs(float{texel.lanes[0]}) <= 0.02F; }); }));
     add("imaging/contours/parted", contoured);
+    add("imaging/local_tone", toned);
 }
 
 }

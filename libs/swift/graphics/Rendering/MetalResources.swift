@@ -112,6 +112,17 @@ extension MTLDevice {
         return try allocated(texture, .texture(width: descriptor.width, height: descriptor.height), label: label)
     }
 
+    package func heap(bytes: Int, label: String? = nil) throws(RenderingError) -> any MTLHeap {
+        let descriptor = MTLHeapDescriptor()
+        (descriptor.type, descriptor.storageMode, descriptor.size) = (.placement, .private, bytes)
+        switch makeHeap(descriptor: descriptor) {
+        case let heap?:
+            heap.label = label
+            return heap
+        case nil: throw .unavailable(.heap(bytes: bytes))
+        }
+    }
+
     private func allocated<Resource: MTLResource>(_ resource: Resource?, _ failure: RenderingError.Resource, label: String?) throws(RenderingError) -> Resource {
         resource?.label = label
         return switch resource {

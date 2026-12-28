@@ -2,8 +2,8 @@
     "Video_raster": {
         "525": {
             "title": "525 lines",
-            "source": "ITU-R BT.470-6, M/NTSC, line blanking of 10.9 µs. The picture starts 9.4 µs after the sync edge, as in SMPTE 170M as commonly stated",
-            "line": 6.35556e-5,
+            "source": "ITU-R BT.470-6, M/NTSC, 30000/1001 frames a second, line blanking of 10.9 µs. The picture starts 9.4 µs after the sync edge, as in SMPTE 170M as commonly stated",
+            "line": 6.3555556e-5,
             "picture": 5.26556e-5,
             "lead": 9.4e-6,
             "sync": 4.7e-6,
@@ -12,7 +12,7 @@
             "field_sync": 3,
             "scan": "top_first"
         },
-        "262": { "title": "262 lines, progressive", "source": "One field of the 525 lines sent again and again without interlace, as consoles do", "line": 6.35556e-5, "picture": 5.26556e-5, "lead": 9.4e-6, "sync": 4.7e-6, "lines": 262, "active": 240, "field_sync": 3, "scan": "progressive" },
+        "262": { "title": "262 lines, progressive", "source": "One field of the 525 lines sent again and again without interlace, as consoles do", "line": 6.3555556e-5, "picture": 5.26556e-5, "lead": 9.4e-6, "sync": 4.7e-6, "lines": 262, "active": 240, "field_sync": 3, "scan": "progressive" },
         "625": { "title": "625 lines", "source": "ITU-R BT.470-6, line blanking of 12.05 µs inside its 12 ± 0.3 µs", "line": 6.4e-5, "picture": 5.195e-5, "lead": 1.04e-5, "sync": 4.7e-6, "lines": 625, "active": 576, "field_sync": 3, "scan": "top_first" }
     },
     "Video_carrier": { "ntsc": { "title": "NTSC", "source": "ITU-R BT.470-6, 227.5 cycles a line", "system": "ntsc", "cycles": 455, "run": 2 } },

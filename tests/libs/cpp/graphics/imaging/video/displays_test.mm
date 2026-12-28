@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "graphics/imaging/video/playback.h"
+#include "graphics/imaging/video/presets.h"
 #include "metal/operation.hpp"
 #include "testing/tolerance.hpp"
 
@@ -36,7 +37,7 @@ auto mean_light(const Operation_stage& stage, const imaging_display& tube, const
 }
 
 auto close_tube() -> imaging_display {
-    auto tube = display_tube_pvm_20m4u;
+    auto tube = imaging_display_pvm_20m4u;
     tube.screen.face.curvature = {0.0F, 0.0F};
     tube.screen.face.glass.reflectance = 0.0F;
     tube.beam.lines = 96U;
@@ -48,7 +49,7 @@ auto close_tube() -> imaging_display {
 }
 
 auto close_view(float headroom) -> Display_view {
-    auto view = display_view_front;
+    auto view = imaging_display_view(imaging_display_pvm_20m4u);
     view.photosite = 1.0F;
     view.zoom = 1.6F;
     view.headroom = headroom;

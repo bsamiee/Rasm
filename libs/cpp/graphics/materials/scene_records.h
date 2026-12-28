@@ -81,7 +81,7 @@ typedef struct material_part {
     DEVICE_POINTER(uint32_t) objects MEANING("Part each triangle belongs to, which counts on from the object of the shape, null for one");
     packed_float2 extent MEANING("Meters the maps cover");
     uint32_t material MEANING("Number of the material in the identity plane");
-    uint32_t reserved;
+    uint32_t sheet MEANING("1 where the form has no inside, as a plane without depth. Light crosses the thickness its material states there, and goes on in the open");
     metal_fiber fiber MEANING("How light crosses each strand, unused by triangles");
 } material_part;
 

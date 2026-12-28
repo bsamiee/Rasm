@@ -3,19 +3,6 @@
         "oak": {
             "leaf": "oak",
             "heap": { "share": 1.2, "least": 0.4, "depth": 0.03, "draping": 0.1, "blades": 1, "disorder": 3.1416, "seed": 1 },
-            "dying": [
-                [0, 0.5],
-                [0.3, 0.95],
-                [1, 1]
-            ],
-            "rotting": [
-                [0, 0],
-                [0.52, 0.0],
-                [1, 0.187],
-                [2, 0.471],
-                [4, 0.776],
-                [8, 0.96]
-            ],
             "curl": 1.5,
             "lift": 0.3,
             "turned": 0.5,
@@ -27,25 +14,6 @@
         "maple": {
             "leaf": "maple",
             "heap": { "share": 2.2, "least": 0.77, "depth": 0.02, "draping": 0.12, "blades": 1, "disorder": 3.1416, "seed": 3 },
-            "fading": [
-                [0, 0.75],
-                [0.04, 0.95],
-                [0.1, 1]
-            ],
-            "dying": [
-                [0, 0.02],
-                [0.08, 0.2],
-                [0.25, 0.85],
-                [0.6, 1]
-            ],
-            "rotting": [
-                [0, 0],
-                [0.245, 0],
-                [0.5, 0.207],
-                [1, 0.497],
-                [2, 0.797],
-                [3, 0.918]
-            ],
             "curl": 1.1,
             "lift": 0.35,
             "turned": 0.45,
@@ -54,21 +22,8 @@
             "source": "studies/evidence/masonry/ground.md [07]: Norway maple, blade 100 to 150 mm. Red maple rots at 0.91 a year"
         },
         "birch": { "base": "maple", "leaf": { "base": "birch", "form": { "length": 0.07, "width": 0.05 } }, "heap": { "share": 1.4, "least": 0.43, "seed": 4 }, "curl": 0.7, "lift": 0.25, "source": "studies/evidence/masonry/ground.md [07]: silver birch, blade 30 to 70 by 25 to 50 mm" },
-        "magnolia_skeleton": { "base": "oak", "leaf": "magnolia_skeleton", "heap": { "share": 0.25, "least": 0.7, "seed": 5 }, "rotting": [], "dying": [], "curl": 0.5, "source": "Assumed: a few leaves whose veins alone are left, as gathered under a magnolia" },
-        "ryegrass": {
-            "leaf": "grass_blade",
-            "heap": { "share": 7.0, "least": 0.45, "depth": 0.012, "draping": 0.3, "blades": 16, "disorder": 3.1416, "seed": 6 },
-            "fading": [
-                [0, 0.03],
-                [0.2, 0.15]
-            ],
-            "curl": 0.0,
-            "lift": 0.85,
-            "turned": 0.35,
-            "porosity": 0.2,
-            "variety": 0.8,
-            "source": "studies/evidence/masonry/ground.md [07]: perennial ryegrass"
-        },
+        "magnolia_skeleton": { "base": "oak", "leaf": "magnolia_skeleton", "heap": { "share": 0.25, "least": 0.7, "seed": 5 }, "curl": 0.5, "source": "Assumed: a few leaves whose veins alone are left, as gathered under a magnolia" },
+        "ryegrass": { "leaf": "grass_blade", "heap": { "share": 7.0, "least": 0.45, "depth": 0.012, "draping": 0.3, "blades": 16, "disorder": 3.1416, "seed": 6 }, "curl": 0.0, "lift": 0.85, "turned": 0.35, "porosity": 0.2, "variety": 0.8, "source": "studies/evidence/masonry/ground.md [07]: perennial ryegrass" },
         "meadow_grass": {
             "base": "ryegrass",
             "leaf": { "form": { "length": 0.15, "bow": 0.03 } },

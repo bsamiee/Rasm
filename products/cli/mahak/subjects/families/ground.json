@@ -15,7 +15,7 @@
         "width": 3.0009725093841553,
         "formed": [
             { "stage": "material_bed", "base": "loose_earth" },
-            { "stage": "material_growth", "base": "moss", "matter": { "fresh": { "color": [0.2, 0.14, 0.02] }, "aged": { "color": [0.11, 0.075, 0.014] } } },
+            { "stage": "material_growth", "base": "moss", "cover": { "matter": { "fresh": { "color": [0.2, 0.14, 0.02] }, "aged": { "color": [0.11, 0.075, 0.014] } } } },
             { "stage": "material_litter", "base": "dry_leaves", "leaves": { "oak": { "heap": { "share": 0.1 } }, "beech": { "heap": { "share": 0.08 } } } },
             { "stage": "material_litter", "base": "twigs", "debris": { "twig": { "heap": { "share": 0.18 } } } }
         ]
@@ -45,7 +45,7 @@
         "width": 2.0,
         "formed": [
             { "stage": "material_bed", "base": "loose_earth" },
-            { "stage": "material_growth", "base": "moss", "matter": { "fresh": { "color": [0.1, 0.105, 0.014] }, "aged": { "color": [0.05, 0.052, 0.012] } } },
+            { "stage": "material_growth", "base": "moss", "cover": { "matter": { "fresh": { "color": [0.1, 0.105, 0.014] }, "aged": { "color": [0.05, 0.052, 0.012] } } } },
             { "stage": "material_litter", "base": "needles" },
             { "stage": "material_litter", "base": "dry_leaves" }
         ]

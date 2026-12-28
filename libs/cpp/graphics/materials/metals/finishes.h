@@ -6,6 +6,15 @@
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/primitives.h"
 
+#ifdef __METAL_VERSION__
+#include "graphics/materials/structure/roughness.h"
+#include "graphics/materials/structure/strands.h"
+#include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/shapes.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_metal_finish {
@@ -29,19 +38,24 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_metal_finish {
 } material_metal_finish;
 
 typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_parting_line {
-    material_waviness waver MEANING("Stray of the line, its waves measured along it");
+    material_waviness waver MEANING("Stray of the line, its waves measured along it. Their length is also the distance over which a torn flash rises and falls");
     float width PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of the flash at its foot, 0 for none") USUAL(0.001F, 0.006F);
     float height PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Height of the flash where the halves of a mold met") USUAL(0.0002F, 0.002F);
     float pitch PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance from one line to the next, 0 for a single one");
-    float offset PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Distance of the line from the middle of the piece") USUAL(-0.5F, 0.5F);
+    packed_float2 center PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Middle of the line, to the right and down") USUAL(-0.5F, 0.5F);
+    float length PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length of a line that ends, as around an insert, 0 for lines that run on");
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the line runs in");
+    float torn PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of the height along the line, 0 where it was trimmed") USUAL(0.0F, 0.8F);
+    float mismatch PARAMETER(parameter_unit_meter, -0.05F, 0.05F, "Step between the two halves of the mold, down again at the next line") USUAL(0.0F, 0.0001F);
     uint32_t seed SEED("Draw of the stray");
 #ifdef __METAL_VERSION__
-    auto rise() const -> float { return width > 0.0F ? height : 0.0F; }
+    auto rise() const -> float { return width > 0.0F ? metal::max(height, metal::abs(mismatch)) : 0.0F; }
 
     auto flash(const struct Surface_location at, const Pattern_period period) const -> Dual<2>;
 
-    auto spacings() const -> metal::array<Pattern_steps, 1> { return {{Pattern_steps{float2(rise() > 0.0F ? pitch : 0.0F, 0.0F), float2(0.0F), direction + M_PI_2_F}}}; }
+    auto spacings() const -> metal::array<Pattern_steps, 1> {
+        return {{Pattern_steps{float2(rise() > 0.0F ? (mismatch != 0.0F ? 2.0F : 1.0F) * pitch : 0.0F, 0.0F), float2(0.0F), direction + M_PI_2_F}}};
+    }
 #endif
     STAGE
 } material_parting_line;
@@ -154,9 +168,14 @@ inline auto material_metal_finish::lost(const Surface_state held) const -> Dual<
 
 inline auto material_parting_line::flash(const Surface_location at, const Pattern_period period) const -> Dual<2> {
     const auto flashed = [&] {
-        const Dual<2> beside = plane_axis(at, metal::transpose(repeating(spacings()[0], period).stated)[0]);
-        const Dual<2> across = beside - offset + undulating(at, direction + M_PI_2_F, waver, seed, period);
-        return Crease_profile{.width = 0.5F * width, .repeat = pitch}(across)*height;
+        const auto axes = metal::transpose(repeating(spacings()[0], period).stated);
+        const Surface_location from = with<&Surface_location::point>(at, float3(from_nearest(in_plane(at) - float2(center), period.length).value(), at.point.z));
+        const Dual<2> across = plane_axis(from, axes[0]) + undulating(at, direction + M_PI_2_F, waver, seed, period);
+        const float number = metal::rint(safe_div(across.value, pitch));
+        const float odd = float(int(number) & 1);
+        const Dual<2> step = (shape_coverage(number * pitch - across, width) * (1.0F - 2.0F * odd) + odd) * mismatch;
+        const Dual<2> whole = length > 0.0F ? shape_coverage(abs(plane_axis(from, axes[1])) - 0.5F * length, width) : Dual<2>(1.0F);
+        return (Crease_profile{.width = 0.5F * width, .repeat = pitch}(across)*uneven(at, waver.wavelength, torn, branch(seed, 1U)) * height + step) * whole;
     };
     return rise() > 0.0F ? flashed() : Dual<2>();
 }

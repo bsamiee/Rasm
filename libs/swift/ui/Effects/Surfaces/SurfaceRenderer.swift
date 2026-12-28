@@ -165,21 +165,16 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
         let (tick, active) = (draft.tick, draft.snapshot)
         let label = active.configuration.label
         let validate = { () throws(RenderingError) in try self.validate(draft) }
+        let points = CGAffineTransform(scaleX: draft.context.pixelLength, y: draft.context.pixelLength)
+        let frame = EffectFrame(size: active.drawnExtent.applying(points), context: draft.context, budget: active.budget)
+        let drawing = SurfaceDrawing(drawable: tick.drawable, state: active.content.state, frame: frame, session: session)
         do throws(RenderingError) {
-            switch (active.content.program.unisolated, active.prepared) {
+            switch (active.content.program.work, active.prepared) {
             case (.encoder(let encode), _):
-                let submission = try tick.submit(on: ring, label: label, validate: validate) { graph throws(RenderingError) in
-                    try encode(&graph, tick.drawable, tick.extent, tick.presentation, active.content.state, draft.context, active.budget)
-                }
-                finish(draft, submission)
-            case (.session(let encode), _):
-                let submission = try tick.submit(on: ring, label: label, validate: validate) { graph throws(RenderingError) in
-                    try encode(&graph, tick.drawable, tick.extent, tick.presentation, active.content.state, draft.context, active.budget, session)
-                }
-                finish(draft, submission)
+                finish(draft, try tick.submit(on: ring, label: label, validate: validate) { graph throws(RenderingError) in try encode(&graph, drawing) })
             case (.passes(let bundle, let make), let renderer?):
                 let target = try tick.frame(at: draft.context.time, drawing: active.drawnExtent, by: renderer, on: ring, upscaling: active.configuration.pixels.upscaling)
-                let passes = try make(target.frame, active.content.state, draft.context, active.budget)
+                let passes = try make(target.frame, drawing)
                 switch (passes.isEmpty, active.configuration.emptyFrame) {
                 case (true, .skip):
                     let isLatest = held.withLock { current in
