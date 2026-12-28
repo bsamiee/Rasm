@@ -71,7 +71,7 @@ public static class UndoRecords {
                         from released in DocumentEvents.UndoRedone.PerTurn(unit, static (_, _) => unit).Within(_ => journal.Release)
                         select journal)
                     .Map(static life => life.Value);
-                return owner.Match(Some: session => session.Attached(followed), None: () => followed.Scoped(Some(EnvIO.New(token: CancellationToken.None))));
+                return owner.Match(Some: session => followed.Scoped(Some(session.Scope)), None: () => followed.Scoped(Some(EnvIO.New(token: CancellationToken.None))));
             }
         }
 

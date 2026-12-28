@@ -28,7 +28,7 @@ internal sealed record StartedWork<T>(Task<Fin<T>> Task, Func<CancellationToken,
 public sealed class HostSession {
     internal SessionRegistration Registration { get; }
 
-    internal EnvIO Scope { get; }
+    public EnvIO Scope { get; }
 
     internal JoinableTaskCollection Pending { get; }
 
@@ -82,8 +82,6 @@ public sealed class HostSession {
 
     public Fin<T> Shutdown<T>(IO<T> work, [CallerArgumentExpression(nameof(work))] string operation = "")
         => (Run(work, operation), Shutdown()).Apply(static (result, _) => result).As();
-
-    public IO<T> Attached<T>(IO<T> body) => body.Scoped(Some(Scope));
 
     public Fin<T> Run<T>(IO<T> work, [CallerArgumentExpression(nameof(work))] string operation = "", Option<TraceLink> link = default)
         => Session.Run(work, operation, link, this);
