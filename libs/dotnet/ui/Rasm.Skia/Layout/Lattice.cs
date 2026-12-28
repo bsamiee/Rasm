@@ -291,7 +291,8 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
         bool measured = list.VariableExtent || list.Estimate.IsSome;
         Lattice lattice = Of(framed, list, measured && available.Along == list.Axis ? Measures(framed) : []);
         LayoutNode placed = lattice.Layout.Shown(lattice.Arranged(available));
-        return measured && available.Along != list.Axis && list.Axis == PhysicalAxis.Horizontal ? Reflow(placed) : placed;
+        return !measured || available.Along == list.Axis ? placed
+            : list.Axis == PhysicalAxis.Horizontal ? Reflow(placed) : Of(placed, list, Measures(placed)).Layout;
 
         Seq<(Key Key, float Extent)> Measures(LayoutNode layout)
             => layout.Members.Choose(member =>
