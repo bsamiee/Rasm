@@ -82,7 +82,7 @@ auto planned(const imaging_echo& echo, const scheduling_request& request) -> std
             std::ranges::for_each(pair, [&](scheduling::Kept turn) {
                 plan.update({.function = "imaging_echo_returned", .grid = {kept.extent[0], kept.extent[1], 1U}, .cut = scheduling_axis_flags_all},
                     turn.next,
-                    {.resources = {shown}},
+                    {.resources = {shown}, .records = {Record{echo}}},
                     scheduling_access_written);
             });
             return std::move(plan);

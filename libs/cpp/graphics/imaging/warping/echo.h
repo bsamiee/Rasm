@@ -40,7 +40,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_echo_key : uint
 } imaging_echo_key;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_echo_format : uint32_t {
-    imaging_echo_format_byte MEANING("Eight bits per channel, clipped to black and white"),
+    imaging_echo_format_byte MEANING("Eight bits per channel along the sRGB curve, clipped to black and white"),
     imaging_echo_format_half_float MEANING("Sixteen bits per channel, with light past white"),
     imaging_echo_format_float32 MEANING("Thirty-two bits per channel")
 } imaging_echo_format;

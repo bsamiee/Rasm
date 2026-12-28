@@ -43,6 +43,8 @@ auto keyed(const imaging_echo echo, const float4 pixel) -> float {
     return echo.key == imaging_echo_key_all ? 1.0F : key.answered(value(), key.softness);
 }
 
+auto coded(const imaging_echo echo) -> bool { return echo.delay > 0U && echo.format == imaging_echo_format_byte; }
+
 auto laid(const imaging_echo echo, const float4 under, const float4 copy, const float share) -> float4 {
     const auto joined = [&](const shading_blend_mode mode, const shading_blend_operator operation) {
         const shading_blend_settings settings{mode, shading_blend_space_scene_linear, 1.0F, 0.18F, 0.0F, echo.light};
@@ -81,19 +83,22 @@ auto laid(const imaging_echo echo, const float4 under, const float4 copy, const 
         const float2 place = warp_moved(step, Warp_site{held.place, extent}).at;
         const auto earlier = layers[index].picture;
         const float2 texel = place * (float2(texture_extent(earlier)) / extent);
-        const float4 copy = bilinear(earlier, texel, shading_texture_wrap_transparent_black, shading_texture_wrap_transparent_black);
+        const auto light = [&](const float4 kept) { return coded(echo) ? float4(srgb_decoded(kept.rgb), kept.a) : kept; };
+        const float4 copy = bilinear(earlier, texel, shading_texture_wrap_transparent_black, shading_texture_wrap_transparent_black, float2(0.0F), light);
         const float share = held.share * echo.decay;
         return Exposure{laid(echo, held.light, copy, share * keyed(echo, copy)), place, share};
     });
     output.write(nearest ? source_over(now, result.light) : result.light, at);
 }
 
-[[kernel]] void imaging_echo_returned(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> shown [[texture(1)]]) {
+[[kernel]] void imaging_echo_returned(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> shown [[texture(1)]], constant imaging_echo& echo [[buffer(0)]]) {
     const uint2 at = grid_position();
     const uint2 size = texture_extent(shown);
     const auto kept = [&] {
         const float2 span = float2(size) / float2(texture_extent(output));
         return metal::all(size == texture_extent(output)) ? shown.read(at) : area_average(shown, graphics::shading::sample_position(at) * span, span);
     };
-    metal::is_null_texture(output) ? void() : output.write(kept(), at);
+    const float4 light = kept();
+    metal::is_null_texture(output) ? void() : output.write(coded(echo) ? float4(srgb_encoded(light.rgb), light.a) : light, at);
 }
