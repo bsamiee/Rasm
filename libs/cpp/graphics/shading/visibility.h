@@ -158,7 +158,7 @@ static inline auto covered(const float4 position) -> bool { return position.w > 
 
 template <typename Place, typename View, typename Radiance>
 static inline auto sky_view(
-    const Place& place, const uint2 extent, const uint2 position, const float3 normal, const float3 facing, const shading_visibility_occlusion parameters, const View& view, const Radiance& radiance)
+    const Place& place, const uint2 extent, const uint2 position, const float3 normal, const float3 facing, const shading_visibility_occlusion parameters, const View& view, const Radiance radiance)
     -> Sky_view {
     struct Searched {
         uint hidden;
