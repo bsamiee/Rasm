@@ -202,7 +202,7 @@ internal static class ViewRows {
         Bound<Seq<QueuedRender>> values = rows.Member.In(form.State);
         return new CollectionView<QueuedRender>(values, face, static entry => PanelInterface.KeyOf(entry.Id)) {
             Arrangement = layout,
-            Find = form.Filter, Pictures = form.Pictures, Hover = form.State.Hovered,
+            Find = form.Filter, Hover = form.State.Hovered,
             Ordered = rows.Ordered, Removable = rows.Removable,
             Activated = open || Some(select),
             Renamed = from workspace in form.State.Targets.Head

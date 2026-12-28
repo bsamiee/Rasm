@@ -1,18 +1,8 @@
+using System.Globalization;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
-using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Controls.Commands;
-using Rasm.Skia.Controls.Fields;
-using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Controls.Images;
-using Rasm.Skia.Controls.Navigation;
-using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Media;
-using Rasm.Skia.Mounting;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using SuperLinq;
 
@@ -20,169 +10,88 @@ namespace Rasm.Skia.Controls.Collections;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed partial record CollectionView<T> where T : notnull {
-    private View Listed(CollectionRows<T> projection, Context context, Arrangement.List list) {
-        bool hierarchical = Hierarchical;
-        Part.Choose choose = Chooser(projection) with {
-            Reveal = list.ScrollChosenIntoView,
-            Toggles = list.ExpandSelection || ToggleOnPress,
-            Highlighted = toHashSet(Hover.ToSeq()),
-        };
-        float extent = (list.RowHeight.Definite(context.Theme) || list.Thumbnail.Bind(thumb => thumb.Height.Definite(context.Theme))).IfNone(context.Theme.Control);
-        Option<View> addition = Addition(context.Format.Culture);
-        View content = choose.Drawn(list.RowHeight.Stretches ? Shared : Window) with {
-            Behavior = Transfers(choose, ownsChoice: true),
-            Spoken = CollectionSpeech(choose, hierarchical ? AccessRole.Tree : AccessRole.List, PhysicalAxis.Vertical),
-        };
-        View scroll = new Scroll(PhysicalAxis.Vertical, content) {
-            KeepsEnd = Follows,
-            BoxSizing = new BoxSizing(Sizing.Fill, list.Height),
-            Style = new(StyleRole.Flex) { States = list.Compact ? [StyleState.Compact] : [] },
-        };
-        return list.Height is Sizing.Fixed ? scroll : Resized(scroll, projection.Rows.Count * extent);
+internal sealed class CollectionItem<T> where T : notnull {
+    private readonly CollectionContents<T> _contents;
 
-        View Row(OutlineRow<CollectionItem<T>> row, bool separated = false) => Element(projection, context, row, Held(row), list, hierarchical, separated);
+    internal T Item { get; }
+    internal Option<SearchMatch> Match { get; }
+    internal Item<T> Face => field ??= _contents.Face(Item).In(_contents.Culture);
+    internal IndexEntry Index => field ??= _contents.Indexed.Map(read => read(Item)).IfNone(() => Face.Index);
 
-        View Shared(Func<View, Key, View> member)
-            => new Flex(PhysicalAxis.Vertical, projection.Sectioned(section => new Flex(PhysicalAxis.Vertical,
-                section.Map(row => Seq(member(Row(row), row.Key))).Intersperse(list.Separators ? Seq(Divider(PhysicalAxis.Vertical)) : []).Flatten()) {
-                Gap = Gap.Row,
-                BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Grow(Factor.Clamped(section.Count))),
-            }) + addition.ToSeq()) {
-                Gap = Gap.Row,
-                BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill),
-            };
+    internal CollectionItem(T item, CollectionContents<T> contents) => (Item, _contents, Match) = (item, contents, contents.Matched.Bind(read => read(item)));
 
-        View Window(Func<View, Key, View> member)
-            => projection.Window(addition, (row, index, count) => member(Row(row, list.Separators && index + 1 < count), row.Key),
-                (row, _, _) => Unfolded(projection, list, row.Key) ? extent + row.Item.Face.Body.Count * context.Theme.Control * 2f : extent, extent) with {
-                Anchor = list.ScrollChosenIntoView ? Selection.Of(Chosen).Lead : None,
-            };
+    internal bool Answers => _contents.Asked.Terms.IsEmpty || Match.IsSome || _contents.Asked.Matches(Index.Texts, _contents.Culture);
+}
+
+internal sealed record CollectionContents<T>(Func<T, Item<T>> Face, Func<T, Key> Identity, Func<T, bool> Holds, Search Asked, CultureInfo Culture) where T : notnull {
+    internal Option<Func<T, IndexEntry>> Indexed { get; init; }
+    internal Option<Func<T, Option<SearchMatch>>> Matched { get; init; }
+    internal Option<Func<T, Seq<T>>> Children { get; init; }
+    internal bool ScopeDescendants { get; init; }
+    internal bool Sectioned { get; init; }
+    internal HashSet<Key> Unfolded { get; init; }
+    internal Option<Key> Owner { get; init; }
+    internal Seq<T> Items { get; init; }
+
+    private Seq<CollectionItem<T>> Held => Items.Filter(Holds).Map(Paired);
+
+    private CollectionItem<T> Paired(T item) => new(item, this);
+
+    internal CollectionRows<T> Rowed()
+        => Children.Match(
+            Some: children => new CollectionRows<T>(OutlineRow<CollectionItem<T>>.Flatten(Held, held => children(held.Item).Map(Paired), held => Identity(held.Item),
+                (_, key) => !Asked.Terms.IsEmpty || Unfolded.Contains(Owner.Map(key.Under).IfNone(key)),
+                Asked.Terms.IsEmpty ? None : Some<Func<CollectionItem<T>, bool>>(static held => held.Answers),
+                ScopeDescendants ? Some<Func<CollectionItem<T>, Seq<Key>, Key>>(static (_, path) => Keyed.Address(path, scopeDescendants: true)) : None)),
+            None: () => {
+                Seq<CollectionItem<T>> found = Held.Filter(static held => held.Answers).Strict();
+                bool ranked = found.Exists(static held => held.Match.IsSome);
+                return new CollectionRows<T>(OutlineRow<CollectionItem<T>>.Listed(ranked ? found.Ranked(static held => held.Match) : found, held => Identity(held.Item)),
+                    sectioned: Sectioned && !ranked) { Ranked = ranked };
+            });
+}
+
+internal sealed class CollectionRows<T> where T : notnull {
+    internal Seq<OutlineRow<CollectionItem<T>>> Rows { get; }
+    internal Seq<Key> Keys => field = field.IsEmpty ? Rows.Map(static row => row.Key).Strict() : field;
+    internal bool Ranked { get; init; }
+    internal Seq<(Option<string> Name, Seq<OutlineRow<CollectionItem<T>>> Rows)> Sections { get; }
+    internal HashMap<Key, (OutlineRow<CollectionItem<T>> Row, int Index)> ByKey
+        => field = field.IsEmpty ? Keyed.Index(Rows.Map(static (row, index) => (row.Key, (row, index)))) : field;
+
+    internal CollectionRows(Seq<OutlineRow<CollectionItem<T>>> rows, bool sectioned = false) {
+        Rows = toSeq(rows.DistinctBy(static row => row.Key)).Strict();
+        Sections = Rows.IsEmpty ? [] : !sectioned ? [(None, Rows)]
+            : toSeq(Rows.GroupAdjacent(static row => row.Item.Index.Section, static (name, section) => (name, toSeq(section).Strict()))).Strict();
     }
 
-    private View Resized(View list, float full)
-        => (from layout in Layout
-            let key = Unfolding(new Key.Named(nameof(SessionLayout.Sized)))
-            from range in AxisRange.Validated(full, 0f).ToOption()
-            let plane = new PlotPlane.Track(PhysicalAxis.Vertical, new Axis.Linear(range))
-            let length = layout.Value.Bind(held => held.Sized.Find(key))
-            select (View)new Flex(PhysicalAxis.Vertical,
-                length.Bind(static held => StyleLength.Validated(held).ToOption())
-                    .Map(held => list with { BoxSizing = list.BoxSizing with { Height = new Sizing.Fixed(held) } }).IfNone(list),
-                new ResizeHandle(layout.Sized(key), key, length.IfNone(full), plane) {
-                    Name = Readout.Words.Write(Items.Format.Culture, "Item.Resize", ("item", Items.Name)),
-                    Rest = full,
-                    Face = new Layers { Style = StyleRole.Grip }.Stretched(PhysicalAxis.Horizontal),
-                    BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new StyleLength { Icons = 1f })),
-                }) {
-                BoxSizing = list.BoxSizing,
-            }).IfNone(list);
+    internal Option<T> Find(Key key) => ByKey.Find(key).Map(static entry => entry.Row.Item.Item);
 
-    private bool Unfolded(CollectionRows<T> projection, Arrangement.List list, Key key) => list.ExpandSelection ? projection.Selected.Contains(key) : Opened(key);
+    internal static View Heading(string name, Key first)
+        => new View.Text(name) {
+            Key = new Key.Named(nameof(StyleRole.Section)).Under(first),
+            Role = TypeRole.Label,
+            Style = StyleRole.Header,
+            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Sticks = PhysicalAxis.Vertical },
+            Spoken = Accessible.Derived with { Role = AccessRole.Heading },
+        };
 
-    private Flex Element(CollectionRows<T> projection, Context context, OutlineRow<CollectionItem<T>> row, Snapshot<T> held, Arrangement.List list, bool hierarchical, bool separated) {
-        Item<T> face = row.Item.Face;
-        bool open = Unfolded(projection, list, row.Key);
-        Option<BoxSizing> thumbnail = list.Thumbnail.Filter(_ => face.Picture.IsSome);
-        Option<IO<Unit>> Toggle(Key key)
-            => hierarchical && !Find.Terms.IsEmpty && row.Disclosure == DisclosureState.Open ? None
-                : list.ExpandSelection
-                ? Chosen.Filter(static chosen => chosen.Settable).Map(chosen => chosen.Edited(new Edit<Selection>(EditPhase.Commit,
-                    selection => selection.Pressed(projection.Keys, key, KeyModifiers.Primary, clicked: true))))
-                : Open.Map(open => Keyed.Toggled(open, key))
-                    .IfNone(() => Layout.Map(layout => layout.Unfolded(Unfolding(key)).Write(EditPhase.Commit, !Opened(key))));
-        bool bodyDisclosure = !face.Body.IsEmpty && (!hierarchical || row.Disclosure == DisclosureState.Leaf);
-        DisclosureState disclosure = bodyDisclosure ? DisclosureState.Of(open) : row.Disclosure;
-        Seq<View> leading = hierarchical || bodyDisclosure ? (row with { Disclosure = disclosure }).Indented(Toggle, face.Name) : [];
-        View line = new Flex(PhysicalAxis.Horizontal, leading.Add(Faced(context, row.Key, face, held, thumbnail))
-            + (hierarchical ? row.Item.Section.Map<View>(static section => new Text(section) { Role = TypeRole.Note }).ToSeq() : [])
-            + row.Count(context.Format.Culture).ToSeq()
-            + (face.Presentation.IsSome || thumbnail.IsSome ? [] : Trailing(row.Key, face, held))
-            + Removal(row, context.Format.Culture).ToSeq()) {
-            Align = UnitPoint.Leading,
+    internal View.List Windowed(Option<View> addition, Func<OutlineRow<CollectionItem<T>>, bool, View> draw,
+        Func<OutlineRow<CollectionItem<T>>, bool, float> estimate, float fallback) {
+        HashSet<Key> ends = toHashSet(Sections.Choose(static section => section.Rows.Last).Map(static row => row.Key));
+        return Lined(Sections.Map(static section => (section.Name, section.Rows[0].Key, section.Rows.Map(static row => row.Key))), addition,
+            key => ByKey.Find(key).Map(entry => draw(entry.Row, ends.Contains(key))), key => ByKey.Find(key).Map(entry => estimate(entry.Row, ends.Contains(key))), fallback);
+    }
+
+    internal static View.List Lined(Seq<(Option<string> Name, Key First, Seq<Key> Lines)> sections, Option<View> addition,
+        Func<Key, Option<View>> draw, Func<Key, Option<float>> estimate, float fallback) {
+        Seq<(Option<View> Heading, Seq<Key> Lines)> headed = sections.Map(static section => (section.Name.Map(name => Heading(name, section.First)), section.Lines)).Strict();
+        HashMap<Key, View> extras = Keyed.Index((headed.Choose(static section => section.Heading) + addition.ToSeq()).Choose(static view => view.Key.Map(key => (key, view))));
+        return new View.List(PhysicalAxis.Vertical,
+            (headed.Bind(static section => section.Heading.Bind(static view => view.Key).ToSeq() + section.Lines) + addition.Bind(static view => view.Key).ToSeq()).Strict(),
+            key => (draw(key) || extras.Find(key)).IfNone(View.Empty)) {
+            Estimate = Some<Func<Key, float>>(key => estimate(key).IfNone(fallback)),
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
         };
-        return new(PhysicalAxis.Vertical, line.Cons(
-            (open ? Bodied(face, held, Pictures) : []) + (separated ? Seq(Divider(PhysicalAxis.Vertical)) : []))) {
-            BoxSizing = new BoxSizing(Sizing.Fill, list.RowHeight) { Sticks = row.Disclosure.Expanded.Map(static _ => PhysicalAxis.Vertical) },
-            Style = ElementStyle.None with { States = Marks(face) },
-            Behavior = Behavior.None with { Menu = Acting(projection, face.Actions, row) },
-            Spoken = Accessible.Derived with {
-                Role = hierarchical ? AccessRole.TreeItem : AccessRole.ListItem,
-                Label = face.Name,
-                Expanded = disclosure.Expanded,
-                Collection = row.Access(hierarchical, projection.Selected.Contains(row.Key)),
-            },
-        };
     }
-
-    private Seq<View> Trailing(Key key, Item<T> face, Snapshot<T> held)
-        => face.Progress.Map(static progress => (View)new ProgressIndicator(progress) { Track = ValueTrack.Ring }).ToSeq()
-            + face.Value.Map(value => Form.Control(value, held).LabelledBy(key.Caption())).ToSeq()
-            + (Arrangement is Arrangement.List { ExpandSelection: true } ? [] : Actioned(face.Actions, held));
-
-    private View Faced(Context context, Key key, Item<T> face, Snapshot<T> held, Option<BoxSizing> thumbnail) {
-        Key label = key.Caption();
-        View caption = Captioned(held, face, new Text(Find.Marked(face.Name, context.Format.Culture)) { Key = label, Role = TypeRole.Label, MaxLines = 1 });
-        Option<View> picture = face.Picture.Map(picture => LivePicture.Pictured(picture, Pictures));
-        Option<View> toggle = face.On.Map(on => Form.Control(on, held).LabelledBy(label));
-        Option<View> Value() => face.Value.Map(field => Form.Control(field, held).LabelledBy(label));
-        return face.Presentation.Map(draw => draw((caption, picture, toggle, Value())))
-            .IfNone(() => (from size in thumbnail
-                           from shown in picture
-                           select Proof(face, held, size, shown, caption, toggle, Value()))
-                .IfNone(() => new Flex(PhysicalAxis.Horizontal,
-                    face.Icon.Map(static icon => (View)new Glyph(icon)).ToSeq()
-                    + picture.ToSeq()
-                    + Seq(caption)
-                    + Caption(face.Note, TypeRole.Note)
-                    + Caption(face.Reading, TypeRole.Value)
-                    + toggle.ToSeq()) {
-                    Align = UnitPoint.Leading,
-                }));
-    }
-
-    private static Flex Proof(Item<T> face, Snapshot<T> held, BoxSizing size, View picture, View caption, Option<View> toggle, Option<View> value)
-        => new(PhysicalAxis.Horizontal,
-            new Layers(picture.Grown().Cons(face.Progress.Bind(Edge).ToSeq())) {
-                Align = UnitPoint.BottomLeading,
-                BoxSizing = size,
-                Style = StyleRole.Well,
-            },
-            new Flex(PhysicalAxis.Horizontal, toggle.ToSeq().Add(new Flex(PhysicalAxis.Vertical,
-                Seq(
-                    new Flex(PhysicalAxis.Horizontal, caption.Stretched(PhysicalAxis.Horizontal).Cons(Caption(face.Reading, TypeRole.Value))) { Align = UnitPoint.Leading }
-                        .Stretched(PhysicalAxis.Horizontal),
-                    new Flex(PhysicalAxis.Horizontal, value.ToSeq() + Caption(face.Note, TypeRole.Note)) { Align = UnitPoint.Leading }
-                        .Stretched(PhysicalAxis.Horizontal))
-                + Actioned(face.Actions.Filter(static action => action.Emphasis == Emphasis.Primary), held)) { Gap = Gap.Inner }
-                .Stretched(PhysicalAxis.Horizontal))) { Align = UnitPoint.Start }.Stretched(PhysicalAxis.Horizontal)) {
-            Align = UnitPoint.Leading,
-        };
-
-    private static Option<View> Edge(Progress progress)
-        => progress switch {
-            Progress.Running running => running.Share.Map(static share => ValueTrack.Bar.Filled(share, StyleRole.Span)),
-            Progress.Failed => Some(ValueTrack.Bar.Filled(Fraction.MaxValue, StyleRole.Span, [StyleState.Refused])),
-            Progress.Waiting or Progress.Done => None,
-        };
-
-    private static Seq<View> Caption(Option<string> text, TypeRole role)
-        => text.Map<View>(value => new Text(value) { Role = role, MaxLines = 1, Style = StyleRole.Caption }).ToSeq();
-
-    internal static HashSet<StyleState> Marks(Item<T> face)
-        => (face.Omitted, face.Progress.Exists(static progress => progress is Progress.Failed)) switch {
-            (true, true) => [StyleState.Muted, StyleState.Refused],
-            (true, false) => [StyleState.Muted],
-            (false, true) => [StyleState.Refused],
-            (false, false) => [],
-        };
-
-    internal static Seq<View> Bodied(Item<T> face, Snapshot<T> held, Func<ItemPicture.Live, Option<Fin<ImageSource>>> pictures)
-        => face.Body.IsEmpty ? [] : [new Form<T>(held, face.Body) { Pictures = pictures }];
-
-    private static Seq<View> Actioned(Seq<Command<T>> actions, Snapshot<T> held)
-        => actions.IsEmpty
-            ? []
-            : [new View.Layers(Toolbar<T>.Horizontal(actions, held)) { Style = StyleRole.Actions }];
 }

@@ -66,6 +66,9 @@ internal sealed record FieldControls<TState>(Form<TState> Form) : FieldReader<TS
             Find = Form.Filter,
             Hover = State.Hovered,
             Holds = target.Map(head => par(items.Holds, head)).IfNone(static () => static _ => true),
+            Indexed = Bind(items.Indexed),
+            Matched = Bind(items.Matched),
+            Followed = target.Bind(head => items.Followed.Map(follow => par(follow, head))),
             Weight = Bind(items.Weight),
             Hovered = Bind(items.Hovered),
             Activated = Bind(items.Activated),
@@ -75,7 +78,6 @@ internal sealed record FieldControls<TState>(Form<TState> Form) : FieldReader<TS
             Removable = items.Removable,
             Added = items.Added.Bind(command => CommandState.Resolve(command, State, items.Member).Action),
             Chosen = items.Selected.Bind(selected => selected.Read(new ChosenReader(State))),
-            Pictures = Form.Pictures,
             Behavior = Behavior.None with { Menu = Actions },
         }, None);
 

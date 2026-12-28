@@ -174,7 +174,7 @@ internal static class QueuePlanning {
                     with { Emphasis = Emphasis.Primary }).ToSeq(),
             }.Styled(picture: picture), _ => key) {
             Arrangement = PanelLayout.Thumbnails(62f, 40f),
-            Pictures = form.Pictures, Ordered = false, Removable = false,
+            Ordered = false, Removable = false,
             Activated = show.Map<Func<OtherRunSummary, IO<Unit>>>(run => _ => run),
         };
     }

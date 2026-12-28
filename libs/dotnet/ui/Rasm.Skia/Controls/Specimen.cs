@@ -161,12 +161,13 @@ public sealed record Specimen(
                 new Breadcrumbs(crumbs, Refused),
                 new Split(PhysicalAxis.Horizontal, items.Map(Caption), Held(nameof(Split), items.Map(static _ => Factor.Unit))),
                 new Log(toSeq(items.Zip(Enum.GetValues<EventLevel>().Repeat(), static (item, level) => new LogEntry(Named(item), NodaConstants.UnixEpoch, level, item)))) { Chosen = chosen },
-                new Board<string>(items, Face, Named, Gap.Margin) { Chosen = chosen },
             ], [
                 .. Seq(collection.Arrangement, new Arrangement.Outline(), new Arrangement.Gallery(), new Arrangement.Icons(),
                     new Arrangement.Sheets(SKMatrix.Identity, new StyleLength { Controls = 1f }, Factor.Unit, Limits.Open) { Callout = Side.Far },
                     new Arrangement.Line(), new Arrangement.Table(), new Arrangement.Tabs())
                     .Map(arrangement => Show(collection with { Arrangement = arrangement }, arrangement.GetType().Name)),
+                Show(collection with { Arrangement = new Arrangement.Gallery { FillOdd = false }, Span = Some<Func<string, CellSpan>>(item => new(item == items[0] ? 2 : 1, item == items[0] ? 2 : 1)) },
+                    nameof(CollectionView<>.Span), nameof(Arrangement.Gallery), [nameof(CollectionView<>)]),
                 Show(collection with { Arrangement = new Arrangement.Frames() }, nameof(Arrangement.Frames)),
                 .. modes.Map(mode => Show(collection with { Arrangement = new Arrangement.Frames(), Compared = new ImageComparison { Shown = mode } },
                     mode.GetType().Name, nameof(Arrangement.Frames), [nameof(CollectionView<>)])),

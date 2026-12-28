@@ -29,7 +29,7 @@ internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows
         Seq<(OutlineRow<CollectionItem<T>> Row, float Weight)> weighted = Rows.Rows
             .Map(row => (Row: row, Weight: Collection.Weight.Map(weight => weight(row.Item.Item)).IfNone(1f)))
             .Filter(static item => item.Weight is > 0f and < float.PositiveInfinity).Strict();
-        CollectionRows<T> rows = Collection.Weight.IsNone ? Rows : new(weighted.Map(static item => item.Row).Strict(), Rows.Selected);
+        CollectionRows<T> rows = Collection.Weight.IsNone ? Rows : new(weighted.Map(static item => item.Row).Strict()) { Ranked = Rows.Ranked };
         Frame frame = new(rows, weighted.Map(static item => item.Weight).Strict(), Collection.Chooser(rows),
             Selection.Of(Collection.Chosen).Lead.Bind(rows.ByKey.Find).Map(static entry => entry.Index),
             Collection.Disabled ? None : (Collection.Hover || context.Hovered.Bind(path => path.Find(rows.ByKey.ContainsKey)))
@@ -140,7 +140,6 @@ internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows
             Rules = rules,
             Spacing = new StyleLength(gap),
             Hover = frame.Over.Map(index => frame.Rows.Keys[index]),
-            Arrivals = Collection.Pictures,
             Choice = Some(frame.Choose).Filter(_ => pieces),
         };
         TrackPartition partition = Sampled(joined.Partitioned(frame.Context), frame.Rows.Keys,
@@ -189,11 +188,21 @@ internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows
                 ? StyleSheet.Empty
                 : new([(StyleRole.OverlayCaption, new ViewStyle { Transition = frame.Theme.Timing.Fade })]),
         });
-        ElementStyle style = ElementStyle.Styled(StyleRole.Card, new ViewStyle {
-            Within = captioned ? [] : [(StyleRole.OverlayCaption, new ViewStyle { Opacity = Fraction.MinValue })],
-            Lengths = [(LengthProperty.Inset, new StyleLength(0f))],
-        }) with { States = CollectionView<T>.Marks(row.Item.Face).Union(piece.IsSome && hovered ? [StyleState.Hovered] : []) };
-        return Collection.Carded(frame.Rows, row, index, BoxSizing.Fixed(size), style, film, overlay, footprint, film.Footprint, piece);
+        return new Card<T>(Collection, frame.Rows, row, index) {
+            BoxSizing = BoxSizing.Fixed(size),
+            Style = ElementStyle.Styled(StyleRole.Card, new ViewStyle {
+                Within = captioned ? [] : [(StyleRole.OverlayCaption, new ViewStyle { Opacity = Fraction.MinValue })],
+                Lengths = [(LengthProperty.Inset, new StyleLength(0f))],
+            }) with {
+                States = new ItemViews<T>(Collection, frame.Rows, row, frame.Context.Format.Culture).Marks.Union(piece.IsSome && hovered ? [StyleState.Hovered] : []),
+            },
+            Picture = piece,
+            Footprint = footprint,
+            Policy = film.Footprint,
+            Caption = overlay,
+            Align = film.CaptionAlignment,
+            Offers = film.CaptionMin.IsNone,
+        }.Drawn(frame.Context.Format.Culture);
     }
 
     private (TrackPartition Partition, Option<double> PointExtent) Sampled(TrackPartition target, Seq<Key> keys, Option<Key> scope, SolvedTheme theme)
