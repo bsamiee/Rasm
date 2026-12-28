@@ -22,7 +22,15 @@ add_custom_command(
     CODEGEN
     VERBATIM
 )
-add_executable(rasm-stage-limits-tests stages_test.cpp weave_test.cpp "${cases}")
-target_sources(rasm-stage-limits-tests PRIVATE FILE_SET HEADERS BASE_DIRS "${CMAKE_SOURCE_DIR}/tests/libs/cpp" FILES stages.hpp ../answers.hpp)
+add_executable(
+    rasm-stage-limits-tests
+    formings_test.cpp
+    points_test.cpp
+    stages_test.cpp
+    weave_test.cpp
+    "${native_include_root}/graphics/materials/baking/formings.cpp"
+    "${cases}"
+)
+target_sources(rasm-stage-limits-tests PRIVATE FILE_SET HEADERS BASE_DIRS "${CMAKE_SOURCE_DIR}/tests/libs/cpp" FILES answers.hpp stages.hpp)
 target_link_libraries(rasm-stage-limits-tests PRIVATE rasm-materials-processor)
 discover_cases(rasm-stage-limits-tests TIMEOUT 1200)
