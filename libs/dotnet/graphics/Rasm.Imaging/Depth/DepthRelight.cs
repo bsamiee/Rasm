@@ -25,11 +25,11 @@ public closed record RelightSource {
     public sealed record Directional(Vector3 Toward) : RelightSource;
 
     public sealed record Point([property: Description("World position in meters")] Vector3 Position) : RelightSource {
-        public UnitsNet.Length Range { get; init; } = UnitsNet.Length.FromMeters(10);
+        [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] public UnitsNet.Length Range { get; init; } = UnitsNet.Length.FromMeters(10);
     }
 
     public sealed record Document(Guid Light) : RelightSource {
-        public UnitsNet.Length Range { get; init; } = UnitsNet.Length.FromMeters(10);
+        [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] public UnitsNet.Length Range { get; init; } = UnitsNet.Length.FromMeters(10);
     }
 
     public sealed record Sun : RelightSource;
@@ -51,24 +51,14 @@ public closed record RelightSource {
                 camera.ViewToWorld), 0f),
             Directional directional => new Vector4(directional.Toward, 0f),
             Point point => Located(new Vector4(point.Position, 1f), point.Range),
-            Document document => context.Light(document.Light).Bind(value => Located(value, document.Range)),
+            Document document => context.Light(document.Light).Map(value => Located(value, document.Range)),
             Sun => context.Lights.Bind(static lights => lights.Sun).ToFin(Fault.Of(ImagingReason.Missing, typeof(Sun))),
         }
-           let radiance = context.Working.Linear(Color).AsVector3() * Intensity
-           let radius = (float)AngularRadius.Radians
-           let distance = (float)ShadowDistance.Meters
-           from valid in Fault.Unless(Vector4.AllWhereAllBitsSet(Vector4.IsFinite(location))
-               && (location.W > 0f || location.AsVector3().LengthSquared() > 0f) && Vector3.AllWhereAllBitsSet(Vector3.IsFinite(radiance))
-               && Intensity is >= 0f and < float.PositiveInfinity && radius is >= 0f and <= float.Pi / 2f
-               && distance is >= 0f and < float.PositiveInfinity && Rim is >= 0f and <= 1f, ImagingReason.Range, this)
-           select new RelightLamp(location.AsVector3(), location.W, radiance, radius, distance, Rim);
+           from placed in Fault.Unless(location.W > 0f || location.AsVector3().LengthSquared() > 0f, ImagingReason.Range, this)
+           select new RelightLamp(
+               location.AsVector3(), location.W, context.Working.Linear(Color).AsVector3() * Intensity, (float)AngularRadius.Radians, (float)ShadowDistance.Meters, Rim);
 
-    private static Fin<Vector4> Located(Vector4 location, UnitsNet.Length range)
-        => (location.W > 0f, (float)range.Meters) switch {
-            (false, _) => location,
-            (true, > 0f and < float.PositiveInfinity and var meters) => location with { W = meters },
-            (true, _) => Fault.Of(ImagingReason.Range, range),
-        };
+    private static Vector4 Located(Vector4 location, UnitsNet.Length range) => location.W > 0f ? location with { W = (float)range.Meters } : location;
 }
 
 [Description("Light already on a scene, as a share of the full light")]
@@ -98,7 +88,7 @@ public sealed record DepthRelight : IEffect<DepthRelight> {
     [Description("Share of the full light left everywhere once the old light is evened out")]
     [Range(0f, 1f)] public float Ambient { get; init; } = 1f;
 
-    [Range(0d, double.PositiveInfinity)] public UnitsNet.Length Discontinuity { get; init; } = UnitsNet.Length.FromMeters(1);
+    [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] public UnitsNet.Length Discontinuity { get; init; } = UnitsNet.Length.FromMeters(1);
     [Range(0d, double.PositiveInfinity)] public UnitsNet.Length ShadowBias { get; init; } = UnitsNet.Length.FromMillimeters(5);
 
     public EffectNeeds Needs
@@ -111,13 +101,9 @@ public sealed record DepthRelight : IEffect<DepthRelight> {
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from depth in context.Required(PlaneRole.Depth)
            from camera in context.View
-           let discontinuity = (float)Discontinuity.Meters
-           let bias = (float)ShadowBias.Meters
-           from valid in Fault.Unless(discontinuity is > 0f and < float.PositiveInfinity && bias is >= 0f and < float.PositiveInfinity
-               && Roughness is >= 0f and <= 1f && Retained is >= 0f and <= 1f && Ambient is >= 0f and <= 1f && PriorIllumination is > 0f and < float.PositiveInfinity, ImagingReason.Range, this)
            from lamps in Light.Cons(AdditionalLights).Traverse(light => light.Lamp(context, camera)).As()
            select Some(context.Replacement(new Reprojection.Relight(
-               input, depth, context.Guide(PlaneRole.Normal), context.Guide(PlaneRole.Albedo), camera, lamps, discontinuity, bias, Roughness, PriorIllumination) {
+               input, depth, context.Guide(PlaneRole.Normal), context.Guide(PlaneRole.Albedo), camera, lamps, (float)Discontinuity.Meters, (float)ShadowBias.Meters, Roughness, PriorIllumination) {
                Retained = Retained, Ambient = Ambient, Present = Retained < 1f ? Some<PresentLight>(new PresentLight.Estimated()) : None,
            }));
 }
