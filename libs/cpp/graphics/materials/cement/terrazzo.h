@@ -114,16 +114,14 @@ typedef struct ROLE(substance, 0.5F) material_terrazzo {
         const material_terrazzo_mix batch = mixes.first[fitting(false)];
         const material_constituent bar = strip.stated() ? strip : pigmented(batch.matrix.body, batch.pigments);
         const float floor_hardness = batch.chips.hardness(batch.matrix.body.resistance(bed.hardness).value);
-        return bed
-            .with<&Surface_state::surface,
-                &Surface_state::constituent,
-                &Surface_state::constituent_edge,
-                &Surface_state::constituent_breadth,
-                &Surface_state::hardness,
-                &Surface_state::body_hardness,
-                &Surface_state::edge,
-                &Surface_state::element>(bar.surface(), divider, edge, width, bar.resistance(bed.hardness), floor_hardness, edge, 0U)
-            .raised(bar.relief);
+        return bed.with<&Surface_state::surface,
+            &Surface_state::constituent,
+            &Surface_state::constituent_edge,
+            &Surface_state::constituent_breadth,
+            &Surface_state::hardness,
+            &Surface_state::body_hardness,
+            &Surface_state::edge,
+            &Surface_state::element>(bar.surface(), divider, edge, width, bar.resistance(bed.hardness), floor_hardness, edge, 0U);
     };
     const auto slab = [&] {
         const material_aggregate rocks = mixes.first[fitting(false)].chips;
