@@ -283,15 +283,15 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "WindowControl", "libs/swift/macos/WindowControl",
             [
-                "AccessibilityControl", "Applications", "Color", "Concurrency", "Containers", "Desktop", "Effects", "Encoding", "Files", "Host", "Imaging", "Interface", "JSONRPC", "Keyboard", "OverlayLayout",
+                "AccessibilityControl", "Applications", "Color", "Concurrency", "Containers", "Desktop", "Effects", "EffectsLayout", "Encoding", "Files", "Host", "Imaging", "Interface", "JSONRPC", "Keyboard",
                 "Pointer", "Privacy", "Processes", "Rendering", "Search", "ShadingLayout", "Trackpad", "WindowServer", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "Clocks",
                 "IdentifiedCollections", "Logging", "MemberwiseInit", "OrderedCollections", "ServiceLifecycle", "Tagged"
-            ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]),
+            ], swift: resourceSwiftSettings),
         Suite(
             [
-                "Concurrency", "Desktop", "Effects", "Encoding", "Files", "Interface", "Keyboard", "OverlayLayout", "Pointer", "Processes", "Rendering", "Trackpad", "WindowServer", "AsyncAlgorithms", "CasePaths",
+                "Concurrency", "Desktop", "Effects", "Encoding", "Files", "Interface", "Keyboard", "Pointer", "Processes", "Rendering", "Trackpad", "WindowServer", "AsyncAlgorithms", "CasePaths",
                 "CasePathsCore", "IdentifiedCollections", "OrderedCollections", "PropertyBased", "Tagged"
-            ], metal: ["Color", "Desktop", "Effects", "Interface", "OverlayLayout", "Rendering", "WindowServer", "AsyncAlgorithms"])
+            ], metal: ["Color", "Desktop", "Effects", "Interface", "Rendering", "WindowServer", "AsyncAlgorithms"])
     ),
     (
         library(
@@ -513,7 +513,7 @@ let internalTargets: [Target] = [
             .unsafeFlags(
                 ["-Xlinker", "-F/System/Library/PrivateFrameworks"]
                     + ["SkyLight", "TCC", "MultitouchSupport", "WindowManagement", "DisplayServices", "CoreBrightness"].flatMap { ["-Xlinker", "-weak_framework", "-Xlinker", $0] })
-        ]), .systemLibrary(name: "OverlayLayout", path: "libs/swift/macos/OverlayLayout"),
+        ]),
 
     // --- [TEST_SUPPORT]
 

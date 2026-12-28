@@ -64,6 +64,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
 @MainActor final class HUDPresenter {
     private let clock: any Clock<Duration>
     private let send: @Sendable (DesktopEvent) -> Void
+    private let looks: OverlayLooks
     private let logger = Logger(subsystem: "WindowControl", category: "HUD")
     private var settings: WindowSettings.Overlays
     private var shown = DesktopOverlays()
@@ -72,9 +73,9 @@ final class ActiveGlassPanel: GlassVariantPanel {
     private var lockScreen: LockScreenSpace?
     private var screenSaver: Task<Void, Never>?
     private lazy var managedPanels = NSHashTable<GlassVariantPanel>.weakObjects()
-    private lazy var radial = RadialMenuOverlayController(configuration: settings.radial, host: host, onTap: { [send] in send(.input(.radialCycleAdvance)) })
-    private lazy var zonePreview = ZonePreviewOverlayController(configuration: settings.zones, host: host)
-    private lazy var focusBorder = FocusBorderOverlayController(configuration: settings.focusBorder, host: host)
+    private lazy var radial = RadialMenuOverlayController(configuration: settings.radial, looks: looks, host: host, onTap: { [send] in send(.input(.radialCycleAdvance)) })
+    private lazy var zonePreview = ZonePreviewOverlayController(configuration: settings.zones, looks: looks, host: host)
+    private lazy var focusBorder = FocusBorderOverlayController(configuration: settings.focusBorder, looks: looks, host: host)
     private var navigation: [UUID: WorkspaceNavigationController] = [:]
     private lazy var switcher: SurfacePanel<SwitcherPanelView> = panel(SwitcherPanelView.profile)
     private lazy var thumbnails = SwitcherThumbnails(clock: clock)
@@ -98,8 +99,9 @@ final class ActiveGlassPanel: GlassVariantPanel {
     private var toastDismissal: Task<Void, any Error>?
     private var toastSwitcherSession: UInt64?
 
-    nonisolated init(clock: any Clock<Duration>, settings: WindowSettings.Overlays, send: @escaping @Sendable (DesktopEvent) -> Void) {
+    nonisolated init(clock: any Clock<Duration>, settings: WindowSettings.Overlays, looks: OverlayLooks = .standard, send: @escaping @Sendable (DesktopEvent) -> Void) {
         self.clock = clock
+        self.looks = looks
         self.send = send
         self.settings = settings
     }
@@ -147,7 +149,6 @@ final class ActiveGlassPanel: GlassVariantPanel {
         case (false, false): ()
         default: managedPanels.allObjects.forEach { $0.refreshGlass() }
         }
-        HUDPipelineRegistry.shared.prepare(next.shaders)
         switch previous.radial {
         case let prior where prior == next.radial: ()
         default: radial.configure(next.radial)
@@ -328,7 +329,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
             let captures = await ProxyAnimatorOverlay.capture(moves, on: connection, pixelBudget: settings.proxyPixelBudget)
             let pictured = mode == .edgePeek ? moves : moves.filter { captures[$0.id] != nil }
             return pictured.isEmpty
-                ? nil : ProxyAnimatorOverlay(captures.isEmpty ? pictured : backToFront(pictured), mode: mode, rendering: rendering, style: settings.proxy, captures: captures, host: host)
+                ? nil : ProxyAnimatorOverlay(captures.isEmpty ? pictured : backToFront(pictured), mode: mode, rendering: rendering, style: settings.proxy, looks: looks, captures: captures, host: host)
         }
     }
 
