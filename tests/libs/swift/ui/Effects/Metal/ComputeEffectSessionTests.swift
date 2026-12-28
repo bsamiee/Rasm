@@ -28,7 +28,7 @@ extension ComputeEffectSession {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite(.gpu) struct ComputeSessionResidencyTests {
+@Suite(.gpu) struct ComputeEffectSessionTests {
     private enum First {}
     private enum Second {}
 

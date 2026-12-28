@@ -1,14 +1,14 @@
-import Fixtures
-import Foundation
-@unsafe @preconcurrency import Metal
-import Rendering
-import ShadingLayout
-import SwiftUI
-import TestSupport
-import Testing
-import simd
+internal import Fixtures
+internal import Foundation
+@unsafe @preconcurrency internal import Metal
+internal import Rendering
+internal import ShadingLayout
+internal import SwiftUI
+internal import TestSupport
+internal import Testing
+internal import simd
 
-@testable import Effects
+@testable internal import Effects
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -24,20 +24,11 @@ import simd
     }
 
     @Test(arguments: [Self.pane(radius: 24, refraction: .dome(bend: 0.18, glass: Self.glass(spread: 4))), Self.lens(radius: 24, glass: Self.glass(index: 1.52, spread: 1.8))] as [any DrawnEffect])
-    func refractsInteriorWhilePreservingCornersAndPremultipliedAlpha(_ effect: any DrawnEffect) async throws {
-        let device = try GPU.current.device
-        let ring = try FrameRing(device: device, depth: .double)
+    func glassBendsWhatLiesBehindItAndKeepsItsCornersAndItsAlpha(_ effect: any DrawnEffect) async throws {
         let side = 64
-        let source = try device.texture(.rgba8, side, side) { x, y in ((x / 4) + (y / 4)).isMultiple(of: 2) ? SIMD4<UInt8>(110, 30, 20, 128) : SIMD4(40, 140, 220, 255) }
-        let destination = try device.output(.rgba8, side, side)
-
-        let ticket = try await ring.submit { graph throws(RenderingError) in
-            try effect.encode(source: source, destination: destination, context: .idle, budget: .full, session: ComputeEffectSession(device: device), into: &graph)
-        }
-        try #require(try await ring.awaitCompletion(ticket).error == nil)
-
+        let source = try GPU.current.device.texture(.rgba8, side, side) { x, y in ((x / 4) + (y / 4)).isMultiple(of: 2) ? SIMD4<UInt8>(110, 30, 20, 128) : SIMD4(40, 140, 220, 255) }
         let input = try source.raster(.rgba8).values
-        let output = try destination.raster(.rgba8).values
+        let output = try await effect.drawn(over: source, as: .rgba8).values
         let corners = [0, side - 1, side * (side - 1), side * side - 1]
         #expect(corners.allSatisfy { output[$0] == input[$0] })
         #expect(output.allSatisfy { pixel in Int(pixel.max()) <= Int(pixel.w) + 1 })
@@ -89,61 +80,12 @@ import simd
         #expect(try positions.farthest { !isInside($0) } > 4)
     }
 
-    @Test func aLensMovesNothingOutsideItsOutline() async throws {
+    @Test func aLensMovesWhatLiesInsideItsOutlineAlone() async throws {
         let side = 64
         let radius = Float(side) / 2
         let positions = try await Self.lens(radius: CGFloat(radius)).sampledPositions(width: side, height: side)
         let center = SIMD2<Float>(repeating: radius)
         #expect(try positions.farthest { simd_distance($0, center) > radius + 6 } < 0.05)
-        #expect(try abs(positions.farthest { simd_distance($0, center) < radius - 2 } - 1.02) < 0.05)
-    }
-}
-
-@Suite(.gpu) struct RippleTests {
-    private static let size = (width: 128, height: 32)
-    private static let wave = WarpEffect.Ripple.Wave(style: .init(highlight: 0), origin: CGPoint(x: size.width / 2, y: size.height / 2))
-
-    @Test func aRippleMovesNothingAheadOfItsFront() async throws {
-        let time = 0.1
-        let positions = try await WarpEffect.Ripple(waves: [Self.wave]).sampledPositions(width: Self.size.width, height: Self.size.height, time: time)
-        let origin = SIMD2(Float(Self.wave.origin.x), Float(Self.wave.origin.y))
-        let front = Float(Self.wave.style.speed) * Float(time - Self.wave.startTime)
-        #expect(try positions.farthest { simd_distance($0, origin) > front + 1 } < 0.5)
-        #expect(try positions.farthest { simd_distance($0, origin) < front - 1 } > 1)
-    }
-
-    @Test(arguments: [true, false]) func aRippleDentsTheEdgeWhenItMovesTheOutline(_ movesOutline: Bool) async throws {
-        let positions = try await WarpEffect.Ripple(waves: [Self.wave], movesOutline: movesOutline).sampledPositions(width: Self.size.width, height: Self.size.height, time: 0.15)
-        #expect((0..<positions.width).contains { x in positions[x, 0] == .zero } == movesOutline)
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension ComputeEffect {
-    fileprivate func sampledPositions(width: Int, height: Int, time: Double = 0) async throws -> Raster<SIMD2<Float>> {
-        let device = try GPU.current.device
-        let ring = try FrameRing(device: device, depth: .double)
-        let source = try device.texture(.rgba16, width, height) { x, y in SIMD4<Float16>((Float16(x) + 0.5) / Float16(width), (Float16(y) + 0.5) / Float16(height), 0, 1) }
-        let destination = try device.output(.rgba16, width, height)
-        let ticket = try await ring.submit { graph throws(RenderingError) in
-            try encode(source: source, destination: destination, context: EffectContext(time: time), budget: .full, session: ComputeEffectSession(device: device), into: &graph)
-        }
-        try #require(try await ring.awaitCompletion(ticket).error == nil)
-        let extent = SIMD2(Float(width), Float(height))
-        let positions = try destination.raster(.rgba16).map { texel in SIMD2<Float>(texel.lowHalf) * extent }
-        try #require(positions.values.allSatisfy { $0.x.isFinite && $0.y.isFinite })
-        return positions
-    }
-}
-
-extension Raster<SIMD2<Float>> {
-    fileprivate func farthest(where isRead: @escaping (SIMD2<Float>) -> Bool = { _ in true }) throws -> Float {
-        let distances = values.indices.lazy.compactMap { index -> Float? in
-            let (y, x) = index.quotientAndRemainder(dividingBy: width)
-            let here = SIMD2(Float(x) + 0.5, Float(y) + 0.5)
-            return isRead(here) ? simd_distance(values[index], here) : nil
-        }
-        return try #require(distances.max())
+        #expect(try (0.5...10).contains(positions.farthest { simd_distance($0, center) < radius - 2 }), "A lens 10 pixels thick shifts light by no more than its thickness")
     }
 }

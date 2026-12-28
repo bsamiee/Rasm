@@ -45,12 +45,12 @@ struct ParticleSystemTests {
         expectNoDifference(system.passes(context: .idle, budget: .full).count, 0)
     }
 
-    @Test func aStillSkyIsDrawnUnderReduceMotionAndABurstIsNot() {
-        let still = EffectBudget.resolve(motionPolicy: .reduced)
-        let sky = ParticleSystem.snow
-        let burst = ParticleSystem.confetti.with { system in system.emission = .bursts(count: 20, times: [0]) }
-        expectNoDifference(sky.passes(context: .idle, budget: still).count, 1)
-        expectNoDifference(burst.passes(context: .idle, budget: still).count, 0)
-        expectNoDifference(burst.passes(context: .idle, budget: .full).count, 1)
+    @Test(arguments: [.reduced, .disabled] as [Motion.Policy]) func aStillSkyIsDrawnForAPersonWhoAskedForLessMotionAndABurstIsNot(_ policy: Motion.Policy) {
+        let still = EffectBudget.resolve(motionPolicy: policy)
+        let confetti = ParticleSystem.confetti.with { system in system.emission = .bursts(count: 20, times: [0]) }
+        let drawn = [EffectBudget.full, still].map { budget in
+            [ParticleSystem.snow, confetti].map { system in system.passes(context: .idle, budget: budget).count } + [CelebrationBurst(startTime: 0).passes(context: .idle, budget: budget).count]
+        }
+        expectNoDifference(drawn, [[1, 1, 1], [1, 0, 0]])
     }
 }
