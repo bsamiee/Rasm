@@ -71,9 +71,6 @@ internal static class SolvedMatter {
     private static readonly Lazy<Fin<SceneCache>> s_scenes = new(static () => GradeEffect.Renderer
         .Map(static renderer => new SceneCache(renderer, Worlds, (ulong)renderer.Device.RecommendedMaxWorkingSetSize / HistoryShare)).RunSafe());
 
-    static SolvedMatter()
-        => RhinoDoc.CloseDocument += static (_, _) => ignore(s_scenes.IsValueCreated ? s_scenes.Value.Iter(static scenes => scenes.Clear()) : unit);
-
     // --- [SUPPLY]
 
     internal static HostEvent<Unit> Changed { get; } = HostEvent.Of(s_states).Signal() + HostEvent.Of(s_refused).Signal();
@@ -83,7 +80,9 @@ internal static class SolvedMatter {
     internal static long Returns => s_returns.Value;
 
     internal static IO<Unit> Follow
-        => (ApplicationEvents.Fronted + DocumentEvents.Closing.Signal() + (RenderEvents.Finished.Signal() | HostEvent.Empty<Unit>())).Within(static _ => Retried, Delivery.Started);
+        => DocumentEvents.Closing.WithHeadless().Within(static _ => IO.lift(static () =>
+                s_scenes.IsValueCreated ? s_scenes.Value.Iter(static scenes => scenes.Clear()) : unit))
+            >> (ApplicationEvents.Fronted + DocumentEvents.Closing.Signal() + (RenderEvents.Finished.Signal() | HostEvent.Empty<Unit>())).Within(static _ => Retried, Delivery.Started);
 
     private static IO<Unit> Retried
         => (from busy in use(s_trying.Exchange(static _ => true), static busy => unless(busy, s_trying.Exchange(static _ => false).Map(unit)).As())

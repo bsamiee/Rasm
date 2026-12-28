@@ -3,6 +3,7 @@ using Darkroom.Grading;
 using Darkroom.Looks;
 using Darkroom.Output;
 using Darkroom.Output.Formats;
+using Darkroom.Pictures;
 using Darkroom.Queue;
 using Darkroom.Styles;
 using NodaTime;
@@ -31,6 +32,12 @@ internal abstract class DarkroomPlugIn : IDefined<PlugInDefinition> {
         Commands = [FinishingPanel.Interface.Open, Overlays.Command, .. GradeCommands.All, OutputCapture.Command, OutputExport.Command, LightingSetups.Command, ViewportStyleEditor.Command, SceneLighting.Command, CameraCommands.Camera, QueueCommands.Queue],
         Stored = [ValueHistory.Archive],
         Logger = PlugInTelemetry.Logger(MetalRenderer.InstrumentationName),
-        Startup = [GradeEffect.Snapshots, GradeEffect.Requested, LookLibrary.Follow, SolvedMatter.Follow, FinishingPanel.Interface.Follow(QueueInspection.Observe), QueueRun.Follow, SkyLighting.Stored, DocumentEvents.Each(static doc => SkyLighting.Follow(doc))],
+        Startup = [
+            GradeEffect.Snapshots, GradeEffect.Requested, LookLibrary.Follow,
+            IO.lift(static () => SolvedMatter.Follow).Bind(identity),
+            DocumentEvents.Closing.WithHeadless().Marks().Within(static serial => IO.lift(() => PictureCache.Closed(serial))),
+            FinishingPanel.Interface.Follow(QueueInspection.Observe), QueueRun.Follow, SkyLighting.Stored,
+            DocumentEvents.Each(static doc => SkyLighting.Follow(doc)),
+        ],
     };
 }

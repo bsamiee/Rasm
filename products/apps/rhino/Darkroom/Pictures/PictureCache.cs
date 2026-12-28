@@ -77,9 +77,8 @@ internal sealed class PictureCache : IDisposable {
     private int _disposed;
     internal EnvIO Lifetime { get; } = EnvIO.New(token: CancellationToken.None);
 
-    static PictureCache()
-        => RhinoDoc.CloseDocument += static (_, args) => toSeq(s_documents)
-            .Filter(row => args.DocumentSerialNumber is not 0 && row.Key.RuntimeSerialNumber == args.DocumentSerialNumber).Iter(static row => row.Value.Dispose());
+    internal static Unit Closed(uint serial)
+        => toSeq(s_documents).Filter(row => row.Key.RuntimeSerialNumber == serial).Iter(static row => row.Value.Dispose());
 
     private static IScopedAsyncCache<TKey, T> Cached<TKey, T>(int capacity) where TKey : notnull where T : class, IDisposable
         => new ConcurrentLruBuilder<TKey, T>().WithCapacity(capacity).AsScopedCache().WithAtomicGetOrAdd().AsAsyncCache().Build();
