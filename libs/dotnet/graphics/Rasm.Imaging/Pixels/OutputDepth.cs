@@ -110,9 +110,8 @@ public sealed partial class OutputDepth {
         return new(Named("uint", 1), 1, levels, Predictor.NONE, static (samples, destination) => {
             destination = destination[..((samples.Length + 7) / 8)];
             destination.Clear();
-            for (int at = 0; at < samples.Length; at++) {
+            for (int at = 0; at < samples.Length; at++)
                 if (samples[at] >= 0.5f) destination[at >> 3] |= (byte)(0x80 >> (at & 7));
-            }
         }, static (row, _, _) => row);
     }
 
