@@ -229,7 +229,8 @@ public sealed record EdgeDetect : IEffect<EdgeDetect> {
                 select Some<EffectResult>(new EffectResult.Layer(context.Encoded(new Picture.Filtered(input, new Outlines(
                     new ContourLine(ink, width.IfNone(static () => new VaryingNumber(0f)), (new ContourMarks.Mask(lines.Threshold), edges)) {
                         Shares = lines.WidthByStrength > 0f ? [new VaryingNumber(1f, 1f - lines.WidthByStrength, Some<Picture>(strongest))] : [],
-                    }) { Paper = fill.IfNone(Vector4.Zero), Under = lines.Toned(input, context, fill, ink, Softening), Window = context.Window })))));
+                    }) { Paper = fill.IfNone(Vector4.Zero), Under = lines.Toned(input, context, fill, ink, Softening), Window = context.Window })))),
+            None: () => Some<EffectResult>(input.Recolored(Detected(input, context))));
 
     private Picture Detected(Picture input, EffectContext context) => Operator.Detected(input, Source, context.Working, Softening.Pixels(context.Canvas), Tracing(context));
 
@@ -291,7 +292,7 @@ public sealed record EdgeLines([property: Usual(0.02d, 0.5d)] float Threshold = 
 }
 
 public sealed record EdgeAntialias(
-    [property: Unit(RatioUnit.DecimalFraction)] [property: Range(0f, 1f)] float Threshold = 0.06f,
+    [property: Unit(RatioUnit.DecimalFraction)][property: Range(0f, 1f)] float Threshold = 0.06f,
     [property: Range(1, byte.MaxValue)] int Search = 12) : IEffect<EdgeAntialias> {
     public static EdgeAntialias Default { get; } = new();
 
