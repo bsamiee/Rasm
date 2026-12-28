@@ -1,5 +1,4 @@
 internal import Concurrency
-@unsafe @preconcurrency internal import CoreImage
 internal import Encoding
 public import Foundation
 internal import Imaging
@@ -506,40 +505,6 @@ extension MaterialDesign {
             case .plain(let record): unsafe (value, count) = (UnsafeRawPointer(arena.copy(CollectionOfOne(record.node(in: arena)))), 1)
             }
             return unsafe material_edit(place: arena.text(place), value: value, count: count, kind: kind, reserved: 0)
-        }
-    }
-}
-
-// --- [PICTURES] ------------------------------------------------------------------------
-
-extension FieldPicture {
-    fileprivate func saved(in folder: URL, named name: String, copies: Bool, by context: CIContext) async throws(RenderingError) -> String {
-        let image: CIImage?
-        let options: [CIImageOption: Any] = holds == .color ? [:] : [.colorSpace: NSNull()]
-        switch source {
-        case .file(let url):
-            let (parts, home) = (url.standardizedFileURL.pathComponents, folder.standardizedFileURL.pathComponents)
-            let shared = zip(parts, home).prefix { one, other in one == other }.count
-            let path = (Array(repeating: "..", count: home.count - shared) + parts.dropFirst(shared)).joined(separator: "/")
-            let file = "\(name)_\(url.lastPathComponent)"
-            return try await !copies || shared == home.count
-                ? path
-                : deliver(to: folder) { staging throws(RenderingError) in
-                    try RenderingError.bridging(as: RenderingError.unwritten) { try FileManager.default.copyItem(at: url, to: staging.appending(component: file)) }
-                    return [file]
-                }.first?.lastPathComponent ?? file
-        case .image(let drawn): image = CIImage(cgImage: drawn, options: options)
-        case .texture(let texture): image = CIImage(mtlTexture: texture, options: [.colorSpace: NSNull()])?.oriented(.downMirrored)
-        case .content, .made: image = nil
-        }
-        switch image {
-        case nil: throw .refused(RenderingError.Refusal(.unfit, stating: "A picture made for each frame has no file a design can name"))
-        case let image?:
-            let (extent, width, height) = try image.extent.finitePixelExtent()
-            let pixels = try await context.floatPixels(of: image, in: extent, colorSpace: holds == .color ? PixelColorSpace.extendedLinearSRGB.cgColorSpace : nil, alphaMode: .unpremultiplied)
-            let file = OpenEXR(width: width, height: height, layers: [OpenEXR.Layer("", channels: ["R", "G", "B", "A"])])
-            try await file.write(to: folder.appending(component: "\(name).exr")) { lines in [Array(pixels[(lines.lowerBound * width)..<(lines.upperBound * width)])] }
-            return "\(name).exr"
         }
     }
 }
