@@ -24,7 +24,7 @@
 typedef struct effect_layer_bend {
     float depth PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Folds by which the noise shifts them") USUAL(0.0F, 1.0F);
     float reach PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points across a feature of that noise, 0 for none") USUAL(0.0F, 512.0F);
-    float turn MEANING("Place in the cycle the noise changes through, a whole number for the same shape again");
+    float turn PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Place in the cycle the noise changes through, a whole number for the same shape again") USUAL(0.0F, 1.0F);
 } effect_layer_bend;
 
 typedef struct effect_layer_swell {
@@ -32,7 +32,7 @@ typedef struct effect_layer_swell {
         USUAL(0.0F, 256.0F);
     float depth PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Points from trough to crest") USUAL(0.0F, 32.0F);
     float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction across the folds") USUAL(-1.5707963F, 1.5707963F);
-    packed_float2 phase MEANING("Shift across the folds and along them, in folds");
+    packed_float2 phase PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Shift across the folds and along them, in folds") LANES("across", "along") USUAL(0.0F, 1.0F);
     effect_layer_bend wide;
     effect_layer_bend narrow;
     uint32_t seed;
