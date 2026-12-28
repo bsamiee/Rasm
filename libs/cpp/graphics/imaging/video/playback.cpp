@@ -240,7 +240,8 @@ auto until_faded(double share, double bits) -> double { return share < 1.0 ? bit
 
 auto until_answered(const Display_response& response, float interval) -> double {
     constexpr auto half_digits = 11.0;
-    const auto left = [&](float slowness) { return std::lerp(std::exp(-double{interval} / std::max(double{slowness}, least_normal)), 1.0, double{response.residue}); };
+    const auto lagging = [&](float slowness) { return interval > 0.0F ? std::exp(-double{interval} / std::max(double{slowness}, least_normal)) : 0.0; };
+    const auto left = [&](float slowness) { return std::lerp(lagging(slowness), 1.0, double{response.residue}); };
     const std::array times{response.rise.x, response.rise.y, response.rise.z, response.fall.x, response.fall.y, response.fall.z};
     const auto [fastest, slowest] = std::ranges::minmax(times);
     return until_faded(std::max(left(slowest), double{response.overdrive} * (1.0 - left(fastest))), half_digits);
