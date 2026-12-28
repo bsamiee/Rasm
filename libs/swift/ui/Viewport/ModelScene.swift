@@ -45,6 +45,10 @@ public enum SectionFill: Equatable, Sendable {
     @Init(label: "_") public var objects: IdentifiedArrayOf<ModelObject> = []
     public var materials: IdentifiedArrayOf<ModelMaterial> = []
 
+    public init(_ objects: [ModelObject], materials: [ModelMaterial] = []) {
+        self.init(IdentifiedArray(objects, uniquingIDsWith: { _, later in later }), materials: IdentifiedArray(materials, uniquingIDsWith: { _, later in later }))
+    }
+
     public var bounds: BoundingBox { objects.lazy.filter { object in !object.isHidden }.reduce(.empty) { held, object in held.union(object.bounds) } }
 
     var device: (any MTLDevice)? { objects.first?.mesh.storage.device }
