@@ -20,9 +20,9 @@ type CompareMode = Literal["ELEMENT", "LENGTH", "AVERAGE", "DOT_PRODUCT", "DIREC
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def switch(gate: Input[float], off: Input, on: Input, /) -> Expr:
+def switch(gate: Input[float], off: Input, on: Input, /, *, socket_type: type[bpy.types.NodeSocket] | None = None) -> Expr:
     """Builds a native Switch with lazy evaluation for a single-value gate."""
-    shape = socket_type_of(off, on)
+    shape = socket_type_of(off, on) if socket_type is None else base_socket(socket_type)
     given = {"Switch": gate, "False": broadcast(off, shape), "True": broadcast(on, shape)}
     return Expr.of(bpy.types.GeometryNodeSwitch, inputs=given, socket="Output", socket_type=shape, input_type=DATA_TYPES[shape])
 

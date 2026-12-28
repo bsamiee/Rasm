@@ -1,8 +1,8 @@
 """Nodes, links and zones of one tree as declarations, and the graph expressions come to."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Hashable, Iterable, Iterator, Mapping
-from functools import cache, cached_property
+from functools import cache, cached_property, reduce
 from graphlib import TopologicalSorter
 from itertools import chain, count
 from pathlib import Path
@@ -17,8 +17,10 @@ import numpy
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.values import Value
+from rasm.nodes.expressions.conditions import menu_switch, switch
 from rasm.nodes.expressions.simplification import CHANNELS, fitted, input_shape, Inputs, shorter
-from rasm.nodes.expressions.values import Expr, Input
+from rasm.nodes.expressions.values import broadcast, Expr, Input
+from rasm.nodes.interfaces.items import MenuItem, MenuItems
 from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.interfaces.socket_types import StructureType
 from rasm.nodes.interfaces.sockets import Socket
@@ -83,6 +85,8 @@ class Graph(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def of(tree: type[bpy.types.NodeTree], /, *roots: Expr) -> Outcome["Graph"]:
         """Lowers expressions into one graph, sharing value nodes and leaving out those that change nothing, private occurrences, keyed nodes and kept roots staying.
 
+        Blender lets a menu reach one Menu Switch of a tree. One that several read reaches a switch of its own, whose outputs say what is chosen, and Switch nodes follow those.
+
         Returns:
             The graph, a fault for a tree class that has no nodes for expressions or for two
             declarations under one key.
@@ -93,8 +97,32 @@ class Graph(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             """Inputs the tree's own node class holds, shader trees combining no opacity."""
             return tuple(row for row in expr.inputs if CHANNELS.get(row[0]) != CHANNELS["Alpha"]) if shader and expr.kind is bpy.types.ShaderNodeCombineColor else expr.inputs
 
+        def menu(expr: Expr) -> tuple[Expr, tuple[MenuItem, ...]] | None:
+            """What a Menu Switch without a key chooses by, and between what."""
+            match expr:
+                case Expr(kind=bpy.types.GeometryNodeMenuSwitch, key=None, content=MenuItems(items=items), inputs=(("Menu", Expr() as read), *cases)) if len(cases) == len(items):
+                    return read, items
+                case _:
+                    return None
+
+        def source(read: Expr) -> tuple[object, str | int]:
+            return read.key or read.occurrence, read.socket
+
+        def gated(expr: Expr, chooser: Expr) -> Input:
+            """The same choice by the outputs of the one switch the menu reaches."""
+            if expr.socket != "Output":
+                return chooser.at(expr.socket, bpy.types.NodeSocketBool)
+            _, first, *others = (value for _, value in expr.inputs)
+            gates = (chooser.at(place, bpy.types.NodeSocketBool) for place in range(2, len(others) + 2))
+            return reduce(lambda held, case: switch(case[0], held, case[1], socket_type=expr.socket_type), zip(gates, others, strict=True), broadcast(first, expr.socket_type))
+
         @cache
         def settled(expr: Expr) -> Input:
+            read = menu(expr)
+            chooser = None if read is None else choosers.get(source(read[0]))
+            if chooser is not None and expr.occurrence is not chooser:
+                found = gated(expr, chooser)
+                return settled(found) if isinstance(found, Expr) else found
             match shorter(expr, operands, shader=shader) if expr.key is None else None:
                 case Expr(socket_type=shape) as found if shape is expr.socket_type:
                     return settled(found)
@@ -124,6 +152,9 @@ class Graph(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return views, tuple(TopologicalSorter({expr.occurrence: tuple(source.occurrence for source in sources(expr)) for expr in views}).static_order())
 
         views, upstream_first = arranged(roots, stated)
+        read_menus = tuple(found for expr in upstream_first if (found := menu(expr)) is not None)
+        shared = Counter(source(read) for read, _ in read_menus)
+        choosers = {source(read): menu_switch(read, dict.fromkeys(items, False), socket_type=bpy.types.NodeSocketBool) for read, items in read_menus if shared[source(read)] > 1}
         simplest = {expr: operands(expr) for expr in upstream_first}
         held = (root for view in views for root in (*view.kept, *(() if view.key is None else (view,))))
         _, order = arranged((*roots, *held), lambda expr: simplest[expr] if expr in simplest else operands(expr))
