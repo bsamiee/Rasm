@@ -157,7 +157,7 @@ auto apply_guide(CRhinoGet& getter, const rhino_getter_guide& guide) -> std::exp
         Overloaded{
             [&](magic_enum::enum_constant<rhino_getter_kind_point>) {
                 return fits(getter.IsGetPoint() ? std::optional<CRhinoGetPoint&>{static_cast<CRhinoGetPoint&>(getter)} : std::nullopt, points).and_then([&](CRhinoGetPoint& point) {
-                    return values::build_from([&](const Settings& settings, const ON_wString& preview) { return widgets::aid(settings, point).transform([&] { point.SetStringPreview(preview); }); },
+                    return values::build_from([&](const widgets::Guide& stated, const ON_wString& preview) { return widgets::aid(stated, point).transform([&] { point.SetStringPreview(preview); }); },
                         settings_of(guide),
                         values::terminated_text(guide.preview));
                 });
