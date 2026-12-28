@@ -412,8 +412,8 @@ let layouts: [Target] = [
         exclude: [
             "analysis/differences.metal", "analysis/light_rigs.json", "analysis/lighting.metal", "analysis/measurement.metal", "analysis/motion_layers.metal", "analysis/optical_flow.metal",
             "analysis/overlays.metal", "analysis/pyramids.metal", "analysis/reference_lighting.json", "analysis/reference_lighting.metal", "analysis/sorting.metal", "analysis/stripes.metal",
-            "analysis/structure_tensor.metal", "camera/aperture.json", "camera/bloom.metal", "camera/defocus.json", "camera/defocus.metal", "camera/diffraction.json", "camera/diffraction.metal", "camera/exposure.json", "camera/flares.json", "camera/flares.metal",
-            "camera/glare.metal", "camera/lens.json", "camera/lens.metal", "camera/motion_blur.metal", "camera/sensors.json", "camera/sensors.metal",
+            "analysis/structure_tensor.metal", "camera/aperture.json", "camera/bloom.metal", "camera/defocus.metal", "camera/exposure.json", "camera/flares.json", "camera/flares.metal",
+            "camera/glare.metal", "camera/lens.json", "camera/lens.metal", "camera/motion_blur.metal", "camera/point_spread.metal", "camera/sensors.json", "camera/sensors.metal",
             "camera/vignetting.metal", "color/blue_noise.metal", "color/chroma_subsampling.metal", "color/dither.metal", "color/gain_maps.metal", "color/layers.metal", "color/matching.metal",
             "color/program.metal", "film/burn.json", "film/burn.metal", "film/damage.json", "film/damage.metal", "film/emulsions.json", "film/emulsions.metal", "film/frame.json", "film/grain.metal",
             "film/light_leaks.json", "film/light_leaks.metal", "film/stocks.json", "filters/blur.metal", "filters/convolution.metal", "filters/distance_transform.metal", "filters/downsampling.metal",
@@ -429,7 +429,7 @@ let layouts: [Target] = [
         ],
         sources: [
             "pixel_format.m", "analysis/differences.cpp", "analysis/lighting.cpp", "analysis/measurement.cpp", "analysis/motion_layers.cpp", "analysis/optical_flow.cpp", "analysis/sorting.cpp",
-            "analysis/stripes.cpp", "analysis/structure_tensor.cpp", "camera/defocus.cpp", "camera/diffraction.cpp", "camera/flares.cpp", "camera/glare.cpp", "camera/motion_blur.cpp",
+            "analysis/stripes.cpp", "analysis/structure_tensor.cpp", "camera/defocus.cpp", "camera/flares.cpp", "camera/glare.cpp", "camera/motion_blur.cpp", "camera/point_spread.cpp",
             "camera/sensors.cpp", "color/blue_noise.cpp", "color/dither.cpp", "color/layers.cpp", "color/matching.cpp", "film/burn.cpp", "film/photograph.cpp", "filters/blur.cpp",
             "filters/convolution.cpp", "filters/distance_transform.cpp", "filters/edges.cpp", "filters/guided.cpp", "filters/local_tone.cpp", "filters/morphology.cpp", "filters/repair.cpp", "filters/restoration.cpp",
             "masks/foreground.cpp", "masks/selection.cpp", "masks/sky_segmentation.cpp", "painting/glyphs.cpp", "painting/hatching.cpp", "painting/kuwahara.cpp", "painting/mosaics.cpp", "painting/paint.cpp",
