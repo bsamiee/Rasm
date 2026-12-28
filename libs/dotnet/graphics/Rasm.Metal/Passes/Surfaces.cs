@@ -41,7 +41,7 @@ internal static class Surfaces {
             SurfaceReading.Bounce bounce => scope.Record(nameof(Planners.viewport_occlusion_plan), _ => Searched(view, bounce.Search),
                 (viewport_occlusion_role.bounced, destination), [.. Seen<viewport_occlusion_role>(view), (viewport_occlusion_role.light, bounce.Light)]),
             SurfaceReading.Shade shade => scope.Record(nameof(Planners.imaging_relight_plan), pins => Relit(view, shade.Compared with { Lamps = [] }, pins),
-                (relighting_role.light, destination), [(relighting_role.scene, shade.Scene), (relighting_role.depth, view.Distances)]),
+                (relighting_role.light, destination), [(relighting_role.scene, shade.Scene), (relighting_role.depth, view.Points)]),
             SurfaceReading.Fitted fit => scope.Record(nameof(Planners.viewport_normal_plan),
                 _ => new viewport_normal_fit { camera = view.Camera.Metric(), reach = (float)fit.Reach.Meters, samples = (uint)fit.Samples },
                 (viewport_normal_role.picture, destination), Seen<viewport_normal_role>(view)),
@@ -64,16 +64,14 @@ internal static class Surfaces {
                 .. Seen<viewport_tone_role>(view), (viewport_tone_role.table, drawn.Table), (viewport_tone_role.color, drawn.Scene),
                 (viewport_tone_role.measure, view.Measure), (viewport_tone_role.tint, view.Tint),
             ]),
-            SurfaceTexture texture => from picture in IO.pure(texture.Picture.Content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Associated
-                                          ? new Picture.Positional(texture.Picture, new PositionalOperation.Alpha(AlphaConvention.Straight)) : texture.Picture)
-                                      from texels in scope.Texture(picture)
+            SurfaceTexture texture => from texels in scope.Texture(texture.Picture)
                                       from laid in scope.Record(nameof(Planners.viewport_texture_plan), _ => Textured(view, texture, (uint)texels.Width, (uint)texels.Height),
                                           (viewport_texture_role.result, destination), [
-                                              .. Seen<viewport_texture_role>(view), (viewport_texture_role.picture, picture), (viewport_texture_role.under, drawn.Scene),
+                                              .. Seen<viewport_texture_role>(view), (viewport_texture_role.picture, texture.Picture), (viewport_texture_role.under, drawn.Scene),
                                           ])
                                       select laid,
             DepthRelight relight => scope.Record(nameof(Planners.imaging_relight_plan), pins => Relit(view, relight, pins), (relighting_role.picture, destination), [
-                (relighting_role.scene, drawn.Scene), (relighting_role.depth, view.Distances), (relighting_role.normals, view.Normals), (relighting_role.albedo, view.Albedo),
+                (relighting_role.scene, drawn.Scene), (relighting_role.depth, view.Points), (relighting_role.normals, view.Normals), (relighting_role.albedo, view.Albedo),
                 (relighting_role.light, view.Light), (relighting_role.hidden, view.Hidden), (relighting_role.open, view.Open), (relighting_role.bounced, view.Bounced),
             ]),
             SurfacePrint print => scope.Record(nameof(Planners.viewport_mark_plan), pins => Laid(view, print, pins),
