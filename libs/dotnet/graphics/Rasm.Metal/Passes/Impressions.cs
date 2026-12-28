@@ -173,7 +173,7 @@ internal static unsafe class Impressions {
     private static PrintedSheet Toned(PrintedSheet sheet)
         => new(sheet.Picture, sheet.Pixels, sheet.Size, new PrintProcess(sheet.Process.EachPlate(static plate => plate with {
             screen = new Print_screen { ruling = plate.screen.ruling, lattice = plate.screen.lattice },
-            press = new Print_press { film = plate.press.film, depth = plate.press.depth, spread = plate.press.spread, refusal = plate.press.refusal },
+            press = new Print_press { film = plate.press.film, depth = plate.press.depth, land = plate.press.land, spread = plate.press.spread },
             offset = default,
             turn = 0f,
             stretch = 0f,
@@ -185,7 +185,6 @@ internal static unsafe class Impressions {
         PrintProcess process = sheet.Process;
         PaperSheet paper = sheet.Paper;
         Print_plate[] plates = [.. process.Plates.Map(static plate => plate.Settings)];
-        Print_head[] heads = [.. sheet.Raster.Map(static raster => new Print_head { marks = raster.Marks, diffusion = raster.Diffusion })];
         Plate_setter[] setters = [.. setter];
         Sheet_crease[] folds = [.. paper.Folds];
         Paper_curl[] curls = [.. paper.Curls];
@@ -199,15 +198,15 @@ internal static unsafe class Impressions {
                 texel_size = view.TexelSize, center = view.Center, place = sheet.Middle, size = sheet.Size, separation = process.Separation, stock = process.Stock,
                 paper = process.Draws.Paper.Parameters(), registration = process.Draws.Registration.Parameters(), screen = process.Draws.Screen.Parameters(), press = process.Draws.Press.Parameters(),
             },
-            columns = (uint)sheet.Pixels.Width, rows = (uint)sheet.Pixels.Height, rounds = (uint)sheet.Rounds, exposed_rows = (uint)rows, lamp = sheet.Lamp,
+            columns = (uint)sheet.Pixels.Width, rows = (uint)sheet.Pixels.Height, exposed_rows = (uint)rows, lamp = sheet.Lamp,
+            head = sheet.Raster.Map(static raster => new Print_head { marks = raster.Marks, diffusion = raster.Diffusion }).IfNone(default(Print_head)),
             sheet = new Whole_sheet { paper = paper.Settings },
         };
         return new Job(new Step(nameof(Planners.imaging_print_plan), view.Extent,
-            [Bytes(proof), Bytes<Print_plate>(plates), Bytes<Print_head>(heads), Bytes<Plate_setter>(setters), Bytes<Sheet_crease>(folds), Bytes<Paper_curl>(curls), Bytes<Paper_rip>(rips),
+            [Bytes(proof), Bytes<Print_plate>(plates), Bytes<Plate_setter>(setters), Bytes<Sheet_crease>(folds), Bytes<Paper_curl>(curls), Bytes<Paper_rip>(rips),
                 Bytes<Rip_point>(points), Bytes<Paper_fastener>(fasteners), Bytes<Paper_waves>(waves), Bytes<Paper_marks>(marks)],
             read.Map(static slot => ((uint)slot.Role, slot.Pictures, slot.Stacked)).Strict()), pins => Placed(pins, proof with {
                 plates = new Print_plate_rows { first = pins.Of<Print_plate>(plates), count = (uint)plates.Length },
-                head = heads is [] ? null : pins.Of<Print_head>(heads),
                 setter = setters is [] ? null : pins.Of<Plate_setter>(setters),
                 sheet = proof.sheet with {
                     folds = new Sheet_crease_rows { first = pins.Of<Sheet_crease>(folds), count = (uint)folds.Length },

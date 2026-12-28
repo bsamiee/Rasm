@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Color;
@@ -35,9 +34,6 @@ public sealed record Halftone(
     [Description("What the rows run along, in place of straight rows")]
     public Option<FormGuides> Form { get; init; }
 
-    [Description("Times the grains of a screen push each other apart")]
-    [Range(1, 32)] public int Rounds { get; init; } = 6;
-
     public static Halftone Lines { get; } = Default with { Mark = Some(screen_mark_line) };
     public static Halftone CrossedLines { get; } = Default with { Mark = Some(screen_mark_crossed_lines) };
     public static Halftone Stars { get; } = Default with { Mark = Some(screen_mark_star) };
@@ -62,9 +58,9 @@ public sealed record Halftone(
         PrintProcess marked = Mark.Fold(Process, static (held, mark) => held.EachPlate(plate => plate with { screen = plate.screen with { mark = mark } })).Colored(Inks);
         PrintProcess inked = Paper.Fold(marked, static (held, paper) => held.On(paper)).Faultless;
         return from plates in Process.Valid
-               from valid in Fault.Unless(float.IsNormal(texel) && texel > 0f && Rounds is >= 1 and <= 32, ImagingReason.Range, (Size, ruling, Rounds))
+               from valid in Fault.Unless(float.IsNormal(texel) && texel > 0f, ImagingReason.Range, (Size, ruling))
                from sheet in Form.IfNone(static () => new FormGuides()).Lead(PrintedSheet.Of(input, context, texel, Form.IsSome ? inked.AlongForm() : inked,
-                   s_sheet.Sized(context.Canvas.Point(Vector2.One) * texel)) with { Rounds = Rounds }, context)
+                   s_sheet.Sized(context.Canvas.Point(Vector2.One) * texel)), context)
                select sheet;
     }
 }

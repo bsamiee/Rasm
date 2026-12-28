@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Color;
@@ -117,9 +116,6 @@ public sealed record InkPrint(
     [Description("Image whose four channels print the plates that take artwork, as a varnish, a foil or a die does")]
     public Option<string> Artwork { get; init; }
 
-    [Description("Times the grains of a screen push each other apart")]
-    [Range(1, 32)] public int Rounds { get; init; } = 6;
-
     // --- [PRINTING]
 
     public EffectNeeds Needs
@@ -139,7 +135,7 @@ public sealed record InkPrint(
         PrintProcess process = (Form.IsSome ? Process.AlongForm() : Process) with { Draws = Process.Draws.After(Clock.At(context).Period) };
         PaperSheet paper = Fitted ? Sheet.Sized(context.Canvas.Point(Vector2.One) * texel) : Sheet;
         return from plates in Process.Valid
-               from valid in Fault.Unless(width is > 0d and < double.PositiveInfinity && Rounds is >= 1 and <= 32, ImagingReason.Range, (width, Rounds))
+               from valid in Fault.Unless(width is > 0d and < double.PositiveInfinity, ImagingReason.Range, width)
                from pattern in ScreenPicture.Traverse(context.Image).As()
                from bends in Bends.Traverse(context.Image).As()
                from relief in Relief.Traverse(context.Image).As()
@@ -147,7 +143,6 @@ public sealed record InkPrint(
                let original = PrintedSheet.Of(input, context, texel, process, paper)
                from sheet in Form.IfNone(static () => new FormGuides()).Lead(original with {
                    Picture = Copier.Fold(original.Picture, (held, copier) => copier.Of(held, original.Pixels, original.Size)),
-                   Rounds = Rounds,
                    Raster = Raster,
                    Lamp = Lamp,
                    ScreenPicture = pattern.Map(static frame => Picture.Of(frame)),

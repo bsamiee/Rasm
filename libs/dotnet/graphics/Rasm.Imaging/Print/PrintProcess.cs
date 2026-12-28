@@ -9,6 +9,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Warping;
 using Wacton.Unicolour;
 using static Rasm.Imaging.Media.MediaTypes;
+using static Rasm.Imaging.Media.PlateTypes;
 
 namespace Rasm.Imaging.Print;
 
@@ -115,7 +116,7 @@ public sealed record PrintProcess(
                 Settings = plate.Settings with {
                     ink = new Print_ink {
                         printed = reflectance_white_board, sheet = reflectance_white_board, density = Density(color),
-                        scattering = plate.Settings.ink.scattering, solubility = plate.Settings.ink.solubility,
+                        scattering = plate.Settings.ink.scattering, solubility = plate.Settings.ink.solubility, refusal = plate.Settings.ink.refusal,
                     },
                 },
             }).IfNone(plate)).Strict(),
@@ -126,7 +127,8 @@ public sealed record PrintProcess(
     [Description("Inks laid without a fault of the press on a sheet without tooth, as a clean halftone")]
     public PrintProcess Faultless
         => EachPlate(static plate => plate with {
-            press = new Print_press { film = plate.press.film, depth = plate.press.depth, roughness = plate.press.roughness, spread = plate.press.spread },
+            ink = plate.ink with { refusal = 0f },
+            press = new Print_press { film = plate.press.film, depth = plate.press.depth, land = plate.press.land, roughness = plate.press.roughness, absorbed = plate.press.absorbed, spread = plate.press.spread },
             offset = default,
             turn = 0f,
             stretch = 0f,

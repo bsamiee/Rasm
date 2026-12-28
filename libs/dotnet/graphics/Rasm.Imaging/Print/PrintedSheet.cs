@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using System.Numerics;
 using CommunityToolkit.HighPerformance;
@@ -80,9 +79,6 @@ public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 S
 
     [Description("Pictures of four channels each for the plates that print artwork, all of one size")]
     public Seq<Picture> Artwork { get; init; }
-
-    [Description("Times the grains of a screen push each other apart")]
-    [Range(1, 32)] public int Rounds { get; init; } = 6;
 
     [Description("Print head that sets fixed marks in place of the plates' screens")]
     public Option<Rasterizing> Raster { get; init; }
