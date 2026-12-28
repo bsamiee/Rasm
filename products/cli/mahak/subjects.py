@@ -22,7 +22,7 @@ from rasm.textures.materials.channels import map_kind, MapKind
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-FAMILIES: Final = resources.files(__name__.rpartition(".")[0]).joinpath("subjects")
+FAMILIES: Final = resources.files(__name__.rpartition(".")[0]).joinpath("subjects", "families")
 PICTURES: Final = frozenset(f".{suffix}" for held in OpenImageIO.get_string_attribute("extension_list").split(";") for suffix in held.partition(":")[2].split(","))
 FILMS: Final = frozenset({".mov", ".mp4", ".mkv", ".webm", ".avi", ".m4v"})
 
