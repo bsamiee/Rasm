@@ -370,48 +370,6 @@ TEST_CASE("Distances to crossed strokes ignore the edges buried where they overl
     }
 }
 
-TEST_CASE("Contours of a cone fill the disks of its levels", "[gpu][vector][pictures]") {
-    constexpr simd_double2 center{24.2, 23.6};
-    constexpr std::array levels{5.0F, 12.25F, 19.0F};
-    @autoreleasepool {
-        const Bench bench;
-        const auto cone = std::views::indices(side * side) | std::views::transform([](std::uint32_t pixel) {
-            const auto row = pixel / side;
-            const simd_double2 at{pixel % side + 0.5, row + 0.5};
-            return std::array{static_cast<float>(simd_distance(at, center)), 0.0F, 0.0F, 0.0F};
-        }) | std::ranges::to<std::vector>();
-        const auto source = bench.target(MTLTextureUsageShaderRead, std::as_bytes(std::span{cone}));
-        vector_field field{};
-        field.texture = (__bridge void*)source;
-        field.levels = levels.data();
-        field.level_count = levels.size();
-        field.frame = unmoved;
-        field.channels = simd_float4{1, 0, 0, 0};
-        field.smoothness = 1;
-        const auto contours = made<vector_contours, vector_contours_destroy>([&](auto value, auto error) { return vector_contours_trace(bench.library.get(), &field, value, error); });
-        const auto lines = vector_contours_read(contours.get());
-#pragma clang unsafe_buffer_usage begin
-        const std::span subpaths{lines.subpaths, lines.subpath_count};
-        const std::span numbers{lines.levels, lines.subpath_count};
-        const std::span curves{lines.curves, lines.curve_count};
-#pragma clang unsafe_buffer_usage end
-        REQUIRE(subpaths.size() == levels.size());
-        CHECK(std::ranges::all_of(subpaths, [](const vector_subpath& subpath) static { return subpath.closed == 1U; }));
-        std::size_t first = 0U;
-        std::ranges::for_each(std::views::zip(subpaths, numbers), [&](const auto& pair) {
-            const auto& [subpath, level] = pair;
-            const auto ring = curves.subspan(std::exchange(first, first + subpath.curve_count), subpath.curve_count);
-            const auto held = bench.picture(Sketch{}.add(ring, {1, 0, 0, 1}));
-            const auto filled = bench.drawn(*held, view(), MTLTextureUsageShaderWrite);
-            const auto area = std::ranges::fold_left(filled, 0.0, [](double sum, const auto& pixel) static { return sum + static_cast<double>(pixel[0]); });
-            const auto radius = static_cast<double>(std::span{levels}[level]);
-            CAPTURE(level, area);
-            CHECK(std::abs(std::sqrt(area / std::numbers::pi) - radius) < 0.05);
-        });
-        CHECK(first == curves.size());
-    }
-}
-
 TEST_CASE("A drawing or view that cannot be drawn is refused with its reason", "[gpu][vector][pictures]") {
     @autoreleasepool {
         const Bench bench;

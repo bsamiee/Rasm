@@ -31,9 +31,9 @@ typedef struct ROLE(wear, 0.3F) material_fading {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline float material_fading_dose(const float lightfastness, const float filtered) {
-    const float megalux_hours = -1.514F + 0.310F * filtered;
+    const float first_class = -1.514F + 0.310F * filtered;
     const float class_rate = 0.900F + 0.259F * filtered;
-    return __builtin_expf(megalux_hours + class_rate * (lightfastness - 1.0F));
+    return __builtin_expf(first_class + class_rate * (lightfastness - 1.0F));
 }
 
 #ifdef __METAL_VERSION__
@@ -46,7 +46,7 @@ static inline float material_fading_dose(const float lightfastness, const float 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::always_inline]] [[gnu::always_inline]] static inline auto daylight(const Surface_state held, const float sun, const float lean, const float heading) -> float {
+[[gnu::always_inline]] static inline auto daylight(const Surface_state held, const float sun, const float lean, const float heading) -> float {
     constexpr float path = 0.4F;
     const Surface_surroundings around = held.surroundings;
     const float3 toward = around.toward(lean, heading);
@@ -63,7 +63,7 @@ static inline float material_fading_dose(const float lightfastness, const float 
         metal::min(years, held.age) * brightness * (1.0F - hidden) * daylight(held, sun, lean, heading) * uneven(held.stock.point, reach, brownian, unevenness, held.stock.footprint(), seed);
     const float crown = metal::saturate(held.shape(crest).convexity.x * crest);
     const float lost = light * daylight_year * noticed / material_fading_dose(lightfastness, filtered) + rubbing * crown;
-    const float perished = shading::removed_share(safe_div(light * (1.0F - filtered), chalking));
+    const float perished = -expm1(-safe_div(light * (1.0F - filtered), chalking));
     const Band_spectrum bare = Pigment::from(float3(undyed)).absorption;
     const Surface_state faded = redyed(held, [&](const Band_spectrum own) { return mix(bare, own, metal::exp(-lost)); });
     const auto matte = with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness, &metal_surface_properties::coat_roughness>(

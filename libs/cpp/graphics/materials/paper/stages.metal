@@ -19,4 +19,5 @@ MATERIAL_STAGE(material_folded);
 MATERIAL_STAGE(material_crumpling);
 MATERIAL_STAGE(material_cockling);
 MATERIAL_STAGE(material_paper_aging);
+MATERIAL_STAGE(material_foxing);
 MATERIAL_JOIN(material_mounting);

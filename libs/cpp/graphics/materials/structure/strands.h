@@ -45,6 +45,7 @@ typedef struct material_strands {
     float taper PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a strand over which its ends narrow and shallow, blunt at 0 and a spindle at 1");
     float blunt PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Which end stays whole, the far one at 1, as where a dragged stone tears out, and the near one at -1. Both narrow alike at 0");
     float thinning PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its width and depth a strand has lost by its far end, as a hair does toward its tip") USUAL(0.0F, 0.8F);
+    float flat PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its width a strand keeps level across its middle, 0 for a round back and 1 for square sides, as a notched blade leaves");
     float displaced PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the matter under the middle line that stands in 2 shoulders beside it, 1 moving matter and removing none");
     float asymmetry PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Bias of displaced matter toward one shoulder, 0 splitting it evenly");
     float effaced PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a strand lost where a deeper or higher one crosses it, 0 piling both up and 1 leaving the deeper alone, as a later cut does");
@@ -171,27 +172,37 @@ struct Strand_sample {
 
 struct Strand_section {
     static constexpr constant float conserving = 7.0F;
+    static constexpr constant float finest_side = 0x1p-6F;
 
     float shoulder;
     float bias;
+    float flat = 0.0F;
 
-    auto rise(const float t) const -> float {
+    static auto of(const float displaced, const float asymmetry, const float wanted) -> Strand_section {
+        const float held = metal::min(wanted, 1.0F - finest_side);
+        const float shoulder = conserving * displaced * (1.0F + 1.875F * held / (1.0F - held));
+        return {shoulder, shoulder * asymmetry, held};
+    }
+
+    auto beyond(const float t) const -> float { return metal::copysign(metal::max(metal::abs(t) - flat, 0.0F) / (1.0F - flat), t); }
+
+    auto rise_beyond(const float t) const -> float {
         const float s = t * t;
         const float symmetrical = t * (1.0F - s * ((2.0F + shoulder) / 3.0F - s * ((1.0F + 2.0F * shoulder) / 5.0F - s * shoulder / 7.0F)));
         return symmetrical - bias * s * s * (1.0F / 4.0F - s * (1.0F / 3.0F - s / 8.0F));
     }
 
-    auto level(const float t) const -> float {
+    auto level_beyond(const float t) const -> float {
         const float s = 1.0F - t * t;
         return s * s * (1.0F - (shoulder + bias * t) * t * t);
     }
 
-    auto slope(const float t) const -> float {
+    auto slope_beyond(const float t) const -> float {
         const float s = t * t;
         return (1.0F - s) * (-2.0F * t * (2.0F + shoulder - 3.0F * shoulder * s) - bias * s * (3.0F - 7.0F * s));
     }
 
-    auto power(const float t) const -> float {
+    auto power_beyond(const float t) const -> float {
         const float s = t * t;
         const float3 a(-2.0F * (2.0F + shoulder), 4.0F * (1.0F + 2.0F * shoulder), -6.0F * shoulder);
         const float symmetrical = t * s * (a.x * a.x / 3.0F + s * (2.0F * a.x * a.y / 5.0F + s * ((a.y * a.y + 2.0F * a.x * a.z) / 7.0F + s * (2.0F * a.y * a.z / 9.0F + s * a.z * a.z / 11.0F))));
@@ -201,9 +212,20 @@ struct Strand_section {
         return symmetrical + bias * s * s * (bias * t * asymmetric - cross);
     }
 
-    auto integral(const float t) const -> float4 { return float4(rise(t), level(t), power(t), slope(t)); }
+    auto integral(const float t) const -> float4 {
+        const float side = 1.0F - flat;
+        const float u = beyond(t);
+        return float4(metal::clamp(t, -flat, flat) + side * rise_beyond(u), level_beyond(u), power_beyond(u) / side, slope_beyond(u) / side);
+    }
 
-    auto whole() const -> float2 { return float2((16.0F / 15.0F) * (1.0F - shoulder / conserving), (256.0F / 105.0F) * (1.0F + shoulder * shoulder / 11.0F + (17.0F / 429.0F) * bias * bias)); }
+    auto whole() const -> float2 {
+        const float2 sides = float2((16.0F / 15.0F) * (1.0F - shoulder / conserving), (256.0F / 105.0F) * (1.0F + shoulder * shoulder / 11.0F + (17.0F / 429.0F) * bias * bias));
+        return float2(2.0F * flat + (1.0F - flat) * sides.x, sides.y / (1.0F - flat));
+    }
+
+    auto center() const -> float2 { return bias * float2((1.0F - flat) / -24.0F, (1.0F + 2.0F * shoulder) / (15.0F * (1.0F - flat))); }
+
+    auto crossing() const -> float { return flat + (1.0F - flat) * metal::rsqrt(metal::max(shoulder, 1.0F)); }
 };
 
 struct Strand_shape {
@@ -213,10 +235,9 @@ struct Strand_shape {
     float2 end;
 
     static auto of(const material_strands strands) -> Strand_shape {
-        const float shoulder = Strand_section::conserving * strands.displaced;
-        const Strand_section section{shoulder, shoulder * strands.asymmetry};
+        const Strand_section section = Strand_section::of(strands.displaced, strands.asymmetry, strands.flat);
         const float2 whole = section.whole();
-        const float2 center = section.bias * float2(-1.0F / 24.0F, (1.0F + 2.0F * shoulder) / 15.0F);
+        const float2 center = section.center();
         return {section, whole, center - 0.5F * whole, center + 0.5F * whole};
     }
 };
@@ -252,12 +273,12 @@ struct Crease_profile {
     auto integral(const float t) const -> float4 {
         const float x = metal::clamp(t, -1.0F, 1.0F);
         const float s = x * x;
-        const Strand_section section{};
+        const float4 section = Strand_section{}.integral(x);
         const float energy = x * (1.0F + s * (-4.0F / 3.0F + s * (6.0F / 5.0F + s * (-4.0F / 7.0F + s / 9.0F))));
-        return float4(section.rise(x), energy, section.level(x), section.slope(x));
+        return float4(section.x, energy, section.y, section.w);
     }
 
-    auto steepness(const float x) const -> float { return Strand_section{}.power(metal::clamp(x, -1.0F, 1.0F)); }
+    auto steepness(const float x) const -> float { return Strand_section{}.integral(metal::clamp(x, -1.0F, 1.0F)).z; }
 
     auto bend(const float x) const -> float { return metal::abs(x) < 1.0F ? 12.0F * x * x - 4.0F : 0.0F; }
 
@@ -569,7 +590,7 @@ template <uint Visits, typename Sample, typename Finish>
     const uint directions = looped ? 1U : metal::clamp(Steps<most_families>(metal::ceil(2.0F * metal::sqrt(crowded * (reached_by(fan) - close)))).count, 1U, most_families / sides);
     const uint families = sides * directions;
 
-    const float cutting = metal::rsqrt(metal::max(shape.section.shoulder, 1.0F));
+    const float cutting = shape.section.crossing();
     const float crossings = density * (1.0F - sparing * 2.0F * cutting * (1.0F - cutting));
     const float shown = metal::mix(1.0F, exprel(-crossings), effaced);
     const Strand_mean blurred = mean(guide, shape, density, shown);

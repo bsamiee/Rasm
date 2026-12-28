@@ -166,3 +166,12 @@ TEST_CASE("damp climbs a wall as high as Hall and Hoff's theory and two walls of
     CAPTURE(name, years);
     CHECK(std::abs(functions::damp_height(built, years) - height) <= tolerance * height);
 }
+
+TEST_CASE("each Blue Wool class pales at the dose the Canadian Conservation Institute lists, with ultraviolet and without", "[limits]") {
+    const auto [lightfastness, open, filtered] = GENERATE(table<float, float, float>(
+        {{1.0F, 0.22F, 0.3F}, {2.0F, 0.6F, 1.0F}, {3.0F, 1.5F, 3.0F}, {4.0F, 3.5F, 10.0F}, {5.0F, 8.0F, 30.0F}, {6.0F, 20.0F, 100.0F}, {7.0F, 50.0F, 300.0F}, {8.0F, 120.0F, 1000.0F}}));
+    constexpr float listed = 0.12F;
+    CAPTURE(lightfastness);
+    CHECK(std::abs(functions::fading_dose(lightfastness, 0.0F) / open - 1.0F) < listed);
+    CHECK(std::abs(functions::fading_dose(lightfastness, 1.0F) / filtered - 1.0F) < listed);
+}

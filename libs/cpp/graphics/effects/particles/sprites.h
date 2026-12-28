@@ -11,7 +11,7 @@ enum { effect_sprite_tile = 8, effect_sprite_level_limit = 12, effect_sprite_til
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum __attribute__((enum_extensibility(closed))) effect_sprite_shape : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) effect_sprite_shape : uint16_t {
     effect_sprite_shape_disc MEANING("Round, fading toward its rim over the softness"),
     effect_sprite_shape_sphere MEANING("Round and lit from one side, with a surface that bulges toward the eye"),
     effect_sprite_shape_sheet MEANING("The whole piece between its half axes, as paper or a grain of a picture"),
@@ -20,14 +20,23 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_sprite_shape : u
     effect_sprite_shape_outline MEANING("One of the caller's pictures of distance to an outline, in half axes and negative inside. Crisp at any size")
 } effect_sprite_shape;
 
+typedef enum effect_sprite_order : uint32_t {
+    effect_sprite_order_middle MEANING("Near to far by the middle of each sprite"),
+    effect_sprite_order_pixel MEANING("Near to far at each pixel by slope and bulge, for pieces that cross each other"),
+    effect_sprite_order_none MEANING("As they come, for sprites that all have opacity 0 and only add light")
+} effect_sprite_order;
+
 typedef struct effect_sprite {
     packed_float2 place MEANING("Middle as the shutter closes, in pixels to the right and down");
     float depth PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance of the middle along the view axis");
     uint32_t number MEANING("Identity, which the picture of identities holds");
     packed_float4 axes MEANING("Two half axes in pixels to the right and down. A disc seen at a slant has a short one");
     packed_float2 slope MEANING("Meters the piece lies farther for each pixel to the right and down");
+    float blur PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "Radius of the disc a lens out of focus spreads each of its points over. The sprite grows by it and keeps its light");
+    float softness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the way in from its rim over which it fades");
     packed_float3 travel MEANING("Way it went while the shutter was open, in pixels to the right and down and in meters away");
-    uint32_t form MEANING("Shape, softness and picture, as effect_sprite_form packs them");
+    effect_sprite_shape shape;
+    uint16_t picture MEANING("Place in the caller's pictures, for a picture or an outline");
     packed_float3 light MEANING("Light that reaches the eye from it where it covers a pixel in full");
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light from behind that it holds back there. 0 adds light alone");
 } effect_sprite;
@@ -42,7 +51,7 @@ typedef struct effect_sprites {
         parameter_unit_one, 1, effect_sprite_round_limit, "Passes in which a crowded tile goes on, each with up to 2,048 sprites from near to far. The farthest are left out where these run out")
         USUAL(4, 64);
     uint32_t taps PARAMETER(parameter_unit_one, 1, effect_sprite_tap_limit, "Most places along its way at which a moving picture is drawn. Every other shape blurs exactly") USUAL(4, 16);
-    uint32_t by_pixel MEANING("1 orders sprites at each pixel by slope and bulge, for pieces that cross each other. 0 orders them by their middles");
+    effect_sprite_order order;
     float finished PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of light from behind at which a pixel is done") USUAL(0.0F, 0.01F);
     float contact PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance before a surface over which a sprite fades into it. 0 for a sharp cut") USUAL(0.0F, 0.5F);
     float fill PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light on a sphere that comes from every side") USUAL(0.1F, 0.6F);
@@ -63,7 +72,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_sprites_role : u
     effect_sprites_role_identity MEANING("Number of the sprite seen there plus one, 0 for the scene")
 } effect_sprites_role;
 
-typedef enum __attribute__((enum_extensibility(closed))) effect_sprites_constant : uint32_t { effect_sprites_constant_by_pixel, effect_sprites_constant_resumes } effect_sprites_constant;
+typedef enum __attribute__((enum_extensibility(closed))) effect_sprites_constant : uint32_t { effect_sprites_constant_order, effect_sprites_constant_resumes } effect_sprites_constant;
 
 typedef struct effect_sprite_grid {
     uint32_t across MEANING("Pixels of the picture");
@@ -74,7 +83,7 @@ typedef struct effect_sprite_grid {
     uint32_t first MEANING("Place of the first tile of each level. Each level doubles the side of a tile")[effect_sprite_level_limit];
 } effect_sprite_grid;
 
-static_assert(sizeof(effect_sprite) == 72U && alignof(effect_sprite) == 4U && __builtin_offsetof(effect_sprite, form) == 52U);
+static_assert(sizeof(effect_sprite) == 80U && alignof(effect_sprite) == 4U && __builtin_offsetof(effect_sprite, light) == 64U);
 static_assert(sizeof(effect_sprites) == 220U && alignof(effect_sprites) == 4U && __builtin_offsetof(effect_sprites, view) == 44U);
 static_assert(sizeof(effect_sprite_grid) == 68U && alignof(effect_sprite_grid) == 4U);
 
@@ -82,13 +91,9 @@ static_assert(sizeof(effect_sprite_grid) == 68U && alignof(effect_sprite_grid) =
 
 PRESET effect_sprites effect_sprites_standard = {.tiles = 8U, .rounds = 16U, .taps = 8U, .finished = 0x1p-9F, .fill = 0.3F, .sun = {0.0F, 0.0F, 1.0F}};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-static inline uint32_t effect_sprite_form(const effect_sprite_shape shape, const float softness, const uint32_t picture) {
-    return shape | (uint32_t)(softness * 4095.0F + 0.5F) << 4U | picture << 16U;
-}
-
 #ifndef __METAL_VERSION__
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __cplusplus
 extern "C" {
@@ -96,7 +101,7 @@ extern "C" {
 
 #pragma clang assume_nonnull begin
 
-size_t effect_sprites_plan(const effect_sprites* sprites, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] size_t effect_sprites_plan(const effect_sprites* sprites, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 

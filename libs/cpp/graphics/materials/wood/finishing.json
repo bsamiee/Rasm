@@ -149,5 +149,5 @@
         "orbital_sander": { "base": "sanding_block", "bridging": 0.02, "pad": 0.125, "stroke": 0.006, "swirl": 0.0025, "fan": 3.1416, "seed": 53 }
     },
     "material_abrasion": { "wire_brushed": { "passes": ["wire_on_wood"], "load": 1.0 }, "block_sanded": { "passes": ["sanding_block"], "load": 1.0 }, "orbital_sanded": { "passes": ["orbital_sander"], "load": 1.0 } },
-    "material_fading": { "sunned_pine": { "undyed": [0.52, 0.26, 0.1], "years": 3.0, "lifetime": 6.0, "unevenness": 0.1, "reach": 0.6, "seed": 54 } }
+    "material_fading": { "sunned_pine": { "undyed": [0.52, 0.26, 0.1], "years": 3.0, "brightness": 1.0, "lightfastness": 6.1, "unevenness": 0.1, "reach": 0.6, "seed": 54 } }
 }

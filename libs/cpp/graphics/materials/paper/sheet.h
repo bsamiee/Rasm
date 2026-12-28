@@ -1,13 +1,9 @@
 #pragma once
 
-#include "finishing.h"
 #include "graphics/materials/stage.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/structure/strands.h"
 #include "graphics/shading/primitives.h"
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-enum { material_paper_inclusions = 3 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -59,14 +55,13 @@ typedef struct material_paper_inclusion {
     float lift PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of their thickness standing out of the face");
 } material_paper_inclusion;
 
+MATERIAL_ROWS(material_paper_inclusion);
+
 typedef struct ROLE(substance, 0.1F) material_paper {
     material_pulp pulp;
     material_mold mold;
-    material_paper_inclusion inclusions MEANING("Matter strewn in the vat or laid on the wet sheet")[material_paper_inclusions];
-    material_paper_coating coating;
-    material_calendering calendering;
-    float tooth PARAMETER(parameter_unit_meter, 0.0F, 0.002F, "Standard deviation of the height the felt or drying loft leaves") USUAL(0.0F, 0.0001F);
-    float felt PARAMETER(parameter_unit_meter, 0.00005F, 0.05F, "Longest distance between the hollows of that grain") USUAL(0.0002F, 0.003F);
+    material_paper_inclusion_rows inclusions MEANING("Matter strewn in the vat or laid on the wet sheet, each kind over the one before");
+    material_roughness tooth MEANING("Grain the felt, the plates or the drying loft leaves on the face");
     float sizing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pores gelatin, starch or rosin closes, which keeps ink and damp at the face");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the fibers and their size") USUAL(0.4F, 0.9F);
     float diffuse_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Flattening of the diffuse falloff by loose fibers") USUAL(0.2F, 0.8F);
@@ -79,16 +74,16 @@ typedef struct ROLE(substance, 0.1F) material_paper {
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/structure/relief.h"
+#include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
-#include "graphics/shading/surfaces/diffuse.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
-#include "optics.h"
+#include "graphics/shading/surfaces/sheets.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -139,16 +134,9 @@ inline auto material_mold::rim(const Surface_location at, const uint field) cons
 
 // --- [FORMATION]
 
-static inline auto clouded(const Surface_location at, const float reach, const float hurst, const uint field) -> metal::array<Dual<2>, 2> {
-    const Wander drift = wander(at.point, reach, hurst, 1.0F, at.footprint(), field);
-    const auto cloud = [&](const int lane) { return with<&Dual<2>::variance>(along(drift.relief(lane), at) * (1.0F / drift.deviation), metal::saturate(1.0F - drift.seen)); };
-    return {{cloud(0), cloud(1)}};
-}
-
 inline auto material_paper::operator()(const Surface_state held) const -> Surface_state {
+    constexpr float cellulose_density = 1500.0F;
     constexpr float flocculation = 0.15F;
-    constexpr float woolen = 0.5F;
-    constexpr float3 stilbene(0.05F, 0.0F, 1.0F);
     const Surface_location at = held.stock;
     const Strand_guide run = straight_guide(at, mold.direction);
     const float open = (1.0F - pulp.density / cellulose_density) * metal::sqrt(1.0F - pulp.beating);
@@ -157,20 +145,19 @@ inline auto material_paper::operator()(const Surface_state held) const -> Surfac
     const auto furnish = with<&material_strands::seed>(pulp.fibers, branch(pulp.fibers.seed, seed));
     const Strand_sample web = furnish.sampled<4U * material_strand_visits>(run);
     const Dual<2> fibers = web.area() - shading::removed_share(furnish.density);
-    const auto clouds = clouded(at, pulp.floc, flocculation, branch(seed, 0U));
-    const auto grain = tooth > 0.0F ? clouded(at, felt, woolen, branch(seed, 1U))[0] * tooth : Dual<2>();
+    const Self_affine_fields clouds = material_roughness{.wavelength = pulp.floc, .hurst = flocculation, .ductility = 1.0F}.fields(at, branch(seed, 0U));
     const Dual<2> thinned = mold.grooves(run, branch(seed, 2U)) + mold.watermark;
     const Dual<2> gathered = clouds[0] * pulp.formation + mold.shadows(run, branch(seed, 2U));
 
-    const Dual<2> rim = mold.bounded() ? mold.rim(at, branch(seed, 3U)) : held.edge;
+    const Dual<2> rim = mold.bounded() ? mold.rim(at, branch(seed, 3U)) : Dual<2>(-INFINITY);
     const Dual<2> spread_out = mold.bounded() && mold.deckle > 0.0F ? smoothstep(0.0F, 1.0F, rim * (-1.0F / mold.deckle)) : Dual<2>(1.0F);
     const Dual<2> mass = max(1.0F + gathered + (fibers * metal::abs(furnish.depth) - thinned) * (1.0F / caliper), 0.0F) * spread_out;
 
     const float tone = metal::exp(pulp.mottle * clouds[1].value + pulp.contrast * fibers.value);
-    const Sheet_body whole = sheet_body(float3(pulp.color), pulp.scattering) * pulp.weight;
-    const Sheet_body body{whole.absorption * tone, whole.scattering * (1.0F - pulp.beating)};
+    const Pigment whole = Pigment::from(float3(pulp.color), pulp.scattering) * pulp.weight;
+    const Pigment body{whole.absorption * tone, whole.scattering * (1.0F - pulp.beating)};
     const float deviation = metal::sqrt(metal::max(mass.variance, 0.0F));
-    const metal::array<Sheet_body, 2> pulps{{body * metal::max(mass.value - deviation, 0.0F), body * (mass.value + deviation)}};
+    const metal::array<Pigment, 2> pulps{{body * metal::max(mass.value - deviation, 0.0F), body * (mass.value + deviation)}};
 
     struct Strewn_sheet {
         metal::array<shading::Sheet, 2> light;
@@ -178,17 +165,17 @@ inline auto material_paper::operator()(const Surface_state held) const -> Surfac
         uint element;
     };
 
-    const Strewn_sheet plain{.light = {{pulps[0].light(), pulps[1].light()}}, .element = web.coverage() > 0.5F ? web.element : held.element};
-    const Strewn_sheet strewn = fold(Steps<material_paper_inclusions>(), plain, [&](const uint index, const Strewn_sheet before) {
-        const material_paper_inclusion own = inclusions[index];
+    const Strewn_sheet plain{.light = {{shading::layer_light(pulps[0]), shading::layer_light(pulps[1])}}, .element = web.coverage() > 0.5F ? web.element : held.element};
+    const Strewn_sheet strewn = fold(Steps<field_rows_limit>(inclusions.count), plain, [&](const uint index, const Strewn_sheet before) {
+        const material_paper_inclusion own = inclusions.first[index];
         const auto strands = with<&material_strands::seed>(own.strands, branch(own.strands.seed, branch(seed, 4U + index)));
         const auto laid = [&]() -> Strewn_sheet {
             const Strand_sample found = strands.sampled<4U * material_strand_visits>(run);
             const float covered = found.coverage();
-            const shading::Sheet matter = (sheet_body(float3(own.color), own.scattering) * (cellulose_density * metal::abs(strands.depth))).light();
+            const shading::Sheet matter = shading::layer_light(Pigment::from(float3(own.color), own.scattering) * (cellulose_density * metal::abs(strands.depth)));
             const auto veiled = [&](const uint side) {
-                const shading::Sheet stacked = laid_over(laid_over((pulps[side] * own.cover).light(), matter), (pulps[side] * (1.0F - own.cover)).light());
-                return before.light[side] * (1.0F - covered) + stacked * covered;
+                const shading::Sheet above = laid_over(shading::layer_light(pulps[side] * own.cover), matter);
+                return before.light[side] * (1.0F - covered) + laid_over(above, shading::layer_light(pulps[side] * (1.0F - own.cover))) * covered;
             };
             return {.light = {{veiled(0U), veiled(1U)}}, .rise = before.rise + found.height * own.lift, .element = covered > 0.5F ? found.element : before.element};
         };
@@ -197,20 +184,18 @@ inline auto material_paper::operator()(const Surface_state held) const -> Surfac
 
     const auto sheet = with<&metal_surface_properties::diffuse_roughness,
         &metal_surface_properties::subsurface_radius,
-        &metal_surface_properties::thin_wall,
         &metal_surface_properties::thickness,
         &metal_surface_properties::fluorescence,
-        &metal_surface_properties::opacity>(lit_through(dielectric_surface(float3(1.0F), roughness), strewn.light[0] * 0.5F + strewn.light[1] * 0.5F),
+        &metal_surface_properties::opacity>(shading::lit_through(dielectric_surface(float3(1.0F), roughness), strewn.light[0] * 0.5F + strewn.light[1] * 0.5F),
         diffuse_roughness,
         float4(float3(caliper), 1.0F),
-        1.0F,
         caliper * mass.value,
-        float4(stilbene, brightener),
-        remaining * (mold.bounded() ? coverage(rim).value : 1.0F));
+        float4(shading::brightener_light, brightener),
+        remaining * coverage(rim).value);
     return held.replaced(sheet, 1.0F, held.constituent)
-               .with<&Surface_state::pores, &Surface_state::edge, &Surface_state::element>(open * (1.0F - sizing), mold.bounded() ? max(held.edge, rim) : held.edge, strewn.element)
-               .raised(gathered * (0.5F * caliper) + grain - thinned + web.height + strewn.rise)
-           >> coating >> calendering;
+        .with<&Surface_state::pores, &Surface_state::pore_depth, &Surface_state::edge, &Surface_state::boundary_distance, &Surface_state::element>(
+            open * (1.0F - sizing), mass * caliper, max(held.edge, rim), metal::min(held.boundary_distance, metal::max(-rim.value, 0.0F)), strewn.element)
+        .raised(gathered * (0.5F * caliper) + tooth(at, branch(seed, 1U)) - thinned + web.height + strewn.rise);
 }
 
 #endif

@@ -106,6 +106,7 @@ auto planned(const effect_ground_weather_scene& scene, const scheduling_request&
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-extern "C" auto effect_ground_weather_plan(const effect_ground_weather_scene* scene, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) -> std::size_t {
+extern "C" auto effect_ground_weather_plan(const effect_ground_weather_scene* scene, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
+    -> std::size_t {
     return graphics::scheduling::stated([&] { return graphics::effects::planned(*scene, *request); }, storage, size, refusal);
 }

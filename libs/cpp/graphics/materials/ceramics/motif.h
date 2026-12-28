@@ -91,7 +91,7 @@ static inline auto unfolded(const Surface_location at, const shading_symmetry sy
     return symmetry.turns > 1U || symmetry.mirrored != 0U ? folded() : at;
 }
 
-inline auto material_motif::traced(const Surface_state held, const Tile_frame tile) const -> Motif_trace {
+[[gnu::always_inline]] inline auto material_motif::traced(const Surface_state held, const Tile_frame tile) const -> Motif_trace {
     constexpr float inside = -1.0F;
     const bool single = frame == material_motif_frame_tile;
     const float2 extent(shape.extent);

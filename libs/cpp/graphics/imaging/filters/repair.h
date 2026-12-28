@@ -102,7 +102,8 @@ static_assert(__builtin_offsetof(Imaging_repair, donor) == 16U && __builtin_offs
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__
-[[gnu::nothrow]] size_t imaging_repair_plan(const Picture_repair* _Nonnull repair, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] size_t imaging_repair_plan(
+    const Picture_repair* _Nonnull repair, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }

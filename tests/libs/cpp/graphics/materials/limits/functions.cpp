@@ -4,6 +4,7 @@
 
 #include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/weathering/damp.h"
+#include "graphics/materials/weathering/fading.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/surfaces/lit_surface.h"
 #include "graphics/shading/surfaces/properties.h"
@@ -59,5 +60,7 @@ auto tilted(const Plane& plane, const std::array<float, 2> slope) -> std::array<
 auto damp_height(const Wall wall, const float years) -> float {
     return material_capillary_height({.thickness = wall.thickness, .suction = wall.suction, .water_content = wall.water_content, .evaporation = wall.evaporation}, years, 0.0F, 0.0F);
 }
+
+auto fading_dose(const float lightfastness, const float filtered) -> float { return material_fading_dose(lightfastness, filtered); }
 
 }
