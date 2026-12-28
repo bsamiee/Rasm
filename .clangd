@@ -6,11 +6,11 @@ Diagnostics:
     Includes:
         AnalyzeAngledIncludes: true
         IgnoreHeader:
-            - '/c\+\+/v1/__[a-z_]+/[^/]+\.h'
+            - '/c\+\+/v1/(__[a-z_]+/[^/]+\.h|numeric|ranges)'
             - '/(sys/_types/)?_[^/]+\.h'
+            - '/include/((.+/)?(asm-generic|bits)/.+|stdlib)\.h'
             - '/System/Library/Frameworks/[^/]+\.framework/(Versions/[^/]+/)?Frameworks/[^/]+\.framework/(Versions/[^/]+/)?Headers/[^/]+\.h'
             - rhino-sdk-cpp-[^/]+/.+\.h
-            - '/catch2/string_makers\.hpp'
 Index: { StandardLibrary: false }
 
 # --- [COMPILATION_DATABASES] ------------------------------------------------------------
@@ -19,60 +19,38 @@ Index: { StandardLibrary: false }
 If: { PathMatch: ['(tests/)?libs/cpp/.*', 'tests/(support|benchmarks)/cpp/.*'] }
 CompileFlags: { CompilationDatabase: .cache/.build/cmake/lint }
 
-# --- [STANDALONE_COMPILER] --------------------------------------------------------------
+# --- [SWIFT_MODULES] --------------------------------------------------------------------
 
 ---
-If: { PathMatch: ['libs/swift/[^/]+/[^/]+/(include/.*\.h|[^/]+\.(c|h|mm?))', 'plugins/shared/rhino/skills/testing/templates/.*\.[hm]'] }
+If: { PathMatch: 'libs/swift/.*' }
 CompileFlags:
     CompilationDatabase: None
     Compiler: /usr/bin/clang
     BuiltinHeaders: QueryDriver
-    Add: [-nobuiltininc, -Wall, -Werror, -ferror-limit=0]
-
-# --- [LANGUAGE_MODES] -------------------------------------------------------------------
-
+    Add: [-nobuiltininc, -Iinclude, -I../../../cpp, -fobjc-arc, -Wall, -Werror, -ferror-limit=0]
 ---
-If: { PathMatch: 'libs/swift/[^/]+/[^/]+/(include/.*|[^/]+)\.h' }
-CompileFlags: { Remove: [-x], Add: [-xc-header, -std=c2y] }
+If: { PathMatch: 'libs/swift/.*\.[chm]' }
+CompileFlags: { Add: -std=c2y }
 ---
-If: { PathMatch: 'libs/swift/macos/MacOSSPI/include/(accessibility|display_services|layer_surface)\.h' }
-CompileFlags: { Remove: [-x], Add: [-xobjective-c-header, -fobjc-arc, -fmodules, -fmodule-name=MacOSSPI] }
----
-If: { PathMatch: 'libs/swift/macos/OverlayLayout/.*\.h' }
-CompileFlags: { Add: [-I../../../cpp] }
----
-If: { PathMatch: 'libs/swift/.*\.[cm]' }
-CompileFlags: { Add: [-Iinclude, -std=c2y] }
----
-If: { PathMatch: 'libs/swift/.*\.mm?' }
-CompileFlags: { Add: [-fobjc-arc] }
+# Swift's Clang importer reads each header as Objective-C
+If: { PathMatch: 'libs/swift/.*\.h' }
+CompileFlags: { Remove: -x, Add: -xobjective-c-header }
 ---
 If: { PathMatch: 'libs/swift/.*\.mm' }
-CompileFlags: { Add: [-Iinclude, -std=c++2d] }
----
-If: { PathMatch: 'plugins/shared/rhino/skills/testing/templates/.*\.[hm]' }
-CompileFlags: { Add: [-std=c2y, -fobjc-arc, -fobjc-arc-exceptions, -O2] }
----
-If: { PathMatch: 'plugins/shared/rhino/skills/testing/templates/.*\.h' }
-CompileFlags: { Remove: [-x], Add: [-xobjective-c-header] }
----
-If: { PathMatch: 'tests/.*/fixtures/cpp/.*\.cpp' }
-CompileFlags:
-    CompilationDatabase: None
-    Add: [-std=c++2d]
+CompileFlags: { Add: -std=c++2d }
 
 # --- [EXCLUSIONS] -----------------------------------------------------------------------
 
 ---
 If:
-    PathMatch: [.*\.metal, .*/Metal/.*\.h, 'tests/support/cpp/msl/.*\.h', 'products/cli/mahak/plate\.cpp', 'tests/libs/cpp/graphics/limits/(functions/functions|stages/stages)\.cpp']
+    PathMatch: [.*\.metal, '.*/[Mm]etal/.*\.h', 'tests/support/cpp/msl/.*\.h', 'products/cli/mahak/plate\.cpp', 'tests/libs/cpp/graphics/(materials/)?limits/(functions/|stages/)?(functions|stages)\.cpp']
     PathExclude: 'tests/libs/cpp/graphics/shading/(math|noise)\.metal'
 Diagnostics: { Suppress: '*' }
 ---
 If: { PathMatch: '.*\.(h|hpp)' }
 Diagnostics: { Suppress: [pp_macro_not_used] }
 ---
-If: { PathMatch: ['.*_(linux|windows)\.(c|cpp)', 'tests/.*/package/consumer/.*'] }
+If: { PathMatch: ['.*_(linux|windows)\.(c|cpp)', 'tests/.*/(package/consumer/.*|client)\.(c|mm)'] }
 Diagnostics: { Suppress: '*' }
 Index: { Background: Skip }
 ---

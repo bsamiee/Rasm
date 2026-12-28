@@ -9,20 +9,6 @@ utils:
         kind: if_statement
         regex: '^if\s+constexpr\b'
         has: { field: consequence, kind: compound_statement, has: { nthChild: { position: 1, reverse: true, ofRule: { not: { kind: comment } } }, matches: answer } }
-    worklist:
-        kind: while_statement, do_statement, for_statement
-        has:
-            stopBy: end
-            kind: identifier
-            pattern: $STEP
-            any:
-                - inside: { kind: call_expression, field: function }
-                - { nthChild: 1, inside: { kind: argument_list, inside: { kind: call_expression, has: { field: function, regex: '^std::invoke$' } } } }
-            inside:
-                stopBy: &function { kind: 'function_definition, lambda_expression' }
-                all: [*function]
-                has: { field: declarator, has: { stopBy: end, kind: parameter_declaration, has: { field: declarator, any: [{ pattern: $STEP }, { has: { stopBy: end, kind: identifier, pattern: $STEP } }] } } }
-    c-function: { inside: { stopBy: end, kind: linkage_specification, has: { field: value, regex: '^"C"$' }, inside: { kind: preproc_ifdef, has: { field: name, regex: '^__cplusplus$' } } } }
     enumerator-match:
         kind: switch_statement
         has:
@@ -83,7 +69,7 @@ rule:
     pattern: $$STATEMENT
     any:
         - kind: if_statement, switch_statement, for_statement, for_range_loop, while_statement, do_statement
-          not: { any: [{ matches: availability-test }, { matches: type-choice }, { matches: worklist }, { matches: enumerator-match }, { matches: tail-guard }, { matches: c-function }] }
+          not: { any: [{ matches: availability-test }, { matches: type-choice }, { matches: cpp-worklist }, { matches: enumerator-match }, { matches: tail-guard }, { matches: cpp-c-function }] }
         - matches: recovered-keyword
 transform:
     HEAD: { replace: { source: $STATEMENT, replace: '(?s)[\t-\r ]*\{?[\t-\r ]*\n.*$', by: '' } }
