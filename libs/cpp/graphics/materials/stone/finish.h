@@ -186,8 +186,7 @@ static inline auto scored(const material_saw saw, const Surface_location at, con
 }
 
 inline auto material_stone_finish::abraded(const float own, const float contact) const -> float {
-    const float grit = roughness * roughness;
-    return metal::sqrt(metal::sqrt(metal::min(1.0F, own * own * (own * own) + contact * (grit * grit))));
+    return variance_roughness(metal::min(1.0F, roughness_variance(own) + contact * roughness_variance(roughness)));
 }
 
 inline auto material_stone_finish::dressed(const Surface_state held, const Dual<2> recession, const Dual<2> retained) const -> Surface_state {

@@ -57,7 +57,7 @@ typedef struct material_lapping {
 } material_lapping;
 
 typedef struct ROLE(finish, 0.1F) material_sheeting {
-    material_medium body MEANING("Plastic, resin or paper of the sheet");
+    material_constituent body MEANING("Plastic, resin or paper of the sheet");
     material_strip strip;
     material_scrim scrim MEANING("Woven ribbons between its skins");
     material_strands pulls MEANING("Fine ripples along the tension, or the crepe across a paper tape, none at a density of 0");
@@ -200,11 +200,11 @@ inline auto material_sheeting::operator()(const Surface_state held) const -> Sur
 
         const auto freed = [&] {
             return with<&metal_surface_properties::thin_wall, &metal_surface_properties::ior>(
-                body.filling(dielectric_surface(float3(1.0F), roughness), mass), 1.0F, stacked_index(body.ior, wound.layers.value + float(behind)));
+                body.filling(dielectric_surface(float3(1.0F), roughness), mass), 1.0F, stacked_index(body.index(), wound.layers.value + float(behind)));
         };
         const float gloss = metal::mix(roughness, 1.0F, matting * held.pores.value);
         const auto stuck = [&] {
-            const auto parted = with<&metal_surface_properties::ior>(held.surface, body.ior * stacked_index(body.ior, 2.0F));
+            const auto parted = with<&metal_surface_properties::ior>(held.surface, body.index() * stacked_index(body.index(), 2.0F));
             return submerged(phase_mixed(held.surface, parted, lifted.value), body, gloss, mass);
         };
         const auto clear = loose > 0U ? freed() : stuck();

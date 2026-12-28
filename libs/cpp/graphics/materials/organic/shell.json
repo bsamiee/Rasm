@@ -1,5 +1,5 @@
 {
-    "material_medium": {
+    "material_constituent": {
         "shell_white": { "absorption": [2.1, 4.1, 7.1], "scattering": [2190.0, 2620.0, 3000.0], "ior": 1.63, "source": "Calcium carbonate in fine crystals, the marble of Jensen et al. 2001. Mean index of aragonite" },
         "shell_cream": { "base": "shell_white", "absorption": [21.0, 57.0, 170.0] },
         "shell_brown": { "base": "shell_white", "absorption": [280.0, 910.0, 2480.0] },

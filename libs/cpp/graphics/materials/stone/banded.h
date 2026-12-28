@@ -219,28 +219,8 @@ static inline auto roughness_power(const float roughness) -> float {
 }
 
 static inline auto mix_minerals(const material_banded_mineral* const minerals, const Rock_texture rock, const float segregation) -> material_constituent {
-    struct Mean {
-        metal::float3x4 lanes;
-        Band_spectrum absorption;
-    };
-
-    const float4 parts = rock.parts;
-    const auto [lanes, absorption] = fold(Steps<material_banded_minerals>(), Mean{metal::float3x4(0.0F), 0.0F}, [&](const uint index, const Mean sum) {
-        const material_constituent one = minerals[index].body;
-        return Mean{
-            sum.lanes + parts[index] * metal::float3x4(float4(one.color, one.scattering), float4(one.free_path, one.metalness), float4(roughness_power(one.roughness), one.ior, 0.0F, 0.0F)),
-            sum.absorption + Pigment::from(float3(one.color)).absorption * parts[index]
-        };
-    });
-    return {
-        .color = metal::mix(Pigment{absorption, 1.0F}.opaque().color(), lanes[0].rgb, segregation),
-        .free_path = lanes[1].xyz,
-        .scattering = lanes[0].w,
-        .roughness = metal::sqrt(metal::sqrt(lanes[2].x)),
-        .ior = lanes[2].y,
-        .metalness = lanes[1].w,
-        .relief = rock.rise.value
-    };
+    const auto mixture = fold(Steps<material_banded_minerals>(), Constituent_mixture{}, [&](const uint index, const Constituent_mixture held) { return held.joined(minerals[index].body, rock.parts[index]); });
+    return with<&material_constituent::relief>(mixture.settled(segregation), rock.rise.value);
 }
 
 struct Mineral_fraction {
@@ -643,13 +623,7 @@ inline auto material_banded::sectioned(const Surface_state held, const float ope
     const Dual<2> hollow = recession > 0.0F && bedding ? weathered() : Dual<2>();
     const float walls = metal::sqrt(metal::sqrt(safe_div(texture.wall_power, texture.pores.value)));
     const auto face_surface = with<&metal_surface_properties::diffuse_roughness>(made.surface(held.surface), metal::mix(held.surface.diffuse_roughness, walls, texture.pores.value * open));
-    const auto transmitted = [&] {
-        const float3 extinction = 1.0F / metal::max(float3(made.free_path), FLT_EPSILON);
-        const float3 albedo = shading::scattering_albedo(float3(made.color), 0.0F);
-        const material_medium body{extinction * (1.0F - albedo), extinction * albedo, 0.0F, made.ior, 0.0F};
-        return body.filling(face_surface, thickness);
-    };
-    const auto stone = held.replaced(thickness > 0.0F ? transmitted() : face_surface, 1.0F, texture.dominant())
+    const auto stone = held.replaced(thickness > 0.0F ? made.filling(face_surface, thickness) : face_surface, 1.0F, texture.dominant())
                            .with<&Surface_state::pores, &Surface_state::local_visibility, &Surface_state::element>(texture.pores, held.local_visibility * (1.0F - open * texture.obscured), element)
                            .raised(rise + (split && lamination ? tread() : Dual<2>()) + hollow - texture.depth + texture.rise);
     return {stone, tool.grain(grain, cut.lump, block)};
@@ -660,7 +634,7 @@ inline auto material_banded::operator()(const Surface_state held) const -> Surfa
 inline auto material_filling::operator()(const Surface_state held) const -> Surface_state {
     const Dual<2> share = held.pores * opacity;
     const material_constituent filler{
-        .color = color, .free_path = held.surface.subsurface_radius.rgb, .scattering = held.surface.subsurface.a, .roughness = roughness, .ior = held.surface.ior, .metalness = 0.0F, .relief = 0.0F
+        .color = color, .free_path = held.surface.subsurface_radius.rgb * held.surface.subsurface.a, .ior = held.surface.ior, .roughness = roughness
     };
     const auto level = [&] {
         const Surface_state filled = held.replaced(filler.surface(held.surface), share, held.constituent).with<&Surface_state::pores>(held.pores * (1.0F - opacity));

@@ -1,5 +1,5 @@
 {
-    "material_medium": {
+    "material_constituent": {
         "clear_plastic": { "absorption": [2.0, 2.0, 3.0], "scattering": [40.0, 40.0, 45.0], "ior": 1.5, "dispersion": 0.018 },
         "stretch_polyethylene": { "source": "Index of linear low density polyethylene. Haze of 2 % through 12 um, assumed", "absorption": [2.0, 2.0, 3.0], "scattering": [1700.0, 1700.0, 1750.0], "asymmetry": 0.9, "ior": 1.51, "dispersion": 0.018 },
         "polyester_film": { "source": "Index of drawn polyethylene terephthalate across its face", "absorption": [2.0, 2.0, 4.0], "scattering": [60.0, 60.0, 65.0], "asymmetry": 0.9, "ior": 1.65, "dispersion": 0.045 },

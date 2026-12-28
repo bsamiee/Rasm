@@ -104,7 +104,7 @@ inline auto material_ground::under(const Rock_place& at, const Flecks flecks) co
             return read(place, flecks(place)).constituent();
         };
         const material_constituent body = mixed(below(laguerre_nodes.x), below(laguerre_nodes.y), laguerre_weights.y);
-        return with<&material_constituent::color, &material_constituent::free_path, &material_constituent::scattering>(skin, body.color, body.free_path, body.scattering);
+        return with<&material_constituent::color, &material_constituent::free_path>(skin, body.color, body.free_path);
     };
     const material_constituent rock = clarity > 0.0F ? translucent() : skin;
     const auto granular = [&] {

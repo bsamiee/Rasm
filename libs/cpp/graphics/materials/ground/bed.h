@@ -191,7 +191,7 @@ template <typename Finish>
 inline auto material_binder::aged(const material_matrix fines) const -> material_matrix {
     const auto bleached = [&] {
         const float hardened = shading::removed_share(age * weathering / film);
-        return with<&material_matrix::body>(fines, with<&material_constituent::color>(fines.body, packed_float3(metal::mix(float3(fines.body.color), float3(faded), hardened))));
+        return with<&material_matrix::body>(fines, with<&material_constituent::color>(fines.body, packed_float3(metal::mix(float3(fines.body.solved().color), float3(faded), hardened))));
     };
     return age * weathering * film > 0.0F ? bleached() : fines;
 }

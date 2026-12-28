@@ -120,10 +120,10 @@ static inline auto plaster_support(const Surface_state ground, const Dual<2> are
         const Dual<2> area = fraction * hand.cover;
         const Dual<2> rise = remaining * hand.cover;
         const Surface_state coated = ground.replaced(faced.surface, area, faced.constituent);
-        const float3 path(mix.body.free_path);
+        const float3 path(mix.body.solved().free_path);
         const auto veiled = [&] {
             const float3 color = faced.surface.base.rgb;
-            const float3 turned = transport_share * safe_div(remaining.value, fraction.value) * shading::scattering_albedo(color, 0.0F) / path;
+            const float3 turned = shading::two_stream_scattering * safe_div(remaining.value, fraction.value) * shading::scattering_albedo(color, 0.0F) / path;
             return recolored(coated.surface, metal::mix(ground.surface.base.rgb, kubelka_munk_reflectance(turned * kubelka_munk_ratio(color), turned, ground.surface.base.rgb), area.value));
         };
         const float worn = metal::saturate(safe_div(dry.value - remaining.value, metal::max(dry.value, 0.0F))) * hand.cover.value;

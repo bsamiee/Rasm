@@ -198,7 +198,7 @@ inline auto material_paste::formed(const Surface_state held) const -> Particle_b
         return (clump + fines * brownian) * metal::rsqrt(1.0F + brownian * brownian);
     };
     const Dual<2> speck = flour + relief > 0.0F ? granulated() : Dual<2>();
-    const float3 tone = metal::mix(float3(cement.color), float3(shade), share) * (uneven(speck)(flour) * clouds.uneven(2)(mottling * share));
+    const float3 tone = metal::mix(float3(cement.solved().color), float3(shade), share) * (uneven(speck)(flour) * clouds.uneven(2)(mottling * share));
     const auto skin = with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(
         recolored(cement.surface(), metal::mix(tone, metal::sqrt(tone), bleached * milk)), metal::saturate(cement.roughness * (1.0F - densified * share) + powdered * milk), porous);
     return {held.with<&Surface_state::surface, &Surface_state::constituent>(skin, 0U).raised(cement.relief), speck * relief};
@@ -286,7 +286,7 @@ inline auto material_concrete_form::operator()(const Surface_state held) const -
         };
         const Surface_state pressed = timber && retained_fiber_share > 0.0F ? stripped() : paste;
         const auto joined = [&] {
-            const auto run = fin.stated() ? recolored(fin.surface(held.surface), metal::mix(paste.surface.base.rgb, float3(fin.color), fin_share)) : paste.surface;
+            const auto run = fin.stated() ? recolored(fin.surface(held.surface), metal::mix(paste.surface.base.rgb, float3(fin.solved().color), fin_share)) : paste.surface;
             return pointed(pressed, joint.bedded(cast).with<&Surface_state::surface>(run).raised(fin.relief)).with<&Surface_state::stock, &Surface_state::period>(held.stock, held.period);
         };
         return divided ? pierced(joined()) : pressed;

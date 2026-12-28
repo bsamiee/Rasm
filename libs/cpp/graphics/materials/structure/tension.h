@@ -130,11 +130,11 @@ inline auto material_tension::pulled(const Surface_location at) const -> Taut_sh
 
 inline auto material_tension::whitened(const metal_surface_properties sheet, const float reached) const -> metal_surface_properties {
     const auto drawn = [&] {
-        const material_medium body = material_medium::of(sheet);
+        const material_constituent body = material_constituent::of(sheet);
         const float voided = yielding > 0.0F ? metal::smoothstep(yielding, 2.0F * yielding, reached) : 1.0F;
         const float turned = metal::dot(float3(body.scattering), float3(1.0F / 3.0F));
         const float returned = whitening * voided;
-        const auto pale = with<&material_medium::scattering, &material_medium::asymmetry>(body, float3(body.scattering) + returned, body.asymmetry * safe_div(turned, turned + returned));
+        const auto pale = body.attenuating(float3(body.absorption), float3(body.scattering) + returned, body.asymmetry * safe_div(turned, turned + returned));
         return pale.filling(sheet, sheet.thickness * (1.0F + strain) / (1.0F + reached));
     };
     return sheet.transmission.a > 0.0F ? drawn() : sheet;

@@ -101,7 +101,7 @@ typedef struct ROLE(substance, 0.3F) material_composite {
     material_weave cloth MEANING("Tows and draft of the plies of cloth");
     material_chips chopped MEANING("Bundles of the chopped plies");
     material_honeycomb core;
-    material_medium resin MEANING("Resin that fills the plate");
+    material_constituent resin MEANING("Resin that fills the plate");
     float fiber_volume PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Share of a ply that is fiber, the rest resin") USUAL(0.15F, 0.65F);
     packed_float3 backing COLOR("Color behind the first ply, seen between its tows and through clear ones, linear Rec.709");
     float cover PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Mean depth of resin over the highest tow") USUAL(0.0F, 0.0005F);
@@ -370,7 +370,7 @@ static inline auto corner_holes(const Surface_location at, const Lattice_repeat 
         const auto bundled = [&] { return with<&material_chips::chips>(chopped, with<&material_strands::seed>(chopped.chips, key)).pressed(laid.state); };
         laid = woven ? cloth.woven<true>(laid.state) : bundled();
     };
-    const auto wet = [&](const float3 dry, const material_fiber fiber, const float load) { return wetted_fibers(dry, fiber, resin.ior, load, float3(backing)); };
+    const auto wet = [&](const float3 dry, const material_fiber fiber, const float load) { return wetted_fibers(dry, fiber, resin.index(), load, float3(backing)); };
 
     const auto faced = [&](const Surface_state ground) -> Surface_state {
         const Surface_state raw = ground.with<&Surface_state::height>(ground.coat);
@@ -400,7 +400,7 @@ static inline auto corner_holes(const Surface_location at, const Lattice_repeat 
         const float submersion = metal::max(depth.value, 0.0F);
 
         const auto bubbled = [&] {
-            const float critical = 1.0F / metal::max(resin.ior, 1.0F);
+            const float critical = 1.0F / metal::max(resin.index(), 1.0F);
             const float ring = 1.0F - critical * critical;
             const auto caught = [&](const Dual<2> over, const Boolean_element<2> pocket) {
                 const Dual<2> rim = length(pocket.local);
