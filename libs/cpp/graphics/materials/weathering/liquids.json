@@ -12,5 +12,6 @@
         "breath": { "largest": 0.0003, "grades": 4, "coverage": 0.55, "contact": 0.8, "unevenness": 0.08, "ior": 1.333, "fall": 1.5708, "tail": 1.0, "seed": 5, "tide": 0.00012 },
         "rain": { "largest": 0.007, "grades": 4, "coverage": 0.2, "contact": 0.95, "unevenness": 0.15, "ior": 1.333, "fall": 1.5708, "runs": 0.06, "run_share": 0.35, "run_length": 0.25, "tail": 1.7, "meander": 0.2, "seed": 6, "tide": 0.00012 },
         "water_spots": { "largest": 0.005, "grades": 5, "coverage": 0.3, "contact": 0.7, "unevenness": 0.16, "ior": 1.333, "fall": 1.5708, "runs": 0.07, "run_share": 0.3, "run_length": 0.2, "tail": 1.7, "meander": 0.2, "lime": [0.72, 0.71, 0.68], "dried": 1.0, "tide": 0.00012, "crust": 6e-6, "seed": 9 }
-    }
+    },
+    "material_stain": { "coffee": { "color": [0.34, 0.17, 0.06], "spacing": 0.12, "size": 0.035, "strength": 0.25, "tide": 0.7, "rim": 0.0012, "raggedness": 0.18, "seed": 6 } }
 }

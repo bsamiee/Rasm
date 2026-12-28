@@ -69,9 +69,23 @@ typedef struct ROLE(wear, 0.1F) material_condensation {
     STAGE
 } material_condensation;
 
+typedef struct ROLE(wear, 0.3F) material_stain {
+    packed_float3 color COLOR("Color the liquid leaves on white cloth, linear Rec.709");
+    float spacing PARAMETER(parameter_unit_meter, 0.005F, 10.0F, "Distance between spills") USUAL(0.05F, 1.0F);
+    float size PARAMETER(parameter_unit_meter, 0.001F, 2.0F, "Radius of the largest spill") USUAL(0.01F, 0.1F);
+    float strength PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Matter left inside a spill against a full stain") USUAL(0.05F, 1.0F);
+    float tide PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Matter drying carried to the edge") USUAL(0.0F, 2.0F);
+    float rim PARAMETER(parameter_unit_meter, 0.0001F, 0.1F, "Width of that edge") USUAL(0.0005F, 0.004F);
+    float raggedness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far the edge strays, over the radius") USUAL(0.05F, 0.4F);
+    uint32_t seed MEANING("Draw of the spills");
+    STAGE
+} material_stain;
+
 #ifdef __METAL_VERSION__
 
 #include "fronts.h"
+#include "graphics/materials/coatings/dye.h"
+#include "graphics/materials/structure/relief.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/boolean_model.h"
@@ -240,6 +254,25 @@ inline auto material_condensation::operator()(const Surface_state held) const ->
             .with<&Surface_state::deposit>(metal::max(held.deposit, ring.value));
     };
     return dried * tide > 0.0F ? spotted() : damp;
+}
+
+inline auto material_stain::operator()(const Surface_state held) const -> Surface_state {
+    constexpr float smallest = 0.3F;
+    constexpr float sharpness = 0.15F;
+    const float stray = raggedness > 0.0F ? raggedness * ruggedness(held.stock, size, metal::exp2(-brownian), branch(seed, 1U)).value : 0.0F;
+    const float edge = metal::max(sharpness * rim, held.stock.footprint());
+    const auto spilled = [&](const float sum, const Boolean_element<2> spill) {
+        const float inside = spill.radius * (1.0F + stray - metal::length(spill.local.value()));
+        return sum + metal::smoothstep(-edge, edge, inside) * (strength + tide * metal::exp(-metal::max(inside, 0.0F) / rim));
+    };
+    const float left = boolean_fold<2>(Boolean_model{.size = 2.0F * size, .least = smallest, .spacing = spacing, .stray = raggedness},
+        held.stock,
+        seed,
+        0.0F,
+        spilled,
+        [&](const float before, const float drawn, const Boolean_level level) { return before + metal::mix(level.share * strength, drawn, level.seen); });
+    const Band_spectrum matter = Pigment::from(float3(color)).absorption * left;
+    return left > 0.0F ? redyed(held, [&](const Band_spectrum own) { return own + matter; }) : held;
 }
 
 #endif

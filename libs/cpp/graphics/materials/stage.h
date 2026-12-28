@@ -99,6 +99,15 @@ struct Surface_surroundings {
     float splash MEANING("Share of the rain thrown back from the ground that arrives") = 0.0F;
     float contact_height MEANING("Meters above the line where the body meets what it stands on, infinite where it meets nothing") = INFINITY;
 
+    auto toward(const float lean, const float heading) const -> float3 {
+        const float3 up = facing * float3(-1.0F, -1.0F, 1.0F);
+        const float3 across = metal::abs(up.x) < 1.0F ? float3(1.0F, 0.0F, 0.0F) : float3(0.0F, 0.0F, 1.0F);
+        const float3 right = safe_normalize(across - up * metal::dot(across, up));
+        const float2 turned = bearing(heading);
+        const float2 tilted = bearing(lean);
+        return up * tilted.x + (right * turned.x + metal::cross(up, right) * turned.y) * tilted.y;
+    }
+
     auto shape(const float reach) const -> Surface_shape {
         const float scale = metal::clamp(metal::log2(safe_div(reach, finest)) / float(material_shape_octaves), 0.0F, float(material_shape_scales - 1));
         const uint below = metal::min(uint(scale), uint(material_shape_scales - 2));
