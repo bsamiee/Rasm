@@ -214,7 +214,7 @@ inline auto material_molding::operator()(const Surface_state held) const -> Surf
     };
     const auto silvered = [&](const Surface_state so) {
         const Strand_contact streaks = splay.contact(round_guide(at, float2(gates[0].position)));
-        return so.with<&Surface_state::surface>(roughened(turbid(so.surface, float3(0.0F), silvering * streaks.coverage()), streaks.spread, at)).raised(streaks.height);
+        return so.with<&Surface_state::surface>(turbid(so.surface, float3(0.0F), silvering * streaks.coverage())).raised(streaks.height);
     };
     const auto jetted = [&](const Surface_state so) {
         const Strand_guide path = straight_guide({at.point - float3(float2(gates[0].position), 0.0F), at.dx, at.dy}, jet.turn);
