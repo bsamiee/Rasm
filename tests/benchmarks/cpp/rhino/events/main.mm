@@ -59,7 +59,7 @@ struct Selection_tally {
     constexpr auto headless = static_cast<rhino_headless_flags>(rhino_headless_flags_application | rhino_headless_flags_documents);
     const auto subscribers = static_cast<std::size_t>(state.range(0));
     with_document(state, [&](CRhinoDoc& document, std::uint32_t serial) {
-        const auto added = rhino::borrowed(document.AddCurveObject(ON_Line{ON_3dPoint::Origin, ON_3dPoint{1.0, 2.0, 0.75}}));
+        const auto added = borrowed(document.AddCurveObject(ON_Line{ON_3dPoint::Origin, ON_3dPoint{1.0, 2.0, 0.75}}));
         verify(state, added.has_value(), "Rhino refused the curve for the selection changes");
         std::ranges::for_each(added, [&](const CRhinoCurveObject& curve) {
             std::vector<Selection_tally> received;

@@ -127,10 +127,10 @@ auto acquire(const std::shared_ptr<List>& list, std::optional<std::uint32_t> par
     const auto id = part.transform([&](std::uint32_t index) { return list->rows->parts[index].id; }).value_or(0U);
     auto authority = std::make_shared<Authority>(Authority{
         .at = now,
+        .editing = id,
         .list = list,
         .contact = {.hold = hold, .definition = list->defined, .origin = origin, .sampled = origin, .part = part.value_or(no_part), .reserved = 0U},
-        .document = document,
-        .editing = id
+        .document = document
     });
     list->captures.emplace(hold, authority);
     return authority;

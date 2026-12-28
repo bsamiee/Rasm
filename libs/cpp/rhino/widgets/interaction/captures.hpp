@@ -28,12 +28,12 @@ struct Authority final {
     std::optional<CRhinoGet&> getter{};
     std::uint64_t getter_generation{};
     std::uint64_t sample_version{};
+    std::uint64_t editing{};
     std::weak_ptr<List> list;
     std::vector<std::uint32_t> claimed{};
     std::flat_set<std::uint32_t> superseded_columns{};
     rhino_display_contact contact;
     std::uint32_t document;
-    std::uint64_t editing{};
     bool revoked{};
     bool finished{};
     bool announced{};
