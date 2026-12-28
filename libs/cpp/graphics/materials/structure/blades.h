@@ -33,6 +33,11 @@ struct Blade_profile {
         return metal::exp(integral - metal::dot(taper, metal::log(float2(widest, 1.0F - widest))));
     }
 
+    MEANING("Width at a place from 0 to 1 over the greatest, and the mean of it for the share a pixel hides") [[gnu::always_inline]] auto filled(const Dual<2> place, const float seen) const
+        -> Dual<2> {
+        return seen > 0.0F ? (*this)(place, Dual<2>(), 1.0F, 0.0F).fullness * seen + mean_width() * (1.0F - seen) : Dual<2>(mean_width());
+    }
+
     [[gnu::always_inline]] auto operator()(const Dual<2> along, const Dual<2> across, const float extent, const float bow) const -> Blade_shape {
         constexpr float end = 0x1p-10F;
         const float position = along.value / extent;
