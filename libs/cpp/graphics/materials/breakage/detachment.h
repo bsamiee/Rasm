@@ -91,7 +91,7 @@ inline auto material_sheet_curl::turned(const Surface_state& held, const Surface
             const Dual<2> edge = (abs(local[1]) - breadth) * place.radius - torn_edge;
             const Dual<2> missing = max(0.26F * reach - torn_edge, 0.0F);
             const Dual<2> side = local[1] * place.radius;
-            const Dual<2> opened = length(fold_line + reach, side) - missing;
+            const Dual<2> opened = sqrt(squared(fold_line + reach) + squared(side)) - missing;
             const Dual<2> torn_at = reach - sqrt(max(squared(missing) - squared(side), 0.0F));
             const Dual<2> outside = min(opened, max(max(fold_line, edge), -fold_line - tip));
             const Sheet_roll strip = Sheet_roll::arc(fold_line, bent, min(tip, torn_at));
