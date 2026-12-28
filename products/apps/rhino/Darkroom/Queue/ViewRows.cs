@@ -2,7 +2,6 @@ using System.Drawing;
 using System.Linq.Expressions;
 using Darkroom.Cameras;
 using Darkroom.Pictures;
-using Darkroom.Queue.Frames;
 using Darkroom.Queue.Planning;
 using Darkroom.Queue.Runs;
 using NodaTime;

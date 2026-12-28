@@ -1,7 +1,6 @@
 using Darkroom.Looks;
 using Darkroom.Output;
 using Darkroom.Output.Formats;
-using Darkroom.Queue.Frames;
 using Darkroom.Queue.Runs;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;

@@ -8,7 +8,7 @@ using Darkroom.Looks;
 using Darkroom.Output.Delivery;
 using Darkroom.Output.Proofs;
 using Darkroom.Pictures;
-using Darkroom.Queue.Frames;
+using Darkroom.Queue;
 using Darkroom.Queue.Planning;
 using Darkroom.Queue.Runs;
 using Darkroom.Styles;

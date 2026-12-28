@@ -2,7 +2,7 @@ using System.Drawing;
 using System.Numerics;
 using System.Runtime.Versioning;
 using Darkroom.Grading;
-using Darkroom.Queue.Frames;
+using Darkroom.Queue;
 using Darkroom.Queue.Planning;
 using Darkroom.Styles;
 using Rasm.Editing.Fields;

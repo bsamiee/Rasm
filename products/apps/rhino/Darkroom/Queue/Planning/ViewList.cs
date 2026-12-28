@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Text.Json.Serialization;
 using Darkroom.Grading;
 using Darkroom.Output;
-using Darkroom.Queue.Frames;
 using NodaTime;
 using Rasm.Editing;
 using Rasm.Imaging.Effects;

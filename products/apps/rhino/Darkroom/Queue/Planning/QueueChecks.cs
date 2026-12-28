@@ -1,7 +1,6 @@
 using System.Runtime.CompilerServices;
 using Darkroom.Grading;
 using Darkroom.Looks;
-using Darkroom.Queue.Frames;
 using Darkroom.Queue.Runs;
 using Rasm.Editing;
 using Rasm.Imaging.Pixels;

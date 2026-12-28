@@ -4,7 +4,7 @@ using System.Numerics;
 using Darkroom.Output.Delivery;
 using Darkroom.Output.Formats;
 using Darkroom.Pictures;
-using Darkroom.Queue.Frames;
+using Darkroom.Queue;
 using Rasm.Editing.Values;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;

@@ -7,7 +7,6 @@ using Darkroom.Grading;
 using Darkroom.Grading.Masks;
 using Darkroom.Output.Proofs;
 using Darkroom.Queue;
-using Darkroom.Queue.Frames;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;

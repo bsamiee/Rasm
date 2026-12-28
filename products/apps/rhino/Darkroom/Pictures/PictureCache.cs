@@ -4,7 +4,7 @@ using System.Threading.Channels;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using Darkroom.Output.Proofs;
-using Darkroom.Queue.Frames;
+using Darkroom.Queue;
 using Darkroom.Styles;
 using Metal;
 using Rasm.Editing.Values;
