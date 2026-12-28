@@ -48,8 +48,8 @@ Passes of `rasm.testing.bench` run outside timed rounds, and cases merge their r
 
 - `digest` in `extra_info` takes `digest_bytes` of the checked result
 - `traced` misses native buffers, which the subject's `test` suite bounds
-- Memory budgets (`limit_memory`, `limit_leaks`, `memory_footprint_budget`) sit in the subject's cached `test` suite
-- `rasm.testing.bench` loads `pytest-memray` off Windows, and `fixture_cache_filter` names each bounded cache a leak budget ignores
+- Memory budgets (`limit_memory`, `limit_leaks`, `limit_leaked_objects`) sit in the subject's cached `test` suite
+- `rasm.testing.bench` loads `pytest-memray` off Windows. A suite's `limit_leaks` takes a `filter_fn` leaving out what the profiler allocates itself
 
 ## [04]-[RUNS]
 
