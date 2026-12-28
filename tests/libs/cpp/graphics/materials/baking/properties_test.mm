@@ -129,7 +129,7 @@ auto specimens() {
     return std::array {
         observe(@{@"stage" : @"material_fingerprints", @"base" : @"hand"}, 0x1p-13F, fingertip),
             observe(@{@"stage" : @"material_metal", @"base" : @"cast_bronze", @"alloy" : alloy, @"prints" : @"hand"}, 0x1p-13F, fingertip),
-            observe(@{@"stage" : @"material_pattern_welded_steel", @"base" : @"blade", @"steel" : bronze}, 0x1p-13F, fingertip),
+            observe(@{@"stage" : @"material_pattern_weld", @"base" : @"random"}, 0x1p-13F, fingertip, "cast_bronze"),
             observe(@{@"stage" : @"material_treated_metal", @"base" : @"enameled_steel", @"metal" : bronze, @"coating" : varnish}, 0x1p-13F, fingertip),
             observe(
                 @{@"stage" : @"material_painted_metal",
@@ -141,7 +141,7 @@ auto specimens() {
                 fingertip),
             observe(@{@"stage" : @"material_painted_metal", @"base" : @"peeling_steel", @"corrosion" : cooling}, 0x1p-9F),
             observe(@{@"stage" : @"material_painted_metal", @"base" : @"peeling_steel", @"corrosion" : @"bronze_streaks"}, 0x1p-9F),
-            observe(@{@"stage" : @"material_sheet_metal", @"base" : @"welded_floor", @"weld" : @"stick"}, 0x1p-11F),
+            observe(@{@"stage" : @"material_weld", @"base" : @"stick"}, 0x1p-11F),
             observe(@{@"stage" : @"material_glazing", @"base" : @"fritted_pane"}, 0x1p-10F, {-0.15F, 0.15F}),
             observe(@{@"stage" : @"material_sheeting", @"base" : @"clear_tape"}, 0x1p-10F, {0.04F, 0.04F}),
             observe(@{@"stage" : @"material_composite", @"base" : @"twill_carbon", @"cloth" : @"brocade"}, 0x1p-8F),
@@ -183,13 +183,33 @@ auto specimens() {
                 0x1p-9F),
             observe(
                 @{@"stage" : @"material_bark",
-                    @"base" : @"oak_mossy",
+                    @"base" : @"oak",
                     @"cork" : cork,
-                    @"rough" : @{@"skin" : cork},
-                    @"growth" : @{@"lifetime" : @0.5}},
+                    @"rough" : @{@"skin" : cork}},
                 0x1p-11F,
                 {},
                 "material_sawing/quarter"),
+            observe(
+                @{@"stage" : @"material_growth",
+                    @"base" : @"moss",
+                    @"lifetime" : @0.5},
+                0x1p-11F,
+                {},
+                "material_sawing/quarter+material_bark/oak"),
+            observe(
+                @{@"stage" : @"material_panel",
+                    @"base" : @"oak_veneered",
+                    @"sanding" : @{
+                        @"depth" : @0.0004,
+                        @"unevenness" : @{@"amplitude" : @0.0002, @"wavelength" : @0.003, @"finest" : @0.001, @"hurst" : @0.9},
+                        @"edge" : @0.0005,
+                        @"reach" : @0.003
+                    },
+                    @"damp" : @{@"reach" : @0.004, @"swelling" : @0.12, @"parting" : @2, @"blister" : @0.001}},
+                0x1p-12F,
+                {},
+                "material_units/wall_tile"),
+            observe(@{@"stage" : @"material_panel", @"base" : @"oriented_swollen"}, 0x1p-9F, {}, "material_units/wall_tile"),
             observe(
                 @{@"stage" : @"material_culm",
                     @"base" : @"weathered",
@@ -811,9 +831,9 @@ TEST_CASE("every control stays physical to its limits and changes the picture", 
             const auto tried = cases_of(stage);
             REQUIRE_FALSE(tried.empty());
             const std::string_view name{stage.name};
-            const bool panel = name == "material_plywood" || name == "material_strand_board" || name == "material_composite";
+            const bool panel = name == "material_panel" || name == "material_composite";
             const bool joint = name == "material_pointing" || name == "material_bevel" || name == "material_stone_finish";
-            const bool mill = name == "material_mail" || name == "material_profile" || name == "material_mesh" || name == "material_sheet_metal";
+            const bool mill = name == "material_mail" || name == "material_profile" || name == "material_mesh";
             const std::string_view support = name == "material_zoning" || name == "material_inclusions" || name == "material_clefts" ? "material_solid/agate"
                                              : joint                                                                                 ? "material_units/wall_tile"
                                              : name == "material_frost_damage"                                                       ? "specimen_ground/soaked"
