@@ -148,7 +148,7 @@ public static class MaterialEditor {
 
         [Description("Named fields, single values first. Any control can follow them")]
         private Row<MaterialDesign> Shared
-            => new Group<MaterialDesign>(toSeq(Design.Fields.Filter(static field => field.Name.IsSome).OrderByDescending(static field => field.Record<field_value>().IsSome)).Map<Row<MaterialDesign>>(Stage)) {
+            => new Group<MaterialDesign>(toSeq(Design.Fields.Filter(static step => step.Name.IsSome).OrderByDescending(static step => step.Record<field_value>().IsSome)).Map<Row<MaterialDesign>>(Stage)) {
                 Name = "Shared", Key = new Key.Named("fields"),
                 Actions = [Adding("Add field", static role => role is MaterialRole.Field, static (name, record, preset) => MaterialEdit.Field(name, record, preset))],
             };
@@ -217,45 +217,48 @@ public static class MaterialEditor {
 
         [Description("Members of a record inside a stage, a part in a group of its own, or all of them side by side where the rows are flat")]
         internal Seq<(Option<parameter_subject> Subject, Row<MaterialDesign> Row)> Record(MaterialStep step, MaterialRecord record, string within, bool flat)
-            => step.Members(record, within).Bind(parameter => step.Placed(MaterialPath.Joined(within, parameter.Name)).ToSeq().Bind(place => {
-                string title = flat ? place.Title : place.Label;
-                return MaterialRows.Drawn(step, place).Map(field => Seq((place.Subject, (Row<MaterialDesign>)field))).IfNone(() => step.Listing.Inside(parameter).Match(
-                    Some: inner => (place.IsList, flat) switch {
-                        (true, _) => Seq((place.Subject, (Row<MaterialDesign>)List(step, place, inner, title))),
-                        (false, true) => Record(step, inner, place.Path, flat),
-                        (false, false) => Seq((place.Subject, (Row<MaterialDesign>)new Group<MaterialDesign>(
-                            [.. Preset(step, place.Path, inner).ToSeq(), .. Record(step, inner, place.Path, flat).Map(static held => held.Row)]) {
-                            Name = title, Key = MaterialPath.KeyOf(step.Key, place.Path), Help = parameter.Meaning, Folded = true,
-                        })),
-                    },
-                    None: () => (place.IsList ? toSeq(Range(0, parameter.Count.IfNone(0))).Choose(entry => step.Placed($"{place.Path}[{entry}]")) : Seq(place))
-                        .Bind(held => {
-                            string label = flat ? held.Title : held.Label;
-                            Seq<Field<MaterialDesign>> controls = Controls(step, held, label, Measures);
-                            return held.Parameter is MaterialParameter.Number { ColorSpread: true } ? Spread(step, held.Path, label, controls) : controls;
-                        }).Map(field => (place.Subject, (Row<MaterialDesign>)field))));
-            }));
+            => step.Members(record, within).Choose(parameter => step.Placed(MaterialPath.Joined(within, parameter.Name))).Bind(place => Rows(step, place, flat));
+
+        private Seq<(Option<parameter_subject> Subject, Row<MaterialDesign> Row)> Rows(MaterialStep step, MaterialPlace place, bool flat) {
+            MaterialParameter parameter = place.Parameter;
+            string title = flat ? place.Title : place.Label;
+            return MaterialRows.Drawn(step, place).Map(field => Seq((place.Subject, (Row<MaterialDesign>)field))).IfNone(() => step.Listing.Inside(parameter).Match(
+                Some: inner => (place.IsList, flat) switch {
+                    (true, _) => Seq((place.Subject, (Row<MaterialDesign>)List(step, place, inner, title))),
+                    (false, true) => Record(step, inner, place.Path, flat),
+                    (false, false) => Seq((place.Subject, (Row<MaterialDesign>)new Group<MaterialDesign>(
+                        [.. Preset(step, place.Path, inner).ToSeq(), .. Record(step, inner, place.Path, flat).Map(static held => held.Row)]) {
+                        Name = title, Key = MaterialPath.KeyOf(step.Key, place.Path), Help = parameter.Meaning, Folded = true,
+                    })),
+                },
+                None: () => (place.IsList ? toSeq(Range(0, parameter.Count.IfNone(0))).Choose(entry => step.Placed($"{place.Path}[{entry}]")) : Seq(place))
+                    .Bind(held => {
+                        string label = flat ? held.Title : held.Label;
+                        Seq<Field<MaterialDesign>> controls = Controls(step, held, label, Measures);
+                        return held.Parameter is MaterialParameter.Number { ColorSpread: true } ? Spread(step, held.Path, label, controls) : controls;
+                    }).Map(field => (place.Subject, (Row<MaterialDesign>)field))));
+        }
 
         private static Seq<Field<MaterialDesign>> Spread(MaterialStep step, string path, string title, Seq<Field<MaterialDesign>> controls) {
             string place = $"{step.Key}.{path}";
-            Field<MaterialDesign> choice = Row.Of<MaterialDesign, string>($"{title} by measured color", Current,
-                (design, name) => name.Length is 0
-                    ? design.Step(step.Key).Bind(now => now.Lanes(path)).ToFin(Fault.Of(MaterialReason.Absent, new MaterialRefusal(place)))
+            Field<MaterialDesign> choice = Row.Of<MaterialDesign, Option<string>>($"{title} by measured color", Current,
+                (design, chosen) => chosen.Match(
+                    Some: name => design.Edit(MaterialEdit.Stated(place, ("field", MaterialEdit.Text(name)), ("knots", new JsonArray()))),
+                    None: () => design.Step(step.Key).Bind(now => now.Lanes(path)).ToFin(Fault.Of(MaterialReason.Absent, new MaterialRefusal(place)))
                         .Bind(lanes => design.Edit(MaterialEdit.Json(place, () => lanes switch {
                             [var number] => JsonValue.Create(number),
                             _ => new JsonArray([.. lanes.Map(static lane => (JsonNode)JsonValue.Create(lane))]),
-                        })))
-                    : design.Edit(MaterialEdit.Stated(place, ("field", MaterialEdit.Text(name)), ("knots", new JsonArray()))),
-                design => new Domain<string>.Offered(["", .. Names(design)]), MaterialPath.KeyOf(step.Key, $"{path}.field")) with {
-                Face = static (_, name) => new Item<string>(name.Length is 0 ? "Custom" : name),
+                        })))),
+                design => new Domain<Option<string>>.Offered([None, .. Names(design).Map(static name => Some(name))]), MaterialPath.KeyOf(step.Key, $"{path}.field")) with {
+                Face = static (_, name) => new Item<Option<string>>(name.IfNone("Custom")),
             };
-            return choice.Cons(controls.Map(field => field with { Shown = design => Current(design) == Some("") && field.Shown(design) }));
+            return choice.Cons(controls.Map(field => field with { Shown = design => Current(design).Exists(static name => name.IsNone) && field.Shown(design) }));
 
             Seq<string> Names(MaterialDesign design) => design.Listing.MeasuredSpreads.Filter(name => !design.Fields.Exists(field => field.Name == Some(name)));
 
-            Option<string> Current(MaterialDesign design)
+            Option<Option<string>> Current(MaterialDesign design)
                 => design.Step(step.Key).Map(now => design.Word($"{now.Place}.{path}.field")
-                    .Filter(name => Names(design).Contains(name) && design.Stated($"{now.Place}.{path}.follows").ForAll(static state => state.GetValue<bool>())).IfNone(""));
+                    .Filter(name => Names(design).Exists(candidate => candidate == name) && design.Stated($"{now.Place}.{path}.follows").ForAll(static state => state.GetValue<bool>())));
         }
 
         // --- [LISTS]
