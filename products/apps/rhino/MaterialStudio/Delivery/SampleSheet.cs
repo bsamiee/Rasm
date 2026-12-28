@@ -291,8 +291,8 @@ internal static class SampleSheet {
                from shown in IO.lift(() => light.Straight.Converted(ColorEncoding.Srgb))
                from stream in use(static () => new MemoryStream())
                from written in new PictureFile.Raster(shown, ImageFormat.Png, OutputDepth.UInt8) { Alpha = false }.Write(FileMetadata.Empty, stream).OffMainThread
-               from bitmap in use(() => new Bitmap(new MemoryStream(stream.ToArray())))
-               select (PageMark)new PageMark.Image(bitmap, (at.Left, at.Bottom), (at.Width, at.Height));
+               from image in PageMark.Image.Decode(stream.ToArray(), (at.Left, at.Bottom), (at.Width, at.Height))
+               select (PageMark)image;
 
         int Dots(UnitsNet.Length length) => int.Max(1, (int)double.Round(length.Inches.ToDouble() * density, MidpointRounding.ToEven));
     }

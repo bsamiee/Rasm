@@ -53,15 +53,14 @@ internal static class ProofSheet {
                 from page in IO.lift(PagePrint.Validated(PrintPaper.Of(held.Sheet), double.Max(Density, pixels.Width / size.Width.Inches.ToDouble())))
                 from encoded in use(static () => new MemoryStream())
                 from rendered in new OutputTarget.Flat(ImageFormat.Png).Encoded(print, stack, encoded, Some(resolution))
-                from picture in use(() => new Bitmap(new MemoryStream(encoded.ToArray())))
+                from shown in PageMark.Image.Decode(encoded.ToArray(), (space.Center.X - size.Width / 2, space.Center.Y + (s_foot - size.Height) / 2), size)
                 from font in IO.lift(() => print.Document.DimStyles.Current.Font).OnMainThread
                 from lines in IO.lift(() => Seq(
                         Line(font, caption, s_title, (space.Left, space.Bottom + s_foot - s_text)),
                         Line(font, Described(print.Camera, resolution, held.Sheet, held.Scale, pixels), s_text, (space.Left, space.Bottom + s_text * 1.8m)))
                     .Traverse(identity).As())
-                let shown = (PageMark)new PageMark.Image(picture, (space.Center.X - size.Width / 2, space.Center.Y + (s_foot - size.Height) / 2), size)
                 from file in use(static () => new MemoryStream())
-                from drawn in Captures.Save(print.Document, new CaptureFormat(FileExtension.Create(".pdf")), _ => IO.pure<Stream>(file), new PageCapture(page, shown.Cons(lines)))
+                from drawn in Captures.Save(print.Document, new CaptureFormat(FileExtension.Create(".pdf")), _ => IO.pure<Stream>(file), new PageCapture(page, [shown, .. lines]))
                 from written in IO.liftVAsync(env => stream.WriteAsync(file.ToArray(), env.Token).ToUnit())
                 select written).Bracket();
     }

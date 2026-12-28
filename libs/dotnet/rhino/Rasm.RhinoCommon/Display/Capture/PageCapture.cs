@@ -13,6 +13,7 @@ using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.FileIO;
 using Rhino.Runtime;
+using SkiaSharp;
 
 namespace Rasm.RhinoCommon.Display.Capture;
 
@@ -35,6 +36,12 @@ public closed record PageMark {
 
     public sealed record Image(Bitmap Bitmap, (UnitsNet.Length X, UnitsNet.Length Y) Corner, (UnitsNet.Length Width, UnitsNet.Length Height) Extent) : PageMark {
         public double Rotation { get; init; }
+
+        public static IO<Image> Decode(ReadOnlyMemory<byte> encoded, (UnitsNet.Length X, UnitsNet.Length Y) corner, (UnitsNet.Length Width, UnitsNet.Length Height) extent)
+            => use(IO.lift(() => {
+                using SKImage? image = SKImage.FromEncodedData(encoded.Span);
+                return Optional(image).ToFin(Fault.Of(RhinoReason.Unreadable, encoded.Length)).Bind(DisplayImage.Pixels.Of).Bind(static pixels => pixels.Painted);
+            })).Map(bitmap => new Image(bitmap, corner, extent));
 
         internal RectangleF Bounds(PagePrint print, double dots)
             => new(print.At((Corner.X, Corner.Y + Extent.Height), dots), new SizeF(print.Across(Extent.Width, dots), print.Up(Extent.Height, dots)));
