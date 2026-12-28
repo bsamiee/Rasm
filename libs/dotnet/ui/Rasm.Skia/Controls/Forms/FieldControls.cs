@@ -166,7 +166,7 @@ internal sealed record FieldControls {
             Behavior = control.Behavior with {
                 Lift = masked ? None : control.Behavior.Lift || Some(Lift.Text(_ => bound.Text)),
                 Drop = control.Behavior.Drop || (bound.Settable
-                    ? Some(Drop.Of<Transfer.Text>((pasted, _, _) => Dropped(bound, pasted.Value.Trim())))
+                    ? Some(Drop.Of<DataTransfer.Text>((pasted, _, _) => Dropped(bound, pasted.Value.Trim())))
                     : None),
             },
             Spoken = control.Spoken with {

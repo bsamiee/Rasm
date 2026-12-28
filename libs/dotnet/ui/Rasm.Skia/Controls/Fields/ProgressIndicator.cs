@@ -12,7 +12,7 @@ public sealed record ProgressIndicator(Progress Progress) : View.Component {
 
     private StyleRole Role => Track is ValueTrack.Line ? StyleRole.Track : StyleRole.Spinner;
 
-    public override View Drawn(Context context)
+    public override View Build(BuildContext context)
         => Progress switch {
             Progress.Running { Work: var work } running => running.Share.Match(Some: share => Filled(share, work), None: Busy),
             Progress.Waiting => Busy(),

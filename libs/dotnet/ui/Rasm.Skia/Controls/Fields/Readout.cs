@@ -28,7 +28,7 @@ public sealed record Readout<T>(Bound<T> Value) : View.Component where T : notnu
     public Option<Seq<double>> Trend { get; init; }
     public Option<StyleRole> Colored { get; init; } = StyleRole.Stat;
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         QuantityFormat format = Value.Formatted(context.Format);
         Option<Measurement<T>> measured = Value.Measured(context.Format);
         Option<string> label = measured.Bind(static held => held.Text).Filter(static text => text.Length > 0) || Value.Value.Map(value => Value.Domain.Written(format, value));

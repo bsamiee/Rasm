@@ -37,7 +37,7 @@ public sealed class AppKitPaneHost : IOverlayHost {
     private readonly NSObject _monitored;
     private Func<HostSignal, IO<bool>> _answer = static _ => IO.pure(value: false);
     private HashMap<Key, Held> _panes;
-    private HashMap<(PaintDevice Device, bool Extended), Painter> _painters;
+    private HashMap<(PaintDevice Device, bool Extended), PaneRenderer> _renderers;
     private Seq<NSPanel> _ordered;
     private Seq<(CoveredView Covered, NSView View)> _covered;
     private Seq<Overlay> _overlays;
@@ -285,8 +285,8 @@ public sealed class AppKitPaneHost : IOverlayHost {
                 Window = Some(overlay.Seat).Filter(seat => !ReferenceEquals(seat, staging)).Bind(seat => Across(seat, seat.Bounds, staging)).Map(Flat),
             }))).Strict(),
             Window = FillsWindow(_docked),
-            Activity = Seats.Map(static seat => seat.Activity).Fold(Activity.Hidden, static (activity, next) =>
-                next == Activity.Active || activity == Activity.Hidden ? next : activity),
+            Phase = Seats.Map(static seat => seat.Phase).Fold(StagePhase.Hidden, static (activity, next) =>
+                next == StagePhase.Active || activity == StagePhase.Hidden ? next : activity),
         };
 
         Seq<SKRect> Shared((CoveredView Covered, NSView View) region, Seq<SKRect> areas)
@@ -407,7 +407,7 @@ public sealed class AppKitPaneHost : IOverlayHost {
         => (held.View.Drawn.RasterFallback
             ? Some(Painting(new PaintDevice.Raster(), held.Pane.Painting.Extended))
             : GraphiteDevice.Shared.Map(device => Painting(new PaintDevice.Graphite(device.Recorder), held.Pane.Painting.Extended)).ToOption())
-            .Iter(painter => painter.Prefetch(held.Pane.Painting, Scale, () => ignore(MainThread.Post(() => {
+            .Iter(renderer => renderer.Prefetch(held.Pane.Painting, Scale, () => ignore(MainThread.Post(() => {
                 if (_disposed || !_panes.Find(held.Pane.Key).Exists(current => ReferenceEquals(current.View, held.View))) return;
                 held.View.Drawn.Invalidate();
                 _ = SyncPacing();
@@ -661,13 +661,13 @@ public sealed class AppKitPaneHost : IOverlayHost {
 
     // --- [DRAWING]
 
-    private Painter Painting(PaintDevice device, bool extended)
-        => _painters.Find((device, extended)).IfNone(() => {
-            Painter made = new(device, AppKitPixels.Format(extended).Image, new SKSurfaceProperties(SKPixelGeometry.Unknown));
-            HashMap<(PaintDevice Device, bool Extended), Painter> lost = _painters.Filter((key, _) =>
+    private PaneRenderer Painting(PaintDevice device, bool extended)
+        => _renderers.Find((device, extended)).IfNone(() => {
+            PaneRenderer made = new(device, AppKitPixels.Format(extended).Image, new SKSurfaceProperties(SKPixelGeometry.Unknown));
+            HashMap<(PaintDevice Device, bool Extended), PaneRenderer> lost = _renderers.Filter((key, _) =>
                 (key.Device, device) is (PaintDevice.Graphite, PaintDevice.Graphite) && key.Device != device);
-            lost.Iter(static (_, painter) => painter.Dispose());
-            _painters = _painters.RemoveRange(lost.Keys).Add((device, extended), made);
+            lost.Iter(static (_, renderer) => renderer.Dispose());
+            _renderers = _renderers.RemoveRange(lost.Keys).Add((device, extended), made);
             return made;
         });
 
@@ -746,12 +746,12 @@ public sealed class AppKitPaneHost : IOverlayHost {
         => ignore(MainThread.Run(() => {
             if (_disposed) return unit;
             _disposed = true;
-            (Seq<Held> panes, Seq<Overlay> overlays, Seq<HeldUnderlay> underlays, Seq<Painter> painters) =
-                (toSeq(_panes.Values).Strict(), _overlays, toSeq(_underlays.Values).Strict(), toSeq(_painters.Values).Strict());
+            (Seq<Held> panes, Seq<Overlay> overlays, Seq<HeldUnderlay> underlays, Seq<PaneRenderer> renderers) =
+                (toSeq(_panes.Values).Strict(), _overlays, toSeq(_underlays.Values).Strict(), toSeq(_renderers.Values).Strict());
             Shown = Presentation.Empty;
             _answer = static _ => IO.pure(value: false);
             _ = Rested();
-            (_panes, _overlays, _covered, _underlays, _painters, _struck, _ordered) = ([], [], [], [], [], [], []);
+            (_panes, _overlays, _covered, _underlays, _renderers, _struck, _ordered) = ([], [], [], [], [], [], []);
             (_scrolling, _staged, _passed) = (None, None, None);
             return MainThread.Observed((Seq(
                 IO.lift(_prefetching.Cancel),
@@ -764,7 +764,7 @@ public sealed class AppKitPaneHost : IOverlayHost {
                 + panes.Map(Released)
                 + overlays.Bind(static held => Seq(IO.lift(held.Watched.Dispose), IO.lift(held.Seat.RemoveFromSuperview), IO.lift(held.Seat.Dispose)))
                 + underlays.Map(static held => IO.lift(held.Dispose))
-                + painters.Map(static painter => IO.lift(painter.Dispose))
+                + renderers.Map(static renderer => IO.lift(renderer.Dispose))
                 + Seq(IO.lift(Dragging.Dispose), IO.lift(Fonts.Dispose), IO.lift(_docked.RemoveFromSuperview), IO.lift(_docked.Dispose)))
                 .RunEvery().RunSafe(), nameof(Dispose), Some(ReportFailure));
         }));

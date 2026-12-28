@@ -176,7 +176,7 @@ public closed partial record Interaction {
         public Option<Bound<Seq<Key>>> Order { get; init; }
         public bool Ordered { get; init; } = true;
         public bool Removable { get; init; }
-        public Option<Func<Seq<Key>, IO<Transfer>>> Lifted { get; init; }
+        public Option<Func<Seq<Key>, IO<DataTransfer>>> Lifted { get; init; }
         public Option<Func<Option<Key>, IO<Unit>>> Hovered { get; init; }
         public Option<Func<HashSet<Key>, IO<Unit>>> Viewed { get; init; }
         public HashSet<Key> Highlighted { get; init; }

@@ -80,7 +80,7 @@ internal sealed class LivePictures(LivePicturePolicy policy) {
         int starts = dragging && sameDrag ? next.Starts : 0;
         bool slow = dragging && sameDrag && next.Slow;
         int activeWorkers = int.Max(_unsettled.Count, next.Jobs.Count);
-        int room = mount.Stage.Activity != Activity.Hidden && !mount.Laid.Panes.IsEmpty ? int.Max(0, policy.Concurrency - activeWorkers) : 0;
+        int room = mount.Stage.Phase != StagePhase.Hidden && !mount.Laid.Panes.IsEmpty ? int.Max(0, policy.Concurrency - activeWorkers) : 0;
         int budget = dragging ? int.Min(room, int.Max(0, policy.DragBudget - starts)) : room;
         Seq<Well> pending = room is 0 ? [] : Pending(next, mount, dragging, slow, field)
             .Take(budget == int.MaxValue ? budget : budget + 1).Strict();

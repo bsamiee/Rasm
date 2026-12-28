@@ -34,7 +34,7 @@ public sealed class NodeGraphTests(ViewFixture ui) : IClassFixture<ViewFixture> 
 
     [Fact]
     public void DroppingAWireReplacesOnlySingleInputsAndNeverCrossesPortTypes() {
-        Context context = ui.Context;
+        BuildContext context = ui.Context;
         Key n1 = new Key.Named("n1");
         Key n2 = new Key.Named("n2");
         Key n3 = new Key.Named("n3");
@@ -61,8 +61,8 @@ public sealed class NodeGraphTests(ViewFixture ui) : IClassFixture<ViewFixture> 
         NodeGraph drawn = new(new Bound<Graph>(new Key.Named("graph"), "Graph", Some(wired), Observe(rewired)) { Settable = true }, new Vector2(80f, 24f),
             new Interaction.Navigate(new Bound<PlotPlane>(new Key.Named("view"), "View", Some<PlotPlane>(plane), static _ => unitIO)));
 
-        Seq<View> graph = toSeq(Flattened(drawn.Drawn(context), context).Distinct<View>(System.Collections.Generic.ReferenceEqualityComparer.Instance));
-        Transfer fromN3 = new Transfer.Keys([Seq(n3, outPort)]);
+        Seq<View> graph = toSeq(Flattened(drawn.Build(context), context).Distinct<View>(System.Collections.Generic.ReferenceEqualityComparer.Instance));
+        DataTransfer fromN3 = new DataTransfer.Keys([Seq(n3, outPort)]);
         Drop refused = Assert.Single(graph.Filter(view => view.Key == Some(inOther)).Bind(static view => view.Behavior.Drop.ToSeq()));
         Expect.FailedReason(refused.Accepted(fromN3, None, Placement.Inside), GraphReason.Unfit);
         Seq<IO<Unit>> accepted = graph.Bind(static view => view.Behavior.Drop.ToSeq())
@@ -76,7 +76,7 @@ public sealed class NodeGraphTests(ViewFixture ui) : IClassFixture<ViewFixture> 
 
     [Fact]
     public void AGraphBoundToSomeNodePositionsStillDrawsEveryNode() {
-        Context context = ui.Context;
+        BuildContext context = ui.Context;
         Key placed = new Key.Named("placed");
         Key free = new Key.Named("free");
         Graph pair = new([new(placed, placed.Identifier), new(free, free.Identifier)], []);
@@ -85,7 +85,7 @@ public sealed class NodeGraphTests(ViewFixture ui) : IClassFixture<ViewFixture> 
             Positions = new Bound<HashMap<Key, Vector2>>(new Key.Named("positions"), "Positions", Some(HashMap((placed, Vector2.Zero))), static _ => unitIO) { Settable = true },
         };
 
-        Seq<View> drawn = Flattened(graph.Drawn(context), context);
+        Seq<View> drawn = Flattened(graph.Build(context), context);
         Assert.All(Seq(placed, free), key => Assert.Contains(drawn, view => view.Key == Some(key)));
     }
 }

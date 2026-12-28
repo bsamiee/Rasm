@@ -21,7 +21,7 @@ public sealed record DriverField<T>(Bound<Driven<T>> Value) : View.Component whe
     public ControlKind Kind { get; init; } = ControlKind.Bar;
     public Option<Bound<Selection>> Chosen { get; init; }
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         Option<Following<T>> following = Value.Value.Bind(static held => held.Following);
         Seq<Driver> offered = Value.Domain.Drivers;
         Seq<Driver> drivers = offered + following.Map(static held => held.Driver).Filter(key => !offered.Exists(driver => driver.Key == key))
@@ -36,7 +36,7 @@ public sealed record DriverField<T>(Bound<Driven<T>> Value) : View.Component whe
         }.Showing(Value);
     }
 
-    private ChoiceField<Option<Key>> Source(Seq<Driver> drivers, Context context) {
+    private ChoiceField<Option<Key>> Source(Seq<Driver> drivers, BuildContext context) {
         Domain<T> domain = Value.Domain.Inner;
         Bound<Option<Key>> source = Value.Focused(static held => Some(held.Following.Map(static following => following.Driver)), (held, chosen) => chosen.Match(
             Some: key => drivers.Find(driver => driver.Key == key).Map(driver => held.Follow(driver, domain)).IfNone(() => held.Follow(key)),
@@ -81,7 +81,7 @@ public sealed record ResponseTrack<T>(Bound<Response<T>> Value, Scale Along) : V
     public Seq<View> Tools { get; init; }
     public Option<Bound<Selection>> Chosen { get; init; }
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         QuantityFormat format = Value.Formatted(context.Format);
         Scale along = Along.Over(Value.Value.Map(static held => held.Knots.Map(static knot => knot.At)).IfNone([]));
         View track = Value.Value.Map(held => new Interaction.Drag<Response<T>>(Value, Grips.Knots<T>(PhysicalAxis.Horizontal, along)) {

@@ -15,7 +15,7 @@ namespace Rasm.Skia.Tests.Controls.Fields;
 public sealed class DateFieldTests(RasterFixture ui) {
     [Fact]
     public void OpeningADateCalendarTitlesItWithTheCultureYearMonthPattern() {
-        Context context = ui.Context;
+        BuildContext context = ui.Context;
         CultureInfo culture = context.Format.Culture;
         DateOnly day = new(2024, 3, 15);
         DateField<LocalDate> field = new(new Bound<LocalDate>(new Key.Named("date"), "Date", Some(LocalDate.FromDateOnly(day)), static _ => unitIO) { Settable = true });

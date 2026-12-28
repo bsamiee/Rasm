@@ -311,7 +311,7 @@ public sealed class MountTests(RasterFixture raster) {
             Key = new Key.Named("line"),
             Spoken = Accessible.Derived with { Label = "Signal" },
         };
-        View.Plotted plotted = new(new PlotPlane.Cartesian(x, y), new Pinned(Vector2.Zero, series) { Span = Vector2.One }) {
+        View.Plotted plotted = new(new PlotPlane.Cartesian(x, y), new Positioned(Vector2.Zero, series) { Span = Vector2.One }) {
             Key = plot,
             BoxSizing = new(Fixed(100f), Fixed(100f)),
             Spoken = Accessible.Derived with { Role = AccessRole.Group },
@@ -341,7 +341,7 @@ public sealed class MountTests(RasterFixture raster) {
         Mount held = mounted.Receive(pane, Pointer(EditPhase.Begin, inside), NodaTime.Duration.FromMilliseconds(10)).Next;
         Assert.Equal(Some(key.Under(pane)), held.Captured);
 
-        (Mount inactive, Dispatch deactivated) = held.Measured(held.Stage with { Activity = Activity.Inactive }, raster.Solved, NodaTime.Duration.FromMilliseconds(20));
+        (Mount inactive, Dispatch deactivated) = held.Measured(held.Stage with { Phase = StagePhase.Inactive }, raster.Solved, NodaTime.Duration.FromMilliseconds(20));
         (_, Dispatch released) = inactive.Receive(pane, Pointer(EditPhase.Commit, inside), NodaTime.Duration.FromMilliseconds(30));
         await (deactivated.Effects + released.Effects).MapM(identity).RunAsync(TestContext.Current.CancellationToken);
 
@@ -356,7 +356,7 @@ public sealed class MountTests(RasterFixture raster) {
         PlotPlane.Cartesian original = new(AxisRange.Validated(0f, 120f).ThrowIfFail(), AxisRange.Validated(0f, 60f).ThrowIfFail());
         Atom<Seq<Edit<PlotPlane>>> zoomed = Atom(Seq<Edit<PlotPlane>>());
         Bound<PlotPlane> bound = new(property, nameof(PlotPlane), Some<PlotPlane>(original), Observe(zoomed)) { Settable = true };
-        View plot = new View.Plotted(original, new Pinned(Vector2.Zero, new View.Layers())) {
+        View plot = new View.Plotted(original, new Positioned(Vector2.Zero, new View.Layers())) {
             BoxSizing = new(Fixed(240f), Fixed(120f)),
             Behavior = Behavior.None with { Interaction = new Interaction.Navigate(bound) },
         };
@@ -384,7 +384,7 @@ public sealed class MountTests(RasterFixture raster) {
     public async Task OnlyASoleUnsupportedPayloadLetsTheParentAcceptTheDrop(bool additionalRefusal) {
         Key pane = new Key.Named("folder");
         Atom<int> writes = Atom(0);
-        Drop parent = Drop.Of<Transfer.Text>((_, _, _) => writes.SwapIO(static count => count + 1).Map(static _ => unit));
+        Drop parent = Drop.Of<DataTransfer.Text>((_, _, _) => writes.SwapIO(static count => count + 1).Map(static _ => unit));
         Drop child = new((payload, _, _) => {
             Error unsupported = Fault.Of(SkiaReason.Unfit, payload);
             return new ManyErrors(additionalRefusal ? [unsupported, Fault.Of(SkiaReason.Refused, pane)] : [unsupported]);
@@ -393,7 +393,7 @@ public sealed class MountTests(RasterFixture raster) {
         View folder = new View.Flex(PhysicalAxis.Vertical, row) { Behavior = Behavior.None with { Drop = parent } };
         Mount mounted = Over().Show([Floating(pane, folder)], NodaTime.Duration.Zero).ThrowIfFail().Next;
 
-        (Mount after, Dispatch result) = mounted.Receive(pane, new InputEvent.Drop(EditPhase.Commit, new SKPoint(40f, 30f), new Transfer.Text("note")), NodaTime.Duration.Zero);
+        (Mount after, Dispatch result) = mounted.Receive(pane, new InputEvent.Drop(EditPhase.Commit, new SKPoint(40f, 30f), new DataTransfer.Text("note")), NodaTime.Duration.Zero);
         await result.Effects.MapM(identity).RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(!additionalRefusal, result.Taken);
@@ -405,11 +405,11 @@ public sealed class MountTests(RasterFixture raster) {
     public async Task IncompatibleDropsShowTheRefusalCursorAndRunNoTransfer() {
         Key pane = new Key.Named("drop");
         Atom<int> transferred = Atom(0);
-        Drop files = Drop.Of<Transfer.Files>((_, _, _) => transferred.SwapIO(static count => count + 1).Map(static _ => unit));
+        Drop files = Drop.Of<DataTransfer.Files>((_, _, _) => transferred.SwapIO(static count => count + 1).Map(static _ => unit));
         View target = new View.Layers { BoxSizing = new(Fixed(100f), Fixed(40f)), Behavior = Behavior.None with { Drop = files } };
         Mount mounted = Over().Show([Floating(pane, target)], NodaTime.Duration.Zero).ThrowIfFail().Next;
 
-        InputEvent.Drop input = new(EditPhase.Commit, new SKPoint(50f, 20f), new Transfer.Text("incompatible payload"));
+        InputEvent.Drop input = new(EditPhase.Commit, new SKPoint(50f, 20f), new DataTransfer.Text("incompatible payload"));
         Expect.FailedReason(files.Accepted(input.Transfer, None, Placement.Inside), SkiaReason.Unfit);
         (Mount after, Dispatch refused) = mounted.Receive(pane, input, NodaTime.Duration.FromMilliseconds(10));
         await refused.Effects.MapM(identity).RunAsync(TestContext.Current.CancellationToken);
@@ -431,13 +431,13 @@ public sealed class MountTests(RasterFixture raster) {
         Key pane = new Key.Named("pane");
         Key row = new Key.Named("row");
         Atom<Seq<(Option<Key> Child, Placement At)>> handled = Atom(Seq<(Option<Key> Child, Placement At)>());
-        Drop text = Drop.Of<Transfer.Text>((_, child, at) => handled.SwapIO(prior => prior.Add((child, at))).Map(static _ => unit)) with { Nests = true };
+        Drop text = Drop.Of<DataTransfer.Text>((_, child, at) => handled.SwapIO(prior => prior.Add((child, at))).Map(static _ => unit)) with { Nests = true };
         View dropZone = new View.Flex(PhysicalAxis.Vertical, new View.Layers { Key = row, BoxSizing = new(Fixed(80f), Fixed(60f)) }) {
             Behavior = Behavior.None with { Drop = text },
         };
         Mount mounted = Over().Show([Floating(pane, dropZone)], NodaTime.Duration.Zero).ThrowIfFail().Next;
 
-        (_, Dispatch result) = mounted.Receive(pane, new InputEvent.Drop(EditPhase.Commit, new SKPoint(40f, y), new Transfer.Text("sample")), NodaTime.Duration.Zero);
+        (_, Dispatch result) = mounted.Receive(pane, new InputEvent.Drop(EditPhase.Commit, new SKPoint(40f, y), new DataTransfer.Text("sample")), NodaTime.Duration.Zero);
         await result.Effects.MapM(identity).RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal((Some(row), expected), Assert.Single(handled.Value));

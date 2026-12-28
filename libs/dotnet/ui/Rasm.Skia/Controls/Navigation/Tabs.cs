@@ -28,7 +28,7 @@ public sealed record Tabs(Seq<Destination> Destinations, Bound<Key> Chosen) : Vi
     [Description("Adaptive shows icons alone once the names no longer fit")]
     public LabelPresentation Labels { get; init; } = LabelPresentation.Adaptive;
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         Seq<Destination> shown = toSeq(Destinations.DistinctBy(static destination => destination.Key))
             .Map(destination => destination with { Face = destination.Face.In(context.Format.Culture) }).Strict();
         HashMap<Key, Destination> byKey = Keyed.Index(shown.Map(static destination => (destination.Key, destination)));

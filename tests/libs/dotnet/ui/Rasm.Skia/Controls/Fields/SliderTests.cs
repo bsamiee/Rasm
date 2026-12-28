@@ -25,7 +25,7 @@ public sealed class SliderTests(RasterFixture ui) {
     private static Bound<T> Measured<T>(T value, Scale scale) where T : notnull
         => new(new Key.Named("bar"), "Bar", Some(value), static _ => unitIO) { Domain = new Domain<T>.Measured(scale), Settable = true };
 
-    private static Interaction.Drag<T> Dragged<T>(Slider<T> bar, Context context) where T : notnull
+    private static Interaction.Drag<T> Dragged<T>(Slider<T> bar, BuildContext context) where T : notnull
         => Flattened(bar, context).Choose(static view => view.Behavior.Interaction).OfType<Interaction.Drag<T>>().First();
 
     private static T Moved<T>(Interaction.Drag<T> drag, T value, uint thumb, float share) where T : notnull
@@ -80,7 +80,7 @@ public sealed class SliderTests(RasterFixture ui) {
 
     [Fact]
     public void AValueOutsideTheUsualRangeDoesNotStretchTheTrack() {
-        Context context = ui.Context;
+        BuildContext context = ui.Context;
         Scale scale = Scale.Free.Within(-10d, 10d) with { Usual = Some((-4d, 4d)) };
         Interaction.Drag<double> bar = Dragged(new Slider<double>(Measured(9d, scale)), context);
 
@@ -89,7 +89,7 @@ public sealed class SliderTests(RasterFixture ui) {
 
     [Fact]
     public void AnUnboundedTrackMovesInBothDirectionsAroundItsCurrentValue() {
-        Context context = ui.Context;
+        BuildContext context = ui.Context;
         Gen.Int[-40, 40].Select(Gen.Int[0, 1]).Sample((power, side) => {
             double value = double.ScaleB(side is 0 ? -1d : 1d, power);
             Interaction.Drag<double> bar = Dragged(new Slider<double>(Measured(value, Scale.Free)), context);
@@ -118,7 +118,7 @@ public sealed class SliderTests(RasterFixture ui) {
     [InlineData(double.NaN)]
     [InlineData(double.PositiveInfinity)]
     public void AnInvalidStepLeavesTheSliderContinuous(double badStep) {
-        Context context = ui.Context;
+        BuildContext context = ui.Context;
         Slider<double> bar = new(Measured(42.5d, Scale.Free.Within(0d, 100d) with { Step = badStep }));
         Assert.Equal(55.25d, Moved(Dragged(bar, context), 42.5d, 0u, 0.5525f), 1e-4);
     }
@@ -168,7 +168,7 @@ public sealed class SliderTests(RasterFixture ui) {
     [InlineData("25%", 0d)]
     [InlineData("100%", 30d)]
     public void TypedPercentagesAreRelativeToTheRangeInsteadOfThePreviousValue(string text, double expected) {
-        Context context = ui.Context;
+        BuildContext context = ui.Context;
         Atom<Seq<Edit<double>>> changes = Atom(Seq<Edit<double>>());
         Scale scale = Scale.Free.Within(-10d, 30d);
         Bound<double> bound = new(new Key.Named("gain"), "Gain", Some(12d), Observe(changes)) {

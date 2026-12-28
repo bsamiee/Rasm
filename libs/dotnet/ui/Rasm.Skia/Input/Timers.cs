@@ -57,7 +57,7 @@ internal sealed record Timers {
     internal Timers Rearmed(Mount mount, NodaTime.Duration now) {
         HitMap map = mount.Laid.Map;
         Pointers pointers = mount.Pointers;
-        Option<PointerCapture.Interaction> pressed = pointers.Interaction.Filter(static part => part.Press.Dragged.IsNone);
+        Option<PointerCapture.Tracking> pressed = pointers.Tracking.Filter(static tracking => tracking.Press.Dragged.IsNone);
         return new Timers {
             Expiries = toHashMap(map.Panes.Bind(pane => pane.Tree.Expiring.Choose(layout => layout.View.Behavior.Expires.Map(expiry =>
                 (layout.Path, Expiries.Find(layout.Path).IfNone(() => new Countdown(expiry.Lifetime, Some(now))).Observed(pointers, pane.Tree, layout.Path, now)))))),
@@ -65,20 +65,20 @@ internal sealed record Timers {
             Rest = Armed(Rest, from path in mount.HelpTarget
                                where pointers.HelpDismissed != Some(path) && pointers.Help.ForAll(help => help.Node != path)
                                select (path, mount.Waits.Rest)),
-            Repeats = Armed(Repeats, from part in pressed
-                                     from owner in map.EnabledInteractionAt(part.Owner)
+            Repeats = Armed(Repeats, from tracking in pressed
+                                     from owner in map.EnabledInteractionAt(tracking.Owner)
                                      from button in Optional(owner.Interaction as Interaction.Press)
                                      from every in button.Repeats
-                                     select (part.Owner, every)),
-            Held = Armed(Held, from part in pressed
-                               where !part.Opened
-                               from view in part.Owner.Inits.Rev().Choose(prefix => map.Triggers.Find(held => held.Anchor == prefix && held.Opening.Trigger is Trigger.Held)).Head
+                                     select (tracking.Owner, every)),
+            Held = Armed(Held, from tracking in pressed
+                               where !tracking.Opened
+                               from view in tracking.Owner.Inits.Rev().Choose(prefix => map.Triggers.Find(held => held.Anchor == prefix && held.Opening.Trigger is Trigger.Held)).Head
                                select (view.Anchor, mount.Waits.Held)),
-            Holding = Armed(Holding, from part in pressed
-                                     where !part.Rested && mount.Laid.FadesWhileHeld
-                                     from owner in map.EnabledInteractionAt(part.Owner)
+            Holding = Armed(Holding, from tracking in pressed
+                                     where !tracking.Rested && mount.Laid.FadesWhileHeld
+                                     from owner in map.EnabledInteractionAt(tracking.Owner)
                                      where owner.Edits
-                                     select (part.Owner, mount.Waits.Held)),
+                                     select (tracking.Owner, mount.Waits.Held)),
         };
 
         Option<(Seq<Key> Node, NodaTime.Duration Due)> Armed(Option<(Seq<Key> Node, NodaTime.Duration Due)> held, Option<(Seq<Key> Node, NodaTime.Duration Wait)> wanted)

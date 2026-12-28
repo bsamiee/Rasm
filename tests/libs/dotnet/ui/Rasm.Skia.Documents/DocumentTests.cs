@@ -13,7 +13,7 @@ namespace Rasm.Skia.Documents.Tests;
 public sealed class DocumentTests(ViewFixture ui) : IClassFixture<ViewFixture> {
     [Fact]
     public void OutOfOrderDiffHunksStillAlignRowsAfterAnInsertionAndADeletion() {
-        Context context = ui.Context;
+        BuildContext context = ui.Context;
         CodeView left = new(["anchor", "old", "middle", "removed", "tail"]) { Numbered = false };
         CodeView right = new(["anchor", "new", "inserted", "middle", "tail"]) { Numbered = false };
         Diff diff = new(left, right, [(3..4, 4..4), (1..2, 1..3)]);

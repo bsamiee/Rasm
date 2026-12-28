@@ -132,7 +132,7 @@ public sealed class LayoutTests(RasterFixture ui) {
         Key shortCell = new Key.Ordinal(0);
         Key longCell = new Key.Ordinal(1);
         View row = new View.Flex(PhysicalAxis.Horizontal, Cell(shortCell, 20f, 25f), Cell(longCell, 50f, 25f));
-        View plot = new View.Plotted(PlotPlane.Cartesian.Unit, new Pinned(new Vector2(0.5f), row) { Span = new Vector2(1f, 0f) });
+        View plot = new View.Plotted(PlotPlane.Cartesian.Unit, new Positioned(new Vector2(0.5f), row) { Span = new Vector2(1f, 0f) });
         SKSize room = new(180f, 120f);
         CultureInfo persian = CultureInfo.GetCultureInfo("fa-IR");
         Mount text = Mounted(new View.Grid(new Tracks(Fixed(20f), Fixed(50f)), [[Cell(shortCell, 20f, 25f), Cell(longCell, 50f, 25f)]]), room, persian);

@@ -72,7 +72,7 @@ internal sealed record PhotoRegion(FilePath File) {
     private static View Ruled(KnownLine known, Func<UnitsNet.Length, string> written)
         => new View.Plotted(ImageView.Plane,
             new View.Mark(new Figure.Path([known.Line.From.Vector, known.Line.To.Vector])) { Style = StyleRole.Needle },
-            new Pinned(known.Line.At(Fraction.Half).Vector, new View.Text(known.Length.Map(written).IfNone("Type its length")) {
+            new Positioned(known.Line.At(Fraction.Half).Vector, new View.Text(known.Length.Map(written).IfNone("Type its length")) {
                 Role = TypeRole.Label, Style = StyleRole.Chip,
             }) { Align = UnitPoint.Center }).Grown();
 }

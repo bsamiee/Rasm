@@ -28,14 +28,14 @@ public sealed class DecodingTests(RasterFixture raster) {
         SKImageInfo info = raster.Format.WithSize(film.Info.Size);
         using SKSurface target = SKSurface.Create(info);
         Assert.NotNull(target);
-        using Painter painter = new(new PaintDevice.Raster(), info, new SKSurfaceProperties(SKPixelGeometry.Unknown));
+        using PaneRenderer renderer = new(new PaintDevice.Raster(), info, new SKSurfaceProperties(SKPixelGeometry.Unknown));
         Mount mounted = raster.Stage(SKRect.Create(info.Width, info.Height))
             .Show([RasterFixture.Panel(new View.Image(film).Grown())], NodaTime.Duration.Zero).ThrowIfFail().Next;
 
         Assert.All([1, 2, 3, 6, 7, 9], tick => {
             NodaTime.Duration now = NodaTime.Duration.FromMilliseconds(100 * tick + 50);
             Painting painting = Assert.Single(mounted.Advance(now).Next.Panes).Painting;
-            painter.Render(target.Canvas, painting, PaneBackdrop.Empty, Some(Seq<SKRect>())).Run().Dispose();
+            renderer.Render(target.Canvas, painting, PaneBackdrop.Empty, Some(Seq<SKRect>())).Run().Dispose();
 
             using SKCodec reader = SKCodec.Create(film.Data);
             using SKBitmap reference = new(info);

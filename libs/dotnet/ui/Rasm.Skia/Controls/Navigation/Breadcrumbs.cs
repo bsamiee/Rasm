@@ -13,7 +13,7 @@ namespace Rasm.Skia.Controls.Navigation;
 public sealed record Breadcrumbs(Seq<Destination> Path, Func<Key, IO<Unit>> Pressed) : View.Component {
     private static readonly View s_separator = new Layers { Style = StyleRole.Chevron };
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         CultureInfo culture = context.Format.Culture;
         Seq<Destination> path = Path.Map(crumb => crumb with { Face = crumb.Face.In(culture) }).Strict();
         return path.IsEmpty ? new Layers() : new Overflowing(PhysicalAxis.Horizontal, path.Map<View>((crumb, index) => Segment(crumb, index, path.Count)), hidden =>

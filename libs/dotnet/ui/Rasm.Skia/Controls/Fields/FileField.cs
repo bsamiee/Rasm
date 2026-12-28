@@ -17,7 +17,7 @@ public sealed record FileField<T>(Bound<T> Value) : View.Component where T : not
     public Option<string> Placeholder { get; init; }
     public Option<Func<SKRect, IO<Option<T>>>> Pick { get; init; }
 
-    public override View Drawn(Context context)
+    public override View Build(BuildContext context)
         => Paths<T>.Derived.Map(paths => Framed(paths, Value.Formatted(context.Format).Culture)).IfNone(() => new Readout<T>(Value));
 
     private View Framed(Paths<T> paths, CultureInfo culture) {
@@ -34,10 +34,10 @@ public sealed record FileField<T>(Bound<T> Value) : View.Component where T : not
                 with { Key = new Key.Named(nameof(Interaction.Browse)).Under(Value.Key) }] : [],
             Behavior = Behavior.None with {
                 Drop = Value.Settable ? Some(new Drop((transfer, _, _) => (transfer switch {
-                    Transfer.Files { Entries: [var entry, ..] } => Admitted(entry.FullName),
-                    Transfer.Text { Value: var text } => Admitted(text.Trim()),
-                    Transfer.Files files => Fault.Of(SkiaReason.Missing, files),
-                    Transfer.Keys or Transfer.Color => Fault.Of(SkiaReason.Unfit, transfer),
+                    DataTransfer.Files { Entries: [var entry, ..] } => Admitted(entry.FullName),
+                    DataTransfer.Text { Value: var text } => Admitted(text.Trim()),
+                    DataTransfer.Files files => Fault.Of(SkiaReason.Missing, files),
+                    DataTransfer.Keys or DataTransfer.Color => Fault.Of(SkiaReason.Unfit, transfer),
                 }).Map(Write))) : None,
             },
         };

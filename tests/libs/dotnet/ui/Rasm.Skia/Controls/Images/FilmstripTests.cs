@@ -42,7 +42,7 @@ public sealed class FilmstripTests(RasterFixture raster) {
 
     [Fact]
     public void ChoosingAFrameWritesTheTouchedOrderBackToTheCollection() {
-        Context context = raster.Context;
+        BuildContext context = raster.Context;
         Catalogued start = new([new Tagged("A", "a"), new Tagged("B", "b"), new Tagged("C", "c")]) { Chosen = [new Key.Named("c")] };
         Atom<Seq<Edit<Catalogued>>> changes = Atom(Seq<Edit<Catalogued>>());
         Items<Catalogued, Tagged> frames = new Items<Catalogued, Tagged>(Property.Of(static (Catalogued state) => state.Rows)) {

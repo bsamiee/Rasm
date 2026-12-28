@@ -27,7 +27,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
     public bool LivePreview { get; init; } = true;
     public Option<NodaTime.Duration> SubmenuDelay { get; init; } = NodaTime.Duration.Zero;
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         CultureInfo culture = context.Format.Culture;
         Search found = Query.Bind(static query => query.Value).Map(Search.Of).IfNone(Search.Everything);
         Seq<(CommandEntry<TState> Entry, View Item, Option<IO<Unit>> Run, Option<IO<Unit>> Preview)> items = Matching(found, culture).Map(entry => {
@@ -166,7 +166,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
             ? Some(bound.Write(EditPhase.Commit, !bound.Value.IfNone(noneValue: false)))
             : None;
 
-    private View Action(Row<TState> row, AccessRole role, HashSet<StyleState> states, Option<Error> refusal, Option<Interaction> part, Option<string> badge, Seq<View> content, Context context) {
+    private View Action(Row<TState> row, AccessRole role, HashSet<StyleState> states, Option<Error> refusal, Option<Interaction> part, Option<string> badge, Seq<View> content, BuildContext context) {
         Accessible spoken = CommandAppearance.Spoken(row, role, badge, refusal);
         return Face(row, content, badge, None, context) with {
             Style = new(StyleRole.ListRow) { States = part.IsSome ? states : states.TryAdd(StyleState.Disabled) },
@@ -175,7 +175,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
         };
     }
 
-    private Flex Face(Row<TState> row, Seq<View> content, Option<string> badge, Option<View> disclosure, Context context) {
+    private Flex Face(Row<TState> row, Seq<View> content, Option<string> badge, Option<View> disclosure, BuildContext context) {
         Seq<View> trailing = badge.Map(CommandAppearance.Badge).ToSeq()
             + row.Keys.Map<View>(keys => new Text(keys.Spell(context.Theme.Host.Modifiers, context.Format.Culture, Messages)) { Style = StyleRole.Keycap }).ToSeq()
             + disclosure.ToSeq();

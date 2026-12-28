@@ -19,7 +19,7 @@ public sealed class CanvasHost(HostAppearance appearance, TimeProvider clock) : 
     private HostAppearance _appearance = appearance;
     private Stage _stage = new(SKRect.Empty, 1f);
     private Option<(HostRequest.Drag Held, SKPoint At)> _dragged;
-    private Painter? _painter;
+    private PaneRenderer? _renderer;
     private ResourceLease? _drawn;
     private bool _drawing;
     private bool _disposed;
@@ -36,7 +36,7 @@ public sealed class CanvasHost(HostAppearance appearance, TimeProvider clock) : 
     public SKImageInfo Format { get; init; } = new(0, 0, SKImageInfo.PlatformColorType, SKAlphaType.Premul);
     public SKSurfaceProperties Properties { get; init; } = new(SKPixelGeometry.Unknown);
 
-    private Painter Painter => _painter ??= new Painter(Device, Format, Properties);
+    private PaneRenderer Renderer => _renderer ??= new PaneRenderer(Device, Format, Properties);
 
     // --- [STAGE]
 
@@ -60,7 +60,7 @@ public sealed class CanvasHost(HostAppearance appearance, TimeProvider clock) : 
             while (_posted.TryDequeue(out Action? work)) work();
             return Shown.Animates;
         }).Bind(animates => when(animates, Sent(new HostSignal.Ticked(clock.GetElapsedTime(0L).ToDuration())).Map(static _ => unit)).As())
-            .Bind(_ => Painter.Render(canvas, Layers, _stage.Bounds, behind))
+            .Bind(_ => Renderer.Render(canvas, Layers, _stage.Bounds, behind))
             .Bind(lease => IO.lift(() => {
                 _drawn?.Dispose();
                 _drawn = lease;
@@ -81,7 +81,7 @@ public sealed class CanvasHost(HostAppearance appearance, TimeProvider clock) : 
             Shown = next;
             _dragged = _dragged.Filter(drag => next.Find(drag.Held.Pane).IsSome);
             if (_disposed) return;
-            fresh.Iter(painting => Painter.Prefetch(painting, _stage.Scale, () => Post(Invalidated), Faulted, _prefetching.Token));
+            fresh.Iter(painting => Renderer.Prefetch(painting, _stage.Scale, () => Post(Invalidated), Faulted, _prefetching.Token));
             if (!_drawing) Invalidated();
         });
 
@@ -138,6 +138,6 @@ public sealed class CanvasHost(HostAppearance appearance, TimeProvider clock) : 
         _prefetching.Cancel();
         _prefetching.Dispose();
         _drawn?.Dispose();
-        _painter?.Dispose();
+        _renderer?.Dispose();
     }
 }

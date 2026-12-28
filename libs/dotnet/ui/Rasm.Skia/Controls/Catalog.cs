@@ -35,7 +35,7 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
     public bool Headers { get; init; } = true;
     public Sizing Column { get; init; } = Sizing.Content with { Limits = new Limits(new StyleLength { Controls = 14f }, None) };
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         CultureInfo culture = context.Format.Culture;
         Search query = Query.Bind(static held => held.Value).Map(Search.Of).IfNone(Search.Everything);
         Seq<Exhibit> matching = Exhibits.Distinct(static exhibit => exhibit.Key)
@@ -161,7 +161,7 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
         Seq<Span> Spans(Seq<Span> spans) => spans.Map(span => span with { States = span.States.TryAdd(state) });
 
         View prepared = state == StyleState.Rest && width.IsNone ? view : view switch {
-            Component component => new Adaptive(context => Marked(component.Drawn(context with { Width = width.IfNone(() => context.Width) }))) {
+            Component component => new Adaptive(context => Marked(component.Build(context with { Width = width.IfNone(() => context.Width) }))) {
                 Key = component.Key,
                 BoxSizing = component.BoxSizing,
                 Style = component.Style,

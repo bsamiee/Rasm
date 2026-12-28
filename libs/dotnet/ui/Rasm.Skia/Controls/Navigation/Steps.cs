@@ -17,7 +17,7 @@ public sealed record Steps(Seq<Destination> Destinations, Bound<Key> Current, IO
     public Func<Key, Fin<Unit>> Valid { get; init; } = static _ => unit;
     public Option<IO<Unit>> Cancelled { get; init; }
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         Seq<Destination> sequence = toSeq(Destinations.DistinctBy(static step => step.Key)).Strict();
         Seq<Fin<Unit>> valid = sequence.Map(step => Valid(step.Key)).Strict();
         int reach = valid.TakeWhile(static outcome => outcome.IsSucc).Count;

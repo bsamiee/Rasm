@@ -73,11 +73,11 @@ public closed partial record Interaction {
         public override View Drawn(PlotPlane plane, params Seq<View> ground) {
             HashSet<Key> selected = toHashSet(Selected.Ordered);
             Option<(PhysicalAxis Along, Axis Axis)> axis = plane.Dimensions is [var only] ? Some(only) : None;
-            View handles = new View.Plotted(plane, Value.Value.Map(Grips.Read).IfNone([]).Map(grip => new Pinned(grip.At,
+            View handles = new View.Plotted(plane, Value.Value.Map(Grips.Read).IfNone([]).Map(grip => new Positioned(grip.At,
                 Spoken(Changed(Face(grip.Key, grip.At)), grip, selected.Contains(grip.Key), plane, axis)) {
                 Span = Span(grip.Key),
             })) { Key = Slots.Grips }.Grown();
-            return new View.Plotted(plane, ground.Map(node => new Pinned(plane.Center, Changed(node))).Add(new Pinned(plane.Center, handles))) {
+            return new View.Plotted(plane, ground.Map(node => new Positioned(plane.Center, Changed(node))).Add(new Positioned(plane.Center, handles))) {
                 Behavior = Behavior.None with { Interaction = Value.Settable ? Some<Interaction>(this) : None },
                 Style = ElementStyle.None with { States = Value.Settable ? [] : [StyleState.Disabled] },
             };

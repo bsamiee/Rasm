@@ -154,8 +154,8 @@ internal static class KeyboardRouting {
                     }).IfNone(answered);
             }).IfNone(mount);
 
-        private Option<Mount> Landed(HitMap map, Seq<Key> path, Transfer transfer)
-            => (transfer is Transfer.Text text && mount.Keys.Focused.Bind(map.Owner).Map(static owner => owner.Path) == map.Owner(path).Map(static owner => owner.Path)
+        private Option<Mount> Landed(HitMap map, Seq<Key> path, DataTransfer transfer)
+            => (transfer is DataTransfer.Text text && mount.Keys.Focused.Bind(map.Owner).Map(static owner => owner.Path) == map.Owner(path).Map(static owner => owner.Path)
                     ? mount.Edited(map, path, new Gesture.EditText(new TextEditCommand.Paste(text.Value))) : Option<Mount>.None)
                 || Pointers.Accepted(path.Inits.Rev().Choose(prefix => map.Node(prefix).Bind(static layout => layout.Drop)
                        .Map(drop => (prefix, drop, Option<Key>.None, Placement.Inside))), transfer)
@@ -233,8 +233,8 @@ internal static class KeyboardRouting {
 
         internal Mount Remodified(KeyModifiers modifiers) {
             Mount held = modifiers == mount.Keys.Modifiers ? mount : (mount with { Keys = mount.Keys with { Modifiers = modifiers } }).Unheld(mount.Laid.Map);
-            return held.Pointers.Interaction.Filter(part => part.Press.Dragged.IsSome && part.Press.Modifiers != modifiers)
-                .Map(part => (part with { Press = part.Press with { Modifiers = modifiers } }).Tracked(held))
+            return held.Pointers.Tracking.Filter(tracking => tracking.Press.Dragged.IsSome && tracking.Press.Modifiers != modifiers)
+                .Map(tracking => (tracking with { Press = tracking.Press with { Modifiers = modifiers } }).Tracked(held))
                 .Map(moved => moved with { Dispatch = moved.Dispatch with { Taken = held.Dispatch.Taken } }).IfNone(held);
         }
 

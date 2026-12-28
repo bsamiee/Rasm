@@ -105,7 +105,7 @@ internal closed record LayoutNode {
     internal Option<(float CrossExtent, VirtualExtentIndex Index)> Virtual { get; init; }
     internal bool Mirrors { get; init; }
     internal SKSize Offer { get; init; }
-    internal Option<Context.Measurement> Scope { get; init; }
+    internal Option<BuildContext.Measurement> Scope { get; init; }
     internal SKSize Intrinsic { get; init; }
     internal SKRect Frame { get; init { field = value; Settled = None; } }
     internal SKRect Data { get; init { field = value; Settled = None; } }

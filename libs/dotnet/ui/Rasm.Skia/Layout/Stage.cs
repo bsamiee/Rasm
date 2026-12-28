@@ -15,7 +15,7 @@ public sealed record Stage(SKRect Bounds, float Scale) {
     public bool Moving { get; init; }
     public bool Holding { get; init; }
     public bool Window { get; init; }
-    public Activity Activity { get; init; } = Activity.Active;
+    public StagePhase Phase { get; init; } = StagePhase.Active;
 
     public Option<PhysicalAxis> PanelAxis => Panel.Map(static panel => panel.Edge == UnitPoint.Top || panel.Edge == UnitPoint.Bottom ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical);
 
@@ -42,10 +42,10 @@ public sealed record StageRegion(Key Key, SKRect Frame) {
 }
 
 [SmartEnum]
-public sealed partial class Activity {
-    public static readonly Activity Active = new();
-    public static readonly Activity Inactive = new();
-    public static readonly Activity Hidden = new();
+public sealed partial class StagePhase {
+    public static readonly StagePhase Active = new();
+    public static readonly StagePhase Inactive = new();
+    public static readonly StagePhase Hidden = new();
 }
 
 [SmartEnum]

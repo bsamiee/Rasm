@@ -79,7 +79,7 @@ internal sealed class CanvasPaneHost(IOverlayHost docked, Canvas canvas, Documen
         Option<StageRegion> viewport = measured.Regions.Find(static region => region.Key == s_region);
         bool shown = OwnsDocument && canvas.Visible && canvas.ParentWindow is not { Visible: false } and not { WindowState: WindowState.Minimized };
         return measured with {
-            Activity = shown ? measured.Activity : Activity.Hidden,
+            Phase = shown ? measured.Phase : StagePhase.Hidden,
             Moving = shown && Moving,
             Targets = shown ? viewport.Map(region => toHashMap(targets(document).AsIterable().Choose(row =>
                 from item in Optional(document.Objects.Find(row.Value))

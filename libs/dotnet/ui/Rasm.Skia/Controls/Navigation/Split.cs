@@ -13,7 +13,7 @@ namespace Rasm.Skia.Controls.Navigation;
 public sealed record Split(PhysicalAxis Along, Seq<View> Panes, Bound<Seq<Factor>> Weights) : View.Component {
     public float MinShare { get; init; } = 0.05f;
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         Seq<Factor> weights = Weights.Value.Filter(held => held.Count == Panes.Count).IfNone(() => Panes.Map(static _ => Factor.Unit));
         TrackPartition partition = TrackPartition.FromWidths(weights.Map(static weight => (float)weight));
         View panes = new Flex(Along, Panes.Zip(partition.Widths, Sized).Intersperse(Divider(Along)).Strict()) { Gap = Gap.Row }.Grown();

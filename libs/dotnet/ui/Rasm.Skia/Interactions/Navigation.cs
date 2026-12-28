@@ -61,7 +61,7 @@ public closed partial record Interaction {
 
         public View Overview(params Seq<View> content)
             => (Plane.Default || Plane.Value).Match(
-                Some: rest => (View)new View.Plotted(rest, content.Add(new Brush(Selection).Drawn(rest)).Map(node => new Pinned(rest.Center, node))) {
+                Some: rest => (View)new View.Plotted(rest, content.Add(new Brush(Selection).Drawn(rest)).Map(node => new Positioned(rest.Center, node))) {
                     Style = StyleRole.Well,
                     BoxSizing = BoxSizing.Content with { Aspect = rest.Proportion },
                 },

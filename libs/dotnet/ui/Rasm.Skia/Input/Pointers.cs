@@ -31,24 +31,24 @@ internal sealed record Pointers {
 
     internal Option<Seq<Key>> Pressed => Capture.Map(static capture => capture.Hit);
 
-    internal Option<PointerCapture.Interaction> Interaction
+    internal Option<PointerCapture.Tracking> Tracking
         => Capture.Bind(static capture => capture switch {
-            PointerCapture.Interaction part => Some(part),
-            PointerCapture.Handle or PointerCapture.Pane => Option<PointerCapture.Interaction>.None,
+            PointerCapture.Tracking tracking => Some(tracking),
+            PointerCapture.Handle or PointerCapture.Pane => Option<PointerCapture.Tracking>.None,
         });
 
     internal Option<PointerCapture.Pane> Grip
         => Capture.Bind(static capture => capture switch {
             PointerCapture.Pane grip => Some(grip),
-            PointerCapture.Interaction or PointerCapture.Handle => Option<PointerCapture.Pane>.None,
+            PointerCapture.Tracking or PointerCapture.Handle => Option<PointerCapture.Pane>.None,
         });
 
-    internal Option<Track> ActiveTrack => Interaction.Map(static part => part.Track);
+    internal Option<Track> ActiveTrack => Tracking.Map(static tracking => tracking.Track);
 
     internal Option<Seq<Key>> Holding(HitMap map)
-        => from part in Interaction
-           where part.Rested || part.Press.Dragged.IsSome
-           from owner in map.EnabledInteractionAt(part.Owner)
+        => from tracking in Tracking
+           where tracking.Rested || tracking.Press.Dragged.IsSome
+           from owner in map.EnabledInteractionAt(tracking.Owner)
            where owner.Edits
            select owner.Path.Inits.Rev().Choose(map.Node).Find(static layout => layout.View.StaysWhileHeld).Map(static layout => layout.Path).IfNone(owner.Path);
 
@@ -184,28 +184,28 @@ internal sealed record Pointers {
     // --- [READS]
 
     internal Option<(Seq<Key> Node, Error Reason)> Rejected(HitMap map)
-        => Refusal || (from part in Interaction
-                       from owner in map.InteractionAt(part.Owner)
+        => Refusal || (from tracking in Tracking
+                       from owner in map.InteractionAt(tracking.Owner)
                        from choose in Optional(owner.Interaction as Interaction.Choose)
                        from error in choose.Order.Bind(static order => order.Refused)
-                       let target = choose.Tiles(owner.Layout).Find(tile => part.Hit.StartsWith(tile.Layout.Path))
-                       select (Node: target.Map(static tile => tile.Layout.Path).IfNone(part.Hit), Reason: error));
+                       let target = choose.Tiles(owner.Layout).Find(tile => tracking.Hit.StartsWith(tile.Layout.Path))
+                       select (Node: target.Map(static tile => tile.Layout.Path).IfNone(tracking.Hit), Reason: error));
 
     internal HashMap<Seq<Key>, View> Overlays(HitMap map)
         => toHashMap((from near in Nearest
                       from layout in map.Node(near.Plot)
                       from crosshair in layout.View.Case<View.Plotted>().Bind(static plotted => plotted.Crosshair)
                       select (near.Plot, crosshair(near))).ToSeq())
-            .AddOrUpdateRange((from part in Interaction
-                               from overlay in Previewed(map, part) | part.Track.Preview.Map(figure => Selected(map, part.Owner, figure))
-                               select (part.Owner, overlay)).ToSeq());
+            .AddOrUpdateRange((from tracking in Tracking
+                               from overlay in Previewed(map, tracking) | tracking.Track.Preview.Map(figure => Selected(map, tracking.Owner, figure))
+                               select (tracking.Owner, overlay)).ToSeq());
 
     internal CursorShape Pointing(StageLayout laid)
         => Rejected(laid.Map).Match(
             Some: static _ => CursorShape.NotAllowed,
             None: () => Capture.Match(
                 Some: static capture => capture switch {
-                    PointerCapture.Interaction part => part.Track.Cursor,
+                    PointerCapture.Tracking tracking => tracking.Track.Cursor,
                     PointerCapture.Handle => CursorShape.Default,
                     PointerCapture.Pane grip => grip.Cursor,
                 },
@@ -242,18 +242,18 @@ internal sealed record Pointers {
            }
            select view;
 
-    internal static Option<View> Previewed(HitMap map, PointerCapture.Interaction part)
-        => from lifting in part.Track.Lifted
-           from tree in part.Owner.Head.Bind(map.Presented)
-           from held in tree.At(part.Owner)
+    internal static Option<View> Previewed(HitMap map, PointerCapture.Tracking tracking)
+        => from lifting in tracking.Track.Lifted
+           from tree in tracking.Owner.Head.Bind(map.Presented)
+           from held in tree.At(tracking.Owner)
            from lift in held.Layout.View.Behavior.Lift
            from preview in lift.Preview
-           from local in held.Place.Local(part.Press.At)
+           from local in held.Place.Local(tracking.Press.At)
            from at in held.Place.Plotted(held.Layout).Match(Some: plot => plot.At(local), None: () => Some((Vector2)(local - held.Frame.Location)))
            select preview(at);
 
     internal static Option<(Seq<Key> Path, Fin<IO<Unit>> Answer)> Accepted(
-        Seq<(Seq<Key> Target, Drop Drop, Option<Key> Child, Placement Placement)> targets, Transfer transfer) {
+        Seq<(Seq<Key> Target, Drop Drop, Option<Key> Child, Placement Placement)> targets, DataTransfer transfer) {
         Seq<(Seq<Key> Path, Fin<IO<Unit>> Answer)> replies = targets.Map(target =>
             (target.Target, target.Drop.Accepted(transfer, target.Child, target.Placement)));
         return replies.Find(reply => reply.Answer.Match(Succ: static _ => true,
@@ -261,7 +261,7 @@ internal sealed record Pointers {
                 || fault.Reason != Some(SkiaReason.Unfit) || !ReferenceEquals(fault.Subject, transfer))) || replies.Head;
     }
 
-    internal static Option<IO<Unit>> Received(HitMap map, Key pane, SKPoint at, IO<Transfer> lifted, Option<Seq<Key>> source)
+    internal static Option<IO<Unit>> Received(HitMap map, Key pane, SKPoint at, IO<DataTransfer> lifted, Option<Seq<Key>> source)
         => from aimed in Aimed(map, pane, at)
            let targets = map.Drops(aimed.Pane, aimed.At, source)
            where !targets.IsEmpty
@@ -278,7 +278,7 @@ internal sealed record Pointers {
     private static View Selected(HitMap map, Seq<Key> owner, Figure figure) {
         View.Mark mark = new(figure) { Style = StyleRole.Selection };
         return owner.Head.Bind(map.Presented).Bind(tree => tree.At(owner)).Bind(static held => held.Place.Plotted(held.Layout)).Map<View>(_ => mark)
-            .IfNone(() => new View.Plotted(PlotPlane.Cartesian.Unit, new Pinned(Vector2.Zero, mark)).Grown());
+            .IfNone(() => new View.Plotted(PlotPlane.Cartesian.Unit, new Positioned(Vector2.Zero, mark)).Grown());
     }
 
     private static CursorShape Prospective(HitMap map, Seq<Key> path, SKPoint pointer)

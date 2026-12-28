@@ -57,7 +57,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
     public bool Removable { get; init; } = true;
     public Option<IO<Unit>> Added { get; init; }
     public Option<Func<T, Edit<string>, IO<Unit>>> Renamed { get; init; }
-    public Option<Func<Seq<Seq<T>>, Transfer>> Lifted { get; init; }
+    public Option<Func<Seq<Seq<T>>, DataTransfer>> Lifted { get; init; }
     public Option<Drop> Dropped { get; init; }
     public Option<IO<Unit>> Cancelled { get; init; }
     public bool Disabled { get; init; }
@@ -121,7 +121,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
                     .Find(row => Keyed.Address(row.Path, ScopeDescendants) == key)).Map(row => pick(row.Item)).IfNone(unitIO))),
         };
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         CollectionView<T> shown = (Disabled ? this with {
             Items = Items with { Settable = false },
             Chosen = Chosen.Map(static bound => bound with { Settable = false }),
@@ -146,7 +146,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
 
     // --- [ARRANGEMENTS]
 
-    private (View Drawn, Option<IO<Unit>> First) Arranged(Context context) {
+    private (View Drawn, Option<IO<Unit>> First) Arranged(BuildContext context) {
         (HashSet<Key> unfolded, Option<Key> owner) = Unfolded;
         return Arrangement is Arrangement.Table ? (Tabulated(context), None) : Listed(context.Remembered(
             new CollectionContents<T>(Face, Identity, Holds, Arrangement is Arrangement.Tabs ? Search.Everything : Asked, context.Format.Culture) {
@@ -162,12 +162,12 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
 
         (View Drawn, Option<IO<Unit>> First) Listed(CollectionRows<T> rows)
             => ((rows.Keys.IsEmpty ? Query.Unfound(context.Format.Culture) : None).IfNone(() => Arrangement switch {
-                Arrangement.List list => new ListRows<T>(this, rows, list).Drawn(context),
+                Arrangement.List list => new ListRows<T>(this, rows, list).Build(context),
                 Arrangement.Form or Arrangement.Outline
-                    => new ListRows<T>(this, rows, new Arrangement.List { Height = Sizing.Fill, ScrollChosenIntoView = true }).Drawn(context),
-                Arrangement.Frames frames => new Filmstrip<T>(this, rows, frames).Drawn(context),
-                Arrangement.Sheets sheets => new Sheets<T>(this, rows, sheets).Drawn(context),
-                Arrangement.Gallery gallery => new Gallery<T>(this, rows, gallery).Drawn(context),
+                    => new ListRows<T>(this, rows, new Arrangement.List { Height = Sizing.Fill, ScrollChosenIntoView = true }).Build(context),
+                Arrangement.Frames frames => new Filmstrip<T>(this, rows, frames).Build(context),
+                Arrangement.Sheets sheets => new Sheets<T>(this, rows, sheets).Build(context),
+                Arrangement.Gallery gallery => new Gallery<T>(this, rows, gallery).Build(context),
                 Arrangement.Icons => Segmented(rows, context, static item => item.Face.Icon.Map<View>(static icon => new Glyph(icon)).IfNone(() => new Text(item.Face.Name))),
                 Arrangement.Line or Arrangement.Sentence => Segmented(rows, context, static item => ListRows<T>.Faced(item).Stretched(PhysicalAxis.Horizontal)),
                 Arrangement.Tabs => Tabbed(rows, context),
@@ -175,13 +175,13 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
             }), Keyed.First(rows.Keys, Activating(rows.Find), Chosen));
     }
 
-    private View Segmented(CollectionRows<T> rows, Context context, Func<ItemViews<T>, View> faced)
+    private View Segmented(CollectionRows<T> rows, BuildContext context, Func<ItemViews<T>, View> faced)
         => Chooser(rows).Drawn(member => new Flex(PhysicalAxis.Horizontal, rows.Rows.Map(row => {
             ItemViews<T> item = new(this, rows, row, context.Format.Culture);
             return member(faced(item) with { Behavior = Behavior.None with { Menu = item.Menu } }, row.Key);
         })));
 
-    private View Tabbed(CollectionRows<T> rows, Context context)
+    private View Tabbed(CollectionRows<T> rows, BuildContext context)
         => Chosen.Match<View>(
             Some: chosen => new Tabs(rows.Rows.Map(row => {
                 ItemViews<T> item = new(this, rows, row, context.Format.Culture);
@@ -202,7 +202,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
             },
             None: () => new Flex(PhysicalAxis.Horizontal, rows.Rows.Map<View>(static row => new Text(row.Item.Face.Name))));
 
-    private Table<T> Tabulated(Context context) {
+    private Table<T> Tabulated(BuildContext context) {
         Seq<T> items = Current.Filter(Holds).Strict();
         Seq<(T Item, Seq<Key> Path)> addresses = Descendants(items);
         Seq<Key> keys = items.Map(Identity).Distinct().Strict();
@@ -272,7 +272,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
             Removable = removable,
             Toggles = ToggleOnPress,
             Pinned = rearranges ? toHashSet(rows.Rows.Filter(static row => row.Item.Index.Pinned).Map(static row => row.Key)) : [],
-            Lifted = Lifted.Map<Func<Seq<Key>, IO<Transfer>>>(lift => {
+            Lifted = Lifted.Map<Func<Seq<Key>, IO<DataTransfer>>>(lift => {
                 Lazy<HashMap<Key, Seq<T>>> chains = new(() => Keyed.Index(rows.Rows.Zip(
                     rows.Rows.Scan(Seq<T>(), static (chain, row) => chain.Take(row.Depth).Add(row.Item.Item)).Tail,
                     static (row, chain) => (row.Key, chain))));

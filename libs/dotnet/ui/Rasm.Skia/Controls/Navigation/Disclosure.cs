@@ -22,7 +22,7 @@ public sealed record Disclosure(Heading Header, Func<View> Content) : View.Compo
     public bool Divided { get; init; }
     public Gap Gap { get; init; } = Gap.Row;
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         bool open = Open.ForAll(static bound => bound.Value.IfNone(noneValue: false));
         Key key = (Key || Open.Map(static bound => bound.Key) || Header.Key || Header.Title.Map(static Key (name) => new Key.Named(name))).IfNone(View.Handle);
         Key toggleKey = new Key.Named(nameof(Open)).Under(key);

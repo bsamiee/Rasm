@@ -25,7 +25,7 @@ public sealed record LivePicture(ItemPicture.Live Picture) : View.Component {
 
     internal Option<ImageSource> ReadyImage => Shown.Bind(static result => result.ToOption()) || Previous;
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         Content<ImageSource> content = Shown.Map(Content.Arrived).IfNone(() => new Content<ImageSource>.Pending { Prior = Previous });
         return Presentation.Map(draw => draw(content)).IfNone(() => content.Current.Map(source => Backing.Behind(
             Registration.Place(source, Rules, content is Content<ImageSource>.Ready && Replaced ? s_fade : ImageRegistration.Cut).Grown()) with {

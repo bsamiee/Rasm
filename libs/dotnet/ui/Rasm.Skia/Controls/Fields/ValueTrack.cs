@@ -69,7 +69,7 @@ public closed record ValueTrack {
             + ranges.Choose(range => Mark(range.From, range.To, StyleRole.Series, range.Color, [StyleState.Muted]))
             + Mark(Fraction.MinValue, share, role, tint, states).ToSeq()
             + center.ToSeq();
-        View.Plotted drawn = new(Plane, marks.Map<Pinned>(static mark => mark));
+        View.Plotted drawn = new(Plane, marks.Map<Positioned>(static mark => mark));
         return this switch {
             Line { Along: var along } => (drawn with { Style = new(StyleRole.Track) { States = states } }).Stretched(along),
             Arc => drawn with { BoxSizing = BoxSizing.Content with { Aspect = Plane.Aspect } },

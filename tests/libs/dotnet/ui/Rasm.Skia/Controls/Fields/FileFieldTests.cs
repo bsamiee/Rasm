@@ -12,18 +12,18 @@ namespace Rasm.Skia.Tests.Controls.Fields;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class FileFieldTests(RasterFixture ui) {
-    public static TheoryData<Transfer, SkiaReason> InvalidFileDrops
+    public static TheoryData<DataTransfer, SkiaReason> InvalidFileDrops
         => new() {
-            { new Transfer.Files([]), SkiaReason.Missing },
-            { new Transfer.Keys([[new Key.Ordinal(0u)]]), SkiaReason.Unfit },
+            { new DataTransfer.Files([]), SkiaReason.Missing },
+            { new DataTransfer.Keys([[new Key.Ordinal(0u)]]), SkiaReason.Unfit },
         };
 
     [Theory]
     [MemberData(nameof(InvalidFileDrops), DisableDiscoveryEnumeration = true)]
-    public void AFileFieldDistinguishesAnEmptyFileDropFromAnUnsupportedPayload(Transfer transfer, SkiaReason reason) {
+    public void AFileFieldDistinguishesAnEmptyFileDropFromAnUnsupportedPayload(DataTransfer transfer, SkiaReason reason) {
         Atom<Seq<Edit<FileInfo>>> edits = Atom(Seq<Edit<FileInfo>>());
         FileField<FileInfo> field = new(new Bound<FileInfo>(new Key.Ordinal(0u), nameof(field), None, Observe(edits)) { Settable = true });
-        Drop drop = Assert.Single(field.Drawn(ui.Context).Behavior.Drop.ToSeq());
+        Drop drop = Assert.Single(field.Build(ui.Context).Behavior.Drop.ToSeq());
 
         Expect.FailedReason(drop.Accepted(transfer, None, Placement.Inside), reason);
         Assert.Empty(edits.Value);

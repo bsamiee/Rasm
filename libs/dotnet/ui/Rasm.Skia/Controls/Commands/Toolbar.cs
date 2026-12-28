@@ -77,7 +77,7 @@ public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> Sta
     internal static Toolbar<TState> Horizontal(Seq<Command<TState>> commands, Snapshot<TState> state)
         => new(commands.Map(static Row<TState> (command) => command), state) { Axis = PhysicalAxis.Horizontal };
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         ToolbarStyle stated = context.Style<ToolbarStyle>();
         LabelPresentation shown = stated.Labels.IfNone(LabelPresentation.Adaptive);
         OverflowBehavior overflow = stated.Overflow.IfNone(OverflowBehavior.Menu);

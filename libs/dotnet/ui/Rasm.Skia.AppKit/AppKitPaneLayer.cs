@@ -158,7 +158,7 @@ internal sealed class AppKitPaneLayer : IDisposable {
     // --- [PRESENTATION]
 
     internal Fin<Option<GraphiteDevice.FrameWork>> Prepared(
-        GraphiteDevice device, Option<ICAMetalDrawable> supplied, Func<bool, Painter> painter, Func<PaneBackdrop> backdrop, Action settled)
+        GraphiteDevice device, Option<ICAMetalDrawable> supplied, Func<bool, PaneRenderer> renderer, Func<PaneBackdrop> backdrop, Action settled)
         => Try.lift(Option<GraphiteDevice.FrameWork> () => {
             ICAMetalDrawable? acquired = supplied.ValueUnsafe();
             try {
@@ -178,7 +178,7 @@ internal sealed class AppKitPaneLayer : IDisposable {
                 Fin<Seq<ResourceLease>> Record(SKCanvas drawn) {
                     PaneBackdrop beneath = backdrop();
                     ResourceLease snapshot = painting.Retain();
-                    return Try.lift(Fin<ResourceLease> () => Painted(painting, format, painter, beneath, device.Generation,
+                    return Try.lift(Fin<ResourceLease> () => Painted(painting, format, renderer, beneath, device.Generation,
                         info => SKSurface.Create(device.Recorder, info), surface => {
                             using SKPaint copy = new() { BlendMode = SKBlendMode.Src };
                             drawn.Clear(SKColors.Transparent);
@@ -198,11 +198,11 @@ internal sealed class AppKitPaneLayer : IDisposable {
             }
         }).Run();
 
-    internal Fin<Unit> PresentRaster(Func<bool, Painter> painter, PaneBackdrop backdrop) {
+    internal Fin<Unit> PresentRaster(Func<bool, PaneRenderer> renderer, PaneBackdrop backdrop) {
         SKSizeI size = new((int)Layer.DrawableSize.Width, (int)Layer.DrawableSize.Height);
         if (!Stale || _bounds.IsEmpty || Promoted.ValueUnsafe() is not { } painting) return unit;
         using ResourceLease snapshot = painting.Retain();
-        return Painted(painting, AppKitPixels.Format(painting.Extended, size).Image, painter, backdrop, 0L, static info => SKSurface.Create(info),
+        return Painted(painting, AppKitPixels.Format(painting.Extended, size).Image, renderer, backdrop, 0L, static info => SKSurface.Create(info),
             surface => AppKitPixels.Read(surface, painting.Extended, Published)).Map(lease => {
                 lease.Dispose();
                 (_dirty, _fullDamage, _damage) = (false, false, []);
@@ -221,10 +221,10 @@ internal sealed class AppKitPaneLayer : IDisposable {
         }
     }
 
-    private Fin<ResourceLease> Painted(Painting painting, SKImageInfo format, Func<bool, Painter> painter, PaneBackdrop backdrop,
+    private Fin<ResourceLease> Painted(Painting painting, SKImageInfo format, Func<bool, PaneRenderer> renderer, PaneBackdrop backdrop,
         long generation, Func<SKImageInfo, SKSurface?> create, Func<SKSurface, Fin<Unit>> present)
         => _surface.Present(generation, format, new SKRect((float)_bounds.Left, (float)_bounds.Top, (float)_bounds.Right, (float)_bounds.Bottom),
-            _fullDamage ? [] : _damage, create, (canvas, damage) => painter(painting.Extended).Render(canvas, painting, backdrop, Some(damage)).RunSafe(), present);
+            _fullDamage ? [] : _damage, create, (canvas, damage) => renderer(painting.Extended).Render(canvas, painting, backdrop, Some(damage)).RunSafe(), present);
 
     private Option<Painting> Promoted {
         get {

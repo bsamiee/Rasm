@@ -23,14 +23,14 @@ public sealed record SegmentTrack(Seq<TrackSegment> Segments) : View.Component {
     public Option<string> Label { get; init; }
     public bool ShowCaptions { get; init; } = true;
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         ValueTrack track = new ValueTrack.Line(Along);
         TrackPartition partition = Boundaries.Filter(edges => edges.Count == Segments.Count + 1).Map(TrackPartition.FromEdges)
             .IfNone(() => TrackPartition.FromWidths(Segments.Map(static segment => segment.Weight)));
         Seq<(TrackSegment Segment, float Start, float End, Fraction Share)> segments = Segments.Zip(partition.Spans,
             static (segment, span) => (segment, span.Start, span.End, Fraction.Clamped(span.End - span.Start))).Strict();
         Accessible group = Accessible.Derived with { Role = AccessRole.Group, Label = Label, Orientation = Along };
-        View bar = new Plotted(track.Plane, segments.Map<Pinned>((part, index) => {
+        View bar = new Plotted(track.Plane, segments.Map<Positioned>((part, index) => {
             TrackSegment segment = part.Segment;
             string written = segment.Value.IfNone(() => ((float)part.Share).ToString("P0", context.Format.Culture));
             View mark = track.Between(part.Start, part.End, track.Band).Map<View>(span => new Mark(span) {

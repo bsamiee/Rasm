@@ -48,7 +48,7 @@ public sealed record TextField(Bound<string> Value) : View.Component {
         }
     }
 
-    public override View Drawn(Context context)
+    public override View Build(BuildContext context)
         => Collapses
             ? new Adaptive(held => {
                 bool open = Value.Value.Exists(static text => text.Length > 0) || held.Phase.Has(StyleState.FocusWithin);
@@ -58,7 +58,7 @@ public sealed record TextField(Bound<string> Value) : View.Component {
             }) { Style = StyleRole.Flex }
             : Framed(context);
 
-    private View Framed(Context context) {
+    private View Framed(BuildContext context) {
         CultureInfo culture = Value.Formatted(context.Format).Culture;
         TextRules stated = Value.Domain is Domain<string>.Text { Rules: var held } ? held : new TextRules();
         ControlKind kind = Kind != ControlKind.Text ? Kind : stated switch {
@@ -100,7 +100,7 @@ public sealed record TextField(Bound<string> Value) : View.Component {
             Rules = secret ? s_masked : StyleSheet.Empty,
             Behavior = Behavior.None with {
                 Lift = secret ? None : Some(Lift.Text(_ => Value.Value)),
-                Drop = Value.Settable ? Some(Drop.Of<Transfer.Text>((dropped, _, _) => editor.Validate(dropped.Value).Map(Apply))) : None,
+                Drop = Value.Settable ? Some(Drop.Of<DataTransfer.Text>((dropped, _, _) => editor.Validate(dropped.Value).Map(Apply))) : None,
             },
         }.Drawn(culture);
 

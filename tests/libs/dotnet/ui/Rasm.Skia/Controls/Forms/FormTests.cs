@@ -90,9 +90,9 @@ public sealed class FormTests(RasterFixture raster) {
         Atom<Seq<Edit<Scaled>>> edits = Atom(Seq<Edit<Scaled>>());
         Property<Scaled, Extent> scale = Property.Of<Scaled, Extent>(static model => model.Scale);
         Form<Scaled> form = new(new Snapshot<Scaled>([held], (_, edit) => Observe(edits)(edit)), new Group<Scaled>(new Field<Scaled, Extent>(scale)));
-        Context context = raster.Context with { Layout = Some(Remembered(new SessionLayout(Pane) { Linked = [scale.Key] })) };
+        BuildContext context = raster.Context with { Layout = Some(Remembered(new SessionLayout(Pane) { Linked = [scale.Key] })) };
 
-        Seq<View> drawn = Flattened(form.Drawn(context), context);
+        Seq<View> drawn = Flattened(form.Build(context), context);
         Assert.Single(drawn.OfType<Slider<Extent>>().DistinctBy(static bar => bar.Value.Key)).Value.Write(EditPhase.Commit, new Extent(6d, 4d, 6d)).Run();
         Assert.Equal(new Extent(6d, 12d, 18d), edits.Value.Last.ToFin(Fault.Of(SkiaReason.Missing, scale.Key))
             .Bind(edit => edit.Change(held)).Map(static model => model.Scale).ThrowIfFail());
@@ -189,14 +189,14 @@ public sealed class FormTests(RasterFixture raster) {
 
     [Fact]
     public void SearchingAValueRevealsItsFoldedGroupWithoutKeepingAnUnrelatedField() {
-        Context context = raster.Context;
+        BuildContext context = raster.Context;
         Snapshot<Exposed> state = new([new Exposed(42d, "secret-token", "full")], static (_, _) => unitIO);
         Field<Exposed, double> exposure = new(Property.Of<Exposed, double>(static model => model.Exposure));
         Group<Exposed> general = new(exposure, new Field<Exposed, string>(Property.Of<Exposed, string>(static model => model.Opacity)));
         Group<Exposed> advanced = new(new Field<Exposed, string>(Property.Of<Exposed, string>(static model => model.Note))) { Name = "Advanced", Folded = true };
 
         Form<Exposed> filtered = new(state, general, advanced) { Filter = Search.Of("secret") };
-        Seq<string> texts = Texts(Flattened(filtered.Drawn(context), context));
+        Seq<string> texts = Texts(Flattened(filtered.Build(context), context));
         Assert.Contains("Advanced", texts, StringComparer.Ordinal);
         Assert.Contains("Note", texts, StringComparer.Ordinal);
         Assert.DoesNotContain("Opacity", texts, StringComparer.Ordinal);

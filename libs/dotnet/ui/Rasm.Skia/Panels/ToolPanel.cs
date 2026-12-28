@@ -21,12 +21,12 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
     public PanelArrangement Arranged { get => field ?? Declared.Docked; init; }
     public Option<Bound<string>> Query { get; init; }
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         Seq<Tool<TState>> tools = Declared.Shown(State).Strict();
         return Interface<TState>.Current(tools, Open.Value).Map<View>(tool => new Drawing(this, tool, tools, context).Panel()).IfNone(() => new Layers { Style = Declared.Style(State) });
     }
 
-    private sealed record Drawing(ToolPanel<TState> Owner, Tool<TState> Tool, Seq<Tool<TState>> Tools, Context Context) {
+    private sealed record Drawing(ToolPanel<TState> Owner, Tool<TState> Tool, Seq<Tool<TState>> Tools, BuildContext Context) {
         private static readonly ToolbarStyle s_lone = new() { Labels = LabelPresentation.Labeled, Align = UnitPoint.Center };
 
         private PanelArrangement Arranged => Owner.Arranged;

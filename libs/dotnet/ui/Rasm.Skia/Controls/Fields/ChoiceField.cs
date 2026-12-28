@@ -31,7 +31,7 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
     public Search Find { get; init; } = Search.Everything;
     public Option<Key> Hover { get; init; }
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         Bound held = Value switch { Bound<T> one => one, Bound<HashSet<T>> set => set, Bound<Seq<T>> list => list };
         CultureInfo culture = held.Formatted(context.Format).Culture;
         bool multiple = Value is not Bound<T>;
@@ -99,7 +99,7 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
         });
 
         View Radial() => choose.Drawn(member => new Plotted(PlotPlane.Polar.Unit,
-            choices.Rows.Map((row, index) => new Pinned(new Vector2((float)index / keys.Count, 1f), member(Offer(row, index), row.Key)))) {
+            choices.Rows.Map((row, index) => new Positioned(new Vector2((float)index / keys.Count, 1f), member(Offer(row, index), row.Key)))) {
             BoxSizing = BoxSizing.Content with { Aspect = PlotPlane.Polar.Unit.Aspect },
             Spoken = Accessible.Derived with { Label = held.Name },
         });

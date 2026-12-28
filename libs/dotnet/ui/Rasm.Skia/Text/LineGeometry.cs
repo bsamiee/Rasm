@@ -9,7 +9,7 @@ namespace Rasm.Skia.Text;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly record struct LineGeometry(float Columns, float LineHeight, float Padding) {
-    public static LineGeometry Measure(Context context, TypeRole role, float reservedWidth = 0f, float padding = 0f) {
+    public static LineGeometry Measure(BuildContext context, TypeRole role, float reservedWidth = 0f, float padding = 0f) {
         SolvedType type = context.Theme.Typed(role);
         string sample = role == TypeRole.Code ? "0" : "0n";
         SKSize advance = context.Theme.Host.Fonts.Layout([sample], type.Face, context.Format.Culture).Size;

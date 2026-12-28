@@ -13,19 +13,19 @@ namespace Rasm.Skia.Input;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal closed record PointerCapture {
-    internal sealed record Interaction(Seq<Key> Owner, Seq<Key> Hit, Gesture.Press Press, Track Track) : PointerCapture(Owner, Hit) {
+    internal sealed record Tracking(Seq<Key> Owner, Seq<Key> Hit, Gesture.Press Press, Track Track) : PointerCapture(Owner, Hit) {
         internal bool Opened { get; init; }
         internal bool Rested { get; init; }
         internal Seq<IO<Unit>> Released { get; init; }
-        internal Option<Interactions.Interaction.Select> Flow { get; init; }
+        internal Option<Interaction.Select> Flow { get; init; }
 
         internal bool Current(Option<TextSession> entering)
             => Track.Entering.ForAll(text => entering.Exists(session => session.Pane == text.Pane && session.Matches(Some(text.Field), Some(text.Revision))));
 
-        internal bool OwnedInteraction(HitMap map, Option<TextSession> entering)
+        internal bool Owns(HitMap map, Option<TextSession> entering)
             => Current(entering) && Flow.Match(
                 Some: flow => Owner.Head.Bind(map.Presented).Exists(flow.HasVisibleSlice),
-                None: () => map.EnabledInteractionAt(Owner).Exists(owner => Track.Entering.IsNone || owner.Interaction is Interactions.Interaction.Enter));
+                None: () => map.EnabledInteractionAt(Owner).Exists(owner => Track.Entering.IsNone || owner.Interaction is Interaction.Enter));
 
         internal Mount Tracked(Mount mount) {
             Reply reply = Track.Moved(Press with { Tree = Owner.Head.Bind(mount.Laid.Map.Presented) });
@@ -40,13 +40,13 @@ internal closed record PointerCapture {
 
         internal static Option<IO<Unit>> Activation(Gesture.Press press, HitTarget aim)
             => press.Clicks is not 2 ? None : aim.Owner.Interaction switch {
-                Interactions.Interaction.Press button => button.Activated.Map(run => run(aim.Owner.Bounds)),
-                Interactions.Interaction.Choose choose => from run in choose.Activated
+                Interaction.Press button => button.Activated.Map(run => run(aim.Owner.Bounds)),
+                Interaction.Choose choose => from run in choose.Activated
                                                           from tile in choose.Tiles(aim.Owner.Layout).Find(tile => aim.Hit.StartsWith(tile.Layout.Path))
                                                           select run(tile.Key),
-                Interactions.Interaction.Drag drag => drag.Activated.Map(run => run(aim.Owner.Bounds)),
-                Interactions.Interaction.Navigate or Interactions.Interaction.Trace or Interactions.Interaction.Select
-                    or Interactions.Interaction.Enter or Interactions.Interaction.Chord or Interactions.Interaction.Browse => None,
+                Interaction.Drag drag => drag.Activated.Map(run => run(aim.Owner.Bounds)),
+                Interaction.Navigate or Interaction.Trace or Interaction.Select
+                    or Interaction.Enter or Interaction.Chord or Interaction.Browse => None,
             };
     }
 
@@ -84,13 +84,13 @@ internal closed record PointerCapture {
 
     internal Seq<IO<Unit>> Cancelled
         => this switch {
-            Interaction part => part.Released + part.Track.Cancelled(),
+            Tracking tracking => tracking.Released + tracking.Track.Cancelled(),
             Handle or Pane => [],
         };
 
     internal bool Owned(HitMap map, Option<TextSession> entering)
         => Owner.Head.Exists(pane => !map.Inert(pane)) && this switch {
-            Interaction part => part.OwnedInteraction(map, entering),
+            Tracking tracking => tracking.Owns(map, entering),
             Handle handle => map.ScrollerAt(handle.Owner).IsSome,
             Pane grip => grip.Owner.Head.Exists(pane => map.Frame(pane).IsSome),
         };
@@ -121,7 +121,7 @@ internal closed record PointerCapture {
             || (from over in hits.Head
                 from field in map.Node(over).Filter(static layout => layout.View.Style.Role.Exists(static role => role.Is(StyleRole.Field)))
                 from entry in field.Preorder.Choose(layout => map.EnabledInteractionAt(layout.Path))
-                    .Find(static owner => owner.Interaction is Interactions.Interaction.Enter or Interactions.Interaction.Select)
+                    .Find(static owner => owner.Interaction is Interaction.Enter or Interaction.Select)
                 from pressed in Pressed(mount, entry, entry.Path, pointer, now)
                 select pressed)
             || movable.Map(held => Grabbed(held.Frame, None))).IfNone(mount);
@@ -133,17 +133,17 @@ internal closed record PointerCapture {
         HitMap map = mount.Laid.Map;
         Mount focused = mount with { Keys = mount.Keys.Refocused(Routing.Element(map, owner.Path, over)) };
         return owner.Interaction switch {
-            Interactions.Interaction.Browse browse => owner.Path.Head.Map(pane =>
+            Interaction.Browse browse => owner.Path.Head.Map(pane =>
                 focused.Requested(new HostRequest.Browse(pane, new Key.Path(owner.Path), browse.Rules, browse.Current, owner.Bounds)).Handled),
-            Interactions.Interaction.Press or Interactions.Interaction.Choose or Interactions.Interaction.Drag or Interactions.Interaction.Navigate
-                or Interactions.Interaction.Trace or Interactions.Interaction.Select or Interactions.Interaction.Enter or Interactions.Interaction.Chord
+            Interaction.Press or Interaction.Choose or Interaction.Drag or Interaction.Navigate
+                or Interaction.Trace or Interaction.Select or Interaction.Enter or Interaction.Chord
                 => from tree in owner.Path.Head.Bind(map.Presented)
                    let trail = owner.Interaction switch {
-                       Interactions.Interaction.Trace => true,
-                       Interactions.Interaction.Choose choose => choose.Marquee == Marquee.Lasso,
-                       Interactions.Interaction.Drag drag => drag.RecordsTrail,
-                       Interactions.Interaction.Navigate or Interactions.Interaction.Press or Interactions.Interaction.Chord
-                           or Interactions.Interaction.Select or Interactions.Interaction.Enter or Interactions.Interaction.Browse => false,
+                       Interaction.Trace => true,
+                       Interaction.Choose choose => choose.Marquee == Marquee.Lasso,
+                       Interaction.Drag drag => drag.RecordsTrail,
+                       Interaction.Navigate or Interaction.Press or Interaction.Chord
+                           or Interaction.Select or Interaction.Enter or Interaction.Browse => false,
                    }
                    let press = new Gesture.Press(pointer.At, None, pointer.Button, pointer.Clicks) {
                        Convention = mount.Theme.Host.Modifiers,
@@ -152,13 +152,13 @@ internal closed record PointerCapture {
                        Trail = trail ? [new StrokePoint(pointer.At, now) { Stylus = pointer.Stylus }] : [],
                    }
                    let aim = new HitTarget(tree, owner with { Interaction = mount.Keys.Editing(owner) }, over)
-                   let held = owner.Interaction is Interactions.Interaction.Press button ? button.Held : Option<Func<bool, IO<Unit>>>.None
+                   let held = owner.Interaction is Interaction.Press button ? button.Held : Option<Func<bool, IO<Unit>>>.None
                    from reply in Interaction.Activation(press, aim).Map(run => Interaction.Began(press, aim, run)) || aim.Began(press)
                    select (focused with {
                        Pointers = focused.Pointers with {
-                           Capture = reply.Track.Map<PointerCapture>(live => new Interaction(owner.Path, over, press, live) {
+                           Capture = reply.Track.Map<PointerCapture>(live => new Tracking(owner.Path, over, press, live) {
                                Released = held.Map(run => run(false)).ToSeq(),
-                               Flow = owner.Interaction is Interactions.Interaction.Select flow && owner.Layout.TextNode.Exists(text => flow.Includes(text.Written.Content))
+                               Flow = owner.Interaction is Interaction.Select flow && owner.Layout.TextNode.Exists(text => flow.Includes(text.Written.Content))
                                    && flow.HasVisibleSlice(tree) ? Some(flow) : None,
                            }),
                        },
@@ -171,7 +171,7 @@ internal closed record PointerCapture {
     internal Mount Moved(Mount mount, Key pane, InputEvent.Pointer pointer, NodaTime.Duration now) {
         Mount held = pointer.Phase == EditPhase.Commit ? mount with { Pointers = mount.Pointers with { Capture = None } } : mount;
         return this switch {
-            Interaction part => Dragged(held, pane, part, pointer, now),
+            Tracking tracking => Dragged(held, pane, tracking, pointer, now),
             Handle handle => (from at in pointer.Location
                               from tree in handle.Owner.Head.Bind(held.Laid.Trees.Find)
                               from scroller in tree.ScrollerAt(handle.Owner)
@@ -204,32 +204,32 @@ internal closed record PointerCapture {
         };
     }
 
-    private static Mount Dragged(Mount mount, Key pane, Interaction part, InputEvent.Pointer pointer, NodaTime.Duration now) {
+    private static Mount Dragged(Mount mount, Key pane, Tracking tracking, InputEvent.Pointer pointer, NodaTime.Duration now) {
         HitMap map = mount.Laid.Map;
-        float slop = map.Node(part.Owner).Map(static layout => layout.Style[LengthProperty.Slop]).IfNone(0f);
-        Gesture.Press press = part.Press.Updated(pointer.At, pointer.Stylus, slop, now) with { Modifiers = pointer.Modifiers, Ended = pointer.Phase == EditPhase.Commit };
+        float slop = map.Node(tracking.Owner).Map(static layout => layout.Style[LengthProperty.Slop]).IfNone(0f);
+        Gesture.Press press = tracking.Press.Updated(pointer.At, pointer.Stylus, slop, now) with { Modifiers = pointer.Modifiers, Ended = pointer.Phase == EditPhase.Commit };
         return press switch {
             { Ended: true } => Released(),
-            var same when same == part.Press => mount.Handled,
-            _ => Exited((part with { Press = press }).Tracked(mount)),
+            var same when same == tracking.Press => mount.Handled,
+            _ => Exited((tracking with { Press = press }).Tracked(mount)),
         };
 
         Mount Released() {
-            Gesture.Press last = press with { Tree = part.Owner.Head.Bind(map.Presented) };
-            Reply ended = !part.Opened && part.Track.Entering.IsSome ? part.Track.Moved(last) : new Reply([], Some(part.Track));
-            Mount moved = mount.Replied(ended, Some(part.Owner));
-            Seq<IO<Unit>> released = part.Opened ? part.Track.Cancelled() : ended.Track.Map(live => live.Released(last)).IfNone([]);
-            Mount done = moved.Ran(Some(part.Owner), part.Released + released
-                + ended.Track.Bind(static live => live.Lifted).Bind(lifted => Pointers.Received(map, pane, press.At, lifted, Some(part.Owner))).ToSeq());
-            return press.Dragged.IsSome ? done : done.Picked(map, part.Owner);
+            Gesture.Press last = press with { Tree = tracking.Owner.Head.Bind(map.Presented) };
+            Reply ended = !tracking.Opened && tracking.Track.Entering.IsSome ? tracking.Track.Moved(last) : new Reply([], Some(tracking.Track));
+            Mount moved = mount.Replied(ended, Some(tracking.Owner));
+            Seq<IO<Unit>> released = tracking.Opened ? tracking.Track.Cancelled() : ended.Track.Map(live => live.Released(last)).IfNone([]);
+            Mount done = moved.Ran(Some(tracking.Owner), tracking.Released + released
+                + ended.Track.Bind(static live => live.Lifted).Bind(lifted => Pointers.Received(map, pane, press.At, lifted, Some(tracking.Owner))).ToSeq());
+            return press.Dragged.IsSome ? done : done.Picked(map, tracking.Owner);
         }
 
         Mount Exited(Mount next)
-            => (from live in next.Pointers.Interaction
+            => (from live in next.Pointers.Tracking
                 from lifted in live.Track.Lifted
                 where Pointers.Aimed(map, pane, press.At).IsNone
                 let preview = Pointers.Previewed(map, live).Map(view => next.Laid.Painted(pane, view, now))
-                select (next with { Pointers = next.Pointers with { Capture = None } }).WithEffects(live.Released + live.Track.Released(press with { Tree = part.Owner.Head.Bind(map.Presented) }))
+                select (next with { Pointers = next.Pointers with { Capture = None } }).WithEffects(live.Released + live.Track.Released(press with { Tree = tracking.Owner.Head.Bind(map.Presented) }))
                     .Lifting(lifted.Map(HostRequest (transfer) => new HostRequest.Drag(pane, transfer, press.At) { Preview = preview }))).IfNone(next);
     }
 }

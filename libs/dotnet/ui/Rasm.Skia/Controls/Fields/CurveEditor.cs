@@ -37,7 +37,7 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
 
     public CurveEditor(Bound<ResponseCurve> curve) : this(curve.Focused(static held => Some(held.Response), static (_, next) => ResponseCurve.Of(next))) { }
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         QuantityFormat format = Value.Formatted(context.Format);
         Seq<Knot<double>> knots = Value.Value.Map(static held => held.Knots).IfNone([]);
         Scale along = Spanned(Along, knots.Map(static knot => knot.At) + Distribution.ToSeq().Bind(static held => Seq(held.Least, held.Most)));
@@ -118,7 +118,7 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
                };
     }
 
-    private Pinned Affecting(Knot<double> knot, IDistribution spread, QuantityFormat format, Scale along, Scale up) {
+    private Positioned Affecting(Knot<double> knot, IDistribution spread, QuantityFormat format, Scale along, Scale up) {
         Vector2 at = new(along.Share(knot.At), up.Share(knot.Value));
         return new(Projected(at), new Text(format.Write(Scale.Percent.Notation, 1d - spread.ShareBelow(knot.At))) { Role = TypeRole.Note, MaxLines = 1, Style = StyleRole.OverlayCaption }) {
             Align = UnitPoint.Clamped(at with { Y = at.Y < 0.5f ? 1f : 0f }),

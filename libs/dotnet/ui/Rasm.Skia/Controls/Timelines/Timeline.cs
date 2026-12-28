@@ -57,7 +57,7 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
 
     // --- [DRAWING]
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         PhysicalAxis along = Plane.Along;
         PhysicalAxis across = along.Cross;
         Seq<Lane<T>> lanes = Lanes.Value.IfNone([]);

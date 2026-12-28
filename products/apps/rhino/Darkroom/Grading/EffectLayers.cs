@@ -37,7 +37,7 @@ internal sealed record EffectLayers(Workspace Room, Form<Workspace> Panel) : Vie
 
     private static readonly StyleRole s_dot = new();
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         Snapshot<Workspace> snapshot = Panel.State;
         CultureInfo culture = snapshot.Format.Culture;
         string name = Room.LookHeading(culture);

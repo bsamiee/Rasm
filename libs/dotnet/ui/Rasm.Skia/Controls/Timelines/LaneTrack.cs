@@ -26,7 +26,7 @@ internal sealed record TimelineFrame(PlotPlane.Track Plane, Option<Interaction.N
 
     internal View Spanned(AxisRange span, ElementStyle style) => new View.Mark(Figure.Region.Across(Along, span)) { Inspect = false, Style = style };
 
-    internal View.Plotted Strip(params Seq<View> content) => new(Plane, content.Map<Pinned>(static view => view)) { Style = StyleRole.Lane };
+    internal View.Plotted Strip(params Seq<View> content) => new(Plane, content.Map<Positioned>(static view => view)) { Style = StyleRole.Lane };
 }
 
 internal sealed record LaneTrack<T>(Timeline<T> Timeline, OutlineRow<Lane<T>> Row, TimelineFrame Frame) where T : notnull {
@@ -73,7 +73,7 @@ internal sealed record LaneTrack<T>(Timeline<T> Timeline, OutlineRow<Lane<T>> Ro
     }
 
     private View Faces(Seq<KeyedEntry<(T Item, Cue Cue)>> shown, Seq<View> ground, Func<View, Key, View> member)
-        => new View.Plotted(Frame.Plane, ground.Map<Pinned>(static view => view) + shown.Map(entry => new Pinned(
+        => new View.Plotted(Frame.Plane, ground.Map<Positioned>(static view => view) + shown.Map(entry => new Positioned(
             Frame.At(entry.Item.Cue is Cue.Clip clip ? clip.Span.Mid : entry.Item.Cue.Handles(Frame.Display)[0]),
             member(Faced(entry), Occurrence(_index, entry))) { Align = UnitPoint.Center })).Grown();
 

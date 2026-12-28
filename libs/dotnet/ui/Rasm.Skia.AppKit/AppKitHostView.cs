@@ -30,12 +30,12 @@ internal sealed class AppKitHostView : NSView {
 
     internal AppKitHostView(NativeHandle handle) : base(handle) { }
 
-    internal Activity Activity
+    internal StagePhase Phase
         => (IsHiddenOrHasHiddenAncestor, Window) switch {
-            (true, _) or (false, null or { IsMiniaturized: true }) => Activity.Hidden,
-            (false, { OcclusionState: var state }) when !state.HasFlag(NSWindowOcclusionState.Visible) => Activity.Hidden,
-            (false, { IsKeyWindow: true }) when NSApplication.SharedApplication.Active => Activity.Active,
-            _ => Activity.Inactive,
+            (true, _) or (false, null or { IsMiniaturized: true }) => StagePhase.Hidden,
+            (false, { OcclusionState: var state }) when !state.HasFlag(NSWindowOcclusionState.Visible) => StagePhase.Hidden,
+            (false, { IsKeyWindow: true }) when NSApplication.SharedApplication.Active => StagePhase.Active,
+            _ => StagePhase.Inactive,
         };
 
     public override bool IsFlipped => true;
@@ -48,9 +48,9 @@ internal sealed class AppKitHostView : NSView {
 
     // --- [FRAMES]
 
-    internal bool CanTick => _link.IsSome && Activity != Activity.Hidden;
+    internal bool CanTick => _link.IsSome && Phase != StagePhase.Hidden;
 
-    internal void Scheduled(bool running) => _link.Iter(link => link.Paused = !running || Activity == Activity.Hidden);
+    internal void Scheduled(bool running) => _link.Iter(link => link.Paused = !running || Phase == StagePhase.Hidden);
 
     [Export(nameof(Ticked) + ":")]
     public void Ticked(CADisplayLink link) => _host.Iter(host => host.Ticked(this, link.TargetTimestamp));

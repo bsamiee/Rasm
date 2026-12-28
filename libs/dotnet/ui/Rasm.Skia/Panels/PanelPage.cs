@@ -23,7 +23,7 @@ public sealed record PanelPage(Option<View> Heading, Seq<View> Sections) : View.
     public Option<StyleRole> FooterRole { get; init; } = StyleRole.Toolbar;
     public StyleLength Gap { get; init; } = Styling.Gap.Group;
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         bool sideways = Axis == PhysicalAxis.Horizontal;
         Seq<View> heading = Heading.Map(head => (sideways ? HeadingWidth : None)
             .Fold(head, static (view, sized) => view with { BoxSizing = view.BoxSizing with { Width = sized } })).ToSeq();
@@ -58,13 +58,13 @@ public sealed record PanelPage(Option<View> Heading, Seq<View> Sections) : View.
 
     // --- [COLUMNS]
 
-    internal static int Columns(Context context, Option<Sizing> width, int sections)
+    internal static int Columns(BuildContext context, Option<Sizing> width, int sections)
         => width.Map(stated => stated.Based(0f, context.Width, context.Theme)).Filter(static least => least > 0f).Map(least => {
             float gap = context.Theme.Points(Styling.Gap.Group);
             return int.Clamp(int.CreateSaturating((context.Width + gap) / (least + gap)), 1, int.Max(1, sections));
         }).IfNone(1);
 
-    private Seq<Seq<View>> Balanced(Context context, Seq<View> sections, int columns) {
+    private Seq<Seq<View>> Balanced(BuildContext context, Seq<View> sections, int columns) {
         float gap = context.Theme.Points(Gap);
         SKSize room = new((context.Width - gap * (columns - 1)) / columns, float.PositiveInfinity);
         Seq<float> ends = sections.Map(section => context.Measure(section, room).Height + gap).Scan(0f, static (sum, height) => sum + height).Strict();

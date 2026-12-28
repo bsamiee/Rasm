@@ -42,7 +42,7 @@ public sealed record Notices(Seq<(Key Key, Toast Toast, NodaTime.Duration Lifeti
 
     public int Limit { get; init; } = 3;
 
-    public override View Drawn(Context context)
+    public override View Build(BuildContext context)
         => new Flex(PhysicalAxis.Vertical, toSeq(Shown.TakeLast(Limit)).Rev()
             .Map<View>(held => Faced(held.Key, held.Toast, held.Lifetime, context.Format.Culture))) {
             Gap = Gap.Float,

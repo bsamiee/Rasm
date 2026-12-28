@@ -125,8 +125,8 @@ internal static class Layouts {
             }, list));
             HashMap<Seq<Key>, LayoutNode> earlier = prior.Map(static held => HashMap<Seq<Key>, LayoutNode>()
                 .AddOrUpdateRange(held.Members.Map(static child => (child.Path, child)))).IfNone([]);
-            Option<Context.Measurement> scope = node.Case<View.Component>().Map(_ => shell.Room(pass, offer))
-                .Map(room => new Context.Measurement(descendants with { Width = room.Width, Height = room.Height }, path,
+            Option<BuildContext.Measurement> scope = node.Case<View.Component>().Map(_ => shell.Room(pass, offer))
+                .Map(room => new BuildContext.Measurement(descendants with { Width = room.Width, Height = room.Height }, path,
                     prior.Bind(static held => held.Scope).Map(static held => held.Memory).IfNone(static () => Atom(HashMap<MethodInfo, object>()))));
             LayoutPass nearby = scope.Map(static held => held.Pass).IfNone(descendants);
             Seq<(LayoutNode Layout, int Ordinal)> built = (node switch {
@@ -137,7 +137,7 @@ internal static class Layouts {
                         with { Role = held.Element.Style.Role | Some(list.Rows) },
                     }, Ordinal: held.Index)),
                 View.Overflowing overflowing => CollapsedItems.Members(overflowing),
-                View.Component component => Segments(scope.Map(held => held.Drawn(component, new Context(cascade.Theme, inner.Enclosing.Phase, pass.Tier, pass.Format, nearby.Width) {
+                View.Component component => Segments(scope.Map(held => held.Drawn(component, new BuildContext(cascade.Theme, inner.Enclosing.Phase, pass.Tier, pass.Format, nearby.Width) {
                     Enclosing = inner,
                     Height = nearby.Height,
                     Layout = pass.Layout,
@@ -301,10 +301,10 @@ internal static class Layouts {
 
     // --- [PINS]
 
-    internal static Seq<LayoutNode> Pins(AvailableSpace available, SKRect box, Seq<(LayoutNode Member, Pinned Pin)> pinned, Func<Vector2, SKPoint> at)
+    internal static Seq<LayoutNode> Pins(AvailableSpace available, SKRect box, Seq<(LayoutNode Member, Positioned Pin)> pinned, Func<Vector2, SKPoint> at)
         => pinned.Map(held => available.Along == PhysicalAxis.Horizontal ? held.Member : Anchored(available, box, held.Member, held.Pin, at)).Strict();
 
-    private static LayoutNode Anchored(AvailableSpace available, SKRect box, LayoutNode member, Pinned pin, Func<Vector2, SKPoint> at) {
+    private static LayoutNode Anchored(AvailableSpace available, SKRect box, LayoutNode member, Positioned pin, Func<Vector2, SKPoint> at) {
         SKPoint point = at(pin.At);
         Option<SKRect> covered = member switch {
             _ when pin.Covers => Some(box),

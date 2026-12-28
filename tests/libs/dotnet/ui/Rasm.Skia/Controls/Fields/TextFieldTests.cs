@@ -46,7 +46,7 @@ public sealed class TextFieldTests(RasterFixture ui) {
             TextField entry = Assert.IsType<TextField>(Form.Control(field, held));
             Assert.True(entry.Behavior.Lift.IsNone);
             Assert.True(entry.Spoken.Value.IsNone);
-            View drawn = entry.Drawn(ui.Context);
+            View drawn = entry.Build(ui.Context);
             Assert.True(drawn.Behavior.Lift.IsNone);
             Assert.True(drawn.Style.Rules.Styles[StyleRole.Field].Face.Replacement.IsSome);
             Assert.DoesNotContain(ui.Open(entry, new SKSize(240f, 80f)).Spoken[Pane].Flattened,
@@ -64,7 +64,7 @@ public sealed class TextFieldTests(RasterFixture ui) {
 
         Seq<HostRequest> copied = selected.Receive(Pane, Act(InputAction.Copy), NodaTime.Duration.FromMilliseconds(3)).Dispatch.Lifted.Map(static lifted => lifted.Run());
 
-        Assert.Equal(expected, copied.OfType<HostRequest.Copy>().Select(static copy => Assert.IsType<Transfer.Text>(copy.Transfer).Value), StringComparer.Ordinal);
+        Assert.Equal(expected, copied.OfType<HostRequest.Copy>().Select(static copy => Assert.IsType<DataTransfer.Text>(copy.Transfer).Value), StringComparer.Ordinal);
     }
 
     [Fact]

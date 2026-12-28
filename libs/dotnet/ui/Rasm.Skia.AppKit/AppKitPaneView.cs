@@ -40,7 +40,7 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor {
     private Option<(AppKitTextInput Client, NSTextInputContext Context)> _entering;
     private Option<CGRect> _enteredAt;
     private Option<(PointerButton Button, NSEvent Event)> _pressed;
-    private Option<(nint Sequence, SKPoint At, Transfer Transfer)> _drop;
+    private Option<(nint Sequence, SKPoint At, DataTransfer Transfer)> _drop;
     private Option<SKPoint> _hovered;
     private bool _pictured;
     private bool _entered;
@@ -505,7 +505,7 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor {
         => Dropped(sender, EditPhase.Commit) is not NSDragOperation.None;
 
     private void CancelDrop(Option<nint> sequence = default) {
-        Option<(nint Sequence, SKPoint At, Transfer Transfer)> prior = _drop.Filter(held => sequence.ForAll(value => value == held.Sequence));
+        Option<(nint Sequence, SKPoint At, DataTransfer Transfer)> prior = _drop.Filter(held => sequence.ForAll(value => value == held.Sequence));
         _drop = _drop.Filter(held => sequence.Exists(value => value != held.Sequence));
         prior.Iter(held => ignore(Sent(new InputEvent.Drop(EditPhase.Cancel, held.At, held.Transfer) { Modifiers = NSEvent.CurrentModifierFlags.KeyModifiers })));
         _held.Iter(static held => held.Host.Dragging.Finished());
@@ -516,7 +516,7 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor {
         SKPoint at = At(sender.DraggingLocation);
         bool hit = _held.Exists(held => held.Pane.Accepts(at, Touches.Press));
         if (!hit || _drop.Exists(held => held.Sequence != sequence)) CancelDrop();
-        Option<Transfer> payload = _held.Filter(_ => hit).Bind(held => held.Host.Dragging.Read(sender));
+        Option<DataTransfer> payload = _held.Filter(_ => hit).Bind(held => held.Host.Dragging.Read(sender));
         _drop = payload.Filter(_ => phase != EditPhase.Commit).Map(transfer => (sequence, at, transfer));
         bool accepted = payload.Exists(transfer => Sent(new InputEvent.Drop(phase, at, transfer) { Modifiers = NSEvent.CurrentModifierFlags.KeyModifiers }));
         if (phase == EditPhase.Commit) _held.Iter(static held => held.Host.Dragging.Finished());

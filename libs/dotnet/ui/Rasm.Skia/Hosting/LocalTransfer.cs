@@ -7,7 +7,7 @@ namespace Rasm.Skia.Hosting;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class LocalTransfer {
-    private sealed record Registry(HashMap<EqStringOrdinal, string, Transfer> Transfers, Option<string> Clipboard) {
+    private sealed record Registry(HashMap<EqStringOrdinal, string, DataTransfer> Transfers, Option<string> Clipboard) {
         internal Registry WithClipboard(Option<string> next)
             => Clipboard == next ? this : new(Clipboard.Fold(Transfers, static (values, key) => values.Remove(key)), next);
     }
@@ -16,8 +16,8 @@ public static class LocalTransfer {
 
     private static readonly Atom<Registry> s_registry = Atom(new Registry([], None));
 
-    public static Option<string> Carry(Transfer transfer) {
-        return transfer is Transfer.Keys or Transfer.Color ? Some(Registered()) : None;
+    public static Option<string> Carry(DataTransfer transfer) {
+        return transfer is DataTransfer.Keys or DataTransfer.Color ? Some(Registered()) : None;
 
         string Registered() {
             string id = Guid.NewGuid().ToString("N");
@@ -26,14 +26,14 @@ public static class LocalTransfer {
         }
     }
 
-    public static Option<Transfer> Resolve(Option<string> token, bool clipboard = false) {
+    public static Option<DataTransfer> Resolve(Option<string> token, bool clipboard = false) {
         Registry active = clipboard
             ? s_registry.Swap(held => held.Clipboard == token ? held : held.WithClipboard(None))
             : s_registry.Value;
         return token.Bind(active.Transfers.Find);
     }
 
-    public static Fin<Unit> Copied(Transfer transfer, Func<Option<string>, Fin<Unit>> write) {
+    public static Fin<Unit> Copied(DataTransfer transfer, Func<Option<string>, Fin<Unit>> write) {
         Option<string> next = Carry(transfer);
         return Try.lift(Fin<Unit> () => write(next)).Run().Match<Fin<Unit>>(
             Succ: result => {
@@ -49,9 +49,9 @@ public static class LocalTransfer {
     public static void Released(string token)
         => _ = s_registry.Swap(held => held with { Transfers = held.Transfers.Remove(token) });
 
-    public static Option<Transfer> Files(IEnumerable<string> paths) {
+    public static Option<DataTransfer> Files(IEnumerable<string> paths) {
         Seq<FileSystemInfo> entries = toSeq(paths).Filter(static path => path.Length > 0)
             .Map(static FileSystemInfo (path) => Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path)).Strict();
-        return entries.IsEmpty ? None : new Transfer.Files(entries);
+        return entries.IsEmpty ? None : new DataTransfer.Files(entries);
     }
 }

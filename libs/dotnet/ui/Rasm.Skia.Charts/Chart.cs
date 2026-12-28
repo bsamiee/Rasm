@@ -110,8 +110,8 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
 
     public Option<string> Title { get; init; }
     public ElementStyle PlotStyle { get; init; } = new(StyleRole.Well);
-    public Seq<Pinned> Backgrounds { get; init; }
-    public Seq<Pinned> Annotations { get; init; }
+    public Seq<Positioned> Backgrounds { get; init; }
+    public Seq<Positioned> Annotations { get; init; }
     public Option<ColorAxis> Color { get; init; }
     public bool RescalesColor { get; init; }
 
@@ -204,10 +204,10 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
 
     // --- [DRAWING]
 
-    public override View Drawn(Context context)
+    public override View Build(BuildContext context)
         => Fit.Match(
             Succ: fit => new ChartDrawing(this, context.Format, fit.Plane, fit.Series,
-                Series.Exists(static held => held.Placement.IsSome) ? new SKSize(context.Width, context.Height) : SKSize.Empty).Drawn(context),
+                Series.Exists(static held => held.Placement.IsSome) ? new SKSize(context.Width, context.Height) : SKSize.Empty).Build(context),
             Fail: Refused);
 
     internal static View Refused(Error error) => new Text(error.Message) { Role = TypeRole.Note, Style = ElementStyle.None with { States = [StyleState.Refused] } };

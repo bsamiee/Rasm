@@ -204,7 +204,7 @@ internal sealed record KeyPlan(Workspace Room) : View.Component {
     internal Option<Bound<Seq<Point3d>>> Stations { get; init; }
     internal static Sizing Width { get; } = new Sizing.Fixed(new StyleLength { Controls = 2.5f });
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         KeyPlanSnapshot.Request key = KeyPlanSnapshot.KeyOf(Room);
         (double light, _, _) = context.Theme.Over(Tier.Panel, None).Inked(Ink.Soft).GetRepresentation(ColourSpace.Oklab);
         return new LivePicture(new ItemPicture.Live((key, light), size => KeyPlanSnapshot.Read(Room, key)
