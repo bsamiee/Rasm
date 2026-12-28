@@ -10,6 +10,45 @@ using Rasm.Traversals;
 
 namespace Rasm.Metal.Passes;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+[Description("One element of a scatter, in the coordinates of its population")]
+public readonly record struct PopulationElement {
+    private readonly effect_population_element _element;
+
+    internal PopulationElement(effect_population_element element) => _element = element;
+
+    [Description("Identity the element keeps throughout its life")] public uint Key => _element.key;
+    public Vector2 Site => _element.site;
+    public float Radius => _element.size;
+    [Description("Light or weight")] public float Gain => _element.gain;
+    [Description("Each unit quarters the share of elements ranked above this one")] public float Magnitude => _element.magnitude;
+    [Description("Presence from 0 to 1 as the element appears, fades or thins out")] public float Share => _element.share;
+    [Description("Fraction of its life elapsed")] public float Age => _element.age;
+    [Description("Level of cells that holds it")] public float Depth => _element.depth;
+    [Description("Size of its layer relative to the nearest layer")] public float Scale => _element.scale;
+
+    [Description("Four uniform draws from 0 to 1. The first two follow rank as far as the population ties tint and phase to it")]
+    public Vector4 Draws => new Vector4(_element.draw[0] & ushort.MaxValue, _element.draw[0] >> 16, _element.draw[1] & ushort.MaxValue, _element.draw[1] >> 16) / ushort.MaxValue;
+
+    [Description("Rotation out of the plane facing the viewer")]
+    public Quaternion Turn {
+        get {
+            uint packed = _element.attitude;
+            Vector3 rest = new Vector3(Part(0), Part(10), Part(20)) / (511f * float.Sqrt(2f));
+            float largest = float.Sqrt(float.Max(0f, 1f - rest.LengthSquared()));
+            return (packed >> 30) switch {
+                0u => new Quaternion(largest, rest.X, rest.Y, rest.Z),
+                1u => new Quaternion(rest.X, largest, rest.Y, rest.Z),
+                2u => new Quaternion(rest.X, rest.Y, largest, rest.Z),
+                _ => new Quaternion(rest, largest),
+            };
+
+            float Part(int shift) => unchecked((int)(packed << (22 - shift))) >> 22;
+        }
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Populations {
@@ -78,7 +117,7 @@ public static class Populations {
         }, effect_population_sites_role.sites);
 
     [Description("Elements a population stands for. Their number is found first, for a buffer of exact room, and the places it was found by serve the elements too")]
-    private static IO<ReadOnlyMemory<effect_population_element>> Emitted(MetalRenderer renderer, effect_population_emission emission) {
+    private static IO<ReadOnlyMemory<PopulationElement>> Emitted(MetalRenderer renderer, effect_population_emission emission) {
         return (from extent in IO.lift(PixelExtent.Validated((int)emission.tiles, (int)emission.tiles))
                 from room in IO.lift(() => Stated([effect_population_role.starts], 0u).Asked(extent))
                 from held in use(IO.lift(() => renderer.Textures.Leased((nuint)room.Bytes)))
@@ -89,35 +128,15 @@ public static class Populations {
                 from elements in found is 0u ? IO.pure(ReadOnlyMemory<effect_population_element>.Empty)
                     : renderer.Measured(Stated([effect_population_role.elements], found, [(effect_population_role.starts, starts)])
                         .Run(extent, None, KernelOutput.Rows.Of<effect_population_element>((int)found)).Rows().Read<effect_population_element>())
-                select (ReadOnlyMemory<effect_population_element>)elements.ToArray().Where(static element => element.share > 0f).ToArray()).Bracket();
+                select (ReadOnlyMemory<PopulationElement>)Enumerable.Range(0, elements.Length).Select(index => elements.Span[index])
+                    .Where(static element => element.share > 0f).Select(static element => new PopulationElement(element)).ToArray()).Bracket();
 
         PlannedOperation Stated(Seq<effect_population_role> written, uint capacity, Seq<(effect_population_role Role, PlannedSource Source)> read = default)
             => PlannedOperation.Of(nameof(Planners.effect_population_plan), _ => new effect_population { emission = emission with { capacity = capacity } }, written, read);
     }
 
-    extension(effect_population_element element) {
-        [Description("Four uniform draws, the first two following rank as far as the population ties tint and phase to it")]
-        public Vector4 Draws => new Vector4(element.draw[0] & ushort.MaxValue, element.draw[0] >> 16, element.draw[1] & ushort.MaxValue, element.draw[1] >> 16) / ushort.MaxValue;
-
-        [Description("Rotation out of the plane facing the viewer")]
-        public Quaternion Turn {
-            get {
-                Vector3 rest = new Vector3(Part(0), Part(10), Part(20)) / (511f * float.Sqrt(2f));
-                float largest = float.Sqrt(float.Max(0f, 1f - rest.LengthSquared()));
-                return (element.attitude >> 30) switch {
-                    0u => new Quaternion(largest, rest.X, rest.Y, rest.Z),
-                    1u => new Quaternion(rest.X, largest, rest.Y, rest.Z),
-                    2u => new Quaternion(rest.X, rest.Y, largest, rest.Z),
-                    _ => new Quaternion(rest, largest),
-                };
-
-                float Part(int shift) => (int)(element.attitude << (22 - shift)) >> 22;
-            }
-        }
-    }
-
     extension(MetalRenderer renderer) {
-        public IO<ReadOnlyMemory<effect_population_element>> Elements(PointPopulation population, float side = 1f, Vector2 center = default, float clearance = 0f, float contact = 0f) {
+        public IO<ReadOnlyMemory<PopulationElement>> Elements(PointPopulation population, float side = 1f, Vector2 center = default, float clearance = 0f, float contact = 0f) {
             int tiles = int.CreateSaturating(double.Ceiling(side / (PitchesPerTile * population.Pitch)));
             return from valid in IO.lift(Fault.Unless(
                        side is > 0f and < float.PositiveInfinity && tiles is >= 1 and <= MostTiles && Vector2.AllWhereAllBitsSet(Vector2.IsFinite(center))
