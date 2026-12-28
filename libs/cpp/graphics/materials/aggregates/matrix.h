@@ -97,7 +97,7 @@ inline auto material_matrix::crest() const -> float { return farthest_deviation 
         const auto set = [&]() __attribute__((always_inline)) -> Particle_bed {
             const bool closed = skin.thickness > 0.0F;
             const Dual<2> depth = face.lost + max(held.surroundings.worn, 0.0F) + held.unit.break_depth.field();
-            const auto fractured = [&] {
+            const auto fractured = [&]() __attribute__((noinline)) {
                 const uint field = branch(seed, 1U);
                 const auto drawn =
                     self_affine<shading_octaves_limit_count>(placed(at.coordinates()), at.tile(), float3(pitch), hurst, finest_relief, face.diameter, facet_steepness, facet_noise(field));

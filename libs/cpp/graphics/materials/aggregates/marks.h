@@ -322,7 +322,7 @@ inline auto material_clustering::alike(const float own, const Surface_location& 
 template <typename Rich>
 [[gnu::always_inline]] inline auto material_marks::landed(const Surface_location at, const float lay, const Rich rich, const float richest, const float through, const float beyond) const
     -> Impression {
-    return by_reference([&]() __attribute__((always_inline)) -> Impression {
+    return by_reference<true>([&]() __attribute__((always_inline)) -> Impression {
         constexpr float4 levels(0.00482078F, 0.10890626F, 0.44888730F, 0.86595709F);
         constexpr float4 weights(0.02415220F, 0.21521408F, 0.43693107F, 0.32370264F);
         constexpr float faintest = 1.0e-6F;
