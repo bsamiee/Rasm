@@ -300,10 +300,10 @@ static inline auto sample_follicles(const material_follicles& set, const Skin_pl
     const float2 seen(visibility(living * (radii.x * stretch.x)).value, visibility(living * (radii.y * stretch.y)).value);
     const float area = M_PI_F * metal::exp(set.radius_spread * set.radius_spread);
     const Dual<2> crowd = count * (1.0F - set.closed) * area * squared(living) / (pitch * width);
-    const float2 unresolved = metal::min(crowd.value * radii * radii * stretch, 1.0F) * (1.0F - seen * seen);
+    const float2 steep = metal::min(crowd.value * radii * radii * stretch, 1.0F) * (1.0F - seen * seen) * (1.0F + 1.0F / (stretch * stretch)) * float2(set.depth * set.depth, set.rise * set.rise);
     const Dual<2> mouths = min(crowd * (radii.x * radii.x * stretch.x), 1.0F) * ((1.0F - set.lid) * (1.0F - groups));
-    return with<&Follicle_relief::height, &Follicle_relief::openness>(
-        found, found.height + skin.at.hidden(metal::dot(unresolved, float2(set.depth * set.depth, set.rise * set.rise))), mix(found.openness, 1.0F, mouths));
+    return with<&Follicle_relief::height, &Follicle_relief::sunk, &Follicle_relief::openness>(
+        found, found.height + skin.at.hidden(steep.y), found.sunk + skin.at.hidden(steep.x), mix(found.openness, 1.0F, mouths));
 }
 
 // --- [HIDE]

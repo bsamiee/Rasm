@@ -28,9 +28,9 @@
             "rows": { "pitch": [0.0046, 0.0038], "stagger": 0.5, "irregularity": 0.65 },
             "bend": 0.2,
             "width": 0.3,
-            "steepness": 0.45,
+            "steepness": 0.3,
             "fullness": 0.8,
-            "spread": 0.35,
+            "spread": 0.25,
             "rounding": 0.5,
             "sets": 3,
             "ratio": 0.4,
@@ -107,10 +107,10 @@
             "radius": 1.8e-5,
             "radius_spread": 0.17,
             "slant": 0.89,
-            "depth": 1.2,
+            "depth": 3.5,
             "thinning": 0.5,
             "regions": { "belly": 0.4 },
-            "source": "Open mouths of one sample of cow crust, 2263 per cm2 at 51 um across and 1.89 times as long as wide, JALCA 111:308, 2016. Hairs drawn together in threes, authored"
+            "source": "Open mouths of one sample of cow crust, 2263 per cm2 at 51 um across and 1.89 times as long as wide, JALCA 111:308, 2016. Depth from the relief of nine tanned cattle hides, wet and unfinished, PMC11950221. Hairs drawn together in threes, authored"
         },
         "goat_coarse": {
             "groups": { "pitch": [0.000628, 0.00051], "stagger": 0.5, "irregularity": 0.35 },
