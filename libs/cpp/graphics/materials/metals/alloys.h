@@ -1,6 +1,7 @@
 #pragma once
 
 #include "finishes.h"
+#include "graphics/materials/loss.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/crystals.h"
 #include "graphics/materials/weathering/growth.h"
@@ -125,7 +126,7 @@ inline auto material_metal::operator()(const Surface_state held) const -> Surfac
     const Worked_metal made = finish.worked(alloy.substrate(held));
     const material_grains bared = with<&material_grains::slope>(alloy.grains, alloy.grains.slope * made.open);
     const Surface_state grained = bared(made.state);
-    const Surface_state marked = marks.strokes.active() ? marks(grained) : grained;
+    const Surface_state marked = marks.strokes.active() ? worn_by(grained, marks) : grained;
     const Surface_state aired = alloy.tarnish.over(marked, marked.height.value - made.state.height.value - made.state.recess.value);
     return prints.share > 0.0F ? prints(aired) : aired;
 }
