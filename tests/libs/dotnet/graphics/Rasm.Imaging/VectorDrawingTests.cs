@@ -4,7 +4,7 @@ using Rasm.Testing;
 using UnitsNet;
 using Xunit;
 
-namespace Rasm.Imaging.Tests.Vectors;
+namespace Rasm.Imaging.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
