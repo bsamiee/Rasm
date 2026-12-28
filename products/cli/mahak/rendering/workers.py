@@ -23,9 +23,9 @@ from anyio import CapacityLimiter, to_thread
 from expression import Error, Ok
 import msgspec
 
+from rasm.cli.tasks import gathered
 from rasm.mahak.rendering.drawings import Drawing, Files, Job, jobs, Report
 from rasm.mahak.subjects.sources import Evidence
-from rasm.mahak.tasks import gathered
 from rasm.mahak.views.frames import Factor, Frame
 from rasm.mahak.views.lights import skies
 from rasm.mahak.views.windows import Window

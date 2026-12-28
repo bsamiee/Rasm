@@ -1,4 +1,4 @@
-"""Tasks side by side: steps started together, with their results in the order they were given or the order they are reached."""
+"""Steps of a command run side by side, their results in the order they were given or the order they are reached."""
 
 from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine, Iterable
 from contextlib import asynccontextmanager
@@ -35,3 +35,8 @@ async def finished[T](steps: Iterable[Callable[[], Awaitable[T]]], /) -> AsyncGe
             yield receive
         finally:
             group.cancel_scope.cancel()
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["finished", "gathered"]

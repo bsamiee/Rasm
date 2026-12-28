@@ -23,10 +23,10 @@ import httpx2
 import msgspec
 from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait_exponential_jitter
 
+from rasm.cli.tasks import gathered
 from rasm.mahak.comparisons.comparison import Comparison, Role
 from rasm.mahak.judging.questions import Answer, Assessment, closer, Diagnosis, diagnosis, Difference, drawn, Preference, questions, Rating, Recognition, schema, Session, stated
 from rasm.mahak.rubric.attributes import Attribute, Discrimination, SCALE, Severity, STEPS
-from rasm.mahak.tasks import gathered
 from rasm.mahak.views.frames import Side
 from rasm.mahak.views.matching import RUN
 from rasm.records.faults import accumulated, completed, Fault, Faults, Outcome, Reason

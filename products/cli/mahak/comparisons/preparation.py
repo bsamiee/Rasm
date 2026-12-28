@@ -13,6 +13,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
+from rasm.cli.tasks import gathered
 from rasm.lighting_design.rigs.skies import PhotographedSky
 from rasm.mahak.comparisons.comparison import Comparison, named
 from rasm.mahak.rendering.drawings import Drawing
@@ -24,7 +25,6 @@ from rasm.mahak.subjects.captures import visited
 from rasm.mahak.subjects.catalog import Catalog, owned
 from rasm.mahak.subjects.designs import Design
 from rasm.mahak.subjects.sources import Evidence, Subject
-from rasm.mahak.tasks import gathered
 from rasm.mahak.views.frames import Conditions, Factor, Frame, Side
 from rasm.mahak.views.lights import Light
 from rasm.mahak.views.shots import View
