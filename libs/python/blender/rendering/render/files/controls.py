@@ -68,12 +68,7 @@ class PassFile(bpy.types.PropertyGroup):
     """File choice of the source the row names."""
 
     use_output: Annotated[bool, bpy.props.BoolProperty(name="File", description="Write the pass, skipped when off", default=True)]
-    output: Annotated[
-        str,
-        bpy.props.EnumProperty(
-            name="Output", description="Output class file holding pass", items=enum_items((member.name, label(member.name.lower()), "") for member in Output if member is not Output.PREVIEW)
-        ),
-    ]
+    output: Annotated[str, bpy.props.EnumProperty(name="Output", description="Output class file holding pass", items=enum_items(member for member in Output if member is not Output.PREVIEW))]
 
 
 class Routing(bpy.types.PropertyGroup):
