@@ -5,7 +5,7 @@ from functools import cache, partial, reduce
 from itertools import starmap
 from math import tau
 from types import MappingProxyType
-from typing import Final
+from typing import Final, TypeGuard
 
 import bpy
 from MaterialX.PyMaterialXCore import DISPLACEMENT_SHADER_TYPE_STRING, Document, EDF_TYPE_STRING, Node, SURFACE_SHADER_TYPE_STRING, VDF_TYPE_STRING, VOLUME_SHADER_TYPE_STRING
@@ -17,7 +17,7 @@ from rasm.materials.interchange.models import index_of_refraction, MODELS
 from rasm.materials.interchange.trees import float_values, Link, LiveTree, recorded, remember, Term
 from rasm.materials.interchange.values import converted, Frame, InexpressibleError, packed, PortValue, ReadNode
 from rasm.materials.surfaces.closures import bsdf, closure_openpbr, openpbr_term, principled_openpbr, usual_value
-from rasm.materials.surfaces.inputs import arithmetic, product, value_or
+from rasm.materials.surfaces.inputs import arithmetic, product, unit_factor, value_or
 from rasm.materials.surfaces.normals import displacement, geometry_normal, uv_frame
 from rasm.nodes.expressions.simplification import simplified
 from rasm.nodes.expressions.values import broadcast, Expr, Input, SCALAR_SOCKETS, socket_type_of, vector_math, vector_rotate
@@ -125,7 +125,8 @@ def shader_writer(
                     held = value(product(length, frame.meters_per_unit / units[str(unit)]), kind)
                 case _, term:
                     held = value(term, kind)
-            if held is None or (isinstance(held, bool | int | float | tuple) and port.getValue() is not None and numpy.allclose(numpy.asarray(port.getValue(), float), held, atol=1e-6)):
+            usual = port.getValue()
+            if held is None or (usual is not None and not isinstance(held, Node) and numpy.allclose(float_values(usual), float_values(held), atol=1e-6)):
                 continue
             stated = network.connect(made, port, held)
             if unit is not None:
@@ -169,11 +170,17 @@ def shader_writer(
     def filling(expr: Expr, /) -> tuple[Node | None, Node | None]:
         """Writes what fills a volume and the light it gives off."""
         native = {str(name): term for name, term in expr.inputs}
+        label = live.label(expr)
         match expr.kind, tuple(native.values()):
             case bpy.types.ShaderNodeMixShader, (factor, below, above):
-                sides, category, given = (filled(below), filled(above)), "mix", {"mix": value(_share(factor), "float")}
+                (medium, glow), (over, lit), share = filled(below), filled(above), value(_share(factor), "float")
+                return (
+                    node("mix", VDF_TYPE_STRING, label, bg=medium, fg=over, mix=share) if medium or over else None,
+                    node("mix", EDF_TYPE_STRING, label, bg=glow, fg=lit, mix=share) if glow or lit else None,
+                )
             case bpy.types.ShaderNodeAddShader, (first, second):
-                sides, category, given = (filled(first), filled(second)), "add", {}
+                (medium, glow), (more, lit) = filled(first), filled(second)
+                return (node("add", VDF_TYPE_STRING, label, in1=medium, in2=more) if medium or more else None, node("add", EDF_TYPE_STRING, label, in1=glow, in2=lit) if glow or lit else None)
             case kind, _ if (rates := _volume_rates(kind, native)) is not None:
                 (absorption, scattering), light = rates
                 if (phase := str(expr.members.get("phase", "HENYEY_GREENSTEIN"))) != "HENYEY_GREENSTEIN":
@@ -182,14 +189,12 @@ def shader_writer(
                     told(expr, "the glow of its temperature", "MaterialX lights a volume by a color", reason=TextureReason.OMITTED)
                 rated = {"absorption": rate(absorption), "scattering": rate(scattering), "anisotropy": value(native.get("Anisotropy", 0.0), "float")}
                 medium = node("anisotropic_vdf", VDF_TYPE_STRING, live.label(expr), **rated) if absorption != scattering or absorption is not _NONE else None
-                glow = None if light is _NONE else converted(network, rate(light), "color3")
+                given = None if light is _NONE else rate(light)
+                glow = None if given is None else converted(network, given, "color3")
                 return medium, None if glow is None else node("uniform_edf", EDF_TYPE_STRING, live.label(expr), color=glow)
             case _:
                 told(expr, "all it fills the volume with", f"MaterialX has no medium like {rna_definition(expr.kind).name}", reason=TextureReason.OMITTED)
                 return None, None
-        ports = ("bg", "fg") if category == "mix" else ("in1", "in2")
-        lanes = zip((VDF_TYPE_STRING, EDF_TYPE_STRING), *sides, strict=True)
-        return tuple(node(category, kind, live.label(expr), **dict(zip(ports, pair, strict=True)), **given) if any(pair) else None for kind, *pair in lanes)
 
     def filled(term: Input, /) -> tuple[Node | None, Node | None]:
         return filling(term.occurrence) if isinstance(term, Expr) else (None, None)
@@ -237,15 +242,13 @@ def shader_writer(
 # --- [TERMS]
 
 
-def _is_shader(term: Input, /) -> bool:
+def _is_shader(term: Input, /) -> TypeGuard[Expr]:
     return isinstance(term, Expr) and term.socket_type is bpy.types.NodeSocketShader
 
 
 def _share(factor: Input, /) -> Input:
     """Holds the factor of a mix within the unit interval, as Blender does."""
-    if isinstance(factor, Expr):
-        return Expr.of(bpy.types.ShaderNodeClamp, factor, 0.0, 1.0, members={"clamp_type": "MINMAX"}, socket_type=bpy.types.NodeSocketFloat)
-    return min(max(float(factor), 0.0), 1.0)
+    return Expr.of(bpy.types.ShaderNodeClamp, factor, 0.0, 1.0, clamp_type="MINMAX") if isinstance(factor, Expr) else unit_factor(factor)
 
 
 def _scaled(color: Input, gain: Input, /) -> Input:
@@ -549,11 +552,11 @@ def _layered(node: ReadNode, top: Input, base: Input, /) -> Input:
     held = {openpbr_term(str(name)): term for name, term in lobe.inputs} if isinstance(lobe, Expr) and lobe.kind is bpy.types.ShaderNodeBsdfOpenPBR else {}
     if top is None or base is None:
         return base if top is None else top
-    if held.get("base_metalness") == 1.0 and isinstance(facing := held["base_color"], tuple):
-        if facing[1] > _MIRROR:
+    if held.get("base_metalness") == 1.0 and not isinstance(facing := held["base_color"], Expr):
+        if (green := float_values(facing)[1]) > _MIRROR:
             return top
         node.told("how much its upper layer reflects toward the edge", "OpenPBR takes an index of refraction")
-        held |= {"base_weight": 0.0, "specular_color": _WHITE, "specular_ior": index_of_refraction(facing[1])}
+        held |= {"base_weight": 0.0, "specular_color": _WHITE, "specular_ior": index_of_refraction(green)}
     if held.get("base_weight") != 0.0:
         node.told("the light its upper layer keeps from the lower one", "Blender adds shaders at full strength")
         return _sum(top, base)
