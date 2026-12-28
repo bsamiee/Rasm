@@ -457,7 +457,7 @@
         "salt_glazed": { "base": "pressed", "units": { "joints": { "perpend": { "width": 0.0095 }, "bed": { "width": 0.0095 } } }, "clays": [{ "base": "iron_rich", "body": { "matrix": { "skin": "pressed" } } }], "kiln": "salted" },
         "encaustic": {
             "base": "pressed",
-            "source": "Winchester College about 1300, eight tiles measured: white clay 2.5 mm deep in a body of 127 mm. Others reach 5.5 mm, Norton 1976, https://www.hantsfieldclub.org.uk/publications/hampshirestudies/digital/1970s/vol31/Norton.pdf. The gap is an estimate",
+            "source": "Winchester College about 1300, nine tiles measured: white clay 2.5 mm deep in a body of 127 mm, Norton 1976, https://www.hantsfieldclub.org.uk/publications/hampshirestudies/digital/1970s/vol31/Norton.pdf. A tile of Queen's College, Oxford, reaches 5.5 mm, https://eprints.oxfordarchaeology.com/5768/1/Queens_College_specialist_reports.pdf. The gap is an estimate",
             "units": { "base": "machined_brick", "bond": "stack", "joints": { "perpend": { "width": 0.003, "least": 0.002, "most": 0.005, "depth": 0.004 }, "bed": { "width": 0.003, "least": 0.002, "most": 0.005, "depth": 0.004 } }, "size": [0.127, 0.127], "turns": 1 },
             "clays": [{ "name": "red" }, "pipe"],
             "figures": [{ "name": "white", "motif": "marigold_petals", "clay": "pipe", "depth": 0.0025, "gape": 0.0002 }]
@@ -694,7 +694,7 @@
                 { "stage": "material_fired_clay", "base": "encaustic" },
                 { "stage": "material_pointing", "base": "lime", "joint": { "recess": 0.0005, "splay": 0.0 } }
             ],
-            "source": "Winchester College about 1300, eight tiles measured: white clay 2.5 mm deep in a body of 127 mm, Norton 1976"
+            "source": "Winchester College about 1300, nine tiles measured: white clay 2.5 mm deep in a body of 127 mm, Norton 1976"
         },
         "slipped_brick": {
             "width": 2.0,
