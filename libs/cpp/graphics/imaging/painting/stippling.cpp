@@ -11,7 +11,6 @@
 #include <vector>
 
 #include "graphics/imaging/analysis/structure_tensor.hpp"
-#include "graphics/imaging/filters/distance_transform.h"
 #include "graphics/imaging/filters/distance_transform.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
@@ -55,12 +54,11 @@ auto totaled(Plan& plan, Resource darkness, const scheduling_resource& content) 
 }
 
 auto divided(Plan& plan, Resource darkness, Resource sites, const scheduling_resource& placed) -> Ground {
-    constexpr imaging_distance_transform marked{.threshold = 0.5F, .first = 1U, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp, .texel_size = {1.0F, 1.0F}};
     const auto [width, height, depth] = plan.picture(scheduling_format_any).extent;
     const auto owners = plan.scratch(scheduling::buffer(std::uint64_t{width} * height * sizeof(std::uint32_t), true));
     plan.update({.function = "imaging_stipple_claim", .grid = {placed.extent[0], placed.extent[1], 1U}, .cut = scheduling_axis_flags_all}, owners, {.resources = {sites, darkness}});
     const auto mask = plan.run({.function = "imaging_stipple_mask"}, plan.picture(scheduling_format_r8_unorm), {.resources = {owners}});
-    const auto nearest = Nearest_sites::of(plan, marked, mask, width, height).labels(plan, plan.picture(scheduling_format_rgba16_unorm));
+    const auto nearest = Nearest_sites::of(plan, texels_above(0U, 0.5F), mask, width, height).labels(plan, plan.picture(scheduling_format_rgba16_unorm));
     const auto numbers = plan.run({.function = "imaging_stipple_ground"}, plan.picture(scheduling_format_r32_uint), {.resources = {nearest, owners}});
     return {.numbers = numbers, .mask = mask, .sums = numbered_sums(plan, darkness, numbers, pixels_of(plan.picture(scheduling_format_r32_uint), placed.extent[0] * placed.extent[1]), true)};
 }

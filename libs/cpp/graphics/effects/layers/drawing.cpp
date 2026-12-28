@@ -345,7 +345,14 @@ auto softens(const effect_layer_drawing& drawing, const Rows& rows) -> bool {
 auto measured(Plan& plan, Resource layer, const scheduling_request& request, float pixel) -> Resource {
     constexpr auto opacity = 1U << 3U;
     const imaging_distance_transform transform{
-        .threshold = 0.5F, .first = opacity, .second = opacity, .complement = 1U, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp, .texel_size = {pixel, pixel}
+        .threshold = 0.5F,
+        .first = opacity,
+        .second = opacity,
+        .complement = 1U,
+        .across = metal_wrap_mode_code_clamp,
+        .down = metal_wrap_mode_code_clamp,
+        .texel_size = {pixel, pixel},
+        .antialiased = 1U
     };
     return imaging::Nearest_sites::of(plan, transform, layer, request.width, request.height).field(plan, as_role(effect_layer_role_beside, plan.picture(scheduling_format_rgba16_float)));
 }

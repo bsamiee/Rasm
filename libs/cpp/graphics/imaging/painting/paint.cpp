@@ -18,7 +18,6 @@
 #include "graphics/imaging/analysis/pyramids.hpp"
 #include "graphics/imaging/analysis/structure_tensor.h"
 #include "graphics/imaging/analysis/structure_tensor.hpp"
-#include "graphics/imaging/filters/distance_transform.h"
 #include "graphics/imaging/filters/distance_transform.hpp"
 #include "graphics/imaging/filters/downsampling.hpp"
 #include "graphics/scheduling/plan.h"
@@ -113,8 +112,8 @@ auto scales(const Studio& studio, float depth, float seconds) -> std::uint32_t {
 }
 
 auto rimmed(Plan& plan, const Studio& studio, const imaging_paint_water& water, const Resource passages) -> Resource {
-    const imaging_distance_transform edges{.threshold = 0.5F, .first = 1U << 2U, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp, .texel_size = {1.0F, 1.0F}};
-    const auto sites = Nearest_sites::of(plan, edges, passages, studio.flat.extent[0], studio.flat.extent[1]);
+    constexpr auto edge = 2U;
+    const auto sites = Nearest_sites::of(plan, texels_above(edge, 0.5F), passages, studio.flat.extent[0], studio.flat.extent[1]);
     return plan.run({.function = "imaging_paint_rim"}, studio.flat, {.resources = {passages, sites.storage}, .records = {Record{sites.transform}, Record{water}, Record{studio.work.sheet}}});
 }
 

@@ -29,24 +29,6 @@ extension imaging_relief {
 
 // --- [SHAPES]
 
-extension imaging_outline {
-    public init(over domain: Relief_domain, channel: UInt32 = 0, level: Float = 0.5) {
-        self.init()
-        (self.domain, self.boundary) = (domain, .init(level: level, channel: channel))
-    }
-
-    public func plan(
-        of mask: any MTLTexture, covered: (any MTLTexture)? = nil, charts: (any MTLTexture)? = nil, positions: (any MTLTexture)? = nil, continuing rows: [imaging_continuation] = [],
-        into distance: any MTLTexture
-    ) -> Pass.Plan {
-        let pictures: [imaging_outline_role: (any MTLTexture)?] = [.mask: mask, .coverage: covered, .charts: charts, .positions: positions]
-        let reading = pictures.mapValues { texture in texture.map { Pass.Plan.Resource.texture($0) } }.merging([.continuations: rows.isEmpty ? nil : .array(rows)]) { held, _ in held }
-        var record = self
-        record.continuations = UInt32(rows.count)
-        return Pass.Plan(unsafe imaging_outline_plan, record, reading: reading, writing: [.distance: .texture(distance)], library: .imaging)
-    }
-}
-
 extension imaging_region_search {
     public init(
         over domain: Relief_domain, holding values: ClosedRange<Float>, channel: UInt32 = 0, steppingAtMost step: Float = .infinity, joiningCorners: Bool = false, capacity: UInt32 = 0,

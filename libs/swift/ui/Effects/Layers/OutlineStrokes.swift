@@ -144,8 +144,9 @@ public import SwiftUI
         let source = try textures.content()
         let field = try graph.effectTexture(like: source, format: .r16Float, label: "Effects.AlphaOutline")
         let level = min(max(alphaThreshold, .leastNormalMagnitude), 1)
-        let shape = imaging_outline(over: Relief_domain(texelSize: SIMD2(repeating: Float(frame.context.pixelLength))), channel: source.pixelFormat.hasAlpha ? 3 : 0, level: level)
-        try graph.encode(shape.plan(of: source, into: field))
+        let points = Relief_domain(texelSize: SIMD2(repeating: Float(frame.context.pixelLength)))
+        let shape = imaging_distance_transform.edge(of: source.pixelFormat.hasAlpha ? 3 : 0, above: level, over: points)
+        try graph.encode(shape.plan(of: source, field: field))
         try Drawn(outline: self, distance: .texture(field), range: 0).encode(textures, in: frame, into: &graph)
     }
 }

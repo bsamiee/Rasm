@@ -67,25 +67,17 @@ auto blocks_in(const Window& window, Texels extent, Texels step) -> std::vector<
 
 // --- [START]
 
-auto level_of(const material_outline& outline) -> float { return outline.level > 0.0F ? outline.level : 0.5F; }
-
-auto edges_of(const Domain& domain, const material_outline& outline) -> imaging_outline {
-    return {.domain = domain.relief, .boundary = {.level = level_of(outline)}, .continuations = domain.continued()};
-}
-
 auto units_of(const Domain& domain, const material_outline& outline) -> imaging_region_search {
-    return region_search(domain, {.low = level_of(outline), .high = INFINITY, .diagonal = outline.diagonal, .capacity = outline.capacity});
+    return region_search(domain, {.low = outline.level > 0.0F ? outline.level : 0.5F, .high = INFINITY, .diagonal = outline.diagonal, .capacity = outline.capacity});
 }
 
 auto map_mask(Recorder& recorder, const Domain& domain, const material_outline& outline) -> Placement_maps {
     const MTLTextureSwizzleChannels channels{.red = static_cast<MTLTextureSwizzle>(MTLTextureSwizzleRed + outline.channel)};
     const id<MTLTexture> mask = recorder.storing.kept([&] { return scheduling::required(levels_of(borrowed(outline.mask), 0U, 1U, channels), "the mask has no view of its channel"); });
-    auto drawn = domain.mesh(imaging_outline_role_positions, imaging_outline_role_charts, imaging_outline_role_continuations);
-    drawn.emplace(imaging_outline_role_mask, mask);
-    const auto edges = recorder.run<imaging_outline_plan>(edges_of(domain, outline), domain.extent.grid(), drawn, {{imaging_outline_role_distance, nil}});
     auto covered = domain.mesh(imaging_region_role_positions, imaging_region_role_charts, imaging_region_role_continuations);
     covered.emplace(imaging_region_role_values, mask);
-    const auto found = recorder.run<imaging_regions_plan>(units_of(domain, outline), domain.extent.grid(), covered, {{imaging_region_role_numbers, nil}, {imaging_region_role_regions, nil}});
+    const auto found = recorder.run<imaging_regions_plan>(
+        units_of(domain, outline), domain.extent.grid(), covered, {{imaging_region_role_numbers, nil}, {imaging_region_role_regions, nil}, {imaging_region_role_distances, nil}});
     const id<MTLBuffer> regions = found.buffer(imaging_region_role_regions);
     const auto capacity = regions.length / sizeof(Region);
     const id<MTLBuffer> rows = recorder.storing.room<material_set_unit>(capacity);
@@ -95,7 +87,7 @@ auto map_mask(Recorder& recorder, const Domain& domain, const material_outline& 
             .grid = MTLSizeMake(capacity, 1U, 1U),
             .arguments = {{.slot = 0U, .value = Range{.buffer = regions}}, {.slot = 1U, .value = scheduling::bytes(rolled ? 1U : 0U)}, {.slot = 3U, .value = Range{.buffer = rows}}}});
     return {
-        .distances = edges.texture(imaging_outline_role_distance),
+        .distances = found.texture(imaging_region_role_distances),
         .units = found.texture(imaging_region_role_numbers),
         .rows = rows,
         .regions = rolled ? regions : nil,
@@ -375,16 +367,11 @@ auto place(Recorder& recorder, const Domain& domain, const Environment& environm
 
 auto placement_bytes(const Domain& domain, const Environment& environment) -> Held_bytes {
     const auto drawn = [&](const material_outline& outline) {
-        const auto edges = Recorder::footprint<imaging_outline_plan>(edges_of(domain, outline),
-            domain.extent.grid(),
-            domain.mesh(imaging_outline_role_positions, imaging_outline_role_charts, imaging_outline_role_continuations),
-            {imaging_outline_role_mask},
-            {imaging_outline_role_distance});
-        return edges.beside(Recorder::footprint<imaging_regions_plan>(units_of(domain, outline),
+        return Recorder::footprint<imaging_regions_plan>(units_of(domain, outline),
             domain.extent.grid(),
             domain.mesh(imaging_region_role_positions, imaging_region_role_charts, imaging_region_role_continuations),
             {imaging_region_role_values},
-            {imaging_region_role_numbers, imaging_region_role_regions}));
+            {imaging_region_role_numbers, imaging_region_role_regions, imaging_region_role_distances});
     };
     const auto risen = [&](id<MTLTexture> normals) {
         return Recorder::footprint<imaging_relief_plan>(

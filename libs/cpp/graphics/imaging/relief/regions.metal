@@ -14,7 +14,6 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr constant float boundary_reach = 2.0F;
 constexpr constant float normal_steps = 1024.0F;
 constexpr constant uint region_numbered = 1U << 30U;
 constexpr constant uint region_linked = 1U << 31U;
@@ -89,12 +88,6 @@ struct Region_seat {
         return meshed() ? surface_steps(positions, charts, texel) : Surface_location{float3(at, 0.0F), float3(size.x, 0.0F, 0.0F), float3(0.0F, size.y, 0.0F), -1.0F};
     }
 
-    auto size(const uint2 texel) const -> float2 {
-        const Surface_location at = place(texel);
-        const float2 found(metal::length(at.dx), metal::length(at.dy));
-        return metal::select(float2(domain->texel_size), found, found > 0.0F);
-    }
-
     auto weight(const Surface_location at) const -> long { return long(metal::clamp(metal::rint(metal::length(metal::cross(at.dx, at.dy)) / cell()), 1.0F, 0x1p20F)); }
 };
 
@@ -156,17 +149,6 @@ inline auto join(const metal::texture2d<uint, metal::access::read_write> labels,
         [](const uint2 ends) { return ends.x != ends.y; });
 }
 
-template <typename Name, typename Visit>
-inline auto each_run(const uint length, const Name name, const Visit visit) -> void {
-    fold(Steps<relief_side>(length), uint2(0U, name(0U, region_numbered)), [&](const uint place, const uint2 run) {
-        const uint end = place + 1U;
-        const uint next = end < length ? name(end, run.y) : run.y;
-        const bool ends = end == length || next != run.y;
-        ends ? visit(run.y, run.x, end - run.x) : void();
-        return ends ? uint2(end, next) : run;
-    });
-}
-
 template <typename Visit>
 inline auto each_piece(const metal::texture2d<uint, metal::access::read> labels, const uint row, const Visit visit) -> void {
     const auto label = [&](const uint column, const uint before) {
@@ -190,27 +172,6 @@ inline auto region_place(const device Region_piece* const pieces, const uint num
     const Region_link region = pieces[number].region;
     const int2 open = ~(int2(int(pieces[region.piece].endless)) >> int2(0, 1)) & 1;
     return {region.piece, open.x * region.across, open.y * region.down};
-}
-
-// --- [DISTANCES]
-
-MEANING("Number of the chart a texel lies in or past") inline auto chart_of(const metal::texture2d<uint, metal::access::read> charts, const Covered_sites covered) {
-    return [=](const uint2 at) -> uint {
-        const uint own = read_or(charts, at, uint4(0U)).x;
-        return own != 0U || metal::is_null_texture(charts) ? own : charts.read(covered.nearest(at)).x;
-    };
-}
-
-inline auto edge_distance(const float2 site, const float inset, const float2 fall, const float sense, const float2 texel_size) -> float4 {
-    constexpr float half_texel = 0.5F;
-    const float2 outward = metal::any(fall != 0.0F) ? metal::normalize(fall) : sense * metal::normalize(site);
-    const float2 along = float2(-outward.y, outward.x) * texel_size;
-    const float2 offset = (site - inset * outward) * texel_size;
-    const float lateral = metal::dot(offset, along) / metal::length_squared(along);
-    const float held = metal::clamp(lateral, -half_texel, half_texel);
-    const float2 reach = offset - held * along;
-    const float2 facing = held == lateral ? metal::normalize(outward / texel_size) : sense * safe_normalize(reach);
-    return float4(sense * metal::length(reach), facing, 1.0F);
 }
 
 // --- [MOMENTS]
@@ -249,101 +210,6 @@ inline auto gram_determinant(const long3 moments) -> float {
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-// --- [DISTANCES]
-
-[[kernel]] void boundary_edges(metal::texture2d<float, metal::access::read> mask [[texture(0)]],
-    metal::texture2d<uint, metal::access::read> charts [[texture(2)]],
-    constant Relief_boundary& boundary [[buffer(0)]],
-    device uint* edges [[buffer(4)]],
-    const device packed_ushort2* sites [[buffer(5)]]) {
-    const uint2 at = grid_position();
-    const Covered_sites covered{sites, texture_extent(mask)};
-    const auto chart = chart_of(charts, covered);
-    const auto beside_or_own = [&, own = chart(at)](const uint2 near) { return int2(covered.nearest(chart(near) == own ? near : at)); };
-    const auto inset = [&](const int2 offset) {
-        const int2 near = texel_index(*domain, int2(at) + offset, texture_extent(mask));
-        const float excess = fetched(mask, metal::all(near >= 0) ? beside_or_own(uint2(near)) : near)[boundary.channel] - boundary.level;
-        const float span = metal::max(excess < 0.0F ? boundary.level : 1.0F - boundary.level, FLT_MIN);
-        return metal::clamp(0.5F * excess / span, -0.5F, 0.5F);
-    };
-    const auto across = [&](const int2 step) { return 2.0F * (inset(-step) - inset(step)) + inset(-step - step.yx) - inset(step - step.yx) + inset(step.yx - step) - inset(step + step.yx); };
-    const float2 outward = safe_normalize(float2(across(int2(1, 0)), across(int2(0, 1))));
-    const float own = inset(int2(0));
-    const float4 beside(inset(int2(-1, 0)), inset(int2(1, 0)), inset(int2(0, -1)), inset(int2(0, 1)));
-    const float4 partial = metal::select(float4(0.0F), float4(1.0F), metal::abs(beside) < 0.5F);
-    const float seen = safe_div(metal::dot(partial, beside + float4(-outward, outward).xzyw), metal::dot(partial, float4(1.0F)), own);
-    const float held = metal::abs(own) < 0.5F ? own : 2.0F * own * metal::clamp(2.0F * own * seen, 0.5F, 1.5F);
-    edges[at.y * mask.get_width() + at.x] = metal::pack_float_to_snorm10a2(float4(outward, held / boundary_reach, 0.0F));
-}
-
-[[kernel]] void boundary_rows(metal::texture2d<float, metal::access::read> mask [[texture(0)]],
-    metal::texture2d<uint, metal::access::read> charts [[texture(2)]],
-    constant Relief_boundary& boundary [[buffer(0)]],
-    device short* offsets [[buffer(2)]],
-    const device packed_ushort2* sites [[buffer(5)]]) {
-    const uint2 line = grid_position();
-    const uint width = mask.get_width();
-    const Covered_sites covered{sites, texture_extent(mask)};
-    const auto chart = chart_of(charts, covered);
-    each_run(
-        width,
-        [&](const uint column, const uint) { return chart(uint2(column, line.x)); },
-        [&](const uint, const uint start, const uint count) {
-            const uint laps = count == width ? imaging_distance_laps(domain->across) : 1U;
-            const auto marked = [&](const uint column) { return (mask.read(covered.nearest(uint2(start + column, line.x)))[boundary.channel] >= boundary.level) == (line.y == 0U); };
-            site_offsets(count, laps, offsets + 2U * (line.x * width + start) + line.y, 2U, marked);
-        });
-}
-
-[[kernel]] void boundary_distances(metal::texture2d<float, metal::access::write> output [[texture(1)]],
-    metal::texture2d<uint, metal::access::read> charts [[texture(2)]],
-    metal::texture2d<float, metal::access::read> positions [[texture(3)]],
-    const device short* offsets [[buffer(2)]],
-    device packed_ushort2* stack [[buffer(3)]],
-    const device uint* edges [[buffer(4)]],
-    const device packed_ushort2* sites [[buffer(5)]]) {
-    const uint across = grid_position().x;
-    const uint2 extent = texture_extent(output);
-    const float aspect = metal::precise::divide(domain->texel_size.x, domain->texel_size.y);
-    const auto chart = chart_of(charts, {sites, extent});
-    const Region_seat seat{positions, charts, extent};
-    const auto edge = [&](const int2 texel) {
-        const uint2 at = uint2(texel_index(*domain, texel, extent));
-        return metal::unpack_snorm10a2_to_float(edges[at.y * extent.x + at.x]);
-    };
-    const auto closer = [](const float4 a, const float4 b) { return metal::abs(a.x) < metal::abs(b.x) ? a : b; };
-    const auto measured = [&](const uint side, const uint start, const uint length) {
-        const uint first = start * extent.x + across;
-        const uint laps = length == extent.y ? imaging_distance_laps(domain->down) : 1U;
-        const Site_column column{offsets + 2U * first + side, stack + first, uint2(2U, 1U) * extent.x, length, laps, aspect * aspect};
-        const float sense = side == 0U ? 1.0F : -1.0F;
-        column.walk([&](const uint row, const uint held, const uint count) {
-            const int2 at = int2(int(across), int(start + row));
-            const uint2 pixel(across, start + column.folded(row));
-            const float2 size = seat.size(pixel);
-            const auto distance = [&](const int2 reach, const float4 stored) { return edge_distance(float2(reach), boundary_reach * stored.z, stored.xy, sense, size); };
-            const auto sited = [&](const uint from) {
-                const int2 reach = column.reach(row, from);
-                return distance(reach, edge(at - reach));
-            };
-            const auto closest = [&] {
-                const float4 own = edge(at);
-                const float4 level = column.offset(row) != Site_column::absent ? sited(row) : float4(sense * INFINITY, 0.0F, 0.0F, 0.0F);
-                const float4 crossed = boundary_reach * metal::abs(own.z) < 0.5F && metal::any(own.xy != 0.0F) ? closer(distance(int2(0), own), level) : level;
-                return fold(Steps<3U>(), crossed, [&](const uint step, const float4 best) {
-                    const uint candidate = held + step - 2U;
-                    return candidate < count ? closer(sited(ushort2(column.site(candidate)).x), best) : best;
-                });
-            };
-            column.offset(row) != 0 ? output.write(closest(), pixel) : void();
-        });
-    };
-    each_run(
-        extent.y,
-        [&](const uint row, const uint) { return chart(uint2(across, row)); },
-        [&](const uint, const uint start, const uint length) { each(Steps<2U>(), [&](const uint side) { measured(side, start, length); }); });
-}
 
 // --- [LABELS]
 
