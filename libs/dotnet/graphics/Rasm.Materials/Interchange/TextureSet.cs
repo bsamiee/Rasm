@@ -199,7 +199,7 @@ public sealed record TextureSet([property: Description("Whose way of packing it 
 
     [Description("Without a picture of its own, and taken into those of the color, the roughness and the normal, as a colored glaze over red clay")]
     private bool Sinks(MaterialProperty weight)
-        => s_layers.Contains(weight) && Has(MaterialProperty.Color) && !States(weight, 0) && !States(weight, 3);
+        => s_layers.Exists(layer => layer == weight) && Has(MaterialProperty.Color) && !States(weight, 0) && !States(weight, 3);
 
     private static bool Sees(TextureLane lane) => lane.Property.Sources.Exists(static source => source is MaterialProperty.Base or MaterialProperty.Conductor or MaterialProperty.SpecularRoughness
         or MaterialProperty.Anisotropy or MaterialProperty.Slope or MaterialProperty.SlopeVariance or MaterialProperty.SlopeCovariance);
@@ -294,7 +294,7 @@ public sealed record TextureSet([property: Description("Whose way of packing it 
             return takes ? Combined(lit, apart.Fold(lit, static (held, weight) => held.With(weight, material_texel.Unformed.Values(weight))).surface) : lit;
         }
 
-        material_texel Combined(material_texel lit, shading_surface_properties taken) => material_layers_taken(lit, taken, Joins, MaterialLibrary.Daylight(taken));
+        material_texel Combined(material_texel lit, shading_surface_properties taken) => material_layers_taken(lit, taken, Joins, MaterialLibrary.Daylight(in taken));
     }
 
     // --- [READING]
