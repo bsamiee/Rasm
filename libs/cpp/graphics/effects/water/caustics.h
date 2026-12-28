@@ -19,7 +19,7 @@ typedef struct SUBJECT(light) effect_caustics {
     simd_float4 distance MEANING("Points by which each shifts what lies under it, over its waves in a half turn");
     float focusing PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Way light is moved over the way the picture is. Below one over the steepest bend, where light would cross");
     float turbulence PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Wavelengths by which noise moves the net") USUAL(0.0F, 1.0F);
-    float dispersion PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Share by which blue is moved farther than green, and red less. 0.02 for water") USUAL(0.0F, 0.1F);
+    float dispersion PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Share by which blue is moved farther than green, and red less. 0.01 for water") USUAL(0.0F, 0.1F);
     uint32_t seed;
 } effect_caustics;
 

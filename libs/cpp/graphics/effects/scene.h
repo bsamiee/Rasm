@@ -61,6 +61,8 @@ struct Scene_picture {
 
     auto place(const Projected at) const -> float2 { return at.point / extent_of(seen.camera.lens); }
 
+    auto standing(const float2 place) const -> float { return seen.depth(beyond.read(stored(beyond, place)).x); }
+
     static auto holds(const float2 place) -> bool { return present(place) && metal::all(place > 0.0F && place < 1.0F); }
 
     auto shown(const float2 place, const float angle, const float pixel) const -> float4 {
@@ -93,9 +95,7 @@ static inline auto reflected(const thread Scene_picture& picture,
         bool left;
     };
 
-    const shading_camera_depth coding = picture.seen.depth;
     const auto placed = [&](const float travelled) { return camera_pixel(picture.seen, float4(point + heading * travelled, 1.0F)); };
-    const auto surface = [&](const float2 place) { return coding(picture.beyond.read(Scene_picture::stored(picture.beyond, place)).x); };
     const float first = metal::max(2.0F * footprint, 0.01F);
     const float growth = metal::powr(reach / first, 1.0F / float(steps));
     const auto step = [&](const uint index, const Walk held) {
@@ -103,7 +103,7 @@ static inline auto reflected(const thread Scene_picture& picture,
         const Projected reached = placed(travelled);
         const float2 place = picture.place(reached);
         const bool visible = Scene_picture::holds(place);
-        const float gap = visible ? reached.depth - surface(place) : -INFINITY;
+        const float gap = visible ? reached.depth - picture.standing(place) : -INFINITY;
         const bool met = gap > 0.0F && gap < metal::max(1.5F * (travelled - held.at), 0.05F);
         return Walk{met ? held.at : travelled, travelled, met, !visible};
     };
@@ -113,14 +113,14 @@ static inline auto reflected(const thread Scene_picture& picture,
         const float2 span = fold(Steps<halvings>(), float2(walk.before, walk.at), [&](const uint, const float2 held) {
             const float middle = 0.5F * (held.x + held.y);
             const Projected reached = placed(middle);
-            return reached.depth > surface(picture.place(reached)) ? float2(held.x, middle) : float2(middle, held.y);
+            return reached.depth > picture.standing(picture.place(reached)) ? float2(held.x, middle) : float2(middle, held.y);
         });
         const Projected reached = placed(span.y);
         return picture.shown(picture.place(reached), cone * span.y / reached.depth, pixel).rgb;
     };
     const auto missed = [&] {
         const float2 place = picture.place(camera_pixel(picture.seen, float4(heading, 0.0F)));
-        const bool open = Scene_picture::holds(place) && (metal::is_null_texture(picture.beyond) || !metal::isfinite(surface(place)));
+        const bool open = Scene_picture::holds(place) && (metal::is_null_texture(picture.beyond) || !metal::isfinite(picture.standing(place)));
         const auto past = [&] {
             constexpr float unknown = 32.0F;
             return metal::is_null_texture(around.radiance) ? picture.shown(present(place) ? place : float2(0.5F, 0.0F), metal::max(cone, unknown * pixel), pixel).rgb

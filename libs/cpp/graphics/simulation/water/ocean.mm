@@ -123,9 +123,9 @@ auto Ocean::stepped(Step& step, const Scene& scene, const State&) const -> std::
 // --- [FOAM] ----------------------------------------------------------------------------
 
 auto Foam::scene(const simulation_foam_scene& stated, double frame) const -> std::expected<Scene, Failure> {
-    constexpr auto remembered = 12.0;
+    constexpr auto remembered = (effect_water_foam_gone + 1) / effect_water_foam_half_life;
     const auto& foam = stated.foam;
-    return Plan::accepted({.foam = foam, .before = {}, .bands = {}, .interval = static_cast<float>(frame), .side = side_}, {}).transform([&] {
+    return Plan::accepted({.foam = foam, .before = {}, .bands = {}, .side = side_, .time = 0.0, .interval = static_cast<float>(frame)}, {}).transform([&] {
         const std::shared_ptr<const Track<Ocean>> ocean = stated.ocean->held.track;
         return Scene{.foam = foam, .ocean = ocean, .needs = {.followed = {ocean}, .memory = static_cast<std::int64_t>(std::ceil(remembered * double{foam.half_life} / frame))}};
     });
@@ -133,10 +133,10 @@ auto Foam::scene(const simulation_foam_scene& stated, double frame) const -> std
 
 auto Foam::stepped(Step& step, const Scene& scene, const State& before) const -> std::expected<State, Failure> {
     const auto sea = step.state(*scene.ocean).transform([](const Ocean::State& held) static { return held; }).value_or(Ocean::State{});
-    const simulation_foam_frame frame{.foam = scene.foam, .before = before.window, .bands = sea.bands, .interval = static_cast<float>(step.moment.interval), .side = side_};
+    const simulation_foam_frame frame{.foam = scene.foam, .before = before.window, .bands = sea.bands, .side = side_, .time = step.moment.end(), .interval = static_cast<float>(step.moment.interval)};
     std::array<Bound, simulation_foam_role_waves + 1U> resources{};
     resources[simulation_foam_role_waves].resource = sea.waves;
-    State next{.frames = before.frames, .window = scene.foam.window};
+    State next{.frames = before.frames, .window = simulation_foam_window(&frame.foam, &frame.bands, frame.side, frame.time)};
     return step.run(Plan::operation(frame, resources, 0U, &next.frames)).transform([&](const std::shared_ptr<const Lease>& lease) {
         next.leases = {lease};
         return std::move(next);
@@ -174,7 +174,7 @@ auto simulation_foams_edit(simulation_foams* foams, const simulation_foam_scene*
 auto simulation_foams_planes_read(const simulation_foams* foams, const simulation_frame* frame, simulation_foam_planes* planes, void** error) noexcept -> scheduling_status {
     return reported(error, [&] {
         return foams->held.state(*frame).transform(
-            [&](const Foam::State& state) { *planes = {.cover = static_cast<id<MTLTexture>>(state.frames.resource(simulation_foam_role_cover)), .window = state.window}; });
+            [&](const Foam::State& state) { *planes = {.age = static_cast<id<MTLTexture>>(state.frames.resource(simulation_foam_role_age)), .window = state.window}; });
     });
 }
 

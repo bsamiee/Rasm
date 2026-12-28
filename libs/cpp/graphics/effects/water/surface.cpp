@@ -29,11 +29,16 @@ using scheduling::within;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto tallest(const effect_water_bands& bands) -> float {
+auto tallest(const effect_water_scene& scene) -> float {
     constexpr auto deviations = 4.5F;
     constexpr auto least = 0.001F;
-    const auto heights = std::span{bands.heights}.first(bands.count);
-    return least + deviations * std::sqrt(std::transform_reduce(heights.begin(), heights.end(), 0.0F, std::plus{}, [](float height) static { return height * height; }));
+    const auto heights = std::span{scene.bands.heights}.first(scene.bands.count);
+    return least + scene.ripples.highest + deviations * std::sqrt(std::transform_reduce(heights.begin(), heights.end(), 0.0F, std::plus{}, [](float height) static { return height * height; }));
+}
+
+auto steepness(const effect_water_bands& bands) -> float {
+    const auto slopes = std::span{bands.slopes}.first(bands.count);
+    return std::sqrt(std::transform_reduce(slopes.begin(), slopes.end(), 0.0F, std::plus{}, [](const packed_float3& slope) static { return slope.x + slope.y; }));
 }
 
 auto frame_of(const effect_water_scene& scene, const Seen_scene& seen) -> effect_water_frame {
@@ -44,8 +49,10 @@ auto frame_of(const effect_water_scene& scene, const Seen_scene& seen) -> effect
         .look = scene.look,
         .bands = scene.bands,
         .window = scene.window,
+        .ripples = scene.ripples,
         .level = scene.level,
-        .tallest = tallest(scene.bands),
+        .tallest = tallest(scene),
+        .steepness = steepness(scene.bands),
         .steps = scene.steps,
         .samples = scene.samples,
         .lamps = scene.lamp_count,
@@ -60,6 +67,7 @@ auto planned(const effect_water_scene& scene, const scheduling_request& request)
         .and_then([&] { return within("lamp_count", scene.lamp_count, 0.0, effect_water_most_lamps); })
         .and_then([&] { return within("steps", scene.steps, 1.0, 128.0); })
         .and_then([&] { return within("samples", scene.samples, 1.0, 32.0); })
+        .and_then([&] { return within("ripples.highest", double{scene.ripples.highest}, 0.0, scheduling::greatest_finite); })
         .transform([&] {
             Plan plan{request, effect_water_role_picture};
             const auto supplied = [&](effect_water_role role) { return plan.supplied(role, plane(scheduling_format_any, request.width, request.height)); };
@@ -79,6 +87,7 @@ auto planned(const effect_water_scene& scene, const scheduling_request& request)
                             seen.beyond,
                             layered(effect_water_role_waves, effect_water_band_planes * scene.bands.count),
                             layered(effect_water_role_foam, scene.window.rings),
+                            plan.supplied(effect_water_role_ripples, {.kind = scheduling_resource_kind_volume}),
                             supplied(effect_water_role_sunlight)},
                     .records = {Record{frame_of(scene, seen)}, Record{borrowed(scene.lamps, scene.lamp_count)}},
                     .handles = {{.record = 0U, .offset = offsetof(effect_water_frame, surroundings) + offsetof(metal_environment, radiance), .texture = supplied(effect_water_role_surroundings)}}});
