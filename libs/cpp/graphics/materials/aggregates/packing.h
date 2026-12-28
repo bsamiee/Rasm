@@ -1096,7 +1096,13 @@ template <typename Rich, typename... Around>
     const auto centroid_shift = [&](const Particle_contact& section, const Dual<2>& rise, const Dual<2>& width) {
         return Particle_cover<Dual<2>>::centroid(on_face(section.edge, rise), width) * on_face(section.magnitude, rise);
     };
-    const auto crest = [&](const Hit& hit, const Particle_shape& form, const Particle& body, const Placement& place, const auto shift) {
+    const auto crest = [&](const Hit& hit, const Particle_shape& form, const Particle& body) {
+        const Placement place = placement(hit.site);
+        const auto shift = [&] {
+            const Particle_contact section = body.gauge<true>(normal, hit.seat);
+            const Dual<2> rise = place.plane + resting(section, place.plane, hit.seat);
+            return centroid_shift(section, rise, projected(section, rise));
+        };
         return hit.top == -summit(hit.site, form) ? place.center + form.height : crossing(body.gauge<true>(normal, hit.top).skin, place.plane, hit.top, hit.filtered ? shift() : Dual<2>());
     };
     const auto grip = [&](const Particle_site site, const Placement& place, const float height, const Dual<2> support) {
@@ -1137,19 +1143,9 @@ template <typename Rich, typename... Around>
         };
         const Particle_shape foundation = constrained ? particle_shape(bed, held.first.site, normal) : Particle_shape{};
         const Particle coarser = constrained ? foundation.formed(held.first.site, shape) : Particle{};
-        const auto supporting_depth = [&] {
-            const Hit other = held.first;
-            const Placement place = placement(other.site);
-            const auto shift = [&] {
-                const Particle_contact section = coarser.gauge<true>(normal, other.seat);
-                const Dual<2> rise = place.plane + resting(section, place.plane, other.seat);
-                return centroid_shift(section, rise, projected(section, rise));
-            };
-            return debonding > 0.0F && other.top == base ? washed : -crest(other, foundation, coarser, place, shift);
-        };
         const bool supported = !flat && loosening && held.first.distance < 0.0F && held.first.attached;
         const float closest = grains.film + 0.5F * particle_seating * grains.sizes.fine * grains.girth;
-        const Dual<2> support = !supported ? Dual<2>(FLT_MAX) : held.first.top <= closest ? Dual<2>() : supporting_depth();
+        const Dual<2> support = !supported ? Dual<2>(FLT_MAX) : held.first.top <= closest ? Dual<2>() : debonding > 0.0F && held.first.top == base ? washed : -crest(held.first, foundation, coarser);
         const auto intersected = [&](const Pair& so, const Particle_site site, const Particle_shape& form) {
             const Particle body = form.formed(site, shape);
             const Placement place = placement(site);
@@ -1227,8 +1223,7 @@ template <typename Rich, typename... Around>
         const Dual<2> contact_level = place.plane + rest;
         const Dual<2> outline = on_face(nearest.edge, contact_level);
         const Dual<2> span_at_face = flat || lost ? Dual<2>() : projected(nearest, contact_level);
-        const auto inset = [&] { return centroid_shift(nearest, contact_level, span_at_face); };
-        const Dual<2> face = touch == seat ? rest : touch == 0.0F ? Dual<2>() : crest(seen.first, form, body, place, inset);
+        const Dual<2> face = touch == seat ? rest : touch == 0.0F ? Dual<2>() : crest(seen.first, form, body);
         const Dual<2> own = touch == seat ? outline : touch > 0.0F ? Dual<2>() : on_face(body.gauge<true>(normal, touch).edge, place.plane + face);
         const auto parted = [&](const Hit& other, const float part) {
             const auto adjacent = [&] {
