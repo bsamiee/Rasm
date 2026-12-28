@@ -146,8 +146,8 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
         => (from doc in IO.pure(Document)
             let sights = doc.Map(held => chain.Sights(context).Map(sight => (Document: held.RuntimeSerialNumber, Sight: sight))).IfNone([]).Strict()
             from missing in IO.lift(() => sights.Filter(key => !Sighted.ContainsKey(key)).Map(static key => key.Sight).Strict())
-            from drawn in doc.Filter(_ => !missing.IsEmpty).Traverse(held => SightedScene.Read(held, missing).Map(looks =>
-                looks.AsIterable().Iter(row => Sighted.TryAdd((held.RuntimeSerialNumber, row.Key), row.Value)))).As()
+            from drawn in doc.Filter(_ => !missing.IsEmpty).Traverse(held => SightedScene.Read(held, missing).Bind(looks =>
+                IO.lift(() => looks.AsIterable().Iter(row => Sighted.TryAdd((held.RuntimeSerialNumber, row.Key), row.Value))))).As()
             from found in IO.lift(() => toHashMap(sights.Choose(key => Sighted.Find(key).Map(seen => (key.Sight, seen)))))
             select context with { Sights = found })
             | @catch(static error => !error.Is(Errors.Cancelled), error => Noted(error).Map(_ => context));
