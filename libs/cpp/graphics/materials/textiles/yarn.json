@@ -7,26 +7,30 @@
         "flower_fleck_rows": { "base": "flower_rows", "shape": { "frame": { "rows": { "[2]": [0.0225, 0.028] } } } },
         "side_fleck_rows": { "base": "flower_rows", "shape": { "frame": { "rows": { "[2]": [0.037, 0.018] } } } },
         "leaf": { "base": "oval", "shape": { "first": [0.026, 0.017, 1.0, 0.0] } },
-        "flower": { "base": "oval", "shape": { "first": [0.01, 0.009, 1.0, 0.0] } },
-        "fleck": { "base": "oval", "shape": { "operation": "box", "first": [0.0035, 0.0035, 0.0, 0.0] } },
-        "wide_fleck": { "base": "oval", "shape": { "operation": "box", "first": [0.0055, 0.004, 0.0, 0.0] } },
+        "flower": { "base": "oval", "shape": { "frame": { "rows": { "[2]": [0.0, -0.028] } }, "first": [0.01, 0.009, 1.0, 0.0] } },
+        "side_flower": { "base": "flower", "shape": { "frame": { "rows": { "[2]": [-0.037, -0.0015] } } } },
+        "fleck": { "base": "oval", "shape": { "operation": "box" } },
+        "leaf_fleck": { "base": "fleck", "shape": { "frame": { "rows": { "[2]": [-0.0063, -0.0015] } }, "first": [0.0035, 0.0035, 0.0, 0.0] } },
+        "flower_fleck": { "base": "fleck", "shape": { "frame": { "rows": { "[2]": [-0.0225, -0.028] } }, "first": [0.0055, 0.004, 0.0, 0.0] } },
+        "side_fleck": { "base": "flower_fleck", "shape": { "frame": { "rows": { "[2]": [-0.037, -0.018] } } } },
         "green_stem_rows": { "base": "leaf_rows", "shape": { "frame": { "rows": { "[2]": [0.0, -0.005] } } } },
         "green_rows": { "base": "flower_rows", "shape": { "frame": { "rows": { "[2]": [0.0317, -0.0167] } } } },
         "small_green_rows": { "base": "flower_rows", "shape": { "frame": { "rows": { "[2]": [0.03, -0.0305] } } } },
         "leaf_green_rows": { "base": "flower_rows", "shape": { "frame": { "rows": { "[2]": [0.0573, 0.0093] } } } },
-        "green_stem": { "base": "fleck", "shape": { "first": [0.0021, 0.0027, 0.0, 0.0] } },
-        "green": { "base": "fleck", "shape": { "first": [0.0042, 0.0045, 0.0, 0.0] } },
-        "small_green": { "base": "fleck", "shape": { "first": [0.0023, 0.0023, 0.0, 0.0] } },
+        "green_stem": { "base": "fleck", "shape": { "frame": { "rows": { "[2]": [0.0, 0.005] } }, "first": [0.0021, 0.0027, 0.0, 0.0] } },
+        "green": { "base": "fleck", "shape": { "frame": { "rows": { "[2]": [-0.0317, 0.0167] } }, "first": [0.0042, 0.0045, 0.0, 0.0] } },
+        "leaf_green": { "base": "green", "shape": { "frame": { "rows": { "[2]": [-0.0573, -0.0093] } } } },
+        "small_green": { "base": "fleck", "shape": { "frame": { "rows": { "[2]": [-0.03, 0.0305] } }, "first": [0.0023, 0.0023, 0.0, 0.0] } },
         "outline": { "shape": { "operation": "banded", "first": [0.004, 0.0, 0.0, 0.0] } }
     },
     "field_shape": {
         "patola_yellow": {
-            "figures": ["leaf_fleck_rows", "fleck", "flower_fleck_rows", "wide_fleck", "joined", "side_fleck_rows", "wide_fleck", "joined", "green_stem_rows", "green_stem", "joined", "green_rows", "green", "joined", "small_green_rows", "small_green", "joined", "leaf_green_rows", "green", "joined"],
+            "figures": ["leaf_fleck_rows", "leaf_fleck", "flower_fleck_rows", "flower_fleck", "joined", "side_fleck_rows", "side_fleck", "joined", "green_stem_rows", "green_stem", "joined", "green_rows", "green", "joined", "small_green_rows", "small_green", "joined", "leaf_green_rows", "leaf_green", "joined"],
             "depth": 2
         },
-        "patola_green": { "figures": ["green_stem_rows", "green_stem", "green_rows", "green", "joined", "small_green_rows", "small_green", "joined", "leaf_green_rows", "green", "joined"], "depth": 2 },
-        "patola_outlines": { "figures": ["leaf_rows", "leaf", "flower_rows", "flower", "joined", "side_flower_rows", "flower", "joined", "outline"], "depth": 2 },
-        "patola_indigo_ties": { "figures": ["leaf_rows", "leaf", "flower_rows", "flower", "joined", "side_flower_rows", "flower", "joined", "leaf_fleck_rows", "fleck", "joined", "flower_fleck_rows", "wide_fleck", "joined", "side_fleck_rows", "wide_fleck", "joined"], "depth": 2 }
+        "patola_green": { "figures": ["green_stem_rows", "green_stem", "green_rows", "green", "joined", "small_green_rows", "small_green", "joined", "leaf_green_rows", "leaf_green", "joined"], "depth": 2 },
+        "patola_outlines": { "figures": ["leaf_rows", "leaf", "flower_rows", "flower", "joined", "side_flower_rows", "side_flower", "joined", "outline"], "depth": 2 },
+        "patola_indigo_ties": { "figures": ["leaf_rows", "leaf", "flower_rows", "flower", "joined", "side_flower_rows", "side_flower", "joined", "leaf_fleck_rows", "leaf_fleck", "joined", "flower_fleck_rows", "flower_fleck", "joined", "side_fleck_rows", "side_fleck", "joined"], "depth": 2 }
     },
     "material_strand_break": {
         "staple": { "source": "Cotton and wool spun of short fibers thin on a crest, part there and open into a tuft no longer than a float. The figures are estimates", "strength": 0.7, "recoil": 0.0002, "fray": 0.0009, "spring": 0.0004 },
