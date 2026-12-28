@@ -27,6 +27,10 @@ public sealed record PlacedObject(RhinoObject Object, Transform Placement, Seq<I
 
     public RhinoObject Owner => Within.Head.Map<RhinoObject>(static outer => outer).IfNone(Object);
 
+    public bool IsLocal => !Object.IsReference && Within.ForAll(static block => !block.IsReference && block.InstanceDefinition is { IsLinkedType: false, IsReference: false });
+
+    public bool IsShared => Within.Exists(static block => block.InstanceDefinition.UseCount() > 1);
+
     public bool Shows(Option<Guid> viewport = default) => Shows(Object, viewport) && Within.ForAll(outer => Shows(outer, viewport));
 
     internal static bool Shows(RhinoObject item, Option<Guid> viewport)
@@ -153,6 +157,14 @@ public static partial class Instances {
              select replaced).Bracket());
 
     // --- [EDITING]
+
+    [Description("Gives each local instance its own definitions down to the pieces named. They no longer follow edits to a shared definition. Returns the pieces as they stand after the last edit")]
+    public static IO<Seq<PlacedObject>> Separate(RhinoDoc doc, Seq<PlacedObject> pieces)
+        => (from places in IO.lift(() => pieces.Filter(static piece => piece.IsLocal).Map(static piece => (Owner: piece.Owner.Id, piece.Part)).Distinct().Strict())
+            from separated in Commits.Write(doc, places.IterM(place => Current(doc, place.Owner, place.Part)
+                .Bind(piece => piece.IsShared ? Edit(doc, [piece], static _ => []) : unitIO)))
+            from current in places.MapM(place => Current(doc, place.Owner, place.Part))
+            select current).OnMainThread;
 
     public static IO<Unit> Edit(
         RhinoDoc doc, Seq<PlacedObject> pieces, Func<RhinoObject, Seq<Step<ObjectAttributes>>> attributes, Option<Func<RhinoObject, Seq<Step<GeometryBase>>>> geometry = default) {

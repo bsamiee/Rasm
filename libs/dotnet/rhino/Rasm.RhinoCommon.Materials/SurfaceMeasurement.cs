@@ -6,6 +6,8 @@ using Rasm.Materials;
 using Rasm.Materials.Meshes;
 using Rasm.RhinoCommon.Display.Analysis;
 using Rasm.RhinoCommon.Display.Drawing;
+using Rasm.RhinoCommon.Documents.Attachments;
+using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rasm.RhinoCommon.Render;
@@ -24,6 +26,11 @@ namespace Rasm.RhinoCommon.Materials;
 public sealed record MeasuredObject(
     Seq<Guid> Path, Transform Placement, Seq<ComponentIndex> Faces, Mesh Mesh, MeasuredSurface Surface, UInt128 Alone, UInt128 Among) : IDisposable {
     public Guid Owner => Path[0];
+
+    internal Guid Identity { get; init; } = Path[0];
+    internal Option<ComponentIndex> Part { get; init; }
+
+    internal IO<PlacedObject> Current(RhinoDoc doc) => Instances.Current(doc, Owner, Part);
 
     [Description("What it stood among before, with the values it has now. An edit that moves none of them adds one, and any other leaves none")]
     public Seq<UInt128> Earlier { get; private init; }
@@ -56,7 +63,7 @@ public sealed record MeasuredObject(
 }
 
 public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures Measures) {
-    private sealed record Wall(BoundedObject Body, Seq<ComponentIndex> Faces, double Texel, UInt128 Alone, UInt128 Among);
+    private sealed record Wall(BoundedObject Body, Guid Identity, Seq<ComponentIndex> Faces, double Texel, UInt128 Alone, UInt128 Among);
 
     private sealed record Scene(Tolerances Tolerances, double Meters, Neighbors Neighbors, Option<double> Ground, Seq<BoundedObject> Bodies, Seq<Option<Wall>> Walls);
 
@@ -114,7 +121,8 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
            from scene in neighbors.Find(tolerances, doc, new ObjectTarget.Ids(owners.Distinct().Strict()))
            from ground in Level(doc)
            let bodies = scene.Subject + scene.Around
-           from keys in IO.lift(() => bodies.Map(static body => (Body: body, body.Object.Path, Key: Key(body))).Strict()).OnMainThread
+           from ids in PlacedRecord.Ids(bodies.Map(static body => body.Object).Strict())
+           from keys in IO.lift(() => bodies.Zip(ids, static (body, id) => (Body: body, body.Object.Path, Identity: id, Key: Key(body, id))).Strict()).OnMainThread
            select new Scene(tolerances, meters, neighbors, ground, bodies, asked.Map(wanted => keys.Find(row => row.Path == wanted.Path).Map(row => {
                double finest = Texel.Meters.ToDouble();
                double texel = finest * double.Exp2(double.Max(0d, double.Ceiling(double.Log2(row.Body.Bounds.Diagonal.MaximumCoordinate * meters / (finest * Most)))));
@@ -122,11 +130,11 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
                    .Rows(wanted.Faces, static (rows, face) => rows.Integer((int)face.ComponentIndexType).Integer(face.Index)));
                Seq<UInt128> others = toSeq(keys.Filter(other => other.Body.Counts && other.Path != row.Path && neighbors.Roles(tolerances, row.Body.Bounds, other.Body.Bounds) is not NeighborRoles.None)
                    .Map(static other => other.Key).Order()).Strict();
-               return new Wall(row.Body, wanted.Faces, texel, alone, ContentKeys.Of("Neighbors", hash => hash.Integer(alone).Rows(ground.ToSeq(), (rows, altitude) => rows.Number(double.Round(altitude / tolerances.Absolute, MidpointRounding.ToEven))).Rows(others, static (rows, key) => rows.Integer(key))));
+               return new Wall(row.Body, row.Identity, wanted.Faces, texel, alone, ContentKeys.Of("Neighbors", hash => hash.Integer(alone).Rows(ground.ToSeq(), (rows, altitude) => rows.Number(double.Round(altitude / tolerances.Absolute, MidpointRounding.ToEven))).Rows(others, static (rows, key) => rows.Integer(key))));
            })).Strict());
 
-    private static UInt128 Key(BoundedObject body)
-        => ContentKeys.Of("BoundedObject", hash => body.Object.Path.Fold(hash, static (rows, id) => rows.Id(id))
+    private static UInt128 Key(BoundedObject body, Guid id)
+        => ContentKeys.Of("BoundedObject", hash => hash.Id(id)
             .Integer(body.Object.Object.Geometry.DataCRC(0u))
             .Rows(toSeq(Range(0, 12)), (rows, entry) => rows.Number(double.Round(body.Object.Placement[entry / 4, entry % 4], 9, MidpointRounding.ToEven))));
 
@@ -198,7 +206,9 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
             from surface in (Measures with { Properties = laid.Properties }).Over(scene, laid.Index, atlas, drainage: drainage)
             from mesh in Scopes.Transfer(laid.Atlas.Mesh.DuplicateMesh, copy =>
                 IO.lift(Fin<Transform> () => laid.Own.Stretch.TryGetInverse(out Transform back) ? back : Fault.Of(RhinoReason.Invalid, laid.Own.Stretch)).Bind(back => PlacedMesh.Moved(copy, back)).Map(_ => copy))
-            select new MeasuredObject(laid.Wall.Body.Object.Path, laid.Wall.Body.Object.Placement, laid.Wall.Faces, mesh, surface, laid.Wall.Alone, laid.Wall.Among)).Bracket();
+            select new MeasuredObject(laid.Wall.Body.Object.Path, laid.Wall.Body.Object.Placement, laid.Wall.Faces, mesh, surface, laid.Wall.Alone, laid.Wall.Among) {
+                Identity = laid.Wall.Identity, Part = laid.Wall.Body.Object.Part,
+            }).Bracket();
 
     private static IO<Seq<MeshShape>> Prepared(Seq<MeshBody> bodies)
         => Scopes.Acquired(MeshShape.Prepared(bodies.Strict()), static made => IO.lift(() => made.Iter(static shape => shape.Dispose())));

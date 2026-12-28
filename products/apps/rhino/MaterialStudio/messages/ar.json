@@ -1,1 +1,9 @@
-{ "Clear Material": "إزالة الخامة", "Use the layer material on selected objects and the object material on selected faces. Keep the designs and repairs.": "استخدم خامة الطبقة للعناصر المحددة وخامة العنصر للأوجه المحددة. تبقى التصاميم والإصلاحات محفوظة." }
+{
+    "Clear Material": "إزالة الخامة",
+    "Use the layer material on selected objects and the object material on selected faces. Keep the designs and repairs.": "استخدم خامة الطبقة للعناصر المحددة وخامة العنصر للأوجه المحددة. تبقى التصاميم والإصلاحات محفوظة.",
+    "Forming will give walls in {count, number} shared block instances their own definitions. They will stop following edits to the original blocks.": "ستحصل الجدران في {count, number} من نسخ الكتل المشتركة على تعريفات مستقلة ولن تتبع تعديلات الكتل الأصلية.",
+    "{count, number} block instances now have separate definitions and no longer follow edits to the original blocks.": "أصبح لدى {count, number} من نسخ الكتل تعريفات مستقلة ولم تعد تتبع تعديلات الكتل الأصلية.",
+    "Repairs on linked blocks and block members with painted faces show as outlines.": "تظهر إصلاحات الكتل المرتبطة وعناصر الكتل ذات الأوجه المطلية كمخططات خارجية.",
+    "Forming a shared block gives it a separate definition. Later edits to the original block will no longer reach it.": "يمنح تشكيل الكتلة المشتركة تعريفاً مستقلاً لا يتأثر بالتعديلات اللاحقة على الكتلة الأصلية.",
+    "Block definitions": "تعريفات الكتل"
+}

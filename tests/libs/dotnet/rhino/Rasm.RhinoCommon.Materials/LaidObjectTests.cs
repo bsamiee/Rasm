@@ -1,4 +1,5 @@
 using Rasm.Materials.Meshes;
+using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.PlugIns.Input;
 using Rasm.RhinoCommon.Render.Materials;
@@ -23,6 +24,24 @@ public sealed class LaidObjectTests {
             from placed in Instances.Placed([wall])
             from painted in MaterialOverrides.Edit(doc, placed, static (_, held) =>
                 held.Paint("repair", new SurfaceStroke(Guid.NewGuid(), [new StrokePoint(new Point3d(2d, -9d, 1d), -Vector3d.YAxis, 0.2, 1d)])))
+            from windows in IO.lift(() => {
+                using ObjectAttributes plain = new();
+                int block = doc.InstanceDefinitions.Add("Window", "", Point3d.Origin, [wall.Geometry], [plain]);
+                return Seq(10d, 20d).Map(x => Assert.IsType<RhinoObject>(doc.Objects.FindId(doc.Objects.AddInstanceObject(block, Transform.Translation(x, 0, 0))), exactMatch: false)).Strict();
+            })
+            from inside in Instances.Placed(windows)
+            from names in PlacedRecord.Ids(inside)
+            from marked in MaterialOverrides.Edit(doc, inside.Take(1), (_, _) => painted[0].Overrides)
+            from separate in Instances.Separate(doc, inside)
+            from after in PlacedRecord.Ids(separate)
+            from read in MaterialOverrides.Read(separate)
+            from comparedBlocks in IO.lift(() => {
+                Assert.NotEqual(names[0], names[1]);
+                Assert.Equal(names, after);
+                Assert.NotEqual(separate[0].Object.Id, separate[1].Object.Id);
+                Assert.Equal(marked[0].Overrides.Strokes[0].Stroke.Id, read[0].Overrides.Strokes[0].Stroke.Id);
+                Assert.Empty(read[1].Overrides.Strokes);
+            })
             from measured in Scopes.Acquired(measurement.Measure(doc, placed.Map(static row => new ReachedSurface(row, [])).Strict()))
             from laid in LaidObject.Of(doc, DesignMaterial.Definition.Default, measured[0], measurement.Measures.Reach)
             from compared in IO.lift(() => Assert.All(laid.Stroked(Front(measured[0].Mesh))["repair"],

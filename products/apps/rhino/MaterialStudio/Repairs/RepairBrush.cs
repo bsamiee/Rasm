@@ -221,10 +221,10 @@ internal static class RepairBrush {
     // --- [CONTROLS]
 
     private static Option<string> Unshown(StudioState state)
-        => Painted(state) switch { var painted => (painted.IsEmpty, DesignMaterial.Forming.IsSucc, painted.Exists(static row => !row.Placed.Within.IsEmpty)) } switch {
+        => Painted(state) switch { var painted => (painted.IsEmpty, DesignMaterial.Forming.IsSucc, painted.Exists(static row => !ObjectForming.CanForm(row.Placed))) } switch {
             (true, _, _) or (false, true, false) => None,
             (false, false, _) => "Changed strokes show as outlines. The wall shows them once this model is opened where materials can form.",
-            (false, true, true) => "Walls inside a block show their repairs as outlines.",
+            (false, true, true) => "Repairs on linked blocks and block members with painted faces show as outlines.",
         };
 
     internal static Seq<Group<StudioState>> Groups { get; } = [

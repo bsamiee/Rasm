@@ -15,7 +15,6 @@ using Rasm.Materials.Maps;
 using Rasm.Materials.Meshes;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Blocks;
-using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.Units;
@@ -84,7 +83,8 @@ internal sealed record LaidObject {
     [Description("The reach is that of the measuring. A distance to something farther away counts as that far")]
     internal static IO<LaidObject> Of(RhinoDoc doc, MaterialFinish finish, MeasuredObject measured, UnitsNet.Length reach, Option<WallSetting> stated = default, Guid material = default)
         => from units in DocumentUnits.Read(doc)
-           from rows in new ObjectTarget.At(Seq(measured.Path)).Placed(doc).Bind(MaterialOverrides.Read)
+           from current in measured.Current(doc)
+           from rows in MaterialOverrides.Read([current])
            from held in IO.lift(rows.Head.ToFin(Fault.Of(RhinoReason.Missing, measured.Path)))
            let standing = held.Placed with { Placement = measured.Placement }
            let setting = stated.IfNone(static () => new WallSetting())
@@ -382,7 +382,7 @@ internal sealed record LaidSheet {
     private LaidSheet(Seq<(LaidObject Object, Rectangle Place)> rows, PixelExtent extent) {
         (Rows, _extent) = (rows, extent);
         Number = rows is [var only] ? only.Object.Sheet : ContentKeys.Of("LaidSheet", hash => hash.Rows(rows, static (held, row)
-            => held.Id(row.Object.Measured.Owner).Integer(row.Object.Sheet).Integer(row.Place.X).Integer(row.Place.Y)));
+            => held.Id(row.Object.Measured.Identity).Integer(row.Object.Sheet).Integer(row.Place.X).Integer(row.Place.Y)));
     }
 
     // --- [LAYING]

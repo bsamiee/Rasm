@@ -1,1 +1,9 @@
-{ "Clear Material": "پاک کردن متریال", "Use the layer material on selected objects and the object material on selected faces. Keep the designs and repairs.": "متریال لایه را روی اشیای انتخابی و متریال شیء را روی وجه‌های انتخابی به کار ببر. طرح‌ها و ترمیم‌ها حفظ می‌شوند." }
+{
+    "Clear Material": "پاک کردن متریال",
+    "Use the layer material on selected objects and the object material on selected faces. Keep the designs and repairs.": "متریال لایه را روی اشیای انتخابی و متریال شیء را روی وجه‌های انتخابی به کار ببر. طرح‌ها و ترمیم‌ها حفظ می‌شوند.",
+    "Forming will give walls in {count, number} shared block instances their own definitions. They will stop following edits to the original blocks.": "با شکل‌دهی، دیوارهای {count, number} نمونهٔ مشترک بلوک تعریف مستقل می‌گیرند و دیگر تغییرات بلوک‌های اصلی را دنبال نمی‌کنند.",
+    "{count, number} block instances now have separate definitions and no longer follow edits to the original blocks.": "اکنون {count, number} نمونهٔ بلوک تعریف مستقل دارند و دیگر تغییرات بلوک‌های اصلی را دنبال نمی‌کنند.",
+    "Repairs on linked blocks and block members with painted faces show as outlines.": "ترمیم‌های بلوک‌های پیوندی و اعضای بلوک با وجه‌های رنگ‌شده به صورت خط دور دیده می‌شوند.",
+    "Forming a shared block gives it a separate definition. Later edits to the original block will no longer reach it.": "شکل‌دهی به بلوک مشترک برای آن تعریف مستقلی می‌سازد. تغییرات بعدی بلوک اصلی بر آن اثری ندارد.",
+    "Block definitions": "تعریف‌های بلوک"
+}

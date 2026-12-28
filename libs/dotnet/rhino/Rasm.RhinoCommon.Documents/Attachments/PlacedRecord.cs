@@ -187,6 +187,11 @@ public static class PlacedRecord {
         }
     }
 
+    [Description("An object's id, or the id of a piece in one instance through copies and edits of the definition")]
+    public static IO<Seq<Guid>> Ids(Seq<PlacedObject> pieces)
+        => Ways<Guid>(pieces, way => pieces.Traverse(piece => way(piece).Map(static path => path is [var single] ? single.Name
+            : ContentKeys.Of("PlacedObject", hash => path.Fold(hash, static (held, member) => held.Id(member.Name))).Id)).As());
+
     internal static IO<Seq<T>> Ways<T>(Seq<PlacedObject> placed, Func<Func<PlacedObject, Fin<Seq<Keeper>>>, Fin<Seq<T>>> read) {
         return Load(() => placed.Bind(static piece => piece.Within).DistinctBy(static outer => outer.RuntimeSerialNumber).Select(static outer => outer.InstanceDefinition).OfType<InstanceDefinition>())
             >> IO.lift(() => {
@@ -203,7 +208,7 @@ public static class PlacedRecord {
                 .Map(way => way.Map((step, depth) => new Keeper(step.Object, step.Name, Place(way.Skip(depth + 1).Map(static inner => inner.Name).Strict()), placements[depth], step.Open)).Strict());
 
         static string Place(Seq<Guid> inner)
-            => inner.IsEmpty ? "" : $" {ContentKeys.Of(nameof(PlacedObject), hash => inner.Fold(hash, static (held, name) => held.Id(name))).Id:N}";
+            => inner.IsEmpty ? "" : $" {ContentKeys.Of("PlacedObject", hash => inner.Fold(hash, static (held, name) => held.Id(name))).Id:N}";
     }
 
     // --- [PLACES]

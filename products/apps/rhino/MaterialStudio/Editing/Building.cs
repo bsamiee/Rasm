@@ -157,7 +157,7 @@ internal sealed class Building {
             | @catch(static error => !error.Is(Errors.Cancelled), error => Told(held => held with { IsMeasuring = false, Refusal = Some(error) }));
 
     private IO<Unit> Measured(Seq<SurfaceTarget> walls)
-        => from reached in new MaterialTarget.Surfaces(walls).Reached(_document)
+        => from reached in ObjectForming.Walls(_document, new MaterialTarget.Surfaces(walls))
            from held in _reading.ValueIO
            from forming in Forming(_document)
            from stale in forming.Measurement.Stale(_document, held.Walls)
@@ -216,7 +216,7 @@ internal sealed class Building {
 
     private static IO<Seq<ReachedSurface>> Shared(StudioState state, Seq<PlacedObject> own)
         => own.IsEmpty || DesignMaterial.Forming.IsFail ? IO.pure(Seq<ReachedSurface>())
-            : Wearing(state).Bind(rows => rows.Filter(row => row.Placed.Within.IsEmpty && own.Exists(placed => placed.Path == row.Placed.Path)).Strict()
+            : Wearing(state).Bind(rows => rows.Filter(row => ObjectForming.CanForm(row.Placed) && own.Exists(placed => placed.Path == row.Placed.Path)).Strict()
                 .FilterM(row => row.Material(state.Document).Map(static worn => worn is DesignMaterial))).Bracket();
 
     internal static IO<Unit> Write(StudioState state, string label, Seq<(PlacedObject Placed, MaterialOverrides Overrides)> walls, IO<Unit> design) {
@@ -225,9 +225,23 @@ internal sealed class Building {
         IO<Unit> alone = Commits.Commit(state.Document, label, edit);
         IO<Seq<ReachedSurface>> unformed = Shared(state, walls.Filter(static wall => wall.Overrides != new MaterialOverrides(wall.Overrides.Usual)).Map(static wall => wall.Placed).Strict());
         return unformed.Bind(shared => shared.IsEmpty ? alone
-            : Forming(state.Document).Bind(forming => forming.Assign(state.Document, shared, (label, edit))).Map(static _ => unit)
+            : Form(state.Document, shared, (label, edit))
                 | @catch(static error => !error.IsCancellation, error => unformed.Bind(left => unless(left.IsEmpty, alone).As()).Map(_ => Session.Failed(error, nameof(ObjectForming)))));
     }
+
+    private static IO<Unit> Form(RhinoDoc doc, Seq<ReachedSurface> surfaces, Option<(string Name, IO<Unit> Change)> edit = default)
+        => (from forming in Forming(doc)
+            from shared in surfaces.Filter(static row => ObjectForming.CanForm(row.Placed) && row.Placed.IsShared).Strict()
+                .FilterM(row => row.Material(doc).Map(static material => material is DesignMaterial || ObjectForming.IsFormed(material)))
+            let blocks = shared.Map(static row => (Owner: row.Placed.Owner.Id, row.Placed.Part, Definitions: row.Placed.Within.Map(static block => block.InstanceDefinition.Id).Strict())).Strict()
+            let count = blocks.Map(static row => row.Owner).Distinct().Count
+            from warned in when(count > 0, Notice.Tell(LocalText.Write("Forming will give walls in {count, number} shared block instances their own definitions. They will stop following edits to the original blocks.", ("count", count)))).As()
+            from made in forming.Assign(doc, surfaces, edit)
+            from formed in IO.lift(Fault.Unless(!made.IsEmpty, RhinoReason.Missing, nameof(DesignMaterial)))
+            from changed in blocks.FilterM(row => Instances.Current(doc, row.Owner, row.Part).Map(piece => row.Definitions != piece.Within.Map(static block => block.InstanceDefinition.Id).Strict()))
+            let separate = changed.Map(static row => row.Owner).Distinct().Count
+            from told in when(count > 0, Notice.Tell(LocalText.Write("{count, number} block instances now have separate definitions and no longer follow edits to the original blocks.", ("count", separate)))).As()
+            select unit).Bracket().OnMainThread;
 
     // --- [CONTROLS]
 
@@ -289,15 +303,16 @@ internal sealed class Building {
             Face = static (state, id) => new Item<Guid>(Named(state, id).IfNone(id.ToString())),
         },
         Row.Change<StudioState>("Count Everything Visible", static state => state with { Site = state.Site with { Shelter = [] } }) with { Shown = static state => state.Bench.Guided && !state.Site.Shelter.IsEmpty },
-        Row.Run<StudioState>("Form on These Walls", static state => Forming(state.Document).Bind(forming => forming.Assign(state.Document, Walls(state))).Bind(static made =>
-            IO.lift(Fault.Unless(!made.IsEmpty, RhinoReason.Missing, nameof(DesignMaterial))))) with {
+        StudioTools.Note("Block definitions", static state => Conversions.Present(state.Bench.Guided && state.Selected.Exists(static row => row.Block.IsSome),
+            "Forming a shared block gives it a separate definition. Later edits to the original block will no longer reach it.")),
+        Row.Run<StudioState>("Form on These Walls", static state => ObjectForming.Walls(state.Document, Walls(state)).Bind(rows => Form(state.Document, rows))) with {
             Shown = static state => DesignMaterial.Forming.IsSucc && state.Bench.Guided && !state.Selected.IsEmpty && !state.Selected.ForAll(static row => row.IsFormed),
             Help = "Give the selected walls maps of their own, sheltered, rained on and worn as they stand here. They keep the shared design, and form again when the building changes.",
         },
         Row.Run<StudioState>("Show the Shared Maps", static state => ObjectForming.Release(state.Document, Walls(state)).Bind(static given => when(given.Kept > 0, Notice.Tell(LocalText.Write(
             "{count, plural, one {One material formed for these walls stays} other {{count, number} materials formed for these walls stay}} in the model, as another object or a saved snapshot may show them.",
             ("count", given.Kept)))).As())) with {
-            Shown = static state => state.Selected.Exists(static row => row.IsFormed),
+            Shown = static state => state.Selected.Exists(static row => row.IsFormed || row.Block.IsSome),
             Help = "Let the selected walls show the repeating material again, as it looks away from any building.",
         },
         Row.Run<StudioState>("Clear Material", static state => Walls(state).Clear(state.Document).Map(unit)) with {
