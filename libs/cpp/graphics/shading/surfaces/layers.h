@@ -7,6 +7,7 @@
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "lobes.h"
 #include "properties.h"
 
@@ -15,9 +16,6 @@ namespace shading {
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant uint wavelength_lanes = sizeof(float4) / sizeof(float);
-constexpr constant float strongest_reflectance = 1.0F - 0x1p-12F;
-constexpr constant float minimum_ior_contrast = 0x1p-14F;
-constexpr constant float unbounded_depth = 1.0e+6F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -112,20 +110,23 @@ static inline auto slant(const float index, const float cosine) -> float { retur
 
 static inline auto slant(const float index) -> float { return slant(metal::max(index, 1.0F), Visible_facets::at(0.0F).cosine); }
 
-template <typename Ratio>
-static inline auto bending(const Ratio ratio) -> Ratio {
-    return 1.0F + metal::copysign(metal::max(metal::abs(ratio - 1.0F), minimum_ior_contrast), ratio - 1.0F);
-}
-
 struct Interface {
     float beneath;
     float ambient = 1.0F;
     Film film = {};
     Seen_bundle light = {};
 
+    static constexpr constant float least_contrast = 0x1p-14F;
+
+    template <typename Ratio>
+    static auto bending(const Ratio ratio) -> Ratio {
+        return 1.0F + metal::copysign(metal::max(metal::abs(ratio - 1.0F), least_contrast), ratio - 1.0F);
+    }
+
     [[gnu::always_inline]] static auto of(const metal_surface_properties surface, const Passage passage, const bool within, const bool dispersed) -> Interface {
+        constexpr float strongest = 1.0F - 0x1p-12F;
         const float ratio = surface.ior / passage.ior;
-        const float amplitude = metal::copysign(metal::sqrt(metal::min(surface.specular.a * surface_index_reflect(ratio), strongest_reflectance)), ratio - 1.0F);
+        const float amplitude = metal::copysign(metal::sqrt(metal::min(surface.specular.a * surface_index_reflect(ratio), strongest)), ratio - 1.0F);
         const float weighted = (1.0F + amplitude) / (1.0F - amplitude);
         const float inner = passage.ior * metal::mix(metal::max(weighted, 1.0F / weighted), weighted, metal::max(surface.transmission.a, float(within)));
         const Film film{surface.film_weight, {.thickness = surface.film_thickness, .index = surface.film_ior}};
@@ -175,6 +176,26 @@ struct Lacquer {
     Microfacets facets;
     Interface interface;
 
+    // --- [MONTE_CARLO_FITS]
+
+    static constexpr constant Rational<8U, 4U> freed{
+        {{1.2398F, {3, 0, 3}}, {-0.19796F, {3, 0, 2}}, {0.00867F, {3, 0, 0}}, {0.6508F, {2, 3, 1}}, {-0.92135F, {2, 2, 1}}, {3.33891F, {0, 2, 3}}, {-0.76761F, {0, 2, 2}}, {0.09188F, {0, 1, 0}}},
+        {{1.0F, {3, 0, 3}}, {0.00844F, {1, 0, 2}}, {2.41575F, {0, 2, 1}}, {0.22054F, {0, 1, 0}}}
+    };
+    static constexpr constant Rational<4U, 4U> mean_trapped{
+        {{0.05824F, {0, 0, 0}}, {-0.05141F, {0, 0, 1}}, {1.9348F, {0, 1, 1}}, {-1.88778F, {0, 1, 3}}}, {{1.0F, {0, 2, 1}}, {-0.31409F, {0, 4, 2}}, {0.44452F, {0, 1, 0}}, {0.55884F, {0, 0, 1}}}
+    };
+
+    static auto trapped_energy(const float index, const float alpha_beneath, const float leaned) -> float {
+        return index < 1.0F ? dielectric_fresnel(leaned, index) : 1.0F - rational(freed, float3(leaned, alpha_beneath, 1.0F / index));
+    }
+
+    static auto trapped_energy(const float index, const float alpha_beneath) -> float {
+        return index < 1.0F ? mean_dielectric_fresnel(index) : rational(mean_trapped, float3(0.0F, alpha_beneath, 1.0F / index));
+    }
+
+    // --- [RESPONSE]
+
     [[gnu::always_inline]] auto immersed(const Passage outer, const metal::float3x3 frame) const -> Lacquer {
         return {facets.widened(outer.tangent_covariance(frame)), with<&Interface::ambient>(interface, outer.ior).lit(outer)};
     }
@@ -187,7 +208,7 @@ struct Lacquer {
 
     template <typename... At>
     auto trapped(const float alpha_beneath, const At... at) const -> float {
-        return coat_trapped_energy(index(), alpha_beneath, facets.leaned(at)...);
+        return trapped_energy(index(), alpha_beneath, facets.leaned(at)...);
     }
 
     auto evaluate(const float3 view, const float3 light, const float radius) const -> Scattered { return facets.mirrored(view, light, radius, interface); }
@@ -218,17 +239,6 @@ struct Layer {
 
 static inline auto fuzz_layer(const float weight, const float3 color, const float roughness, const metal::float3x3 frame) -> Layer<Fibers> {
     return {.lobe = {Microflakes::upright(roughness)}, .frame = frame, .weight = weight, .underside = color};
-}
-
-[[gnu::always_inline]] static inline auto coat_layer(const metal_surface_properties surface, const metal::float3x3 frame, const float3 hidden) -> Layer<Lacquer> {
-    const Microfacets facets = Microfacets::rough(surface.coat_roughness, surface.coat_anisotropy, hidden);
-    return {
-        .lobe = {facets, {.beneath = surface.coat_ior}},
-        .frame = frame,
-        .weight = surface.coat.a,
-        .darkening = surface.coat_darkening,
-        .tint = metal::max(surface.coat.rgb, FLT_MIN),
-    };
 }
 
 // --- [SUBSTRATES]
@@ -263,7 +273,7 @@ struct Substance {
 
     auto bent_facets(const float added) const -> Hazy_facets { return added > 0.0F ? facets.scaled(1.0F, added) : facets; }
 
-    auto bends() const -> float { return metal::smoothstep(minimum_ior_contrast, 8.0F * minimum_ior_contrast, metal::abs(index - 1.0F)); }
+    auto bends() const -> float { return metal::smoothstep(Interface::least_contrast, 8.0F * Interface::least_contrast, metal::abs(index - 1.0F)); }
 
     auto parallel() const -> float { return 1.0F - (1.0F - walled) * bends(); }
 
@@ -272,7 +282,7 @@ struct Substance {
     template <typename... View>
     auto hazing(const View... view) const -> float {
         const Microfacets lobe = facets.broad;
-        const auto freed = [&] { return (1.0F - lobe.visible(bent(view)...).lost) * (1.0F - bends() * coat_trapped_energy(index, lobe.alpha(bent(view)...), facets.core.leaned(view)...)); };
+        const auto freed = [&] { return (1.0F - lobe.visible(bent(view)...).lost) * (1.0F - bends() * Lacquer::trapped_energy(index, lobe.alpha(bent(view)...), facets.core.leaned(view)...)); };
         return metal::any(hazed > 0.0F) ? metal::saturate(freed()) : 0.0F;
     }
 
@@ -571,13 +581,14 @@ struct Base {
         const float clouded = (1.0F - thin) * surface.transmission.a;
         const bool within = passage.within && surface.transmission.a > 0.0F;
         const bool deep = surface.thickness <= 0.0F && surface.transmission_depth > 0.0F && clouded > 0.0F && metal::any(surface.scattering.rgb > 0.0F);
-        const float thickness = (deep ? unbounded_depth : surface.thickness) * float(!within && (!passage.walked || thin > 0.0F));
+        constexpr float endless = 1.0e+6F;
+        const float thickness = (deep ? endless : surface.thickness) * float(!within && (!passage.walked || thin > 0.0F));
         const float walled = metal::max(thin, float(thickness > 0.0F && !passage.walked));
         const bool dispersed = surface.dispersion * surface.transmission.a * (1.0F - walled) > 0.0F;
         const Interface interface = Interface::of(surface, passage, within, dispersed);
         const float3 detail = hidden + passage.tangent_covariance(frame);
         const float ratio = surface.ior / passage.ior;
-        const float4 indices = dispersed ? bending(refractive_index(surface.ior, surface.dispersion)(interface.light.at) / passage.ior) : float4(bending(ratio));
+        const float4 indices = dispersed ? Interface::bending(refractive_index(surface.ior, surface.dispersion)(interface.light.at) / passage.ior) : float4(Interface::bending(ratio));
         const Sheet leaf = Sheet::leaf(surface.subsurface_radius.a) * (thin * fleshy() * surface.subsurface.rgb);
         const Sheet body = solid > 0.0F ? flesh().reduced(surface.subsurface_radius.a).sheet(metal::select(INFINITY, thickness, thickness > 0.0F)) * solid : Sheet{};
         const Medium medium = glass();
@@ -608,7 +619,7 @@ struct Base {
             .conductance = surface.conductor_weight,
             .transmitting = surface.transmission.a,
             .walled = walled,
-            .index = metal::select(bending(ratio), 1.0F / bending(ratio), within),
+            .index = metal::select(Interface::bending(ratio), 1.0F / Interface::bending(ratio), within),
         };
     }
 
@@ -954,7 +965,13 @@ Response(Lobes, metal::float3x3, float) -> Response<Lobes>;
 
 [[gnu::always_inline]] static inline auto layered(
     const metal_surface_properties surface, const metal::float3x3 frame, const metal::float3x3 coat_frame, const float3 base_detail = float3(0.0F), const float3 coat_detail = float3(0.0F)) {
-    const auto coat = coat_layer(surface, coat_frame, coat_detail);
+    const Layer<Lacquer> coat{
+        .lobe = {Microfacets::rough(surface.coat_roughness, surface.coat_anisotropy, coat_detail), {.beneath = surface.coat_ior}},
+        .frame = coat_frame,
+        .weight = surface.coat.a,
+        .darkening = surface.coat_darkening,
+        .tint = metal::max(surface.coat.rgb, FLT_MIN),
+    };
     const auto sheen = [&] {
         const auto upright = basis(metal::mix(frame[2], coat_frame[2], surface.coat.a), frame[0]);
         const auto directions = [&](const metal::float3x3 axes, const Microfacets slopes) {

@@ -57,7 +57,7 @@ using shading::Scattered;
 using shading::Seen_lamp;
 using shading::Seen_light;
 using shading::slab_of;
-using shading::studio_radiance;
+using shading::Studio;
 using shading::Substance;
 using shading::surface_delta;
 using shading::Surroundings;
@@ -1106,7 +1106,7 @@ auto integrate_environment_texel(const uint2 texel, const float2 size, const Rad
     const float rim = metal::cos(metal::min(patch.radius + 2.0F * tap, M_PI_F));
     const auto seen = [&, studio = studio, patch = patch](const float3 direction) {
         const bool patched = patch.radius > 0.0F && metal::dot(direction, float3(patch.toward)) > rim;
-        return metal::is_null_texture(panorama) ? studio_radiance(studio, direction) : patched ? float3(patch.radiance) : panorama_radiance(panorama, direction, tap);
+        return metal::is_null_texture(panorama) ? Studio{studio}.radiance(direction) : patched ? float3(patch.radiance) : panorama_radiance(panorama, direction, tap);
     };
     const uint2 texel = grid_position();
     map.write(integrate_environment_texel(texel, float2(texture_extent(map)), seen), texel);

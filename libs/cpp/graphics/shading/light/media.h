@@ -14,7 +14,6 @@ namespace shading {
 
 constexpr constant float isotropic_phase = 0.25F * M_1_PI_F;
 constexpr constant float two_stream_scattering = 0.75F;
-constexpr constant float2 van_de_hulst_coefficients(0.139F, 1.17F);
 
 }
 #endif
@@ -124,11 +123,6 @@ static inline auto draine(const float cosine, const T asymmetry, const float alp
 
 static inline auto draine(const float cosine, const metal_phase_lobe lobe) -> float { return draine(cosine, lobe.asymmetry, lobe.alpha); }
 
-static inline auto mean_cosine(const metal_phase_lobe lobe) -> float {
-    const float squared = lobe.asymmetry * lobe.asymmetry;
-    return lobe.asymmetry * (1.0F + lobe.alpha * (3.0F + 2.0F * squared) / 5.0F) / (1.0F + lobe.alpha * (1.0F + 2.0F * squared) / 3.0F);
-}
-
 static inline auto drawn_cosine(const metal_phase_lobe lobe, const float draw) -> float {
     constexpr uint rounds = 8U;
     constexpr float evenest = 1e-3F;
@@ -231,6 +225,7 @@ struct Medium {
     metal::vec<float, N> emission = metal::vec<float, N>(0.0F);
 
     static constexpr constant int lanes = N;
+    static constexpr constant float2 van_de_hulst(0.139F, 1.17F);
 
     auto extinction() const -> metal::vec<float, N> { return absorption + scattering; }
 
@@ -240,7 +235,7 @@ struct Medium {
 
     auto attenuation() const -> metal::vec<float, N> {
         const metal::vec<float, N> similarity = metal::sqrt(safe_div(absorption, extinction()));
-        return extinction() * (1.0F + similarity) * (1.0F + van_de_hulst_coefficients.y * similarity) / (1.0F - van_de_hulst_coefficients.x * similarity);
+        return extinction() * (1.0F + similarity) * (1.0F + van_de_hulst.y * similarity) / (1.0F - van_de_hulst.x * similarity);
     }
 
     auto color() const -> metal::vec<float, N> { return safe_div(scattering, attenuation()); }
@@ -274,9 +269,9 @@ Medium(metal::vec<float, N>, Rest...) -> Medium<N>;
 static inline auto extinguishing(const float3 extinction, const float3 albedo) -> Medium<> { return {extinction * (1.0F - albedo), extinction * albedo}; }
 
 static inline auto scattering_albedo(const float3 color, const float asymmetry) -> float3 {
-    const float3 level = (1.0F + van_de_hulst_coefficients.y) * color;
-    const float3 slope = 1.0F - van_de_hulst_coefficients.x + van_de_hulst_coefficients.y * color;
-    const float3 rise = 2.0F * level / (slope + metal::sqrt(slope * slope + 4.0F * van_de_hulst_coefficients.x * level));
+    const float3 level = (1.0F + Medium<>::van_de_hulst.y) * color;
+    const float3 slope = 1.0F - Medium<>::van_de_hulst.x + Medium<>::van_de_hulst.y * color;
+    const float3 rise = 2.0F * level / (slope + metal::sqrt(slope * slope + 4.0F * Medium<>::van_de_hulst.x * level));
     const float3 scattering = rise * (2.0F - rise);
     return metal::saturate(safe_div(scattering, 1.0F - asymmetry + asymmetry * scattering));
 }
@@ -349,7 +344,12 @@ static inline auto phase_of(const metal_medium_parameters parameters) -> metal_p
 
 inline auto metal_phase_parameters::operator()(const float cosine) const -> float { return metal::mix(shading::draine(cosine, first), shading::draine(cosine, second), share); }
 
-inline auto metal_phase_parameters::asymmetry() const -> float { return metal::mix(shading::mean_cosine(first), shading::mean_cosine(second), share); }
+inline auto metal_phase_parameters::asymmetry() const -> float {
+    const float2 lean(first.asymmetry, second.asymmetry);
+    const float2 alpha(first.alpha, second.alpha);
+    const float2 mean = lean * (1.0F + alpha * (3.0F + 2.0F * lean * lean) / 5.0F) / (1.0F + alpha * (1.0F + 2.0F * lean * lean) / 3.0F);
+    return metal::mix(mean.x, mean.y, share);
+}
 
 inline auto metal_phase_parameters::cosine(const float2 draw) const -> float { return shading::drawn_cosine(draw.x < share ? second : first, draw.y); }
 #endif
