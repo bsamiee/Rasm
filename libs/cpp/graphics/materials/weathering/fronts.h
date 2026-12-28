@@ -135,7 +135,7 @@ static inline auto height_over(const Surface_state held, const float foot) -> Du
         const auto wave = fbm(seed, metal_octaves_parameters{.detail = detail, .roughness = keep, .lacunarity = 2.0F}).tiled(int2(grid.count)).scaled(1.0F / grid.pitch);
         return wave(at.point.xy, pixel).pulled_back(pixel);
     };
-    const auto solid = [&] { return self_affine(at.coordinates(), float3(metal::sqrt(longest.x * longest.y)), hurst, seed, shortest).height; };
+    const auto solid = [&] { return self_affine(at, float3(metal::sqrt(longest.x * longest.y)), hurst, seed, shortest).height; };
     return lies_flat(at) ? level() : solid();
 }
 

@@ -117,8 +117,13 @@ static inline auto sample_crystal_section(const material_granite_phase phase, co
     const float2 cores = 0.5F + (crystal.draw.zw - 0.5F) * metal::rsqrt(crystal.population);
     const material_crystal_grain grain = mineral.grain;
     const float3 stretch(safe_div(1.0F, grain.length), 1.0F, 1.0F);
-    const Wander cloud = grain.pitch > 0.0F && distinct ? wander<tone_octaves>(crystal.local * stretch, grain.pitch, grain.hurst, 1.0F, pixel, crystal.key) : Wander{};
-    const Dual<3> mottle(cloud.shift.x, crystal.frame * (stretch * float3(cloud.rate[0].x, cloud.rate[1].x, cloud.rate[2].x)));
+    const auto mottled = [&] {
+        constexpr float deviation = 0.5F;
+        const auto axes = metal::transpose(metal::float3x3(crystal.frame[0] * stretch.x, crystal.frame[1], crystal.frame[2]));
+        const Surface_location within{crystal.local * stretch, axes * at.dx, axes * at.dy};
+        return rough_volume<tone_octaves>(within, grain.pitch, grain.hurst, crystal.key).without_unresolved_variance().pulled_back(axes) * deviation;
+    };
+    const Dual<3> mottle = grain.pitch > 0.0F && distinct ? mottled() : Dual<3>();
     const float band = metal::max(metal::max(pixel * metal::length(mottle.slope), grain.width), FLT_MIN);
     const float strung =
         metal::mix(grain.width, metal::smoothstep(-0.5F, 0.5F, (0.5F * grain.width - metal::abs(mottle.value)) / band), distinct ? frequency_clamp(pixel / metal::max(grain.pitch, FLT_MIN)) : 0.0F);

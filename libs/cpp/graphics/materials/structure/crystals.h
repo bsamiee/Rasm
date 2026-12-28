@@ -417,12 +417,12 @@ template <int Rank>
 // --- [IMPINGEMENT]
 
 template <int Rank>
-[[gnu::always_inline]] static inline auto growth_arrival(const Crystal_species kind, const Nucleation_site site, const Crystal_nucleus nucleus, const Wander wander, const float pixel) -> Dual<3> {
+[[gnu::always_inline]] static inline auto growth_arrival(const Crystal_species kind, const Nucleation_site site, const Crystal_nucleus nucleus, const Dual_vector<3, 3> strayed, const float pixel) -> Dual<3> {
     const auto size = nucleus.radius * kind.swell;
     const float amplitude = kind.habit.raggedness * kind.habit.size;
     const auto offset = Dual_vector<3, 3>::made([&](const int axis) {
         const auto distance = Dual<3>::variable(-site.offset[axis], axis) * active_crystal_axes<Rank>[axis];
-        return distance + amplitude * wander.relief(axis).without_unresolved_variance();
+        return distance + amplitude * strayed[axis];
     });
     const auto local = metal::transpose(nucleus.frame) * offset * (1.0F / size);
     return site.birth + growth_front(kind.habit, local, pixel / size) / site.feed;
@@ -434,12 +434,12 @@ static inline auto growth_distance(const Dual<3> difference) -> Dual<3> {
 }
 
 template <int Rank>
-static inline auto closest_arrivals(const material_crystals& crystals,
+[[gnu::always_inline]] static inline auto closest_arrivals(const material_crystals& crystals,
     const Crystal_species kind,
     const uint phase,
     const bool confluent,
     const Surface_location at,
-    const Wander wander,
+    const Dual_vector<3, 3> strayed,
     const Crystal_setting setting,
     const Crystal_arrivals held) -> Crystal_arrivals {
     constexpr uint3 axes(0U, 1U, 2U);
@@ -447,7 +447,7 @@ static inline auto closest_arrivals(const material_crystals& crystals,
     const float limit = confluent ? FLT_MAX : 1.0F;
     const Lattice<3> lattice = nucleus_lattice<Rank>(at, kind.cell);
     const float3 near = metal::select(float3(-1.0F), float3(1.0F), lattice.local > 0.5F);
-    const float slack = metal::length(wander.shift.xyz) * kind.habit.raggedness * kind.habit.size + 0.5F * metal::length(float2(pixel, crystals.merging));
+    const float slack = metal::length(strayed.value()) * kind.habit.raggedness * kind.habit.size + 0.5F * metal::length(float2(pixel, crystals.merging));
     const float richest = clustered(crystals, metal::copysign(standard_reach, kind.affinity));
     const float reach = kind.radius * kind.swell.value * kind.extent * metal::powr(enriched(kind.affinity, richest) / kind.even, 1.0F / float(Rank));
     const float longest = reach * metal::exp(kind.habit.spread * standard_reach);
@@ -460,7 +460,7 @@ static inline auto closest_arrivals(const material_crystals& crystals,
         const float latest = metal::min(best.second.time, limit);
         const auto consider_site = [&] {
             const Nucleation_site site = sample_nucleation_site<Rank>(kind, lattice, corner);
-            const auto measured = [&] { return best.insert_arrival({growth_arrival<Rank>(kind, site, nucleated<Rank>(crystals, kind, site, setting), wander, pixel).value, corner, phase}); };
+            const auto measured = [&] { return best.insert_arrival({growth_arrival<Rank>(kind, site, nucleated<Rank>(crystals, kind, site, setting), strayed, pixel).value, corner, phase}); };
             return metal::length(site.offset) - slack < (latest - site.birth) * reach * metal::exp(kind.habit.spread * site.size) * site.feed.value ? measured() : best;
         };
         return metal::length(gap) * kind.cell - slack < latest * longest * (feed.x * feed.y * feed.z) ? consider_site() : best;
@@ -471,6 +471,7 @@ template <int Rank, uint Phases, typename Source, typename State, typename Visit
 static inline auto grown(const material_crystals& crystals, const Source phases, const Surface_location at, const Crystal_setting setting, const State ground, const Visit visit) -> State {
     constexpr float outline_exponent = 0.75F;
     constexpr uint outline_octaves = 5U;
+    constexpr float outline_deviation = 0.5F;
     constexpr uint outline_stream = 16U;
     constexpr uint crowds = 4U;
     constexpr float2 fading(0.35F, 1.0F);
@@ -481,7 +482,7 @@ static inline auto grown(const material_crystals& crystals, const Source phases,
         float left;
         float resolved;
         Crystal_generation generation;
-        Wander outline;
+        Dual_vector<3, 3> strayed;
         Crystal_arrivals arrivals;
     };
 
@@ -494,8 +495,12 @@ static inline auto grown(const material_crystals& crystals, const Source phases,
     const auto nucleating = [&](const uint first, const Progress before) {
         const Crystal_generation generation = sample_generation(crystals, phases, first, count, before.left, richness);
         const float resolved = generation.covering > 0.0F ? 1.0F - metal::smoothstep(fading.x, fading.y, pixel / generation.finest) : 0.0F;
-        const Wander outline = resolved > 0.0F && generation.raggedness > 0.0F ? wander<outline_octaves>(at.point, generation.finest, outline_exponent, 1.0F, pixel, stream_of(generation)) : Wander{};
-        return Progress{.state = before.state, .open = before.open, .left = before.left, .resolved = resolved, .generation = generation, .outline = outline, .arrivals = {}};
+        const auto strayed = Dual_vector<3, 3>::made([&](const int axis) {
+            return resolved > 0.0F && generation.raggedness > 0.0F
+                       ? rough_volume<outline_octaves>(at, generation.finest, outline_exponent, branch(stream_of(generation), uint(axis))).without_unresolved_variance() * outline_deviation
+                       : Dual<3>();
+        });
+        return Progress{.state = before.state, .open = before.open, .left = before.left, .resolved = resolved, .generation = generation, .strayed = strayed, .arrivals = {}};
     };
 
     const auto shade_generation = [&](const Progress before) {
@@ -510,7 +515,7 @@ static inline auto grown(const material_crystals& crystals, const Source phases,
                     .frame = nucleus.frame,
                     .local = -site.offset * nucleus.frame,
                     .active = active_crystal_axes<Rank>,
-                    .arrival = growth_arrival<Rank>(kind, site, nucleus, before.outline, pixel),
+                    .arrival = growth_arrival<Rank>(kind, site, nucleus, before.strayed, pixel),
                     .edge = 0.0F,
                     .draw = nucleus.draw,
                     .reach = growth_window * metal::sqrt(float(Rank)) * kind.cell,
@@ -594,12 +599,12 @@ static inline auto grown(const material_crystals& crystals, const Source phases,
 
     return fold(
         Steps<Phases>(count),
-        Progress{.state = ground, .open = 1.0F, .left = 1.0F, .resolved = 0.0F, .generation = {}, .outline = {}, .arrivals = {}},
+        Progress{.state = ground, .open = 1.0F, .left = 1.0F, .resolved = 0.0F, .generation = {}, .strayed = {}, .arrivals = {}},
         [&](const uint index, const Progress held) {
             const Progress grouped = index == held.generation.last ? nucleating(index, held) : held;
             const auto sample_phase_arrivals = [&] {
                 return with<&Progress::arrivals>(
-                    grouped, closest_arrivals<Rank>(crystals, kind_of(grouped.generation, index), index, grouped.generation.confluent, at, grouped.outline, setting, grouped.arrivals));
+                    grouped, closest_arrivals<Rank>(crystals, kind_of(grouped.generation, index), index, grouped.generation.confluent, at, grouped.strayed, setting, grouped.arrivals));
             };
             const Progress met = grouped.resolved > 0.0F && phases(index).population.share > 0.0F ? sample_phase_arrivals() : grouped;
             return index + 1U == met.generation.last && met.generation.covering > 0.0F ? shade_generation(met) : met;

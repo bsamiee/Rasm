@@ -217,6 +217,9 @@ constexpr constant metal::array<Lattice_kernel, 4> lattice_quadratures{
     {{2.688810F, 0.103949F, 1.570664F}, {2.812040F, 0.115659F, 1.264103F}, {2.772671F, 0.121110F, 1.159131F}, {2.797117F, 0.124183F, 1.105957F}}
 };
 
+constexpr constant float gradient_steepness = (0.5F + lattice_quadratures[2].falloff / 3.0F) / lattice_quadratures[2].width;
+constexpr constant float facet_steepness = 5.0F;
+
 struct Impulse_kernel {
     float energy;
     float width;
@@ -293,9 +296,10 @@ struct Wave_profile {
     auto averaged(const float x, const Blur blur) const -> Response<float> { return profile().averaged(phase(x), blur); }
 };
 
+template <int N = 2>
 struct Relief_bands {
-    Dual<2> height;
-    Dual<2> support;
+    Dual<N> height;
+    Dual<N> support;
 };
 
 struct Wander {
@@ -1105,34 +1109,50 @@ static inline auto summed_octaves(const float ratio, const float octaves) -> flo
     return safe_div(1.0F - last, 1.0F - ratio, whole) + (octaves - whole) * (octaves - whole) * last;
 }
 
-template <uint Most = metal_octaves_limit_count>
-static inline auto self_affine(const Dual_vector<3, 2> at,
+static inline auto facet_noise(const uint seed) {
+    return field_of([](const auto at) __attribute__((always_inline)) {
+        return at.local([](const auto place) __attribute__((always_inline)) -> Dual<3> {
+            constexpr float gain = 2.7386128F;
+            const auto lattice = Lattice<3>::at(place.at.value() + unit_draws(pcg(uint3(place.stream, 0U, 0U))), place.period, place.slant);
+            const float3 x = lattice.local;
+            const bool3 after(x.y > x.x, x.z > x.x, x.z > x.y);
+            const int3 before(int(after.x) + int(after.y), int(!after.x) + int(after.z), int(!after.y) + int(!after.z));
+            const float4 levels = lanes_of<4, float>([&](const int corner) {
+                return gain * signed_draws(hashed(lattice.template neighbor<decltype(place)::repeats>(int3(before < corner)), place.stream)).x;
+            });
+            const float3 slope = lanes_of<3, float>([&](const int axis) { return levels[before[axis] + 1] - levels[before[axis]]; });
+            return {levels.x + metal::dot(x, slope), slope};
+        });
+    }).branched(seed);
+}
+
+template <uint Most, int N, typename Noise>
+[[gnu::always_inline]] static inline auto self_affine(const Place<3, N, true> at,
+    const metal::float2x2 sides,
     const float3 wavelength,
     const float hurst,
-    const uint seed,
-    const float finest = finest_relief,
-    const float span = 0.0F,
-    const metal::float2x2 sides = metal::float2x2(0.0F)) -> Relief_bands {
+    const float finest,
+    const float span,
+    const float steepness,
+    const Noise noise) -> Relief_bands<N> {
     struct Drawn {
-        Dual<2> level;
-        Dual<2> support;
+        Dual<N> level;
+        Dual<N> support;
         float power;
         float steepness;
     };
 
-    constexpr Lattice_kernel support = lattice_quadratures[2];
-    constexpr float steepness = (0.5F + support.falloff / 3.0F) / support.width;
     const float shortest = metal::max(finest, finest_relief);
     const float3 longest = metal::max(wavelength, shortest);
     const float3 frequency = 1.0F / longest;
-    const auto scaled = Place<3, 2, true>{at, metal::float2x2(1.0F), int3(0), 0U, 0U}.repeating(sides, longest);
+    const auto scaled = at.repeating(sides, longest);
     const auto across = scaled.displacement(0);
     const auto down = scaled.displacement(1);
     const auto x = length_squared(across);
     const auto y = length_squared(down);
     const auto projected = 0.5F * (x + y + length(x - y, 2.0F * dot(across, down)));
     const float spread = metal::max3(scaled.at[0].variance, scaled.at[1].variance, scaled.at[2].variance);
-    const Dual<2> width = sqrt(max(projected, 12.0F * spread));
+    const Dual<N> width = sqrt(max(projected, 12.0F * spread));
     const float rate = metal::max3(frequency.x, frequency.y, frequency.z);
     const float drawable = metal::clamp(1.0F - metal::log2(rate * shortest), 1.0F, float(Most));
     const float persistence = metal::exp2(-hurst);
@@ -1140,7 +1160,6 @@ static inline auto self_affine(const Dual_vector<3, 2> at,
     const float power = 1.0F / summed_octaves(lasting, drawable);
     const auto sampled = [&] {
         const float count = metal::min(-metal::log2(metal::max(width.value, FLT_MIN)), drawable);
-        const auto noise = gradient_noise(seed);
         return octave_fold<Most>(Drawn{}, {.detail = count - 1.0F, .roughness = persistence, .lacunarity = 2.0F}, [&](const Drawn sum, const Octave octave) {
             const auto visible = smootherstep(saturate(2.0F * (1.0F - width * octave.frequency)));
             const auto weight = visible * (octave.amplitude * metal::min(drawable - float(octave.index), 1.0F));
@@ -1153,13 +1172,26 @@ static inline auto self_affine(const Dual_vector<3, 2> at,
     const Drawn drawn = width.value < 1.0F ? sampled() : Drawn{};
     const float lost = metal::saturate(1.0F - power * drawn.power);
     const float finer = steepness * power * metal::fdim(summed_octaves(4.0F * lasting, drawable), drawn.steepness);
-    const auto unresolved = hidden(scaled.at[0], finer) + hidden(scaled.at[1], finer) + hidden(scaled.at[2], finer);
+    const auto unresolved = unrolled<0, 3>(metal::matrix<float, N, N>(0.0F), [&](const int axis, const metal::matrix<float, N, N> sum) {
+        return sum + (scaled.at[axis].slope_covariance + Dual<N>::outer(scaled.at[axis].slope, scaled.at[axis].slope)) * finer;
+    });
     const float scale = metal::sqrt(power);
-    return {drawn.level * scale + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), lost, unresolved.slope_covariance), drawn.support.without_unresolved_variance() * scale};
+    return {drawn.level * scale + Dual<N>(0.0F, 0.0F, metal::matrix<float, N, N>(0.0F), lost, unresolved), drawn.support.without_unresolved_variance() * scale};
 }
 
 template <uint Most = metal_octaves_limit_count>
-static inline auto self_affine(const Surface_location at, const float3 wavelength, const float hurst, const uint seed, const float finest = finest_relief, const float span = 0.0F) -> Relief_bands {
+static inline auto self_affine(const Dual_vector<3, 2> at,
+    const float3 wavelength,
+    const float hurst,
+    const uint seed,
+    const float finest = finest_relief,
+    const float span = 0.0F,
+    const metal::float2x2 sides = metal::float2x2(0.0F)) -> Relief_bands<> {
+    return self_affine<Most>(Place<3, 2, true>{at, metal::float2x2(1.0F), int3(0), 0U, 0U}, sides, wavelength, hurst, finest, span, gradient_steepness, gradient_noise(seed));
+}
+
+template <uint Most = metal_octaves_limit_count>
+static inline auto self_affine(const Surface_location at, const float3 wavelength, const float hurst, const uint seed, const float finest = finest_relief, const float span = 0.0F) -> Relief_bands<> {
     return self_affine<Most>(at.coordinates(), wavelength, hurst, seed, finest, span, metal::float2x2(at.sides[0].xy, at.sides[1].xy));
 }
 

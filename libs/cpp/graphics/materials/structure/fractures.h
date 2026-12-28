@@ -500,9 +500,7 @@ static inline auto widest_margin(const material_fracture_filling& filling) -> fl
     };
     const auto axes = fringed ? bordering() : set.attitude();
     const auto across = metal::transpose(axes);
-    const auto rugged = set.walls.fields(stock, branch(set.seed, walls), footprint);
-    const auto laid_over = lay_axes(set.walls.direction, set.walls.stretch);
-    const auto strayed = Dual_vector<3, 3>::made([&](const int axis) { return rugged.volume(axis).pulled_back(laid_over) * set.walls.amplitude; });
+    const auto strayed = Dual_vector<3, 3>::made([&](const int axis) { return set.walls.volume(sample, branch(branch(set.seed, walls), uint(axis))); });
     const auto drawn_over = [&](const uint stream) { return rough<2U>(sample, float3(set.zone), brownian, branch(set.seed, stream)).pulled_back(step); };
     const auto bent = [&](const int axis) { return float3(int3(0, 1, 2) == axis) + float3(strayed[0].slope[axis], strayed[1].slope[axis], strayed[2].slope[axis]); };
     const auto strung = [&] {
@@ -545,8 +543,8 @@ static inline auto widest_margin(const material_fracture_filling& filling) -> fl
         const float3 lengthwise(along.x, -along.y, 0.0F);
         const float reach = metal::max(half_extent.x, half_extent.y);
         const auto stray = [&] {
-            const auto broad = set.walls.fields<2U>(with<&Surface_location::point>(stock, middle), branch(set.seed, walls), metal::max(footprint, reach));
-            return float3(broad.volume(0).value, broad.volume(1).value, broad.volume(2).value) * set.walls.amplitude;
+            const Surface_location whole = with<&Surface_location::point>(stock, middle).widened(safe_div(metal::max(blur, reach), pixel, 1.0F));
+            return lanes_of<3, float>([&](const int axis) { return set.walls.volume(whole, branch(branch(set.seed, walls), uint(axis))).value; });
         };
         return Fracture_unit{
             across * (set.walls.active() ? middle + stray() : middle) + aside, across * (lengthwise * half_extent.x), across * (float3(-lengthwise.y, lengthwise.x, 0.0F) * half_extent.y), strength
@@ -563,7 +561,7 @@ static inline auto widest_margin(const material_fracture_filling& filling) -> fl
         .aside = aside,
         .rate = (metal::float3x3(1.0F) - Dual<3>::outer(inside, inside * swerve.y)) * across * metal::float3x3(bent(0), bent(1), bent(2)),
         .bend = {{bend(0), bend(1), bend(2)}},
-        .unseen_slope = strayed[0].slope_variance() / 3.0F,
+        .unseen_slope = broad > 1.0F ? 0.0F : strayed[0].slope_variance() / 3.0F,
         .axes = axes,
         .stock = stock,
         .texture = set.zone > 0.0F ? drawn_over(textures) : Dual<2>(),

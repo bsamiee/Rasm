@@ -712,7 +712,7 @@ inline auto material_splitting::split(const Strata_point sawn, const Surface_loc
     constexpr float steepest = 0.35F;
     constexpr float skin = 0x1p-5F;
     const float3 outward = at.normal();
-    const Dual<3> rough = walls.volume(at, field, origin);
+    const Dual<3> rough = walls.volume(at.shifted(origin), field);
     const Stratigraphy_sample met = read(sawn.raised(rough, outward));
     const Layer layer = contact == material_contact_bed ? met.bed : met.lamina;
     const float facing = metal::dot(outward, layer.normal);
