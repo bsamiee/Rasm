@@ -165,48 +165,59 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
     public EffectNeeds Needs
         => Visible ? Glinting.Needs + (Still ? Elements.Timed(Clock) : Clock.Needs) + new EffectNeeds { Guides = Nearest.IsSome ? [PlaneRole.Depth] : [] } : EffectNeeds.None;
 
-    [Description("None where particles twinkle or follow the picture, as each takes that light at its own place, however far it lies from the pixel it covers")]
     public Option<EffectReach> Reach(EffectContext context)
-        => from alone in Some(new EffectReach(0)).Filter(_ => Glinting.Alone)
-           from gathered in context.Diffusing(Diffusion)
-           from exposed in Exposed(new Picture.Frame(), context, Way(distance: 1f), layer: 0u).ToOption()
-           from streaked in exposed.Traverse(blur => context.Reads.Bind(reads => reads(blur).ToOption())).As()
-           select alone | gathered | streaked.IfNone(alone);
+        => !Visible ? new EffectReach(0)
+            : from layers in Motes(new Picture.Frame(), context).ToOption()
+              from gathered in context.Diffusing(Diffusion)
+              from reaches in layers.Traverse(layer =>
+                  from sites in layer.Population.Reach(context)
+                  from streaked in layer.Exposure.Traverse(blur => context.Reads.Bind(reads => reads(blur).ToOption())).As()
+                  select sites + streaked.IfNone(new EffectReach(0))).As()
+              select reaches.Fold(new EffectReach(0), static (held, reach) => held | reach) + gathered;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => !Visible ? Option<EffectResult>.None
             : from scene in Nearest.Traverse(_ => context.Required(PlaneRole.Depth)).As()
-              from colors in context.Ramp(Colors)
-              from coating in context.Ramp(Coating)
-              from inks in RampTable.From([.. colors.Samples.Zip(coating.Samples, Inked)])
-              let step = float.Pow(Depth, 1f / Layers)
-              from places in (Glinting with { Layers = Layers, Recession = step }).Fitted(context.Canvas)
-              from veil in Covering && Haze > 0f ? Veil(inks, context).Map(static even => Some(even)) : Option<Picture>.None
-              from layers in toSeq(Range(0, Layers)).Rev().Traverse(layer => Motes(input, context, places with { Layers = 1, ExpectedCount = None }, inks, veil, scene, float.Pow(step, layer), (uint)layer)).As()
-              select Some<EffectResult>(new EffectResult.Layer(context.Diffused(layers.Aggregate((under, over) =>
+              from layers in Motes(input, context)
+              from veil in Covering && Haze > 0f ? Veil(layers[0].Population.Colors, context).Map(static even => Some(even)) : Option<Picture>.None
+              let laid = layers.Map(layer => {
+                  Picture streaked = layer.Exposure.Map(context.Field).IfNone(layer.Drawn);
+                  Picture covered = veil.Fold(streaked, static (motes, even) => BlendingMode.Normal.Composite(even, motes, 1f, []));
+                  return (from plane in scene
+                          from near in Nearest
+                          let meters = (float)near.Meters * layer.Distance
+                          select (Picture)new Picture.Masked(covered, [new Mask(MaskOperation.Multiply, MaskKey.Rising(PixelMeasure.Red, meters, meters * Spread), Some(plane), Inverted: false)])).IfNone(covered);
+              })
+              select Some<EffectResult>(new EffectResult.Layer(context.Diffused(laid.Aggregate((under, over) =>
                   BlendingMode.Normal.Composite(under, over, 1f, [], Covering ? AlphaComposition.SrcOver : AlphaComposition.Light, Some(context.Blending))), input, Diffusion)) { AddsLight = !Covering });
 
     // --- [LAYERS]
 
-    [Description("Particles so many times as far away as the nearest, over the finer ones around them, as far as the scene leaves them in sight")]
-    private Fin<Picture> Motes(
-        Picture input, EffectContext context, Scatter places, RampTable inks, Option<Picture> veil, Option<Picture> scene, float distance, uint layer) {
-        float spread = float.Pow(Depth, DepthVariation / Layers);
-        Vector2 way = Way(distance);
-        float seconds = (float)Clock.At(context).Held.TotalSeconds;
-        return from placed in context.Scattered(input, places.Receded(distance), Clock.At(context).Held, draw: layer)
-               let drawn = context.Drawn(new PopulationLayer(new PointPopulation(placed with { Travel = placed.Travel + seconds * new Vector2(way.X, -way.Y) }), inks) {
-                   Softness = Softness, Additivity = Covering ? 0f : 1f, Wind = (Turbulence.Share, Eddy, Evolution * seconds),
-                   Lens = Defocus.Map(radius => new PopulationLens(Aperture) {
-                       Defocus = (float)radius / distance, Focus = distance * float.Pow(Depth, -Focus), Spread = spread, Fringe = Fringe, Clipping = CatEye, Rim = Rim, RimWidth = RimWidth,
-                   }),
-               })
-               from streaked in Exposed(drawn, context, way, layer).Map(blur => blur.Map(context.Field).IfNone(drawn))
-               let laid = veil.Fold(streaked, static (motes, even) => BlendingMode.Normal.Composite(even, motes, 1f, []))
-               select (from plane in scene
-                       from near in Nearest
-                       let meters = (float)near.Meters * distance
-                       select (Picture)new Picture.Masked(laid, [new Mask(MaskOperation.Multiply, MaskKey.Rising(PixelMeasure.Red, meters, meters * spread), Some(plane), Inverted: false)])).IfNone(laid);
+    private float Spread => float.Pow(Depth, DepthVariation / Layers);
+
+    private Fin<Seq<(PopulationLayer Population, Picture Drawn, Option<MotionBlur> Exposure, float Distance)>> Motes(Picture input, EffectContext context) {
+        float step = float.Pow(Depth, 1f / Layers);
+        NodaTime.Duration time = Clock.At(context).Held;
+        float seconds = (float)time.TotalSeconds;
+        return from colors in context.Ramp(Colors)
+               from coating in context.Ramp(Coating)
+               from inks in RampTable.From([.. colors.Samples.Zip(coating.Samples, Inked)])
+               from places in (Glinting with { Layers = Layers, Recession = step }).Fitted(context.Canvas)
+               from layers in toSeq(Range(0, Layers)).Rev().Traverse(layer => {
+                   float distance = float.Pow(step, layer);
+                   Vector2 way = Way(distance);
+                   return from placed in context.Scattered(input, (places with { Layers = 1, ExpectedCount = None }).Receded(distance), time, draw: (uint)layer)
+                          let population = new PopulationLayer(new PointPopulation(placed with { Travel = placed.Travel + seconds * new Vector2(way.X, -way.Y) }), inks) {
+                              Softness = Softness, Additivity = Covering ? 0f : 1f, Wind = (Turbulence.Share, Eddy, Evolution * seconds),
+                              Lens = Defocus.Map(radius => new PopulationLens(Aperture) {
+                                  Defocus = (float)radius / distance, Focus = distance * float.Pow(Depth, -Focus), Spread = Spread, Fringe = Fringe, Clipping = CatEye, Rim = Rim, RimWidth = RimWidth,
+                              }),
+                          }
+                          let drawn = context.Drawn(population)
+                          from exposure in Exposed(drawn, context, way, (uint)layer)
+                          select (population, drawn, exposure, distance);
+               }).As()
+               select layers;
     }
 
     [Description("Short sides particles so far away travel each second, right and down")]

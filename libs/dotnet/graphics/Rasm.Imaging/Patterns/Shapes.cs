@@ -280,24 +280,28 @@ public sealed record Shapes(ShapePrimitive First, ShapeStyle Style, int Seed = 0
 
     public EffectNeeds Needs => Copies.Map(copies => copies.Timed(Clock)).IfNone(EffectNeeds.None);
 
-    [Description("None where a copy follows the picture, which it reads at its own place, however far that lies from the pixel it covers")]
-    public Option<EffectReach> Reach(EffectContext context) => Copies.ForAll(static copies => copies.Alone) ? new EffectReach(0) : Option<EffectReach>.None;
+    public Option<EffectReach> Reach(EffectContext context)
+        => Copies.Match(Some: copies => Figure(context).Bind(field => Copied(new Picture.Frame(), context, field, copies)).ToOption().Bind(layer => layer.Reach(context)),
+            None: static () => Some(new EffectReach(0)));
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => from first in First.Field(context.Canvas)
-           from field in Join.Map(other => other.Joined(first, context.Canvas)).IfNone(first)
-           from layer in Copies.Map(copies => Copied(input, context, field, copies)).IfNone(() => Style.Painted(field, context.Canvas, context.Seeded(Seed)).Map(colors => context.Painted(colors)))
+        => from field in Figure(context)
+           from layer in Copies.Map(copies => Copied(input, context, field, copies).Map(context.Drawn))
+               .IfNone(() => Style.Painted(field, context.Canvas, context.Seeded(Seed)).Map(colors => context.Painted(colors)))
            select Some<EffectResult>(new EffectResult.Layer(layer));
 
-    private Fin<Picture> Copied(Picture input, EffectContext context, DistanceField field, Scatter copies) {
+    private Fin<DistanceField> Figure(EffectContext context)
+        => First.Field(context.Canvas).Bind(first => Join.Map(other => other.Joined(first, context.Canvas)).IfNone(first));
+
+    private Fin<PopulationLayer> Copied(Picture input, EffectContext context, DistanceField field, Scatter copies) {
         Vector2 center = DistanceField.Point(context.Canvas, First.Placement.Center);
         float radius = float.Max(First.Reach(context.Canvas, center), Join.Map(join => join.Second.Reach(context.Canvas, center)).IfNone(0f))
             + Join.Bind(static join => join.Smoothing).Share;
         return from valid in Fault.Unless(float.IsFinite(radius) && radius > 0f, ImagingReason.Range, radius)
                from elements in context.Scattered(input, copies with { Seed = copies.Seed ^ Seed }, Clock.At(context).Held)
                from fill in RampTable.From([Style.Fill.Map(color => context.Working.Linear(color)).IfNone(Vector4.Zero)])
-               select context.Drawn(new PopulationLayer(new PointPopulation(elements), fill) {
+               select new PopulationLayer(new PointPopulation(elements), fill) {
                    Outline = Some(((DistanceField)new DistanceField.Placed(field, -center, Angle.Zero), radius)), Style = Some((Style, Style.Band(context.Canvas))), Ink = context.Working.Linear(Style.Outline), Thinness = (float)CopyThinness,
-               });
+               };
     }
 }

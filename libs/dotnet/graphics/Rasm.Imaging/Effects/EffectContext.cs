@@ -310,8 +310,8 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
            from stream in places.Alignment > 0f ? places.Stream.Traverse(Required).As() : Option<Picture>.None
            from sites in places.Relaxation.Traverse(rounds => PixelExtent.Validated(rounds.Tile, rounds.Tile)
                .Map(Picture (tile) => new Picture.Generated(tile, new ScatterSites((uint)places.Seed, rounds)))).As()
-           select new PointScatter(places, density, size, gain, time.TotalSeconds, seed) {
-               Attractor = attractor, Stream = stream, Sites = sites,
+           select new PointScatter(places, Placed(density), Placed(size), Placed(gain), time.TotalSeconds, seed) {
+               Attractor = Placed(attractor), Stream = stream, StreamArea = stream.Bind(_ => Window.Map(_ => Whole.Part)), Sites = sites,
                Travel = places.Anchor.Map(at => DistanceField.Point(Canvas, at) - new Vector2(places.Spacing / 2f)).IfNone(Vector2.Zero),
            };
 

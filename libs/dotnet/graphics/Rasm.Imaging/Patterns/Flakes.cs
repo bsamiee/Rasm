@@ -54,17 +54,19 @@ public sealed record Flakes(
     public EffectNeeds Needs
         => Elements.IsEmpty ? EffectNeeds.None : Elements.Timed(Clock) + Clusters.Map(held => held.Places.Timed(Clock)).IfNone(EffectNeeds.None);
 
-    [Description("None where an element follows the picture, which it reads at its own place, however far that lies from the pixel it covers")]
     public Option<EffectReach> Reach(EffectContext context)
-        => Elements.Alone && Clusters.ForAll(static held => held.Places.Alone) ? new EffectReach(0) : Option<EffectReach>.None;
+        => Elements.IsEmpty ? new EffectReach(0) : Scattered(new Picture.Frame(), context).ToOption().Bind(layer => layer.Reach(context));
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Elements.IsEmpty ? Option<EffectResult>.None
-            : from outline in Outline.Map(static shape => shape with { Placement = shape.Placement with { Center = UnitPoint.Center } })
-                  .Traverse(shape => shape.Field(context.Canvas).Map(field => (Field: field, Radius: shape.Reach(context.Canvas, Vector2.Zero)))).As()
-              from colors in context.Ramp(Colors)
-              from placed in context.Populated(input, Elements, Clusters, Clock.At(context).Held)
-              select Some<EffectResult>(new EffectResult.Layer(context.Drawn(new PopulationLayer(placed, colors) {
-                  Center = DistanceField.Point(context.Canvas, Placement.Center), Turn = Placement.Rotation, Outline = outline, Softness = Softness, Thinness = (float)Thinness, Additivity = Additivity, Crowding = Crowding,
-              })));
+            : Scattered(input, context).Map(layer => Some<EffectResult>(new EffectResult.Layer(context.Drawn(layer))));
+
+    private Fin<PopulationLayer> Scattered(Picture input, EffectContext context)
+        => from outline in Outline.Map(static shape => shape with { Placement = shape.Placement with { Center = UnitPoint.Center } })
+               .Traverse(shape => shape.Field(context.Canvas).Map(field => (Field: field, Radius: shape.Reach(context.Canvas, Vector2.Zero)))).As()
+           from colors in context.Ramp(Colors)
+           from placed in context.Populated(input, Elements, Clusters, Clock.At(context).Held)
+           select new PopulationLayer(placed, colors) {
+               Center = DistanceField.Point(context.Canvas, Placement.Center), Turn = Placement.Rotation, Outline = outline, Softness = Softness, Thinness = (float)Thinness, Additivity = Additivity, Crowding = Crowding,
+           };
 }

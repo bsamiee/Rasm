@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using System.Numerics;
+using Rasm.ClangSharp;
 using Rasm.Imaging;
+using Rasm.Imaging.Effects;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
@@ -62,21 +64,40 @@ public static class Populations {
 
     [Description("The elements over nothing. What is behind them is laid under the picture this makes")]
     internal static unsafe Fin<Work> Encode(PopulationLayer layer, PixelExtent extent)
-        => layer.Outline.Traverse(static held => KernelRecord.Plain(held.Field, Matrix3x2.CreateScale(s_down))).As().Bind(outline => DrawnEffect.Of(
+        => Outline(layer).Bind(outline => DrawnEffect.Of(
             nameof(Planners.effect_population_layer_plan), (effect_population_layer_role.picture, effect_population_layer_role.followed),
-            BoundRecord.Of<effect_population_layer>(bind => Record(layer, outline.Map(static held => held.Header).IfNone(default(field_program)), source => bind(source))),
+            BoundRecord.Of<effect_population_layer>(bind => Record(layer, outline, source => bind(source))),
             layer.Points.Clusters.Fold(Followed(new FieldGraph { Time = (float)layer.Points.Elements.Time }, layer.Points.Elements, Field.Offset(static (ref effect_population_scatter held) => ref held.elements)),
                 static (graph, clusters) => Followed(graph, clusters.Places, Field.Offset(static (ref effect_population_scatter held) => ref held.clusters))),
             DrawnEffect.Inks([.. layer.Colors.Samples, layer.Ink]), extent,
             static (effect_population_layer drawn, nint steps, effect_canvas canvas) => new effect_population_layer_scene { layer = drawn, outline = (void*)steps, canvas = canvas },
             layer.Window, outline.Map(static held => new BoundRecord(default, []).Followed(KernelRecord.Walked(held)).Bytes).IfNone(ReadOnlyMemory<byte>.Empty)));
 
-    private static effect_population_layer Record(PopulationLayer layer, field_program program, Func<Picture, shading_texture_table> bind)
+    internal static unsafe Fin<EffectReach> Reach(PopulationLayer layer, PixelExtent whole)
+        => Outline(layer).Map(outline => {
+            effect_population_layer record = Record(layer, outline, static _ => new shading_texture_table { handle = 1 });
+            float radius = ((delegate* unmanaged<effect_population_layer*, uint, uint, float>)BundledNativeLibrary.Export(nameof(PopulationTypes.effect_population_layer_reach)))(
+                &record, (uint)whole.Width, (uint)whole.Height);
+            return new EffectReach(int.CreateSaturating(float.Ceiling(radius)));
+        });
+
+    private static Fin<Option<DistanceProgram>> Outline(PopulationLayer layer)
+        => layer.Outline.Traverse(static held => KernelRecord.Plain(held.Field, Matrix3x2.CreateScale(s_down))).As();
+
+    private static Vector4 Stream(PointScatter scatter)
+        => scatter.StreamArea.Map(static part => {
+            Vector2 size = part.High.Vector - part.Low.Vector;
+            return new Vector4(part.Low.Vector, size.X, size.Y);
+        }).IfNone(Vector4.Zero);
+
+    private static effect_population_layer Record(PopulationLayer layer, Option<DistanceProgram> outline, Func<Picture, shading_texture_table> bind)
         => new() {
             population = Downward(layer.Points.Parameters(bind), Vector2.Transform(layer.Center, Matrix3x2.CreateRotation(-(float)layer.Turn.Radians))),
             turn = -(float)double.Ieee754Remainder((double)layer.Turn.Radians, double.Tau),
+            stream_window = Stream(layer.Points.Elements), cluster_window = layer.Points.Clusters.Map(static group => Stream(group.Places)).IfNone(Vector4.Zero),
             sprite = new effect_population_sprite {
-                program = program, style = layer.Style.Map(held => held.Style.Parameters(layer.Points.Elements.Seed, held.Band)).IfNone(() => new effect_population_style { edge = NoiseSource.Default.Field(1f, layer.Points.Elements.Seed) }),
+                program = outline.Map(static held => held.Header).IfNone(default(field_program)),
+                style = layer.Style.Map(held => held.Style.Parameters(layer.Points.Elements.Seed, held.Band)).IfNone(() => new effect_population_style { edge = NoiseSource.Default.Field(1f, layer.Points.Elements.Seed) }),
                 lens = layer.Lens.Map(static lens => new effect_population_lens {
                     bokeh = new effect_bokeh { iris = lens.Aperture.Parameters(), fringe = lens.Fringe, clipping = lens.Clipping, rim = lens.Rim, rim_width = lens.RimWidth },
                     defocus = lens.Defocus, focus = lens.Focus, spread = lens.Spread,

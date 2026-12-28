@@ -110,6 +110,8 @@ public sealed record PointScatter(Scatter Places, VaryingNumber Density, Varying
     public VaryingNumber Attractor { get; init; } = new(0f);
     public Option<Picture> Sites { get; init; }
     public Option<Picture> Stream { get; init; }
+    [Description("Part of the frame the stream covers, and none for the whole frame")]
+    public Option<UnitRect> StreamArea { get; init; }
 
     [Description("Short sides the field has moved")]
     public Vector2 Travel { get; init; }
@@ -163,6 +165,16 @@ public sealed record PopulationLayer(PointPopulation Points, RampTable Colors) :
     [Description("Thickness over width, the least an element narrows to when edge-on")] public float Thinness { get; init; }
     [Description("0 covers what is behind, 1 adds light to it")] public float Additivity { get; init; }
     [Description("Elements of a level a pixel holds before it takes their mean, 0 for never")] public float Crowding { get; init; }
+
+    internal Option<EffectReach> Reach(EffectContext context) {
+        Seq<PointScatter> groups = Points.Elements.Cons(Points.Clusters.Map(static cluster => cluster.Places).ToSeq());
+        Seq<Coverage> sources = groups.Bind(static group => group.Places.Followed);
+        return sources.IsEmpty && groups.ForAll(static group => group.Stream.IsNone) ? new EffectReach(0)
+            : from reads in context.Reads
+              from places in sources.Traverse(source => source.Reach(context)).As()
+              from sites in reads(this).ToOption()
+              select sites + places.Fold(new EffectReach(0), static (held, place) => held | place);
+    }
 }
 
 [Description("Opening that spreads each element out of focus, by how far its layer lies from the focal one")]
@@ -298,12 +310,10 @@ public sealed record Scatter(
 
     public bool IsEmpty => Density.Value is 0f || (float)Size.Value is 0f || ExpectedCount.Exists(static count => count <= 0);
 
-    [Description("Whether its elements follow nothing of a picture, so each stands the same in every part of one")]
-    internal bool Alone => Size.Follows.IsNone && Density.Follows.IsNone && Brightness.Follows.IsNone && Attraction is 0f && Alignment is 0f;
+    internal Seq<Coverage> Followed => Seq(Size.Follows, Density.Follows, Brightness.Follows, Attractor.Filter(_ => Attraction is not 0f)).Somes();
 
     public EffectNeeds Needs
-        => Size.Needs + Density.Needs + Brightness.Needs + Attractor.Filter(_ => Attraction is not 0f).Map(static pull => pull.Needs).IfNone(EffectNeeds.None)
-            + (Alignment > 0f ? new EffectNeeds { Guides = Stream.ToSeq() } : EffectNeeds.None);
+        => Followed.Fold(Alignment > 0f ? new EffectNeeds { Guides = Stream.ToSeq() } : EffectNeeds.None, static (held, place) => held + place.Needs);
 
     internal bool Moves => Life.Exists(static life => life > NodaTime.Duration.Zero) || Wander * WanderRate is not 0f || Attitude.Rate != Vector3.Zero;
 

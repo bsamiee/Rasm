@@ -48,6 +48,11 @@ public closed record CoverageSource {
         public static Scattered Default { get; } = new(new Scatter(ShortSideLength.Create(0.34f), ShortSideLength.Create(0.075f)) { Density = 0.6f, Sizes = Distribution.PerLevel(1f, 1) });
 
         public EffectClock Clock { get; init; } = EffectClock.Default;
+
+        internal Fin<PopulationLayer> Discs(Picture input, EffectContext context)
+            => from placed in context.Scattered(input, Elements, Clock.At(context).Held)
+               from white in RampTable.From([Vector4.One])
+               select new PopulationLayer(new PointPopulation(placed), white) { Softness = Softness, Window = context.Window };
     }
 
     [Description("Patches of every size, from specks to the reach stated, which cover a share of the picture as soil and wear do")]
@@ -218,8 +223,8 @@ public closed record CoverageSource {
                 from found in reads(dust.Search(context, place.Map(static _ => (Picture)new Picture.Frame()))).ToOption()
                 select found + place.IfNone(new EffectReach(0)),
             Sky => context.Guide(PlaneRole.Depth).Map(static _ => new EffectReach(0)),
-            Scattered { Elements.Alone: true } => new EffectReach(0),
-            Dust or Scattered or Peaks => None,
+            Scattered scattered => scattered.Discs(new Picture.Frame(), context).ToOption().Bind(layer => layer.Reach(context)),
+            Dust or Peaks => None,
         };
 
     [Description("Pixels across the widest thing it covers, none where nothing but the picture tells")]
@@ -244,10 +249,7 @@ public closed record CoverageSource {
             Clouds clouds =>
                 PixelExtent.Validated((context.Extent.Width + 3) / 4, (context.Extent.Height + 3) / 4).Map(extent => Some(context.Drawn(
                     clouds.Noise.Share(context.Seeded(clouds.Seed), FieldPlacement.Default, context.Canvas), clouds.Clock.At(context).Held.TotalSeconds, extent))),
-            Scattered { Elements: var elements, Softness: var softness, Clock: var clock } =>
-                from placed in context.Scattered(input, elements, clock.At(context).Held)
-                from white in RampTable.From([Vector4.One])
-                select Some(context.Generated(new PopulationLayer(new PointPopulation(placed), white) { Softness = softness, Window = context.Window })),
+            Scattered scattered => scattered.Discs(input, context).Map(layer => Some(context.Generated(layer))),
             Soil { Reach: var reach, Share: var share, Seed: var seed } => Some(context.Drawn(new Patches(reach, share).Drawn(context.Seeded(seed)))),
             Image { Path: var path } => path.Traverse(context.Image).As().Map(found => found.Map(frame =>
                 Leveled(context.Drawn(Field.Of(Some(Fitted(frame, context.Canvas)), Sampling.Linear)), context.Working.Luminance, 0f, 1f))),
