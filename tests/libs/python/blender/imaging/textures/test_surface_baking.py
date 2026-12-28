@@ -11,8 +11,11 @@ import pytest
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 from rasm.testing.shaders import material_library
-from rasm.textures.materials.library import MaterialFailure, MaterialLibrary
-from rasm.textures.materials.listing import Listing, Varying
+from rasm.textures.errors import MaterialFailure
+from rasm.textures.materials.designs import Design, Varying
+from rasm.textures.materials.library import MaterialLibrary
+from rasm.textures.materials.listing import Listing
+from rasm.textures.materials.programs import Tile
 
 pytestmark = [pytest.mark.skipif(sys.platform != "darwin" or material_library() is None, reason="Metal device and a built material library"), pytest.mark.timeout(30, method="thread")]
 
