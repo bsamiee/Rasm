@@ -1525,3 +1525,9 @@ SIMD_MATRICES(float)
 #include <metal_simdgroup>
 #include <metal_simdgroup_matrix>
 #include <metal_type_traits>
+
+// --- [WIDTHS]
+
+#if __SIZEOF_LONG__ < 8
+#define long std::ptrdiff_t
+#endif
